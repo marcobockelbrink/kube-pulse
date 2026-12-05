@@ -1,4 +1,4 @@
-package agent
+package pulse
 
 import (
 	"context"
@@ -24,8 +24,8 @@ type Pulse struct {
 	NodesReady int
 }
 
-// collectPulse lists pods and nodes across all namespaces and summarizes them.
-func collectPulse(ctx context.Context, cs kubernetes.Interface) (Pulse, error) {
+// Collect lists pods and nodes across all namespaces and summarizes them.
+func Collect(ctx context.Context, cs kubernetes.Interface) (Pulse, error) {
 	pods, err := cs.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return Pulse{}, err

@@ -1,4 +1,4 @@
-package agent
+package pulse
 
 import (
 	"context"
@@ -20,7 +20,7 @@ func TestCollectPulse(t *testing.T) {
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n2"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse}}}},
 	)
 
-	p, err := collectPulse(context.Background(), cs)
+	p, err := Collect(context.Background(), cs)
 	if err != nil {
 		t.Fatalf("collectPulse: %v", err)
 	}

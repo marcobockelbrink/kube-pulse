@@ -11,6 +11,8 @@ import (
 
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 	"github.com/kubemobadmin/kube-pulse/internal/kube"
+	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/server"
 )
 
 // Agent is the kube-pulse agent. It owns the pulse collection loop
@@ -34,7 +36,15 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.logger.Info("kube-pulse agent starting",
 		slog.Duration("pulse_interval", a.cfg.PulseInterval),
 		slog.String("kubeconfig", a.cfg.Kubeconfig),
+		slog.String("grpc_addr", a.cfg.GRPCAddr),
 	)
+
+	go func() {
+		srv := server.New(func() kubernetes.Interface { return a.cs }, a.cfg.PulseInterval)
+		if err := server.Serve(ctx, a.cfg.GRPCAddr, srv); err != nil {
+			a.logger.Error("gRPC server stopped", slog.Any("error", err))
+		}
+	}()
 
 	ticker := time.NewTicker(a.cfg.PulseInterval)
 	defer ticker.Stop()
@@ -65,7 +75,7 @@ func (a *Agent) pulse(ctx context.Context) {
 		a.logger.Info("connected to kubernetes API")
 	}
 
-	p, err := collectPulse(ctx, a.cs)
+	p, err := pulse.Collect(ctx, a.cs)
 	if err != nil {
 		a.logger.Warn("pulse collection failed, will retry next tick", slog.Any("error", err))
 		return

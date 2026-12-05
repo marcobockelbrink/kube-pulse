@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package kubepulse.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1";
+
+// PulseService is the public API contract of the kube-pulse agent.
+// Mobile admin clients (SwiftUI/Compose/KMP) consume this service.
+service PulseService {
+  // GetPulse returns a one-shot snapshot of the cluster pulse.
+  rpc GetPulse(GetPulseRequest) returns (Pulse);
+
+  // WatchPulse streams the cluster pulse whenever a new round is collected.
+  rpc WatchPulse(WatchPulseRequest) returns (stream Pulse);
+}
+
+message GetPulseRequest {}
+
+message WatchPulseRequest {}
+
+// Pulse is one collection round of cluster state.
+message Pulse {
+  // Collection timestamp (RFC 3339 via google.protobuf.Timestamp).
+  google.protobuf.Timestamp timestamp = 1;
+
+  int32 pods_total = 2;
+  int32 pods_running = 3;
+  int32 pods_pending = 4;
+  int32 pods_failed = 5;
+  int32 pods_succeeded = 6;
+  int32 pods_unknown = 7;
+
+  int32 nodes_total = 8;
+  int32 nodes_ready = 9;
+}
