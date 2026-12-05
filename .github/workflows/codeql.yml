@@ -1,0 +1,28 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main, chimaera]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # montags 03:17 UTC
+
+jobs:
+  analyze:
+    # Ebenfalls Self-Hosted-Runner: das CodeQL-Bundle wird vom Runner geladen,
+    # es fallen keine GitHub-Hosted-Minuten an.
+    runs-on: [self-hosted, kube-pulse]
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: go
+
+      - uses: github/codeql-action/autobuild@v3
+
+      - uses: github/codeql-action/analyze@v3

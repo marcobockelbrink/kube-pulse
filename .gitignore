@@ -1,0 +1,14 @@
+# Build-Artefakte
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Lokale IDE/OS-Dateien
+.DS_Store
+.idea/
+.vscode/
+
+# Runner/Work
+_work/

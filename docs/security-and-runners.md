@@ -1,0 +1,64 @@
+# Security-Setup & Self-Hosted-Runner (kube-pulse)
+
+Stand: 2026-12-05 — alles aktiv für `github.com/marcobockelbrink/kube-pulse` (public).
+
+## 1. GitHub-Security-Features (Repo-Einstellungen, sofort aktiv)
+
+Aktiviert per REST-API (`gh api`), keine Actions nötig:
+
+| Feature | Status | API |
+|---|---|---|
+| Secret Scanning | enabled | `PATCH /repos/{o}/{r}` → `security_and_analysis.secret_scanning` |
+| Secret Scanning Push Protection | enabled | `security_and_analysis.secret_scanning_push_protection` |
+| Dependabot Alerts (Vulnerability Alerts) | enabled | `PUT /repos/{o}/{r}/vulnerability-alerts` |
+| Dependabot Security Updates (automated security fixes) | enabled | `PUT /repos/{o}/{r}/automated-security-fixes` (sichtbar als `dependabot_security_updates`) |
+| Private Vulnerability Reporting | enabled | `PUT /repos/{o}/{r}/private-vulnerability-reporting` |
+| CodeQL Code Scanning | via Workflow (s. u.) | `.github/workflows/codeql.yml` |
+
+Für public repos sind Secret Scanning, Push Protection und CodeQL kostenlos.
+
+Hinweis: Secret-Scanning-Validity-Checks bleiben vorerst `disabled` (providerabhängig).
+
+## 2. Dependabot
+
+`.github/dependabot.yml`: `gomod`, wöchentlich, max. 10 offene PRs.
+
+## 3. Workflows — bewusst auf Self-Hosted-Runnern
+
+Alle Workflows laufen mit `runs-on: [self-hosted, kube-pulse]`, damit **keine
+GitHub-Hosted-Actions-Minuten** verbraucht werden:
+
+- `.github/workflows/ci.yml` — `go vet` / `go build` / `go test` bei push/PR
+- `.github/workflows/codeql.yml` — CodeQL (Go) bei push/PR + wöchentlich Mo 03:17 UTC;
+  das CodeQL-Bundle lädt der lokale Runner selbst
+
+Aktiv werden die Workflows mit dem ersten Push des Repos.
+
+## 4. Self-Hosted-Runner auf dem Mac (3 Stück, persistent)
+
+Laufen als User-LaunchAgents (kein sudo nötig), Vorbild: bestehende Runner-Fleet
+unter `~/actions-runners/`.
+
+| Runner-Name | Labels | Verzeichnis | LaunchAgent |
+|---|---|---|---|
+| `mac-kube-pulse` | `self-hosted, macOS, ARM64, kube-pulse` | `~/actions-runners/kube-pulse` | `~/Library/LaunchAgents/actions.runner.marcobockelbrink-mac.mac-kube-pulse.plist` |
+| `mac-kube-pulse-2` | dito | `~/actions-runners/kube-pulse-2` | `...mac-kube-pulse-2.plist` |
+| `mac-kube-pulse-3` | dito | `~/actions-runners/kube-pulse-3` | `...mac-kube-pulse-3.plist` |
+
+- Runner-Version: actions-runner **v2.338.2** (osx-arm64)
+- Registrierung: JIT-Config per `POST /repos/{o}/{r}/actions/runners/generate-jitconfig`
+  (der klassische `register-token`-Endpoint antwortet mit 404 für den aktuellen
+  fine-grained PAT). Die decodierte JIT-Config liefert `.runner` / `.credentials` /
+  `.credentials_rsaparams` direkt ins Runner-Verzeichnis; `Ephemeral` wurde auf
+  `False` gesetzt (persistente Runner statt one-shot).
+- Logs: `~/Library/Logs/actions.runner.marcobockelbrink-mac.mac-kube-pulse*/` und
+  `<runner-dir>/_diag/`
+- Status prüfen: `gh api repos/marcobockelbrink/kube-pulse/actions/runners --jq '.runners[] | {name, status}'`
+- Neustart einzelner Runner: `launchctl kickstart -k gui/$(id -u)/<label>`
+- Runner entfernen: `gh api -X DELETE repos/marcobockelbrink/kube-pulse/actions/runners/<id>`
+  + `launchctl bootout gui/$(id -u)/<label>` + Verzeichnis löschen
+
+## 5. SonarQube
+
+Lokale SonarQube-Instanz ist vorgesehen (siehe ADR-001); ein CI-Schritt auf den
+lokalen Runnern folgt in einem späteren Milestone.
