@@ -6,9 +6,12 @@ mobile admin clients in later milestones.
 
 ## Milestones
 
-- **M0/1 — Agent skeleton** (current): runnable agent binary with config
-  loading, structured logging, graceful shutdown, and a placeholder pulse loop.
-- M2+: Kubernetes client (client-go), real pulse collection, API surface.
+- **M0/1 — Agent skeleton:** done — runnable agent binary with config loading,
+  structured logging, graceful shutdown.
+- **M2 — Pulse collection:** in progress — client-go wired in, `collectPulse`
+  counts pods (by phase) and ready nodes across all namespaces; unit-tested with
+  a fake clientset.
+- M3+: Protobuf API, i18n (en/de), leader election (HA).
 
 ## Branching & Protection
 

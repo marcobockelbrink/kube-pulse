@@ -7,7 +7,10 @@ import (
 	"os"
 	"time"
 
+	"k8s.io/client-go/kubernetes"
+
 	"github.com/kubemobadmin/kube-pulse/internal/config"
+	"github.com/kubemobadmin/kube-pulse/internal/kube"
 )
 
 // Agent is the kube-pulse agent. It owns the pulse collection loop
@@ -15,6 +18,7 @@ import (
 type Agent struct {
 	cfg    config.Config
 	logger *slog.Logger
+	cs     kubernetes.Interface // nil until the first successful connect
 }
 
 // New creates an Agent from the given configuration.
@@ -26,7 +30,6 @@ func New(cfg config.Config) *Agent {
 }
 
 // Run starts the agent and blocks until ctx is cancelled.
-// Milestone 0/1: lifecycle only; the pulse loop is a placeholder.
 func (a *Agent) Run(ctx context.Context) error {
 	a.logger.Info("kube-pulse agent starting",
 		slog.Duration("pulse_interval", a.cfg.PulseInterval),
@@ -36,6 +39,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	ticker := time.NewTicker(a.cfg.PulseInterval)
 	defer ticker.Stop()
 
+	// first pulse immediately, then on every tick
+	a.pulse(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -47,10 +52,34 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
-// pulse performs one collection round. Placeholder for Milestone 0/1.
+// pulse performs one collection round. The Kubernetes client is (re)built
+// lazily so a temporarily unreachable API server only skips ticks.
 func (a *Agent) pulse(ctx context.Context) {
-	a.logger.Debug("pulse tick", slog.Time("time", time.Now()))
-	// TODO(M1): list pods/nodes via client-go and compute cluster pulse.
+	if a.cs == nil {
+		cs, err := kube.NewClientset(a.cfg.Kubeconfig)
+		if err != nil {
+			a.logger.Warn("cannot build kubernetes client, skipping tick", slog.Any("error", err))
+			return
+		}
+		a.cs = cs
+		a.logger.Info("connected to kubernetes API")
+	}
+
+	p, err := collectPulse(ctx, a.cs)
+	if err != nil {
+		a.logger.Warn("pulse collection failed, will retry next tick", slog.Any("error", err))
+		return
+	}
+	a.logger.Info("pulse collected",
+		slog.Int("pods_total", p.PodsTotal),
+		slog.Int("pods_running", p.PodsRunning),
+		slog.Int("pods_pending", p.PodsPending),
+		slog.Int("pods_failed", p.PodsFailed),
+		slog.Int("pods_succeeded", p.PodsSucceeded),
+		slog.Int("pods_unknown", p.PodsUnknown),
+		slog.Int("nodes_total", p.NodesTotal),
+		slog.Int("nodes_ready", p.NodesReady),
+	)
 }
 
 func newLogger(level string) *slog.Logger {
