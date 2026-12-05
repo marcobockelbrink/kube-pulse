@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -20,7 +21,22 @@ import (
 type Agent struct {
 	cfg    config.Config
 	logger *slog.Logger
-	cs     kubernetes.Interface // nil until the first successful connect
+
+	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
+	cs kubernetes.Interface // nil until the first successful connect
+}
+
+// clientset returns the current Kubernetes client (nil while disconnected).
+func (a *Agent) clientset() kubernetes.Interface {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.cs
+}
+
+func (a *Agent) setClientset(cs kubernetes.Interface) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cs = cs
 }
 
 // New creates an Agent from the given configuration.
@@ -40,7 +56,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	)
 
 	go func() {
-		srv := server.New(func() kubernetes.Interface { return a.cs }, a.cfg.PulseInterval)
+		srv := server.New(a.clientset, a.cfg.PulseInterval)
 		if err := server.Serve(ctx, a.cfg.GRPCAddr, srv); err != nil {
 			a.logger.Error("gRPC server stopped", slog.Any("error", err))
 		}
@@ -65,17 +81,17 @@ func (a *Agent) Run(ctx context.Context) error {
 // pulse performs one collection round. The Kubernetes client is (re)built
 // lazily so a temporarily unreachable API server only skips ticks.
 func (a *Agent) pulse(ctx context.Context) {
-	if a.cs == nil {
+	if a.clientset() == nil {
 		cs, err := kube.NewClientset(a.cfg.Kubeconfig)
 		if err != nil {
 			a.logger.Warn("cannot build kubernetes client, skipping tick", slog.Any("error", err))
 			return
 		}
-		a.cs = cs
+		a.setClientset(cs)
 		a.logger.Info("connected to kubernetes API")
 	}
 
-	p, err := pulse.Collect(ctx, a.cs)
+	p, err := pulse.Collect(ctx, a.clientset())
 	if err != nil {
 		a.logger.Warn("pulse collection failed, will retry next tick", slog.Any("error", err))
 		return
