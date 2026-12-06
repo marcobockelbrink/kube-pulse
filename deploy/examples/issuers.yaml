@@ -1,0 +1,11 @@
+# Vertrauenswürdige OIDC-Issuer des kube-pulse-Agenten (--oidc-config).
+# Identität einer Person = <name>:<sub>; Gruppen werden zu <name>:<gruppe>.
+issuers:
+  - name: keycloak
+    url: https://sso.example.org/realms/ops        # Realm-URL, https Pflicht
+    audience: kube-pulse                            # Client-ID; muss im "aud" des Tokens stehen
+    groupsClaim: groups                             # Group-Mapper im Client (ohne vollen Pfad)
+  - name: zitadel
+    url: https://zitadel.example.org
+    audience: "123456789012345678"                  # Projekt-/Client-ID aus Zitadel
+    groupsClaim: "urn:zitadel:iam:org:project:roles" # Projektrollen (Map, Schlüssel = Rolle)
