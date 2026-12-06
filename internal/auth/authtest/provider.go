@@ -6,9 +6,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +27,7 @@ type Provider struct {
 	key *ecdsa.PrivateKey
 	kid string
 
+	login       loginState
 	failing     atomic.Bool
 	keysFailing atomic.Bool
 	discovery   atomic.Int64
@@ -62,6 +67,8 @@ func NewProvider(t *testing.T) *Provider {
 			{Key: &p.key.PublicKey, KeyID: p.kid, Algorithm: "ES256", Use: "sig"},
 		}})
 	})
+	mux.HandleFunc("/auth", p.handleAuth(t))
+	mux.HandleFunc("/token", p.handleToken(t))
 	p.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(p.srv.Close)
 	return p
@@ -123,4 +130,115 @@ func signWith(t *testing.T, key jose.SigningKey, kid string, claims map[string]a
 		t.Fatalf("sign: %v", err)
 	}
 	return raw
+}
+
+// loginState simulates an IdP with an already logged-in user "alice".
+type loginState struct {
+	mu        sync.Mutex
+	codes     map[string]codeGrant
+	refresh   map[string]time.Time // refresh token -> original auth_time
+	lastQuery url.Values
+	Subject   string
+	TokenTTL  time.Duration
+}
+
+type codeGrant struct {
+	challenge, redirect string
+	authTime            time.Time
+}
+
+// SetLoginSubject sets the sub of the simulated user and the access token TTL.
+func (p *Provider) SetLoginSubject(sub string, ttl time.Duration) {
+	p.login.mu.Lock()
+	defer p.login.mu.Unlock()
+	p.login.Subject, p.login.TokenTTL = sub, ttl
+}
+
+// LastAuthorizeQuery returns the query of the last /auth request.
+func (p *Provider) LastAuthorizeQuery() url.Values {
+	p.login.mu.Lock()
+	defer p.login.mu.Unlock()
+	return p.login.lastQuery
+}
+
+func (p *Provider) handleAuth(t *testing.T) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		p.login.mu.Lock()
+		defer p.login.mu.Unlock()
+		p.login.lastQuery = q
+		if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("response_type") != "code" {
+			http.Error(w, "pkce required", http.StatusBadRequest)
+			return
+		}
+		redirect := q.Get("redirect_uri")
+		u, err := url.Parse(redirect)
+		if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
+			http.Error(w, "redirect not allowed", http.StatusBadRequest)
+			return
+		}
+		if p.login.codes == nil {
+			p.login.codes = map[string]codeGrant{}
+		}
+		code := randomString()
+		p.login.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirect: redirect, authTime: time.Now()}
+		v := url.Values{"code": {code}, "state": {q.Get("state")}}
+		http.Redirect(w, r, redirect+"?"+v.Encode(), http.StatusFound)
+	}
+}
+
+func (p *Provider) handleToken(t *testing.T) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		p.login.mu.Lock()
+		sub, ttl := p.login.Subject, p.login.TokenTTL
+		if sub == "" {
+			sub = "alice"
+		}
+		if ttl == 0 {
+			ttl = 5 * time.Minute
+		}
+		var authTime time.Time
+		switch r.Form.Get("grant_type") {
+		case "authorization_code":
+			g, ok := p.login.codes[r.Form.Get("code")]
+			delete(p.login.codes, r.Form.Get("code"))
+			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+			if !ok || g.redirect != r.Form.Get("redirect_uri") || base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge {
+				p.login.mu.Unlock()
+				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+				return
+			}
+			authTime = g.authTime
+		case "refresh_token":
+			at, ok := p.login.refresh[r.Form.Get("refresh_token")]
+			if !ok {
+				p.login.mu.Unlock()
+				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+				return
+			}
+			authTime = at // refresh keeps the original login time
+		default:
+			p.login.mu.Unlock()
+			http.Error(w, `{"error":"unsupported_grant_type"}`, http.StatusBadRequest)
+			return
+		}
+		if p.login.refresh == nil {
+			p.login.refresh = map[string]time.Time{}
+		}
+		rt := randomString()
+		p.login.refresh[rt] = authTime
+		p.login.mu.Unlock()
+		access := p.Token(t, map[string]any{"sub": sub, "aud": "kube-pulse", "azp": "kube-pulse",
+			"auth_time": authTime.Unix(), "exp": time.Now().Add(ttl).Unix()})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": "Bearer",
+			"expires_in": int(ttl.Seconds()), "refresh_token": rt, "id_token": access})
+	}
+}
+
+func randomString() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }

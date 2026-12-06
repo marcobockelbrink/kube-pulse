@@ -1,0 +1,167 @@
+// Package cli implements the kubepulse command line client: OIDC login with
+// PKCE (RFC 8252 loopback redirect), device enrollment and pulse queries.
+// It is the reference client for the mobile apps.
+package cli
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+)
+
+// freshLoginMaxAge mirrors the agent's requirement for enrollment (with a
+// safety margin so the token is still fresh when it arrives).
+const freshLoginMaxAge = 4 * time.Minute
+
+// LoginConfig configures an interactive OIDC login.
+type LoginConfig struct {
+	Issuer, ClientID string
+	// Fresh forces a new authentication at the IdP (prompt=login, max_age=0),
+	// required for device enrollment.
+	Fresh       bool
+	HTTPClient  *http.Client       // for discovery and token requests (nil = default)
+	OpenBrowser func(string) error // opens the authorization URL
+}
+
+func oauthConfig(ctx context.Context, issuer, clientID, redirect string, client *http.Client) (*oauth2.Config, context.Context, error) {
+	if client != nil {
+		ctx = oidc.ClientContext(ctx, client)
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
+	}
+	p, err := oidc.NewProvider(ctx, issuer)
+	if err != nil {
+		return nil, ctx, fmt.Errorf("discovery of %s: %w", issuer, err)
+	}
+	return &oauth2.Config{ClientID: clientID, Endpoint: p.Endpoint(), RedirectURL: redirect,
+		Scopes: []string{oidc.ScopeOpenID}}, ctx, nil
+}
+
+// Login runs the authorization code flow with PKCE (S256) through the system
+// browser and a one-shot loopback server on 127.0.0.1.
+func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lis.Close() }()
+	redirect := fmt.Sprintf("http://%s/callback", lis.Addr())
+	oc, ctx, err := oauthConfig(ctx, cfg.Issuer, cfg.ClientID, redirect, cfg.HTTPClient)
+	if err != nil {
+		return nil, err
+	}
+
+	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	if cfg.Fresh {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	}
+
+	type result struct {
+		code string
+		err  error
+	}
+	results := make(chan result, 1)
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/callback" {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		var res result
+		switch {
+		case subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1:
+			res.err = errors.New("login callback with wrong state")
+		case q.Get("error") != "":
+			res.err = fmt.Errorf("login failed: %s", q.Get("error"))
+		default:
+			res.code = q.Get("code")
+		}
+		msg := "Anmeldung abgeschlossen – du kannst dieses Fenster schließen."
+		if res.err != nil {
+			msg = "Anmeldung fehlgeschlagen: " + res.err.Error()
+		}
+		_, _ = fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><p>%s</p>", html.EscapeString(msg))
+		select {
+		case results <- res:
+		default:
+		}
+	})}
+	go func() { _ = srv.Serve(lis) }()
+	defer func() { _ = srv.Close() }()
+
+	if cfg.OpenBrowser == nil {
+		return nil, errors.New("no browser opener configured")
+	}
+	if err := cfg.OpenBrowser(oc.AuthCodeURL(state, opts...)); err != nil {
+		return nil, fmt.Errorf("open browser: %w", err)
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-results:
+		if res.err != nil {
+			return nil, res.err
+		}
+		tok, err := oc.Exchange(ctx, res.code, oauth2.VerifierOption(verifier))
+		if err != nil {
+			return nil, fmt.Errorf("token exchange: %w", err)
+		}
+		return tok, nil
+	}
+}
+
+// CurrentToken returns a valid access token of the stored session,
+// refreshing (and persisting) it if needed.
+func CurrentToken(ctx context.Context, st *Store, client *http.Client) (*oauth2.Token, error) {
+	s, err := st.LoadSession()
+	if err != nil {
+		return nil, fmt.Errorf("not logged in (kubepulse login): %w", err)
+	}
+	oc, ctx, err := oauthConfig(ctx, s.Issuer, s.ClientID, "", client)
+	if err != nil {
+		return nil, err
+	}
+	tok, err := oc.TokenSource(ctx, s.Token).Token()
+	if err != nil {
+		return nil, fmt.Errorf("refresh token (kubepulse login): %w", err)
+	}
+	if tok.AccessToken != s.Token.AccessToken {
+		s.Token = tok
+		if err := st.SaveSession(s); err != nil {
+			return nil, err
+		}
+	}
+	return tok, nil
+}
+
+// NeedsFreshLogin reports whether the access token's login (auth_time) is
+// too old for device enrollment. The claim is read without verification,
+// only to decide whether to log in again; the agent verifies the token.
+func NeedsFreshLogin(accessToken string, now time.Time) bool {
+	parts := strings.Split(accessToken, ".")
+	if len(parts) != 3 {
+		return true
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return true
+	}
+	var c struct {
+		AuthTime int64 `json:"auth_time"`
+	}
+	if json.Unmarshal(payload, &c) != nil || c.AuthTime == 0 {
+		return true
+	}
+	return now.Sub(time.Unix(c.AuthTime, 0)) > freshLoginMaxAge
+}

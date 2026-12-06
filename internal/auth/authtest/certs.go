@@ -142,6 +142,9 @@ func (p *PKI) ServerCAPool() *x509.CertPool {
 	return pool
 }
 
+// ServerCAPEM returns the server CA certificate (PEM).
+func (p *PKI) ServerCAPEM() []byte { return p.serverCA.pem }
+
 // ClientCA returns the client root CA certificate (PEM).
 func (p *PKI) ClientCA() []byte { return p.clientCA.pem }
 
