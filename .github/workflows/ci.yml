@@ -23,6 +23,11 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # Kein Actions-Cache auf den Self-Hosted-Runnern: dort liegt der
+          # Modul-Cache ohnehin lokal (~/go/pkg/mod, mehrere GB), und das
+          # Einpacken beim Jobende dauert 30-70 min. Auf GitHub-Hosted (Forks)
+          # bleibt der Cache an.
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: vet
         run: go vet ./...
