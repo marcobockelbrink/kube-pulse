@@ -9,9 +9,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -173,7 +175,8 @@ func (p *Provider) handleAuth(t *testing.T) http.HandlerFunc {
 		}
 		redirect := q.Get("redirect_uri")
 		u, err := url.Parse(redirect)
-		if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
+		port, perr := strconv.Atoi(u.Port())
+		if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Path != "/callback" || perr != nil || port <= 0 || port > 65535 {
 			http.Error(w, "redirect not allowed", http.StatusBadRequest)
 			return
 		}
@@ -183,7 +186,10 @@ func (p *Provider) handleAuth(t *testing.T) http.HandlerFunc {
 		code := randomString()
 		p.login.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirect: redirect, authTime: time.Now()}
 		v := url.Values{"code": {code}, "state": {q.Get("state")}}
-		http.Redirect(w, r, redirect+"?"+v.Encode(), http.StatusFound)
+		// Like a real IdP: only the registered loopback form is allowed; the
+		// target is rebuilt from fixed host/path and the numeric port.
+		target := fmt.Sprintf("http://127.0.0.1:%d/callback?%s", port, v.Encode())
+		http.Redirect(w, r, target, http.StatusFound)
 	}
 }
 
