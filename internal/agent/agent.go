@@ -3,9 +3,12 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,6 +34,11 @@ type Agent struct {
 
 	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
 	cs kubernetes.Interface // nil until the first successful connect
+
+	// leader-election timings (fields so tests can shorten them)
+	leaseDuration time.Duration
+	renewDeadline time.Duration
+	retryPeriod   time.Duration
 }
 
 // clientset returns the current Kubernetes client (nil while disconnected).
@@ -57,6 +65,10 @@ func New(cfg config.Config) (*Agent, error) {
 		logger: newLogger(cfg.LogLevel),
 		tr:     tr,
 		store:  &pulse.Store{},
+
+		leaseDuration: 15 * time.Second,
+		renewDeadline: 10 * time.Second,
+		retryPeriod:   2 * time.Second,
 	}, nil
 }
 
@@ -72,6 +84,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		slog.String("identity", a.cfg.Identity),
 	)
 
+	// Bind the gRPC port first so a taken port fails the agent right away
+	// instead of leaving it running without its API.
+	lis, err := net.Listen("tcp", a.cfg.GRPCAddr)
+	if err != nil {
+		return fmt.Errorf("gRPC listen on %s: %w", a.cfg.GRPCAddr, err)
+	}
+
 	// connect to the API server (retry until connected or ctx done)
 	for a.clientset() == nil {
 		cs, err := kube.NewClientset(a.cfg.Kubeconfig)
@@ -79,6 +98,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.logger.Warn(a.tr.T("agent.client_missing"), slog.Any("error", err))
 			select {
 			case <-ctx.Done():
+				_ = lis.Close()
 				return nil
 			case <-time.After(a.cfg.PulseInterval):
 				continue
@@ -88,19 +108,39 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.logger.Info(a.tr.T("agent.connected"))
 	}
 
-	// gRPC API is served on every replica, backed by the latest-pulse store
+	// gRPC API is served on every replica, backed by the latest-pulse store.
+	// If it stops with an error, the whole agent stops with that error.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	serveErr := make(chan error, 1)
 	go func() {
 		srv := server.New(a.store, a.cfg.PulseInterval)
-		if err := server.Serve(ctx, a.cfg.GRPCAddr, srv); err != nil {
+		if err := server.Serve(ctx, lis, srv); err != nil {
 			a.logger.Error(a.tr.T("agent.grpc_stopped"), slog.Any("error", err))
+			serveErr <- err
+			cancel()
 		}
 	}()
 
 	if !a.cfg.LeaderElection {
 		a.pulseLoop(ctx)
-		return nil
+	} else if err := a.runLeaderElection(ctx); err != nil {
+		return err
 	}
 
+	select {
+	case err := <-serveErr:
+		return fmt.Errorf("gRPC server: %w", err)
+	default:
+		a.logger.Info(a.tr.T("agent.shutdown"))
+		return nil
+	}
+}
+
+// runLeaderElection campaigns for the leader Lease until ctx is cancelled.
+// Only the leader collects the pulse. A replica that loses the Lease (e.g.
+// after a short API outage) campaigns again instead of staying idle.
+func (a *Agent) runLeaderElection(ctx context.Context) error {
 	lock := &resourcelock.LeaseLock{
 		LeaseMeta: metav1.ObjectMeta{Name: "kube-pulse-leader", Namespace: a.cfg.Namespace},
 		Client:    a.clientset().CoordinationV1(),
@@ -108,18 +148,25 @@ func (a *Agent) Run(ctx context.Context) error {
 			Identity: a.cfg.Identity,
 		},
 	}
+	var leading atomic.Bool
 	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
 		Lock:            lock,
-		LeaseDuration:   15 * time.Second,
-		RenewDeadline:   10 * time.Second,
-		RetryPeriod:     2 * time.Second,
+		LeaseDuration:   a.leaseDuration,
+		RenewDeadline:   a.renewDeadline,
+		RetryPeriod:     a.retryPeriod,
 		ReleaseOnCancel: true,
 		Callbacks: leaderelection.LeaderCallbacks{
 			OnStartedLeading: func(ctx context.Context) {
+				leading.Store(true)
 				a.logger.Info("became leader, starting pulse collection", slog.String("identity", a.cfg.Identity))
 				a.pulseLoop(ctx)
 			},
 			OnStoppedLeading: func() {
+				// client-go calls this after every campaign, also for replicas
+				// that never led; only report a real loss of leadership.
+				if !leading.Swap(false) {
+					return
+				}
 				a.logger.Warn("lost leadership, stopping pulse collection", slog.String("identity", a.cfg.Identity))
 			},
 			OnNewLeader: func(identity string) {
@@ -132,13 +179,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	elector.Run(ctx)
-
-	select {
-	case <-ctx.Done():
-		a.logger.Info(a.tr.T("agent.shutdown"))
-		return nil
+	// elector.Run returns when ctx is done or when the Lease is lost.
+	for ctx.Err() == nil {
+		elector.Run(ctx)
 	}
+	return nil
 }
 
 // pulseLoop collects the pulse immediately and then on every tick until ctx
