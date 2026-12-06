@@ -2,19 +2,27 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 
+	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
@@ -51,21 +59,59 @@ func TestPulseLoopStoresPulse(t *testing.T) {
 	t.Fatal("pulse was not stored")
 }
 
-// newTestAgent builds an Agent with an already connected fake clientset.
-func newTestAgent(t *testing.T, cs *fake.Clientset, cfg config.Config) *Agent {
+// testSecurity is the security material of a test agent (PKI + OIDC provider).
+type testSecurity struct {
+	pki *authtest.PKI
+	idp *authtest.Provider
+}
+
+// newTestAgent builds an Agent with an already connected fake clientset and a
+// complete security configuration (mTLS files, OIDC issuer, RBAC allows).
+func newTestAgent(t *testing.T, cs *fake.Clientset, cfg config.Config) (*Agent, *testSecurity) {
 	t.Helper()
 	tr, err := i18n.New("en")
 	if err != nil {
 		t.Fatalf("i18n: %v", err)
 	}
+	sec := &testSecurity{pki: authtest.NewPKI(t), idp: authtest.NewProvider(t)}
+	dir := t.TempDir()
+	certFile, keyFile, caFile := sec.pki.WriteFiles(t, dir)
+	oidcFile := filepath.Join(dir, "issuers.yaml")
+	if err := os.WriteFile(oidcFile, []byte("issuers:\n  - name: kc\n    url: "+sec.idp.URL()+"\n    audience: kube-pulse\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TLSCert == "" {
+		cfg.TLSCert, cfg.TLSKey, cfg.ClientCA, cfg.OIDCConfig = certFile, keyFile, caFile, oidcFile
+	}
+	cs.PrependReactor("create", "subjectaccessreviews", func(act k8stesting.Action) (bool, runtime.Object, error) {
+		sar := act.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+		sar.Status.Allowed = true
+		return true, sar, nil
+	})
 	a := &Agent{
-		cfg:    cfg,
-		logger: newLogger("error"),
-		tr:     tr,
-		store:  &pulse.Store{},
+		cfg:        cfg,
+		logger:     newLogger("error"),
+		tr:         tr,
+		store:      &pulse.Store{},
+		oidcClient: sec.idp.Client(),
 	}
 	a.setClientset(cs)
-	return a
+	return a, sec
+}
+
+// client dials addr with a device certificate and token for "alice".
+func (s *testSecurity) client(t *testing.T, addr string) (kubepulsev1.PulseServiceClient, context.Context) {
+	t.Helper()
+	cert := s.pki.ClientCert(t, "kc", "alice")
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: s.pki.ServerCAPool(), ServerName: "localhost", Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13,
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	tok := s.idp.Token(t, map[string]any{"sub": "alice", "aud": "kube-pulse"})
+	return kubepulsev1.NewPulseServiceClient(conn), metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+tok)
 }
 
 // waitFor polls cond until it is true or the timeout expires.
@@ -93,20 +139,15 @@ func TestRunCollectsWithoutLease(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	_ = l.Close()
-	a := newTestAgent(t, cs, config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: addr})
+	a, sec := newTestAgent(t, cs, config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: addr})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
 
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	client := kubepulsev1.NewPulseServiceClient(conn)
+	client, callCtx := sec.client(t, addr)
 	if !waitFor(3*time.Second, func() bool {
-		p, err := client.GetPulse(ctx, &kubepulsev1.GetPulseRequest{})
+		p, err := client.GetPulse(callCtx, &kubepulsev1.GetPulseRequest{})
 		return err == nil && p.PodsRunning == 1
 	}) {
 		t.Fatal("replica does not serve its own pulse over gRPC")
@@ -114,8 +155,8 @@ func TestRunCollectsWithoutLease(t *testing.T) {
 	cancel()
 	<-done
 	for _, act := range cs.Actions() {
-		if act.GetVerb() != "list" {
-			t.Errorf("agent must only list resources, got %s %s", act.GetVerb(), act.GetResource().Resource)
+		if act.GetVerb() != "list" && act.GetResource().Resource != "subjectaccessreviews" {
+			t.Errorf("agent must only list resources (and ask RBAC), got %s %s", act.GetVerb(), act.GetResource().Resource)
 		}
 	}
 }
@@ -129,7 +170,7 @@ func TestRunFailsWhenGRPCPortIsTaken(t *testing.T) {
 	}
 	defer func() { _ = busy.Close() }()
 
-	a := newTestAgent(t, fake.NewSimpleClientset(), config.Config{
+	a, _ := newTestAgent(t, fake.NewSimpleClientset(), config.Config{
 		PulseInterval: 50 * time.Millisecond,
 		GRPCAddr:      busy.Addr().String(),
 	})
@@ -141,5 +182,38 @@ func TestRunFailsWhenGRPCPortIsTaken(t *testing.T) {
 	}
 	if ctx.Err() != nil {
 		t.Fatal("Run only returned after the timeout; it should fail right away")
+	}
+}
+
+// Verhalten: Ohne vollständige Sicherheitskonfiguration (Server-Zertifikat,
+// Client-CA, OIDC-Issuer) startet der Agent nicht – es gibt keinen
+// Klartext- oder Ohne-Anmeldung-Betrieb.
+func TestAgentRefusesToStartWithoutSecurityConfig(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.yaml")
+	if err := os.WriteFile(empty, []byte("issuers: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing")
+	cases := map[string]func(c *config.Config){
+		"no server cert":  func(c *config.Config) { c.TLSCert = missing },
+		"no server key":   func(c *config.Config) { c.TLSKey = missing },
+		"no client CA":    func(c *config.Config) { c.ClientCA = missing },
+		"no OIDC config":  func(c *config.Config) { c.OIDCConfig = missing },
+		"no OIDC issuers": func(c *config.Config) { c.OIDCConfig = empty },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			a, _ := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: time.Second, GRPCAddr: "127.0.0.1:0"})
+			mutate(&a.cfg)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := a.Run(ctx); err == nil {
+				t.Fatal("expected Run to refuse to start, got nil")
+			}
+			if ctx.Err() != nil {
+				t.Fatal("Run only returned after the timeout; it must refuse right away")
+			}
+		})
 	}
 }
