@@ -147,7 +147,8 @@ je 30 s. Solange ein Issuer nicht erreichbar ist, werden seine Tokens mit
 - JWKS: eigener KeySet (go-jose prüft), Neuladen höchstens alle 30 s, außerhalb
   der Sperre, unabhängig vom Anfrage-Kontext; unbekannte `kid` bei gescheitertem
   Neuladen → `Unavailable`.
-- Server: Header max. 16 KiB, max. 256 gleichzeitige Verbindungen, `Bearer`
+- Server: Header max. 16 KiB, max. 1024 Verbindungen gesamt und 64 je Quell-IP,
+  Handshake-Timeout 5 s, `Bearer`
   case-insensitiv, Audit-Log mit Ablehnungsgrund.
 
 ### Schicht 1: TLS / mTLS
