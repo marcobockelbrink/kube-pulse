@@ -1,0 +1,113 @@
+package config
+
+import (
+	"os"
+	"testing"
+	"time"
+)
+
+// Charakterisierungstests: halten das Verhalten von Load fest (Defaults,
+// Flags, Env vor Flags, Fehler), damit Umbauten es nicht verändern.
+
+func withArgs(t *testing.T, args ...string) {
+	t.Helper()
+	old := os.Args
+	os.Args = append([]string{"kube-pulse"}, args...)
+	t.Cleanup(func() { os.Args = old })
+}
+
+var allEnv = []string{"KUBE_PULSE_LOG_LEVEL", "KUBE_PULSE_INTERVAL", "KUBECONFIG", "KUBE_PULSE_GRPC_ADDR",
+	"KUBE_PULSE_LANG", "KUBE_PULSE_TLS_CERT", "KUBE_PULSE_TLS_KEY", "KUBE_PULSE_CLIENT_CA",
+	"KUBE_PULSE_OIDC_CONFIG", "KUBE_PULSE_MAX_CONNS_PER_IP"}
+
+func clearEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range allEnv {
+		t.Setenv(k, "")
+	}
+}
+
+func TestLoadDefaults(t *testing.T) {
+	clearEnv(t)
+	withArgs(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{LogLevel: "info", PulseInterval: 30 * time.Second, GRPCAddr: ":9090", Lang: "en",
+		TLSCert: "/etc/kube-pulse/tls/tls.crt", TLSKey: "/etc/kube-pulse/tls/tls.key",
+		ClientCA: "/etc/kube-pulse/client-ca/ca.crt", OIDCConfig: "/etc/kube-pulse/oidc/issuers.yaml", MaxConnsPerIP: 64}
+	if cfg != want {
+		t.Errorf("defaults:\n got %+v\nwant %+v", cfg, want)
+	}
+}
+
+func TestLoadFlags(t *testing.T) {
+	clearEnv(t)
+	withArgs(t, "--log-level", "debug", "--pulse-interval", "5s", "--kubeconfig", "/k", "--grpc-addr", "127.0.0.1:1",
+		"--lang", "de", "--tls-cert", "/c", "--tls-key", "/k2", "--client-ca", "/ca", "--oidc-config", "/o", "--max-conns-per-ip", "3")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{LogLevel: "debug", PulseInterval: 5 * time.Second, Kubeconfig: "/k", GRPCAddr: "127.0.0.1:1", Lang: "de",
+		TLSCert: "/c", TLSKey: "/k2", ClientCA: "/ca", OIDCConfig: "/o", MaxConnsPerIP: 3}
+	if cfg != want {
+		t.Errorf("flags:\n got %+v\nwant %+v", cfg, want)
+	}
+}
+
+func TestLoadEnvOverridesFlags(t *testing.T) {
+	clearEnv(t)
+	withArgs(t, "--log-level", "debug", "--pulse-interval", "5s", "--kubeconfig", "/fk", "--grpc-addr", ":2", "--lang", "en",
+		"--tls-cert", "/flag", "--tls-key", "/fkey", "--client-ca", "/fca", "--oidc-config", "/fo", "--max-conns-per-ip", "3")
+	env := map[string]string{"KUBE_PULSE_LOG_LEVEL": "warn", "KUBE_PULSE_INTERVAL": "7s", "KUBECONFIG": "/env-k",
+		"KUBE_PULSE_GRPC_ADDR": ":1", "KUBE_PULSE_LANG": "de", "KUBE_PULSE_TLS_CERT": "/env-c", "KUBE_PULSE_TLS_KEY": "/env-key",
+		"KUBE_PULSE_CLIENT_CA": "/env-ca", "KUBE_PULSE_OIDC_CONFIG": "/env-o", "KUBE_PULSE_MAX_CONNS_PER_IP": "9"}
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{LogLevel: "warn", PulseInterval: 7 * time.Second, Kubeconfig: "/env-k", GRPCAddr: ":1", Lang: "de",
+		TLSCert: "/env-c", TLSKey: "/env-key", ClientCA: "/env-ca", OIDCConfig: "/env-o", MaxConnsPerIP: 9}
+	if cfg != want {
+		t.Errorf("env:\n got %+v\nwant %+v", cfg, want)
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	cases := map[string]struct {
+		args []string
+		env  map[string]string
+		msg  string
+	}{
+		"unknown flag":           {args: []string{"--leader-election"}, msg: "flag provided but not defined: -leader-election"},
+		"bad interval env":       {env: map[string]string{"KUBE_PULSE_INTERVAL": "soon"}, msg: `KUBE_PULSE_INTERVAL: time: invalid duration "soon"`},
+		"zero interval flag":     {args: []string{"--pulse-interval", "0s"}, msg: "pulse interval must be positive, got 0s"},
+		"negative interval env":  {env: map[string]string{"KUBE_PULSE_INTERVAL": "-1s"}, msg: "pulse interval must be positive, got -1s"},
+		"conns env not a number": {env: map[string]string{"KUBE_PULSE_MAX_CONNS_PER_IP": "many"}, msg: `KUBE_PULSE_MAX_CONNS_PER_IP: must be a positive number, got "many"`},
+		"conns env zero":         {env: map[string]string{"KUBE_PULSE_MAX_CONNS_PER_IP": "0"}, msg: `KUBE_PULSE_MAX_CONNS_PER_IP: must be a positive number, got "0"`},
+		"conns flag zero":        {args: []string{"--max-conns-per-ip", "0"}, msg: "max-conns-per-ip must be positive, got 0"},
+		"interval before conns":  {env: map[string]string{"KUBE_PULSE_INTERVAL": "soon", "KUBE_PULSE_MAX_CONNS_PER_IP": "x"}, msg: `KUBE_PULSE_INTERVAL: time: invalid duration "soon"`},
+		"conns before interval":  {args: []string{"--max-conns-per-ip", "0", "--pulse-interval", "0s"}, msg: "max-conns-per-ip must be positive, got 0"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			clearEnv(t)
+			withArgs(t, c.args...)
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := Load()
+			if err == nil || err.Error() != c.msg {
+				t.Fatalf("error:\n got %v\nwant %s", err, c.msg)
+			}
+			if cfg != (Config{}) {
+				t.Errorf("on error Load must return an empty Config, got %+v", cfg)
+			}
+		})
+	}
+}

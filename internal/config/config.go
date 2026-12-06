@@ -35,8 +35,21 @@ type Config struct {
 // Load parses flags and environment variables into a Config.
 // Environment variables take precedence over flags.
 func Load() (Config, error) {
-	cfg := Config{}
+	cfg, err := parseFlags(os.Args[1:])
+	if err != nil {
+		return Config{}, err
+	}
+	if err := applyEnv(&cfg); err != nil {
+		return Config{}, err
+	}
+	if err := validate(cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
 
+func parseFlags(args []string) (Config, error) {
+	cfg := Config{}
 	fs := flag.NewFlagSet("kube-pulse", flag.ContinueOnError)
 	fs.StringVar(&cfg.LogLevel, "log-level", "info", "minimum log level (debug, info, warn, error)")
 	fs.DurationVar(&cfg.PulseInterval, "pulse-interval", 30*time.Second, "interval between pulse collection rounds")
@@ -48,30 +61,19 @@ func Load() (Config, error) {
 	fs.StringVar(&cfg.ClientCA, "client-ca", "/etc/kube-pulse/client-ca/ca.crt", "CA (PEM) of the device certificates (mTLS)")
 	fs.IntVar(&cfg.MaxConnsPerIP, "max-conns-per-ip", 64, "concurrent gRPC connections per source IP (IPv6 /64); raise behind a load balancer without client IP preservation")
 	fs.StringVar(&cfg.OIDCConfig, "oidc-config", "/etc/kube-pulse/oidc/issuers.yaml", "YAML file with the trusted OIDC issuers")
-	if err := fs.Parse(os.Args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
+	return cfg, nil
+}
 
-	if v := os.Getenv("KUBE_PULSE_LOG_LEVEL"); v != "" {
-		cfg.LogLevel = v
-	}
-	if v := os.Getenv("KUBE_PULSE_INTERVAL"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return Config{}, fmt.Errorf("KUBE_PULSE_INTERVAL: %w", err)
-		}
-		cfg.PulseInterval = d
-	}
-	if v := os.Getenv("KUBECONFIG"); v != "" {
-		cfg.Kubeconfig = v
-	}
-	if v := os.Getenv("KUBE_PULSE_GRPC_ADDR"); v != "" {
-		cfg.GRPCAddr = v
-	}
-	if v := os.Getenv("KUBE_PULSE_LANG"); v != "" {
-		cfg.Lang = v
-	}
+// applyEnv overrides cfg with non-empty environment variables.
+func applyEnv(cfg *Config) error {
 	for env, dst := range map[string]*string{
+		"KUBE_PULSE_LOG_LEVEL":   &cfg.LogLevel,
+		"KUBECONFIG":             &cfg.Kubeconfig,
+		"KUBE_PULSE_GRPC_ADDR":   &cfg.GRPCAddr,
+		"KUBE_PULSE_LANG":        &cfg.Lang,
 		"KUBE_PULSE_TLS_CERT":    &cfg.TLSCert,
 		"KUBE_PULSE_TLS_KEY":     &cfg.TLSKey,
 		"KUBE_PULSE_CLIENT_CA":   &cfg.ClientCA,
@@ -81,19 +83,29 @@ func Load() (Config, error) {
 			*dst = v
 		}
 	}
-
+	if v := os.Getenv("KUBE_PULSE_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("KUBE_PULSE_INTERVAL: %w", err)
+		}
+		cfg.PulseInterval = d
+	}
 	if v := os.Getenv("KUBE_PULSE_MAX_CONNS_PER_IP"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
-			return Config{}, fmt.Errorf("KUBE_PULSE_MAX_CONNS_PER_IP: must be a positive number, got %q", v)
+			return fmt.Errorf("KUBE_PULSE_MAX_CONNS_PER_IP: must be a positive number, got %q", v)
 		}
 		cfg.MaxConnsPerIP = n
 	}
+	return nil
+}
+
+func validate(cfg Config) error {
 	if cfg.MaxConnsPerIP <= 0 {
-		return Config{}, fmt.Errorf("max-conns-per-ip must be positive, got %d", cfg.MaxConnsPerIP)
+		return fmt.Errorf("max-conns-per-ip must be positive, got %d", cfg.MaxConnsPerIP)
 	}
 	if cfg.PulseInterval <= 0 {
-		return Config{}, fmt.Errorf("pulse interval must be positive, got %s", cfg.PulseInterval)
+		return fmt.Errorf("pulse interval must be positive, got %s", cfg.PulseInterval)
 	}
-	return cfg, nil
+	return nil
 }
