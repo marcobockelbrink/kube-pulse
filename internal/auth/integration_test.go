@@ -49,7 +49,9 @@ func TestSARAgainstRealCluster(t *testing.T) {
 	if _, err := cs.RbacV1().ClusterRoleBindings().Create(ctx, binding, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cs.RbacV1().ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{}) })
+	t.Cleanup(func() {
+		_ = cs.RbacV1().ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{})
+	})
 
 	a := NewSARAuthorizer(cs)
 	if err := a.Allowed(ctx, TokenIdentity{Issuer: "kc", Subject: "u-1", Groups: []string{"it-viewers"}}); err != nil {

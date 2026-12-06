@@ -10,6 +10,7 @@ import (
 	"net"
 	"time"
 
+	"golang.org/x/net/netutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -87,7 +88,9 @@ type Security struct {
 // Limits of the gRPC server (see design doc).
 const (
 	maxRecvMsgSize       = 4 << 10
+	maxHeaderListSize    = 16 << 10 // tokens are a few KiB; 16 KiB is ample
 	maxConcurrentStreams = 16
+	maxConnections       = 256 // concurrent TCP connections (pre-auth DoS)
 	connectionTimeout    = 10 * time.Second
 )
 
@@ -109,6 +112,7 @@ func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) err
 		grpc.UnaryInterceptor(sec.unaryInterceptor),
 		grpc.StreamInterceptor(sec.streamInterceptor),
 		grpc.MaxRecvMsgSize(maxRecvMsgSize),
+		grpc.MaxHeaderListSize(maxHeaderListSize),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
 		grpc.ConnectionTimeout(connectionTimeout),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 30 * time.Second, PermitWithoutStream: false}),
@@ -124,6 +128,7 @@ func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) err
 		<-ctx.Done()
 		grpcServer.GracefulStop()
 	}()
+	lis = netutil.LimitListener(lis, maxConnections)
 	// A stop we triggered ourselves (ctx cancelled, possibly before Serve got
 	// going, which yields grpc.ErrServerStopped) is a clean shutdown.
 	if err := grpcServer.Serve(lis); err != nil && ctx.Err() == nil && !errors.Is(err, grpc.ErrServerStopped) {

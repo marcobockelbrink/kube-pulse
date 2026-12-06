@@ -125,6 +125,21 @@ func (p *PKI) ForeignClientCert(t *testing.T, issuer, sub string) tls.Certificat
 	return p.clientCert(t, p.foreignCA, DeviceURIs(issuer, sub)...)
 }
 
+// ClientCertNoEKU issues a client CA certificate for (issuer, sub) without
+// any extended key usage (Go would accept it as "any usage").
+func (p *PKI) ClientCertNoEKU(t *testing.T, issuer, sub string) tls.Certificate {
+	t.Helper()
+	pair, _, _ := p.clientCA.issue(t, &x509.Certificate{Subject: pkix.Name{CommonName: "device"}, URIs: DeviceURIs(issuer, sub)})
+	return pair
+}
+
+// RotateClientCA replaces the client CA: certificates issued afterwards come
+// from the new CA, ClientCA() returns the new CA only.
+func (p *PKI) RotateClientCA(t *testing.T) {
+	t.Helper()
+	p.clientCA = newCA(t, "rotated client CA")
+}
+
 // ClientCertWithURIs issues a client CA certificate with arbitrary URI SANs.
 func (p *PKI) ClientCertWithURIs(t *testing.T, uris ...*url.URL) tls.Certificate {
 	t.Helper()

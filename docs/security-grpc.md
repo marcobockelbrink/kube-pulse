@@ -4,8 +4,8 @@ Stand: 2026-12-06 · Design: `docs/superpowers/specs/2026-12-06-grpc-security-de
 
 Jeder Aufruf der `PulseService`-API muss vier Prüfungen bestehen, in dieser Reihenfolge:
 
-1. **mTLS:** TLS 1.3. Das Gerät zeigt ein Zertifikat der **Client-CA** vor. Ohne gültiges Zertifikat bricht schon der Handshake ab.
-2. **OIDC-Token:** `authorization: Bearer <token>` von einem konfigurierten Issuer (Keycloak oder Zitadel). Geprüft werden Signatur (RS256/ES256), Issuer, Audience, Ablauf und `nbf`.
+1. **mTLS:** TLS 1.3. Das Gerät zeigt ein Zertifikat der **Client-CA** vor, ausgestellt für `clientAuth`. Ohne gültiges Zertifikat bricht schon der Handshake ab. Die Gültigkeit wird zusätzlich bei jedem Aufruf geprüft, weil Verbindungen länger leben können als das Zertifikat.
+2. **OIDC-Token:** `authorization: Bearer <token>` von einem konfigurierten Issuer (Keycloak oder Zitadel). Geprüft werden Signatur (RS256/ES256), Issuer, Audience, Ablauf und `nbf`. Hat das Token mehrere Audiences, muss `azp` die kube-pulse-Client-ID sein (Tokens anderer Apps werden abgelehnt).
 3. **Bindung:** Die Person im Zertifikat (`kubepulse://<issuer>/<sub>`) muss die Person im Token sein.
 4. **RBAC:** Per `SubjectAccessReview` braucht die Person `get` auf `pulses.kubepulse.io`.
 
@@ -47,12 +47,12 @@ hack/sign-client-csr.sh device.csr keycloak <sub-der-person> client-ca.crt clien
 
 Beispiel: `deploy/examples/issuers.yaml` → `/etc/kube-pulse/oidc/issuers.yaml`.
 
-- **Keycloak:** Client `kube-pulse` (public, PKCE) anlegen. Einen Audience-Mapper anlegen, damit `kube-pulse` im `aud` steht, und einen Group-Mapper (`groups`, ohne vollen Pfad).
+- **Keycloak:** Client `kube-pulse` (public, PKCE) anlegen. Einen Audience-Mapper anlegen, damit `kube-pulse` im `aud` steht, und einen Group-Mapper (`groups`) **mit vollem Pfad** („Full group path“ an). Der Agent übernimmt Gruppen unverändert (`/kube-pulse-viewers`). So kann eine gleichnamige Untergruppe (`/team-x/kube-pulse-viewers`) keine Rechte erben.
 - **Zitadel:** Im Projekt eine Native App anlegen. „Assert Roles on Authentication“ einschalten. `audience` ist die Projekt- bzw. Client-ID, `groupsClaim` ist `urn:zitadel:iam:org:project:roles`.
 
 ### 5. RBAC
 
-Beispiel: `deploy/examples/rbac.yaml`. Der Agent darf nur lesen und `subjectaccessreviews` anlegen. App-Nutzer bekommen `kube-pulse-viewer`, z. B. über die Gruppe `keycloak:kube-pulse-viewers`. Das gibt **keine** echten Leserechte im Cluster.
+Beispiel: `deploy/examples/rbac.yaml`. Der Agent darf nur lesen und `subjectaccessreviews` anlegen. App-Nutzer bekommen `kube-pulse-viewer`, z. B. über die Gruppe `keycloak:/kube-pulse-viewers` (Keycloak, voller Pfad) bzw. `zitadel:kube-pulse-viewers` (Zitadel-Projektrolle). Das gibt **keine** echten Leserechte im Cluster.
 
 ## Lokale Entwicklung
 
@@ -67,8 +67,8 @@ Gegen Test-Cluster immer mit eigener kubeconfig bzw. ausdrücklichem Kontext arb
 
 ## Audit-Log
 
-Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`). Tokens und Claims werden nie geloggt.
+Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`). Bei Ablehnungen kommen `reason` (nur im Log, nie an den Client) sowie `cert_issuer`/`cert_sub` aus dem Gerätezertifikat dazu. Tokens und Claims werden nie geloggt.
 
 ## Grenzen
 
-Nachricht max. 4 KiB, 16 Streams je Verbindung, Keepalive frühestens alle 30 s, Verbindung max. 1 h (+5 min Übergang), Handshake max. 10 s. Discovery eines ausgefallenen Issuers höchstens alle 30 s, JWKS-Neuladen höchstens alle 30 s.
+Nachricht max. 4 KiB, Header max. 16 KiB, max. 256 gleichzeitige Verbindungen, 16 Streams je Verbindung, Keepalive frühestens alle 30 s, Verbindung max. 1 h (+5 min Übergang), Handshake max. 10 s. Rate-Limit: 10 Fehlversuche je Gerätezertifikat (Fingerprint) pro Minute, auch bei parallelen Aufrufen. Discovery eines ausgefallenen Issuers höchstens alle 30 s, JWKS-Neuladen höchstens alle 30 s.

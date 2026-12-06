@@ -4,7 +4,7 @@ issuers:
   - name: keycloak
     url: https://sso.example.org/realms/ops        # Realm-URL, https Pflicht
     audience: kube-pulse                            # Client-ID; muss im "aud" des Tokens stehen
-    groupsClaim: groups                             # Group-Mapper im Client (ohne vollen Pfad)
+    groupsClaim: groups                             # Group-Mapper im Client, "Full group path" an
   - name: zitadel
     url: https://zitadel.example.org
     audience: "123456789012345678"                  # Projekt-/Client-ID aus Zitadel

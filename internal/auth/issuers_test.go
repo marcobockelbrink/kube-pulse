@@ -43,6 +43,10 @@ func TestLoadIssuersRejects(t *testing.T) {
 		"no audience":   "issuers:\n  - {name: a, url: https://a}\n",
 		"no name":       "issuers:\n  - {url: https://a, audience: x}\n",
 		"name with sep": "issuers:\n  - {name: \"a:b\", url: https://a, audience: x}\n",
+		"name newline":  "issuers:\n  - {name: \"kc\\nx\", url: https://a, audience: x}\n",
+		"name comma":    "issuers:\n  - {name: \"kc,DNS:x\", url: https://a, audience: x}\n",
+		"name upper":    "issuers:\n  - {name: KC, url: https://a, audience: x}\n",
+		"duplicate url": "issuers:\n  - {name: a, url: https://a, audience: x}\n  - {name: b, url: https://a, audience: y}\n",
 		"not yaml":      "{{{",
 	}
 	for name, content := range cases {

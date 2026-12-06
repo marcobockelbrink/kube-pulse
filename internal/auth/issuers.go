@@ -3,6 +3,7 @@ package auth
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -21,6 +22,10 @@ type IssuerConfig struct {
 	GroupsClaim string `json:"groupsClaim"`
 }
 
+// validIssuerName is a strict allowlist: the name ends up in certificate
+// SANs, RBAC user/group names and log lines.
+var validIssuerName = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,61}[a-z0-9])?$`)
+
 type issuersFile struct {
 	Issuers []IssuerConfig `json:"issuers"`
 }
@@ -38,14 +43,16 @@ func LoadIssuers(path string) ([]IssuerConfig, error) {
 	if len(f.Issuers) == 0 {
 		return nil, fmt.Errorf("OIDC issuers %s: no issuer configured", path)
 	}
-	seen := map[string]bool{}
+	seen, seenURL := map[string]bool{}, map[string]bool{}
 	for i := range f.Issuers {
 		c := &f.Issuers[i]
 		switch {
-		case c.Name == "" || strings.ContainsAny(c.Name, ":/ "):
-			return nil, fmt.Errorf("OIDC issuer #%d: name must be set and must not contain ':', '/' or spaces", i+1)
+		case !validIssuerName.MatchString(c.Name):
+			return nil, fmt.Errorf("OIDC issuer #%d: name must match %s", i+1, validIssuerName)
 		case seen[c.Name]:
 			return nil, fmt.Errorf("OIDC issuer %q: duplicate name", c.Name)
+		case seenURL[c.URL]:
+			return nil, fmt.Errorf("OIDC issuer %q: duplicate url", c.Name)
 		case !strings.HasPrefix(c.URL, "https://"):
 			return nil, fmt.Errorf("OIDC issuer %q: url must start with https://", c.Name)
 		case c.Audience == "":
@@ -54,7 +61,7 @@ func LoadIssuers(path string) ([]IssuerConfig, error) {
 		if c.GroupsClaim == "" {
 			c.GroupsClaim = "groups"
 		}
-		seen[c.Name] = true
+		seen[c.Name], seenURL[c.URL] = true, true
 	}
 	return f.Issuers, nil
 }

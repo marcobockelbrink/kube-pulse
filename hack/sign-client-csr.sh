@@ -16,7 +16,10 @@ if [ $# -lt 5 ]; then
 fi
 csr=$1 issuer=$2 sub=$3 ca_crt=$4 ca_key=$5 out=${6:-device.crt}
 
-case "$issuer" in *[:/\ ]*|"") echo "issuer-name darf ':', '/' oder Leerzeichen nicht enthalten" >&2; exit 2;; esac
+# gleiche Allowlist wie im Agenten (internal/auth/issuers.go)
+if ! [[ "$issuer" =~ ^[a-z0-9]([a-z0-9._-]{0,61}[a-z0-9])?$ ]]; then
+  echo "issuer-name ungültig (erlaubt: a-z 0-9 . _ -)" >&2; exit 2
+fi
 [ -n "$sub" ] || { echo "sub fehlt" >&2; exit 2; }
 
 # Schlüsseltyp der CSR prüfen: nur EC P-256

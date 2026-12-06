@@ -97,8 +97,15 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 	if err := tok.Claims(&claims); err != nil {
 		return TokenIdentity{}, ErrUnauthenticated
 	}
-	if nbf, ok := claims["nbf"].(float64); ok && time.Unix(int64(nbf), 0).After(time.Now().Add(30*time.Second)) {
-		return TokenIdentity{}, ErrUnauthenticated
+	if nbf, ok := claims["nbf"].(float64); ok && time.Unix(int64(nbf), 0).After(v.now().Add(30*time.Second)) {
+		return TokenIdentity{}, fmt.Errorf("%w: token not yet valid", ErrUnauthenticated)
+	}
+	// A token with several audiences must have been issued to kube-pulse
+	// (azp), not to another app that merely lists us as an audience.
+	if auds, ok := claims["aud"].([]any); ok && len(auds) > 1 {
+		if azp, _ := claims["azp"].(string); azp != is.cfg.Audience {
+			return TokenIdentity{}, fmt.Errorf("%w: token issued to another client", ErrUnauthenticated)
+		}
 	}
 	username, _ := claims["preferred_username"].(string)
 	return TokenIdentity{
@@ -128,10 +135,17 @@ func (is *issuer) get(ctx context.Context, client *http.Client, now time.Time) (
 		is.lastFailure, is.lastErr = now, err
 		return nil, err
 	}
-	is.keys = newKeySet(providerJWKS(p), client, is.now)
+	jwks := providerJWKS(p)
+	if jwks == "" {
+		err := errors.New("discovery document has no jwks_uri")
+		is.lastFailure, is.lastErr = now, err
+		return nil, err
+	}
+	is.keys = newKeySet(jwks, client, is.now)
 	is.verifier = oidc.NewVerifier(is.cfg.URL, is.keys, &oidc.Config{
 		ClientID:             is.cfg.Audience,
 		SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},
+		Now:                  is.now,
 	})
 	return is.verifier, nil
 }
@@ -172,7 +186,7 @@ func groupsFrom(v any) []string {
 	case []any:
 		for _, x := range g {
 			if s, ok := x.(string); ok && s != "" {
-				out = append(out, strings.TrimPrefix(s, "/"))
+				out = append(out, s) // keep full group paths ("/team/x")
 			}
 		}
 	case map[string]any:

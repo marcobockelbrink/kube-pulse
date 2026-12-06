@@ -2,6 +2,8 @@ package auth
 
 import (
 	"crypto/x509"
+	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -18,6 +20,11 @@ type CertIdentity struct {
 func IdentityFromCert(cert *x509.Certificate) (CertIdentity, error) {
 	if cert == nil {
 		return CertIdentity{}, ErrPermissionDenied
+	}
+	// Must be issued explicitly for client authentication; Go's verifier
+	// would also accept a certificate without any EKU ("any usage").
+	if !slices.Contains(cert.ExtKeyUsage, x509.ExtKeyUsageClientAuth) {
+		return CertIdentity{}, fmt.Errorf("%w: certificate not issued for clientAuth", ErrPermissionDenied)
 	}
 	var found *CertIdentity
 	for _, u := range cert.URIs {
@@ -42,7 +49,7 @@ func IdentityFromCert(cert *x509.Certificate) (CertIdentity, error) {
 // Bind requires that certificate and token belong to the same person.
 func Bind(c CertIdentity, t TokenIdentity) error {
 	if c.Issuer != t.Issuer || c.Subject != t.Subject {
-		return ErrPermissionDenied
+		return fmt.Errorf("%w: certificate and token belong to different persons", ErrPermissionDenied)
 	}
 	return nil
 }
