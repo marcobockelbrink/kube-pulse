@@ -1,0 +1,177 @@
+package auth
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+)
+
+// TokenIdentity is the verified identity from an OIDC token.
+type TokenIdentity struct {
+	Issuer   string // issuer short name (IssuerConfig.Name)
+	Subject  string // immutable "sub" claim
+	Username string // preferred_username, audit only (mutable, never used for decisions)
+	Groups   []string
+	Expiry   time.Time
+}
+
+// Verifier verifies OIDC tokens of several issuers. Discovery runs lazily
+// and is retried on failure, so an unreachable issuer never blocks startup
+// or the other issuers.
+type Verifier struct {
+	client  *http.Client
+	issuers map[string]*issuer // keyed by issuer URL
+	now     func() time.Time
+}
+
+type issuer struct {
+	cfg IssuerConfig
+
+	mu          sync.Mutex
+	verifier    *oidc.IDTokenVerifier
+	lastFailure time.Time // last failed discovery
+	lastErr     error
+}
+
+// discoveryBackoff limits discovery attempts for an unreachable issuer.
+const discoveryBackoff = 30 * time.Second
+
+// NewVerifier creates a verifier for the given issuers. httpClient is used for
+// discovery and JWKS (nil = http.DefaultClient).
+func NewVerifier(_ context.Context, issuers []IssuerConfig, httpClient *http.Client) *Verifier {
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	v := &Verifier{client: httpClient, issuers: map[string]*issuer{}, now: time.Now}
+	for _, c := range issuers {
+		v.issuers[c.URL] = &issuer{cfg: c}
+	}
+	return v
+}
+
+// Verify checks signature, issuer, audience, expiry and not-before of rawToken.
+func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, error) {
+	iss, err := unverifiedIssuer(rawToken)
+	if err != nil {
+		return TokenIdentity{}, ErrUnauthenticated
+	}
+	is, ok := v.issuers[iss]
+	if !ok {
+		return TokenIdentity{}, ErrUnauthenticated
+	}
+	ctx = oidc.ClientContext(ctx, v.client)
+	verifier, err := is.get(ctx, v.client, v.now())
+	if err != nil {
+		return TokenIdentity{}, fmt.Errorf("%w: discovery of %s: %v", ErrUnavailable, is.cfg.Name, err)
+	}
+	tok, err := verifier.Verify(ctx, rawToken)
+	if err != nil {
+		// go-oidc reports JWKS fetch problems as "fetching keys ..."; that is an
+		// outage of the issuer, not a bad token.
+		if strings.Contains(err.Error(), "fetching keys") {
+			return TokenIdentity{}, fmt.Errorf("%w: keys of %s: %v", ErrUnavailable, is.cfg.Name, err)
+		}
+		return TokenIdentity{}, ErrUnauthenticated
+	}
+	if tok.Subject == "" {
+		return TokenIdentity{}, ErrUnauthenticated
+	}
+	var claims map[string]any
+	if err := tok.Claims(&claims); err != nil {
+		return TokenIdentity{}, ErrUnauthenticated
+	}
+	if nbf, ok := claims["nbf"].(float64); ok && time.Unix(int64(nbf), 0).After(time.Now().Add(30*time.Second)) {
+		return TokenIdentity{}, ErrUnauthenticated
+	}
+	username, _ := claims["preferred_username"].(string)
+	return TokenIdentity{
+		Issuer:   is.cfg.Name,
+		Subject:  tok.Subject,
+		Username: username,
+		Groups:   groupsFrom(claims[is.cfg.GroupsClaim]),
+		Expiry:   tok.Expiry,
+	}, nil
+}
+
+func (is *issuer) get(ctx context.Context, client *http.Client, now time.Time) (*oidc.IDTokenVerifier, error) {
+	is.mu.Lock()
+	defer is.mu.Unlock()
+	if is.verifier != nil {
+		return is.verifier, nil
+	}
+	if !is.lastFailure.IsZero() && now.Sub(is.lastFailure) < discoveryBackoff {
+		return nil, is.lastErr
+	}
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	p, err := oidc.NewProvider(dctx, is.cfg.URL)
+	if err != nil {
+		is.lastFailure, is.lastErr = now, err
+		return nil, err
+	}
+	// The provider's key set must outlive this request; use a background
+	// context that still carries the HTTP client.
+	keysCtx := oidc.ClientContext(context.Background(), client)
+	keys := oidc.NewRemoteKeySet(keysCtx, providerJWKS(p))
+	is.verifier = oidc.NewVerifier(is.cfg.URL, keys, &oidc.Config{
+		ClientID:             is.cfg.Audience,
+		SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},
+	})
+	return is.verifier, nil
+}
+
+func providerJWKS(p *oidc.Provider) string {
+	var meta struct {
+		JWKSURI string `json:"jwks_uri"`
+	}
+	_ = p.Claims(&meta)
+	return meta.JWKSURI
+}
+
+// unverifiedIssuer reads "iss" from the payload only to select the verifier.
+// It is verified afterwards by go-oidc.
+func unverifiedIssuer(raw string) (string, error) {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return "", fmt.Errorf("not a JWS")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", err
+	}
+	var c struct {
+		Iss string `json:"iss"`
+	}
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return "", err
+	}
+	return c.Iss, nil
+}
+
+// groupsFrom accepts a list of strings (Keycloak "groups") or a map whose keys
+// are role names (Zitadel project roles).
+func groupsFrom(v any) []string {
+	var out []string
+	switch g := v.(type) {
+	case []any:
+		for _, x := range g {
+			if s, ok := x.(string); ok && s != "" {
+				out = append(out, strings.TrimPrefix(s, "/"))
+			}
+		}
+	case map[string]any:
+		for k := range g {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+	}
+	return out
+}

@@ -1,0 +1,155 @@
+package auth
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"testing"
+	"time"
+
+	jose "github.com/go-jose/go-jose/v4"
+
+	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
+)
+
+func newTestVerifier(t *testing.T, providers map[string]*authtest.Provider, groupsClaim string) *Verifier {
+	t.Helper()
+	var cfgs []IssuerConfig
+	var client = providers[firstKey(providers)].Client()
+	for name, p := range providers {
+		cfgs = append(cfgs, IssuerConfig{Name: name, URL: p.URL(), Audience: "kube-pulse", GroupsClaim: groupsClaim})
+	}
+	return NewVerifier(context.Background(), cfgs, client)
+}
+
+func firstKey(m map[string]*authtest.Provider) string {
+	for k := range m {
+		return k
+	}
+	return ""
+}
+
+func TestVerifyValidToken(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	tok := p.Token(t, map[string]any{"sub": "u-1", "aud": "kube-pulse", "preferred_username": "marco", "groups": []string{"kube-pulse-viewers"}})
+
+	id, err := v.Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if id.Issuer != "kc" || id.Subject != "u-1" || id.Username != "marco" ||
+		len(id.Groups) != 1 || id.Groups[0] != "kube-pulse-viewers" || id.Expiry.IsZero() {
+		t.Errorf("unexpected identity: %+v", id)
+	}
+}
+
+func TestVerifyRejects(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	foreign, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	now := time.Now()
+	cases := map[string]string{
+		"wrong audience": p.Token(t, map[string]any{"sub": "u", "aud": "other"}),
+		"unknown issuer": p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse", "iss": "https://evil.example"}),
+		"expired":        p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse", "exp": now.Add(-time.Minute).Unix()}),
+		"not yet valid":  p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse", "nbf": now.Add(time.Hour).Unix()}),
+		"foreign key": p.TokenWithKey(t, jose.SigningKey{Algorithm: jose.ES256, Key: foreign},
+			map[string]any{"iss": p.URL(), "sub": "u", "aud": "kube-pulse", "exp": now.Add(time.Hour).Unix()}),
+		"no sub":    p.Token(t, map[string]any{"aud": "kube-pulse"}),
+		"not a jwt": "hello",
+		"empty":     "",
+	}
+	for name, tok := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := v.Verify(context.Background(), tok); !errors.Is(err, ErrUnauthenticated) {
+				t.Fatalf("expected ErrUnauthenticated, got %v", err)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsWrongAlgorithms(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	claims := map[string]any{"iss": p.URL(), "sub": "u", "aud": "kube-pulse", "exp": time.Now().Add(time.Hour).Unix()}
+
+	hs := p.TokenWithKey(t, jose.SigningKey{Algorithm: jose.HS256, Key: []byte("0123456789abcdef0123456789abcdef")}, claims)
+	enc := base64.RawURLEncoding
+	none := enc.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." +
+		enc.EncodeToString([]byte(`{"iss":"`+p.URL()+`","sub":"u","aud":"kube-pulse","exp":9999999999}`)) + "."
+
+	for name, tok := range map[string]string{"HS256": hs, "none": none} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := v.Verify(context.Background(), tok); !errors.Is(err, ErrUnauthenticated) {
+				t.Fatalf("expected ErrUnauthenticated, got %v", err)
+			}
+		})
+	}
+}
+
+func TestVerifyZitadelRoleMap(t *testing.T) {
+	p := authtest.NewProvider(t)
+	claim := "urn:zitadel:iam:org:project:roles"
+	v := newTestVerifier(t, map[string]*authtest.Provider{"zitadel": p}, claim)
+	tok := p.Token(t, map[string]any{"sub": "u-2", "aud": []string{"kube-pulse", "other"},
+		claim: map[string]any{"kube-pulse-viewers": map[string]any{"org1": "example.org"}}})
+
+	id, err := v.Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if len(id.Groups) != 1 || id.Groups[0] != "kube-pulse-viewers" {
+		t.Errorf("unexpected groups: %v", id.Groups)
+	}
+}
+
+func TestVerifyIssuerDiscoveryUnavailable(t *testing.T) {
+	up := authtest.NewProvider(t)
+	down := authtest.NewProvider(t)
+	cfgs := []IssuerConfig{
+		{Name: "up", URL: up.URL(), Audience: "kube-pulse", GroupsClaim: "groups"},
+		{Name: "down", URL: down.URL(), Audience: "kube-pulse", GroupsClaim: "groups"},
+	}
+	downToken := down.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})
+	down.Stop()
+	// both httptest servers share the same test CA, so one client trusts both
+	v := NewVerifier(context.Background(), cfgs, up.Client())
+
+	if _, err := v.Verify(context.Background(), downToken); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("expected ErrUnavailable for unreachable issuer, got %v", err)
+	}
+	if _, err := v.Verify(context.Background(), up.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})); err != nil {
+		t.Fatalf("reachable issuer must keep working: %v", err)
+	}
+}
+
+// Verhalten: Ist ein Issuer ausgefallen, löst nicht jeder Aufruf eine neue
+// Discovery aus (Schutz des IdP und des Agenten); nach der Sperrzeit wird
+// erneut versucht.
+func TestVerifyDiscoveryBackoff(t *testing.T) {
+	p := authtest.NewProvider(t)
+	p.SetFailing(true)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	now := time.Now()
+	v.now = func() time.Time { return now }
+	tok := p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})
+
+	for i := 0; i < 5; i++ {
+		if _, err := v.Verify(context.Background(), tok); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("call %d: expected ErrUnavailable, got %v", i, err)
+		}
+	}
+	if n := p.DiscoveryRequests(); n != 1 {
+		t.Fatalf("expected 1 discovery request within the backoff window, got %d", n)
+	}
+
+	p.SetFailing(false)
+	now = now.Add(31 * time.Second)
+	if _, err := v.Verify(context.Background(), tok); err != nil {
+		t.Fatalf("after backoff the issuer must be tried again: %v", err)
+	}
+}
