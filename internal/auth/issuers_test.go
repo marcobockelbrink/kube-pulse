@@ -1,0 +1,58 @@
+package auth
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "issuers.yaml")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLoadIssuersValid(t *testing.T) {
+	p := writeFile(t, `issuers:
+  - name: keycloak
+    url: https://sso.example.org/realms/ops
+    audience: kube-pulse
+  - name: zitadel
+    url: https://zitadel.example.org
+    audience: "123@kube-pulse"
+    groupsClaim: "urn:zitadel:iam:org:project:roles"
+`)
+	got, err := LoadIssuers(p)
+	if err != nil {
+		t.Fatalf("LoadIssuers: %v", err)
+	}
+	if len(got) != 2 || got[0].Name != "keycloak" || got[0].GroupsClaim != "groups" ||
+		got[1].GroupsClaim != "urn:zitadel:iam:org:project:roles" || got[1].Audience != "123@kube-pulse" {
+		t.Errorf("unexpected issuers: %+v", got)
+	}
+}
+
+func TestLoadIssuersRejects(t *testing.T) {
+	cases := map[string]string{
+		"empty":         "issuers: []\n",
+		"duplicate":     "issuers:\n  - {name: a, url: https://a, audience: x}\n  - {name: a, url: https://b, audience: x}\n",
+		"plain http":    "issuers:\n  - {name: a, url: http://a, audience: x}\n",
+		"no audience":   "issuers:\n  - {name: a, url: https://a}\n",
+		"no name":       "issuers:\n  - {url: https://a, audience: x}\n",
+		"name with sep": "issuers:\n  - {name: \"a:b\", url: https://a, audience: x}\n",
+		"not yaml":      "{{{",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadIssuers(writeFile(t, content)); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+	if _, err := LoadIssuers(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+		t.Fatal("expected error for missing file")
+	}
+}
