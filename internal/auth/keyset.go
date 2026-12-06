@@ -38,7 +38,7 @@ func newKeySet(url string, client *http.Client, now func() time.Time) *keySet {
 }
 
 // VerifySignature implements oidc.KeySet.
-func (k *keySet) VerifySignature(ctx context.Context, raw string) ([]byte, error) {
+func (k *keySet) VerifySignature(_ context.Context, raw string) ([]byte, error) {
 	jws, err := jose.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256})
 	if err != nil {
 		return nil, fmt.Errorf("malformed jwt: %w", err)
@@ -48,7 +48,7 @@ func (k *keySet) VerifySignature(ctx context.Context, raw string) ([]byte, error
 	}
 	kid := jws.Signatures[0].Header.KeyID
 
-	keys, err := k.keysFor(ctx, kid)
+	keys, err := k.keysFor(kid)
 	if err != nil {
 		return nil, err
 	}
@@ -65,12 +65,12 @@ func (k *keySet) VerifySignature(ctx context.Context, raw string) ([]byte, error
 
 // keysFor returns the cached keys, refreshing them (rate limited) if the kid
 // is unknown or nothing is cached yet.
-func (k *keySet) keysFor(ctx context.Context, kid string) ([]jose.JSONWebKey, error) {
+func (k *keySet) keysFor(kid string) ([]jose.JSONWebKey, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.lastRefresh.IsZero() || (!hasKID(k.keys, kid) && k.now().Sub(k.lastRefresh) >= keysRefreshInterval) {
 		k.lastRefresh = k.now()
-		keys, err := k.fetch(ctx)
+		keys, err := k.fetch()
 		if err != nil {
 			k.lastErr = err
 		} else {
@@ -92,8 +92,10 @@ func hasKID(keys []jose.JSONWebKey, kid string) bool {
 	return false
 }
 
-func (k *keySet) fetch(ctx context.Context) ([]jose.JSONWebKey, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+// fetch uses its own context: a caller that cancels its request must not
+// turn the shared key cache into a 30 s outage for everyone.
+func (k *keySet) fetch() ([]jose.JSONWebKey, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.url, nil)
 	if err != nil {

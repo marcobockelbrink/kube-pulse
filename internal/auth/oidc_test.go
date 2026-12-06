@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	jose "github.com/go-jose/go-jose/v4"
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
@@ -188,5 +189,26 @@ func TestVerifyJWKSUnavailable(t *testing.T) {
 	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
 	if _, err := v.Verify(context.Background(), p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("expected ErrUnavailable, got %v", err)
+	}
+}
+
+// Verhalten: Bricht ein Client seine Anfrage während des Schlüsselabrufs ab,
+// darf das die Prüfung für alle anderen nicht 30 s lang blockieren.
+func TestVerifyCancelledRequestDoesNotPoisonKeys(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	tok := p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})
+	// discovery first, so the cancelled call reaches the key fetch
+	is := v.issuers[p.URL()]
+	if _, err := is.get(oidc.ClientContext(context.Background(), v.client), v.client, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = v.Verify(cancelled, tok)
+
+	if _, err := v.Verify(context.Background(), tok); err != nil {
+		t.Fatalf("a cancelled request must not block later verifications: %v", err)
 	}
 }
