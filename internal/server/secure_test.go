@@ -445,3 +445,26 @@ func TestShutdownWithOpenStream(t *testing.T) {
 		t.Fatalf("shutdown took %s", time.Since(start))
 	}
 }
+
+// Verhalten: Geräte-Zertifikate müssen über eine Zwischen-CA ausgestellt sein;
+// direkt von der Root-CA signierte werden im Handshake abgelehnt.
+func TestDirectRootSignedDeviceCertRejected(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCertFromRoot(t, "kc", "alice")
+	_, err := e.client(t, &c).GetPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.GetPulseRequest{})
+	if err == nil {
+		t.Fatal("certificate signed directly by the root must be rejected")
+	}
+}
+
+// Verhalten: Die Zwischen-CA darf nur Identitäten der konfigurierten Issuer
+// ausstellen (Name-Constraints); ein Zertifikat für einen fremden Issuer-Namen
+// scheitert schon im Handshake.
+func TestNameConstraintsRejectForeignIssuer(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCert(t, "evil", "alice")
+	_, err := e.client(t, &c).GetPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.GetPulseRequest{})
+	if err == nil || code(err) != codes.Unavailable {
+		t.Fatalf("certificate outside the name constraints must fail the handshake, got %v", err)
+	}
+}

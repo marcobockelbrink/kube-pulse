@@ -17,10 +17,41 @@ import (
 	"time"
 )
 
-// PKI holds a server CA and a separate client CA for tests.
+// PKI holds a server CA and a separate client PKI for tests: a client root
+// CA (trusted by the server) and an intermediate enrollment CA below it that
+// issues device certificates.
 type PKI struct {
 	serverCA, clientCA, foreignCA *ca
+	intermediate                  *ca
 	serverCertPEM, serverKeyPEM   []byte
+}
+
+// PermittedIssuers are the issuer names the test intermediate may issue for.
+var PermittedIssuers = []string{"kc", "zitadel", "keycloak", "dev"}
+
+// newIntermediate creates an enrollment CA below parent (pathlen 0,
+// clientAuth only, URI name constraints on the issuer names).
+func newIntermediate(t *testing.T, parent *ca, permitted []string) *ca {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{
+		SerialNumber:          nextSerial(),
+		Subject:               pkix.Name{CommonName: "test enrollment CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		MaxPathLenZero:        true,
+		KeyUsage:              x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		PermittedURIDomains:   permitted,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent.cert, &key.PublicKey, parent.key)
+	if err != nil {
+		t.Fatalf("create intermediate: %v", err)
+	}
+	cert, _ := x509.ParseCertificate(der)
+	return &ca{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 }
 
 type ca struct {
@@ -83,7 +114,8 @@ func (c *ca) issue(t *testing.T, tmpl *x509.Certificate) (tls.Certificate, []byt
 // and an unrelated "foreign" CA.
 func NewPKI(t *testing.T) *PKI {
 	t.Helper()
-	p := &PKI{serverCA: newCA(t, "test server CA"), clientCA: newCA(t, "test client CA"), foreignCA: newCA(t, "foreign CA")}
+	p := &PKI{serverCA: newCA(t, "test server CA"), clientCA: newCA(t, "test client root CA"), foreignCA: newCA(t, "foreign CA")}
+	p.intermediate = newIntermediate(t, p.clientCA, PermittedIssuers)
 	p.serverCertPEM, p.serverKeyPEM = p.NewServerCert(t)
 	return p
 }
@@ -110,13 +142,47 @@ func (p *PKI) ServerCAPool() *x509.CertPool {
 	return pool
 }
 
-// ClientCA returns the client CA certificate (PEM).
+// ClientCA returns the client root CA certificate (PEM).
 func (p *PKI) ClientCA() []byte { return p.clientCA.pem }
 
-// ClientCert issues a device certificate for (issuer, sub) from the client CA.
+// ClientRoot returns the client root CA certificate.
+func (p *PKI) ClientRoot() *x509.Certificate { return p.clientCA.cert }
+
+// IntermediateCA returns the enrollment CA certificate and key.
+func (p *PKI) IntermediateCA() (*x509.Certificate, *ecdsa.PrivateKey) {
+	return p.intermediate.cert, p.intermediate.key
+}
+
+// NewIntermediate issues another enrollment CA below the client root with
+// custom validity (for expiry tests).
+func (p *PKI) NewIntermediate(t *testing.T, notBefore, notAfter time.Time) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	c := newIntermediate(t, p.clientCA, PermittedIssuers)
+	tmpl := *c.cert
+	tmpl.NotBefore, tmpl.NotAfter, tmpl.SerialNumber = notBefore, notAfter, nextSerial()
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, p.clientCA.cert, &c.key.PublicKey, p.clientCA.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _ := x509.ParseCertificate(der)
+	return cert, c.key
+}
+
+// ClientCert issues a device certificate for (issuer, sub) via the
+// intermediate CA; the returned chain contains leaf and intermediate.
 func (p *PKI) ClientCert(t *testing.T, issuer, sub string) tls.Certificate {
 	t.Helper()
-	return p.clientCert(t, p.clientCA, DeviceURIs(issuer, sub)...)
+	return p.clientCert(t, p.intermediate, DeviceURIs(issuer, sub)...)
+}
+
+// ClientCertFromRoot issues a device certificate directly from the root.
+func (p *PKI) ClientCertFromRoot(t *testing.T, issuer, sub string) tls.Certificate {
+	t.Helper()
+	pair, _, _ := p.clientCA.issue(t, &x509.Certificate{
+		Subject: pkix.Name{CommonName: "device"}, URIs: DeviceURIs(issuer, sub),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	})
+	return pair
 }
 
 // ForeignClientCert issues a device certificate from an untrusted CA.
@@ -129,7 +195,8 @@ func (p *PKI) ForeignClientCert(t *testing.T, issuer, sub string) tls.Certificat
 // any extended key usage (Go would accept it as "any usage").
 func (p *PKI) ClientCertNoEKU(t *testing.T, issuer, sub string) tls.Certificate {
 	t.Helper()
-	pair, _, _ := p.clientCA.issue(t, &x509.Certificate{Subject: pkix.Name{CommonName: "device"}, URIs: DeviceURIs(issuer, sub)})
+	pair, _, _ := p.intermediate.issue(t, &x509.Certificate{Subject: pkix.Name{CommonName: "device"}, URIs: DeviceURIs(issuer, sub)})
+	pair.Certificate = append(pair.Certificate, p.intermediate.cert.Raw)
 	return pair
 }
 
@@ -137,21 +204,27 @@ func (p *PKI) ClientCertNoEKU(t *testing.T, issuer, sub string) tls.Certificate 
 // from the new CA, ClientCA() returns the new CA only.
 func (p *PKI) RotateClientCA(t *testing.T) {
 	t.Helper()
-	p.clientCA = newCA(t, "rotated client CA")
+	p.clientCA = newCA(t, "rotated client root CA")
+	p.intermediate = newIntermediate(t, p.clientCA, PermittedIssuers)
 }
 
 // ClientCertWithURIs issues a client CA certificate with arbitrary URI SANs.
 func (p *PKI) ClientCertWithURIs(t *testing.T, uris ...*url.URL) tls.Certificate {
 	t.Helper()
-	return p.clientCert(t, p.clientCA, uris...)
+	return p.clientCert(t, p.intermediate, uris...)
 }
 
+// clientCert issues a leaf from c; if c is an intermediate, the chain
+// includes it so that servers trusting only the root can verify it.
 func (p *PKI) clientCert(t *testing.T, c *ca, uris ...*url.URL) tls.Certificate {
 	pair, _, _ := c.issue(t, &x509.Certificate{
 		Subject:     pkix.Name{CommonName: "device"},
 		URIs:        uris,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	})
+	if c == p.intermediate {
+		pair.Certificate = append(pair.Certificate, c.cert.Raw)
+	}
 	return pair
 }
 
