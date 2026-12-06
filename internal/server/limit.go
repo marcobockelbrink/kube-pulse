@@ -31,7 +31,7 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		ip := remoteIP(c)
+		ip := limitKey(remoteIP(c))
 		if !l.acquire(ip) {
 			_ = c.Close()
 			continue
@@ -63,6 +63,19 @@ func (l *limitListener) release(ip string) {
 	}
 	l.mu.Unlock()
 	<-l.global
+}
+
+// limitKey groups addresses into the unit an attacker typically controls:
+// IPv4 per address, IPv6 per /64 prefix.
+func limitKey(addr string) string {
+	ip := net.ParseIP(addr)
+	if ip == nil {
+		return addr
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
 func remoteIP(c net.Conn) string {

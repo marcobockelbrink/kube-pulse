@@ -120,7 +120,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		auth.NewSARAuthorizer(a.clientset()),
 		nil,
 	)
-	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger}
+	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger, MaxConnsPerIP: a.cfg.MaxConnsPerIP}
 	go func() {
 		srv := server.New(a.store, a.cfg.PulseInterval)
 		if err := server.Serve(ctx, lis, srv, sec); err != nil {

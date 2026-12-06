@@ -55,3 +55,20 @@ func TestPerIPConnectionLimit(t *testing.T) {
 	}
 	_ = b.Close()
 }
+
+// Verhalten: IPv6-Adressen aus demselben /64 zählen als eine Quelle (ein
+// Angreifer hat meist ein ganzes /64); IPv4 zählt je Adresse.
+func TestLimitKeyGroupsIPv6By64(t *testing.T) {
+	if limitKey("2001:db8:1:2::1") != limitKey("2001:db8:1:2:ffff:ffff:ffff:ffff") {
+		t.Error("addresses of the same /64 must share one limit")
+	}
+	if limitKey("2001:db8:1:2::1") == limitKey("2001:db8:1:3::1") {
+		t.Error("different /64 prefixes must have separate limits")
+	}
+	if limitKey("192.0.2.1") == limitKey("192.0.2.2") {
+		t.Error("IPv4 addresses are limited individually")
+	}
+	if limitKey("::ffff:192.0.2.1") != limitKey("192.0.2.1") {
+		t.Error("IPv4-mapped IPv6 must count as the IPv4 address")
+	}
+}
