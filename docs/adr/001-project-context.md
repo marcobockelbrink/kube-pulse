@@ -11,7 +11,18 @@ Datum: 2026-12-05
 
 ## HA-Design
 
-- Leader Election im Agent, `replicaCount` > 1; nur der Leader sammelt aktiv den Puls
+- ~~Leader Election im Agent, nur der Leader sammelt aktiv den Puls~~
+- **Geändert 2026-12-06 (Marco):** Die App ist rein lesendes Monitoring. Der Agent
+  tut nichts, was nur einmal passieren darf. Deshalb **keine Leader Election**:
+  Jede Replika (`replicaCount` > 1) sammelt selbst in ihren eigenen Store und
+  bedient gRPC daraus. Vorher antworteten Follower immer `Unavailable`, weil der
+  Store prozesslokal ist. Nebeneffekt: Der Agent braucht keine Schreibrechte
+  (keine Leases), RBAC nur `get/list/watch`.
+- Abwägung: Jede Replika listet Pods und Nodes selbst, bei 3 Replikas also 3× die
+  Last auf dem API-Server (gemildert durch einen späteren Informer-Cache). Hinter
+  einem Service können aufeinanderfolgende Antworten von verschiedenen Replikas
+  kommen und sich leicht unterscheiden (Zeitstempel/Zählung); jede Antwort trägt
+  ihren eigenen Zeitstempel.
 
 ## i18n
 

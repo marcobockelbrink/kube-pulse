@@ -17,9 +17,9 @@ mobile admin clients in later milestones.
 - **M4 — i18n (en/de):** done — one message file per language in
   `internal/i18n/messages/` (embedded via go:embed), `--lang` / `KUBE_PULSE_LANG`,
   fallback to English.
-- **M5 — HA leader election:** done — Lease-based leader election
-  (`--leader-election`, `--namespace`, `--identity`); only the leader collects
-  the pulse into a shared store, all replicas serve gRPC from that store.
+- **M5 — HA:** done — every replica collects into its own store and serves gRPC
+  from it. Leader election was removed again (2026-12-06, ADR-001): the agent only
+  reads, so nothing has to happen exactly once.
 - M6+: SonarQube in CI, Helm chart / Deployment-Manifest.
 
 ## Branching & Protection
@@ -45,6 +45,3 @@ Configuration (env overrides flags):
 | `--kubeconfig`    | `KUBECONFIG`          | (empty) | kubeconfig path; empty = in-cluster  |
 | `--grpc-addr`     | `KUBE_PULSE_GRPC_ADDR`| `:9090` | listen address of the gRPC API       |
 | `--lang`          | `KUBE_PULSE_LANG`     | `en`    | message language (en, de)            |
-| `--namespace`     | `KUBE_PULSE_NAMESPACE`| SA-ns / `kube-pulse` | leader-election lease namespace |
-| `--leader-election` | `KUBE_PULSE_LEADER_ELECTION` | `true` | HA: only the leader collects |
-| `--identity`      | `KUBE_PULSE_IDENTITY` | host-pid | unique instance identity            |
