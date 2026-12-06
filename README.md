@@ -14,7 +14,10 @@ mobile admin clients in later milestones.
   (`PulseService` with `GetPulse` + `WatchPulse` streaming), generated Go code in
   `gen/kubepulse/v1`, served by the agent via gRPC (default `:9090`).
   Regenerate with `make proto`.
-- M4+: i18n (en/de), leader election (HA).
+- **M4 — i18n (en/de):** done — one message file per language in
+  `internal/i18n/messages/` (embedded via go:embed), `--lang` / `KUBE_PULSE_LANG`,
+  fallback to English.
+- M5+: leader election (HA).
 
 ## Branching & Protection
 
@@ -38,3 +41,4 @@ Configuration (env overrides flags):
 | `--pulse-interval`| `KUBE_PULSE_INTERVAL` | `30s`   | interval between pulse rounds        |
 | `--kubeconfig`    | `KUBECONFIG`          | (empty) | kubeconfig path; empty = in-cluster  |
 | `--grpc-addr`     | `KUBE_PULSE_GRPC_ADDR`| `:9090` | listen address of the gRPC API       |
+| `--lang`          | `KUBE_PULSE_LANG`     | `en`    | message language (en, de)            |

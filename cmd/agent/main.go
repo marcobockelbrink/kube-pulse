@@ -22,7 +22,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	a := agent.New(cfg)
+	a, err := agent.New(cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "kube-pulse: %v\n", err)
+		os.Exit(1)
+	}
 	if err := a.Run(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "kube-pulse: %v\n", err)
 		os.Exit(1)

@@ -11,6 +11,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/kubemobadmin/kube-pulse/internal/config"
+	"github.com/kubemobadmin/kube-pulse/internal/i18n"
 	"github.com/kubemobadmin/kube-pulse/internal/kube"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/server"
@@ -21,6 +22,7 @@ import (
 type Agent struct {
 	cfg    config.Config
 	logger *slog.Logger
+	tr     *i18n.Translator
 
 	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
 	cs kubernetes.Interface // nil until the first successful connect
@@ -40,25 +42,31 @@ func (a *Agent) setClientset(cs kubernetes.Interface) {
 }
 
 // New creates an Agent from the given configuration.
-func New(cfg config.Config) *Agent {
+func New(cfg config.Config) (*Agent, error) {
+	tr, err := i18n.New(cfg.Lang)
+	if err != nil {
+		return nil, err
+	}
 	return &Agent{
 		cfg:    cfg,
 		logger: newLogger(cfg.LogLevel),
-	}
+		tr:     tr,
+	}, nil
 }
 
 // Run starts the agent and blocks until ctx is cancelled.
 func (a *Agent) Run(ctx context.Context) error {
-	a.logger.Info("kube-pulse agent starting",
+	a.logger.Info(a.tr.T("agent.starting"),
 		slog.Duration("pulse_interval", a.cfg.PulseInterval),
 		slog.String("kubeconfig", a.cfg.Kubeconfig),
 		slog.String("grpc_addr", a.cfg.GRPCAddr),
+		slog.String("lang", a.tr.Lang()),
 	)
 
 	go func() {
 		srv := server.New(a.clientset, a.cfg.PulseInterval)
 		if err := server.Serve(ctx, a.cfg.GRPCAddr, srv); err != nil {
-			a.logger.Error("gRPC server stopped", slog.Any("error", err))
+			a.logger.Error(a.tr.T("agent.grpc_stopped"), slog.Any("error", err))
 		}
 	}()
 
@@ -70,7 +78,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			a.logger.Info("shutdown signal received, stopping agent")
+			a.logger.Info(a.tr.T("agent.shutdown"))
 			return nil
 		case <-ticker.C:
 			a.pulse(ctx)
@@ -84,19 +92,19 @@ func (a *Agent) pulse(ctx context.Context) {
 	if a.clientset() == nil {
 		cs, err := kube.NewClientset(a.cfg.Kubeconfig)
 		if err != nil {
-			a.logger.Warn("cannot build kubernetes client, skipping tick", slog.Any("error", err))
+			a.logger.Warn(a.tr.T("agent.client_missing"), slog.Any("error", err))
 			return
 		}
 		a.setClientset(cs)
-		a.logger.Info("connected to kubernetes API")
+		a.logger.Info(a.tr.T("agent.connected"))
 	}
 
 	p, err := pulse.Collect(ctx, a.clientset())
 	if err != nil {
-		a.logger.Warn("pulse collection failed, will retry next tick", slog.Any("error", err))
+		a.logger.Warn(a.tr.T("agent.pulse_failed"), slog.Any("error", err))
 		return
 	}
-	a.logger.Info("pulse collected",
+	a.logger.Info(a.tr.T("agent.pulse_collected"),
 		slog.Int("pods_total", p.PodsTotal),
 		slog.Int("pods_running", p.PodsRunning),
 		slog.Int("pods_pending", p.PodsPending),
