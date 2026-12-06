@@ -2,20 +2,27 @@ name: CI
 
 on:
   push:
-    branches: [main, chimaera]
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build-test:
-    # Läuft bewusst auf den lokalen Self-Hosted-Runnern (kein Verbrauch von
-    # GitHub-Hosted-Actions-Minuten). Runner-Labels siehe docs/security-and-runners.md
-    runs-on: [self-hosted, kube-pulse]
+    # Eigene Branches laufen auf den lokalen Self-Hosted-Runnern (keine
+    # GitHub-Hosted-Minuten). PRs aus Forks laufen auf GitHub-Hosted-Runnern
+    # (fuer public Repos kostenlos), damit kein fremder Code auf dem Mac laeuft.
+    # Runner-Labels siehe docs/security-and-runners.md
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","kube-pulse"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
 
       - name: vet
         run: go vet ./...
@@ -23,5 +30,8 @@ jobs:
       - name: build
         run: go build ./...
 
-      - name: test
-        run: go test ./...
+      - name: test (race detector)
+        run: go test -race ./...
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
