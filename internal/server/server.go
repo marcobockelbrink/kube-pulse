@@ -18,7 +18,7 @@ import (
 )
 
 // Server implements kubepulse.v1.PulseServiceServer. It serves the latest
-// pulse from the shared store (written by the leader agent).
+// pulse from the store (written by the agent's pulse loop).
 type Server struct {
 	kubepulsev1.UnimplementedPulseServiceServer
 	store    *pulse.Store
@@ -26,7 +26,7 @@ type Server struct {
 }
 
 // New returns a PulseService server backed by store. RPCs fail with
-// Unavailable until the leader has collected the first pulse.
+// Unavailable until the first pulse has been collected.
 func New(store *pulse.Store, interval time.Duration) *Server {
 	return &Server{store: store, interval: interval}
 }
@@ -35,7 +35,7 @@ func New(store *pulse.Store, interval time.Duration) *Server {
 func (s *Server) GetPulse(_ context.Context, _ *kubepulsev1.GetPulseRequest) (*kubepulsev1.Pulse, error) {
 	p, ok := s.store.Get()
 	if !ok {
-		return nil, status.Error(codes.Unavailable, "no pulse collected yet (leader may not be elected)")
+		return nil, status.Error(codes.Unavailable, "no pulse collected yet")
 	}
 	return toProto(p), nil
 }
