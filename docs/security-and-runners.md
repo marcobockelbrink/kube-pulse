@@ -62,3 +62,19 @@ unter `~/actions-runners/`.
 
 Lokale SonarQube-Instanz ist vorgesehen (siehe ADR-001); ein CI-Schritt auf den
 lokalen Runnern folgt in einem späteren Milestone.
+
+## 6. SonarQube (lokal)
+
+- Workflow `.github/workflows/sonarqube.yml` auf `[self-hosted, kube-pulse]`
+- `sonar-project.properties` im Repo-Root; Coverage via `go test -coverprofile`
+- Host: Repo-Variable `SONAR_HOST_URL` (Default `http://localhost:9000`)
+- Token: Repo-Secret `SONAR_TOKEN` muss einmalig gesetzt werden:
+  `gh secret set SONAR_TOKEN --repo marcobockelbrink/kube-pulse` (Token aus lokalem SonarQube: My Account -> Security)
+
+## 7. Runner-Keeper (JIT-Ephemeral-Workaround)
+
+JIT-registrierte Runner werden serverseitig nach Jobs entfernt (ephemeral). Der
+Keeper `~/actions-runners/kube-pulse-keeper.sh` (LaunchAgent
+`com.kubemobadmin.kube-pulse.keeper`) registriert fehlende Runner alle 30s per
+JIT-Config neu und startet den Listener-Prozess. Token fuer den LaunchAgent-Kontext:
+`~/actions-runners/.gh-token` (chmod 600).
