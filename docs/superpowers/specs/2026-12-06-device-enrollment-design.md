@@ -1,6 +1,6 @@
 # Design: Geräte-Anmeldung (Enrollment) nach OIDC-Login + Dev-Keycloak + CLI
 
-Stand: 2026-12-06 · Status: Entwurf zur Freigabe durch Marco
+Stand: 2026-12-06 · Status: von Marco freigegeben, umgesetzt (M8)
 Baut auf: `2026-12-06-grpc-security-design.md` (v0.1.0, ADR-002)
 
 ## Absicht und Warum
@@ -227,6 +227,15 @@ Startet Dev-Keycloak, Agent lokal gegen `docker-lab` (eigene kubeconfig), wendet
   (`--enroll-rate-per-ip`). Hinter einem Load Balancer ohne Client-IP-Erhalt gilt
   der Hinweis aus `docs/security-grpc.md`. Port 9443 hängt am selben Service wie
   9090.
+
+## Nachtrag aus der Umsetzung
+
+- Keycloak setzt `auth_time` im Access-Token nicht von selbst. Der Dev-Realm hat
+  deshalb einen eigenen Mapper (User-Session-Note `AUTH_TIME`), und die
+  Betriebsdoku verlangt ihn auch für produktive Realms.
+- Mit dem Passwort-Grant gibt es kein `auth_time`. Der Dev-Realm erlaubt ihn
+  deshalb nicht; der e2e-Test füllt das echte Login-Formular aus (wie ein
+  Mensch im Browser).
 
 ## Für den Umsetzenden offen
 

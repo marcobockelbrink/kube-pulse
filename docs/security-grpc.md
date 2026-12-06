@@ -28,24 +28,42 @@ Laufende Streams werden alle 5 Minuten neu geprüft. Sie enden beim Ablauf des T
 
 Am besten mit cert-manager als Secret `kube-pulse-tls` (`tls.crt`, `tls.key`), gemountet nach `/etc/kube-pulse/tls/`. Der Agent lädt Änderungen ohne Neustart (Prüfung alle 30 s).
 
-### 2. Client-CA
+### 2. Client-PKI: Root-CA und Zwischen-CA
 
-Eigene CA **nur** für Geräte. Sie ist getrennt von der Server-CA und darf keine Server-Zertifikate ausstellen. Der **private Schlüssel bleibt außerhalb des Clusters** (z. B. offline oder im Passwort-Tresor). Im Cluster liegt nur `ca.crt` (ConfigMap oder Secret → `/etc/kube-pulse/client-ca/ca.crt`).
+- **Root-CA** (nur für Geräte, getrennt von der Server-CA): Der Schlüssel bleibt **offline**. Die Root-CA signiert ausschließlich Zwischen-CAs. Im Cluster liegt nur `ca.crt` (→ `--client-ca`).
+- **Zwischen-CA („Enrollment-CA“)**: Gilt 90 Tage, hat pathlen 0, ist nur für `clientAuth` gedacht und darf per Name-Constraints nur Identitäten der konfigurierten Issuer ausstellen. Sie liegt als Secret im Cluster (→ `--enroll-ca-cert`/`--enroll-ca-key`).
+  ```sh
+  hack/issue-enrollment-ca.sh root.crt root.key ./out keycloak zitadel
+  ```
+  **Erneuern etwa alle 60 Tage.** Geräte-Zertifikate enden spätestens mit ihrer Zwischen-CA.
+- Die Puls-API nimmt nur Ketten **Gerät → Zwischen-CA → Root** an. Zertifikate, die direkt von der Root signiert sind, werden abgelehnt. Zertifikate aus v0.1.0 laufen dadurch nach höchstens 30 Tagen aus.
 
-### 3. Geräte-Zertifikat ausstellen
+### 3. Geräte-Anmeldung (automatisch, `EnrollService` auf `:9443`)
 
-Das Gerät erzeugt Schlüssel und CSR selbst (EC P-256; iOS: Secure Enclave, Android: Keystore). Dann:
+Die App bzw. `kubepulse enroll` erzeugt einen Schlüssel (EC P-256; auf dem Handy im Secure Enclave bzw. Android-Keystore) und schickt eine CSR mit ihrem OIDC-Token an `--enroll-addr` (Standard `:9443`). Dort gilt nur Server-TLS, ein Client-Zertifikat ist nicht nötig. Die Puls-API auf `:9090` bleibt bei hartem mTLS.
 
+Der Agent stellt ein Zertifikat nur aus, wenn alle Bedingungen erfüllt sind:
+- **Frischer Login:** `auth_time` liegt höchstens 5 Minuten zurück. Per Refresh erneuerte Tokens reichen nicht. Antwort sonst: `Unauthenticated` „fresh login required“; die App startet dann den Login mit `prompt=login`.
+- **Optional MFA:** Ist `enrollAcr` beim Issuer gesetzt, muss der `acr`-Claim passen. Sonst `PermissionDenied`.
+- **RBAC:** `get` auf `kubepulse.io/pulses`, wie bei der Puls-API.
+- **Limits:** höchstens 10 Anmeldungen pro Person und Stunde (je Replika) und 30 Aufrufe pro IP und Minute (`--enroll-rate-per-ip`).
+- **Inhalt des Zertifikats:** SAN **nur aus dem Token**, 30 Tage gültig, nur `clientAuth`. Was die CSR sonst verlangt, wird ignoriert.
+
+Jede Ausstellung landet im Audit-Log mit Person, Seriennummer, Fingerprint und Laufzeit.
+
+**Restrisiko (ADR-003):** Wer die Zwischen-CA im Cluster erbeutet, kann Zertifikate ausstellen. Jedes davon nützt aber nur zusammen mit einem gültigen Token genau dieser Person.
+
+Fehlen `--enroll-ca-cert`/`--enroll-ca-key`, startet der Anmelde-Port nicht. Notfall bzw. von Hand:
 ```sh
-hack/sign-client-csr.sh device.csr keycloak <sub-der-person> client-ca.crt client-ca.key device.crt
+hack/sign-client-csr.sh device.csr keycloak <sub> enroll-ca.crt enroll-ca.key device.crt
 ```
-
-- `<sub-der-person>` ist der **`sub`-Claim** im IdP, nicht der Benutzername. Der Benutzername lässt sich ändern und wird nur im Audit-Log genutzt.
-- Laufzeit: 30 Tage. Ein verlorenes Gerät ist spätestens nach Ablauf wertlos. Sofort sperren: die Person im IdP deaktivieren oder aus der RBAC-Gruppe nehmen.
+Das Skript akzeptiert nur eine Zwischen-CA.
 
 ### 4. OIDC-Issuer
 
-Beispiel: `deploy/examples/issuers.yaml` → `/etc/kube-pulse/oidc/issuers.yaml`.
+Beispiel: `deploy/examples/issuers.yaml` → `/etc/kube-pulse/oidc/issuers.yaml`. Eigene CA des IdP (nur Dev): `--oidc-ca`.
+
+- **`auth_time` muss im Access-Token stehen.** Sonst schlägt jede Geräte-Anmeldung fehl. In Keycloak braucht es dafür einen Mapper „User Session Note“ `AUTH_TIME` → Claim `auth_time` (long, Access-Token). Vorlage: `hack/dev/keycloak/kube-pulse-realm.json`.
 
 - **Keycloak:** Client `kube-pulse` (public, PKCE) anlegen. Einen Audience-Mapper anlegen, damit `kube-pulse` im `aud` steht, und einen Group-Mapper (`groups`) **mit vollem Pfad** („Full group path“ an). Der Agent übernimmt Gruppen unverändert (`/kube-pulse-viewers`). So kann eine gleichnamige Untergruppe (`/team-x/kube-pulse-viewers`) keine Rechte erben.
 - **Zitadel:** Im Projekt eine Native App anlegen. „Assert Roles on Authentication“ einschalten. `audience` ist die Projekt- bzw. Client-ID, `groupsClaim` ist `urn:zitadel:iam:org:project:roles`.
@@ -55,6 +73,19 @@ Beispiel: `deploy/examples/issuers.yaml` → `/etc/kube-pulse/oidc/issuers.yaml`
 Beispiel: `deploy/examples/rbac.yaml`. Der Agent darf nur lesen und `subjectaccessreviews` anlegen. App-Nutzer bekommen `kube-pulse-viewer`, z. B. über die Gruppe `keycloak:/kube-pulse-viewers` (Keycloak, voller Pfad) bzw. `zitadel:kube-pulse-viewers` (Zitadel-Projektrolle). Das gibt **keine** echten Leserechte im Cluster.
 
 ## Lokale Entwicklung
+
+Dev-Keycloak mit Test-Realm: `hack/dev/keycloak/README.md`. Ende-zu-Ende-Test gegen Keycloak und einen Wegwerf-Cluster:
+```sh
+KUBE_PULSE_E2E_KUBECONFIG=… KUBE_PULSE_E2E_CERTS=~/kube-pulse-dev \
+KUBE_PULSE_E2E_ALICE_PASSWORD=… KUBE_PULSE_E2E_BOB_PASSWORD=… go test -tags e2e ./test/e2e/
+```
+CLI:
+```sh
+kubepulse login  --issuer https://localhost:8443/realms/kube-pulse --oidc-ca ~/kube-pulse-dev/server-ca.crt
+kubepulse enroll --addr localhost:9443 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt
+kubepulse watch  --addr localhost:9090 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt
+```
+
 
 ```sh
 hack/dev-certs.sh ~/kube-pulse-dev keycloak <sub>

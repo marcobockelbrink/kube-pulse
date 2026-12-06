@@ -23,7 +23,8 @@ subjects:
     namespace: kube-pulse
 ---
 # 2) Wer die App nutzen darf: virtuelle Ressource kubepulse.io/pulses (keine CRD).
-#    Gibt KEINE echten Leserechte im Cluster.
+#    Gibt KEINE echten Leserechte im Cluster. Dasselbe Recht erlaubt auch die
+#    Geräte-Anmeldung (EnrollService, Port 9443, nur nach frischem Login).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
