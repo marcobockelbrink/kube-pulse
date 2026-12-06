@@ -5,17 +5,26 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   sonar:
     # Self-Hosted-Runner auf dem Mac; SonarQube laeuft lokal (Default http://localhost:9000,
     # Repo-Variable SONAR_HOST_URL, Secret SONAR_TOKEN).
+    # PRs aus Forks laufen hier nicht: sie haben weder Zugriff auf das lokale
+    # SonarQube noch auf SONAR_TOKEN und sollen keinen Code auf dem Mac ausfuehren.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, kube-pulse]
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          persist-credentials: false
+          fetch-depth: 0 # volle Historie fuer SCM-Blame in SonarQube
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
 
       - name: test with coverage
         run: go test -coverprofile=coverage.out ./...
@@ -24,4 +33,9 @@ jobs:
         env:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://localhost:9000' }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: sonar-scanner
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::warning title=SonarQube übersprungen::Repo-Secret SONAR_TOKEN fehlt (siehe docs/security-and-runners.md, Abschnitt 6)."
+            exit 0
+          fi
+          sonar-scanner

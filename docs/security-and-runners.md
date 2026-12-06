@@ -21,18 +21,30 @@ Hinweis: Secret-Scanning-Validity-Checks bleiben vorerst `disabled` (providerabh
 
 ## 2. Dependabot
 
-`.github/dependabot.yml`: `gomod`, wöchentlich, max. 10 offene PRs.
+`.github/dependabot.yml`: `gomod` (max. 10 offene PRs) und `github-actions`, je wöchentlich.
 
-## 3. Workflows — bewusst auf Self-Hosted-Runnern
+## 3. Workflows — eigene Branches auf Self-Hosted-Runnern, Forks auf GitHub
 
-Alle Workflows laufen mit `runs-on: [self-hosted, kube-pulse]`, damit **keine
-GitHub-Hosted-Actions-Minuten** verbraucht werden:
+Pushes und PRs aus eigenen Branches laufen auf `[self-hosted, kube-pulse]`, damit
+**keine GitHub-Hosted-Actions-Minuten** verbraucht werden. **PRs aus Forks** (alles, dessen Head-Repo nicht dieses Repo ist, fail-closed) laufen
+auf `ubuntu-latest` (für public Repos kostenlos): Das Repo ist öffentlich, und die
+lokalen Runner werden zwischen Jobs nicht neu aufgesetzt. Fremder PR-Code darf
+deshalb nicht auf dem Mac laufen.
 
-- `.github/workflows/ci.yml` — `go vet` / `go build` / `go test` bei push/PR
-- `.github/workflows/codeql.yml` — CodeQL (Go) bei push/PR + wöchentlich Mo 03:17 UTC;
-  das CodeQL-Bundle lädt der lokale Runner selbst
+- `.github/workflows/ci.yml` — `go vet` / `go build` / `go test -race` / `govulncheck`
+  bei push auf `main` und bei PRs
+- `.github/workflows/codeql.yml` — CodeQL (Go) bei push/PR + wöchentlich Mo 03:17 UTC
+- `.github/workflows/sonarqube.yml` — nur eigene Branches (Forks haben weder
+  lokales SonarQube noch `SONAR_TOKEN`); ohne Token wird der Scan mit Warnung
+  übersprungen statt `main` rot zu färben
 
-Aktiv werden die Workflows mit dem ersten Push des Repos.
+Alle Workflows: `permissions: contents: read` (CodeQL zusätzlich
+`security-events: write`), `persist-credentials: false` beim Checkout, Go-Version
+aus `go.mod` (`toolchain`-Zeile, aktuell gepatchte 1.26.x).
+
+Repo-Einstellung: Fork-PR-Workflows brauchen eine Freigabe für **alle externen
+Beitragenden** (`approval_policy: all_external_contributors`), nicht nur für
+Erst-Beitragende.
 
 ## 4. Self-Hosted-Runner auf dem Mac (3 Stück, persistent)
 

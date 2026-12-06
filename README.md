@@ -25,7 +25,7 @@ mobile admin clients in later milestones.
 ## Branching & Protection
 
 - `main` ist der geschützte Default-Branch: Merges nur per Pull Request
-  (1 Review), Pflicht-Status-Checks `build-test` (CI) und `analyze` (CodeQL),
+  (ohne Pflicht-Review, Admins eingeschlossen), Pflicht-Status-Checks `build-test` (CI) und `analyze` (CodeQL),
   Force-Push und Löschen verboten, Branches müssen up to date sein
 - Entwicklung auf Feature-Branches, Merge in `main` per PR
 
