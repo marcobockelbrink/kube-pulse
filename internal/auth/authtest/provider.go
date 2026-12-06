@@ -23,8 +23,10 @@ type Provider struct {
 	key *ecdsa.PrivateKey
 	kid string
 
-	failing   atomic.Bool
-	discovery atomic.Int64
+	failing     atomic.Bool
+	keysFailing atomic.Bool
+	discovery   atomic.Int64
+	keys        atomic.Int64
 }
 
 // NewProvider starts an HTTPS OIDC provider; it is stopped on test cleanup.
@@ -51,6 +53,11 @@ func NewProvider(t *testing.T) *Provider {
 		})
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {
+		p.keys.Add(1)
+		if p.keysFailing.Load() {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
 			{Key: &p.key.PublicKey, KeyID: p.kid, Algorithm: "ES256", Use: "sig"},
 		}})
@@ -68,6 +75,12 @@ func (p *Provider) Client() *http.Client { return p.srv.Client() }
 
 // SetFailing makes discovery answer 503 (true) or work again (false).
 func (p *Provider) SetFailing(f bool) { p.failing.Store(f) }
+
+// SetKeysFailing makes the JWKS endpoint answer 503.
+func (p *Provider) SetKeysFailing(f bool) { p.keysFailing.Store(f) }
+
+// KeysRequests counts requests to the JWKS endpoint.
+func (p *Provider) KeysRequests() int64 { return p.keys.Load() }
 
 // DiscoveryRequests counts requests to the discovery document.
 func (p *Provider) DiscoveryRequests() int64 { return p.discovery.Load() }
@@ -91,6 +104,12 @@ func (p *Provider) Token(t *testing.T, claims map[string]any) string {
 func (p *Provider) TokenWithKey(t *testing.T, key jose.SigningKey, claims map[string]any) string {
 	t.Helper()
 	return signWith(t, key, p.kid, claims)
+}
+
+// TokenWithKeyID signs claims with key and an explicit kid header.
+func (p *Provider) TokenWithKeyID(t *testing.T, key jose.SigningKey, kid string, claims map[string]any) string {
+	t.Helper()
+	return signWith(t, key, kid, claims)
 }
 
 func signWith(t *testing.T, key jose.SigningKey, kid string, claims map[string]any) string {

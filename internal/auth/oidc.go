@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -37,8 +38,10 @@ type issuer struct {
 
 	mu          sync.Mutex
 	verifier    *oidc.IDTokenVerifier
+	keys        *keySet
 	lastFailure time.Time // last failed discovery
 	lastErr     error
+	now         func() time.Time
 }
 
 // discoveryBackoff limits discovery attempts for an unreachable issuer.
@@ -52,7 +55,9 @@ func NewVerifier(_ context.Context, issuers []IssuerConfig, httpClient *http.Cli
 	}
 	v := &Verifier{client: httpClient, issuers: map[string]*issuer{}, now: time.Now}
 	for _, c := range issuers {
-		v.issuers[c.URL] = &issuer{cfg: c}
+		is := &issuer{cfg: c}
+		is.now = func() time.Time { return v.now() }
+		v.issuers[c.URL] = is
 	}
 	return v
 }
@@ -70,15 +75,19 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 	ctx = oidc.ClientContext(ctx, v.client)
 	verifier, err := is.get(ctx, v.client, v.now())
 	if err != nil {
-		return TokenIdentity{}, fmt.Errorf("%w: discovery of %s: %v", ErrUnavailable, is.cfg.Name, err)
+		return TokenIdentity{}, ErrUnavailable
+	}
+	// Check the signature first with our key set: go-oidc wraps key set errors
+	// with %v, which would lose the typed outage error. Only a JWKS transport
+	// failure counts as an outage; everything else is a bad token.
+	if _, err := is.keys.VerifySignature(ctx, rawToken); err != nil {
+		if errors.Is(err, errKeysUnavailable) {
+			return TokenIdentity{}, ErrUnavailable
+		}
+		return TokenIdentity{}, ErrUnauthenticated
 	}
 	tok, err := verifier.Verify(ctx, rawToken)
 	if err != nil {
-		// go-oidc reports JWKS fetch problems as "fetching keys ..."; that is an
-		// outage of the issuer, not a bad token.
-		if strings.Contains(err.Error(), "fetching keys") {
-			return TokenIdentity{}, fmt.Errorf("%w: keys of %s: %v", ErrUnavailable, is.cfg.Name, err)
-		}
 		return TokenIdentity{}, ErrUnauthenticated
 	}
 	if tok.Subject == "" {
@@ -117,11 +126,8 @@ func (is *issuer) get(ctx context.Context, client *http.Client, now time.Time) (
 		is.lastFailure, is.lastErr = now, err
 		return nil, err
 	}
-	// The provider's key set must outlive this request; use a background
-	// context that still carries the HTTP client.
-	keysCtx := oidc.ClientContext(context.Background(), client)
-	keys := oidc.NewRemoteKeySet(keysCtx, providerJWKS(p))
-	is.verifier = oidc.NewVerifier(is.cfg.URL, keys, &oidc.Config{
+	is.keys = newKeySet(providerJWKS(p), client, is.now)
+	is.verifier = oidc.NewVerifier(is.cfg.URL, is.keys, &oidc.Config{
 		ClientID:             is.cfg.Audience,
 		SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},
 	})

@@ -153,3 +153,40 @@ func TestVerifyDiscoveryBackoff(t *testing.T) {
 		t.Fatalf("after backoff the issuer must be tried again: %v", err)
 	}
 }
+
+// Verhalten: Ein Token mit unbekannter Schlüssel-ID ist ein ungültiges Token
+// (zählt fürs Rate-Limit) und löst höchstens alle 30 s ein Neuladen der
+// Schlüssel beim IdP aus.
+func TestVerifyUnknownKeyIsUnauthenticatedAndRefreshIsLimited(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	now := time.Now()
+	v.now = func() time.Time { return now }
+	if _, err := v.Verify(context.Background(), p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})); err != nil {
+		t.Fatalf("warm-up: %v", err)
+	}
+	before := p.KeysRequests()
+
+	foreign, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	claims := map[string]any{"iss": p.URL(), "sub": "u", "aud": "kube-pulse", "exp": now.Add(time.Hour).Unix()}
+	bad := p.TokenWithKeyID(t, jose.SigningKey{Algorithm: jose.ES256, Key: foreign}, "unknown-kid", claims)
+	for i := 0; i < 5; i++ {
+		if _, err := v.Verify(context.Background(), bad); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("call %d: expected ErrUnauthenticated, got %v", i, err)
+		}
+	}
+	if n := p.KeysRequests() - before; n > 1 {
+		t.Fatalf("expected at most 1 JWKS refresh within 30s, got %d", n)
+	}
+}
+
+// Verhalten: Ist der JWKS-Endpunkt des IdP gestört, ist das ein Ausfall
+// (Unavailable), kein ungültiges Token.
+func TestVerifyJWKSUnavailable(t *testing.T) {
+	p := authtest.NewProvider(t)
+	p.SetKeysFailing(true)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	if _, err := v.Verify(context.Background(), p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("expected ErrUnavailable, got %v", err)
+	}
+}
