@@ -129,9 +129,26 @@ issuers:
 ```
 
 Startprüfung: fehlende/ungültige Dateien, leere Issuer-Liste, doppelte Namen oder
-Issuer ohne `https://` → Agent startet nicht. Die Discovery der Issuer läuft beim
-Start mit Wiederholung; solange ein Issuer nicht erreichbar ist, werden seine Tokens
-mit `Unavailable` abgelehnt (andere Issuer funktionieren).
+URLs, Namen außerhalb `^[a-z0-9]([a-z0-9._-]{0,61}[a-z0-9])?$` oder Issuer ohne
+`https://` → Agent startet nicht. Die Discovery eines Issuers läuft beim ersten
+Token dieses Issuers (danach gecacht); schlägt sie fehl, höchstens ein neuer Versuch
+je 30 s. Solange ein Issuer nicht erreichbar ist, werden seine Tokens mit
+`Unavailable` abgelehnt (andere Issuer funktionieren).
+
+## Nachträge aus Code- und Security-Review (2026-12-06)
+
+- Cache- und Rate-Limit-Schlüssel ist der SHA-256-Fingerprint des Zertifikats
+  (Seriennummern sind nur je CA eindeutig).
+- Rate-Limit reserviert Versuche atomar (hält auch bei parallelen Aufrufen).
+- Zertifikat muss EKU `clientAuth` tragen; Gültigkeit wird bei jedem Aufruf
+  geprüft (Verbindungen können das Zertifikat überleben).
+- Mehrere Audiences → `azp` muss die konfigurierte Audience sein.
+- Keycloak-Gruppen behalten den vollen Pfad (`/team/x`).
+- JWKS: eigener KeySet (go-jose prüft), Neuladen höchstens alle 30 s, außerhalb
+  der Sperre, unabhängig vom Anfrage-Kontext; unbekannte `kid` bei gescheitertem
+  Neuladen → `Unavailable`.
+- Server: Header max. 16 KiB, max. 256 gleichzeitige Verbindungen, `Bearer`
+  case-insensitiv, Audit-Log mit Ablehnungsgrund.
 
 ### Schicht 1: TLS / mTLS
 

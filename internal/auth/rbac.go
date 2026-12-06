@@ -51,7 +51,7 @@ func (a *sarAuthorizer) Allowed(ctx context.Context, id TokenIdentity) error {
 		return fmt.Errorf("%w: subject access review: %v", ErrUnavailable, err)
 	}
 	if !res.Status.Allowed || res.Status.Denied {
-		return ErrPermissionDenied
+		return fmt.Errorf("%w: RBAC does not allow get kubepulse.io/pulses", ErrPermissionDenied)
 	}
 	return nil
 }

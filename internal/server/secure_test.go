@@ -52,6 +52,9 @@ type secureEnv struct {
 	logs     *syncBuffer
 	certFile string
 	keyFile  string
+	caFile   string
+	stop     context.CancelFunc
+	served   chan struct{}
 }
 
 type envOpts struct {
@@ -86,10 +89,9 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 	authn := auth.NewAuthenticator(verifier, auth.NewSARAuthorizer(cs), nil)
 
 	dir := t.TempDir()
-	var caFile string
-	e.certFile, e.keyFile, caFile = e.pki.WriteFiles(t, dir)
+	e.certFile, e.keyFile, e.caFile = e.pki.WriteFiles(t, dir)
 	logger := slog.New(slog.NewTextHandler(e.logs, nil))
-	reloader, err := NewCertReloader(e.certFile, e.keyFile, caFile, logger)
+	reloader, err := NewCertReloader(e.certFile, e.keyFile, e.caFile, logger)
 	if err != nil {
 		t.Fatalf("NewCertReloader: %v", err)
 	}
@@ -103,8 +105,10 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 	e.addr = lis.Addr().String()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	e.stop, e.served = cancel, make(chan struct{})
 	go reloader.Run(ctx, o.reload)
 	go func() {
+		defer close(e.served)
 		_ = Serve(ctx, lis, New(store, 50*time.Millisecond), Security{
 			TLS: reloader.TLSConfig(), Auth: authn, Logger: logger,
 			RecheckEvery: o.recheck, MaxStream: o.maxStream,
@@ -308,5 +312,136 @@ func TestAuditLogHasIdentityButNoToken(t *testing.T) {
 	}
 	if strings.Contains(logs, tok) || strings.Contains(logs, "Bearer") {
 		t.Error("audit log must never contain the token")
+	}
+}
+
+// Verhalten: Übergroße Header (z. B. ein 64-KiB-"Token") werden abgewiesen,
+// bevor ein Token dekodiert wird.
+func TestOversizedHeadersRejected(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	_, err := e.client(t, &c).GetPulse(withToken(strings.Repeat("a", 64<<10)), &kubepulsev1.GetPulseRequest{})
+	if err == nil || code(err) == codes.Unauthenticated {
+		t.Fatalf("oversized headers must be rejected by the transport, got %v", err)
+	}
+}
+
+// Verhalten: Das Audit-Log nennt bei Ablehnungen den Grund (für
+// Missbrauchserkennung), der Client bekommt ihn nicht.
+func TestAuditLogHasDenialReason(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	_, err := e.client(t, &c).GetPulse(withToken(e.token(t, "bob", time.Hour)), &kubepulsev1.GetPulseRequest{})
+	if strings.Contains(status.Convert(err).Message(), "different persons") {
+		t.Error("reason must not be sent to the client")
+	}
+	if !strings.Contains(e.logs.String(), "different persons") {
+		t.Errorf("audit log misses the denial reason:\n%s", e.logs.String())
+	}
+}
+
+func TestBearerSchemeIsCaseInsensitive(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "bearer "+e.token(t, "alice", time.Hour))
+	if _, err := e.client(t, &c).GetPulse(ctx, &kubepulsev1.GetPulseRequest{}); err != nil {
+		t.Fatalf("RFC 6750: scheme is case-insensitive, got %v", err)
+	}
+}
+
+func TestStreamEndsWithUnavailableWhenRBACUnreachable(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: 100 * time.Millisecond})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	stream, err := e.client(t, &c).WatchPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.WatchPulseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	e.sarDown.Store(true)
+	for {
+		if _, err = stream.Recv(); err != nil {
+			break
+		}
+	}
+	if code(err) != codes.Unavailable {
+		t.Fatalf("expected Unavailable, got %v", err)
+	}
+}
+
+func TestStreamEndsAfterMaxLifetime(t *testing.T) {
+	e := newSecureEnv(t, envOpts{maxStream: 300 * time.Millisecond})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	stream, err := e.client(t, &c).WatchPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.WatchPulseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err = stream.Recv(); err != nil {
+			break
+		}
+	}
+	if code(err) != codes.Unavailable {
+		t.Fatalf("expected Unavailable at max lifetime, got %v", err)
+	}
+}
+
+func TestRateLimitedReturnsResourceExhausted(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	cl := e.client(t, &c)
+	var err error
+	for i := 0; i < 11; i++ {
+		_, err = cl.GetPulse(withToken("not-a-token"), &kubepulsev1.GetPulseRequest{})
+	}
+	if code(err) != codes.ResourceExhausted {
+		t.Fatalf("expected ResourceExhausted after 10 failures, got %v", err)
+	}
+}
+
+func TestClientCARotation(t *testing.T) {
+	e := newSecureEnv(t, envOpts{reload: 50 * time.Millisecond})
+	old := e.pki.ClientCert(t, "kc", "alice")
+	e.pki.RotateClientCA(t)
+	if err := os.WriteFile(e.caFile, e.pki.ClientCA(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fresh := e.pki.ClientCert(t, "kc", "alice")
+	tok := e.token(t, "alice", time.Hour)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_, errNew := e.client(t, &fresh).GetPulse(withToken(tok), &kubepulsev1.GetPulseRequest{})
+		_, errOld := e.client(t, &old).GetPulse(withToken(tok), &kubepulsev1.GetPulseRequest{})
+		if errNew == nil && errOld != nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("after rotation the new CA must be trusted and the old one rejected")
+}
+
+// Verhalten: Beim Herunterfahren hängt der Server nicht an offenen Streams.
+func TestShutdownWithOpenStream(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	stream, err := e.client(t, &c).WatchPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.WatchPulseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	e.stop()
+	select {
+	case <-e.served:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not return within 10s with an open stream")
+	}
+	if time.Since(start) > 8*time.Second {
+		t.Fatalf("shutdown took %s", time.Since(start))
 	}
 }

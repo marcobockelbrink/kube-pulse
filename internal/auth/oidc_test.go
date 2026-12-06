@@ -96,7 +96,7 @@ func TestVerifyZitadelRoleMap(t *testing.T) {
 	p := authtest.NewProvider(t)
 	claim := "urn:zitadel:iam:org:project:roles"
 	v := newTestVerifier(t, map[string]*authtest.Provider{"zitadel": p}, claim)
-	tok := p.Token(t, map[string]any{"sub": "u-2", "aud": []string{"kube-pulse", "other"},
+	tok := p.Token(t, map[string]any{"sub": "u-2", "aud": []string{"kube-pulse", "other"}, "azp": "kube-pulse",
 		claim: map[string]any{"kube-pulse-viewers": map[string]any{"org1": "example.org"}}})
 
 	id, err := v.Verify(context.Background(), tok)
@@ -226,5 +226,70 @@ func TestVerifyCancelledRequestDoesNotPoisonDiscovery(t *testing.T) {
 
 	if _, err := v.Verify(context.Background(), tok); err != nil {
 		t.Fatalf("a cancelled request must not trigger the discovery backoff: %v", err)
+	}
+}
+
+// Verhalten: Keycloak-Gruppenpfade bleiben vollständig, damit eine
+// Untergruppe gleichen Namens nicht die Rechte der Top-Level-Gruppe erbt.
+func TestVerifyKeepsFullGroupPath(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	tok := p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse", "groups": []string{"/kube-pulse-viewers", "/team-x/kube-pulse-viewers"}})
+	id, err := v.Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(id.Groups) != 2 || id.Groups[0] != "/kube-pulse-viewers" || id.Groups[1] != "/team-x/kube-pulse-viewers" {
+		t.Errorf("groups must keep their full path, got %v", id.Groups)
+	}
+}
+
+// Verhalten: Hat ein Token mehrere Audiences, muss es für kube-pulse
+// ausgestellt sein (azp == audience); fremde Tokens, die uns nur mitführen,
+// werden abgelehnt.
+func TestVerifyMultiAudienceRequiresAZP(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	foreign := p.Token(t, map[string]any{"sub": "u", "aud": []string{"other-app", "kube-pulse"}, "azp": "other-app"})
+	if _, err := v.Verify(context.Background(), foreign); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("token issued to another app must be rejected, got %v", err)
+	}
+	own := p.Token(t, map[string]any{"sub": "u", "aud": []string{"kube-pulse", "account"}, "azp": "kube-pulse"})
+	if _, err := v.Verify(context.Background(), own); err != nil {
+		t.Fatalf("token issued to kube-pulse must be accepted: %v", err)
+	}
+}
+
+// Verhalten: Ein noch nicht gültiges Token (nbf) wird nach der Uhr des
+// Verifiers bewertet.
+func TestVerifyNotBeforeUsesVerifierClock(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	future := time.Now().Add(10 * time.Minute)
+	tok := p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse", "nbf": future.Add(-time.Minute).Unix(), "iat": future.Add(-time.Minute).Unix()})
+	v.now = func() time.Time { return future }
+	if _, err := v.Verify(context.Background(), tok); err != nil {
+		t.Fatalf("token valid at the verifier's time must pass the nbf check: %v", err)
+	}
+}
+
+// Verhalten: Kommt ein Token mit neuem Schlüssel (Rollover beim IdP) und der
+// IdP ist beim Nachladen nicht erreichbar, ist das ein Ausfall (Unavailable),
+// kein ungültiges Token – die App soll ihre Anmeldung behalten.
+func TestVerifyKeyRolloverDuringOutageIsUnavailable(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	now := time.Now()
+	v.now = func() time.Time { return now }
+	if _, err := v.Verify(context.Background(), p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})); err != nil {
+		t.Fatal(err)
+	}
+	p.SetKeysFailing(true)
+	now = now.Add(31 * time.Second)
+	foreign, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	rolled := p.TokenWithKeyID(t, jose.SigningKey{Algorithm: jose.ES256, Key: foreign}, "new-kid",
+		map[string]any{"iss": p.URL(), "sub": "u", "aud": "kube-pulse", "exp": now.Add(time.Hour).Unix()})
+	if _, err := v.Verify(context.Background(), rolled); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unknown key while the IdP is unreachable must be Unavailable, got %v", err)
 	}
 }

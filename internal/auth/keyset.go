@@ -28,6 +28,8 @@ type keySet struct {
 	now    func() time.Time
 
 	mu          sync.Mutex
+	refreshed   *sync.Cond // signalled when a refresh finishes (guarded by mu)
+	refreshing  bool
 	keys        []jose.JSONWebKey
 	lastRefresh time.Time
 	lastErr     error
@@ -64,23 +66,55 @@ func (k *keySet) VerifySignature(_ context.Context, raw string) ([]byte, error) 
 }
 
 // keysFor returns the cached keys, refreshing them (rate limited) if the kid
-// is unknown or nothing is cached yet.
+// is unknown or nothing is cached yet. The network fetch runs outside the
+// lock, so a slow IdP never blocks verifications with already known keys;
+// only one refresh runs at a time.
 func (k *keySet) keysFor(kid string) ([]jose.JSONWebKey, error) {
 	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.lastRefresh.IsZero() || (!hasKID(k.keys, kid) && k.now().Sub(k.lastRefresh) >= keysRefreshInterval) {
+	need := !k.refreshing && (k.lastRefresh.IsZero() ||
+		(!hasKID(k.keys, kid) && k.now().Sub(k.lastRefresh) >= keysRefreshInterval))
+	if need {
+		k.refreshing = true
 		k.lastRefresh = k.now()
+	}
+	first := len(k.keys) == 0
+	k.mu.Unlock()
+
+	if need {
 		keys, err := k.fetch()
+		k.mu.Lock()
 		if err != nil {
 			k.lastErr = err
 		} else {
 			k.keys, k.lastErr = keys, nil
 		}
+		k.refreshing = false
+		k.cond().Broadcast()
+		k.mu.Unlock()
+	} else if first {
+		// nothing cached yet and another caller is fetching: wait for it
+		k.mu.Lock()
+		for k.refreshing {
+			k.cond().Wait()
+		}
+		k.mu.Unlock()
 	}
-	if len(k.keys) == 0 && k.lastErr != nil {
+
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	// Unknown key while the last refresh failed: likely a key rollover during
+	// an IdP outage -> outage, not a bad token.
+	if k.lastErr != nil && (len(k.keys) == 0 || !hasKID(k.keys, kid)) {
 		return nil, k.lastErr
 	}
 	return k.keys, nil
+}
+
+func (k *keySet) cond() *sync.Cond {
+	if k.refreshed == nil {
+		k.refreshed = sync.NewCond(&k.mu)
+	}
+	return k.refreshed
 }
 
 func hasKID(keys []jose.JSONWebKey, kid string) bool {

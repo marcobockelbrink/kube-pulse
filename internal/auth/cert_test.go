@@ -72,3 +72,12 @@ func TestBindMismatch(t *testing.T) {
 		})
 	}
 }
+
+// Verhalten: Geräte-Zertifikate müssen ausdrücklich für clientAuth
+// ausgestellt sein; ohne EKU ("jede Verwendung") werden sie abgelehnt.
+func TestIdentityFromCertRequiresClientAuthEKU(t *testing.T) {
+	pki := authtest.NewPKI(t)
+	if _, err := IdentityFromCert(pki.ClientCertNoEKU(t, "kc", "alice").Leaf); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("certificate without clientAuth EKU must be rejected, got %v", err)
+	}
+}

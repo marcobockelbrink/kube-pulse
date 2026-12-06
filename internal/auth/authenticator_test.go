@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,5 +150,44 @@ func TestAuthenticateCacheBoundToCertificate(t *testing.T) {
 	other := authtest.NewPKI(t).ClientCert(t, "kc", "mallory").Leaf
 	if _, err := f.a.Authenticate(context.Background(), "tok", other, true); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("cached result must not apply to another certificate, got %v", err)
+	}
+}
+
+// Verhalten: Ein abgelaufenes Geräte-Zertifikat wird auch auf einer noch
+// offenen Verbindung abgelehnt (TLS prüft nur beim Handshake).
+func TestAuthenticateRejectsExpiredDeviceCert(t *testing.T) {
+	f := newAuthFixture(t)
+	if _, err := f.a.Authenticate(context.Background(), "tok", f.cert, true); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.cert.NotAfter.Add(time.Second)
+	f.v.id.Expiry = f.now.Add(time.Hour)
+	if _, err := f.a.Authenticate(context.Background(), "tok", f.cert, true); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("expired device certificate must be rejected, got %v", err)
+	}
+}
+
+type slowFailingVerifier struct{ calls atomic.Int64 }
+
+func (s *slowFailingVerifier) Verify(context.Context, string) (TokenIdentity, error) {
+	s.calls.Add(1)
+	time.Sleep(20 * time.Millisecond)
+	return TokenIdentity{}, ErrUnauthenticated
+}
+
+// Verhalten: Auch viele parallele Fehlversuche desselben Geräts kommen nicht
+// über das Limit von 10 je Minute hinaus.
+func TestAuthenticateRateLimitUnderConcurrency(t *testing.T) {
+	v := &slowFailingVerifier{}
+	cert := authtest.NewPKI(t).ClientCert(t, "kc", "alice").Leaf
+	a := NewAuthenticator(v, &fakeAuthorizer{}, nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = a.Authenticate(context.Background(), "bad", cert, true) }()
+	}
+	wg.Wait()
+	if n := v.calls.Load(); n > 10 {
+		t.Fatalf("at most 10 attempts may reach token verification, got %d", n)
 	}
 }
