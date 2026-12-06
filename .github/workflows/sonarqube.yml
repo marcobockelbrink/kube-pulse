@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # volle Historie fuer SCM-Blame in SonarQube
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
