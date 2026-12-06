@@ -25,6 +25,9 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # Kein Actions-Cache: dieser Job läuft nur auf den Mac-Runnern, dort
+          # liegt der Modul-Cache lokal (~/go/pkg/mod, mehrere GB).
+          cache: false
 
       - name: test with coverage
         run: go test -coverprofile=coverage.out ./...
