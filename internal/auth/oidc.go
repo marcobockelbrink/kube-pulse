@@ -22,6 +22,8 @@ type TokenIdentity struct {
 	Username string // preferred_username, audit only (mutable, never used for decisions)
 	Groups   []string
 	Expiry   time.Time
+	AuthTime time.Time // when the person actually logged in (auth_time); zero if absent
+	ACR      string    // authentication context class (e.g. MFA level)
 }
 
 // Verifier verifies OIDC tokens of several issuers. Discovery runs lazily
@@ -108,12 +110,19 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 		}
 	}
 	username, _ := claims["preferred_username"].(string)
+	acr, _ := claims["acr"].(string)
+	var authTime time.Time
+	if at, ok := claims["auth_time"].(float64); ok && at > 0 {
+		authTime = time.Unix(int64(at), 0)
+	}
 	return TokenIdentity{
 		Issuer:   is.cfg.Name,
 		Subject:  tok.Subject,
 		Username: username,
 		Groups:   groupsFrom(claims[is.cfg.GroupsClaim]),
 		Expiry:   tok.Expiry,
+		AuthTime: authTime,
+		ACR:      acr,
 	}, nil
 }
 
@@ -156,6 +165,16 @@ func providerJWKS(p *oidc.Provider) string {
 	}
 	_ = p.Claims(&meta)
 	return meta.JWKSURI
+}
+
+// Issuer returns the configuration of the issuer with the given short name.
+func (v *Verifier) Issuer(name string) (IssuerConfig, bool) {
+	for _, is := range v.issuers {
+		if is.cfg.Name == name {
+			return is.cfg, true
+		}
+	}
+	return IssuerConfig{}, false
 }
 
 // unverifiedIssuer reads "iss" from the payload only to select the verifier.
