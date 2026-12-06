@@ -11,47 +11,37 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	"k8s.io/client-go/kubernetes"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 )
 
-// Server implements kubepulse.v1.PulseServiceServer. The clientset is provided
-// lazily so the agent can (re)connect while the gRPC server is already up.
+// Server implements kubepulse.v1.PulseServiceServer. It serves the latest
+// pulse from the shared store (written by the leader agent).
 type Server struct {
 	kubepulsev1.UnimplementedPulseServiceServer
-	clientset func() kubernetes.Interface
-	interval  time.Duration
+	store    *pulse.Store
+	interval time.Duration
 }
 
-// New returns a PulseService server. clientset may return nil while the agent
-// is not connected yet; RPCs then fail with Unavailable.
-func New(clientset func() kubernetes.Interface, interval time.Duration) *Server {
-	return &Server{clientset: clientset, interval: interval}
+// New returns a PulseService server backed by store. RPCs fail with
+// Unavailable until the leader has collected the first pulse.
+func New(store *pulse.Store, interval time.Duration) *Server {
+	return &Server{store: store, interval: interval}
 }
 
-// GetPulse returns a one-shot snapshot of the cluster pulse.
-func (s *Server) GetPulse(ctx context.Context, _ *kubepulsev1.GetPulseRequest) (*kubepulsev1.Pulse, error) {
-	cs := s.clientset()
-	if cs == nil {
-		return nil, status.Error(codes.Unavailable, "agent not connected to kubernetes API yet")
-	}
-	p, err := pulse.Collect(ctx, cs)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "collect pulse: %v", err)
+// GetPulse returns the latest collected pulse.
+func (s *Server) GetPulse(_ context.Context, _ *kubepulsev1.GetPulseRequest) (*kubepulsev1.Pulse, error) {
+	p, ok := s.store.Get()
+	if !ok {
+		return nil, status.Error(codes.Unavailable, "no pulse collected yet (leader may not be elected)")
 	}
 	return toProto(p), nil
 }
 
-// WatchPulse streams a Pulse every interval until the client disconnects.
+// WatchPulse streams the latest pulse every interval until the client disconnects.
 func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1.PulseService_WatchPulseServer) error {
 	ctx := stream.Context()
-	cs := s.clientset()
-	if cs == nil {
-		return status.Error(codes.Unavailable, "agent not connected to kubernetes API yet")
-	}
-
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	for {
@@ -59,9 +49,9 @@ func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			p, err := pulse.Collect(ctx, cs)
-			if err != nil {
-				return status.Errorf(codes.Internal, "collect pulse: %v", err)
+			p, ok := s.store.Get()
+			if !ok {
+				continue // wait for the first pulse
 			}
 			if err := stream.Send(toProto(p)); err != nil {
 				return err
