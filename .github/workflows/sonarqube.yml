@@ -1,0 +1,27 @@
+name: SonarQube
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  sonar:
+    # Self-Hosted-Runner auf dem Mac; SonarQube laeuft lokal (Default http://localhost:9000,
+    # Repo-Variable SONAR_HOST_URL, Secret SONAR_TOKEN).
+    runs-on: [self-hosted, kube-pulse]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: test with coverage
+        run: go test -coverprofile=coverage.out ./...
+
+      - name: sonar-scanner
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://localhost:9000' }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: sonar-scanner
