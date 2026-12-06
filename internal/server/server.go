@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net"
 	"time"
 
@@ -39,9 +40,21 @@ func (s *Server) GetPulse(_ context.Context, _ *kubepulsev1.GetPulseRequest) (*k
 	return toProto(p), nil
 }
 
-// WatchPulse streams the latest pulse every interval until the client disconnects.
+// WatchPulse sends the latest pulse right away (if one exists) and then
+// every interval until the client disconnects.
 func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1.PulseService_WatchPulseServer) error {
 	ctx := stream.Context()
+	send := func() error {
+		p, ok := s.store.Get()
+		if !ok {
+			return nil // wait for the first pulse
+		}
+		return stream.Send(toProto(p))
+	}
+	if err := send(); err != nil {
+		return err
+	}
+
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	for {
@@ -49,23 +62,16 @@ func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			p, ok := s.store.Get()
-			if !ok {
-				continue // wait for the first pulse
-			}
-			if err := stream.Send(toProto(p)); err != nil {
+			if err := send(); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-// Serve starts the gRPC server on addr and blocks until ctx is cancelled.
-func Serve(ctx context.Context, addr string, srv *Server) error {
-	lis, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
+// Serve serves the gRPC API on lis and blocks until ctx is cancelled.
+// The caller binds lis, so a taken port is reported before serving starts.
+func Serve(ctx context.Context, lis net.Listener, srv *Server) error {
 	grpcServer := grpc.NewServer()
 	kubepulsev1.RegisterPulseServiceServer(grpcServer, srv)
 
@@ -73,7 +79,9 @@ func Serve(ctx context.Context, addr string, srv *Server) error {
 		<-ctx.Done()
 		grpcServer.GracefulStop()
 	}()
-	if err := grpcServer.Serve(lis); err != nil {
+	// A stop we triggered ourselves (ctx cancelled, possibly before Serve got
+	// going, which yields grpc.ErrServerStopped) is a clean shutdown.
+	if err := grpcServer.Serve(lis); err != nil && ctx.Err() == nil && !errors.Is(err, grpc.ErrServerStopped) {
 		return err
 	}
 	return nil

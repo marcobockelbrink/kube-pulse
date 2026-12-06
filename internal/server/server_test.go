@@ -78,3 +78,37 @@ func TestWatchPulseStreams(t *testing.T) {
 		t.Errorf("unexpected streamed pulse: %+v", p)
 	}
 }
+
+// Verhalten: Wer WatchPulse öffnet, bekommt den vorhandenen Puls sofort und
+// wartet nicht erst ein ganzes Intervall (Default 30s) auf den ersten Wert.
+func TestWatchPulseSendsCurrentPulseImmediately(t *testing.T) {
+	store := &pulse.Store{}
+	store.Set(pulse.Pulse{Timestamp: time.Now(), PodsTotal: 3})
+
+	lis := bufconn.Listen(1024 * 1024)
+	grpcServer := grpc.NewServer()
+	kubepulsev1.RegisterPulseServiceServer(grpcServer, New(store, time.Minute))
+	go func() { _ = grpcServer.Serve(lis) }()
+	t.Cleanup(grpcServer.Stop)
+	conn, err := grpc.NewClient("passthrough://bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	stream, err := kubepulsev1.NewPulseServiceClient(conn).WatchPulse(ctx, &kubepulsev1.WatchPulseRequest{})
+	if err != nil {
+		t.Fatalf("WatchPulse: %v", err)
+	}
+	p, err := stream.Recv()
+	if err != nil {
+		t.Fatalf("no pulse within 1s although one was stored (interval 1m): %v", err)
+	}
+	if p.PodsTotal != 3 {
+		t.Errorf("unexpected pulse: %+v", p)
+	}
+}
