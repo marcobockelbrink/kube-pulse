@@ -1,4 +1,11 @@
-.PHONY: build run test vet clean
+.PHONY: build run test vet clean proto
+
+# Regeneriert die Go-Artefakte aus dem Protobuf-Kontrakt (braucht protoc + protoc-gen-go + protoc-gen-go-grpc)
+proto:
+	PATH="$$PATH:$$HOME/go/bin" protoc \
+		--go_out=. --go_opt=module=github.com/kubemobadmin/kube-pulse \
+		--go-grpc_out=. --go-grpc_opt=module=github.com/kubemobadmin/kube-pulse \
+		proto/kubepulse/v1/pulse.proto
 
 build:
 	go build -o bin/kube-pulse-agent ./cmd/agent

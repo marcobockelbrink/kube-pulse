@@ -16,6 +16,8 @@ type Config struct {
 	PulseInterval time.Duration
 	// Kubeconfig is the path to a kubeconfig file; empty means in-cluster config.
 	Kubeconfig string
+	// GRPCAddr is the listen address of the Protobuf/gRPC API.
+	GRPCAddr string
 }
 
 // Load parses flags and environment variables into a Config.
@@ -27,6 +29,7 @@ func Load() (Config, error) {
 	fs.StringVar(&cfg.LogLevel, "log-level", "info", "minimum log level (debug, info, warn, error)")
 	fs.DurationVar(&cfg.PulseInterval, "pulse-interval", 30*time.Second, "interval between pulse collection rounds")
 	fs.StringVar(&cfg.Kubeconfig, "kubeconfig", "", "path to kubeconfig file (empty = in-cluster config)")
+	fs.StringVar(&cfg.GRPCAddr, "grpc-addr", ":9090", "listen address of the gRPC PulseService API")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return Config{}, err
 	}
@@ -43,6 +46,9 @@ func Load() (Config, error) {
 	}
 	if v := os.Getenv("KUBECONFIG"); v != "" {
 		cfg.Kubeconfig = v
+	}
+	if v := os.Getenv("KUBE_PULSE_GRPC_ADDR"); v != "" {
+		cfg.GRPCAddr = v
 	}
 
 	if cfg.PulseInterval <= 0 {

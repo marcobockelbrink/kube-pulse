@@ -6,9 +6,15 @@ mobile admin clients in later milestones.
 
 ## Milestones
 
-- **M0/1 — Agent skeleton** (current): runnable agent binary with config
-  loading, structured logging, graceful shutdown, and a placeholder pulse loop.
-- M2+: Kubernetes client (client-go), real pulse collection, API surface.
+- **M0/1 — Agent skeleton:** done — runnable agent binary with config loading,
+  structured logging, graceful shutdown.
+- **M2 — Pulse collection:** done — client-go wired in, pods counted by phase
+  and ready nodes across all namespaces; unit-tested with a fake clientset.
+- **M3 — Protobuf API:** done — public contract in `proto/kubepulse/v1/pulse.proto`
+  (`PulseService` with `GetPulse` + `WatchPulse` streaming), generated Go code in
+  `gen/kubepulse/v1`, served by the agent via gRPC (default `:9090`).
+  Regenerate with `make proto`.
+- M4+: i18n (en/de), leader election (HA).
 
 ## Branching & Protection
 
@@ -31,3 +37,4 @@ Configuration (env overrides flags):
 | `--log-level`     | `KUBE_PULSE_LOG_LEVEL`| `info`  | debug, info, warn, error             |
 | `--pulse-interval`| `KUBE_PULSE_INTERVAL` | `30s`   | interval between pulse rounds        |
 | `--kubeconfig`    | `KUBECONFIG`          | (empty) | kubeconfig path; empty = in-cluster  |
+| `--grpc-addr`     | `KUBE_PULSE_GRPC_ADDR`| `:9090` | listen address of the gRPC API       |
