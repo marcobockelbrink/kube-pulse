@@ -14,6 +14,9 @@ var messagesFS embed.FS
 // DefaultLang is used when no language is configured.
 const DefaultLang = "en"
 
+// catalogPath returns the embedded message file of a language.
+func catalogPath(lang string) string { return "messages/" + lang + ".json" }
+
 // Translator resolves message keys for one language, falling back to English.
 type Translator struct {
 	lang     string
@@ -25,12 +28,12 @@ func New(lang string) (*Translator, error) {
 	if lang == "" {
 		lang = DefaultLang
 	}
-	data, err := messagesFS.ReadFile("messages/" + lang + ".json")
+	data, err := messagesFS.ReadFile(catalogPath(lang))
 	if err != nil {
 		if lang == DefaultLang {
 			return nil, fmt.Errorf("load messages for %q: %w", lang, err)
 		}
-		data, err = messagesFS.ReadFile("messages/" + DefaultLang + ".json")
+		data, err = messagesFS.ReadFile(catalogPath(DefaultLang))
 		if err != nil {
 			return nil, fmt.Errorf("load fallback messages: %w", err)
 		}
@@ -53,7 +56,7 @@ func (t *Translator) T(key string) string {
 		return msg
 	}
 	if t.lang != DefaultLang {
-		if data, err := messagesFS.ReadFile("messages/" + DefaultLang + ".json"); err == nil {
+		if data, err := messagesFS.ReadFile(catalogPath(DefaultLang)); err == nil {
 			fallback := map[string]string{}
 			if json.Unmarshal(data, &fallback) == nil {
 				if msg, ok := fallback[key]; ok {
