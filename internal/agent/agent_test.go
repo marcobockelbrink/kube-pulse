@@ -2,17 +2,18 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"net"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
@@ -50,8 +51,7 @@ func TestPulseLoopStoresPulse(t *testing.T) {
 	t.Fatal("pulse was not stored")
 }
 
-// newTestAgent builds an Agent with short leader-election timings and an
-// already connected fake clientset.
+// newTestAgent builds an Agent with an already connected fake clientset.
 func newTestAgent(t *testing.T, cs *fake.Clientset, cfg config.Config) *Agent {
 	t.Helper()
 	tr, err := i18n.New("en")
@@ -59,13 +59,10 @@ func newTestAgent(t *testing.T, cs *fake.Clientset, cfg config.Config) *Agent {
 		t.Fatalf("i18n: %v", err)
 	}
 	a := &Agent{
-		cfg:           cfg,
-		logger:        newLogger("error"),
-		tr:            tr,
-		store:         &pulse.Store{},
-		leaseDuration: 600 * time.Millisecond,
-		renewDeadline: 400 * time.Millisecond,
-		retryPeriod:   100 * time.Millisecond,
+		cfg:    cfg,
+		logger: newLogger("error"),
+		tr:     tr,
+		store:  &pulse.Store{},
 	}
 	a.setClientset(cs)
 	return a
@@ -83,60 +80,44 @@ func waitFor(timeout time.Duration, cond func() bool) bool {
 	return false
 }
 
-// Verhalten: Verliert eine Replika die Leader-Rolle (z. B. weil die Lease kurz
-// nicht erneuert werden konnte), bewirbt sie sich danach wieder und sammelt
-// weiter, sobald sie die Lease zurückbekommt.
-func TestAgentCampaignsAgainAfterLosingLeadership(t *testing.T) {
+// Verhalten: Jede Replika sammelt selbst und braucht dafür keine Lease
+// (keine Leader Election, keine Schreibrechte im Cluster).
+func TestRunCollectsWithoutLease(t *testing.T) {
 	cs := fake.NewSimpleClientset(
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
 	)
-	var failLeaseUpdates atomic.Bool
-	cs.PrependReactor("update", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
-		if failLeaseUpdates.Load() {
-			return true, nil, errors.New("simulated API outage")
-		}
-		return false, nil, nil
-	})
-	a := newTestAgent(t, cs, config.Config{
-		PulseInterval:  50 * time.Millisecond,
-		GRPCAddr:       "127.0.0.1:0",
-		Namespace:      "kube-pulse",
-		LeaderElection: true,
-		Identity:       "replica-1",
-	})
-
+	// pick a free port, then let the agent bind it
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	a := newTestAgent(t, cs, config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: addr})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
 
-	lastTimestamp := func() time.Time { p, _ := a.store.Get(); return p.Timestamp }
-	if !waitFor(3*time.Second, func() bool { return !lastTimestamp().IsZero() }) {
-		t.Fatal("agent never became leader / collected a pulse")
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// Lease kann nicht mehr erneuert werden -> Leader-Rolle geht verloren,
-	// die Sammlung stoppt.
-	failLeaseUpdates.Store(true)
-	var frozen time.Time
+	defer func() { _ = conn.Close() }()
+	client := kubepulsev1.NewPulseServiceClient(conn)
 	if !waitFor(3*time.Second, func() bool {
-		before := lastTimestamp()
-		time.Sleep(200 * time.Millisecond)
-		frozen = lastTimestamp()
-		return before.Equal(frozen)
+		p, err := client.GetPulse(ctx, &kubepulsev1.GetPulseRequest{})
+		return err == nil && p.PodsRunning == 1
 	}) {
-		t.Fatal("agent did not lose leadership while lease updates failed")
+		t.Fatal("replica does not serve its own pulse over gRPC")
 	}
-
-	// API wieder erreichbar -> die Replika muss die Lease zurückholen und
-	// weiter sammeln.
-	failLeaseUpdates.Store(false)
-	if !waitFor(3*time.Second, func() bool { return lastTimestamp().After(frozen) }) {
-		t.Fatal("agent did not campaign again after losing leadership; no new pulse collected")
-	}
-
 	cancel()
 	<-done
+	for _, act := range cs.Actions() {
+		if act.GetVerb() != "list" {
+			t.Errorf("agent must only list resources, got %s %s", act.GetVerb(), act.GetResource().Resource)
+		}
+	}
 }
 
 // Verhalten: Ist der gRPC-Port belegt, startet der Agent nicht stillschweigend

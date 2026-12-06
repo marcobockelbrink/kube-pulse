@@ -2,8 +2,8 @@ package pulse
 
 import "sync/atomic"
 
-// Store holds the latest collected Pulse. It is written by the leader and
-// read by the gRPC server, so it is safe for concurrent use.
+// Store holds the latest collected Pulse. It is written by the pulse loop
+// and read by the gRPC server, so it is safe for concurrent use.
 type Store struct {
 	latest atomic.Pointer[Pulse]
 }
