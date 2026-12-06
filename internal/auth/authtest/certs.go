@@ -20,7 +20,7 @@ import (
 // PKI holds a server CA and a separate client CA for tests.
 type PKI struct {
 	serverCA, clientCA, foreignCA *ca
-	serverCertPEM, serverKeyPEM  []byte
+	serverCertPEM, serverKeyPEM   []byte
 }
 
 type ca struct {
