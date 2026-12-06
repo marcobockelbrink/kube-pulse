@@ -10,7 +10,6 @@ import (
 	"net"
 	"time"
 
-	"golang.org/x/net/netutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -78,11 +77,12 @@ func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1
 // Security configures transport security and authentication of the API.
 // There is deliberately no plaintext or "auth off" mode.
 type Security struct {
-	TLS          *tls.Config         // must require client certificates
-	Auth         *auth.Authenticator // certificate + OIDC token + RBAC
-	Logger       *slog.Logger        // audit log
-	RecheckEvery time.Duration       // re-check of open streams (default 5 min)
-	MaxStream    time.Duration       // max stream lifetime (default 1 h)
+	TLS           *tls.Config         // must require client certificates
+	Auth          *auth.Authenticator // certificate + OIDC token + RBAC
+	Logger        *slog.Logger        // audit log
+	RecheckEvery  time.Duration       // re-check of open streams (default 5 min)
+	MaxStream     time.Duration       // max stream lifetime (default 1 h)
+	MaxConnsPerIP int                 // concurrent connections per source IP (default 64)
 }
 
 // Limits of the gRPC server (see design doc).
@@ -90,8 +90,9 @@ const (
 	maxRecvMsgSize       = 4 << 10
 	maxHeaderListSize    = 16 << 10 // tokens are a few KiB; 16 KiB is ample
 	maxConcurrentStreams = 16
-	maxConnections       = 256 // concurrent TCP connections (pre-auth DoS)
-	connectionTimeout    = 10 * time.Second
+	maxConnections       = 1024 // concurrent TCP connections in total
+	defaultMaxConnsPerIP = 64   // per source IP, so one source cannot take all slots
+	connectionTimeout    = 5 * time.Second
 )
 
 // Serve serves the gRPC API on lis and blocks until ctx is cancelled.
@@ -106,6 +107,9 @@ func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) err
 	}
 	if sec.MaxStream <= 0 {
 		sec.MaxStream = time.Hour
+	}
+	if sec.MaxConnsPerIP <= 0 {
+		sec.MaxConnsPerIP = defaultMaxConnsPerIP
 	}
 	grpcServer := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(sec.TLS)),
@@ -128,7 +132,7 @@ func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) err
 		<-ctx.Done()
 		grpcServer.GracefulStop()
 	}()
-	lis = netutil.LimitListener(lis, maxConnections)
+	lis = newLimitListener(lis, maxConnections, sec.MaxConnsPerIP)
 	// A stop we triggered ourselves (ctx cancelled, possibly before Serve got
 	// going, which yields grpc.ErrServerStopped) is a clean shutdown.
 	if err := grpcServer.Serve(lis); err != nil && ctx.Err() == nil && !errors.Is(err, grpc.ErrServerStopped) {
