@@ -20,7 +20,9 @@ mobile admin clients in later milestones.
 - **M5 — HA:** done — every replica collects into its own store and serves gRPC
   from it. Leader election was removed again (2026-12-06, ADR-001): the agent only
   reads, so nothing has to happen exactly once.
-- M6+: SonarQube in CI, Helm chart / Deployment-Manifest.
+- **M6 — SonarQube in CI:** done.
+- **M7 — gRPC security:** mTLS + OIDC (Keycloak/Zitadel) + binding + RBAC, audit log, limits (ADR-002).
+- M8+: Helm chart / Deployment-Manifest, informer cache, app onboarding.
 
 ## Branching & Protection
 
@@ -33,7 +35,10 @@ mobile admin clients in later milestones.
 
 ```sh
 go build ./cmd/agent
-./agent --log-level debug --pulse-interval 10s
+hack/dev-certs.sh ~/kube-pulse-dev            # local certificates (never inside the repo)
+./agent --log-level debug --pulse-interval 10s \
+  --tls-cert ~/kube-pulse-dev/tls.crt --tls-key ~/kube-pulse-dev/tls.key \
+  --client-ca ~/kube-pulse-dev/ca.crt --oidc-config ./issuers.yaml
 ```
 
 Configuration (env overrides flags):
@@ -45,3 +50,11 @@ Configuration (env overrides flags):
 | `--kubeconfig`    | `KUBECONFIG`          | (empty) | kubeconfig path; empty = in-cluster  |
 | `--grpc-addr`     | `KUBE_PULSE_GRPC_ADDR`| `:9090` | listen address of the gRPC API       |
 | `--lang`          | `KUBE_PULSE_LANG`     | `en`    | message language (en, de)            |
+| `--tls-cert`      | `KUBE_PULSE_TLS_CERT` | `/etc/kube-pulse/tls/tls.crt` | server certificate (PEM) |
+| `--tls-key`       | `KUBE_PULSE_TLS_KEY`  | `/etc/kube-pulse/tls/tls.key` | server key (PEM) |
+| `--client-ca`     | `KUBE_PULSE_CLIENT_CA`| `/etc/kube-pulse/client-ca/ca.crt` | CA of device certificates (mTLS) |
+| `--oidc-config`   | `KUBE_PULSE_OIDC_CONFIG` | `/etc/kube-pulse/oidc/issuers.yaml` | trusted OIDC issuers |
+| `--max-conns-per-ip` | `KUBE_PULSE_MAX_CONNS_PER_IP` | `64` | concurrent connections per source IP (IPv6 /64) |
+
+The gRPC API requires **mTLS + OIDC token + RBAC** on every call; there is no
+plaintext mode. See `docs/security-grpc.md` (operations) and ADR-002.

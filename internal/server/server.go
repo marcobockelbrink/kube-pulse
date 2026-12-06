@@ -4,16 +4,21 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"log/slog"
 	"net"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
+	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 )
 
@@ -69,16 +74,65 @@ func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1
 	}
 }
 
+// Security configures transport security and authentication of the API.
+// There is deliberately no plaintext or "auth off" mode.
+type Security struct {
+	TLS           *tls.Config         // must require client certificates
+	Auth          *auth.Authenticator // certificate + OIDC token + RBAC
+	Logger        *slog.Logger        // audit log
+	RecheckEvery  time.Duration       // re-check of open streams (default 5 min)
+	MaxStream     time.Duration       // max stream lifetime (default 1 h)
+	MaxConnsPerIP int                 // concurrent connections per source IP (default 64)
+}
+
+// Limits of the gRPC server (see design doc).
+const (
+	maxRecvMsgSize       = 4 << 10
+	maxHeaderListSize    = 16 << 10 // tokens are a few KiB; 16 KiB is ample
+	maxConcurrentStreams = 16
+	maxConnections       = 1024 // concurrent TCP connections in total
+	defaultMaxConnsPerIP = 64   // per source IP, so one source cannot take all slots
+	connectionTimeout    = 5 * time.Second
+)
+
 // Serve serves the gRPC API on lis and blocks until ctx is cancelled.
 // The caller binds lis, so a taken port is reported before serving starts.
-func Serve(ctx context.Context, lis net.Listener, srv *Server) error {
-	grpcServer := grpc.NewServer()
+func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) error {
+	if sec.TLS == nil || sec.Auth == nil || sec.Logger == nil {
+		_ = lis.Close()
+		return errors.New("gRPC server: TLS, authentication and logger are required")
+	}
+	if sec.RecheckEvery <= 0 {
+		sec.RecheckEvery = 5 * time.Minute
+	}
+	if sec.MaxStream <= 0 {
+		sec.MaxStream = time.Hour
+	}
+	if sec.MaxConnsPerIP <= 0 {
+		sec.MaxConnsPerIP = defaultMaxConnsPerIP
+	}
+	grpcServer := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(sec.TLS)),
+		grpc.UnaryInterceptor(sec.unaryInterceptor),
+		grpc.StreamInterceptor(sec.streamInterceptor),
+		grpc.MaxRecvMsgSize(maxRecvMsgSize),
+		grpc.MaxHeaderListSize(maxHeaderListSize),
+		grpc.MaxConcurrentStreams(maxConcurrentStreams),
+		grpc.ConnectionTimeout(connectionTimeout),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 30 * time.Second, PermitWithoutStream: false}),
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			MaxConnectionIdle:     5 * time.Minute,
+			MaxConnectionAge:      time.Hour,
+			MaxConnectionAgeGrace: 5 * time.Minute,
+		}),
+	)
 	kubepulsev1.RegisterPulseServiceServer(grpcServer, srv)
 
 	go func() {
 		<-ctx.Done()
 		grpcServer.GracefulStop()
 	}()
+	lis = newLimitListener(lis, maxConnections, sec.MaxConnsPerIP)
 	// A stop we triggered ourselves (ctx cancelled, possibly before Serve got
 	// going, which yields grpc.ErrServerStopped) is a clean shutdown.
 	if err := grpcServer.Serve(lis); err != nil && ctx.Err() == nil && !errors.Is(err, grpc.ErrServerStopped) {
