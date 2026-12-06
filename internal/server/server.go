@@ -4,16 +4,21 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"log/slog"
 	"net"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
+	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 )
 
@@ -69,10 +74,50 @@ func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1
 	}
 }
 
+// Security configures transport security and authentication of the API.
+// There is deliberately no plaintext or "auth off" mode.
+type Security struct {
+	TLS          *tls.Config         // must require client certificates
+	Auth         *auth.Authenticator // certificate + OIDC token + RBAC
+	Logger       *slog.Logger        // audit log
+	RecheckEvery time.Duration       // re-check of open streams (default 5 min)
+	MaxStream    time.Duration       // max stream lifetime (default 1 h)
+}
+
+// Limits of the gRPC server (see design doc).
+const (
+	maxRecvMsgSize       = 4 << 10
+	maxConcurrentStreams = 16
+	connectionTimeout    = 10 * time.Second
+)
+
 // Serve serves the gRPC API on lis and blocks until ctx is cancelled.
 // The caller binds lis, so a taken port is reported before serving starts.
-func Serve(ctx context.Context, lis net.Listener, srv *Server) error {
-	grpcServer := grpc.NewServer()
+func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) error {
+	if sec.TLS == nil || sec.Auth == nil || sec.Logger == nil {
+		_ = lis.Close()
+		return errors.New("gRPC server: TLS, authentication and logger are required")
+	}
+	if sec.RecheckEvery <= 0 {
+		sec.RecheckEvery = 5 * time.Minute
+	}
+	if sec.MaxStream <= 0 {
+		sec.MaxStream = time.Hour
+	}
+	grpcServer := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(sec.TLS)),
+		grpc.UnaryInterceptor(sec.unaryInterceptor),
+		grpc.StreamInterceptor(sec.streamInterceptor),
+		grpc.MaxRecvMsgSize(maxRecvMsgSize),
+		grpc.MaxConcurrentStreams(maxConcurrentStreams),
+		grpc.ConnectionTimeout(connectionTimeout),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 30 * time.Second, PermitWithoutStream: false}),
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			MaxConnectionIdle:     5 * time.Minute,
+			MaxConnectionAge:      time.Hour,
+			MaxConnectionAgeGrace: 5 * time.Minute,
+		}),
+	)
 	kubepulsev1.RegisterPulseServiceServer(grpcServer, srv)
 
 	go func() {
