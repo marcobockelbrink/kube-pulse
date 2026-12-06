@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -13,13 +14,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
 	"github.com/kubemobadmin/kube-pulse/internal/enroll"
 	"github.com/kubemobadmin/kube-pulse/internal/server"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // browserFor simulates the system browser: follows the IdP redirect back to
@@ -117,7 +125,7 @@ func TestLoginRequiresHTTPS(t *testing.T) {
 	}
 }
 
-func TestTokenRefreshBeforeExpiry(t *testing.T) {
+func TestTokenRefreshedAfterExpiry(t *testing.T) {
 	p := authtest.NewProvider(t)
 	p.SetLoginSubject("alice", 2*time.Second)
 	dir := t.TempDir()
@@ -162,7 +170,7 @@ func TestStoreFilePermissions(t *testing.T) {
 	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
 		t.Errorf("dir mode %v", fi.Mode().Perm())
 	}
-	for _, f := range []string{"session.json", "device.key", "device-chain.pem"} {
+	for _, f := range []string{"session.json", "device.pem", "device.key", "device-chain.pem"} {
 		fi, err := os.Stat(filepath.Join(dir, f))
 		if err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s: mode %v err %v", f, fi.Mode().Perm(), err)
@@ -241,3 +249,95 @@ type allowAll struct{}
 func (allowAll) Allowed(context.Context, auth.TokenIdentity) error { return nil }
 
 func pemCert(pki *authtest.PKI) []byte { return pki.ServerCAPEM() }
+
+// fakePulse ends every stream with the given code after one pulse and
+// records the tokens it saw.
+type fakePulse struct {
+	kubepulsev1.UnimplementedPulseServiceServer
+	mu     sync.Mutex
+	tokens []string
+	end    codes.Code
+}
+
+func (f *fakePulse) WatchPulse(_ *kubepulsev1.WatchPulseRequest, s kubepulsev1.PulseService_WatchPulseServer) error {
+	md, _ := metadata.FromIncomingContext(s.Context())
+	f.mu.Lock()
+	f.tokens = append(f.tokens, strings.TrimPrefix(md.Get("authorization")[0], "Bearer "))
+	f.mu.Unlock()
+	if err := s.Send(&kubepulsev1.Pulse{PodsTotal: 1}); err != nil {
+		return err
+	}
+	return status.Error(f.end, "token expired")
+}
+
+// Verhalten: watch läuft weiter, wenn der Server den Stream wegen
+// Token-Ablauf beendet: neues Token holen, neu verbinden.
+func TestWatchReconnectsWithFreshToken(t *testing.T) {
+	pki := authtest.NewPKI(t)
+	dir := t.TempDir()
+	certFile, keyFile, caFile := pki.WriteFiles(t, dir)
+	reloader, err := server.NewCertReloader(certFile, keyFile, caFile, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := &fakePulse{end: codes.Unauthenticated}
+	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(reloader.ServerOnlyTLSConfig())))
+	kubepulsev1.RegisterPulseServiceServer(gs, fp)
+	lis, _ := net.Listen("tcp", "127.0.0.1:0")
+	go func() { _ = gs.Serve(lis) }()
+	t.Cleanup(gs.Stop)
+	caPath := filepath.Join(dir, "sca.pem")
+	_ = os.WriteFile(caPath, pki.ServerCAPEM(), 0o600)
+	tlsCfg, _ := ServerTLS(caPath, "localhost", nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	n := 0
+	tokenFn := func(context.Context) (string, error) { n++; return fmt.Sprintf("tok-%d", n), nil }
+	got := 0
+	err = WatchWithRefresh(ctx, lis.Addr().String(), tlsCfg, tokenFn, func(*kubepulsev1.Pulse) {
+		got++
+		if got == 3 {
+			cancel()
+		}
+	}, 10*time.Millisecond)
+	if err != nil && ctx.Err() == nil {
+		t.Fatalf("watch: %v", err)
+	}
+	fp.mu.Lock()
+	defer fp.mu.Unlock()
+	if got < 3 || len(fp.tokens) < 3 || fp.tokens[0] == fp.tokens[1] {
+		t.Fatalf("expected reconnects with new tokens, got %d pulses, tokens %v", got, fp.tokens)
+	}
+}
+
+// Verhalten: enroll startet den frischen Login selbst – bei veraltetem
+// Login und auch ganz ohne gespeicherte Sitzung (dann mit --issuer).
+func TestEnrollUsesFreshLogin(t *testing.T) {
+	p := authtest.NewProvider(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st := &Store{Dir: t.TempDir()}
+	cfg := LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", HTTPClient: p.Client(), OpenBrowser: browserFor(p)}
+
+	// no session at all
+	tok, err := FreshAccessToken(ctx, st, cfg)
+	if err != nil || tok == "" {
+		t.Fatalf("no session: %v", err)
+	}
+	if q := p.LastAuthorizeQuery(); q.Get("prompt") != "login" {
+		t.Fatalf("must force a fresh login, got %v", q)
+	}
+	// a stored, still fresh login is reused (no new authorize request)
+	before := p.LastAuthorizeQuery().Get("state")
+	if _, err := FreshAccessToken(ctx, st, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if p.LastAuthorizeQuery().Get("state") != before {
+		t.Error("fresh session must be reused")
+	}
+	// without session and without issuer: clear error
+	if _, err := FreshAccessToken(ctx, &Store{Dir: t.TempDir()}, LoginConfig{ClientID: "kube-pulse"}); err == nil {
+		t.Error("missing issuer must be reported")
+	}
+}

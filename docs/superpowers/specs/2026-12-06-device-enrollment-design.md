@@ -76,8 +76,8 @@ Root-CA (offline, z. B. 10 Jahre, nur certSign)
 
 - `--client-ca` enthält künftig die **Root-CA**. Das Gerät präsentiert Blatt +
   Zwischen-CA; Go prüft die Kette über die mitgesendete Zwischen-CA.
-- Bestehende, direkt von einer Client-CA signierte Zertifikate bleiben gültig,
-  solange deren CA in `--client-ca` steht (Übergang).
+- ~~Bestehende, direkt signierte Zertifikate bleiben im Übergang gültig.~~
+  Geändert in der Umsetzung (siehe Nachtrag): Sie werden sofort abgelehnt.
 - Skript `hack/issue-enrollment-ca.sh <root.crt> <root.key> <issuer-name>…`
   erzeugt Schlüssel + CSR der Zwischen-CA lokal, signiert sie mit der Root-CA
   (90 Tage, Constraints wie oben) und gibt `enroll-ca.crt/.key` für das Secret aus.
@@ -215,9 +215,9 @@ Startet Dev-Keycloak, Agent lokal gegen `docker-lab` (eigene kubeconfig), wendet
 - **Root-CA:** Die bisherige Client-CA wird zur Root-CA. Sie signiert ab jetzt
   **nur noch Zwischen-CAs** (`hack/issue-enrollment-ca.sh`). `sign-client-csr.sh`
   signiert Geräte nur noch mit einer Zwischen-CA (für Notfälle/Dev).
-  `dev-certs.sh` erzeugt Root + Zwischen-CA. Übergang: direkt von der Root
-  signierte Geräte-Zertifikate aus v0.1.0 laufen nach max. 30 Tagen aus; danach
-  lehnt der Agent Ketten ohne Zwischen-CA ab (Kettenlänge ≥ 3, Test).
+  `dev-certs.sh` erzeugt Root + Zwischen-CA. Der Agent lehnt Ketten ohne
+  Zwischen-CA ab (Kettenlänge ≥ 3, Test) – **ab dem Upgrade sofort**; Geräte aus
+  v0.1.0 müssen sich neu anmelden (es gibt noch keine produktiven Geräte).
 - **Rate-Limit je Person gilt je Replika** (bei N Replikas also bis N×10 pro
   Stunde). Ein clusterweiter Zähler bräuchte Schreibrechte und gemeinsamen
   Zustand – das widerspricht „Agent nur lesend“. Ausgleich: Audit-Log je
@@ -229,6 +229,15 @@ Startet Dev-Keycloak, Agent lokal gegen `docker-lab` (eigene kubeconfig), wendet
   9090.
 
 ## Nachtrag aus der Umsetzung
+
+- v0.1.0-Zertifikate werden sofort abgelehnt (keine Übergangsfrist): Eine
+  Ausnahme für 2er-Ketten würde die Zwischen-CA-Pflicht aushebeln; produktive
+  Geräte gibt es noch nicht.
+- Reviews: Limiter-Tabellen räumen Platz statt neue Clients abzulehnen
+  (IPv6 je /48 beim Anmelde-Limit); CLI ignoriert gefälschte Rückrufe, verlangt
+  https-Issuer; `watch` erneuert Token und verbindet neu; `enroll` startet den
+  frischen Login auch ohne Sitzung. Offen für später: Sperrliste einzelner
+  Geräte-Seriennummern.
 
 - Keycloak setzt `auth_time` im Access-Token nicht von selbst. Der Dev-Realm hat
   deshalb einen eigenen Mapper (User-Session-Note `AUTH_TIME`), und die

@@ -36,7 +36,8 @@ Am besten mit cert-manager als Secret `kube-pulse-tls` (`tls.crt`, `tls.key`), g
   hack/issue-enrollment-ca.sh root.crt root.key ./out keycloak zitadel
   ```
   **Erneuern etwa alle 60 Tage.** Geräte-Zertifikate enden spätestens mit ihrer Zwischen-CA.
-- Die Puls-API nimmt nur Ketten **Gerät → Zwischen-CA → Root** an. Zertifikate, die direkt von der Root signiert sind, werden abgelehnt. Zertifikate aus v0.1.0 laufen dadurch nach höchstens 30 Tagen aus.
+- Die Puls-API nimmt nur Ketten **Gerät → Zwischen-CA → Root** an. Zertifikate, die direkt von der Root signiert sind, werden abgelehnt.
+- **Upgrade von v0.1.0:** Geräte-Zertifikate aus v0.1.0 (direkt von der Client-CA signiert) werden **sofort** nach dem Upgrade abgelehnt. Die Geräte müssen sich per `kubepulse enroll` bzw. App neu anmelden. Eine Übergangsfrist gibt es bewusst nicht, weil eine Ausnahme für 2er-Ketten die Zwischen-CA-Pflicht aushebeln würde.
 
 ### 3. Geräte-Anmeldung (automatisch, `EnrollService` auf `:9443`)
 
@@ -57,7 +58,9 @@ Fehlen `--enroll-ca-cert`/`--enroll-ca-key`, startet der Anmelde-Port nicht. Not
 ```sh
 hack/sign-client-csr.sh device.csr keycloak <sub> enroll-ca.crt enroll-ca.key device.crt
 ```
-Das Skript akzeptiert nur eine Zwischen-CA.
+Das Skript akzeptiert nur eine Zwischen-CA. `<sub>` ist der **`sub`-Claim** der Person im IdP, nicht der Benutzername. Sofort sperren lässt sich ein Gerät nur über die Person: im IdP deaktivieren oder aus der RBAC-Gruppe nehmen. Eine Sperrliste einzelner Zertifikate gibt es bislang nicht (Seriennummern stehen im Audit-Log).
+
+**Vor dem Rollout prüfen:** Das Limit je IP (`--enroll-rate-per-ip`) ist nur wirksam, wenn der Agent die echte Client-IP sieht. Hinter einem Load Balancer ohne Client-IP-Erhalt (`externalTrafficPolicy: Cluster`) teilen sich alle Geräte ein Budget. Dann kann ein Einzelner die Anmeldung für alle blockieren. In dem Fall die Client-IP erhalten oder am Load Balancer je Client begrenzen.
 
 ### 4. OIDC-Issuer
 
@@ -83,6 +86,7 @@ CLI:
 ```sh
 kubepulse login  --issuer https://localhost:8443/realms/kube-pulse --oidc-ca ~/kube-pulse-dev/server-ca.crt
 kubepulse enroll --addr localhost:9443 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt
+# (enroll startet den frischen Login selbst; ohne vorherigen Login zusätzlich --issuer angeben)
 kubepulse watch  --addr localhost:9090 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt
 ```
 
@@ -91,7 +95,9 @@ kubepulse watch  --addr localhost:9090 --server-ca ~/kube-pulse-dev/server-ca.cr
 hack/dev-certs.sh ~/kube-pulse-dev keycloak <sub>
 kube-pulse-agent --kubeconfig ~/.kube/docker-lab \
   --tls-cert ~/kube-pulse-dev/tls.crt --tls-key ~/kube-pulse-dev/tls.key \
-  --client-ca ~/kube-pulse-dev/ca.crt --oidc-config ./issuers.yaml
+  --client-ca ~/kube-pulse-dev/ca.crt --oidc-config ./issuers.yaml \
+  --enroll-ca-cert ~/kube-pulse-dev/enroll-ca.crt --enroll-ca-key ~/kube-pulse-dev/enroll-ca.key \
+  --oidc-ca ~/kube-pulse-dev/server-ca.crt
 ```
 
 Gegen Test-Cluster immer mit eigener kubeconfig bzw. ausdrücklichem Kontext arbeiten, nie mit dem gerade aktiven.

@@ -79,26 +79,11 @@ func run(ctx context.Context, cmd string, args []string) error {
 		usage()
 	}
 
-	tok, err := cli.CurrentToken(ctx, st, httpClient)
-	if err != nil {
-		return err
-	}
 	switch cmd {
 	case "enroll":
-		access := tok.AccessToken
-		if cli.NeedsFreshLogin(access, time.Now()) {
-			fmt.Println("Für die Geräte-Anmeldung ist ein frischer Login nötig – Browser öffnet sich.")
-			sess, err := st.LoadSession()
-			if err != nil {
-				return err
-			}
-			if err := login(ctx, st, cli.LoginConfig{Issuer: sess.Issuer, ClientID: sess.ClientID, Fresh: true, HTTPClient: httpClient, OpenBrowser: openBrowser}); err != nil {
-				return err
-			}
-			if tok, err = cli.CurrentToken(ctx, st, httpClient); err != nil {
-				return err
-			}
-			access = tok.AccessToken
+		access, err := cli.FreshAccessToken(ctx, st, cli.LoginConfig{Issuer: *issuer, ClientID: *clientID, HTTPClient: httpClient, OpenBrowser: openBrowser})
+		if err != nil {
+			return err
 		}
 		tlsCfg, err := cli.ServerTLS(*serverCA, *serverName, nil)
 		if err != nil {
@@ -120,15 +105,26 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
+		tokenFn := func(ctx context.Context) (string, error) {
+			tok, err := cli.CurrentToken(ctx, st, httpClient)
+			if err != nil {
+				return "", err
+			}
+			return tok.AccessToken, nil
+		}
 		if cmd == "get" {
-			p, err := cli.GetPulse(ctx, *addr, tlsCfg, tok.AccessToken)
+			access, err := tokenFn(ctx)
+			if err != nil {
+				return err
+			}
+			p, err := cli.GetPulse(ctx, *addr, tlsCfg, access)
 			if err != nil {
 				return err
 			}
 			printPulse(p)
 			return nil
 		}
-		return cli.WatchPulse(ctx, *addr, tlsCfg, tok.AccessToken, printPulse)
+		return cli.WatchWithRefresh(ctx, *addr, tlsCfg, tokenFn, printPulse, time.Second)
 	}
 	return nil
 }

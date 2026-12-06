@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 )
@@ -122,4 +124,67 @@ func WatchPulse(ctx context.Context, addr string, tlsCfg *tls.Config, accessToke
 		}
 		fn(p)
 	}
+}
+
+// WatchWithRefresh keeps a pulse stream running: when the server ends it
+// because the token expired or the stream reached its maximum lifetime, it
+// fetches a token via tokenFn and reconnects (with backoff, starting at
+// minBackoff). It stops on ctx cancellation, on other errors, or after 5
+// consecutive reconnects without receiving a pulse.
+func WatchWithRefresh(ctx context.Context, addr string, tlsCfg *tls.Config, tokenFn func(context.Context) (string, error), fn func(*kubepulsev1.Pulse), minBackoff time.Duration) error {
+	backoff, failures := minBackoff, 0
+	for {
+		tok, err := tokenFn(ctx)
+		if err != nil {
+			return err
+		}
+		received := false
+		err = WatchPulse(ctx, addr, tlsCfg, tok, func(p *kubepulsev1.Pulse) { received = true; fn(p) })
+		if ctx.Err() != nil {
+			return nil
+		}
+		switch status.Code(err) {
+		case codes.Unauthenticated, codes.Unavailable:
+		default:
+			return err
+		}
+		if received {
+			failures, backoff = 0, minBackoff
+		} else if failures++; failures >= 5 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(backoff):
+		}
+		if backoff *= 2; backoff > 30*time.Second {
+			backoff = 30 * time.Second
+		}
+	}
+}
+
+// FreshAccessToken returns an access token whose login is fresh enough for
+// device enrollment, starting a forced re-authentication if the stored
+// session is missing, cannot be refreshed or is too old. cfg.Issuer is used
+// when there is no stored session.
+func FreshAccessToken(ctx context.Context, st *Store, cfg LoginConfig) (string, error) {
+	if tok, err := CurrentToken(ctx, st, cfg.HTTPClient); err == nil && !NeedsFreshLogin(tok.AccessToken, time.Now()) {
+		return tok.AccessToken, nil
+	}
+	if sess, err := st.LoadSession(); err == nil && cfg.Issuer == "" {
+		cfg.Issuer, cfg.ClientID = sess.Issuer, sess.ClientID
+	}
+	if cfg.Issuer == "" {
+		return "", errors.New("no login yet: --issuer is required")
+	}
+	cfg.Fresh = true
+	tok, err := Login(ctx, cfg)
+	if err != nil {
+		return "", err
+	}
+	if err := st.SaveSession(Session{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Token: tok}); err != nil {
+		return "", err
+	}
+	return tok.AccessToken, nil
 }

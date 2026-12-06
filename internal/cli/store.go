@@ -38,8 +38,21 @@ func (s *Store) write(name string, data []byte) error {
 	if err := os.Chmod(s.Dir, 0o700); err != nil {
 		return err
 	}
-	tmp := filepath.Join(s.Dir, "."+name+".tmp")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.CreateTemp(s.Dir, "."+name+".*.tmp") // unique: parallel CLI runs do not collide
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(s.Dir, name))
@@ -67,15 +80,22 @@ func (s *Store) LoadSession() (Session, error) {
 	return sess, nil
 }
 
-// SaveDevice stores the device key and certificate chain (PEM).
+// SaveDevice stores the device key and certificate chain (PEM). The
+// combined file device.pem (chain + key) is written atomically first and is
+// what LoadDevice uses, so a key never ends up next to a foreign chain.
 func (s *Store) SaveDevice(keyPEM, chainPEM []byte) error {
-	if err := s.write("device.key", keyPEM); err != nil {
+	if err := s.write("device.pem", append(append([]byte{}, chainPEM...), keyPEM...)); err != nil {
 		return err
 	}
-	return s.write("device-chain.pem", chainPEM)
+	// separate files for tools that expect them
+	if err := s.write("device-chain.pem", chainPEM); err != nil {
+		return err
+	}
+	return s.write("device.key", keyPEM)
 }
 
 // LoadDevice returns the device certificate for mTLS.
 func (s *Store) LoadDevice() (tls.Certificate, error) {
-	return tls.LoadX509KeyPair(filepath.Join(s.Dir, "device-chain.pem"), filepath.Join(s.Dir, "device.key"))
+	combined := filepath.Join(s.Dir, "device.pem")
+	return tls.LoadX509KeyPair(combined, combined)
 }

@@ -25,3 +25,6 @@ Seit ADR-002 braucht jeder Aufruf ein Geräte-Zertifikat und ein OIDC-Token ders
 - Ein gestohlenes Token nützt für eine Geräte-Anmeldung nur innerhalb von 5 Minuten nach einem echten Login, mit `enrollAcr` zusätzlich nur mit MFA.
 - Nutzer melden sich etwa einmal im Monat neu an, um ihr Zertifikat zu verlängern.
 - Die Zwischen-CA muss etwa alle 60 Tage erneuert werden (`hack/issue-enrollment-ca.sh`).
+- Geräte-Zertifikate aus v0.1.0 werden mit dem Upgrade sofort ungültig, die Geräte melden sich neu an.
+- Fällt der Anmelde-Port aus, stoppt der ganze Agent mit Fehler, wie bei der Puls-API.
+- Später möglich: eine Sperrliste einzelner Geräte-Seriennummern. Bis dahin sperrt man über die Person (IdP bzw. RBAC).
