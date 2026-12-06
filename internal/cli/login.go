@@ -13,6 +13,7 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -50,6 +51,9 @@ func oauthConfig(ctx context.Context, issuer, clientID, redirect string, client 
 // Login runs the authorization code flow with PKCE (S256) through the system
 // browser and a one-shot loopback server on 127.0.0.1.
 func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
+	if !strings.HasPrefix(cfg.Issuer, "https://") {
+		return nil, errors.New("issuer must be an https:// URL")
+	}
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -78,16 +82,20 @@ func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
 			return
 		}
 		q := r.URL.Query()
+		// A callback with a foreign state (e.g. a web page probing local
+		// ports) is ignored; the login keeps waiting for the real one.
+		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
+			http.Error(w, "invalid login callback", http.StatusBadRequest)
+			return
+		}
 		var res result
 		switch {
-		case subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1:
-			res.err = errors.New("login callback with wrong state")
 		case q.Get("error") != "":
 			res.err = fmt.Errorf("login failed: %s", q.Get("error"))
 		default:
 			res.code = q.Get("code")
 		}
-		msg := "Anmeldung abgeschlossen – du kannst dieses Fenster schließen."
+		msg := "Anmeldung empfangen – du kannst dieses Fenster schließen."
 		if res.err != nil {
 			msg = "Anmeldung fehlgeschlagen: " + res.err.Error()
 		}
@@ -103,7 +111,11 @@ func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
 	if cfg.OpenBrowser == nil {
 		return nil, errors.New("no browser opener configured")
 	}
-	if err := cfg.OpenBrowser(oc.AuthCodeURL(state, opts...)); err != nil {
+	authURL := oc.AuthCodeURL(state, opts...)
+	if err := checkAuthURL(authURL); err != nil {
+		return nil, err
+	}
+	if err := cfg.OpenBrowser(authURL); err != nil {
 		return nil, fmt.Errorf("open browser: %w", err)
 	}
 	select {
@@ -119,6 +131,16 @@ func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
 		}
 		return tok, nil
 	}
+}
+
+// checkAuthURL only lets https URLs (from the IdP discovery) reach the
+// system browser.
+func checkAuthURL(u string) error {
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return errors.New("authorization endpoint must be an https URL")
+	}
+	return nil
 }
 
 // CurrentToken returns a valid access token of the stored session,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,9 +47,11 @@ type Service struct {
 	now        func() time.Time
 	ratePerIP  int
 
-	mu       sync.Mutex
-	byIP     map[string]*window
-	byPerson map[string]*window
+	mu         sync.Mutex
+	byIP       map[string]*window
+	byPerson   map[string]*window
+	maxTracked int       // capacity of each limiter table
+	lastPrune  time.Time // pruning runs at most once per second
 }
 
 type window struct {
@@ -63,7 +66,7 @@ func NewService(v Verifier, a auth.Authorizer, s *Signer, logger *slog.Logger, n
 		now = time.Now
 	}
 	return &Service{verifier: v, authorizer: a, signer: s, logger: logger, now: now, ratePerIP: ratePerIP,
-		byIP: map[string]*window{}, byPerson: map[string]*window{}}
+		byIP: map[string]*window{}, byPerson: map[string]*window{}, maxTracked: maxTrackedClients}
 }
 
 // EnrollDevice checks token (fresh login, optional acr), RBAC and limits and
@@ -141,31 +144,53 @@ func toStatus(err error) *status.Status {
 }
 
 // allow counts one request for key in a fixed window and reports whether it
-// is within limit. Maps are bounded; when full, unknown keys are refused.
+// is within limit. The tables are bounded: expired windows are pruned at most
+// once per second, and if a table is still full, the oldest half is evicted so
+// that new clients are never locked out by a flooded table (which would turn
+// the limiter into a denial of service). Eviction can reset the counter of
+// an evicted key; the real protection is token + RBAC, the limits only damp.
 func (s *Service) allow(m map[string]*window, key string, limit int, every time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	w, ok := m[key]
-	if !ok || now.Sub(w.start) >= every {
-		if !ok && len(m) >= maxTrackedClients {
-			for k, old := range m {
-				if now.Sub(old.start) >= every {
-					delete(m, k)
-				}
-			}
-			if len(m) >= maxTrackedClients {
-				return false
-			}
+	if ok && now.Sub(w.start) < every {
+		if w.count >= limit {
+			return false
 		}
-		m[key] = &window{start: now, count: 1}
+		w.count++
 		return true
 	}
-	if w.count >= limit {
-		return false
+	if !ok && len(m) >= s.maxTracked {
+		s.makeRoom(m, now, every)
 	}
-	w.count++
+	m[key] = &window{start: now, count: 1}
 	return true
+}
+
+func (s *Service) makeRoom(m map[string]*window, now time.Time, every time.Duration) {
+	if now.Sub(s.lastPrune) >= time.Second {
+		s.lastPrune = now
+		for k, w := range m {
+			if now.Sub(w.start) >= every {
+				delete(m, k)
+			}
+		}
+	}
+	if len(m) < s.maxTracked {
+		return
+	}
+	starts := make([]time.Time, 0, len(m))
+	for _, w := range m {
+		starts = append(starts, w.start)
+	}
+	slices.SortFunc(starts, func(a, b time.Time) int { return a.Compare(b) })
+	cutoff := starts[len(starts)/2]
+	for k, w := range m {
+		if !w.start.After(cutoff) {
+			delete(m, k)
+		}
+	}
 }
 
 func bearer(ctx context.Context) string {
@@ -183,7 +208,7 @@ func bearer(ctx context.Context) string {
 	return ""
 }
 
-// peerIP returns the source IP; IPv6 grouped per /64 like the connection limit.
+// peerIP returns the source address used for the per-IP limit and audit.
 func peerIP(ctx context.Context) string {
 	p, ok := peer.FromContext(ctx)
 	if !ok || p.Addr == nil {
@@ -193,10 +218,21 @@ func peerIP(ctx context.Context) string {
 	if err != nil {
 		host = p.Addr.String()
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
-		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	return enrollLimitKey(host)
+}
+
+// enrollLimitKey groups addresses for the enrollment limit: IPv4 per
+// address, IPv6 per /48 (attackers usually control at least a /48, which
+// would otherwise yield 65536 separate /64 budgets).
+func enrollLimitKey(host string) string {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return host
 	}
-	return host
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(48, 128)).String() + "/48"
 }
 
 func (s *Service) audit(ip string, id auth.TokenIdentity, resp *kubepulsev1.EnrollDeviceResponse, code codes.Code, reason error, start time.Time) {

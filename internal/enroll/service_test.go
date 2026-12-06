@@ -3,6 +3,7 @@ package enroll
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -206,5 +207,34 @@ func TestEnrollAuditNoSecrets(t *testing.T) {
 	}
 	if strings.Contains(logs, "very-secret-token") || strings.Contains(logs, "PRIVATE KEY") {
 		t.Error("audit log must not contain token or keys")
+	}
+}
+
+// Verhalten: Auch wenn ein Angreifer die Tabelle des IP-Limits füllt, kommen
+// neue Clients weiter durch (Platz wird geräumt statt neue abzulehnen).
+func TestEnrollIPLimiterFullStillServesNewClients(t *testing.T) {
+	f := newSvc(t)
+	f.svc.maxTracked = 50
+	f.z.err = auth.ErrPermissionDenied // cheap failing calls
+	for i := 0; i < 50; i++ {
+		_, _ = f.enroll(t, "tok", fmt.Sprintf("10.0.%d.%d", i/250, i%250))
+	}
+	f.z.err = nil
+	if _, err := f.enroll(t, "tok", "192.0.2.200"); err != nil {
+		t.Fatalf("new client must be served when the limiter table is full, got %v", err)
+	}
+}
+
+// Verhalten: IPv6-Adressen zählen fürs Anmelde-Limit je /48 (ein Angreifer
+// bekommt meist mindestens ein /48), IPv4 je Adresse.
+func TestEnrollLimitKeyIPv6Per48(t *testing.T) {
+	if enrollLimitKey("2001:db8:1:2::1") != enrollLimitKey("2001:db8:1:ffff::1") {
+		t.Error("same /48 must share the limit")
+	}
+	if enrollLimitKey("2001:db8:1::1") == enrollLimitKey("2001:db8:2::1") {
+		t.Error("different /48 must have separate limits")
+	}
+	if enrollLimitKey("192.0.2.1") == enrollLimitKey("192.0.2.2") {
+		t.Error("IPv4 per address")
 	}
 }

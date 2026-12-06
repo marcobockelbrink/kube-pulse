@@ -79,22 +79,41 @@ func TestLoginFreshForcesReauthentication(t *testing.T) {
 	}
 }
 
-func TestLoginRejectsWrongState(t *testing.T) {
+// Verhalten: Ein gefälschter Rückruf (falscher state, z. B. von einer
+// Webseite, die den lokalen Port findet) wird verworfen und bricht den Login
+// nicht ab; der echte Rückruf danach führt zum Erfolg.
+func TestLoginIgnoresForgedCallback(t *testing.T) {
 	p := authtest.NewProvider(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	evil := func(u string) error {
-		// attacker-crafted callback with a foreign state
+	real := browserFor(p)
+	forgedThenReal := func(u string) error {
 		redirect := strings.Split(strings.Split(u, "redirect_uri=")[1], "&")[0]
 		r, _ := urlUnescape(redirect)
 		resp, err := http.Get(r + "?code=x&state=forged")
 		if err == nil {
 			_ = resp.Body.Close()
 		}
-		return nil
+		return real(u)
 	}
-	if _, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", HTTPClient: p.Client(), OpenBrowser: evil}); err == nil {
-		t.Fatal("a callback with the wrong state must be rejected")
+	if _, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", HTTPClient: p.Client(), OpenBrowser: forgedThenReal}); err != nil {
+		t.Fatalf("forged callback must be ignored, got %v", err)
+	}
+}
+
+// Verhalten: Der Issuer muss https sein; die Login-URL aus der Discovery
+// wird nur geöffnet, wenn sie https ist.
+func TestLoginRequiresHTTPS(t *testing.T) {
+	ctx := context.Background()
+	opened := false
+	if _, err := Login(ctx, LoginConfig{Issuer: "http://idp.example", ClientID: "c", OpenBrowser: func(string) error { opened = true; return nil }}); err == nil || opened {
+		t.Fatalf("http issuer must be rejected before anything is opened (err=%v opened=%v)", err, opened)
+	}
+	if err := checkAuthURL("file:///etc/passwd"); err == nil {
+		t.Error("non-https authorization URL must be rejected")
+	}
+	if err := checkAuthURL("https://idp.example/auth?x=1"); err != nil {
+		t.Errorf("https authorization URL: %v", err)
 	}
 }
 
