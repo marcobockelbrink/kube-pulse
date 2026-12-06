@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package kubepulse.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1";
+
+// EnrollService issues device certificates after an OIDC login. It is served
+// on its own TLS listener (no client certificate required). Callers need a
+// fresh OIDC login (auth_time within 5 minutes) and RBAC get on
+// kubepulse.io/pulses. The certificate identifies exactly the person in the
+// token; names or extensions requested in the CSR are ignored.
+service EnrollService {
+  rpc EnrollDevice(EnrollDeviceRequest) returns (EnrollDeviceResponse);
+}
+
+message EnrollDeviceRequest {
+  // PKCS#10 certificate signing request (DER), EC P-256 key, max 4 KiB.
+  bytes csr_der = 1;
+}
+
+message EnrollDeviceResponse {
+  // [device certificate, enrollment CA] (DER). Present both in the TLS
+  // handshake with the PulseService.
+  repeated bytes certificate_chain_der = 1;
+  google.protobuf.Timestamp not_after = 2;
+}

@@ -122,3 +122,5 @@ func (s *Signer) Sign(csrDER []byte, issuer, subject string) ([][]byte, time.Tim
 	}
 	return [][]byte{der, s.ca.Raw}, leaf.NotAfter, nil
 }
+
+func parseLeaf(der []byte) (*x509.Certificate, error) { return x509.ParseCertificate(der) }
