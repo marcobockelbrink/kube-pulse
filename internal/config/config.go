@@ -20,6 +20,13 @@ type Config struct {
 	GRPCAddr string
 	// Lang is the message language (en, de); empty means en.
 	Lang string
+
+	// TLSCert and TLSKey are the server certificate and key (PEM).
+	TLSCert, TLSKey string
+	// ClientCA is the CA (PEM) that signs device certificates (mTLS).
+	ClientCA string
+	// OIDCConfig is the YAML file listing the trusted OIDC issuers.
+	OIDCConfig string
 }
 
 // Load parses flags and environment variables into a Config.
@@ -33,6 +40,10 @@ func Load() (Config, error) {
 	fs.StringVar(&cfg.Kubeconfig, "kubeconfig", "", "path to kubeconfig file (empty = in-cluster config)")
 	fs.StringVar(&cfg.GRPCAddr, "grpc-addr", ":9090", "listen address of the gRPC PulseService API")
 	fs.StringVar(&cfg.Lang, "lang", "en", "message language (en, de)")
+	fs.StringVar(&cfg.TLSCert, "tls-cert", "/etc/kube-pulse/tls/tls.crt", "server certificate (PEM)")
+	fs.StringVar(&cfg.TLSKey, "tls-key", "/etc/kube-pulse/tls/tls.key", "server private key (PEM)")
+	fs.StringVar(&cfg.ClientCA, "client-ca", "/etc/kube-pulse/client-ca/ca.crt", "CA (PEM) of the device certificates (mTLS)")
+	fs.StringVar(&cfg.OIDCConfig, "oidc-config", "/etc/kube-pulse/oidc/issuers.yaml", "YAML file with the trusted OIDC issuers")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return Config{}, err
 	}
@@ -55,6 +66,16 @@ func Load() (Config, error) {
 	}
 	if v := os.Getenv("KUBE_PULSE_LANG"); v != "" {
 		cfg.Lang = v
+	}
+	for env, dst := range map[string]*string{
+		"KUBE_PULSE_TLS_CERT":    &cfg.TLSCert,
+		"KUBE_PULSE_TLS_KEY":     &cfg.TLSKey,
+		"KUBE_PULSE_CLIENT_CA":   &cfg.ClientCA,
+		"KUBE_PULSE_OIDC_CONFIG": &cfg.OIDCConfig,
+	} {
+		if v := os.Getenv(env); v != "" {
+			*dst = v
+		}
 	}
 
 	if cfg.PulseInterval <= 0 {

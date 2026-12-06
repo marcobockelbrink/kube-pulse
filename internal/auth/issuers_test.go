@@ -56,3 +56,11 @@ func TestLoadIssuersRejects(t *testing.T) {
 		t.Fatal("expected error for missing file")
 	}
 }
+
+// The example shipped for operators must stay loadable.
+func TestExampleIssuersFileIsValid(t *testing.T) {
+	got, err := LoadIssuers("../../deploy/examples/issuers.yaml")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("deploy/examples/issuers.yaml: %v (%d issuers)", err, len(got))
+	}
+}
