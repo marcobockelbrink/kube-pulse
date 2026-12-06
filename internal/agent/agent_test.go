@@ -2,7 +2,11 @@ package agent
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"os"
 	"path/filepath"
@@ -216,4 +220,90 @@ func TestAgentRefusesToStartWithoutSecurityConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}
+
+// Verhalten: Ohne Enrollment-CA startet der Agent normal, aber ohne
+// Anmelde-Port.
+func TestAgentWithoutEnrollCAHasNoEnrollListener(t *testing.T) {
+	pulseAddr, enrollAddr := freeAddr(t), freeAddr(t)
+	a, sec := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: pulseAddr, EnrollAddr: enrollAddr})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+
+	client, callCtx := sec.client(t, pulseAddr)
+	if !waitFor(3*time.Second, func() bool { _, err := client.GetPulse(callCtx, &kubepulsev1.GetPulseRequest{}); return err == nil }) {
+		t.Fatal("pulse API must work without enrollment CA")
+	}
+	if c, err := net.DialTimeout("tcp", enrollAddr, 300*time.Millisecond); err == nil {
+		_ = c.Close()
+		t.Fatal("enroll port must not be open without enrollment CA")
+	}
+	cancel()
+	<-done
+}
+
+// Verhalten (Ende zu Ende im Prozess): frischer Login → Gerät anmelden →
+// mit dem neuen Zertifikat den Puls lesen.
+func TestAgentEnrollEndToEnd(t *testing.T) {
+	cs := fake.NewSimpleClientset(
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+	)
+	pulseAddr, enrollAddr := freeAddr(t), freeAddr(t)
+	a, sec := newTestAgent(t, cs, config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: pulseAddr, EnrollAddr: enrollAddr, EnrollRatePerIP: 30})
+	a.cfg.EnrollCACert, a.cfg.EnrollCAKey = sec.pki.WriteIntermediate(t, t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+
+	tok := sec.idp.Token(t, map[string]any{"sub": "alice", "aud": "kube-pulse", "auth_time": time.Now().Unix()})
+	authCtx := func() context.Context {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		t.Cleanup(cancel)
+		return metadata.AppendToOutgoingContext(c, "authorization", "Bearer "+tok)
+	}
+	econn, err := grpc.NewClient(enrollAddr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: sec.pki.ServerCAPool(), ServerName: "localhost", MinVersion: tls.VersionTLS13})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = econn.Close() }()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	csr, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+	var resp *kubepulsev1.EnrollDeviceResponse
+	if !waitFor(3*time.Second, func() bool {
+		resp, err = kubepulsev1.NewEnrollServiceClient(econn).EnrollDevice(authCtx(), &kubepulsev1.EnrollDeviceRequest{CsrDer: csr})
+		return err == nil
+	}) {
+		t.Fatalf("enroll: %v", err)
+	}
+
+	device := tls.Certificate{Certificate: resp.CertificateChainDer, PrivateKey: key}
+	pconn, err := grpc.NewClient(pulseAddr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: sec.pki.ServerCAPool(), ServerName: "localhost", Certificates: []tls.Certificate{device}, MinVersion: tls.VersionTLS13})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pconn.Close() }()
+	if !waitFor(3*time.Second, func() bool {
+		p, err := kubepulsev1.NewPulseServiceClient(pconn).GetPulse(authCtx(), &kubepulsev1.GetPulseRequest{})
+		return err == nil && p.PodsRunning == 1
+	}) {
+		t.Fatal("enrolled device cannot read the pulse")
+	}
+	cancel()
+	<-done
 }

@@ -29,15 +29,16 @@ openssl req -new -key tls.key -subj "/CN=kube-pulse" -out tls.csr
 printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n' > tls.ext
 openssl x509 -req -in tls.csr -CA server-ca.crt -CAkey server-ca.key -CAcreateserial -days 30 -sha256 -extfile tls.ext -out tls.crt
 
-# Client-CA (getrennt von der Server-CA)
+# Client-Root-CA (getrennt von der Server-CA) + Zwischen-CA für Geräte
 ec client-ca.key
-openssl req -x509 -new -key client-ca.key -subj "/CN=kube-pulse dev client CA" -days 30 -out ca.crt
+openssl req -x509 -new -key client-ca.key -subj "/CN=kube-pulse dev client root CA" -days 30 -out ca.crt
+"$repo/hack/issue-enrollment-ca.sh" ca.crt client-ca.key . dev keycloak "$issuer" >/dev/null
 
 # Geräte-Zertifikat (Schlüssel entsteht hier nur für Tests; auf echten Geräten
 # im Secure Enclave / Android Keystore)
 ec device.key
 openssl req -new -key device.key -subj "/CN=device" -out device.csr
-"$repo/hack/sign-client-csr.sh" device.csr "$issuer" "$sub" ca.crt client-ca.key device.crt >/dev/null
+"$repo/hack/sign-client-csr.sh" device.csr "$issuer" "$sub" enroll-ca.crt enroll-ca.key device.crt >/dev/null
 
 rm -f tls.csr tls.ext device.csr ./*.srl
-echo "Dev-Zertifikate in $dir: tls.crt/tls.key (Server), ca.crt (Client-CA), device.crt/device.key, server-ca.crt"
+echo "Dev-Zertifikate in $dir: tls.crt/tls.key (Server), server-ca.crt, ca.crt (Client-Root), enroll-ca.crt/.key (Zwischen-CA), device.crt (Kette)/device.key"

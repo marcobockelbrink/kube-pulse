@@ -12,3 +12,7 @@
 
 # Runner/Work
 _work/
+
+# Dev-Keycloak: Passwörter und Zertifikate nie einchecken
+hack/dev/keycloak/.env
+hack/dev/keycloak/certs/

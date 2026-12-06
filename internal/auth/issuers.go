@@ -20,6 +20,9 @@ type IssuerConfig struct {
 	Audience string `json:"audience"`
 	// GroupsClaim names the claim holding groups (list) or roles (map keys).
 	GroupsClaim string `json:"groupsClaim"`
+	// EnrollACR optionally restricts device enrollment to tokens whose "acr"
+	// claim is one of these values (e.g. MFA). Empty = no requirement.
+	EnrollACR []string `json:"enrollAcr,omitempty"`
 }
 
 // validIssuerName is a strict allowlist: the name ends up in certificate

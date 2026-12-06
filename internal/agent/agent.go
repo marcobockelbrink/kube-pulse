@@ -3,6 +3,8 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
+	"github.com/kubemobadmin/kube-pulse/internal/enroll"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
 	"github.com/kubemobadmin/kube-pulse/internal/kube"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
@@ -84,12 +87,37 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	oidcClient, err := a.httpClientForOIDC()
+	if err != nil {
+		return err
+	}
+	var signer *enroll.Signer
+	if a.cfg.EnrollCACert != "" {
+		if signer, err = enroll.LoadSigner(a.cfg.EnrollCACert, a.cfg.EnrollCAKey); err != nil {
+			return err
+		}
+	} else {
+		a.logger.Info("no enrollment CA configured, device enrollment listener disabled")
+	}
 
 	// Bind the gRPC port first so a taken port fails the agent right away
 	// instead of leaving it running without its API.
 	lis, err := net.Listen("tcp", a.cfg.GRPCAddr)
 	if err != nil {
 		return fmt.Errorf("gRPC listen on %s: %w", a.cfg.GRPCAddr, err)
+	}
+	var enrollLis net.Listener
+	if signer != nil {
+		if enrollLis, err = net.Listen("tcp", a.cfg.EnrollAddr); err != nil {
+			_ = lis.Close()
+			return fmt.Errorf("enroll listen on %s: %w", a.cfg.EnrollAddr, err)
+		}
+	}
+	closeListeners := func() {
+		_ = lis.Close()
+		if enrollLis != nil {
+			_ = enrollLis.Close()
+		}
 	}
 
 	// connect to the API server (retry until connected or ctx done)
@@ -99,7 +127,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.logger.Warn(a.tr.T("agent.client_missing"), slog.Any("error", err))
 			select {
 			case <-ctx.Done():
-				_ = lis.Close()
+				closeListeners()
 				return nil
 			case <-time.After(a.cfg.PulseInterval):
 				continue
@@ -113,14 +141,22 @@ func (a *Agent) Run(ctx context.Context) error {
 	// If it stops with an error, the whole agent stops with that error.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	serveErr := make(chan error, 1)
+	serveErr := make(chan error, 2)
 	go reloader.Run(ctx, 30*time.Second)
-	authn := auth.NewAuthenticator(
-		auth.NewVerifier(ctx, issuers, a.oidcClient),
-		auth.NewSARAuthorizer(a.clientset()),
-		nil,
-	)
+	verifier := auth.NewVerifier(ctx, issuers, oidcClient)
+	authorizer := auth.NewSARAuthorizer(a.clientset())
+	authn := auth.NewAuthenticator(verifier, authorizer, nil)
 	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger, MaxConnsPerIP: a.cfg.MaxConnsPerIP}
+	if enrollLis != nil {
+		svc := enroll.NewService(verifier, authorizer, signer, a.logger, nil, a.cfg.EnrollRatePerIP)
+		go func() {
+			if err := server.ServeEnroll(ctx, enrollLis, svc, reloader.ServerOnlyTLSConfig(), a.cfg.MaxConnsPerIP); err != nil {
+				a.logger.Error("enrollment server stopped", slog.Any("error", err))
+				serveErr <- err
+				cancel()
+			}
+		}()
+	}
 	go func() {
 		srv := server.New(a.store, a.cfg.PulseInterval)
 		if err := server.Serve(ctx, lis, srv, sec); err != nil {
@@ -141,6 +177,25 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.logger.Info(a.tr.T("agent.shutdown"))
 		return nil
 	}
+}
+
+// httpClientForOIDC returns the client for discovery/JWKS: a test override,
+// a client trusting --oidc-ca, or nil (system CAs).
+func (a *Agent) httpClientForOIDC() (*http.Client, error) {
+	if a.oidcClient != nil || a.cfg.OIDCCA == "" {
+		return a.oidcClient, nil
+	}
+	pemData, err := os.ReadFile(a.cfg.OIDCCA)
+	if err != nil {
+		return nil, fmt.Errorf("read oidc-ca: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemData) {
+		return nil, fmt.Errorf("oidc-ca %s: no certificate found", a.cfg.OIDCCA)
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	return &http.Client{Transport: tr, Timeout: 15 * time.Second}, nil
 }
 
 // pulseLoop collects the pulse immediately and then on every tick until ctx

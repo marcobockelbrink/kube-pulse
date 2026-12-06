@@ -445,3 +445,37 @@ func TestShutdownWithOpenStream(t *testing.T) {
 		t.Fatalf("shutdown took %s", time.Since(start))
 	}
 }
+
+// Verhalten: Geräte-Zertifikate müssen über eine Zwischen-CA ausgestellt sein;
+// direkt von der Root-CA signierte werden im Handshake abgelehnt.
+func TestDirectRootSignedDeviceCertRejected(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCertFromRoot(t, "kc", "alice")
+	_, err := e.client(t, &c).GetPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.GetPulseRequest{})
+	if code(err) != codes.Unavailable {
+		t.Fatalf("certificate signed directly by the root must fail the handshake, got %v", err)
+	}
+}
+
+// Verhalten: Die Zwischen-CA darf nur Identitäten der konfigurierten Issuer
+// ausstellen (Name-Constraints); ein Zertifikat für einen fremden Issuer-Namen
+// scheitert schon im Handshake.
+func TestNameConstraintsRejectForeignIssuer(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCert(t, "evil", "alice")
+	_, err := e.client(t, &c).GetPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.GetPulseRequest{})
+	if err == nil || code(err) != codes.Unavailable {
+		t.Fatalf("certificate outside the name constraints must fail the handshake, got %v", err)
+	}
+}
+
+// Verhalten: Für die Puls-API selbst reicht ein Token mit altem auth_time
+// (z. B. per Refresh erneuert); die Frische gilt nur fürs Geräte-Anmelden.
+func TestPulseAcceptsOldAuthTime(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	tok := e.idp.Token(t, map[string]any{"sub": "alice", "aud": "kube-pulse", "auth_time": time.Now().Add(-24 * time.Hour).Unix()})
+	if _, err := e.client(t, &c).GetPulse(withToken(tok), &kubepulsev1.GetPulseRequest{}); err != nil {
+		t.Fatalf("pulse API must accept an old login: %v", err)
+	}
+}

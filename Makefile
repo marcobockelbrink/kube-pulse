@@ -5,7 +5,7 @@ proto:
 	PATH="$$PATH:$$HOME/go/bin" protoc \
 		--go_out=. --go_opt=module=github.com/kubemobadmin/kube-pulse \
 		--go-grpc_out=. --go-grpc_opt=module=github.com/kubemobadmin/kube-pulse \
-		proto/kubepulse/v1/pulse.proto
+		proto/kubepulse/v1/pulse.proto proto/kubepulse/v1/enroll.proto
 
 build:
 	go build -o bin/kube-pulse-agent ./cmd/agent

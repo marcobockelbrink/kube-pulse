@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -95,7 +96,38 @@ func (r *CertReloader) TLSConfig() *tls.Config {
 			ClientAuth:   tls.RequireAndVerifyClientCert,
 			ClientCAs:    r.pool.Load(),
 			NextProtos:   []string{"h2"},
+			// Device certificates must come from an intermediate (enrollment)
+			// CA; the root only signs intermediates. A chain leaf -> root is
+			// rejected.
+			VerifyConnection: requireIntermediate,
 		}, nil
 	}
 	return base
+}
+
+// ServerOnlyTLSConfig is TLS 1.3 with the server certificate and no client
+// certificate (enrollment listener).
+func (r *CertReloader) ServerOnlyTLSConfig() *tls.Config {
+	base := &tls.Config{MinVersion: tls.VersionTLS13}
+	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			Certificates: []tls.Certificate{*r.cert.Load()},
+			ClientAuth:   tls.NoClientCert,
+			NextProtos:   []string{"h2"},
+		}, nil
+	}
+	return base
+}
+
+func requireIntermediate(cs tls.ConnectionState) error {
+	if len(cs.VerifiedChains) == 0 {
+		return errors.New("no verified client certificate chain")
+	}
+	for _, chain := range cs.VerifiedChains {
+		if len(chain) < 3 {
+			return errors.New("device certificate must be issued by an intermediate CA")
+		}
+	}
+	return nil
 }

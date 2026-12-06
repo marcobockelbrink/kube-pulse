@@ -22,7 +22,10 @@ mobile admin clients in later milestones.
   reads, so nothing has to happen exactly once.
 - **M6 — SonarQube in CI:** done.
 - **M7 — gRPC security:** mTLS + OIDC (Keycloak/Zitadel) + binding + RBAC, audit log, limits (ADR-002).
-- M8+: Helm chart / Deployment-Manifest, informer cache, app onboarding.
+- **M8 — device enrollment:** fresh OIDC login → device certificate via an
+  intermediate CA (`EnrollService` on `:9443`), CLI `kubepulse`
+  (`login`/`enroll`/`get`/`watch`), dev Keycloak, e2e test (ADR-003).
+- M9+: Helm chart / Deployment-Manifest, informer cache, iOS app.
 
 ## Branching & Protection
 
@@ -55,6 +58,10 @@ Configuration (env overrides flags):
 | `--client-ca`     | `KUBE_PULSE_CLIENT_CA`| `/etc/kube-pulse/client-ca/ca.crt` | CA of device certificates (mTLS) |
 | `--oidc-config`   | `KUBE_PULSE_OIDC_CONFIG` | `/etc/kube-pulse/oidc/issuers.yaml` | trusted OIDC issuers |
 | `--max-conns-per-ip` | `KUBE_PULSE_MAX_CONNS_PER_IP` | `64` | concurrent connections per source IP (IPv6 /64) |
+| `--enroll-addr`   | `KUBE_PULSE_ENROLL_ADDR` | `:9443` | device enrollment API (server TLS only) |
+| `--enroll-ca-cert`/`--enroll-ca-key` | `KUBE_PULSE_ENROLL_CA_CERT`/`_KEY` | (empty) | intermediate enrollment CA; empty = no enrollment listener |
+| `--enroll-rate-per-ip` | `KUBE_PULSE_ENROLL_RATE_PER_IP` | `30` | enrollment calls per IP and minute |
+| `--oidc-ca`       | `KUBE_PULSE_OIDC_CA`  | (empty) | PEM bundle for the OIDC issuers (dev); empty = system CAs |
 
 The gRPC API requires **mTLS + OIDC token + RBAC** on every call; there is no
 plaintext mode. See `docs/security-grpc.md` (operations) and ADR-002.
