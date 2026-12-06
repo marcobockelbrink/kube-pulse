@@ -244,3 +244,21 @@ func (p *PKI) WriteFiles(t *testing.T, dir string) (certFile, keyFile, caFile st
 	}
 	return certFile, keyFile, caFile
 }
+
+// WriteIntermediate writes the enrollment CA (enroll-ca.crt, enroll-ca.key)
+// into dir.
+func (p *PKI) WriteIntermediate(t *testing.T, dir string) (certFile, keyFile string) {
+	t.Helper()
+	keyDER, err := x509.MarshalECPrivateKey(p.intermediate.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile = filepath.Join(dir, "enroll-ca.crt"), filepath.Join(dir, "enroll-ca.key")
+	if err := os.WriteFile(certFile, p.intermediate.pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certFile, keyFile
+}

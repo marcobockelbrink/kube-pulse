@@ -105,6 +105,21 @@ func (r *CertReloader) TLSConfig() *tls.Config {
 	return base
 }
 
+// ServerOnlyTLSConfig is TLS 1.3 with the server certificate and no client
+// certificate (enrollment listener).
+func (r *CertReloader) ServerOnlyTLSConfig() *tls.Config {
+	base := &tls.Config{MinVersion: tls.VersionTLS13}
+	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			Certificates: []tls.Certificate{*r.cert.Load()},
+			ClientAuth:   tls.NoClientCert,
+			NextProtos:   []string{"h2"},
+		}, nil
+	}
+	return base
+}
+
 func requireIntermediate(cs tls.ConnectionState) error {
 	if len(cs.VerifiedChains) == 0 {
 		return errors.New("no verified client certificate chain")

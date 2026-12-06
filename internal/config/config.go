@@ -30,6 +30,17 @@ type Config struct {
 	OIDCConfig string
 	// MaxConnsPerIP caps concurrent connections per source IP (IPv6: per /64).
 	MaxConnsPerIP int
+
+	// EnrollAddr is the listen address of the EnrollService (server TLS only).
+	EnrollAddr string
+	// EnrollCACert/EnrollCAKey are the intermediate enrollment CA (PEM); if
+	// unset, the enrollment listener is not started.
+	EnrollCACert, EnrollCAKey string
+	// EnrollRatePerIP limits enrollment calls per source IP and minute.
+	EnrollRatePerIP int
+	// OIDCCA is an optional PEM bundle to trust for the OIDC issuers (dev);
+	// empty = system CAs.
+	OIDCCA string
 }
 
 // Load parses flags and environment variables into a Config.
@@ -60,6 +71,11 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.TLSKey, "tls-key", "/etc/kube-pulse/tls/tls.key", "server private key (PEM)")
 	fs.StringVar(&cfg.ClientCA, "client-ca", "/etc/kube-pulse/client-ca/ca.crt", "CA (PEM) of the device certificates (mTLS)")
 	fs.IntVar(&cfg.MaxConnsPerIP, "max-conns-per-ip", 64, "concurrent gRPC connections per source IP (IPv6 /64); raise behind a load balancer without client IP preservation")
+	fs.StringVar(&cfg.EnrollAddr, "enroll-addr", ":9443", "listen address of the device enrollment API (server TLS, no client certificate)")
+	fs.StringVar(&cfg.EnrollCACert, "enroll-ca-cert", "", "intermediate enrollment CA certificate (PEM); empty = no enrollment listener")
+	fs.StringVar(&cfg.EnrollCAKey, "enroll-ca-key", "", "intermediate enrollment CA key (PEM)")
+	fs.IntVar(&cfg.EnrollRatePerIP, "enroll-rate-per-ip", 30, "enrollment calls per source IP and minute")
+	fs.StringVar(&cfg.OIDCCA, "oidc-ca", "", "PEM bundle trusted for OIDC issuers (empty = system CAs)")
 	fs.StringVar(&cfg.OIDCConfig, "oidc-config", "/etc/kube-pulse/oidc/issuers.yaml", "YAML file with the trusted OIDC issuers")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
@@ -70,14 +86,18 @@ func parseFlags(args []string) (Config, error) {
 // applyEnv overrides cfg with non-empty environment variables.
 func applyEnv(cfg *Config) error {
 	for env, dst := range map[string]*string{
-		"KUBE_PULSE_LOG_LEVEL":   &cfg.LogLevel,
-		"KUBECONFIG":             &cfg.Kubeconfig,
-		"KUBE_PULSE_GRPC_ADDR":   &cfg.GRPCAddr,
-		"KUBE_PULSE_LANG":        &cfg.Lang,
-		"KUBE_PULSE_TLS_CERT":    &cfg.TLSCert,
-		"KUBE_PULSE_TLS_KEY":     &cfg.TLSKey,
-		"KUBE_PULSE_CLIENT_CA":   &cfg.ClientCA,
-		"KUBE_PULSE_OIDC_CONFIG": &cfg.OIDCConfig,
+		"KUBE_PULSE_LOG_LEVEL":      &cfg.LogLevel,
+		"KUBECONFIG":                &cfg.Kubeconfig,
+		"KUBE_PULSE_GRPC_ADDR":      &cfg.GRPCAddr,
+		"KUBE_PULSE_LANG":           &cfg.Lang,
+		"KUBE_PULSE_TLS_CERT":       &cfg.TLSCert,
+		"KUBE_PULSE_TLS_KEY":        &cfg.TLSKey,
+		"KUBE_PULSE_CLIENT_CA":      &cfg.ClientCA,
+		"KUBE_PULSE_OIDC_CONFIG":    &cfg.OIDCConfig,
+		"KUBE_PULSE_ENROLL_ADDR":    &cfg.EnrollAddr,
+		"KUBE_PULSE_ENROLL_CA_CERT": &cfg.EnrollCACert,
+		"KUBE_PULSE_ENROLL_CA_KEY":  &cfg.EnrollCAKey,
+		"KUBE_PULSE_OIDC_CA":        &cfg.OIDCCA,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v
@@ -97,10 +117,23 @@ func applyEnv(cfg *Config) error {
 		}
 		cfg.MaxConnsPerIP = n
 	}
+	if v := os.Getenv("KUBE_PULSE_ENROLL_RATE_PER_IP"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("KUBE_PULSE_ENROLL_RATE_PER_IP: must be a positive number, got %q", v)
+		}
+		cfg.EnrollRatePerIP = n
+	}
 	return nil
 }
 
 func validate(cfg Config) error {
+	if (cfg.EnrollCACert == "") != (cfg.EnrollCAKey == "") {
+		return fmt.Errorf("enroll-ca-cert and enroll-ca-key must be set together")
+	}
+	if cfg.EnrollRatePerIP <= 0 {
+		return fmt.Errorf("enroll-rate-per-ip must be positive, got %d", cfg.EnrollRatePerIP)
+	}
 	if cfg.MaxConnsPerIP <= 0 {
 		return fmt.Errorf("max-conns-per-ip must be positive, got %d", cfg.MaxConnsPerIP)
 	}

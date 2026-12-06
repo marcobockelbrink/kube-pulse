@@ -18,7 +18,8 @@ func withArgs(t *testing.T, args ...string) {
 
 var allEnv = []string{"KUBE_PULSE_LOG_LEVEL", "KUBE_PULSE_INTERVAL", "KUBECONFIG", "KUBE_PULSE_GRPC_ADDR",
 	"KUBE_PULSE_LANG", "KUBE_PULSE_TLS_CERT", "KUBE_PULSE_TLS_KEY", "KUBE_PULSE_CLIENT_CA",
-	"KUBE_PULSE_OIDC_CONFIG", "KUBE_PULSE_MAX_CONNS_PER_IP"}
+	"KUBE_PULSE_OIDC_CONFIG", "KUBE_PULSE_MAX_CONNS_PER_IP", "KUBE_PULSE_ENROLL_ADDR", "KUBE_PULSE_ENROLL_CA_CERT",
+	"KUBE_PULSE_ENROLL_CA_KEY", "KUBE_PULSE_ENROLL_RATE_PER_IP", "KUBE_PULSE_OIDC_CA"}
 
 func clearEnv(t *testing.T) {
 	t.Helper()
@@ -36,7 +37,8 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	want := Config{LogLevel: "info", PulseInterval: 30 * time.Second, GRPCAddr: ":9090", Lang: "en",
 		TLSCert: "/etc/kube-pulse/tls/tls.crt", TLSKey: "/etc/kube-pulse/tls/tls.key",
-		ClientCA: "/etc/kube-pulse/client-ca/ca.crt", OIDCConfig: "/etc/kube-pulse/oidc/issuers.yaml", MaxConnsPerIP: 64}
+		ClientCA: "/etc/kube-pulse/client-ca/ca.crt", OIDCConfig: "/etc/kube-pulse/oidc/issuers.yaml", MaxConnsPerIP: 64,
+		EnrollAddr: ":9443", EnrollRatePerIP: 30}
 	if cfg != want {
 		t.Errorf("defaults:\n got %+v\nwant %+v", cfg, want)
 	}
@@ -45,13 +47,15 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadFlags(t *testing.T) {
 	clearEnv(t)
 	withArgs(t, "--log-level", "debug", "--pulse-interval", "5s", "--kubeconfig", "/k", "--grpc-addr", "127.0.0.1:1",
-		"--lang", "de", "--tls-cert", "/c", "--tls-key", "/k2", "--client-ca", "/ca", "--oidc-config", "/o", "--max-conns-per-ip", "3")
+		"--lang", "de", "--tls-cert", "/c", "--tls-key", "/k2", "--client-ca", "/ca", "--oidc-config", "/o", "--max-conns-per-ip", "3",
+		"--enroll-addr", ":1", "--enroll-ca-cert", "/ec", "--enroll-ca-key", "/ek", "--enroll-rate-per-ip", "5", "--oidc-ca", "/oca")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Config{LogLevel: "debug", PulseInterval: 5 * time.Second, Kubeconfig: "/k", GRPCAddr: "127.0.0.1:1", Lang: "de",
-		TLSCert: "/c", TLSKey: "/k2", ClientCA: "/ca", OIDCConfig: "/o", MaxConnsPerIP: 3}
+		TLSCert: "/c", TLSKey: "/k2", ClientCA: "/ca", OIDCConfig: "/o", MaxConnsPerIP: 3,
+		EnrollAddr: ":1", EnrollCACert: "/ec", EnrollCAKey: "/ek", EnrollRatePerIP: 5, OIDCCA: "/oca"}
 	if cfg != want {
 		t.Errorf("flags:\n got %+v\nwant %+v", cfg, want)
 	}
@@ -63,7 +67,9 @@ func TestLoadEnvOverridesFlags(t *testing.T) {
 		"--tls-cert", "/flag", "--tls-key", "/fkey", "--client-ca", "/fca", "--oidc-config", "/fo", "--max-conns-per-ip", "3")
 	env := map[string]string{"KUBE_PULSE_LOG_LEVEL": "warn", "KUBE_PULSE_INTERVAL": "7s", "KUBECONFIG": "/env-k",
 		"KUBE_PULSE_GRPC_ADDR": ":1", "KUBE_PULSE_LANG": "de", "KUBE_PULSE_TLS_CERT": "/env-c", "KUBE_PULSE_TLS_KEY": "/env-key",
-		"KUBE_PULSE_CLIENT_CA": "/env-ca", "KUBE_PULSE_OIDC_CONFIG": "/env-o", "KUBE_PULSE_MAX_CONNS_PER_IP": "9"}
+		"KUBE_PULSE_CLIENT_CA": "/env-ca", "KUBE_PULSE_OIDC_CONFIG": "/env-o", "KUBE_PULSE_MAX_CONNS_PER_IP": "9",
+		"KUBE_PULSE_ENROLL_ADDR": ":2", "KUBE_PULSE_ENROLL_CA_CERT": "/env-ec", "KUBE_PULSE_ENROLL_CA_KEY": "/env-ek",
+		"KUBE_PULSE_ENROLL_RATE_PER_IP": "7", "KUBE_PULSE_OIDC_CA": "/env-oca"}
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
@@ -72,7 +78,8 @@ func TestLoadEnvOverridesFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{LogLevel: "warn", PulseInterval: 7 * time.Second, Kubeconfig: "/env-k", GRPCAddr: ":1", Lang: "de",
-		TLSCert: "/env-c", TLSKey: "/env-key", ClientCA: "/env-ca", OIDCConfig: "/env-o", MaxConnsPerIP: 9}
+		TLSCert: "/env-c", TLSKey: "/env-key", ClientCA: "/env-ca", OIDCConfig: "/env-o", MaxConnsPerIP: 9,
+		EnrollAddr: ":2", EnrollCACert: "/env-ec", EnrollCAKey: "/env-ek", EnrollRatePerIP: 7, OIDCCA: "/env-oca"}
 	if cfg != want {
 		t.Errorf("env:\n got %+v\nwant %+v", cfg, want)
 	}
@@ -92,6 +99,8 @@ func TestLoadErrors(t *testing.T) {
 		"conns env zero":         {env: map[string]string{"KUBE_PULSE_MAX_CONNS_PER_IP": "0"}, msg: `KUBE_PULSE_MAX_CONNS_PER_IP: must be a positive number, got "0"`},
 		"conns flag zero":        {args: []string{"--max-conns-per-ip", "0"}, msg: "max-conns-per-ip must be positive, got 0"},
 		"interval before conns":  {env: map[string]string{"KUBE_PULSE_INTERVAL": "soon", "KUBE_PULSE_MAX_CONNS_PER_IP": "x"}, msg: `KUBE_PULSE_INTERVAL: time: invalid duration "soon"`},
+		"enroll rate env bad":    {env: map[string]string{"KUBE_PULSE_ENROLL_RATE_PER_IP": "0"}, msg: `KUBE_PULSE_ENROLL_RATE_PER_IP: must be a positive number, got "0"`},
+		"enroll ca half":         {args: []string{"--enroll-ca-cert", "/x"}, msg: "enroll-ca-cert and enroll-ca-key must be set together"},
 		"conns before interval":  {args: []string{"--max-conns-per-ip", "0", "--pulse-interval", "0s"}, msg: "max-conns-per-ip must be positive, got 0"},
 	}
 	for name, c := range cases {
