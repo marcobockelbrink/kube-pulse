@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"sync"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
 	"github.com/kubemobadmin/kube-pulse/internal/kube"
@@ -29,6 +31,8 @@ type Agent struct {
 
 	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
 	cs kubernetes.Interface // nil until the first successful connect
+
+	oidcClient *http.Client // HTTP client for OIDC discovery/JWKS (nil = default)
 }
 
 // clientset returns the current Kubernetes client (nil while disconnected).
@@ -65,7 +69,21 @@ func (a *Agent) Run(ctx context.Context) error {
 		slog.String("kubeconfig", a.cfg.Kubeconfig),
 		slog.String("grpc_addr", a.cfg.GRPCAddr),
 		slog.String("lang", a.tr.Lang()),
+		slog.String("tls_cert", a.cfg.TLSCert),
+		slog.String("client_ca", a.cfg.ClientCA),
+		slog.String("oidc_config", a.cfg.OIDCConfig),
 	)
+
+	// Security material is mandatory: without server certificate, client CA
+	// and OIDC issuers the agent refuses to start (no plaintext mode).
+	reloader, err := server.NewCertReloader(a.cfg.TLSCert, a.cfg.TLSKey, a.cfg.ClientCA, a.logger)
+	if err != nil {
+		return fmt.Errorf("TLS: %w", err)
+	}
+	issuers, err := auth.LoadIssuers(a.cfg.OIDCConfig)
+	if err != nil {
+		return err
+	}
 
 	// Bind the gRPC port first so a taken port fails the agent right away
 	// instead of leaving it running without its API.
@@ -96,9 +114,16 @@ func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	serveErr := make(chan error, 1)
+	go reloader.Run(ctx, 30*time.Second)
+	authn := auth.NewAuthenticator(
+		auth.NewVerifier(ctx, issuers, a.oidcClient),
+		auth.NewSARAuthorizer(a.clientset()),
+		nil,
+	)
+	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger}
 	go func() {
 		srv := server.New(a.store, a.cfg.PulseInterval)
-		if err := server.Serve(ctx, lis, srv); err != nil {
+		if err := server.Serve(ctx, lis, srv, sec); err != nil {
 			a.logger.Error(a.tr.T("agent.grpc_stopped"), slog.Any("error", err))
 			serveErr <- err
 			cancel()
