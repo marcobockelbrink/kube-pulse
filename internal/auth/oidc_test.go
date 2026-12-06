@@ -212,3 +212,19 @@ func TestVerifyCancelledRequestDoesNotPoisonKeys(t *testing.T) {
 		t.Fatalf("a cancelled request must not block later verifications: %v", err)
 	}
 }
+
+// Verhalten: Auch eine abgebrochene Anfrage während der Discovery blockiert
+// den Issuer nicht für die Sperrzeit.
+func TestVerifyCancelledRequestDoesNotPoisonDiscovery(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	tok := p.Token(t, map[string]any{"sub": "u", "aud": "kube-pulse"})
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = v.Verify(cancelled, tok)
+
+	if _, err := v.Verify(context.Background(), tok); err != nil {
+		t.Fatalf("a cancelled request must not trigger the discovery backoff: %v", err)
+	}
+}

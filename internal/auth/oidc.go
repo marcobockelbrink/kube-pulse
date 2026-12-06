@@ -119,7 +119,9 @@ func (is *issuer) get(ctx context.Context, client *http.Client, now time.Time) (
 	if !is.lastFailure.IsZero() && now.Sub(is.lastFailure) < discoveryBackoff {
 		return nil, is.lastErr
 	}
-	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// Own context (with the HTTP client): a caller that cancels its request
+	// must not trigger the backoff for everyone.
+	dctx, cancel := context.WithTimeout(oidc.ClientContext(context.Background(), client), 10*time.Second)
 	defer cancel()
 	p, err := oidc.NewProvider(dctx, is.cfg.URL)
 	if err != nil {
