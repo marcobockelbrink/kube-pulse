@@ -57,7 +57,8 @@ case "$cmd" in
       over_set+=(--set "issuers[0].url=$KP_ISSUER_URL")
     fi
     if [ -n "${KP_IDP_CIDR:-}" ]; then
-      [[ $KP_IDP_CIDR =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] || { echo "KP_IDP_CIDR ungültig (erwartet a.b.c.d/n)" >&2; exit 2; }
+      o='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+      [[ $KP_IDP_CIDR =~ ^$o\.$o\.$o\.$o/(8|9|[12][0-9]|3[0-2])$ ]] || { echo "KP_IDP_CIDR ungültig (a.b.c.d/n, Präfix 8 bis 32)" >&2; exit 2; }
       over_set+=(--set-json "networkPolicy.idpCIDRs=[\"$KP_IDP_CIDR\"]")
     fi
 

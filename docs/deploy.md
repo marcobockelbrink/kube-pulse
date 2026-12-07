@@ -132,6 +132,9 @@ aufräumen. Echte Cluster nutzen einen Anmeldedienst mit öffentlichem Zertifika
    `hack/dev/keycloak`. Der Realm erlaubt den App-Redirect
    `io.github.marcobockelbrink.kubepulse:/oauth/callback` und `offline_access`
    (Erneuerungs-Token mit Rotation, 14 Tage ohne Nutzung, höchstens 30 Tage).
+   Mit `KC_BIND=<lan>` erreicht `127.0.0.1` Keycloak nicht mehr: Auch auf dem Mac
+   (CLI `--issuer`) die LAN-Issuer-URL `https://<lan>:8443/realms/kube-pulse`
+   verwenden, nicht `host.docker.internal`.
 4. Agent mit dem neuen Issuer und der IP in der NetworkPolicy installieren:
    `KP_ISSUER_URL=https://<lan>:8443/realms/kube-pulse KP_IDP_CIDR=<lan>/32 hack/dev/docker-lab.sh install ~/docker-lab.kubeconfig ~/kube-pulse-dev ghcr.io/marcobockelbrink/kube-pulse:sha-<7>`
    (ohne diese Variablen bleiben die Werte aus `docker-lab-values.yaml`).
@@ -147,7 +150,11 @@ aufräumen. Echte Cluster nutzen einen Anmeldedienst mit öffentlichem Zertifika
    Vollvertrauen für die „kube-pulse dev server CA“ aktivieren.
 7. **Danach wieder aufräumen:** das Profil unter Einstellungen, Allgemein,
    VPN & Geräteverwaltung entfernen, Port-Forward beenden, Keycloak wieder ohne
-   `KC_BIND` starten. Die Dev-CA gilt 30 Tage und ist nur für Tests gedacht.
+   `KC_BIND` starten, `install` erneut ohne `KP_ISSUER_URL`/`KP_IDP_CIDR` laufen
+   lassen (oder `uninstall`) und `~/kube-pulse-dev/server-ca.key` löschen
+   (am besten das ganze Verzeichnis), sobald das Profil entfernt ist. Die
+   Dev-CA ist auf die Dev-Namen und die LAN-IP begrenzt, gilt 30 Tage und ist
+   nur für Tests gedacht.
 
 Keine echten Passwörter oder Tokens in Befehle, Notizen oder Tickets schreiben;
 die Dev-Passwörter stehen nur in der git-ignorierten `.env`.
@@ -170,6 +177,9 @@ afterwards. Real clusters use an identity provider with a public certificate.
    `hack/dev/keycloak`. The realm allows the app redirect
    `io.github.marcobockelbrink.kubepulse:/oauth/callback` and `offline_access`
    (rotating refresh token, 14 days idle, 30 days at most).
+   With `KC_BIND=<lan>`, `127.0.0.1` no longer reaches Keycloak: on the Mac too
+   (CLI `--issuer`) use the LAN issuer URL `https://<lan>:8443/realms/kube-pulse`,
+   not `host.docker.internal`.
 4. Install the agent with the new issuer and the IP in the network policy:
    `KP_ISSUER_URL=https://<lan>:8443/realms/kube-pulse KP_IDP_CIDR=<lan>/32 hack/dev/docker-lab.sh install ~/docker-lab.kubeconfig ~/kube-pulse-dev ghcr.io/marcobockelbrink/kube-pulse:sha-<7>`
    (without these variables the values from `docker-lab-values.yaml` stay).
@@ -185,7 +195,10 @@ afterwards. Real clusters use an identity provider with a public certificate.
    full trust for "kube-pulse dev server CA".
 7. **Clean up afterwards:** remove the profile under Settings, General,
    VPN & Device Management, stop the port-forward, restart Keycloak without
-   `KC_BIND`. The dev CA lives 30 days and is for testing only.
+   `KC_BIND`, re-run `install` without `KP_ISSUER_URL`/`KP_IDP_CIDR` (or
+   `uninstall`), and delete `~/kube-pulse-dev/server-ca.key` (best the whole
+   directory) once the profile is removed. The dev CA is limited to the dev
+   names and the LAN IP, lives 30 days and is for testing only.
 
 Never put real passwords or tokens into commands, notes or tickets; the dev
 passwords live only in the git-ignored `.env`.
