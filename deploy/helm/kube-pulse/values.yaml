@@ -32,6 +32,14 @@ oidcCA:
   secretName: ""
 
 # Vertrauenswürdige OIDC-Issuer, Format wie deploy/examples/issuers.yaml. Pflicht.
+# Je Issuer optional "dpop": required (Standard, wenn weggelassen) verlangt
+# DPoP-gebundene Tokens (cnf.jkt) passend zum Geräteschlüssel; optional nur für
+# Anmeldedienste ohne DPoP (z. B. Zitadel) – ein vorhandenes cnf wird trotzdem
+# geprüft. Beispiel:
+#   - name: keycloak
+#     url: https://sso.example.org/realms/ops
+#     audience: kube-pulse
+#     dpop: required
 issuers: []
 
 logLevel: info

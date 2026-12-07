@@ -24,6 +24,13 @@ type TokenIdentity struct {
 	Expiry   time.Time
 	AuthTime time.Time // when the person actually logged in (auth_time); zero if absent
 	ACR      string    // authentication context class (e.g. MFA level)
+	// JKT is cnf.jkt (RFC 9449): the thumbprint of the key the token is
+	// bound to; "" if the token is unbound. A non-string jkt is kept in its
+	// JSON form so that CheckDPoP rejects it instead of treating it as unbound.
+	JKT string
+	// DPoPOptional is the issuer's policy (IssuerConfig.DPoP == "optional").
+	// The zero value means required (fail closed).
+	DPoPOptional bool
 }
 
 // Verifier verifies OIDC tokens of several issuers. Discovery runs lazily
@@ -116,14 +123,39 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 		authTime = time.Unix(int64(at), 0)
 	}
 	return TokenIdentity{
-		Issuer:   is.cfg.Name,
-		Subject:  tok.Subject,
-		Username: username,
-		Groups:   groupsFrom(claims[is.cfg.GroupsClaim]),
-		Expiry:   tok.Expiry,
-		AuthTime: authTime,
-		ACR:      acr,
+		Issuer:       is.cfg.Name,
+		Subject:      tok.Subject,
+		Username:     username,
+		Groups:       groupsFrom(claims[is.cfg.GroupsClaim]),
+		Expiry:       tok.Expiry,
+		AuthTime:     authTime,
+		ACR:          acr,
+		JKT:          jktFrom(claims["cnf"]),
+		DPoPOptional: is.cfg.DPoP == DPoPOptional,
 	}, nil
+}
+
+// jktFrom returns cnf.jkt. cnf must be an object; a cnf that is no object or
+// has no jkt (e.g. an mTLS binding "x5t#S256") counts as no DPoP binding.
+// A jkt that is not a string, or empty, is returned in JSON form, which
+// never passes CheckDPoP's format check (no silent downgrade to unbound).
+func jktFrom(cnf any) string {
+	obj, ok := cnf.(map[string]any)
+	if !ok {
+		return ""
+	}
+	raw, present := obj["jkt"]
+	if !present {
+		return ""
+	}
+	if s, ok := raw.(string); ok && s != "" {
+		return s
+	}
+	b, err := json.Marshal(raw)
+	if err != nil || len(b) == 0 {
+		return "invalid"
+	}
+	return string(b)
 }
 
 func (is *issuer) get(ctx context.Context, client *http.Client, now time.Time) (*oidc.IDTokenVerifier, error) {

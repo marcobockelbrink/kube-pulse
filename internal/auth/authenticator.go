@@ -29,10 +29,12 @@ type TokenVerifier interface {
 type Identity struct {
 	Cert  CertIdentity
 	Token TokenIdentity
+	// DPoPBound: the token is DPoP-bound to the client certificate's key.
+	DPoPBound bool
 }
 
 // Authenticator runs all checks in order: rate limit -> device certificate ->
-// token -> binding -> RBAC. Positive results are cached briefly.
+// token -> binding (person, then DPoP key) -> RBAC. Positive results are cached briefly.
 type Authenticator struct {
 	verifier   TokenVerifier
 	authorizer Authorizer
@@ -105,7 +107,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, rawToken string, cert 
 		}
 	}
 
-	id, err := a.check(ctx, rawToken, certID)
+	id, err := a.check(ctx, rawToken, certID, cert)
 	if err != nil {
 		if errors.Is(err, ErrUnavailable) {
 			counted = false // outages are not the caller's fault
@@ -117,7 +119,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, rawToken string, cert 
 	return id, nil
 }
 
-func (a *Authenticator) check(ctx context.Context, rawToken string, certID CertIdentity) (Identity, error) {
+func (a *Authenticator) check(ctx context.Context, rawToken string, certID CertIdentity, cert *x509.Certificate) (Identity, error) {
 	tokID, err := a.verifier.Verify(ctx, rawToken)
 	if err != nil {
 		return Identity{}, err
@@ -125,10 +127,15 @@ func (a *Authenticator) check(ctx context.Context, rawToken string, certID CertI
 	if err := Bind(certID, tokID); err != nil {
 		return Identity{}, err
 	}
+	// The mTLS handshake proved possession of the certificate key.
+	bound, err := CheckDPoP(tokID, cert.PublicKey)
+	if err != nil {
+		return Identity{}, err
+	}
 	if err := a.authorizer.Allowed(ctx, tokID); err != nil {
 		return Identity{}, err
 	}
-	return Identity{Cert: certID, Token: tokID}, nil
+	return Identity{Cert: certID, Token: tokID, DPoPBound: bound}, nil
 }
 
 func cacheKey(rawToken, certFingerprint string) string {

@@ -75,16 +75,17 @@ func (s *Service) EnrollDevice(ctx context.Context, req *kubepulsev1.EnrollDevic
 	start := s.now()
 	ip := peerIP(ctx)
 	var id auth.TokenIdentity
-	resp, err := s.enroll(ctx, req, ip, &id)
+	var bound bool
+	resp, err := s.enroll(ctx, req, ip, &id, &bound)
 	st := toStatus(err)
-	s.audit(ip, id, resp, st.Code(), err, start)
+	s.audit(ip, id, bound, resp, st.Code(), err, start)
 	if err != nil {
 		return nil, st.Err()
 	}
 	return resp, nil
 }
 
-func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceRequest, ip string, id *auth.TokenIdentity) (*kubepulsev1.EnrollDeviceResponse, error) {
+func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceRequest, ip string, id *auth.TokenIdentity, bound *bool) (*kubepulsev1.EnrollDeviceResponse, error) {
 	if !s.allow(s.byIP, ip, s.ratePerIP, perIPWindow) {
 		return nil, errRateLimited
 	}
@@ -99,6 +100,16 @@ func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceReque
 	cfg, _ := s.verifier.Issuer(tok.Issuer)
 	if err := auth.RequireACR(tok, cfg.EnrollACR); err != nil {
 		return nil, errStrongerAuth
+	}
+	// DPoP: the token must be bound to the key in the CSR (per issuer
+	// policy). The CSR signature proves possession of that key, so a stolen
+	// token cannot be used to enroll another key.
+	pub, err := CSRPublicKey(req.GetCsrDer())
+	if err != nil {
+		return nil, err
+	}
+	if *bound, err = auth.CheckDPoP(tok, pub); err != nil {
+		return nil, err
 	}
 	if err := s.authorizer.Allowed(ctx, tok); err != nil {
 		return nil, err
@@ -130,6 +141,8 @@ func toStatus(err error) *status.Status {
 		return status.New(codes.Unauthenticated, "fresh login required")
 	case errors.Is(err, errStrongerAuth):
 		return status.New(codes.PermissionDenied, "stronger authentication required")
+	case errors.Is(err, auth.ErrNotBound):
+		return status.New(codes.PermissionDenied, "token not bound to device key")
 	case errors.Is(err, ErrInvalidCSR):
 		return status.New(codes.InvalidArgument, "invalid certificate signing request")
 	case errors.Is(err, ErrCAExpired), errors.Is(err, auth.ErrUnavailable):
@@ -235,13 +248,14 @@ func enrollLimitKey(host string) string {
 	return ip.Mask(net.CIDRMask(48, 128)).String() + "/48"
 }
 
-func (s *Service) audit(ip string, id auth.TokenIdentity, resp *kubepulsev1.EnrollDeviceResponse, code codes.Code, reason error, start time.Time) {
+func (s *Service) audit(ip string, id auth.TokenIdentity, dpopBound bool, resp *kubepulsev1.EnrollDeviceResponse, code codes.Code, reason error, start time.Time) {
 	attrs := []any{
 		slog.Bool("audit", true),
 		slog.String("method", kubepulsev1.EnrollService_EnrollDevice_FullMethodName),
 		slog.String("peer", ip),
 		slog.String("result", code.String()),
 		slog.Int64("duration_ms", s.now().Sub(start).Milliseconds()),
+		slog.String("dpop", dpopAudit(dpopBound)),
 	}
 	if id.Subject != "" {
 		attrs = append(attrs, slog.String("issuer", id.Issuer), slog.String("sub", id.Subject), slog.String("username", id.Username))
@@ -261,4 +275,12 @@ func (s *Service) audit(ip string, id auth.TokenIdentity, resp *kubepulsev1.Enro
 		level = slog.LevelWarn
 	}
 	s.logger.Log(context.Background(), level, "device enrollment", attrs...)
+}
+
+// dpopAudit is the audit value of the DPoP binding check.
+func dpopAudit(bound bool) string {
+	if bound {
+		return "bound"
+	}
+	return "unbound"
 }

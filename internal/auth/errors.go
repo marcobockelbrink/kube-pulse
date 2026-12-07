@@ -15,4 +15,8 @@ var (
 	ErrUnavailable = errors.New("authentication backend unavailable")
 	// ErrRateLimited: too many failed attempts from this device.
 	ErrRateLimited = errors.New("too many failed attempts")
+	// ErrNotBound: the token is not bound (DPoP, RFC 9449 cnf.jkt) to the key
+	// of the device presenting it. Enrollment maps it to PermissionDenied,
+	// the pulse API to Unauthenticated, both with this text.
+	ErrNotBound = errors.New("token not bound to device key")
 )

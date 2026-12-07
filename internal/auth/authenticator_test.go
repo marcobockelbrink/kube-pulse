@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/x509"
 	"errors"
 	"sync"
@@ -42,6 +43,7 @@ func newAuthFixture(t *testing.T) *authFixture {
 		now: time.Now(),
 	}
 	f.cert = authtest.NewPKI(t).ClientCert(t, "kc", "alice").Leaf
+	f.v.id.JKT = ThumbprintP256(f.cert.PublicKey.(*ecdsa.PublicKey)) // bound to the device key
 	f.a = NewAuthenticator(f.v, f.z, func() time.Time { return f.now })
 	return f
 }
@@ -189,5 +191,31 @@ func TestAuthenticateRateLimitUnderConcurrency(t *testing.T) {
 	wg.Wait()
 	if n := v.calls.Load(); n > 10 {
 		t.Fatalf("at most 10 attempts may reach token verification, got %d", n)
+	}
+}
+
+// Verhalten: Bei dpop: required muss cnf.jkt zum Schlüssel des
+// Client-Zertifikats passen; bei optional geht ein Token ohne cnf durch.
+func TestAuthenticateDPoPBinding(t *testing.T) {
+	f := newAuthFixture(t)
+	id, err := f.a.Authenticate(context.Background(), "tok", f.cert, true)
+	if err != nil || !id.DPoPBound {
+		t.Fatalf("bound token: id=%+v err=%v", id, err)
+	}
+
+	other := authtest.NewPKI(t).ClientCert(t, "kc", "alice").Leaf // same person, other key
+	if _, err := f.a.Authenticate(context.Background(), "tok", other, true); !errors.Is(err, ErrNotBound) {
+		t.Fatalf("token bound to another key: expected ErrNotBound, got %v", err)
+	}
+
+	f.v.id.JKT = ""
+	if _, err := f.a.Authenticate(context.Background(), "tok-unbound", f.cert, true); !errors.Is(err, ErrNotBound) {
+		t.Fatalf("required issuer, token without cnf: expected ErrNotBound, got %v", err)
+	}
+
+	f.v.id.DPoPOptional = true
+	id, err = f.a.Authenticate(context.Background(), "tok-unbound", f.cert, true)
+	if err != nil || id.DPoPBound {
+		t.Fatalf("optional issuer, token without cnf: id=%+v err=%v", id, err)
 	}
 }

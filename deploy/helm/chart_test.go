@@ -404,3 +404,33 @@ func TestNetworkPolicyNoOpenEgress(t *testing.T) {
 		}
 	}
 }
+
+// Verhalten: Die DPoP-Regel je Issuer landet in issuers.yaml; ohne Angabe
+// fehlt das Feld (der Agent verlangt dann DPoP), ein ungültiger Wert bricht
+// das Rendern mit Hinweis auf dpop ab.
+func TestIssuersDPoP(t *testing.T) {
+	v := minimalValues()
+	v["issuers"] = []any{
+		map[string]any{"name": "keycloak", "url": "https://sso.example.org/realms/ops", "audience": "kube-pulse"},
+		map[string]any{"name": "zitadel", "url": "https://zitadel.example.org", "audience": "123", "dpop": "optional"},
+		map[string]any{"name": "kc2", "url": "https://sso2.example.org", "audience": "kube-pulse", "dpop": "required"},
+	}
+	cm := one[*corev1.ConfigMap](t, render(t, v))
+	var parsed struct {
+		Issuers []map[string]any `json:"issuers"`
+	}
+	if err := yaml.Unmarshal([]byte(cm.Data["issuers.yaml"]), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Issuers) != 3 {
+		t.Fatalf("issuers.yaml = %q", cm.Data["issuers.yaml"])
+	}
+	if _, ok := parsed.Issuers[0]["dpop"]; ok || parsed.Issuers[1]["dpop"] != "optional" || parsed.Issuers[2]["dpop"] != "required" {
+		t.Errorf("dpop not rendered as configured: %q", cm.Data["issuers.yaml"])
+	}
+
+	v["issuers"] = []any{map[string]any{"name": "keycloak", "url": "https://sso.example.org", "audience": "kube-pulse", "dpop": "maybe"}}
+	if _, stderr, err := template(t, v); err == nil || !strings.Contains(stderr, "dpop") {
+		t.Errorf("dpop: maybe must fail naming dpop; err=%v stderr=%s", err, stderr)
+	}
+}

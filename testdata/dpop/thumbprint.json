@@ -1,0 +1,12 @@
+{
+  "description": "RFC 7638 JWK thumbprint test vector for an EC P-256 key. Shared by the Go agent (internal/auth/jwk_test.go) and the iOS app. The X coordinate has a leading zero byte to check fixed-width (32-byte) encoding.",
+  "privateScalarHex": "000000000000000000000000000000000000000000000000000000000000017b",
+  "jwk": {
+    "crv": "P-256",
+    "kty": "EC",
+    "x": "AFVDiUrz0A7X10Cr29dclrBod7eH219w7qeLkKjXwAo",
+    "y": "u0yFo9jqKe-q-iRAaRLdhNWxTcMr9lbvbGvVil2UP5I"
+  },
+  "canonicalJSON": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"AFVDiUrz0A7X10Cr29dclrBod7eH219w7qeLkKjXwAo\",\"y\":\"u0yFo9jqKe-q-iRAaRLdhNWxTcMr9lbvbGvVil2UP5I\"}",
+  "thumbprint": "7Yxe6c_3bAa6kiaK1G-BZmi9EeNsUmlcbdnrtLeuK4E"
+}

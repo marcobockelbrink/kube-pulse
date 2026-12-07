@@ -293,3 +293,49 @@ func TestVerifyKeyRolloverDuringOutageIsUnavailable(t *testing.T) {
 		t.Fatalf("unknown key while the IdP is unreachable must be Unavailable, got %v", err)
 	}
 }
+
+// Verhalten: Verify liest cnf.jkt (RFC 9449) und übernimmt die DPoP-Regel
+// des Issuers; ein cnf ohne jkt oder kein Objekt gilt als ungebunden, ein
+// jkt, der kein String ist, bleibt erkennbar ungültig.
+func TestVerifyReadsDPoPBinding(t *testing.T) {
+	p := authtest.NewProvider(t)
+	opt := authtest.NewProvider(t)
+	v := NewVerifier(context.Background(), []IssuerConfig{
+		{Name: "kc", URL: p.URL(), Audience: "kube-pulse", GroupsClaim: "groups", DPoP: "required"},
+		{Name: "zi", URL: opt.URL(), Audience: "kube-pulse", GroupsClaim: "groups", DPoP: "optional"},
+	}, p.Client())
+	jkt := vectorThumbprint
+	cases := []struct {
+		name    string
+		p       *authtest.Provider
+		cnf     any
+		wantJKT string
+		wantOpt bool
+	}{
+		{"bound", p, map[string]any{"jkt": jkt}, jkt, false},
+		{"no cnf", p, nil, "", false},
+		{"cnf without jkt", p, map[string]any{"x5t#S256": "abc"}, "", false},
+		{"cnf not an object", p, "jkt", "", false},
+		{"jkt not a string", p, map[string]any{"jkt": 123}, "123", false},
+		{"jkt empty", opt, map[string]any{"jkt": ""}, `""`, true},
+		{"optional issuer", opt, nil, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			claims := map[string]any{"sub": "u", "aud": "kube-pulse"}
+			if c.cnf != nil {
+				claims["cnf"] = c.cnf
+			}
+			id, err := v.Verify(context.Background(), c.p.Token(t, claims))
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+			if id.JKT != c.wantJKT || id.DPoPOptional != c.wantOpt {
+				t.Errorf("JKT=%q optional=%v, want %q %v", id.JKT, id.DPoPOptional, c.wantJKT, c.wantOpt)
+			}
+			if (c.name == "jkt not a string" || c.name == "jkt empty") && validJKT(id.JKT) {
+				t.Error("non-string jkt must not look valid")
+			}
+		})
+	}
+}

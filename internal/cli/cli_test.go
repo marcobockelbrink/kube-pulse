@@ -200,7 +200,8 @@ func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 	pki := authtest.NewPKI(t)
 	p := authtest.NewProvider(t)
 	caCert, caKey := pki.IntermediateCA()
-	verifier := auth.NewVerifier(context.Background(), []auth.IssuerConfig{{Name: "kc", URL: p.URL(), Audience: "kube-pulse", GroupsClaim: "groups"}}, p.Client())
+	// dpop: optional until the CLI sends DPoP proofs (Task 15).
+	verifier := auth.NewVerifier(context.Background(), []auth.IssuerConfig{{Name: "kc", URL: p.URL(), Audience: "kube-pulse", GroupsClaim: "groups", DPoP: auth.DPoPOptional}}, p.Client())
 	svc := enroll.NewService(verifier, allowAll{}, enroll.NewSigner(caCert, caKey, nil), slog.New(slog.NewTextHandler(io.Discard, nil)), nil, 30)
 
 	dir := t.TempDir()

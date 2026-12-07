@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/tls"
 	"io"
 	"log/slog"
@@ -59,6 +60,9 @@ type secureEnv struct {
 
 type envOpts struct {
 	recheck, maxStream, reload time.Duration
+	// dpop is the issuer's DPoP policy; empty = "optional", so the tests
+	// that predate DPoP keep using unbound tokens.
+	dpop string
 }
 
 func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
@@ -71,6 +75,9 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 	}
 	if o.reload == 0 {
 		o.reload = time.Hour
+	}
+	if o.dpop == "" {
+		o.dpop = "optional"
 	}
 	e := &secureEnv{pki: authtest.NewPKI(t), idp: authtest.NewProvider(t), logs: &syncBuffer{}}
 	e.allowed.Store(true)
@@ -85,7 +92,7 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 		return true, sar, nil
 	})
 	verifier := auth.NewVerifier(context.Background(),
-		[]auth.IssuerConfig{{Name: "kc", URL: e.idp.URL(), Audience: "kube-pulse", GroupsClaim: "groups"}}, e.idp.Client())
+		[]auth.IssuerConfig{{Name: "kc", URL: e.idp.URL(), Audience: "kube-pulse", GroupsClaim: "groups", DPoP: o.dpop}}, e.idp.Client())
 	authn := auth.NewAuthenticator(verifier, auth.NewSARAuthorizer(cs), nil)
 
 	dir := t.TempDir()
@@ -477,5 +484,42 @@ func TestPulseAcceptsOldAuthTime(t *testing.T) {
 	tok := e.idp.Token(t, map[string]any{"sub": "alice", "aud": "kube-pulse", "auth_time": time.Now().Add(-24 * time.Hour).Unix()})
 	if _, err := e.client(t, &c).GetPulse(withToken(tok), &kubepulsev1.GetPulseRequest{}); err != nil {
 		t.Fatalf("pulse API must accept an old login: %v", err)
+	}
+}
+
+// boundToken is a token of sub whose cnf.jkt names the key of cert.
+func (e *secureEnv) boundToken(t *testing.T, sub string, cert tls.Certificate) string {
+	t.Helper()
+	return e.idp.Token(t, map[string]any{"sub": sub, "aud": "kube-pulse", "preferred_username": sub,
+		"cnf": map[string]any{"jkt": auth.ThumbprintP256(cert.Leaf.PublicKey.(*ecdsa.PublicKey))}})
+}
+
+// Verhalten: Bei dpop: required muss cnf.jkt des Tokens zum Schlüssel des
+// Client-Zertifikats passen; sonst Unauthenticated „token not bound to device
+// key“. Das Audit vermerkt dpop=bound bzw. dpop=unbound.
+func TestPulseRequiresDPoPBoundToken(t *testing.T) {
+	e := newSecureEnv(t, envOpts{dpop: "required"})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	other := e.pki.ClientCert(t, "kc", "alice") // same person, other device key
+	notBound := func(t *testing.T, err error) {
+		t.Helper()
+		if code(err) != codes.Unauthenticated || status.Convert(err).Message() != "token not bound to device key" {
+			t.Fatalf("expected Unauthenticated 'token not bound to device key', got %v", err)
+		}
+	}
+
+	_, err := e.client(t, &c).GetPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.GetPulseRequest{})
+	notBound(t, err)
+	_, err = e.client(t, &c).GetPulse(withToken(e.boundToken(t, "alice", other)), &kubepulsev1.GetPulseRequest{})
+	notBound(t, err)
+	if !strings.Contains(e.logs.String(), "dpop=unbound") {
+		t.Errorf("audit misses dpop=unbound:\n%s", e.logs)
+	}
+
+	if _, err := e.client(t, &c).GetPulse(withToken(e.boundToken(t, "alice", c)), &kubepulsev1.GetPulseRequest{}); err != nil {
+		t.Fatalf("bound token: %v", err)
+	}
+	if !strings.Contains(e.logs.String(), "dpop=bound") {
+		t.Errorf("audit misses dpop=bound:\n%s", e.logs)
 	}
 }

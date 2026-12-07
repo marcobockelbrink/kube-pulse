@@ -5,7 +5,9 @@ issuers:
     url: https://sso.example.org/realms/ops        # Realm-URL, https Pflicht
     audience: kube-pulse                            # Client-ID; muss im "aud" des Tokens stehen
     groupsClaim: groups                             # Group-Mapper im Client, "Full group path" an
+    dpop: required                                  # Standard: Tokens müssen DPoP-gebunden sein (Client: "Require DPoP bound tokens")
   - name: zitadel
     url: https://zitadel.example.org
     audience: "123456789012345678"                  # Projekt-/Client-ID aus Zitadel
     groupsClaim: "urn:zitadel:iam:org:project:roles" # Projektrollen (Map, Schlüssel = Rolle)
+    dpop: optional                                  # Zitadel bindet Tokens nicht per DPoP (Restrisiko, siehe ADR-003)
