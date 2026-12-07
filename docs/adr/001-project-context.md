@@ -5,7 +5,8 @@ Datum: 2026-12-05
 
 ## Architektur
 
-- **Clients:** SwiftUI (iOS), Compose (Android), KMP (Kotlin Multiplatform shared layer)
+- ~~**Clients:** SwiftUI (iOS), Compose (Android), KMP (Kotlin Multiplatform shared layer)~~
+- **Geändert 2026-12-07 (Marco), [ADR-004](004-native-apps.md):** **Clients** nativ: SwiftUI (iOS, `apps/ios/`), später Compose (Android). Die KMP-Schicht entfällt; gemeinsam ist nur die Protobuf-Schnittstelle. *English:* native clients (SwiftUI on iOS, later Compose on Android); the KMP layer is dropped, only the Protobuf contract is shared.
 - **Agent:** Go (läuft im Cluster, sammelt den Cluster-Puls)
 - **Öffentlicher API-Kontrakt:** Protobuf (Service-Definition als einzige Quelle der Wahrheit)
 

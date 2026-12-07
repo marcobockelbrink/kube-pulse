@@ -1,0 +1,445 @@
+# iOS-App kube-pulse
+
+Die App zeigt auf dem iPhone auf einen Blick, ob alle eingerichteten Cluster grün
+sind. Sie ist rein lesendes Monitoring: Sie ändert nie etwas am Cluster, und der
+Agent hat nur Leserechte (ADR-001). Code: [`apps/ios/`](../apps/ios/),
+Entscheidung für native Apps: [ADR-004](adr/004-native-apps.md).
+
+English version below: [English](#english).
+
+## Was die App zeigt
+
+- **Übersicht:** ein großer Kreis mit dem schlimmsten Zustand über alle Cluster,
+  darunter je Cluster eine Zeile (Farbe, Kurztext, Alter des letzten Pulses),
+  schlimmste zuerst. Tippen öffnet das Detail.
+- **Detail:** Zahlen (Nodes bereit, Pods), Liste der nicht bereiten Nodes und
+  crashenden Pods (je höchstens 20, dazu die volle Anzahl), letzter Puls,
+  angemeldet als, Gerät gültig bis.
+- Sprache folgt dem System (Deutsch oder Englisch), hell und dunkel nach Systemeinstellung.
+
+### Ampel-Regeln
+
+Die Farbe rechnet der **Agent** (eine Regel für App und CLI):
+
+| Farbe | Bedingung |
+|---|---|
+| **Rot** | mindestens ein Node nicht bereit (`nodes_ready < nodes_total`) oder der Cluster hat keine Nodes |
+| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff`; nur Pods in Running/Pending) |
+| **Grün** | sonst |
+
+Alte beendete Pods (Failed/Succeeded) zählen nicht.
+
+Die App ergänzt:
+
+- **Grau** heißt „keine frischen Daten“: keine Verbindung, Anmeldung nötig, Gerät
+  abgelaufen, keine Berechtigung, unbekannter Status – **nie grün ohne frische Daten**.
+- Ein Puls ist **veraltet** (grau), wenn er vor mehr als 2 × Intervall + 10 s
+  empfangen wurde (Intervall meldet der Agent; fehlt es: 30 s, also 70 s;
+  höchstens 300 s Intervall). Gemessen wird mit der lokalen Empfangszeit, nicht
+  mit dem Zeitstempel im Puls. Liegt die Empfangszeit mehr als 5 s in der
+  Zukunft (Uhr zurückgestellt), gilt der Puls ebenfalls als veraltet.
+- **Gesamtergebnis:** der schlimmste Zustand gewinnt, Reihenfolge rot > gelb >
+  grau > grün; ohne Cluster grau.
+
+Die App beobachtet die Cluster nur im Vordergrund (`WatchPulse`). Bei jedem
+Fehler zeigt sie sofort „keine Verbindung“ und baut neu auf (1 s bis 30 s,
+±20 %). Schweigt der Agent länger als 2 × Intervall + 10 s, gilt die Verbindung
+als verloren. Im Hintergrund läuft nichts.
+
+## Bauen
+
+Voraussetzungen: Mac mit Xcode 27.2 (Simulator iOS 27.2),
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) und – nur für `proto` –
+`protoc` in Version 36.2 (`brew install protobuf`). Die App läuft ab iOS 26 und
+nur auf dem iPhone.
+
+Alle Ziele aus dem Repo-Wurzelverzeichnis:
+
+| Befehl | Was es tut |
+|---|---|
+| `make -C apps/ios proto` | Swift-Code aus `proto/` erzeugen (Generatoren aus den gepinnten Paketen, nach `apps/ios/.tools/`). Das Ergebnis wird committet; die CI prüft, dass es zu `proto/` passt. |
+| `make -C apps/ios project` | Xcode-Projekt `apps/ios/KubePulse.xcodeproj` aus `project.yml` erzeugen (git-ignoriert). |
+| `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.2; legt ihn bei Bedarf an, ad hoc signiert). |
+| `make -C apps/ios check` | Alles, was die CI prüft: `test` und die Prüfung, dass der Geräte-Build keinen Software-Schlüssel enthält. |
+| `make -C apps/ios e2e` | Ende-zu-Ende im Simulator gegen docker-lab (nur mit Umgebungsvariablen, siehe unten). |
+
+Die Logik ohne Oberfläche liegt im Swift-Package `apps/ios/KubePulseKit`
+(Verbindung, Anmeldung, Schlüssel, Ampel), die Oberfläche in `apps/ios/KubePulse`.
+
+## Auf dem iPhone installieren
+
+1. `make -C apps/ios project`, dann `apps/ios/KubePulse.xcodeproj` in Xcode öffnen.
+2. Schema `KubePulse`, als Ziel das angeschlossene iPhone wählen, **Run**.
+   Signiert wird automatisch (`CODE_SIGN_STYLE: Automatic`) mit der Team-ID aus
+   `apps/ios/project.yml` (`DEVELOPMENT_TEAM`). Wer mit einem anderen Team baut,
+   trägt dort seine Team-ID ein und erzeugt das Projekt neu.
+3. Beim ersten Mal auf dem iPhone den Entwicklermodus einschalten und dem
+   Entwicklerzertifikat vertrauen (Einstellungen, Allgemein, VPN & Geräteverwaltung).
+
+Die CI baut und testet nur für den Simulator, ohne Signatur. Verteilt wird per
+Xcode (später TestFlight), nicht über den App Store.
+
+## Cluster hinzufügen: Einrichtungs-Link
+
+Der Betreiber erzeugt einen Link mit der CLI (kein Login, kein Cluster nötig):
+
+```sh
+kubepulse setup-link --name prod --addr pulse.example.org:9090 \
+  --enroll-addr pulse.example.org:9443 \
+  --issuer https://sso.example.org/realms/ops --client-id kube-pulse \
+  --server-ca server-ca.pem --qr
+```
+
+Der Link `kubepulse://add?…` enthält Name, Puls-Adresse, Enroll-Adresse,
+Issuer, Client-ID und die öffentliche Server-CA – **keine Geheimnisse**.
+`--qr` gibt ihn zusätzlich als QR-Code im Terminal aus. Auf dem iPhone: Link
+öffnen, QR-Code mit der Kamera-App scannen oder den Link in der App einfügen.
+
+Die App prüft den Link streng (höchstens 4096 Bytes, dieselben Regeln und
+Testfälle wie die CLI) und zeigt dann eine **Bestätigung** mit allen Werten und
+dem SHA-256-Fingerabdruck der Server-CA. Den Fingerabdruck vergleichen, z. B. mit
+`openssl x509 -in server-ca.pem -outform der | shasum -a 256`. Erst „Weiter zur
+Anmeldung“ speichert etwas oder nimmt Kontakt auf; dann folgen die Anmeldung im
+Browser und die automatische Geräte-Registrierung.
+
+Die Bestätigung **warnt** deutlich, wenn
+
+- der Link einen schon eingerichteten Anmeldedienst nutzt: die Anmeldung dort
+  geht dann an einen neuen Server, also nur bestätigen, wenn der Link vom eigenen
+  Betreiber stammt;
+- die Registrierung über einen anderen Host läuft als der Puls.
+
+Sie **blockiert**, wenn derselbe Anmeldedienst schon mit einer anderen Client-ID
+eingerichtet ist (Tokens gelten je Anmeldedienst). Ein Cluster mit derselben
+Adresse und demselben Issuer wird nicht doppelt angelegt. Eine Eingabe von Hand
+gibt es nicht, weil nur der Link die Server-CA sicher mitbringt.
+
+## Sicherheitsmodell
+
+- **Geräteschlüssel in der Secure Enclave, einer je Anmeldedienst (Issuer):**
+  EC P-256, nicht exportierbar, nur auf diesem Gerät, nutzbar ab dem ersten
+  Entsperren nach dem Start, nicht in Backups oder iCloud. Alle Cluster desselben
+  Issuers nutzen denselben Schlüssel; jeder Cluster stellt dafür sein **eigenes
+  Gerätezertifikat** aus (`EnrollDevice`, 30 Tage). Der Schlüssel entsteht vor der
+  ersten Anmeldung beim Issuer und wird nie still ersetzt; gelöscht wird er mit
+  dem letzten Cluster seines Issuers. Software-Schlüssel gibt es nur im
+  Simulator; die CI prüft, dass der Geräte-Build diesen Pfad nicht enthält.
+- **DPoP-Bindung (RFC 9449):** Die Anmeldung trägt `dpop_jkt`, Code-Tausch,
+  Erneuerung und Widerruf schicken einen DPoP-Nachweis mit diesem Schlüssel.
+  Tokens sind damit an den Schlüssel gebunden (`cnf.jkt`). Der Agent verlangt
+  (`dpop: required`) bei der Registrierung `cnf.jkt` = Fingerabdruck des
+  CSR-Schlüssels und an der Puls-API = Fingerabdruck des Schlüssels im
+  Client-Zertifikat (mTLS). Ein abgegriffenes Token nützt ohne den Schlüssel des
+  iPhones nichts. Ungebundene Tokens nimmt die App nur nach ausdrücklicher
+  Zustimmung an (siehe Zitadel); eine gebundene Sitzung wird nie ungebunden.
+- **Anmeldung:** OIDC Authorization Code mit PKCE (S256) und `state` über
+  `ASWebAuthenticationSession`; Rückkehr über die eigene Redirect-URI
+  `io.github.marcobockelbrink.kubepulse:/oauth/callback`. Jede Registrierung
+  verlangt eine **frische Anmeldung** (`prompt=login`, `max_age=0`), wie der Agent
+  es fordert (ADR-003). Token-Anfragen folgen nie Weiterleitungen und laufen über
+  eine flüchtige Sitzung ohne Cache und Cookies.
+- **CA-Pinning je Cluster und TLS 1.3:** Die Verbindung zum Agenten vertraut
+  **nur** der Server-CA aus dem Einrichtungs-Link (keine System-CAs, keine
+  abgeschaltete Prüfung), prüft den Hostnamen gegen die Adresse und bricht ab,
+  wenn nicht TLS 1.3 ausgehandelt wurde – bevor ein Token hinausgeht. Die
+  Puls-API nutzt mTLS mit dem Gerätezertifikat, die Registrierung Server-TLS.
+- **Sitzung bis 30 Tage:** Die App fordert `offline_access` an. Das
+  Erneuerungs-Token rotiert bei jeder Nutzung und endet nach höchstens 30 Tagen
+  (ohne Nutzung früher, im Dev-Realm 14 Tage). Tokens gelten je Anmeldedienst.
+  Ab Tag 20 der Zertifikatslaufzeit bittet die App um eine neue Anmeldung; danach
+  zeigt sie „Anmeldung nötig“ bzw. „Gerät abgelaufen“ (grau). Lehnt der Agent ein
+  Token ab, erneuert die App es höchstens zweimal je 60 s.
+- **Ablage:** Tokens, Zertifikatsketten und Zustimmungen liegen in der Keychain
+  (nur dieses Gerät, ab erstem Entsperren, nicht synchronisiert, geteilte
+  Zugriffsgruppe für ein späteres Widget). Die Cluster-Liste (nichts Geheimes)
+  liegt in Application Support, nicht im Backup.
+- **Face-ID-Sperre, standardmäßig an:** Die Übersicht ist beim Öffnen und nach
+  der Rückkehr aus dem Hintergrund gesperrt, bis Face ID bzw. der Gerätecode
+  bestätigt. Ausschalten in den Einstellungen geht nur nach Face ID bzw. Gerätecode.
+- **Neuinstallation leert die Keychain:** Die Keychain überlebt das Löschen der
+  App, die Cluster-Liste nicht. Fehlt die Liste beim Start, löscht die App zuerst
+  alle ihre Keychain-Einträge (Schlüssel, Ketten, Tokens, Zustimmungen); alte
+  Einträge werden nie still weiterverwendet.
+- **Einrichtungs-Link nur nach Bestätigung**, mit Warnungen (siehe oben).
+- **Entfernen** eines Clusters löscht seine Kette. Beim letzten Cluster eines
+  Issuers widerruft die App zusätzlich das Erneuerungs-Token beim Anmeldedienst
+  (mit DPoP-Nachweis) und löscht Tokens, Zustimmung und Schlüssel.
+- Keine Tokens, Zertifikate oder Pod-Namen in Logs; keine Analytics- oder Tracking-SDKs.
+
+## Anmeldedienst einrichten
+
+**Keycloak** (≥ 26.4): Public Client `kube-pulse` mit PKCE S256, Redirect-URI
+`io.github.marcobockelbrink.kubepulse:/oauth/callback`, `offline_access` als
+optionaler Scope, „Require DPoP bound tokens“; im Realm Refresh-Token-Rotation
+(„Revoke Refresh Token“, keine Wiederverwendung), Offline-Sitzung 14 Tage ohne
+Nutzung, höchstens 30 Tage. Vorlage: `hack/dev/keycloak/kube-pulse-realm.json`.
+
+**Zitadel:** Native App mit PKCE, Redirect-URI wie oben, Refresh-Token
+einschalten und die Laufzeiten des Erneuerungs-Tokens passend setzen (z. B. 14
+Tage ohne Nutzung, höchstens 30 Tage). Zitadel kann noch kein DPoP
+([zitadel/zitadel#5402](https://github.com/zitadel/zitadel/issues/5402)): Der
+Agent braucht für diesen Issuer `dpop: optional` ([deploy.md](deploy.md)). Die
+App warnt beim ersten Cluster dieses Issuers deutlich („Tokens nicht an dein
+Gerät gebunden“) und macht nur nach ausdrücklicher Zustimmung weiter;
+„Abbrechen“ widerruft das Token und speichert nichts. Die Zustimmung gilt je
+Issuer und endet, sobald er ein gebundenes Token liefert oder der letzte Cluster
+des Issuers entfernt wird. Restrisiko: Ein abgegriffenes Token lässt sich dort
+zum Registrieren eines fremden Geräts wiederverwenden (ADR-003).
+
+## Dev-Umgebung fürs iPhone
+
+Gegen docker-lab und den Dev-Keycloak über das Heimnetz: Anleitung in
+[deploy.md, „iPhone im Heimnetz“](deploy.md#iphone-im-heimnetz--iphone-on-the-home-network)
+(LAN-IP als SAN, Keycloak an die LAN-IP gebunden, `forward --address`,
+Einrichtungs-Link als QR-Code, Dev-CA als Profil nur für die Anmeldeseite – und
+danach wieder aufräumen).
+
+### Ende-zu-Ende-Test im Simulator
+
+`make -C apps/ios e2e` läuft im Simulator gegen den Agenten aus
+`hack/dev/docker-lab.sh` (mit `forward`) und den Dev-Keycloak: alice meldet sich
+frisch an (Anmeldeformular per HTTP statt Browser, sonst wie die App: PKCE,
+`dpop_jkt`, DPoP beim Code-Tausch), registriert das Gerät und sieht `.live` mit
+grüner Ampel; bob wird bei der Registrierung abgewiesen (PermissionDenied). Der
+Test vertraut der Dev-CA nur in seinen eigenen Verbindungen. Er läuft nur, wenn
+alle Variablen gesetzt sind, sonst wird er mit Hinweis übersprungen; die CI
+führt ihn nie aus.
+
+```sh
+KUBE_PULSE_E2E_ISSUER=https://host.docker.internal:8443/realms/kube-pulse \
+KUBE_PULSE_E2E_PULSE_ADDR=127.0.0.1:19090 KUBE_PULSE_E2E_ENROLL_ADDR=127.0.0.1:19443 \
+KUBE_PULSE_E2E_SERVER_CA=$HOME/kube-pulse-dev/server-ca.crt \
+KUBE_PULSE_E2E_ALICE_PASSWORD=… KUBE_PULSE_E2E_BOB_PASSWORD=… \
+make -C apps/ios e2e
+```
+
+Voraussetzungen: alice ist per RBAC berechtigt (Gruppe `keycloak:/kube-pulse-viewers`
+an `kube-pulse-viewer` gebunden, siehe `deploy/examples/rbac.yaml`), bob nicht, und
+der Cluster ist grün. Passwörter nur aus der git-ignorierten `.env` des
+Dev-Keycloaks, nie in Notizen oder Tickets.
+
+## Bekannte Grenzen
+
+- Kein Widget, kein Push, keine Aktualisierung im Hintergrund (eigene Schritte danach).
+- Keine Eingabe von Hand, nur Einrichtungs-Link.
+- Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
+  und neu hinzufügen.
+- Nur iPhone (kein iPad-/Mac-Layout), keine Android-App (später nativ, ADR-004).
+- Verteilung per Xcode, nicht über den App Store.
+
+## English
+
+The app shows on the iPhone at a glance whether all configured clusters are
+green. It is read-only monitoring: it never changes anything in a cluster, and
+the agent only has read permissions (ADR-001). Code: [`apps/ios/`](../apps/ios/);
+decision for native apps: [ADR-004](adr/004-native-apps.md).
+
+### What the app shows
+
+- **Overview:** a large circle with the worst state across all clusters, below
+  it one row per cluster (colour, short text, age of the last pulse), worst
+  first. Tap for details.
+- **Detail:** numbers (nodes ready, pods), the not-ready nodes and crashing pods
+  (at most 20 each, plus the full count), last pulse, signed in as, device valid until.
+- Language follows the system (German or English); light and dark mode follow the system.
+
+### Traffic-light rules
+
+The **agent** computes the colour (one rule for app and CLI):
+
+| Colour | Condition |
+|---|---|
+| **Red** | at least one node not ready (`nodes_ready < nodes_total`), or the cluster has no nodes |
+| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff`; only pods in Running/Pending) |
+| **Green** | otherwise |
+
+Old terminated pods (Failed/Succeeded) do not count.
+
+The app adds:
+
+- **Grey** means "no fresh data": no connection, sign-in required, device
+  expired, not authorized, unknown status – **never green without fresh data**.
+- A pulse is **stale** (grey) if it was received more than 2 × interval + 10 s
+  ago (the agent reports its interval; if missing: 30 s, i.e. 70 s; interval
+  capped at 300 s). The local receive time counts, not the timestamp in the
+  pulse. A receive time more than 5 s in the future (clock set back) also counts as stale.
+- **Overall result:** the worst state wins, order red > yellow > grey > green;
+  grey without clusters.
+
+The app watches clusters only in the foreground (`WatchPulse`). On any error it
+shows "no connection" at once and reconnects (1 s to 30 s, ±20 %). If the agent
+stays silent for longer than 2 × interval + 10 s, the connection counts as lost.
+Nothing runs in the background.
+
+### Build
+
+Requirements: a Mac with Xcode 27.2 (iOS 27.2 simulator),
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) and – for `proto` only –
+`protoc` 36.2 (`brew install protobuf`). The app runs on iOS 26 and later, iPhone only.
+
+All targets from the repository root:
+
+| Command | What it does |
+|---|---|
+| `make -C apps/ios proto` | Generate Swift code from `proto/` (generators built from the pinned packages into `apps/ios/.tools/`). The result is committed; CI checks that it matches `proto/`. |
+| `make -C apps/ios project` | Generate the Xcode project `apps/ios/KubePulse.xcodeproj` from `project.yml` (git-ignored). |
+| `make -C apps/ios test` | `KubePulseKit` via `swift test` (without the end-to-end test) and the app tests on the "iPhone 17 Pro" simulator (iOS 27.2; created if missing, ad-hoc signed). |
+| `make -C apps/ios check` | Everything CI checks: `test` plus the check that the device build contains no software key. |
+| `make -C apps/ios e2e` | End-to-end test on the simulator against docker-lab (only with environment variables, see below). |
+
+The logic without UI lives in the Swift package `apps/ios/KubePulseKit`
+(connection, sign-in, keys, traffic light); the UI lives in `apps/ios/KubePulse`.
+
+### Install on an iPhone
+
+1. `make -C apps/ios project`, then open `apps/ios/KubePulse.xcodeproj` in Xcode.
+2. Pick the `KubePulse` scheme and the connected iPhone, then **Run**. Signing is
+   automatic (`CODE_SIGN_STYLE: Automatic`) with the team ID from
+   `apps/ios/project.yml` (`DEVELOPMENT_TEAM`). To build with another team, put
+   your team ID there and regenerate the project.
+3. The first time, enable Developer Mode on the iPhone and trust the developer
+   certificate (Settings, General, VPN & Device Management).
+
+CI only builds and tests for the simulator, unsigned. Distribution is via Xcode
+(later TestFlight), not the App Store.
+
+### Add a cluster: setup link
+
+The operator creates a link with the CLI (no login, no cluster needed):
+
+```sh
+kubepulse setup-link --name prod --addr pulse.example.org:9090 \
+  --enroll-addr pulse.example.org:9443 \
+  --issuer https://sso.example.org/realms/ops --client-id kube-pulse \
+  --server-ca server-ca.pem --qr
+```
+
+The link `kubepulse://add?…` carries name, pulse address, enrollment address,
+issuer, client ID and the public server CA – **no secrets**. `--qr` also prints
+it as a QR code in the terminal. On the iPhone: open the link, scan the QR code
+with the Camera app, or paste the link into the app.
+
+The app validates the link strictly (at most 4096 bytes, same rules and test
+cases as the CLI) and then shows a **confirmation** with all values and the
+SHA-256 fingerprint of the server CA. Compare the fingerprint, e.g. with
+`openssl x509 -in server-ca.pem -outform der | shasum -a 256`. Only "Continue to
+sign-in" stores anything or makes contact; then the browser sign-in and the
+automatic device enrollment follow.
+
+The confirmation shows a clear **warning** if
+
+- the link uses an identity provider that is already configured: your sign-in
+  there then goes to a new server, so only confirm links from your own operator;
+- enrollment uses a different host than the pulse.
+
+It **blocks** if the same identity provider is already configured with a
+different client ID (tokens are per identity provider). A cluster with the same
+address and issuer is not added twice. There is no manual entry, because only
+the link brings the server CA safely.
+
+### Security model
+
+- **Secure Enclave device key, one per identity provider (issuer):** EC P-256,
+  not exportable, this device only, usable after first unlock, not in backups or
+  iCloud. All clusters of the same issuer share that key; each cluster issues its
+  **own device certificate** for it (`EnrollDevice`, 30 days). The key is created
+  before the first sign-in at the issuer and is never silently replaced; it is
+  deleted with the last cluster of its issuer. Software keys exist only in the
+  simulator; CI checks that the device build does not contain that code path.
+- **DPoP binding (RFC 9449):** the authorization request carries `dpop_jkt`; code
+  exchange, refresh and revocation send a DPoP proof signed with that key, so
+  tokens are bound to it (`cnf.jkt`). The agent (`dpop: required`) requires
+  `cnf.jkt` to equal the thumbprint of the CSR key at enrollment and of the
+  client-certificate key on the pulse API (mTLS). A leaked token is useless
+  without the iPhone's key. The app accepts unbound tokens only after explicit
+  consent (see Zitadel); a bound session never becomes unbound.
+- **Sign-in:** OIDC authorization code with PKCE (S256) and `state` via
+  `ASWebAuthenticationSession`; the browser returns via the app's own redirect URI
+  `io.github.marcobockelbrink.kubepulse:/oauth/callback`. Every enrollment needs a
+  **fresh sign-in** (`prompt=login`, `max_age=0`), as the agent requires (ADR-003).
+  Token requests never follow redirects and use an ephemeral session without
+  cache or cookies.
+- **CA pinning per cluster and TLS 1.3:** the connection to the agent trusts
+  **only** the server CA from the setup link (no system CAs, verification never
+  disabled), checks the host name against the address and aborts unless TLS 1.3
+  was negotiated – before any token is sent. The pulse API uses mTLS with the
+  device certificate, enrollment uses server TLS.
+- **Sessions of up to 30 days:** the app requests `offline_access`. The refresh
+  token rotates on every use and ends after 30 days at most (earlier when unused,
+  14 days in the dev realm). Tokens are per identity provider. From day 20 of the
+  certificate lifetime the app asks for a new sign-in; afterwards it shows "sign-in
+  required" or "device expired" (grey). If the agent rejects a token, the app
+  refreshes it at most twice per 60 s.
+- **Storage:** tokens, certificate chains and consents live in the Keychain (this
+  device only, after first unlock, not synchronised, shared access group for a
+  later widget). The cluster list (nothing secret) lives in Application Support,
+  excluded from backups.
+- **Face ID lock, on by default:** the overview is locked on launch and after
+  returning from the background until Face ID or the device passcode confirms.
+  Turning it off in Settings also requires Face ID or the passcode.
+- **Fresh install wipes the Keychain:** the Keychain survives deleting the app,
+  the cluster list does not. If the list is missing at launch, the app first
+  deletes all of its Keychain items (keys, chains, tokens, consents); old items
+  are never silently reused.
+- **Setup links only after confirmation**, with warnings (see above).
+- **Removing** a cluster deletes its chain. For the last cluster of an issuer the
+  app also revokes the refresh token at the identity provider (with a DPoP proof)
+  and deletes tokens, consent and key.
+- No tokens, certificates or pod names in logs; no analytics or tracking SDKs.
+
+### Identity provider setup
+
+**Keycloak** (>= 26.4): public client `kube-pulse` with PKCE S256, redirect URI
+`io.github.marcobockelbrink.kubepulse:/oauth/callback`, `offline_access` as an
+optional scope, "Require DPoP bound tokens"; in the realm, refresh token rotation
+("Revoke Refresh Token", no reuse), offline session 14 days idle, 30 days at most.
+Template: `hack/dev/keycloak/kube-pulse-realm.json`.
+
+**Zitadel:** native app with PKCE, redirect URI as above, enable refresh tokens
+and set the refresh token lifetimes accordingly (e.g. 14 days idle, 30 days at
+most). Zitadel does not support DPoP yet
+([zitadel/zitadel#5402](https://github.com/zitadel/zitadel/issues/5402)): the
+agent needs `dpop: optional` for this issuer ([deploy.md](deploy.md)). For the
+first cluster of this issuer the app shows a clear warning ("Tokens not bound to
+your device") and continues only after explicit consent; "Cancel" revokes the
+token and stores nothing. Consent is per issuer and ends as soon as the issuer
+returns a bound token or the last cluster of the issuer is removed. Residual
+risk: a leaked token can be replayed there to enroll someone else's device (ADR-003).
+
+### Development setup for the iPhone
+
+Against docker-lab and the dev Keycloak over the home network: see
+[deploy.md, "iPhone on the home network"](deploy.md#iphone-im-heimnetz--iphone-on-the-home-network)
+(LAN IP as SAN, Keycloak bound to the LAN IP, `forward --address`, setup link as
+QR code, dev CA as a profile only for the sign-in page – and clean up afterwards).
+
+#### End-to-end test on the simulator
+
+`make -C apps/ios e2e` runs on the simulator against the agent from
+`hack/dev/docker-lab.sh` (with `forward`) and the dev Keycloak: alice signs in
+freshly (the login form is submitted over HTTP instead of a browser, otherwise
+like the app: PKCE, `dpop_jkt`, DPoP on code exchange), enrolls the device and
+sees `.live` with a green light; bob is refused at enrollment (PermissionDenied).
+The test trusts the dev CA only in its own connections. It runs only when all
+variables are set and is skipped with a message otherwise; CI never runs it.
+
+```sh
+KUBE_PULSE_E2E_ISSUER=https://host.docker.internal:8443/realms/kube-pulse \
+KUBE_PULSE_E2E_PULSE_ADDR=127.0.0.1:19090 KUBE_PULSE_E2E_ENROLL_ADDR=127.0.0.1:19443 \
+KUBE_PULSE_E2E_SERVER_CA=$HOME/kube-pulse-dev/server-ca.crt \
+KUBE_PULSE_E2E_ALICE_PASSWORD=… KUBE_PULSE_E2E_BOB_PASSWORD=… \
+make -C apps/ios e2e
+```
+
+Prerequisites: alice is authorized via RBAC (group `keycloak:/kube-pulse-viewers`
+bound to `kube-pulse-viewer`, see `deploy/examples/rbac.yaml`), bob is not, and
+the cluster is green. Passwords only from the dev Keycloak's git-ignored `.env`,
+never in notes or tickets.
+
+### Known limits
+
+- No widget, no push, no background refresh (separate steps later).
+- No manual entry, setup link only.
+- No "reset device": a new key means removing all clusters of the issuer and adding them again.
+- iPhone only (no iPad/Mac layout), no Android app yet (native later, ADR-004).
+- Distribution via Xcode, not the App Store.
