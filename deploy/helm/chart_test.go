@@ -16,6 +16,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -313,5 +314,93 @@ func TestServiceTrafficPolicy(t *testing.T) {
 	svc = one[*corev1.Service](t, render(t, v))
 	if svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal {
 		t.Errorf("LoadBalancer must default to externalTrafficPolicy Local (per-IP limits), got %q", svc.Spec.ExternalTrafficPolicy)
+	}
+}
+
+func portNums(ports []networkingv1.NetworkPolicyPort) []string {
+	var res []string
+	for _, p := range ports {
+		proto := "TCP"
+		if p.Protocol != nil {
+			proto = string(*p.Protocol)
+		}
+		res = append(res, proto+"/"+p.Port.String())
+	}
+	slices.Sort(res)
+	return res
+}
+
+func TestNetworkPolicyRestrictsTraffic(t *testing.T) {
+	check := func(t *testing.T, enroll bool) {
+		v := minimalValues()
+		v["networkPolicy"] = map[string]any{
+			"apiServerCIDRs": []any{"10.0.0.1/32"}, "apiServerPort": 6443,
+			"idpCIDRs": []any{"192.168.65.254/32"}, "idpPorts": []any{8443},
+		}
+		wantIn := []string{"TCP/9090"}
+		if enroll {
+			v["enrollCA"] = map[string]any{"secretName": "kp-enroll"}
+			wantIn = []string{"TCP/9090", "TCP/9443"}
+		}
+		objs := render(t, v)
+		np := one[*networkingv1.NetworkPolicy](t, objs)
+		d := one[*appsv1.Deployment](t, objs)
+		for k, val := range np.Spec.PodSelector.MatchLabels {
+			if d.Spec.Template.Labels[k] != val {
+				t.Errorf("podSelector %s=%s does not select the agent", k, val)
+			}
+		}
+		if !slices.Equal(np.Spec.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}) {
+			t.Errorf("policyTypes = %v, want Ingress+Egress", np.Spec.PolicyTypes)
+		}
+		if len(np.Spec.Ingress) != 1 || !slices.Equal(portNums(np.Spec.Ingress[0].Ports), wantIn) {
+			t.Errorf("ingress = %+v, want one rule with ports %v", np.Spec.Ingress, wantIn)
+		}
+		if len(np.Spec.Egress) != 3 {
+			t.Fatalf("want 3 egress rules (dns, api server, idp), got %d: %+v", len(np.Spec.Egress), np.Spec.Egress)
+		}
+		dns, api, idp := np.Spec.Egress[0], np.Spec.Egress[1], np.Spec.Egress[2]
+		if !slices.Equal(portNums(dns.Ports), []string{"TCP/53", "UDP/53"}) || len(dns.To) != 1 || dns.To[0].NamespaceSelector == nil ||
+			dns.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "kube-system" ||
+			dns.To[0].PodSelector == nil || dns.To[0].PodSelector.MatchLabels["k8s-app"] != "kube-dns" {
+			t.Errorf("dns egress = %+v", dns)
+		}
+		if !slices.Equal(portNums(api.Ports), []string{"TCP/6443"}) || len(api.To) != 1 || api.To[0].IPBlock == nil || api.To[0].IPBlock.CIDR != "10.0.0.1/32" {
+			t.Errorf("api server egress = %+v", api)
+		}
+		if !slices.Equal(portNums(idp.Ports), []string{"TCP/8443"}) || len(idp.To) != 1 || idp.To[0].IPBlock == nil || idp.To[0].IPBlock.CIDR != "192.168.65.254/32" {
+			t.Errorf("idp egress = %+v", idp)
+		}
+	}
+	t.Run("pulse only", func(t *testing.T) { check(t, false) })
+	t.Run("with enrollment", func(t *testing.T) { check(t, true) })
+}
+
+func TestNetworkPolicyRequiresAPIServer(t *testing.T) {
+	v := minimalValues()
+	delete(v, "networkPolicy")
+	if _, stderr, err := template(t, v); err == nil || !strings.Contains(stderr, "networkPolicy.apiServerCIDRs") {
+		t.Errorf("enabled network policy without API server must fail naming networkPolicy.apiServerCIDRs; err=%v stderr=%s", err, stderr)
+	}
+}
+
+func TestNetworkPolicyDisabled(t *testing.T) {
+	v := with(minimalValues(), "networkPolicy", map[string]any{"enabled": false})
+	if np := find[*networkingv1.NetworkPolicy](render(t, v)); len(np) != 0 {
+		t.Errorf("disabled network policy rendered %d objects", len(np))
+	}
+}
+
+// An egress rule without "to" allows every destination; an empty idpCIDRs
+// list must therefore drop the rule instead of rendering it open.
+func TestNetworkPolicyNoOpenEgress(t *testing.T) {
+	np := one[*networkingv1.NetworkPolicy](t, render(t, minimalValues()))
+	if len(np.Spec.Egress) != 2 {
+		t.Errorf("without idpCIDRs want 2 egress rules (dns, api server), got %d", len(np.Spec.Egress))
+	}
+	for i, r := range np.Spec.Egress {
+		if len(r.To) == 0 {
+			t.Errorf("egress rule %d has no destination (allows all): %+v", i, r)
+		}
 	}
 }
