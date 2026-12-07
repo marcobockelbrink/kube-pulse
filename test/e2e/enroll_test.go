@@ -39,7 +39,15 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 )
 
-const issuerURL = "https://localhost:8443/realms/kube-pulse"
+// issuerURL is the dev Keycloak realm. host.docker.internal resolves to the
+// Mac (via /etc/hosts) and, from pods in docker-lab, to the Docker host, so
+// the CLI and an in-cluster agent see the same issuer.
+func issuerURL() string {
+	if v := os.Getenv("KUBE_PULSE_E2E_ISSUER"); v != "" {
+		return v
+	}
+	return "https://host.docker.internal:8443/realms/kube-pulse"
+}
 
 func env(t *testing.T, k string) string {
 	v := os.Getenv(k)
@@ -115,7 +123,7 @@ func TestEnrollmentEndToEnd(t *testing.T) {
 	// agent with real Keycloak and real API server
 	work := t.TempDir()
 	issuers := filepath.Join(work, "issuers.yaml")
-	if err := os.WriteFile(issuers, []byte(fmt.Sprintf("issuers:\n  - name: keycloak\n    url: %s\n    audience: kube-pulse\n", issuerURL)), 0o600); err != nil {
+	if err := os.WriteFile(issuers, []byte(fmt.Sprintf("issuers:\n  - name: keycloak\n    url: %s\n    audience: kube-pulse\n", issuerURL())), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	pulseAddr, enrollAddr := freeAddr(t), freeAddr(t)
@@ -138,7 +146,7 @@ func TestEnrollmentEndToEnd(t *testing.T) {
 	}
 	serverCA := filepath.Join(certs, "server-ca.crt")
 	login := func(user, pw string) string {
-		tok, err := cli.Login(ctx, cli.LoginConfig{Issuer: issuerURL, ClientID: "kube-pulse", Fresh: true,
+		tok, err := cli.Login(ctx, cli.LoginConfig{Issuer: issuerURL(), ClientID: "kube-pulse", Fresh: true,
 			HTTPClient: httpClient, OpenBrowser: formBrowser(t, httpClient, user, pw)})
 		if err != nil {
 			t.Fatalf("login %s: %v", user, err)

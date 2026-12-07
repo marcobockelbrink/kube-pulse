@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Erzeugt Zertifikate für lokale Entwicklung und Tests (nie für Produktion):
-#   - Server-CA + Server-Zertifikat für localhost/127.0.0.1
+#   - Server-CA + Server-Zertifikat für localhost, host.docker.internal (Dev-Keycloak
+#     aus dem Cluster) und kube-pulse.kube-pulse.svc
 #   - getrennte Client-CA
 #   - ein Geräte-Zertifikat für <issuer-name>/<sub> (Default: dev/dev-user)
 #
@@ -26,7 +27,7 @@ ec server-ca.key
 openssl req -x509 -new -key server-ca.key -subj "/CN=kube-pulse dev server CA" -days 30 -out server-ca.crt
 ec tls.key
 openssl req -new -key tls.key -subj "/CN=kube-pulse" -out tls.csr
-printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n' > tls.ext
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,DNS:host.docker.internal,DNS:kube-pulse.kube-pulse.svc,IP:127.0.0.1\n' > tls.ext
 openssl x509 -req -in tls.csr -CA server-ca.crt -CAkey server-ca.key -CAcreateserial -days 30 -sha256 -extfile tls.ext -out tls.crt
 
 # Client-Root-CA (getrennt von der Server-CA) + Zwischen-CA für Geräte

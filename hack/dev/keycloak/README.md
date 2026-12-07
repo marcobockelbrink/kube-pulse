@@ -15,6 +15,8 @@ mkdir -p certs && cp ~/kube-pulse-dev/tls.crt ~/kube-pulse-dev/tls.key certs/
 docker compose up -d
 ```
 
-Issuer: `https://localhost:8443/realms/kube-pulse` (vertraut über `~/kube-pulse-dev/server-ca.crt`, im Agenten per `--oidc-ca`).
+Issuer: `https://host.docker.internal:8443/realms/kube-pulse`. Auf dem Mac dafür einmalig
+`echo '127.0.0.1 host.docker.internal' | sudo tee -a /etc/hosts`; Pods in docker-lab
+erreichen denselben Namen über das Docker-Gateway. Vertraut wird der Issuer über `~/kube-pulse-dev/server-ca.crt` (im Agenten per `--oidc-ca`).
 
 Stoppen: `docker compose down` (Realm wird beim nächsten Start neu importiert).
