@@ -18,6 +18,8 @@ final class HTTPStub: Sendable {
     var networkError: URLError.Code?
     /// Antwort erst nach dieser Zeit schicken (Nebenläufigkeit sichtbar machen).
     var delay: Duration = .zero
+    /// Weiterleitung (3xx) an diese Adresse; der Körper wird mitgeschickt (wie bei 307/308).
+    var location: String?
   }
 
   typealias Handler = @Sendable (Request) -> Response
@@ -68,8 +70,8 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
       client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
       return
     }
-    let req = HTTPStub.Request(
-      method: request.httpMethod ?? "GET", url: url, form: Self.form(Self.body(of: request)))
+    let body = Self.body(of: request)
+    let req = HTTPStub.Request(method: request.httpMethod ?? "GET", url: url, form: Self.form(body))
     let resp = stub.handle(req)
     // `client` wird genau einmal von dieser Queue aus bedient, nachdem
     // startLoading zurückgekehrt ist.
@@ -77,18 +79,25 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     let seconds = Double(resp.delay.components.seconds)
       + Double(resp.delay.components.attoseconds) / 1e18
     DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
-      proto.deliver(resp, url: url)
+      proto.deliver(resp, url: url, body: body)
     }
   }
 
-  private func deliver(_ resp: HTTPStub.Response, url: URL) {
+  private func deliver(_ resp: HTTPStub.Response, url: URL, body: Data) {
     if let code = resp.networkError {
       client?.urlProtocol(self, didFailWithError: URLError(code))
       return
     }
+    var headers = ["Content-Type": "application/json"]
+    if let loc = resp.location { headers["Location"] = loc }
     let http = HTTPURLResponse(
-      url: url, statusCode: resp.status, httpVersion: "HTTP/1.1",
-      headerFields: ["Content-Type": "application/json"])!
+      url: url, statusCode: resp.status, httpVersion: "HTTP/1.1", headerFields: headers)!
+    if let loc = resp.location, let target = URL(string: loc) {
+      var next = request
+      next.url = target
+      next.httpBody = body
+      client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: http)
+    }
     client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: Data(resp.json.utf8))
     client?.urlProtocolDidFinishLoading(self)

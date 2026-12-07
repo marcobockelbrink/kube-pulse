@@ -43,6 +43,8 @@ public actor TokenManager {
   /// Wird bei `store` und `logout` erhöht; eine ältere Erneuerung speichert
   /// dann nicht mehr (sonst kämen gelöschte oder ersetzte Tokens zurück).
   private var generation: [String: Int] = [:]
+  /// Laufende Abmeldungen je Issuer; solange > 0, gibt es weder Token noch Erneuerung.
+  private var loggingOut: [String: Int] = [:]
 
   /// - Parameter client: OIDC-Client für einen Issuer (Client-ID aus der
   ///   Cluster-Einrichtung). Wirft er, ist keine Erneuerung/kein Widerruf möglich.
@@ -63,13 +65,15 @@ public actor TokenManager {
   ///   bei Netzfehlern `OIDCError.network` (Tokens bleiben, später erneut versuchen).
   public func accessToken(issuer: URL) async throws -> String {
     let key = Self.account(issuer)
+    guard !isLoggingOut(key) else { throw OIDCError.loginRequired }
     if let running = inFlight[key] { return try await running.value.accessToken }
 
     let stored = try await load(key)
-    guard let stored else { throw OIDCError.loginRequired }
+    // Während `load` kann eine Abmeldung begonnen oder ein anderer Aufrufer
+    // die Erneuerung gestartet haben.
+    guard !isLoggingOut(key), let stored else { throw OIDCError.loginRequired }
     if stored.expiresAt.timeIntervalSince(now()) > Self.refreshMargin { return stored.accessToken }
 
-    // Während `load` kann ein anderer Aufrufer die Erneuerung gestartet haben.
     if let running = inFlight[key] { return try await running.value.accessToken }
     guard let refreshToken = stored.refreshToken else { throw OIDCError.loginRequired }
 
@@ -92,7 +96,14 @@ public actor TokenManager {
   @discardableResult
   public func logout(issuer: URL) async throws -> LogoutResult {
     let key = Self.account(issuer)
+    // Vor dem ersten await: ab hier startet keine neue Erneuerung mehr.
+    loggingOut[key, default: 0] += 1
+    defer {
+      loggingOut[key, default: 1] -= 1
+      if loggingOut[key] == 0 { loggingOut[key] = nil }
+    }
     generation[key, default: 0] += 1
+    let myGen = generation[key, default: 0]
     // Läuft gerade eine Erneuerung, ist deren (rotiertes) Refresh-Token das gültige.
     var refreshToken: String?
     if let running = inFlight[key] { refreshToken = (try? await running.value)?.refreshToken }
@@ -109,7 +120,8 @@ public actor TokenManager {
         result = .localOnly(.revocationFailed)
       }
     }
-    try await storage.delete(account: key)
+    // Hat sich währenddessen jemand neu angemeldet (`store`), bleibt dessen Sitzung.
+    if generation[key, default: 0] == myGen { try await storage.delete(account: key) }
     return result
   }
 
@@ -119,8 +131,9 @@ public actor TokenManager {
     let tokens: Tokens
     do {
       tokens = try await client(issuer).refresh(refreshToken)
-    } catch OIDCError.invalidGrant {
-      // Refresh-Token abgelaufen, widerrufen oder schon benutzt: Sitzung ist weg.
+    } catch let e as OIDCError where Self.endsSession(e) {
+      // Refresh-Token abgelaufen/widerrufen/benutzt, Client abgelehnt oder
+      // Anmeldedienst nicht mehr vertrauenswürdig: die Sitzung ist weg.
       if generation[key, default: 0] == gen { try? await storage.delete(account: key) }
       throw OIDCError.loginRequired
     }
@@ -128,6 +141,17 @@ public actor TokenManager {
       try await storage.save(try Self.encode(tokens), account: key)
     }
     return tokens
+  }
+
+  private func isLoggingOut(_ key: String) -> Bool { loggingOut[key, default: 0] > 0 }
+
+  /// Fehler, nach denen ein erneuter Versuch mit demselben Refresh-Token nie gelingt.
+  static func endsSession(_ e: OIDCError) -> Bool {
+    switch e {
+    case .invalidGrant, .issuerMismatch, .insecureURL: true
+    case .tokenEndpoint(let code): code == "invalid_client" || code == "unauthorized_client"
+    default: false
+    }
   }
 
   private func load(_ key: String) async throws -> Tokens? {

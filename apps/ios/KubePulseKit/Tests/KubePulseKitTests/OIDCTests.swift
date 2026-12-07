@@ -237,6 +237,49 @@ private func keycloakStub(
     await #expect(throws: OIDCError.revocationUnsupported) { try await c.revoke("rt") }
   }
 
+  // MARK: Weiterleitungen und Sitzung
+
+  @Test func tokenRequestRedirectIsRefused() async throws {
+    let stub = keycloakStub { r in
+      r.url.path == tokenPath
+        ? .init(status: 307, location: "https://evil.example.test/steal")
+        : .init(json: tokenJSON(access: "at", refresh: "rt"))
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session)
+    await #expect(throws: OIDCError.redirectNotAllowed) { try await c.refresh("secret-rt") }
+    await #expect(throws: OIDCError.redirectNotAllowed) { try await c.exchange(code: "c", verifier: "v") }
+    #expect(stub.requests(to: "/steal").isEmpty)
+  }
+
+  @Test func revokeRedirectIsRefused() async throws {
+    let stub = keycloakStub { r in
+      r.url.path == revokePath ? .init(status: 308, location: "https://evil.example.test/steal") : .init()
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session)
+    await #expect(throws: OIDCError.redirectNotAllowed) { try await c.revoke("secret-rt") }
+    #expect(stub.requests(to: "/steal").isEmpty)
+  }
+
+  @Test func discoveryRedirectIsRefused() async throws {
+    let stub = HTTPStub { r in
+      r.url.path == discoveryPath
+        ? .init(status: 302, location: "https://idp.example.test:8443/elsewhere")
+        : .init(json: discoveryJSON(issuer: testIssuer.absoluteString))
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session)
+    await #expect(throws: OIDCError.redirectNotAllowed) { try await c.authorizationRequest(fresh: false) }
+    #expect(stub.requests(to: "/elsewhere").isEmpty)
+  }
+
+  @Test func makeSessionKeepsNothing() {
+    let cfg = OIDCClient.makeSession().configuration
+    #expect(cfg.urlCache == nil)
+    #expect(cfg.httpCookieStorage == nil)
+    #expect(cfg.httpShouldSetCookies == false)
+    #expect(cfg.urlCredentialStorage == nil)
+    #expect(cfg.requestCachePolicy == .reloadIgnoringLocalAndRemoteCacheData)
+  }
+
   @Test func tokensDoNotPrintSecrets() {
     let t = Tokens(accessToken: "SECRET-A", refreshToken: "SECRET-R", idToken: "SECRET-I", expiresAt: Date())
     for s in [String(describing: t), String(reflecting: t), "\(t)"] {

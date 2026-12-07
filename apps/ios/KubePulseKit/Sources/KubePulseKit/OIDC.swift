@@ -22,6 +22,8 @@ public enum OIDCError: Error, Equatable, Sendable {
   case invalidGrant
   /// Anderer OAuth-Fehler des Token-Endpunkts (Fehlercode).
   case tokenEndpoint(String)
+  /// Der Anmeldedienst wollte weiterleiten (3xx); Token-Anfragen folgen nie.
+  case redirectNotAllowed
   /// Unerwarteter HTTP-Status ohne OAuth-Fehler.
   case httpStatus(Int)
   /// Antwort des Anmeldedienstes unlesbar oder unvollständig.
@@ -82,8 +84,10 @@ public struct OIDCClient: Sendable {
   private let session: URLSession
   private let now: @Sendable () -> Date
 
+  /// - Parameter session: in Produktion `OIDCClient.makeSession()` (Standard);
+  ///   eigene Sitzungen nur für Tests.
   public init(
-    issuer: URL, clientID: String, session: URLSession,
+    issuer: URL, clientID: String, session: URLSession = OIDCClient.makeSession(),
     redirectURI: URL = OIDCClient.defaultRedirectURI,
     now: @escaping @Sendable () -> Date = { Date() }
   ) {
@@ -92,6 +96,18 @@ public struct OIDCClient: Sendable {
     self.session = session
     self.redirectURI = redirectURI
     self.now = now
+  }
+
+  /// Sitzung für Anmeldung und Tokens: flüchtig, ohne Cache, Cookies und
+  /// gespeicherte Zugangsdaten. In der App immer diese verwenden.
+  public static func makeSession() -> URLSession {
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.urlCache = nil
+    cfg.httpCookieStorage = nil
+    cfg.httpShouldSetCookies = false
+    cfg.urlCredentialStorage = nil
+    cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    return URLSession(configuration: cfg)
   }
 
   // MARK: Anmeldung
@@ -268,11 +284,14 @@ public struct OIDCClient: Sendable {
     let data: Data
     let response: URLResponse
     do {
-      (data, response) = try await session.data(for: req)
+      // Nie weiterleiten: bei 307/308 ginge der Körper (Code, Verifier,
+      // Refresh-Token) sonst an das Ziel der Weiterleitung.
+      (data, response) = try await session.data(for: req, delegate: NoRedirects.shared)
     } catch let e as URLError {
       throw OIDCError.network(e.code)
     }
     guard let http = response as? HTTPURLResponse else { throw OIDCError.invalidResponse }
+    if (300...399).contains(http.statusCode) { throw OIDCError.redirectNotAllowed }
     // Eine Weiterleitung darf nicht von https wegführen.
     guard let final = http.url, Self.isHTTPS(final) else { throw OIDCError.insecureURL }
     return (data, http.statusCode)
@@ -337,4 +356,14 @@ public struct OIDCClient: Sendable {
     for i in x.indices { diff |= x[i] ^ y[i] }
     return diff == 0
   }
+}
+
+/// Lehnt jede HTTP-Weiterleitung ab; die 3xx-Antwort wird dann zum Ergebnis.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+  static let shared = NoRedirects()
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? { nil }
 }

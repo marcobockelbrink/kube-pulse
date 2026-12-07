@@ -19,7 +19,7 @@ private let account = "token." + testIssuer.absoluteString
 private final class RotatingIdP: Sendable {
   let stub: HTTPStub
 
-  init(delay: Duration = .zero, revocation: String?? = .some(nil)) {
+  init(delay: Duration = .zero, revocation: String?? = .some(nil), revokeDelay: Duration = .zero) {
     // gültige Refresh-Tokens und Zähler der ausgegebenen Tokens
     let state = Locked((valid: Set(["r1"]), issued: 1))
     stub = HTTPStub { r in
@@ -37,7 +37,7 @@ private final class RotatingIdP: Sendable {
           return .init(json: tokenJSON(access: "a\(s.issued)", refresh: "r\(s.issued)"), delay: delay)
         }
       case revokePath:
-        return .init()
+        return .init(delay: revokeDelay)
       default:
         return .init(status: 404)
       }
@@ -209,6 +209,62 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
     _ = try? await refresh.value
     #expect(idp.stub.requests(to: revokePath).map { $0.form["token"] } == ["r2"])
     #expect(await storage.items[account] == nil)
+  }
+
+  @Test func accessTokenDuringLogoutDoesNotRefreshOrResurrect() async throws {
+    let idp = RotatingIdP(revokeDelay: .milliseconds(300))
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    let logout = Task { try await m.logout(issuer: testIssuer) }
+    // warten, bis der Widerruf beim Anmeldedienst angekommen ist
+    while idp.stub.requests(to: revokePath).isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
+    #expect(try await logout.value == .revoked)
+    #expect(idp.stub.requests(to: tokenPath).isEmpty)
+    #expect(await storage.items[account] == nil)
+    await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
+  }
+
+  @Test func loginDuringLogoutIsKept() async throws {
+    let idp = RotatingIdP(revokeDelay: .milliseconds(300))
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 300), issuer: testIssuer)
+    let logout = Task { try await m.logout(issuer: testIssuer) }
+    while idp.stub.requests(to: revokePath).isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    let fresh = Tokens(accessToken: "new", refreshToken: "new-r", idToken: nil, expiresAt: clock.now + 300)
+    try await m.store(fresh, issuer: testIssuer)
+    _ = try await logout.value
+    #expect(try await stored(storage) == fresh)
+    #expect(try await m.accessToken(issuer: testIssuer) == "new")
+  }
+
+  @Test(arguments: [
+    #"{"error":"invalid_client"}"#,
+    #"{"error":"unauthorized_client"}"#,
+  ])
+  func clientRejectedRequiresLogin(body: String) async throws {
+    let stub = HTTPStub { r in
+      r.url.path == discoveryPath
+        ? .init(json: discoveryJSON(issuer: testIssuer.absoluteString))
+        : .init(status: 401, json: body)
+    }
+    let m = manager(stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
+    #expect(await storage.items[account] == nil)
+  }
+
+  @Test(arguments: [
+    discoveryJSON(issuer: "https://evil.example.test/realms/kube-pulse"),
+    discoveryJSON(issuer: testIssuer.absoluteString, token: "http://idp.example.test/token"),
+  ])
+  func untrustworthyIssuerDuringRefreshRequiresLogin(discovery: String) async throws {
+    let stub = HTTPStub { _ in .init(json: discovery) }
+    let m = manager(stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
+    #expect(await storage.items[account] == nil)
+    #expect(stub.requests(to: tokenPath).isEmpty)
   }
 
   @Test func storesTokensAsJSONUnderIssuerAccount() async throws {
