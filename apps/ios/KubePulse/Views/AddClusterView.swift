@@ -1,0 +1,188 @@
+import KubePulseKit
+import SwiftUI
+
+/// Cluster hinzufügen: ohne wartenden Link eine Anleitung (Link öffnen, QR-Code
+/// scannen oder Link einfügen); mit Link die Bestätigung mit allen Werten und
+/// dem SHA-256-Fingerprint der Server-CA. Erst „Weiter zur Anmeldung“ speichert
+/// und kontaktiert etwas.
+///
+/// Manuelle Eingabe aller Felder gibt es (noch) nicht: dafür bräuchte es die
+/// Server-CA, die nur der Einrichtungs-Link sicher mitbringt.
+struct AddClusterView: View {
+  @EnvironmentObject private var model: AppModel
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      topBar
+      VStack(alignment: .leading, spacing: 6) {
+        Text("add.title")
+          .font(.system(size: 30, weight: .bold))
+          .foregroundStyle(Theme.text)
+        Text("add.subtitle")
+          .font(.subheadline)
+          .foregroundStyle(Theme.secondary)
+      }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          if let p = model.pendingAdd {
+            values(p)
+            steps
+            secureEnclaveNote
+          } else {
+            howTo
+          }
+        }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      if let p = model.pendingAdd {
+        Button {
+          Task { await model.confirmAdd() }
+        } label: {
+          HStack(spacing: 8) {
+            if model.busy != nil {
+              ProgressView().tint(Theme.primaryButtonText)
+              Text(model.busy == .registering ? "add.registering" : "add.signingIn")
+            } else {
+              Text("add.continue")
+              Image(systemName: "arrow.right")
+            }
+          }
+          .font(.headline)
+          .frame(maxWidth: .infinity, minHeight: 54)
+          .foregroundStyle(Theme.primaryButtonText)
+          .background(Theme.primaryButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .disabled(model.busy != nil)
+        .accessibilityHint(Text(L10n.format("add.continueHint %@", p.config.issuer.host() ?? "")))
+      }
+    }
+    .padding(.horizontal, 20)
+    .padding(.top, 16)
+    .padding(.bottom, 20)
+    .background(Theme.background.ignoresSafeArea())
+    .interactiveDismissDisabled(model.busy != nil)
+  }
+
+  private var topBar: some View {
+    HStack {
+      Button("add.cancel") {
+        model.cancelAdd()
+        dismiss()
+      }
+      .foregroundStyle(Theme.accent)
+      .frame(minHeight: 44)
+      .disabled(model.busy != nil)
+      Spacer()
+      if model.pendingAdd != nil {
+        Text(model.busy == .registering ? "add.step2" : "add.step1")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Theme.secondary)
+      }
+    }
+  }
+
+  // MARK: Bestätigung
+
+  private func values(_ p: PendingCluster) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label("add.checkValues", systemImage: "exclamationmark.shield")
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Theme.warningText)
+        .padding(.horizontal, 4)
+      VStack(alignment: .leading, spacing: 0) {
+        field("add.name", p.config.name)
+        field("add.fingerprint", p.fingerprint, mono: true)
+        field("add.agentAddress", p.config.addr)
+        field("add.enrollAddress", p.config.enrollAddr)
+        field("add.issuer", p.config.issuer.absoluteString)
+        field("add.clientID", p.config.clientID, last: true)
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 6)
+      .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+  }
+
+  private func field(_ label: LocalizedStringKey, _ value: String, mono: Bool = false, last: Bool = false) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(label)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(Theme.secondary)
+      Text(verbatim: value)
+        .font(mono ? .system(.footnote, design: .monospaced) : .body)
+        .foregroundStyle(Theme.text)
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.vertical, 12)
+    .overlay(alignment: .bottom) {
+      if !last { Rectangle().fill(Theme.separator).frame(height: 1) }
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private var steps: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      step(1, "add.step1Title", "add.step1Detail", active: model.busy != .registering)
+      step(2, "add.step2Title", "add.step2Detail", active: model.busy == .registering)
+    }
+    .padding(.horizontal, 4)
+  }
+
+  private func step(_ n: Int, _ title: LocalizedStringKey, _ detail: LocalizedStringKey, active: Bool) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      Text(verbatim: "\(n)")
+        .font(.footnote.weight(.bold))
+        .frame(width: 28, height: 28)
+        .foregroundStyle(active ? Theme.primaryButtonText : Theme.secondary)
+        .background(active ? Theme.primaryButton : Theme.control, in: Circle())
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+        Text(detail).font(.footnote).foregroundStyle(Theme.secondary)
+      }
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private var secureEnclaveNote: some View {
+    HStack(alignment: .top, spacing: 12) {
+      Image(systemName: "checkmark.shield")
+        .font(.title3)
+      Text("add.secureEnclave")
+        .font(.footnote)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .foregroundStyle(Theme.infoText)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Theme.infoBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+  }
+
+  // MARK: Anleitung ohne Link
+
+  private var howTo: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Card {
+        VStack(alignment: .leading, spacing: 12) {
+          Label("add.howToLink", systemImage: "link")
+          Label("add.howToQR", systemImage: "qrcode.viewfinder")
+          Label("add.howToPaste", systemImage: "doc.on.clipboard")
+        }
+        .font(.subheadline)
+        .foregroundStyle(Theme.text)
+      }
+      PasteButton(payloadType: String.self) { strings in
+        guard let link = strings.first else { return }
+        Task { @MainActor in model.add(link: link) }
+      }
+      .labelStyle(.titleAndIcon)
+      .buttonBorderShape(.roundedRectangle(radius: 14))
+      Text("add.manualLater")
+        .font(.footnote)
+        .foregroundStyle(Theme.secondary)
+    }
+  }
+}

@@ -6,6 +6,7 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
+  developmentLanguage: en
 settings:
   base:
     DEVELOPMENT_TEAM: 755278A9P4
@@ -32,6 +33,12 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        NSFaceIDUsageDescription: kube-pulse uses Face ID to lock the cluster overview.
+        # Volle Keychain-Zugriffsgruppe (mit Team-Präfix) zur Laufzeit; nie die
+        # Team-ID im Swift-Code. Fehlt sie, startet die App nicht (fail closed).
+        KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # Einrichtungs-Links (kubepulse://add) und OIDC-Redirect
