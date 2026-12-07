@@ -1,0 +1,35 @@
+// swift-tools-version:6.2
+import PackageDescription
+
+// KubePulseKit: Logik der kube-pulse-App ohne UI (Modelle, gRPC-Client, Ablage).
+// Abhängigkeiten exakt gepinnt; jede neue Abhängigkeit vor dem Einbau prüfen
+// (Herkunft, Pflege, Lizenz) und im PR nennen.
+let package = Package(
+  name: "KubePulseKit",
+  platforms: [.iOS(.v26), .macOS(.v26)],
+  products: [
+    .library(name: "KubePulseKit", targets: ["KubePulseKit"]),
+  ],
+  dependencies: [
+    .package(url: "https://github.com/grpc/grpc-swift-2.git", exact: "2.4.4"),
+    .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", exact: "2.13.3"),
+    .package(url: "https://github.com/grpc/grpc-swift-protobuf.git", exact: "2.5.0"),
+    .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1"),
+  ],
+  targets: [
+    .target(
+      name: "KubePulseKit",
+      dependencies: [
+        .product(name: "GRPCCore", package: "grpc-swift-2"),
+        .product(name: "GRPCNIOTransportHTTP2", package: "grpc-swift-nio-transport"),
+        .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
+        .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+      ]
+    ),
+    .testTarget(
+      name: "KubePulseKitTests",
+      dependencies: ["KubePulseKit"]
+    ),
+  ],
+  swiftLanguageModes: [.v6]
+)

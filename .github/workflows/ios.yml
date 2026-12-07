@@ -1,0 +1,42 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/ios/**"
+      - "proto/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "apps/ios/**"
+      - "proto/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-test:
+    # Xcode gibt es nur auf dem Mac: der Job laeuft ausschliesslich auf dem
+    # lokalen Self-Hosted-Runner. PRs aus Forks werden uebersprungen (kein
+    # GitHub-Hosted-Ausweichen wie in ci.yml), damit kein fremder Code auf dem
+    # Mac laeuft. Gleiche Bedingung wie ci.yml, Runner-Labels siehe
+    # docs/security-and-runners.md
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, kube-pulse]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Xcode-Projekt erzeugen
+        run: make -C apps/ios project
+
+      - name: test (KubePulseKit + App im Simulator)
+        run: make -C apps/ios test

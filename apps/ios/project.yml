@@ -1,0 +1,67 @@
+# XcodeGen-Spezifikation der kube-pulse-App.
+# Erzeugen: make -C apps/ios project  (KubePulse.xcodeproj ist git-ignoriert)
+name: KubePulse
+options:
+  bundleIdPrefix: io.github.marcobockelbrink
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 755278A9P4
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  KubePulseKit:
+    path: KubePulseKit
+targets:
+  KubePulse:
+    type: application
+    platform: iOS
+    sources:
+      - KubePulse
+    dependencies:
+      - package: KubePulseKit
+    info:
+      path: KubePulse/Info.plist
+      properties:
+        CFBundleDisplayName: kube-pulse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        # Einrichtungs-Links (kubepulse://add) und OIDC-Redirect
+        # (io.github.marcobockelbrink.kubepulse:/oauth/callback)
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.marcobockelbrink.kubepulse.setup
+            CFBundleURLSchemes: [kubepulse]
+          - CFBundleURLName: io.github.marcobockelbrink.kubepulse.oauth
+            CFBundleURLSchemes: [io.github.marcobockelbrink.kubepulse]
+    entitlements:
+      path: KubePulse/KubePulse.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse
+        PRODUCT_NAME: KubePulse
+        TARGETED_DEVICE_FAMILY: "1"
+    scheme:
+      testTargets:
+        - KubePulseTests
+  KubePulseTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - KubePulseTests
+    dependencies:
+      - target: KubePulse
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.tests
+        GENERATE_INFOPLIST_FILE: YES

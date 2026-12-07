@@ -1,0 +1,70 @@
+# kube-pulse iOS: Codegen, Xcode-Projekt, Tests.
+# Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/ios <ziel>
+
+.PHONY: proto tools project simulator test test-kit test-app clean
+
+PROTOC ?= protoc
+PROTO_ROOT := ../../proto
+PROTOS := $(PROTO_ROOT)/kubepulse/v1/pulse.proto $(PROTO_ROOT)/kubepulse/v1/enroll.proto
+KIT := KubePulseKit
+GEN := $(KIT)/Sources/KubePulseKit/Generated
+TOOLS := .tools
+SIM_NAME ?= iPhone 17 Pro
+SIM_OS ?= 27.2
+SIM_TYPE ?= com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
+SIM_RUNTIME ?= com.apple.CoreSimulator.SimRuntime.iOS-27-2
+DESTINATION ?= platform=iOS Simulator,name=$(SIM_NAME),OS=$(SIM_OS)
+
+# Generatoren aus den in Package.resolved gepinnten Paketen bauen (nicht
+# global installiert); Ergebnis liegt git-ignoriert in .tools/bin.
+tools:
+	swift build -c release --package-path $(KIT) --scratch-path $(TOOLS)/build \
+		--only-use-versions-from-resolved-file \
+		--product protoc-gen-swift
+	swift build -c release --package-path $(KIT) --scratch-path $(TOOLS)/build \
+		--only-use-versions-from-resolved-file \
+		--product protoc-gen-grpc-swift-2
+	mkdir -p $(TOOLS)/bin
+	cp "$$(swift build -c release --package-path $(KIT) --scratch-path $(TOOLS)/build --show-bin-path)/protoc-gen-swift" $(TOOLS)/bin/
+	cp "$$(swift build -c release --package-path $(KIT) --scratch-path $(TOOLS)/build --show-bin-path)/protoc-gen-grpc-swift-2" $(TOOLS)/bin/
+
+# Swift-Code aus proto/ erzeugen; das Ergebnis wird committet, damit CI und
+# Xcode ohne Generatoren bauen. Nur Clients, kein Server-Code.
+proto: tools
+	rm -f $(GEN)/*.swift
+	mkdir -p $(GEN)
+	$(PROTOC) -I $(PROTO_ROOT) \
+		--plugin=protoc-gen-swift=$(TOOLS)/bin/protoc-gen-swift \
+		--plugin=protoc-gen-grpc-swift=$(TOOLS)/bin/protoc-gen-grpc-swift-2 \
+		--swift_out=$(GEN) --swift_opt=Visibility=Public,FileNaming=DropPath \
+		--grpc-swift_out=$(GEN) --grpc-swift_opt=Visibility=Public,FileNaming=DropPath,Client=true,Server=false \
+		$(PROTOS)
+
+# Xcode-Projekt aus project.yml erzeugen (KubePulse.xcodeproj ist git-ignoriert)
+# Package.resolved aus KubePulseKit mitgeben, damit Xcode dieselben
+# (transitiven) Versionen nimmt wie swift test.
+RESOLVED_DIR := KubePulse.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+project:
+	xcodegen generate --spec project.yml
+	mkdir -p $(RESOLVED_DIR)
+	cp $(KIT)/Package.resolved $(RESOLVED_DIR)/Package.resolved
+
+test: test-kit test-app
+
+test-kit:
+	cd $(KIT) && swift test
+
+# Legt den Test-Simulator an, falls es ihn für die Laufzeit noch nicht gibt
+# (Xcode bringt für iOS 27.2 kein „iPhone 17 Pro“ von Haus aus mit).
+simulator:
+	@xcrun simctl list -j devices available | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"].get(sys.argv[1], []); sys.exit(0 if any(x["name"] == sys.argv[2] for x in d) else 1)' "$(SIM_RUNTIME)" "$(SIM_NAME)" \
+		|| xcrun simctl create "$(SIM_NAME)" "$(SIM_TYPE)" "$(SIM_RUNTIME)"
+
+test-app: project simulator
+	xcodebuild test -project KubePulse.xcodeproj -scheme KubePulse \
+		-destination '$(DESTINATION)' \
+		-onlyUsePackageVersionsFromResolvedFile \
+		CODE_SIGNING_ALLOWED=NO
+
+clean:
+	rm -rf $(TOOLS) build DerivedData $(KIT)/.build KubePulse.xcodeproj

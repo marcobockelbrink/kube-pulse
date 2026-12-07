@@ -1,4 +1,4 @@
-.PHONY: build run test vet clean proto image image-test
+.PHONY: build run test vet clean proto ios-proto image image-test
 
 # Regeneriert die Go-Artefakte aus dem Protobuf-Kontrakt (braucht protoc + protoc-gen-go + protoc-gen-go-grpc)
 proto:
@@ -6,6 +6,10 @@ proto:
 		--go_out=. --go_opt=module=github.com/kubemobadmin/kube-pulse \
 		--go-grpc_out=. --go-grpc_opt=module=github.com/kubemobadmin/kube-pulse \
 		proto/kubepulse/v1/pulse.proto proto/kubepulse/v1/enroll.proto
+
+# Regeneriert den Swift-Code der iOS-App (KubePulseKit) aus demselben Kontrakt
+ios-proto:
+	$(MAKE) -C apps/ios proto
 
 build:
 	go build -o bin/kube-pulse-agent ./cmd/agent
