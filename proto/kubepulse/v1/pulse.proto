@@ -34,4 +34,38 @@ message Pulse {
 
   int32 nodes_total = 8;
   int32 nodes_ready = 9;
+
+  // Traffic light, computed by the agent.
+  Status status = 10;
+  // At most 20 entries.
+  repeated NotReadyNode not_ready_nodes = 11;
+  // At most 20 entries, most restarts first.
+  repeated CrashingPod crashing_pods = 12;
+  // Full number of crashing pods, also above the list limit.
+  int32 pods_crashing = 13;
+  // Collection interval of the agent.
+  int32 interval_seconds = 14;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_GREEN = 1;
+  STATUS_YELLOW = 2;
+  STATUS_RED = 3;
+}
+
+// NotReadyNode is a node without Ready=True.
+message NotReadyNode {
+  string name = 1;
+  google.protobuf.Timestamp since = 2;
+  string reason = 3;
+}
+
+// CrashingPod is a pod with a container in CrashLoopBackOff.
+message CrashingPod {
+  string namespace = 1;
+  string name = 2;
+  int32 restarts = 3;
+  // Time of the most recent crash (last termination), if known.
+  google.protobuf.Timestamp since = 4;
 }

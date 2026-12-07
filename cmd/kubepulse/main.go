@@ -4,6 +4,7 @@
 //	kubepulse enroll --addr HOST:9443 [--server-ca FILE] [--server-name NAME]
 //	kubepulse get    --addr HOST:9090 [--server-ca FILE] [--server-name NAME]
 //	kubepulse watch  --addr HOST:9090 [--server-ca FILE] [--server-name NAME]
+//	kubepulse setup-link --name N --addr H:9090 --enroll-addr H:9443 --issuer URL --server-ca FILE [--client-id ID] [--qr]
 //
 // Credentials are kept in ~/.config/kubepulse (0700/0600). Developer tool:
 // on phones the device key lives in the Secure Enclave / Android Keystore.
@@ -40,11 +41,14 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch [flags]")
+	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|setup-link [flags]")
 	os.Exit(2)
 }
 
 func run(ctx context.Context, cmd string, args []string) error {
+	if cmd == "setup-link" {
+		return runSetupLink(args, os.Stdout)
+	}
 	st, err := cli.DefaultStore()
 	if err != nil {
 		return err
@@ -186,7 +190,5 @@ func warnExpiry(dev tls.Certificate) {
 }
 
 func printPulse(p *kubepulsev1.Pulse) {
-	fmt.Printf("%s  Pods: %d (running %d, pending %d, failed %d, succeeded %d, unknown %d)  Nodes: %d/%d ready\n",
-		p.GetTimestamp().AsTime().Local().Format(time.TimeOnly), p.PodsTotal, p.PodsRunning, p.PodsPending,
-		p.PodsFailed, p.PodsSucceeded, p.PodsUnknown, p.NodesReady, p.NodesTotal)
+	fmt.Println(cli.FormatPulse(p))
 }

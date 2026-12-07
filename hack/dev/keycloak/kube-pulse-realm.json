@@ -4,6 +4,11 @@
   "sslRequired": "all",
   "accessTokenLifespan": 300,
   "ssoSessionIdleTimeout": 1800,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "offlineSessionIdleTimeout": 1209600,
+  "offlineSessionMaxLifespanEnabled": true,
+  "offlineSessionMaxLifespan": 2592000,
   "groups": [
     {
       "name": "kube-pulse-viewers"
@@ -19,8 +24,11 @@
       "implicitFlowEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "http://127.0.0.1/*"
+        "http://127.0.0.1/*",
+        "io.github.marcobockelbrink.kubepulse:/oauth/callback"
       ],
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access", "microprofile-jwt"],
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",

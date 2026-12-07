@@ -2,7 +2,8 @@
 
 Nur für Entwicklung und Tests. Realm `kube-pulse` mit:
 
-- Public Client `kube-pulse`: PKCE S256 Pflicht, Redirect nur `http://127.0.0.1/*` (CLI nach RFC 8252), kein Passwort-Grant.
+- Public Client `kube-pulse`: PKCE S256 Pflicht, Redirects nur `http://127.0.0.1/*` (CLI nach RFC 8252) und `io.github.marcobockelbrink.kubepulse:/oauth/callback` (iOS-App), kein Passwort-Grant, `offline_access` als optionaler Scope.
+- Erneuerungs-Tokens rotieren (`revokeRefreshToken`, keine Wiederverwendung); Offline-Sitzung 14 Tage ohne Nutzung, höchstens 30 Tage.
 - Audience-Mapper (`kube-pulse` im `aud`), Group-Mapper mit vollem Pfad (`/kube-pulse-viewers`), Mapper für `auth_time` im Access-Token (für die Frische-Pflicht beim Geräte-Anmelden)
 - Nutzer `alice` (Mitglied von `/kube-pulse-viewers`) und `bob` (kein Mitglied)
 
@@ -18,6 +19,8 @@ docker compose up -d
 Issuer: `https://host.docker.internal:8443/realms/kube-pulse`. Auf dem Mac dafür einmalig
 `echo '127.0.0.1 host.docker.internal' | sudo tee -a /etc/hosts`; Pods in docker-lab
 erreichen denselben Namen über das Docker-Gateway. Vertraut wird der Issuer über `~/kube-pulse-dev/server-ca.crt` (im Agenten per `--oidc-ca`).
+
+iPhone im Heimnetz: `KC_HOSTNAME=https://<lan-ip>:8443 KC_BIND=<lan-ip> docker compose up -d` (Zertifikate mit `dev-certs.sh <dir> <issuer> IP:<lan-ip>`), Anleitung in `docs/deploy.md`, Abschnitt „iPhone im Heimnetz“. Nur Dev. **Achtung:** Mit `KC_BIND=<lan-ip>` läuft Keycloak im Dev-Modus und ist aus dem ganzen WLAN erreichbar: Das Admin-Passwort in `.env` muss stark sein, und Keycloak sollte nur zum Testen im LAN lauschen. Den Setup-Link für die App danach mit `kubepulse setup-link --name dev --addr <lan-ip>:19090 --enroll-addr <lan-ip>:19443 --issuer https://<lan-ip>:8443/realms/kube-pulse --client-id kube-pulse --server-ca ~/kube-pulse-dev/server-ca.crt --qr` erzeugen.
 
 Stoppen: `docker compose down` (Realm wird beim nächsten Start neu importiert).
 

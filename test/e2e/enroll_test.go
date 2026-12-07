@@ -13,6 +13,7 @@ package e2e
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -154,42 +155,12 @@ func grantViewers(ctx context.Context, t *testing.T, cs kubernetes.Interface) {
 func enrollFlow(ctx context.Context, t *testing.T, certs, pulseAddr, enrollAddr, alicePW, bobPW string) {
 	t.Helper()
 	work := t.TempDir()
-	httpClient, err := oidcClient(filepath.Join(certs, "server-ca.crt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverCA := filepath.Join(certs, "server-ca.crt")
-	login := func(user, pw string) string {
-		tok, err := cli.Login(ctx, cli.LoginConfig{Issuer: issuerURL(), ClientID: "kube-pulse", Fresh: true,
-			HTTPClient: httpClient, OpenBrowser: formBrowser(t, httpClient, user, pw)})
-		if err != nil {
-			t.Fatalf("login %s: %v", user, err)
-		}
-		return tok.AccessToken
-	}
-	enrollTLS, _ := cli.ServerTLS(serverCA, "localhost", nil)
+	login, serverCA, enrollTLS := keycloakLogin(ctx, t, certs)
 
 	// 1) alice: fresh login -> enroll -> read pulse
-	aliceTok := login("alice", alicePW)
-	aliceStore := &cli.Store{Dir: filepath.Join(work, "alice")}
-	var enrollErr error
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, enrollErr = cli.Enroll(ctx, aliceStore, enrollAddr, enrollTLS, aliceTok); enrollErr == nil {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if enrollErr != nil {
-		t.Fatalf("alice enroll: %v", enrollErr)
-	}
-	dev, err := aliceStore.LoadDevice()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pulseTLS, _ := cli.ServerTLS(serverCA, "localhost", &dev)
+	aliceTok, pulseTLS := enrollAlice(ctx, t, login, serverCA, enrollTLS, filepath.Join(work, "alice"), enrollAddr, alicePW)
 	var p interface{ GetNodesTotal() int32 }
-	deadline = time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		pp, err := cli.GetPulse(ctx, pulseAddr, pulseTLS, aliceTok)
 		if err == nil {
@@ -215,4 +186,50 @@ func enrollFlow(ctx context.Context, t *testing.T, certs, pulseAddr, enrollAddr,
 	if _, err := cli.GetPulse(ctx, pulseAddr, pulseTLS, bobTok); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("alice device + bob token: expected PermissionDenied, got %v", err)
 	}
+}
+
+// keycloakLogin returns a fresh-login function for dev Keycloak users, the
+// server CA path and the TLS config for the enrollment endpoint.
+func keycloakLogin(ctx context.Context, t *testing.T, certs string) (login func(user, pw string) string, serverCA string, enrollTLS *tls.Config) {
+	t.Helper()
+	serverCA = filepath.Join(certs, "server-ca.crt")
+	httpClient, err := oidcClient(serverCA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login = func(user, pw string) string {
+		tok, err := cli.Login(ctx, cli.LoginConfig{Issuer: issuerURL(), ClientID: "kube-pulse", Fresh: true,
+			HTTPClient: httpClient, OpenBrowser: formBrowser(t, httpClient, user, pw)})
+		if err != nil {
+			t.Fatalf("login %s: %v", user, err)
+		}
+		return tok.AccessToken
+	}
+	enrollTLS, _ = cli.ServerTLS(serverCA, "localhost", nil)
+	return login, serverCA, enrollTLS
+}
+
+// enrollAlice logs alice in, enrolls a device into storeDir and returns her
+// access token and the mutual-TLS config for the pulse endpoint.
+func enrollAlice(ctx context.Context, t *testing.T, login func(user, pw string) string, serverCA string, enrollTLS *tls.Config, storeDir, enrollAddr, alicePW string) (string, *tls.Config) {
+	t.Helper()
+	aliceTok := login("alice", alicePW)
+	aliceStore := &cli.Store{Dir: storeDir}
+	var enrollErr error
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, enrollErr = cli.Enroll(ctx, aliceStore, enrollAddr, enrollTLS, aliceTok); enrollErr == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if enrollErr != nil {
+		t.Fatalf("alice enroll: %v", enrollErr)
+	}
+	dev, err := aliceStore.LoadDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulseTLS, _ := cli.ServerTLS(serverCA, "localhost", &dev)
+	return aliceTok, pulseTLS
 }
