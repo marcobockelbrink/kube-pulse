@@ -1,0 +1,75 @@
+# Werte des kube-pulse-Charts. Der Chart legt KEINE Schlüssel an: alle Secrets
+# erzeugt der Betreiber vorab (siehe docs/deploy.md) und nennt hier nur Namen.
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/marcobockelbrink/kube-pulse
+  # Leer = appVersion des Charts
+  tag: ""
+  # sha256:… – wenn gesetzt, wird nur der Digest verwendet (empfohlen)
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Server-Zertifikat (Secret vom Typ kubernetes.io/tls: tls.crt, tls.key). Pflicht.
+tls:
+  secretName: ""
+
+# Root-CA der Geräte-Zertifikate (Secret mit Key ca.crt). Pflicht.
+clientCA:
+  secretName: ""
+
+# Zwischen-CA für die Geräte-Anmeldung (Secret vom Typ kubernetes.io/tls).
+# Leer = keine Geräte-Anmeldung, Port 9443 bleibt zu.
+enrollCA:
+  secretName: ""
+
+# Zusätzliche CA für die OIDC-Issuer (Secret mit Key ca.crt), nur für
+# private CAs/Dev. Leer = System-CAs.
+oidcCA:
+  secretName: ""
+
+# Vertrauenswürdige OIDC-Issuer, Format wie deploy/examples/issuers.yaml. Pflicht.
+issuers: []
+
+logLevel: info
+pulseInterval: 30s
+lang: en
+# Gleichzeitige gRPC-Verbindungen je Quell-IP (IPv6 /64)
+maxConnsPerIP: 64
+# Anmelde-Aufrufe je Quell-IP und Minute (gilt je Replika)
+enrollRatePerIP: 30
+
+service:
+  type: ClusterIP
+  # Nur für LoadBalancer/NodePort: Local erhält die Client-IP, sonst greifen
+  # die Limits je IP auf die Knoten-IP.
+  externalTrafficPolicy: Local
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podDisruptionBudget:
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  # Adressen des Kubernetes-API-Servers (Endpoints von "kubernetes" im
+  # Namespace default), z. B. ["10.0.0.10/32"]. Pflicht, wenn enabled.
+  apiServerCIDRs: []
+  apiServerPort: 6443
+  # Adressen der OIDC-Issuer (Discovery + JWKS)
+  idpCIDRs: []
+  idpPorts: [443]
+  # Leer = eingehend von überall (Ports 9090/9443); sonst NetworkPolicyPeer-Liste
+  ingressFrom: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

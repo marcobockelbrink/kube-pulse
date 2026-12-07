@@ -1,0 +1,139 @@
+{{- $tls := required "tls.secretName: server certificate secret (kubernetes.io/tls) is required" .Values.tls.secretName -}}
+{{- $clientCA := required "clientCA.secretName: client root CA secret (key ca.crt) is required" .Values.clientCA.secretName -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kube-pulse.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kube-pulse.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "kube-pulse.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kube-pulse.labels" . | nindent 8 }}
+      annotations:
+        checksum/oidc: {{ include "kube-pulse.issuersYAML" . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "kube-pulse.fullname" . }}
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: {{ include "kube-pulse.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --log-level={{ .Values.logLevel }}
+            - --pulse-interval={{ .Values.pulseInterval }}
+            - --lang={{ .Values.lang }}
+            - --grpc-addr=:9090
+            - --tls-cert=/etc/kube-pulse/tls/tls.crt
+            - --tls-key=/etc/kube-pulse/tls/tls.key
+            - --client-ca=/etc/kube-pulse/client-ca/ca.crt
+            - --oidc-config=/etc/kube-pulse/oidc/issuers.yaml
+            - --max-conns-per-ip={{ .Values.maxConnsPerIP }}
+            {{- if .Values.enrollCA.secretName }}
+            - --enroll-addr=:9443
+            - --enroll-ca-cert=/etc/kube-pulse/enroll-ca/tls.crt
+            - --enroll-ca-key=/etc/kube-pulse/enroll-ca/tls.key
+            - --enroll-rate-per-ip={{ .Values.enrollRatePerIP }}
+            {{- end }}
+            {{- if .Values.oidcCA.secretName }}
+            - --oidc-ca=/etc/kube-pulse/oidc-ca/ca.crt
+            {{- end }}
+          ports:
+            - name: pulse
+              containerPort: 9090
+              protocol: TCP
+            {{- if .Values.enrollCA.secretName }}
+            - name: enroll
+              containerPort: 9443
+              protocol: TCP
+            {{- end }}
+          # TCP statt HTTP: es gibt bewusst keinen unauthentifizierten Endpunkt.
+          readinessProbe:
+            tcpSocket:
+              port: pulse
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: pulse
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/kube-pulse/tls
+              readOnly: true
+            - name: client-ca
+              mountPath: /etc/kube-pulse/client-ca
+              readOnly: true
+            - name: oidc
+              mountPath: /etc/kube-pulse/oidc
+              readOnly: true
+            {{- if .Values.enrollCA.secretName }}
+            - name: enroll-ca
+              mountPath: /etc/kube-pulse/enroll-ca
+              readOnly: true
+            {{- end }}
+            {{- if .Values.oidcCA.secretName }}
+            - name: oidc-ca
+              mountPath: /etc/kube-pulse/oidc-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ $tls }}
+            defaultMode: 0440
+        - name: client-ca
+          secret:
+            secretName: {{ $clientCA }}
+            items: [{key: ca.crt, path: ca.crt}]
+        - name: oidc
+          configMap:
+            name: {{ include "kube-pulse.fullname" . }}-oidc
+        {{- if .Values.enrollCA.secretName }}
+        - name: enroll-ca
+          secret:
+            secretName: {{ .Values.enrollCA.secretName }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.oidcCA.secretName }}
+        - name: oidc-ca
+          secret:
+            secretName: {{ .Values.oidcCA.secretName }}
+            items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

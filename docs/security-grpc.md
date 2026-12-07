@@ -84,7 +84,7 @@ KUBE_PULSE_E2E_ALICE_PASSWORD=… KUBE_PULSE_E2E_BOB_PASSWORD=… go test -tags 
 ```
 CLI:
 ```sh
-kubepulse login  --issuer https://localhost:8443/realms/kube-pulse --oidc-ca ~/kube-pulse-dev/server-ca.crt
+kubepulse login  --issuer https://host.docker.internal:8443/realms/kube-pulse --oidc-ca ~/kube-pulse-dev/server-ca.crt
 kubepulse enroll --addr localhost:9443 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt
 # (enroll startet den frischen Login selbst; ohne vorherigen Login zusätzlich --issuer angeben)
 kubepulse watch  --addr localhost:9090 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt

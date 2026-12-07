@@ -1,0 +1,9 @@
+apiVersion: v2
+name: kube-pulse
+description: Read-only Kubernetes cluster pulse for mobile admins (mTLS + OIDC gRPC agent)
+type: application
+version: 0.2.0
+appVersion: "0.2.0"
+home: https://github.com/marcobockelbrink/kube-pulse
+sources:
+  - https://github.com/marcobockelbrink/kube-pulse

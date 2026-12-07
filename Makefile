@@ -1,4 +1,4 @@
-.PHONY: build run test vet clean proto
+.PHONY: build run test vet clean proto image image-test
 
 # Regeneriert die Go-Artefakte aus dem Protobuf-Kontrakt (braucht protoc + protoc-gen-go + protoc-gen-go-grpc)
 proto:
@@ -21,3 +21,13 @@ vet:
 
 clean:
 	rm -rf bin
+
+IMAGE ?= kube-pulse:dev
+
+# Baut das Agent-Image für die lokale Plattform
+image:
+	docker build -t $(IMAGE) .
+
+# Prüft das Image: nonroot, kein Start ohne Konfiguration, keine Shell
+image-test: image
+	hack/test-image.sh $(IMAGE)

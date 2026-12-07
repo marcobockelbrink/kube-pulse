@@ -65,3 +65,10 @@ Configuration (env overrides flags):
 
 The gRPC API requires **mTLS + OIDC token + RBAC** on every call; there is no
 plaintext mode. See `docs/security-grpc.md` (operations) and ADR-002.
+
+## Deploy
+
+Container image `ghcr.io/marcobockelbrink/kube-pulse` (distroless, nonroot,
+cosign-signed, SBOM attested) and Helm chart `deploy/helm/kube-pulse`. The chart
+never creates keys; you create the secrets first. Steps, values and signature
+verification: `docs/deploy.md`. Local cluster: `hack/dev/docker-lab.sh`.

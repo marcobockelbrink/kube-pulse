@@ -3,7 +3,7 @@
 // Package e2e runs the full device enrollment flow against a real Keycloak
 // (hack/dev/keycloak) and a real Kubernetes API server (docker-lab):
 //
-//	KUBE_PULSE_E2E_KUBECONFIG=<kubeconfig of a throwaway cluster> \
+//	KUBE_PULSE_E2E_KUBECONFIG=<kubeconfig with context admin@docker-lab> \
 //	KUBE_PULSE_E2E_CERTS=<dir from hack/dev-certs.sh> \
 //	KUBE_PULSE_E2E_ALICE_PASSWORD=... KUBE_PULSE_E2E_BOB_PASSWORD=... \
 //	go test -tags e2e ./test/e2e/
@@ -32,14 +32,21 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/kubemobadmin/kube-pulse/internal/agent"
 	"github.com/kubemobadmin/kube-pulse/internal/cli"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 )
 
-const issuerURL = "https://localhost:8443/realms/kube-pulse"
+// issuerURL is the dev Keycloak realm. host.docker.internal resolves to the
+// Mac (via /etc/hosts) and, from pods in docker-lab, to the Docker host, so
+// the CLI and an in-cluster agent see the same issuer.
+func issuerURL() string {
+	if v := os.Getenv("KUBE_PULSE_E2E_ISSUER"); v != "" {
+		return v
+	}
+	return "https://host.docker.internal:8443/realms/kube-pulse"
+}
 
 func env(t *testing.T, k string) string {
 	v := os.Getenv(k)
@@ -83,39 +90,22 @@ func freeAddr(t *testing.T) string {
 }
 
 func TestEnrollmentEndToEnd(t *testing.T) {
-	kubeconfig := env(t, "KUBE_PULSE_E2E_KUBECONFIG")
+	kubeconfig := dockerLabKubeconfig(t, env(t, "KUBE_PULSE_E2E_KUBECONFIG"))
 	certs := env(t, "KUBE_PULSE_E2E_CERTS")
 	alicePW, bobPW := env(t, "KUBE_PULSE_E2E_ALICE_PASSWORD"), env(t, "KUBE_PULSE_E2E_BOB_PASSWORD")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	// RBAC: Keycloak group /kube-pulse-viewers may read the pulse
-	restCfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	restCfg, err := dockerLabConfig(kubeconfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs := kubernetes.NewForConfigOrDie(restCfg)
-	name := "kube-pulse-e2e-viewer"
-	_, err = cs.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name},
-		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"kubepulse.io"}, Resources: []string{"pulses"}, Verbs: []string{"get"}}}}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cs.RbacV1().ClusterRoles().Delete(context.Background(), name, metav1.DeleteOptions{}) })
-	_, err = cs.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
-		RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: name},
-		Subjects: []rbacv1.Subject{{Kind: "Group", APIGroup: "rbac.authorization.k8s.io", Name: "keycloak:/kube-pulse-viewers"}}}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = cs.RbacV1().ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{})
-	})
+	grantViewers(ctx, t, kubernetes.NewForConfigOrDie(restCfg))
 
 	// agent with real Keycloak and real API server
 	work := t.TempDir()
 	issuers := filepath.Join(work, "issuers.yaml")
-	if err := os.WriteFile(issuers, []byte(fmt.Sprintf("issuers:\n  - name: keycloak\n    url: %s\n    audience: kube-pulse\n", issuerURL)), 0o600); err != nil {
+	if err := os.WriteFile(issuers, []byte(fmt.Sprintf("issuers:\n  - name: keycloak\n    url: %s\n    audience: kube-pulse\n", issuerURL())), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	pulseAddr, enrollAddr := freeAddr(t), freeAddr(t)
@@ -132,13 +122,45 @@ func TestEnrollmentEndToEnd(t *testing.T) {
 	go func() { agentDone <- a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-agentDone })
 
+	enrollFlow(ctx, t, certs, pulseAddr, enrollAddr, alicePW, bobPW)
+}
+
+// grantViewers lets the Keycloak group /kube-pulse-viewers read the pulse for
+// the duration of the test.
+func grantViewers(ctx context.Context, t *testing.T, cs kubernetes.Interface) {
+	t.Helper()
+	name := "kube-pulse-e2e-viewer"
+	_, err := cs.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"kubepulse.io"}, Resources: []string{"pulses"}, Verbs: []string{"get"}}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.RbacV1().ClusterRoles().Delete(context.Background(), name, metav1.DeleteOptions{}) })
+	_, err = cs.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
+		RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: name},
+		Subjects: []rbacv1.Subject{{Kind: "Group", APIGroup: "rbac.authorization.k8s.io", Name: "keycloak:/kube-pulse-viewers"}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cs.RbacV1().ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{})
+	})
+}
+
+// enrollFlow runs the person-facing flow against an agent: alice logs in
+// freshly, enrolls a device and reads a pulse with nodes from the real
+// cluster; bob (not in the group) is denied, and alice's device with bob's
+// token fails the binding.
+func enrollFlow(ctx context.Context, t *testing.T, certs, pulseAddr, enrollAddr, alicePW, bobPW string) {
+	t.Helper()
+	work := t.TempDir()
 	httpClient, err := oidcClient(filepath.Join(certs, "server-ca.crt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	serverCA := filepath.Join(certs, "server-ca.crt")
 	login := func(user, pw string) string {
-		tok, err := cli.Login(ctx, cli.LoginConfig{Issuer: issuerURL, ClientID: "kube-pulse", Fresh: true,
+		tok, err := cli.Login(ctx, cli.LoginConfig{Issuer: issuerURL(), ClientID: "kube-pulse", Fresh: true,
 			HTTPClient: httpClient, OpenBrowser: formBrowser(t, httpClient, user, pw)})
 		if err != nil {
 			t.Fatalf("login %s: %v", user, err)
