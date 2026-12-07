@@ -12,6 +12,10 @@ public enum SecureStorageError: Error, Equatable, Sendable {
   case secureEnclaveUnavailable
   /// Leerer Tag bzw. leeres Konto.
   case invalidName
+  /// Unter dem Tag liegt schon ein Schlüssel (kein stilles Überschreiben).
+  case keyExists
+  /// Kein Schlüssel unter dem Tag (z. B. fehlender `.pending`-Schlüssel).
+  case keyNotFound
   /// Der Schlüssel ist kein privater EC-P-256-Schlüssel.
   case unsupportedKey
   /// Die CSR ließ sich nicht erzeugen oder signieren.
@@ -37,8 +41,10 @@ public actor SecureStore {
   private let accessGroup: String?
 
   /// - Parameter accessGroup: volle Keychain-Zugriffsgruppe
-  ///   (`<TeamID>.io.github.marcobockelbrink.kubepulse.shared`); `nil` = Standardgruppe
-  ///   der App (für Tests ohne Provisioning-Profil).
+  ///   (`<TeamID>.io.github.marcobockelbrink.kubepulse.shared`). Die App muss in
+  ///   Produktion diese geteilte Gruppe übergeben. `nil` speichert in der
+  ///   Standardgruppe, aber Laden, Überschreiben und Löschen treffen dann Einträge
+  ///   in **allen** Gruppen, die die App erreicht; nur für Tests ohne Profil.
   public init(accessGroup: String?) {
     self.accessGroup = accessGroup
   }

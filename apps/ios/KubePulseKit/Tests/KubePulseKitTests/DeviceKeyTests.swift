@@ -3,10 +3,11 @@ import Security
 import Testing
 @testable import KubePulseKit
 
-// Die Schlüsselattribute werden hier ohne Keychain geprüft: ein permanenter
-// Secure-Enclave-Schlüssel braucht eine signierte App mit Keychain-Zugriffsgruppe
-// und echte Hardware (das gibt es weder in `swift test` noch im Simulator). Den
-// Weg mit echtem Schlüssel deckt nur ein Gerät ab, siehe task-9-report.md.
+// Die Schlüsselattribute werden hier ohne Keychain geprüft: `swift test` läuft
+// unsigniert, permanente Keychain-Einträge scheitern dort mit -34018. Den Weg mit
+// echtem, permanentem SE-Schlüssel testet SecureEnclaveKeyTests im Simulator
+// (der iOS-27.2-Simulator bildet die SE nach); die geteilte Zugriffsgruppe und
+// die Hardware selbst nur ein signiertes Gerät.
 @Suite struct DeviceKeyTests {
   let group = "TEAMID.io.github.marcobockelbrink.kubepulse.shared"
 

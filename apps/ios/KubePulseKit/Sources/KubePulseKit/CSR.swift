@@ -22,7 +22,9 @@ public enum CSR {
       try ser.serialize(csr)
       return Data(ser.serializedBytes)
     } catch {
-      // Ursache nicht weiterreichen (könnte Schlüsseldetails enthalten).
+      // swift-certificates verpackt den CFError von SecKeyCreateSignature in
+      // CertificateError(reason: String); ein OSStatus ist hier nicht mehr
+      // verfügbar. Ursache nicht weiterreichen (könnte Schlüsseldetails enthalten).
       throw SecureStorageError.csrFailed
     }
   }

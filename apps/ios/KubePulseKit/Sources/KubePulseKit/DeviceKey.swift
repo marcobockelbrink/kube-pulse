@@ -3,14 +3,26 @@ import Security
 
 /// Liefert den Geräteschlüssel je Cluster (Tag `key.<clusterID>`).
 /// Private Schlüssel verlassen das Gerät nie und sind nicht exportierbar.
+///
+/// Neuanmeldung ohne Risiko für die laufende Identität: neuen Schlüssel unter
+/// `key.<clusterID>.pending` anlegen → CSR → Enroll → Kette speichern →
+/// `promoteKey(from: "key.<clusterID>.pending", to: "key.<clusterID>")`.
+/// Scheitert ein Schritt vorher, bleibt der alte Schlüssel unberührt.
+///
+/// Nicht nebenläufig je Tag: Aufrufe für denselben Tag muss der Aufrufer
+/// nacheinander ausführen (Prüfen-dann-Anlegen ist nicht atomar).
 public protocol DeviceKeyProvider: Sendable {
-  /// Legt einen neuen permanenten Schlüssel an; ein vorhandener mit gleichem
-  /// Tag wird vorher gelöscht (Neuanmeldung ersetzt den Schlüssel).
+  /// Legt einen neuen permanenten Schlüssel an. Liegt unter dem Tag schon einer,
+  /// wirft das `SecureStorageError.keyExists` (kein stilles Ersetzen).
   func createKey(tag: String) throws -> SecKey
   /// Der Schlüssel zum Tag, oder `nil`.
   func key(tag: String) throws -> SecKey?
   /// Löscht den Schlüssel zum Tag; fehlt er, ist das kein Fehler.
   func deleteKey(tag: String) throws
+  /// Macht den Schlüssel unter `pendingTag` zum Schlüssel unter `tag`: löscht
+  /// den alten unter `tag` (falls vorhanden) und benennt den neuen um. Fehlt der
+  /// Schlüssel unter `pendingTag`, wirft das `.keyNotFound`, der alte bleibt.
+  func promoteKey(from pendingTag: String, to tag: String) throws
 }
 
 /// EC-P-256-Schlüssel im Secure Enclave: permanent in der Data-Protection-Keychain,
@@ -19,7 +31,10 @@ public struct SecureEnclaveKeyProvider: DeviceKeyProvider {
   private let accessGroup: String?
 
   /// - Parameter accessGroup: volle Keychain-Zugriffsgruppe
-  ///   (`<TeamID>.io.github.marcobockelbrink.kubepulse.shared`); `nil` = Standardgruppe.
+  ///   (`<TeamID>.io.github.marcobockelbrink.kubepulse.shared`). Die App muss in
+  ///   Produktion diese geteilte Gruppe übergeben. `nil` legt in der Standardgruppe
+  ///   an, aber Suchen, Löschen und Umbenennen treffen dann Schlüssel in **allen**
+  ///   Gruppen, die die App erreicht; nur für Tests ohne Provisioning-Profil.
   public init(accessGroup: String? = nil) {
     self.accessGroup = accessGroup
   }
@@ -35,6 +50,10 @@ public struct SecureEnclaveKeyProvider: DeviceKeyProvider {
   public func deleteKey(tag: String) throws {
     try KeyAttributes.deleteKey(tag: tag, accessGroup: accessGroup, secureEnclave: true)
   }
+
+  public func promoteKey(from pendingTag: String, to tag: String) throws {
+    try KeyAttributes.promoteKey(from: pendingTag, to: tag, accessGroup: accessGroup, secureEnclave: true)
+  }
 }
 
 #if targetEnvironment(simulator)
@@ -44,6 +63,8 @@ public struct SecureEnclaveKeyProvider: DeviceKeyProvider {
 public struct SimulatorSoftwareKeyProvider: DeviceKeyProvider {
   private let accessGroup: String?
 
+  /// - Parameter accessGroup: wie bei `SecureEnclaveKeyProvider`; `nil` trifft
+  ///   beim Suchen, Löschen und Umbenennen alle erreichbaren Gruppen.
   public init(accessGroup: String? = nil) {
     self.accessGroup = accessGroup
   }
@@ -58,6 +79,10 @@ public struct SimulatorSoftwareKeyProvider: DeviceKeyProvider {
 
   public func deleteKey(tag: String) throws {
     try KeyAttributes.deleteKey(tag: tag, accessGroup: accessGroup, secureEnclave: false)
+  }
+
+  public func promoteKey(from pendingTag: String, to tag: String) throws {
+    try KeyAttributes.promoteKey(from: pendingTag, to: tag, accessGroup: accessGroup, secureEnclave: false)
   }
 }
 #endif
@@ -104,7 +129,10 @@ enum KeyAttributes {
 
   static func createKey(tag: String, accessGroup: String?, secureEnclave: Bool) throws -> SecKey {
     let attrs = try create(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave)
-    try deleteKey(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave)
+    // Nie still ersetzen: eine laufende Identität bleibt, bis promoteKey sie ablöst.
+    if try findKey(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave) != nil {
+      throw SecureStorageError.keyExists
+    }
     var err: Unmanaged<CFError>?
     guard let key = SecKeyCreateRandomKey(attrs as CFDictionary, &err) else {
       let code = err.map { CFErrorGetCode($0.takeRetainedValue()) } ?? Int(errSecInternalError)
@@ -136,6 +164,55 @@ enum KeyAttributes {
     let status = SecItemDelete(query(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave) as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw SecureStorageError(status: status)
+    }
+  }
+
+  static func promoteKey(from pendingTag: String, to tag: String, accessGroup: String?, secureEnclave: Bool) throws {
+    let newTag = try tagData(tag)
+    _ = try tagData(pendingTag)
+    guard pendingTag != tag else { throw SecureStorageError.invalidName }
+    // Genau ein neuer Schlüssel des richtigen Typs (beim SE-Anbieter: SE-Token).
+    let pendingLabels = try applicationLabels(tag: pendingTag, accessGroup: accessGroup, secureEnclave: secureEnclave)
+    guard let pendingLabel = pendingLabels.first else { throw SecureStorageError.keyNotFound }
+    guard pendingLabels.count == 1 else { throw SecureStorageError.keyExists }
+    // Reihenfolge: alte Schlüssel merken (Public-Key-Hash), neuen umbenennen,
+    // erst dann die alten löschen. Scheitert das Umbenennen, bleibt der alte.
+    let oldLabels = try applicationLabels(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave)
+    // SecItemUpdate lehnt kSecAttrTokenID in der Abfrage ab (errSecNoSuchAttr);
+    // der Public-Key-Hash des oben (mit Token-Filter) gefundenen Schlüssels
+    // bestimmt ihn eindeutig.
+    var update = query(tag: pendingTag, accessGroup: accessGroup, secureEnclave: false)
+    update[kSecAttrApplicationLabel as String] = pendingLabel
+    let status = SecItemUpdate(
+      update as CFDictionary,
+      [kSecAttrApplicationTag as String: newTag] as CFDictionary)
+    guard status == errSecSuccess else { throw SecureStorageError(status: status) }
+    for label in oldLabels {
+      var q = query(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave)
+      q[kSecAttrApplicationLabel as String] = label
+      let del = SecItemDelete(q as CFDictionary)
+      guard del == errSecSuccess || del == errSecItemNotFound else { throw SecureStorageError(status: del) }
+    }
+  }
+
+  /// Public-Key-Hashes (kSecAttrApplicationLabel) aller Schlüssel unter dem Tag.
+  private static func applicationLabels(tag: String, accessGroup: String?, secureEnclave: Bool) throws -> [Data] {
+    var q = query(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave)
+    q[kSecReturnAttributes as String] = true
+    q[kSecMatchLimit as String] = kSecMatchLimitAll
+    var out: CFTypeRef?
+    let status = SecItemCopyMatching(q as CFDictionary, &out)
+    switch status {
+    case errSecSuccess:
+      guard let items = out as? [[String: Any]] else { throw SecureStorageError.unexpected(errSecInternalError) }
+      return try items.map {
+        guard let label = $0[kSecAttrApplicationLabel as String] as? Data else {
+          throw SecureStorageError.unexpected(errSecInternalError)
+        }
+        return label
+      }
+    case errSecItemNotFound: return []
+    default: throw SecureStorageError(status: status)
     }
   }
 

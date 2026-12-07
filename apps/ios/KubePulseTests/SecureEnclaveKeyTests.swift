@@ -41,11 +41,20 @@ final class SecureEnclaveKeyTests: XCTestCase {
     XCTAssertNil(try keys.key(tag: tag))
   }
 
-  func testCreateReplacesExistingKeyForTag() throws {
-    let first = try keys.createKey(tag: tag)
-    let second = try keys.createKey(tag: tag)
-    XCTAssertNotEqual(publicBytes(first), publicBytes(second))
-    XCTAssertEqual(publicBytes(try XCTUnwrap(try keys.key(tag: tag))), publicBytes(second))
+  func testCreateOnExistingTagThrowsAndKeepsKey() throws {
+    try KeyRotationChecks.createOnExistingTagThrowsAndKeepsKey(keys, tag: tag)
+  }
+
+  func testPromoteReplacesOldWithPending() throws {
+    try KeyRotationChecks.promoteReplacesOldWithPending(keys, tag: tag)
+  }
+
+  func testPromoteWithoutPendingKeepsOld() throws {
+    try KeyRotationChecks.promoteWithoutPendingKeepsOld(keys, tag: tag)
+  }
+
+  func testPromoteWithoutOldKeyRenames() throws {
+    try KeyRotationChecks.promoteWithoutOldKeyRenames(keys, tag: tag)
   }
 
   func testStoredKeySignsValidCSR() throws {
