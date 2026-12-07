@@ -20,7 +20,7 @@ Issuer: `https://host.docker.internal:8443/realms/kube-pulse`. Auf dem Mac dafü
 `echo '127.0.0.1 host.docker.internal' | sudo tee -a /etc/hosts`; Pods in docker-lab
 erreichen denselben Namen über das Docker-Gateway. Vertraut wird der Issuer über `~/kube-pulse-dev/server-ca.crt` (im Agenten per `--oidc-ca`).
 
-iPhone im Heimnetz: `KC_HOSTNAME=https://<lan-ip>:8443 KC_BIND=<lan-ip> docker compose up -d` (Zertifikate mit `dev-certs.sh <dir> <issuer> IP:<lan-ip>`), Anleitung in `docs/deploy.md`, Abschnitt „iPhone im Heimnetz“. Nur Dev.
+iPhone im Heimnetz: `KC_HOSTNAME=https://<lan-ip>:8443 KC_BIND=<lan-ip> docker compose up -d` (Zertifikate mit `dev-certs.sh <dir> <issuer> IP:<lan-ip>`), Anleitung in `docs/deploy.md`, Abschnitt „iPhone im Heimnetz“. Nur Dev. **Achtung:** Mit `KC_BIND=<lan-ip>` läuft Keycloak im Dev-Modus und ist aus dem ganzen WLAN erreichbar: Das Admin-Passwort in `.env` muss stark sein, und Keycloak sollte nur zum Testen im LAN lauschen. Den Setup-Link für die App danach mit `kubepulse setup-link --name dev --addr <lan-ip>:19090 --enroll-addr <lan-ip>:19443 --issuer https://<lan-ip>:8443/realms/kube-pulse --client-id kube-pulse --server-ca ~/kube-pulse-dev/server-ca.crt --qr` erzeugen.
 
 Stoppen: `docker compose down` (Realm wird beim nächsten Start neu importiert).
 

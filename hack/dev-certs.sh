@@ -9,7 +9,9 @@
 #
 # Zusätzliche SANs für das Server-Zertifikat (z. B. iPhone im Heimnetz) werden
 # unverändert angehängt: IP:192.168.0.189, DNS:mac.local. Erlaubt ist nur
-# IP:… oder DNS:… mit Buchstaben, Ziffern, Punkt, Doppelpunkt und Minus.
+# IP:<IPv4 in Punktschreibweise> oder DNS:<Name mit mindestens zwei Labels>
+# (also nie eine ganze TLD wie DNS:com, kein führender/folgender Punkt, kein IPv6).
+# Alles wird geprüft, bevor etwas geschrieben wird.
 # Ein Argument ohne Präfix IP:/DNS: an dritter Stelle ist weiterhin <sub>
 # (Default dev-user).
 #
@@ -25,7 +27,14 @@ if [ $# -ge 3 ]; then
   shift 2
   case "$1" in IP:*|DNS:*) ;; *) sub=$1; shift ;; esac
   for san in "$@"; do
-    [[ $san =~ ^(IP|DNS):[A-Za-z0-9.:-]+$ ]] || { echo "ungültiger SAN '$san' (erwartet IP:… oder DNS:…)" >&2; exit 2; }
+    ok=0
+    if [[ $san =~ ^DNS:[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]; then
+      ok=1
+    elif [[ $san =~ ^IP:([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+      ok=1
+      for o in "${BASH_REMATCH[@]:1}"; do ((10#$o <= 255)) || ok=0; done
+    fi
+    [ "$ok" = 1 ] || { echo "ungültiger SAN '$san' (erwartet IP:<IPv4> oder DNS:<name.mit.mindestens.zwei.labels>)" >&2; exit 2; }
     extra_sans+=("$san")
   done
 fi
@@ -69,5 +78,6 @@ ec device.key
 openssl req -new -key device.key -subj "/CN=device" -out device.csr
 "$repo/hack/sign-client-csr.sh" device.csr "$issuer" "$sub" enroll-ca.crt enroll-ca.key device.crt >/dev/null
 
-rm -f server-ca.csr server-ca.ext tls.csr tls.ext device.csr ./*.srl
+# Der Server-CA-Schlüssel wird nach dem Signieren nicht mehr gebraucht.
+rm -f server-ca.key server-ca.csr server-ca.ext tls.csr tls.ext device.csr ./*.srl
 echo "Dev-Zertifikate in $dir: tls.crt/tls.key (Server), server-ca.crt, ca.crt (Client-Root), enroll-ca.crt/.key (Zwischen-CA), device.crt (Kette)/device.key"

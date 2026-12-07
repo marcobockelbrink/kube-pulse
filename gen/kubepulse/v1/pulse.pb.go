@@ -368,7 +368,7 @@ type CrashingPod struct {
 	Namespace string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	Name      string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Restarts  int32                  `protobuf:"varint,3,opt,name=restarts,proto3" json:"restarts,omitempty"`
-	// Start of the current crash state, if known.
+	// Time of the most recent crash (last termination), if known.
 	Since         *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=since,proto3" json:"since,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

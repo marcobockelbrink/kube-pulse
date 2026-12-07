@@ -55,7 +55,7 @@ message Pulse {
 message NotReadyNode { string name = 1; google.protobuf.Timestamp since = 2; string reason = 3; }
 message CrashingPod {
   string namespace = 1; string name = 2; int32 restarts = 3;
-  google.protobuf.Timestamp since = 4;          // Beginn des aktuellen Crash-Zustands, falls bekannt
+  google.protobuf.Timestamp since = 4;          // Zeitpunkt des letzten Absturzes (letzte Beendigung), falls bekannt
 }
 ```
 
@@ -65,8 +65,8 @@ message CrashingPod {
 - **Crashend** = mindestens ein Container (auch Init-Container) im Zustand
   `waiting` mit Grund `CrashLoopBackOff`. Nur Pods in Phase Running/Pending.
 - **Nicht bereit** = Node ohne Condition `Ready=True`; `since` aus
-  `lastTransitionTime`, `reason` aus der Condition (gekürzt auf 64 Zeichen).
-- Namen werden auf 253 Zeichen begrenzt; Listen auf 20 Einträge (Nachricht bleibt
+  `lastTransitionTime`, `reason` aus der Condition (gekürzt auf 64 Bytes, UTF-8, nie mitten in einem Zeichen).
+- Namen werden auf 253 Bytes (UTF-8, nie mitten in einem Zeichen) begrenzt; Listen auf 20 Einträge (Nachricht bleibt
   klein, `pods_crashing` nennt die volle Zahl).
 - Keine neuen RBAC-Rechte: Pods und Nodes werden schon gelesen.
 - CLI `kubepulse get/watch` zeigt die Farbe und die Gründe mit an.

@@ -66,6 +66,6 @@ message CrashingPod {
   string namespace = 1;
   string name = 2;
   int32 restarts = 3;
-  // Start of the current crash state, if known.
+  // Time of the most recent crash (last termination), if known.
   google.protobuf.Timestamp since = 4;
 }

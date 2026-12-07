@@ -135,6 +135,9 @@ aufräumen. Echte Cluster nutzen einen Anmeldedienst mit öffentlichem Zertifika
    Mit `KC_BIND=<lan>` erreicht `127.0.0.1` Keycloak nicht mehr: Auch auf dem Mac
    (CLI `--issuer`) die LAN-Issuer-URL `https://<lan>:8443/realms/kube-pulse`
    verwenden, nicht `host.docker.internal`.
+   **Achtung:** Mit `KC_BIND=<lan>` läuft Keycloak im Dev-Modus und ist aus dem
+   ganzen WLAN erreichbar. Das Admin-Passwort in `.env` muss stark sein, und
+   Keycloak sollte nur so lange im LAN lauschen, wie getestet wird.
 4. Agent mit dem neuen Issuer und der IP in der NetworkPolicy installieren:
    `KP_ISSUER_URL=https://<lan>:8443/realms/kube-pulse KP_IDP_CIDR=<lan>/32 hack/dev/docker-lab.sh install ~/docker-lab.kubeconfig ~/kube-pulse-dev ghcr.io/marcobockelbrink/kube-pulse:sha-<7>`
    (ohne diese Variablen bleiben die Werte aus `docker-lab-values.yaml`).
@@ -143,16 +146,19 @@ aufräumen. Echte Cluster nutzen einen Anmeldedienst mit öffentlichem Zertifika
    Ohne `--address` lauscht er weiter nur auf `127.0.0.1`; `0.0.0.0` wird
    abgelehnt. Offen bleibt der Port nur, solange das Kommando läuft; der Zugriff
    ist weiter durch mTLS und Anmeldung geschützt.
-6. Dev-CA auf dem iPhone installieren (die Anmeldeseite im Browser nutzt die
+6. Setup-Link erzeugen und als QR-Code auf dem iPhone scannen:
+   `kubepulse setup-link --name dev --addr <lan>:19090 --enroll-addr <lan>:19443 --issuer https://<lan>:8443/realms/kube-pulse --client-id kube-pulse --server-ca ~/kube-pulse-dev/server-ca.crt --qr`
+7. Dev-CA auf dem iPhone installieren (die Anmeldeseite im Browser nutzt die
    Systemprüfung): `~/kube-pulse-dev/server-ca.crt` aufs iPhone bringen (AirDrop),
    dann Einstellungen, Allgemein, VPN & Geräteverwaltung, Profil laden und
    installieren; danach Einstellungen, Allgemein, Info, Zertifikatsvertrauenseinstellungen,
    Vollvertrauen für die „kube-pulse dev server CA“ aktivieren.
-7. **Danach wieder aufräumen:** das Profil unter Einstellungen, Allgemein,
+8. **Danach wieder aufräumen:** das Profil unter Einstellungen, Allgemein,
    VPN & Geräteverwaltung entfernen, Port-Forward beenden, Keycloak wieder ohne
    `KC_BIND` starten, `install` erneut ohne `KP_ISSUER_URL`/`KP_IDP_CIDR` laufen
-   lassen (oder `uninstall`) und `~/kube-pulse-dev/server-ca.key` löschen
-   (am besten das ganze Verzeichnis), sobald das Profil entfernt ist. Die
+   lassen (oder `uninstall`) und das Verzeichnis `~/kube-pulse-dev` löschen,
+   sobald das Profil entfernt ist (`dev-certs.sh` löscht den Schlüssel der
+   Server-CA schon nach dem Signieren). Die
    Dev-CA ist auf die Dev-Namen und die LAN-IP begrenzt, gilt 30 Tage und ist
    nur für Tests gedacht.
 
@@ -180,6 +186,9 @@ afterwards. Real clusters use an identity provider with a public certificate.
    With `KC_BIND=<lan>`, `127.0.0.1` no longer reaches Keycloak: on the Mac too
    (CLI `--issuer`) use the LAN issuer URL `https://<lan>:8443/realms/kube-pulse`,
    not `host.docker.internal`.
+   **Warning:** with `KC_BIND=<lan>` Keycloak runs in dev mode and is reachable
+   from the whole Wi-Fi. The admin password in `.env` must be strong, and
+   Keycloak should only listen on the LAN while you are testing.
 4. Install the agent with the new issuer and the IP in the network policy:
    `KP_ISSUER_URL=https://<lan>:8443/realms/kube-pulse KP_IDP_CIDR=<lan>/32 hack/dev/docker-lab.sh install ~/docker-lab.kubeconfig ~/kube-pulse-dev ghcr.io/marcobockelbrink/kube-pulse:sha-<7>`
    (without these variables the values from `docker-lab-values.yaml` stay).
@@ -188,16 +197,18 @@ afterwards. Real clusters use an identity provider with a public certificate.
    Without `--address` it still listens on `127.0.0.1` only; `0.0.0.0` is
    rejected. The port is open only while the command runs and stays protected
    by mTLS and sign-in.
-6. Install the dev CA on the iPhone (the browser login page uses the system
+6. Create the setup link and scan it as a QR code on the iPhone:
+   `kubepulse setup-link --name dev --addr <lan>:19090 --enroll-addr <lan>:19443 --issuer https://<lan>:8443/realms/kube-pulse --client-id kube-pulse --server-ca ~/kube-pulse-dev/server-ca.crt --qr`
+7. Install the dev CA on the iPhone (the browser login page uses the system
    trust store): get `~/kube-pulse-dev/server-ca.crt` onto the phone (AirDrop),
    then Settings, General, VPN & Device Management, load and install the
    profile; then Settings, General, About, Certificate Trust Settings, enable
    full trust for "kube-pulse dev server CA".
-7. **Clean up afterwards:** remove the profile under Settings, General,
+8. **Clean up afterwards:** remove the profile under Settings, General,
    VPN & Device Management, stop the port-forward, restart Keycloak without
    `KC_BIND`, re-run `install` without `KP_ISSUER_URL`/`KP_IDP_CIDR` (or
-   `uninstall`), and delete `~/kube-pulse-dev/server-ca.key` (best the whole
-   directory) once the profile is removed. The dev CA is limited to the dev
+   `uninstall`), and delete the `~/kube-pulse-dev` directory once the profile
+   is removed (`dev-certs.sh` already deletes the server CA key after signing). The dev CA is limited to the dev
    names and the LAN IP, lives 30 days and is for testing only.
 
 Never put real passwords or tokens into commands, notes or tickets; the dev

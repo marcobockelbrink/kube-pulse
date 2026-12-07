@@ -155,8 +155,8 @@ func validate(l Link) error {
 	}
 	visible := false
 	for _, r := range l.Name {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return fail("name", "must not contain control or format characters")
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			return fail("name", "must not contain control, format or line-separator characters")
 		}
 		if !unicode.IsSpace(r) {
 			visible = true
@@ -194,6 +194,15 @@ func validate(l Link) error {
 func validIssuer(s string) error {
 	if !strings.HasPrefix(s, "https://") || strings.ContainsAny(s, "?#") {
 		return fmt.Errorf("must be an https URL without query or fragment")
+	}
+	// Pfad nur aus RFC-3986-Unreserved-Zeichen und "/" (kein Escaping, keine
+	// Leer-, Steuer- oder Nicht-ASCII-Zeichen).
+	if i := strings.IndexByte(s[len("https://"):], '/'); i >= 0 {
+		for _, r := range s[len("https://")+i:] {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._~-", r)) {
+				return fmt.Errorf("path may only contain A-Z a-z 0-9 . _ ~ - and /")
+			}
+		}
 	}
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {

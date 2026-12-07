@@ -37,6 +37,9 @@ func TestDevCertsServerCAIsConstrained(t *testing.T) {
 		return c
 	}
 	ca, leaf := load("server-ca.crt"), load("tls.crt")
+	if _, err := os.Stat(filepath.Join(dir, "server-ca.key")); !os.IsNotExist(err) {
+		t.Errorf("server-ca.key must be deleted after signing (stat err: %v)", err)
+	}
 
 	if !ca.BasicConstraintsValid || !ca.IsCA || ca.MaxPathLen != 0 || !ca.MaxPathLenZero {
 		t.Errorf("server CA must be CA:TRUE pathlen 0: valid=%v ca=%v len=%d zero=%v", ca.BasicConstraintsValid, ca.IsCA, ca.MaxPathLen, ca.MaxPathLenZero)
@@ -74,6 +77,13 @@ func TestDevCertsServerCAIsConstrained(t *testing.T) {
 		}
 	}
 
+	if slices.Contains(ca.PermittedDNSDomains, "example.com") {
+		t.Error("example.com must not be permitted")
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "example.com"}); err == nil {
+		t.Error("leaf must not verify for example.com")
+	}
+
 	link, err := setuplink.Build(setuplink.Link{
 		Name: "dev", Addr: "192.168.0.189:19090", EnrollAddr: "192.168.0.189:19443",
 		Issuer: "https://192.168.0.189:8443/realms/kube-pulse", ClientID: "kube-pulse", ServerCA: ca,
@@ -83,5 +93,25 @@ func TestDevCertsServerCAIsConstrained(t *testing.T) {
 	}
 	if _, err := setuplink.Parse(link); err != nil {
 		t.Errorf("setuplink.Parse rejects dev CA link: %v", err)
+	}
+}
+
+// Verhalten: Zu weite oder nicht unterstützte Extra-SANs (ganze TLD, IPv6) werden
+// abgelehnt, bevor irgendetwas geschrieben wird; eine Name Constraint auf eine
+// ganze TLD würde das auf dem iPhone installierte Root zu weit öffnen.
+func TestDevCertsRejectsUnsafeSANs(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not installed")
+	}
+	for _, san := range []string{"DNS:com", "DNS:local", "DNS:.", "DNS:.example.com", "DNS:example.com.", "IP:fd00::1", "IP:300.1.1.1", "IP:1.2.3"} {
+		dir := filepath.Join(t.TempDir(), "certs")
+		out, err := exec.Command("../../hack/dev-certs.sh", dir, "kc", san).CombinedOutput()
+		if err == nil {
+			t.Errorf("%s: dev-certs.sh succeeded, want failure", san)
+			continue
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("%s: wrote %d files before failing (%s)", san, len(entries), out)
+		}
 	}
 }

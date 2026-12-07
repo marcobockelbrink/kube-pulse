@@ -86,8 +86,8 @@ func TestDeployedAgentStatus(t *testing.T) {
 		if last == nil {
 			t.Fatalf("%s: no pulse within %s: %v", what, timeout, lastErr)
 		}
-		t.Fatalf("%s: not reached within %s; last pulse: status=%s crashing_pods=%v pods_crashing=%d reasons=%s",
-			what, timeout, last.GetStatus(), last.GetCrashingPods(), last.GetPodsCrashing(), cli.FormatPulse(last))
+		t.Fatalf("%s: not reached within %s; last pulse: status=%s crashing_pods=%v pods_crashing=%d reasons=%s; last poll error: %v",
+			what, timeout, last.GetStatus(), last.GetCrashingPods(), last.GetPodsCrashing(), cli.FormatPulse(last), lastErr)
 		return nil
 	}
 

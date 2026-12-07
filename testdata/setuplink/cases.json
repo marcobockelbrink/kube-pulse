@@ -410,6 +410,46 @@
       "name": "issuer empty port",
       "link": "kubepulse://add?v=1&name=Prod%20Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%3A&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
       "error": "issuer"
+    },
+    {
+      "name": "issuer path with space",
+      "link": "kubepulse://add?v=1&name=Prod%20Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fo%20ps&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "issuer"
+    },
+    {
+      "name": "issuer path with backslash",
+      "link": "kubepulse://add?v=1&name=Prod%20Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%5Cops&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "issuer"
+    },
+    {
+      "name": "issuer path with non-ascii",
+      "link": "kubepulse://add?v=1&name=Prod%20Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fp%C3%A4ss&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "issuer"
+    },
+    {
+      "name": "issuer path with line separator",
+      "link": "kubepulse://add?v=1&name=Prod%20Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fo%E2%80%A8ps&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "issuer"
+    },
+    {
+      "name": "name with line separator",
+      "link": "kubepulse://add?v=1&name=Prod%E2%80%A8Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "name"
+    },
+    {
+      "name": "name with paragraph separator",
+      "link": "kubepulse://add?v=1&name=Prod%E2%80%A9Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "name"
+    },
+    {
+      "name": "name with invalid utf-8",
+      "link": "kubepulse://add?v=1&name=Prod%FFCluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "param"
+    },
+    {
+      "name": "parameters out of order",
+      "link": "kubepulse://add?v=1&name=Prod%20Cluster&enroll=kp.example.com%3A9443&addr=kp.example.com%3A9090&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "param"
     }
   ]
 }
