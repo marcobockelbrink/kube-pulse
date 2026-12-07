@@ -121,6 +121,33 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
     #expect(idp.stub.requests(to: tokenPath).count == 1)
   }
 
+  @Test func forcedRefreshesAreRateLimitedPerIssuer() async throws {
+    // Höchstens 2 erzwungene Erneuerungen je 60 s; danach gilt das aktuelle Token.
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 3600), issuer: testIssuer)
+    #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a2")
+    clock.advance(10)
+    #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a3")
+    clock.advance(10)
+    #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a3", "drittes Mal ohne Erneuerung")
+    #expect(idp.stub.requests(to: tokenPath).count == 2)
+    clock.advance(41)  // erste Erneuerung liegt jetzt 61 s zurück
+    #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a4")
+    #expect(idp.stub.requests(to: tokenPath).count == 3)
+  }
+
+  @Test func clockSetBackDoesNotReopenForcedRefreshBudget() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 3600), issuer: testIssuer)
+    _ = try await m.accessToken(issuer: testIssuer, forceRefresh: true)
+    _ = try await m.accessToken(issuer: testIssuer, forceRefresh: true)
+    clock.advance(-3000)  // Uhr zurückgestellt
+    #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a3")
+    #expect(idp.stub.requests(to: tokenPath).count == 2)
+  }
+
   @Test func manyParallelCallsTriggerExactlyOneRefresh() async throws {
     let idp = RotatingIdP(delay: .milliseconds(300))
     let m = manager(idp.stub, storage: storage, clock: clock)

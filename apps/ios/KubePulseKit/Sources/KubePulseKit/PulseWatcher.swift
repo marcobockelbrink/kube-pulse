@@ -40,10 +40,13 @@ public struct Backoff: Sendable, Equatable {
 ///   Verbindung als verloren (auch ohne TCP-Abbruch, z. B. Netzwechsel).
 /// - Lehnt der Agent das Token ab (`unauthenticated`), wird es erzwungen
 ///   erneuert. Ohne Puls davor sofort neu verbinden, nach Pulsen mit Backoff.
-///   Wird schon das erneuerte Token ohne Puls abgelehnt, oder folgen zwei
-///   erzwungene Erneuerungen in Folge einer Ablehnung (ohne stabile Phase von
-///   `stablePulseCount` Pulsen dazwischen) → `.loginRequired`. So kann ein
-///   fehlerhafter Agent keine endlosen Erneuerungen beim Anmeldedienst auslösen.
+///   Budget: höchstens `maxForcedRefreshes` (2) erzwungene Versuche, gezählt
+///   beim Start des Versuchs (egal wie er endet). Wieder voll wird es erst nach
+///   einem Stream, der mindestens `stableDuration` (60 s, monotone lokale Uhr)
+///   lief. Budget erschöpft oder schon das erneuerte Token ohne Puls abgelehnt
+///   → `.loginRequired`. Solange erzwungene Versuche gezählt sind, setzt auch
+///   ein normaler Verbindungsabbruch den Backoff nicht zurück. So kann ein
+///   fehlerhafter oder feindlicher Agent höchstens 2 Erneuerungen je 60 s auslösen.
 /// - `permissionDenied` (RBAC) → `.notAuthorized`. Eine Ablehnung des
 ///   Client-Zertifikats im TLS-Handshake bleibt `.noConnection`.
 /// - `.loginRequired`, `.notAuthorized` und `.deviceExpired` beenden die
@@ -60,6 +63,7 @@ public actor PulseWatcher {
   private let backoff: Backoff
   private let stallTimeout: @Sendable (Int32) -> Duration
   private let sleep: @Sendable (Duration) async throws -> Void
+  private let uptime: @Sendable () -> Duration
   private var task: Task<Void, Never>?
   private var generation = 0
   private var subscribers: [UUID: AsyncStream<ClusterState>.Continuation] = [:]
@@ -80,8 +84,10 @@ public actor PulseWatcher {
     accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String,
     backoff: Backoff = .standard,
     stallTimeout: @escaping @Sendable (Int32) -> Duration = PulseWatcher.defaultStallTimeout,
-    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    uptime: @escaping @Sendable () -> Duration = PulseWatcher.monotonicUptime
   ) {
+    self.uptime = uptime
     self.sleep = sleep
     self.connect = connect
     self.accessToken = accessToken
@@ -108,7 +114,7 @@ public actor PulseWatcher {
     generation += 1
     let deps = Loop(
       watcher: Weak(self), gen: generation, connect: connect, accessToken: accessToken,
-      backoff: backoff, stallTimeout: stallTimeout, sleep: sleep)
+      backoff: backoff, stallTimeout: stallTimeout, sleep: sleep, uptime: uptime)
     task = Task { await deps.run() }
   }
 
@@ -148,11 +154,14 @@ public actor PulseWatcher {
 
   fileprivate func isCurrent(_ gen: Int) -> Bool { gen == generation }
 
-  /// So viele Pulse auf einer Verbindung gelten als stabile Phase; danach
-  /// beginnt die Zählung der erzwungenen Erneuerungen von vorn.
-  public static let stablePulseCount = 3
-  /// Höchstens so viele erzwungene Erneuerungen in Folge enden in einer
-  /// erneuten Ablehnung, bevor `.loginRequired` gilt.
+  private static let origin = ContinuousClock.now
+  /// Monotone Laufzeit (ContinuousClock, läuft auch im Ruhezustand weiter).
+  public static let monotonicUptime: @Sendable () -> Duration = { ContinuousClock.now - origin }
+
+  /// So lange (lokal, monoton gemessen ab dem ersten Puls) muss ein Stream
+  /// laufen, damit das Budget der erzwungenen Erneuerungen wieder voll ist.
+  public static let stableDuration: Duration = .seconds(60)
+  /// Höchstens so viele erzwungene Erneuerungen ohne stabile Phase dazwischen.
   static let maxForcedRefreshes = 2
 
   enum Classified { case noConnection, loginRequired, deviceExpired, tokenRejected, notAuthorized }
@@ -192,6 +201,7 @@ private struct Loop: Sendable {
   let backoff: Backoff
   let stallTimeout: @Sendable (Int32) -> Duration
   let sleep: @Sendable (Duration) async throws -> Void
+  let uptime: @Sendable () -> Duration
 
   /// Zustand setzen; `false`, wenn der Watcher weg oder der Lauf veraltet ist.
   private func update(_ state: ClusterState) async -> Bool {
@@ -208,11 +218,12 @@ private struct Loop: Sendable {
   func run() async {
     var failures = 0
     var forceRefresh = false
-    var forcedRejections = 0
+    var forcedAttempts = 0  // erzwungene Versuche seit der letzten stabilen Phase
     while await stillCurrent() {
       let lastPulse = LastPulse()
       let forced = forceRefresh
       forceRefresh = false
+      if forced { forcedAttempts += 1 }
       var resetBackoff = false
       do {
         let source = try await connect()
@@ -220,6 +231,8 @@ private struct Loop: Sendable {
       } catch {
         guard await stillCurrent() else { return }
         let pulses = await lastPulse.count
+        let stable = await lastPulse.firstAt.map { uptime() - $0 >= PulseWatcher.stableDuration } ?? false
+        if stable { forcedAttempts = 0 }
         switch PulseWatcher.classify(error) {
         case .loginRequired:
           _ = await update(.loginRequired)
@@ -231,25 +244,22 @@ private struct Loop: Sendable {
           _ = await update(.notAuthorized)
           return
         case .tokenRejected:
-          if forced && pulses == 0 {
-            // Schon das frisch erneuerte Token wird abgelehnt.
-            _ = await update(.loginRequired)
-            return
-          }
-          if pulses >= PulseWatcher.stablePulseCount { forcedRejections = 0; resetBackoff = true }
-          if forced { forcedRejections += 1 }
-          if forcedRejections >= PulseWatcher.maxForcedRefreshes {
+          if (forced && pulses == 0) || forcedAttempts >= PulseWatcher.maxForcedRefreshes {
+            // Erneuertes Token sofort abgelehnt oder Budget erschöpft.
             _ = await update(.loginRequired)
             return
           }
           guard await update(.noConnection) else { return }
           forceRefresh = true
           // Erste Ablehnung ohne Puls: sofort mit erneuertem Token. Nach Pulsen
-          // normaler Backoff (Zähler läuft weiter, außer nach stabiler Phase).
+          // normaler Backoff (zurückgesetzt nur nach stabiler Phase).
           if pulses == 0 { continue }
+          resetBackoff = stable
         case .noConnection:
           guard await update(.noConnection) else { return }
-          resetBackoff = pulses > 0
+          // Mit offenen erzwungenen Versuchen kein Zurücksetzen (sonst ließe sich
+          // das Budget über Abbrüche statt Ablehnungen schneller verbrauchen).
+          resetBackoff = pulses > 0 && forcedAttempts == 0
         }
       }
       if resetBackoff { failures = 0 }
@@ -268,7 +278,7 @@ private struct Loop: Sendable {
     try await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask {
         for try await pulse in stream {
-          await lastPulse.record(interval: pulse.intervalSeconds)
+          await lastPulse.record(interval: pulse.intervalSeconds, at: uptime())
           guard await update(.live(pulse, receivedAt: Date())) else { throw PulseWatcherError.released }
         }
         throw AgentConnectionError.streamEnded
@@ -292,10 +302,13 @@ actor LastPulse {
   private(set) var since = ContinuousClock.now
   private(set) var interval: Int32 = 0
   private(set) var count = 0
-  func record(interval: Int32) {
+  /// Zeitpunkt des ersten Pulses auf der (injizierbaren) monotonen Uhr.
+  private(set) var firstAt: Duration?
+  func record(interval: Int32, at uptime: Duration) {
     since = .now
     self.interval = interval
     count += 1
+    if firstAt == nil { firstAt = uptime }
   }
   func snapshot() -> (ContinuousClock.Instant, Int32) { (since, interval) }
 }

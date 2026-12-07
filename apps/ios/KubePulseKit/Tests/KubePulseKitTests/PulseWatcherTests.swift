@@ -1,4 +1,5 @@
 import Foundation
+import GRPCCore
 import Testing
 @testable import KubePulseKit
 
@@ -260,6 +261,115 @@ struct PulseWatcherTests {
     #expect(agent.authorizations.with { $0 }.isEmpty)
     await watcher.stop()
     await agent.stop()
+  }
+
+  // MARK: Budget der erzwungenen Erneuerungen (Uhr im Test)
+
+  /// Agent-Attrappe ohne Netz: je Verbindung Pulse mit vorgegebenem Zeitabstand
+  /// (stellt die Testuhr vor), danach `end` (Standard: `unauthenticated`).
+  struct ScriptedSource: PulseSource {
+    /// Abstände vor jedem Puls.
+    let gaps: [Duration]
+    let uptime: Locked<Duration>
+    var end: any Error = RPCError(code: .unauthenticated, message: "rejected")
+
+    func watch(accessToken: @escaping @Sendable () async throws -> String) -> AsyncThrowingStream<Kubepulse_V1_Pulse, any Error> {
+      let (stream, c) = AsyncThrowingStream.makeStream(of: Kubepulse_V1_Pulse.self)
+      let task = Task {
+        do {
+          _ = try await accessToken()
+          for gap in gaps {
+            uptime.with { $0 += gap }
+            c.yield(pulse(.green, interval: 1))
+            try await Task.sleep(for: .milliseconds(20))  // Watcher verarbeitet den Puls zur richtigen Uhrzeit
+          }
+          c.finish(throwing: end)
+        } catch {
+          c.finish(throwing: error)
+        }
+      }
+      c.onTermination = { _ in task.cancel() }
+      return stream
+    }
+  }
+
+  /// Watcher mit Testuhr; Backoff-Schlafen stellt die Uhr vor statt zu warten.
+  private func scriptedWatcher(
+    _ scripts: [[Duration]], ends: [any Error]? = nil, uptime: Locked<Duration>, forced: Locked<[Bool]>,
+    sleeps: Locked<[Duration]> = Locked([])
+  ) -> PulseWatcher {
+    let connection = Locked(0)
+    return PulseWatcher(
+      connect: {
+        let i = connection.with { n in defer { n += 1 }; return n }
+        var src = ScriptedSource(gaps: scripts[i % scripts.count], uptime: uptime)
+        if let ends { src.end = ends[i % ends.count] }
+        return src
+      },
+      accessToken: { force in forced.with { $0.append(force) }; return "tok" },
+      backoff: Backoff(initial: .seconds(1), maximum: .seconds(30), jitter: 0),
+      sleep: { d in sleeps.with { $0.append(d) }; uptime.with { $0 += d } },
+      uptime: { uptime.with { $0 } })
+  }
+
+  @Test func oneSecondPulsesCannotResetRefreshBudget() async throws {
+    // Feindlicher Agent: 3 Pulse im Sekundentakt, dann Ablehnung, bei jeder Verbindung.
+    let uptime = Locked<Duration>(.zero), forced = Locked<[Bool]>([])
+    let watcher = scriptedWatcher([[.seconds(1), .seconds(1), .seconds(1)]], uptime: uptime, forced: forced)
+    await watcher.start()
+    let s = await waitFor(watcher, timeout: .seconds(5)) { if case .loginRequired = $0 { true } else { false } }
+    #expect(s != nil)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(forced.with { $0.filter { $0 }.count } <= 2, "höchstens 2 erzwungene Erneuerungen")
+    #expect(forced.with { $0 } == [false, true, true])
+    await watcher.stop()
+  }
+
+  @Test func streamStableFor61sResetsRefreshBudget() async throws {
+    // Verbindung 3 läuft 61 s stabil, danach wieder Ablehnung: Budget zurückgesetzt,
+    // eine weitere erzwungene Erneuerung erlaubt (ohne Zurücksetzen: .loginRequired nach Verbindung 3).
+    let uptime = Locked<Duration>(.zero), forced = Locked<[Bool]>([])
+    let quick: [Duration] = [.seconds(1)]
+    let stable: [Duration] = [.seconds(1), .seconds(61)]
+    let watcher = scriptedWatcher([quick, quick, stable, quick, quick], uptime: uptime, forced: forced)
+    await watcher.start()
+    let s = await waitFor(watcher, timeout: .seconds(5)) { if case .loginRequired = $0 { true } else { false } }
+    #expect(s != nil)
+    try await Task.sleep(for: .milliseconds(200))
+    // Nach der stabilen Phase gilt wieder ein volles Budget (2); ohne Zurücksetzen wären es nur [false, true, true].
+    #expect(forced.with { $0 } == [false, true, true, true, true])
+    await watcher.stop()
+  }
+
+  @Test func closingInsteadOfRejectingDoesNotEvadeBudget() async throws {
+    // Agent wechselt ab: Puls → unauthenticated, Puls → Stream schließen. Jeder
+    // erzwungene Versuch zählt; Backoff wird dabei nicht zurückgesetzt.
+    let uptime = Locked<Duration>(.zero), forced = Locked<[Bool]>([]), sleeps = Locked<[Duration]>([])
+    let watcher = scriptedWatcher(
+      [[.seconds(1)]], ends: [RPCError(code: .unauthenticated, message: "x"), AgentConnectionError.streamEnded],
+      uptime: uptime, forced: forced, sleeps: sleeps)
+    await watcher.start()
+    let s = await waitFor(watcher, timeout: .seconds(5)) { if case .loginRequired = $0 { true } else { false } }
+    #expect(s != nil)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(forced.with { $0.filter { $0 }.count } <= 2)
+    #expect(forced.with { $0 } == [false, true, false, true, false])
+    #expect(sleeps.with { $0 } == [.seconds(1), .seconds(2), .seconds(4), .seconds(8)], "kein Zurücksetzen des Backoffs")
+    #expect(uptime.with { $0 } < .seconds(60), "alles innerhalb von 60 s")
+    await watcher.stop()
+  }
+
+  @Test func stabilityBelow60sDoesNotResetBudget() async throws {
+    let uptime = Locked<Duration>(.zero), forced = Locked<[Bool]>([])
+    let quick: [Duration] = [.seconds(1)]
+    let almost: [Duration] = [.seconds(1), .seconds(59)]
+    let watcher = scriptedWatcher([quick, quick, almost, quick], uptime: uptime, forced: forced)
+    await watcher.start()
+    let s = await waitFor(watcher, timeout: .seconds(5)) { if case .loginRequired = $0 { true } else { false } }
+    #expect(s != nil)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(forced.with { $0 } == [false, true, true])
+    await watcher.stop()
   }
 
   // MARK: Zustands-Streams

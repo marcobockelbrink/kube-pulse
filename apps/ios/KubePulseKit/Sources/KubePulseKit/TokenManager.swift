@@ -43,6 +43,11 @@ public actor TokenManager {
   /// Wird bei `store` und `logout` erhöht; eine ältere Erneuerung speichert
   /// dann nicht mehr (sonst kämen gelöschte oder ersetzte Tokens zurück).
   private var generation: [String: Int] = [:]
+  /// Zeitpunkte der erzwungenen Erneuerungen je Issuer (Begrenzung).
+  private var forcedAt: [String: [Date]] = [:]
+  /// Höchstens so viele erzwungene Erneuerungen je Issuer in `forcedWindow`.
+  static let maxForcedRefreshes = 2
+  static let forcedWindow: TimeInterval = 60
   /// Laufende Abmeldungen je Issuer; solange > 0, gibt es weder Token noch Erneuerung.
   private var loggingOut: [String: Int] = [:]
 
@@ -63,6 +68,9 @@ public actor TokenManager {
   /// Gültiges Access-Token (noch mindestens 60 s), sonst wird erneuert.
   /// `forceRefresh` erneuert auch ein noch gültiges Token (z. B. wenn der Agent
   /// es abgelehnt hat); auch dann höchstens eine Erneuerung je Issuer gleichzeitig.
+  /// Höchstens 2 erzwungene Erneuerungen je Issuer und 60 s; darüber hinaus wird
+  /// `forceRefresh` ignoriert und das aktuelle (noch gültige) Token geliefert.
+  /// Eine zurückgestellte Uhr öffnet das Fenster nicht vorzeitig.
   /// - Throws: `OIDCError.loginRequired`, wenn keine Sitzung (mehr) besteht;
   ///   bei Netzfehlern `OIDCError.network` (Tokens bleiben, später erneut versuchen).
   public func accessToken(issuer: URL, forceRefresh: Bool = false) async throws -> String {
@@ -74,7 +82,9 @@ public actor TokenManager {
     // Während `load` kann eine Abmeldung begonnen oder ein anderer Aufrufer
     // die Erneuerung gestartet haben.
     guard !isLoggingOut(key), let stored else { throw OIDCError.loginRequired }
-    if !forceRefresh, stored.expiresAt.timeIntervalSince(now()) > Self.refreshMargin { return stored.accessToken }
+    let valid = stored.expiresAt.timeIntervalSince(now()) > Self.refreshMargin
+    let forcing = valid && forceRefresh && forcedRefreshAllowed(key)
+    if valid && !forcing { return stored.accessToken }
 
     if let running = inFlight[key] { return try await running.value.accessToken }
     guard let refreshToken = stored.refreshToken else { throw OIDCError.loginRequired }
@@ -82,6 +92,7 @@ public actor TokenManager {
     let gen = generation[key, default: 0]
     let task = Task { try await self.refresh(issuer: issuer, key: key, refreshToken: refreshToken, generation: gen) }
     inFlight[key] = task
+    if forcing { forcedAt[key, default: []].append(now()) }
     defer { if inFlight[key] == task { inFlight[key] = nil } }
     return try await task.value.accessToken
   }
@@ -128,6 +139,15 @@ public actor TokenManager {
   }
 
   // MARK: intern
+
+  /// Noch Platz im Fenster? Einträge zählen, bis sie 60 s alt sind; Einträge
+  /// „in der Zukunft“ (Uhr zurückgestellt) zählen weiter.
+  private func forcedRefreshAllowed(_ key: String) -> Bool {
+    let t = now()
+    let recent = forcedAt[key, default: []].filter { t.timeIntervalSince($0) < Self.forcedWindow }
+    forcedAt[key] = recent
+    return recent.count < Self.maxForcedRefreshes
+  }
 
   private func refresh(issuer: URL, key: String, refreshToken: String, generation gen: Int) async throws -> Tokens {
     let tokens: Tokens
