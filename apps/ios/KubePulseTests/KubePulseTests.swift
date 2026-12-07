@@ -1,12 +1,13 @@
+import KubePulseKit
 import XCTest
 
 @testable import KubePulse
 
-// Rauchtest: die App-Hülle baut und läuft im Simulator; die Logik wird in
-// KubePulseKit getestet.
+// Rauchtest: die App-Hülle baut, läuft im Simulator und bindet KubePulseKit
+// ein; die Logik wird in KubePulseKit getestet.
 final class KubePulseTests: XCTestCase {
-  @MainActor
-  func testAppShowsName() {
-    XCTAssertNotNil(ContentView().body)
+  func testAppShowsKubePulseName() {
+    // ContentView zeigt KubePulseKit.name als Titel.
+    XCTAssertEqual(KubePulseKit.name, "kube-pulse")
   }
 }

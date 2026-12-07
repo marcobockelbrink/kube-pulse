@@ -1,9 +1,12 @@
 # kube-pulse iOS: Codegen, Xcode-Projekt, Tests.
 # Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/ios <ziel>
 
-.PHONY: proto tools project simulator test test-kit test-app clean
+.PHONY: proto check-protoc tools project simulator test test-kit test-app clean
 
 PROTOC ?= protoc
+# Erwartete protoc-Version: anderer protoc → anderer Code → Drift-Prüfung in CI
+# schlägt an. Beim Wechsel hier anpassen und `make proto` neu laufen lassen.
+PROTOC_VERSION := libprotoc 36.2
 PROTO_ROOT := ../../proto
 PROTOS := $(PROTO_ROOT)/kubepulse/v1/pulse.proto $(PROTO_ROOT)/kubepulse/v1/enroll.proto
 KIT := KubePulseKit
@@ -30,7 +33,12 @@ tools:
 
 # Swift-Code aus proto/ erzeugen; das Ergebnis wird committet, damit CI und
 # Xcode ohne Generatoren bauen. Nur Clients, kein Server-Code.
-proto: tools
+check-protoc:
+	@command -v $(PROTOC) >/dev/null || { echo "FEHLER: $(PROTOC) nicht gefunden (brew install protobuf)" >&2; exit 1; }
+	@v="$$($(PROTOC) --version)"; [ "$$v" = "$(PROTOC_VERSION)" ] || { \
+		echo "FEHLER: protoc-Version '$$v', erwartet '$(PROTOC_VERSION)'. PROTOC_VERSION in apps/ios/Makefile anpassen und Code neu erzeugen." >&2; exit 1; }
+
+proto: check-protoc tools
 	rm -f $(GEN)/*.swift
 	mkdir -p $(GEN)
 	$(PROTOC) -I $(PROTO_ROOT) \

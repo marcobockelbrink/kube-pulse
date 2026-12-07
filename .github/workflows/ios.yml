@@ -16,9 +16,11 @@ on:
 permissions:
   contents: read
 
+# Eine globale Gruppe: alle Runner teilen sich denselben Mac und denselben
+# Simulator, iOS-Jobs laufen deshalb nacheinander (keine Abbrueche).
 concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-simulator
+  cancel-in-progress: false
 
 jobs:
   ios-test:
@@ -35,8 +37,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Xcode-Projekt erzeugen
-        run: make -C apps/ios project
+      - name: Werkzeuge pruefen
+        run: |
+          for tool in xcodegen protoc xcodebuild swift; do
+            command -v "$tool" >/dev/null || { echo "::error::$tool fehlt auf dem Runner (PATH: $PATH)"; exit 1; }
+          done
 
+      - name: generierter Code passt zu proto/
+        run: |
+          make -C apps/ios proto
+          git diff --exit-code -- apps/ios/KubePulseKit/Sources/KubePulseKit/Generated \
+            || { echo "::error::Generated/*.swift passt nicht zu proto/ - 'make ios-proto' laufen lassen und committen"; exit 1; }
+          test -z "$(git status --porcelain -- apps/ios/KubePulseKit/Sources/KubePulseKit/Generated)" \
+            || { echo "::error::Neue/fehlende Dateien in Generated/ - 'make ios-proto' laufen lassen und committen"; exit 1; }
+
+      # test erzeugt das Xcode-Projekt selbst (make project), kein Extra-Schritt
       - name: test (KubePulseKit + App im Simulator)
         run: make -C apps/ios test
