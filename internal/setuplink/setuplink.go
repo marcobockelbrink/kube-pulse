@@ -7,7 +7,13 @@
 //
 //	kubepulse://add?v=1&name=<pct>&addr=<host:port>&enroll=<host:port>&issuer=<https-URL>&client=<id>&ca=<base64url(DER)>
 //
-// All values are percent-encoded (a space is %20, a raw "+" is rejected).
+// Canonical form: a link is accepted only if it is byte-for-byte what Build
+// would produce for its decoded content. So: parameters in the order above;
+// each value UTF-8, with every byte outside A-Z a-z 0-9 - _ . ~ written as
+// uppercase %XX (space is %20, a raw "+", raw space, raw non-ASCII, lowercase
+// hex, needless escapes, newlines, and padding are all
+// rejected with keyword param; ports have no leading zeros). ca is the unpadded base64url of exactly one DER
+// certificate with nothing after it.
 // Errors read "setuplink: <keyword>: <detail>" where keyword is one of
 // v, name, addr, enroll, issuer, client, ca, param, length.
 package setuplink
@@ -125,6 +131,9 @@ func Parse(s string) (Link, error) {
 	if err := validate(l); err != nil {
 		return Link{}, err
 	}
+	if canon, err := Build(l); err != nil || canon != s {
+		return Link{}, fail("param", "link is not canonical")
+	}
 	return l, nil
 }
 
@@ -138,13 +147,23 @@ func knownParam(k string) bool {
 }
 
 func validate(l Link) error {
+	if !utf8.ValidString(l.Name) {
+		return fail("name", "must be valid UTF-8")
+	}
 	if n := utf8.RuneCountInString(l.Name); n < 1 || n > maxName {
 		return fail("name", "must be 1-%d characters", maxName)
 	}
+	visible := false
 	for _, r := range l.Name {
-		if unicode.IsControl(r) {
-			return fail("name", "must not contain control characters")
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return fail("name", "must not contain control or format characters")
 		}
+		if !unicode.IsSpace(r) {
+			visible = true
+		}
+	}
+	if !visible {
+		return fail("name", "must contain a non-space character")
 	}
 	if err := validHostPort(l.Addr); err != nil {
 		return fail("addr", "%v", err)
@@ -177,8 +196,23 @@ func validIssuer(s string) error {
 		return fmt.Errorf("must be an https URL without query or fragment")
 	}
 	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil {
+	if err != nil || u.Host == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
 		return fmt.Errorf("not a valid https URL")
+	}
+	if p := u.Port(); p != "" {
+		if err := validPort(p); err != nil {
+			return err
+		}
+	}
+	return validHost(u.Hostname(), strings.HasPrefix(u.Host, "["))
+}
+
+func validPort(port string) error {
+	if port == "" || len(port) > 5 || strings.Trim(port, "0123456789") != "" || (len(port) > 1 && port[0] == '0') {
+		return fmt.Errorf("invalid port")
+	}
+	if p, _ := strconv.Atoi(port); p < 1 || p > 65535 {
+		return fmt.Errorf("port must be 1-65535")
 	}
 	return nil
 }
@@ -188,13 +222,13 @@ func validHostPort(s string) error {
 	if err != nil {
 		return fmt.Errorf("must be host:port")
 	}
-	if port == "" || len(port) > 5 || strings.Trim(port, "0123456789") != "" {
-		return fmt.Errorf("invalid port")
+	if err := validPort(port); err != nil {
+		return err
 	}
-	if p, _ := strconv.Atoi(port); p < 1 || p > 65535 {
-		return fmt.Errorf("port must be 1-65535")
-	}
-	bracketed := strings.HasPrefix(s, "[")
+	return validHost(host, strings.HasPrefix(s, "["))
+}
+
+func validHost(host string, bracketed bool) error {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if ip.Zone() != "" || bracketed != ip.Is6() || ip.Is4In6() {
 			return fmt.Errorf("IPv6 literals need brackets, IPv4 must not have them")

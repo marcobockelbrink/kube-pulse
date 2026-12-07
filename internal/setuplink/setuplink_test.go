@@ -82,13 +82,14 @@ func TestRoundTrip(t *testing.T) {
 
 func TestBuildRejectsInvalid(t *testing.T) {
 	cases := map[string]func(*Link){
-		"name":    func(l *Link) { l.Name = "" },
-		"addr":    func(l *Link) { l.Addr = "kp.example.com" },
-		"enroll":  func(l *Link) { l.EnrollAddr = "x:0" },
-		"issuer":  func(l *Link) { l.Issuer = "http://idp.example.com" },
-		"client":  func(l *Link) { l.ClientID = "a b" },
-		"ca":      func(l *Link) { l.ServerCA = nil },
-		"ca leaf": func(l *Link) { l.ServerCA = testCert(t, false) },
+		"name":               func(l *Link) { l.Name = "" },
+		"addr":               func(l *Link) { l.Addr = "kp.example.com" },
+		"enroll":             func(l *Link) { l.EnrollAddr = "x:0" },
+		"issuer":             func(l *Link) { l.Issuer = "http://idp.example.com" },
+		"client":             func(l *Link) { l.ClientID = "a b" },
+		"ca":                 func(l *Link) { l.ServerCA = nil },
+		"ca leaf":            func(l *Link) { l.ServerCA = testCert(t, false) },
+		"name invalid utf-8": func(l *Link) { l.Name = "a\xffb" },
 	}
 	for name, mod := range cases {
 		l := goodLink(t)

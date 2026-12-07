@@ -72,14 +72,22 @@ func TestSetupLinkQR(t *testing.T) {
 
 func TestSetupLinkRejectsBadInput(t *testing.T) {
 	leaf, _ := writeCA(t, false)
+	ca, _ := writeCA(t, true)
 	for name, args := range map[string][]string{
 		"no ca flag":   {"--name", "x"},
 		"leaf as ca":   baseArgs(leaf),
 		"missing file": baseArgs("/nonexistent/ca.pem"),
-		"http issuer":  append(baseArgs(leaf), "--issuer", "http://idp.example.com"),
+		"http issuer":  append(baseArgs(ca), "--issuer", "http://idp.example.com"),
 	} {
-		if err := runSetupLink(args, new(bytes.Buffer)); err == nil {
+		err := runSetupLink(args, new(bytes.Buffer))
+		if err == nil {
 			t.Errorf("%s: expected an error", name)
+			continue
+		}
+		for name2, kw := range map[string]string{"http issuer": "issuer", "leaf as ca": "ca"} {
+			if name == name2 && !strings.HasPrefix(err.Error(), "setuplink: "+kw+":") {
+				t.Errorf("%s: want %s error, got %v", name, kw, err)
+			}
 		}
 	}
 }
