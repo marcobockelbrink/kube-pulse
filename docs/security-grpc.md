@@ -71,6 +71,12 @@ Beispiel: `deploy/examples/issuers.yaml` → `/etc/kube-pulse/oidc/issuers.yaml`
 - **Keycloak:** Client `kube-pulse` (public, PKCE) anlegen. Einen Audience-Mapper anlegen, damit `kube-pulse` im `aud` steht, und einen Group-Mapper (`groups`) **mit vollem Pfad** („Full group path“ an). Der Agent übernimmt Gruppen unverändert (`/kube-pulse-viewers`). So kann eine gleichnamige Untergruppe (`/team-x/kube-pulse-viewers`) keine Rechte erben.
 - **Zitadel:** Im Projekt eine Native App anlegen. „Assert Roles on Authentication“ einschalten. `audience` ist die Projekt- bzw. Client-ID, `groupsClaim` ist `urn:zitadel:iam:org:project:roles`.
 
+### 4a. DPoP-Bindung der Tokens
+
+Je Issuer `dpop: required` (Standard) oder `optional` in `issuers.yaml`. Bei `required` muss das Token `cnf.jkt` tragen: bei der Anmeldung gleich dem RFC-7638-Fingerabdruck des CSR-Schlüssels (`PermissionDenied`, „token not bound to device key“), an der Puls-API gleich dem Fingerabdruck des Schlüssels im Client-Zertifikat (`Unauthenticated`, gleiche Meldung). Ein vorhandenes `cnf` muss auch bei `optional` ein gültiges `jkt` haben. Die Prüfung läuft nach Token- und CSR-Prüfung, vor RBAC. Der Agent prüft keine DPoP-Nachweis-JWTs; den Besitz beweisen CSR-Signatur bzw. mTLS. Keycloak ≥ 26.4 nötig; Zitadel kann noch kein DPoP, dort `optional` (Restrisiko: ein abgegriffenes Token kann zum Anmelden eines Geräts wiederverwendet werden). Begründung und Umstellung: [ADR-003](adr/003-device-enrollment.md), [deploy.md](deploy.md).
+
+*English:* With `dpop: required` (default) tokens must carry `cnf.jkt`: equal to the RFC 7638 thumbprint of the CSR key at enrollment, and of the client-certificate key on the pulse API. Any `cnf` present must be valid, also with `optional`. The agent does not verify DPoP proof JWTs. Use `optional` only for IdPs without DPoP (Zitadel); see ADR-003 for the residual risk.
+
 ### 5. RBAC
 
 Beispiel: `deploy/examples/rbac.yaml`. Der Agent darf nur lesen und `subjectaccessreviews` anlegen. App-Nutzer bekommen `kube-pulse-viewer`, z. B. über die Gruppe `keycloak:/kube-pulse-viewers` (Keycloak, voller Pfad) bzw. `zitadel:kube-pulse-viewers` (Zitadel-Projektrolle). Das gibt **keine** echten Leserechte im Cluster.
@@ -104,7 +110,7 @@ Gegen Test-Cluster immer mit eigener kubeconfig bzw. ausdrücklichem Kontext arb
 
 ## Audit-Log
 
-Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`). Bei Ablehnungen kommen `reason` (nur im Log, nie an den Client) sowie `cert_issuer`/`cert_sub` aus dem Gerätezertifikat dazu. Tokens und Claims werden nie geloggt.
+Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`, `dpop`). `dpop=bound|unbound|unchecked`: `unbound` nur bei `optional` ohne `cnf`; `unchecked`, wenn die Prüfung nicht erreicht wurde (an der Puls-API auch, wenn RBAC nach bestandener Prüfung ablehnt). Bei Ablehnungen kommen `reason` (nur im Log, nie an den Client) sowie `cert_issuer`/`cert_sub` aus dem Gerätezertifikat dazu. Tokens und Claims werden nie geloggt.
 
 ## Grenzen
 

@@ -3,6 +3,7 @@
 Nur für Entwicklung und Tests. Realm `kube-pulse` mit:
 
 - Public Client `kube-pulse`: PKCE S256 Pflicht, Redirects nur `http://127.0.0.1/*` (CLI nach RFC 8252) und `io.github.marcobockelbrink.kubepulse:/oauth/callback` (iOS-App), kein Passwort-Grant, `offline_access` als optionaler Scope, „Require DPoP bound tokens“ (`dpop.bound.access.tokens`: Access- und Refresh-Token an den Geräteschlüssel gebunden, `cnf.jkt`; der Agent verlangt das mit `dpop: required`).
+- DPoP: Keycloak ≥ 26.4 nötig (dev: 26.8.2). Die CLI legt einen Geräteschlüssel je Speicher an (0600) und sendet DPoP-Nachweise bei Token- und Refresh-Anfragen sowie `dpop_jkt` im Auth-Request; ohne die Einstellung im Client gäbe es kein `cnf` und der Agent (`dpop: required`) lehnt ab. *English:* needs Keycloak >= 26.4; the realm client requires DPoP-bound tokens, so tokens carry `cnf.jkt` matching the device key.
 - Erneuerungs-Tokens rotieren (`revokeRefreshToken`, keine Wiederverwendung); Offline-Sitzung 14 Tage ohne Nutzung, höchstens 30 Tage.
 - Audience-Mapper (`kube-pulse` im `aud`), Group-Mapper mit vollem Pfad (`/kube-pulse-viewers`), Mapper für `auth_time` im Access-Token (für die Frische-Pflicht beim Geräte-Anmelden)
 - Nutzer `alice` (Mitglied von `/kube-pulse-viewers`) und `bob` (kein Mitglied)

@@ -67,7 +67,7 @@ für die Puls-API.
    dem Schlüssel des Client-Zertifikats entsprechen (die mTLS-Verbindung beweist den
    Besitz). Ein Token ohne `cnf` wird abgelehnt.
 4. **`dpop: optional`**: Agent akzeptiert Token ohne `cnf` wie bisher; hat ein Token
-   `cnf`, wird es trotzdem geprüft. Audit-Log vermerkt `dpop=false`.
+   `cnf`, wird es trotzdem geprüft. Audit-Log vermerkt `dpop=unbound` (gebunden: `dpop=bound`; `dpop=unchecked`, wenn die Prüfung nicht erreicht wurde).
 
 Der Agent prüft **keine** DPoP-Nachweis-JWTs selbst: Den Schlüsselbesitz beweisen
 die CSR-Signatur (Registrierung) bzw. das mTLS-Zertifikat (Puls). Das hält den Agent
@@ -123,7 +123,7 @@ klein und vermeidet einen Replay-Cache.
 ## Tests
 - Agent: Registrierung mit gebundenem Token + passender CSR → OK; Token ohne `cnf`
   bei `required` → abgelehnt; `cnf.jkt` ≠ CSR-Schlüssel → abgelehnt; `optional` ohne
-  `cnf` → OK mit Audit `dpop=false`; Puls mit fremdem `cnf.jkt` → abgelehnt.
+  `cnf` → OK mit Audit `dpop=unbound`; Puls mit fremdem `cnf.jkt` → abgelehnt.
 - **E2E (Kern des Anlasses):** gebundenes Token von alice + CSR eines **anderen**
   Schlüssels an `EnrollDevice` → `PermissionDenied`. Normaler Ablauf alice → grün;
   bob → abgewiesen.
