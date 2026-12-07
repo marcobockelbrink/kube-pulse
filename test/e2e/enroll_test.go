@@ -97,28 +97,11 @@ func TestEnrollmentEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	// RBAC: Keycloak group /kube-pulse-viewers may read the pulse
 	restCfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs := kubernetes.NewForConfigOrDie(restCfg)
-	name := "kube-pulse-e2e-viewer"
-	_, err = cs.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name},
-		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"kubepulse.io"}, Resources: []string{"pulses"}, Verbs: []string{"get"}}}}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cs.RbacV1().ClusterRoles().Delete(context.Background(), name, metav1.DeleteOptions{}) })
-	_, err = cs.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
-		RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: name},
-		Subjects: []rbacv1.Subject{{Kind: "Group", APIGroup: "rbac.authorization.k8s.io", Name: "keycloak:/kube-pulse-viewers"}}}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = cs.RbacV1().ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{})
-	})
+	grantViewers(ctx, t, kubernetes.NewForConfigOrDie(restCfg))
 
 	// agent with real Keycloak and real API server
 	work := t.TempDir()
@@ -140,6 +123,38 @@ func TestEnrollmentEndToEnd(t *testing.T) {
 	go func() { agentDone <- a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-agentDone })
 
+	enrollFlow(ctx, t, certs, pulseAddr, enrollAddr, alicePW, bobPW)
+}
+
+// grantViewers lets the Keycloak group /kube-pulse-viewers read the pulse for
+// the duration of the test.
+func grantViewers(ctx context.Context, t *testing.T, cs kubernetes.Interface) {
+	t.Helper()
+	name := "kube-pulse-e2e-viewer"
+	_, err := cs.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"kubepulse.io"}, Resources: []string{"pulses"}, Verbs: []string{"get"}}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.RbacV1().ClusterRoles().Delete(context.Background(), name, metav1.DeleteOptions{}) })
+	_, err = cs.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
+		RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: name},
+		Subjects: []rbacv1.Subject{{Kind: "Group", APIGroup: "rbac.authorization.k8s.io", Name: "keycloak:/kube-pulse-viewers"}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cs.RbacV1().ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{})
+	})
+}
+
+// enrollFlow runs the person-facing flow against an agent: alice logs in
+// freshly, enrolls a device and reads a pulse with nodes from the real
+// cluster; bob (not in the group) is denied, and alice's device with bob's
+// token fails the binding.
+func enrollFlow(ctx context.Context, t *testing.T, certs, pulseAddr, enrollAddr, alicePW, bobPW string) {
+	t.Helper()
+	work := t.TempDir()
 	httpClient, err := oidcClient(filepath.Join(certs, "server-ca.crt"))
 	if err != nil {
 		t.Fatal(err)
