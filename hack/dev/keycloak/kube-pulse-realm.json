@@ -85,6 +85,7 @@
       "groups": [
         "/kube-pulse-viewers"
       ],
+      "realmRoles": ["offline_access"],
       "credentials": [
         {
           "type": "password",
@@ -100,6 +101,7 @@
       "emailVerified": true,
       "firstName": "Bob",
       "lastName": "Dev",
+      "realmRoles": ["offline_access"],
       "credentials": [
         {
           "type": "password",

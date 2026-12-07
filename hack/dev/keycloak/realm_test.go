@@ -16,6 +16,11 @@ type realmClient struct {
 	Attributes                map[string]string `json:"attributes"`
 }
 
+type realmUser struct {
+	Username   string   `json:"username"`
+	RealmRoles []string `json:"realmRoles"`
+}
+
 // TestRealmForApp pins the realm settings the iOS app and the CLI rely on.
 func TestRealmForApp(t *testing.T) {
 	raw, err := os.ReadFile("kube-pulse-realm.json")
@@ -29,6 +34,7 @@ func TestRealmForApp(t *testing.T) {
 		OfflineSessionMaxLifespanEnabled bool          `json:"offlineSessionMaxLifespanEnabled"`
 		OfflineSessionMaxLifespan        int           `json:"offlineSessionMaxLifespan"`
 		Clients                          []realmClient `json:"clients"`
+		Users                            []realmUser   `json:"users"`
 	}
 	if err := json.Unmarshal(raw, &realm); err != nil {
 		t.Fatal(err)
@@ -48,6 +54,22 @@ func TestRealmForApp(t *testing.T) {
 	}
 	if realm.OfflineSessionMaxLifespan != 2592000 {
 		t.Errorf("offlineSessionMaxLifespan = %d, want 2592000 (30 days)", realm.OfflineSessionMaxLifespan)
+	}
+
+	// Imported users get no default roles. Without the realm role
+	// offline_access Keycloak refuses the app's "openid offline_access"
+	// request at the token endpoint (not_allowed).
+	for _, name := range []string{"alice", "bob"} {
+		u := slices.IndexFunc(realm.Users, func(u realmUser) bool {
+			return u.Username == name
+		})
+		if u < 0 {
+			t.Errorf("user %s missing", name)
+			continue
+		}
+		if !slices.Contains(realm.Users[u].RealmRoles, "offline_access") {
+			t.Errorf("user %s needs realm role offline_access (app sessions), has %v", name, realm.Users[u].RealmRoles)
+		}
 	}
 
 	idx := slices.IndexFunc(realm.Clients, func(c realmClient) bool {

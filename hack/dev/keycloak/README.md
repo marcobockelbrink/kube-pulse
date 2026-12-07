@@ -6,7 +6,7 @@ Nur für Entwicklung und Tests. Realm `kube-pulse` mit:
 - DPoP: Keycloak ≥ 26.4 nötig (dev: 26.8.2). Die CLI legt einen Geräteschlüssel je Speicher an (0600) und sendet DPoP-Nachweise bei Token- und Refresh-Anfragen sowie `dpop_jkt` im Auth-Request; ohne die Einstellung im Client gäbe es kein `cnf` und der Agent (`dpop: required`) lehnt ab. *English:* needs Keycloak >= 26.4; the realm client requires DPoP-bound tokens, so tokens carry `cnf.jkt` matching the device key.
 - Erneuerungs-Tokens rotieren (`revokeRefreshToken`, keine Wiederverwendung); Offline-Sitzung 14 Tage ohne Nutzung, höchstens 30 Tage.
 - Audience-Mapper (`kube-pulse` im `aud`), Group-Mapper mit vollem Pfad (`/kube-pulse-viewers`), Mapper für `auth_time` im Access-Token (für die Frische-Pflicht beim Geräte-Anmelden)
-- Nutzer `alice` (Mitglied von `/kube-pulse-viewers`) und `bob` (kein Mitglied)
+- Nutzer `alice` (Mitglied von `/kube-pulse-viewers`) und `bob` (kein Mitglied); beide mit der Realm-Rolle `offline_access` (importierte Nutzer bekommen keine Standardrollen, ohne sie lehnt Keycloak die App-Anmeldung mit `offline_access` ab: `not_allowed`)
 
 ## Start
 
