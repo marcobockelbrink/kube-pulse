@@ -74,4 +74,25 @@ private func pulse(_ status: Kubepulse_V1_Status, interval: Int32 = 30, timestam
   @Test func overallEmptyIsGrey() {
     #expect(overall([], now: now) == .grey)
   }
+
+  @Test func futureAgentTimestampDoesNotRescueOldReceive() {
+    let p = pulse(.green, interval: 30, timestamp: now.addingTimeInterval(3600))
+    #expect(light(of: .live(p, receivedAt: now.addingTimeInterval(-100)), now: now) == .grey)
+  }
+
+  @Test func clockMovedBackwardsIsStale() {
+    // receivedAt liegt weit in der Zukunft der Geräteuhr: Uhr wurde zurückgestellt.
+    let p = pulse(.green)
+    #expect(isStale(receivedAt: now.addingTimeInterval(3600), intervalSeconds: 30, now: now) == true)
+    #expect(light(of: .live(p, receivedAt: now.addingTimeInterval(3600)), now: now) == .grey)
+    // kleine Abweichung bis 5 s bleibt frisch
+    #expect(isStale(receivedAt: now.addingTimeInterval(4), intervalSeconds: 30, now: now) == false)
+  }
+
+  @Test func hugeIntervalIsClamped() {
+    let old = now.addingTimeInterval(-1000)
+    #expect(isStale(receivedAt: old, intervalSeconds: Int32.max, now: now) == true)
+    #expect(light(of: .live(pulse(.green, interval: Int32.max), receivedAt: old), now: now) == .grey)
+    #expect(isStale(receivedAt: now.addingTimeInterval(-600), intervalSeconds: 300, now: now) == false)
+  }
 }

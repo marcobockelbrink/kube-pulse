@@ -69,4 +69,28 @@ private func loadCases() throws -> Cases {
     #expect(back.id == cfg.id)
     #expect(back.serverCADER == cfg.serverCADER)
   }
+
+  /// Foundation darf rohe Leerzeichen/Nicht-ASCII in URL(string:) normalisieren;
+  /// parse(URL) sieht dann einen kanonischen Link. Strikt ist nur parse(String).
+  @Test func urlOverloadMayNormalizeRawCharacters() throws {
+    let c = try #require(try loadCases().valid.first)
+    let raw = c.link.replacingOccurrences(of: "Prod%20Cluster", with: "Prod Cluster")
+    #expect(throws: SetupLinkError.self) { try SetupLink.parse(raw) }
+    // Über URL ist das Ergebnis entweder ein Fehler oder genau der gemeinte Inhalt,
+    // nie etwas Drittes (Foundation darf normalisieren, siehe Doku an parse(URL)).
+    if let url = URL(string: raw), let cfg = try? SetupLink.parse(url) {
+      #expect(cfg.name == "Prod Cluster")
+    }
+  }
+
+  @Test func graphemeClusterTricksAreRejectedByBytes() throws {
+    let base = try #require(try loadCases().valid.first).link
+    let zone = base.replacingOccurrences(of: "addr=kp.example.com%3A9090", with: "addr=%5Bfe80%3A%3A1%25%CC%81eth0%5D%3A9090")
+    do { _ = try SetupLink.parse(zone); Issue.record("angenommen") } catch let e as SetupLinkError { #expect(e.keyword == "addr") }
+    let nul = base.replacingOccurrences(of: "Prod%20Cluster", with: "a%00b")
+    do { _ = try SetupLink.parse(nul); Issue.record("angenommen") } catch let e as SetupLinkError { #expect(e.keyword == "name") }
+    // Kelvin-Zeichen U+212A ist kanonisch äquivalent zu "K", aber nicht dasselbe Byte-Muster.
+    let kelvin = base.replacingOccurrences(of: "client=kube-pulse-ios", with: "client=%E2%84%AA")
+    do { _ = try SetupLink.parse(kelvin); Issue.record("angenommen") } catch let e as SetupLinkError { #expect(e.keyword == "client") }
+  }
 }

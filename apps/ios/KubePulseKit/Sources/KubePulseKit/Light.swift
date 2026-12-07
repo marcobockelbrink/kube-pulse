@@ -16,11 +16,21 @@ public enum ClusterState: Sendable {
   case deviceExpired
 }
 
+/// Obergrenze für das vom Agenten gemeldete Intervall; schützt davor, dass ein
+/// riesiger Wert die Veraltung abschaltet.
+public let maxPulseIntervalSeconds: Int32 = 300
+/// So weit darf die Empfangszeit „in der Zukunft“ liegen (Uhrenabweichung), bevor
+/// wir von einer zurückgestellten Uhr ausgehen und die Daten als veraltet werten.
+public let clockSkewToleranceSeconds: Double = 5
+
 /// Veraltet, wenn seit dem lokalen Empfang mehr als 2 × Intervall + 10 s vergangen sind
-/// (Intervall <= 0 zählt wie 30 s, also 70 s). Der Zeitstempel im Puls fließt nie ein.
+/// (Intervall <= 0 zählt wie 30 s, also 70 s; höchstens 300 s Intervall). Liegt der
+/// Empfang mehr als 5 s in der Zukunft der Geräteuhr, gilt er als veraltet (Uhr
+/// zurückgestellt). Der Zeitstempel im Puls fließt nie ein.
 public func isStale(receivedAt: Date, intervalSeconds: Int32, now: Date) -> Bool {
-  let interval: Double = intervalSeconds > 0 ? Double(intervalSeconds) : 30
-  return now.timeIntervalSince(receivedAt) > 2 * interval + 10
+  let interval = Double(intervalSeconds > 0 ? min(intervalSeconds, maxPulseIntervalSeconds) : 30)
+  let age = now.timeIntervalSince(receivedAt)
+  return age < -clockSkewToleranceSeconds || age > 2 * interval + 10
 }
 
 public func light(of state: ClusterState, now: Date) -> Light {

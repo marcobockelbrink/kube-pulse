@@ -24,6 +24,9 @@ public enum SetupLink {
     var caDER = Data()
   }
 
+  /// Achtung: Foundation kann beim Bau einer URL rohe Leerzeichen oder Nicht-ASCII-Zeichen
+  /// normalisieren (prozentkodieren); dann wirkt ein nicht kanonischer Link kanonisch.
+  /// Für die strenge Prüfung immer `parse(_: String)` mit dem rohen Link verwenden.
   public static func parse(_ url: URL) throws -> ClusterConfig {
     try parse(url.absoluteString)
   }
@@ -31,7 +34,7 @@ public enum SetupLink {
   public static func parse(_ link: String) throws -> ClusterConfig {
     let bytes = Array(link.utf8)
     if bytes.count > maxLink { throw fail("length", "link is \(bytes.count) bytes, limit \(maxLink)") }
-    guard link.hasPrefix(prefix) else { throw fail("param", "link must start with \(prefix)") }
+    guard bytes.starts(with: prefix.utf8) else { throw fail("param", "link must start with \(prefix)") }
     let raw = Array(bytes.dropFirst(prefix.utf8.count))
     if raw.contains(UInt8(ascii: "+")) { throw fail("param", "raw '+' is not allowed, use %20") }
     if raw.contains(UInt8(ascii: "#")) || raw.contains(UInt8(ascii: "?")) { throw fail("param", "unexpected '#' or '?'") }
@@ -60,7 +63,10 @@ public enum SetupLink {
     let f = Fields(name: vals["name"] ?? "", addr: vals["addr"] ?? "", enroll: vals["enroll"] ?? "",
                    issuer: vals["issuer"] ?? "", client: vals["client"] ?? "", caDER: Data(der))
     try validate(f, cert: cert)
-    guard build(f) == link else { throw fail("param", "link is not canonical") }
+    // Byteweise vergleichen: String == nutzt kanonische Äquivalenz (U+212A == "K").
+    guard Array(build(f).utf8) == bytes else { throw fail("param", "link is not canonical") }
+    // Nach validate() sollte das nie scheitern; falls Foundation den Aussteller dennoch
+    // ablehnt, ist das ein Fehler des Ausstellers.
     guard let issuerURL = URL(string: f.issuer) else { throw fail("issuer", "not a valid https URL") }
     return ClusterConfig(name: f.name, addr: f.addr, enrollAddr: f.enroll, issuer: issuerURL,
                          clientID: f.client, serverCADER: f.caDER)
@@ -91,7 +97,7 @@ public enum SetupLink {
     var i = 0
     while i < b.count {
       if b[i] == UInt8(ascii: "%") {
-        guard i + 2 < b.count + 0, let h = hex(b[i + 1]), let l = hex(b[i + 2]) else { return nil }
+        guard i + 2 < b.count, let h = hex(b[i + 1]), let l = hex(b[i + 2]) else { return nil }
         out.append(h << 4 | l)
         i += 3
       } else {
@@ -99,7 +105,8 @@ public enum SetupLink {
         i += 1
       }
     }
-    return String(validatingUTF8: out.map { CChar(bitPattern: $0) } + [0]).flatMap { $0.utf8.count == out.count ? $0 : nil }
+    // Eingebettetes NUL bleibt erhalten; die Feldprüfungen lehnen es ab (wie Go).
+    return String(validating: out, as: UTF8.self)
   }
 
   private static func hex(_ c: UInt8) -> UInt8? {
@@ -226,11 +233,15 @@ public enum SetupLink {
   }
 
   private static func validHost(_ host: String, bracketed: Bool) throws {
-    // Darwin-inet_pton nimmt Zonen ("%eth0") an; Go (Zone != "") und wir nicht.
-    if host.contains("%") { throw HostError(msg: "IPv6 zones are not allowed") }
+    // Nur Bytes prüfen (Character-Vergleiche gruppieren "%"+Combining-Mark). Darwin-inet_pton
+    // nimmt Zonen ("%eth0") an; Go (Zone != "") und wir nicht. Ein IP-Literal besteht nur
+    // aus [0-9A-Fa-f:.]; sonst ist es ein DNS-Name.
+    let hb = Array(host.utf8)
+    let ipChars = !hb.isEmpty && hb.allSatisfy { hex($0) != nil || $0 == UInt8(ascii: ":") || $0 == UInt8(ascii: ".") }
+    if !ipChars && (hb.contains(UInt8(ascii: "%")) || hb.contains(0)) { throw HostError(msg: "invalid host") }
     var a4 = in_addr(), a6 = in6_addr()
-    let isV4 = host.withCString { inet_pton(AF_INET, $0, &a4) } == 1
-    let isV6 = host.withCString { inet_pton(AF_INET6, $0, &a6) } == 1
+    let isV4 = ipChars && host.withCString { inet_pton(AF_INET, $0, &a4) } == 1
+    let isV6 = ipChars && host.withCString { inet_pton(AF_INET6, $0, &a6) } == 1
     if isV4 || isV6 {
       var mapped = false
       if isV6 {
@@ -263,7 +274,8 @@ public enum SetupLink {
 
   private static func validIssuer(_ s: String) throws {
     let https = "https://"
-    guard s.hasPrefix(https), !s.contains("?"), !s.contains("#") else {
+    let sb = Array(s.utf8)
+    guard sb.starts(with: https.utf8), !sb.contains(UInt8(ascii: "?")), !sb.contains(UInt8(ascii: "#")) else {
       throw HostError(msg: "must be an https URL without query or fragment")
     }
     let rest = Array(s.utf8.dropFirst(https.utf8.count))
