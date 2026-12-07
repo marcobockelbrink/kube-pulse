@@ -1,0 +1,30 @@
+# Werte für den Dev-Betrieb auf docker-lab (Talos in Docker), nur zusammen mit
+# hack/dev/docker-lab.sh. Keine Schlüssel: die Secrets legt das Skript aus der
+# Ausgabe von hack/dev-certs.sh an.
+tls:
+  secretName: kube-pulse-tls
+clientCA:
+  secretName: kube-pulse-client-ca
+enrollCA:
+  secretName: kube-pulse-enroll-ca
+oidcCA:
+  secretName: kube-pulse-oidc-ca
+
+issuers:
+  - name: keycloak
+    # Dev-Keycloak (hack/dev/keycloak) auf dem Mac; Pods erreichen
+    # host.docker.internal über das Docker-Gateway.
+    url: https://host.docker.internal:8443/realms/kube-pulse
+    audience: kube-pulse
+    groupsClaim: groups
+
+logLevel: debug
+pulseInterval: 10s
+
+# Achtung: docker-lab nutzt Flannel, das NetworkPolicy NICHT durchsetzt.
+# Die Policy wird trotzdem gerendert, damit sie mitgetestet wird.
+networkPolicy:
+  apiServerCIDRs: ["10.5.0.2/32"]   # kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes
+  apiServerPort: 6443
+  idpCIDRs: ["192.168.65.254/32"]   # host.docker.internal aus Pods
+  idpPorts: [8443]

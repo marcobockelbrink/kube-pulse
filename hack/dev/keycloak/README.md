@@ -20,3 +20,5 @@ Issuer: `https://host.docker.internal:8443/realms/kube-pulse`. Auf dem Mac dafü
 erreichen denselben Namen über das Docker-Gateway. Vertraut wird der Issuer über `~/kube-pulse-dev/server-ca.crt` (im Agenten per `--oidc-ca`).
 
 Stoppen: `docker compose down` (Realm wird beim nächsten Start neu importiert).
+
+Agent im Cluster gegen diesen Keycloak: `hack/dev/docker-lab.sh` (siehe `docs/deploy.md`).
