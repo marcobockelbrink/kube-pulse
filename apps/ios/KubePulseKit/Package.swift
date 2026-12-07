@@ -12,6 +12,8 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/grpc/grpc-swift-2.git", exact: "2.4.4"),
+    // Beim Anheben: AgentConnection prüft TLS 1.3 über onCreateTCPConnection, das im
+    // Channel-Initializer laufen muss; `swift test --filter tls12OnlyServerIsRejected` erneut ausführen.
     .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", exact: "2.13.3"),
     .package(url: "https://github.com/grpc/grpc-swift-protobuf.git", exact: "2.5.0"),
     .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1"),

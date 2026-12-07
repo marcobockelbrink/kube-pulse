@@ -1,4 +1,6 @@
 import Foundation
+import GRPCCore
+import Network
 import NIOCore
 import NIOPosix
 import NIOSSL
@@ -71,6 +73,7 @@ struct AgentConnectionTests {
 
     let result = await firstPulse(conn)
     #expect(throws: (any Error).self) { try result.get() }
+    #expect(tlsStatus(of: result) == errSSLBadCert, "Zertifikatsfehler im TLS-Handshake erwartet")
     #expect(agent.authorizations.with { $0 }.isEmpty, "Token darf an einen fremden Server nicht gehen")
   }
 
@@ -86,6 +89,7 @@ struct AgentConnectionTests {
 
     let result = await firstPulse(conn)
     #expect(throws: (any Error).self) { try result.get() }
+    #expect(tlsStatus(of: result) == errSSLBadCert, "Hostnamen-Fehler im TLS-Handshake erwartet")
     #expect(agent.authorizations.with { $0 }.isEmpty)
   }
 
@@ -125,6 +129,30 @@ struct AgentConnectionTests {
     try await Task.sleep(for: .milliseconds(100))
     #expect(probe.handshakes.with { $0 } == 1)
     #expect(probe.bytes.with { $0 } == 0)
+  }
+
+  @Test func ipv6AddressIsVerifiedAgainstIPSAN() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV6]), serverCA: serverCA, enrollCA: enrollCA,
+      host: .ipv6, watch: .sendThenHold([pulse(.green)]))
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testConfig(addr: "[::1]:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+    #expect(try await firstPulse(conn).get().status == .green)
+
+    // Gegenprobe: dasselbe Zertifikat ohne ::1 im SAN scheitert.
+    let other = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      host: .ipv6, watch: .sendThenHold([pulse(.green)]))
+    defer { Task { await other.stop() } }
+    let conn2 = AgentConnection(
+      config: testConfig(addr: "[::1]:\(other.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+    let result = await firstPulse(conn2)
+    #expect(tlsStatus(of: result) == errSSLBadCert)
+    #expect(other.authorizations.with { $0 }.isEmpty)
   }
 
   @Test func enrollSendsCSRAndBearerAndReturnsChain() async throws {
@@ -177,6 +205,17 @@ struct AgentConnectionTests {
   func endpointRejectsInvalid(addr: String) {
     #expect(throws: AgentConnectionError.invalidAddress) { try AgentEndpoint(addr) }
   }
+}
+
+/// OSStatus des TLS-Fehlers (Network.framework) in der Ursachenkette, sonst nil.
+func tlsStatus<T>(of result: Result<T, any Error>) -> OSStatus? {
+  guard case .failure(let error) = result else { return nil }
+  var next: (any Error)? = error
+  while let e = next {
+    if case .tls(let status)? = e as? NWError { return status }
+    next = (e as? RPCError)?.cause ?? (e as? RuntimeError)?.cause
+  }
+  return nil
 }
 
 /// Zählt abgeschlossene TLS-Handshakes und danach empfangene Klartext-Bytes.

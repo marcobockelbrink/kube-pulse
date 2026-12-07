@@ -81,9 +81,13 @@ public protocol DeviceEnroller: Sendable {
 /// Anmelden des Geräts und Laden der Identität je Cluster.
 ///
 /// Schlüssel `key.<clusterID>` (neu: `key.<clusterID>.pending`), Kette im
-/// Konto `chain.<clusterID>`. Aufrufe für denselben Cluster nacheinander
-/// ausführen (wie bei `DeviceKeyProvider`).
-public struct DeviceEnrollment: Sendable {
+/// Konto `chain.<clusterID>`.
+///
+/// `enrollDevice` und `identity(for:)` laufen je Cluster strikt nacheinander
+/// (auch über `await` hinweg), weil beide Schlüssel umbenennen bzw. löschen.
+/// Die App muss dafür **eine** Instanz für alle Aufrufer teilen (Watcher und
+/// Anmelde-Ablauf).
+public actor DeviceEnrollment {
   private let keys: any DeviceKeyProvider
   private let store: any TokenStorage
   private let now: @Sendable () -> Date
@@ -100,6 +104,27 @@ public struct DeviceEnrollment: Sendable {
     self.enroller = enroller
   }
 
+  /// Letzter eingereihter Vorgang je Cluster.
+  private var tails: [UUID: Task<Void, Never>] = [:]
+
+  /// Führt `op` aus, nachdem alle vorher für denselben Cluster eingereihten
+  /// Vorgänge fertig sind. Abbruch des Aufrufers bricht `op` ab.
+  private func serialized<T: Sendable>(
+    _ clusterID: UUID, _ op: @escaping @Sendable () async throws -> T
+  ) async throws -> T {
+    let previous = tails[clusterID]
+    let task = Task {
+      await previous?.value
+      return try await op()
+    }
+    tails[clusterID] = Task { _ = try? await task.value }
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
   public static func keyTag(_ clusterID: UUID) -> String { "key.\(clusterID.uuidString)" }
   public static func chainAccount(_ clusterID: UUID) -> String { "chain.\(clusterID.uuidString)" }
 
@@ -111,6 +136,16 @@ public struct DeviceEnrollment: Sendable {
   /// - Returns: Ablaufdatum des Gerätezertifikats.
   @discardableResult
   public func enrollDevice(config: ClusterConfig, accessToken: String) async throws -> Date {
+    let keys = keys, store = store, enroller = enroller
+    return try await serialized(config.id) {
+      try await Self.enroll(config: config, accessToken: accessToken, keys: keys, store: store, enroller: enroller)
+    }
+  }
+
+  private static func enroll(
+    config: ClusterConfig, accessToken: String, keys: any DeviceKeyProvider, store: any TokenStorage,
+    enroller: @Sendable (ClusterConfig) -> any DeviceEnroller
+  ) async throws -> Date {
     let tag = Self.keyTag(config.id)
     let pending = tag + ".pending"
     try keys.deleteKey(tag: pending)
@@ -126,7 +161,16 @@ public struct DeviceEnrollment: Sendable {
       try? keys.deleteKey(tag: pending)
       throw error
     }
-    try keys.promoteKey(from: pending, to: tag)
+    do {
+      try keys.promoteKey(from: pending, to: tag)
+    } catch SecureStorageError.keyNotFound {
+      // Schon befördert (z. B. von einer früheren Reparatur): gelungen, wenn
+      // der Schlüssel unter dem endgültigen Tag zum neuen Blatt passt.
+      let leafKey = DeviceIdentity.publicKeyBytes(of: key)
+      guard try keys.keys(tag: tag).contains(where: { DeviceIdentity.publicKeyBytes(of: $0) == leafKey }) else {
+        throw SecureStorageError.keyNotFound
+      }
+    }
     return result.notAfter
   }
 
@@ -135,6 +179,15 @@ public struct DeviceEnrollment: Sendable {
   /// abgebrochenen `promoteKey` zwei Schlüssel unter dem Tag, werden die nicht
   /// passenden gelöscht; passt nur der `.pending`-Schlüssel, wird er befördert.
   public func identity(for clusterID: UUID) async throws -> DeviceIdentity {
+    let keys = keys, store = store, now = now
+    return try await serialized(clusterID) {
+      try await Self.loadIdentity(clusterID, keys: keys, store: store, now: now)
+    }
+  }
+
+  private static func loadIdentity(
+    _ clusterID: UUID, keys: any DeviceKeyProvider, store: any TokenStorage, now: @Sendable () -> Date
+  ) async throws -> DeviceIdentity {
     guard let data = try await store.load(account: Self.chainAccount(clusterID)) else {
       throw DeviceIdentityError.notEnrolled
     }

@@ -11,6 +11,8 @@ final class FakeKeys: DeviceKeyProvider, @unchecked Sendable {
   private var store: [String: [SecKey]] = [:]
   private(set) var log: [String] = []
   var failCreate = false
+  /// Läuft vor jedem promoteKey (z. B. um einen fremden Aufrufer zu simulieren).
+  var onPromote: (@Sendable () throws -> Void)?
 
   private func locked<R>(_ f: () throws -> R) rethrows -> R { lock.lock(); defer { lock.unlock() }; return try f() }
   func record(_ s: String) { locked { log.append(s) } }
@@ -35,6 +37,7 @@ final class FakeKeys: DeviceKeyProvider, @unchecked Sendable {
   }
   func promoteKey(from pendingTag: String, to tag: String) throws {
     record("promoteKey(\(pendingTag) -> \(tag))")
+    if let hook = locked({ onPromote }) { locked { onPromote = nil }; try hook() }
     try locked {
       guard let p = store[pendingTag], p.count == 1 else { throw SecureStorageError.keyNotFound }
       store[tag] = p
@@ -63,6 +66,45 @@ actor LoggingStorage: TokenStorage {
   func delete(account: String) { items[account] = nil }
 }
 
+/// Schranke: `pass()` wartet, bis `release()` gerufen wurde.
+actor Gate {
+  private var open = false
+  private(set) var entered = false
+  private var waiter: CheckedContinuation<Void, Never>?
+  func pass() async {
+    entered = true
+    if open { return }
+    await withCheckedContinuation { waiter = $0 }
+  }
+  func release() {
+    open = true
+    waiter?.resume()
+    waiter = nil
+  }
+  func waitUntilEntered() async {
+    while !entered { try? await Task.sleep(for: .milliseconds(5)) }
+  }
+}
+
+/// Speicher mit Schranken: `load` liest den Wert **vor** dem Warten (veralteter
+/// Stand wie bei einer echten Unterbrechung), `save` schreibt und wartet danach.
+actor GatedStorage: TokenStorage {
+  private(set) var items: [String: Data] = [:]
+  var loadGate: Gate?
+  var saveGate: Gate?
+  func setGates(load: Gate?, save: Gate?) { loadGate = load; saveGate = save }
+  func save(_ data: Data, account: String) async {
+    items[account] = data
+    if let g = saveGate { saveGate = nil; await g.pass() }
+  }
+  func load(account: String) async -> Data? {
+    let v = items[account]
+    if let g = loadGate { loadGate = nil; await g.pass() }
+    return v
+  }
+  func delete(account: String) { items[account] = nil }
+}
+
 /// Enrollment-Gegenstelle: signiert die CSR mit der Test-CA.
 struct FakeEnroller: DeviceEnroller {
   let ca: TestCA
@@ -80,7 +122,7 @@ struct FakeEnroller: DeviceEnroller {
   }
 }
 
-@Suite struct DeviceEnrollmentTests {
+@Suite(.timeLimit(.minutes(1))) struct DeviceEnrollmentTests {
   let ca: TestCA
   let config: ClusterConfig
   let keys = FakeKeys()
@@ -149,6 +191,69 @@ struct FakeEnroller: DeviceEnroller {
     }
     #expect(keys.log.last == "deleteKey(\(pending))")
     #expect(!keys.log.contains { $0.hasPrefix("promoteKey") })
+  }
+
+  // MARK: Nebenläufigkeit identity(for:) / enrollDevice
+
+  /// Der eine Schlüssel unter dem Tag gehört zum Blatt der gespeicherten Kette.
+  private func assertSingleMatchingKey(_ store: GatedStorage) async throws {
+    let all = keys.all(tag)
+    #expect(all.count == 1)
+    #expect(keys.all(pending).isEmpty)
+    let data = try #require(await store.items[account])
+    let chain = try StoredChain.decode(data)
+    let leaf = try #require(SecCertificateCreateWithData(nil, chain.chainDER[0] as CFData))
+    #expect(DeviceIdentity.publicKeyBytes(of: leaf) == all.first.flatMap(publicBytes))
+  }
+
+  @Test func identityDuringEnrollmentKeepsNewKey() async throws {
+    // identity(for:) hat die alte Kette gelesen und hängt; währenddessen läuft enrollDevice.
+    let store = GatedStorage()
+    let e = DeviceEnrollment(keys: keys, store: store, enroller: { [ca, keys] _ in FakeEnroller(ca: ca, keys: keys) })
+    try await e.enrollDevice(config: config, accessToken: "t")
+    let gate = Gate()
+    await store.setGates(load: gate, save: nil)
+
+    let identity = Task { try await e.identity(for: config.id) }
+    await gate.waitUntilEntered()
+    let enroll = Task { try await e.enrollDevice(config: config, accessToken: "t") }
+    try await Task.sleep(for: .milliseconds(100))
+    await gate.release()
+
+    _ = try await identity.value
+    _ = try await enroll.value
+    try await assertSingleMatchingKey(store)
+    _ = try await e.identity(for: config.id)
+  }
+
+  @Test func enrollmentDuringIdentityDoesNotFailOrLoseKey() async throws {
+    // enrollDevice hat die neue Kette gespeichert und hängt vor promoteKey;
+    // währenddessen läuft identity(for:).
+    let store = GatedStorage()
+    let e = DeviceEnrollment(keys: keys, store: store, enroller: { [ca, keys] _ in FakeEnroller(ca: ca, keys: keys) })
+    try await e.enrollDevice(config: config, accessToken: "t")
+    let gate = Gate()
+    await store.setGates(load: nil, save: gate)
+
+    let enroll = Task { try await e.enrollDevice(config: config, accessToken: "t") }
+    await gate.waitUntilEntered()
+    let identity = Task { try await e.identity(for: config.id) }
+    try await Task.sleep(for: .milliseconds(100))
+    await gate.release()
+
+    _ = try await enroll.value
+    _ = try await identity.value
+    try await assertSingleMatchingKey(store)
+  }
+
+  @Test func promoteDoneByOtherCallerCountsAsSuccess() async throws {
+    // Hat schon jemand anderes befördert, meldet promoteKey keyNotFound; passt der
+    // Schlüssel unter dem endgültigen Tag zur Kette, ist die Anmeldung gelungen.
+    let keys = self.keys, pending = self.pending, tag = self.tag
+    keys.onPromote = { try keys.promoteKey(from: pending, to: tag) }
+    try await enrollment(FakeEnroller(ca: ca, keys: keys)).enrollDevice(config: config, accessToken: "t")
+    #expect(keys.all(tag).count == 1)
+    _ = try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
   }
 
   // MARK: identity(for:)

@@ -115,13 +115,20 @@ enum WatchScript: Sendable {
   case sendThenHold([Kubepulse_V1_Pulse])
   /// Sendet die Pulse und beendet den Stream normal.
   case sendThenEnd([Kubepulse_V1_Pulse])
+  /// Lehnt jeden Aufruf mit dem Statuscode ab.
+  case reject(RPCError.Code)
+  /// Nur mit `authorization: Bearer <token>` Pulse (und offen halten), sonst `unauthenticated`.
+  case requireToken(String, [Kubepulse_V1_Pulse])
 }
+
+enum TestHost: Sendable { case ipv4, ipv6 }
 
 /// In-Prozess-Agent: gRPC über NIO-POSIX mit TLS (Server-CA) und Pflicht-
 /// Client-Zertifikat (Enrollment-CA), nur auf 127.0.0.1.
 final class TestAgent: Sendable {
   let port: Int
-  /// Empfangene `authorization`-Header (WatchPulse und EnrollDevice).
+  /// Empfangene `authorization`-Header, ein Eintrag je angekommenem Aufruf
+  /// (WatchPulse und EnrollDevice); leer = kein Aufruf hat den Server erreicht.
   let authorizations = Locked<[String]>([])
   private let serveTask: Task<Void, Never>
   private let server: GRPCServer<HTTP2ServerTransport.Posix>
@@ -131,7 +138,7 @@ final class TestAgent: Sendable {
   ///   - port: 0 = freier Port; sonst derselbe Port wie vorher (Neustart).
   init(
     serverCert: (certDER: Data, keyPEM: String), serverCA: TestCA, enrollCA: TestCA,
-    requireClientCert: Bool = true, port: Int = 0, watch: WatchScript = .sendThenHold([])
+    requireClientCert: Bool = true, host: TestHost = .ipv4, port: Int = 0, watch: WatchScript = .sendThenHold([])
   ) async throws {
     let auths = authorizations
     let chain: [TLSConfig.CertificateSource] = [.bytes(Array(serverCert.certDER), format: .der)]
@@ -145,13 +152,15 @@ final class TestAgent: Sendable {
     } else {
       security = .tls(certificateChain: chain, privateKey: key)
     }
-    let transport = HTTP2ServerTransport.Posix(
-      address: .ipv4(host: "127.0.0.1", port: port), transportSecurity: security)
+    let address: GRPCNIOTransportCore.SocketAddress =
+      host == .ipv4 ? .ipv4(host: "127.0.0.1", port: port) : .ipv6(host: "::1", port: port)
+    let transport = HTTP2ServerTransport.Posix(address: address, transportSecurity: security)
     server = GRPCServer(transport: transport, services: [AgentService(script: watch, enrollCA: enrollCA, authorizations: auths)])
     let server = server
     serveTask = Task { try? await server.serve() }
-    guard let addr = try await server.listeningAddress?.ipv4 else { throw RPCError(code: .internalError, message: "no address") }
-    self.port = addr.port
+    let listening = try await server.listeningAddress
+    guard let p = listening?.ipv4?.port ?? listening?.ipv6?.port else { throw RPCError(code: .internalError, message: "no address") }
+    self.port = p
   }
 
   /// Harter Stopp: schließt alle Verbindungen, auch offene Streams.
@@ -182,6 +191,12 @@ private struct AgentService: RegistrableRPCService {
           while !Task.isCancelled { try await Task.sleep(for: .seconds(3600)) }
         case .sendThenEnd(let pulses):
           for p in pulses { try await writer.write(p) }
+        case .reject(let code):
+          throw RPCError(code: code, message: "rejected by test agent")
+        case .requireToken(let token, let pulses):
+          guard auth == "Bearer \(token)" else { throw RPCError(code: .unauthenticated, message: "token rejected") }
+          for p in pulses { try await writer.write(p) }
+          while !Task.isCancelled { try await Task.sleep(for: .seconds(3600)) }
         }
         return [:]
       }
@@ -229,3 +244,4 @@ func testConfig(addr: String, enrollAddr: String? = nil, serverCA: TestCA) -> Cl
 }
 
 let loopbackV4: [UInt8] = [127, 0, 0, 1]
+let loopbackV6: [UInt8] = Array(repeating: 0, count: 15) + [1]

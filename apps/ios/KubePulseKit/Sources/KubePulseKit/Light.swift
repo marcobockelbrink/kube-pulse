@@ -14,6 +14,8 @@ public enum ClusterState: Sendable {
   case noConnection
   case loginRequired
   case deviceExpired
+  /// Der Agent lehnt den Zugriff ab (RBAC: keine Berechtigung).
+  case notAuthorized
 }
 
 /// Obergrenze für das vom Agenten gemeldete Intervall; schützt davor, dass ein
@@ -43,7 +45,7 @@ public func light(of state: ClusterState, now: Date) -> Light {
     case .red: return .red
     default: return .grey
     }
-  case .noConnection, .loginRequired, .deviceExpired:
+  case .noConnection, .loginRequired, .deviceExpired, .notAuthorized:
     return .grey
   }
 }

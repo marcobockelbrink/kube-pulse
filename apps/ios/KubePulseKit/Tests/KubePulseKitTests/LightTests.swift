@@ -34,6 +34,7 @@ private func pulse(_ status: Kubepulse_V1_Status, interval: Int32 = 30, timestam
     #expect(light(of: .noConnection, now: now) == .grey)
     #expect(light(of: .loginRequired, now: now) == .grey)
     #expect(light(of: .deviceExpired, now: now) == .grey)
+    #expect(light(of: .notAuthorized, now: now) == .grey)
   }
 
   @Test func staleLiveIsGrey() {

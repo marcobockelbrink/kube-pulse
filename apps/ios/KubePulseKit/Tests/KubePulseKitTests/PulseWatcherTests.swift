@@ -45,7 +45,7 @@ struct PulseWatcherTests {
 
     let watcher = PulseWatcher(
       connect: { AgentConnection(config: config, device: identity) },
-      accessToken: { "tok" }, backoff: Self.fast)
+      accessToken: { _ in "tok" }, backoff: Self.fast)
     let states = await watcher.states()
     await watcher.start()
 
@@ -81,7 +81,7 @@ struct PulseWatcherTests {
     let tokens = Locked(0)
     let watcher = PulseWatcher(
       connect: { AgentConnection(config: config, device: identity) },
-      accessToken: { tokens.with { $0 += 1; return "tok-\($0)" } }, backoff: Self.fast)
+      accessToken: { _ in tokens.with { $0 += 1; return "tok-\($0)" } }, backoff: Self.fast)
     let states = await watcher.states()
     await watcher.start()
 
@@ -108,7 +108,7 @@ struct PulseWatcherTests {
     let config = testConfig(addr: "127.0.0.1:1", serverCA: serverCA)
     let watcher = PulseWatcher(
       connect: { connects.with { $0 += 1 }; return AgentConnection(config: config, identity: nil) },
-      accessToken: { tokenCalls.with { $0 += 1 }; throw OIDCError.loginRequired },
+      accessToken: { _ in tokenCalls.with { $0 += 1 }; throw OIDCError.loginRequired },
       backoff: Self.fast)
     await watcher.start()
     let s = await waitFor(watcher) { if case .loginRequired = $0 { true } else { false } }
@@ -128,7 +128,7 @@ struct PulseWatcherTests {
     let attempts = Locked(0)
     let watcher = PulseWatcher(
       connect: { attempts.with { $0 += 1 }; throw DeviceIdentityError.reEnrollNeeded },
-      accessToken: { "tok" }, backoff: Self.fast)
+      accessToken: { _ in "tok" }, backoff: Self.fast)
     await watcher.start()
     let s = await waitFor(watcher) { if case .deviceExpired = $0 { true } else { false } }
     #expect(s != nil)
@@ -148,7 +148,7 @@ struct PulseWatcherTests {
     let config = testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA)
     let watcher = PulseWatcher(
       connect: { AgentConnection(config: config, device: identity) },
-      accessToken: { "tok" }, backoff: Backoff(initial: .seconds(10), maximum: .seconds(10), jitter: 0),
+      accessToken: { _ in "tok" }, backoff: Backoff(initial: .seconds(10), maximum: .seconds(10), jitter: 0),
       stallTimeout: { _ in .milliseconds(500) })
     let states = await watcher.states()
     await watcher.start()
@@ -170,12 +170,119 @@ struct PulseWatcherTests {
       watch: .sendThenHold([pulse(.green)]))
     let config = testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA)
     let watcher = PulseWatcher(
-      connect: { AgentConnection(config: config, device: identity) }, accessToken: { "tok" }, backoff: Self.fast)
+      connect: { AgentConnection(config: config, device: identity) }, accessToken: { _ in "tok" }, backoff: Self.fast)
     await watcher.start()
     #expect(await waitFor(watcher) { isLive($0) } != nil)
     await watcher.stop()
     #expect(isNoConnection(await watcher.state))
     await agent.stop()
+  }
+
+  // MARK: Ablehnung durch den Agenten
+
+  @Test func unauthenticatedForcesOneRefreshThenLive() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let identity = try makeDeviceIdentity(key: device.key, chain: device.chain)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      watch: .requireToken("fresh", [pulse(.green)]))
+    let config = testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA)
+    let forced = Locked<[Bool]>([])
+    let watcher = PulseWatcher(
+      connect: { AgentConnection(config: config, device: identity) },
+      accessToken: { force in forced.with { $0.append(force) }; return force ? "fresh" : "stale" },
+      backoff: Backoff(initial: .seconds(10), maximum: .seconds(10), jitter: 0))  // Neuversuch ohne Backoff
+    await watcher.start()
+    let s = await waitFor(watcher, timeout: .seconds(5)) { if case .live = $0 { true } else { false } }
+    #expect(s != nil)
+    #expect(forced.with { $0 } == [false, true])
+    await watcher.stop()
+    await agent.stop()
+  }
+
+  @Test func unauthenticatedAfterRefreshMeansLoginRequired() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let identity = try makeDeviceIdentity(key: device.key, chain: device.chain)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      watch: .reject(.unauthenticated))
+    let config = testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA)
+    let forced = Locked<[Bool]>([])
+    let watcher = PulseWatcher(
+      connect: { AgentConnection(config: config, device: identity) },
+      accessToken: { force in forced.with { $0.append(force) }; return "tok" }, backoff: Self.fast)
+    await watcher.start()
+    let s = await waitFor(watcher) { if case .loginRequired = $0 { true } else { false } }
+    #expect(s != nil)
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(forced.with { $0 } == [false, true], "genau eine erzwungene Erneuerung, dann keine Versuche mehr")
+    #expect(agent.authorizations.with { $0.count } == 2)
+    await watcher.stop()
+    await agent.stop()
+  }
+
+  @Test func permissionDeniedMeansNotAuthorizedAndStops() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let identity = try makeDeviceIdentity(key: device.key, chain: device.chain)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      watch: .reject(.permissionDenied))
+    let config = testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA)
+    let watcher = PulseWatcher(
+      connect: { AgentConnection(config: config, device: identity) }, accessToken: { _ in "tok" }, backoff: Self.fast)
+    await watcher.start()
+    let s = await waitFor(watcher) { if case .notAuthorized = $0 { true } else { false } }
+    #expect(s != nil)
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(agent.authorizations.with { $0.count } == 1, "keine Neuversuche nach permissionDenied")
+    #expect(light(of: await watcher.state, now: Date()) == .grey)
+    await watcher.stop()
+    await agent.stop()
+  }
+
+  @Test func rejectedClientCertificateStaysNoConnectionWithRetries() async throws {
+    // Gerätezertifikat einer fremden Enrollment-CA: der Agent lehnt den Handshake ab.
+    let foreignEnroll = try TestCA(name: "foreign enrollment CA")
+    let device = try testDevice(enrollCA: foreignEnroll)
+    let identity = try makeDeviceIdentity(key: device.key, chain: device.chain)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      watch: .sendThenHold([pulse(.green)]))
+    let config = testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA)
+    let connects = Locked(0)
+    let watcher = PulseWatcher(
+      connect: { connects.with { $0 += 1 }; return AgentConnection(config: config, device: identity) },
+      accessToken: { _ in "tok" }, backoff: Self.fast)
+    await watcher.start()
+    try await Task.sleep(for: .milliseconds(800))
+    #expect(connects.with { $0 } >= 2, "Handshake-Ablehnung wird mit Backoff wiederholt")
+    if case .noConnection = await watcher.state {} else { Issue.record("Zustand muss .noConnection sein") }
+    #expect(agent.authorizations.with { $0 }.isEmpty)
+    await watcher.stop()
+    await agent.stop()
+  }
+
+  // MARK: Zustands-Streams
+
+  @Test func stateStreamEndsAfterStop() async throws {
+    let watcher = PulseWatcher(
+      connect: { throw AgentConnectionError.streamEnded }, accessToken: { _ in "tok" }, backoff: Self.fast)
+    let states = await watcher.states()
+    await watcher.start()
+    let consumer = Task { var n = 0; for await _ in states { n += 1 }; return n }
+    try await Task.sleep(for: .milliseconds(100))
+    await watcher.stop()
+    // Endet die Schleife nicht von selbst, bricht der Wächter sie nach 3 s ab
+    // (sonst hinge der Test); `ended` unterscheidet beide Fälle.
+    let ended = Locked(true)
+    let watchdog = Task {
+      try await Task.sleep(for: .seconds(3))
+      ended.with { $0 = false }
+      consumer.cancel()
+    }
+    _ = await consumer.value
+    watchdog.cancel()
+    #expect(ended.with { $0 }, "Schleife über states() endet nach stop()")
   }
 
   // MARK: Backoff
@@ -186,6 +293,15 @@ struct PulseWatcherTests {
     #expect(b.maximum == .seconds(30))
     let base = (0..<8).map { b.delay(attempt: $0, random: 0.5) }  // random 0.5 = ohne Streuung
     #expect(base == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30), .seconds(30)])
+  }
+
+  @Test func backoffJitterIsClampedSoDelayNeverReachesZero() {
+    let b = Backoff(initial: .seconds(1), maximum: .seconds(30), jitter: 1)
+    #expect(b.jitter == 0.5)
+    #expect(b.delay(attempt: 0, random: 0) == .milliseconds(500))
+    // An der Obergrenze streut der Wert nur nach unten.
+    #expect(b.delay(attempt: 10, random: 0) == .seconds(15))
+    #expect(b.delay(attempt: 10, random: 1) == .seconds(30))
   }
 
   @Test func backoffJitterStaysWithinBoundsAndCap() {

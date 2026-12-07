@@ -102,6 +102,25 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
     #expect(try await stored(storage)?.refreshToken == "r2")
   }
 
+  @Test func forceRefreshRenewsValidToken() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 3600), issuer: testIssuer)
+    #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a2")
+    #expect(try await m.accessToken(issuer: testIssuer) == "a2", "danach gilt das neue Token ohne Netz")
+    #expect(idp.stub.requests(to: tokenPath).count == 1)
+  }
+
+  @Test func parallelForcedRefreshesShareOneRequest() async throws {
+    let idp = RotatingIdP(delay: .milliseconds(300))
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 3600), issuer: testIssuer)
+    async let x = m.accessToken(issuer: testIssuer, forceRefresh: true)
+    async let y = m.accessToken(issuer: testIssuer, forceRefresh: true)
+    #expect(try await [x, y] == ["a2", "a2"])
+    #expect(idp.stub.requests(to: tokenPath).count == 1)
+  }
+
   @Test func manyParallelCallsTriggerExactlyOneRefresh() async throws {
     let idp = RotatingIdP(delay: .milliseconds(300))
     let m = manager(idp.stub, storage: storage, clock: clock)

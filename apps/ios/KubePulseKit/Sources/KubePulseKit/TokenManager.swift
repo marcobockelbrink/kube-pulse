@@ -61,9 +61,11 @@ public actor TokenManager {
   static func account(_ issuer: URL) -> String { "token." + issuer.absoluteString }
 
   /// Gültiges Access-Token (noch mindestens 60 s), sonst wird erneuert.
+  /// `forceRefresh` erneuert auch ein noch gültiges Token (z. B. wenn der Agent
+  /// es abgelehnt hat); auch dann höchstens eine Erneuerung je Issuer gleichzeitig.
   /// - Throws: `OIDCError.loginRequired`, wenn keine Sitzung (mehr) besteht;
   ///   bei Netzfehlern `OIDCError.network` (Tokens bleiben, später erneut versuchen).
-  public func accessToken(issuer: URL) async throws -> String {
+  public func accessToken(issuer: URL, forceRefresh: Bool = false) async throws -> String {
     let key = Self.account(issuer)
     guard !isLoggingOut(key) else { throw OIDCError.loginRequired }
     if let running = inFlight[key] { return try await running.value.accessToken }
@@ -72,7 +74,7 @@ public actor TokenManager {
     // Während `load` kann eine Abmeldung begonnen oder ein anderer Aufrufer
     // die Erneuerung gestartet haben.
     guard !isLoggingOut(key), let stored else { throw OIDCError.loginRequired }
-    if stored.expiresAt.timeIntervalSince(now()) > Self.refreshMargin { return stored.accessToken }
+    if !forceRefresh, stored.expiresAt.timeIntervalSince(now()) > Self.refreshMargin { return stored.accessToken }
 
     if let running = inFlight[key] { return try await running.value.accessToken }
     guard let refreshToken = stored.refreshToken else { throw OIDCError.loginRequired }

@@ -60,6 +60,9 @@ struct AgentEndpoint: Equatable, Sendable {
     self.port = p
   }
 
+  /// Host für SNI/Hostnamen-Prüfung: IPv6-Literale in Klammern.
+  var authority: String { kind == .ipv6 ? "[\(host)]" : host }
+
   var target: any ResolvableTarget {
     switch kind {
     case .ipv4: .ipv4(address: host, port: port)
@@ -181,8 +184,10 @@ public struct AgentConnection: PulseSource, DeviceEnroller, Sendable {
       target: endpoint.target,
       transportSecurity: security,
       config: .defaults { c in
-        // SNI und Hostnamen-Prüfung gegen den Host aus der Adresse.
-        c.http2.authority = endpoint.host
+        // SNI und Hostnamen-Prüfung gegen den Host aus der Adresse. IPv6 in
+        // Klammern (wie im :authority-Header); ohne erkennt Network.framework
+        // das IP-SAN nicht (Test ipv6AddressIsVerifiedAgainstIPSAN).
+        c.http2.authority = endpoint.authority
         c.channelDebuggingCallbacks.onCreateTCPConnection = { channel in
           channel.eventLoop.makeCompletedFuture {
             try channel.pipeline.syncOperations.addHandler(RequireTLS13Handler(), position: .first)
@@ -199,7 +204,13 @@ extension DeviceIdentity {
   }
 }
 
-/// Lässt die Verbindung erst weiter, wenn TLS 1.3 ausgehandelt ist. grpc-swift
+/// Lässt die Verbindung erst weiter, wenn TLS 1.3 ausgehandelt ist.
+///
+/// Verlässt sich darauf, dass grpc-swift-nio-transport
+/// `channelDebuggingCallbacks.onCreateTCPConnection` im Channel-Initializer
+/// aufruft, also bevor die Verbindung aktiv wird (Stand 2.13.3). Beim Anheben
+/// der Version `swift test --filter tls12OnlyServerIsRejected` erneut laufen
+/// lassen; scheitert er, ist die TLS-1.3-Pflicht weg. grpc-swift
 /// bietet keine Mindestversion an; Network.framework meldet die Verbindung erst
 /// nach dem Handshake als aktiv. Steht vorn in der Pipeline: ohne TLS 1.3 sieht
 /// HTTP/2 nie `channelActive`, es geht also kein Byte (und kein Token) hinaus.
