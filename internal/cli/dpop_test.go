@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -340,5 +341,101 @@ func TestStoreRefusesExposedKey(t *testing.T) {
 	}
 	if _, err := st.Key(); err == nil || !strings.Contains(err.Error(), "0600") {
 		t.Fatalf("exposed key must be refused with a chmod hint, got %v", err)
+	}
+}
+
+// loggedIn stores a fresh DPoP session for p in st.
+func loggedIn(ctx context.Context, t *testing.T, p *authtest.Provider, st *Store) {
+	t.Helper()
+	key, err := st.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Fresh: true, Key: key, HTTPClient: p.Client(), OpenBrowser: browserFor(p)}
+	tok, err := Login(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveSession(NewSession(cfg, tok)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Verhalten: enroll --issuer X mit gespeicherter Sitzung für Y schickt nie
+// Ys Token los, sondern meldet sich frisch bei X an.
+func TestEnrollNeverUsesTokenOfOtherIssuer(t *testing.T) {
+	y, x := authtest.NewProvider(t), authtest.NewProvider(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st := &Store{Dir: t.TempDir()}
+	loggedIn(ctx, t, y, st) // fresh enough for enrollment
+	yRequests := y.TokenRequests()
+
+	tok, err := FreshAccessToken(ctx, st, LoginConfig{Issuer: x.URL(), ClientID: "kube-pulse", HTTPClient: x.Client(), OpenBrowser: browserFor(x)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iss := claims(t, tok)["iss"]; iss != x.URL() {
+		t.Fatalf("token for the enroll endpoint must come from X, got iss %v", iss)
+	}
+	if x.LastAuthorizeQuery().Get("prompt") != "login" {
+		t.Error("a fresh login at X is expected")
+	}
+	if y.TokenRequests() != yRequests {
+		t.Error("Y must not be contacted for a token")
+	}
+	if s, _ := st.LoadSession(); !sameIssuer(s.Issuer, x.URL()) {
+		t.Errorf("session must now be for X, got %s", s.Issuer)
+	}
+}
+
+// Verhalten: get/watch mit --issuer, das nicht zur Sitzung passt, schlägt
+// mit klarer Meldung fehl, statt das Token zu senden oder zu erneuern.
+func TestCurrentTokenRefusesOtherIssuer(t *testing.T) {
+	y := authtest.NewProvider(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st := &Store{Dir: t.TempDir()}
+	loggedIn(ctx, t, y, st)
+	if _, err := CurrentTokenFor(ctx, st, y.Client(), "https://other.example/realms/x", nil); err == nil || !strings.Contains(err.Error(), "issuer") {
+		t.Fatalf("issuer mismatch must fail clearly, got %v", err)
+	}
+	if _, err := CurrentTokenFor(ctx, st, y.Client(), y.URL()+"/", nil); err != nil {
+		t.Fatalf("matching issuer (trailing slash) must work: %v", err)
+	}
+}
+
+// Verhalten: Jede Nutzung eines ungebundenen Tokens (gespeichertes Opt-in)
+// wird mit einer Zeile auf stderr angezeigt.
+func TestCurrentTokenWarnsOnUnbound(t *testing.T) {
+	p := authtest.NewProvider(t)
+	p.SetTokenType("Bearer")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st := &Store{Dir: t.TempDir()}
+	key, _ := st.Key()
+	cfg := LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Key: key, AllowUnbound: true, Warnings: io.Discard, HTTPClient: p.Client(), OpenBrowser: browserFor(p)}
+	tok, err := Login(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SaveSession(NewSession(cfg, tok))
+	host := strings.TrimPrefix(p.URL(), "https://")
+	for i := 0; i < 2; i++ {
+		var warn strings.Builder
+		if _, err := CurrentTokenFor(ctx, st, p.Client(), "", &warn); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(warn.String(), "using an unbound token for "+host) || strings.Count(warn.String(), "\n") != 1 {
+			t.Errorf("use %d: want one warning line naming %s, got %q", i, host, warn.String())
+		}
+	}
+	// a bound session stays quiet
+	st2 := &Store{Dir: t.TempDir()}
+	p2 := authtest.NewProvider(t)
+	loggedIn(ctx, t, p2, st2)
+	var warn strings.Builder
+	if _, err := CurrentTokenFor(ctx, st2, p2.Client(), "", &warn); err != nil || warn.Len() != 0 {
+		t.Errorf("bound token: err %v, warning %q", err, warn.String())
 	}
 }

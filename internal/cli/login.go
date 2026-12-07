@@ -173,11 +173,7 @@ func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
 			if !cfg.AllowUnbound {
 				return nil, fmt.Errorf("%w; for an issuer with dpop: optional use --allow-unbound-token", err)
 			}
-			w := cfg.Warnings
-			if w == nil {
-				w = os.Stderr
-			}
-			_, _ = fmt.Fprintln(w, unboundWarning)
+			_, _ = fmt.Fprintln(warnTo(cfg.Warnings), unboundWarning)
 		}
 		return tok, nil
 	}
@@ -193,13 +189,25 @@ func checkAuthURL(u string) error {
 	return nil
 }
 
-// CurrentToken returns a valid access token of the stored session,
-// refreshing (and persisting) it if needed; the refresh carries a DPoP proof
-// with the store's device key.
+// CurrentToken returns a valid access token of the stored session (any
+// issuer); see CurrentTokenFor.
 func CurrentToken(ctx context.Context, st *Store, client *http.Client) (*oauth2.Token, error) {
+	return CurrentTokenFor(ctx, st, client, "", nil)
+}
+
+// CurrentTokenFor returns a valid access token of the stored session,
+// refreshing (and persisting) it if needed; the refresh carries a DPoP proof
+// with the store's device key. If issuer is set and the session belongs to a
+// different issuer, it fails without using or refreshing the token, so a
+// token never reaches an agent of another issuer. Each use of an unbound
+// token (stored opt-in) is reported on warnings (nil = stderr).
+func CurrentTokenFor(ctx context.Context, st *Store, client *http.Client, issuer string, warnings io.Writer) (*oauth2.Token, error) {
 	s, err := st.LoadSession()
 	if err != nil {
 		return nil, fmt.Errorf("not logged in (kubepulse login): %w", err)
+	}
+	if issuer != "" && !sameIssuer(issuer, s.Issuer) {
+		return nil, fmt.Errorf("stored login is for issuer %s, not %s: refusing to send its token (kubepulse login --issuer %s)", s.Issuer, issuer, issuer)
 	}
 	key, err := st.Key()
 	if err != nil {
@@ -226,6 +234,9 @@ func CurrentToken(ctx context.Context, st *Store, client *http.Client) (*oauth2.
 		if err := st.SaveSession(s); err != nil {
 			return nil, err
 		}
+	}
+	if !isDPoP(tok) {
+		_, _ = fmt.Fprintf(warnTo(warnings), "WARNUNG / WARNING: using an unbound token for %s (not bound to this device key)\n", issuerHost(s.Issuer))
 	}
 	return tok, nil
 }
@@ -261,3 +272,33 @@ func NewSession(cfg LoginConfig, tok *oauth2.Token) Session {
 
 // unboundWarning is printed when an unbound token is accepted.
 const unboundWarning = "WARNUNG / WARNING: token is NOT bound to this device key – a leaked token can be replayed; only for issuers configured dpop: optional"
+
+// sameIssuer compares issuer URLs exactly after normalization: scheme and
+// host case-insensitive, a trailing slash of the path ignored.
+func sameIssuer(a, b string) bool {
+	norm := func(s string) string {
+		u, err := url.Parse(s)
+		if err != nil {
+			return s
+		}
+		u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+		u.Path = strings.TrimSuffix(u.Path, "/")
+		u.RawPath = ""
+		return u.String()
+	}
+	return norm(a) == norm(b)
+}
+
+func warnTo(w io.Writer) io.Writer {
+	if w == nil {
+		return os.Stderr
+	}
+	return w
+}
+
+func issuerHost(issuer string) string {
+	if u, err := url.Parse(issuer); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return issuer
+}

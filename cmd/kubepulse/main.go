@@ -54,7 +54,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return err
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	issuer := fs.String("issuer", "", "OIDC issuer URL (login)")
+	issuer := fs.String("issuer", "", "OIDC issuer URL (login, enroll; get/watch: must match the stored login)")
 	clientID := fs.String("client-id", "kube-pulse", "OIDC client ID (login)")
 	fresh := fs.Bool("fresh", false, "force a new authentication at the IdP (login)")
 	allowUnbound := fs.Bool("allow-unbound-token", false, "accept a token the issuer does not bind to the device key (no DPoP; only for issuers with dpop: optional) (login, enroll)")
@@ -111,7 +111,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 			return err
 		}
 		tokenFn := func(ctx context.Context) (string, error) {
-			tok, err := cli.CurrentToken(ctx, st, httpClient)
+			tok, err := cli.CurrentTokenFor(ctx, st, httpClient, *issuer, nil) // --issuer set: must match the session
 			if err != nil {
 				return "", err
 			}

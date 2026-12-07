@@ -164,7 +164,9 @@ func WatchWithRefresh(ctx context.Context, addr string, tlsCfg *tls.Config, toke
 // session is missing, cannot be refreshed or is too old. cfg.Issuer is used
 // when there is no stored session.
 func FreshAccessToken(ctx context.Context, st *Store, cfg LoginConfig) (string, error) {
-	if tok, err := CurrentToken(ctx, st, cfg.HTTPClient); err == nil && !NeedsFreshLogin(tok.AccessToken, time.Now()) {
+	// With an explicit issuer, a session of another issuer is never used: the
+	// mismatch error leads to a fresh login at cfg.Issuer.
+	if tok, err := CurrentTokenFor(ctx, st, cfg.HTTPClient, cfg.Issuer, cfg.Warnings); err == nil && !NeedsFreshLogin(tok.AccessToken, time.Now()) {
 		return tok.AccessToken, nil
 	}
 	if sess, err := st.LoadSession(); err == nil && cfg.Issuer == "" {
