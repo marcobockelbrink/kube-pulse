@@ -1,0 +1,220 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import KubePulseKit
+
+/// Ablage im Speicher (die Data-Protection-Keychain geht unter `swift test`
+/// auf macOS nicht; die echte SecureStore prüft ein Simulator-Test).
+actor MemoryTokenStorage: TokenStorage {
+  private(set) var items: [String: Data] = [:]
+  func save(_ data: Data, account: String) { items[account] = data }
+  func load(account: String) -> Data? { items[account] }
+  func delete(account: String) { items[account] = nil }
+}
+
+private let account = "token." + testIssuer.absoluteString
+
+/// Keycloak-Attrappe mit Refresh-Rotation: jedes gültige Refresh-Token gilt
+/// genau einmal und wird durch ein neues ersetzt.
+private final class RotatingIdP: Sendable {
+  let stub: HTTPStub
+
+  init(delay: Duration = .zero, revocation: String?? = .some(nil)) {
+    // gültige Refresh-Tokens und Zähler der ausgegebenen Tokens
+    let state = Locked((valid: Set(["r1"]), issued: 1))
+    stub = HTTPStub { r in
+      switch r.url.path {
+      case discoveryPath:
+        return .init(json: discoveryJSON(issuer: testIssuer.absoluteString, revocation: revocation))
+      case tokenPath:
+        let rt = r.form["refresh_token"] ?? ""
+        return state.with { s in
+          guard s.valid.remove(rt) != nil else {
+            return .init(status: 400, json: #"{"error":"invalid_grant"}"#, delay: delay)
+          }
+          s.issued += 1
+          s.valid.insert("r\(s.issued)")
+          return .init(json: tokenJSON(access: "a\(s.issued)", refresh: "r\(s.issued)"), delay: delay)
+        }
+      case revokePath:
+        return .init()
+      default:
+        return .init(status: 404)
+      }
+    }
+  }
+}
+
+private func manager(
+  _ stub: HTTPStub, storage: MemoryTokenStorage, clock: TestClock
+) -> TokenManager {
+  let session = stub.session
+  return TokenManager(storage: storage, now: clock.closure) { issuer in
+    OIDCClient(issuer: issuer, clientID: "kube-pulse", session: session, now: clock.closure)
+  }
+}
+
+private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) async throws -> Tokens? {
+  guard let d = await storage.items[acc] else { return nil }
+  let dec = JSONDecoder()
+  dec.dateDecodingStrategy = .secondsSince1970
+  return try dec.decode(Tokens.self, from: d)
+}
+
+@Suite struct TokenManagerTests {
+  let clock = TestClock()
+  let storage = MemoryTokenStorage()
+
+  @Test func validTokenIsReturnedWithoutNetwork() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 120), issuer: testIssuer)
+    #expect(try await m.accessToken(issuer: testIssuer) == "a1")
+    #expect(idp.stub.requests.isEmpty)
+    #expect(await storage.items.keys.contains(account))
+  }
+
+  @Test func tokenExpiringWithin60sIsRefreshedAndRotated() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 60), issuer: testIssuer)
+    #expect(try await m.accessToken(issuer: testIssuer) == "a2")
+    let t = try #require(try await stored(storage))
+    #expect(t.refreshToken == "r2")
+    #expect(t.expiresAt == clock.now + 300)
+
+    // nächste Erneuerung nutzt das rotierte Token
+    clock.advance(260)
+    #expect(try await m.accessToken(issuer: testIssuer) == "a3")
+    #expect(idp.stub.requests(to: tokenPath).map { $0.form["refresh_token"] } == ["r1", "r2"])
+  }
+
+  @Test func parallelCallsTriggerExactlyOneRefresh() async throws {
+    let idp = RotatingIdP(delay: .milliseconds(300))
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+
+    async let x = m.accessToken(issuer: testIssuer)
+    async let y = m.accessToken(issuer: testIssuer)
+    let results = try await [x, y]
+    #expect(results == ["a2", "a2"])
+    #expect(idp.stub.requests(to: tokenPath).count == 1)
+    #expect(try await stored(storage)?.refreshToken == "r2")
+  }
+
+  @Test func manyParallelCallsTriggerExactlyOneRefresh() async throws {
+    let idp = RotatingIdP(delay: .milliseconds(300))
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    let results = try await withThrowingTaskGroup(of: String.self) { g in
+      for _ in 0..<20 { g.addTask { try await m.accessToken(issuer: testIssuer) } }
+      return try await g.reduce(into: [String]()) { $0.append($1) }
+    }
+    #expect(Set(results) == ["a2"])
+    #expect(idp.stub.requests(to: tokenPath).count == 1)
+  }
+
+  @Test func differentIssuersRefreshIndependently() async throws {
+    let other = URL(string: "https://idp.example.test:8443/realms/other")!
+    let stub = HTTPStub { r in
+      let realm = r.url.path.hasPrefix("/realms/other") ? other : testIssuer
+      if r.url.path.hasSuffix("openid-configuration") {
+        return .init(json: discoveryJSON(issuer: realm.absoluteString))
+      }
+      let name = realm == other ? "o" : "k"
+      return .init(json: tokenJSON(access: "\(name)-new", refresh: "\(name)-r2"), delay: .milliseconds(200))
+    }
+    let m = manager(stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "k", refreshToken: "k-r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "o", refreshToken: "o-r1", idToken: nil, expiresAt: clock.now - 1), issuer: other)
+    async let k = m.accessToken(issuer: testIssuer)
+    async let o = m.accessToken(issuer: other)
+    #expect(try await [k, o] == ["k-new", "o-new"])
+    #expect(stub.requests.filter { $0.url.path.hasSuffix("/token") }.count == 2)
+  }
+
+  @Test func invalidGrantDeletesTokensAndRequiresLogin() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a0", refreshToken: "used-elsewhere", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
+    #expect(await storage.items[account] == nil)
+  }
+
+  @Test func networkErrorKeepsTokens() async throws {
+    let stub = HTTPStub { r in
+      r.url.path == discoveryPath
+        ? .init(json: discoveryJSON(issuer: testIssuer.absoluteString))
+        : .init(networkError: .timedOut)
+    }
+    let m = manager(stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    do {
+      _ = try await m.accessToken(issuer: testIssuer)
+      Issue.record("kein Fehler")
+    } catch let e as OIDCError {
+      #expect(e == .network(.timedOut))
+      #expect(e.isRetryable)
+    }
+    #expect(try await stored(storage)?.refreshToken == "r1")
+  }
+
+  @Test func missingTokensRequireLogin() async throws {
+    let m = manager(RotatingIdP().stub, storage: storage, clock: clock)
+    await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
+  }
+
+  @Test func expiredWithoutRefreshTokenRequiresLogin() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: nil, idToken: nil, expiresAt: clock.now), issuer: testIssuer)
+    await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
+    #expect(idp.stub.requests.isEmpty)
+  }
+
+  @Test func logoutRevokesAndDeletes() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 300), issuer: testIssuer)
+    let result = try await m.logout(issuer: testIssuer)
+    #expect(result == .revoked)
+    #expect(idp.stub.requests(to: revokePath).map { $0.form["token"] } == ["r1"])
+    #expect(await storage.items[account] == nil)
+  }
+
+  @Test func logoutWithoutRevocationEndpointDeletesLocally() async throws {
+    let idp = RotatingIdP(revocation: .none)
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 300), issuer: testIssuer)
+    #expect(try await m.logout(issuer: testIssuer) == .localOnly(.revocationUnsupported))
+    #expect(await storage.items[account] == nil)
+  }
+
+  @Test func logoutWhileOfflineDeletesLocally() async throws {
+    let stub = HTTPStub { _ in .init(networkError: .notConnectedToInternet) }
+    let m = manager(stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 300), issuer: testIssuer)
+    #expect(try await m.logout(issuer: testIssuer) == .localOnly(.revocationFailed))
+    #expect(await storage.items[account] == nil)
+  }
+
+  @Test func logoutDuringRefreshRevokesRotatedTokenAndLeavesNothing() async throws {
+    let idp = RotatingIdP(delay: .milliseconds(300))
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    let refresh = Task { try await m.accessToken(issuer: testIssuer) }
+    // warten, bis die Erneuerung beim Anmeldedienst angekommen ist
+    while idp.stub.requests(to: tokenPath).isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(try await m.logout(issuer: testIssuer) == .revoked)
+    _ = try? await refresh.value
+    #expect(idp.stub.requests(to: revokePath).map { $0.form["token"] } == ["r2"])
+    #expect(await storage.items[account] == nil)
+  }
+
+  @Test func storesTokensAsJSONUnderIssuerAccount() async throws {
+    let m = manager(RotatingIdP().stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: "i1", expiresAt: clock.now + 300), issuer: testIssuer)
+    let t = try #require(try await stored(storage))
+    #expect(t == Tokens(accessToken: "a1", refreshToken: "r1", idToken: "i1", expiresAt: clock.now + 300))
+  }
+}

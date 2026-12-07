@@ -1,0 +1,154 @@
+import Foundation
+
+/// Ablage für Tokens; in der App die Keychain (`SecureStore`), in Tests ein
+/// Speicher-Ersatz.
+public protocol TokenStorage: Sendable {
+  func save(_ data: Data, account: String) async throws
+  func load(account: String) async throws -> Data?
+  func delete(account: String) async throws
+}
+
+extension SecureStore: TokenStorage {}
+
+/// Ergebnis der Abmeldung. Lokal gelöscht wird immer.
+public enum LogoutResult: Equatable, Sendable {
+  /// Refresh-Token beim Anmeldedienst widerrufen und lokal gelöscht.
+  case revoked
+  /// Nur lokal gelöscht; das Refresh-Token läuft beim Anmeldedienst von selbst ab.
+  case localOnly(Reason)
+
+  public enum Reason: Equatable, Sendable {
+    /// Es war keine Sitzung (bzw. kein Refresh-Token) gespeichert.
+    case nothingStored
+    /// Der Anmeldedienst bietet keinen Widerruf an (kein `revocation_endpoint`).
+    case revocationUnsupported
+    /// Widerruf fehlgeschlagen (Netz, Dienst).
+    case revocationFailed
+  }
+}
+
+/// Tokens je Anmeldedienst (Issuer): liefert gültige Access-Tokens, erneuert
+/// sie rechtzeitig (Refresh-Rotation), höchstens eine Erneuerung je Issuer
+/// gleichzeitig, und meldet ab. Tokens liegen als JSON unter `token.<issuer>`.
+public actor TokenManager {
+  /// Restlaufzeit, unter der das Access-Token erneuert wird.
+  static let refreshMargin: TimeInterval = 60
+
+  private let storage: any TokenStorage
+  private let now: @Sendable () -> Date
+  private let client: @Sendable (URL) throws -> OIDCClient
+
+  /// Laufende Erneuerung je Issuer; weitere Aufrufer warten auf dieselbe.
+  private var inFlight: [String: Task<Tokens, any Error>] = [:]
+  /// Wird bei `store` und `logout` erhöht; eine ältere Erneuerung speichert
+  /// dann nicht mehr (sonst kämen gelöschte oder ersetzte Tokens zurück).
+  private var generation: [String: Int] = [:]
+
+  /// - Parameter client: OIDC-Client für einen Issuer (Client-ID aus der
+  ///   Cluster-Einrichtung). Wirft er, ist keine Erneuerung/kein Widerruf möglich.
+  public init(
+    storage: any TokenStorage,
+    now: @escaping @Sendable () -> Date = { Date() },
+    client: @escaping @Sendable (URL) throws -> OIDCClient
+  ) {
+    self.storage = storage
+    self.now = now
+    self.client = client
+  }
+
+  static func account(_ issuer: URL) -> String { "token." + issuer.absoluteString }
+
+  /// Gültiges Access-Token (noch mindestens 60 s), sonst wird erneuert.
+  /// - Throws: `OIDCError.loginRequired`, wenn keine Sitzung (mehr) besteht;
+  ///   bei Netzfehlern `OIDCError.network` (Tokens bleiben, später erneut versuchen).
+  public func accessToken(issuer: URL) async throws -> String {
+    let key = Self.account(issuer)
+    if let running = inFlight[key] { return try await running.value.accessToken }
+
+    let stored = try await load(key)
+    guard let stored else { throw OIDCError.loginRequired }
+    if stored.expiresAt.timeIntervalSince(now()) > Self.refreshMargin { return stored.accessToken }
+
+    // Während `load` kann ein anderer Aufrufer die Erneuerung gestartet haben.
+    if let running = inFlight[key] { return try await running.value.accessToken }
+    guard let refreshToken = stored.refreshToken else { throw OIDCError.loginRequired }
+
+    let gen = generation[key, default: 0]
+    let task = Task { try await self.refresh(issuer: issuer, key: key, refreshToken: refreshToken, generation: gen) }
+    inFlight[key] = task
+    defer { if inFlight[key] == task { inFlight[key] = nil } }
+    return try await task.value.accessToken
+  }
+
+  /// Speichert Tokens nach einer Anmeldung (ersetzt eine bestehende Sitzung).
+  public func store(_ tokens: Tokens, issuer: URL) async throws {
+    let key = Self.account(issuer)
+    generation[key, default: 0] += 1
+    try await storage.save(try Self.encode(tokens), account: key)
+  }
+
+  /// Widerruft das Refresh-Token (falls möglich) und löscht die Tokens des
+  /// Issuers. Wirft nur, wenn das lokale Löschen scheitert.
+  @discardableResult
+  public func logout(issuer: URL) async throws -> LogoutResult {
+    let key = Self.account(issuer)
+    generation[key, default: 0] += 1
+    // Läuft gerade eine Erneuerung, ist deren (rotiertes) Refresh-Token das gültige.
+    var refreshToken: String?
+    if let running = inFlight[key] { refreshToken = (try? await running.value)?.refreshToken }
+    if refreshToken == nil { refreshToken = (try? await load(key))?.refreshToken }
+
+    var result = LogoutResult.localOnly(.nothingStored)
+    if let refreshToken {
+      do {
+        try await client(issuer).revoke(refreshToken)
+        result = .revoked
+      } catch OIDCError.revocationUnsupported {
+        result = .localOnly(.revocationUnsupported)
+      } catch {
+        result = .localOnly(.revocationFailed)
+      }
+    }
+    try await storage.delete(account: key)
+    return result
+  }
+
+  // MARK: intern
+
+  private func refresh(issuer: URL, key: String, refreshToken: String, generation gen: Int) async throws -> Tokens {
+    let tokens: Tokens
+    do {
+      tokens = try await client(issuer).refresh(refreshToken)
+    } catch OIDCError.invalidGrant {
+      // Refresh-Token abgelaufen, widerrufen oder schon benutzt: Sitzung ist weg.
+      if generation[key, default: 0] == gen { try? await storage.delete(account: key) }
+      throw OIDCError.loginRequired
+    }
+    if generation[key, default: 0] == gen {
+      try await storage.save(try Self.encode(tokens), account: key)
+    }
+    return tokens
+  }
+
+  private func load(_ key: String) async throws -> Tokens? {
+    guard let data = try await storage.load(account: key) else { return nil }
+    guard let t = try? Self.decoder.decode(Tokens.self, from: data) else {
+      // Unlesbarer Eintrag: verwerfen, neu anmelden.
+      try? await storage.delete(account: key)
+      return nil
+    }
+    return t
+  }
+
+  private static func encode(_ t: Tokens) throws -> Data {
+    let e = JSONEncoder()
+    e.dateEncodingStrategy = .secondsSince1970
+    return try e.encode(t)
+  }
+
+  private static let decoder: JSONDecoder = {
+    let d = JSONDecoder()
+    d.dateDecodingStrategy = .secondsSince1970
+    return d
+  }()
+}
