@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -58,7 +59,7 @@ func TestLoginPKCELoopback(t *testing.T) {
 	p := authtest.NewProvider(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tok, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", HTTPClient: p.Client(), OpenBrowser: browserFor(p)})
+	tok, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Key: newKey(t), HTTPClient: p.Client(), OpenBrowser: browserFor(p)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestLoginFreshForcesReauthentication(t *testing.T) {
 	p := authtest.NewProvider(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Fresh: true, HTTPClient: p.Client(), OpenBrowser: browserFor(p)}); err != nil {
+	if _, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Fresh: true, Key: newKey(t), HTTPClient: p.Client(), OpenBrowser: browserFor(p)}); err != nil {
 		t.Fatal(err)
 	}
 	q := p.LastAuthorizeQuery()
@@ -104,7 +105,7 @@ func TestLoginIgnoresForgedCallback(t *testing.T) {
 		}
 		return real(u)
 	}
-	if _, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", HTTPClient: p.Client(), OpenBrowser: forgedThenReal}); err != nil {
+	if _, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Key: newKey(t), HTTPClient: p.Client(), OpenBrowser: forgedThenReal}); err != nil {
 		t.Fatalf("forged callback must be ignored, got %v", err)
 	}
 }
@@ -114,7 +115,7 @@ func TestLoginIgnoresForgedCallback(t *testing.T) {
 func TestLoginRequiresHTTPS(t *testing.T) {
 	ctx := context.Background()
 	opened := false
-	if _, err := Login(ctx, LoginConfig{Issuer: "http://idp.example", ClientID: "c", OpenBrowser: func(string) error { opened = true; return nil }}); err == nil || opened {
+	if _, err := Login(ctx, LoginConfig{Issuer: "http://idp.example", ClientID: "c", Key: newKey(t), OpenBrowser: func(string) error { opened = true; return nil }}); err == nil || opened {
 		t.Fatalf("http issuer must be rejected before anything is opened (err=%v opened=%v)", err, opened)
 	}
 	if err := checkAuthURL("file:///etc/passwd"); err == nil {
@@ -132,7 +133,11 @@ func TestTokenRefreshedAfterExpiry(t *testing.T) {
 	st := &Store{Dir: dir}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cfg := LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", HTTPClient: p.Client(), OpenBrowser: browserFor(p)}
+	key, err := st.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Key: key, HTTPClient: p.Client(), OpenBrowser: browserFor(p)}
 	tok, err := Login(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +161,10 @@ func TestTokenRefreshedAfterExpiry(t *testing.T) {
 	if claims(t, fresh.AccessToken)["auth_time"] != claims(t, tok.AccessToken)["auth_time"] {
 		t.Error("refresh must keep auth_time")
 	}
+	// the refresh carried a DPoP proof with the store key: still bound to it
+	if cnf, _ := claims(t, fresh.AccessToken)["cnf"].(map[string]any); cnf["jkt"] != auth.ThumbprintP256(&key.PublicKey) {
+		t.Errorf("refreshed token must stay bound to the store key, cnf=%v", cnf)
+	}
 }
 
 func TestStoreFilePermissions(t *testing.T) {
@@ -164,7 +173,10 @@ func TestStoreFilePermissions(t *testing.T) {
 	if err := st.SaveSession(Session{Issuer: "https://x", ClientID: "c"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveDevice([]byte("KEY"), []byte("CHAIN")); err != nil {
+	if _, err := st.Key(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveDevice([]byte("CHAIN")); err != nil {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
@@ -194,14 +206,14 @@ func TestNeedsFreshLogin(t *testing.T) {
 
 func urlUnescape(s string) (string, error) { return url.QueryUnescape(s) }
 
-// Verhalten: enroll erzeugt einen Schlüssel, holt die Kette vom Agenten und
-// legt beides so ab, dass es als mTLS-Zertifikat nutzbar ist.
+// Verhalten: enroll nutzt den Schlüssel des Stores (an den das Token per
+// DPoP gebunden ist), holt die Kette vom Agenten (dpop: required) und legt
+// beides so ab, dass es als mTLS-Zertifikat nutzbar ist.
 func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 	pki := authtest.NewPKI(t)
 	p := authtest.NewProvider(t)
 	caCert, caKey := pki.IntermediateCA()
-	// dpop: optional until the CLI sends DPoP proofs (Task 15).
-	verifier := auth.NewVerifier(context.Background(), []auth.IssuerConfig{{Name: "kc", URL: p.URL(), Audience: "kube-pulse", GroupsClaim: "groups", DPoP: auth.DPoPOptional}}, p.Client())
+	verifier := auth.NewVerifier(context.Background(), []auth.IssuerConfig{{Name: "kc", URL: p.URL(), Audience: "kube-pulse", GroupsClaim: "groups"}}, p.Client())
 	svc := enroll.NewService(verifier, allowAll{}, enroll.NewSigner(caCert, caKey, nil), slog.New(slog.NewTextHandler(io.Discard, nil)), nil, 30)
 
 	dir := t.TempDir()
@@ -218,7 +230,12 @@ func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 	defer cancel()
 	go func() { _ = server.ServeEnroll(ctx, lis, svc, reloader.ServerOnlyTLSConfig(), 64) }()
 
-	tok, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Fresh: true, HTTPClient: p.Client(), OpenBrowser: browserFor(p)})
+	st := &Store{Dir: filepath.Join(dir, "store")}
+	key, err := st.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Fresh: true, Key: key, HTTPClient: p.Client(), OpenBrowser: browserFor(p)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +247,6 @@ func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := &Store{Dir: filepath.Join(dir, "store")}
 	notAfter, err := Enroll(ctx, st, lis.Addr().String(), tlsCfg, tok.AccessToken)
 	if err != nil {
 		t.Fatal(err)
@@ -242,6 +258,17 @@ func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 	leaf, _ := x509.ParseCertificate(dev.Certificate[0])
 	if leaf.URIs[0].String() != "kubepulse://kc/alice" {
 		t.Errorf("SAN %v", leaf.URIs)
+	}
+	if !leaf.PublicKey.(*ecdsa.PublicKey).Equal(&key.PublicKey) {
+		t.Error("certificate must be issued for the store key")
+	}
+	// a token bound to a different key is refused (CSR from the store key)
+	other, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Fresh: true, Key: newKey(t), HTTPClient: p.Client(), OpenBrowser: browserFor(p)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Enroll(ctx, st, lis.Addr().String(), tlsCfg, other.AccessToken); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("token bound to another key: want PermissionDenied, got %v", err)
 	}
 }
 

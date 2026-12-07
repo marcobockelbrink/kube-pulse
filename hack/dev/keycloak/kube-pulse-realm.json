@@ -32,6 +32,7 @@
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
+        "dpop.bound.access.tokens": "true",
         "post.logout.redirect.uris": "http://127.0.0.1/*"
       },
       "protocolMappers": [

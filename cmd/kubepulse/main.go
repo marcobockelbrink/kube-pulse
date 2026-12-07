@@ -136,6 +136,11 @@ func run(ctx context.Context, cmd string, args []string) error {
 func login(ctx context.Context, st *cli.Store, cfg cli.LoginConfig) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	key, err := st.Key() // created before the first login, reused afterwards
+	if err != nil {
+		return err
+	}
+	cfg.Key = key
 	tok, err := cli.Login(ctx, cfg)
 	if err != nil {
 		return err

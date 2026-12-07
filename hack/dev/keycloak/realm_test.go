@@ -7,6 +7,15 @@ import (
 	"testing"
 )
 
+type realmClient struct {
+	ClientID                  string            `json:"clientId"`
+	PublicClient              bool              `json:"publicClient"`
+	DirectAccessGrantsEnabled bool              `json:"directAccessGrantsEnabled"`
+	RedirectURIs              []string          `json:"redirectUris"`
+	OptionalClientScopes      []string          `json:"optionalClientScopes"`
+	Attributes                map[string]string `json:"attributes"`
+}
+
 // TestRealmForApp pins the realm settings the iOS app and the CLI rely on.
 func TestRealmForApp(t *testing.T) {
 	raw, err := os.ReadFile("kube-pulse-realm.json")
@@ -14,18 +23,12 @@ func TestRealmForApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	var realm struct {
-		RevokeRefreshToken               bool `json:"revokeRefreshToken"`
-		RefreshTokenMaxReuse             *int `json:"refreshTokenMaxReuse"`
-		OfflineSessionIdleTimeout        int  `json:"offlineSessionIdleTimeout"`
-		OfflineSessionMaxLifespanEnabled bool `json:"offlineSessionMaxLifespanEnabled"`
-		OfflineSessionMaxLifespan        int  `json:"offlineSessionMaxLifespan"`
-		Clients                          []struct {
-			ClientID                  string   `json:"clientId"`
-			PublicClient              bool     `json:"publicClient"`
-			DirectAccessGrantsEnabled bool     `json:"directAccessGrantsEnabled"`
-			RedirectURIs              []string `json:"redirectUris"`
-			OptionalClientScopes      []string `json:"optionalClientScopes"`
-		} `json:"clients"`
+		RevokeRefreshToken               bool          `json:"revokeRefreshToken"`
+		RefreshTokenMaxReuse             *int          `json:"refreshTokenMaxReuse"`
+		OfflineSessionIdleTimeout        int           `json:"offlineSessionIdleTimeout"`
+		OfflineSessionMaxLifespanEnabled bool          `json:"offlineSessionMaxLifespanEnabled"`
+		OfflineSessionMaxLifespan        int           `json:"offlineSessionMaxLifespan"`
+		Clients                          []realmClient `json:"clients"`
 	}
 	if err := json.Unmarshal(raw, &realm); err != nil {
 		t.Fatal(err)
@@ -47,13 +50,7 @@ func TestRealmForApp(t *testing.T) {
 		t.Errorf("offlineSessionMaxLifespan = %d, want 2592000 (30 days)", realm.OfflineSessionMaxLifespan)
 	}
 
-	idx := slices.IndexFunc(realm.Clients, func(c struct {
-		ClientID                  string   `json:"clientId"`
-		PublicClient              bool     `json:"publicClient"`
-		DirectAccessGrantsEnabled bool     `json:"directAccessGrantsEnabled"`
-		RedirectURIs              []string `json:"redirectUris"`
-		OptionalClientScopes      []string `json:"optionalClientScopes"`
-	}) bool {
+	idx := slices.IndexFunc(realm.Clients, func(c realmClient) bool {
 		return c.ClientID == "kube-pulse"
 	})
 	if idx < 0 {
@@ -76,5 +73,14 @@ func TestRealmForApp(t *testing.T) {
 	}
 	if !slices.Contains(c.OptionalClientScopes, "offline_access") {
 		t.Errorf("optionalClientScopes %v lacks offline_access", c.OptionalClientScopes)
+	}
+	if c.Attributes["pkce.code.challenge.method"] != "S256" {
+		t.Errorf("PKCE S256 must stay required, attributes %v", c.Attributes)
+	}
+	// Keycloak "Require DPoP bound tokens": for a public client access and
+	// refresh tokens are bound to the device key (cnf.jkt), which the agent
+	// requires (dpop: required).
+	if c.Attributes["dpop.bound.access.tokens"] != "true" {
+		t.Errorf("dpop.bound.access.tokens must be \"true\", attributes %v", c.Attributes)
 	}
 }

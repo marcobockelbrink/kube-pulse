@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -19,6 +20,8 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/kubemobadmin/kube-pulse/internal/auth"
 )
 
 // freshLoginMaxAge mirrors the agent's requirement for enrollment (with a
@@ -30,22 +33,42 @@ type LoginConfig struct {
 	Issuer, ClientID string
 	// Fresh forces a new authentication at the IdP (prompt=login, max_age=0),
 	// required for device enrollment.
-	Fresh       bool
+	Fresh bool
+	// Key is the device key the tokens are bound to (DPoP, RFC 9449); the
+	// same key signs the enrollment CSR. Required.
+	Key         *ecdsa.PrivateKey
 	HTTPClient  *http.Client       // for discovery and token requests (nil = default)
 	OpenBrowser func(string) error // opens the authorization URL
 }
 
-func oauthConfig(ctx context.Context, issuer, clientID, redirect string, client *http.Client) (*oauth2.Config, context.Context, error) {
+// oauthConfig discovers the issuer and returns the OAuth2 config and a
+// context whose HTTP client attaches DPoP proofs (signed with key) to token
+// requests.
+func oauthConfig(ctx context.Context, issuer, clientID, redirect string, client *http.Client, key *ecdsa.PrivateKey) (*oauth2.Config, context.Context, error) {
 	if client != nil {
 		ctx = oidc.ClientContext(ctx, client)
-		ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
 	}
 	p, err := oidc.NewProvider(ctx, issuer)
 	if err != nil {
 		return nil, ctx, fmt.Errorf("discovery of %s: %w", issuer, err)
 	}
-	return &oauth2.Config{ClientID: clientID, Endpoint: p.Endpoint(), RedirectURL: redirect,
+	ep := p.Endpoint()
+	ep.AuthStyle = oauth2.AuthStyleInParams // public client: client_id in the body, one request per grant
+	dpopClient, err := newDPoPClient(client, key, ep.TokenURL)
+	if err != nil {
+		return nil, ctx, fmt.Errorf("token endpoint of %s: %w", issuer, err)
+	}
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, dpopClient)
+	return &oauth2.Config{ClientID: clientID, Endpoint: ep, RedirectURL: redirect,
 		Scopes: []string{oidc.ScopeOpenID}}, ctx, nil
+}
+
+// checkDPoPToken rejects tokens the issuer did not bind to the device key.
+func checkDPoPToken(tok *oauth2.Token) error {
+	if !strings.EqualFold(tok.TokenType, "DPoP") {
+		return fmt.Errorf("issuer returned token_type %q, not DPoP: tokens are not bound to the device key (enable \"Require DPoP bound tokens\" for the client)", tok.TokenType)
+	}
+	return nil
 }
 
 // Login runs the authorization code flow with PKCE (S256) through the system
@@ -54,19 +77,27 @@ func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
 	if !strings.HasPrefix(cfg.Issuer, "https://") {
 		return nil, errors.New("issuer must be an https:// URL")
 	}
+	if cfg.Key == nil {
+		return nil, errors.New("no device key for DPoP")
+	}
+	jkt := auth.ThumbprintP256(&cfg.Key.PublicKey)
+	if jkt == "" {
+		return nil, errors.New("device key must be EC P-256")
+	}
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = lis.Close() }()
 	redirect := fmt.Sprintf("http://%s/callback", lis.Addr())
-	oc, ctx, err := oauthConfig(ctx, cfg.Issuer, cfg.ClientID, redirect, cfg.HTTPClient)
+	oc, ctx, err := oauthConfig(ctx, cfg.Issuer, cfg.ClientID, redirect, cfg.HTTPClient, cfg.Key)
 	if err != nil {
 		return nil, err
 	}
 
 	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
-	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	// dpop_jkt binds the authorization code to the device key already.
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("dpop_jkt", jkt)}
 	if cfg.Fresh {
 		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
 	}
@@ -129,6 +160,9 @@ func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
 		if err != nil {
 			return nil, fmt.Errorf("token exchange: %w", err)
 		}
+		if err := checkDPoPToken(tok); err != nil {
+			return nil, err
+		}
 		return tok, nil
 	}
 }
@@ -144,19 +178,27 @@ func checkAuthURL(u string) error {
 }
 
 // CurrentToken returns a valid access token of the stored session,
-// refreshing (and persisting) it if needed.
+// refreshing (and persisting) it if needed; the refresh carries a DPoP proof
+// with the store's device key.
 func CurrentToken(ctx context.Context, st *Store, client *http.Client) (*oauth2.Token, error) {
 	s, err := st.LoadSession()
 	if err != nil {
 		return nil, fmt.Errorf("not logged in (kubepulse login): %w", err)
 	}
-	oc, ctx, err := oauthConfig(ctx, s.Issuer, s.ClientID, "", client)
+	key, err := st.Key()
+	if err != nil {
+		return nil, err
+	}
+	oc, ctx, err := oauthConfig(ctx, s.Issuer, s.ClientID, "", client, key)
 	if err != nil {
 		return nil, err
 	}
 	tok, err := oc.TokenSource(ctx, s.Token).Token()
 	if err != nil {
 		return nil, fmt.Errorf("refresh token (kubepulse login): %w", err)
+	}
+	if err := checkDPoPToken(tok); err != nil {
+		return nil, fmt.Errorf("%w (kubepulse login)", err)
 	}
 	if tok.AccessToken != s.Token.AccessToken {
 		s.Token = tok

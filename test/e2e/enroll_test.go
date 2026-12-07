@@ -177,8 +177,9 @@ func enrollFlow(ctx context.Context, t *testing.T, certs, pulseAddr, enrollAddr,
 	}
 
 	// 2) bob (not in the group): enrollment is denied by RBAC
-	bobTok := login("bob", bobPW)
-	if _, err := cli.Enroll(ctx, &cli.Store{Dir: filepath.Join(work, "bob")}, enrollAddr, enrollTLS, bobTok); status.Code(err) != codes.PermissionDenied {
+	bobStore := &cli.Store{Dir: filepath.Join(work, "bob")}
+	bobTok := login("bob", bobPW, bobStore)
+	if _, err := cli.Enroll(ctx, bobStore, enrollAddr, enrollTLS, bobTok); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("bob enroll: expected PermissionDenied, got %v", err)
 	}
 
@@ -188,17 +189,22 @@ func enrollFlow(ctx context.Context, t *testing.T, certs, pulseAddr, enrollAddr,
 	}
 }
 
-// keycloakLogin returns a fresh-login function for dev Keycloak users, the
-// server CA path and the TLS config for the enrollment endpoint.
-func keycloakLogin(ctx context.Context, t *testing.T, certs string) (login func(user, pw string) string, serverCA string, enrollTLS *tls.Config) {
+// keycloakLogin returns a fresh-login function for dev Keycloak users (the
+// token is DPoP-bound to the device key of st), the server CA path and the
+// TLS config for the enrollment endpoint.
+func keycloakLogin(ctx context.Context, t *testing.T, certs string) (login func(user, pw string, st *cli.Store) string, serverCA string, enrollTLS *tls.Config) {
 	t.Helper()
 	serverCA = filepath.Join(certs, "server-ca.crt")
 	httpClient, err := oidcClient(serverCA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	login = func(user, pw string) string {
-		tok, err := cli.Login(ctx, cli.LoginConfig{Issuer: issuerURL(), ClientID: "kube-pulse", Fresh: true,
+	login = func(user, pw string, st *cli.Store) string {
+		key, err := st.Key()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok, err := cli.Login(ctx, cli.LoginConfig{Issuer: issuerURL(), ClientID: "kube-pulse", Fresh: true, Key: key,
 			HTTPClient: httpClient, OpenBrowser: formBrowser(t, httpClient, user, pw)})
 		if err != nil {
 			t.Fatalf("login %s: %v", user, err)
@@ -211,10 +217,10 @@ func keycloakLogin(ctx context.Context, t *testing.T, certs string) (login func(
 
 // enrollAlice logs alice in, enrolls a device into storeDir and returns her
 // access token and the mutual-TLS config for the pulse endpoint.
-func enrollAlice(ctx context.Context, t *testing.T, login func(user, pw string) string, serverCA string, enrollTLS *tls.Config, storeDir, enrollAddr, alicePW string) (string, *tls.Config) {
+func enrollAlice(ctx context.Context, t *testing.T, login func(user, pw string, st *cli.Store) string, serverCA string, enrollTLS *tls.Config, storeDir, enrollAddr, alicePW string) (string, *tls.Config) {
 	t.Helper()
-	aliceTok := login("alice", alicePW)
 	aliceStore := &cli.Store{Dir: storeDir}
+	aliceTok := login("alice", alicePW, aliceStore)
 	var enrollErr error
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
