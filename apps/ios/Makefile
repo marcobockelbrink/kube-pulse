@@ -1,7 +1,7 @@
 # kube-pulse iOS: Codegen, Xcode-Projekt, Tests.
 # Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/ios <ziel>
 
-.PHONY: proto check-protoc tools project simulator test test-kit test-app check check-no-software-key clean
+.PHONY: proto check-protoc tools project simulator test test-kit test-app e2e check check-no-software-key clean
 
 PROTOC ?= protoc
 # Erwartete protoc-Version: anderer protoc → anderer Code → Drift-Prüfung in CI
@@ -59,8 +59,9 @@ project:
 
 test: test-kit test-app
 
+# Ohne den Ende-zu-Ende-Test (der braucht docker-lab, siehe `e2e`).
 test-kit:
-	cd $(KIT) && swift test
+	cd $(KIT) && swift test --skip KubePulseKitE2ETests
 
 # Legt den Test-Simulator an, falls es ihn für die Laufzeit noch nicht gibt
 # (Xcode bringt für iOS 27.2 kein „iPhone 17 Pro“ von Haus aus mit).
@@ -79,6 +80,20 @@ test-app: project simulator
 		-destination '$(DESTINATION)' \
 		-onlyUsePackageVersionsFromResolvedFile \
 		$(SIM_SIGNING)
+
+# Ende zu Ende im Simulator gegen docker-lab + Dev-Keycloak (opt-in, nie in der CI).
+# Variablen siehe Tests/KubePulseKitE2ETests/DockerLabE2ETests.swift. xcodebuild
+# reicht nur TEST_RUNNER_*-Variablen (ohne Präfix) an den Test weiter; sie werden
+# hier exportiert, damit Passwörter weder im Befehl noch in der Ausgabe stehen.
+E2E_VARS := KUBE_PULSE_E2E_ISSUER KUBE_PULSE_E2E_PULSE_ADDR KUBE_PULSE_E2E_ENROLL_ADDR \
+	KUBE_PULSE_E2E_SERVER_CA KUBE_PULSE_E2E_ALICE_PASSWORD KUBE_PULSE_E2E_BOB_PASSWORD
+
+e2e: simulator
+	@$(foreach v,$(E2E_VARS),export TEST_RUNNER_$(v)="$${$(v)-}";) \
+	cd $(KIT) && xcodebuild test -scheme KubePulseKit \
+		-destination '$(DESTINATION)' \
+		-only-testing:KubePulseKitE2ETests \
+		-onlyUsePackageVersionsFromResolvedFile
 
 # Geräte-Build darf SimulatorSoftwareKeyProvider nicht enthalten (mit Gegenprobe).
 check-no-software-key:

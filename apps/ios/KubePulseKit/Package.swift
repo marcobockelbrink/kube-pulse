@@ -58,6 +58,15 @@ let package = Package(
         .product(name: "NIOTLS", package: "swift-nio"),
       ]
     ),
+    // Ende zu Ende gegen docker-lab + Dev-Keycloak; nur `make -C apps/ios e2e`
+    // mit KUBE_PULSE_E2E_*, sonst übersprungen. Nie in der CI.
+    .testTarget(
+      name: "KubePulseKitE2ETests",
+      dependencies: [
+        "KubePulseKit",
+        .product(name: "GRPCCore", package: "grpc-swift-2"),
+      ]
+    ),
   ],
   swiftLanguageModes: [.v6]
 )
