@@ -15,6 +15,8 @@ let package = Package(
     .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", exact: "2.13.3"),
     .package(url: "https://github.com/grpc/grpc-swift-protobuf.git", exact: "2.5.0"),
     .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1"),
+    // X.509-Parser für die Server-CA im Einrichtungs-Link (Apple, Apache-2.0, schon transitiv im Baum).
+    .package(url: "https://github.com/apple/swift-certificates.git", exact: "1.21.2"),
   ],
   targets: [
     .target(
@@ -24,6 +26,7 @@ let package = Package(
         .product(name: "GRPCNIOTransportHTTP2", package: "grpc-swift-nio-transport"),
         .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
         .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+        .product(name: "X509", package: "swift-certificates"),
       ]
     ),
     .testTarget(
