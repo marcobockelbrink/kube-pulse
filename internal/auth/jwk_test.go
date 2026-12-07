@@ -74,6 +74,9 @@ func TestThumbprintP256Vector(t *testing.T) {
 	if got := base64.RawURLEncoding.EncodeToString(pub.X.FillBytes(make([]byte, 32))); got != v.JWK.X {
 		t.Fatalf("vector x mismatch: %s", got)
 	}
+	if got := base64.RawURLEncoding.EncodeToString(pub.Y.FillBytes(make([]byte, 32))); got != v.JWK.Y {
+		t.Fatalf("vector y mismatch: %s", got)
+	}
 	if got := ThumbprintP256(pub); got != vectorThumbprint {
 		t.Errorf("ThumbprintP256 = %q, want %q", got, vectorThumbprint)
 	}

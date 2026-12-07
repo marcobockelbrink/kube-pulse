@@ -523,3 +523,40 @@ func TestPulseRequiresDPoPBoundToken(t *testing.T) {
 		t.Errorf("audit misses dpop=bound:\n%s", e.logs)
 	}
 }
+
+// Verhalten: Auch ein Stream (WatchPulse) startet bei dpop: required nicht
+// mit einem ungebundenen Token.
+func TestWatchPulseRequiresDPoPBoundToken(t *testing.T) {
+	e := newSecureEnv(t, envOpts{dpop: "required"})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	stream, err := e.client(t, &c).WatchPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.WatchPulseRequest{})
+	if err == nil {
+		_, err = stream.Recv()
+	}
+	if code(err) != codes.Unauthenticated || status.Convert(err).Message() != "token not bound to device key" {
+		t.Fatalf("expected Unauthenticated 'token not bound to device key', got %v", err)
+	}
+	stream, err = e.client(t, &c).WatchPulse(withToken(e.boundToken(t, "alice", c)), &kubepulsev1.WatchPulseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); err != nil {
+		t.Fatalf("bound token: %v", err)
+	}
+}
+
+// Verhalten: Das Audit vermerkt dpop=unchecked, wenn der Aufruf vor der
+// DPoP-Prüfung abgelehnt wurde (hier: Token einer anderen Person).
+func TestAuditDPoPUnchecked(t *testing.T) {
+	e := newSecureEnv(t, envOpts{dpop: "required"})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	_, _ = e.client(t, &c).GetPulse(withToken(e.boundToken(t, "bob", c)), &kubepulsev1.GetPulseRequest{})
+	for _, line := range strings.Split(e.logs.String(), "\n") {
+		if strings.Contains(line, "different persons") && !strings.Contains(line, "dpop=unchecked") {
+			t.Errorf("person mismatch is rejected before the binding check, want dpop=unchecked:\n%s", line)
+		}
+	}
+	if !strings.Contains(e.logs.String(), "different persons") {
+		t.Fatalf("no denial logged:\n%s", e.logs)
+	}
+}

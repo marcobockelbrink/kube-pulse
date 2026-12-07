@@ -293,3 +293,16 @@ func TestEnrollDPoPBinding(t *testing.T) {
 		notBound(t, err)
 	})
 }
+
+// Verhalten: Wird eine Registrierung abgelehnt, bevor die DPoP-Prüfung lief,
+// vermerkt das Audit dpop=unchecked statt bound/unbound.
+func TestEnrollAuditDPoPUnchecked(t *testing.T) {
+	f := newSvc(t)
+	f.v.err = auth.ErrUnauthenticated
+	if _, err := f.enroll(t, "bad", "192.0.2.1"); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("bad token: %v", err)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, "dpop=unchecked") || strings.Contains(logs, "dpop=unbound") {
+		t.Errorf("rejected before the binding check must log dpop=unchecked:\n%s", logs)
+	}
+}

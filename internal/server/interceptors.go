@@ -164,7 +164,7 @@ func (s Security) audit(method string, ci callInfo, id auth.Identity, code codes
 		slog.String("peer", ci.peer),
 		slog.String("result", code.String()),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
-		slog.String("dpop", dpopAudit(id.DPoPBound)),
+		slog.String("dpop", dpopAudit(id, reason)),
 	}
 	if id.Cert.Serial != "" {
 		attrs = append(attrs, slog.String("cert_serial", id.Cert.Serial))
@@ -188,10 +188,16 @@ func (s Security) audit(method string, ci callInfo, id auth.Identity, code codes
 	s.Logger.Log(context.Background(), level, "grpc call", attrs...)
 }
 
-// dpopAudit is the audit value of the DPoP binding check.
-func dpopAudit(bound bool) string {
-	if bound {
-		return "bound"
+// dpopAudit is the audit value of the DPoP binding check: a binding failure
+// means it ran ("unbound"); an authenticated identity carries its result;
+// any other rejection happened before the check ("unchecked").
+func dpopAudit(id auth.Identity, reason error) string {
+	switch {
+	case errors.Is(reason, auth.ErrNotBound):
+		return auth.DPoPAudit(true, false)
+	case id.Token.Subject != "":
+		return auth.DPoPAudit(true, id.DPoPBound)
+	default:
+		return auth.DPoPAudit(false, false)
 	}
-	return "unbound"
 }

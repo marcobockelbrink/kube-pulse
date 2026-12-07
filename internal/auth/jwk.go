@@ -68,3 +68,17 @@ func CheckDPoP(tok TokenIdentity, pub crypto.PublicKey) (bound bool, err error) 
 	}
 	return true, nil
 }
+
+// DPoPAudit is the audit value of the DPoP binding check: "unchecked" if the
+// call was rejected before the check ran (checked=false), else "bound" or
+// "unbound".
+func DPoPAudit(checked, bound bool) string {
+	switch {
+	case !checked:
+		return "unchecked"
+	case bound:
+		return "bound"
+	default:
+		return "unbound"
+	}
+}

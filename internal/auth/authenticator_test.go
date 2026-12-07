@@ -219,3 +219,19 @@ func TestAuthenticateDPoPBinding(t *testing.T) {
 		t.Fatalf("optional issuer, token without cnf: id=%+v err=%v", id, err)
 	}
 }
+
+// Verhalten: Auch die Nachprüfung langer Streams (ohne Cache) prüft die
+// DPoP-Bindung erneut.
+func TestAuthenticateRecheckEnforcesDPoP(t *testing.T) {
+	f := newAuthFixture(t)
+	if _, err := f.a.Authenticate(context.Background(), "tok", f.cert, true); err != nil {
+		t.Fatal(err)
+	}
+	f.v.id.JKT = ThumbprintP256(f.cert.PublicKey.(*ecdsa.PublicKey))[:42] + "A"
+	if f.v.id.JKT == ThumbprintP256(f.cert.PublicKey.(*ecdsa.PublicKey)) {
+		f.v.id.JKT = ThumbprintP256(f.cert.PublicKey.(*ecdsa.PublicKey))[:42] + "B"
+	}
+	if _, err := f.a.Authenticate(context.Background(), "tok", f.cert, false); !errors.Is(err, ErrNotBound) {
+		t.Fatalf("re-check with unbound token: expected ErrNotBound, got %v", err)
+	}
+}

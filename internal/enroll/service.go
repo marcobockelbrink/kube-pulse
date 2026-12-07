@@ -75,17 +75,17 @@ func (s *Service) EnrollDevice(ctx context.Context, req *kubepulsev1.EnrollDevic
 	start := s.now()
 	ip := peerIP(ctx)
 	var id auth.TokenIdentity
-	var bound bool
-	resp, err := s.enroll(ctx, req, ip, &id, &bound)
+	var dpop dpopResult
+	resp, err := s.enroll(ctx, req, ip, &id, &dpop)
 	st := toStatus(err)
-	s.audit(ip, id, bound, resp, st.Code(), err, start)
+	s.audit(ip, id, dpop, resp, st.Code(), err, start)
 	if err != nil {
 		return nil, st.Err()
 	}
 	return resp, nil
 }
 
-func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceRequest, ip string, id *auth.TokenIdentity, bound *bool) (*kubepulsev1.EnrollDeviceResponse, error) {
+func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceRequest, ip string, id *auth.TokenIdentity, dpop *dpopResult) (*kubepulsev1.EnrollDeviceResponse, error) {
 	if !s.allow(s.byIP, ip, s.ratePerIP, perIPWindow) {
 		return nil, errRateLimited
 	}
@@ -108,7 +108,8 @@ func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceReque
 	if err != nil {
 		return nil, err
 	}
-	if *bound, err = auth.CheckDPoP(tok, pub); err != nil {
+	dpop.checked = true
+	if dpop.bound, err = auth.CheckDPoP(tok, pub); err != nil {
 		return nil, err
 	}
 	if err := s.authorizer.Allowed(ctx, tok); err != nil {
@@ -248,14 +249,14 @@ func enrollLimitKey(host string) string {
 	return ip.Mask(net.CIDRMask(48, 128)).String() + "/48"
 }
 
-func (s *Service) audit(ip string, id auth.TokenIdentity, dpopBound bool, resp *kubepulsev1.EnrollDeviceResponse, code codes.Code, reason error, start time.Time) {
+func (s *Service) audit(ip string, id auth.TokenIdentity, dpop dpopResult, resp *kubepulsev1.EnrollDeviceResponse, code codes.Code, reason error, start time.Time) {
 	attrs := []any{
 		slog.Bool("audit", true),
 		slog.String("method", kubepulsev1.EnrollService_EnrollDevice_FullMethodName),
 		slog.String("peer", ip),
 		slog.String("result", code.String()),
 		slog.Int64("duration_ms", s.now().Sub(start).Milliseconds()),
-		slog.String("dpop", dpopAudit(dpopBound)),
+		slog.String("dpop", auth.DPoPAudit(dpop.checked, dpop.bound)),
 	}
 	if id.Subject != "" {
 		attrs = append(attrs, slog.String("issuer", id.Issuer), slog.String("sub", id.Subject), slog.String("username", id.Username))
@@ -277,10 +278,5 @@ func (s *Service) audit(ip string, id auth.TokenIdentity, dpopBound bool, resp *
 	s.logger.Log(context.Background(), level, "device enrollment", attrs...)
 }
 
-// dpopAudit is the audit value of the DPoP binding check.
-func dpopAudit(bound bool) string {
-	if bound {
-		return "bound"
-	}
-	return "unbound"
-}
+// dpopResult records whether the DPoP binding check ran and its outcome.
+type dpopResult struct{ checked, bound bool }
