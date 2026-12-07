@@ -42,3 +42,17 @@ func TestFormatPulse(t *testing.T) {
 		t.Errorf("unspecified status should print unknown: %s", got)
 	}
 }
+
+func TestFormatPulseStripsControlChars(t *testing.T) {
+	p := &kubepulsev1.Pulse{
+		NotReadyNodes: []*kubepulsev1.NotReadyNode{{Name: "n\x1b[31m1", Reason: "bad\x1b[2J\nreason"}},
+		CrashingPods:  []*kubepulsev1.CrashingPod{{Namespace: "ns\x1b[0m", Name: "p\x07\x1b]0;x", Restarts: 1}},
+	}
+	out := FormatPulse(p)
+	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 7) {
+		t.Errorf("control characters in output: %q", out)
+	}
+	if strings.Count(out, "\n") != 2 {
+		t.Errorf("injected newline survived: %q", out)
+	}
+}

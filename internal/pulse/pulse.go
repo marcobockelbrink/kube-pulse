@@ -3,7 +3,9 @@ package pulse
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -63,7 +65,15 @@ type Pulse struct {
 	PodsCrashing  int
 }
 
+// truncate drops non-printable runes (ESC, other control characters,
+// newlines) from cluster-supplied text and limits it to max bytes.
 func truncate(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
 	if len(s) <= max {
 		return s
 	}

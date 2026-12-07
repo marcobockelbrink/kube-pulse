@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -213,6 +214,32 @@ func TestCollectStatus(t *testing.T) {
 		}
 		if got := len(p.NotReadyNodes[0].Reason); got != 64 {
 			t.Errorf("reason len = %d, want 64", got)
+		}
+	})
+
+	t.Run("control characters are stripped", func(t *testing.T) {
+		n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n\x1b[2J1"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse, Reason: "a\x1b[2Jb\nc"}}}}
+		p, err := Collect(context.Background(), fake.NewSimpleClientset(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.NotReadyNodes[0].Reason; got != "a[2Jbc" {
+			t.Errorf("reason = %q", got)
+		}
+		if got := p.NotReadyNodes[0].Name; strings.ContainsRune(got, 0x1b) {
+			t.Errorf("name keeps ESC: %q", got)
+		}
+	})
+
+	t.Run("multibyte reason stays valid and bounded", func(t *testing.T) {
+		n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse, Reason: strings.Repeat("ä", 200)}}}}
+		p, err := Collect(context.Background(), fake.NewSimpleClientset(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := p.NotReadyNodes[0].Reason
+		if !utf8.ValidString(r) || len(r) > 64 || r == "" {
+			t.Errorf("bad reason len=%d valid=%v", len(r), utf8.ValidString(r))
 		}
 	})
 }
