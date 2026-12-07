@@ -494,6 +494,91 @@
         }
       }
     },
+    "add.unboundCancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "add.unboundConfirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trotzdem verwenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use anyway"
+          }
+        }
+      }
+    },
+    "add.unboundIssuer %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldedienst: %@. Nur fortfahren, wenn dein Betreiber diesen Dienst bewusst ohne Bindung (dpop: optional) eingerichtet hat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in service: %@. Only continue if your operator deliberately set up this service without binding (dpop: optional)."
+          }
+        }
+      }
+    },
+    "add.unboundMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Anmeldedienst bindet Tokens nicht an dein Gerät. Ein abgegriffenes Token könnte missbraucht werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This sign-in service does not bind tokens to your device. A stolen token could be misused."
+          }
+        }
+      }
+    },
+    "add.unboundTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tokens nicht an dein Gerät gebunden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tokens not bound to your device"
+          }
+        }
+      }
+    },
     "add.warnEnrollHost %@ %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1456,6 +1541,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "No network connection to the sign-in service. Try again later."
+          }
+        }
+      }
+    },
+    "error.notBound": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Anmeldedienst hat ein Token geliefert, das nicht an dein Gerät gebunden ist, obwohl seine Tokens bisher gebunden waren. Abgelehnt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sign-in service returned a token that is not bound to your device, although its tokens were bound before. Rejected."
           }
         }
       }

@@ -1,4 +1,5 @@
 import CryptoKit
+import Security
 import Foundation
 import Testing
 @testable import KubePulseKit
@@ -285,5 +286,128 @@ private func keycloakStub(
     for s in [String(describing: t), String(reflecting: t), "\(t)"] {
       #expect(!s.contains("SECRET"))
     }
+  }
+
+  // MARK: DPoP (RFC 9449)
+
+  private func signer() throws -> (DPoPSigner, SecKey) {
+    let key = try ephemeralSoftwareKey()
+    return (try DPoPSigner(key: key), key)
+  }
+
+  @Test func authorizationURLCarriesDPoPJKT() async throws {
+    let (s, _) = try signer()
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: keycloakStub().session, dpop: s)
+    let q = query(try await c.authorizationRequest(fresh: true).url)
+    #expect(q["dpop_jkt"] == s.jkt)
+    #expect(s.jkt.count == 43)
+  }
+
+  @Test func tokenRefreshAndRevokeCarryProofsDiscoveryDoesNot() async throws {
+    let (s, key) = try signer()
+    let stub = keycloakStub { r in
+      r.url.path == tokenPath ? .init(json: tokenJSON(access: "at", refresh: "rt")) : .init()
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
+    let t = try await c.exchange(code: "c", verifier: "v")
+    #expect(t.isBound)
+    _ = try await c.refresh("rt")
+    try await c.revoke("rt")
+
+    for r in stub.requests(to: discoveryPath) { #expect(r.header("DPoP") == nil, "kein Nachweis für Discovery") }
+    let posts = stub.requests(to: tokenPath) + stub.requests(to: revokePath)
+    #expect(posts.count == 3)
+    let pub = try #require(SecKeyCopyPublicKey(key))
+    for r in posts {
+      let p = try DecodedProof(try #require(r.header("DPoP")))
+      #expect(p.claims["htm"] as? String == "POST")
+      #expect(p.claims["htu"] as? String == "https://idp.example.test:8443" + r.url.path)
+      let der = try P256.Signing.ECDSASignature(rawRepresentation: p.signature).derRepresentation
+      #expect(SecKeyVerifySignature(pub, .ecdsaSignatureMessageX962SHA256, p.signingInput as CFData, der as CFData, nil))
+    }
+  }
+
+  @Test func nonceIsRetriedExactlyOnce() async throws {
+    let (s, _) = try signer()
+    let stub = keycloakStub { r in
+      if r.url.path != tokenPath { return .init() }
+      let p = try? DecodedProof(r.header("DPoP") ?? "")
+      if p?.claims["nonce"] as? String == "srv-nonce-1" { return .init(json: tokenJSON(access: "at", refresh: "rt")) }
+      return .init(status: 400, json: #"{"error":"use_dpop_nonce"}"#, headers: ["DPoP-Nonce": "srv-nonce-1"])
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
+    #expect(try await c.refresh("rt").accessToken == "at")
+    let posts = stub.requests(to: tokenPath)
+    #expect(posts.count == 2)
+    #expect(posts.map { $0.form["refresh_token"] } == ["rt", "rt"], "Körper beim Wiederholen gleich")
+  }
+
+  @Test func nonceRetryHappensAtMostOnce() async throws {
+    let (s, _) = try signer()
+    let counter = Locked(0)
+    let stub = keycloakStub { r in
+      guard r.url.path == tokenPath else { return .init() }
+      let n = counter.with { $0 += 1; return $0 }
+      return .init(status: 401, json: #"{"error":"use_dpop_nonce"}"#, headers: ["DPoP-Nonce": "n\(n)"])
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
+    await #expect(throws: OIDCError.tokenEndpoint("use_dpop_nonce")) { try await c.refresh("rt") }
+    #expect(stub.requests(to: tokenPath).count == 2)
+  }
+
+  @Test func noRetryWithoutNonceHeader() async throws {
+    let (s, _) = try signer()
+    let stub = keycloakStub { r in
+      r.url.path == tokenPath ? .init(status: 400, json: #"{"error":"invalid_grant"}"#) : .init()
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
+    await #expect(throws: OIDCError.invalidGrant) { try await c.refresh("rt") }
+    #expect(stub.requests(to: tokenPath).count == 1)
+  }
+
+  @Test func revokeRetriesWithNonce() async throws {
+    let (s, _) = try signer()
+    let stub = keycloakStub { r in
+      guard r.url.path == revokePath else { return .init() }
+      let p = try? DecodedProof(r.header("DPoP") ?? "")
+      return p?.claims["nonce"] as? String == "rn" ? .init() : .init(status: 400, headers: ["DPoP-Nonce": "rn"])
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
+    try await c.revoke("rt")
+    #expect(stub.requests(to: revokePath).count == 2)
+  }
+
+  @Test func unboundTokenIsRejectedUnlessAllowed() async throws {
+    let (s, _) = try signer()
+    for type in ["Bearer", "bearer"] {
+      let stub = keycloakStub { r in
+        r.url.path == tokenPath ? .init(json: tokenJSON(access: "at", refresh: "rt", type: type)) : .init()
+      }
+      let strict = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
+      await #expect(throws: OIDCError.notSenderConstrained) { try await strict.exchange(code: "c", verifier: "v") }
+      await #expect(throws: OIDCError.notSenderConstrained) { try await strict.refresh("rt") }
+
+      let optIn = strict.with(dpop: s, allowUnbound: true)
+      let t = try await optIn.exchange(code: "c", verifier: "v")
+      #expect(t.isBound == false)
+      #expect(t.accessToken == "at")
+    }
+  }
+
+  @Test func dpopTokenTypeIsCaseInsensitive() async throws {
+    let (s, _) = try signer()
+    let stub = keycloakStub { r in
+      r.url.path == tokenPath ? .init(json: tokenJSON(access: "at", refresh: "rt", type: "dpop")) : .init()
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
+    #expect(try await c.refresh("rt").isBound)
+  }
+
+  @Test func unknownTokenTypeIsInvalid() async throws {
+    let stub = keycloakStub { r in
+      r.url.path == tokenPath ? .init(json: tokenJSON(access: "at", refresh: "rt", type: "mac")) : .init()
+    }
+    let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, allowUnbound: true)
+    await #expect(throws: OIDCError.invalidResponse) { try await c.refresh("rt") }
   }
 }

@@ -19,7 +19,11 @@ private let account = "token." + testIssuer.absoluteString
 private final class RotatingIdP: Sendable {
   let stub: HTTPStub
 
+  /// `token_type` der nächsten Antworten (DPoP = gebunden).
+  let tokenType = Locked("DPoP")
+
   init(delay: Duration = .zero, revocation: String?? = .some(nil), revokeDelay: Duration = .zero) {
+    let tokenType = self.tokenType
     // gültige Refresh-Tokens und Zähler der ausgegebenen Tokens
     let state = Locked((valid: Set(["r1"]), issued: 1))
     stub = HTTPStub { r in
@@ -34,7 +38,8 @@ private final class RotatingIdP: Sendable {
           }
           s.issued += 1
           s.valid.insert("r\(s.issued)")
-          return .init(json: tokenJSON(access: "a\(s.issued)", refresh: "r\(s.issued)"), delay: delay)
+          let type = tokenType.with { $0 }
+          return .init(json: tokenJSON(access: "a\(s.issued)", refresh: "r\(s.issued)", type: type), delay: delay)
         }
       case revokePath:
         return .init(delay: revokeDelay)
@@ -46,10 +51,11 @@ private final class RotatingIdP: Sendable {
 }
 
 private func manager(
-  _ stub: HTTPStub, storage: MemoryTokenStorage, clock: TestClock
+  _ stub: HTTPStub, storage: MemoryTokenStorage, clock: TestClock,
+  signer: @escaping @Sendable (URL) throws -> DPoPSigner? = { _ in nil }
 ) -> TokenManager {
   let session = stub.session
-  return TokenManager(storage: storage, now: clock.closure) { issuer in
+  return TokenManager(storage: storage, now: clock.closure, signer: signer) { issuer in
     OIDCClient(issuer: issuer, clientID: "kube-pulse", session: session, now: clock.closure)
   }
 }
@@ -68,7 +74,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func validTokenIsReturnedWithoutNetwork() async throws {
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 120), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 120), issuer: testIssuer)
     #expect(try await m.accessToken(issuer: testIssuer) == "a1")
     #expect(idp.stub.requests.isEmpty)
     #expect(await storage.items.keys.contains(account))
@@ -77,7 +83,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func tokenExpiringWithin60sIsRefreshedAndRotated() async throws {
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 60), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 60), issuer: testIssuer)
     #expect(try await m.accessToken(issuer: testIssuer) == "a2")
     let t = try #require(try await stored(storage))
     #expect(t.refreshToken == "r2")
@@ -92,7 +98,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func parallelCallsTriggerExactlyOneRefresh() async throws {
     let idp = RotatingIdP(delay: .milliseconds(300))
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
 
     async let x = m.accessToken(issuer: testIssuer)
     async let y = m.accessToken(issuer: testIssuer)
@@ -105,7 +111,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func forceRefreshRenewsValidToken() async throws {
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 3600), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 3600), issuer: testIssuer)
     #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a2")
     #expect(try await m.accessToken(issuer: testIssuer) == "a2", "danach gilt das neue Token ohne Netz")
     #expect(idp.stub.requests(to: tokenPath).count == 1)
@@ -114,7 +120,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func parallelForcedRefreshesShareOneRequest() async throws {
     let idp = RotatingIdP(delay: .milliseconds(300))
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 3600), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 3600), issuer: testIssuer)
     async let x = m.accessToken(issuer: testIssuer, forceRefresh: true)
     async let y = m.accessToken(issuer: testIssuer, forceRefresh: true)
     #expect(try await [x, y] == ["a2", "a2"])
@@ -125,7 +131,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
     // Höchstens 2 erzwungene Erneuerungen je 60 s; danach gilt das aktuelle Token.
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 3600), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 3600), issuer: testIssuer)
     #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a2")
     clock.advance(10)
     #expect(try await m.accessToken(issuer: testIssuer, forceRefresh: true) == "a3")
@@ -140,7 +146,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func clockSetBackDoesNotReopenForcedRefreshBudget() async throws {
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 3600), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 3600), issuer: testIssuer)
     _ = try await m.accessToken(issuer: testIssuer, forceRefresh: true)
     _ = try await m.accessToken(issuer: testIssuer, forceRefresh: true)
     clock.advance(-3000)  // Uhr zurückgestellt
@@ -151,7 +157,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func manyParallelCallsTriggerExactlyOneRefresh() async throws {
     let idp = RotatingIdP(delay: .milliseconds(300))
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
     let results = try await withThrowingTaskGroup(of: String.self) { g in
       for _ in 0..<20 { g.addTask { try await m.accessToken(issuer: testIssuer) } }
       return try await g.reduce(into: [String]()) { $0.append($1) }
@@ -171,8 +177,8 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
       return .init(json: tokenJSON(access: "\(name)-new", refresh: "\(name)-r2"), delay: .milliseconds(200))
     }
     let m = manager(stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "k", refreshToken: "k-r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
-    try await m.store(Tokens(accessToken: "o", refreshToken: "o-r1", idToken: nil, expiresAt: clock.now - 1), issuer: other)
+    try await m.store(Tokens(accessToken: "k", refreshToken: "k-r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "o", refreshToken: "o-r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: other)
     async let k = m.accessToken(issuer: testIssuer)
     async let o = m.accessToken(issuer: other)
     #expect(try await [k, o] == ["k-new", "o-new"])
@@ -182,7 +188,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func invalidGrantDeletesTokensAndRequiresLogin() async throws {
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a0", refreshToken: "used-elsewhere", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a0", refreshToken: "used-elsewhere", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
     await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
     #expect(await storage.items[account] == nil)
   }
@@ -194,7 +200,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
         : .init(networkError: .timedOut)
     }
     let m = manager(stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
     do {
       _ = try await m.accessToken(issuer: testIssuer)
       Issue.record("kein Fehler")
@@ -213,7 +219,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func expiredWithoutRefreshTokenRequiresLogin() async throws {
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: nil, idToken: nil, expiresAt: clock.now), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: nil, idToken: nil, isBound: true, expiresAt: clock.now), issuer: testIssuer)
     await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
     #expect(idp.stub.requests.isEmpty)
   }
@@ -221,7 +227,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func logoutRevokesAndDeletes() async throws {
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 300), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 300), issuer: testIssuer)
     let result = try await m.logout(issuer: testIssuer)
     #expect(result == .revoked)
     #expect(idp.stub.requests(to: revokePath).map { $0.form["token"] } == ["r1"])
@@ -231,7 +237,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func logoutWithoutRevocationEndpointDeletesLocally() async throws {
     let idp = RotatingIdP(revocation: .none)
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 300), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 300), issuer: testIssuer)
     #expect(try await m.logout(issuer: testIssuer) == .localOnly(.revocationUnsupported))
     #expect(await storage.items[account] == nil)
   }
@@ -239,7 +245,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func logoutWhileOfflineDeletesLocally() async throws {
     let stub = HTTPStub { _ in .init(networkError: .notConnectedToInternet) }
     let m = manager(stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 300), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 300), issuer: testIssuer)
     #expect(try await m.logout(issuer: testIssuer) == .localOnly(.revocationFailed))
     #expect(await storage.items[account] == nil)
   }
@@ -247,7 +253,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func logoutDuringRefreshRevokesRotatedTokenAndLeavesNothing() async throws {
     let idp = RotatingIdP(delay: .milliseconds(300))
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
     let refresh = Task { try await m.accessToken(issuer: testIssuer) }
     // warten, bis die Erneuerung beim Anmeldedienst angekommen ist
     while idp.stub.requests(to: tokenPath).isEmpty { try await Task.sleep(for: .milliseconds(5)) }
@@ -260,7 +266,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func accessTokenDuringLogoutDoesNotRefreshOrResurrect() async throws {
     let idp = RotatingIdP(revokeDelay: .milliseconds(300))
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
     let logout = Task { try await m.logout(issuer: testIssuer) }
     // warten, bis der Widerruf beim Anmeldedienst angekommen ist
     while idp.stub.requests(to: revokePath).isEmpty { try await Task.sleep(for: .milliseconds(5)) }
@@ -274,10 +280,10 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   @Test func loginDuringLogoutIsKept() async throws {
     let idp = RotatingIdP(revokeDelay: .milliseconds(300))
     let m = manager(idp.stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now + 300), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 300), issuer: testIssuer)
     let logout = Task { try await m.logout(issuer: testIssuer) }
     while idp.stub.requests(to: revokePath).isEmpty { try await Task.sleep(for: .milliseconds(5)) }
-    let fresh = Tokens(accessToken: "new", refreshToken: "new-r", idToken: nil, expiresAt: clock.now + 300)
+    let fresh = Tokens(accessToken: "new", refreshToken: "new-r", idToken: nil, isBound: true, expiresAt: clock.now + 300)
     try await m.store(fresh, issuer: testIssuer)
     _ = try await logout.value
     #expect(try await stored(storage) == fresh)
@@ -295,7 +301,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
         : .init(status: 401, json: body)
     }
     let m = manager(stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
     await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
     #expect(await storage.items[account] == nil)
   }
@@ -307,7 +313,7 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   func untrustworthyIssuerDuringRefreshRequiresLogin(discovery: String) async throws {
     let stub = HTTPStub { _ in .init(json: discovery) }
     let m = manager(stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: clock.now - 1), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
     await #expect(throws: OIDCError.loginRequired) { try await m.accessToken(issuer: testIssuer) }
     #expect(await storage.items[account] == nil)
     #expect(stub.requests(to: tokenPath).isEmpty)
@@ -315,8 +321,97 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
 
   @Test func storesTokensAsJSONUnderIssuerAccount() async throws {
     let m = manager(RotatingIdP().stub, storage: storage, clock: clock)
-    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: "i1", expiresAt: clock.now + 300), issuer: testIssuer)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: "i1", isBound: true, expiresAt: clock.now + 300), issuer: testIssuer)
     let t = try #require(try await stored(storage))
-    #expect(t == Tokens(accessToken: "a1", refreshToken: "r1", idToken: "i1", expiresAt: clock.now + 300))
+    #expect(t == Tokens(accessToken: "a1", refreshToken: "r1", idToken: "i1", isBound: true, expiresAt: clock.now + 300))
+  }
+
+  // MARK: DPoP
+
+  private func unbound(_ access: String, _ refresh: String, expiresAt: Date) -> Tokens {
+    Tokens(accessToken: access, refreshToken: refresh, idToken: nil, isBound: false, expiresAt: expiresAt)
+  }
+
+  @Test func refreshAndRevokeUseTheIssuersSigner() async throws {
+    let idp = RotatingIdP()
+    let key = try ephemeralSoftwareKey()
+    let s = try DPoPSigner(key: key)
+    let asked = Locked<[URL]>([])
+    let m = manager(idp.stub, storage: storage, clock: clock) { issuer in
+      asked.with { $0.append(issuer) }
+      return s
+    }
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
+    #expect(try await m.accessToken(issuer: testIssuer) == "a2")
+    try await m.logout(issuer: testIssuer)
+    #expect(asked.with { $0 } == [testIssuer, testIssuer])
+    let posts = idp.stub.requests(to: tokenPath) + idp.stub.requests(to: revokePath)
+    #expect(posts.count == 2)
+    for r in posts {
+      let p = try DecodedProof(try #require(r.header("DPoP")))
+      let jwk = try #require(p.header["jwk"] as? [String: String])
+      let pub = try #require(SecKeyCopyPublicKey(key).flatMap { SecKeyCopyExternalRepresentation($0, nil) } as Data?)
+      #expect(b64urlDecode(jwk["x"]!) == pub[1..<33])
+    }
+  }
+
+  @Test func unboundSessionNeedsExplicitOptIn() async throws {
+    let m = manager(RotatingIdP().stub, storage: storage, clock: clock)
+    await #expect(throws: OIDCError.notSenderConstrained) {
+      try await m.store(unbound("a1", "r1", expiresAt: clock.now + 600), issuer: testIssuer)
+    }
+    #expect(await storage.items[account] == nil)
+    #expect(try await m.allowsUnbound(issuer: testIssuer) == false)
+
+    try await m.allowUnbound(issuer: testIssuer)
+    #expect(try await m.allowsUnbound(issuer: testIssuer))
+    try await m.store(unbound("a1", "r1", expiresAt: clock.now + 600), issuer: testIssuer)
+    #expect(try await m.accessToken(issuer: testIssuer) == "a1")
+    #expect(try await m.allowsUnbound(issuer: URL(string: "https://other.example.test/realms/y")!) == false,
+            "Zustimmung gilt nur für diesen Issuer")
+  }
+
+  @Test func optedInSessionRefreshesUnbound() async throws {
+    let idp = RotatingIdP()
+    idp.tokenType.with { $0 = "Bearer" }
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.allowUnbound(issuer: testIssuer)
+    try await m.store(unbound("a1", "r1", expiresAt: clock.now - 1), issuer: testIssuer)
+    #expect(try await m.accessToken(issuer: testIssuer) == "a2")
+    #expect(try await stored(storage)?.isBound == false)
+  }
+
+  @Test func boundSessionIsNeverDowngraded() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.store(Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now - 1), issuer: testIssuer)
+    idp.tokenType.with { $0 = "Bearer" }
+    await #expect(throws: OIDCError.notSenderConstrained) { try await m.accessToken(issuer: testIssuer) }
+    #expect(try await stored(storage)?.accessToken == "a1", "ungebundenes Token wird nicht gespeichert")
+  }
+
+  @Test func onceBoundOptInEnds() async throws {
+    // Zugestimmt (ungebunden), dann liefert der Dienst gebundene Tokens: ab da
+    // gilt die Sitzung als gebunden, ein späteres ungebundenes Token wird abgelehnt.
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    try await m.allowUnbound(issuer: testIssuer)
+    try await m.store(unbound("a1", "r1", expiresAt: clock.now - 1), issuer: testIssuer)
+    #expect(try await m.accessToken(issuer: testIssuer) == "a2")
+    #expect(try await stored(storage)?.isBound == true)
+    #expect(try await m.allowsUnbound(issuer: testIssuer) == false)
+
+    idp.tokenType.with { $0 = "Bearer" }
+    clock.advance(600)
+    await #expect(throws: OIDCError.notSenderConstrained) { try await m.accessToken(issuer: testIssuer) }
+  }
+
+  @Test func logoutForgetsOptIn() async throws {
+    let m = manager(RotatingIdP().stub, storage: storage, clock: clock)
+    try await m.allowUnbound(issuer: testIssuer)
+    try await m.store(unbound("a1", "r1", expiresAt: clock.now + 600), issuer: testIssuer)
+    try await m.logout(issuer: testIssuer)
+    #expect(try await m.allowsUnbound(issuer: testIssuer) == false)
+    #expect(await storage.items.isEmpty)
   }
 }

@@ -66,45 +66,6 @@ actor LoggingStorage: TokenStorage {
   func delete(account: String) { items[account] = nil }
 }
 
-/// Schranke: `pass()` wartet, bis `release()` gerufen wurde.
-actor Gate {
-  private var open = false
-  private(set) var entered = false
-  private var waiter: CheckedContinuation<Void, Never>?
-  func pass() async {
-    entered = true
-    if open { return }
-    await withCheckedContinuation { waiter = $0 }
-  }
-  func release() {
-    open = true
-    waiter?.resume()
-    waiter = nil
-  }
-  func waitUntilEntered() async {
-    while !entered { try? await Task.sleep(for: .milliseconds(5)) }
-  }
-}
-
-/// Speicher mit Schranken: `load` liest den Wert **vor** dem Warten (veralteter
-/// Stand wie bei einer echten Unterbrechung), `save` schreibt und wartet danach.
-actor GatedStorage: TokenStorage {
-  private(set) var items: [String: Data] = [:]
-  var loadGate: Gate?
-  var saveGate: Gate?
-  func setGates(load: Gate?, save: Gate?) { loadGate = load; saveGate = save }
-  func save(_ data: Data, account: String) async {
-    items[account] = data
-    if let g = saveGate { saveGate = nil; await g.pass() }
-  }
-  func load(account: String) async -> Data? {
-    let v = items[account]
-    if let g = loadGate { loadGate = nil; await g.pass() }
-    return v
-  }
-  func delete(account: String) { items[account] = nil }
-}
-
 /// Enrollment-Gegenstelle: signiert die CSR mit der Test-CA.
 struct FakeEnroller: DeviceEnroller {
   let ca: TestCA
@@ -125,40 +86,107 @@ struct FakeEnroller: DeviceEnroller {
 @Suite(.timeLimit(.minutes(1))) struct DeviceEnrollmentTests {
   let ca: TestCA
   let config: ClusterConfig
+  /// Zweiter Cluster am selben Anmeldedienst.
+  let sibling: ClusterConfig
   let keys = FakeKeys()
   let storage: LoggingStorage
 
   init() throws {
     ca = try TestCA(name: "test enrollment CA")
     config = testConfig(addr: "agent.example:443", serverCA: ca)
+    sibling = testConfig(addr: "other.example:443", serverCA: ca)
     storage = LoggingStorage(keys: keys)
   }
 
-  var tag: String { DeviceEnrollment.keyTag(config.id) }
-  var pending: String { tag + ".pending" }
+  var tag: String { DeviceEnrollment.keyTag(issuer: config.issuer) }
   var account: String { DeviceEnrollment.chainAccount(config.id) }
 
   func enrollment(_ enroller: FakeEnroller) -> DeviceEnrollment {
     DeviceEnrollment(keys: keys, store: storage, enroller: { _ in enroller })
   }
 
+  func key(of id: DeviceIdentity) throws -> SecKey {
+    var key: SecKey?
+    #expect(SecIdentityCopyPrivateKey(id.identity, &key) == errSecSuccess)
+    return try #require(key)
+  }
+
+  // MARK: Schlüssel je Issuer
+
+  @Test func issuerIDIsTruncatedSHA256OfIssuerURL() {
+    let id = DeviceEnrollment.issuerID(URL(string: "https://idp.example.test/realms/kube-pulse")!)
+    // printf %s https://idp.example.test/realms/kube-pulse | shasum -a 256 | cut -c1-32
+    #expect(id == "ad450672a587e02d645f71e92f155d54")
+    #expect(DeviceEnrollment.keyTag(issuer: URL(string: "https://idp.example.test/realms/kube-pulse")!) == "key." + id)
+    #expect(DeviceEnrollment.issuerID(URL(string: "https://idp.example.test/realms/kube-pulse/")!) != id,
+            "genau die URL aus der Einrichtung")
+  }
+
+  @Test func twoClustersOfOneIssuerShareTheKey() async throws {
+    let e = enrollment(FakeEnroller(ca: ca, keys: keys))
+    try await e.enrollDevice(config: config, accessToken: "t")
+    try await e.enrollDevice(config: sibling, accessToken: "t")
+    #expect(keys.log.filter { $0.hasPrefix("createKey") } == ["createKey(\(tag))"], "nur einmal angelegt")
+    #expect(!keys.log.contains { $0.hasPrefix("deleteKey") || $0.hasPrefix("promoteKey") })
+    #expect(keys.all(tag).count == 1)
+
+    let a = try await e.identity(for: config), b = try await e.identity(for: sibling)
+    #expect(publicBytes(try key(of: a)) == publicBytes(try key(of: b)))
+    #expect(publicBytes(try key(of: a)) == publicBytes(keys.all(tag)[0]))
+    #expect(await storage.items[DeviceEnrollment.chainAccount(sibling.id)] != nil)
+  }
+
+  @Test func otherIssuerGetsItsOwnKey() async throws {
+    var other = sibling
+    other.issuer = URL(string: "https://idp.example.test/realms/other")!
+    let e = enrollment(FakeEnroller(ca: ca, keys: keys))
+    try await e.enrollDevice(config: config, accessToken: "t")
+    try await e.enrollDevice(config: other, accessToken: "t")
+    let otherTag = DeviceEnrollment.keyTag(issuer: other.issuer)
+    #expect(otherTag != tag)
+    #expect(publicBytes(keys.all(tag)[0]) != publicBytes(keys.all(otherTag)[0]))
+  }
+
+  @Test func signerCreatesKeyBeforeLoginAndEnrollmentReusesIt() async throws {
+    let e = enrollment(FakeEnroller(ca: ca, keys: keys))
+    let s1 = try await e.signer(for: config.issuer)
+    let s2 = try await e.signer(for: config.issuer)
+    #expect(s1.jkt == s2.jkt)
+    try await e.enrollDevice(config: config, accessToken: "t")
+    #expect(keys.log.filter { $0.hasPrefix("createKey") }.count == 1)
+    let leafKey = try key(of: try await e.identity(for: config))
+    #expect(try DPoPSigner(key: leafKey).jkt == s1.jkt, "Zertifikat und DPoP: derselbe Schlüssel")
+    #expect(try DeviceEnrollment.existingSigner(for: config.issuer, keys: keys).jkt == s1.jkt)
+  }
+
+  @Test func existingSignerNeverCreates() throws {
+    #expect(throws: DeviceIdentityError.reEnrollNeeded) {
+      try DeviceEnrollment.existingSigner(for: config.issuer, keys: keys)
+    }
+    #expect(keys.all(tag).isEmpty)
+  }
+
+  @Test func concurrentEnrollmentsOfOneIssuerCreateOneKey() async throws {
+    let e = enrollment(FakeEnroller(ca: ca, keys: keys))
+    async let a = e.enrollDevice(config: config, accessToken: "t")
+    async let b = e.enrollDevice(config: sibling, accessToken: "t")
+    _ = try await (a, b)
+    #expect(keys.log.filter { $0.hasPrefix("createKey") }.count == 1)
+    _ = try await e.identity(for: config)
+    _ = try await e.identity(for: sibling)
+  }
+
   // MARK: enrollDevice
 
   @Test func enrollRunsStepsInOrder() async throws {
     let notAfter = try await enrollment(FakeEnroller(ca: ca, keys: keys)).enrollDevice(config: config, accessToken: "t")
-    #expect(keys.log == [
-      "deleteKey(\(pending))", "createKey(\(pending))", "enroll", "save(\(account))", "promoteKey(\(pending) -> \(tag))",
-    ])
-    #expect(keys.all(pending).isEmpty)
-    #expect(keys.all(tag).count == 1)
+    #expect(keys.log == ["createKey(\(tag))", "enroll", "save(\(account))"])
     #expect(notAfter > Date())
-    // Danach lässt sich die Identität bilden.
-    let id = try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
+    let id = try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config)
     #expect(id.intermediates.count == 1)
   }
 
-  @Test func enrollFailureDeletesPendingAndKeepsOldIdentity() async throws {
-    // Bestehende Identität: alter Schlüssel + passende Kette.
+  @Test func enrollFailureKeepsKeyAndOldChain() async throws {
     try await enrollment(FakeEnroller(ca: ca, keys: keys)).enrollDevice(config: config, accessToken: "t")
     let oldKey = try #require(keys.all(tag).first)
     let oldChain = await storage.items[account]
@@ -169,10 +197,20 @@ struct FakeEnroller: DeviceEnroller {
       try await enrollment(failing).enrollDevice(config: config, accessToken: "t")
     }
     let after = Array(keys.log.drop(while: { $0 != "--" }).dropFirst())
-    #expect(after == ["deleteKey(\(pending))", "createKey(\(pending))", "enroll", "deleteKey(\(pending))"])
-    #expect(keys.all(pending).isEmpty)
+    #expect(after == ["enroll"], "geteilter Schlüssel wird nie gelöscht")
     #expect(publicBytes(try #require(keys.all(tag).first)) == publicBytes(oldKey))
     #expect(await storage.items[account] == oldChain)
+  }
+
+  @Test func renewalKeepsTheKey() async throws {
+    let e = enrollment(FakeEnroller(ca: ca, keys: keys))
+    try await e.enrollDevice(config: config, accessToken: "t")
+    let before = publicBytes(keys.all(tag)[0])
+    let chain1 = await storage.items[account]
+    try await e.enrollDevice(config: config, accessToken: "t")
+    #expect(publicBytes(keys.all(tag)[0]) == before)
+    #expect(await storage.items[account] != chain1, "neue Kette")
+    _ = try await e.identity(for: config)
   }
 
   @Test func enrollRejectsChainForOtherKey() async throws {
@@ -181,79 +219,14 @@ struct FakeEnroller: DeviceEnroller {
       try await enrollment(bad).enrollDevice(config: config, accessToken: "t")
     }
     #expect(!keys.log.contains("save(\(account))"))
-    #expect(keys.all(pending).isEmpty)
   }
 
-  @Test func saveFailureDeletesPending() async throws {
+  @Test func saveFailureKeepsKey() async throws {
     await storage.setFailSave(true)
     await #expect(throws: SecureStorageError.locked) {
       try await enrollment(FakeEnroller(ca: ca, keys: keys)).enrollDevice(config: config, accessToken: "t")
     }
-    #expect(keys.log.last == "deleteKey(\(pending))")
-    #expect(!keys.log.contains { $0.hasPrefix("promoteKey") })
-  }
-
-  // MARK: Nebenläufigkeit identity(for:) / enrollDevice
-
-  /// Der eine Schlüssel unter dem Tag gehört zum Blatt der gespeicherten Kette.
-  private func assertSingleMatchingKey(_ store: GatedStorage) async throws {
-    let all = keys.all(tag)
-    #expect(all.count == 1)
-    #expect(keys.all(pending).isEmpty)
-    let data = try #require(await store.items[account])
-    let chain = try StoredChain.decode(data)
-    let leaf = try #require(SecCertificateCreateWithData(nil, chain.chainDER[0] as CFData))
-    #expect(DeviceIdentity.publicKeyBytes(of: leaf) == all.first.flatMap(publicBytes))
-  }
-
-  @Test func identityDuringEnrollmentKeepsNewKey() async throws {
-    // identity(for:) hat die alte Kette gelesen und hängt; währenddessen läuft enrollDevice.
-    let store = GatedStorage()
-    let e = DeviceEnrollment(keys: keys, store: store, enroller: { [ca, keys] _ in FakeEnroller(ca: ca, keys: keys) })
-    try await e.enrollDevice(config: config, accessToken: "t")
-    let gate = Gate()
-    await store.setGates(load: gate, save: nil)
-
-    let identity = Task { try await e.identity(for: config.id) }
-    await gate.waitUntilEntered()
-    let enroll = Task { try await e.enrollDevice(config: config, accessToken: "t") }
-    try await Task.sleep(for: .milliseconds(100))
-    await gate.release()
-
-    _ = try await identity.value
-    _ = try await enroll.value
-    try await assertSingleMatchingKey(store)
-    _ = try await e.identity(for: config.id)
-  }
-
-  @Test func enrollmentDuringIdentityDoesNotFailOrLoseKey() async throws {
-    // enrollDevice hat die neue Kette gespeichert und hängt vor promoteKey;
-    // währenddessen läuft identity(for:).
-    let store = GatedStorage()
-    let e = DeviceEnrollment(keys: keys, store: store, enroller: { [ca, keys] _ in FakeEnroller(ca: ca, keys: keys) })
-    try await e.enrollDevice(config: config, accessToken: "t")
-    let gate = Gate()
-    await store.setGates(load: nil, save: gate)
-
-    let enroll = Task { try await e.enrollDevice(config: config, accessToken: "t") }
-    await gate.waitUntilEntered()
-    let identity = Task { try await e.identity(for: config.id) }
-    try await Task.sleep(for: .milliseconds(100))
-    await gate.release()
-
-    _ = try await enroll.value
-    _ = try await identity.value
-    try await assertSingleMatchingKey(store)
-  }
-
-  @Test func promoteDoneByOtherCallerCountsAsSuccess() async throws {
-    // Hat schon jemand anderes befördert, meldet promoteKey keyNotFound; passt der
-    // Schlüssel unter dem endgültigen Tag zur Kette, ist die Anmeldung gelungen.
-    let keys = self.keys, pending = self.pending, tag = self.tag
-    keys.onPromote = { try keys.promoteKey(from: pending, to: tag) }
-    try await enrollment(FakeEnroller(ca: ca, keys: keys)).enrollDevice(config: config, accessToken: "t")
-    #expect(keys.all(tag).count == 1)
-    _ = try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
+    #expect(!keys.log.contains { $0.hasPrefix("deleteKey") })
   }
 
   // MARK: identity(for:)
@@ -263,63 +236,34 @@ struct FakeEnroller: DeviceEnroller {
     try await storage.save(try StoredChain(chainDER: [leaf, ca.der], notAfter: notAfter).encoded(), account: account)
   }
 
-  @Test func identityPicksKeyMatchingLeafAndRemovesOthers() async throws {
-    let stale = try ephemeralSoftwareKey(), current = try ephemeralSoftwareKey()
-    keys.put(stale, tag: tag)
-    keys.put(current, tag: tag)
-    try await storeChain(for: current)
-
-    let id = try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
-    var key: SecKey?
-    #expect(SecIdentityCopyPrivateKey(id.identity, &key) == errSecSuccess)
-    #expect(publicBytes(try #require(key)) == publicBytes(current))
-    #expect(keys.all(tag).count == 1, "nicht passende Schlüssel werden entfernt")
-    #expect(publicBytes(keys.all(tag)[0]) == publicBytes(current))
+  @Test func identityUsesIssuerKeyMatchingLeaf() async throws {
+    let k = try ephemeralSoftwareKey()
+    keys.put(k, tag: tag)
+    try await storeChain(for: k)
+    let id = try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config)
+    #expect(publicBytes(try key(of: id)) == publicBytes(k))
   }
 
-  @Test func identityWithoutMatchingKeyNeedsReEnroll() async throws {
+  @Test func staleChainNeedsReEnrollAndNeverDeletesSharedKey() async throws {
     keys.put(try ephemeralSoftwareKey(), tag: tag)
     try await storeChain(for: try ephemeralSoftwareKey())
     await #expect(throws: DeviceIdentityError.reEnrollNeeded) {
-      try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
+      try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config)
     }
+    #expect(keys.all(tag).count == 1)
+    #expect(!keys.log.contains { $0.hasPrefix("delete") || $0.hasPrefix("promote") })
   }
 
-  @Test func identityFinishesInterruptedPromote() async throws {
-    // Absturz nach dem Speichern der Kette, vor promoteKey: Kette passt zum pending-Schlüssel.
-    let old = try ephemeralSoftwareKey(), new = try ephemeralSoftwareKey()
-    keys.put(old, tag: tag)
-    keys.put(new, tag: pending)
-    try await storeChain(for: new)
-
-    let id = try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
-    var key: SecKey?
-    #expect(SecIdentityCopyPrivateKey(id.identity, &key) == errSecSuccess)
-    #expect(publicBytes(try #require(key)) == publicBytes(new))
-    #expect(keys.log.contains("promoteKey(\(pending) -> \(tag))"))
-  }
-
-  // MARK: removeIdentity
-
-  @Test func removeIdentityDeletesKeysAndChain() async throws {
-    let e = enrollment(FakeEnroller(ca: ca, keys: keys))
-    try await e.enrollDevice(config: config, accessToken: "t")
-    keys.put(try ephemeralSoftwareKey(), tag: pending)  // Rest eines abgebrochenen Enrolls
-    keys.record("--")
-
-    try await e.removeIdentity(for: config.id)
-
-    let after = Array(keys.log.drop(while: { $0 != "--" }).dropFirst())
-    #expect(after == ["deleteKey(\(tag))", "deleteKey(\(pending))"])
-    #expect(keys.all(tag).isEmpty)
-    #expect(keys.all(pending).isEmpty)
-    #expect(await storage.items[account] == nil)
-    await #expect(throws: DeviceIdentityError.notEnrolled) { try await e.identity(for: config.id) }
+  @Test func identityWithoutKeyNeedsReEnroll() async throws {
+    try await storeChain(for: try ephemeralSoftwareKey())
+    await #expect(throws: DeviceIdentityError.reEnrollNeeded) {
+      try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config)
+    }
   }
 
   @Test func identityWithoutChainIsNotEnrolled() async throws {
     await #expect(throws: DeviceIdentityError.notEnrolled) {
-      try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
+      try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config)
     }
   }
 
@@ -328,7 +272,32 @@ struct FakeEnroller: DeviceEnroller {
     keys.put(k, tag: tag)
     try await storeChain(for: k, notAfter: Date().addingTimeInterval(-60))
     await #expect(throws: DeviceIdentityError.expired) {
-      try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
+      try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config)
     }
+  }
+
+  // MARK: removeIdentity
+
+  @Test func removingFirstClusterKeepsKeyRemovingLastDeletesIt() async throws {
+    let e = enrollment(FakeEnroller(ca: ca, keys: keys))
+    try await e.enrollDevice(config: config, accessToken: "t")
+    try await e.enrollDevice(config: sibling, accessToken: "t")
+    keys.record("--")
+
+    try await e.removeIdentity(for: config, lastOfIssuer: false)
+    #expect(!keys.log.contains("deleteKey(\(tag))"))
+    #expect(keys.all(tag).count == 1)
+    #expect(await storage.items[account] == nil)
+    await #expect(throws: DeviceIdentityError.notEnrolled) { try await e.identity(for: config) }
+    _ = try await e.identity(for: sibling)
+
+    try await e.removeIdentity(for: sibling, lastOfIssuer: true)
+    #expect(keys.log.contains("deleteKey(\(tag))"))
+    #expect(keys.all(tag).isEmpty)
+    #expect(await storage.items[DeviceEnrollment.chainAccount(sibling.id)] == nil)
+  }
+
+  @Test func removeWithoutAnythingStoredIsNoError() async throws {
+    try await enrollment(FakeEnroller(ca: ca, keys: keys)).removeIdentity(for: config, lastOfIssuer: true)
   }
 }

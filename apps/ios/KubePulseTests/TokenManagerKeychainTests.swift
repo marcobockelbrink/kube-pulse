@@ -19,9 +19,9 @@ final class TokenManagerKeychainTests: XCTestCase {
   }
 
   func testStoreAccessTokenAndLogoutWithRealKeychain() async throws {
-    let m = TokenManager(storage: store) { _ in throw NoClient() }
+    let m = TokenManager(storage: store, signer: { _ in nil }) { _ in throw NoClient() }
     let tokens = Tokens(
-      accessToken: "a1", refreshToken: "r1", idToken: nil, expiresAt: Date().addingTimeInterval(600))
+      accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: Date().addingTimeInterval(600))
     try await m.store(tokens, issuer: issuer)
 
     let raw = try await store.load(account: "token." + issuer.absoluteString)

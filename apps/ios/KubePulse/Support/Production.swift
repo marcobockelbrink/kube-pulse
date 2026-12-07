@@ -132,6 +132,10 @@ struct FileClusterStore: ClusterStore {
 
 /// OIDC Code + PKCE über `ASWebAuthenticationSession`. Immer frische Anmeldung
 /// (`prompt=login`, `max_age=0`), weil danach das Gerät registriert wird.
+/// DPoP mit dem Schlüssel des Issuers (`dpop_jkt`, Nachweis beim Code-Tausch).
+/// Ungebundene Tokens werden hier angenommen (`allowUnbound`) und mit
+/// `isBound == false` zurückgegeben, damit `AppModel` warnen, nach Zustimmung
+/// fragen und bei Ablehnung widerrufen kann.
 @MainActor
 final class WebLogin: NSObject, LoginProvider, ASWebAuthenticationPresentationContextProviding {
   static let callbackScheme = "io.github.marcobockelbrink.kubepulse"
@@ -142,8 +146,8 @@ final class WebLogin: NSObject, LoginProvider, ASWebAuthenticationPresentationCo
     self.session = session
   }
 
-  func login(issuer: URL, clientID: String) async throws -> Tokens {
-    let client = OIDCClient(issuer: issuer, clientID: clientID, session: session)
+  func login(issuer: URL, clientID: String, signer: DPoPSigner) async throws -> Tokens {
+    let client = OIDCClient(issuer: issuer, clientID: clientID, session: session, dpop: signer, allowUnbound: true)
     let request = try await client.authorizationRequest(fresh: true)
     let callback: URL = try await withCheckedThrowingContinuation { cont in
       let s = ASWebAuthenticationSession(url: request.url, callback: .customScheme(Self.callbackScheme)) { url, error in

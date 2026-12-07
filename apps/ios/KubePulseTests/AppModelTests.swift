@@ -17,9 +17,11 @@ final class MemoryKeys: DeviceKeyProvider, @unchecked Sendable {
   private let lock = NSLock()
   private var store: [String: [SecKey]] = [:]
   private var deletedTags: [String] = []
+  private var createdTags: [String] = []
 
   private func locked<R>(_ f: () throws -> R) rethrows -> R { lock.lock(); defer { lock.unlock() }; return try f() }
   var deleted: [String] { locked { deletedTags } }
+  var created: [String] { locked { createdTags } }
   func has(_ tag: String) -> Bool { locked { !(store[tag] ?? []).isEmpty } }
 
   func createKey(tag: String) throws -> SecKey {
@@ -29,6 +31,7 @@ final class MemoryKeys: DeviceKeyProvider, @unchecked Sendable {
     try locked {
       guard (store[tag] ?? []).isEmpty else { throw SecureStorageError.keyExists }
       store[tag] = [k]
+      createdTags.append(tag)
     }
     return k
   }
@@ -67,13 +70,58 @@ final class MemoryClusterStore: ClusterStore, @unchecked Sendable {
 }
 
 @MainActor final class FakeLogin: LoginProvider {
-  private(set) var calls: [(issuer: URL, clientID: String)] = []
+  private(set) var calls: [(issuer: URL, clientID: String, jkt: String)] = []
   var idToken: String?
-  func login(issuer: URL, clientID: String) async throws -> Tokens {
-    calls.append((issuer, clientID))
+  /// `false`: Anmeldedienst ohne DPoP (token_type Bearer).
+  var bound = true
+  var cancel = false
+  func login(issuer: URL, clientID: String, signer: DPoPSigner) async throws -> Tokens {
+    calls.append((issuer, clientID, signer.jkt))
+    if cancel { throw LoginCancelled() }
     return Tokens(
       accessToken: "access-\(calls.count)", refreshToken: "refresh-\(calls.count)", idToken: idToken,
-      expiresAt: Date().addingTimeInterval(600))
+      isBound: bound, expiresAt: Date().addingTimeInterval(600))
+  }
+}
+
+/// Anmeldedienst ohne Netz: Discovery und Widerruf, protokolliert die Anfragen.
+final class StubIdP: URLProtocol, @unchecked Sendable {
+  struct Request: Sendable { let path: String; let form: String; let dpop: String? }
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var log: [Request] = []
+  static var requests: [Request] { lock.lock(); defer { lock.unlock() }; return log }
+  static func reset() { lock.lock(); log = []; lock.unlock() }
+
+  static var session: URLSession {
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.protocolClasses = [StubIdP.self]
+    return URLSession(configuration: cfg)
+  }
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+
+  override func startLoading() {
+    guard let url = request.url else { return }
+    var body = request.httpBody ?? Data()
+    if body.isEmpty, let s = request.httpBodyStream {
+      s.open()
+      var buf = [UInt8](repeating: 0, count: 4096)
+      while s.hasBytesAvailable { let n = s.read(&buf, maxLength: buf.count); if n <= 0 { break }; body.append(buf, count: n) }
+      s.close()
+    }
+    Self.lock.lock()
+    Self.log.append(Request(path: url.path, form: String(decoding: body, as: UTF8.self), dpop: request.value(forHTTPHeaderField: "DPoP")))
+    Self.lock.unlock()
+    let issuer = url.scheme! + "://" + url.host! + url.path.replacingOccurrences(of: "/.well-known/openid-configuration", with: "")
+    let json = url.path.hasSuffix("/.well-known/openid-configuration")
+      ? #"{"issuer":"\#(issuer)","authorization_endpoint":"\#(issuer)/auth","token_endpoint":"\#(issuer)/token","revocation_endpoint":"\#(issuer)/revoke"}"#
+      : "{}"
+    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(json.utf8))
+    client?.urlProtocolDidFinishLoading(self)
   }
 }
 
@@ -94,6 +142,13 @@ actor CountingOwner: OwnerAuthenticator {
 struct SilentSource: PulseSource {
   func watch(accessToken: @escaping @Sendable () async throws -> String) -> AsyncThrowingStream<Kubepulse_V1_Pulse, any Error> {
     AsyncThrowingStream { _ in }
+  }
+}
+
+/// Agent, der sofort einen grünen Puls sendet und dann offen bleibt.
+struct OnePulseSource: PulseSource {
+  func watch(accessToken: @escaping @Sendable () async throws -> String) -> AsyncThrowingStream<Kubepulse_V1_Pulse, any Error> {
+    AsyncThrowingStream { c in c.yield(pulse(status: .green)) }
   }
 }
 
@@ -196,6 +251,7 @@ final class AppModelTests: XCTestCase {
     login = FakeLogin()
     suiteName = "AppModelTests-\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suiteName)
+    StubIdP.reset()
   }
 
   override func tearDown() async throws {
@@ -209,7 +265,8 @@ final class AppModelTests: XCTestCase {
     AppModel(environment: AppEnvironment(
       clusterStore: clusterStore, secrets: secrets, keys: keys, login: login,
       enroller: { _ in LocalEnroller(notAfter: Date().addingTimeInterval(30 * 86400)) },
-      pulseSource: source, oidcClient: { _, _ in throw URLError(.notConnectedToInternet) },
+      pulseSource: source,
+      oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: StubIdP.session) },
       ownerAuth: owner, defaults: defaults, now: now))
   }
 
@@ -252,7 +309,7 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion"])
     XCTAssertEqual(clusterStore.saved.map(\.config.name), ["Produktion"])
     let id = model.clusters[0].id
-    XCTAssertTrue(keys.has(DeviceEnrollment.keyTag(id)))
+    XCTAssertTrue(keys.has(DeviceEnrollment.keyTag(issuer: URL(string: issuerA)!)))
     let after = await secrets.items
     XCTAssertNotNil(after[DeviceEnrollment.chainAccount(id)])
     XCTAssertNotNil(after["token." + issuerA])
@@ -281,12 +338,14 @@ final class AppModelTests: XCTestCase {
     let a2 = try await addCluster(model, name: "Staging", issuer: issuerA)
     let b1 = try await addCluster(model, name: "Lab", issuer: issuerB)
 
+    let tagA = DeviceEnrollment.keyTag(issuer: URL(string: issuerA)!)
+    let tagB = DeviceEnrollment.keyTag(issuer: URL(string: issuerB)!)
+
     await model.remove(a1)
     XCTAssertEqual(Set(model.clusters.map(\.id)), [a2, b1])
     XCTAssertEqual(Set(clusterStore.saved.map(\.id)), [a2, b1])
-    XCTAssertTrue(keys.deleted.contains(DeviceEnrollment.keyTag(a1)))
-    XCTAssertTrue(keys.deleted.contains(DeviceEnrollment.keyTag(a1) + ".pending"))
-    XCTAssertFalse(keys.has(DeviceEnrollment.keyTag(a1)))
+    XCTAssertTrue(keys.has(tagA), "Issuer A hat noch einen Cluster: Schlüssel bleibt")
+    XCTAssertFalse(keys.deleted.contains(tagA))
     var items = await secrets.items
     XCTAssertNil(items[DeviceEnrollment.chainAccount(a1)])
     XCTAssertNotNil(items["token." + issuerA], "Issuer A hat noch einen Cluster")
@@ -296,9 +355,10 @@ final class AppModelTests: XCTestCase {
     items = await secrets.items
     XCTAssertNil(items[DeviceEnrollment.chainAccount(a2)])
     XCTAssertNil(items["token." + issuerA], "letzter Cluster von Issuer A: Tokens weg")
+    XCTAssertFalse(keys.has(tagA), "letzter Cluster von Issuer A: Schlüssel weg")
     XCTAssertNotNil(items["token." + issuerB])
     XCTAssertNotNil(items[DeviceEnrollment.chainAccount(b1)])
-    XCTAssertTrue(keys.has(DeviceEnrollment.keyTag(b1)))
+    XCTAssertTrue(keys.has(tagB))
     XCTAssertEqual(model.clusters.map(\.id), [b1])
   }
 
@@ -496,5 +556,137 @@ final class AppModelTests: XCTestCase {
     await model.sceneBecameActive()?.value
     calls = await owner.calls
     XCTAssertEqual(calls, 3)
+  }
+
+  // MARK: Task 16
+
+  /// Wartet (höchstens `timeout`), bis der Cluster live ist.
+  private func waitLive(_ model: AppModel, _ id: UUID, timeout: Duration = .seconds(2)) async -> Bool {
+    let clock = ContinuousClock()
+    let end = clock.now + timeout
+    while clock.now < end {
+      if case .live = model.state(of: id) { return true }
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    return false
+  }
+
+  /// Hintergrund und gleich wieder Vordergrund: Der Stopp aus dem Hintergrund
+  /// darf den Start danach nie überholen (sonst bliebe der Watcher aus).
+  func testBackgroundStopNeverOvertakesForegroundStart() async throws {
+    let model = makeModel(source: { _, _ in OnePulseSource() })
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    let firstLive = await waitLive(model, id)
+    XCTAssertTrue(firstLive)
+
+    for round in 0..<30 {
+      // Stopp mit niedriger, Start mit hoher Priorität: ohne Reihenfolge je
+      // Watcher kann der Start zuerst laufen und der Stopp ihn danach beenden.
+      await Task(priority: .background) { @MainActor in model.sceneEnteredBackground() }.value
+      await Task(priority: .userInitiated) { @MainActor in _ = model.sceneBecameActive() }.value
+      try await Task.sleep(for: .milliseconds(30))
+      let live = await waitLive(model, id)
+      XCTAssertTrue(live, "Runde \(round): Watcher läuft nach Rückkehr in den Vordergrund nicht")
+      if !live { return }
+    }
+  }
+
+  func testClustersOfOneIssuerShareOneKeyUsedForDPoP() async throws {
+    let model = makeModel()
+    let a1 = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    let a2 = try await addCluster(model, name: "Staging", issuer: issuerA)
+    let tagA = DeviceEnrollment.keyTag(issuer: URL(string: issuerA)!)
+    XCTAssertEqual(keys.created, [tagA], "ein Schlüssel für beide Cluster")
+    let key = try XCTUnwrap(try keys.key(tag: tagA))
+    let jkt = try DPoPSigner(key: key).jkt
+    XCTAssertEqual(login.calls.map(\.jkt), [jkt, jkt], "Anmeldung bindet an den Issuer-Schlüssel")
+
+    let i1 = try await model.enrollment.identity(for: try XCTUnwrap(model.record(a1)).config)
+    let i2 = try await model.enrollment.identity(for: try XCTUnwrap(model.record(a2)).config)
+    var k1: SecKey?, k2: SecKey?
+    SecIdentityCopyPrivateKey(i1.identity, &k1)
+    SecIdentityCopyPrivateKey(i2.identity, &k2)
+    XCTAssertEqual(try DPoPSigner(key: XCTUnwrap(k1)).jkt, jkt)
+    XCTAssertEqual(try DPoPSigner(key: XCTUnwrap(k2)).jkt, jkt)
+  }
+
+  func testUnboundIssuerWarnsAndConfirmStoresOptIn() async throws {
+    login.bound = false
+    let model = makeModel()
+    model.add(from: URL(string: setupLink(name: "Zitadel", issuer: issuerA, ca: try serverCADER()))!)
+    let pending = try XCTUnwrap(model.pendingAdd)
+    await model.confirmAdd(pending.id)
+
+    let prompt = try XCTUnwrap(model.unboundPrompt, "Warnung vor dem Speichern")
+    XCTAssertEqual(prompt.issuerHost, "login.example.org")
+    XCTAssertTrue(model.clusters.isEmpty)
+    var items = await secrets.items
+    XCTAssertNil(items["token." + issuerA])
+    XCTAssertEqual(L10n.string("add.unboundMessage", language: "de"),
+                   "Dieser Anmeldedienst bindet Tokens nicht an dein Gerät. Ein abgegriffenes Token könnte missbraucht werden.")
+    XCTAssertFalse(L10n.string("add.unboundMessage", language: "en").isEmpty)
+
+    await model.confirmUnbound(prompt.id)
+    XCTAssertNil(model.unboundPrompt)
+    XCTAssertNil(model.errorMessage)
+    XCTAssertEqual(model.clusters.map(\.config.name), ["Zitadel"])
+    let optedIn = try await model.tokens.allowsUnbound(issuer: URL(string: issuerA)!)
+    XCTAssertTrue(optedIn)
+    items = await secrets.items
+    XCTAssertNotNil(items["token." + issuerA])
+
+    // Zweiter Cluster desselben Issuers: einmal je Issuer gefragt, nicht erneut.
+    model.add(from: URL(string: setupLink(name: "Zweiter", issuer: issuerA, ca: try serverCADER(), host: "two.example.org"))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    XCTAssertNil(model.unboundPrompt)
+    XCTAssertEqual(model.clusters.count, 2)
+  }
+
+  func testUnboundCancelRevokesTokenAndAddsNothing() async throws {
+    login.bound = false
+    let model = makeModel()
+    model.add(from: URL(string: setupLink(name: "Zitadel", issuer: issuerA, ca: try serverCADER()))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    let prompt = try XCTUnwrap(model.unboundPrompt)
+
+    await model.cancelUnbound(prompt.id)
+    XCTAssertNil(model.unboundPrompt)
+    XCTAssertNil(model.pendingAdd, "Hinzufügen abgebrochen")
+    XCTAssertTrue(model.clusters.isEmpty)
+    let items = await secrets.items
+    XCTAssertTrue(items.isEmpty, "keine Tokens, keine Zustimmung, keine Kette")
+    XCTAssertFalse(keys.has(DeviceEnrollment.keyTag(issuer: URL(string: issuerA)!)), "kein verwaister Schlüssel")
+    let revokes = StubIdP.requests.filter { $0.path.hasSuffix("/revoke") }
+    XCTAssertEqual(revokes.count, 1)
+    XCTAssertTrue(revokes.first?.form.contains("token=refresh-1") == true)
+    XCTAssertNotNil(revokes.first?.dpop, "Widerruf mit DPoP-Nachweis")
+  }
+
+  func testBoundIssuerNeverAcceptsUnboundToken() async throws {
+    let model = makeModel()
+    let a = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    login.bound = false
+    model.add(from: URL(string: setupLink(name: "Zweiter", issuer: issuerA, ca: try serverCADER(), host: "two.example.org"))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    XCTAssertNil(model.unboundPrompt, "kein Herabstufen per Rückfrage")
+    XCTAssertEqual(model.errorMessage, L10n.string("error.notBound"))
+    XCTAssertEqual(model.clusters.map(\.id), [a])
+    XCTAssertTrue(keys.has(DeviceEnrollment.keyTag(issuer: URL(string: issuerA)!)), "Schlüssel von A bleibt")
+    XCTAssertEqual(StubIdP.requests.filter { $0.path.hasSuffix("/revoke") }.count, 1, "neues Token widerrufen")
+
+    model.errorMessage = nil
+    await model.renew(a)
+    XCTAssertEqual(model.errorMessage, L10n.string("error.notBound"))
+  }
+
+  func testCancelledLoginForNewIssuerLeavesNoKey() async throws {
+    login.cancel = true
+    let model = makeModel()
+    model.add(from: URL(string: setupLink(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    XCTAssertNotNil(model.pendingAdd, "Bestätigung bleibt offen")
+    XCTAssertNil(model.errorMessage)
+    XCTAssertFalse(keys.has(DeviceEnrollment.keyTag(issuer: URL(string: issuerA)!)))
   }
 }

@@ -9,6 +9,11 @@ final class HTTPStub: Sendable {
     let method: String
     let url: URL
     let form: [String: String]
+    var headers: [String: String] = [:]
+
+    func header(_ name: String) -> String? {
+      headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
+    }
   }
 
   struct Response: Sendable {
@@ -20,6 +25,8 @@ final class HTTPStub: Sendable {
     var delay: Duration = .zero
     /// Weiterleitung (3xx) an diese Adresse; der Körper wird mitgeschickt (wie bei 307/308).
     var location: String?
+    /// Zusätzliche Antwort-Header (z. B. `DPoP-Nonce`).
+    var headers: [String: String] = [:]
   }
 
   typealias Handler = @Sendable (Request) -> Response
@@ -71,7 +78,8 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
       return
     }
     let body = Self.body(of: request)
-    let req = HTTPStub.Request(method: request.httpMethod ?? "GET", url: url, form: Self.form(body))
+    let req = HTTPStub.Request(
+      method: request.httpMethod ?? "GET", url: url, form: Self.form(body), headers: request.allHTTPHeaderFields ?? [:])
     let resp = stub.handle(req)
     // `client` wird genau einmal von dieser Queue aus bedient, nachdem
     // startLoading zurückgekehrt ist.
@@ -90,6 +98,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     }
     var headers = ["Content-Type": "application/json"]
     if let loc = resp.location { headers["Location"] = loc }
+    headers.merge(resp.headers) { _, new in new }
     let http = HTTPURLResponse(
       url: url, statusCode: resp.status, httpVersion: "HTTP/1.1", headerFields: headers)!
     if let loc = resp.location, let target = URL(string: loc) {
@@ -169,8 +178,9 @@ let discoveryPath = "/realms/kube-pulse/.well-known/openid-configuration"
 let tokenPath = "/realms/kube-pulse/protocol/openid-connect/token"
 let revokePath = "/realms/kube-pulse/protocol/openid-connect/revoke"
 
-func tokenJSON(access: String, refresh: String?, expiresIn: Int = 300) -> String {
-  var s = #"{"access_token":"\#(access)","token_type":"Bearer","expires_in":\#(expiresIn),"id_token":"idt""#
+/// Token-Antwort; standardmäßig DPoP-gebunden (`token_type: DPoP`).
+func tokenJSON(access: String, refresh: String?, expiresIn: Int = 300, type: String = "DPoP") -> String {
+  var s = #"{"access_token":"\#(access)","token_type":"\#(type)","expires_in":\#(expiresIn),"id_token":"idt""#
   if let refresh { s += #","refresh_token":"\#(refresh)""# }
   return s + "}"
 }

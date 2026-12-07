@@ -1,13 +1,13 @@
 import Foundation
 import Security
 
-/// Liefert den Geräteschlüssel je Cluster (Tag `key.<clusterID>`).
+/// Liefert Geräteschlüssel nach Tag (in der App `key.<issuerID>`, s. `DeviceEnrollment`).
 /// Private Schlüssel verlassen das Gerät nie und sind nicht exportierbar.
 ///
-/// Neuanmeldung ohne Risiko für die laufende Identität: neuen Schlüssel unter
-/// `key.<clusterID>.pending` anlegen → CSR → Enroll → Kette speichern →
-/// `promoteKey(from: "key.<clusterID>.pending", to: "key.<clusterID>")`.
-/// Scheitert ein Schritt vorher, bleibt der alte Schlüssel unberührt.
+/// `promoteKey` erlaubt einen Schlüsselwechsel ohne Risiko für die laufende
+/// Identität (neuen Schlüssel unter `<tag>.pending` anlegen, erst nach Erfolg
+/// befördern). Der App-Ablauf nutzt das seit DPoP nicht mehr (ein Schlüssel je
+/// Issuer, kein Wechsel); die Funktion bleibt im Kit.
 ///
 /// Nicht nebenläufig je Tag: Aufrufe für denselben Tag muss der Aufrufer
 /// nacheinander ausführen (Prüfen-dann-Anlegen ist nicht atomar).

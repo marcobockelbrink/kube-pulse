@@ -168,7 +168,7 @@ public actor PulseWatcher {
 
   static func classify(_ error: any Error) -> Classified {
     switch error {
-    case OIDCError.loginRequired, OIDCError.invalidGrant: return .loginRequired
+    case OIDCError.loginRequired, OIDCError.invalidGrant, OIDCError.notSenderConstrained: return .loginRequired
     case is DeviceIdentityError: return .deviceExpired
     case let e as RPCError:
       // Antworten des Agenten; Handshake-Fehler (auch abgelehntes

@@ -30,6 +30,11 @@ public enum LogoutResult: Equatable, Sendable {
 /// Tokens je Anmeldedienst (Issuer): liefert gültige Access-Tokens, erneuert
 /// sie rechtzeitig (Refresh-Rotation), höchstens eine Erneuerung je Issuer
 /// gleichzeitig, und meldet ab. Tokens liegen als JSON unter `token.<issuer>`.
+///
+/// DPoP: Erneuerung und Widerruf tragen Nachweise mit dem Schlüssel des Issuers
+/// (`signer`). Ungebundene Tokens nur nach ausdrücklicher Zustimmung je Issuer
+/// (`allowUnbound(issuer:)`, Eintrag `unbound.<issuer>`); eine gebundene Sitzung
+/// wird nie ungebunden, und sobald ein gebundenes Token kommt, endet die Zustimmung.
 public actor TokenManager {
   /// Restlaufzeit, unter der das Access-Token erneuert wird.
   static let refreshMargin: TimeInterval = 60
@@ -37,6 +42,7 @@ public actor TokenManager {
   private let storage: any TokenStorage
   private let now: @Sendable () -> Date
   private let client: @Sendable (URL) throws -> OIDCClient
+  private let signer: @Sendable (URL) throws -> DPoPSigner?
 
   /// Laufende Erneuerung je Issuer; weitere Aufrufer warten auf dieselbe.
   private var inFlight: [String: Task<Tokens, any Error>] = [:]
@@ -51,19 +57,37 @@ public actor TokenManager {
   /// Laufende Abmeldungen je Issuer; solange > 0, gibt es weder Token noch Erneuerung.
   private var loggingOut: [String: Int] = [:]
 
-  /// - Parameter client: OIDC-Client für einen Issuer (Client-ID aus der
-  ///   Cluster-Einrichtung). Wirft er, ist keine Erneuerung/kein Widerruf möglich.
+  /// - Parameters:
+  ///   - signer: DPoP-Signierer mit dem Schlüssel des Issuers (in der App
+  ///     `DeviceEnrollment.existingSigner`); wirft er, scheitert die Erneuerung.
+  ///   - client: OIDC-Client für einen Issuer (Client-ID aus der
+  ///     Cluster-Einrichtung). Wirft er, ist keine Erneuerung/kein Widerruf möglich.
   public init(
     storage: any TokenStorage,
     now: @escaping @Sendable () -> Date = { Date() },
+    signer: @escaping @Sendable (URL) throws -> DPoPSigner?,
     client: @escaping @Sendable (URL) throws -> OIDCClient
   ) {
     self.storage = storage
     self.now = now
+    self.signer = signer
     self.client = client
   }
 
   static func account(_ issuer: URL) -> String { "token." + issuer.absoluteString }
+  static func unboundAccount(_ issuer: URL) -> String { "unbound." + issuer.absoluteString }
+
+  /// Hat der Nutzer für diesen Issuer ungebundenen Tokens zugestimmt?
+  public func allowsUnbound(issuer: URL) async throws -> Bool {
+    try await storage.load(account: Self.unboundAccount(issuer)) != nil
+  }
+
+  /// Zustimmung des Nutzers: Dieser Issuer darf ungebundene Tokens liefern
+  /// (Dienst ohne DPoP, z. B. Zitadel). Gilt bis zur Abmeldung oder bis der
+  /// Dienst ein gebundenes Token liefert.
+  public func allowUnbound(issuer: URL) async throws {
+    try await storage.save(Data("1".utf8), account: Self.unboundAccount(issuer))
+  }
 
   /// Gültiges Access-Token (noch mindestens 60 s), sonst wird erneuert.
   /// `forceRefresh` erneuert auch ein noch gültiges Token (z. B. wenn der Agent
@@ -90,7 +114,10 @@ public actor TokenManager {
     guard let refreshToken = stored.refreshToken else { throw OIDCError.loginRequired }
 
     let gen = generation[key, default: 0]
-    let task = Task { try await self.refresh(issuer: issuer, key: key, refreshToken: refreshToken, generation: gen) }
+    let wasBound = stored.isBound
+    let task = Task {
+      try await self.refresh(issuer: issuer, key: key, refreshToken: refreshToken, wasBound: wasBound, generation: gen)
+    }
     inFlight[key] = task
     if forcing { forcedAt[key, default: []].append(now()) }
     defer { if inFlight[key] == task { inFlight[key] = nil } }
@@ -98,10 +125,13 @@ public actor TokenManager {
   }
 
   /// Speichert Tokens nach einer Anmeldung (ersetzt eine bestehende Sitzung).
+  /// - Throws: `.notSenderConstrained` für ungebundene Tokens ohne Zustimmung.
   public func store(_ tokens: Tokens, issuer: URL) async throws {
     let key = Self.account(issuer)
+    if !tokens.isBound, !(try await allowsUnbound(issuer: issuer)) { throw OIDCError.notSenderConstrained }
     generation[key, default: 0] += 1
     try await storage.save(try Self.encode(tokens), account: key)
+    if tokens.isBound { try await storage.delete(account: Self.unboundAccount(issuer)) }
   }
 
   /// Widerruft das Refresh-Token (falls möglich) und löscht die Tokens des
@@ -125,7 +155,8 @@ public actor TokenManager {
     var result = LogoutResult.localOnly(.nothingStored)
     if let refreshToken {
       do {
-        try await client(issuer).revoke(refreshToken)
+        // Ohne Schlüssel (schon gelöscht) trotzdem versuchen; der Dienst kann ablehnen.
+        try await client(issuer).with(dpop: try? signer(issuer), allowUnbound: true).revoke(refreshToken)
         result = .revoked
       } catch OIDCError.revocationUnsupported {
         result = .localOnly(.revocationUnsupported)
@@ -134,7 +165,10 @@ public actor TokenManager {
       }
     }
     // Hat sich währenddessen jemand neu angemeldet (`store`), bleibt dessen Sitzung.
-    if generation[key, default: 0] == myGen { try await storage.delete(account: key) }
+    if generation[key, default: 0] == myGen {
+      try await storage.delete(account: key)
+      try await storage.delete(account: Self.unboundAccount(issuer))
+    }
     return result
   }
 
@@ -149,10 +183,14 @@ public actor TokenManager {
     return recent.count < Self.maxForcedRefreshes
   }
 
-  private func refresh(issuer: URL, key: String, refreshToken: String, generation gen: Int) async throws -> Tokens {
+  private func refresh(
+    issuer: URL, key: String, refreshToken: String, wasBound: Bool, generation gen: Int
+  ) async throws -> Tokens {
+    // Eine gebundene Sitzung bleibt gebunden; ungebunden nur mit Zustimmung.
+    let allowUnbound = wasBound ? false : try await allowsUnbound(issuer: issuer)
     let tokens: Tokens
     do {
-      tokens = try await client(issuer).refresh(refreshToken)
+      tokens = try await client(issuer).with(dpop: try signer(issuer), allowUnbound: allowUnbound).refresh(refreshToken)
     } catch let e as OIDCError where Self.endsSession(e) {
       // Refresh-Token abgelaufen/widerrufen/benutzt, Client abgelehnt oder
       // Anmeldedienst nicht mehr vertrauenswürdig: die Sitzung ist weg.
@@ -161,6 +199,7 @@ public actor TokenManager {
     }
     if generation[key, default: 0] == gen {
       try await storage.save(try Self.encode(tokens), account: key)
+      if tokens.isBound { try await storage.delete(account: Self.unboundAccount(issuer)) }
     }
     return tokens
   }

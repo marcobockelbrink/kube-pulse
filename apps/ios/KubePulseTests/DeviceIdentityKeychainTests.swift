@@ -7,39 +7,38 @@ import X509
 import XCTest
 
 // Läuft im Simulator mit echtem Secure-Enclave-Anbieter und echter Keychain:
-// Nach einem Absturz mitten in promoteKey liegen zwei Schlüssel unter
-// `key.<id>`. identity(for:) muss den zur gespeicherten Kette passenden nehmen
-// und den anderen löschen.
+// ein Schlüssel je Anmeldedienst (`key.<issuerID>`), geteilt von allen
+// Clustern dieses Issuers, signiert auch die DPoP-Nachweise.
 final class DeviceIdentityKeychainTests: XCTestCase {
   private let keys = SecureEnclaveKeyProvider(accessGroup: nil)
   private let store = SecureStore(accessGroup: nil)
-  private let clusterID = UUID()
-  private var tag: String { DeviceEnrollment.keyTag(clusterID) }
-  private var account: String { DeviceEnrollment.chainAccount(clusterID) }
+  private var issuer = URL(string: "https://idp.example/realms/x")!
+  private var first: ClusterConfig!
+  private var second: ClusterConfig!
+  private var tag: String { DeviceEnrollment.keyTag(issuer: issuer) }
+
+  override func setUp() async throws {
+    issuer = URL(string: "https://idp.example/realms/test-\(UUID().uuidString)")!
+    first = ClusterConfig(
+      name: "a", addr: "a.example:443", enrollAddr: "a.example:8443", issuer: issuer, clientID: "app", serverCADER: Data([1]))
+    second = ClusterConfig(
+      name: "b", addr: "b.example:443", enrollAddr: "b.example:8443", issuer: issuer, clientID: "app", serverCADER: Data([1]))
+  }
 
   override func tearDown() async throws {
     try keys.deleteKey(tag: tag)
-    try keys.deleteKey(tag: tag + ".pending")
-    try keys.deleteKey(tag: tag + ".other")
-    try await store.delete(account: account)
+    try await store.delete(account: DeviceEnrollment.chainAccount(first.id))
+    try await store.delete(account: DeviceEnrollment.chainAccount(second.id))
   }
 
   private func publicBytes(_ key: SecKey) -> Data? {
     SecKeyCopyPublicKey(key).flatMap { SecKeyCopyExternalRepresentation($0, nil) } as Data?
   }
 
-  /// Benennt einen Schlüssel um, ohne den alten zu löschen (Zustand nach Absturz in promoteKey).
-  private func retag(_ key: SecKey, from: String, to: String) throws {
-    let attrs = try XCTUnwrap(SecKeyCopyAttributes(key) as? [String: Any])
-    let label = try XCTUnwrap(attrs[kSecAttrApplicationLabel as String] as? Data)
-    let q: [String: Any] = [
-      kSecClass as String: kSecClassKey,
-      kSecAttrApplicationTag as String: Data(from.utf8),
-      kSecAttrApplicationLabel as String: label,
-      kSecUseDataProtectionKeychain as String: true,
-    ]
-    let status = SecItemUpdate(q as CFDictionary, [kSecAttrApplicationTag as String: Data(to.utf8)] as CFDictionary)
-    XCTAssertEqual(status, errSecSuccess)
+  private func privateKey(_ id: DeviceIdentity) throws -> SecKey {
+    var key: SecKey?
+    XCTAssertEqual(SecIdentityCopyPrivateKey(id.identity, &key), errSecSuccess)
+    return try XCTUnwrap(key)
   }
 
   /// Kette [Blatt für `key`, Test-CA] im Format der App ablegen (über enrollDevice
@@ -68,46 +67,59 @@ final class DeviceIdentityKeychainTests: XCTestCase {
     }
   }
 
-  func testIdentityPicksMatchingKeyOfTwoAndRepairs() async throws {
+  func testClustersOfOneIssuerShareSecureEnclaveKeyAndSignDPoP() async throws {
     let enrollment = DeviceEnrollment(keys: keys, store: store, enroller: { _ in LocalCA() })
-    let config = ClusterConfig(
-      id: clusterID, name: "t", addr: "agent.example:443", enrollAddr: "agent.example:8443",
-      issuer: URL(string: "https://idp.example/realms/x")!, clientID: "app", serverCADER: Data([1]))
-    try await enrollment.enrollDevice(config: config, accessToken: "t")
-    let current = try XCTUnwrap(try keys.key(tag: tag))
+    let signer = try await enrollment.signer(for: issuer)
+    try await enrollment.enrollDevice(config: first, accessToken: "t")
+    try await enrollment.enrollDevice(config: second, accessToken: "t")
 
-    // Zweiter (veralteter) SE-Schlüssel unter demselben Tag.
-    let stale = try keys.createKey(tag: tag + ".other")
-    try retag(stale, from: tag + ".other", to: tag)
-    XCTAssertEqual(try keys.keys(tag: tag).count, 2)
-
-    let id = try await enrollment.identity(for: clusterID)
-    var key: SecKey?
-    XCTAssertEqual(SecIdentityCopyPrivateKey(id.identity, &key), errSecSuccess)
-    let k = try XCTUnwrap(key)
-    XCTAssertEqual(publicBytes(k), publicBytes(current))
-    let attrs = try XCTUnwrap(SecKeyCopyAttributes(k) as? [String: Any])
+    XCTAssertEqual(try keys.keys(tag: tag).count, 1, "ein Schlüssel je Issuer")
+    let k1 = try privateKey(try await enrollment.identity(for: first))
+    let k2 = try privateKey(try await enrollment.identity(for: second))
+    XCTAssertEqual(publicBytes(k1), publicBytes(k2))
+    let attrs = try XCTUnwrap(SecKeyCopyAttributes(k1) as? [String: Any])
     XCTAssertEqual(attrs[kSecAttrTokenID as String] as? String, kSecAttrTokenIDSecureEnclave as String)
+    XCTAssertEqual(try DPoPSigner(key: k1).jkt, signer.jkt)
 
-    let left = try keys.keys(tag: tag)
-    XCTAssertEqual(left.count, 1, "nicht passender Schlüssel wird gelöscht")
-    XCTAssertEqual(publicBytes(left[0]), publicBytes(current))
+    // DPoP-Nachweis mit dem SE-Schlüssel: raw r||s, mit SecKeyVerifySignature prüfbar.
+    let proof = try signer.proof(method: "POST", url: URL(string: "https://idp.example/token")!, nonce: nil)
+    let parts = proof.split(separator: ".")
+    XCTAssertEqual(parts.count, 3)
+    var b64 = parts[2].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    while b64.count % 4 != 0 { b64 += "=" }
+    let raw = try XCTUnwrap(Data(base64Encoded: b64))
+    XCTAssertEqual(raw.count, 64)
+    let der = try P256.Signing.ECDSASignature(rawRepresentation: raw).derRepresentation
+    XCTAssertTrue(SecKeyVerifySignature(
+      try XCTUnwrap(SecKeyCopyPublicKey(k1)), .ecdsaSignatureMessageX962SHA256,
+      Data("\(parts[0]).\(parts[1])".utf8) as CFData, der as CFData, nil))
   }
 
-  func testNoMatchingKeyNeedsReEnroll() async throws {
+  func testRemovingFirstKeepsKeyRemovingLastDeletesIt() async throws {
     let enrollment = DeviceEnrollment(keys: keys, store: store, enroller: { _ in LocalCA() })
-    let config = ClusterConfig(
-      id: clusterID, name: "t", addr: "agent.example:443", enrollAddr: "agent.example:8443",
-      issuer: URL(string: "https://idp.example/realms/x")!, clientID: "app", serverCADER: Data([1]))
-    try await enrollment.enrollDevice(config: config, accessToken: "t")
+    try await enrollment.enrollDevice(config: first, accessToken: "t")
+    try await enrollment.enrollDevice(config: second, accessToken: "t")
+
+    try await enrollment.removeIdentity(for: first, lastOfIssuer: false)
+    XCTAssertNotNil(try keys.key(tag: tag))
+    _ = try await enrollment.identity(for: second)
+
+    try await enrollment.removeIdentity(for: second, lastOfIssuer: true)
+    XCTAssertNil(try keys.key(tag: tag))
+  }
+
+  func testStaleChainNeedsReEnrollAndKeepsSharedKey() async throws {
+    let enrollment = DeviceEnrollment(keys: keys, store: store, enroller: { _ in LocalCA() })
+    try await enrollment.enrollDevice(config: first, accessToken: "t")
     try keys.deleteKey(tag: tag)
-    _ = try keys.createKey(tag: tag)  // anderer Schlüssel, Kette passt nicht
+    let other = try keys.createKey(tag: tag)  // anderer Schlüssel, Kette passt nicht
 
     do {
-      _ = try await enrollment.identity(for: clusterID)
+      _ = try await enrollment.identity(for: first)
       XCTFail("erwartet: reEnrollNeeded")
     } catch {
       XCTAssertEqual(error as? DeviceIdentityError, .reEnrollNeeded)
     }
+    XCTAssertEqual(publicBytes(try XCTUnwrap(try keys.key(tag: tag))), publicBytes(other), "nichts gelöscht")
   }
 }

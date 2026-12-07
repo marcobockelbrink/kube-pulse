@@ -53,6 +53,7 @@ enum UserMessage {
       case .insecureURL, .issuerMismatch, .invalidDiscovery: return L10n.string("error.issuer")
       case .authorizationFailed: return L10n.string("error.loginRejected")
       case .invalidGrant, .loginRequired: return L10n.string("error.loginRequired")
+      case .notSenderConstrained: return L10n.string("error.notBound")
       case .httpStatus(let s) where s == 429 || (500...599).contains(s): return L10n.string("error.issuerBusy")
       default: return L10n.string("error.loginFailed")
       }

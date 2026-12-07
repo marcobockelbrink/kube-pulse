@@ -125,7 +125,7 @@
   }
 
   @MainActor private struct DemoLogin: LoginProvider {
-    func login(issuer: URL, clientID: String) async throws -> Tokens { throw LoginCancelled() }
+    func login(issuer: URL, clientID: String, signer: DPoPSigner) async throws -> Tokens { throw LoginCancelled() }
   }
 
   private struct DemoOwner: OwnerAuthenticator {

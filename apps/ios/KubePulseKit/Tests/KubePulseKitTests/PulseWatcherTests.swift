@@ -482,4 +482,9 @@ struct PulseWatcherTests {
     #expect(b.delay(attempt: 10, random: 1) == .seconds(30), "nie über 30 s")
     #expect(b.delay(attempt: 1000, random: 0.5) == .seconds(30), "kein Überlauf")
   }
+
+  @Test func unboundTokenFromRefreshMeansLoginRequired() {
+    // Ein gebundener Issuer liefert plötzlich ungebundene Tokens: neu anmelden (dort Fehlermeldung).
+    #expect(PulseWatcher.classify(OIDCError.notSenderConstrained) == .loginRequired)
+  }
 }

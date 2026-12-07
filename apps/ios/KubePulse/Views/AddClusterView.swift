@@ -64,7 +64,25 @@ struct AddClusterView: View {
     .padding(.top, 16)
     .padding(.bottom, 20)
     .background(Theme.background.ignoresSafeArea())
-    .interactiveDismissDisabled(model.busy != nil)
+    .interactiveDismissDisabled(model.busy != nil || model.unboundPrompt != nil)
+    .alert(
+      "add.unboundTitle",
+      isPresented: Binding(get: { model.unboundPrompt != nil }, set: { _ in }),
+      presenting: model.unboundPrompt
+    ) { prompt in
+      // Abbrechen ist die sichere Wahl (Standard); Zustimmen nur ausdrücklich.
+      Button("add.unboundCancel", role: .cancel) {
+        Task {
+          await model.cancelUnbound(prompt.id)
+          dismiss()
+        }
+      }
+      Button("add.unboundConfirm", role: .destructive) {
+        Task { await model.confirmUnbound(prompt.id) }
+      }
+    } message: { prompt in
+      Text(verbatim: L10n.string("add.unboundMessage") + "\n\n" + L10n.format("add.unboundIssuer %@", prompt.issuerHost))
+    }
   }
 
   private var topBar: some View {

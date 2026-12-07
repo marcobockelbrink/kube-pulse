@@ -36,6 +36,11 @@ public enum OIDCError: Error, Equatable, Sendable {
   case loginRequired
   /// Zufallsquelle des Systems lieferte keine Bytes.
   case randomUnavailable
+  /// Der Anmeldedienst hat ein nicht an den Geräteschlüssel gebundenes Token
+  /// geliefert (`token_type` nicht `DPoP`), ohne dass der Nutzer dem für
+  /// diesen Issuer zugestimmt hat – oder eine gebundene Sitzung würde
+  /// ungebunden (nie stilles Herabstufen).
+  case notSenderConstrained
 
   /// Später erneut versuchen sinnvoll (Netz, Überlast); die Sitzung bleibt.
   public var isRetryable: Bool {
@@ -56,24 +61,34 @@ public struct Tokens: Codable, Equatable, Sendable, CustomStringConvertible, Cus
   /// Nicht geprüft (das macht der Agent), nicht protokollieren.
   public var idToken: String?
   public var expiresAt: Date
+  /// `token_type: DPoP`: an den Geräteschlüssel gebunden (`cnf.jkt`).
+  public var isBound: Bool
 
-  public init(accessToken: String, refreshToken: String?, idToken: String?, expiresAt: Date) {
+  public init(accessToken: String, refreshToken: String?, idToken: String?, isBound: Bool = false, expiresAt: Date) {
     self.accessToken = accessToken
     self.refreshToken = refreshToken
     self.idToken = idToken
+    self.isBound = isBound
     self.expiresAt = expiresAt
   }
 
   public var description: String {
-    "Tokens(access: <redacted>, refresh: \(refreshToken == nil ? "none" : "<redacted>"), expiresAt: \(expiresAt))"
+    "Tokens(access: <redacted>, refresh: \(refreshToken == nil ? "none" : "<redacted>"), bound: \(isBound), expiresAt: \(expiresAt))"
   }
   public var debugDescription: String { description }
-  public var customMirror: Mirror { Mirror(self, children: ["expiresAt": expiresAt]) }
+  public var customMirror: Mirror { Mirror(self, children: ["expiresAt": expiresAt, "isBound": isBound]) }
 }
 
 /// OIDC Authorization Code + PKCE (S256) für einen Public Client, wie das CLI
 /// (`internal/cli/login.go`). Das Anzeigen der Anmeldeseite
 /// (`ASWebAuthenticationSession`) gehört zur App.
+///
+/// DPoP (RFC 9449): Mit `dpop` trägt die Autorisierungs-URL `dpop_jkt`, und
+/// Code-Tausch, Erneuerung und Widerruf schicken einen Nachweis im Header
+/// `DPoP` (nur diese POSTs, nicht Discovery). Verlangt der Dienst eine Nonce
+/// (400/401 mit `DPoP-Nonce`), wird genau einmal mit Nonce wiederholt.
+/// Tokens müssen `token_type: DPoP` haben; sonst `.notSenderConstrained`,
+/// außer `allowUnbound` (ausdrückliche Zustimmung je Issuer).
 public struct OIDCClient: Sendable {
   public static let defaultRedirectURI = URL(string: "io.github.marcobockelbrink.kubepulse:/oauth/callback")!
   static let scope = "openid offline_access"
@@ -81,21 +96,39 @@ public struct OIDCClient: Sendable {
   public let issuer: URL
   public let clientID: String
   public let redirectURI: URL
+  /// Signiert DPoP-Nachweise mit dem Schlüssel dieses Issuers.
+  public private(set) var dpop: DPoPSigner?
+  /// Ungebundene Tokens (`Bearer`) annehmen; nur nach Zustimmung je Issuer.
+  public private(set) var allowUnbound: Bool
   private let session: URLSession
   private let now: @Sendable () -> Date
 
-  /// - Parameter session: in Produktion `OIDCClient.makeSession()` (Standard);
-  ///   eigene Sitzungen nur für Tests.
+  /// - Parameters:
+  ///   - session: in Produktion `OIDCClient.makeSession()` (Standard); eigene
+  ///     Sitzungen nur für Tests.
+  ///   - dpop: Signierer des Issuer-Schlüssels; in der App immer gesetzt.
+  ///   - allowUnbound: ungebundene Tokens annehmen (s. o.).
   public init(
     issuer: URL, clientID: String, session: URLSession = OIDCClient.makeSession(),
     redirectURI: URL = OIDCClient.defaultRedirectURI,
+    dpop: DPoPSigner? = nil, allowUnbound: Bool = false,
     now: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.issuer = issuer
     self.clientID = clientID
     self.session = session
     self.redirectURI = redirectURI
+    self.dpop = dpop
+    self.allowUnbound = allowUnbound
     self.now = now
+  }
+
+  /// Derselbe Client mit anderem Signierer und anderer Regel für ungebundene Tokens.
+  public func with(dpop: DPoPSigner?, allowUnbound: Bool) -> OIDCClient {
+    var c = self
+    c.dpop = dpop
+    c.allowUnbound = allowUnbound
+    return c
   }
 
   /// Sitzung für Anmeldung und Tokens: flüchtig, ohne Cache, Cookies und
@@ -137,6 +170,8 @@ public struct OIDCClient: Sendable {
       items.append(URLQueryItem(name: "prompt", value: "login"))
       items.append(URLQueryItem(name: "max_age", value: "0"))
     }
+    // bindet schon den Code an den Geräteschlüssel (RFC 9449 §10)
+    if let dpop { items.append(URLQueryItem(name: "dpop_jkt", value: dpop.jkt)) }
     c.queryItems = items
     guard let url = c.url, url.scheme == "https", url.host?.isEmpty == false else {
       throw OIDCError.insecureURL
@@ -256,15 +291,22 @@ public struct OIDCClient: Sendable {
     let (data, status) = try await post(endpoint, form)
     guard status == 200 else { throw Self.oauthError(data, status: status) }
     guard let r = try? JSONDecoder().decode(TokenResponse.self, from: data), !r.access_token.isEmpty,
-      r.token_type.map({ $0.caseInsensitiveCompare("Bearer") == .orderedSame }) ?? true,
       let expiresIn = r.expires_in, expiresIn.isFinite, expiresIn > 0
     else { throw OIDCError.invalidResponse }
+    let bound: Bool
+    switch r.token_type?.lowercased() {
+    case "dpop": bound = true
+    case "bearer", nil: bound = false
+    default: throw OIDCError.invalidResponse
+    }
+    if !bound && !allowUnbound { throw OIDCError.notSenderConstrained }
     // höchstens einen Tag ansetzen, falls der Dienst Unsinn liefert
     let lifetime = min(expiresIn, 86_400)
     return Tokens(
       accessToken: r.access_token,
       refreshToken: r.refresh_token.flatMap { $0.isEmpty ? nil : $0 },
       idToken: r.id_token,
+      isBound: bound,
       expiresAt: now().addingTimeInterval(lifetime))
   }
 
@@ -274,10 +316,29 @@ public struct OIDCClient: Sendable {
     req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
     req.setValue("application/json", forHTTPHeaderField: "Accept")
     req.httpBody = Data(form.map { "\(Self.formEncode($0))=\(Self.formEncode($1))" }.joined(separator: "&").utf8)
+    guard let dpop else { return try await send(req) }
+    req.setValue(try dpop.proof(method: "POST", url: endpoint, nonce: nil), forHTTPHeaderField: "DPoP")
+    let (data, http) = try await sendHTTP(req)
+    // Nonce verlangt (Keycloak: `use_dpop_nonce`): genau einmal mit Nonce wiederholen.
+    guard http.statusCode == 400 || http.statusCode == 401,
+      let nonce = http.value(forHTTPHeaderField: "DPoP-Nonce"), Self.isValidNonce(nonce)
+    else { return (data, http.statusCode) }
+    req.setValue(try dpop.proof(method: "POST", url: endpoint, nonce: nonce), forHTTPHeaderField: "DPoP")
     return try await send(req)
   }
 
+  /// RFC 9449 §8.1: `nonce = 1*NQCHAR` (sichtbares ASCII ohne `"` und `\`); begrenzt.
+  static func isValidNonce(_ s: String) -> Bool {
+    !s.isEmpty && s.utf8.count <= 512
+      && s.unicodeScalars.allSatisfy { $0.value >= 0x21 && $0.value <= 0x7E && $0 != "\"" && $0 != "\\" }
+  }
+
   private func send(_ req: URLRequest) async throws -> (Data, Int) {
+    let (data, http) = try await sendHTTP(req)
+    return (data, http.statusCode)
+  }
+
+  private func sendHTTP(_ req: URLRequest) async throws -> (Data, HTTPURLResponse) {
     var req = req
     req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     req.httpShouldHandleCookies = false
@@ -294,7 +355,7 @@ public struct OIDCClient: Sendable {
     if (300...399).contains(http.statusCode) { throw OIDCError.redirectNotAllowed }
     // Eine Weiterleitung darf nicht von https wegführen.
     guard let final = http.url, Self.isHTTPS(final) else { throw OIDCError.insecureURL }
-    return (data, http.statusCode)
+    return (data, http)
   }
 
   private static func oauthError(_ data: Data, status: Int) -> OIDCError {

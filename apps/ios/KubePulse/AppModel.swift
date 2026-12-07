@@ -33,8 +33,11 @@ protocol ClusterStore: Sendable {
 }
 
 /// Frische Anmeldung (`prompt=login`) im Browser; liefert die Tokens.
+/// `signer`: DPoP mit dem Schlüssel des Issuers (`dpop_jkt`, Nachweis beim
+/// Code-Tausch). Ungebundene Tokens kommen mit `isBound == false` zurück; ob sie
+/// gelten, entscheidet `AppModel` (Warnung und Zustimmung je Issuer).
 protocol LoginProvider {
-  @MainActor func login(issuer: URL, clientID: String) async throws -> Tokens
+  @MainActor func login(issuer: URL, clientID: String, signer: DPoPSigner) async throws -> Tokens
 }
 
 /// Abbruch der Anmeldung durch den Nutzer (keine Fehlermeldung).
@@ -121,6 +124,13 @@ struct PendingCluster: Identifiable, Sendable {
   }
 }
 
+/// Warnung: Der Anmeldedienst bindet Tokens nicht an das Gerät (kein DPoP).
+struct UnboundPrompt: Identifiable, Equatable, Sendable {
+  /// ID der wartenden Bestätigung (`PendingCluster.id`).
+  let id: UUID
+  let issuerHost: String
+}
+
 enum BusyStep: Equatable { case signingIn, registering, removing }
 
 /// Client-ID je Issuer für die Token-Erneuerung (von TokenManager aus jedem Thread gelesen).
@@ -143,6 +153,9 @@ final class AppModel: ObservableObject {
   @Published private(set) var clusters: [ClusterRecord] = []
   @Published private(set) var states: [UUID: ClusterState] = [:]
   @Published private(set) var pendingAdd: PendingCluster?
+  /// Der Anmeldedienst hat bei der ersten Anmeldung ein ungebundenes Token
+  /// geliefert: deutliche Warnung, erst nach Zustimmung weiter.
+  @Published private(set) var unboundPrompt: UnboundPrompt?
   @Published private(set) var busy: BusyStep?
   @Published var errorMessage: String?
   @Published private(set) var isLocked: Bool
@@ -160,7 +173,11 @@ final class AppModel: ObservableObject {
   let enrollment: DeviceEnrollment
   let tokens: TokenManager
   private let clientIDs = ClientIDs()
+  /// Ungebundene Tokens bis zur Entscheidung des Nutzers (nur im Speicher).
+  private var heldLogin: (config: ClusterConfig, tokens: Tokens)?
   private var watchers: [UUID: PulseWatcher] = [:]
+  /// Letzter eingereihter Start/Stopp je Watcher (strikt nacheinander).
+  private var watcherOps: [UUID: Task<Void, Never>] = [:]
   private var subscriptions: [UUID: Task<Void, Never>] = [:]
   private var active = false
   private var unlocking = false
@@ -176,7 +193,11 @@ final class AppModel: ObservableObject {
     enrollment = DeviceEnrollment(keys: env.keys, store: env.secrets, now: env.now, enroller: env.enroller)
     let ids = clientIDs
     let factory = env.oidcClient
-    tokens = TokenManager(storage: env.secrets, now: env.now) { issuer in
+    let keys = env.keys
+    tokens = TokenManager(
+      storage: env.secrets, now: env.now,
+      signer: { issuer in try DeviceEnrollment.existingSigner(for: issuer, keys: keys) }
+    ) { issuer in
       guard let clientID = ids.get(issuer) else { throw UnknownIssuer() }
       return try factory(issuer, clientID)
     }
@@ -249,47 +270,128 @@ final class AppModel: ObservableObject {
   }
 
   func cancelAdd() {
-    guard busy == nil else { return }
+    // Offene Warnung (ungebundenes Token) nur über cancelUnbound: dort wird widerrufen.
+    guard busy == nil, unboundPrompt == nil else { return }
     pendingAdd = nil
   }
 
   /// Nach Bestätigung der angezeigten Bestätigung `id`: frische Anmeldung, Gerät
   /// registrieren, Cluster speichern. Andere `id` oder Konflikt: nichts geschieht.
+  /// Liefert der Anmeldedienst beim ersten Cluster seines Issuers ein
+  /// ungebundenes Token, wartet die Übernahme auf `confirmUnbound`/`cancelUnbound`.
   func confirmAdd(_ id: UUID) async {
-    guard let pending = pendingAdd, pending.id == id, pending.conflict == nil, busy == nil else { return }
+    guard let pending = pendingAdd, pending.id == id, pending.conflict == nil, busy == nil, unboundPrompt == nil
+    else { return }
     let config = pending.config
+    let newIssuer = !hasCluster(of: config.issuer)
     busy = .signingIn
     defer { busy = nil }
+    var t: Tokens?
     do {
-      let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID)
-      busy = .registering
-      let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
-      let record = ClusterRecord(
-        config: config, enrolledAt: env.now(), deviceNotAfter: notAfter, signedInAs: IDTokenName.parse(t.idToken))
-      do {
-        try await tokens.store(t, issuer: config.issuer)
-        try env.clusterStore.save(clusters + [record])
-      } catch {
-        try? await enrollment.removeIdentity(for: config.id)
-        if !clusters.contains(where: { $0.config.issuer == config.issuer }) {
-          // Nur für den Widerruf; danach ist der Issuer wieder unbekannt.
-          clientIDs.set(config.clientID, for: config.issuer)
-          _ = try? await tokens.logout(issuer: config.issuer)
-          clientIDs.remove(config.issuer)
-        }
-        throw error
+      // Schlüssel des Issuers vor der Anmeldung (bindet Code und Tokens daran).
+      let signer = try await enrollment.signer(for: config.issuer)
+      let login = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
+      t = login
+      if try await needsUnboundConsent(login, config: config, newIssuer: newIssuer) {
+        heldLogin = (config, login)
+        unboundPrompt = UnboundPrompt(id: config.id, issuerHost: pending.issuerHost)
+        return
       }
-      // Erst nach Registrierung und gespeicherten Tokens gilt die Client-ID.
-      clientIDs.set(config.clientID, for: config.issuer)
-      clusters.append(record)
-      pendingAdd = nil
-      if active { startWatcher(record) }
+      try await finishAdd(config, login, newIssuer: newIssuer)
     } catch is LoginCancelled {
       // Bestätigung bleibt offen, kein Fehler.
+      if newIssuer { await abandonIssuer(config, tokens: nil) }
     } catch {
       errorMessage = UserMessage.text(for: error)
+      if newIssuer { await abandonIssuer(config, tokens: t) }
     }
   }
+
+  /// Zustimmung zur Warnung: Dieser Issuer darf ungebundene Tokens liefern.
+  func confirmUnbound(_ id: UUID) async {
+    guard let prompt = unboundPrompt, prompt.id == id, let held = heldLogin, busy == nil else { return }
+    unboundPrompt = nil
+    heldLogin = nil
+    busy = .registering
+    defer { busy = nil }
+    let newIssuer = !hasCluster(of: held.config.issuer)
+    do {
+      try await tokens.allowUnbound(issuer: held.config.issuer)
+      try await finishAdd(held.config, held.tokens, newIssuer: newIssuer)
+    } catch {
+      errorMessage = UserMessage.text(for: error)
+      if newIssuer { await abandonIssuer(held.config, tokens: held.tokens) }
+    }
+  }
+
+  /// Ablehnung der Warnung: Hinzufügen abbrechen, Token widerrufen und verwerfen.
+  func cancelUnbound(_ id: UUID) async {
+    guard let prompt = unboundPrompt, prompt.id == id, let held = heldLogin, busy == nil else { return }
+    unboundPrompt = nil
+    heldLogin = nil
+    pendingAdd = nil
+    busy = .removing
+    defer { busy = nil }
+    if hasCluster(of: held.config.issuer) {
+      await revoke(held.tokens, config: held.config)
+    } else {
+      await abandonIssuer(held.config, tokens: held.tokens)
+    }
+  }
+
+  /// Registrieren und speichern; scheitert das Speichern, wird zurückgerollt.
+  private func finishAdd(_ config: ClusterConfig, _ t: Tokens, newIssuer: Bool) async throws {
+    busy = .registering
+    let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
+    let record = ClusterRecord(
+      config: config, enrolledAt: env.now(), deviceNotAfter: notAfter, signedInAs: IDTokenName.parse(t.idToken))
+    do {
+      try await tokens.store(t, issuer: config.issuer)
+      try env.clusterStore.save(clusters + [record])
+    } catch {
+      try? await enrollment.removeIdentity(for: config, lastOfIssuer: false)
+      throw error  // ein neuer Issuer wird vom Aufrufer ganz aufgegeben
+    }
+    // Erst nach Registrierung und gespeicherten Tokens gilt die Client-ID.
+    clientIDs.set(config.clientID, for: config.issuer)
+    clusters.append(record)
+    pendingAdd = nil
+    if active { startWatcher(record) }
+  }
+
+  /// `true`: ungebundenes Token beim ersten Cluster eines Issuers ohne
+  /// Zustimmung → Warnung zeigen. Bei einem schon eingerichteten Issuer ohne
+  /// Zustimmung (gebunden) wird das Token widerrufen und abgelehnt: nie
+  /// Herabstufen, auch nicht per Rückfrage.
+  private func needsUnboundConsent(_ t: Tokens, config: ClusterConfig, newIssuer: Bool) async throws -> Bool {
+    if t.isBound { return false }
+    if try await tokens.allowsUnbound(issuer: config.issuer) { return false }
+    if newIssuer { return true }
+    await revoke(t, config: config)
+    throw OIDCError.notSenderConstrained
+  }
+
+  /// Widerruft das Refresh-Token einer nicht übernommenen Anmeldung (best effort).
+  private func revoke(_ t: Tokens, config: ClusterConfig) async {
+    guard let refresh = t.refreshToken else { return }
+    let signer = try? DeviceEnrollment.existingSigner(for: config.issuer, keys: env.keys)
+    _ = try? await env.oidcClient(config.issuer, config.clientID)
+      .with(dpop: signer, allowUnbound: true).revoke(refresh)
+  }
+
+  /// Gescheiterte erste Einrichtung eines Issuers: Token widerrufen, Sitzung,
+  /// Zustimmung, Kette und Schlüssel des Issuers löschen (nichts bleibt zurück).
+  private func abandonIssuer(_ config: ClusterConfig, tokens t: Tokens?) async {
+    guard !hasCluster(of: config.issuer) else { return }
+    if let t { await revoke(t, config: config) }
+    // Nur für einen evtl. schon gespeicherten Stand; danach ist der Issuer wieder unbekannt.
+    clientIDs.set(config.clientID, for: config.issuer)
+    _ = try? await tokens.logout(issuer: config.issuer)
+    clientIDs.remove(config.issuer)
+    try? await enrollment.removeIdentity(for: config, lastOfIssuer: true)
+  }
+
+  private func hasCluster(of issuer: URL) -> Bool { clusters.contains { $0.config.issuer == issuer } }
 
   // MARK: Erneuern
 
@@ -301,7 +403,9 @@ final class AppModel: ObservableObject {
     busy = .signingIn
     defer { busy = nil }
     do {
-      let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID)
+      let signer = try await enrollment.signer(for: config.issuer)
+      let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
+      _ = try await needsUnboundConsent(t, config: config, newIssuer: false)
       busy = .registering
       await stopWatcher(id)
       let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
@@ -325,20 +429,33 @@ final class AppModel: ObservableObject {
 
   // MARK: Entfernen
 
-  /// Löscht Schlüssel und Kette des Clusters und – war es der letzte Cluster
-  /// seines Issuers – meldet beim Issuer ab (Widerruf) und löscht die Tokens.
+  /// Löscht die Kette des Clusters. War es der letzte Cluster seines Issuers,
+  /// zuerst beim Issuer abmelden (Widerruf mit DPoP-Nachweis, Tokens und
+  /// Zustimmung löschen), dann auch den Schlüssel des Issuers.
   func remove(_ id: UUID) async {
     guard let target = record(id), busy == nil else { return }
     busy = .removing
     defer { busy = nil }
     await stopWatcher(id)
+    let issuer = target.config.issuer
+    let last = !clusters.contains { $0.id != id && $0.config.issuer == issuer }
+    if last {
+      do {
+        _ = try await tokens.logout(issuer: issuer)
+      } catch {
+        errorMessage = UserMessage.text(for: error)
+        if active { startWatcher(target) }
+        return
+      }
+    }
     do {
-      try await enrollment.removeIdentity(for: id)
+      try await enrollment.removeIdentity(for: target.config, lastOfIssuer: last)
     } catch {
       errorMessage = UserMessage.text(for: error)
       if active { startWatcher(target) }
       return
     }
+    if last { clientIDs.remove(issuer) }
     discardWatcher(id)
     let remaining = clusters.filter { $0.id != id }
     clusters = remaining
@@ -347,14 +464,6 @@ final class AppModel: ObservableObject {
       try env.clusterStore.save(remaining)
     } catch {
       errorMessage = L10n.string("error.saveClusters")
-    }
-    if !remaining.contains(where: { $0.config.issuer == target.config.issuer }) {
-      do {
-        _ = try await tokens.logout(issuer: target.config.issuer)
-        clientIDs.remove(target.config.issuer)
-      } catch {
-        errorMessage = UserMessage.text(for: error)
-      }
     }
   }
 
@@ -376,7 +485,7 @@ final class AppModel: ObservableObject {
   func sceneEnteredBackground() {
     active = false
     resumed = true
-    for w in watchers.values { Task { await w.stop() } }
+    for id in watchers.keys { enqueueWatcherOp(id) { await $0.stop() } }
     if lockEnabled { isLocked = true }
   }
 
@@ -396,9 +505,26 @@ final class AppModel: ObservableObject {
   // MARK: Watcher
 
   private func startWatcher(_ record: ClusterRecord) {
-    guard let w = watcher(for: record) else { return }
+    guard watcher(for: record) != nil else { return }
     watcherStarts += 1
-    Task { await w.start() }
+    enqueueWatcherOp(record.id) { await $0.start() }
+  }
+
+  /// Reiht Start/Stopp eines Watchers hinter alle vorher eingereihten ein. So
+  /// überholt ein Start aus dem Vordergrund nie den Stopp aus dem Hintergrund
+  /// (oder umgekehrt), egal mit welcher Priorität die Aufgaben laufen.
+  @discardableResult
+  private func enqueueWatcherOp(
+    _ id: UUID, _ op: @escaping @Sendable (PulseWatcher) async -> Void
+  ) -> Task<Void, Never>? {
+    guard let w = watchers[id] else { return nil }
+    let previous = watcherOps[id]
+    let task = Task {
+      await previous?.value
+      await op(w)
+    }
+    watcherOps[id] = task
+    return task
   }
 
   private func restartWatcher(_ id: UUID) {
@@ -407,14 +533,14 @@ final class AppModel: ObservableObject {
   }
 
   private func stopWatcher(_ id: UUID) async {
-    guard let w = watchers[id] else { return }
-    await w.stop()
+    await enqueueWatcherOp(id) { await $0.stop() }?.value
   }
 
   private func discardWatcher(_ id: UUID) {
     subscriptions[id]?.cancel()
     subscriptions[id] = nil
     watchers[id] = nil
+    watcherOps[id] = nil
   }
 
   private func watcher(for record: ClusterRecord) -> PulseWatcher? {
@@ -423,7 +549,7 @@ final class AppModel: ObservableObject {
     let config = record.config, enrollment = enrollment, tokens = tokens
     let w = PulseWatcher(
       connect: {
-        let device = try await enrollment.identity(for: config.id)
+        let device = try await enrollment.identity(for: config)
         return source(config, device)
       },
       accessToken: { force in try await tokens.accessToken(issuer: config.issuer, forceRefresh: force) })
