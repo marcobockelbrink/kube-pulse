@@ -1,0 +1,22 @@
+# kube-pulse-Agent: statisches Go-Binary auf distroless (nonroot, ohne Shell).
+# Basis-Images per Digest gepinnt; Dependabot (docker) hält sie aktuell.
+
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+COPY gen ./gen
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags='-s -w' -o /out/kube-pulse-agent ./cmd/agent
+
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+LABEL org.opencontainers.image.source="https://github.com/marcobockelbrink/kube-pulse" \
+      org.opencontainers.image.description="kube-pulse agent: read-only cluster pulse over mTLS gRPC" \
+      org.opencontainers.image.licenses="Apache-2.0"
+COPY --from=build --chown=65532:65532 /out/kube-pulse-agent /kube-pulse-agent
+USER 65532:65532
+EXPOSE 9090 9443
+ENTRYPOINT ["/kube-pulse-agent"]
