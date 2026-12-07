@@ -35,7 +35,13 @@ jobs:
       - name: build
         run: go build ./...
 
+      - name: helm lint
+        run: helm lint deploy/helm/kube-pulse -f deploy/helm/kube-pulse/ci-values.yaml --strict
+
       - name: test (race detector)
+        # Chart-Tests (deploy/helm) dürfen in der CI nicht still überspringen
+        env:
+          KUBE_PULSE_REQUIRE_HELM: "1"
         run: go test -race ./...
 
       - name: govulncheck
