@@ -186,7 +186,5 @@ func warnExpiry(dev tls.Certificate) {
 }
 
 func printPulse(p *kubepulsev1.Pulse) {
-	fmt.Printf("%s  Pods: %d (running %d, pending %d, failed %d, succeeded %d, unknown %d)  Nodes: %d/%d ready\n",
-		p.GetTimestamp().AsTime().Local().Format(time.TimeOnly), p.PodsTotal, p.PodsRunning, p.PodsPending,
-		p.PodsFailed, p.PodsSucceeded, p.PodsUnknown, p.NodesReady, p.NodesTotal)
+	fmt.Println(cli.FormatPulse(p))
 }

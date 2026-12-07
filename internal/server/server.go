@@ -42,7 +42,7 @@ func (s *Server) GetPulse(_ context.Context, _ *kubepulsev1.GetPulseRequest) (*k
 	if !ok {
 		return nil, status.Error(codes.Unavailable, "no pulse collected yet")
 	}
-	return toProto(p), nil
+	return toProto(p, s.interval), nil
 }
 
 // WatchPulse sends the latest pulse right away (if one exists) and then
@@ -54,7 +54,7 @@ func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1
 		if !ok {
 			return nil // wait for the first pulse
 		}
-		return stream.Send(toProto(p))
+		return stream.Send(toProto(p, s.interval))
 	}
 	if err := send(); err != nil {
 		return err
@@ -141,16 +141,35 @@ func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) err
 	return nil
 }
 
-func toProto(p pulse.Pulse) *kubepulsev1.Pulse {
-	return &kubepulsev1.Pulse{
-		Timestamp:     timestamppb.New(p.Timestamp),
-		PodsTotal:     int32(p.PodsTotal),
-		PodsRunning:   int32(p.PodsRunning),
-		PodsPending:   int32(p.PodsPending),
-		PodsFailed:    int32(p.PodsFailed),
-		PodsSucceeded: int32(p.PodsSucceeded),
-		PodsUnknown:   int32(p.PodsUnknown),
-		NodesTotal:    int32(p.NodesTotal),
-		NodesReady:    int32(p.NodesReady),
+// optTime maps a zero time to an unset Timestamp.
+func optTime(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
 	}
+	return timestamppb.New(t)
+}
+
+func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
+	out := &kubepulsev1.Pulse{
+		Timestamp:       timestamppb.New(p.Timestamp),
+		PodsTotal:       int32(p.PodsTotal),
+		PodsRunning:     int32(p.PodsRunning),
+		PodsPending:     int32(p.PodsPending),
+		PodsFailed:      int32(p.PodsFailed),
+		PodsSucceeded:   int32(p.PodsSucceeded),
+		PodsUnknown:     int32(p.PodsUnknown),
+		NodesTotal:      int32(p.NodesTotal),
+		NodesReady:      int32(p.NodesReady),
+		Status:          kubepulsev1.Status(p.Status),
+		PodsCrashing:    int32(p.PodsCrashing),
+		IntervalSeconds: int32(interval / time.Second),
+	}
+	for _, n := range p.NotReadyNodes {
+		out.NotReadyNodes = append(out.NotReadyNodes, &kubepulsev1.NotReadyNode{Name: n.Name, Since: optTime(n.Since), Reason: n.Reason})
+	}
+	for _, c := range p.CrashingPods {
+		out.CrashingPods = append(out.CrashingPods, &kubepulsev1.CrashingPod{
+			Namespace: c.Namespace, Name: c.Name, Restarts: int32(c.Restarts), Since: optTime(c.Since)})
+	}
+	return out
 }
