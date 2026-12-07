@@ -99,6 +99,10 @@ final class PinnedCATrust: NSObject, URLSessionDelegate, Sendable {
   func urlSession(
     _ session: URLSession, didReceive challenge: URLAuthenticationChallenge
   ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+    evaluate(challenge)
+  }
+
+  func evaluate(_ challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
     let space = challenge.protectionSpace
     guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust else {
       return (.performDefaultHandling, nil)
@@ -112,15 +116,28 @@ final class PinnedCATrust: NSObject, URLSessionDelegate, Sendable {
   }
 
   /// Sitzung für `OIDCClient`: wie `OIDCClient.makeSession()` (flüchtig, ohne
-  /// Cache/Cookies), nur mit diesem Vertrauensanker.
+  /// Cache/Cookies), nur mit diesem Vertrauensanker. POSTs (Token-Endpunkt)
+  /// laufen über `TokenErrorRecorder`, damit ein Fehlschlag die Beschreibung
+  /// des Anmeldedienstes zeigt; auch dort nur dieser Anker, keine Weiterleitung.
   func oidcSession() -> URLSession {
+    TokenErrorRecorder.install(inner: Self.session(Self.oidcConfiguration(), delegate: NoRedirectPinned(self)))
+    let cfg = Self.oidcConfiguration()
+    cfg.protocolClasses = [TokenErrorRecorder.self]
+    return Self.session(cfg, delegate: self)
+  }
+
+  private static func oidcConfiguration() -> URLSessionConfiguration {
     let cfg = URLSessionConfiguration.ephemeral
     cfg.urlCache = nil
     cfg.httpCookieStorage = nil
     cfg.httpShouldSetCookies = false
     cfg.urlCredentialStorage = nil
     cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-    return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+    return cfg
+  }
+
+  private static func session(_ cfg: URLSessionConfiguration, delegate: any URLSessionDelegate) -> URLSession {
+    URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
   }
 
   /// „Browser“ für das Anmeldeformular: flüchtig, mit Cookies im Speicher.
@@ -133,6 +150,102 @@ final class PinnedCATrust: NSObject, URLSessionDelegate, Sendable {
     cfg.timeoutIntervalForRequest = 20
     return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
   }
+}
+
+/// Wie `PinnedCATrust`, folgt aber keiner Weiterleitung (die 3xx-Antwort
+/// geht unverändert an `OIDCClient`, der sie ablehnt).
+private final class NoRedirectPinned: NSObject, URLSessionTaskDelegate, Sendable {
+  private let trust: PinnedCATrust
+  init(_ trust: PinnedCATrust) { self.trust = trust }
+
+  func urlSession(
+    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge
+  ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+    trust.evaluate(challenge)
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? { nil }
+}
+
+/// Leitet POSTs der OIDC-Sitzung über eine innere (gleich gepinnte) Sitzung
+/// und merkt sich bei HTTP >= 400 nur `error` und `error_description` des
+/// Anmeldedienstes – nie Tokens oder andere Teile der Antwort. Statischer
+/// Zustand: die Suite läuft `.serialized`.
+final class TokenErrorRecorder: URLProtocol, @unchecked Sendable {
+  // @unchecked: `inFlight` wird nur von start/stopLoading des Ladesystems gesetzt.
+  private static let inner = Mutex<URLSession?>(nil)
+  private static let last = Mutex<String?>(nil)
+  private var inFlight: URLSessionDataTask?
+
+  static func install(inner session: URLSession) { inner.withLock { $0 = session } }
+  static func reset() { last.withLock { $0 = nil } }
+  /// „error: description“ der letzten abgelehnten Anfrage, falls vorhanden.
+  static func take() -> String? { last.withLock { v in defer { v = nil }; return v } }
+
+  override class func canInit(with request: URLRequest) -> Bool { request.httpMethod == "POST" }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    guard let session = Self.inner.withLock({ $0 }) else {
+      client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+      return
+    }
+    var req = request
+    if req.httpBody == nil, let stream = req.httpBodyStream {
+      // Reihenfolge wichtig: httpBodyStream setzen löscht httpBody.
+      req.httpBodyStream = nil
+      req.httpBody = Self.readAll(stream)
+    }
+    let t = session.dataTask(with: req) { [weak self] data, response, error in
+      guard let self else { return }
+      if let error {
+        self.client?.urlProtocol(self, didFailWithError: error)
+        return
+      }
+      guard let response else {
+        self.client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+        return
+      }
+      if let http = response as? HTTPURLResponse, http.statusCode >= 400, let data {
+        Self.record(data)
+      }
+      self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      if let data { self.client?.urlProtocol(self, didLoad: data) }
+      self.client?.urlProtocolDidFinishLoading(self)
+    }
+    inFlight = t
+    t.resume()
+  }
+
+  override func stopLoading() { inFlight?.cancel() }
+
+  private static func record(_ data: Data) {
+    struct E: Decodable { let error: String; let error_description: String? }
+    guard let e = try? JSONDecoder().decode(E.self, from: data) else { return }
+    let text = e.error_description.map { "\(e.error): \($0)" } ?? e.error
+    last.withLock { $0 = printable(text) }
+  }
+
+  private static func readAll(_ stream: InputStream) -> Data {
+    stream.open()
+    defer { stream.close() }
+    var out = Data()
+    var buf = [UInt8](repeating: 0, count: 4096)
+    while true {  // bis Ende (0) oder Fehler (< 0); hasBytesAvailable ist dafür unzuverlässig
+      let n = stream.read(&buf, maxLength: buf.count)
+      if n <= 0 { break }
+      out.append(buf, count: n)
+    }
+    return out
+  }
+}
+
+/// Nur druckbares ASCII, höchstens 200 Zeichen (Text vom Anmeldedienst).
+func printable(_ s: String) -> String {
+  String(String.UnicodeScalarView(s.unicodeScalars.filter { $0.value >= 0x20 && $0.value <= 0x7E }).prefix(200))
 }
 
 // MARK: Anmeldung am Formular (statt ASWebAuthenticationSession)
@@ -178,8 +291,21 @@ func formLogin(client: OIDCClient, browser: URLSession, user: String, password: 
     // z. B. falsches Passwort: Keycloak zeigt das Formular erneut (200).
     throw E2EError.login("no redirect to the app (HTTP \((postResponse as? HTTPURLResponse)?.statusCode ?? 0))")
   }
-  let code = try client.authorizationCode(from: callback, state: request.state)
-  return try await client.exchange(code: code, verifier: request.verifier)
+  let code: String
+  do {
+    code = try client.authorizationCode(from: callback, state: request.state)
+  } catch {
+    // Fehlerbeschreibung aus der Rückkehr-URL (nie Code oder state).
+    let desc = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+      .queryItems?.first { $0.name == "error_description" }?.value
+    throw E2EError.login("authorization: \(error)\(desc.map { " - " + printable($0) } ?? "")")
+  }
+  TokenErrorRecorder.reset()
+  do {
+    return try await client.exchange(code: code, verifier: request.verifier)
+  } catch {
+    throw E2EError.login("token endpoint: \(error)\(TokenErrorRecorder.take().map { " - " + $0 } ?? "")")
+  }
 }
 
 private func formEncode(_ s: String) -> String {
