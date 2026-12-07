@@ -110,7 +110,7 @@ Gegen Test-Cluster immer mit eigener kubeconfig bzw. ausdrücklichem Kontext arb
 
 ## Audit-Log
 
-Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`, `dpop`). `dpop=bound|unbound|unchecked`: `unbound` nur bei `optional` ohne `cnf`; `unchecked`, wenn die Prüfung nicht erreicht wurde (an der Puls-API auch, wenn RBAC nach bestandener Prüfung ablehnt). Bei Ablehnungen kommen `reason` (nur im Log, nie an den Client) sowie `cert_issuer`/`cert_sub` aus dem Gerätezertifikat dazu. Tokens und Claims werden nie geloggt.
+Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`, `dpop`). `dpop=bound|unbound|unchecked`: `bound`: Token an den Schlüssel gebunden; `unbound`: Token ohne gültige Bindung (bei `optional` ohne `cnf` zugelassen, sonst zusammen mit der Ablehnung); `unchecked`, wenn die Prüfung nicht erreicht wurde (an der Puls-API auch, wenn RBAC nach bestandener Prüfung ablehnt). Bei Ablehnungen kommen `reason` (nur im Log, nie an den Client) sowie `cert_issuer`/`cert_sub` aus dem Gerätezertifikat dazu. Tokens und Claims werden nie geloggt.
 
 ## Grenzen
 
