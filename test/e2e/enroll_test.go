@@ -3,7 +3,7 @@
 // Package e2e runs the full device enrollment flow against a real Keycloak
 // (hack/dev/keycloak) and a real Kubernetes API server (docker-lab):
 //
-//	KUBE_PULSE_E2E_KUBECONFIG=<kubeconfig of a throwaway cluster> \
+//	KUBE_PULSE_E2E_KUBECONFIG=<kubeconfig with context admin@docker-lab> \
 //	KUBE_PULSE_E2E_CERTS=<dir from hack/dev-certs.sh> \
 //	KUBE_PULSE_E2E_ALICE_PASSWORD=... KUBE_PULSE_E2E_BOB_PASSWORD=... \
 //	go test -tags e2e ./test/e2e/
@@ -32,7 +32,6 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/kubemobadmin/kube-pulse/internal/agent"
 	"github.com/kubemobadmin/kube-pulse/internal/cli"
@@ -91,13 +90,13 @@ func freeAddr(t *testing.T) string {
 }
 
 func TestEnrollmentEndToEnd(t *testing.T) {
-	kubeconfig := env(t, "KUBE_PULSE_E2E_KUBECONFIG")
+	kubeconfig := dockerLabKubeconfig(t, env(t, "KUBE_PULSE_E2E_KUBECONFIG"))
 	certs := env(t, "KUBE_PULSE_E2E_CERTS")
 	alicePW, bobPW := env(t, "KUBE_PULSE_E2E_ALICE_PASSWORD"), env(t, "KUBE_PULSE_E2E_BOB_PASSWORD")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	restCfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	restCfg, err := dockerLabConfig(kubeconfig)
 	if err != nil {
 		t.Fatal(err)
 	}

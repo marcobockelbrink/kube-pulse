@@ -1,7 +1,7 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy -}}
 {{- if not $np.apiServerCIDRs -}}
-{{- fail "networkPolicy.apiServerCIDRs: set the Kubernetes API server addresses (kubectl get endpoints kubernetes -n default) or disable networkPolicy" -}}
+{{- fail "networkPolicy.apiServerCIDRs: set the Kubernetes API server addresses (kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes) or disable networkPolicy" -}}
 {{- end -}}
 # Default deny: eingehend nur Puls (und Anmeldung), ausgehend nur DNS,
 # API-Server und die OIDC-Issuer. Wirkt nur mit einem CNI, das

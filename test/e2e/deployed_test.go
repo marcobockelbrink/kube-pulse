@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 // TestDeployedAgent runs the enrollment flow against the agent deployed by
@@ -28,7 +27,7 @@ func TestDeployedAgent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	restCfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	restCfg, err := dockerLabConfig(kubeconfig)
 	if err != nil {
 		t.Fatal(err)
 	}

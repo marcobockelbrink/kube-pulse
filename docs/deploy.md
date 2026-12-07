@@ -21,10 +21,13 @@ Signatur und SBOM vor dem Einsatz prüfen:
 
 ```sh
 cosign verify ghcr.io/marcobockelbrink/kube-pulse@sha256:<digest> \
-  --certificate-identity-regexp '^https://github.com/marcobockelbrink/kube-pulse/.github/workflows/image.yml@' \
+  --certificate-identity-regexp '^https://github.com/marcobockelbrink/kube-pulse/.github/workflows/image.yml@refs/(heads/main|tags/v[0-9.]+)$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 cosign verify-attestation --type spdxjson … (gleiche Identitäts-Optionen)
 ```
+
+Die Identität ist auf `main` und Versions-Tags eingeschränkt; Images aus
+anderen Refs werden so abgelehnt.
 
 Im Chart das Image per Digest setzen (`image.digest`), nicht per Tag.
 
@@ -70,7 +73,19 @@ helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-val
 | `networkPolicy.ingressFrom` | leer (= überall) | NetworkPolicyPeer-Liste |
 
 Die NetworkPolicy wirkt nur mit einem CNI, das sie durchsetzt (Cilium,
-Calico …), nicht mit Flannel.
+Calico …), nicht mit Flannel. Vor dem Einsatz prüfen:
+
+- **Cilium:** `ipBlock`-Regeln greifen standardmäßig nicht für Knoten und den
+  API-Server (Identitäten `kube-apiserver`, `remote-node`). Entweder
+  `policy-cidr-match-mode: nodes` setzen oder `networkPolicy.enabled=false`
+  und eine CiliumNetworkPolicy mit `toEntities: [kube-apiserver]` anlegen.
+  Sonst ist der Agent vom API-Server abgeschnitten, bleibt aber Ready
+  (die TCP-Probe prüft nur den Port).
+- **DNS:** Die Regel erlaubt Pods mit `k8s-app: kube-dns` in `kube-system`.
+  NodeLocal DNSCache (169.254.20.10) oder anders beschriftetes DNS braucht
+  eine eigene Regel.
+- **Issuer:** Ohne `idpCIDRs` erreicht der Agent die OIDC-Issuer nicht; die
+  Installation gelingt trotzdem, erst Login/Anmeldung schlagen fehl.
 
 Wer den Puls lesen darf, regelt RBAC (`deploy/examples/rbac.yaml`):
 Verb `get` auf `pulses` in der API-Gruppe `kubepulse.io`.
@@ -88,8 +103,8 @@ hack/dev-certs.sh ~/kube-pulse-dev keycloak
 hack/dev/docker-lab.sh install ~/docker-lab.kubeconfig ~/kube-pulse-dev ghcr.io/marcobockelbrink/kube-pulse:sha-<7>
 hack/dev/docker-lab.sh forward ~/docker-lab.kubeconfig      # 127.0.0.1:19090 / :19443
 kubepulse login  --issuer https://host.docker.internal:8443/realms/kube-pulse --oidc-ca ~/kube-pulse-dev/server-ca.crt
-kubepulse enroll --addr 127.0.0.1:19443 --server-ca ~/kube-pulse-dev/server-ca.crt
-kubepulse get    --addr 127.0.0.1:19090 --server-ca ~/kube-pulse-dev/server-ca.crt
+kubepulse enroll --addr 127.0.0.1:19443 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt
+kubepulse get    --addr 127.0.0.1:19090 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt
 ```
 
 Das Skript arbeitet nur mit dem Kontext `admin@docker-lab` und bricht sonst ab.

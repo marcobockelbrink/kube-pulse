@@ -32,7 +32,8 @@ k() { kubectl --kubeconfig "$kc" --context "$ctx" "$@"; }
 h() { helm --kubeconfig "$kc" --kube-context "$ctx" "$@"; }
 
 # Secret als YAML erzeugen und anwenden; der Inhalt geht nie auf stdout.
-apply_secret() { k -n "$ns" create secret "$@" --dry-run=client -o yaml | k apply -f - >/dev/null; }
+# Server-side Apply: kein last-applied-Annotation mit Kopie der Schlüssel.
+apply_secret() { k -n "$ns" create secret "$@" --dry-run=client -o yaml | k apply --server-side --field-manager=docker-lab-sh -f - >/dev/null; }
 
 case "$cmd" in
   install)
