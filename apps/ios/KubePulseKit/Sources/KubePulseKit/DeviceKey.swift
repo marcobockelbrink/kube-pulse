@@ -17,8 +17,14 @@ public protocol DeviceKeyProvider: Sendable {
   func createKey(tag: String) throws -> SecKey
   /// Der Schlüssel zum Tag, oder `nil`.
   func key(tag: String) throws -> SecKey?
+  /// Alle Schlüssel unter dem Tag. Normal 0 oder 1; 2 nach einem Absturz
+  /// mitten in `promoteKey` (neuer umbenannt, alter noch nicht gelöscht).
+  func keys(tag: String) throws -> [SecKey]
   /// Löscht den Schlüssel zum Tag; fehlt er, ist das kein Fehler.
   func deleteKey(tag: String) throws
+  /// Löscht alle Schlüssel unter dem Tag außer `keep` (gleicher öffentlicher
+  /// Schlüssel). Reparatur nach einem abgebrochenen `promoteKey`.
+  func deleteKeys(tag: String, keeping keep: SecKey) throws
   /// Macht den Schlüssel unter `pendingTag` zum Schlüssel unter `tag`: löscht
   /// den alten unter `tag` (falls vorhanden) und benennt den neuen um. Fehlt der
   /// Schlüssel unter `pendingTag`, wirft das `.keyNotFound`, der alte bleibt.
@@ -47,8 +53,16 @@ public struct SecureEnclaveKeyProvider: DeviceKeyProvider {
     try KeyAttributes.findKey(tag: tag, accessGroup: accessGroup, secureEnclave: true)
   }
 
+  public func keys(tag: String) throws -> [SecKey] {
+    try KeyAttributes.findKeys(tag: tag, accessGroup: accessGroup, secureEnclave: true)
+  }
+
   public func deleteKey(tag: String) throws {
     try KeyAttributes.deleteKey(tag: tag, accessGroup: accessGroup, secureEnclave: true)
+  }
+
+  public func deleteKeys(tag: String, keeping keep: SecKey) throws {
+    try KeyAttributes.deleteKeys(tag: tag, keeping: keep, accessGroup: accessGroup, secureEnclave: true)
   }
 
   public func promoteKey(from pendingTag: String, to tag: String) throws {
@@ -77,8 +91,16 @@ public struct SimulatorSoftwareKeyProvider: DeviceKeyProvider {
     try KeyAttributes.findKey(tag: tag, accessGroup: accessGroup, secureEnclave: false)
   }
 
+  public func keys(tag: String) throws -> [SecKey] {
+    try KeyAttributes.findKeys(tag: tag, accessGroup: accessGroup, secureEnclave: false)
+  }
+
   public func deleteKey(tag: String) throws {
     try KeyAttributes.deleteKey(tag: tag, accessGroup: accessGroup, secureEnclave: false)
+  }
+
+  public func deleteKeys(tag: String, keeping keep: SecKey) throws {
+    try KeyAttributes.deleteKeys(tag: tag, keeping: keep, accessGroup: accessGroup, secureEnclave: false)
   }
 
   public func promoteKey(from pendingTag: String, to tag: String) throws {
@@ -156,6 +178,39 @@ enum KeyAttributes {
       return (out as! SecKey)  // Typ oben geprüft
     case errSecItemNotFound: return nil
     default: throw SecureStorageError(status: status)
+    }
+  }
+
+  static func findKeys(tag: String, accessGroup: String?, secureEnclave: Bool) throws -> [SecKey] {
+    _ = try tagData(tag)
+    var q = query(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave)
+    q[kSecReturnRef as String] = true
+    q[kSecMatchLimit as String] = kSecMatchLimitAll
+    var out: CFTypeRef?
+    let status = SecItemCopyMatching(q as CFDictionary, &out)
+    switch status {
+    case errSecSuccess:
+      guard let refs = out as? [AnyObject] else { throw SecureStorageError.unexpected(errSecInternalError) }
+      return try refs.map {
+        guard CFGetTypeID($0) == SecKeyGetTypeID() else { throw SecureStorageError.unexpected(errSecInternalError) }
+        return ($0 as! SecKey)  // Typ oben geprüft
+      }
+    case errSecItemNotFound: return []
+    default: throw SecureStorageError(status: status)
+    }
+  }
+
+  /// Löscht unter dem Tag alle Schlüssel, deren Public-Key-Hash
+  /// (kSecAttrApplicationLabel) nicht der von `keep` ist.
+  static func deleteKeys(tag: String, keeping keep: SecKey, accessGroup: String?, secureEnclave: Bool) throws {
+    guard let attrs = SecKeyCopyAttributes(keep) as? [String: Any],
+      let keepLabel = attrs[kSecAttrApplicationLabel as String] as? Data
+    else { throw SecureStorageError.unsupportedKey }
+    for label in try applicationLabels(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave) where label != keepLabel {
+      var q = query(tag: tag, accessGroup: accessGroup, secureEnclave: secureEnclave)
+      q[kSecAttrApplicationLabel as String] = label
+      let del = SecItemDelete(q as CFDictionary)
+      guard del == errSecSuccess || del == errSecItemNotFound else { throw SecureStorageError(status: del) }
     }
   }
 

@@ -1,0 +1,231 @@
+import CryptoKit
+import Foundation
+import GRPCCore
+import GRPCNIOTransportHTTP2
+import GRPCProtobuf
+import Security
+import SwiftASN1
+import SwiftProtobuf
+import X509
+@testable import KubePulseKit
+
+// Test-PKI und Test-Agent: alles wird im Test erzeugt (keine Schlüssel im Repo).
+// Wie beim echten Agenten gibt es zwei CAs: die Server-CA (Vertrauensanker der
+// App) und die Enrollment-CA (stellt Gerätezertifikate aus).
+
+/// Kleine CA aus swift-certificates mit Software-P-256-Schlüssel.
+struct TestCA: Sendable {
+  let signer: P256.Signing.PrivateKey
+  let cert: Certificate
+  var der: Data { Data(try! derBytes(cert)) }
+
+  init(name: String) throws {
+    let key = P256.Signing.PrivateKey()
+    self.signer = key
+    let subject = try DistinguishedName { CommonName(name) }
+    let now = Date()
+    cert = try Certificate(
+      version: .v3, serialNumber: .init(),
+      publicKey: .init(key.publicKey),
+      notValidBefore: now.addingTimeInterval(-3600), notValidAfter: now.addingTimeInterval(86400),
+      issuer: subject, subject: subject, signatureAlgorithm: .ecdsaWithSHA256,
+      extensions: try Certificate.Extensions {
+        Critical(BasicConstraints.isCertificateAuthority(maxPathLength: nil))
+        Critical(KeyUsage(keyCertSign: true, cRLSign: true))
+        SubjectKeyIdentifier(hash: .init(key.publicKey))
+      },
+      issuerPrivateKey: .init(signer))
+  }
+
+  /// Serverzertifikat mit den angegebenen SANs (DNS-Namen bzw. IP-Adressen).
+  func issueServer(dns: [String] = [], ips: [[UInt8]] = []) throws -> (certDER: Data, keyPEM: String) {
+    let leafKey = P256.Signing.PrivateKey()
+    var names: [GeneralName] = dns.map { .dnsName($0) }
+    names += ips.map { .ipAddress(ASN1OctetString(contentBytes: ArraySlice($0))) }
+    let aki = AuthorityKeyIdentifier(keyIdentifier: try cert.extensions.subjectKeyIdentifier?.keyIdentifier)
+    let cert = try issue(publicKey: .init(leafKey.publicKey), cn: "test agent", extensions: try Certificate.Extensions {
+      Critical(BasicConstraints.notCertificateAuthority)
+      Critical(KeyUsage(digitalSignature: true))
+      aki
+      SubjectAlternativeNames(names)
+      try ExtendedKeyUsage([.serverAuth])
+    })
+    return (Data(try derBytes(cert)), leafKey.pemRepresentation)
+  }
+
+  /// Gerätezertifikat für einen beliebigen öffentlichen Schlüssel (wie der
+  /// EnrollService: CN `kube-pulse device`, EKU clientAuth).
+  func issueClient(publicKey: Certificate.PublicKey, notAfter: Date = Date().addingTimeInterval(86400)) throws -> Data {
+    let aki = AuthorityKeyIdentifier(keyIdentifier: try cert.extensions.subjectKeyIdentifier?.keyIdentifier)
+    let cert = try issue(publicKey: publicKey, cn: "kube-pulse device", notAfter: notAfter, extensions: try Certificate.Extensions {
+      Critical(BasicConstraints.notCertificateAuthority)
+      Critical(KeyUsage(digitalSignature: true))
+      aki
+      try ExtendedKeyUsage([.clientAuth])
+    })
+    return Data(try derBytes(cert))
+  }
+
+  private func issue(
+    publicKey: Certificate.PublicKey, cn: String, notAfter: Date = Date().addingTimeInterval(86400),
+    extensions exts: Certificate.Extensions
+  ) throws -> Certificate {
+    return try Certificate(
+      version: .v3, serialNumber: .init(),
+      publicKey: publicKey,
+      notValidBefore: Date().addingTimeInterval(-3600), notValidAfter: notAfter,
+      issuer: cert.subject, subject: try DistinguishedName { CommonName(cn) },
+      signatureAlgorithm: .ecdsaWithSHA256, extensions: exts,
+      issuerPrivateKey: .init(signer))
+  }
+}
+
+func derBytes(_ cert: Certificate) throws -> [UInt8] {
+  var s = DER.Serializer()
+  try s.serialize(cert)
+  return s.serializedBytes
+}
+
+/// Flüchtiger Software-P-256-Schlüssel als SecKey (nur Tests; nicht permanent).
+func ephemeralSoftwareKey() throws -> SecKey {
+  let attrs: [String: Any] = [
+    kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+    kSecAttrKeySizeInBits as String: 256,
+    kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: false],
+  ]
+  var err: Unmanaged<CFError>?
+  guard let key = SecKeyCreateRandomKey(attrs as CFDictionary, &err) else { throw err!.takeRetainedValue() as Error }
+  return key
+}
+
+/// Gerät mit Software-Schlüssel und Kette [Blatt, Enrollment-CA].
+func testDevice(enrollCA: TestCA, notAfter: Date = Date().addingTimeInterval(86400)) throws -> (key: SecKey, chain: [Data]) {
+  let key = try ephemeralSoftwareKey()
+  let leaf = try enrollCA.issueClient(publicKey: try Certificate.PrivateKey(key).publicKey, notAfter: notAfter)
+  return (key, [leaf, enrollCA.der])
+}
+
+func makeDeviceIdentity(key: SecKey, chain: [Data]) throws -> DeviceIdentity {
+  try DeviceIdentity(key: key, chainDER: chain)
+}
+
+/// Was der Test-Agent je Watch-Aufruf tut.
+enum WatchScript: Sendable {
+  /// Sendet die Pulse und hält den Stream dann offen (bis der Server stoppt).
+  case sendThenHold([Kubepulse_V1_Pulse])
+  /// Sendet die Pulse und beendet den Stream normal.
+  case sendThenEnd([Kubepulse_V1_Pulse])
+}
+
+/// In-Prozess-Agent: gRPC über NIO-POSIX mit TLS (Server-CA) und Pflicht-
+/// Client-Zertifikat (Enrollment-CA), nur auf 127.0.0.1.
+final class TestAgent: Sendable {
+  let port: Int
+  /// Empfangene `authorization`-Header (WatchPulse und EnrollDevice).
+  let authorizations = Locked<[String]>([])
+  private let serveTask: Task<Void, Never>
+  private let server: GRPCServer<HTTP2ServerTransport.Posix>
+
+  /// - Parameters:
+  ///   - requireClientCert: mTLS (PulseService) oder nur TLS (EnrollService).
+  ///   - port: 0 = freier Port; sonst derselbe Port wie vorher (Neustart).
+  init(
+    serverCert: (certDER: Data, keyPEM: String), serverCA: TestCA, enrollCA: TestCA,
+    requireClientCert: Bool = true, port: Int = 0, watch: WatchScript = .sendThenHold([])
+  ) async throws {
+    let auths = authorizations
+    let chain: [TLSConfig.CertificateSource] = [.bytes(Array(serverCert.certDER), format: .der)]
+    let key: TLSConfig.PrivateKeySource = .bytes(Array(serverCert.keyPEM.utf8), format: .pem)
+    let security: HTTP2ServerTransport.Posix.TransportSecurity
+    if requireClientCert {
+      security = .mTLS(certificateChain: chain, privateKey: key) {
+        $0.trustRoots = .certificates([.bytes(Array(enrollCA.der), format: .der)])
+        $0.clientCertificateVerification = .noHostnameVerification
+      }
+    } else {
+      security = .tls(certificateChain: chain, privateKey: key)
+    }
+    let transport = HTTP2ServerTransport.Posix(
+      address: .ipv4(host: "127.0.0.1", port: port), transportSecurity: security)
+    server = GRPCServer(transport: transport, services: [AgentService(script: watch, enrollCA: enrollCA, authorizations: auths)])
+    let server = server
+    serveTask = Task { try? await server.serve() }
+    guard let addr = try await server.listeningAddress?.ipv4 else { throw RPCError(code: .internalError, message: "no address") }
+    self.port = addr.port
+  }
+
+  /// Harter Stopp: schließt alle Verbindungen, auch offene Streams.
+  func stop() async {
+    serveTask.cancel()
+    _ = await serveTask.value
+  }
+}
+
+private struct AgentService: RegistrableRPCService {
+  let script: WatchScript
+  let enrollCA: TestCA
+  let authorizations: Locked<[String]>
+
+  func registerMethods<Transport: ServerTransport>(with router: inout RPCRouter<Transport>) {
+    let script = script, auths = authorizations, enrollCA = enrollCA
+    router.registerHandler(
+      forMethod: Kubepulse_V1_PulseService.Method.WatchPulse.descriptor,
+      deserializer: ProtobufDeserializer<Kubepulse_V1_WatchPulseRequest>(),
+      serializer: ProtobufSerializer<Kubepulse_V1_Pulse>()
+    ) { request, _ in
+      let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
+      auths.with { $0.append(auth) }
+      return StreamingServerResponse { writer in
+        switch script {
+        case .sendThenHold(let pulses):
+          for p in pulses { try await writer.write(p) }
+          while !Task.isCancelled { try await Task.sleep(for: .seconds(3600)) }
+        case .sendThenEnd(let pulses):
+          for p in pulses { try await writer.write(p) }
+        }
+        return [:]
+      }
+    }
+    router.registerHandler(
+      forMethod: Kubepulse_V1_EnrollService.Method.EnrollDevice.descriptor,
+      deserializer: ProtobufDeserializer<Kubepulse_V1_EnrollDeviceRequest>(),
+      serializer: ProtobufSerializer<Kubepulse_V1_EnrollDeviceResponse>()
+    ) { request, _ in
+      let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
+      auths.with { $0.append(auth) }
+      return StreamingServerResponse { writer in
+        var csrDER = Data()
+        for try await m in request.messages { csrDER = m.csrDer }
+        let csr = try CertificateSigningRequest(derEncoded: Array(csrDER))
+        guard csr.publicKey.isValidSignature(csr.signature, for: csr) else {
+          throw RPCError(code: .invalidArgument, message: "bad csr")
+        }
+        let notAfter = Date(timeIntervalSince1970: 1_900_000_000)
+        var resp = Kubepulse_V1_EnrollDeviceResponse()
+        resp.certificateChainDer = [try enrollCA.issueClient(publicKey: csr.publicKey, notAfter: notAfter), enrollCA.der]
+        resp.notAfter = Google_Protobuf_Timestamp(date: notAfter)
+        try await writer.write(resp)
+        return [:]
+      }
+    }
+  }
+}
+
+func pulse(_ status: Kubepulse_V1_Status, interval: Int32 = 10) -> Kubepulse_V1_Pulse {
+  var p = Kubepulse_V1_Pulse()
+  p.status = status
+  p.intervalSeconds = interval
+  p.nodesTotal = 3
+  p.nodesReady = 3
+  return p
+}
+
+/// Cluster-Einrichtung für den Test-Agenten.
+func testConfig(addr: String, enrollAddr: String? = nil, serverCA: TestCA) -> ClusterConfig {
+  ClusterConfig(
+    name: "test", addr: addr, enrollAddr: enrollAddr ?? addr,
+    issuer: URL(string: "https://idp.example.test/realms/kube-pulse")!, clientID: "kube-pulse-app",
+    serverCADER: serverCA.der)
+}
+
+let loopbackV4: [UInt8] = [127, 0, 0, 1]
