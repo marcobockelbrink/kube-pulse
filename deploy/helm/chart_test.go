@@ -1,0 +1,317 @@
+// Package helm_test renders the kube-pulse Helm chart with `helm template`
+// and checks the security promises of the chart on typed objects.
+//
+// Without helm in PATH the tests skip, unless KUBE_PULSE_REQUIRE_HELM=1
+// (set in CI) turns the skip into a failure.
+package helm_test
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/yaml"
+)
+
+const chartDir = "./kube-pulse"
+
+func helmBin(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("helm")
+	if err != nil {
+		if os.Getenv("KUBE_PULSE_REQUIRE_HELM") == "1" {
+			t.Fatal("helm not found in PATH but KUBE_PULSE_REQUIRE_HELM=1")
+		}
+		t.Skip("helm not in PATH")
+	}
+	return p
+}
+
+// minimalValues is the smallest valid configuration: server TLS, client CA
+// and one issuer.
+func minimalValues() map[string]any {
+	return map[string]any{
+		"tls":      map[string]any{"secretName": "kp-tls"},
+		"clientCA": map[string]any{"secretName": "kp-client-ca"},
+		"issuers": []any{map[string]any{
+			"name": "keycloak", "url": "https://sso.example.org/realms/ops", "audience": "kube-pulse",
+		}},
+		"networkPolicy": map[string]any{"apiServerCIDRs": []any{"10.0.0.1/32"}},
+	}
+}
+
+// template runs `helm template` with values and returns stdout, stderr and the error.
+func template(t *testing.T, values map[string]any) (string, string, error) {
+	t.Helper()
+	bin := helmBin(t)
+	raw, err := yaml.Marshal(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vf := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(vf, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "template", "t", chartDir, "--namespace", "kube-pulse", "-f", vf)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err = cmd.Run()
+	return out.String(), errb.String(), err
+}
+
+// render renders the chart and decodes every document into a typed object.
+func render(t *testing.T, values map[string]any) []runtime.Object {
+	t.Helper()
+	out, stderr, err := template(t, values)
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, stderr)
+	}
+	dec := scheme.Codecs.UniversalDeserializer()
+	var objs []runtime.Object
+	for _, doc := range strings.Split(out, "\n---") {
+		if strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(doc), "---")) == "" {
+			continue
+		}
+		obj, _, err := dec.Decode([]byte(doc), nil, nil)
+		if err != nil {
+			t.Fatalf("decode: %v\n%s", err, doc)
+		}
+		objs = append(objs, obj)
+	}
+	return objs
+}
+
+func find[T runtime.Object](objs []runtime.Object) []T {
+	var res []T
+	for _, o := range objs {
+		if v, ok := o.(T); ok {
+			res = append(res, v)
+		}
+	}
+	return res
+}
+
+func one[T runtime.Object](t *testing.T, objs []runtime.Object) T {
+	t.Helper()
+	got := find[T](objs)
+	if len(got) != 1 {
+		var zero T
+		t.Fatalf("want exactly one %T, got %d", zero, len(got))
+	}
+	return got[0]
+}
+
+func agentContainer(t *testing.T, d *appsv1.Deployment) corev1.Container {
+	t.Helper()
+	if len(d.Spec.Template.Spec.Containers) != 1 {
+		t.Fatalf("want 1 container, got %d", len(d.Spec.Template.Spec.Containers))
+	}
+	return d.Spec.Template.Spec.Containers[0]
+}
+
+func with(values map[string]any, key string, v any) map[string]any {
+	values[key] = v
+	return values
+}
+
+func TestPodSecurityHardened(t *testing.T) {
+	d := one[*appsv1.Deployment](t, render(t, minimalValues()))
+	pod := d.Spec.Template.Spec
+	psc := pod.SecurityContext
+	if psc == nil || psc.RunAsNonRoot == nil || !*psc.RunAsNonRoot {
+		t.Error("pod: runAsNonRoot must be true")
+	}
+	if psc == nil || psc.RunAsUser == nil || *psc.RunAsUser != 65532 {
+		t.Error("pod: runAsUser must be 65532")
+	}
+	if psc == nil || psc.SeccompProfile == nil || psc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Error("pod: seccompProfile must be RuntimeDefault")
+	}
+	if pod.AutomountServiceAccountToken == nil || !*pod.AutomountServiceAccountToken {
+		t.Error("pod: the agent needs its service account token (explicit true)")
+	}
+	c := agentContainer(t, d)
+	sc := c.SecurityContext
+	if sc == nil || sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem {
+		t.Error("container: readOnlyRootFilesystem must be true")
+	}
+	if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
+		t.Error("container: allowPrivilegeEscalation must be false")
+	}
+	if sc == nil || sc.Capabilities == nil || !slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) || len(sc.Capabilities.Add) != 0 {
+		t.Error("container: capabilities must drop ALL and add none")
+	}
+	for name, p := range map[string]*corev1.Probe{"liveness": c.LivenessProbe, "readiness": c.ReadinessProbe} {
+		if p == nil || p.TCPSocket == nil || p.TCPSocket.Port.String() != "pulse" || p.HTTPGet != nil || p.Exec != nil {
+			t.Errorf("%s probe must be tcpSocket on port pulse", name)
+		}
+	}
+	if c.Resources.Requests.Cpu().IsZero() || c.Resources.Requests.Memory().IsZero() || c.Resources.Limits.Memory().IsZero() {
+		t.Error("container: cpu/memory requests and memory limit must be set")
+	}
+}
+
+func TestRBACExactlyReadAndSAR(t *testing.T) {
+	objs := render(t, minimalValues())
+	cr := one[*rbacv1.ClusterRole](t, objs)
+	want := []rbacv1.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"pods", "nodes"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{"authorization.k8s.io"}, Resources: []string{"subjectaccessreviews"}, Verbs: []string{"create"}},
+	}
+	if len(cr.Rules) != len(want) {
+		t.Fatalf("want %d rules, got %d: %+v", len(want), len(cr.Rules), cr.Rules)
+	}
+	for i, r := range cr.Rules {
+		w := want[i]
+		if !slices.Equal(r.APIGroups, w.APIGroups) || !slices.Equal(r.Resources, w.Resources) || !slices.Equal(r.Verbs, w.Verbs) ||
+			len(r.ResourceNames) != 0 || len(r.NonResourceURLs) != 0 {
+			t.Errorf("rule %d: got %+v, want %+v", i, r, w)
+		}
+	}
+	sa := one[*corev1.ServiceAccount](t, objs)
+	crb := one[*rbacv1.ClusterRoleBinding](t, objs)
+	if crb.RoleRef.Name != cr.Name || len(crb.Subjects) != 1 || crb.Subjects[0].Kind != "ServiceAccount" ||
+		crb.Subjects[0].Name != sa.Name || crb.Subjects[0].Namespace != "kube-pulse" {
+		t.Errorf("binding must bind %s to service account %s/kube-pulse only: %+v", cr.Name, sa.Name, crb)
+	}
+	if d := one[*appsv1.Deployment](t, objs); d.Spec.Template.Spec.ServiceAccountName != sa.Name {
+		t.Errorf("deployment uses service account %q, want %q", d.Spec.Template.Spec.ServiceAccountName, sa.Name)
+	}
+}
+
+func TestNoSecretsRendered(t *testing.T) {
+	v := minimalValues()
+	v["enrollCA"] = map[string]any{"secretName": "kp-enroll"}
+	v["oidcCA"] = map[string]any{"secretName": "kp-oidc-ca"}
+	if s := find[*corev1.Secret](render(t, v)); len(s) != 0 {
+		t.Errorf("chart must not render secrets, got %d", len(s))
+	}
+}
+
+func hasPort(ports []corev1.ContainerPort, name string, n int32) bool {
+	return slices.ContainsFunc(ports, func(p corev1.ContainerPort) bool { return p.Name == name && p.ContainerPort == n })
+}
+
+func hasArgPrefix(args []string, prefix string) bool {
+	return slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, prefix) })
+}
+
+func TestEnrollPortOnlyWithEnrollCA(t *testing.T) {
+	check := func(t *testing.T, objs []runtime.Object, want bool) {
+		t.Helper()
+		d := one[*appsv1.Deployment](t, objs)
+		c := agentContainer(t, d)
+		svc := one[*corev1.Service](t, objs)
+		svcEnroll := slices.ContainsFunc(svc.Spec.Ports, func(p corev1.ServicePort) bool { return p.Name == "enroll" && p.Port == 9443 })
+		vol := slices.ContainsFunc(d.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool {
+			return v.Secret != nil && v.Secret.SecretName == "kp-enroll"
+		})
+		got := map[string]bool{
+			"container port": hasPort(c.Ports, "enroll", 9443),
+			"service port":   svcEnroll,
+			"ca cert arg":    hasArgPrefix(c.Args, "--enroll-ca-cert=/etc/kube-pulse/enroll-ca/tls.crt"),
+			"ca key arg":     hasArgPrefix(c.Args, "--enroll-ca-key=/etc/kube-pulse/enroll-ca/tls.key"),
+			"volume":         vol,
+		}
+		for k, g := range got {
+			if g != want {
+				t.Errorf("%s present=%v, want %v", k, g, want)
+			}
+		}
+		if !hasPort(c.Ports, "pulse", 9090) {
+			t.Error("pulse port 9090 must always be present")
+		}
+	}
+	t.Run("without", func(t *testing.T) { check(t, render(t, minimalValues()), false) })
+	t.Run("with", func(t *testing.T) {
+		check(t, render(t, with(minimalValues(), "enrollCA", map[string]any{"secretName": "kp-enroll"})), true)
+	})
+}
+
+func TestImageDigestWins(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	v := minimalValues()
+	v["image"] = map[string]any{"repository": "ghcr.io/x/kube-pulse", "tag": "v9", "digest": digest}
+	if img := agentContainer(t, one[*appsv1.Deployment](t, render(t, v))).Image; img != "ghcr.io/x/kube-pulse@"+digest {
+		t.Errorf("image = %q, want digest reference", img)
+	}
+	v["image"] = map[string]any{"repository": "ghcr.io/x/kube-pulse", "tag": "v9"}
+	if img := agentContainer(t, one[*appsv1.Deployment](t, render(t, v))).Image; img != "ghcr.io/x/kube-pulse:v9" {
+		t.Errorf("image = %q, want tag reference", img)
+	}
+}
+
+func TestIssuersConfigMap(t *testing.T) {
+	objs := render(t, minimalValues())
+	cm := one[*corev1.ConfigMap](t, objs)
+	var parsed struct {
+		Issuers []map[string]any `json:"issuers"`
+	}
+	if err := yaml.Unmarshal([]byte(cm.Data["issuers.yaml"]), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Issuers) != 1 || parsed.Issuers[0]["url"] != "https://sso.example.org/realms/ops" || parsed.Issuers[0]["audience"] != "kube-pulse" {
+		t.Errorf("issuers.yaml = %q", cm.Data["issuers.yaml"])
+	}
+	if c := agentContainer(t, one[*appsv1.Deployment](t, objs)); !slices.Contains(c.Args, "--oidc-config=/etc/kube-pulse/oidc/issuers.yaml") {
+		t.Errorf("args %v must point --oidc-config at the mounted ConfigMap", c.Args)
+	}
+
+	v := minimalValues()
+	delete(v, "issuers")
+	if _, stderr, err := template(t, v); err == nil || !strings.Contains(stderr, "issuers") {
+		t.Errorf("rendering without issuers must fail naming issuers; err=%v stderr=%s", err, stderr)
+	}
+}
+
+func TestRequiredSecretsEnforced(t *testing.T) {
+	for _, key := range []string{"tls", "clientCA"} {
+		v := minimalValues()
+		delete(v, key)
+		if _, stderr, err := template(t, v); err == nil || !strings.Contains(stderr, key+".secretName") {
+			t.Errorf("rendering without %s must fail naming %s.secretName; err=%v stderr=%s", key, key, err, stderr)
+		}
+	}
+}
+
+func TestPDBAndReplicas(t *testing.T) {
+	objs := render(t, minimalValues())
+	d := one[*appsv1.Deployment](t, objs)
+	if d.Spec.Replicas == nil || *d.Spec.Replicas != 2 {
+		t.Errorf("replicas = %v, want 2", d.Spec.Replicas)
+	}
+	pdb := one[*policyv1.PodDisruptionBudget](t, objs)
+	if pdb.Spec.MinAvailable == nil || pdb.Spec.MinAvailable.IntValue() != 1 {
+		t.Errorf("pdb minAvailable = %v, want 1", pdb.Spec.MinAvailable)
+	}
+	for k, v := range pdb.Spec.Selector.MatchLabels {
+		if d.Spec.Selector.MatchLabels[k] != v {
+			t.Errorf("pdb selector %s=%s does not match deployment", k, v)
+		}
+	}
+	if len(pdb.Spec.Selector.MatchLabels) == 0 {
+		t.Error("pdb selector empty")
+	}
+}
+
+func TestServiceTrafficPolicy(t *testing.T) {
+	svc := one[*corev1.Service](t, render(t, minimalValues()))
+	if svc.Spec.Type != corev1.ServiceTypeClusterIP || svc.Spec.ExternalTrafficPolicy != "" {
+		t.Errorf("default service must be ClusterIP without externalTrafficPolicy, got %s/%s", svc.Spec.Type, svc.Spec.ExternalTrafficPolicy)
+	}
+	v := with(minimalValues(), "service", map[string]any{"type": "LoadBalancer"})
+	svc = one[*corev1.Service](t, render(t, v))
+	if svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal {
+		t.Errorf("LoadBalancer must default to externalTrafficPolicy Local (per-IP limits), got %q", svc.Spec.ExternalTrafficPolicy)
+	}
+}

@@ -1,0 +1,11 @@
+kube-pulse {{ .Chart.AppVersion }} läuft in {{ .Release.Namespace }}.
+
+Puls (mTLS):  {{ include "kube-pulse.fullname" . }}.{{ .Release.Namespace }}.svc:9090
+{{- if .Values.enrollCA.secretName }}
+Anmeldung:    {{ include "kube-pulse.fullname" . }}.{{ .Release.Namespace }}.svc:9443
+{{- else }}
+Geräte-Anmeldung ist aus (enrollCA.secretName leer).
+{{- end }}
+
+Wer den Puls lesen darf, steuert RBAC: verb "get" auf "pulses" in der
+API-Gruppe "kubepulse.io" (Beispiel: deploy/examples/rbac.yaml).

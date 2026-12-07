@@ -1,0 +1,11 @@
+# Minimalwerte für `helm lint` in der CI. Nur Namen, keine Schlüssel.
+tls:
+  secretName: kube-pulse-tls
+clientCA:
+  secretName: kube-pulse-client-ca
+issuers:
+  - name: keycloak
+    url: https://sso.example.org/realms/ops
+    audience: kube-pulse
+networkPolicy:
+  apiServerCIDRs: ["10.0.0.1/32"]
