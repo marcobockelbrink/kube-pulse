@@ -117,6 +117,8 @@ enum WatchScript: Sendable {
   case sendThenEnd([Kubepulse_V1_Pulse])
   /// Lehnt jeden Aufruf mit dem Statuscode ab.
   case reject(RPCError.Code)
+  /// Sendet die Pulse und lehnt dann mit dem Statuscode ab (bei jedem Aufruf).
+  case sendThenReject([Kubepulse_V1_Pulse], RPCError.Code)
   /// Nur mit `authorization: Bearer <token>` Pulse (und offen halten), sonst `unauthenticated`.
   case requireToken(String, [Kubepulse_V1_Pulse])
 }
@@ -192,6 +194,9 @@ private struct AgentService: RegistrableRPCService {
         case .sendThenEnd(let pulses):
           for p in pulses { try await writer.write(p) }
         case .reject(let code):
+          throw RPCError(code: code, message: "rejected by test agent")
+        case .sendThenReject(let pulses, let code):
+          for p in pulses { try await writer.write(p) }
           throw RPCError(code: code, message: "rejected by test agent")
         case .requireToken(let token, let pulses):
           guard auth == "Bearer \(token)" else { throw RPCError(code: .unauthenticated, message: "token rejected") }

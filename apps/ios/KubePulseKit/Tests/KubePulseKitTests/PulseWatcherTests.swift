@@ -264,25 +264,86 @@ struct PulseWatcherTests {
 
   // MARK: Zustands-Streams
 
-  @Test func stateStreamEndsAfterStop() async throws {
+  @Test func stateStreamSurvivesStopAndStart() async throws {
+    // Die Ansicht abonniert einmal; Hintergrund (stop) und Vordergrund (start)
+    // dürfen ihr die Updates nicht wegnehmen.
+    let device = try testDevice(enrollCA: enrollCA)
+    let identity = try makeDeviceIdentity(key: device.key, chain: device.chain)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      watch: .sendThenHold([pulse(.green)]))
+    let config = testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA)
     let watcher = PulseWatcher(
-      connect: { throw AgentConnectionError.streamEnded }, accessToken: { _ in "tok" }, backoff: Self.fast)
+      connect: { AgentConnection(config: config, device: identity) }, accessToken: { _ in "tok" }, backoff: Self.fast)
     let states = await watcher.states()
     await watcher.start()
-    let consumer = Task { var n = 0; for await _ in states { n += 1 }; return n }
-    try await Task.sleep(for: .milliseconds(100))
+    var lives = 0
+    for await s in states {
+      if isLive(s) {
+        lives += 1
+        if lives == 1 { await watcher.stop(); await watcher.start() } else { break }
+      }
+    }
+    #expect(lives == 2, "nach stop()+start() kommen weiter Zustände an")
     await watcher.stop()
-    // Endet die Schleife nicht von selbst, bricht der Wächter sie nach 3 s ab
-    // (sonst hinge der Test); `ended` unterscheidet beide Fälle.
+    await agent.stop()
+  }
+
+  @Test func droppedWatcherEndsItsLoopAndStreams() async throws {
+    let connects = Locked(0)
+    var watcher: PulseWatcher? = PulseWatcher(
+      connect: { connects.with { $0 += 1 }; throw AgentConnectionError.streamEnded },
+      accessToken: { _ in "tok" }, backoff: Backoff(initial: .milliseconds(20), maximum: .milliseconds(20), jitter: 0))
+    let states = await watcher!.states()
+    await watcher!.start()
+    try await Task.sleep(for: .milliseconds(150))
+    weak let weakWatcher = watcher
+    watcher = nil
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(weakWatcher == nil, "die laufende Schleife hält den Watcher nicht fest")
+    let before = connects.with { $0 }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(connects.with { $0 } == before, "keine Verbindungsversuche mehr")
+
+    // Der Stream endet mit dem Watcher (Wächter bricht nach 3 s ab, damit nichts hängt).
     let ended = Locked(true)
+    let consumer = Task { for await _ in states {} }
     let watchdog = Task {
       try await Task.sleep(for: .seconds(3))
       ended.with { $0 = false }
       consumer.cancel()
     }
-    _ = await consumer.value
+    await consumer.value
     watchdog.cancel()
-    #expect(ended.with { $0 }, "Schleife über states() endet nach stop()")
+    #expect(ended.with { $0 })
+  }
+
+  @Test func repeatedRejectionAfterPulseIsBoundedAndBacksOff() async throws {
+    // Agent (fehlerhaft oder feindlich) sendet je Verbindung einen Puls und
+    // lehnt dann das Token ab: höchstens 2 erzwungene Erneuerungen, mit Backoff.
+    let device = try testDevice(enrollCA: enrollCA)
+    let identity = try makeDeviceIdentity(key: device.key, chain: device.chain)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      watch: .sendThenReject([pulse(.green)], .unauthenticated))
+    let config = testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA)
+    let forced = Locked<[Bool]>([])
+    let sleeps = Locked<[Duration]>([])
+    let watcher = PulseWatcher(
+      connect: { AgentConnection(config: config, device: identity) },
+      accessToken: { force in forced.with { $0.append(force) }; return "tok" },
+      backoff: Backoff(initial: .seconds(1), maximum: .seconds(30), jitter: 0),
+      sleep: { d in sleeps.with { $0.append(d) }; try await Task.sleep(for: .milliseconds(5)) })
+    await watcher.start()
+    let s = await waitFor(watcher) { if case .loginRequired = $0 { true } else { false } }
+    #expect(s != nil)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(forced.with { $0.filter { $0 }.count } <= 2, "höchstens 2 erzwungene Erneuerungen")
+    #expect(forced.with { $0 } == [false, true, true])
+    #expect(sleeps.with { $0 } == [.seconds(1), .seconds(2)], "Backoff auch bei Ablehnung nach Puls")
+    #expect(agent.authorizations.with { $0.count } == 3)
+    await watcher.stop()
+    await agent.stop()
   }
 
   // MARK: Backoff
