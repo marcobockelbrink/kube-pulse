@@ -29,7 +29,7 @@ Das Token ist ein Inhaber-Token, nicht an einen Schlüssel gebunden.
   die Schlüssel je Cluster werden ersetzt, nicht migriert.
 - **Harte Umstellung** wie bei ADR-003: Neue Agenten verlangen standardmäßig DPoP;
   alte Token ohne `cnf` werden ab dem Update abgelehnt. Release-Notes und Doku nennen
-  die Reihenfolge: Keycloak-Client auf DPoP stellen → App/CLI aktualisieren → Agent.
+  die Reihenfolge: App/CLI aktualisieren (senden immer Nachweise; Keycloak ≥ 26.4 bindet dann auch ohne Client-Einstellung) → Keycloak-Client auf „Require DPoP bound tokens“ stellen (früher sperrt es alte App/CLI aus) → Agent. In den ersten beiden Schritten sind Tokens aktualisierter Clients schon gebunden, alte Agenten akzeptieren sie.
 - **Keycloak ≥ 26.4** ist Voraussetzung für `required` (Dev: 26.8.2). Ältere
   Installationen oder Zitadel: `dpop: optional`. Der `optional`-Pfad wird per
   Unit-Tests abgedeckt; E2E läuft gegen den Dev-Keycloak mit `required`.
