@@ -22,6 +22,7 @@ type Session struct {
 	Issuer   string        `json:"issuer"`
 	ClientID string        `json:"client_id"`
 	Token    *oauth2.Token `json:"token"`
+	Unbound  bool          `json:"unbound,omitempty"`
 }
 
 // Store keeps session and device credentials in Dir (0700, files 0600).
@@ -107,8 +108,8 @@ func (s *Store) LoadSession() (Session, error) {
 // existing key, so parallel CLI runs agree on one key.
 func (s *Store) Key() (*ecdsa.PrivateKey, error) {
 	path := filepath.Join(s.Dir, "device.key")
-	if b, err := os.ReadFile(path); err == nil {
-		return parseKey(b)
+	if fi, err := os.Stat(path); err == nil {
+		return readKey(path, fi)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
@@ -127,15 +128,27 @@ func (s *Store) Key() (*ecdsa.PrivateKey, error) {
 	defer func() { _ = os.Remove(tmp) }()
 	if err := os.Link(tmp, path); err != nil {
 		if errors.Is(err, fs.ErrExist) { // another run was faster: use its key
-			b, rerr := os.ReadFile(path)
-			if rerr != nil {
-				return nil, rerr
+			fi, serr := os.Stat(path)
+			if serr != nil {
+				return nil, serr
 			}
-			return parseKey(b)
+			return readKey(path, fi)
 		}
 		return nil, err
 	}
 	return key, nil
+}
+
+// readKey refuses a key file that group or others may access.
+func readKey(path string, fi fs.FileInfo) (*ecdsa.PrivateKey, error) {
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		return nil, fmt.Errorf("%s is accessible by group/others (mode %04o): refusing to use it, chmod it to 0600", path, perm)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseKey(b)
 }
 
 func parseKey(b []byte) (*ecdsa.PrivateKey, error) {
@@ -153,14 +166,30 @@ func parseKey(b []byte) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// SaveDevice stores the certificate chain (PEM) issued for the device key.
-// The combined file device.pem (chain + key) is written atomically and is
-// what LoadDevice uses.
-func (s *Store) SaveDevice(chainPEM []byte) error {
-	keyPEM, err := os.ReadFile(filepath.Join(s.Dir, "device.key"))
-	if err != nil {
-		return fmt.Errorf("device key: %w", err)
+// SaveDevice stores the certificate chain (PEM) issued for key, the key that
+// signed the CSR. The chain's leaf must certify key, so a chain is never
+// paired with another key. The combined file device.pem (chain + key) is
+// written atomically and is what LoadDevice uses.
+func (s *Store) SaveDevice(key *ecdsa.PrivateKey, chainPEM []byte) error {
+	if key == nil {
+		return errors.New("no device key")
 	}
+	blk, _ := pem.Decode(chainPEM)
+	if blk == nil || blk.Type != "CERTIFICATE" {
+		return errors.New("certificate chain: no certificate")
+	}
+	leaf, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		return fmt.Errorf("certificate chain: %w", err)
+	}
+	if pub, ok := leaf.PublicKey.(*ecdsa.PublicKey); !ok || !pub.Equal(&key.PublicKey) {
+		return errors.New("certificate chain was not issued for the device key")
+	}
+	der, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return err
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
 	if err := s.write("device.pem", append(append([]byte{}, chainPEM...), keyPEM...)); err != nil {
 		return err
 	}

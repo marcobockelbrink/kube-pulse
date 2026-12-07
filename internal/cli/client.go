@@ -74,7 +74,7 @@ func Enroll(ctx context.Context, st *Store, addr string, tlsCfg *tls.Config, acc
 	for _, der := range resp.CertificateChainDer {
 		chainPEM = append(chainPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
 	}
-	if err := st.SaveDevice(chainPEM); err != nil {
+	if err := st.SaveDevice(key, chainPEM); err != nil {
 		return time.Time{}, err
 	}
 	return resp.NotAfter.AsTime(), nil
@@ -185,7 +185,7 @@ func FreshAccessToken(ctx context.Context, st *Store, cfg LoginConfig) (string, 
 	if err != nil {
 		return "", err
 	}
-	if err := st.SaveSession(Session{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Token: tok}); err != nil {
+	if err := st.SaveSession(NewSession(cfg, tok)); err != nil {
 		return "", err
 	}
 	return tok.AccessToken, nil

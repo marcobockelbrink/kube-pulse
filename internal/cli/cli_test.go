@@ -173,10 +173,11 @@ func TestStoreFilePermissions(t *testing.T) {
 	if err := st.SaveSession(Session{Issuer: "https://x", ClientID: "c"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Key(); err != nil {
+	key, err := st.Key()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveDevice([]byte("CHAIN")); err != nil {
+	if err := st.SaveDevice(key, selfSigned(t, key)); err != nil {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {

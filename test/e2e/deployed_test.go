@@ -71,13 +71,14 @@ func TestEnrollRejectsTokenBoundToOtherKey(t *testing.T) {
 	keyA, keyB := &cli.Store{Dir: filepath.Join(t.TempDir(), "a")}, &cli.Store{Dir: filepath.Join(t.TempDir(), "b")}
 	aliceTok := login("alice", alicePW, keyA)
 
+	// control first: the token works with its own key (retry while the RBAC
+	// grant propagates, so the check below cannot hit an RBAC denial)
+	if err := enrollWithRetry(ctx, keyA, enrollAddr, enrollTLS, aliceTok); err != nil {
+		t.Fatalf("token with its own key: %v", err)
+	}
 	_, err = cli.Enroll(ctx, keyB, enrollAddr, enrollTLS, aliceTok)
 	if status.Code(err) != codes.PermissionDenied || !strings.Contains(status.Convert(err).Message(), "not bound to device key") {
 		t.Fatalf("token bound to key A + CSR for key B: want PermissionDenied \"token not bound to device key\", got %v", err)
-	}
-	// control: the same token works with its own key
-	if _, err := cli.Enroll(ctx, keyA, enrollAddr, enrollTLS, aliceTok); err != nil {
-		t.Fatalf("token with its own key: %v", err)
 	}
 }
 

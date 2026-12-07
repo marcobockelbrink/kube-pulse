@@ -35,6 +35,7 @@ type Provider struct {
 	keysFailing atomic.Bool
 	discovery   atomic.Int64
 	keys        atomic.Int64
+	dpopOutside atomic.Int64 // DPoP headers on non-token requests
 }
 
 // NewProvider starts an HTTPS OIDC provider; it is stopped on test cleanup.
@@ -72,7 +73,12 @@ func NewProvider(t *testing.T) *Provider {
 	})
 	mux.HandleFunc("/auth", p.handleAuth(t))
 	mux.HandleFunc("/token", p.handleToken(t))
-	p.srv = httptest.NewTLSServer(mux)
+	p.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" && r.Header.Get("DPoP") != "" {
+			p.dpopOutside.Add(1)
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(p.srv.Close)
 	return p
 }
@@ -91,6 +97,10 @@ func (p *Provider) SetKeysFailing(f bool) { p.keysFailing.Store(f) }
 
 // KeysRequests counts requests to the JWKS endpoint.
 func (p *Provider) KeysRequests() int64 { return p.keys.Load() }
+
+// DPoPOutsideToken counts requests other than to the token endpoint that
+// carried a DPoP header (should be none).
+func (p *Provider) DPoPOutsideToken() int64 { return p.dpopOutside.Load() }
 
 // DiscoveryRequests counts requests to the discovery document.
 func (p *Provider) DiscoveryRequests() int64 { return p.discovery.Load() }

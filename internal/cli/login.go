@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -36,9 +38,14 @@ type LoginConfig struct {
 	Fresh bool
 	// Key is the device key the tokens are bound to (DPoP, RFC 9449); the
 	// same key signs the enrollment CSR. Required.
-	Key         *ecdsa.PrivateKey
-	HTTPClient  *http.Client       // for discovery and token requests (nil = default)
-	OpenBrowser func(string) error // opens the authorization URL
+	Key *ecdsa.PrivateKey
+	// AllowUnbound accepts a token the issuer did not bind to Key (no DPoP,
+	// e.g. Zitadel; agent issuer with dpop: optional), with a warning.
+	// Explicit opt-in (--allow-unbound-token); default is to refuse.
+	AllowUnbound bool
+	Warnings     io.Writer          // destination of warnings (nil = os.Stderr)
+	HTTPClient   *http.Client       // for discovery and token requests (nil = default)
+	OpenBrowser  func(string) error // opens the authorization URL
 }
 
 // oauthConfig discovers the issuer and returns the OAuth2 config and a
@@ -63,9 +70,11 @@ func oauthConfig(ctx context.Context, issuer, clientID, redirect string, client 
 		Scopes: []string{oidc.ScopeOpenID}}, ctx, nil
 }
 
+func isDPoP(tok *oauth2.Token) bool { return strings.EqualFold(tok.TokenType, "DPoP") }
+
 // checkDPoPToken rejects tokens the issuer did not bind to the device key.
 func checkDPoPToken(tok *oauth2.Token) error {
-	if !strings.EqualFold(tok.TokenType, "DPoP") {
+	if !isDPoP(tok) {
 		return fmt.Errorf("issuer returned token_type %q, not DPoP: tokens are not bound to the device key (enable \"Require DPoP bound tokens\" for the client)", tok.TokenType)
 	}
 	return nil
@@ -161,7 +170,14 @@ func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
 			return nil, fmt.Errorf("token exchange: %w", err)
 		}
 		if err := checkDPoPToken(tok); err != nil {
-			return nil, err
+			if !cfg.AllowUnbound {
+				return nil, fmt.Errorf("%w; for an issuer with dpop: optional use --allow-unbound-token", err)
+			}
+			w := cfg.Warnings
+			if w == nil {
+				w = os.Stderr
+			}
+			_, _ = fmt.Fprintln(w, unboundWarning)
 		}
 		return tok, nil
 	}
@@ -197,11 +213,16 @@ func CurrentToken(ctx context.Context, st *Store, client *http.Client) (*oauth2.
 	if err != nil {
 		return nil, fmt.Errorf("refresh token (kubepulse login): %w", err)
 	}
-	if err := checkDPoPToken(tok); err != nil {
+	// An opted-in unbound session may refresh to unbound tokens; a bound
+	// session must stay bound (no silent downgrade).
+	if err := checkDPoPToken(tok); err != nil && !s.Unbound {
 		return nil, fmt.Errorf("%w (kubepulse login)", err)
 	}
 	if tok.AccessToken != s.Token.AccessToken {
 		s.Token = tok
+		if isDPoP(tok) {
+			s.Unbound = false // once bound, stays bound
+		}
 		if err := st.SaveSession(s); err != nil {
 			return nil, err
 		}
@@ -229,3 +250,14 @@ func NeedsFreshLogin(accessToken string, now time.Time) bool {
 	}
 	return now.Sub(time.Unix(c.AuthTime, 0)) > freshLoginMaxAge
 }
+
+// NewSession returns the session to store for a login with cfg. It records
+// whether the token is unbound (only possible with cfg.AllowUnbound), so
+// refreshes of an opted-in session accept unbound tokens while a DPoP-bound
+// session never downgrades.
+func NewSession(cfg LoginConfig, tok *oauth2.Token) Session {
+	return Session{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Token: tok, Unbound: !isDPoP(tok)}
+}
+
+// unboundWarning is printed when an unbound token is accepted.
+const unboundWarning = "WARNUNG / WARNING: token is NOT bound to this device key – a leaked token can be replayed; only for issuers configured dpop: optional"

@@ -57,6 +57,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 	issuer := fs.String("issuer", "", "OIDC issuer URL (login)")
 	clientID := fs.String("client-id", "kube-pulse", "OIDC client ID (login)")
 	fresh := fs.Bool("fresh", false, "force a new authentication at the IdP (login)")
+	allowUnbound := fs.Bool("allow-unbound-token", false, "accept a token the issuer does not bind to the device key (no DPoP; only for issuers with dpop: optional) (login, enroll)")
 	oidcCA := fs.String("oidc-ca", "", "PEM bundle trusted for the OIDC issuer (empty = system CAs)")
 	addr := fs.String("addr", "", "agent address host:port")
 	serverCA := fs.String("server-ca", "", "PEM CA of the agent's server certificate (empty = system CAs)")
@@ -74,7 +75,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if *issuer == "" {
 			return errors.New("--issuer is required")
 		}
-		return login(ctx, st, cli.LoginConfig{Issuer: *issuer, ClientID: *clientID, Fresh: *fresh, HTTPClient: httpClient, OpenBrowser: openBrowser})
+		return login(ctx, st, cli.LoginConfig{Issuer: *issuer, ClientID: *clientID, Fresh: *fresh, AllowUnbound: *allowUnbound, HTTPClient: httpClient, OpenBrowser: openBrowser})
 	case "enroll", "get", "watch":
 		if *addr == "" {
 			return errors.New("--addr is required")
@@ -85,7 +86,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 
 	switch cmd {
 	case "enroll":
-		access, err := cli.FreshAccessToken(ctx, st, cli.LoginConfig{Issuer: *issuer, ClientID: *clientID, HTTPClient: httpClient, OpenBrowser: openBrowser})
+		access, err := cli.FreshAccessToken(ctx, st, cli.LoginConfig{Issuer: *issuer, ClientID: *clientID, AllowUnbound: *allowUnbound, HTTPClient: httpClient, OpenBrowser: openBrowser})
 		if err != nil {
 			return err
 		}
@@ -145,7 +146,7 @@ func login(ctx context.Context, st *cli.Store, cfg cli.LoginConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := st.SaveSession(cli.Session{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Token: tok}); err != nil {
+	if err := st.SaveSession(cli.NewSession(cfg, tok)); err != nil {
 		return err
 	}
 	fmt.Println("Angemeldet.")

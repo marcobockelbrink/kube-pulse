@@ -6,8 +6,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,7 +195,7 @@ func TestStoreKeyIsStableAndPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveDevice([]byte("CHAIN")); err != nil {
+	if err := st.SaveDevice(k1, selfSigned(t, k1)); err != nil {
 		t.Fatal(err)
 	}
 	k2, err := st.Key()
@@ -205,5 +208,137 @@ func TestStoreKeyIsStableAndPrivate(t *testing.T) {
 	fi, err := os.Stat(filepath.Join(st.Dir, "device.key"))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("device.key mode %v err %v", fi.Mode().Perm(), err)
+	}
+}
+
+// Verhalten: Mit ausdrücklichem Opt-in (--allow-unbound-token) wird ein
+// ungebundenes Token angenommen, aber laut gewarnt; die Sitzung merkt sich
+// das, damit die Erneuerung nicht scheitert.
+func TestLoginAllowUnboundWarnsAndRefreshes(t *testing.T) {
+	p := authtest.NewProvider(t)
+	p.SetTokenType("Bearer")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st := &Store{Dir: t.TempDir()}
+	key, err := st.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warn strings.Builder
+	cfg := LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Key: key, AllowUnbound: true, Warnings: &warn,
+		HTTPClient: p.Client(), OpenBrowser: browserFor(p)}
+	tok, err := Login(ctx, cfg)
+	if err != nil {
+		t.Fatalf("opt-in must accept an unbound token: %v", err)
+	}
+	if !strings.Contains(warn.String(), "NOT bound to this device key") {
+		t.Errorf("missing prominent warning, got %q", warn.String())
+	}
+	sess := NewSession(cfg, tok)
+	if !sess.Unbound {
+		t.Fatal("session must remember the unbound choice")
+	}
+	sess.Token.Expiry = time.Now().Add(-time.Minute) // force a refresh
+	if err := st.SaveSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CurrentToken(ctx, st, p.Client()); err != nil {
+		t.Fatalf("refresh of an opted-in unbound session: %v", err)
+	}
+}
+
+// Verhalten: Eine DPoP-gebundene Sitzung wird nie still herabgestuft:
+// liefert der Anmeldedienst bei der Erneuerung plötzlich Bearer, ist das ein
+// Fehler.
+func TestDPoPSessionNeverDowngrades(t *testing.T) {
+	p := authtest.NewProvider(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st := &Store{Dir: t.TempDir()}
+	key, err := st.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Key: key, AllowUnbound: true, HTTPClient: p.Client(), OpenBrowser: browserFor(p)}
+	tok, err := Login(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := NewSession(cfg, tok)
+	if sess.Unbound {
+		t.Fatal("a DPoP token makes a bound session, even with the opt-in")
+	}
+	sess.Token.Expiry = time.Now().Add(-time.Minute)
+	if err := st.SaveSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	p.SetTokenType("Bearer")
+	if _, err := CurrentToken(ctx, st, p.Client()); err == nil || !strings.Contains(err.Error(), "DPoP") {
+		t.Fatalf("bound session must not accept a Bearer refresh, got %v", err)
+	}
+}
+
+// Verhalten: Nur Token-Anfragen tragen einen DPoP-Nachweis – Discovery und
+// andere Anfragen nicht.
+func TestDPoPOnlyOnTokenRequests(t *testing.T) {
+	p := authtest.NewProvider(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := Login(ctx, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", Key: newKey(t), HTTPClient: p.Client(), OpenBrowser: browserFor(p)}); err != nil {
+		t.Fatal(err)
+	}
+	if p.DiscoveryRequests() == 0 {
+		t.Fatal("discovery expected")
+	}
+	if n := p.DPoPOutsideToken(); n != 0 {
+		t.Errorf("%d non-token requests carried a DPoP header", n)
+	}
+}
+
+// selfSigned returns a PEM certificate for key.
+func selfSigned(t *testing.T, key *ecdsa.PrivateKey) []byte {
+	t.Helper()
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// Verhalten: Eine Kette wird nur zusammen mit dem Schlüssel gespeichert, für
+// den sie ausgestellt ist; das Ergebnis ist als mTLS-Zertifikat ladbar.
+func TestSaveDeviceRequiresMatchingKey(t *testing.T) {
+	st := &Store{Dir: t.TempDir()}
+	key, err := st.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveDevice(key, selfSigned(t, newKey(t))); err == nil {
+		t.Fatal("chain for a different key must be refused")
+	}
+	if _, err := os.Stat(filepath.Join(st.Dir, "device.pem")); err == nil {
+		t.Fatal("nothing must be written for a mismatched chain")
+	}
+	if err := st.SaveDevice(key, selfSigned(t, key)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.LoadDevice(); err != nil {
+		t.Fatalf("stored pair must load: %v", err)
+	}
+}
+
+// Verhalten: Ein vorhandener device.key, den Gruppe/andere lesen dürfen, wird
+// nicht benutzt (klarer Fehler statt stiller Nutzung).
+func TestStoreRefusesExposedKey(t *testing.T) {
+	st := &Store{Dir: t.TempDir()}
+	if _, err := st.Key(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(st.Dir, "device.key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Key(); err == nil || !strings.Contains(err.Error(), "0600") {
+		t.Fatalf("exposed key must be refused with a chmod hint, got %v", err)
 	}
 }

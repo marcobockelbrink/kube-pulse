@@ -221,16 +221,8 @@ func enrollAlice(ctx context.Context, t *testing.T, login func(user, pw string, 
 	t.Helper()
 	aliceStore := &cli.Store{Dir: storeDir}
 	aliceTok := login("alice", alicePW, aliceStore)
-	var enrollErr error
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, enrollErr = cli.Enroll(ctx, aliceStore, enrollAddr, enrollTLS, aliceTok); enrollErr == nil {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if enrollErr != nil {
-		t.Fatalf("alice enroll: %v", enrollErr)
+	if err := enrollWithRetry(ctx, aliceStore, enrollAddr, enrollTLS, aliceTok); err != nil {
+		t.Fatalf("alice enroll: %v", err)
 	}
 	dev, err := aliceStore.LoadDevice()
 	if err != nil {
@@ -238,4 +230,18 @@ func enrollAlice(ctx context.Context, t *testing.T, login func(user, pw string, 
 	}
 	pulseTLS, _ := cli.ServerTLS(serverCA, "localhost", &dev)
 	return aliceTok, pulseTLS
+}
+
+// enrollWithRetry enrolls st's key, retrying for up to 30 s while the agent
+// is not reachable yet or the fresh RBAC grant has not propagated.
+func enrollWithRetry(ctx context.Context, st *cli.Store, enrollAddr string, enrollTLS *tls.Config, tok string) error {
+	var err error
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err = cli.Enroll(ctx, st, enrollAddr, enrollTLS, tok); err == nil {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return err
 }
