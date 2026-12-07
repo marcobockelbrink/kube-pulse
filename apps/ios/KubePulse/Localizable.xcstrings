@@ -69,6 +69,40 @@
         }
       }
     },
+    "add.conflictClient %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist schon mit einer anderen Client-ID eingerichtet. Dieser Link lässt sich nicht übernehmen – bitte deinen Admin um einen Link mit derselben Client-ID."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is already set up with a different client ID. This link cannot be added – ask your admin for a link with the same client ID."
+          }
+        }
+      }
+    },
+    "add.connectsTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbindet sich mit"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connects to"
+          }
+        }
+      }
+    },
     "add.continue": {
       "extractionState": "manual",
       "localizations": {
@@ -256,6 +290,23 @@
         }
       }
     },
+    "add.registersAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Registriert dieses iPhone bei"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Registers this iPhone at"
+          }
+        }
+      }
+    },
     "add.secureEnclave": {
       "extractionState": "manual",
       "localizations": {
@@ -286,6 +337,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Signing in …"
+          }
+        }
+      }
+    },
+    "add.signsInAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldung bei"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signs in at"
           }
         }
       }
@@ -422,6 +490,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add cluster"
+          }
+        }
+      }
+    },
+    "add.warnEnrollHost %@ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses iPhone registriert sich bei %1$@, nicht beim Agenten %2$@. Nur bestätigen, wenn dein Admin das so angegeben hat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone registers at %1$@, not at the agent %2$@. Only confirm if your admin told you so."
+          }
+        }
+      }
+    },
+    "add.warnSharedLogin %@ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Link nutzt deine bestehende Anmeldung bei %1$@ und schickt sie an einen neuen Server %2$@. Nur bestätigen, wenn du diesen Cluster selbst eingerichtet hast."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This link uses your existing sign-in at %1$@ and sends it to a new server %2$@. Only confirm if you set up this cluster yourself."
           }
         }
       }
@@ -1371,6 +1473,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "OK"
+          }
+        }
+      }
+    },
+    "error.pendingOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein anderer Einrichtungs-Link wartet noch auf Bestätigung. Bestätige oder verwirf ihn zuerst."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another setup link is waiting for confirmation. Confirm or cancel it first."
           }
         }
       }

@@ -26,6 +26,8 @@ struct AddClusterView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           if let p = model.pendingAdd {
+            hosts(p)
+            ForEach(Array(p.warnings.enumerated()), id: \.offset) { _, w in warning(w) }
             values(p)
             steps
             secureEnclaveNote
@@ -37,7 +39,7 @@ struct AddClusterView: View {
       .scrollBounceBehavior(.basedOnSize)
       if let p = model.pendingAdd {
         Button {
-          Task { await model.confirmAdd() }
+          Task { await model.confirmAdd(p.id) }
         } label: {
           HStack(spacing: 8) {
             if model.busy != nil {
@@ -53,7 +55,8 @@ struct AddClusterView: View {
           .foregroundStyle(Theme.primaryButtonText)
           .background(Theme.primaryButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .disabled(model.busy != nil)
+        .disabled(model.busy != nil || p.conflict != nil)
+        .opacity(p.conflict != nil ? 0.4 : 1)
         .accessibilityHint(Text(L10n.format("add.continueHint %@", p.config.issuer.host() ?? "")))
       }
     }
@@ -83,6 +86,60 @@ struct AddClusterView: View {
   }
 
   // MARK: Bestätigung
+
+  /// Wohin die App sich verbindet – ganz oben, gut sichtbar.
+  private func hosts(_ p: PendingCluster) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      hostLine("add.connectsTo", p.agentHost, icon: "dot.radiowaves.left.and.right")
+      hostLine("add.registersAt", p.enrollHost, icon: "person.badge.key")
+      hostLine("add.signsInAt", p.issuerHost, icon: "person.crop.circle")
+      if let c = p.conflict, case .clientIDMismatch(let issuerHost) = c {
+        alertBox(L10n.format("add.conflictClient %@", issuerHost), icon: "xmark.octagon.fill",
+                 fg: .white, bg: LightStyle(.red).headerBackground)
+      }
+    }
+    .padding(16)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+  }
+
+  private func hostLine(_ label: LocalizedStringKey, _ host: String, icon: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      Image(systemName: icon).foregroundStyle(Theme.secondary).frame(width: 22)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(label).font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+        Text(verbatim: host)
+          .font(.system(.title3, design: .monospaced).weight(.semibold))
+          .foregroundStyle(Theme.text)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private func warning(_ w: PendingCluster.Warning) -> some View {
+    let text: String
+    switch w {
+    case .sharedLogin(let issuerHost, let agentHost):
+      text = L10n.format("add.warnSharedLogin %@ %@", issuerHost, agentHost)
+    case .enrollHostDiffers(let agentHost, let enrollHost):
+      text = L10n.format("add.warnEnrollHost %@ %@", enrollHost, agentHost)
+    }
+    return alertBox(text, icon: "exclamationmark.triangle.fill", fg: Theme.warningText, bg: Theme.warningBackground)
+  }
+
+  private func alertBox(_ text: String, icon: String, fg: Color, bg: Color) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      Image(systemName: icon).font(.title3)
+      Text(verbatim: text)
+        .font(.subheadline.weight(.semibold))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .foregroundStyle(fg)
+    .padding(14)
+    .background(bg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+  }
 
   private func values(_ p: PendingCluster) -> some View {
     VStack(alignment: .leading, spacing: 10) {

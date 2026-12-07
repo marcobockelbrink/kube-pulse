@@ -63,14 +63,53 @@ struct AppEnvironment {
 
 /// Wartet auf Bestätigung; bis dahin ist nichts gespeichert oder kontaktiert.
 struct PendingCluster: Identifiable, Sendable {
+  /// Blockiert die Übernahme.
+  enum Conflict: Equatable, Sendable {
+    /// Der Issuer ist schon mit einer anderen Client-ID eingerichtet (Tokens gelten je Issuer).
+    case clientIDMismatch(issuerHost: String)
+  }
+
+  /// Deutlicher Hinweis vor der Bestätigung (Link kann von Fremden stammen).
+  enum Warning: Equatable, Sendable {
+    /// Der Link nutzt eine bestehende Anmeldung und schickt sie an einen neuen Server.
+    case sharedLogin(issuerHost: String, agentHost: String)
+    /// Registrierung läuft über einen anderen Host als der Puls.
+    case enrollHostDiffers(agentHost: String, enrollHost: String)
+  }
+
   let config: ClusterConfig
   /// SHA-256 der Server-CA (DER), Hex in Gruppen.
   let fingerprint: String
+  let agentHost: String
+  let enrollHost: String
+  let issuerHost: String
+  let conflict: Conflict?
+  let warnings: [Warning]
   var id: UUID { config.id }
 
-  init(config: ClusterConfig) {
+  /// - Parameter existing: bereits eingerichtete Cluster (für Konflikte und Warnungen).
+  init(config: ClusterConfig, existing: [ClusterRecord] = []) {
     self.config = config
     fingerprint = Self.fingerprint(config.serverCADER)
+    agentHost = Self.host(config.addr)
+    enrollHost = Self.host(config.enrollAddr)
+    issuerHost = config.issuer.host() ?? config.issuer.absoluteString
+    let sameIssuer = existing.filter { $0.config.issuer == config.issuer }
+    conflict = sameIssuer.contains { $0.config.clientID != config.clientID }
+      ? .clientIDMismatch(issuerHost: issuerHost) : nil
+    var w: [Warning] = []
+    if !sameIssuer.isEmpty { w.append(.sharedLogin(issuerHost: issuerHost, agentHost: agentHost)) }
+    if enrollHost != agentHost { w.append(.enrollHostDiffers(agentHost: agentHost, enrollHost: enrollHost)) }
+    warnings = w
+  }
+
+  /// Host aus `host:port` bzw. `[v6]:port` (die Einrichtung hat das Format geprüft).
+  static func host(_ addr: String) -> String {
+    if addr.hasPrefix("["), let close = addr.firstIndex(of: "]") {
+      return String(addr[addr.index(after: addr.startIndex)..<close])
+    }
+    guard let colon = addr.lastIndex(of: ":") else { return addr }
+    return String(addr[..<colon])
   }
 
   /// „AB:CD:…“, 8 Bytes je Zeile.
@@ -90,6 +129,7 @@ final class ClientIDs: @unchecked Sendable {
   private var map: [String: String] = [:]
   func set(_ clientID: String, for issuer: URL) { lock.lock(); map[issuer.absoluteString] = clientID; lock.unlock() }
   func get(_ issuer: URL) -> String? { lock.lock(); defer { lock.unlock() }; return map[issuer.absoluteString] }
+  func remove(_ issuer: URL) { lock.lock(); map[issuer.absoluteString] = nil; lock.unlock() }
 }
 
 struct UnknownIssuer: Error {}
@@ -124,6 +164,12 @@ final class AppModel: ObservableObject {
   private var subscriptions: [UUID: Task<Void, Never>] = [:]
   private var active = false
   private var unlocking = false
+  /// Kaltstart oder Rückkehr aus dem Hintergrund: Watcher starten und Face ID
+  /// einmal automatisch abfragen. Ein Wechsel inactive → active (Kontrollzentrum,
+  /// Face-ID-Abfrage selbst) startet nichts neu und fragt nicht erneut.
+  private var resumed = true
+  /// Anzahl der Watcher-Starts (für Tests).
+  private(set) var watcherStarts = 0
 
   init(environment env: AppEnvironment) {
     self.env = env
@@ -168,6 +214,9 @@ final class AppModel: ObservableObject {
 
   func record(_ id: UUID) -> ClusterRecord? { clusters.first { $0.id == id } }
 
+  /// Client-ID, mit der Tokens dieses Issuers erneuert und widerrufen werden.
+  func clientID(for issuer: URL) -> String? { clientIDs.get(issuer) }
+
   /// Für Tests und die Vorschau.
   func setState(_ state: ClusterState, for id: UUID) { states[id] = state }
 
@@ -180,6 +229,11 @@ final class AppModel: ObservableObject {
 
   func add(link: String) {
     guard busy == nil else { return }
+    // Eine offene Bestätigung nie still ersetzen (fremder Link könnte sie austauschen).
+    if pendingAdd != nil {
+      errorMessage = L10n.string("error.pendingOpen")
+      return
+    }
     let config: ClusterConfig
     do {
       config = try SetupLink.parse(link.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -191,7 +245,7 @@ final class AppModel: ObservableObject {
       errorMessage = L10n.format("error.duplicate %@", config.addr)
       return
     }
-    pendingAdd = PendingCluster(config: config)
+    pendingAdd = PendingCluster(config: config, existing: clusters)
   }
 
   func cancelAdd() {
@@ -199,16 +253,16 @@ final class AppModel: ObservableObject {
     pendingAdd = nil
   }
 
-  /// Nach Bestätigung: frische Anmeldung, Gerät registrieren, Cluster speichern.
-  func confirmAdd() async {
-    guard let pending = pendingAdd, busy == nil else { return }
+  /// Nach Bestätigung der angezeigten Bestätigung `id`: frische Anmeldung, Gerät
+  /// registrieren, Cluster speichern. Andere `id` oder Konflikt: nichts geschieht.
+  func confirmAdd(_ id: UUID) async {
+    guard let pending = pendingAdd, pending.id == id, pending.conflict == nil, busy == nil else { return }
     let config = pending.config
     busy = .signingIn
     defer { busy = nil }
     do {
       let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID)
       busy = .registering
-      clientIDs.set(config.clientID, for: config.issuer)
       let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
       let record = ClusterRecord(
         config: config, enrolledAt: env.now(), deviceNotAfter: notAfter, signedInAs: IDTokenName.parse(t.idToken))
@@ -218,10 +272,15 @@ final class AppModel: ObservableObject {
       } catch {
         try? await enrollment.removeIdentity(for: config.id)
         if !clusters.contains(where: { $0.config.issuer == config.issuer }) {
+          // Nur für den Widerruf; danach ist der Issuer wieder unbekannt.
+          clientIDs.set(config.clientID, for: config.issuer)
           _ = try? await tokens.logout(issuer: config.issuer)
+          clientIDs.remove(config.issuer)
         }
         throw error
       }
+      // Erst nach Registrierung und gespeicherten Tokens gilt die Client-ID.
+      clientIDs.set(config.clientID, for: config.issuer)
       clusters.append(record)
       pendingAdd = nil
       if active { startWatcher(record) }
@@ -234,49 +293,33 @@ final class AppModel: ObservableObject {
 
   // MARK: Erneuern
 
-  /// Frische Anmeldung beim Issuer des Clusters; registriert diesen Cluster und
-  /// alle anderen desselben Issuers neu, die es brauchen (ein Login für alle).
+  /// Frische Anmeldung beim Issuer des gewählten Clusters und neue Registrierung
+  /// **nur** dieses Clusters (keine anderen ungefragt, auch nicht bei gleichem Issuer).
   func renew(_ id: UUID) async {
     guard let target = record(id), busy == nil else { return }
-    let issuer = target.config.issuer
+    let config = target.config
     busy = .signingIn
     defer { busy = nil }
     do {
-      let t = try await env.login.login(issuer: issuer, clientID: target.config.clientID)
+      let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID)
       busy = .registering
-      clientIDs.set(target.config.clientID, for: issuer)
-      try await tokens.store(t, issuer: issuer)
-      let now = env.now()
-      let due = clusters.filter { c in
-        c.config.issuer == issuer && (c.id == id || c.needsRenewal(now: now) || needsLogin(state(of: c.id)))
-      }
-      var firstError: (any Error)?
-      for c in due {
-        stopWatcher(c.id)
-        do {
-          let notAfter = try await enrollment.enrollDevice(config: c.config, accessToken: t.accessToken)
-          if let i = clusters.firstIndex(where: { $0.id == c.id }) {
-            clusters[i].enrolledAt = env.now()
-            clusters[i].deviceNotAfter = notAfter
-            clusters[i].signedInAs = IDTokenName.parse(t.idToken) ?? clusters[i].signedInAs
-          }
-        } catch {
-          firstError = firstError ?? error
-        }
+      await stopWatcher(id)
+      let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
+      try await tokens.store(t, issuer: config.issuer)
+      clientIDs.set(config.clientID, for: config.issuer)
+      if let i = clusters.firstIndex(where: { $0.id == id }) {
+        clusters[i].enrolledAt = env.now()
+        clusters[i].deviceNotAfter = notAfter
+        clusters[i].signedInAs = IDTokenName.parse(t.idToken) ?? clusters[i].signedInAs
       }
       try env.clusterStore.save(clusters)
-      for c in clusters where c.config.issuer == issuer { restartWatcher(c.id) }
-      if let firstError { throw firstError }
+      // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
+      for c in clusters where c.config.issuer == config.issuer { restartWatcher(c.id) }
     } catch is LoginCancelled {
+      restartWatcher(id)
     } catch {
       errorMessage = UserMessage.text(for: error)
-    }
-  }
-
-  private func needsLogin(_ s: ClusterState) -> Bool {
-    switch s {
-    case .loginRequired, .deviceExpired: true
-    default: false
+      restartWatcher(id)
     }
   }
 
@@ -288,7 +331,7 @@ final class AppModel: ObservableObject {
     guard let target = record(id), busy == nil else { return }
     busy = .removing
     defer { busy = nil }
-    stopWatcher(id)
+    await stopWatcher(id)
     do {
       try await enrollment.removeIdentity(for: id)
     } catch {
@@ -308,6 +351,7 @@ final class AppModel: ObservableObject {
     if !remaining.contains(where: { $0.config.issuer == target.config.issuer }) {
       do {
         _ = try await tokens.logout(issuer: target.config.issuer)
+        clientIDs.remove(target.config.issuer)
       } catch {
         errorMessage = UserMessage.text(for: error)
       }
@@ -316,15 +360,23 @@ final class AppModel: ObservableObject {
 
   // MARK: Lebenszyklus und Sperre
 
-  func sceneBecameActive() {
+  /// Nur beim Kaltstart und nach dem Hintergrund: Watcher starten und (gesperrt)
+  /// einmal Face ID abfragen. Sonst nichts – sonst löste die Face-ID-Abfrage
+  /// selbst (inactive → active) eine Schleife aus. Liefert die Abfrage (Tests).
+  @discardableResult
+  func sceneBecameActive() -> Task<Void, Never>? {
     active = true
+    guard resumed else { return nil }
+    resumed = false
     for c in clusters { startWatcher(c) }
-    if isLocked { Task { await unlock() } }
+    guard isLocked else { return nil }
+    return Task { await unlock() }
   }
 
   func sceneEnteredBackground() {
     active = false
-    for id in watchers.keys { stopWatcher(id) }
+    resumed = true
+    for w in watchers.values { Task { await w.stop() } }
     if lockEnabled { isLocked = true }
   }
 
@@ -345,6 +397,7 @@ final class AppModel: ObservableObject {
 
   private func startWatcher(_ record: ClusterRecord) {
     guard let w = watcher(for: record) else { return }
+    watcherStarts += 1
     Task { await w.start() }
   }
 
@@ -353,9 +406,9 @@ final class AppModel: ObservableObject {
     startWatcher(r)
   }
 
-  private func stopWatcher(_ id: UUID) {
+  private func stopWatcher(_ id: UUID) async {
     guard let w = watchers[id] else { return }
-    Task { await w.stop() }
+    await w.stop()
   }
 
   private func discardWatcher(_ id: UUID) {
@@ -388,7 +441,7 @@ final class AppModel: ObservableObject {
   // MARK: Vorschau (nur Debug)
 
   #if DEBUG
-    func setPendingForPreview(_ p: PendingCluster?) { pendingAdd = p }
+    func setPendingForPreview(_ p: PendingCluster?) { pendingAdd = p.map { PendingCluster(config: $0.config, existing: clusters) } }
   #endif
 }
 
