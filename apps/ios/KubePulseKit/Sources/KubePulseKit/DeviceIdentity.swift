@@ -174,6 +174,20 @@ public actor DeviceEnrollment {
     return result.notAfter
   }
 
+  /// Entfernt die Geräte-Identität des Clusters: Schlüssel (`key.<id>` und
+  /// `.pending`), dann die Kette. Läuft nach allen vorher eingereihten
+  /// Vorgängen dieses Clusters (kein Wettlauf mit `enrollDevice`/`identity`).
+  /// Fehlende Einträge sind kein Fehler.
+  public func removeIdentity(for clusterID: UUID) async throws {
+    let keys = keys, store = store
+    try await serialized(clusterID) {
+      let tag = Self.keyTag(clusterID)
+      try keys.deleteKey(tag: tag)
+      try keys.deleteKey(tag: tag + ".pending")
+      try await store.delete(account: Self.chainAccount(clusterID))
+    }
+  }
+
   /// Identität für den Cluster: Kette laden, dann den Schlüssel nehmen, dessen
   /// öffentlicher Schlüssel zum Blattzertifikat passt. Liegen nach einem
   /// abgebrochenen `promoteKey` zwei Schlüssel unter dem Tag, werden die nicht

@@ -299,6 +299,24 @@ struct FakeEnroller: DeviceEnroller {
     #expect(keys.log.contains("promoteKey(\(pending) -> \(tag))"))
   }
 
+  // MARK: removeIdentity
+
+  @Test func removeIdentityDeletesKeysAndChain() async throws {
+    let e = enrollment(FakeEnroller(ca: ca, keys: keys))
+    try await e.enrollDevice(config: config, accessToken: "t")
+    keys.put(try ephemeralSoftwareKey(), tag: pending)  // Rest eines abgebrochenen Enrolls
+    keys.record("--")
+
+    try await e.removeIdentity(for: config.id)
+
+    let after = Array(keys.log.drop(while: { $0 != "--" }).dropFirst())
+    #expect(after == ["deleteKey(\(tag))", "deleteKey(\(pending))"])
+    #expect(keys.all(tag).isEmpty)
+    #expect(keys.all(pending).isEmpty)
+    #expect(await storage.items[account] == nil)
+    await #expect(throws: DeviceIdentityError.notEnrolled) { try await e.identity(for: config.id) }
+  }
+
   @Test func identityWithoutChainIsNotEnrolled() async throws {
     await #expect(throws: DeviceIdentityError.notEnrolled) {
       try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config.id)
