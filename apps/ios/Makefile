@@ -1,7 +1,7 @@
 # kube-pulse iOS: Codegen, Xcode-Projekt, Tests.
 # Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/ios <ziel>
 
-.PHONY: proto check-protoc tools project simulator test test-kit test-app clean
+.PHONY: proto check-protoc tools project simulator test test-kit test-app check check-no-software-key clean
 
 PROTOC ?= protoc
 # Erwartete protoc-Version: anderer protoc → anderer Code → Drift-Prüfung in CI
@@ -68,11 +68,24 @@ simulator:
 	@xcrun simctl list -j devices available | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"].get(sys.argv[1], []); sys.exit(0 if any(x["name"] == sys.argv[2] for x in d) else 1)' "$(SIM_RUNTIME)" "$(SIM_NAME)" \
 		|| xcrun simctl create "$(SIM_NAME)" "$(SIM_TYPE)" "$(SIM_RUNTIME)"
 
+# Simulator-Tests ad-hoc signiert (Identität "-", ohne Team und Profil): nur so
+# bettet Xcode die Entitlements ein, und die Keychain im Simulator antwortet
+# nicht mit -34018 (errSecMissingEntitlement). Keine Zertifikate/Geheimnisse
+# nötig; gilt nur für diesen Simulator-Lauf, Geräte-Builds bleiben unberührt.
+SIM_SIGNING := CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+
 test-app: project simulator
 	xcodebuild test -project KubePulse.xcodeproj -scheme KubePulse \
 		-destination '$(DESTINATION)' \
 		-onlyUsePackageVersionsFromResolvedFile \
-		CODE_SIGNING_ALLOWED=NO
+		$(SIM_SIGNING)
+
+# Geräte-Build darf SimulatorSoftwareKeyProvider nicht enthalten (mit Gegenprobe).
+check-no-software-key:
+	scripts/check-no-software-key.sh
+
+# Alles, was CI prüft: Tests + Schlüssel-Schutz.
+check: test check-no-software-key
 
 clean:
 	rm -rf $(TOOLS) build DerivedData $(KIT)/.build KubePulse.xcodeproj

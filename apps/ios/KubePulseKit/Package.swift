@@ -17,6 +17,8 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1"),
     // X.509-Parser für die Server-CA im Einrichtungs-Link (Apple, Apache-2.0, schon transitiv im Baum).
     .package(url: "https://github.com/apple/swift-certificates.git", exact: "1.21.2"),
+    // DER-Kodierung der CSR (Apple, Apache-2.0, schon transitiv über swift-certificates im Baum).
+    .package(url: "https://github.com/apple/swift-asn1.git", exact: "1.7.6"),
   ],
   targets: [
     .target(
@@ -27,11 +29,16 @@ let package = Package(
         .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
         .product(name: "SwiftProtobuf", package: "swift-protobuf"),
         .product(name: "X509", package: "swift-certificates"),
+        .product(name: "SwiftASN1", package: "swift-asn1"),
       ]
     ),
     .testTarget(
       name: "KubePulseKitTests",
-      dependencies: ["KubePulseKit"]
+      dependencies: [
+        "KubePulseKit",
+        .product(name: "X509", package: "swift-certificates"),
+        .product(name: "SwiftASN1", package: "swift-asn1"),
+      ]
     ),
   ],
   swiftLanguageModes: [.v6]

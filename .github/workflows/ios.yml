@@ -54,3 +54,8 @@ jobs:
       # test erzeugt das Xcode-Projekt selbst (make project), kein Extra-Schritt
       - name: test (KubePulseKit + App im Simulator)
         run: make -C apps/ios test
+
+      # Software-Schluessel nur im Simulator: im Geraete-Build (iphoneos) darf
+      # SimulatorSoftwareKeyProvider nicht vorkommen; Gegenprobe im Simulator-Build.
+      - name: kein Software-Schluessel im Geraete-Build
+        run: apps/ios/scripts/check-no-software-key.sh
