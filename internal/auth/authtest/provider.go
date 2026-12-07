@@ -3,6 +3,7 @@
 package authtest
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -34,6 +35,7 @@ type Provider struct {
 	keysFailing atomic.Bool
 	discovery   atomic.Int64
 	keys        atomic.Int64
+	dpopOutside atomic.Int64 // DPoP headers on non-token requests
 }
 
 // NewProvider starts an HTTPS OIDC provider; it is stopped on test cleanup.
@@ -71,7 +73,12 @@ func NewProvider(t *testing.T) *Provider {
 	})
 	mux.HandleFunc("/auth", p.handleAuth(t))
 	mux.HandleFunc("/token", p.handleToken(t))
-	p.srv = httptest.NewTLSServer(mux)
+	p.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" && r.Header.Get("DPoP") != "" {
+			p.dpopOutside.Add(1)
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(p.srv.Close)
 	return p
 }
@@ -90,6 +97,10 @@ func (p *Provider) SetKeysFailing(f bool) { p.keysFailing.Store(f) }
 
 // KeysRequests counts requests to the JWKS endpoint.
 func (p *Provider) KeysRequests() int64 { return p.keys.Load() }
+
+// DPoPOutsideToken counts requests other than to the token endpoint that
+// carried a DPoP header (should be none).
+func (p *Provider) DPoPOutsideToken() int64 { return p.dpopOutside.Load() }
 
 // DiscoveryRequests counts requests to the discovery document.
 func (p *Provider) DiscoveryRequests() int64 { return p.discovery.Load() }
@@ -138,15 +149,95 @@ func signWith(t *testing.T, key jose.SigningKey, kid string, claims map[string]a
 type loginState struct {
 	mu        sync.Mutex
 	codes     map[string]codeGrant
-	refresh   map[string]time.Time // refresh token -> original auth_time
+	refresh   map[string]refreshGrant // refresh token -> original login
 	lastQuery url.Values
 	Subject   string
 	TokenTTL  time.Duration
+
+	// DPoP (RFC 9449), like Keycloak with "Require DPoP bound tokens".
+	dpopNonce     string // required nonce ("" = none)
+	dpopRotate    bool   // issue a new nonce on every use_dpop_nonce answer
+	tokenType     string // overrides token_type in responses
+	tokenRequests int
+	lastProof     map[string]any
 }
 
 type codeGrant struct {
 	challenge, redirect string
 	authTime            time.Time
+	jkt                 string // dpop_jkt of the authorization request
+}
+
+type refreshGrant struct {
+	authTime time.Time
+	jkt      string // key the refresh token is bound to ("" = unbound)
+}
+
+// SetDPoPNonce makes the token endpoint require nonce in DPoP proofs
+// (answering 400 use_dpop_nonce with a DPoP-Nonce header otherwise). With
+// rotate, the nonce changes right after each such answer, so a retry with
+// it never matches.
+func (p *Provider) SetDPoPNonce(nonce string, rotate bool) {
+	p.login.mu.Lock()
+	defer p.login.mu.Unlock()
+	p.login.dpopNonce, p.login.dpopRotate = nonce, rotate
+}
+
+// SetTokenType overrides the token_type of token responses (e.g. "Bearer"
+// for an IdP that does not bind tokens).
+func (p *Provider) SetTokenType(tt string) {
+	p.login.mu.Lock()
+	defer p.login.mu.Unlock()
+	p.login.tokenType = tt
+}
+
+// TokenRequests counts requests to the token endpoint.
+func (p *Provider) TokenRequests() int {
+	p.login.mu.Lock()
+	defer p.login.mu.Unlock()
+	return p.login.tokenRequests
+}
+
+// LastDPoPProof returns the claims of the last accepted DPoP proof (nil if
+// none).
+func (p *Provider) LastDPoPProof() map[string]any {
+	p.login.mu.Lock()
+	defer p.login.mu.Unlock()
+	return p.login.lastProof
+}
+
+// verifyDPoPProof checks a DPoP proof for a POST to htu and returns the RFC
+// 7638 thumbprint of its key and its claims.
+func verifyDPoPProof(proof, htu string) (string, map[string]any, error) {
+	jws, err := jose.ParseSigned(proof, []jose.SignatureAlgorithm{jose.ES256})
+	if err != nil {
+		return "", nil, err
+	}
+	if len(jws.Signatures) != 1 {
+		return "", nil, fmt.Errorf("want one signature")
+	}
+	h := jws.Signatures[0].Protected
+	if h.JSONWebKey == nil || !h.JSONWebKey.IsPublic() || h.ExtraHeaders[jose.HeaderType] != "dpop+jwt" {
+		return "", nil, fmt.Errorf("bad proof header")
+	}
+	payload, err := jws.Verify(h.JSONWebKey)
+	if err != nil {
+		return "", nil, err
+	}
+	var c map[string]any
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return "", nil, err
+	}
+	iat, _ := c["iat"].(float64)
+	if c["htm"] != "POST" || c["htu"] != htu || c["jti"] == "" || c["jti"] == nil ||
+		time.Since(time.Unix(int64(iat), 0)).Abs() > time.Minute {
+		return "", nil, fmt.Errorf("bad proof claims")
+	}
+	tp, err := h.JSONWebKey.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return "", nil, err
+	}
+	return base64.RawURLEncoding.EncodeToString(tp), c, nil
 }
 
 // SetLoginSubject sets the sub of the simulated user and the access token TTL.
@@ -184,7 +275,7 @@ func (p *Provider) handleAuth(t *testing.T) http.HandlerFunc {
 			p.login.codes = map[string]codeGrant{}
 		}
 		code := randomString()
-		p.login.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirect: redirect, authTime: time.Now()}
+		p.login.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirect: redirect, authTime: time.Now(), jkt: q.Get("dpop_jkt")}
 		v := url.Values{"code": {code}, "state": {q.Get("state")}}
 		// Like a real IdP: only the registered loopback form is allowed; the
 		// target is rebuilt from fixed host/path and the numeric port.
@@ -197,6 +288,26 @@ func (p *Provider) handleToken(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		p.login.mu.Lock()
+		p.login.tokenRequests++
+		var jkt string
+		if proof := r.Header.Get("DPoP"); proof != "" {
+			tp, c, err := verifyDPoPProof(proof, p.URL()+"/token")
+			if err != nil {
+				p.login.mu.Unlock()
+				http.Error(w, `{"error":"invalid_dpop_proof"}`, http.StatusBadRequest)
+				return
+			}
+			if p.login.dpopNonce != "" && c["nonce"] != p.login.dpopNonce {
+				w.Header().Set("DPoP-Nonce", p.login.dpopNonce)
+				if p.login.dpopRotate { // the nonce just handed out is already stale
+					p.login.dpopNonce = randomString()
+				}
+				p.login.mu.Unlock()
+				http.Error(w, `{"error":"use_dpop_nonce"}`, http.StatusBadRequest)
+				return
+			}
+			jkt, p.login.lastProof = tp, c
+		}
 		sub, ttl := p.login.Subject, p.login.TokenTTL
 		if sub == "" {
 			sub = "alice"
@@ -210,35 +321,47 @@ func (p *Provider) handleToken(t *testing.T) http.HandlerFunc {
 			g, ok := p.login.codes[r.Form.Get("code")]
 			delete(p.login.codes, r.Form.Get("code"))
 			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
-			if !ok || g.redirect != r.Form.Get("redirect_uri") || base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge {
+			if !ok || g.redirect != r.Form.Get("redirect_uri") || base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge ||
+				(g.jkt != "" && g.jkt != jkt) {
 				p.login.mu.Unlock()
 				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
 				return
 			}
 			authTime = g.authTime
 		case "refresh_token":
-			at, ok := p.login.refresh[r.Form.Get("refresh_token")]
-			if !ok {
+			rg, ok := p.login.refresh[r.Form.Get("refresh_token")]
+			if !ok || rg.jkt != jkt { // a bound refresh token needs a proof with its key
 				p.login.mu.Unlock()
 				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
 				return
 			}
-			authTime = at // refresh keeps the original login time
+			authTime = rg.authTime // refresh keeps the original login time
 		default:
 			p.login.mu.Unlock()
 			http.Error(w, `{"error":"unsupported_grant_type"}`, http.StatusBadRequest)
 			return
 		}
 		if p.login.refresh == nil {
-			p.login.refresh = map[string]time.Time{}
+			p.login.refresh = map[string]refreshGrant{}
 		}
 		rt := randomString()
-		p.login.refresh[rt] = authTime
+		p.login.refresh[rt] = refreshGrant{authTime: authTime, jkt: jkt}
+		tokenType := "Bearer"
+		if jkt != "" {
+			tokenType = "DPoP"
+		}
+		if p.login.tokenType != "" {
+			tokenType = p.login.tokenType
+		}
 		p.login.mu.Unlock()
-		access := p.Token(t, map[string]any{"sub": sub, "aud": "kube-pulse", "azp": "kube-pulse",
-			"auth_time": authTime.Unix(), "exp": time.Now().Add(ttl).Unix()})
+		claims := map[string]any{"sub": sub, "aud": "kube-pulse", "azp": "kube-pulse",
+			"auth_time": authTime.Unix(), "exp": time.Now().Add(ttl).Unix()}
+		if jkt != "" {
+			claims["cnf"] = map[string]any{"jkt": jkt}
+		}
+		access := p.Token(t, claims)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": "Bearer",
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": tokenType,
 			"expires_in": int(ttl.Seconds()), "refresh_token": rt, "id_token": access})
 	}
 }

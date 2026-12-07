@@ -24,6 +24,8 @@ func statusFor(err error) *status.Status {
 	switch {
 	case errors.Is(err, auth.ErrRateLimited):
 		return status.New(codes.ResourceExhausted, "too many failed attempts, try again later")
+	case errors.Is(err, auth.ErrNotBound):
+		return status.New(codes.Unauthenticated, "token not bound to device key")
 	case errors.Is(err, auth.ErrUnavailable):
 		return status.New(codes.Unavailable, "authentication temporarily unavailable, try again later")
 	case errors.Is(err, auth.ErrPermissionDenied):
@@ -162,6 +164,7 @@ func (s Security) audit(method string, ci callInfo, id auth.Identity, code codes
 		slog.String("peer", ci.peer),
 		slog.String("result", code.String()),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+		slog.String("dpop", dpopAudit(id, reason)),
 	}
 	if id.Cert.Serial != "" {
 		attrs = append(attrs, slog.String("cert_serial", id.Cert.Serial))
@@ -183,4 +186,18 @@ func (s Security) audit(method string, ci callInfo, id auth.Identity, code codes
 		level = slog.LevelWarn
 	}
 	s.Logger.Log(context.Background(), level, "grpc call", attrs...)
+}
+
+// dpopAudit is the audit value of the DPoP binding check: a binding failure
+// means it ran ("unbound"); an authenticated identity carries its result;
+// any other rejection happened before the check ("unchecked").
+func dpopAudit(id auth.Identity, reason error) string {
+	switch {
+	case errors.Is(reason, auth.ErrNotBound):
+		return auth.DPoPAudit(true, false)
+	case id.Token.Subject != "":
+		return auth.DPoPAudit(true, id.DPoPBound)
+	default:
+		return auth.DPoPAudit(false, false)
+	}
 }

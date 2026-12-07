@@ -24,6 +24,14 @@ type TokenIdentity struct {
 	Expiry   time.Time
 	AuthTime time.Time // when the person actually logged in (auth_time); zero if absent
 	ACR      string    // authentication context class (e.g. MFA level)
+	// JKT is cnf.jkt (RFC 9449): the thumbprint of the key the token is
+	// bound to; "" only if the token has no cnf. A malformed cnf is kept as
+	// an invalid value so that CheckDPoP rejects it instead of treating it as
+	// unbound.
+	JKT string
+	// DPoPOptional is the issuer's policy (IssuerConfig.DPoP == "optional").
+	// The zero value means required (fail closed).
+	DPoPOptional bool
 }
 
 // Verifier verifies OIDC tokens of several issuers. Discovery runs lazily
@@ -116,14 +124,39 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 		authTime = time.Unix(int64(at), 0)
 	}
 	return TokenIdentity{
-		Issuer:   is.cfg.Name,
-		Subject:  tok.Subject,
-		Username: username,
-		Groups:   groupsFrom(claims[is.cfg.GroupsClaim]),
-		Expiry:   tok.Expiry,
-		AuthTime: authTime,
-		ACR:      acr,
+		Issuer:       is.cfg.Name,
+		Subject:      tok.Subject,
+		Username:     username,
+		Groups:       groupsFrom(claims[is.cfg.GroupsClaim]),
+		Expiry:       tok.Expiry,
+		AuthTime:     authTime,
+		ACR:          acr,
+		JKT:          jktFrom(claims),
+		DPoPOptional: is.cfg.DPoP == DPoPOptional,
 	}, nil
+}
+
+// invalidJKT marks a present but unusable cnf; it never passes CheckDPoP's
+// format check, so such a token is rejected on required and optional issuers.
+const invalidJKT = "invalid-cnf"
+
+// jktFrom returns cnf.jkt: "" only if the token has no cnf at all (unbound).
+// Any present cnf must be an object carrying a non-empty string jkt;
+// everything else (no object, null, no jkt, e.g. only an mTLS "x5t#S256",
+// non-string or empty jkt) yields invalidJKT - no silent downgrade to unbound.
+func jktFrom(claims map[string]any) string {
+	cnf, present := claims["cnf"]
+	if !present {
+		return ""
+	}
+	obj, ok := cnf.(map[string]any)
+	if !ok {
+		return invalidJKT
+	}
+	if jkt, ok := obj["jkt"].(string); ok && jkt != "" {
+		return jkt
+	}
+	return invalidJKT
 }
 
 func (is *issuer) get(ctx context.Context, client *http.Client, now time.Time) (*oidc.IDTokenVerifier, error) {

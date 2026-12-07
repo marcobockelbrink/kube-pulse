@@ -87,6 +87,32 @@ Calico …), nicht mit Flannel. Vor dem Einsatz prüfen:
 - **Issuer:** Ohne `idpCIDRs` erreicht der Agent die OIDC-Issuer nicht; die
   Installation gelingt trotzdem, erst Login/Anmeldung schlagen fehl.
 
+### DPoP-gebundene Tokens (Umstellung)
+
+Der Agent verlangt je Issuer `dpop: required` (Standard): Tokens müssen per DPoP an den Geräteschlüssel gebunden sein (`cnf.jkt`). **Bruch:** Tokens ohne `cnf` werden nach dem Upgrade abgelehnt. Reihenfolge:
+
+1. App und CLI aktualisieren. Sie senden immer DPoP-Nachweise, und Keycloak (≥ 26.4, Dev: 26.8.2) bindet Tokens schon dann, wenn ein gültiger Nachweis kommt, auch ohne Client-Einstellung.
+2. Keycloak: im Client `kube-pulse` „Require DPoP bound tokens“ einschalten (`dpop.bound.access.tokens`). Früher darf das nicht sein, sonst sperrt es alte App-/CLI-Versionen aus (kein Nachweis).
+3. Agent aktualisieren. Er lehnt danach ungebundene Tokens ab.
+
+Während Schritt 1 und 2 sind die Tokens aktualisierter Clients bereits gebunden, alte Agenten akzeptieren sie weiterhin.
+
+```yaml
+issuers:
+  - name: keycloak
+    url: https://sso.example.org/realms/ops
+    audience: kube-pulse
+    dpop: required   # Standard
+  - name: zitadel
+    url: https://zitadel.example.org
+    audience: "123456789012345678"
+    dpop: optional   # Zitadel kann noch kein DPoP
+```
+
+Älteres Keycloak oder Zitadel: `dpop: optional` ([zitadel/zitadel#5402](https://github.com/zitadel/zitadel/issues/5402)). Restrisiko: ein abgegriffenes Token lässt sich zum Anmelden eines Geräts wiederverwenden; die App warnt, die CLI verlangt `--allow-unbound-token` und warnt bei jeder Nutzung. Helm lehnt `dpop: ""` ab. Hintergrund: [ADR-003](adr/003-device-enrollment.md).
+
+*English:* Each issuer defaults to `dpop: required` (tokens must carry `cnf.jkt`). Breaking: tokens without `cnf` are rejected after upgrade. Order: (1) update app/CLI (they always send DPoP proofs, and Keycloak >= 26.4 binds tokens whenever a valid proof is sent, even without the client setting); (2) enable "Require DPoP bound tokens" on the Keycloak client (`dpop.bound.access.tokens`; doing it earlier locks out old app/CLI versions); (3) update the agent, which then rejects unbound tokens. During steps 1-2 tokens of updated clients are already bound and old agents still accept them. For older Keycloak or Zitadel (no DPoP yet, see link above) use `dpop: optional`; a leaked token can then be replayed to enroll a device (app warns, CLI needs `--allow-unbound-token`).
+
 Wer den Puls lesen darf, regelt RBAC (`deploy/examples/rbac.yaml`):
 Verb `get` auf `pulses` in der API-Gruppe `kubepulse.io`.
 

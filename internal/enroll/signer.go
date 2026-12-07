@@ -73,19 +73,9 @@ func (s *Signer) NotAfter() time.Time { return s.ca.NotAfter }
 // Everything the CSR asks for except its public key is ignored. The result
 // is [leaf, enrollment CA] in DER.
 func (s *Signer) Sign(csrDER []byte, issuer, subject string) ([][]byte, time.Time, error) {
-	if len(csrDER) == 0 || len(csrDER) > maxCSRSize {
-		return nil, time.Time{}, fmt.Errorf("%w: size %d", ErrInvalidCSR, len(csrDER))
-	}
-	csr, err := x509.ParseCertificateRequest(csrDER)
+	pub, err := CSRPublicKey(csrDER)
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("%w: %v", ErrInvalidCSR, err)
-	}
-	if err := csr.CheckSignature(); err != nil {
-		return nil, time.Time{}, fmt.Errorf("%w: signature", ErrInvalidCSR)
-	}
-	pub, ok := csr.PublicKey.(*ecdsa.PublicKey)
-	if !ok || pub.Curve != elliptic.P256() {
-		return nil, time.Time{}, fmt.Errorf("%w: key must be EC P-256", ErrInvalidCSR)
+		return nil, time.Time{}, err
 	}
 
 	now := s.now()
@@ -124,3 +114,23 @@ func (s *Signer) Sign(csrDER []byte, issuer, subject string) ([][]byte, time.Tim
 }
 
 func parseLeaf(der []byte) (*x509.Certificate, error) { return x509.ParseCertificate(der) }
+
+// CSRPublicKey validates csrDER (size, parse, self-signature) and returns its
+// EC P-256 public key. The valid signature proves possession of the key.
+func CSRPublicKey(csrDER []byte) (*ecdsa.PublicKey, error) {
+	if len(csrDER) == 0 || len(csrDER) > maxCSRSize {
+		return nil, fmt.Errorf("%w: size %d", ErrInvalidCSR, len(csrDER))
+	}
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidCSR, err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return nil, fmt.Errorf("%w: signature", ErrInvalidCSR)
+	}
+	pub, ok := csr.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		return nil, fmt.Errorf("%w: key must be EC P-256", ErrInvalidCSR)
+	}
+	return pub, nil
+}

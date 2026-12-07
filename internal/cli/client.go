@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -48,10 +46,11 @@ func withBearer(ctx context.Context, token string) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 }
 
-// Enroll creates a new device key (EC P-256), sends a CSR to the agent's
-// enrollment endpoint and stores key and certificate chain.
+// Enroll sends a CSR for the store's device key (the key accessToken is bound
+// to via DPoP) to the agent's enrollment endpoint and stores the returned
+// certificate chain.
 func Enroll(ctx context.Context, st *Store, addr string, tlsCfg *tls.Config, accessToken string) (time.Time, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := st.Key()
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -75,11 +74,7 @@ func Enroll(ctx context.Context, st *Store, addr string, tlsCfg *tls.Config, acc
 	for _, der := range resp.CertificateChainDer {
 		chainPEM = append(chainPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
 	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if err := st.SaveDevice(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), chainPEM); err != nil {
+	if err := st.SaveDevice(key, chainPEM); err != nil {
 		return time.Time{}, err
 	}
 	return resp.NotAfter.AsTime(), nil
@@ -169,7 +164,9 @@ func WatchWithRefresh(ctx context.Context, addr string, tlsCfg *tls.Config, toke
 // session is missing, cannot be refreshed or is too old. cfg.Issuer is used
 // when there is no stored session.
 func FreshAccessToken(ctx context.Context, st *Store, cfg LoginConfig) (string, error) {
-	if tok, err := CurrentToken(ctx, st, cfg.HTTPClient); err == nil && !NeedsFreshLogin(tok.AccessToken, time.Now()) {
+	// With an explicit issuer, a session of another issuer is never used: the
+	// mismatch error leads to a fresh login at cfg.Issuer.
+	if tok, err := CurrentTokenFor(ctx, st, cfg.HTTPClient, cfg.Issuer, cfg.Warnings); err == nil && !NeedsFreshLogin(tok.AccessToken, time.Now()) {
 		return tok.AccessToken, nil
 	}
 	if sess, err := st.LoadSession(); err == nil && cfg.Issuer == "" {
@@ -179,11 +176,18 @@ func FreshAccessToken(ctx context.Context, st *Store, cfg LoginConfig) (string, 
 		return "", errors.New("no login yet: --issuer is required")
 	}
 	cfg.Fresh = true
+	if cfg.Key == nil {
+		key, err := st.Key()
+		if err != nil {
+			return "", err
+		}
+		cfg.Key = key
+	}
 	tok, err := Login(ctx, cfg)
 	if err != nil {
 		return "", err
 	}
-	if err := st.SaveSession(Session{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Token: tok}); err != nil {
+	if err := st.SaveSession(NewSession(cfg, tok)); err != nil {
 		return "", err
 	}
 	return tok.AccessToken, nil

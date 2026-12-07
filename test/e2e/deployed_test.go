@@ -5,8 +5,12 @@ package e2e
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -41,6 +45,41 @@ func TestDeployedAgent(t *testing.T) {
 	}
 	grantViewers(ctx, t, kubernetes.NewForConfigOrDie(restCfg))
 	enrollFlow(ctx, t, certs, pulseAddr, enrollAddr, alicePW, bobPW)
+}
+
+// TestEnrollRejectsTokenBoundToOtherKey checks the DPoP binding at the
+// deployed agent: alice logs in with key A (token cnf.jkt = A), then enrolls
+// a CSR for key B with that token. The agent (dpop: required) must refuse
+// with PermissionDenied "token not bound to device key" – a stolen token is
+// useless without the key it is bound to. Same environment as
+// TestDeployedAgent; alice is a viewer, so RBAC alone would allow it.
+func TestEnrollRejectsTokenBoundToOtherKey(t *testing.T) {
+	enrollAddr := env(t, "KUBE_PULSE_E2E_ENROLL_ADDR")
+	kubeconfig := env(t, "KUBE_PULSE_E2E_KUBECONFIG")
+	certs := env(t, "KUBE_PULSE_E2E_CERTS")
+	alicePW := env(t, "KUBE_PULSE_E2E_ALICE_PASSWORD")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	restCfg, err := dockerLabConfig(kubeconfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantViewers(ctx, t, kubernetes.NewForConfigOrDie(restCfg))
+
+	login, _, enrollTLS := keycloakLogin(ctx, t, certs)
+	keyA, keyB := &cli.Store{Dir: filepath.Join(t.TempDir(), "a")}, &cli.Store{Dir: filepath.Join(t.TempDir(), "b")}
+	aliceTok := login("alice", alicePW, keyA)
+
+	// control first: the token works with its own key (retry while the RBAC
+	// grant propagates, so the check below cannot hit an RBAC denial)
+	if err := enrollWithRetry(ctx, keyA, enrollAddr, enrollTLS, aliceTok); err != nil {
+		t.Fatalf("token with its own key: %v", err)
+	}
+	_, err = cli.Enroll(ctx, keyB, enrollAddr, enrollTLS, aliceTok)
+	if status.Code(err) != codes.PermissionDenied || !strings.Contains(status.Convert(err).Message(), "not bound to device key") {
+		t.Fatalf("token bound to key A + CSR for key B: want PermissionDenied \"token not bound to device key\", got %v", err)
+	}
 }
 
 // TestDeployedAgentStatus checks that a crash-looping pod turns the deployed

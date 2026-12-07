@@ -58,6 +58,10 @@ Fehlen `--enroll-ca-cert`/`--enroll-ca-key`, startet der Anmelde-Port nicht. Not
 ```sh
 hack/sign-client-csr.sh device.csr keycloak <sub> enroll-ca.crt enroll-ca.key device.crt
 ```
+Bei `dpop: required` funktioniert ein von Hand signiertes Geräte-Zertifikat an der Puls-API nur, wenn das Token der Person per DPoP an genau diesen Schlüssel gebunden ist. Die CSR muss also vom selben Schlüssel stammen, an den der Login des Geräts gebunden ist (CLI: `<Speicher>/device.key`). Das `device.crt` aus `hack/dev-certs.sh` (eigener Schlüssel) funktioniert nur mit `dpop: optional`.
+
+*English:* With `dpop: required`, a hand-signed device certificate only works on the pulse API if the user's token is DPoP-bound to exactly that key. The CSR must therefore come from the same key the device's login is bound to (CLI: `<store>/device.key`). The `device.crt` from `hack/dev-certs.sh` (separate key) only works with `dpop: optional`.
+
 Das Skript akzeptiert nur eine Zwischen-CA. `<sub>` ist der **`sub`-Claim** der Person im IdP, nicht der Benutzername. Sofort sperren lässt sich ein Gerät nur über die Person: im IdP deaktivieren oder aus der RBAC-Gruppe nehmen. Eine Sperrliste einzelner Zertifikate gibt es bislang nicht (Seriennummern stehen im Audit-Log).
 
 **Vor dem Rollout prüfen:** Das Limit je IP (`--enroll-rate-per-ip`) ist nur wirksam, wenn der Agent die echte Client-IP sieht. Hinter einem Load Balancer ohne Client-IP-Erhalt (`externalTrafficPolicy: Cluster`) teilen sich alle Geräte ein Budget. Dann kann ein Einzelner die Anmeldung für alle blockieren. In dem Fall die Client-IP erhalten oder am Load Balancer je Client begrenzen.
@@ -70,6 +74,12 @@ Beispiel: `deploy/examples/issuers.yaml` → `/etc/kube-pulse/oidc/issuers.yaml`
 
 - **Keycloak:** Client `kube-pulse` (public, PKCE) anlegen. Einen Audience-Mapper anlegen, damit `kube-pulse` im `aud` steht, und einen Group-Mapper (`groups`) **mit vollem Pfad** („Full group path“ an). Der Agent übernimmt Gruppen unverändert (`/kube-pulse-viewers`). So kann eine gleichnamige Untergruppe (`/team-x/kube-pulse-viewers`) keine Rechte erben.
 - **Zitadel:** Im Projekt eine Native App anlegen. „Assert Roles on Authentication“ einschalten. `audience` ist die Projekt- bzw. Client-ID, `groupsClaim` ist `urn:zitadel:iam:org:project:roles`.
+
+### 4a. DPoP-Bindung der Tokens
+
+Je Issuer `dpop: required` (Standard) oder `optional` in `issuers.yaml`. Bei `required` muss das Token `cnf.jkt` tragen: bei der Anmeldung gleich dem RFC-7638-Fingerabdruck des CSR-Schlüssels (`PermissionDenied`, „token not bound to device key“), an der Puls-API gleich dem Fingerabdruck des Schlüssels im Client-Zertifikat (`Unauthenticated`, gleiche Meldung). Ein vorhandenes `cnf` muss auch bei `optional` ein gültiges `jkt` haben. Die Prüfung läuft nach Token- und CSR-Prüfung, vor RBAC. Der Agent prüft keine DPoP-Nachweis-JWTs; den Besitz beweisen CSR-Signatur bzw. mTLS. Keycloak ≥ 26.4 nötig; Zitadel kann noch kein DPoP, dort `optional` (Restrisiko: ein abgegriffenes Token kann zum Anmelden eines Geräts wiederverwendet werden). Begründung und Umstellung: [ADR-003](adr/003-device-enrollment.md), [deploy.md](deploy.md).
+
+*English:* With `dpop: required` (default) tokens must carry `cnf.jkt`: equal to the RFC 7638 thumbprint of the CSR key at enrollment, and of the client-certificate key on the pulse API. Any `cnf` present must be valid, also with `optional`. The agent does not verify DPoP proof JWTs. Use `optional` only for IdPs without DPoP (Zitadel); see ADR-003 for the residual risk.
 
 ### 5. RBAC
 
@@ -100,11 +110,13 @@ kube-pulse-agent --kubeconfig ~/.kube/docker-lab \
   --oidc-ca ~/kube-pulse-dev/server-ca.crt
 ```
 
+Hinweis: Das `device.crt` aus `hack/dev-certs.sh` hat einen eigenen Schlüssel und funktioniert nur mit `dpop: optional`; bei `required` muss die CSR vom Schlüssel des Login-Tokens stammen (CLI: `<Speicher>/device.key`). *English:* the `device.crt` from `hack/dev-certs.sh` uses a separate key and only works with `dpop: optional`.
+
 Gegen Test-Cluster immer mit eigener kubeconfig bzw. ausdrücklichem Kontext arbeiten, nie mit dem gerade aktiven.
 
 ## Audit-Log
 
-Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`). Bei Ablehnungen kommen `reason` (nur im Log, nie an den Client) sowie `cert_issuer`/`cert_sub` aus dem Gerätezertifikat dazu. Tokens und Claims werden nie geloggt.
+Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`, `dpop`). `dpop=bound|unbound|unchecked`: `bound`: Token an den Schlüssel gebunden; `unbound`: Token ohne gültige Bindung (bei `optional` ohne `cnf` zugelassen, sonst zusammen mit der Ablehnung); `unchecked`, wenn die Prüfung nicht erreicht wurde (an der Puls-API auch, wenn RBAC nach bestandener Prüfung ablehnt). Bei Ablehnungen kommen `reason` (nur im Log, nie an den Client) sowie `cert_issuer`/`cert_sub` aus dem Gerätezertifikat dazu. Tokens und Claims werden nie geloggt.
 
 ## Grenzen
 

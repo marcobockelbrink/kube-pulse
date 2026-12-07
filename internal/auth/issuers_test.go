@@ -68,3 +68,26 @@ func TestExampleIssuersFileIsValid(t *testing.T) {
 		t.Fatalf("deploy/examples/issuers.yaml: %v (%d issuers)", err, len(got))
 	}
 }
+
+// Verhalten: Ohne Angabe verlangt ein Issuer DPoP-gebundene Tokens;
+// "optional" ist ausdrücklich zu setzen, alles andere ist ein Fehler.
+func TestLoadIssuersDPoP(t *testing.T) {
+	got, err := LoadIssuers(writeFile(t, `issuers:
+  - {name: a, url: https://a, audience: x}
+  - {name: b, url: https://b, audience: x, dpop: optional}
+  - {name: c, url: https://c, audience: x, dpop: required}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].DPoP != "required" || got[1].DPoP != "optional" || got[2].DPoP != "required" {
+		t.Errorf("dpop = %q %q %q", got[0].DPoP, got[1].DPoP, got[2].DPoP)
+	}
+	for _, bad := range []string{"maybe", "Required", "true"} {
+		t.Run(bad, func(t *testing.T) {
+			if _, err := LoadIssuers(writeFile(t, "issuers:\n  - {name: a, url: https://a, audience: x, dpop: "+bad+"}\n")); err == nil {
+				t.Fatalf("dpop: %s must be rejected", bad)
+			}
+		})
+	}
+}

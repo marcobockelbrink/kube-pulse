@@ -26,6 +26,7 @@ import (
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 
+	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
@@ -114,7 +115,10 @@ func (s *testSecurity) client(t *testing.T, addr string) (kubepulsev1.PulseServi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	tok := s.idp.Token(t, map[string]any{"sub": "alice", "aud": "kube-pulse"})
+	// issuers.yaml has no dpop key, so the default (required) applies: the
+	// token is DPoP-bound to the device key.
+	tok := s.idp.Token(t, map[string]any{"sub": "alice", "aud": "kube-pulse",
+		"cnf": map[string]any{"jkt": auth.ThumbprintP256(cert.Leaf.PublicKey.(*ecdsa.PublicKey))}})
 	return kubepulsev1.NewPulseServiceClient(conn), metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+tok)
 }
 
@@ -269,7 +273,10 @@ func TestAgentEnrollEndToEnd(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
 
-	tok := sec.idp.Token(t, map[string]any{"sub": "alice", "aud": "kube-pulse", "auth_time": time.Now().Unix()})
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// default policy (required): the token is DPoP-bound to the device key
+	tok := sec.idp.Token(t, map[string]any{"sub": "alice", "aud": "kube-pulse", "auth_time": time.Now().Unix(),
+		"cnf": map[string]any{"jkt": auth.ThumbprintP256(&key.PublicKey)}})
 	authCtx := func() context.Context {
 		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		t.Cleanup(cancel)
@@ -281,7 +288,6 @@ func TestAgentEnrollEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = econn.Close() }()
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	csr, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
 	var resp *kubepulsev1.EnrollDeviceResponse
 	if !waitFor(3*time.Second, func() bool {

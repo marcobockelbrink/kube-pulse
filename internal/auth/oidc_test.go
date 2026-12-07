@@ -293,3 +293,76 @@ func TestVerifyKeyRolloverDuringOutageIsUnavailable(t *testing.T) {
 		t.Fatalf("unknown key while the IdP is unreachable must be Unavailable, got %v", err)
 	}
 }
+
+// Verhalten: Verify liest cnf.jkt (RFC 9449) und übernimmt die DPoP-Regel
+// des Issuers. Jedes vorhandene cnf muss ein gültiges jkt tragen – ein cnf,
+// das kein Objekt ist, kein jkt hat (z. B. nur x5t#S256) oder ein kaputtes
+// jkt, wird auch bei dpop: optional abgelehnt; nur ein Token ganz ohne cnf
+// gilt bei optional als ungebunden.
+func TestVerifyReadsDPoPBinding(t *testing.T) {
+	p := authtest.NewProvider(t)
+	opt := authtest.NewProvider(t)
+	v := NewVerifier(context.Background(), []IssuerConfig{
+		{Name: "kc", URL: p.URL(), Audience: "kube-pulse", GroupsClaim: "groups", DPoP: "required"},
+		{Name: "zi", URL: opt.URL(), Audience: "kube-pulse", GroupsClaim: "groups", DPoP: "optional"},
+	}, p.Client())
+	device := vectorKey(t, loadDPoPVector(t).PrivateScalarHex) // thumbprint = vectorThumbprint
+	const (
+		bound    = "bound"
+		unbound  = "unbound"
+		rejected = "rejected"
+	)
+	malformed := map[string]any{
+		"cnf without jkt":   map[string]any{"x5t#S256": "abc"},
+		"cnf not an object": "jkt",
+		"cnf number":        123,
+		"cnf list":          []any{vectorThumbprint},
+		"cnf null":          nil,
+		"jkt not a string":  map[string]any{"jkt": 123},
+		"jkt empty":         map[string]any{"jkt": ""},
+		"jkt padded":        map[string]any{"jkt": vectorThumbprint + "="},
+	}
+	type tc struct {
+		name    string
+		p       *authtest.Provider
+		cnf     any
+		hasCnf  bool
+		want    string
+		wantOpt bool
+	}
+	cases := []tc{
+		{"required bound", p, map[string]any{"jkt": vectorThumbprint}, true, bound, false},
+		{"required no cnf", p, nil, false, rejected, false},
+		{"optional bound", opt, map[string]any{"jkt": vectorThumbprint}, true, bound, true},
+		{"optional no cnf", opt, nil, false, unbound, true},
+	}
+	for name, cnf := range malformed {
+		cases = append(cases, tc{"required " + name, p, cnf, true, rejected, false}, tc{"optional " + name, opt, cnf, true, rejected, true})
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			claims := map[string]any{"sub": "u", "aud": "kube-pulse"}
+			if c.hasCnf {
+				claims["cnf"] = c.cnf
+			}
+			id, err := v.Verify(context.Background(), c.p.Token(t, claims))
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+			if id.DPoPOptional != c.wantOpt {
+				t.Errorf("DPoPOptional=%v, want %v", id.DPoPOptional, c.wantOpt)
+			}
+			isBound, err := CheckDPoP(id, device)
+			got := unbound
+			switch {
+			case err != nil:
+				got = rejected
+			case isBound:
+				got = bound
+			}
+			if got != c.want {
+				t.Errorf("JKT=%q: got %s, want %s (err=%v)", id.JKT, got, c.want, err)
+			}
+		})
+	}
+}

@@ -23,6 +23,11 @@ type IssuerConfig struct {
 	// EnrollACR optionally restricts device enrollment to tokens whose "acr"
 	// claim is one of these values (e.g. MFA). Empty = no requirement.
 	EnrollACR []string `json:"enrollAcr,omitempty"`
+	// DPoP is "required" (default) or "optional": whether tokens must be
+	// DPoP-bound (cnf.jkt, RFC 9449) to the device key. Use "optional" only
+	// for issuers without DPoP support (e.g. Zitadel); a token that carries
+	// cnf.jkt is checked either way.
+	DPoP string `json:"dpop,omitempty"`
 }
 
 // validIssuerName is a strict allowlist: the name ends up in certificate
@@ -63,6 +68,13 @@ func LoadIssuers(path string) ([]IssuerConfig, error) {
 		}
 		if c.GroupsClaim == "" {
 			c.GroupsClaim = "groups"
+		}
+		switch c.DPoP {
+		case "":
+			c.DPoP = DPoPRequired
+		case DPoPRequired, DPoPOptional:
+		default:
+			return nil, fmt.Errorf("OIDC issuer %q: dpop must be %q or %q", c.Name, DPoPRequired, DPoPOptional)
 		}
 		seen[c.Name], seenURL[c.URL] = true, true
 	}

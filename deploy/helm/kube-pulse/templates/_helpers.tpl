@@ -33,5 +33,10 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if not .Values.issuers -}}
 {{- fail "issuers: at least one trusted OIDC issuer is required" -}}
 {{- end -}}
+{{- range .Values.issuers -}}
+{{- if and (hasKey . "dpop") (not (has .dpop (list "required" "optional"))) -}}
+{{- fail (printf "issuers: dpop of %v must be required or optional (omit for required)" .name) -}}
+{{- end -}}
+{{- end -}}
 {{- dict "issuers" .Values.issuers | toYaml -}}
 {{- end -}}

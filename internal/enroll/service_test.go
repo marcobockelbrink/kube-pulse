@@ -3,6 +3,7 @@ package enroll
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"fmt"
 	"log/slog"
 	"net"
@@ -50,6 +51,7 @@ func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 type svcFixture struct {
+	key  *ecdsa.PrivateKey // device key in the CSR; the token is bound to it
 	svc  *Service
 	v    *fakeVerifier
 	z    *fakeAuthz
@@ -60,9 +62,10 @@ type svcFixture struct {
 func newSvc(t *testing.T) *svcFixture {
 	t.Helper()
 	signer, _, now := newTestSigner(t)
-	f := &svcFixture{now: now, logs: &syncBuf{}, z: &fakeAuthz{}}
+	f := &svcFixture{now: now, logs: &syncBuf{}, z: &fakeAuthz{}, key: p256(t)}
 	f.v = &fakeVerifier{
-		id:      auth.TokenIdentity{Issuer: "kc", Subject: "alice", AuthTime: now.Add(-time.Minute), Expiry: now.Add(time.Hour)},
+		id: auth.TokenIdentity{Issuer: "kc", Subject: "alice", AuthTime: now.Add(-time.Minute), Expiry: now.Add(time.Hour),
+			JKT: auth.ThumbprintP256(&f.key.PublicKey)},
 		issuers: map[string]auth.IssuerConfig{"kc": {Name: "kc"}},
 	}
 	signer.now = func() time.Time { return f.now }
@@ -80,7 +83,7 @@ func callCtx(token, ip string) context.Context {
 
 func (f *svcFixture) enroll(t *testing.T, token, ip string) (*kubepulsev1.EnrollDeviceResponse, error) {
 	t.Helper()
-	return f.svc.EnrollDevice(callCtx(token, ip), &kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, p256(t), nil)})
+	return f.svc.EnrollDevice(callCtx(token, ip), &kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, f.key, nil)})
 }
 
 func TestEnrollIssuesCertificate(t *testing.T) {
@@ -236,5 +239,70 @@ func TestEnrollLimitKeyIPv6Per48(t *testing.T) {
 	}
 	if enrollLimitKey("192.0.2.1") == enrollLimitKey("192.0.2.2") {
 		t.Error("IPv4 per address")
+	}
+}
+
+// Verhalten: Bei dpop: required (Standard) braucht die Registrierung ein Token,
+// dessen cnf.jkt zum Schlüssel der CSR passt; bei optional geht ein Token ohne
+// cnf durch, ein unpassendes cnf aber nicht. Das Audit vermerkt dpop.
+func TestEnrollDPoPBinding(t *testing.T) {
+	notBound := func(t *testing.T, err error) {
+		t.Helper()
+		if status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != "token not bound to device key" {
+			t.Fatalf("expected PermissionDenied 'token not bound to device key', got %v", err)
+		}
+	}
+	t.Run("required bound", func(t *testing.T) {
+		f := newSvc(t)
+		if _, err := f.enroll(t, "tok", "192.0.2.1"); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(f.logs.String(), "dpop=bound") {
+			t.Errorf("audit misses dpop=bound:\n%s", f.logs)
+		}
+	})
+	t.Run("required without cnf", func(t *testing.T) {
+		f := newSvc(t)
+		f.v.id.JKT = ""
+		_, err := f.enroll(t, "tok", "192.0.2.1")
+		notBound(t, err)
+		if !strings.Contains(f.logs.String(), "dpop=unbound") {
+			t.Errorf("audit misses dpop=unbound:\n%s", f.logs)
+		}
+	})
+	t.Run("required other key", func(t *testing.T) {
+		f := newSvc(t)
+		f.v.id.JKT = auth.ThumbprintP256(&p256(t).PublicKey)
+		_, err := f.enroll(t, "tok", "192.0.2.1")
+		notBound(t, err)
+	})
+	t.Run("optional without cnf", func(t *testing.T) {
+		f := newSvc(t)
+		f.v.id.JKT, f.v.id.DPoPOptional = "", true
+		if _, err := f.enroll(t, "tok", "192.0.2.1"); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(f.logs.String(), "dpop=unbound") {
+			t.Errorf("audit misses dpop=unbound:\n%s", f.logs)
+		}
+	})
+	t.Run("optional wrong cnf", func(t *testing.T) {
+		f := newSvc(t)
+		f.v.id.JKT, f.v.id.DPoPOptional = auth.ThumbprintP256(&p256(t).PublicKey), true
+		_, err := f.enroll(t, "tok", "192.0.2.1")
+		notBound(t, err)
+	})
+}
+
+// Verhalten: Wird eine Registrierung abgelehnt, bevor die DPoP-Prüfung lief,
+// vermerkt das Audit dpop=unchecked statt bound/unbound.
+func TestEnrollAuditDPoPUnchecked(t *testing.T) {
+	f := newSvc(t)
+	f.v.err = auth.ErrUnauthenticated
+	if _, err := f.enroll(t, "bad", "192.0.2.1"); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("bad token: %v", err)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, "dpop=unchecked") || strings.Contains(logs, "dpop=unbound") {
+		t.Errorf("rejected before the binding check must log dpop=unchecked:\n%s", logs)
 	}
 }
