@@ -365,12 +365,26 @@ private func keycloakStub(
     #expect(stub.requests(to: tokenPath).count == 1)
   }
 
+  @Test func otherErrorWithNonceHeaderIsNotRetried() async throws {
+    // Nur `use_dpop_nonce` löst die Wiederholung aus, nicht jeder 400/401 mit Nonce-Header.
+    let (s, _) = try signer()
+    for (status, body) in [(400, #"{"error":"invalid_grant"}"#), (401, #"{"error":"invalid_client"}"#), (400, "{}"), (400, "kaputt")] {
+      let stub = keycloakStub { r in
+        r.url.path == tokenPath ? .init(status: status, json: body, headers: ["DPoP-Nonce": "n1"]) : .init()
+      }
+      let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
+      await #expect(throws: OIDCError.self) { try await c.refresh("rt") }
+      #expect(stub.requests(to: tokenPath).count == 1, "\(status) \(body)")
+    }
+  }
+
   @Test func revokeRetriesWithNonce() async throws {
     let (s, _) = try signer()
     let stub = keycloakStub { r in
       guard r.url.path == revokePath else { return .init() }
       let p = try? DecodedProof(r.header("DPoP") ?? "")
-      return p?.claims["nonce"] as? String == "rn" ? .init() : .init(status: 400, headers: ["DPoP-Nonce": "rn"])
+      return p?.claims["nonce"] as? String == "rn"
+        ? .init() : .init(status: 400, json: #"{"error":"use_dpop_nonce"}"#, headers: ["DPoP-Nonce": "rn"])
     }
     let c = OIDCClient(issuer: testIssuer, clientID: "kube-pulse", session: stub.session, dpop: s)
     try await c.revoke("rt")

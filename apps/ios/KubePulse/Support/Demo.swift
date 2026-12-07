@@ -23,7 +23,7 @@
         clusterStore: DemoStore(records: records), secrets: DemoSecrets(), keys: DemoKeys(),
         login: DemoLogin(), enroller: { _ in DemoEnroller() }, pulseSource: nil,
         oidcClient: { _, _ in throw URLError(.notConnectedToInternet) },
-        ownerAuth: DemoOwner(), defaults: defaults, now: { Date() }))
+        ownerAuth: DemoOwner(), defaults: defaults, now: { Date() }, wipeSecrets: {}))
       guard records.count == 3 else { return model }
       let (prod, staging, lab) = (records[0].id, records[1].id, records[2].id)
       switch scenario {
@@ -97,6 +97,7 @@
     private let lock = NSLock()
     private var records: [ClusterRecord]
     init(records: [ClusterRecord]) { self.records = records }
+    func exists() -> Bool { true }
     func load() throws -> [ClusterRecord] { lock.lock(); defer { lock.unlock() }; return records }
     func save(_ r: [ClusterRecord]) throws { lock.lock(); records = r; lock.unlock() }
   }

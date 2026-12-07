@@ -319,8 +319,9 @@ public struct OIDCClient: Sendable {
     guard let dpop else { return try await send(req) }
     req.setValue(try dpop.proof(method: "POST", url: endpoint, nonce: nil), forHTTPHeaderField: "DPoP")
     let (data, http) = try await sendHTTP(req)
-    // Nonce verlangt (Keycloak: `use_dpop_nonce`): genau einmal mit Nonce wiederholen.
-    guard http.statusCode == 400 || http.statusCode == 401,
+    // Nonce verlangt (OAuth-Fehler `use_dpop_nonce` + Header `DPoP-Nonce`):
+    // genau einmal mit Nonce wiederholen; andere Fehler nie.
+    guard http.statusCode == 400 || http.statusCode == 401, Self.oauthErrorCode(data) == "use_dpop_nonce",
       let nonce = http.value(forHTTPHeaderField: "DPoP-Nonce"), Self.isValidNonce(nonce)
     else { return (data, http.statusCode) }
     req.setValue(try dpop.proof(method: "POST", url: endpoint, nonce: nonce), forHTTPHeaderField: "DPoP")
@@ -356,6 +357,12 @@ public struct OIDCClient: Sendable {
     // Eine Weiterleitung darf nicht von https wegführen.
     guard let final = http.url, Self.isHTTPS(final) else { throw OIDCError.insecureURL }
     return (data, http)
+  }
+
+  /// OAuth-Fehlercode (`error`) aus einer JSON-Antwort, sonst `nil`.
+  static func oauthErrorCode(_ data: Data) -> String? {
+    struct E: Decodable { let error: String }
+    return (try? JSONDecoder().decode(E.self, from: data))?.error
   }
 
   private static func oauthError(_ data: Data, status: Int) -> OIDCError {

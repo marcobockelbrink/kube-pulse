@@ -54,7 +54,8 @@ extension AppEnvironment {
       oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: session) },
       ownerAuth: DeviceOwnerAuth(),
       defaults: .standard,
-      now: { Date() })
+      now: { Date() },
+      wipeSecrets: { try KeychainWipe.wipe(accessGroup: group) })
   }
 }
 
@@ -103,6 +104,8 @@ struct FileClusterStore: ClusterStore {
     return FileClusterStore(url: base.appendingPathComponent("KubePulse", isDirectory: true)
       .appendingPathComponent("clusters.json"))
   }
+
+  func exists() -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
   func load() throws -> [ClusterRecord] {
     guard FileManager.default.fileExists(atPath: url.path) else { return [] }

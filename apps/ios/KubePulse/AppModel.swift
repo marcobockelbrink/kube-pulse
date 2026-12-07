@@ -28,6 +28,9 @@ struct ClusterRecord: Codable, Identifiable, Sendable {
 
 /// Liste der Cluster (nicht geheim).
 protocol ClusterStore: Sendable {
+  /// Gibt es die Ablage schon? Fehlt sie, ist die App neu installiert (oder
+  /// die Liste gelöscht): dann vor allem anderen die Keychain leeren.
+  func exists() -> Bool
   func load() throws -> [ClusterRecord]
   func save(_ records: [ClusterRecord]) throws
 }
@@ -62,6 +65,8 @@ struct AppEnvironment {
   var ownerAuth: any OwnerAuthenticator
   var defaults: UserDefaults
   var now: @Sendable () -> Date
+  /// Leert alle Keychain-Einträge der App (`KeychainWipe`); bei Neuinstallation.
+  var wipeSecrets: @Sendable () throws -> Void
 }
 
 /// Wartet auf Bestätigung; bis dahin ist nichts gespeichert oder kontaktiert.
@@ -175,6 +180,9 @@ final class AppModel: ObservableObject {
   private let clientIDs = ClientIDs()
   /// Ungebundene Tokens bis zur Entscheidung des Nutzers (nur im Speicher).
   private var heldLogin: (config: ClusterConfig, tokens: Tokens)?
+  /// Neuinstallation erkannt, Keychain aber noch nicht geleert (z. B. Gerät
+  /// gesperrt): bis dahin wird nichts angemeldet oder registriert.
+  private var needsWipe = false
   private var watchers: [UUID: PulseWatcher] = [:]
   /// Letzter eingereihter Start/Stopp je Watcher (strikt nacheinander).
   private var watcherOps: [UUID: Task<Void, Never>] = [:]
@@ -204,12 +212,27 @@ final class AppModel: ObservableObject {
     let lock = env.defaults.object(forKey: Self.lockKey) as? Bool ?? true
     lockEnabled = lock
     isLocked = lock
+    // Keychain überlebt die Deinstallation, die Cluster-Liste nicht: alte
+    // Schlüssel, Ketten, Tokens und Zustimmungen nie still weiterverwenden.
+    if !env.clusterStore.exists() {
+      needsWipe = true
+      do { try wipeIfNeeded() } catch { errorMessage = UserMessage.text(for: error) }
+    }
     do {
       clusters = try env.clusterStore.load()
     } catch {
       errorMessage = L10n.string("error.loadClusters")
     }
     for c in clusters { clientIDs.set(c.config.clientID, for: c.config.issuer) }
+  }
+
+  /// Leert die Keychain einmal je Installation und schreibt dann die (leere)
+  /// Cluster-Liste als Marker.
+  private func wipeIfNeeded() throws {
+    guard needsWipe else { return }
+    try env.wipeSecrets()
+    try env.clusterStore.save([])
+    needsWipe = false
   }
 
   // MARK: Ampel
@@ -288,6 +311,7 @@ final class AppModel: ObservableObject {
     defer { busy = nil }
     var t: Tokens?
     do {
+      try wipeIfNeeded()
       // Schlüssel des Issuers vor der Anmeldung (bindet Code und Tokens daran).
       let signer = try await enrollment.signer(for: config.issuer)
       let login = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)

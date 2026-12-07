@@ -122,4 +122,23 @@ final class DeviceIdentityKeychainTests: XCTestCase {
     }
     XCTAssertEqual(publicBytes(try XCTUnwrap(try keys.key(tag: tag))), publicBytes(other), "nichts gelöscht")
   }
+
+  func testWipeRemovesAllAppKeychainItems() async throws {
+    let enrollment = DeviceEnrollment(keys: keys, store: store, enroller: { _ in LocalCA() })
+    try await enrollment.enrollDevice(config: first, accessToken: "t")
+    _ = try keys.createKey(tag: tag + ".pending")
+    try await store.save(Data("x".utf8), account: "token." + issuer.absoluteString)
+    try await store.save(Data("1".utf8), account: "unbound." + issuer.absoluteString)
+
+    try KeychainWipe.wipe(accessGroup: nil)
+
+    XCTAssertNil(try keys.key(tag: tag))
+    XCTAssertNil(try keys.key(tag: tag + ".pending"))
+    let chain = try await store.load(account: DeviceEnrollment.chainAccount(first.id))
+    let token = try await store.load(account: "token." + issuer.absoluteString)
+    let consent = try await store.load(account: "unbound." + issuer.absoluteString)
+    XCTAssertNil(chain)
+    XCTAssertNil(token)
+    XCTAssertNil(consent)
+  }
 }

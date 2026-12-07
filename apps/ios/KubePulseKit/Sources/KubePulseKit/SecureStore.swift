@@ -98,3 +98,56 @@ public actor SecureStore {
     return q
   }
 }
+
+/// Leert alle Keychain-Einträge der App: Konten von `SecureStore` (`token.*`,
+/// `chain.*`, `unbound.*`) und alle Geräteschlüssel `key.*` (auch `.pending`,
+/// Secure Enclave und Software). Die Keychain überlebt das Löschen der App, die
+/// Cluster-Liste nicht: nach einer Neuinstallation dürfen alte Tokens,
+/// Schlüssel oder Zustimmungen nicht still weiter gelten.
+public enum KeychainWipe {
+  /// - Parameter accessGroup: wie bei `SecureStore`; `nil` trifft alle Gruppen
+  ///   der App (nur Tests).
+  public static func wipe(accessGroup: String?) throws {
+    var items: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: SecureStore.service,
+      kSecUseDataProtectionKeychain as String: true,
+    ]
+    if let accessGroup { items[kSecAttrAccessGroup as String] = accessGroup }
+    try check(SecItemDelete(items as CFDictionary))
+
+    var keys: [String: Any] = [
+      kSecClass as String: kSecClassKey,
+      kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecReturnAttributes as String: true,
+      kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    if let accessGroup { keys[kSecAttrAccessGroup as String] = accessGroup }
+    var out: CFTypeRef?
+    let status = SecItemCopyMatching(keys as CFDictionary, &out)
+    if status == errSecItemNotFound { return }
+    guard status == errSecSuccess, let found = out as? [[String: Any]] else {
+      throw SecureStorageError(status: status == errSecSuccess ? errSecInternalError : status)
+    }
+    let prefix = Data("key.".utf8)
+    for attrs in found {
+      guard let tag = attrs[kSecAttrApplicationTag as String] as? Data, tag.starts(with: prefix),
+        let label = attrs[kSecAttrApplicationLabel as String] as? Data
+      else { continue }
+      var q: [String: Any] = [
+        kSecClass as String: kSecClassKey,
+        kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+        kSecAttrApplicationTag as String: tag,
+        kSecAttrApplicationLabel as String: label,
+        kSecUseDataProtectionKeychain as String: true,
+      ]
+      if let accessGroup { q[kSecAttrAccessGroup as String] = accessGroup }
+      try check(SecItemDelete(q as CFDictionary))
+    }
+  }
+
+  private static func check(_ status: OSStatus) throws {
+    guard status == errSecSuccess || status == errSecItemNotFound else { throw SecureStorageError(status: status) }
+  }
+}

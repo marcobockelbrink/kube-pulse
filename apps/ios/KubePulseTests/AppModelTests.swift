@@ -58,13 +58,17 @@ actor MemorySecrets: TokenStorage {
 final class MemoryClusterStore: ClusterStore, @unchecked Sendable {
   private let lock = NSLock()
   private var records: [ClusterRecord]
+  private var present: Bool
   private(set) var saves = 0
-  init(_ records: [ClusterRecord] = []) { self.records = records }
+  /// - Parameter missing: wie nach einer Neuinstallation (keine Datei).
+  init(_ records: [ClusterRecord] = [], missing: Bool = false) { self.records = records; present = !missing }
+  func exists() -> Bool { lock.lock(); defer { lock.unlock() }; return present }
   var saved: [ClusterRecord] { lock.lock(); defer { lock.unlock() }; return records }
   func load() throws -> [ClusterRecord] { saved }
   func save(_ records: [ClusterRecord]) throws {
     lock.lock(); defer { lock.unlock() }
     self.records = records
+    present = true
     saves += 1
   }
 }
@@ -149,6 +153,19 @@ struct SilentSource: PulseSource {
 struct OnePulseSource: PulseSource {
   func watch(accessToken: @escaping @Sendable () async throws -> String) -> AsyncThrowingStream<Kubepulse_V1_Pulse, any Error> {
     AsyncThrowingStream { c in c.yield(pulse(status: .green)) }
+  }
+}
+
+/// Zählt das Leeren der Keychain; kann scheitern (Gerät noch gesperrt).
+final class Wiper: @unchecked Sendable {
+  private let lock = NSLock()
+  private var n = 0
+  var fail = false
+  var calls: Int { lock.lock(); defer { lock.unlock() }; return n }
+  func wipe() throws {
+    lock.lock(); defer { lock.unlock() }
+    n += 1
+    if fail { throw SecureStorageError.locked }
   }
 }
 
@@ -243,6 +260,7 @@ final class AppModelTests: XCTestCase {
   var login: FakeLogin!
   var defaults: UserDefaults!
   var suiteName: String!
+  var wiper: Wiper!
 
   override func setUp() async throws {
     keys = MemoryKeys()
@@ -252,6 +270,7 @@ final class AppModelTests: XCTestCase {
     suiteName = "AppModelTests-\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suiteName)
     StubIdP.reset()
+    wiper = Wiper()
   }
 
   override func tearDown() async throws {
@@ -267,7 +286,7 @@ final class AppModelTests: XCTestCase {
       enroller: { _ in LocalEnroller(notAfter: Date().addingTimeInterval(30 * 86400)) },
       pulseSource: source,
       oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: StubIdP.session) },
-      ownerAuth: owner, defaults: defaults, now: now))
+      ownerAuth: owner, defaults: defaults, now: now, wipeSecrets: { [wiper] in try wiper!.wipe() }))
   }
 
   func addCluster(_ model: AppModel, name: String, issuer: String) async throws -> UUID {
@@ -688,5 +707,42 @@ final class AppModelTests: XCTestCase {
     XCTAssertNotNil(model.pendingAdd, "Bestätigung bleibt offen")
     XCTAssertNil(model.errorMessage)
     XCTAssertFalse(keys.has(DeviceEnrollment.keyTag(issuer: URL(string: issuerA)!)))
+  }
+
+  // MARK: Neuinstallation
+
+  func testFreshInstallWipesKeychainOnceAndWritesMarker() async throws {
+    clusterStore = MemoryClusterStore(missing: true)
+    _ = makeModel()
+    XCTAssertEqual(wiper.calls, 1, "Keychain überlebt die Deinstallation: alte Einträge verwerfen")
+    XCTAssertTrue(clusterStore.exists(), "Marker geschrieben")
+    _ = makeModel()
+    XCTAssertEqual(wiper.calls, 1, "nur einmal je Installation")
+  }
+
+  func testExistingStoreDoesNotWipe() async throws {
+    let model = makeModel()
+    _ = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    _ = makeModel()
+    XCTAssertEqual(wiper.calls, 0)
+  }
+
+  func testFailedWipeBlocksAddAndRetries() async throws {
+    clusterStore = MemoryClusterStore(missing: true)
+    wiper.fail = true
+    let model = makeModel()
+    XCTAssertFalse(clusterStore.exists(), "kein Marker ohne gelungenes Leeren")
+    model.errorMessage = nil
+    model.add(from: URL(string: setupLink(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    XCTAssertTrue(login.calls.isEmpty, "keine Anmeldung mit evtl. alten Einträgen")
+    XCTAssertNotNil(model.errorMessage)
+
+    wiper.fail = false
+    model.errorMessage = nil
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    XCTAssertEqual(wiper.calls, 3, "Start, erster und zweiter Versuch")
+    XCTAssertTrue(clusterStore.exists())
+    XCTAssertEqual(model.clusters.count, 1)
   }
 }
