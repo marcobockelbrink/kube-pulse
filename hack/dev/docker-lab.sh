@@ -3,11 +3,15 @@
 # den Port-Forward. NUR für Entwicklung und Tests.
 #
 #   hack/dev/docker-lab.sh install   <kubeconfig> <certs-dir> <image-ref>
-#   hack/dev/docker-lab.sh forward   <kubeconfig>     # 127.0.0.1:19090 → 9090, :19443 → 9443
+#   hack/dev/docker-lab.sh forward   <kubeconfig> [--address <ip>]
+#                                    # <ip>:19090 → 9090, :19443 → 9443 (Standard 127.0.0.1)
 #   hack/dev/docker-lab.sh uninstall <kubeconfig>
 #
 # <certs-dir> ist die Ausgabe von hack/dev-certs.sh; <image-ref> z. B.
 # ghcr.io/marcobockelbrink/kube-pulse:sha-1234567 oder …@sha256:….
+# install: KP_ISSUER_URL und KP_IDP_CIDR (z. B. https://192.168.0.189:8443/realms/kube-pulse
+# und 192.168.0.189/32) überschreiben Issuer-URL und idpCIDRs aus docker-lab-values.yaml.
+# forward --address bindet an genau eine LAN-IP (IPv4), nie an alle Schnittstellen.
 # Jeder Aufruf nutzt ausdrücklich den Kontext admin@docker-lab, nie den
 # aktiven Kontext der kubeconfig.
 set -euo pipefail
@@ -18,7 +22,7 @@ release=kube-pulse
 here=$(cd "$(dirname "$0")" && pwd)
 chart="$here/../../deploy/helm/kube-pulse"
 
-usage() { sed -n '5,7p' "$0" | sed 's/^# //' >&2; exit 2; }
+usage() { sed -n '5,8p' "$0" | sed 's/^# //' >&2; exit 2; }
 
 cmd=${1:-}; kc=${2:-}
 [ -n "$cmd" ] && [ -n "$kc" ] || usage
@@ -47,6 +51,16 @@ case "$cmd" in
       *)          echo "image-ref braucht :tag oder @sha256:digest" >&2; exit 2 ;;
     esac
 
+    over_set=()
+    if [ -n "${KP_ISSUER_URL:-}" ]; then
+      [[ $KP_ISSUER_URL =~ ^https://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "KP_ISSUER_URL ungültig" >&2; exit 2; }
+      over_set+=(--set "issuers[0].url=$KP_ISSUER_URL")
+    fi
+    if [ -n "${KP_IDP_CIDR:-}" ]; then
+      [[ $KP_IDP_CIDR =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] || { echo "KP_IDP_CIDR ungültig (erwartet a.b.c.d/n)" >&2; exit 2; }
+      over_set+=(--set-json "networkPolicy.idpCIDRs=[\"$KP_IDP_CIDR\"]")
+    fi
+
     k create namespace "$ns" --dry-run=client -o yaml | k apply -f - >/dev/null
     k label namespace "$ns" --overwrite \
       pod-security.kubernetes.io/enforce=restricted \
@@ -58,12 +72,20 @@ case "$cmd" in
     apply_secret generic kube-pulse-oidc-ca --from-file=ca.crt="$certs/server-ca.crt"
 
     h upgrade --install "$release" "$chart" --namespace "$ns" \
-      -f "$here/docker-lab-values.yaml" "${img_set[@]}" --wait --timeout 3m
+      -f "$here/docker-lab-values.yaml" "${img_set[@]}" ${over_set[@]+"${over_set[@]}"} --wait --timeout 3m
     k -n "$ns" get pods -l app.kubernetes.io/name=kube-pulse
     ;;
   forward)
-    echo "Port-Forward: 127.0.0.1:19090 (Puls), 127.0.0.1:19443 (Anmeldung) – Strg-C beendet"
-    k -n "$ns" port-forward --address 127.0.0.1 "svc/$release" 19090:9090 19443:9443
+    addr=127.0.0.1
+    if [ $# -gt 2 ]; then
+      [ "${3:-}" = "--address" ] && [ $# -eq 4 ] || usage
+      addr=$4
+      [[ $addr =~ ^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$ ]] \
+        || { echo "--address braucht eine IPv4-Adresse" >&2; exit 2; }
+      [ "$addr" != 0.0.0.0 ] || { echo "0.0.0.0 ist verboten: an eine einzelne LAN-IP binden" >&2; exit 2; }
+    fi
+    echo "Port-Forward: $addr:19090 (Puls), $addr:19443 (Anmeldung) – Strg-C beendet"
+    k -n "$ns" port-forward --address "$addr" "svc/$release" 19090:9090 19443:9443
     ;;
   uninstall)
     h uninstall "$release" --namespace "$ns" || true

@@ -5,7 +5,13 @@
 #   - getrennte Client-CA
 #   - ein Geräte-Zertifikat für <issuer-name>/<sub> (Default: dev/dev-user)
 #
-#   hack/dev-certs.sh <zielverzeichnis> [issuer-name] [sub]
+#   hack/dev-certs.sh <zielverzeichnis> [issuer-name] [sub] [extra-SAN …]
+#
+# Zusätzliche SANs für das Server-Zertifikat (z. B. iPhone im Heimnetz) werden
+# unverändert angehängt: IP:192.168.0.189, DNS:mac.local. Erlaubt ist nur
+# IP:… oder DNS:… mit Buchstaben, Ziffern, Punkt, Doppelpunkt und Minus.
+# Ein Argument ohne Präfix IP:/DNS: an dritter Stelle ist weiterhin <sub>
+# (Default dev-user).
 #
 # Das Zielverzeichnis muss außerhalb des Repos liegen (enthält private Schlüssel).
 set -euo pipefail
@@ -13,7 +19,18 @@ umask 077
 
 dir=${1:?Zielverzeichnis fehlt}
 issuer=${2:-dev}
-sub=${3:-dev-user}
+sub=dev-user
+extra_sans=()
+if [ $# -ge 3 ]; then
+  shift 2
+  case "$1" in IP:*|DNS:*) ;; *) sub=$1; shift ;; esac
+  for san in "$@"; do
+    [[ $san =~ ^(IP|DNS):[A-Za-z0-9.:-]+$ ]] || { echo "ungültiger SAN '$san' (erwartet IP:… oder DNS:…)" >&2; exit 2; }
+    extra_sans+=("$san")
+  done
+fi
+san_line="DNS:localhost,DNS:host.docker.internal,DNS:kube-pulse.kube-pulse.svc,IP:127.0.0.1"
+for san in ${extra_sans[@]+"${extra_sans[@]}"}; do san_line+=",$san"; done
 repo=$(cd "$(dirname "$0")/.." && pwd)
 case "$(cd "$(dirname "$dir")" 2>/dev/null && pwd)/$(basename "$dir")" in
   "$repo"|"$repo"/*) echo "Zielverzeichnis darf nicht im Repo liegen" >&2; exit 2;;
@@ -27,7 +44,7 @@ ec server-ca.key
 openssl req -x509 -new -key server-ca.key -subj "/CN=kube-pulse dev server CA" -days 30 -out server-ca.crt
 ec tls.key
 openssl req -new -key tls.key -subj "/CN=kube-pulse" -out tls.csr
-printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,DNS:host.docker.internal,DNS:kube-pulse.kube-pulse.svc,IP:127.0.0.1\n' > tls.ext
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=%s\n' "$san_line" > tls.ext
 openssl x509 -req -in tls.csr -CA server-ca.crt -CAkey server-ca.key -CAcreateserial -days 30 -sha256 -extfile tls.ext -out tls.crt
 
 # Client-Root-CA (getrennt von der Server-CA) + Zwischen-CA für Geräte
