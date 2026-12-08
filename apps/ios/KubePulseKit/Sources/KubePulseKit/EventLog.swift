@@ -26,7 +26,8 @@ public struct LogEntry: Codable, Sendable, Identifiable, Equatable {
   public var clusterID: UUID
   public var time: Date
   public var kind: Kind
-  /// Nur bei `.colorChange`; `nil` = Start des Agenten.
+  /// Nur bei `.colorChange` gesetzt (Start-Einträge des Agenten werden nicht
+  /// übernommen, die Marke `.agentHistoryStart` deckt sie ab).
   public var from: Light?
   public var to: Light?
   /// Gründe, sprachneutral: Node-Name (nicht bereit), `namespace/pod (N×)`
@@ -55,8 +56,8 @@ public protocol EventLogStore: Sendable {
 
 /// Lokaler Verlauf aller Cluster: App-Ereignisse und zusammengeführte
 /// Farbwechsel der Agent-Replikas. Höchstens `maxEntries` Einträge und
-/// `maxAge` alt; neueste zuerst. Schreibt nach jeder Änderung in die Ablage.
-/// Kein Logging.
+/// `maxAge` alt; neueste zuerst. Schreibt nach jeder Änderung in die Ablage,
+/// nie bevor der gespeicherte Verlauf gelesen wurde. Kein Logging.
 public actor EventLog {
   public static let defaultMaxEntries = 500
   public static let defaultMaxAge: TimeInterval = 7 * 86400
@@ -66,6 +67,11 @@ public actor EventLog {
   static let maxAgentIDLength = 64
   static let maxReasonItems = 20
   static let maxFieldLength = 253
+  /// Gleicher Farbwechsel mit gleichen Gründen innerhalb dieses Abstands = derselbe
+  /// Wechsel, von mehreren Replikas gesehen (jede hasht ihre eigene Pulszeit).
+  static let replicaWindow: TimeInterval = 120
+  /// Agent-Zeiten weiter als das in der Zukunft werden verworfen (Uhrenabweichung).
+  static let maxFutureSkew: TimeInterval = 300
 
   private let store: any EventLogStore
   private let now: @Sendable () -> Date
@@ -83,10 +89,11 @@ public actor EventLog {
     self.maxAge = maxAge
   }
 
-  /// Einträge, neueste zuerst; `cluster == nil` = alle Cluster.
+  /// Einträge, neueste zuerst; `cluster == nil` = alle Cluster. Leer, solange
+  /// die Ablage nicht lesbar ist (z. B. vor dem ersten Entsperren).
   public func entries(cluster: UUID?) -> [LogEntry] {
     let cutoff = now().addingTimeInterval(-maxAge)
-    return loaded().filter { $0.time >= cutoff && (cluster == nil || $0.clusterID == cluster) }
+    return ((try? loaded()) ?? []).filter { $0.time >= cutoff && (cluster == nil || $0.clusterID == cluster) }
   }
 
   /// Zeichnet ein App-Ereignis auf (lokale Zeit). Nur Zustandswechsel: Ist das
@@ -94,59 +101,93 @@ public actor EventLog {
   /// (zweimal `.connectionLost` = ein Eintrag). Agent-Arten werden ignoriert.
   public func record(_ kind: LogEntry.Kind, clusterID: UUID) throws {
     guard !kind.isAgent else { return }
-    var all = loaded()
+    var all = try loaded()
     let lastApp = all.first { $0.clusterID == clusterID && !$0.kind.isAgent }
     if lastApp?.kind == kind { return }
     all.append(LogEntry(id: UUID().uuidString, clusterID: clusterID, time: now(), kind: kind))
     try commit(all)
   }
 
-  /// Führt die Antwort einer Agent-Replika ein: neue Farbwechsel (ohne
-  /// Duplikate, gleiche ID = gleicher Wechsel), höchstens 200 je Antwort.
-  /// `recordingSince` ersetzt die Marke „Verlauf vollständig ab“ dieses Clusters;
-  /// `nil` lässt sie unverändert.
+  /// Führt die Antwort einer Agent-Replika ein (höchstens 200 Ereignisse).
+  ///
+  /// - Farbwechsel ohne Duplikate: gleiche ID, oder gleicher Cluster, gleiches
+  ///   `from`/`to`, gleiche Gründe und höchstens 120 s Abstand (dieselbe
+  ///   Änderung, von zwei Replikas gesehen) – der frühere Eintrag bleibt.
+  /// - Start-Einträge des Agenten (`from` unbekannt) werden nicht übernommen.
+  /// - Ungültige IDs, fehlende Zeit oder Zeit > 5 min in der Zukunft: verworfen.
+  /// - `recordingSince` setzt die Marke „Verlauf vollständig ab“; es bleibt die
+  ///   früheste gesehene (springt nicht zwischen Replikas). `nil` lässt sie
+  ///   unverändert. Die Marke kann fehlen (noch nie geliefert oder älter als
+  ///   `maxAge` und weggekappt).
+  /// - Ändert sich nichts, wird nicht geschrieben.
   public func merge(agent events: [Kubepulse_V1_PulseEvent], clusterID: UUID, recordingSince: Date?) throws {
-    var all = loaded()
-    var known = Set(all.lazy.filter { $0.clusterID == clusterID }.map(\.id))
+    var all = try loaded()
+    let latest = now().addingTimeInterval(Self.maxFutureSkew)
     for event in events.prefix(AgentConnection.maxEvents) {
-      guard let entry = Self.entry(from: event, clusterID: clusterID), !known.contains(entry.id) else { continue }
-      known.insert(entry.id)
+      guard let entry = Self.entry(from: event, clusterID: clusterID), entry.time <= latest else { continue }
+      if all.contains(where: { $0.clusterID == clusterID && $0.id == entry.id }) { continue }
+      if let i = all.firstIndex(where: { Self.sameChange($0, entry) }) {
+        if entry.time < all[i].time { all[i] = entry }
+        continue
+      }
       all.append(entry)
     }
     if let recordingSince {
-      all.removeAll { $0.clusterID == clusterID && $0.kind == .agentHistoryStart }
-      all.append(LogEntry(id: Self.historyStartID, clusterID: clusterID, time: recordingSince, kind: .agentHistoryStart))
+      let marker = all.firstIndex { $0.clusterID == clusterID && $0.kind == .agentHistoryStart }
+      if let marker {
+        if recordingSince < all[marker].time { all[marker].time = recordingSince }
+      } else {
+        all.append(LogEntry(id: Self.historyStartID, clusterID: clusterID, time: recordingSince, kind: .agentHistoryStart))
+      }
     }
     try commit(all)
+  }
+
+  /// Derselbe Farbwechsel, von verschiedenen Replikas gemeldet.
+  static func sameChange(_ x: LogEntry, _ y: LogEntry) -> Bool {
+    x.kind == .colorChange && y.kind == .colorChange && x.clusterID == y.clusterID
+      && x.from == y.from && x.to == y.to && x.reasons == y.reasons
+      && abs(x.time.timeIntervalSince(y.time)) <= replicaWindow
   }
 
   /// Löscht alle Einträge des Clusters (beim Entfernen des Clusters).
   public func removeCluster(_ clusterID: UUID) throws {
-    var all = loaded()
+    var all = try loaded()
     all.removeAll { $0.clusterID == clusterID }
     try commit(all)
   }
 
-  /// Löscht den ganzen Verlauf (z. B. nach Neuinstallation).
+  /// Löscht den ganzen Verlauf (z. B. nach Neuinstallation). Schreibt immer,
+  /// auch wenn die Ablage nicht lesbar war.
   public func wipe() throws {
-    try commit([])
+    cache = []
+    try store.save([])
   }
 
   // MARK: intern
 
-  /// Lädt beim ersten Zugriff. Eine unlesbare Datei (beschädigt, ältere/neuere
-  /// Version) ergibt einen leeren Verlauf; der nächste Schreibvorgang ersetzt sie.
-  private func loaded() -> [LogEntry] {
+  /// Lädt beim ersten Zugriff. Beschädigter Inhalt (`DecodingError`, z. B.
+  /// andere Version) ergibt einen leeren Verlauf, den der nächste Schreibvorgang
+  /// ersetzt. Lesefehler (z. B. Datei vor dem ersten Entsperren geschützt) gehen
+  /// an den Aufrufer, nichts wird gemerkt: Der nächste Aufruf versucht es neu,
+  /// und ungelesene Daten werden nie überschrieben.
+  private func loaded() throws -> [LogEntry] {
     if let cache { return cache }
-    let entries = bounded((try? store.load()) ?? [])
+    let entries: [LogEntry]
+    do {
+      entries = bounded(try store.load())
+    } catch is DecodingError {
+      entries = []
+    }
     cache = entries
     return entries
   }
 
-  /// Sortiert, kappt, merkt und speichert. Der Speicherfehler geht an den
-  /// Aufrufer; der Stand im Speicher gilt trotzdem.
+  /// Sortiert, kappt, merkt und speichert, aber nur bei Änderung. Der
+  /// Speicherfehler geht an den Aufrufer; der Stand im Speicher gilt trotzdem.
   private func commit(_ entries: [LogEntry]) throws {
     let result = bounded(entries)
+    guard result != cache else { return }
     cache = result
     try store.save(result)
   }
@@ -159,16 +200,17 @@ public actor EventLog {
     return Array(sorted.prefix(maxEntries))
   }
 
-  /// Eintrag aus einem Agent-Ereignis; `nil` bei ungültiger ID oder ohne Zeit.
+  /// Eintrag aus einem Agent-Ereignis; `nil` bei ungültiger ID, ohne Zeit oder
+  /// für den Start-Eintrag (`from` unbekannt).
   static func entry(from event: Kubepulse_V1_PulseEvent, clusterID: UUID) -> LogEntry? {
     let id = event.id
     guard !id.isEmpty, id.utf8.count <= maxAgentIDLength,
       id.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }),
-      event.hasTime
+      event.hasTime, let from = light(of: event.from)
     else { return nil }
     return LogEntry(
       id: id, clusterID: clusterID, time: event.time.date, kind: .colorChange,
-      from: light(of: event.from), to: light(of: event.to) ?? .grey, reasons: reasons(of: event))
+      from: from, to: light(of: event.to) ?? .grey, reasons: reasons(of: event))
   }
 
   /// Gründe wie in der CLI (`kubepulse events`), aber sprachneutral.
