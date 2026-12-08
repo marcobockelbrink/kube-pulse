@@ -78,6 +78,8 @@ public actor EventLog {
   private let maxEntries: Int
   private let maxAge: TimeInterval
   private var cache: [LogEntry]?
+  /// Stand im Speicher ist noch nicht gespeichert (letztes Speichern schlug fehl).
+  private var dirty = false
 
   public init(
     store: any EventLogStore, now: @escaping @Sendable () -> Date = { Date() },
@@ -123,10 +125,15 @@ public actor EventLog {
   public func merge(agent events: [Kubepulse_V1_PulseEvent], clusterID: UUID, recordingSince: Date?) throws {
     var all = try loaded()
     let latest = now().addingTimeInterval(Self.maxFutureSkew)
-    for event in events.prefix(AgentConnection.maxEvents) {
-      guard let entry = Self.entry(from: event, clusterID: clusterID), entry.time <= latest else { continue }
+    // Älteste zuerst, damit Wechsel einer Antwort schon da sind, bevor ein
+    // späterer gleicher Wechsel geprüft wird (Flattern bleibt erhalten).
+    let incoming = events.prefix(AgentConnection.maxEvents)
+      .compactMap { Self.entry(from: $0, clusterID: clusterID) }
+      .filter { $0.time <= latest }
+      .sorted { $0.time < $1.time }
+    for entry in incoming {
       if all.contains(where: { $0.clusterID == clusterID && $0.id == entry.id }) { continue }
-      if let i = all.firstIndex(where: { Self.sameChange($0, entry) }) {
+      if let i = all.firstIndex(where: { Self.sameChange($0, entry, in: all) }) {
         if entry.time < all[i].time { all[i] = entry }
         continue
       }
@@ -143,11 +150,31 @@ public actor EventLog {
     try commit(all)
   }
 
-  /// Derselbe Farbwechsel, von verschiedenen Replikas gemeldet.
-  static func sameChange(_ x: LogEntry, _ y: LogEntry) -> Bool {
-    x.kind == .colorChange && y.kind == .colorChange && x.clusterID == y.clusterID
-      && x.from == y.from && x.to == y.to && x.reasons == y.reasons
-      && abs(x.time.timeIntervalSince(y.time)) <= replicaWindow
+  /// Derselbe Farbwechsel, von verschiedenen Replikas gemeldet: gleiche Farben,
+  /// gleiche Gründe ohne Zähler, höchstens 120 s Abstand und kein anderer
+  /// Farbwechsel des Clusters dazwischen (sonst ist es ein Flattern).
+  static func sameChange(_ x: LogEntry, _ y: LogEntry, in all: [LogEntry]) -> Bool {
+    guard x.kind == .colorChange, y.kind == .colorChange, x.clusterID == y.clusterID,
+      x.from == y.from, x.to == y.to,
+      abs(x.time.timeIntervalSince(y.time)) <= replicaWindow,
+      reasonKey(x.reasons) == reasonKey(y.reasons)
+    else { return false }
+    let lo = min(x.time, y.time), hi = max(x.time, y.time)
+    return !all.contains { e in
+      e.kind == .colorChange && e.clusterID == x.clusterID && e.time > lo && e.time < hi
+    }
+  }
+
+  /// Gründe ohne Zähler: `ns/pod (N×)` → `ns/pod`, `+N` entfällt. Replikas, die
+  /// Sekunden versetzt messen, sehen sonst andere Restart-Zahlen.
+  static func reasonKey(_ reasons: [String]) -> [String] {
+    reasons.compactMap { r in
+      if r.hasPrefix("+") { return nil }
+      if r.hasSuffix("×)"), let open = r.range(of: " (", options: .backwards) {
+        return String(r[..<open.lowerBound])
+      }
+      return r
+    }
   }
 
   /// Löscht alle Einträge des Clusters (beim Entfernen des Clusters).
@@ -161,7 +188,9 @@ public actor EventLog {
   /// auch wenn die Ablage nicht lesbar war.
   public func wipe() throws {
     cache = []
+    dirty = true
     try store.save([])
+    dirty = false
   }
 
   // MARK: intern
@@ -183,13 +212,16 @@ public actor EventLog {
     return entries
   }
 
-  /// Sortiert, kappt, merkt und speichert, aber nur bei Änderung. Der
-  /// Speicherfehler geht an den Aufrufer; der Stand im Speicher gilt trotzdem.
+  /// Sortiert, kappt, merkt und speichert, aber nur bei Änderung oder wenn das
+  /// letzte Speichern fehlschlug. Der Speicherfehler geht an den Aufrufer; der
+  /// Stand im Speicher gilt trotzdem und wird beim nächsten Aufruf erneut gespeichert.
   private func commit(_ entries: [LogEntry]) throws {
     let result = bounded(entries)
-    guard result != cache else { return }
+    guard dirty || result != cache else { return }
     cache = result
+    dirty = true
     try store.save(result)
+    dirty = false
   }
 
   private func bounded(_ entries: [LogEntry]) -> [LogEntry] {

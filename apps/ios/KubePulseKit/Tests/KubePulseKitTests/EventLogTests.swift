@@ -7,6 +7,7 @@ final class MemoryEventLogStore: EventLogStore, Sendable {
   enum LoadFailure: Sendable { case none, readError, corrupt }
   let stored: Locked<[LogEntry]>
   let saves = Locked(0)
+  let failSave = Locked(false)
   let loadFailure: Locked<LoadFailure>
   init(_ entries: [LogEntry] = [], loadFailure: LoadFailure = .none) {
     stored = Locked(entries)
@@ -21,6 +22,7 @@ final class MemoryEventLogStore: EventLogStore, Sendable {
     }
   }
   func save(_ entries: [LogEntry]) throws {
+    if failSave.with({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
     stored.with { $0 = entries }
     saves.with { $0 += 1 }
   }
@@ -79,6 +81,44 @@ private func event(
     let entries = await log.entries(cluster: a)
     #expect(entries.map(\.id) == ["bbbb"])
     #expect(entries.map(\.time) == [t])
+  }
+
+  @Test func flapsWithinTheReplicaWindowAreNotMerged() async throws {
+    let t = clock.now.addingTimeInterval(-600)
+    let up = event("aaaa", at: t, from: .green, to: .yellow, pods: [("ns", "web", 3)])
+    let down = event("bbbb", at: t.addingTimeInterval(30), from: .yellow, to: .green, pods: [("ns", "web", 3)])
+    let upAgain = event("cccc", at: t.addingTimeInterval(60), from: .green, to: .yellow, pods: [("ns", "web", 3)])
+    for order in [[up, down, upAgain], [upAgain, down, up], [upAgain, up, down]] {
+      let log = makeLog()
+      try await log.merge(agent: order, clusterID: a, recordingSince: nil)
+      let entries = await log.entries(cluster: a)
+      #expect(entries.map(\.id) == ["cccc", "bbbb", "aaaa"])
+      #expect(entries.first?.to == .yellow)
+    }
+  }
+
+  @Test func replicasSamplingSecondsApartMatchDespiteCounts() async throws {
+    let log = makeLog()
+    let t = clock.now.addingTimeInterval(-600)
+    let replicaA = event("aaaa", at: t.addingTimeInterval(5), from: .green, to: .yellow, pods: [("ns", "web", 4)], crashing: 4)
+    let replicaB = event("bbbb", at: t, from: .green, to: .yellow, pods: [("ns", "web", 3)], crashing: 3)
+    try await log.merge(agent: [replicaA], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [replicaB], clusterID: a, recordingSince: nil)
+    let entries = await log.entries(cluster: a)
+    #expect(entries.map(\.id) == ["bbbb"])
+    // Angezeigt werden die Zähler des behaltenen Eintrags.
+    #expect(entries.first?.reasons == ["ns/web (3×)", "+2"])
+  }
+
+  @Test func failedSaveIsRetriedOnNextChangeFreeCall() async throws {
+    let store = MemoryEventLogStore()
+    let log = makeLog(store)
+    store.failSave.with { $0 = true }
+    await #expect(throws: (any Error).self) { try await log.record(.clusterAdded, clusterID: a) }
+    #expect(await log.entries(cluster: a).map(\.kind) == [.clusterAdded])
+    store.failSave.with { $0 = false }
+    try await log.merge(agent: [], clusterID: a, recordingSince: nil)
+    #expect(store.stored.with { $0 }.map(\.kind) == [.clusterAdded])
   }
 
   @Test func sameChangeTenMinutesApartIsARealRepeat() async throws {
