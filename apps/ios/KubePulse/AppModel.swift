@@ -67,6 +67,10 @@ struct AppEnvironment {
   var now: @Sendable () -> Date
   /// Leert alle Keychain-Einträge der App (`KeychainWipe`); bei Neuinstallation.
   var wipeSecrets: @Sendable () throws -> Void
+  /// Verlauf aller Cluster (eine Instanz je App).
+  var eventLog: EventLog
+  /// Agent-Verlauf (`ListEvents`); `nil`: kein Abruf (Tests, Vorschau).
+  var eventSource: (@Sendable (ClusterConfig, DeviceIdentity) -> any EventHistorySource)?
 }
 
 /// Wartet auf Bestätigung; bis dahin ist nichts gespeichert oder kontaktiert.
@@ -211,6 +215,23 @@ final class AppModel: ObservableObject {
   /// Anzahl der Watcher-Starts (für Tests).
   private(set) var watcherStarts = 0
 
+  /// Verlauf zur Anzeige, neueste zuerst: Einträge bekannter Cluster und
+  /// „Cluster entfernt“ (ohne Namen). Spiegel des `EventLog`, nach jeder Änderung neu.
+  @Published private(set) var events: [LogEntry] = []
+  /// Letzter eingereihter Vorgang am Verlauf (strikt nacheinander, siehe `logOp`).
+  private var logOps: Task<Void, Never>?
+  /// Neuinstallation erkannt, Verlauf noch nicht geleert.
+  private var needsLogWipe = false
+  /// Beobachtung der Zustandswechsel je Lauf eines Watchers (für den Verlauf).
+  private var trackers: [UUID: Task<Void, Never>] = [:]
+  /// Zählt Starts und Stopps je Watcher; ein Beobachter wertet nur Werte seines Laufs aus.
+  private var trackerGen: [UUID: Int] = [:]
+  /// Letzter Abruf des Agent-Verlaufs je Cluster (lokale Uhr).
+  private var lastFetch: [UUID: Date] = [:]
+  private var fetching: Set<UUID> = []
+  /// Agent-Verlauf höchstens so oft je Cluster abrufen (nur im Vordergrund).
+  static let eventFetchInterval: TimeInterval = 60
+
   init(environment env: AppEnvironment) {
     self.env = env
     enrollment = DeviceEnrollment(keys: env.keys, store: env.secrets, now: env.now, enroller: env.enroller)
@@ -231,9 +252,11 @@ final class AppModel: ObservableObject {
     // Schlüssel, Ketten, Tokens und Zustimmungen nie still weiterverwenden.
     if !env.clusterStore.exists() {
       needsWipe = true
+      needsLogWipe = true
       do { try wipeIfNeeded() } catch { errorMessage = UserMessage.text(for: error) }
     }
     loadClusters()
+    sweepRemovedClusters()
   }
 
   /// Liest die Cluster-Liste; scheitert das, bleibt `loadFailed` gesetzt.
@@ -442,6 +465,7 @@ final class AppModel: ObservableObject {
     clientIDs.set(config.clientID, for: config.issuer)
     clusters.append(record)
     pendingAdd = nil
+    recordEvents([.clusterAdded, .deviceEnrolled], for: config.id)
     if active { startWatcher(record) }
     if let replaced { await revokeReplaced(replaced, by: t, config: config) }
   }
@@ -538,6 +562,7 @@ final class AppModel: ObservableObject {
         clusters[i].signedInAs = IDTokenName.parse(t.idToken) ?? clusters[i].signedInAs
       }
       try saveClusters(clusters)
+      recordEvents([.deviceRenewed], for: id)
       // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
       for c in clusters where c.config.issuer == config.issuer { restartWatcher(c.id) }
     } catch is LoginCancelled {
@@ -583,6 +608,8 @@ final class AppModel: ObservableObject {
     let remaining = clusters.filter { $0.id != id }
     clusters = remaining
     states[id] = nil
+    lastFetch[id] = nil
+    removeEvents(of: id)
     do {
       try saveClusters(remaining)
     } catch {
@@ -600,6 +627,8 @@ final class AppModel: ObservableObject {
     active = true
     // Start vor dem ersten Entsperren: Liste jetzt erneut lesen.
     let reloaded = reloadClustersIfNeeded()
+    // Verlauf ggf. erst jetzt lesbar: ausstehendes Löschen nachholen.
+    sweepRemovedClusters()
     guard resumed else {
       if reloaded { for c in clusters { startWatcher(c) } }
       return nil
@@ -619,7 +648,10 @@ final class AppModel: ObservableObject {
   func sceneEnteredBackground() {
     active = false
     resumed = true
-    for id in watchers.keys { enqueueWatcherOp(id) { await $0.stop() } }
+    for id in watchers.keys {
+      endTracking(id)
+      enqueueWatcherOp(id) { await $0.stop() }
+    }
     // Gesperrt wird erst beim Zurückkommen, wenn die Karenzzeit vorbei ist.
     // Bis dahin verdeckt die App-Übersicht (Task-Switcher) nichts Neues: der
     // Inhalt ist rein lesend und das iPhone selbst ist gesperrt.
@@ -641,10 +673,20 @@ final class AppModel: ObservableObject {
 
   // MARK: Watcher
 
+  /// Startet den Watcher und beobachtet die Zustände dieses Laufs für den
+  /// Verlauf. Der Beobachter abonniert in der Warteschlange vor `start()`: so
+  /// sieht er nie den Stopp eines früheren Laufs (z. B. Hintergrund).
   private func startWatcher(_ record: ClusterRecord) {
     guard watcher(for: record) != nil else { return }
     watcherStarts += 1
-    enqueueWatcherOp(record.id) { await $0.start() }
+    let id = record.id
+    endTracking(id)
+    let gen = trackerGen[id, default: 0]
+    enqueueWatcherOp(id) { [weak self] w in
+      let stream = await w.states()
+      await w.start()
+      await self?.beginTracking(stream, id: id, gen: gen)
+    }
   }
 
   /// Reiht Start/Stopp eines Watchers hinter alle vorher eingereihten ein. So
@@ -670,10 +712,13 @@ final class AppModel: ObservableObject {
   }
 
   private func stopWatcher(_ id: UUID) async {
+    endTracking(id)
     await enqueueWatcherOp(id) { await $0.stop() }?.value
   }
 
   private func discardWatcher(_ id: UUID) {
+    endTracking(id)
+    trackerGen[id] = nil
     subscriptions[id]?.cancel()
     subscriptions[id] = nil
     watchers[id] = nil
@@ -699,6 +744,169 @@ final class AppModel: ObservableObject {
       }
     }
     return w
+  }
+
+  // MARK: Verlauf
+
+  /// Einträge eines Clusters, neueste zuerst (wie `events`).
+  func events(for id: UUID) -> [LogEntry] { events.filter { $0.clusterID == id } }
+
+  /// Wartet, bis alle eingereihten Vorgänge am Verlauf erledigt sind (Tests).
+  func flushEventLog() async {
+    while let last = logOps {
+      await last.value
+      if logOps == last { return }
+    }
+  }
+
+  /// Reiht einen Vorgang am Verlauf hinter alle vorherigen ein (feste
+  /// Reihenfolge auch über `await` hinweg). Davor wird bei Neuinstallation
+  /// geleert (scheitert das, unterbleibt der Vorgang und das Leeren wird beim
+  /// nächsten versucht), danach die Anzeige erneuert. Fehler der Ablage werden
+  /// nicht gemeldet und nicht protokolliert.
+  @discardableResult
+  private func logOp(_ op: @escaping @MainActor (EventLog) async -> Void) -> Task<Void, Never> {
+    let previous = logOps
+    let log = env.eventLog
+    let task = Task { @MainActor [weak self] in
+      await previous?.value
+      guard let self else { return }
+      if self.needsLogWipe {
+        do {
+          try await log.wipe()
+          self.needsLogWipe = false
+        } catch {
+          return
+        }
+      }
+      await op(log)
+      await self.refreshEvents(log)
+    }
+    logOps = task
+    return task
+  }
+
+  private func refreshEvents(_ log: EventLog) async {
+    let all = await log.entries(cluster: nil)
+    let known = Set(clusters.map(\.id))
+    events = all.filter { known.contains($0.clusterID) || $0.kind == .clusterRemoved }
+  }
+
+  private func recordEvents(_ kinds: [LogEntry.Kind], for id: UUID) {
+    logOp { log in
+      for kind in kinds { try? await log.record(kind, clusterID: id) }
+    }
+  }
+
+  /// Löscht die Einträge des entfernten Clusters und vermerkt nur noch
+  /// „Cluster entfernt“. Ist der Verlauf nicht lesbar, holt
+  /// `sweepRemovedClusters` das Löschen später nach (die gespeicherte
+  /// Cluster-Liste ist die Quelle: der Cluster fehlt darin schon).
+  private func removeEvents(of id: UUID) {
+    logOp { log in
+      do {
+        try await log.removeCluster(id)
+        try await log.record(.clusterRemoved, clusterID: id)
+      } catch {}
+    }
+  }
+
+  /// Löscht Einträge von Clustern, die nicht mehr in der Liste stehen
+  /// (Löschen beim Entfernen scheiterte oder die App wurde vorher beendet).
+  /// Nur mit gelesener Cluster-Liste, sonst gälten alle als entfernt.
+  private func sweepRemovedClusters() {
+    guard !loadFailed else { return }
+    logOp { [weak self] log in
+      let all = await log.entries(cluster: nil)
+      guard let self, !self.loadFailed else { return }
+      let known = Set(self.clusters.map(\.id))
+      let orphans = Set(all.filter { $0.kind != .clusterRemoved && !known.contains($0.clusterID) }.map(\.clusterID))
+      for id in orphans {
+        do {
+          try await log.removeCluster(id)
+          try await log.record(.clusterRemoved, clusterID: id)
+        } catch {
+          return
+        }
+      }
+    }
+  }
+
+  /// Beobachtung des laufenden Watchers beenden (vor jedem Stopp und Neustart).
+  private func endTracking(_ id: UUID) {
+    trackerGen[id, default: 0] += 1
+    trackers[id]?.cancel()
+    trackers[id] = nil
+  }
+
+  private func beginTracking(_ stream: AsyncStream<ClusterState>, id: UUID, gen: Int) {
+    guard trackerGen[id, default: 0] == gen else { return }
+    trackers[id] = Task { [weak self] in
+      // Erster Wert: Zustand vor diesem Lauf, kein Wechsel.
+      var wasLive: Bool?
+      for await state in stream {
+        guard let self, !Task.isCancelled, self.trackerGen[id, default: 0] == gen else { return }
+        let previous = wasLive
+        if case .live = state { wasLive = true } else { wasLive = false }
+        guard let previous else { continue }
+        self.observe(state, id: id, wasLive: previous)
+      }
+    }
+  }
+
+  /// Zustandswechsel eines laufenden Watchers in den Verlauf (nur Wechsel;
+  /// Wiederholungen derselben Art fängt `EventLog.record` ab).
+  private func observe(_ state: ClusterState, id: UUID, wasLive: Bool) {
+    switch state {
+    case .live:
+      if !wasLive { recordRestored(id) }
+      fetchAgentHistoryIfDue(id)
+    case .noConnection:
+      if wasLive { recordEvents([.connectionLost], for: id) }
+    case .loginRequired:
+      recordEvents([.loginRequired], for: id)
+    case .notAuthorized:
+      recordEvents([.notAuthorized], for: id)
+    case .deviceExpired:
+      break  // zeigt die Ansicht mit Erneuern-Hinweis; keine eigene Art im Verlauf
+    }
+  }
+
+  /// „Verbindung wiederhergestellt“ nur nach einem gemeldeten Problem
+  /// (verloren, Anmeldung nötig, keine Berechtigung), auch über Neustarts hinweg.
+  private func recordRestored(_ id: UUID) {
+    logOp { log in
+      let problems: Set<LogEntry.Kind> = [.connectionLost, .loginRequired, .notAuthorized]
+      let appKinds = problems.union([.connectionRestored, .clusterAdded, .deviceEnrolled, .deviceRenewed])
+      let last = await log.entries(cluster: id).first { appKinds.contains($0.kind) }
+      guard let last, problems.contains(last.kind) else { return }
+      try? await log.record(.connectionRestored, clusterID: id)
+    }
+  }
+
+  /// Agent-Verlauf holen und zusammenführen: höchstens einmal je
+  /// `eventFetchInterval` je Cluster, nur im Vordergrund, nie zwei zugleich.
+  /// Fehler bleiben still (nächster Versuch beim nächsten fälligen Puls).
+  private func fetchAgentHistoryIfDue(_ id: UUID) {
+    guard active, let source = env.eventSource, let r = record(id), !fetching.contains(id) else { return }
+    let now = env.now()
+    if let last = lastFetch[id], now >= last, now.timeIntervalSince(last) < Self.eventFetchInterval { return }
+    lastFetch[id] = now
+    fetching.insert(id)
+    let config = r.config, enrollment = enrollment, tokens = tokens
+    Task { [weak self] in
+      defer { self?.fetching.remove(id) }
+      guard
+        let device = try? await enrollment.identity(for: config),
+        let token = try? await tokens.accessToken(issuer: config.issuer),
+        let history = try? await source(config, device).listEvents(since: nil, accessToken: token),
+        let self, self.record(id) != nil
+      else { return }
+      await self.logOp { [weak self] log in
+        guard self?.record(id) != nil else { return }  // inzwischen entfernt
+        try? await log.merge(agent: history.events, clusterID: id, recordingSince: history.recordingSince)
+      }.value
+    }
   }
 
   // MARK: Vorschau (nur Debug)

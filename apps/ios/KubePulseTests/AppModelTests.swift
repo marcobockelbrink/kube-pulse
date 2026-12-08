@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import GRPCCore
 import KubePulseKit
 import Security
 import SwiftASN1
@@ -285,6 +286,95 @@ func pulse(status: Kubepulse_V1_Status, nodesReady: Int32 = 3, nodesTotal: Int32
   return p
 }
 
+
+// MARK: Verlauf (Ereignis-Log)
+
+/// Ablage des Verlaufs im Speicher; Lesen kann scheitern (vor dem ersten Entsperren).
+final class MemoryEventLogStore: EventLogStore, @unchecked Sendable {
+  private let lock = NSLock()
+  private var entries: [LogEntry]
+  private var loadFails = false
+  private var n = 0
+  init(_ entries: [LogEntry] = []) { self.entries = entries }
+  var saved: [LogEntry] { lock.lock(); defer { lock.unlock() }; return entries }
+  var saves: Int { lock.lock(); defer { lock.unlock() }; return n }
+  var failLoad: Bool {
+    get { lock.lock(); defer { lock.unlock() }; return loadFails }
+    set { lock.lock(); loadFails = newValue; lock.unlock() }
+  }
+  func load() throws -> [LogEntry] {
+    if failLoad { throw CocoaError(.fileReadNoPermission) }
+    return saved
+  }
+  func save(_ entries: [LogEntry]) throws {
+    lock.lock(); defer { lock.unlock() }
+    self.entries = entries
+    n += 1
+  }
+}
+
+/// Agent-Verlauf: zählt Abrufe, liefert einen Farbwechsel grün → gelb.
+final class FakeHistory: EventHistorySource, @unchecked Sendable {
+  private let lock = NSLock()
+  private var n = 0
+  var calls: Int { lock.lock(); defer { lock.unlock() }; return n }
+  private func bump() { lock.lock(); n += 1; lock.unlock() }
+  func listEvents(since: Date?, accessToken: String) async throws -> AgentHistory {
+    bump()
+    var e = Kubepulse_V1_PulseEvent()
+    e.id = "abc123"
+    e.time = .init(date: Date().addingTimeInterval(-120))
+    e.from = .green
+    e.to = .yellow
+    return AgentHistory(events: [e], recordingSince: Date().addingTimeInterval(-3600))
+  }
+}
+
+/// Agent je Cluster (nach Name): jeder Verbindungsaufbau nimmt den nächsten
+/// Schritt aus dem Skript (danach: Puls und offen bleiben). `.pulse` hält die
+/// Verbindung offen; `push()` sendet weitere Pulse, `drop()` trennt.
+final class ScriptedAgent: @unchecked Sendable {
+  enum Step { case pulse, fail(any Error) }
+  private let lock = NSLock()
+  private var scripts: [String: [Step]]
+  private var open: [String: AsyncThrowingStream<Kubepulse_V1_Pulse, any Error>.Continuation] = [:]
+  init(_ scripts: [String: [Step]]) { self.scripts = scripts }
+
+  func source(for name: String) -> any PulseSource {
+    lock.lock(); defer { lock.unlock() }
+    let step = scripts[name]?.isEmpty == false ? scripts[name]!.removeFirst() : .pulse
+    return Scripted(step: step) { [weak self] c in self?.keep(c, name) }
+  }
+
+  private func keep(_ c: AsyncThrowingStream<Kubepulse_V1_Pulse, any Error>.Continuation, _ name: String) {
+    lock.lock(); open[name] = c; lock.unlock()
+  }
+
+  func push(_ name: String) { lock.lock(); let c = open[name]; lock.unlock(); c?.yield(pulse(status: .green)) }
+  func drop(_ name: String) {
+    lock.lock(); let c = open[name]; open[name] = nil; lock.unlock()
+    c?.finish(throwing: URLError(.networkConnectionLost))
+  }
+
+  private struct Scripted: PulseSource {
+    let step: Step
+    let keep: @Sendable (AsyncThrowingStream<Kubepulse_V1_Pulse, any Error>.Continuation) -> Void
+    func watch(accessToken: @escaping @Sendable () async throws -> String) -> AsyncThrowingStream<Kubepulse_V1_Pulse, any Error> {
+      let (stream, c) = AsyncThrowingStream.makeStream(of: Kubepulse_V1_Pulse.self)
+      switch step {
+      case .pulse:
+        keep(c)
+        c.yield(pulse(status: .green))
+      case .fail(let e):
+        c.finish(throwing: e)
+      }
+      return stream
+    }
+  }
+}
+
+extension ScriptedAgent.Step: @unchecked Sendable {}
+
 // MARK: Tests
 
 @MainActor
@@ -299,6 +389,7 @@ final class AppModelTests: XCTestCase {
   var suiteName: String!
   var wiper: Wiper!
   var enrollFails: Flag!
+  var eventStore: MemoryEventLogStore!
 
   override func setUp() async throws {
     keys = MemoryKeys()
@@ -310,6 +401,7 @@ final class AppModelTests: XCTestCase {
     StubIdP.reset()
     wiper = Wiper()
     enrollFails = Flag()
+    eventStore = MemoryEventLogStore()
   }
 
   override func tearDown() async throws {
@@ -318,9 +410,12 @@ final class AppModelTests: XCTestCase {
 
   func makeModel(
     now: @escaping @Sendable () -> Date = { Date() }, owner: any OwnerAuthenticator = AlwaysOwner(),
-    source: (@Sendable (ClusterConfig, DeviceIdentity) -> any PulseSource)? = nil
+    source: (@Sendable (ClusterConfig, DeviceIdentity) -> any PulseSource)? = nil,
+    history: FakeHistory? = nil
   ) -> AppModel {
-    AppModel(environment: AppEnvironment(
+    var eventSource: (@Sendable (ClusterConfig, DeviceIdentity) -> any EventHistorySource)?
+    if let history { eventSource = { _, _ in history } }
+    return AppModel(environment: AppEnvironment(
       clusterStore: clusterStore, secrets: secrets, keys: keys, login: login,
       enroller: { [enrollFails] _ in
         enrollFails!.on
@@ -328,7 +423,9 @@ final class AppModelTests: XCTestCase {
       },
       pulseSource: source,
       oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: StubIdP.session) },
-      ownerAuth: owner, defaults: defaults, now: now, wipeSecrets: { [wiper] in try wiper!.wipe() }))
+      ownerAuth: owner, defaults: defaults, now: now, wipeSecrets: { [wiper] in try wiper!.wipe() },
+      eventLog: EventLog(store: eventStore, now: now),
+      eventSource: eventSource))
   }
 
   func addCluster(_ model: AppModel, name: String, issuer: String) async throws -> UUID {
@@ -919,6 +1016,195 @@ final class AppModelTests: XCTestCase {
     model.add(from: URL(string: setupLink(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
     XCTAssertNotNil(model.pendingAdd)
     XCTAssertFalse(model.showSettings)
+  }
+
+  // MARK: Verlauf
+
+  /// Wartet (höchstens `timeout`), bis `condition` gilt.
+  private func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+    let clock = ContinuousClock()
+    let end = clock.now + timeout
+    while clock.now < end {
+      if condition() { return true }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+  }
+
+  private func kinds(_ model: AppModel, _ id: UUID) -> [LogEntry.Kind] {
+    model.events.filter { $0.clusterID == id }.map(\.kind)
+  }
+
+  private func connectionKinds(_ model: AppModel, _ id: UUID) -> [LogEntry.Kind] {
+    let app: Set<LogEntry.Kind> = [.connectionLost, .connectionRestored, .loginRequired, .notAuthorized]
+    return kinds(model, id).filter { app.contains($0) }
+  }
+
+  func testAddAndRenewAreRecorded() async throws {
+    let model = makeModel()
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    await model.flushEventLog()
+    XCTAssertEqual(Set(kinds(model, id)), [.clusterAdded, .deviceEnrolled])
+    XCTAssertEqual(Set(eventStore.saved.map(\.kind)), [.clusterAdded, .deviceEnrolled], "gespeichert")
+
+    await model.renew(id)
+    await model.flushEventLog()
+    XCTAssertEqual(kinds(model, id).first, .deviceRenewed)
+  }
+
+  /// Entfernen löscht alle Einträge des Clusters; übrig bleibt nur der Hinweis
+  /// „Cluster entfernt“ (ohne Namen). Andere Cluster bleiben unberührt.
+  func testRemoveDeletesEntriesOfThatClusterOnly() async throws {
+    let model = makeModel()
+    let a = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    let b = try await addCluster(model, name: "Staging", issuer: issuerA)
+    await model.remove(a)
+    await model.flushEventLog()
+    XCTAssertEqual(eventStore.saved.filter { $0.clusterID == a }.map(\.kind), [.clusterRemoved])
+    XCTAssertEqual(Set(kinds(model, b)), [.clusterAdded, .deviceEnrolled])
+  }
+
+  /// Verlauf beim Entfernen nicht lesbar (vor dem ersten Entsperren): nichts
+  /// überschreiben, Löschen beim nächsten Aktivwerden nachholen.
+  func testRemoveRetriesDeletionWhenLogUnreadable() async throws {
+    let first = makeModel()
+    let a = try await addCluster(first, name: "Produktion", issuer: issuerA)
+    let b = try await addCluster(first, name: "Staging", issuer: issuerA)
+    await first.flushEventLog()
+
+    eventStore.failLoad = true
+    let model = makeModel()
+    await model.remove(a)
+    await model.flushEventLog()
+    XCTAssertNil(model.record(a))
+    XCTAssertEqual(Set(eventStore.saved.filter { $0.clusterID == a }.map(\.kind)), [.clusterAdded, .deviceEnrolled],
+                   "ungelesener Verlauf nicht überschrieben")
+
+    eventStore.failLoad = false
+    await model.sceneBecameActive()?.value
+    await model.flushEventLog()
+    XCTAssertEqual(eventStore.saved.filter { $0.clusterID == a }.map(\.kind), [.clusterRemoved], "Löschen nachgeholt")
+    XCTAssertEqual(Set(eventStore.saved.filter { $0.clusterID == b }.map(\.kind)), [.clusterAdded, .deviceEnrolled])
+  }
+
+  func testFreshInstallWipesEventLog() async throws {
+    eventStore = MemoryEventLogStore([
+      LogEntry(id: "old", clusterID: UUID(), time: Date(), kind: .connectionLost)
+    ])
+    clusterStore = MemoryClusterStore(missing: true)
+    let model = makeModel()
+    await model.flushEventLog()
+    XCTAssertTrue(eventStore.saved.isEmpty)
+    XCTAssertTrue(model.events.isEmpty)
+  }
+
+  /// Verbindung verloren und wiederhergestellt: je Wechsel ein Eintrag. Erster
+  /// Aufbau, Hintergrund und Rückkehr erzeugen keine Einträge.
+  func testConnectionLostAndRestoredRecordedOnTransitionsOnly() async throws {
+    let agent = ScriptedAgent([:])
+    let model = makeModel(source: { c, _ in agent.source(for: c.name) })
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    let live = await waitLive(model, id)
+    XCTAssertTrue(live)
+    await model.flushEventLog()
+    XCTAssertEqual(connectionKinds(model, id), [], "erster Aufbau ist kein Wechsel")
+
+    agent.drop("Produktion")
+    var ok = await waitUntil { if case .noConnection = model.state(of: id) { return true }; return false }
+    XCTAssertTrue(ok)
+    ok = await waitLive(model, id, timeout: .seconds(5))
+    XCTAssertTrue(ok, "Neuaufbau nach Backoff")
+    await model.flushEventLog()
+    XCTAssertEqual(connectionKinds(model, id), [.connectionRestored, .connectionLost])
+
+    model.sceneEnteredBackground()
+    try await Task.sleep(for: .milliseconds(100))
+    model.sceneBecameActive()
+    ok = await waitLive(model, id)
+    XCTAssertTrue(ok)
+    agent.push("Produktion")
+    try await Task.sleep(for: .milliseconds(100))
+    await model.flushEventLog()
+    XCTAssertEqual(connectionKinds(model, id), [.connectionRestored, .connectionLost], "Hintergrund ist kein Verbindungsverlust")
+  }
+
+  func testLoginRequiredAndNotAuthorizedRecordedOnce() async throws {
+    let agent = ScriptedAgent([
+      "Produktion": [.fail(OIDCError.loginRequired), .fail(OIDCError.loginRequired)],
+      "Staging": [.fail(RPCError(code: .permissionDenied, message: "rbac")), .fail(RPCError(code: .permissionDenied, message: "rbac"))],
+    ])
+    let model = makeModel(source: { c, _ in agent.source(for: c.name) })
+    let a = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    let b = try await addCluster(model, name: "Staging", issuer: issuerB)
+    model.sceneBecameActive()
+    var ok = await waitUntil {
+      if case .loginRequired = model.state(of: a), case .notAuthorized = model.state(of: b) { return true }
+      return false
+    }
+    XCTAssertTrue(ok)
+    await model.flushEventLog()
+    XCTAssertEqual(connectionKinds(model, a), [.loginRequired])
+    XCTAssertEqual(connectionKinds(model, b), [.notAuthorized])
+
+    // Erneuter Start mit demselben Ergebnis: kein neuer Eintrag.
+    model.sceneEnteredBackground()
+    model.sceneBecameActive()
+    try await Task.sleep(for: .milliseconds(200))
+    ok = await waitUntil {
+      if case .loginRequired = model.state(of: a), case .notAuthorized = model.state(of: b) { return true }
+      return false
+    }
+    XCTAssertTrue(ok)
+    await model.flushEventLog()
+    XCTAssertEqual(connectionKinds(model, a), [.loginRequired])
+    XCTAssertEqual(connectionKinds(model, b), [.notAuthorized])
+  }
+
+  /// Agent-Verlauf: beim Verbinden holen, danach höchstens einmal je Minute.
+  func testAgentHistoryFetchedOnConnectThenAtMostOncePerMinute() async throws {
+    let clock = Clock(Date())
+    let agent = ScriptedAgent([:])
+    let history = FakeHistory()
+    let model = makeModel(now: { clock.now }, source: { c, _ in agent.source(for: c.name) }, history: history)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    XCTAssertEqual(history.calls, 0, "kein Abruf vor dem Vordergrund")
+    model.sceneBecameActive()
+    var ok = await waitUntil { history.calls == 1 }
+    XCTAssertTrue(ok, "Abruf beim Verbinden")
+    await model.flushEventLog()
+    ok = await waitUntil { self.kinds(model, id).contains(.colorChange) }
+    XCTAssertTrue(ok, "Agent-Wechsel übernommen")
+    XCTAssertTrue(kinds(model, id).contains(.agentHistoryStart))
+
+    clock.advance(30)
+    agent.push("Produktion")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(history.calls, 1, "nicht öfter als einmal je Minute")
+
+    clock.advance(31)
+    agent.push("Produktion")
+    ok = await waitUntil { history.calls == 2 }
+    XCTAssertTrue(ok, "nach einer Minute erneut")
+
+    model.sceneEnteredBackground()
+    clock.advance(120)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(history.calls, 2, "im Hintergrund kein Abruf")
+  }
+
+  func testEventTextsInGermanAndEnglish() {
+    XCTAssertEqual(EventText.reason("worker-4", language: "de"), "worker-4 nicht bereit")
+    XCTAssertEqual(EventText.reason("worker-4", language: "en"), "worker-4 not ready")
+    XCTAssertEqual(EventText.reason("payments/api-7f9c (14×)", language: "de"), "payments/api-7f9c (14×)")
+    XCTAssertEqual(EventText.reason("+3", language: "de"), "+3 weitere")
+    XCTAssertEqual(EventText.reason("+3", language: "en"), "+3 more")
+    let change = LogEntry(id: "a1", clusterID: UUID(), time: Date(), kind: .colorChange, from: .green, to: .yellow)
+    XCTAssertEqual(EventText.title(change, language: "de"), "Grün → Gelb")
+    XCTAssertEqual(EventText.title(change, language: "en"), "Green → Yellow")
+    let lost = LogEntry(id: "u1", clusterID: UUID(), time: Date(), kind: .connectionLost)
+    XCTAssertEqual(EventText.title(lost, language: "de"), "Verbindung verloren")
+    XCTAssertEqual(EventText.title(lost, language: "en"), "Connection lost")
   }
 
   /// Widerrufene Refresh-Tokens in Reihenfolge.
