@@ -125,13 +125,25 @@ public actor TokenManager {
   }
 
   /// Speichert Tokens nach einer Anmeldung (ersetzt eine bestehende Sitzung).
+  /// - Returns: die ersetzte Sitzung (zum Widerrufen durch den Aufrufer), sonst `nil`.
   /// - Throws: `.notSenderConstrained` für ungebundene Tokens ohne Zustimmung.
-  public func store(_ tokens: Tokens, issuer: URL) async throws {
+  @discardableResult
+  public func store(_ tokens: Tokens, issuer: URL) async throws -> Tokens? {
     let key = Self.account(issuer)
     if !tokens.isBound, !(try await allowsUnbound(issuer: issuer)) { throw OIDCError.notSenderConstrained }
+    // Läuft gerade eine Erneuerung, ist deren (rotiertes) Refresh-Token das gültige.
+    var previous: Tokens?
+    if let running = inFlight[key] { previous = try? await running.value }
+    if previous == nil { previous = try? await load(key) }
     generation[key, default: 0] += 1
     try await storage.save(try Self.encode(tokens), account: key)
     if tokens.isBound { try await storage.delete(account: Self.unboundAccount(issuer)) }
+    return previous
+  }
+
+  /// Gespeicherte Sitzung des Issuers (ohne Erneuerung), sonst `nil`.
+  public func storedTokens(issuer: URL) async throws -> Tokens? {
+    try await load(Self.account(issuer))
   }
 
   /// Widerruft das Refresh-Token (falls möglich) und löscht die Tokens des

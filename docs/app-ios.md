@@ -153,9 +153,10 @@ gibt es nicht, weil nur der Link die Server-CA sicher mitbringt.
   (nur dieses Gerät, ab erstem Entsperren, nicht synchronisiert, geteilte
   Zugriffsgruppe für ein späteres Widget). Die Cluster-Liste (nichts Geheimes)
   liegt in Application Support, nicht im Backup.
-- **Face-ID-Sperre, standardmäßig an:** Die Übersicht ist beim Öffnen und nach
-  der Rückkehr aus dem Hintergrund gesperrt, bis Face ID bzw. der Gerätecode
-  bestätigt. Ausschalten in den Einstellungen geht nur nach Face ID bzw. Gerätecode.
+- **Face-ID-Sperre, standardmäßig an:** Die Übersicht ist beim Kaltstart und
+  nach mehr als 5 Minuten im Hintergrund gesperrt, bis Face ID bzw. der
+  Gerätecode bestätigt (kürzeres Sperren des iPhones oder ein App-Wechsel fragt
+  nicht erneut; eine zurückgestellte Uhr sperrt sofort). Ausschalten in den Einstellungen geht nur nach Face ID bzw. Gerätecode.
 - **Neuinstallation leert die Keychain:** Die Keychain überlebt das Löschen der
   App, die Cluster-Liste nicht. Fehlt die Liste beim Start, löscht die App zuerst
   alle ihre Keychain-Einträge (Schlüssel, Ketten, Tokens, Zustimmungen); alte
@@ -164,6 +165,16 @@ gibt es nicht, weil nur der Link die Server-CA sicher mitbringt.
 - **Entfernen** eines Clusters löscht seine Kette. Beim letzten Cluster eines
   Issuers widerruft die App zusätzlich das Erneuerungs-Token beim Anmeldedienst
   (mit DPoP-Nachweis) und löscht Tokens, Zustimmung und Schlüssel.
+- **Ersetzte Sitzung wird widerrufen:** Ersetzt eine neue Anmeldung die Sitzung
+  eines Issuers (weiterer Cluster, Erneuern), widerruft die App danach das alte
+  Erneuerungs-Token; eine nicht übernommene Anmeldung (Hinzufügen gescheitert)
+  ebenso. Das geschieht nur, wenn das Token zu einer anderen Sitzung beim
+  Anmeldedienst gehört (`sid` im ID-Token): Keycloak widerruft je Sitzung, und
+  mit SSO im Browser teilen alte und neue Anmeldung oft eine.
+- **Unlesbare Cluster-Liste:** Lässt sich die Liste beim Start nicht lesen (z. B.
+  vor dem ersten Entsperren), sperrt die App Hinzufügen, Erneuern und Entfernen
+  und liest beim nächsten Öffnen erneut; die gespeicherte Liste wird nie
+  überschrieben.
 - Keine Tokens, Zertifikate oder Pod-Namen in Logs; keine Analytics- oder Tracking-SDKs.
 
 ## Anmeldedienst einrichten
@@ -374,8 +385,10 @@ the link brings the server CA safely.
   device only, after first unlock, not synchronised, shared access group for a
   later widget). The cluster list (nothing secret) lives in Application Support,
   excluded from backups.
-- **Face ID lock, on by default:** the overview is locked on launch and after
-  returning from the background until Face ID or the device passcode confirms.
+- **Face ID lock, on by default:** the overview is locked on cold start and after
+  more than 5 minutes in the background until Face ID or the device passcode
+  confirms (briefly locking the iPhone or switching apps does not ask again; a
+  clock moved backwards locks immediately).
   Turning it off in Settings also requires Face ID or the passcode.
 - **Fresh install wipes the Keychain:** the Keychain survives deleting the app,
   the cluster list does not. If the list is missing at launch, the app first
@@ -385,6 +398,15 @@ the link brings the server CA safely.
 - **Removing** a cluster deletes its chain. For the last cluster of an issuer the
   app also revokes the refresh token at the identity provider (with a DPoP proof)
   and deletes tokens, consent and key.
+- **Replaced sessions are revoked:** when a new sign-in replaces an issuer's
+  session (another cluster, renewal), the app then revokes the old refresh token;
+  likewise a sign-in that was not used (adding failed). This happens only when the
+  token belongs to a different session at the identity provider (`sid` in the ID
+  token): Keycloak revokes per session, and with browser SSO the old and new
+  sign-in often share one.
+- **Unreadable cluster list:** if the list cannot be read at launch (e.g. before
+  the first unlock), the app blocks adding, renewing and removing and reads it
+  again the next time it is opened; the stored list is never overwritten.
 - No tokens, certificates or pod names in logs; no analytics or tracking SDKs.
 
 ### Identity provider setup

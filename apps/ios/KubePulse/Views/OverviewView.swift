@@ -6,8 +6,14 @@ import SwiftUI
 struct OverviewView: View {
   @EnvironmentObject private var model: AppModel
   @Binding var path: [UUID]
-  @State private var showSettings = false
   @State private var showAdd = false
+
+  /// Nur ein Blatt zugleich: zwei `.sheet` an derselben Ansicht schließen sich
+  /// gegenseitig aus, ein Link bei offenen Einstellungen bliebe sonst unsichtbar.
+  private enum Sheet: Identifiable {
+    case settings, add
+    var id: Self { self }
+  }
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -15,23 +21,30 @@ struct OverviewView: View {
     }
     .background(Theme.background.ignoresSafeArea())
     .toolbar(.hidden, for: .navigationBar)
-    .errorAlert(enabled: !showSettings && !addSheetShown.wrappedValue)
-    .sheet(isPresented: $showSettings) {
-      SettingsView().errorAlert().lockCover()
-    }
-    .sheet(isPresented: addSheetShown) {
-      AddClusterView().errorAlert().lockCover()
+    .errorAlert(enabled: sheet.wrappedValue == nil)
+    .sheet(item: sheet) { s in
+      switch s {
+      case .settings: SettingsView().errorAlert().lockCover()
+      case .add: AddClusterView().errorAlert().lockCover()
+      }
     }
   }
 
-  /// Hinzufügen-Blatt: offen per Plus-Knopf oder wenn ein Link auf Bestätigung wartet.
-  private var addSheetShown: Binding<Bool> {
+  /// Hinzufügen hat Vorrang (Plus-Knopf oder ein Link wartet auf Bestätigung);
+  /// ein angenommener Link schließt die Einstellungen (`AppModel.add(link:)`).
+  private var sheet: Binding<Sheet?> {
     Binding(
-      get: { showAdd || model.pendingAdd != nil },
-      set: { open in
-        if !open {
+      get: {
+        if showAdd || model.pendingAdd != nil { return .add }
+        return model.showSettings ? .settings : nil
+      },
+      set: { new in
+        guard new == nil else { return }
+        if showAdd || model.pendingAdd != nil {
           showAdd = false
           model.cancelAdd()
+        } else {
+          model.showSettings = false
         }
       })
   }
@@ -89,7 +102,7 @@ struct OverviewView: View {
           .foregroundStyle(Theme.text)
       }
       Spacer()
-      CircleButton(systemImage: "gearshape", label: "settings.title") { showSettings = true }
+      CircleButton(systemImage: "gearshape", label: "settings.title") { model.showSettings = true }
       CircleButton(systemImage: "plus", label: "add.title") { showAdd = true }
     }
     .padding(.top, 8)

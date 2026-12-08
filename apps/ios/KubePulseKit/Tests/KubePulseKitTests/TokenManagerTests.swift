@@ -71,6 +71,20 @@ private func stored(_ storage: MemoryTokenStorage, _ acc: String = account) asyn
   let clock = TestClock()
   let storage = MemoryTokenStorage()
 
+  /// `store` meldet die ersetzte Sitzung, damit die App sie widerrufen kann.
+  @Test func storeReturnsReplacedSession() async throws {
+    let idp = RotatingIdP()
+    let m = manager(idp.stub, storage: storage, clock: clock)
+    let first = try await m.store(
+      Tokens(accessToken: "a1", refreshToken: "r1", idToken: nil, isBound: true, expiresAt: clock.now + 120), issuer: testIssuer)
+    #expect(first == nil)
+    let replaced = try await m.store(
+      Tokens(accessToken: "b1", refreshToken: "s1", idToken: nil, isBound: true, expiresAt: clock.now + 120), issuer: testIssuer)
+    #expect(replaced?.refreshToken == "r1")
+    #expect(try await m.storedTokens(issuer: testIssuer)?.refreshToken == "s1")
+    #expect(idp.stub.requests.isEmpty, "kein Widerruf im TokenManager")
+  }
+
   @Test func validTokenIsReturnedWithoutNetwork() async throws {
     let idp = RotatingIdP()
     let m = manager(idp.stub, storage: storage, clock: clock)

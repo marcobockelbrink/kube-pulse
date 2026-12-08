@@ -1466,13 +1466,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Cluster-Liste ließ sich nicht lesen."
+            "value": "Die Cluster-Liste ließ sich nicht lesen. Bis sie wieder lesbar ist, lassen sich keine Cluster hinzufügen, erneuern oder entfernen. Entsperre das iPhone und öffne die App erneut."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The cluster list could not be read."
+            "value": "The cluster list could not be read. Until it can be read again, clusters cannot be added, renewed or removed. Unlock your iPhone and open the app again."
           }
         }
       }
@@ -2293,13 +2293,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fragt beim Öffnen der App und nach dem Wechsel in den Hintergrund nach Face ID oder Gerätecode."
+            "value": "Fragt beim Öffnen der App und nach mehr als 5 Minuten im Hintergrund nach Face ID oder Gerätecode."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Asks for Face ID or your passcode when you open the app and after it was in the background."
+            "value": "Asks for Face ID or your passcode when you open the app and after more than 5 minutes in the background."
           }
         }
       }
