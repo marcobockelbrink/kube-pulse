@@ -58,7 +58,8 @@ struct LightStyle {
       headerBackground = Color(light: 0xDCFCE7, dark: 0x052E16)
       headerText = Color(light: 0x0F172A, dark: 0xDCFCE7)
       headerSecondary = Color(light: 0x15803D, dark: 0x86EFAC)
-      tileBackground = Color(light: 0xFFFFFF, dark: 0xFFFFFF).opacity(0.7)
+      // Dunkel: eine Stufe heller als der Kopf, damit die helle Schrift lesbar bleibt.
+      tileBackground = Color(light: 0xFFFFFF, dark: 0x14532D)
     case .yellow:
       core = Color(hex: 0xF59E0B)
       symbolColor = Color(hex: 0x451A03)
@@ -67,7 +68,7 @@ struct LightStyle {
       headerBackground = Color(light: 0xFEF3C7, dark: 0x422006)
       headerText = Color(light: 0x0F172A, dark: 0xFEF3C7)
       headerSecondary = Color(light: 0x92400E, dark: 0xFCD34D)
-      tileBackground = Color(light: 0xFFFFFF, dark: 0xFFFFFF).opacity(0.7)
+      tileBackground = Color(light: 0xFFFFFF, dark: 0x713F12)
     case .red:
       core = Color(hex: 0xB91C1C)
       symbolColor = .white
