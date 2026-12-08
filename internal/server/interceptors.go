@@ -35,10 +35,17 @@ func statusFor(err error) *status.Status {
 	}
 }
 
+// errMultipleAuthHeaders is the audit reason for calls that carry more than
+// one authorization header. Which one would count is ambiguous, so such
+// calls are rejected (fail closed) without looking at any of them.
+var errMultipleAuthHeaders = errors.New("multiple authorization headers")
+
 type callInfo struct {
 	peer string
 	cert *x509.Certificate
 	tok  string
+	// multiAuth: more than one authorization header was sent
+	multiAuth bool
 }
 
 func callInfoFrom(ctx context.Context) callInfo {
@@ -50,7 +57,9 @@ func callInfoFrom(ctx context.Context) callInfo {
 		}
 	}
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		if v := md.Get("authorization"); len(v) == 1 {
+		v := md.Get("authorization")
+		ci.multiAuth = len(v) > 1
+		if len(v) == 1 {
 			// RFC 6750: the scheme name is case-insensitive
 			if scheme, tok, ok := strings.Cut(v[0], " "); ok && strings.EqualFold(scheme, "Bearer") {
 				ci.tok = strings.TrimSpace(tok)
@@ -60,10 +69,19 @@ func callInfoFrom(ctx context.Context) callInfo {
 	return ci
 }
 
+// authenticate checks the caller; several authorization headers are
+// rejected as unauthenticated with their own audit reason.
+func (s Security) authenticate(ctx context.Context, ci callInfo) (auth.Identity, error) {
+	if ci.multiAuth {
+		return auth.Identity{}, errMultipleAuthHeaders
+	}
+	return s.Auth.Authenticate(ctx, ci.tok, ci.cert, true)
+}
+
 func (s Security) unaryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	start := time.Now()
 	ci := callInfoFrom(ctx)
-	id, err := s.Auth.Authenticate(ctx, ci.tok, ci.cert, true)
+	id, err := s.authenticate(ctx, ci)
 	if err != nil {
 		st := statusFor(err)
 		s.audit(info.FullMethod, ci, id, st.Code(), err, start)
@@ -77,7 +95,7 @@ func (s Security) unaryInterceptor(ctx context.Context, req any, info *grpc.Unar
 func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	start := time.Now()
 	ci := callInfoFrom(ss.Context())
-	id, err := s.Auth.Authenticate(ss.Context(), ci.tok, ci.cert, true)
+	id, err := s.authenticate(ss.Context(), ci)
 	if err != nil {
 		st := statusFor(err)
 		s.audit(info.FullMethod, ci, id, st.Code(), err, start)
@@ -86,6 +104,12 @@ func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.St
 
 	ctx, cancel := context.WithCancel(ss.Context())
 	defer cancel()
+	// The end callback is safe to call more than once and concurrently with
+	// the handler returning: mu guards endStatus/endReason, a later call only
+	// overwrites them under the same lock, and cancel is idempotent. The
+	// handler result is replaced by endStatus only after the handler has
+	// returned, read under mu, so a late or repeated end never races with
+	// the audit line. watchStream itself calls end at most once and returns.
 	var mu sync.Mutex
 	var endStatus *status.Status
 	var endReason error

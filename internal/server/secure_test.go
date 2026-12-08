@@ -56,6 +56,7 @@ type secureEnv struct {
 	caFile   string
 	stop     context.CancelFunc
 	served   chan struct{}
+	store    *pulse.Store
 }
 
 type envOpts struct {
@@ -105,6 +106,7 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 
 	store := &pulse.Store{}
 	store.Set(pulse.Pulse{Timestamp: time.Now(), PodsTotal: 7})
+	e.store = store
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

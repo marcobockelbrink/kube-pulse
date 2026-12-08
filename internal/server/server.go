@@ -119,7 +119,13 @@ type Security struct {
 
 // Limits of the gRPC server (see design doc).
 const (
-	maxRecvMsgSize       = 4 << 10
+	maxRecvMsgSize = 4 << 10
+	// maxSendMsgSize caps responses explicitly instead of relying on the
+	// gRPC server default (math.MaxInt32). The largest legitimate
+	// response, ListEvents, is about 3.5 MB in the worst case (200 events
+	// x (20 nodes + 20 pods) x 253-byte names); 8 MiB leaves ample room.
+	maxSendMsgSize       = 8 << 20
+	enrollMaxSendMsgSize = 64 << 10 // certificate chain: a few KiB
 	maxHeaderListSize    = 16 << 10 // tokens are a few KiB; 16 KiB is ample
 	maxConcurrentStreams = 16
 	maxConnections       = 1024 // concurrent TCP connections in total
@@ -148,6 +154,7 @@ func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) err
 		grpc.UnaryInterceptor(sec.unaryInterceptor),
 		grpc.StreamInterceptor(sec.streamInterceptor),
 		grpc.MaxRecvMsgSize(maxRecvMsgSize),
+		grpc.MaxSendMsgSize(maxSendMsgSize),
 		grpc.MaxHeaderListSize(maxHeaderListSize),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
 		grpc.ConnectionTimeout(connectionTimeout),
