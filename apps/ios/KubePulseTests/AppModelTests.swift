@@ -577,6 +577,36 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(calls, 3)
   }
 
+  /// Marco 2026-12-08: Face ID erst wieder nach 5 Minuten im Hintergrund.
+  /// iPhone kurz sperren/entsperren oder App-Wechsel fragen nicht erneut.
+  func testLockOnlyAfterFiveMinutesInBackground() async throws {
+    let clock = Clock(Date())
+    let model = makeModel(now: { clock.now }, owner: AlwaysOwner())
+    await model.sceneBecameActive()?.value  // Kaltstart: fragt, entsperrt
+    XCTAssertFalse(model.isLocked)
+
+    model.sceneEnteredBackground()
+    clock.advance(4 * 60 + 59)
+    model.sceneBecameActive()
+    XCTAssertFalse(model.isLocked, "unter 5 Minuten: keine neue Sperre")
+
+    model.sceneEnteredBackground()
+    clock.advance(5 * 60)
+    model.sceneBecameActive()
+    XCTAssertTrue(model.isLocked, "ab 5 Minuten: wieder gesperrt")
+  }
+
+  /// Uhr zurückgestellt während des Hintergrunds → im Zweifel sperren.
+  func testLockWhenClockMovedBackInBackground() async throws {
+    let clock = Clock(Date())
+    let model = makeModel(now: { clock.now }, owner: AlwaysOwner())
+    await model.sceneBecameActive()?.value
+    model.sceneEnteredBackground()
+    clock.advance(-3600)
+    model.sceneBecameActive()
+    XCTAssertTrue(model.isLocked)
+  }
+
   // MARK: Task 16
 
   /// Wartet (höchstens `timeout`), bis der Cluster live ist.

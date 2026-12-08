@@ -193,6 +193,11 @@ final class AppModel: ObservableObject {
   /// einmal automatisch abfragen. Ein Wechsel inactive → active (Kontrollzentrum,
   /// Face-ID-Abfrage selbst) startet nichts neu und fragt nicht erneut.
   private var resumed = true
+  /// Zeitpunkt, zu dem die App in den Hintergrund ging (für die Karenzzeit).
+  private var backgroundedAt: Date?
+  /// Marco 2026-12-08: Face ID erst nach 5 Minuten im Hintergrund erneut, damit
+  /// kurzes Sperren/Entsperren des iPhones nicht jedes Mal doppelt fragt.
+  static let lockGracePeriod: TimeInterval = 5 * 60
   /// Anzahl der Watcher-Starts (für Tests).
   private(set) var watcherStarts = 0
 
@@ -501,6 +506,12 @@ final class AppModel: ObservableObject {
     active = true
     guard resumed else { return nil }
     resumed = false
+    if lockEnabled, let since = backgroundedAt {
+      let away = env.now().timeIntervalSince(since)
+      // Uhr zurückgestellt (negativ) oder Karenzzeit vorbei: sperren.
+      if away < 0 || away >= Self.lockGracePeriod { isLocked = true }
+    }
+    backgroundedAt = nil
     for c in clusters { startWatcher(c) }
     guard isLocked else { return nil }
     return Task { await unlock() }
@@ -510,7 +521,10 @@ final class AppModel: ObservableObject {
     active = false
     resumed = true
     for id in watchers.keys { enqueueWatcherOp(id) { await $0.stop() } }
-    if lockEnabled { isLocked = true }
+    // Gesperrt wird erst beim Zurückkommen, wenn die Karenzzeit vorbei ist.
+    // Bis dahin verdeckt die App-Übersicht (Task-Switcher) nichts Neues: der
+    // Inhalt ist rein lesend und das iPhone selbst ist gesperrt.
+    backgroundedAt = env.now()
   }
 
   func unlock() async {
