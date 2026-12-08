@@ -233,6 +233,9 @@ final class AppModel: ObservableObject {
   private var keepHistory: Set<UUID> = []
   /// Agent-Verlauf höchstens so oft je Cluster abrufen (nur im Vordergrund).
   static let eventFetchInterval: TimeInterval = 60
+  /// Überlappung beim Abruf ab dem jüngsten gespeicherten Agent-Wechsel (wie
+  /// das Replika-Fenster von `EventLog`).
+  static let eventFetchOverlap: TimeInterval = 120
 
   init(environment env: AppEnvironment) {
     self.env = env
@@ -891,20 +894,28 @@ final class AppModel: ObservableObject {
 
   /// Agent-Verlauf holen und zusammenführen: höchstens einmal je
   /// `eventFetchInterval` je Cluster, nur im Vordergrund, nie zwei zugleich.
-  /// Fehler bleiben still (nächster Versuch beim nächsten fälligen Puls).
+  /// Nur ab dem jüngsten gespeicherten Agent-Wechsel des Clusters minus
+  /// `eventFetchOverlap` (Überlappung gegen Uhrenabweichung und Replika-
+  /// Versatz; Duplikate fängt `merge` ab), ohne gespeicherten Wechsel der
+  /// ganze Verlauf. Fehler bleiben still (nächster Versuch beim nächsten
+  /// fälligen Puls).
   private func fetchAgentHistoryIfDue(_ id: UUID) {
     guard active, let source = env.eventSource, let r = record(id), !fetching.contains(id) else { return }
     let now = env.now()
     if let last = lastFetch[id], now >= last, now.timeIntervalSince(last) < Self.eventFetchInterval { return }
     lastFetch[id] = now
     fetching.insert(id)
-    let config = r.config, enrollment = enrollment, tokens = tokens
+    let config = r.config, enrollment = enrollment, tokens = tokens, log = env.eventLog
     Task { [weak self] in
       defer { self?.fetching.remove(id) }
+      // Steht das Leeren nach Neuinstallation noch aus, ist der Stand nicht maßgeblich.
+      let wipePending = self?.needsLogWipe ?? true
+      let newest = wipePending ? nil : await log.newestAgentChange(cluster: id)
+      let since = newest.map { $0.addingTimeInterval(-Self.eventFetchOverlap) }
       guard
         let device = try? await enrollment.identity(for: config),
         let token = try? await tokens.accessToken(issuer: config.issuer),
-        let history = try? await source(config, device).listEvents(since: nil, accessToken: token),
+        let history = try? await source(config, device).listEvents(since: since, accessToken: token),
         let self, self.record(id) != nil
       else { return }
       await self.logOp { [weak self] log in

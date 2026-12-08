@@ -17,6 +17,7 @@ enum EventText {
     case .connectionLost: return L10n.string("event.connectionLost", language: language)
     case .connectionRestored: return L10n.string("event.connectionRestored", language: language)
     case .agentHistoryStart: return L10n.string("event.agentHistoryStart", language: language)
+    case .historyGap: return L10n.string("event.historyGap", language: language)
     }
   }
 
@@ -55,6 +56,7 @@ enum EventText {
     case .connectionLost: "wifi.slash"
     case .connectionRestored: "wifi"
     case .colorChange, .agentHistoryStart: "clock"
+    case .historyGap: "clock.badge.exclamationmark"
     }
   }
 
@@ -95,7 +97,11 @@ struct EventDot: View {
   }
 
   private var label: String {
-    entry.kind == .colorChange ? L10n.string((entry.to ?? .grey).nameKey) : L10n.string("history.appEvent")
+    switch entry.kind {
+    case .colorChange: L10n.string((entry.to ?? .grey).nameKey)
+    case .historyGap: EventText.title(entry)
+    default: L10n.string("history.appEvent")
+    }
   }
 }
 

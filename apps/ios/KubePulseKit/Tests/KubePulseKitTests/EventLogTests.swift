@@ -160,6 +160,28 @@ private func event(
     #expect(store.saves.with { $0 } == 1)
   }
 
+  /// Abrufe jede Minute ohne Neues schreiben nicht jedes Mal (nur der Zeitpunkt
+  /// des letzten Zusammenführens ändert sich); die Lückenerkennung nutzt trotzdem
+  /// den genauen letzten Abruf.
+  @Test func periodicMergesWithoutNewsWriteRarelyButDetectGapsPrecisely() async throws {
+    let store = MemoryEventLogStore()
+    let log = makeLog(store)
+    let since = clock.now.addingTimeInterval(-3600)
+    try await log.merge(agent: [], clusterID: a, recordingSince: since)
+    for _ in 0..<9 {
+      clock.advance(60)
+      try await log.merge(agent: [], clusterID: a, recordingSince: since)
+    }
+    #expect(store.saves.with { $0 } == 1, "keine Schreibvorgänge nur für den Abrufzeitpunkt")
+    // Eine Replika startet 30 s nach dem letzten Abruf neu: Was ihr fehlt, ist
+    // schon abgerufen – keine Lücke.
+    clock.advance(30)
+    let restart = clock.now
+    clock.advance(30)
+    try await log.merge(agent: [], clusterID: a, recordingSince: restart)
+    #expect(!(await log.entries(cluster: a)).contains { $0.kind == .historyGap })
+  }
+
   @Test func sameAgentIDInTwoClustersStaysSeparate() async throws {
     let log = makeLog()
     let e = event("aaaa", at: clock.now, from: .green, to: .red)
@@ -324,6 +346,86 @@ private func event(
     // Ohne recording_since bleibt die Marke unverändert.
     try await log.merge(agent: [], clusterID: a, recordingSince: nil)
     #expect(await markers(a) == [early])
+  }
+
+  /// Alle Replikas neu gestartet (Speicher weg): Der Agent beginnt später als
+  /// der letzte Abruf, dazwischen fehlen Wechsel. Die App vermerkt die Lücke
+  /// und behauptet keinen vollständigen Verlauf ab dem alten Datum.
+  @Test func agentRestartAfterTheLastFetchMarksAGap() async throws {
+    let log = makeLog()
+    let day: TimeInterval = 86400
+    // Montag: Agent läuft seit Sonntag.
+    try await log.merge(agent: [], clusterID: a, recordingSince: clock.now.addingTimeInterval(-day))
+    // Donnerstag: Agent läuft erst seit Mittwoch.
+    clock.advance(3 * day)
+    let wednesday = clock.now.addingTimeInterval(-day)
+    try await log.merge(agent: [], clusterID: a, recordingSince: wednesday)
+
+    let entries = await log.entries(cluster: a)
+    #expect(entries.filter { $0.kind == .historyGap }.map(\.time) == [wednesday])
+    #expect(entries.filter { $0.kind == .agentHistoryStart }.map(\.time) == [wednesday])
+  }
+
+  /// Läuft der Agent länger als 7 Tage, bleibt die Marke (verborgen) gespeichert,
+  /// solange zuletzt innerhalb von 7 Tagen zusammengeführt: Ein Neustart danach
+  /// wird trotzdem als Lücke erkannt.
+  @Test func gapIsDetectedEvenWhenTheMarkerIsOlderThanSevenDays() async throws {
+    let log = makeLog()
+    let day: TimeInterval = 86400
+    try await log.merge(agent: [], clusterID: a, recordingSince: clock.now.addingTimeInterval(-6 * day))
+    for _ in 0..<3 {
+      clock.advance(day)
+      try await log.merge(agent: [], clusterID: a, recordingSince: nil)
+    }
+    #expect(await log.entries(cluster: a).isEmpty, "Marke älter als 7 Tage wird nicht angezeigt")
+    clock.advance(3600)
+    let restart = clock.now.addingTimeInterval(-600)
+    try await log.merge(agent: [], clusterID: a, recordingSince: restart)
+    let entries = await log.entries(cluster: a)
+    #expect(entries.filter { $0.kind == .historyGap }.map(\.time) == [restart])
+    #expect(entries.filter { $0.kind == .agentHistoryStart }.map(\.time) == [restart])
+  }
+
+  /// Replikas mit verschiedenem Beginn, beide vor dem letzten Abruf: keine Lücke.
+  @Test func alternatingReplicasStartedBeforeTheLastFetchMakeNoGap() async throws {
+    let log = makeLog()
+    let early = clock.now.addingTimeInterval(-3600)
+    let late = clock.now.addingTimeInterval(-1800)
+    for _ in 0..<3 {
+      try await log.merge(agent: [], clusterID: a, recordingSince: late)
+      clock.advance(60)
+      try await log.merge(agent: [], clusterID: a, recordingSince: early)
+      clock.advance(60)
+    }
+    let entries = await log.entries(cluster: a)
+    #expect(!entries.contains { $0.kind == .historyGap })
+    #expect(entries.filter { $0.kind == .agentHistoryStart }.map(\.time) == [early])
+  }
+
+  /// Die Reihenfolge der Pods kann je Replika wechseln: derselbe Wechsel.
+  @Test func replicasListingPodsInAnotherOrderMatch() async throws {
+    let log = makeLog()
+    let t = clock.now.addingTimeInterval(-600)
+    let replicaA = event("aaaa", at: t, from: .green, to: .yellow, pods: [("ns", "web", 3), ("ns", "api", 1)])
+    let replicaB = event("bbbb", at: t.addingTimeInterval(5), from: .green, to: .yellow, pods: [("ns", "api", 1), ("ns", "web", 3)])
+    try await log.merge(agent: [replicaA], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [replicaB], clusterID: a, recordingSince: nil)
+    #expect(await log.entries(cluster: a).map(\.id) == ["aaaa"])
+  }
+
+  /// Für den Abruf ab: jüngster gespeicherter Agent-Wechsel des Clusters.
+  @Test func newestAgentChangeTimeIsPerCluster() async throws {
+    let log = makeLog()
+    #expect(await log.newestAgentChange(cluster: a) == nil)
+    let t = clock.now.addingTimeInterval(-600)
+    try await log.merge(
+      agent: [
+        event("aaaa", at: t, from: .green, to: .yellow),
+        event("bbbb", at: t.addingTimeInterval(-300), from: .yellow, to: .green),
+      ], clusterID: a, recordingSince: clock.now.addingTimeInterval(-3600))
+    try await log.merge(agent: [event("cccc", at: t.addingTimeInterval(60), from: .green, to: .red)], clusterID: b, recordingSince: nil)
+    try await log.record(.connectionLost, clusterID: a)
+    #expect(await log.newestAgentChange(cluster: a) == t)
   }
 
   @Test func reasonsAreBuiltLikeTheCLIAndStripped() async throws {

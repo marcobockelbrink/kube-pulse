@@ -245,8 +245,9 @@ public nonisolated struct Kubepulse_V1_PulseEvent: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// Hex SHA-256 over time, colors and reasons, first 32 characters; equal
-  /// content gives the same id, so clients can merge replicas without duplicates.
+  /// Hex SHA-256 over time, colors and reasons, first 32 characters. Stable
+  /// per replica (the same entry keeps its id); replicas hash their own pulse
+  /// time, so clients merge across replicas by content, not by id.
   public var id: String = String()
 
   /// Timestamp of the pulse that showed the new color.

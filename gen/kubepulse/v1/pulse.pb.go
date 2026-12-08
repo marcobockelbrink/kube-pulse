@@ -535,8 +535,9 @@ func (x *ListEventsResponse) GetRecordingSince() *timestamppb.Timestamp {
 // PulseEvent is a change of the traffic light seen by one agent replica.
 type PulseEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Hex SHA-256 over time, colors and reasons, first 32 characters; equal
-	// content gives the same id, so clients can merge replicas without duplicates.
+	// Hex SHA-256 over time, colors and reasons, first 32 characters. Stable
+	// per replica (the same entry keeps its id); replicas hash their own pulse
+	// time, so clients merge across replicas by content, not by id.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Timestamp of the pulse that showed the new color.
 	Time *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`

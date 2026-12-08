@@ -324,10 +324,13 @@ final class MemoryEventLogStore: EventLogStore, @unchecked Sendable {
 final class FakeHistory: EventHistorySource, @unchecked Sendable {
   private let lock = NSLock()
   private var n = 0
+  private var since: [Date?] = []
   var calls: Int { lock.lock(); defer { lock.unlock() }; return n }
-  private func bump() { lock.lock(); n += 1; lock.unlock() }
+  /// `since` je Abruf, in Reihenfolge.
+  var sinces: [Date?] { lock.lock(); defer { lock.unlock() }; return since }
+  private func bump(_ s: Date?) { lock.lock(); n += 1; since.append(s); lock.unlock() }
   func listEvents(since: Date?, accessToken: String) async throws -> AgentHistory {
-    bump()
+    bump(since)
     var e = Kubepulse_V1_PulseEvent()
     e.id = "abc123"
     e.time = .init(date: Date().addingTimeInterval(-120))
@@ -1227,6 +1230,38 @@ final class AppModelTests: XCTestCase {
     let lost = LogEntry(id: "u1", clusterID: UUID(), time: Date(), kind: .connectionLost)
     XCTAssertEqual(EventText.title(lost, language: "de"), "Verbindung verloren")
     XCTAssertEqual(EventText.title(lost, language: "en"), "Connection lost")
+  }
+
+  /// Lücke im Agent-Verlauf: eigener Text (de/en), graues Symbol, VoiceOver liest den Text.
+  func testHistoryGapTextsAndSymbol() {
+    let gap = LogEntry(id: "g1", clusterID: UUID(), time: Date(), kind: .historyGap)
+    XCTAssertEqual(EventText.title(gap, language: "de"), "Lücke im Agent-Verlauf (Agent neu gestartet)")
+    XCTAssertEqual(EventText.title(gap, language: "en"), "Gap in agent history (agent restarted)")
+    XCTAssertEqual(EventText.spokenTitle(gap, language: "en"), "Gap in agent history (agent restarted)")
+    XCTAssertEqual(EventText.symbol(.historyGap), "clock.badge.exclamationmark")
+  }
+
+  /// Zweiter Abruf nur ab dem jüngsten gespeicherten Wechsel (minus 120 s Überlappung).
+  func testSecondAgentHistoryFetchAsksOnlyForNewerEvents() async throws {
+    let clock = Clock(Date())
+    let agent = ScriptedAgent([:])
+    let history = FakeHistory()
+    let model = makeModel(now: { clock.now }, source: { c, _ in agent.source(for: c.name) }, history: history)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    var ok = await waitUntil { history.calls == 1 }
+    XCTAssertTrue(ok, "Abruf beim Verbinden")
+    await model.flushEventLog()
+    ok = await waitUntil { self.kinds(model, id).contains(.colorChange) }
+    XCTAssertTrue(ok, "Agent-Wechsel übernommen")
+    let newest = try XCTUnwrap(model.events(for: id).first { $0.kind == .colorChange }?.time)
+
+    clock.advance(61)
+    agent.push("Produktion")
+    ok = await waitUntil { history.calls == 2 }
+    XCTAssertTrue(ok, "nach einer Minute erneut")
+    XCTAssertEqual(history.sinces.first ?? Date(), nil, "erster Abruf: ganzer Verlauf")
+    XCTAssertEqual(history.sinces.last ?? nil, newest.addingTimeInterval(-120))
   }
 
   /// Widerrufene Refresh-Tokens in Reihenfolge.

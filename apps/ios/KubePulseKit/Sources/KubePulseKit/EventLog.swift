@@ -17,6 +17,10 @@ public struct LogEntry: Codable, Sendable, Identifiable, Equatable {
     case loginRequired, notAuthorized, connectionLost, connectionRestored
     /// Ab hier ist der Agent-Verlauf dieses Clusters vollständig (`recording_since`).
     case agentHistoryStart
+    /// Lücke im Agent-Verlauf: Der Agent zeichnet erst seit einem Zeitpunkt nach
+    /// dem letzten Abruf auf (alle Replikas neu gestartet), dazwischen fehlen
+    /// Wechsel. Erzeugt die App beim Zusammenführen, Zeit = `recording_since`.
+    case historyGap
 
     /// Vom Agenten stammende Arten; alle anderen erzeugt die App.
     var isAgent: Bool { self == .colorChange || self == .agentHistoryStart }
@@ -34,9 +38,14 @@ public struct LogEntry: Codable, Sendable, Identifiable, Equatable {
   /// (crashend, enthält immer `/`), `+N` (weitere crashende Pods). Steuer- und
   /// Formatzeichen entfernt.
   public var reasons: [String]
+  /// Nur bei `.agentHistoryStart`: letztes erfolgreiches Zusammenführen
+  /// (Geräteuhr, ohne andere Änderung höchstens alle 10 min gespeichert).
+  /// Fehlt bei älteren gespeicherten Marken.
+  public var mergedAt: Date?
 
   public init(
-    id: String, clusterID: UUID, time: Date, kind: Kind, from: Light? = nil, to: Light? = nil, reasons: [String] = []
+    id: String, clusterID: UUID, time: Date, kind: Kind, from: Light? = nil, to: Light? = nil, reasons: [String] = [],
+    mergedAt: Date? = nil
   ) {
     self.id = id
     self.clusterID = clusterID
@@ -45,6 +54,7 @@ public struct LogEntry: Codable, Sendable, Identifiable, Equatable {
     self.from = from
     self.to = to
     self.reasons = reasons
+    self.mergedAt = mergedAt
   }
 }
 
@@ -78,6 +88,9 @@ public actor EventLog {
   static let replicaWindow: TimeInterval = 120
   /// Agent-Zeiten weiter als das in der Zukunft werden verworfen (Uhrenabweichung).
   static let maxFutureSkew: TimeInterval = 300
+  /// `mergedAt` der Marke wird ohne andere Änderung höchstens so oft gespeichert
+  /// (sonst schriebe jeder Abruf die Datei); genau gilt der Wert im Speicher.
+  static let mergedAtSaveInterval: TimeInterval = 600
 
   private let store: any EventLogStore
   private let now: @Sendable () -> Date
@@ -87,6 +100,9 @@ public actor EventLog {
   private var cache: [LogEntry]?
   /// Stand im Speicher ist noch nicht gespeichert (letztes Speichern schlug fehl).
   private var dirty = false
+  /// Letztes erfolgreiches Zusammenführen je Cluster in dieser Sitzung (genauer
+  /// als das gespeicherte `mergedAt`, das nur alle 10 min nachgezogen wird).
+  private var lastMerge: [UUID: Date] = [:]
 
   public init(
     store: any EventLogStore, now: @escaping @Sendable () -> Date = { Date() },
@@ -111,9 +127,9 @@ public actor EventLog {
   /// letzte App-Ereignis dieses Clusters von derselben Art, passiert nichts
   /// (zweimal `.connectionLost` = ein Eintrag). Agent-Arten werden ignoriert.
   public func record(_ kind: LogEntry.Kind, clusterID: UUID) throws {
-    guard !kind.isAgent else { return }
+    guard !kind.isAgent, kind != .historyGap else { return }
     var all = try loaded()
-    let lastApp = all.first { $0.clusterID == clusterID && !$0.kind.isAgent }
+    let lastApp = all.first { $0.clusterID == clusterID && !$0.kind.isAgent && $0.kind != .historyGap }
     if lastApp?.kind == kind { return }
     all.append(LogEntry(id: UUID().uuidString, clusterID: clusterID, time: now(), kind: kind))
     try commit(all)
@@ -127,9 +143,16 @@ public actor EventLog {
   /// - Start-Einträge des Agenten (`from` unbekannt) werden nicht übernommen.
   /// - Ungültige IDs, fehlende Zeit oder Zeit > 5 min in der Zukunft: verworfen.
   /// - `recordingSince` setzt die Marke „Verlauf vollständig ab“; es bleibt die
-  ///   früheste gesehene (springt nicht zwischen Replikas). `nil`, mehr als
-  ///   5 min in der Zukunft oder älter als `maxAge`: Marke unverändert. Die Marke kann fehlen (noch nie geliefert oder älter als
-  ///   `maxAge` und weggekappt).
+  ///   früheste gesehene (springt nicht zwischen Replikas). Ausnahme: Liegt
+  ///   `recordingSince` mehr als 120 s nach dem letzten erfolgreichen
+  ///   Zusammenführen (im Speicher, sonst `mergedAt` der Marke, das ohne andere
+  ///   Änderung nur alle 10 min gespeichert wird), wurden alle Replikas neu
+  ///   gestartet und Wechsel dazwischen fehlen: Eintrag `.historyGap` bei
+  ///   `recordingSince`, die Marke rückt dorthin vor. Die 120 s fangen kleine
+  ///   Uhrenabweichungen zwischen Agent und Gerät ab. `nil`, mehr als 5 min in
+  ///   der Zukunft oder älter als `maxAge`: Marke unverändert (nur `mergedAt`
+  ///   neu). Die Marke kann fehlen (noch nie geliefert oder `mergedAt` älter
+  ///   als `maxAge` und weggekappt).
   /// - Ändert sich nichts, wird nicht geschrieben.
   public func merge(agent events: [Kubepulse_V1_PulseEvent], clusterID: UUID, recordingSince: Date?) throws {
     var all = try loaded()
@@ -148,14 +171,32 @@ public actor EventLog {
       }
       all.append(entry)
     }
-    let oldest = now().addingTimeInterval(-maxAge)
+    let mergedAt = now()
+    let oldest = mergedAt.addingTimeInterval(-maxAge)
+    let marker = all.firstIndex { $0.clusterID == clusterID && $0.kind == .agentHistoryStart }
     if let recordingSince, recordingSince <= latest, recordingSince >= oldest {
-      let marker = all.firstIndex { $0.clusterID == clusterID && $0.kind == .agentHistoryStart }
       if let marker {
-        if recordingSince < all[marker].time { all[marker].time = recordingSince }
+        let stored = all[marker].mergedAt
+        let last = [stored, lastMerge[clusterID]].compactMap { $0 }.max()
+        if let last, recordingSince > last.addingTimeInterval(Self.replicaWindow) {
+          all.append(LogEntry(id: UUID().uuidString, clusterID: clusterID, time: recordingSince, kind: .historyGap))
+          all[marker].time = recordingSince
+        } else if recordingSince < all[marker].time {
+          all[marker].time = recordingSince
+        }
       } else {
-        all.append(LogEntry(id: Self.historyStartID, clusterID: clusterID, time: recordingSince, kind: .agentHistoryStart))
+        all.append(
+          LogEntry(
+            id: Self.historyStartID, clusterID: clusterID, time: recordingSince, kind: .agentHistoryStart,
+            mergedAt: mergedAt))
       }
+    }
+    lastMerge[clusterID] = mergedAt
+    // Gespeichertes `mergedAt` nachziehen, wenn ohnehin geschrieben wird oder es
+    // veraltet ist; sonst bliebe jeder Abruf ein Schreibvorgang.
+    if let i = all.firstIndex(where: { $0.clusterID == clusterID && $0.kind == .agentHistoryStart }) {
+      let stale = all[i].mergedAt.map { mergedAt.timeIntervalSince($0) >= Self.mergedAtSaveInterval } ?? true
+      if stale || bounded(all) != cache { all[i].mergedAt = mergedAt }
     }
     try commit(all)
   }
@@ -175,8 +216,9 @@ public actor EventLog {
     }
   }
 
-  /// Gründe ohne Zähler: `ns/pod (N×)` → `ns/pod`, `+N` entfällt. Replikas, die
-  /// Sekunden versetzt messen, sehen sonst andere Restart-Zahlen.
+  /// Gründe ohne Zähler und sortiert: `ns/pod (N×)` → `ns/pod`, `+N` entfällt.
+  /// Replikas, die Sekunden versetzt messen, sehen sonst andere Restart-Zahlen
+  /// oder liefern die Pods in anderer Reihenfolge.
   static func reasonKey(_ reasons: [String]) -> [String] {
     reasons.compactMap { r in
       if r.hasPrefix("+") { return nil }
@@ -184,13 +226,20 @@ public actor EventLog {
         return String(r[..<open.lowerBound])
       }
       return r
-    }
+    }.sorted()
+  }
+
+  /// Zeit des jüngsten gespeicherten Agent-Farbwechsels des Clusters (für
+  /// den Abruf ab); `nil`, wenn keiner da oder die Ablage nicht lesbar ist.
+  public func newestAgentChange(cluster: UUID) -> Date? {
+    ((try? loaded()) ?? []).first { $0.clusterID == cluster && $0.kind == .colorChange }?.time
   }
 
   /// Löscht alle Einträge des Clusters (beim Entfernen des Clusters).
   public func removeCluster(_ clusterID: UUID) throws {
     var all = try loaded()
     all.removeAll { $0.clusterID == clusterID }
+    lastMerge[clusterID] = nil
     try commit(all)
   }
 
@@ -198,6 +247,7 @@ public actor EventLog {
   /// auch wenn die Ablage nicht lesbar war.
   public func wipe() throws {
     cache = []
+    lastMerge = [:]
     dirty = true
     try store.save([])
     dirty = false
@@ -236,14 +286,17 @@ public actor EventLog {
 
   private func bounded(_ entries: [LogEntry]) -> [LogEntry] {
     let cutoff = now().addingTimeInterval(-maxAge)
-    let sorted = entries.filter { $0.time >= cutoff }.sorted {
+    let sorted = entries.filter { $0.time >= cutoff || ($0.kind == .agentHistoryStart && ($0.mergedAt ?? $0.time) >= cutoff) }.sorted {
       $0.time != $1.time ? $0.time > $1.time : $0.id > $1.id
     }
     // Neueste zuerst: je Cluster und Gruppe die ersten behalten.
     var agent: [UUID: Int] = [:], app: [UUID: Int] = [:]
     return sorted.filter { e in
       switch e.kind {
-      case .agentHistoryStart: return true  // höchstens eine je Cluster
+      // Höchstens eine je Cluster; bleibt, solange zuletzt innerhalb von
+      // `maxAge` zusammengeführt (sonst ginge die Lückenerkennung verloren).
+      // Angezeigt wird sie nur mit `time` innerhalb von `maxAge` (`entries`).
+      case .agentHistoryStart: return (e.mergedAt ?? e.time) >= cutoff
       case .colorChange:
         agent[e.clusterID, default: 0] += 1
         return agent[e.clusterID]! <= maxAgentEntries

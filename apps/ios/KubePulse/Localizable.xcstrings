@@ -1817,6 +1817,23 @@
         }
       }
     },
+    "event.historyGap": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lücke im Agent-Verlauf (Agent neu gestartet)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gap in agent history (agent restarted)"
+          }
+        }
+      }
+    },
     "history.agentSince %@": {
       "extractionState": "manual",
       "localizations": {
