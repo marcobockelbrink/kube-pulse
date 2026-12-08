@@ -1,0 +1,267 @@
+import Foundation
+import Testing
+@testable import KubePulseKit
+
+/// Ablage im Speicher; zählt Speichervorgänge, kann Fehler werfen.
+final class MemoryEventLogStore: EventLogStore, Sendable {
+  let stored: Locked<[LogEntry]>
+  let saves = Locked(0)
+  let failLoad: Bool
+  init(_ entries: [LogEntry] = [], failLoad: Bool = false) {
+    stored = Locked(entries)
+    self.failLoad = failLoad
+  }
+  func load() throws -> [LogEntry] {
+    if failLoad { throw CocoaError(.fileReadCorruptFile) }
+    return stored.with { $0 }
+  }
+  func save(_ entries: [LogEntry]) throws {
+    stored.with { $0 = entries }
+    saves.with { $0 += 1 }
+  }
+}
+
+private func event(
+  _ id: String, at time: Date, from: Kubepulse_V1_Status, to: Kubepulse_V1_Status,
+  nodes: [String] = [], pods: [(String, String, Int32)] = [], crashing: Int32? = nil
+) -> Kubepulse_V1_PulseEvent {
+  var e = Kubepulse_V1_PulseEvent()
+  e.id = id
+  e.time = .init(date: time)
+  e.from = from
+  e.to = to
+  e.notReadyNodes = nodes.map { var n = Kubepulse_V1_NotReadyNode(); n.name = $0; return n }
+  e.crashingPods = pods.map {
+    var c = Kubepulse_V1_CrashingPod()
+    c.namespace = $0.0
+    c.name = $0.1
+    c.restarts = $0.2
+    return c
+  }
+  e.podsCrashing = crashing ?? Int32(pods.count)
+  return e
+}
+
+@Suite struct EventLogTests {
+  let clock = TestClock()
+  let a = UUID()
+  let b = UUID()
+
+  private func makeLog(_ store: MemoryEventLogStore = MemoryEventLogStore(), maxEntries: Int = 500) -> EventLog {
+    EventLog(store: store, now: clock.closure, maxEntries: maxEntries)
+  }
+
+  @Test func mergingTwoReplicaResponsesHasNoDuplicates() async throws {
+    let log = makeLog()
+    let t = clock.now
+    let shared = event("aaaa", at: t.addingTimeInterval(-600), from: .green, to: .yellow, pods: [("ns", "web", 3)])
+    let onlyA = event("bbbb", at: t.addingTimeInterval(-300), from: .yellow, to: .green)
+    let onlyB = event("cccc", at: t.addingTimeInterval(-900), from: .unspecified, to: .green)
+    try await log.merge(agent: [onlyA, shared], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [shared, onlyB], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [shared, onlyA], clusterID: a, recordingSince: nil)
+
+    let entries = await log.entries(cluster: a)
+    #expect(entries.count == 3)
+    #expect(Set(entries.map(\.id)).count == 3)
+    let start = try #require(entries.last)
+    #expect(start.kind == .colorChange)
+    #expect(start.from == nil)
+    #expect(start.to == .green)
+  }
+
+  @Test func sameAgentIDInTwoClustersStaysSeparate() async throws {
+    let log = makeLog()
+    let e = event("aaaa", at: clock.now, from: .green, to: .red)
+    try await log.merge(agent: [e], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [e], clusterID: b, recordingSince: nil)
+    #expect(await log.entries(cluster: nil).count == 2)
+    #expect(await log.entries(cluster: a).count == 1)
+  }
+
+  @Test func capsAt500EntriesKeepingNewest() async throws {
+    let log = makeLog()
+    let events = (0..<600).map { i in
+      event(String(format: "%04x", i), at: clock.now.addingTimeInterval(-Double(i)), from: .green, to: .yellow)
+    }
+    try await log.merge(agent: Array(events[0..<200]), clusterID: a, recordingSince: nil)
+    try await log.merge(agent: Array(events[200..<400]), clusterID: a, recordingSince: nil)
+    try await log.merge(agent: Array(events[400..<600]), clusterID: a, recordingSince: nil)
+    let entries = await log.entries(cluster: nil)
+    #expect(entries.count == 500)
+    #expect(entries.first?.time == clock.now)
+    #expect(entries.last?.time == clock.now.addingTimeInterval(-499))
+  }
+
+  @Test func mergeTakesAtMost200EventsPerResponse() async throws {
+    let log = makeLog()
+    let events = (0..<250).map { i in
+      event(String(format: "%04x", i), at: clock.now.addingTimeInterval(-Double(i)), from: .green, to: .yellow)
+    }
+    try await log.merge(agent: events, clusterID: a, recordingSince: nil)
+    #expect(await log.entries(cluster: a).count == 200)
+  }
+
+  @Test func dropsEntriesOlderThanSevenDays() async throws {
+    let log = makeLog()
+    let day: TimeInterval = 86400
+    try await log.merge(
+      agent: [
+        event("0001", at: clock.now.addingTimeInterval(-6 * day), from: .green, to: .red),
+        event("0002", at: clock.now.addingTimeInterval(-8 * day), from: .red, to: .green),
+      ], clusterID: a, recordingSince: nil)
+    #expect(await log.entries(cluster: a).map(\.time) == [clock.now.addingTimeInterval(-6 * day)])
+
+    clock.advance(2 * day)
+    try await log.record(.connectionLost, clusterID: a)
+    #expect(await log.entries(cluster: a).map(\.kind) == [.connectionLost])
+  }
+
+  @Test func removeClusterDeletesOnlyItsEntries() async throws {
+    let store = MemoryEventLogStore()
+    let log = makeLog(store)
+    try await log.record(.clusterAdded, clusterID: a)
+    try await log.record(.clusterAdded, clusterID: b)
+    try await log.merge(agent: [event("aaaa", at: clock.now, from: .green, to: .red)], clusterID: a, recordingSince: clock.now)
+    try await log.removeCluster(a)
+    #expect(await log.entries(cluster: a).isEmpty)
+    #expect(await log.entries(cluster: nil).map(\.clusterID) == [b])
+    #expect(store.stored.with { $0 }.map(\.clusterID) == [b])
+  }
+
+  @Test func repeatedAppStateIsRecordedOnce() async throws {
+    let log = makeLog()
+    try await log.record(.connectionLost, clusterID: a)
+    clock.advance(10)
+    try await log.record(.connectionLost, clusterID: a)
+    // Ein Agent-Farbwechsel dazwischen ist kein App-Zustandswechsel.
+    try await log.merge(agent: [event("aaaa", at: clock.now, from: .green, to: .red)], clusterID: a, recordingSince: nil)
+    clock.advance(10)
+    try await log.record(.connectionLost, clusterID: a)
+    // Anderer Cluster zählt eigenständig.
+    try await log.record(.connectionLost, clusterID: b)
+    clock.advance(10)
+    try await log.record(.connectionRestored, clusterID: a)
+    clock.advance(10)
+    try await log.record(.connectionLost, clusterID: a)
+
+    #expect(await log.entries(cluster: a).map(\.kind) == [.connectionLost, .connectionRestored, .colorChange, .connectionLost])
+    #expect(await log.entries(cluster: b).map(\.kind) == [.connectionLost])
+  }
+
+  @Test func recordIgnoresAgentKinds() async throws {
+    let log = makeLog()
+    try await log.record(.colorChange, clusterID: a)
+    try await log.record(.agentHistoryStart, clusterID: a)
+    #expect(await log.entries(cluster: a).isEmpty)
+  }
+
+  @Test func appEventsUseLocalTimeAndUUIDIDs() async throws {
+    let log = makeLog()
+    try await log.record(.deviceEnrolled, clusterID: a)
+    let e = try #require(await log.entries(cluster: a).first)
+    #expect(e.time == clock.now)
+    #expect(UUID(uuidString: e.id) != nil)
+    #expect(e.from == nil && e.to == nil && e.reasons.isEmpty)
+  }
+
+  @Test func entriesAreSortedNewestFirstAcrossSources() async throws {
+    let log = makeLog()
+    try await log.record(.clusterAdded, clusterID: a)  // jetzt
+    clock.advance(100)
+    try await log.record(.loginRequired, clusterID: b)  // jetzt + 100
+    try await log.merge(
+      agent: [
+        event("0001", at: clock.now.addingTimeInterval(-50), from: .green, to: .yellow),
+        event("0002", at: clock.now.addingTimeInterval(-150), from: .unspecified, to: .green),
+      ], clusterID: a, recordingSince: nil)
+    let times = await log.entries(cluster: nil).map(\.time)
+    #expect(times == times.sorted(by: >))
+    #expect(await log.entries(cluster: nil).map(\.kind) == [.loginRequired, .colorChange, .clusterAdded, .colorChange])
+  }
+
+  @Test func recordingSinceBecomesOneHistoryStartMarkerPerCluster() async throws {
+    let log = makeLog()
+    let first = clock.now.addingTimeInterval(-3600)
+    let second = clock.now.addingTimeInterval(-1800)
+    try await log.merge(agent: [], clusterID: a, recordingSince: first)
+    try await log.merge(agent: [], clusterID: b, recordingSince: first)
+    try await log.merge(agent: [], clusterID: a, recordingSince: second)
+
+    let markers = await log.entries(cluster: a).filter { $0.kind == .agentHistoryStart }
+    #expect(markers.map(\.time) == [second])
+    #expect(await log.entries(cluster: b).filter { $0.kind == .agentHistoryStart }.map(\.time) == [first])
+
+    // Ohne recording_since bleibt die Marke unverändert.
+    try await log.merge(agent: [], clusterID: a, recordingSince: nil)
+    #expect(await log.entries(cluster: a).filter { $0.kind == .agentHistoryStart }.map(\.time) == [second])
+  }
+
+  @Test func reasonsAreBuiltLikeTheCLIAndStripped() async throws {
+    let log = makeLog()
+    let e = event(
+      "aaaa", at: clock.now, from: .green, to: .red,
+      nodes: ["node-1", "no\u{1B}[2Jde-2\n"], pods: [("kube\u{7}-system", "dns\u{202E}", 4)], crashing: 7)
+    try await log.merge(agent: [e], clusterID: a, recordingSince: nil)
+    let entry = try #require(await log.entries(cluster: a).first)
+    #expect(entry.from == .green)
+    #expect(entry.to == .red)
+    #expect(entry.reasons == ["node-1", "no[2Jde-2", "kube-system/dns (4×)", "+6"])
+  }
+
+  @Test func invalidAgentEventsAreSkipped() async throws {
+    let log = makeLog()
+    let empty = event("", at: clock.now, from: .green, to: .red)
+    let tooLong = event(String(repeating: "a", count: 65), at: clock.now, from: .green, to: .red)
+    let notHex = event("zz\u{1B}", at: clock.now, from: .green, to: .red)
+    try await log.merge(agent: [empty, tooLong, notHex], clusterID: a, recordingSince: nil)
+    #expect(await log.entries(cluster: a).isEmpty)
+  }
+
+  @Test func wipeClearsEverythingAndPersists() async throws {
+    let store = MemoryEventLogStore()
+    let log = makeLog(store)
+    try await log.record(.clusterAdded, clusterID: a)
+    try await log.wipe()
+    #expect(await log.entries(cluster: nil).isEmpty)
+    #expect(store.stored.with { $0 }.isEmpty)
+  }
+
+  @Test func loadsPersistedEntriesAndPrunesThem() async throws {
+    let old = LogEntry(
+      id: UUID().uuidString, clusterID: a, time: clock.now.addingTimeInterval(-8 * 86400), kind: .clusterAdded,
+      from: nil, to: nil, reasons: [])
+    let fresh = LogEntry(
+      id: UUID().uuidString, clusterID: a, time: clock.now.addingTimeInterval(-60), kind: .connectionLost,
+      from: nil, to: nil, reasons: [])
+    let log = makeLog(MemoryEventLogStore([old, fresh]))
+    #expect(await log.entries(cluster: a).map(\.id) == [fresh.id])
+    // Zustand nach dem Laden zählt für die Wiederholungs-Unterdrückung.
+    try await log.record(.connectionLost, clusterID: a)
+    #expect(await log.entries(cluster: a).count == 1)
+  }
+
+  @Test func unreadableStoreStartsEmpty() async throws {
+    let log = makeLog(MemoryEventLogStore(failLoad: true))
+    #expect(await log.entries(cluster: nil).isEmpty)
+    try await log.record(.clusterAdded, clusterID: a)
+    #expect(await log.entries(cluster: nil).count == 1)
+  }
+
+  @Test func fileStoreRoundTripsWithProtectionAndNoBackup() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = FileEventLogStore(url: dir.appendingPathComponent("events.json"))
+    #expect(try store.load().isEmpty)
+    let entry = LogEntry(
+      id: "x", clusterID: a, time: Date(timeIntervalSince1970: 1_800_000_000), kind: .colorChange,
+      from: .green, to: .red, reasons: ["ns/pod (2×)"])
+    try store.save([entry])
+    let loaded = try store.load()
+    #expect(loaded.count == 1)
+    #expect(loaded.first?.reasons == ["ns/pod (2×)"])
+    #expect(loaded.first?.to == .red)
+    let values = try store.url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    #expect(values.isExcludedFromBackup == true)
+  }
+}

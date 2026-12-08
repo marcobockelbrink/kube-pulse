@@ -77,6 +77,24 @@ public protocol PulseSource: Sendable {
   func watch(accessToken: @escaping @Sendable () async throws -> String) -> AsyncThrowingStream<Kubepulse_V1_Pulse, any Error>
 }
 
+/// Verlauf einer Agent-Replika (Antwort von `ListEvents`).
+public struct AgentHistory: Sendable {
+  /// Neueste zuerst, höchstens `AgentConnection.maxEvents`.
+  public var events: [Kubepulse_V1_PulseEvent]
+  /// Ab hier ist der Verlauf dieser Replika vollständig; `nil`, wenn nicht gesetzt.
+  public var recordingSince: Date?
+
+  public init(events: [Kubepulse_V1_PulseEvent], recordingSince: Date?) {
+    self.events = events
+    self.recordingSince = recordingSince
+  }
+}
+
+/// Quelle für den Agent-Verlauf (in der App `AgentConnection`, in Tests ersetzbar).
+public protocol EventHistorySource: Sendable {
+  func listEvents(since: Date?, accessToken: String) async throws -> AgentHistory
+}
+
 /// gRPC-Verbindung zum kube-pulse-Agenten über Network.framework.
 ///
 /// Sicherheit: Vertrauensanker ist **nur** `config.serverCADER` (keine
@@ -84,12 +102,16 @@ public protocol PulseSource: Sendable {
 /// aus `addr` bzw. `enrollAddr`; TLS 1.3 Pflicht; das Token geht je Aufruf als
 /// `authorization: Bearer …` mit. Mit `identity` meldet sich das Gerät per
 /// Client-Zertifikat an (mTLS, PulseService); ohne nur TLS (EnrollService).
-public struct AgentConnection: PulseSource, DeviceEnroller, Sendable {
+public struct AgentConnection: PulseSource, EventHistorySource, DeviceEnroller, Sendable {
   public let config: ClusterConfig
   private let identity: DeviceIdentity?
 
   /// Zeitlimit für EnrollDevice.
   static let enrollTimeout: Duration = .seconds(30)
+  /// Zeitlimit für ListEvents.
+  static let listEventsTimeout: Duration = .seconds(30)
+  /// Höchstens so viele Einträge übernimmt die App je Antwort (wie der Ringpuffer des Agenten).
+  public static let maxEvents = 200
 
   public init(config: ClusterConfig, device: DeviceIdentity?) {
     self.config = config
@@ -121,6 +143,26 @@ public struct AgentConnection: PulseSource, DeviceEnroller, Sendable {
       throw AgentConnectionError.invalidResponse
     }
     return (response.certificateChainDer, response.notAfter.date)
+  }
+
+  /// Holt den Farbwechsel-Verlauf einer Agent-Replika (ein unärer Aufruf über
+  /// denselben Weg wie `watch`: nur Server-CA als Anker, TLS 1.3, mTLS mit dem
+  /// Gerätezertifikat, Token als Bearer). Kappt die Antwort auf `maxEvents`.
+  public func listEvents(since: Date?, accessToken: String) async throws -> AgentHistory {
+    let transport = try Self.makeTransport(
+      endpoint: try AgentEndpoint(config.addr), serverCA: config.serverCADER, identity: identity)
+    var request = Kubepulse_V1_ListEventsRequest()
+    if let since { request.since = .init(date: since) }
+    var options = CallOptions.defaults
+    options.waitForReady = false
+    options.timeout = Self.listEventsTimeout
+    let response = try await withGRPCClient(transport: transport) { client in
+      try await Kubepulse_V1_PulseService.Client(wrapping: client).listEvents(
+        request, metadata: Self.bearer(accessToken), options: options)
+    }
+    return AgentHistory(
+      events: Array(response.events.prefix(Self.maxEvents)),
+      recordingSince: response.hasRecordingSince ? response.recordingSince.date : nil)
   }
 
   /// Ein Watch-Aufruf: holt das Token, baut die Verbindung auf und liefert die
