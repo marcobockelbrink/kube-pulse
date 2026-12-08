@@ -29,7 +29,7 @@ targets:
     info:
       path: KubePulse/Info.plist
       properties:
-        CFBundleDisplayName: kube-pulse
+        CFBundleDisplayName: Kube Puls
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
