@@ -100,7 +100,11 @@ Testfälle wie die CLI) und zeigt dann eine **Bestätigung** mit allen Werten un
 dem SHA-256-Fingerabdruck der Server-CA. Den Fingerabdruck vergleichen, z. B. mit
 `openssl x509 -in server-ca.pem -outform der | shasum -a 256`. Erst „Weiter zur
 Anmeldung“ speichert etwas oder nimmt Kontakt auf; dann folgen die Anmeldung im
-Browser und die automatische Geräte-Registrierung.
+Browser und die automatische Geräte-Registrierung. Eine Karte zeigt dabei die
+Schritte: „Anmelden …“ → „Angemeldet“ → „Gerät wird registriert …“ → „Fertig“;
+VoiceOver sagt jeden Wechsel an. Scheitert ein Schritt, steht dort eine
+verständliche Meldung mit „Erneut versuchen“ und „Abbrechen“. „Neu anmelden“ im
+Detail zeigt dieselben Schritte.
 
 Die Bestätigung **warnt** deutlich, wenn
 
@@ -367,7 +371,10 @@ cases as the CLI) and then shows a **confirmation** with all values and the
 SHA-256 fingerprint of the server CA. Compare the fingerprint, e.g. with
 `openssl x509 -in server-ca.pem -outform der | shasum -a 256`. Only "Continue to
 sign-in" stores anything or makes contact; then the browser sign-in and the
-automatic device enrollment follow.
+automatic device enrollment follow. A card shows the steps: "Signing in…" →
+"Signed in" → "Registering device…" → "Done"; VoiceOver announces each change.
+If a step fails, the card shows a clear message with "Try again" and "Cancel".
+"Sign in again" in the detail view shows the same steps.
 
 The confirmation shows a clear **warning** if
 

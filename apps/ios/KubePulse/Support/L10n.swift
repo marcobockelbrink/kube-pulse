@@ -32,12 +32,12 @@ enum L10n {
   }
 
   /// „3 min“, „2 h“ … (Dauer ohne „vor“).
-  static func duration(since date: Date, now: Date) -> String {
+  static func duration(since date: Date, now: Date, language: String? = nil) -> String {
     let s = max(0, Int(now.timeIntervalSince(date)))
-    if s < 60 { return format("duration.seconds %lld", s) }
-    if s < 3600 { return format("duration.minutes %lld", s / 60) }
-    if s < 86_400 { return format("duration.hours %lld", s / 3600) }
-    return format("duration.days %lld", s / 86_400)
+    if s < 60 { return format("duration.seconds %lld", s, language: language) }
+    if s < 3600 { return format("duration.minutes %lld", s / 60, language: language) }
+    if s < 86_400 { return format("duration.hours %lld", s / 3600, language: language) }
+    return format("duration.days %lld", s / 86_400, language: language)
   }
 }
 

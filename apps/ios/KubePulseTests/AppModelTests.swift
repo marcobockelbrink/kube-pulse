@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 import GRPCCore
@@ -98,8 +99,11 @@ final class MemoryClusterStore: ClusterStore, @unchecked Sendable {
   var cancel = false
   /// Sitzung beim Anmeldedienst (`sid` im ID-Token) je Anmeldung (1, 2, …).
   var sid: ((Int) -> String)?
+  /// Dauer der Anmeldung im Browser (bis der Rücksprung kommt).
+  var delay: Duration?
   func login(issuer: URL, clientID: String, signer: DPoPSigner) async throws -> Tokens {
     calls.append((issuer, clientID, signer.jkt))
+    if let delay { try? await Task.sleep(for: delay) }
     if cancel { throw LoginCancelled() }
     let id = sid.map { idTokenWith(["sid": $0(calls.count)]) } ?? idToken
     return Tokens(
@@ -325,12 +329,32 @@ final class FakeHistory: EventHistorySource, @unchecked Sendable {
   private let lock = NSLock()
   private var n = 0
   private var since: [Date?] = []
+  private var running = 0
+  private var maxRunning = 0
+  private var pause: Duration?
+  /// Dauer je Abruf.
+  var delay: Duration? {
+    get { lock.lock(); defer { lock.unlock() }; return pause }
+    set { lock.lock(); pause = newValue; lock.unlock() }
+  }
   var calls: Int { lock.lock(); defer { lock.unlock() }; return n }
+  /// Höchstzahl gleichzeitig laufender Abrufe.
+  var maxConcurrent: Int { lock.lock(); defer { lock.unlock() }; return maxRunning }
   /// `since` je Abruf, in Reihenfolge.
   var sinces: [Date?] { lock.lock(); defer { lock.unlock() }; return since }
   private func bump(_ s: Date?) { lock.lock(); n += 1; since.append(s); lock.unlock() }
+  private func begin() -> Duration? {
+    lock.lock(); defer { lock.unlock() }
+    running += 1
+    maxRunning = max(maxRunning, running)
+    return pause
+  }
+  private func end() { lock.lock(); running -= 1; lock.unlock() }
   func listEvents(since: Date?, accessToken: String) async throws -> AgentHistory {
     bump(since)
+    let delay = begin()
+    if let delay { try? await Task.sleep(for: delay) }
+    end()
     var e = Kubepulse_V1_PulseEvent()
     e.id = "abc123"
     e.time = .init(date: Date().addingTimeInterval(-120))
@@ -348,10 +372,15 @@ final class ScriptedAgent: @unchecked Sendable {
   private let lock = NSLock()
   private var scripts: [String: [Step]]
   private var open: [String: AsyncThrowingStream<Kubepulse_V1_Pulse, any Error>.Continuation] = [:]
+  private var connectCount: [String: Int] = [:]
   init(_ scripts: [String: [Step]]) { self.scripts = scripts }
+
+  /// Verbindungsaufbauten je Cluster.
+  func connects(_ name: String) -> Int { lock.lock(); defer { lock.unlock() }; return connectCount[name, default: 0] }
 
   func source(for name: String) -> any PulseSource {
     lock.lock(); defer { lock.unlock() }
+    connectCount[name, default: 0] += 1
     let step = scripts[name]?.isEmpty == false ? scripts[name]!.removeFirst() : .pulse
     return Scripted(step: step) { [weak self] c in self?.keep(c, name) }
   }
@@ -444,6 +473,7 @@ final class AppModelTests: XCTestCase {
     let pending = try XCTUnwrap(model.pendingAdd, model.errorMessage ?? "")
     await model.confirmAdd(pending.id)
     XCTAssertNil(model.errorMessage)
+    XCTAssertEqual(model.addProgress, .done)
     return try XCTUnwrap(model.clusters.first(where: { $0.config.name == name })?.id)
   }
 
@@ -868,14 +898,13 @@ final class AppModelTests: XCTestCase {
     model.add(from: URL(string: setupLink(name: "Zweiter", issuer: issuerA, ca: try serverCADER(), host: "two.example.org"))!)
     await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
     XCTAssertNil(model.unboundPrompt, "kein Herabstufen per Rückfrage")
-    XCTAssertEqual(model.errorMessage, L10n.string("error.notBound"))
+    XCTAssertEqual(model.addProgress, .failed(L10n.string("error.notBound")))
     XCTAssertEqual(model.clusters.map(\.id), [a])
     XCTAssertTrue(keys.has(DeviceEnrollment.keyTag(issuer: URL(string: issuerA)!)), "Schlüssel von A bleibt")
     XCTAssertEqual(StubIdP.requests.filter { $0.path.hasSuffix("/revoke") }.count, 1, "neues Token widerrufen")
 
-    model.errorMessage = nil
     await model.renew(a)
-    XCTAssertEqual(model.errorMessage, L10n.string("error.notBound"))
+    XCTAssertEqual(model.renewProgress, RenewProgress(id: a, step: .failed(L10n.string("error.notBound"))))
   }
 
   func testCancelledLoginForNewIssuerLeavesNoKey() async throws {
@@ -915,7 +944,7 @@ final class AppModelTests: XCTestCase {
     model.add(from: URL(string: setupLink(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
     await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
     XCTAssertTrue(login.calls.isEmpty, "keine Anmeldung mit evtl. alten Einträgen")
-    XCTAssertNotNil(model.errorMessage)
+    XCTAssertEqual(model.addProgress, .failed(L10n.string("error.deviceLocked")))
 
     wiper.fail = false
     model.errorMessage = nil
@@ -968,7 +997,7 @@ final class AppModelTests: XCTestCase {
     model.add(from: URL(string: setupLink(name: "Zweiter", issuer: issuerA, ca: try serverCADER(), host: "two.example.org"))!)
     await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
 
-    XCTAssertNotNil(model.errorMessage)
+    XCTAssertEqual(model.addProgress, .failed(L10n.string("error.network")))
     XCTAssertEqual(model.clusters.map(\.id), [a])
     let sessionAfter = await secrets.items["token." + issuerA]
     XCTAssertEqual(sessionAfter, sessionBefore, "gespeicherte Sitzung bleibt")
@@ -984,7 +1013,7 @@ final class AppModelTests: XCTestCase {
     enrollFails.on = true
     model.add(from: URL(string: setupLink(name: "Zweiter", issuer: issuerA, ca: try serverCADER(), host: "two.example.org"))!)
     await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
-    XCTAssertNotNil(model.errorMessage)
+    XCTAssertEqual(model.addProgress, .failed(L10n.string("error.network")))
     XCTAssertEqual(revokedTokens(), [])
   }
 
@@ -1262,6 +1291,85 @@ final class AppModelTests: XCTestCase {
     XCTAssertTrue(ok, "nach einer Minute erneut")
     XCTAssertEqual(history.sinces.first ?? Date(), nil, "erster Abruf: ganzer Verlauf")
     XCTAssertEqual(history.sinces.last ?? nil, newest.addingTimeInterval(-120))
+  }
+
+  // MARK: Fortschritt nach der Anmeldung
+
+  /// Nach „Weiter zur Anmeldung“ sofort sichtbarer Fortschritt: Anmelden …,
+  /// Angemeldet, Gerät wird registriert …, Fertig – in dieser Reihenfolge.
+  func testAddShowsProgressStepsInOrder() async throws {
+    login.delay = .milliseconds(300)
+    let model = makeModel()
+    var steps: [AddProgress?] = []
+    let sub = model.$addProgress.sink { steps.append($0) }
+    defer { sub.cancel() }
+    model.add(from: URL(string: setupLink(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
+    let pending = try XCTUnwrap(model.pendingAdd)
+    let run = Task { await model.confirmAdd(pending.id) }
+    let presented = await waitUntil { self.login.calls.count == 1 }
+    XCTAssertTrue(presented)
+    XCTAssertEqual(model.addProgress, .signingIn, "schon während der Browser-Anmeldung sichtbar")
+    await run.value
+    XCTAssertEqual(steps, [nil, .signingIn, .signedIn, .registering, .done])
+    XCTAssertNil(model.errorMessage)
+  }
+
+  /// Scheitert die Registrierung: Fortschritt endet in `.failed` mit der
+  /// allgemeinen Meldung (kein zusätzlicher Fehler-Alert); „Erneut versuchen“
+  /// läuft mit derselben Bestätigung durch.
+  func testAddFailureEndsInFailedWithGenericMessageAndRetryWorks() async throws {
+    enrollFails.on = true
+    let model = makeModel()
+    model.add(from: URL(string: setupLink(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    XCTAssertEqual(model.addProgress, .failed(L10n.string("error.network")))
+    XCTAssertNil(model.errorMessage, "Meldung steht in der Karte, kein zweiter Alert")
+    XCTAssertNotNil(model.pendingAdd, "Bestätigung bleibt für den neuen Versuch")
+    XCTAssertTrue(model.clusters.isEmpty)
+
+    enrollFails.on = false
+    await model.retryAdd()
+    XCTAssertEqual(model.addProgress, .done)
+    XCTAssertEqual(model.clusters.count, 1)
+  }
+
+  /// Abbruch im Browser: kein Fortschritt, keine Fehlermeldung.
+  func testCancelledLoginClearsProgress() async throws {
+    login.cancel = true
+    let model = makeModel()
+    model.add(from: URL(string: setupLink(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    XCTAssertNil(model.addProgress)
+  }
+
+  /// Erneuern zeigt dieselben Schritte (für den gewählten Cluster).
+  func testRenewShowsSameProgressSteps() async throws {
+    let model = makeModel()
+    let a = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    var steps: [RenewProgress?] = []
+    let sub = model.$renewProgress.sink { steps.append($0) }
+    defer { sub.cancel() }
+    await model.renew(a)
+    XCTAssertEqual(steps.map { $0?.step }, [nil, .signingIn, .signedIn, .registering, .done])
+    XCTAssertTrue(steps.dropFirst().allSatisfy { $0?.id == a })
+  }
+
+  // MARK: Crashende Pods
+
+  /// Neutraler Text statt fest „CrashLoopBackOff“ (der Agent zählt auch mit
+  /// Fehler beendete Container).
+  func testCrashingPodLineIsNeutral() {
+    var pod = Kubepulse_V1_CrashingPod()
+    pod.namespace = "payments"
+    pod.name = "api-7f9c4d8b6-x2kqp"
+    pod.restarts = 14
+    let now = Date()
+    pod.since = .init(date: now.addingTimeInterval(-22 * 60))
+    XCTAssertEqual(ClusterSummary.podLine(pod, now: now, language: "de"), "payments · crasht · seit 22 min · 14×")
+    XCTAssertEqual(ClusterSummary.podLine(pod, now: now, language: "en"), "payments · crashing · for 22 min · 14×")
+    var noSince = pod
+    noSince.clearSince()
+    XCTAssertEqual(ClusterSummary.podLine(noSince, now: now, language: "en"), "payments · crashing · 14×")
   }
 
   /// Widerrufene Refresh-Tokens in Reihenfolge.

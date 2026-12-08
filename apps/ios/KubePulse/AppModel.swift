@@ -142,6 +142,25 @@ struct UnboundPrompt: Identifiable, Equatable, Sendable {
 
 enum BusyStep: Equatable { case signingIn, registering, removing }
 
+/// Sichtbarer Fortschritt nach „Weiter zur Anmeldung“ bzw. „Neu anmelden“.
+enum AddProgress: Equatable, Sendable {
+  /// Browser-Anmeldung läuft (ab dem Tippen, auch während das Blatt offen ist).
+  case signingIn
+  /// Rücksprung aus dem Browser ist da, Tokens geholt.
+  case signedIn
+  /// Gerät wird beim Agenten registriert.
+  case registering
+  case done
+  /// Allgemeine, verständliche Meldung (`UserMessage`), nie Details.
+  case failed(String)
+}
+
+/// Fortschritt der Erneuerung eines Clusters.
+struct RenewProgress: Equatable, Sendable {
+  let id: UUID
+  let step: AddProgress
+}
+
 /// Client-ID je Issuer für die Token-Erneuerung (von TokenManager aus jedem Thread gelesen).
 final class ClientIDs: @unchecked Sendable {
   private let lock = NSLock()
@@ -170,6 +189,10 @@ final class AppModel: ObservableObject {
   /// geliefert: deutliche Warnung, erst nach Zustimmung weiter.
   @Published private(set) var unboundPrompt: UnboundPrompt?
   @Published private(set) var busy: BusyStep?
+  /// Fortschritt beim Hinzufügen (Karte in der Bestätigung).
+  @Published private(set) var addProgress: AddProgress?
+  /// Fortschritt beim Erneuern (Karte im Detail).
+  @Published private(set) var renewProgress: RenewProgress?
   @Published var errorMessage: String?
   /// Einstellungen offen (ein Einrichtungs-Link schließt sie, siehe `add(link:)`).
   @Published var showSettings = false
@@ -370,6 +393,13 @@ final class AppModel: ObservableObject {
     // Offene Warnung (ungebundenes Token) nur über cancelUnbound: dort wird widerrufen.
     guard busy == nil, unboundPrompt == nil else { return }
     pendingAdd = nil
+    addProgress = nil
+  }
+
+  /// Fortschrittskarte schließen (nach „Fertig“ oder vor einem neuen Versuch).
+  func clearAddProgress() {
+    guard busy == nil else { return }
+    addProgress = nil
   }
 
   /// Nach Bestätigung der angezeigten Bestätigung `id`: frische Anmeldung, Gerät
@@ -383,6 +413,8 @@ final class AppModel: ObservableObject {
     let config = pending.config
     let newIssuer = !hasCluster(of: config.issuer)
     busy = .signingIn
+    // Sofort sichtbar, auch während das Anmeldeblatt im Browser offen ist.
+    addProgress = .signingIn
     defer { busy = nil }
     var t: Tokens?
     do {
@@ -391,17 +423,22 @@ final class AppModel: ObservableObject {
       let signer = try await enrollment.signer(for: config.issuer)
       let login = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
       t = login
+      addProgress = .signedIn
       if try await needsUnboundConsent(login, config: config, newIssuer: newIssuer) {
         heldLogin = (config, login)
+        // Die Warnung (Alert) übernimmt; die Karte kommt mit der Zustimmung wieder.
+        addProgress = nil
         unboundPrompt = UnboundPrompt(id: config.id, issuerHost: pending.issuerHost)
         return
       }
       try await finishAdd(config, login, newIssuer: newIssuer)
     } catch is LoginCancelled {
       // Bestätigung bleibt offen, kein Fehler.
+      addProgress = nil
       if newIssuer { await abandonIssuer(config, tokens: nil) }
     } catch {
-      errorMessage = UserMessage.text(for: error)
+      // Meldung in der Fortschrittskarte (mit „Erneut versuchen“), kein Alert.
+      addProgress = .failed(UserMessage.text(for: error))
       if newIssuer {
         await abandonIssuer(config, tokens: t)
       } else if let t {
@@ -417,13 +454,14 @@ final class AppModel: ObservableObject {
     unboundPrompt = nil
     heldLogin = nil
     busy = .registering
+    addProgress = .signedIn
     defer { busy = nil }
     let newIssuer = !hasCluster(of: held.config.issuer)
     do {
       try await tokens.allowUnbound(issuer: held.config.issuer)
       try await finishAdd(held.config, held.tokens, newIssuer: newIssuer)
     } catch {
-      errorMessage = UserMessage.text(for: error)
+      addProgress = .failed(UserMessage.text(for: error))
       if newIssuer {
         await abandonIssuer(held.config, tokens: held.tokens)
       } else {
@@ -453,6 +491,7 @@ final class AppModel: ObservableObject {
   private func finishAdd(_ config: ClusterConfig, _ t: Tokens, newIssuer: Bool) async throws {
     guard !loadFailed else { throw ClusterListUnavailable() }
     busy = .registering
+    addProgress = .registering
     let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
     let record = ClusterRecord(
       config: config, enrolledAt: env.now(), deviceNotAfter: notAfter, signedInAs: IDTokenName.parse(t.idToken))
@@ -470,6 +509,7 @@ final class AppModel: ObservableObject {
     clientIDs.set(config.clientID, for: config.issuer)
     clusters.append(record)
     pendingAdd = nil
+    addProgress = .done
     recordEvents([.clusterAdded, .deviceEnrolled], for: config.id)
     if active { startWatcher(record) }
     if let replaced { await revokeReplaced(replaced, by: t, config: config) }
@@ -537,6 +577,12 @@ final class AppModel: ObservableObject {
 
   private func hasCluster(of issuer: URL) -> Bool { clusters.contains { $0.config.issuer == issuer } }
 
+  /// Neuer Versuch nach `.failed` mit derselben Bestätigung.
+  func retryAdd() async {
+    guard case .failed = addProgress, let pending = pendingAdd else { return }
+    await confirmAdd(pending.id)
+  }
+
   // MARK: Erneuern
 
   /// Frische Anmeldung beim Issuer des gewählten Clusters und neue Registrierung
@@ -545,6 +591,7 @@ final class AppModel: ObservableObject {
     guard let target = record(id), busy == nil, clusterListReadable() else { return }
     let config = target.config
     busy = .signingIn
+    renewProgress = RenewProgress(id: id, step: .signingIn)
     defer { busy = nil }
     // Frische Anmeldung, solange sie nicht gespeichert ist (bei Fehler verwerfen).
     var fresh: Tokens?
@@ -553,8 +600,10 @@ final class AppModel: ObservableObject {
       let signer = try await enrollment.signer(for: config.issuer)
       let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
       fresh = t
+      renewProgress = RenewProgress(id: id, step: .signedIn)
       _ = try await needsUnboundConsent(t, config: config, newIssuer: false)
       busy = .registering
+      renewProgress = RenewProgress(id: id, step: .registering)
       await stopWatcher(id)
       let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
       let old = try await tokens.store(t, issuer: config.issuer)
@@ -567,17 +616,25 @@ final class AppModel: ObservableObject {
         clusters[i].signedInAs = IDTokenName.parse(t.idToken) ?? clusters[i].signedInAs
       }
       try saveClusters(clusters)
+      renewProgress = RenewProgress(id: id, step: .done)
       recordEvents([.deviceRenewed], for: id)
       // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
       for c in clusters where c.config.issuer == config.issuer { restartWatcher(c.id) }
     } catch is LoginCancelled {
+      renewProgress = nil
       restartWatcher(id)
     } catch {
-      errorMessage = UserMessage.text(for: error)
+      renewProgress = RenewProgress(id: id, step: .failed(UserMessage.text(for: error)))
       if let fresh { await discardFreshLogin(fresh, config: config) }
       restartWatcher(id)
     }
     if let replaced { await revokeReplaced(replaced.old, by: replaced.new, config: config) }
+  }
+
+  /// Fortschrittskarte der Erneuerung schließen.
+  func clearRenewProgress() {
+    guard busy == nil else { return }
+    renewProgress = nil
   }
 
   // MARK: Entfernen
@@ -929,6 +986,7 @@ final class AppModel: ObservableObject {
 
   #if DEBUG
     func setPendingForPreview(_ p: PendingCluster?) { pendingAdd = p.map { PendingCluster(config: $0.config, existing: clusters) } }
+    func setAddProgressForPreview(_ p: AddProgress?) { addProgress = p }
   #endif
 }
 
@@ -963,6 +1021,19 @@ struct ClusterSummary {
   var hiddenNotReadyNodes: Int {
     guard let p = pulse else { return 0 }
     return max(0, Int(p.nodesTotal - p.nodesReady) - notReadyNodes.count)
+  }
+
+  /// Zeile unter dem Pod-Namen.
+  /// Neutral („crasht“): der Agent zählt CrashLoopBackOff und mit Fehler
+  /// beendete Container, die Ursache steht nicht im Puls.
+  static func podLine(_ pod: Kubepulse_V1_CrashingPod, now: Date, language: String? = nil) -> String {
+    var parts = [pod.namespace, L10n.string("detail.podCrashing", language: language)]
+    if pod.hasSince {
+      parts.append(L10n.format(
+        "detail.since %@", L10n.duration(since: pod.since.date, now: now, language: language), language: language))
+    }
+    parts.append("\(pod.restarts)×")
+    return parts.joined(separator: " · ")
   }
 
   /// Kurzer Grund („1 Node nicht bereit“, „Keine Verbindung“ …).
