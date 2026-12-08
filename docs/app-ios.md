@@ -247,14 +247,19 @@ So entsteht er:
 - Der **Agent** führt den Farbwechsel-Verlauf je Replika nur im Speicher
   (höchstens 200 Einträge, 7 Tage, nicht gespeichert). Nach einem Neustart
   beginnt er leer. Die App holt ihn per `ListEvents` ([Absicherung](security-grpc.md)).
+- Beginnt der Agent-Verlauf erst nach dem letzten Abruf (alle Replikas neu
+  gestartet), vermerkt die App „Lücke im Agent-Verlauf (Agent neu gestartet)“;
+  Wechsel dazwischen fehlen, „Agent-Verlauf seit“ rückt auf den Neustart vor.
 - Die **App** führt die Antworten mehrerer Replikas inhaltlich zusammen
   (gleicher Cluster, gleiche Farben und Gründe, höchstens 120 s Abstand). Über
   Farbwechsel hinweg wird nicht zusammengelegt.
 - Gespeichert wird nur auf diesem iPhone: je Cluster höchstens 200 Agent-Wechsel
   und 100 App-Ereignisse, 7 Tage, vom Backup ausgenommen. Beim Entfernen eines
-  Clusters und bei einer frischen Installation wird er gelöscht.
+  Clusters wird sein Verlauf gelöscht bis auf den Eintrag „Cluster entfernt“
+  (ohne Namen, bleibt 7 Tage); bei einer frischen Installation der ganze Verlauf.
 - Abgerufen wird, wenn die App verbunden ist, höchstens einmal pro Minute und
-  nur im Vordergrund.
+  nur im Vordergrund; nach dem ersten Abruf nur Wechsel ab dem jüngsten
+  gespeicherten (mit 2 min Überlappung).
 
 ## Bekannte Grenzen
 
@@ -501,12 +506,17 @@ How it is built:
 - The **agent** keeps colour changes per replica in memory only (at most 200
   entries, 7 days, not persisted); a restart starts empty. The app fetches them
   via `ListEvents` ([security](security-grpc.md)).
+- If the agent history starts after the last fetch (all replicas restarted), the
+  app adds "Gap in agent history (agent restarted)"; changes in between are
+  missing, and "agent history since" moves forward to the restart.
 - The **app** merges the replicas' answers by content (same cluster, same
   colours and reasons, at most 120 s apart). It never merges across flaps.
 - Stored only on this iPhone: per cluster at most 200 agent changes and 100 app
-  events, 7 days, excluded from backup. Deleted when a cluster is removed and on
-  a fresh install.
-- Fetched while connected, at most once per minute and only in the foreground.
+  events, 7 days, excluded from backup. When a cluster is removed its history is
+  deleted except the "Cluster entfernt" (cluster removed) entry, which has no
+  name and is kept for 7 days; a fresh install deletes everything.
+- Fetched while connected, at most once per minute and only in the foreground;
+  after the first fetch only changes since the newest stored one (2 min overlap).
 
 ### Known limits
 
