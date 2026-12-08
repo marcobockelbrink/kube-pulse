@@ -49,9 +49,9 @@
 	<key>KPKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>kube-pulse uses Face ID to lock the cluster overview.</string>
+	<string>Kube Puls uses Face ID to lock the cluster overview.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>kube-pulse connects to cluster agents on your local network.</string>
+	<string>Kube Puls connects to cluster agents on your local network.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

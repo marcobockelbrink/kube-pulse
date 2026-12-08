@@ -105,7 +105,7 @@ struct OverviewView: View {
   private var header: some View {
     HStack(alignment: .bottom) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: "kube-pulse")
+        Text(verbatim: "Kube Puls")
           .font(.footnote.weight(.semibold))
           .textCase(.uppercase)
           .tracking(1)

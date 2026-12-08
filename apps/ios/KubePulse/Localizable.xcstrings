@@ -2112,13 +2112,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "kube-pulse entsperren"
+            "value": "Kube Puls entsperren"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unlock kube-pulse"
+            "value": "Unlock Kube Puls"
           }
         }
       }
