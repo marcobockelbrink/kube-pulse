@@ -1,54 +1,246 @@
-# kube-pulse
+# kube-pulse · Kube Puls
 
-kube-pulse is the agent component of KubeMobAdmin. It periodically collects a
-"pulse" of the Kubernetes cluster (pods, nodes, events) and will expose it for
-mobile admin clients in later milestones.
+[Deutsch](#deutsch) · [English](#english) · Webseite / website: https://kube-puls.bockelbrink.net
 
-## Milestones
+## Deutsch
 
-- **M0/1 — Agent skeleton:** done — runnable agent binary with config loading,
-  structured logging, graceful shutdown.
-- **M2 — Pulse collection:** done — client-go wired in, pods counted by phase
-  and ready nodes across all namespaces; unit-tested with a fake clientset.
-- **M3 — Protobuf API:** done — public contract in `proto/kubepulse/v1/pulse.proto`
-  (`PulseService` with `GetPulse` + `WatchPulse` streaming), generated Go code in
-  `gen/kubepulse/v1`, served by the agent via gRPC (default `:9090`).
-  Regenerate with `make proto`.
-- **M4 — i18n (en/de):** done — one message file per language in
-  `internal/i18n/messages/` (embedded via go:embed), `--lang` / `KUBE_PULSE_LANG`,
-  fallback to English.
-- **M5 — HA:** done — every replica collects into its own store and serves gRPC
-  from it. Leader election was removed again (2026-12-06, ADR-001): the agent only
-  reads, so nothing has to happen exactly once.
-- **M6 — SonarQube in CI:** done.
-- **M7 — gRPC security:** mTLS + OIDC (Keycloak/Zitadel) + binding + RBAC, audit log, limits (ADR-002).
-- **M8 — device enrollment:** fresh OIDC login → device certificate via an
-  intermediate CA (`EnrollService` on `:9443`), CLI `kubepulse`
-  (`login`/`enroll`/`get`/`watch`), dev Keycloak, e2e test (ADR-003).
-- M9+: Helm chart / Deployment-Manifest, informer cache, iOS app (see [App](#app)).
+### Was ist das?
 
-## App
+**kube-pulse** zeigt, ob deine Kubernetes-Cluster gesund sind: eine Ampel je Cluster,
+**rein lesend**. Ein kleiner Agent im Cluster sammelt den „Puls“ (Pods, Nodes) und rechnet
+die Farbe. Die iOS-App **Kube Puls** und die CLI `kubepulse` zeigen sie an.
 
-**Deutsch:** Die iOS-App (`apps/ios/`, Swift/SwiftUI) zeigt auf dem iPhone eine
-Ampel für mehrere Cluster, rein lesend. Einrichtung per Link/QR-Code aus
-`kubepulse setup-link`, Verlauf der Farbwechsel (CLI: `kubepulse events`), Anmeldung per OIDC mit DPoP-gebundenen Tokens,
-Geräteschlüssel in der Secure Enclave, mTLS mit CA-Pinning je Cluster. Bauen,
-Installieren und Sicherheitsmodell: [docs/app-ios.md](docs/app-ios.md). Native
-Apps statt gemeinsamer KMP-Schicht: [ADR-004](docs/adr/004-native-apps.md).
+- **Grün:** alle Nodes bereit, kein Pod crasht.
+- **Gelb:** mindestens ein Pod crasht.
+- **Rot:** mindestens ein Node ist nicht bereit, oder der Cluster hat keine Nodes.
+- **Grau** (nur App): keine frischen Daten. Die App zeigt nie Grün, ohne den Cluster
+  wirklich gesehen zu haben.
 
-**English:** The iOS app (`apps/ios/`, Swift/SwiftUI) shows a read-only traffic
-light for several clusters on the iPhone. Set up via link/QR code from
-`kubepulse setup-link`, history of colour changes (CLI: `kubepulse events`), OIDC sign-in with DPoP-bound tokens, device key in the
-Secure Enclave, mTLS with per-cluster CA pinning. Build, install and security
-model: [docs/app-ios.md](docs/app-ios.md#english). Native apps instead of a shared
-KMP layer: [ADR-004](docs/adr/004-native-apps.md).
+<img src="site/public/assets/screens/overview-de.png" alt="Kube Puls: Übersicht mit mehreren Clustern" width="280">
 
-## Branching & Protection
+Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
+[Datenschutz](https://kube-puls.bockelbrink.net/datenschutz/) ·
+[Support](https://kube-puls.bockelbrink.net/support/)
 
-- `main` ist der geschützte Default-Branch: Merges nur per Pull Request
-  (ohne Pflicht-Review, Admins eingeschlossen), Pflicht-Status-Checks `build-test` (CI) und `analyze` (CodeQL),
-  Force-Push und Löschen verboten, Branches müssen up to date sein
-- Entwicklung auf Feature-Branches, Merge in `main` per PR
+### Bestandteile
+
+| Teil | Was es tut | Wo |
+|---|---|---|
+| **Agent** (Go) | läuft im Cluster, liest Pods und Nodes, bedient die gRPC-API (`:9090`) und die Geräte-Anmeldung (`:9443`) | `cmd/agent/`, `internal/` |
+| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link` | `cmd/kubepulse/` |
+| **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Face-ID-Sperre | `apps/ios/` |
+| **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
+| **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
+
+Zusammenspiel, Datenflüsse und Schlüssel: [docs/architecture.md](docs/architecture.md).
+
+### Schnellstart (Helm)
+
+Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hinweisen:
+[docs/deploy.md](docs/deploy.md). Das Image kommt von
+`ghcr.io/marcobockelbrink/kube-pulse`, das Chart aus dem Repo-Checkout.
+
+1. Secrets anlegen (der Chart erzeugt **keine** Schlüssel):
+
+   ```sh
+   kubectl create namespace kube-pulse
+   kubectl label namespace kube-pulse pod-security.kubernetes.io/enforce=restricted
+   kubectl -n kube-pulse create secret tls kube-pulse-tls --cert=tls.crt --key=tls.key
+   kubectl -n kube-pulse create secret generic kube-pulse-client-ca --from-file=ca.crt=client-root-ca.crt
+   # optional: Geräte-Anmeldung (Zwischen-CA, siehe hack/issue-enrollment-ca.sh)
+   kubectl -n kube-pulse create secret tls kube-pulse-enroll-ca --cert=enroll-ca.crt --key=enroll-ca.key
+   # optional: private CA der OIDC-Issuer
+   kubectl -n kube-pulse create secret generic kube-pulse-oidc-ca --from-file=ca.crt=idp-ca.crt
+   ```
+
+2. Installieren (Issuer wie in `deploy/examples/issuers.yaml`):
+
+   ```sh
+   helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
+   ```
+
+3. Wer den Puls sehen darf, regelt RBAC: Verb `get` auf `pulses` in der API-Gruppe
+   `kubepulse.io` (`deploy/examples/rbac.yaml`).
+
+4. Einrichtungs-Link für die App erzeugen ([docs/app-ios.md](docs/app-ios.md)):
+
+   ```sh
+   kubepulse setup-link --name prod --addr pulse.example.org:9090 \
+     --enroll-addr pulse.example.org:9443 \
+     --issuer https://sso.example.org/realms/ops --client-id kube-pulse \
+     --server-ca server-ca.pem --qr
+   ```
+
+### Die App
+
+Die iOS-App (`apps/ios/`, Swift/SwiftUI) zeigt auf dem iPhone eine Ampel für mehrere
+Cluster, rein lesend. Einrichtung per Link/QR-Code aus `kubepulse setup-link`; vor dem
+Speichern zeigt sie alle Werte und den Fingerabdruck der Server-CA. Dazu ein Verlauf der
+Farbwechsel (CLI: `kubepulse events`). Bauen, Installieren und Sicherheitsmodell:
+[docs/app-ios.md](docs/app-ios.md). Native Apps statt gemeinsamer KMP-Schicht:
+[ADR-004](docs/adr/004-native-apps.md).
+
+### Sicherheit in Kürze
+
+- **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes und
+  `create` auf `subjectaccessreviews` (Rechteprüfung). Keine Schreibrechte.
+- **Jeder Aufruf:** mTLS (TLS 1.3) mit Gerätezertifikat, OIDC-Token, Bindung
+  Zertifikat ↔ Person und RBAC per SubjectAccessReview. Kein Klartext-Modus.
+- **Geräte-Anmeldung:** nur mit frischem Login (höchstens 5 Minuten alt); der Agent stellt
+  ein Gerätezertifikat (30 Tage) über eine Zwischen-CA aus, die Root-CA bleibt offline.
+- **DPoP (RFC 9449):** Wenn der Anmeldedienst DPoP unterstützt, sind Tokens an den
+  Geräteschlüssel gebunden. Je Issuer `dpop: required` (Standard) oder `optional`, falls der
+  Anmeldedienst kein DPoP kann; dann sind Tokens nicht gebunden, und die App warnt.
+- **App:** Geräteschlüssel in der Secure Enclave, TLS 1.3 nur mit der Server-CA des
+  Clusters (Pinning), Face-ID-Sperre, keine Analyse, kein Tracking.
+- **Image:** distroless, nonroot, mit cosign signiert, SBOM angehängt.
+
+Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](docs/security-grpc.md),
+[ADR-002](docs/adr/002-grpc-security.md), [ADR-003](docs/adr/003-device-enrollment.md).
+
+### Dokumentation
+
+- [docs/architecture.md](docs/architecture.md): Architektur, Datenflüsse, Schlüssel, Grenzen
+- [docs/deploy.md](docs/deploy.md): Image, Secrets, Helm, NetworkPolicy, DPoP-Umstellung
+- [docs/security-grpc.md](docs/security-grpc.md): Absicherung der gRPC-API im Betrieb
+- [docs/app-ios.md](docs/app-ios.md): iOS-App bauen, installieren, Sicherheitsmodell
+- [docs/security-and-runners.md](docs/security-and-runners.md): GitHub-Security, CI-Runner, SonarQube
+- [docs/milestones.md](docs/milestones.md): Meilensteine
+- Entscheidungen: [ADR-001](docs/adr/001-project-context.md), [ADR-002](docs/adr/002-grpc-security.md),
+  [ADR-003](docs/adr/003-device-enrollment.md), [ADR-004](docs/adr/004-native-apps.md)
+
+### Status
+
+Meilensteine M0 bis M8 sind umgesetzt: Agent, Puls, Protobuf-API, i18n, HA ohne Leader,
+gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v0.2.0. Die iOS-App läuft und wird
+für den App Store vorbereitet; bis dahin Installation per Xcode. Mehr zur App auf der
+Webseite [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net).
+Liste aller Meilensteine: [docs/milestones.md](docs/milestones.md).
+
+## English
+
+### What is it?
+
+**kube-pulse** shows whether your Kubernetes clusters are healthy: one traffic light per
+cluster, **strictly read-only**. A small agent in the cluster collects the "pulse" (pods,
+nodes) and computes the colour. The iOS app **Kube Puls** and the CLI `kubepulse` display it.
+
+- **Green:** all nodes ready, no crashing pods.
+- **Yellow:** at least one pod is crashing.
+- **Red:** at least one node is not ready, or the cluster has no nodes.
+- **Grey** (app only): no fresh data. The app never shows green unless it actually saw the cluster.
+
+<img src="site/public/assets/screens/overview-en.png" alt="Kube Puls: overview with several clusters" width="280">
+
+Website: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/) ·
+[Privacy](https://kube-puls.bockelbrink.net/en/privacy/) ·
+[Support](https://kube-puls.bockelbrink.net/en/support/)
+
+### Components
+
+| Part | What it does | Where |
+|---|---|---|
+| **Agent** (Go) | runs in the cluster, reads pods and nodes, serves the gRPC API (`:9090`) and device enrollment (`:9443`) | `cmd/agent/`, `internal/` |
+| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link` | `cmd/kubepulse/` |
+| **iOS app "Kube Puls"** (Swift/SwiftUI) | traffic light for several clusters, history, Face ID lock | `apps/ios/` |
+| **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
+| **Helm chart** | installation in the cluster | `deploy/helm/kube-pulse/` |
+
+How it fits together, data flows and keys: [docs/architecture.md](docs/architecture.md#english).
+
+### Quick start (Helm)
+
+Full guide with all values, signature verification and NetworkPolicy notes:
+[docs/deploy.md](docs/deploy.md) (German, with English notes). The image comes from
+`ghcr.io/marcobockelbrink/kube-pulse`, the chart from the repository checkout.
+
+1. Create the secrets (the chart never creates keys):
+
+   ```sh
+   kubectl create namespace kube-pulse
+   kubectl label namespace kube-pulse pod-security.kubernetes.io/enforce=restricted
+   kubectl -n kube-pulse create secret tls kube-pulse-tls --cert=tls.crt --key=tls.key
+   kubectl -n kube-pulse create secret generic kube-pulse-client-ca --from-file=ca.crt=client-root-ca.crt
+   # optional: Geräte-Anmeldung (Zwischen-CA, siehe hack/issue-enrollment-ca.sh)
+   kubectl -n kube-pulse create secret tls kube-pulse-enroll-ca --cert=enroll-ca.crt --key=enroll-ca.key
+   # optional: private CA der OIDC-Issuer
+   kubectl -n kube-pulse create secret generic kube-pulse-oidc-ca --from-file=ca.crt=idp-ca.crt
+   ```
+
+   The optional secrets are the enrollment (intermediate) CA, see `hack/issue-enrollment-ca.sh`,
+   and a private CA of the OIDC issuers.
+
+2. Install (issuers as in `deploy/examples/issuers.yaml`):
+
+   ```sh
+   helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
+   ```
+
+3. RBAC decides who may see the pulse: verb `get` on `pulses` in the API group
+   `kubepulse.io` (`deploy/examples/rbac.yaml`).
+
+4. Create a setup link for the app ([docs/app-ios.md](docs/app-ios.md#english)):
+
+   ```sh
+   kubepulse setup-link --name prod --addr pulse.example.org:9090 \
+     --enroll-addr pulse.example.org:9443 \
+     --issuer https://sso.example.org/realms/ops --client-id kube-pulse \
+     --server-ca server-ca.pem --qr
+   ```
+
+### The app
+
+The iOS app (`apps/ios/`, Swift/SwiftUI) shows a read-only traffic light for several
+clusters on the iPhone. Set up via link/QR code from `kubepulse setup-link`; before saving
+it shows all values and the fingerprint of the server CA. Plus a history of colour changes
+(CLI: `kubepulse events`). Build, install and security model:
+[docs/app-ios.md](docs/app-ios.md#english). Native apps instead of a shared KMP layer:
+[ADR-004](docs/adr/004-native-apps.md).
+
+### Security in brief
+
+- **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes and `create`
+  `subjectaccessreviews` (permission checks). No write access.
+- **Every call:** mTLS (TLS 1.3) with a device certificate, OIDC token, binding
+  certificate ↔ person, and RBAC via SubjectAccessReview. No plaintext mode.
+- **Device enrollment:** only with a fresh login (at most 5 minutes old); the agent issues a
+  device certificate (30 days) through an intermediate CA, the root CA stays offline.
+- **DPoP (RFC 9449):** if the identity provider supports DPoP, tokens are bound to the
+  device key. Per issuer `dpop: required` (default) or `optional` if the identity provider
+  cannot do DPoP; tokens are then unbound and the app warns.
+- **App:** device key in the Secure Enclave, TLS 1.3 trusting only the cluster's server CA
+  (pinning), Face ID lock, no analytics, no tracking.
+- **Image:** distroless, nonroot, cosign-signed, SBOM attested.
+
+Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-grpc.md](docs/security-grpc.md),
+[ADR-002](docs/adr/002-grpc-security.md), [ADR-003](docs/adr/003-device-enrollment.md).
+
+### Documentation
+
+- [docs/architecture.md](docs/architecture.md#english): architecture, data flows, keys, limits
+- [docs/deploy.md](docs/deploy.md): image, secrets, Helm, NetworkPolicy, DPoP rollout
+- [docs/security-grpc.md](docs/security-grpc.md): operating the gRPC security
+- [docs/app-ios.md](docs/app-ios.md#english): build, install and security model of the iOS app
+- [docs/security-and-runners.md](docs/security-and-runners.md): GitHub security, CI runners, SonarQube
+- [docs/milestones.md](docs/milestones.md): milestones
+- Decisions: [ADR-001](docs/adr/001-project-context.md), [ADR-002](docs/adr/002-grpc-security.md),
+  [ADR-003](docs/adr/003-device-enrollment.md), [ADR-004](docs/adr/004-native-apps.md)
+
+### Status
+
+Milestones M0 to M8 are implemented: agent, pulse, Protobuf API, i18n, HA without a leader,
+gRPC security and device enrollment. Current version: v0.2.0. The iOS app works and is being
+prepared for the App Store; until then it is installed via Xcode. More about the app on the
+website [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/).
+Full milestone list: [docs/milestones.md](docs/milestones.md).
+
+## Entwicklung / Development
+
+Agent, CLI und Tests lokal; die iOS-App baut man mit `make -C apps/ios …`
+([docs/app-ios.md](docs/app-ios.md)). Lokaler Test-Cluster: `hack/dev/docker-lab.sh`
+([docs/deploy.md](docs/deploy.md)).
+*English:* agent, CLI and tests locally; the iOS app is built with `make -C apps/ios …`
+([docs/app-ios.md](docs/app-ios.md#english)). Local test cluster: `hack/dev/docker-lab.sh`.
 
 ## Build & run
 
@@ -82,9 +274,18 @@ Configuration (env overrides flags):
 The gRPC API requires **mTLS + OIDC token + RBAC** on every call; there is no
 plaintext mode. See `docs/security-grpc.md` (operations) and ADR-002.
 
-## Deploy
+## Branching & Protection
 
-Container image `ghcr.io/marcobockelbrink/kube-pulse` (distroless, nonroot,
-cosign-signed, SBOM attested) and Helm chart `deploy/helm/kube-pulse`. The chart
-never creates keys; you create the secrets first. Steps, values and signature
-verification: `docs/deploy.md`. Local cluster: `hack/dev/docker-lab.sh`.
+- `main` ist der geschützte Default-Branch: Merges nur per Pull Request
+  (ohne Pflicht-Review, Admins eingeschlossen), Pflicht-Status-Checks `build-test` (CI) und `analyze` (CodeQL),
+  Force-Push und Löschen verboten, Branches müssen up to date sein
+- Entwicklung auf Feature-Branches, Merge in `main` per PR
+
+*English:* `main` is the protected default branch: merges only via pull request (no required
+review, admins included), required status checks `build-test` (CI) and `analyze` (CodeQL),
+force-push and deletion forbidden, branches must be up to date. Development happens on
+feature branches, merged into `main` via PR.
+
+## Lizenz / License
+
+Apache License 2.0, siehe / see [LICENSE](LICENSE).

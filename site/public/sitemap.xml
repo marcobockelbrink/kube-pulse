@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://kube-puls.bockelbrink.net/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/"/>
+  </url>
+  <url>
+    <loc>https://kube-puls.bockelbrink.net/en/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/"/>
+  </url>
+  <url>
+    <loc>https://kube-puls.bockelbrink.net/datenschutz/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/datenschutz/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/privacy/"/>
+  </url>
+  <url>
+    <loc>https://kube-puls.bockelbrink.net/en/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/datenschutz/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/privacy/"/>
+  </url>
+  <url>
+    <loc>https://kube-puls.bockelbrink.net/support/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/support/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/support/"/>
+  </url>
+  <url>
+    <loc>https://kube-puls.bockelbrink.net/en/support/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/support/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/support/"/>
+  </url>
+</urlset>

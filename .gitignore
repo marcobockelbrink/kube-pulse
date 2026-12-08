@@ -16,3 +16,6 @@ _work/
 # Dev-Keycloak: Passwörter und Zertifikate nie einchecken
 hack/dev/keycloak/.env
 hack/dev/keycloak/certs/
+
+# Ausroll-Ziel der Website (Server-Details nicht veröffentlichen)
+site/deploy.env

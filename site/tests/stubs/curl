@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Stub for KP_CURL in deploy_test.sh. No network access.
+# Prints an HTTP code for `-w '%{http_code}'` calls, headers for `-D -` calls.
+#   STUB_DIR                  marker directory (required)
+#   STUB_BREAK_AFTER_RELOAD   host that answers 000 once a reload happened
+#   STUB_NEW_SITE_CODE        code for kube-puls.bockelbrink.net (default 200)
+#   STUB_NO_CSP               "1" drops the CSP header
+#   STUB_CSP                  CSP value to send (required unless STUB_NO_CSP=1)
+#   STUB_CSP_NAME             header name as sent (default: content-security-policy)
+#   STUB_FLAP_HOST            host that answers 502 once after the reload, then 200
+#   STUB_DOWN_HOST            host that always answers 000
+set -euo pipefail
+: "${STUB_DIR:?}"
+url="${*: -1}"
+host="${url#https://}"; host="${host%%/*}"
+echo "$url" >>"$STUB_DIR/curl.log"
+code=200
+if [ "$host" = kube-puls.bockelbrink.net ]; then
+  code="${STUB_NEW_SITE_CODE:-200}"
+elif [ -n "${STUB_BREAK_AFTER_RELOAD:-}" ] && [ "$host" = "$STUB_BREAK_AFTER_RELOAD" ] \
+     && [ -e "$STUB_DIR/reloaded" ]; then
+  code=000
+elif [ -n "${STUB_FLAP_HOST:-}" ] && [ "$host" = "$STUB_FLAP_HOST" ] \
+     && [ -e "$STUB_DIR/reloaded" ] && [ ! -e "$STUB_DIR/flapped" ]; then
+  touch "$STUB_DIR/flapped"; code=502
+elif [ -n "${STUB_DOWN_HOST:-}" ] && [ "$host" = "$STUB_DOWN_HOST" ]; then
+  code=000
+fi
+for a in "$@"; do
+  if [ "$a" = "-D" ]; then
+    printf 'HTTP/2 %s\r\n' "$code"
+    if [ "${STUB_NO_CSP:-0}" != 1 ]; then
+      printf '%s: %s\r\n' "${STUB_CSP_NAME:-content-security-policy}" "${STUB_CSP:?}"
+    fi
+    printf '\r\n'
+    exit 0
+  fi
+done
+printf '%s' "$code"
