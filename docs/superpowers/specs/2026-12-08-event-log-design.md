@@ -28,7 +28,7 @@ Wechsel, die passierten, während die App zu war.
 
 ### App
 - Lokales Ereignis-Log (Datei in Application Support, Dateischutz wie die
-  Cluster-Liste, nicht im Backup), höchstens 7 Tage / 500 Einträge.
+  Cluster-Liste, nicht im Backup), je Cluster höchstens 200 Agent-Wechsel + 100 App-Ereignisse, 7 Tage (geändert nach Sicherheits-Review: ein Agent darf andere Cluster nicht verdrängen). Replikas werden inhaltlich zusammengeführt (gleicher Cluster, gleiche Farben und Gründe, höchstens 120 s Abstand).
 - App-Ereignisse: Cluster hinzugefügt/entfernt, Gerät registriert/erneuert,
   Anmeldung nötig, keine Berechtigung, Verbindung verloren/wiederhergestellt
   (Wechsel des Zustands, nicht jeder Wiederholungsversuch).

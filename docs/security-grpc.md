@@ -114,6 +114,10 @@ Hinweis: Das `device.crt` aus `hack/dev-certs.sh` hat einen eigenen Schlüssel u
 
 Gegen Test-Cluster immer mit eigener kubeconfig bzw. ausdrücklichem Kontext arbeiten, nie mit dem gerade aktiven.
 
+## Verlauf (`ListEvents`)
+
+`ListEvents` auf dem Puls-Port liefert den Verlauf der Farbwechsel dieser Replika (neueste zuerst, höchstens 200 Einträge, optional ab `since`). Absicherung wie `GetPulse`: mTLS, DPoP-Bindung, RBAC `get pulses` und eine Audit-Zeile je Aufruf. Rein lesend, keine neuen Rechte. Die Daten entsprechen den Gründen im Puls (nicht bereite Nodes, crashende Pods). Ohne ersten Puls antwortet der Agent mit `Unavailable`. *English:* `ListEvents` on the pulse port returns this replica's colour-change history (newest first, at most 200 entries) with the same protection as `GetPulse` (mTLS, DPoP binding, RBAC `get pulses`, audit line); read-only, no new permissions, same data as the pulse reasons.
+
 ## Audit-Log
 
 Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub`, `username`, `result`, `duration_ms`, `dpop`). `dpop=bound|unbound|unchecked`: `bound`: Token an den Schlüssel gebunden; `unbound`: Token ohne gültige Bindung (bei `optional` ohne `cnf` zugelassen, sonst zusammen mit der Ablehnung); `unchecked`, wenn die Prüfung nicht erreicht wurde (an der Puls-API auch, wenn RBAC nach bestandener Prüfung ablehnt). Bei Ablehnungen kommen `reason` (nur im Log, nie an den Client) sowie `cert_issuer`/`cert_sub` aus dem Gerätezertifikat dazu. Tokens und Claims werden nie geloggt.
