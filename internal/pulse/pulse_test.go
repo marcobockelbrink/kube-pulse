@@ -243,3 +243,62 @@ func TestCollectStatus(t *testing.T) {
 		}
 	})
 }
+
+// termPod builds a pod whose single container is currently terminated.
+func termPod(phase corev1.PodPhase, policy corev1.RestartPolicy, exit, restarts int32, init bool) *corev1.Pod {
+	cs := corev1.ContainerStatus{
+		Name:         "c",
+		RestartCount: restarts,
+		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			Reason: "Error", ExitCode: exit, FinishedAt: metav1.NewTime(time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)),
+		}},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
+		Spec:       corev1.PodSpec{RestartPolicy: policy},
+		Status:     corev1.PodStatus{Phase: phase},
+	}
+	if init {
+		pod.Status.InitContainerStatuses = []corev1.ContainerStatus{cs}
+	} else {
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{cs}
+	}
+	return pod
+}
+
+func TestCrashDetectionTerminatedContainers(t *testing.T) {
+	cases := []struct {
+		name         string
+		pod          *corev1.Pod
+		wantCrashing bool
+		wantRestarts int
+	}{
+		{"terminated exit 1, restarts 5", termPod(corev1.PodRunning, corev1.RestartPolicyAlways, 1, 5, false), true, 5},
+		{"terminated exit 0, restarts 5", termPod(corev1.PodRunning, corev1.RestartPolicyAlways, 0, 5, false), false, 0},
+		{"terminated exit 1, restarts 0", termPod(corev1.PodRunning, corev1.RestartPolicyAlways, 1, 0, false), false, 0},
+		{"restartPolicy Never running", termPod(corev1.PodRunning, corev1.RestartPolicyNever, 1, 0, false), false, 0},
+		{"restartPolicy Never failed", termPod(corev1.PodFailed, corev1.RestartPolicyNever, 1, 0, false), false, 0},
+		{"init container terminated exit 1, pending", termPod(corev1.PodPending, corev1.RestartPolicyAlways, 1, 2, true), true, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := Collect(context.Background(), fake.NewSimpleClientset(readyNode("n1"), tc.pod))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantStatus := StatusGreen
+			if tc.wantCrashing {
+				wantStatus = StatusYellow
+			}
+			if (p.PodsCrashing == 1) != tc.wantCrashing || p.Status != wantStatus {
+				t.Fatalf("want crashing=%v status=%v, got %d/%v", tc.wantCrashing, wantStatus, p.PodsCrashing, p.Status)
+			}
+			if tc.wantCrashing {
+				c := p.CrashingPods[0]
+				if c.Restarts != tc.wantRestarts || !c.Since.Equal(time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)) {
+					t.Errorf("unexpected crashing pod: %+v", c)
+				}
+			}
+		})
+	}
+}

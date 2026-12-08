@@ -162,7 +162,10 @@ public nonisolated struct Kubepulse_V1_NotReadyNode: Sendable {
   fileprivate var _since: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
-/// CrashingPod is a pod with a container in CrashLoopBackOff.
+/// CrashingPod is a pod with a crash-looping container: phase Running or
+/// Pending, restartPolicy not Never, and a container (init containers included)
+/// either waiting in CrashLoopBackOff or currently terminated with a non-zero
+/// exit code after at least one restart.
 public nonisolated struct Kubepulse_V1_CrashingPod: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
