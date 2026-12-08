@@ -1,0 +1,24 @@
+kube-pulse shows you at a glance whether your Kubernetes clusters are healthy: one traffic light for all your clusters, strictly read-only.
+
+GREEN, YELLOW, RED
+• Green: all nodes ready, no crashing pods.
+• Yellow: at least one pod is in a crash loop – with name, namespace and restart count.
+• Red: at least one node is not ready – with name and reason.
+• Grey: no fresh data. kube-pulse never shows green unless it actually saw the cluster.
+
+HISTORY
+What happened while you weren't looking? The history shows colour changes with their reason – including those that happened while the app was closed – plus sign-ins, device changes and lost connections.
+
+MULTIPLE CLUSTERS
+Add clusters with a QR code or setup link. Before anything is saved you see the addresses and the fingerprint of the server certificate.
+
+SECURITY FIRST
+• Read-only: the app cannot change anything in your cluster.
+• Sign in with your own identity provider (OpenID Connect, e.g. Keycloak).
+• The device key lives in your iPhone's Secure Enclave and never leaves it. Sign-in tokens are bound to that key (DPoP) – a stolen token is useless.
+• Connections to your cluster use mTLS (TLS 1.3) and trust only your cluster's certificate.
+• Face ID protects the view.
+• No ads, no tracking, no analytics. Data stays on your iPhone and goes only to your own cluster.
+
+REQUIREMENTS
+kube-pulse needs the open-source kube-pulse agent in your cluster and an OpenID Connect identity provider. Agent, Helm chart and guide are on GitHub: github.com/marcobockelbrink/kube-pulse
