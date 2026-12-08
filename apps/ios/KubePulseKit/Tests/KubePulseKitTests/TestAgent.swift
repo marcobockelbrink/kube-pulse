@@ -132,6 +132,8 @@ final class TestAgent: Sendable {
   /// Empfangene `authorization`-Header, ein Eintrag je angekommenem Aufruf
   /// (WatchPulse und EnrollDevice); leer = kein Aufruf hat den Server erreicht.
   let authorizations = Locked<[String]>([])
+  /// Empfangene ListEvents-Anfragen.
+  let eventRequests = Locked<[Kubepulse_V1_ListEventsRequest]>([])
   private let serveTask: Task<Void, Never>
   private let server: GRPCServer<HTTP2ServerTransport.Posix>
 
@@ -140,7 +142,8 @@ final class TestAgent: Sendable {
   ///   - port: 0 = freier Port; sonst derselbe Port wie vorher (Neustart).
   init(
     serverCert: (certDER: Data, keyPEM: String), serverCA: TestCA, enrollCA: TestCA,
-    requireClientCert: Bool = true, host: TestHost = .ipv4, port: Int = 0, watch: WatchScript = .sendThenHold([])
+    requireClientCert: Bool = true, host: TestHost = .ipv4, port: Int = 0, watch: WatchScript = .sendThenHold([]),
+    events: Kubepulse_V1_ListEventsResponse = .init()
   ) async throws {
     let auths = authorizations
     let chain: [TLSConfig.CertificateSource] = [.bytes(Array(serverCert.certDER), format: .der)]
@@ -157,7 +160,8 @@ final class TestAgent: Sendable {
     let address: GRPCNIOTransportCore.SocketAddress =
       host == .ipv4 ? .ipv4(host: "127.0.0.1", port: port) : .ipv6(host: "::1", port: port)
     let transport = HTTP2ServerTransport.Posix(address: address, transportSecurity: security)
-    server = GRPCServer(transport: transport, services: [AgentService(script: watch, enrollCA: enrollCA, authorizations: auths)])
+    server = GRPCServer(transport: transport, services: [AgentService(
+      script: watch, events: events, enrollCA: enrollCA, authorizations: auths, eventRequests: eventRequests)])
     let server = server
     serveTask = Task { try? await server.serve() }
     let listening = try await server.listeningAddress
@@ -174,11 +178,26 @@ final class TestAgent: Sendable {
 
 private struct AgentService: RegistrableRPCService {
   let script: WatchScript
+  let events: Kubepulse_V1_ListEventsResponse
   let enrollCA: TestCA
   let authorizations: Locked<[String]>
+  let eventRequests: Locked<[Kubepulse_V1_ListEventsRequest]>
 
   func registerMethods<Transport: ServerTransport>(with router: inout RPCRouter<Transport>) {
-    let script = script, auths = authorizations, enrollCA = enrollCA
+    let script = script, auths = authorizations, enrollCA = enrollCA, events = events, eventRequests = eventRequests
+    router.registerHandler(
+      forMethod: Kubepulse_V1_PulseService.Method.ListEvents.descriptor,
+      deserializer: ProtobufDeserializer<Kubepulse_V1_ListEventsRequest>(),
+      serializer: ProtobufSerializer<Kubepulse_V1_ListEventsResponse>()
+    ) { request, _ in
+      let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
+      auths.with { $0.append(auth) }
+      return StreamingServerResponse { writer in
+        for try await m in request.messages { eventRequests.with { $0.append(m) } }
+        try await writer.write(events)
+        return [:]
+      }
+    }
     router.registerHandler(
       forMethod: Kubepulse_V1_PulseService.Method.WatchPulse.descriptor,
       deserializer: ProtobufDeserializer<Kubepulse_V1_WatchPulseRequest>(),

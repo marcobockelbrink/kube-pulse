@@ -44,6 +44,8 @@ extension AppEnvironment {
     #endif
     let group = try KeychainGroup.resolve(Bundle.main.infoDictionary, requireTeamPrefix: requireTeam)
     let session = OIDCClient.makeSession()  // eine für Anmeldung, Erneuerung, Widerruf
+    let eventStore: FileEventLogStore
+    do { eventStore = try FileEventLogStore.standard() } catch { throw AppConfigError.storage }
     return AppEnvironment(
       clusterStore: try FileClusterStore.standard(),
       secrets: SecureStore(accessGroup: group),
@@ -55,7 +57,9 @@ extension AppEnvironment {
       ownerAuth: DeviceOwnerAuth(),
       defaults: .standard,
       now: { Date() },
-      wipeSecrets: { try KeychainWipe.wipe(accessGroup: group) })
+      wipeSecrets: { try KeychainWipe.wipe(accessGroup: group) },
+      eventLog: EventLog(store: eventStore),
+      eventSource: { AgentConnection(config: $0, device: $1) })
   }
 }
 

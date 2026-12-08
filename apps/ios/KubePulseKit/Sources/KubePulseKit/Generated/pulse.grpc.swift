@@ -46,10 +46,24 @@ public enum Kubepulse_V1_PulseService: Sendable {
                 type: .serverStreaming
             )
         }
+        /// Namespace for "ListEvents" metadata.
+        public enum ListEvents: Sendable {
+            /// Request type for "ListEvents".
+            public typealias Input = Kubepulse_V1_ListEventsRequest
+            /// Response type for "ListEvents".
+            public typealias Output = Kubepulse_V1_ListEventsResponse
+            /// Descriptor for "ListEvents".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "kubepulse.v1.PulseService"),
+                method: "ListEvents",
+                type: .unary
+            )
+        }
         /// Descriptors for all methods in the "kubepulse.v1.PulseService" service.
         public static let descriptors: [GRPCCore.MethodDescriptor] = [
             GetPulse.descriptor,
-            WatchPulse.descriptor
+            WatchPulse.descriptor,
+            ListEvents.descriptor
         ]
     }
 }
@@ -118,6 +132,30 @@ extension Kubepulse_V1_PulseService {
             deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_Pulse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.StreamingClientResponse<Kubepulse_V1_Pulse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "ListEvents" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > ListEvents returns the traffic-light changes this replica has seen
+        /// > (in memory only, at most 200 entries and 7 days), newest first.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_ListEventsRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_ListEventsRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_ListEventsResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func listEvents<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_ListEventsRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_ListEventsRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_ListEventsResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ListEventsResponse>) async throws -> Result
         ) async throws -> Result where Result: Sendable
     }
 
@@ -207,6 +245,41 @@ extension Kubepulse_V1_PulseService {
                 onResponse: handleResponse
             )
         }
+
+        /// Call the "ListEvents" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > ListEvents returns the traffic-light changes this replica has seen
+        /// > (in memory only, at most 200 entries and 7 days), newest first.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_ListEventsRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_ListEventsRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_ListEventsResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func listEvents<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_ListEventsRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_ListEventsRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_ListEventsResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ListEventsResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Kubepulse_V1_PulseService.Method.ListEvents.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
     }
 }
 
@@ -264,6 +337,36 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_WatchPulseRequest>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_Pulse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListEvents" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > ListEvents returns the traffic-light changes this replica has seen
+    /// > (in memory only, at most 200 entries and 7 days), newest first.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Kubepulse_V1_ListEventsRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listEvents<Result>(
+        request: GRPCCore.ClientRequest<Kubepulse_V1_ListEventsRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ListEventsResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.listEvents(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_ListEventsRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_ListEventsResponse>(),
             options: options,
             onResponse: handleResponse
         )
@@ -331,6 +434,40 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
             metadata: metadata
         )
         return try await self.watchPulse(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListEvents" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > ListEvents returns the traffic-light changes this replica has seen
+    /// > (in memory only, at most 200 entries and 7 days), newest first.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listEvents<Result>(
+        _ message: Kubepulse_V1_ListEventsRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ListEventsResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Kubepulse_V1_ListEventsRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.listEvents(
             request: request,
             options: options,
             onResponse: handleResponse

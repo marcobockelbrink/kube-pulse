@@ -4,6 +4,7 @@
 //	kubepulse enroll --addr HOST:9443 [--server-ca FILE] [--server-name NAME]
 //	kubepulse get    --addr HOST:9090 [--server-ca FILE] [--server-name NAME]
 //	kubepulse watch  --addr HOST:9090 [--server-ca FILE] [--server-name NAME]
+//	kubepulse events --addr HOST:9090 [--since RFC3339|DURATION] [--server-ca FILE] [--server-name NAME]
 //	kubepulse setup-link --name N --addr H:9090 --enroll-addr H:9443 --issuer URL --server-ca FILE [--client-id ID] [--qr]
 //
 // Credentials are kept in ~/.config/kubepulse (0700/0600). Developer tool:
@@ -41,7 +42,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|setup-link [flags]")
+	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|events|setup-link [flags]")
 	os.Exit(2)
 }
 
@@ -62,6 +63,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 	addr := fs.String("addr", "", "agent address host:port")
 	serverCA := fs.String("server-ca", "", "PEM CA of the agent's server certificate (empty = system CAs)")
 	serverName := fs.String("server-name", "", "expected server name (default: host of --addr)")
+	since := fs.String("since", "", "events: only entries since this time (RFC3339, or a duration like 2h)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -76,7 +78,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 			return errors.New("--issuer is required")
 		}
 		return login(ctx, st, cli.LoginConfig{Issuer: *issuer, ClientID: *clientID, Fresh: *fresh, AllowUnbound: *allowUnbound, HTTPClient: httpClient, OpenBrowser: openBrowser})
-	case "enroll", "get", "watch":
+	case "enroll", "get", "watch", "events":
 		if *addr == "" {
 			return errors.New("--addr is required")
 		}
@@ -100,7 +102,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		}
 		fmt.Printf("Gerät angemeldet, Zertifikat gültig bis %s\n", notAfter.Local().Format(time.DateTime))
 		return nil
-	case "get", "watch":
+	case "get", "watch", "events":
 		dev, err := st.LoadDevice()
 		if err != nil {
 			return fmt.Errorf("no device certificate (kubepulse enroll): %w", err)
@@ -117,6 +119,22 @@ func run(ctx context.Context, cmd string, args []string) error {
 			}
 			return tok.AccessToken, nil
 		}
+		if cmd == "events" {
+			sinceT, err := parseSince(*since, time.Now())
+			if err != nil {
+				return err
+			}
+			access, err := tokenFn(ctx)
+			if err != nil {
+				return err
+			}
+			resp, err := cli.ListEvents(ctx, *addr, tlsCfg, access, sinceT)
+			if err != nil {
+				return err
+			}
+			fmt.Println(cli.FormatEvents(resp))
+			return nil
+		}
 		if cmd == "get" {
 			access, err := tokenFn(ctx)
 			if err != nil {
@@ -132,6 +150,21 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return cli.WatchWithRefresh(ctx, *addr, tlsCfg, tokenFn, printPulse, time.Second)
 	}
 	return nil
+}
+
+// parseSince accepts an RFC3339 time or a duration ("2h" = two hours before
+// now); empty means no lower bound (zero time).
+func parseSince(s string, now time.Time) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
+	}
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return now.Add(-d), nil
+	}
+	return time.Time{}, fmt.Errorf("--since %q: expected RFC3339 time or positive duration like 2h", s)
 }
 
 func login(ctx context.Context, st *cli.Store, cfg cli.LoginConfig) error {

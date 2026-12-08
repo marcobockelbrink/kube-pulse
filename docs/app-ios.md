@@ -229,6 +229,38 @@ an `kube-pulse-viewer` gebunden, siehe `deploy/examples/rbac.yaml`), bob nicht, 
 der Cluster ist grün. Passwörter nur aus der git-ignorierten `.env` des
 Dev-Keycloaks, nie in Notizen oder Tickets.
 
+## Verlauf
+
+Der Verlauf zeigt, wann welcher Cluster die Farbe gewechselt hat und was sonst
+passiert ist:
+
+- **Farbwechsel des Agenten** mit den Gründen (nicht bereite Nodes, crashende Pods).
+- **App-Ereignisse:** Cluster hinzugefügt/entfernt, Gerät registriert/erneuert,
+  Anmeldung nötig, keine Berechtigung, Verbindung verloren/wiederhergestellt
+  (Wechsel des Zustands, nicht jeder Wiederholungsversuch).
+
+Wo: in der Übersicht der Knopf „Verlauf“ (alle Cluster, neueste oben), im Detail
+eines Clusters die letzten 5 Einträge mit „Alle anzeigen“.
+
+So entsteht er:
+
+- Der **Agent** führt den Farbwechsel-Verlauf je Replika nur im Speicher
+  (höchstens 200 Einträge, 7 Tage, nicht gespeichert). Nach einem Neustart
+  beginnt er leer. Die App holt ihn per `ListEvents` ([Absicherung](security-grpc.md)).
+- Beginnt der Agent-Verlauf erst nach dem letzten Abruf (alle Replikas neu
+  gestartet), vermerkt die App „Lücke im Agent-Verlauf (Agent neu gestartet)“;
+  Wechsel dazwischen fehlen, „Agent-Verlauf seit“ rückt auf den Neustart vor.
+- Die **App** führt die Antworten mehrerer Replikas inhaltlich zusammen
+  (gleicher Cluster, gleiche Farben und Gründe, höchstens 120 s Abstand). Über
+  Farbwechsel hinweg wird nicht zusammengelegt.
+- Gespeichert wird nur auf diesem iPhone: je Cluster höchstens 200 Agent-Wechsel
+  und 100 App-Ereignisse, 7 Tage, vom Backup ausgenommen. Beim Entfernen eines
+  Clusters wird sein Verlauf gelöscht bis auf den Eintrag „Cluster entfernt“
+  (ohne Namen, bleibt 7 Tage); bei einer frischen Installation der ganze Verlauf.
+- Abgerufen wird, wenn die App verbunden ist, höchstens einmal pro Minute und
+  nur im Vordergrund; nach dem ersten Abruf nur Wechsel ab dem jüngsten
+  gespeicherten (mit 2 min Überlappung).
+
 ## Bekannte Grenzen
 
 - Kein Widget, kein Push, keine Aktualisierung im Hintergrund (eigene Schritte danach).
@@ -457,6 +489,34 @@ Prerequisites: alice is authorized via RBAC (group `keycloak:/kube-pulse-viewers
 bound to `kube-pulse-viewer`, see `deploy/examples/rbac.yaml`), bob is not, and
 the cluster is green. Passwords only from the dev Keycloak's git-ignored `.env`,
 never in notes or tickets.
+
+### History
+
+The history shows when each cluster changed colour and what else happened:
+
+- **Agent colour changes** with the reasons (not-ready nodes, crashing pods).
+- **App events:** cluster added/removed, device enrolled/renewed, login
+  required, not authorized, connection lost/restored (state changes, not every retry).
+
+Where: the "Verlauf" (history) button in the overview (all clusters, newest
+first); in a cluster's detail the last 5 entries plus "Alle anzeigen" (show all).
+
+How it is built:
+
+- The **agent** keeps colour changes per replica in memory only (at most 200
+  entries, 7 days, not persisted); a restart starts empty. The app fetches them
+  via `ListEvents` ([security](security-grpc.md)).
+- If the agent history starts after the last fetch (all replicas restarted), the
+  app adds "Gap in agent history (agent restarted)"; changes in between are
+  missing, and "agent history since" moves forward to the restart.
+- The **app** merges the replicas' answers by content (same cluster, same
+  colours and reasons, at most 120 s apart). It never merges across flaps.
+- Stored only on this iPhone: per cluster at most 200 agent changes and 100 app
+  events, 7 days, excluded from backup. When a cluster is removed its history is
+  deleted except the "Cluster entfernt" (cluster removed) entry, which has no
+  name and is kept for 7 days; a fresh install deletes everything.
+- Fetched while connected, at most once per minute and only in the foreground;
+  after the first fetch only changes since the newest stored one (2 min overlap).
 
 ### Known limits
 

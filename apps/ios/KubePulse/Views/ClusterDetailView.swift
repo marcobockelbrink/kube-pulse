@@ -2,7 +2,7 @@ import KubePulseKit
 import SwiftUI
 
 /// Detail eines Clusters: Farbe, Zahlen, nicht bereite Nodes, crashende Pods,
-/// letzter Puls, angemeldet als, Gerät gültig bis.
+/// Verlauf (letzte Einträge), letzter Puls, angemeldet als, Gerät gültig bis.
 struct ClusterDetailView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
@@ -50,6 +50,7 @@ struct ClusterDetailView: View {
           nodes(s, now: now)
           pods(s, now: now)
         }
+        ClusterHistorySection(id: id)
         info(record: record, summary: s, now: now)
         Button(role: .destructive) {
           confirmRemove = true

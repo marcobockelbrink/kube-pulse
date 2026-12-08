@@ -189,6 +189,78 @@ struct AgentConnectionTests {
     #expect(agent.authorizations.with { $0 }.isEmpty)
   }
 
+  @Test func listEventsSendsSinceAndBearerOverMTLS() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    var resp = Kubepulse_V1_ListEventsResponse()
+    var e = Kubepulse_V1_PulseEvent()
+    e.id = "abcd"
+    e.to = .yellow
+    resp.events = [e]
+    let since = Date(timeIntervalSince1970: 1_800_000_000)
+    resp.recordingSince = .init(date: since.addingTimeInterval(-60))
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA, events: resp)
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+
+    let got = try await conn.listEvents(since: since, accessToken: "tok-ev")
+    #expect(got.events.map(\.id) == ["abcd"])
+    #expect(got.recordingSince == since.addingTimeInterval(-60))
+    #expect(agent.authorizations.with { $0 } == ["Bearer tok-ev"])
+    #expect(agent.eventRequests.with { $0 }.map { $0.since.date } == [since])
+  }
+
+  @Test func listEventsWithoutSinceAndRecordingSinceIsUnset() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA)
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+
+    let got = try await conn.listEvents(since: nil, accessToken: "tok")
+    #expect(got.events.isEmpty)
+    #expect(got.recordingSince == nil)
+    #expect(agent.eventRequests.with { $0 }.map(\.hasSince) == [false])
+  }
+
+  @Test func listEventsCapsResponseAt200() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    var resp = Kubepulse_V1_ListEventsResponse()
+    resp.events = (0..<250).map { i in
+      var e = Kubepulse_V1_PulseEvent()
+      e.id = String(format: "%04x", i)
+      return e
+    }
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA, events: resp)
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+
+    let got = try await conn.listEvents(since: nil, accessToken: "tok")
+    #expect(got.events.count == 200)
+    #expect(got.events.first?.id == "0000")
+  }
+
+  @Test func listEventsRejectsForeignCAWithoutSendingToken() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let foreign = try TestCA(name: "foreign CA")
+    let agent = try await TestAgent(
+      serverCert: try foreign.issueServer(ips: [loopbackV4]), serverCA: foreign, enrollCA: enrollCA)
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+
+    await #expect(throws: (any Error).self) { _ = try await conn.listEvents(since: nil, accessToken: "tok") }
+    #expect(agent.authorizations.with { $0 }.isEmpty)
+  }
+
   @Test(arguments: [
     ("agent.example.com:443", "agent.example.com", 443),
     ("127.0.0.1:9090", "127.0.0.1", 9090),

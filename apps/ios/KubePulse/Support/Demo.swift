@@ -23,7 +23,8 @@
         clusterStore: DemoStore(records: records), secrets: DemoSecrets(), keys: DemoKeys(),
         login: DemoLogin(), enroller: { _ in DemoEnroller() }, pulseSource: nil,
         oidcClient: { _, _ in throw URLError(.notConnectedToInternet) },
-        ownerAuth: DemoOwner(), defaults: defaults, now: { Date() }, wipeSecrets: {}))
+        ownerAuth: DemoOwner(), defaults: defaults, now: { Date() }, wipeSecrets: {},
+        eventLog: EventLog(store: DemoEventStore(entries: events(records, now: now))), eventSource: nil))
       guard records.count == 3 else { return model }
       let (prod, staging, lab) = (records[0].id, records[1].id, records[2].id)
       switch scenario {
@@ -66,6 +67,29 @@
       return model
     }
 
+    /// Erfundener Verlauf (heute, gestern, vor drei Tagen) für die drei Demo-Cluster.
+    private static func events(_ records: [ClusterRecord], now: Date) -> [LogEntry] {
+      guard records.count == 3 else { return [] }
+      let (prod, staging, lab) = (records[0].id, records[1].id, records[2].id)
+      func ago(_ s: Double) -> Date { now.addingTimeInterval(-s) }
+      return [
+        LogEntry(id: "d1", clusterID: prod, time: ago(180), kind: .colorChange, from: .green, to: .red, reasons: ["worker-4"]),
+        LogEntry(id: "d2", clusterID: staging, time: ago(22 * 60), kind: .colorChange, from: .green, to: .yellow,
+                 reasons: ["payments/api-7f9c4d8b6-x2kqp (14×)", "monitoring/metrics-exporter-5b7d9-1 (13×)", "+23"]),
+        LogEntry(id: "a1", clusterID: lab, time: ago(40 * 60), kind: .connectionRestored),
+        LogEntry(id: "a2", clusterID: lab, time: ago(52 * 60), kind: .connectionLost),
+        LogEntry(id: "d3", clusterID: prod, time: ago(26 * 3600), kind: .colorChange, from: .red, to: .green),
+        LogEntry(id: "d4", clusterID: prod, time: ago(27 * 3600), kind: .colorChange, from: .green, to: .red,
+                 reasons: ["worker-2"]),
+        LogEntry(id: "a3", clusterID: staging, time: ago(30 * 3600), kind: .loginRequired),
+        LogEntry(id: "d5", clusterID: staging, time: ago(50 * 3600), kind: .colorChange, from: .yellow, to: .green),
+        LogEntry(id: "a4", clusterID: prod, time: ago(3 * 86_400), kind: .deviceEnrolled),
+        LogEntry(id: "a5", clusterID: prod, time: ago(3 * 86_400 + 1), kind: .clusterAdded),
+        LogEntry(id: "agent-history-start", clusterID: prod, time: ago(2 * 86_400), kind: .agentHistoryStart),
+        LogEntry(id: "agent-history-start", clusterID: staging, time: ago(60 * 3600), kind: .agentHistoryStart),
+      ]
+    }
+
     static func openCluster(arguments: [String]) -> String? {
       guard let i = arguments.firstIndex(of: "-KPDemoOpen"), i + 1 < arguments.count else { return nil }
       return arguments[i + 1]
@@ -100,6 +124,14 @@
     func exists() -> Bool { true }
     func load() throws -> [ClusterRecord] { lock.lock(); defer { lock.unlock() }; return records }
     func save(_ r: [ClusterRecord]) throws { lock.lock(); records = r; lock.unlock() }
+  }
+
+  private final class DemoEventStore: EventLogStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [LogEntry]
+    init(entries: [LogEntry]) { self.entries = entries }
+    func load() throws -> [LogEntry] { lock.lock(); defer { lock.unlock() }; return entries }
+    func save(_ e: [LogEntry]) throws { lock.lock(); entries = e; lock.unlock() }
   }
 
   private actor DemoSecrets: TokenStorage {

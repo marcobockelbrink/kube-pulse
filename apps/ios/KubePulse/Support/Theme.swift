@@ -125,10 +125,11 @@ struct Dot: View {
 }
 
 struct SectionTitle: View {
-  let key: LocalizedStringKey
-  init(_ key: LocalizedStringKey) { self.key = key }
+  let text: Text
+  init(_ key: LocalizedStringKey) { text = Text(key) }
+  init(verbatim: String) { text = Text(verbatim: verbatim) }
   var body: some View {
-    Text(key)
+    text
       .font(.footnote.weight(.semibold))
       .textCase(.uppercase)
       .tracking(0.8)

@@ -132,7 +132,7 @@ func TestDeployedAgentStatus(t *testing.T) {
 
 	// precondition: the cluster is not already yellow or red before we break
 	// something (an agent that sets no status at all is caught below).
-	poll("precondition: cluster not yellow/red", 90*time.Second, func(p *kubepulsev1.Pulse) bool {
+	pre := poll("precondition: cluster not yellow/red", 90*time.Second, func(p *kubepulsev1.Pulse) bool {
 		return p.GetStatus() != kubepulsev1.Status_STATUS_YELLOW && p.GetStatus() != kubepulsev1.Status_STATUS_RED
 	})
 
@@ -203,4 +203,42 @@ func TestDeployedAgentStatus(t *testing.T) {
 	poll("green after pod deleted", 3*time.Minute, func(p *kubepulsev1.Pulse) bool {
 		return p.GetStatus() == kubepulsev1.Status_STATUS_GREEN
 	})
+
+	// the history of the replica (the port-forward pins one pod) holds both
+	// changes since the precondition pulse (agent clock): green→yellow naming
+	// the crasher, then yellow→green
+	var events []*kubepulsev1.PulseEvent
+	var lastErr error
+	found := false
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline) && !found; time.Sleep(2 * time.Second) {
+		resp, err := cli.ListEvents(ctx, pulseAddr, pulseTLS, aliceTok, pre.GetTimestamp().AsTime())
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		events = resp.GetEvents() // newest first
+		found = hasChanges(events, ns, name)
+	}
+	if !found {
+		t.Fatalf("ListEvents misses green→yellow (with %s/%s) followed by yellow→green; events=%v; last error: %v", ns, name, events, lastErr)
+	}
+}
+
+// hasChanges reports whether events (newest first) contain a green→yellow
+// change naming the pod ns/name and a later yellow→green change.
+func hasChanges(events []*kubepulsev1.PulseEvent, ns, name string) bool {
+	green := -1
+	for i, e := range events {
+		switch {
+		case green < 0 && e.GetFrom() == kubepulsev1.Status_STATUS_YELLOW && e.GetTo() == kubepulsev1.Status_STATUS_GREEN:
+			green = i
+		case green >= 0 && e.GetFrom() == kubepulsev1.Status_STATUS_GREEN && e.GetTo() == kubepulsev1.Status_STATUS_YELLOW:
+			for _, c := range e.GetCrashingPods() {
+				if c.GetNamespace() == ns && c.GetName() == name {
+					return len(e.GetId()) == 32 && e.GetTime().AsTime().Before(events[green].GetTime().AsTime())
+				}
+			}
+		}
+	}
+	return false
 }

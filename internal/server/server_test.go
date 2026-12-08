@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
@@ -155,6 +156,89 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		f := fields.ByName(protoreflect.Name(name))
 		if f == nil || int(f.Number()) != num {
 			t.Errorf("field %s: want number %d, got %v", name, num, f)
+		}
+	}
+}
+
+// Verhalten: ListEvents liefert den Verlauf der Replika (neueste zuerst) mit
+// allen Feldern und der Startzeit der Aufzeichnung.
+func TestListEventsMapsFields(t *testing.T) {
+	store := &pulse.Store{}
+	t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	since := t0.Add(-time.Minute)
+	store.Set(pulse.Pulse{Timestamp: t0, Status: pulse.StatusGreen})
+	store.Set(pulse.Pulse{Timestamp: t0.Add(time.Minute), Status: pulse.StatusRed, PodsCrashing: 3,
+		CrashingPods:  []pulse.CrashingPod{{Namespace: "prod", Name: "api-0", Restarts: 14, Since: since}},
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "n1", Reason: "KubeletNotReady"}}})
+	client := startTestServer(t, store)
+
+	resp, err := client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if !resp.GetRecordingSince().AsTime().Equal(t0) {
+		t.Errorf("recording_since = %v, want %v", resp.GetRecordingSince().AsTime(), t0)
+	}
+	ev := resp.GetEvents()
+	if len(ev) != 2 {
+		t.Fatalf("want 2 events, got %v", ev)
+	}
+	red, start := ev[0], ev[1]
+	if start.GetFrom() != kubepulsev1.Status_STATUS_UNSPECIFIED || start.GetTo() != kubepulsev1.Status_STATUS_GREEN || !start.GetTime().AsTime().Equal(t0) {
+		t.Errorf("start entry wrong: %v", start)
+	}
+	if red.GetFrom() != kubepulsev1.Status_STATUS_GREEN || red.GetTo() != kubepulsev1.Status_STATUS_RED ||
+		!red.GetTime().AsTime().Equal(t0.Add(time.Minute)) || red.GetPodsCrashing() != 3 || len(red.GetId()) != 32 || red.GetId() == start.GetId() {
+		t.Errorf("red entry wrong: %v", red)
+	}
+	if cp := red.GetCrashingPods(); len(cp) != 1 || cp[0].GetNamespace() != "prod" || cp[0].GetName() != "api-0" ||
+		cp[0].GetRestarts() != 14 || !cp[0].GetSince().AsTime().Equal(since) {
+		t.Errorf("crashing pods wrong: %v", cp)
+	}
+	if n := red.GetNotReadyNodes(); len(n) != 1 || n[0].GetName() != "n1" || n[0].GetReason() != "KubeletNotReady" || n[0].GetSince() != nil {
+		t.Errorf("not ready nodes wrong: %v", n)
+	}
+
+	resp, err = client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{Since: timestamppb.New(t0.Add(30 * time.Second))})
+	if err != nil || len(resp.GetEvents()) != 1 || resp.GetEvents()[0].GetTo() != kubepulsev1.Status_STATUS_RED {
+		t.Fatalf("since filter: want only the red entry, got %v err=%v", resp.GetEvents(), err)
+	}
+}
+
+// Verhalten: Vor dem ersten Puls antwortet ListEvents wie GetPulse mit
+// Unavailable; ein ungültiger Zeitstempel ist InvalidArgument.
+func TestListEventsErrors(t *testing.T) {
+	client := startTestServer(t, &pulse.Store{})
+	if _, err := client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{}); status.Code(err) != codes.Unavailable {
+		t.Fatalf("expected Unavailable before first pulse, got %v", err)
+	}
+	store := &pulse.Store{}
+	store.Set(pulse.Pulse{Timestamp: time.Now(), Status: pulse.StatusGreen})
+	client = startTestServer(t, store)
+	_, err := client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{Since: &timestamppb.Timestamp{Seconds: 1, Nanos: -1}})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument for invalid since, got %v", err)
+	}
+}
+
+// Verhalten: Die Feldnummern der Verlauf-Nachrichten bleiben stabil.
+func TestEventProtoFieldNumbersStable(t *testing.T) {
+	for msg, want := range map[protoreflect.ProtoMessage]map[string]int{
+		&kubepulsev1.ListEventsRequest{}:  {"since": 1},
+		&kubepulsev1.ListEventsResponse{}: {"events": 1, "recording_since": 2},
+		&kubepulsev1.PulseEvent{}: {"id": 1, "time": 2, "from": 3, "to": 4, "not_ready_nodes": 5,
+			"crashing_pods": 6, "pods_crashing": 7},
+		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3},
+		&kubepulsev1.CrashingPod{}:  {"namespace": 1, "name": 2, "restarts": 3, "since": 4},
+	} {
+		fields := msg.ProtoReflect().Descriptor().Fields()
+		if fields.Len() != len(want) {
+			t.Errorf("%s: want %d fields, got %d", msg.ProtoReflect().Descriptor().Name(), len(want), fields.Len())
+		}
+		for name, num := range want {
+			if f := fields.ByName(protoreflect.Name(name)); f == nil || int(f.Number()) != num {
+				t.Errorf("%s.%s: want number %d, got %v", msg.ProtoReflect().Descriptor().Name(), name, num, f)
+			}
 		}
 	}
 }

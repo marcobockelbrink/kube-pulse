@@ -31,14 +31,14 @@ mobile admin clients in later milestones.
 
 **Deutsch:** Die iOS-App (`apps/ios/`, Swift/SwiftUI) zeigt auf dem iPhone eine
 Ampel für mehrere Cluster, rein lesend. Einrichtung per Link/QR-Code aus
-`kubepulse setup-link`, Anmeldung per OIDC mit DPoP-gebundenen Tokens,
+`kubepulse setup-link`, Verlauf der Farbwechsel (CLI: `kubepulse events`), Anmeldung per OIDC mit DPoP-gebundenen Tokens,
 Geräteschlüssel in der Secure Enclave, mTLS mit CA-Pinning je Cluster. Bauen,
 Installieren und Sicherheitsmodell: [docs/app-ios.md](docs/app-ios.md). Native
 Apps statt gemeinsamer KMP-Schicht: [ADR-004](docs/adr/004-native-apps.md).
 
 **English:** The iOS app (`apps/ios/`, Swift/SwiftUI) shows a read-only traffic
 light for several clusters on the iPhone. Set up via link/QR code from
-`kubepulse setup-link`, OIDC sign-in with DPoP-bound tokens, device key in the
+`kubepulse setup-link`, history of colour changes (CLI: `kubepulse events`), OIDC sign-in with DPoP-bound tokens, device key in the
 Secure Enclave, mTLS with per-cluster CA pinning. Build, install and security
 model: [docs/app-ios.md](docs/app-ios.md#english). Native apps instead of a shared
 KMP layer: [ADR-004](docs/adr/004-native-apps.md).

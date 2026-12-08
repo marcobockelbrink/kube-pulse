@@ -53,3 +53,55 @@ func clean(s string) string {
 		return -1
 	}, s)
 }
+
+// FormatEvents renders the traffic-light history: a header with the start of
+// the recording, then one line per change (newest first, as delivered).
+func FormatEvents(resp *kubepulsev1.ListEventsResponse) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Verlauf seit %s (diese Replika)", resp.GetRecordingSince().AsTime().Local().Format(time.DateTime))
+	if len(resp.GetEvents()) == 0 {
+		b.WriteString("\nKeine Wechsel.")
+		return b.String()
+	}
+	for _, e := range resp.GetEvents() {
+		change := statusDE(e.GetFrom()) + " → " + statusDE(e.GetTo())
+		if e.GetFrom() == kubepulsev1.Status_STATUS_UNSPECIFIED {
+			change = "Start: " + statusDE(e.GetTo())
+		}
+		fmt.Fprintf(&b, "\n%s  %s", e.GetTime().AsTime().Local().Format(time.TimeOnly), change)
+		if r := eventReasons(e); r != "" {
+			b.WriteString("  " + r)
+		}
+	}
+	return b.String()
+}
+
+func eventReasons(e *kubepulsev1.PulseEvent) string {
+	var parts []string
+	var nodes []string
+	for _, n := range e.GetNotReadyNodes() {
+		nodes = append(nodes, clean(n.GetName()))
+	}
+	if len(nodes) > 0 {
+		parts = append(parts, strings.Join(nodes, ", ")+" nicht bereit")
+	}
+	for _, c := range e.GetCrashingPods() {
+		parts = append(parts, fmt.Sprintf("%s/%s (%d×)", clean(c.GetNamespace()), clean(c.GetName()), c.GetRestarts()))
+	}
+	if more := int(e.GetPodsCrashing()) - len(e.GetCrashingPods()); more > 0 {
+		parts = append(parts, fmt.Sprintf("+%d weitere", more))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func statusDE(s kubepulsev1.Status) string {
+	switch s {
+	case kubepulsev1.Status_STATUS_GREEN:
+		return "grün"
+	case kubepulsev1.Status_STATUS_YELLOW:
+		return "gelb"
+	case kubepulsev1.Status_STATUS_RED:
+		return "rot"
+	}
+	return "unbekannt"
+}

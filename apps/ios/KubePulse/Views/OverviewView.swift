@@ -7,6 +7,7 @@ struct OverviewView: View {
   @EnvironmentObject private var model: AppModel
   @Binding var path: [UUID]
   @State private var showAdd = false
+  @State private var showHistory = false
 
   /// Nur ein Blatt zugleich: zwei `.sheet` an derselben Ansicht schließen sich
   /// gegenseitig aus, ein Link bei offenen Einstellungen bliebe sonst unsichtbar.
@@ -21,6 +22,12 @@ struct OverviewView: View {
     }
     .background(Theme.background.ignoresSafeArea())
     .toolbar(.hidden, for: .navigationBar)
+    .navigationDestination(isPresented: $showHistory) { EventLogView(clusterID: nil) }
+    #if DEBUG
+      .onAppear {
+        if ProcessInfo.processInfo.arguments.contains("-KPDemoHistory") { showHistory = true }
+      }
+    #endif
     .errorAlert(enabled: sheet.wrappedValue == nil)
     .sheet(item: sheet) { s in
       switch s {
@@ -70,6 +77,9 @@ struct OverviewView: View {
             }
             .buttonStyle(.plain)
           }
+        }
+        if !rows.isEmpty || !model.events.isEmpty {
+          HistoryButton(latest: model.events.first { $0.kind != .agentHistoryStart }, now: now) { showHistory = true }
         }
         if rows.isEmpty {
           Button {
@@ -214,6 +224,44 @@ struct ClusterRow: View {
       return "\(summary.reason()) · \(L10n.age(since: at, now: now))"
     }
     return summary.reason()
+  }
+}
+
+/// Knopf „Verlauf“ unter den Clustern, mit dem Alter des neuesten Eintrags.
+struct HistoryButton: View {
+  let latest: LogEntry?
+  let now: Date
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        Image(systemName: "clock.arrow.circlepath")
+          .font(.body.weight(.semibold))
+          .foregroundStyle(Theme.secondary)
+          .accessibilityHidden(true)
+        Text("history.title")
+          .font(.body.weight(.semibold))
+          .foregroundStyle(Theme.text)
+        Spacer(minLength: 8)
+        if let latest {
+          Text(verbatim: L10n.age(since: latest.time, now: now))
+            .font(.footnote)
+            .foregroundStyle(Theme.secondary)
+            .lineLimit(1)
+        }
+        Image(systemName: "chevron.right")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Theme.secondary.opacity(0.6))
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 14)
+      .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
   }
 }
 

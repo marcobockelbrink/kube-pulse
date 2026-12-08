@@ -56,6 +56,9 @@ func TestEnrollListenerNoClientCertPulseStillMTLS(t *testing.T) {
 	if _, err := kubepulsev1.NewPulseServiceClient(conn).GetPulse(cctx, &kubepulsev1.GetPulseRequest{}); status.Code(err) != codes.Unimplemented {
 		t.Fatalf("enroll port must not serve the PulseService, got %v", err)
 	}
+	if _, err := kubepulsev1.NewPulseServiceClient(conn).ListEvents(cctx, &kubepulsev1.ListEventsRequest{}); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("enroll port must not serve ListEvents, got %v", err)
+	}
 	// pulse port still refuses connections without client certificate
 	if _, err := e.client(t, nil).GetPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.GetPulseRequest{}); err == nil {
 		t.Fatal("pulse port must still require a client certificate")
