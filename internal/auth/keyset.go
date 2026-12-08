@@ -20,6 +20,11 @@ var errKeysUnavailable = errors.New("jwks unavailable")
 // refresh, so crafted tokens cannot hammer the identity provider.
 const keysRefreshInterval = 30 * time.Second
 
+// maxKeys caps the signing keys kept from one JWKS. IdPs publish a handful
+// (current, next, previous); a larger set is treated as a faulty or hostile
+// response so every token check cannot be made to try hundreds of keys.
+const maxKeys = 64
+
 // keySet implements oidc.KeySet with a cached JWKS, a refresh limit and typed
 // transport errors. Signature checks are done by go-jose.
 type keySet struct {
@@ -152,6 +157,9 @@ func (k *keySet) fetch() ([]jose.JSONWebKey, error) {
 		if key.Use == "" || key.Use == "sig" {
 			keys = append(keys, key)
 		}
+	}
+	if len(keys) > maxKeys {
+		return nil, fmt.Errorf("%w: %d signing keys, at most %d allowed", errKeysUnavailable, len(keys), maxKeys)
 	}
 	return keys, nil
 }
