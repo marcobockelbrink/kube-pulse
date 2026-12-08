@@ -28,6 +28,7 @@ func ServeEnroll(ctx context.Context, lis net.Listener, svc kubepulsev1.EnrollSe
 	grpcServer := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsCfg)),
 		grpc.MaxRecvMsgSize(maxRecvMsgSize+1024), // CSR (<= 4 KiB) plus framing
+		grpc.MaxSendMsgSize(enrollMaxSendMsgSize),
 		grpc.MaxHeaderListSize(maxHeaderListSize),
 		grpc.MaxConcurrentStreams(4),
 		grpc.ConnectionTimeout(connectionTimeout),
