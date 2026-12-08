@@ -1,0 +1,24 @@
+/* Stil C: Blau #326ce5, Systemschrift. Seite exakt 1320×2868 px (iPhone 6,9"). */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1320px; height: 2868px; overflow: hidden; background: #326ce5; }
+body { font-family: -apple-system, system-ui, sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
+.page {
+  width: 1320px; height: 2868px; padding: 0 110px;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+/* Kopf füllt den Platz über dem Bild (2868 − 2129 − 140 = 599 px), Text mittig. */
+.head { height: 599px; display: flex; flex-direction: column; justify-content: center; }
+.brand {
+  font-size: 46px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  opacity: 0.72; margin-bottom: 30px;
+}
+h1 {
+  font-size: 92px; line-height: 1.08; font-weight: 800; letter-spacing: -0.02em;
+  text-wrap: balance; max-width: 1100px;
+}
+.shot {
+  /* 980 × 2129 px: Seitenverhältnis des Rohbilds (1320×2868) */
+  width: 980px; height: 2129px;
+  border-radius: 110px;
+  box-shadow: 0 40px 90px rgba(15, 23, 42, 0.35), 0 10px 24px rgba(15, 23, 42, 0.18);
+}

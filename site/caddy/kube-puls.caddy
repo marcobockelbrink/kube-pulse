@@ -1,0 +1,14 @@
+# Kube Puls website. Imported by the shared Caddyfile via `import sites/*.caddy`.
+# Deployed by site/deploy.sh; edit here, never on the server.
+# No `log` directive on purpose: the privacy page promises no access logs.
+kube-puls.bockelbrink.net {
+	import sicherheitskopfzeilen
+	root * /etc/caddy/kube-puls
+	encode zstd gzip
+	header Content-Security-Policy "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	file_server
+
+	handle_errors 404 {
+		respond "404 – Seite nicht gefunden / Page not found" 404
+	}
+}

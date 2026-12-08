@@ -15,7 +15,7 @@
       let now = Date()
       let records = scenario == "empty" ? [] : [
         record("Produktion", enrolledDaysAgo: 3, now: now),
-        record("Staging", enrolledDaysAgo: 21, now: now),
+        record("Staging", enrolledDaysAgo: 4, now: now),
         record("docker-lab", enrolledDaysAgo: 8, now: now),
       ]
       let defaults = UserDefaults(suiteName: "KPDemo")!

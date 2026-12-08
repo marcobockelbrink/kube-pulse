@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy – Kube Puls</title>
+<meta name="description" content="Privacy policy for the Kube Puls website and app: no cookies, no tracking, no analytics.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#326ce5">
+<link rel="canonical" href="https://kube-puls.bockelbrink.net/en/privacy/">
+<link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/datenschutz/">
+<link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/privacy/">
+<link rel="alternate" hreflang="x-default" href="https://kube-puls.bockelbrink.net/datenschutz/">
+<link rel="stylesheet" href="../../assets/site.css">
+<link rel="icon" type="image/png" href="../../favicon.png">
+<link rel="apple-touch-icon" href="../../assets/icon.png">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="hero hero-doc">
+  <div class="wrap">
+    <nav class="topbar" aria-label="Header">
+      <a class="brand" href="/en/"><img src="../../assets/icon.png" alt="" width="40" height="40">Kube Puls</a>
+      <a class="lang" href="/datenschutz/" hreflang="de" lang="de">Deutsch</a>
+    </nav>
+    <h1>Privacy</h1>
+  </div>
+</header>
+
+<main id="content" class="doc">
+  <div class="wrap">
+    <h2 id="website">This website</h2>
+    <ul>
+      <li>This site writes no access logs. The IP address is processed only to deliver the page.</li>
+      <li>There are no cookies.</li>
+      <li>No resources are loaded from third parties.</li>
+      <li>There is no analytics and no tracking.</li>
+      <li>The site is hosted by Hetzner in Germany.</li>
+    </ul>
+    <p>Controller: see the <a href="https://bockelbrink.net/impressum/" hreflang="de">legal notice (Impressum, in German)</a>.</p>
+
+    <h2 id="app">The Kube Puls app</h2>
+    <p>Kube Puls is a read-only monitoring app for Kubernetes. The app does not collect personal data for the developer and does not share data with third parties. There are no ads, no tracking and no analytics.</p>
+    <p>The app only connects to services you set up yourself: your kube-pulse agent in your cluster and your identity provider (OpenID Connect). What those services store is up to their operator.</p>
+    <p>On your iPhone the app stores: your cluster list, the history of the last 7 days, sign-in tokens and device certificates (in the iOS keychain) and a device key (in the Secure Enclave, not exportable). This data only leaves your device towards your own cluster or identity provider. When you remove a cluster, the app deletes its data immediately. When you delete the app, iOS removes the cluster list and history; keychain items may be kept by iOS – the app wipes them on its first launch after a reinstall, before doing anything else.</p>
+    <p>Contact: via GitHub, <a href="https://github.com/marcobockelbrink/kube-pulse">github.com/marcobockelbrink/kube-pulse</a> (issues).</p>
+    <p class="back"><a href="/en/">Back to the home page</a></p>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <nav aria-label="Footer">
+      <ul class="footer-links">
+        <li><a href="/en/privacy/">Privacy</a></li>
+        <li><a href="/en/support/">Support</a></li>
+        <li><a href="https://bockelbrink.net/impressum/" hreflang="de">Legal notice (Impressum)</a></li>
+        <li><a href="https://github.com/marcobockelbrink/kube-pulse">GitHub</a></li>
+        <li><a href="/datenschutz/" hreflang="de" lang="de">Deutsch</a></li>
+      </ul>
+    </nav>
+    <p class="fineprint">This site sets no cookies and loads nothing from third parties.</p>
+  </div>
+</footer>
+</body>
+</html>

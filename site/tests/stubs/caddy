@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stub for KP_CADDY in deploy_test.sh. Never touches a real Caddy.
+#   STUB_DIR       marker directory (required)
+#   STUB_VALIDATE  "fail": every `validate` fails;
+#                  "fail-after-preflight": the first passes, later ones fail
+#   STUB_RELOAD    "fail" makes `reload` fail
+set -euo pipefail
+: "${STUB_DIR:?}"
+echo "$*" >>"$STUB_DIR/caddy.log"
+case "${1:-}" in
+  version) echo "v2.11.9 (stub)" ;;
+  validate)
+    echo v >>"$STUB_DIR/validated"
+    case "${STUB_VALIDATE:-ok}" in
+      fail) echo "Error: stub validate failed" >&2; exit 1 ;;
+      fail-after-preflight)
+        if [ "$(wc -l <"$STUB_DIR/validated")" -gt 1 ]; then
+          echo "Error: stub validate failed" >&2; exit 1
+        fi ;;
+    esac
+    echo "Valid configuration" ;;
+  reload)
+    if [ "${STUB_RELOAD:-ok}" = fail ]; then echo "Error: stub reload failed" >&2; exit 1; fi
+    echo reload >>"$STUB_DIR/reloaded" ;;
+  *) echo "stub caddy: unknown command $1" >&2; exit 2 ;;
+esac
