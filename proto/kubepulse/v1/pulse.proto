@@ -14,6 +14,10 @@ service PulseService {
 
   // WatchPulse streams the cluster pulse whenever a new round is collected.
   rpc WatchPulse(WatchPulseRequest) returns (stream Pulse);
+
+  // ListEvents returns the traffic-light changes this replica has seen
+  // (in memory only, at most 200 entries and 7 days), newest first.
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
 }
 
 message GetPulseRequest {}
@@ -68,4 +72,33 @@ message CrashingPod {
   int32 restarts = 3;
   // Time of the most recent crash (last termination), if known.
   google.protobuf.Timestamp since = 4;
+}
+
+message ListEventsRequest {
+  // Only events at or after this time; unset = all.
+  google.protobuf.Timestamp since = 1;
+}
+
+message ListEventsResponse {
+  // Newest first, at most 200 entries.
+  repeated PulseEvent events = 1;
+  // Start of the history this replica can provide: its first pulse, moved
+  // forward when older entries were dropped (200 entries / 7 days).
+  google.protobuf.Timestamp recording_since = 2;
+}
+
+// PulseEvent is a change of the traffic light seen by one agent replica.
+message PulseEvent {
+  // Hex SHA-256 over time, colors and reasons, first 32 characters; equal
+  // content gives the same id, so clients can merge replicas without duplicates.
+  string id = 1;
+  // Timestamp of the pulse that showed the new color.
+  google.protobuf.Timestamp time = 2;
+  // STATUS_UNSPECIFIED for the first entry after the agent started.
+  Status from = 3;
+  Status to = 4;
+  // Reasons as in the pulse (same limits): at most 20 entries each.
+  repeated NotReadyNode not_ready_nodes = 5;
+  repeated CrashingPod crashing_pods = 6;
+  int32 pods_crashing = 7;
 }

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 )
@@ -96,6 +97,21 @@ func GetPulse(ctx context.Context, addr string, tlsCfg *tls.Config, accessToken 
 	}
 	defer closeFn()
 	return c.GetPulse(withBearer(ctx, accessToken), &kubepulsev1.GetPulseRequest{})
+}
+
+// ListEvents reads the traffic-light history of the replica that answers,
+// optionally only entries at or after since (zero = all).
+func ListEvents(ctx context.Context, addr string, tlsCfg *tls.Config, accessToken string, since time.Time) (*kubepulsev1.ListEventsResponse, error) {
+	c, closeFn, err := pulseClient(addr, tlsCfg)
+	if err != nil {
+		return nil, err
+	}
+	defer closeFn()
+	req := &kubepulsev1.ListEventsRequest{}
+	if !since.IsZero() {
+		req.Since = timestamppb.New(since)
+	}
+	return c.ListEvents(withBearer(ctx, accessToken), req)
 }
 
 // WatchPulse streams pulses to fn until ctx ends or the stream fails.

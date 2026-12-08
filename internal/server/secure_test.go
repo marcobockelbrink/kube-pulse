@@ -560,3 +560,57 @@ func TestAuditDPoPUnchecked(t *testing.T) {
 		t.Fatalf("no denial logged:\n%s", e.logs)
 	}
 }
+
+// Verhalten: ListEvents ist genauso abgesichert wie GetPulse: ungebundenes
+// Token, Token zum Schlüssel eines fremden Geräts, Token einer anderen Person
+// und fehlendes RBAC werden abgelehnt; der erlaubte Aufruf steht im Audit.
+func TestListEventsSecuredLikeGetPulse(t *testing.T) {
+	e := newSecureEnv(t, envOpts{dpop: "required"})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	other := e.pki.ClientCert(t, "kc", "alice") // same person, other device key
+	req := &kubepulsev1.ListEventsRequest{}
+
+	if _, err := e.client(t, &c).ListEvents(withToken(""), req); code(err) != codes.Unauthenticated {
+		t.Errorf("no token: want Unauthenticated, got %v", err)
+	}
+	if _, err := e.client(t, &c).ListEvents(withToken(e.token(t, "alice", time.Hour)), req); code(err) != codes.Unauthenticated ||
+		status.Convert(err).Message() != "token not bound to device key" {
+		t.Errorf("unbound token: want 'token not bound to device key', got %v", err)
+	}
+	if _, err := e.client(t, &c).ListEvents(withToken(e.boundToken(t, "alice", other)), req); code(err) != codes.Unauthenticated ||
+		status.Convert(err).Message() != "token not bound to device key" {
+		t.Errorf("token bound to other device: want 'token not bound to device key', got %v", err)
+	}
+	if _, err := e.client(t, &c).ListEvents(withToken(e.boundToken(t, "bob", c)), req); code(err) != codes.PermissionDenied {
+		t.Errorf("token of other person: want PermissionDenied, got %v", err)
+	}
+	foreign := e.pki.ForeignClientCert(t, "kc", "alice")
+	if _, err := e.client(t, &foreign).ListEvents(withToken(e.boundToken(t, "alice", foreign)), req); code(err) != codes.Unavailable {
+		t.Errorf("certificate of foreign CA: want handshake failure, got %v", err)
+	}
+	if _, err := e.client(t, nil).ListEvents(withToken(e.boundToken(t, "alice", c)), req); code(err) != codes.Unavailable {
+		t.Errorf("no client certificate: want handshake failure, got %v", err)
+	}
+	e.allowed.Store(false)
+	if _, err := e.client(t, &c).ListEvents(withToken(e.boundToken(t, "alice", c)), req); code(err) != codes.PermissionDenied {
+		t.Errorf("no RBAC: want PermissionDenied, got %v", err)
+	}
+	e.allowed.Store(true)
+	resp, err := e.client(t, &c).ListEvents(withToken(e.boundToken(t, "alice", c)), req)
+	if err != nil || len(resp.GetEvents()) != 1 || resp.GetRecordingSince() == nil {
+		t.Fatalf("bound token: want the start entry, got %v err=%v", resp, err)
+	}
+
+	logs := e.logs.String()
+	var ok, denied bool
+	for _, line := range strings.Split(logs, "\n") {
+		if !strings.Contains(line, "method=/kubepulse.v1.PulseService/ListEvents") || !strings.Contains(line, "audit=true") {
+			continue
+		}
+		ok = ok || (strings.Contains(line, "result=OK") && strings.Contains(line, "sub=alice") && strings.Contains(line, "dpop=bound"))
+		denied = denied || strings.Contains(line, "result=PermissionDenied")
+	}
+	if !ok || !denied {
+		t.Errorf("audit misses ListEvents lines (ok=%v denied=%v):\n%s", ok, denied, logs)
+	}
+}

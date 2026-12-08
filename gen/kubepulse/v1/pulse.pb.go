@@ -432,6 +432,204 @@ func (x *CrashingPod) GetSince() *timestamppb.Timestamp {
 	return nil
 }
 
+type ListEventsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only events at or after this time; unset = all.
+	Since         *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=since,proto3" json:"since,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEventsRequest) Reset() {
+	*x = ListEventsRequest{}
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEventsRequest) ProtoMessage() {}
+
+func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEventsRequest.ProtoReflect.Descriptor instead.
+func (*ListEventsRequest) Descriptor() ([]byte, []int) {
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ListEventsRequest) GetSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Since
+	}
+	return nil
+}
+
+type ListEventsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Newest first, at most 200 entries.
+	Events []*PulseEvent `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	// Start of the history this replica can provide: its first pulse, moved
+	// forward when older entries were dropped (200 entries / 7 days).
+	RecordingSince *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=recording_since,json=recordingSince,proto3" json:"recording_since,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ListEventsResponse) Reset() {
+	*x = ListEventsResponse{}
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEventsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEventsResponse) ProtoMessage() {}
+
+func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEventsResponse.ProtoReflect.Descriptor instead.
+func (*ListEventsResponse) Descriptor() ([]byte, []int) {
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ListEventsResponse) GetEvents() []*PulseEvent {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *ListEventsResponse) GetRecordingSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RecordingSince
+	}
+	return nil
+}
+
+// PulseEvent is a change of the traffic light seen by one agent replica.
+type PulseEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Hex SHA-256 over time, colors and reasons, first 32 characters; equal
+	// content gives the same id, so clients can merge replicas without duplicates.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Timestamp of the pulse that showed the new color.
+	Time *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
+	// STATUS_UNSPECIFIED for the first entry after the agent started.
+	From Status `protobuf:"varint,3,opt,name=from,proto3,enum=kubepulse.v1.Status" json:"from,omitempty"`
+	To   Status `protobuf:"varint,4,opt,name=to,proto3,enum=kubepulse.v1.Status" json:"to,omitempty"`
+	// Reasons as in the pulse (same limits): at most 20 entries each.
+	NotReadyNodes []*NotReadyNode `protobuf:"bytes,5,rep,name=not_ready_nodes,json=notReadyNodes,proto3" json:"not_ready_nodes,omitempty"`
+	CrashingPods  []*CrashingPod  `protobuf:"bytes,6,rep,name=crashing_pods,json=crashingPods,proto3" json:"crashing_pods,omitempty"`
+	PodsCrashing  int32           `protobuf:"varint,7,opt,name=pods_crashing,json=podsCrashing,proto3" json:"pods_crashing,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PulseEvent) Reset() {
+	*x = PulseEvent{}
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PulseEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PulseEvent) ProtoMessage() {}
+
+func (x *PulseEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PulseEvent.ProtoReflect.Descriptor instead.
+func (*PulseEvent) Descriptor() ([]byte, []int) {
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *PulseEvent) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PulseEvent) GetTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Time
+	}
+	return nil
+}
+
+func (x *PulseEvent) GetFrom() Status {
+	if x != nil {
+		return x.From
+	}
+	return Status_STATUS_UNSPECIFIED
+}
+
+func (x *PulseEvent) GetTo() Status {
+	if x != nil {
+		return x.To
+	}
+	return Status_STATUS_UNSPECIFIED
+}
+
+func (x *PulseEvent) GetNotReadyNodes() []*NotReadyNode {
+	if x != nil {
+		return x.NotReadyNodes
+	}
+	return nil
+}
+
+func (x *PulseEvent) GetCrashingPods() []*CrashingPod {
+	if x != nil {
+		return x.CrashingPods
+	}
+	return nil
+}
+
+func (x *PulseEvent) GetPodsCrashing() int32 {
+	if x != nil {
+		return x.PodsCrashing
+	}
+	return 0
+}
+
 var File_proto_kubepulse_v1_pulse_proto protoreflect.FileDescriptor
 
 const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
@@ -467,17 +665,33 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
 	"\brestarts\x18\x03 \x01(\x05R\brestarts\x120\n" +
-	"\x05since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05since*U\n" +
+	"\x05since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"E\n" +
+	"\x11ListEventsRequest\x120\n" +
+	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\x8b\x01\n" +
+	"\x12ListEventsResponse\x120\n" +
+	"\x06events\x18\x01 \x03(\v2\x18.kubepulse.v1.PulseEventR\x06events\x12C\n" +
+	"\x0frecording_since\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0erecordingSince\"\xc5\x02\n" +
+	"\n" +
+	"PulseEvent\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12.\n" +
+	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12(\n" +
+	"\x04from\x18\x03 \x01(\x0e2\x14.kubepulse.v1.StatusR\x04from\x12$\n" +
+	"\x02to\x18\x04 \x01(\x0e2\x14.kubepulse.v1.StatusR\x02to\x12B\n" +
+	"\x0fnot_ready_nodes\x18\x05 \x03(\v2\x1a.kubepulse.v1.NotReadyNodeR\rnotReadyNodes\x12>\n" +
+	"\rcrashing_pods\x18\x06 \x03(\v2\x19.kubepulse.v1.CrashingPodR\fcrashingPods\x12#\n" +
+	"\rpods_crashing\x18\a \x01(\x05R\fpodsCrashing*U\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fSTATUS_GREEN\x10\x01\x12\x11\n" +
 	"\rSTATUS_YELLOW\x10\x02\x12\x0e\n" +
 	"\n" +
-	"STATUS_RED\x10\x032\x94\x01\n" +
+	"STATUS_RED\x10\x032\xe5\x01\n" +
 	"\fPulseService\x12>\n" +
 	"\bGetPulse\x12\x1d.kubepulse.v1.GetPulseRequest\x1a\x13.kubepulse.v1.Pulse\x12D\n" +
 	"\n" +
-	"WatchPulse\x12\x1f.kubepulse.v1.WatchPulseRequest\x1a\x13.kubepulse.v1.Pulse0\x01BAZ?github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1b\x06proto3"
+	"WatchPulse\x12\x1f.kubepulse.v1.WatchPulseRequest\x1a\x13.kubepulse.v1.Pulse0\x01\x12O\n" +
+	"\n" +
+	"ListEvents\x12\x1f.kubepulse.v1.ListEventsRequest\x1a .kubepulse.v1.ListEventsResponseBAZ?github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1b\x06proto3"
 
 var (
 	file_proto_kubepulse_v1_pulse_proto_rawDescOnce sync.Once
@@ -492,7 +706,7 @@ func file_proto_kubepulse_v1_pulse_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_kubepulse_v1_pulse_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_proto_kubepulse_v1_pulse_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_proto_kubepulse_v1_pulse_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_proto_kubepulse_v1_pulse_proto_goTypes = []any{
 	(Status)(0),                   // 0: kubepulse.v1.Status
 	(*GetPulseRequest)(nil),       // 1: kubepulse.v1.GetPulseRequest
@@ -500,24 +714,37 @@ var file_proto_kubepulse_v1_pulse_proto_goTypes = []any{
 	(*Pulse)(nil),                 // 3: kubepulse.v1.Pulse
 	(*NotReadyNode)(nil),          // 4: kubepulse.v1.NotReadyNode
 	(*CrashingPod)(nil),           // 5: kubepulse.v1.CrashingPod
-	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
+	(*ListEventsRequest)(nil),     // 6: kubepulse.v1.ListEventsRequest
+	(*ListEventsResponse)(nil),    // 7: kubepulse.v1.ListEventsResponse
+	(*PulseEvent)(nil),            // 8: kubepulse.v1.PulseEvent
+	(*timestamppb.Timestamp)(nil), // 9: google.protobuf.Timestamp
 }
 var file_proto_kubepulse_v1_pulse_proto_depIdxs = []int32{
-	6, // 0: kubepulse.v1.Pulse.timestamp:type_name -> google.protobuf.Timestamp
-	0, // 1: kubepulse.v1.Pulse.status:type_name -> kubepulse.v1.Status
-	4, // 2: kubepulse.v1.Pulse.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
-	5, // 3: kubepulse.v1.Pulse.crashing_pods:type_name -> kubepulse.v1.CrashingPod
-	6, // 4: kubepulse.v1.NotReadyNode.since:type_name -> google.protobuf.Timestamp
-	6, // 5: kubepulse.v1.CrashingPod.since:type_name -> google.protobuf.Timestamp
-	1, // 6: kubepulse.v1.PulseService.GetPulse:input_type -> kubepulse.v1.GetPulseRequest
-	2, // 7: kubepulse.v1.PulseService.WatchPulse:input_type -> kubepulse.v1.WatchPulseRequest
-	3, // 8: kubepulse.v1.PulseService.GetPulse:output_type -> kubepulse.v1.Pulse
-	3, // 9: kubepulse.v1.PulseService.WatchPulse:output_type -> kubepulse.v1.Pulse
-	8, // [8:10] is the sub-list for method output_type
-	6, // [6:8] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	9,  // 0: kubepulse.v1.Pulse.timestamp:type_name -> google.protobuf.Timestamp
+	0,  // 1: kubepulse.v1.Pulse.status:type_name -> kubepulse.v1.Status
+	4,  // 2: kubepulse.v1.Pulse.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
+	5,  // 3: kubepulse.v1.Pulse.crashing_pods:type_name -> kubepulse.v1.CrashingPod
+	9,  // 4: kubepulse.v1.NotReadyNode.since:type_name -> google.protobuf.Timestamp
+	9,  // 5: kubepulse.v1.CrashingPod.since:type_name -> google.protobuf.Timestamp
+	9,  // 6: kubepulse.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
+	8,  // 7: kubepulse.v1.ListEventsResponse.events:type_name -> kubepulse.v1.PulseEvent
+	9,  // 8: kubepulse.v1.ListEventsResponse.recording_since:type_name -> google.protobuf.Timestamp
+	9,  // 9: kubepulse.v1.PulseEvent.time:type_name -> google.protobuf.Timestamp
+	0,  // 10: kubepulse.v1.PulseEvent.from:type_name -> kubepulse.v1.Status
+	0,  // 11: kubepulse.v1.PulseEvent.to:type_name -> kubepulse.v1.Status
+	4,  // 12: kubepulse.v1.PulseEvent.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
+	5,  // 13: kubepulse.v1.PulseEvent.crashing_pods:type_name -> kubepulse.v1.CrashingPod
+	1,  // 14: kubepulse.v1.PulseService.GetPulse:input_type -> kubepulse.v1.GetPulseRequest
+	2,  // 15: kubepulse.v1.PulseService.WatchPulse:input_type -> kubepulse.v1.WatchPulseRequest
+	6,  // 16: kubepulse.v1.PulseService.ListEvents:input_type -> kubepulse.v1.ListEventsRequest
+	3,  // 17: kubepulse.v1.PulseService.GetPulse:output_type -> kubepulse.v1.Pulse
+	3,  // 18: kubepulse.v1.PulseService.WatchPulse:output_type -> kubepulse.v1.Pulse
+	7,  // 19: kubepulse.v1.PulseService.ListEvents:output_type -> kubepulse.v1.ListEventsResponse
+	17, // [17:20] is the sub-list for method output_type
+	14, // [14:17] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_proto_kubepulse_v1_pulse_proto_init() }
@@ -531,7 +758,7 @@ func file_proto_kubepulse_v1_pulse_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_kubepulse_v1_pulse_proto_rawDesc), len(file_proto_kubepulse_v1_pulse_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

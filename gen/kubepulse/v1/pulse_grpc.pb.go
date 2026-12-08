@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	PulseService_GetPulse_FullMethodName   = "/kubepulse.v1.PulseService/GetPulse"
 	PulseService_WatchPulse_FullMethodName = "/kubepulse.v1.PulseService/WatchPulse"
+	PulseService_ListEvents_FullMethodName = "/kubepulse.v1.PulseService/ListEvents"
 )
 
 // PulseServiceClient is the client API for PulseService service.
@@ -34,6 +35,9 @@ type PulseServiceClient interface {
 	GetPulse(ctx context.Context, in *GetPulseRequest, opts ...grpc.CallOption) (*Pulse, error)
 	// WatchPulse streams the cluster pulse whenever a new round is collected.
 	WatchPulse(ctx context.Context, in *WatchPulseRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Pulse], error)
+	// ListEvents returns the traffic-light changes this replica has seen
+	// (in memory only, at most 200 entries and 7 days), newest first.
+	ListEvents(ctx context.Context, in *ListEventsRequest, opts ...grpc.CallOption) (*ListEventsResponse, error)
 }
 
 type pulseServiceClient struct {
@@ -73,6 +77,16 @@ func (c *pulseServiceClient) WatchPulse(ctx context.Context, in *WatchPulseReque
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type PulseService_WatchPulseClient = grpc.ServerStreamingClient[Pulse]
 
+func (c *pulseServiceClient) ListEvents(ctx context.Context, in *ListEventsRequest, opts ...grpc.CallOption) (*ListEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListEventsResponse)
+	err := c.cc.Invoke(ctx, PulseService_ListEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PulseServiceServer is the server API for PulseService service.
 // All implementations must embed UnimplementedPulseServiceServer
 // for forward compatibility.
@@ -84,6 +98,9 @@ type PulseServiceServer interface {
 	GetPulse(context.Context, *GetPulseRequest) (*Pulse, error)
 	// WatchPulse streams the cluster pulse whenever a new round is collected.
 	WatchPulse(*WatchPulseRequest, grpc.ServerStreamingServer[Pulse]) error
+	// ListEvents returns the traffic-light changes this replica has seen
+	// (in memory only, at most 200 entries and 7 days), newest first.
+	ListEvents(context.Context, *ListEventsRequest) (*ListEventsResponse, error)
 	mustEmbedUnimplementedPulseServiceServer()
 }
 
@@ -99,6 +116,9 @@ func (UnimplementedPulseServiceServer) GetPulse(context.Context, *GetPulseReques
 }
 func (UnimplementedPulseServiceServer) WatchPulse(*WatchPulseRequest, grpc.ServerStreamingServer[Pulse]) error {
 	return status.Error(codes.Unimplemented, "method WatchPulse not implemented")
+}
+func (UnimplementedPulseServiceServer) ListEvents(context.Context, *ListEventsRequest) (*ListEventsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListEvents not implemented")
 }
 func (UnimplementedPulseServiceServer) mustEmbedUnimplementedPulseServiceServer() {}
 func (UnimplementedPulseServiceServer) testEmbeddedByValue()                      {}
@@ -150,6 +170,24 @@ func _PulseService_WatchPulse_Handler(srv interface{}, stream grpc.ServerStream)
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type PulseService_WatchPulseServer = grpc.ServerStreamingServer[Pulse]
 
+func _PulseService_ListEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PulseServiceServer).ListEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PulseService_ListEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PulseServiceServer).ListEvents(ctx, req.(*ListEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PulseService_ServiceDesc is the grpc.ServiceDesc for PulseService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -160,6 +198,10 @@ var PulseService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetPulse",
 			Handler:    _PulseService_GetPulse_Handler,
+		},
+		{
+			MethodName: "ListEvents",
+			Handler:    _PulseService_ListEvents_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

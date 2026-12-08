@@ -45,6 +45,38 @@ func (s *Server) GetPulse(_ context.Context, _ *kubepulsev1.GetPulseRequest) (*k
 	return toProto(p, s.interval), nil
 }
 
+// ListEvents returns the traffic-light changes this replica has recorded,
+// newest first, optionally only those at or after req.Since.
+func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsRequest) (*kubepulsev1.ListEventsResponse, error) {
+	var since time.Time
+	if ts := req.GetSince(); ts != nil {
+		if err := ts.CheckValid(); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid since timestamp")
+		}
+		since = ts.AsTime()
+	}
+	events, recording := s.store.Events(since)
+	if recording.IsZero() {
+		return nil, status.Error(codes.Unavailable, "no pulse collected yet")
+	}
+	if len(events) > pulse.MaxEvents {
+		events = events[:pulse.MaxEvents]
+	}
+	out := &kubepulsev1.ListEventsResponse{RecordingSince: timestamppb.New(recording)}
+	for _, e := range events {
+		out.Events = append(out.Events, &kubepulsev1.PulseEvent{
+			Id:            e.ID,
+			Time:          timestamppb.New(e.Time),
+			From:          kubepulsev1.Status(e.From),
+			To:            kubepulsev1.Status(e.To),
+			NotReadyNodes: notReadyNodesToProto(e.NotReadyNodes),
+			CrashingPods:  crashingPodsToProto(e.CrashingPods),
+			PodsCrashing:  int32(e.PodsCrashing),
+		})
+	}
+	return out, nil
+}
+
 // WatchPulse sends the latest pulse right away (if one exists) and then
 // every interval until the client disconnects.
 func (s *Server) WatchPulse(_ *kubepulsev1.WatchPulseRequest, stream kubepulsev1.PulseService_WatchPulseServer) error {
@@ -164,11 +196,23 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 		PodsCrashing:    int32(p.PodsCrashing),
 		IntervalSeconds: int32(interval / time.Second),
 	}
-	for _, n := range p.NotReadyNodes {
-		out.NotReadyNodes = append(out.NotReadyNodes, &kubepulsev1.NotReadyNode{Name: n.Name, Since: optTime(n.Since), Reason: n.Reason})
+	out.NotReadyNodes = notReadyNodesToProto(p.NotReadyNodes)
+	out.CrashingPods = crashingPodsToProto(p.CrashingPods)
+	return out
+}
+
+func notReadyNodesToProto(nodes []pulse.NotReadyNode) []*kubepulsev1.NotReadyNode {
+	var out []*kubepulsev1.NotReadyNode
+	for _, n := range nodes {
+		out = append(out, &kubepulsev1.NotReadyNode{Name: n.Name, Since: optTime(n.Since), Reason: n.Reason})
 	}
-	for _, c := range p.CrashingPods {
-		out.CrashingPods = append(out.CrashingPods, &kubepulsev1.CrashingPod{
+	return out
+}
+
+func crashingPodsToProto(pods []pulse.CrashingPod) []*kubepulsev1.CrashingPod {
+	var out []*kubepulsev1.CrashingPod
+	for _, c := range pods {
+		out = append(out, &kubepulsev1.CrashingPod{
 			Namespace: c.Namespace, Name: c.Name, Restarts: int32(c.Restarts), Since: optTime(c.Since)})
 	}
 	return out
