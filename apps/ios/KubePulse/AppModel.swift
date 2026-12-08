@@ -256,6 +256,10 @@ final class AppModel: ObservableObject {
   private var fetchTasks: [UUID: (task: Task<Void, Never>, full: Bool)] = [:]
   /// Laufende Aktualisierung (Ziehen) je Cluster; eine zweite schließt sich an.
   private var refreshTasks: [UUID: Task<Void, Never>] = [:]
+  /// Cluster, der gerade erneuert bzw. entfernt wird: Aktualisieren lässt ihn
+  /// aus (Erneuern/Entfernen stoppen und starten seinen Watcher selbst).
+  private var renewing: UUID?
+  private var removing: UUID?
   /// Höchstdauer einer Aktualisierung (danach endet der Spinner trotzdem).
   var refreshTimeout: Duration = .seconds(5)
   /// Entfernte Cluster, deren Liste nicht gespeichert wurde: Verlauf nicht löschen.
@@ -421,7 +425,13 @@ final class AppModel: ObservableObject {
     busy = .signingIn
     // Sofort sichtbar, auch während das Anmeldeblatt im Browser offen ist.
     addProgress = .signingIn
-    defer { busy = nil }
+    // Endzustand („Fertig“/Fehler) erst, wenn nichts mehr läuft: sonst blieben
+    // Schließen, „Erneut versuchen“ und „Abbrechen“ (alle `busy == nil`) wirkungslos.
+    var outcome: AddProgress?
+    defer {
+      busy = nil
+      if let outcome { addProgress = outcome }
+    }
     var t: Tokens?
     do {
       try wipeIfNeeded()
@@ -438,13 +448,15 @@ final class AppModel: ObservableObject {
         return
       }
       try await finishAdd(config, login, newIssuer: newIssuer)
+      outcome = .done
     } catch is LoginCancelled {
       // Bestätigung bleibt offen, kein Fehler.
       addProgress = nil
       if newIssuer { await abandonIssuer(config, tokens: nil) }
     } catch {
-      // Meldung in der Fortschrittskarte (mit „Erneut versuchen“), kein Alert.
-      addProgress = .failed(UserMessage.text(for: error))
+      // Meldung in der Fortschrittskarte (mit „Erneut versuchen“), kein Alert;
+      // sichtbar erst nach dem Aufräumen (siehe `outcome`).
+      outcome = .failed(UserMessage.text(for: error))
       if newIssuer {
         await abandonIssuer(config, tokens: t)
       } else if let t {
@@ -461,13 +473,18 @@ final class AppModel: ObservableObject {
     heldLogin = nil
     busy = .registering
     addProgress = .signedIn
-    defer { busy = nil }
+    var outcome: AddProgress?
+    defer {
+      busy = nil
+      if let outcome { addProgress = outcome }
+    }
     let newIssuer = !hasCluster(of: held.config.issuer)
     do {
       try await tokens.allowUnbound(issuer: held.config.issuer)
       try await finishAdd(held.config, held.tokens, newIssuer: newIssuer)
+      outcome = .done
     } catch {
-      addProgress = .failed(UserMessage.text(for: error))
+      outcome = .failed(UserMessage.text(for: error))
       if newIssuer {
         await abandonIssuer(held.config, tokens: held.tokens)
       } else {
@@ -517,7 +534,6 @@ final class AppModel: ObservableObject {
     clientIDs.set(config.clientID, for: config.issuer)
     clusters.append(record)
     pendingAdd = nil
-    addProgress = .done
     recordEvents([.clusterAdded, .deviceEnrolled], for: config.id)
     if active { startWatcher(record) }
     if let replaced { await revokeReplaced(replaced, by: t, config: config) }
@@ -600,7 +616,14 @@ final class AppModel: ObservableObject {
     let config = target.config
     busy = .signingIn
     renewProgress = RenewProgress(id: id, step: .signingIn)
-    defer { busy = nil }
+    renewing = id
+    // Endzustand erst, wenn nichts mehr läuft (auch der Widerruf der alten Sitzung).
+    var outcome: AddProgress?
+    defer {
+      busy = nil
+      renewing = nil
+      if let outcome { renewProgress = RenewProgress(id: id, step: outcome) }
+    }
     // Frische Anmeldung, solange sie nicht gespeichert ist (bei Fehler verwerfen).
     var fresh: Tokens?
     var replaced: (old: Tokens, new: Tokens)?
@@ -626,7 +649,7 @@ final class AppModel: ObservableObject {
         }
         try saveClusters(clusters)
       }
-      renewProgress = RenewProgress(id: id, step: .done)
+      outcome = .done
       recordEvents([.deviceRenewed], for: id)
       // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
       for c in clusters where c.config.issuer == config.issuer { restartWatcher(c.id) }
@@ -634,7 +657,7 @@ final class AppModel: ObservableObject {
       renewProgress = nil
       restartWatcher(id)
     } catch {
-      renewProgress = RenewProgress(id: id, step: .failed(UserMessage.text(for: error)))
+      outcome = .failed(UserMessage.text(for: error))
       if let fresh { await discardFreshLogin(fresh, config: config) }
       restartWatcher(id)
     }
@@ -655,7 +678,11 @@ final class AppModel: ObservableObject {
   func remove(_ id: UUID) async {
     guard let target = record(id), busy == nil, clusterListReadable() else { return }
     busy = .removing
-    defer { busy = nil }
+    removing = id
+    defer {
+      busy = nil
+      removing = nil
+    }
     await stopWatcher(id)
     let issuer = target.config.issuer
     let last = !clusters.contains { $0.id != id && $0.config.issuer == issuer }
@@ -1014,7 +1041,7 @@ final class AppModel: ObservableObject {
   /// sich je Cluster einer laufenden Aktualisierung an.
   func refresh(_ ids: [UUID]?) async {
     guard active else { return }
-    let targets = (ids ?? clusters.map(\.id)).filter { record($0) != nil }
+    let targets = (ids ?? clusters.map(\.id)).filter { record($0) != nil && !isChanging($0) }
     let tasks = targets.map { id in
       if let running = refreshTasks[id] { return running }
       let task = Task { [weak self] in
@@ -1031,7 +1058,7 @@ final class AppModel: ObservableObject {
     let deadline = ContinuousClock.now + refreshTimeout
     // Nur nicht verbundene Cluster neu verbinden; war er grau, ist jeder
     // Live-Zustand danach ein frischer Puls.
-    if !isLive(id) { restartWatcher(id) }
+    if !isLive(id), !isChanging(id) { restartWatcher(id) }
     let fetch = Task { [weak self] in await self?.fetchFullHistory(id) }
     while ContinuousClock.now < deadline, !isLive(id), record(id) != nil {
       try? await Task.sleep(for: .milliseconds(50))
@@ -1047,6 +1074,8 @@ final class AppModel: ObservableObject {
       }
     }
   }
+
+  private func isChanging(_ id: UUID) -> Bool { id == renewing || id == removing }
 
   private func isLive(_ id: UUID) -> Bool {
     if case .live = state(of: id) { return true }
@@ -1114,7 +1143,7 @@ struct ClusterSummary {
       parts.append(L10n.format(
         "detail.since %@", L10n.duration(since: pod.since.date, now: now, language: language), language: language))
     }
-    parts.append("\(pod.restarts)×")
+    // Neustarts stehen im Abzeichen daneben.
     return parts.joined(separator: " · ")
   }
 

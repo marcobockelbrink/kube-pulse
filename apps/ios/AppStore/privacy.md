@@ -9,7 +9,7 @@ außerhalb des Geräts gespeichert/abrufbar):
 - Keine eigenen Server des Entwicklers, keine Analyse-, Werbe- oder
   Absturz-SDKs, kein Tracking.
 - Die App spricht nur mit Diensten, die der Nutzer selbst einrichtet:
-  seinem Kubernetes-Agenten (kube-pulse) und seinem Anmeldedienst (OIDC).
+  seinem kube-pulse-Agenten im Kubernetes-Cluster und seinem Anmeldedienst (OIDC).
 - Auf dem Gerät gespeichert: Cluster-Liste, Verlauf (7 Tage), Tokens und
   Zertifikate im Schlüsselbund, Geräteschlüssel in der Secure Enclave. Nichts
   davon geht an den Entwickler; Cluster-Liste und Verlauf sind vom Backup
@@ -20,7 +20,7 @@ außerhalb des Geräts gespeichert/abrufbar):
 ## Datenschutzerklärung (Text für die Datenschutz-URL)
 
 ### Deutsch
-kube-pulse ist eine rein lesende Überwachungs-App für Kubernetes. Die App
+Kube Puls ist eine rein lesende Überwachungs-App für Kubernetes. Die App
 erhebt keine personenbezogenen Daten für den Entwickler und gibt keine Daten an
 Dritte weiter. Es gibt keine Werbung, kein Tracking und keine Analyse.
 
@@ -32,12 +32,15 @@ Auf deinem iPhone speichert die App: die Liste deiner Cluster, den Verlauf der
 letzten 7 Tage, Anmelde-Tokens und Gerätezertifikate (im iOS-Schlüsselbund) und
 einen Geräteschlüssel (in der Secure Enclave, nicht exportierbar). Diese Daten
 verlassen dein Gerät nur in Richtung deines eigenen Clusters bzw. Anmeldedienstes.
-Beim Löschen der App bzw. eines Clusters werden sie entfernt.
+Entfernst du einen Cluster, löscht die App seine Daten sofort. Löschst du die
+App, entfernt iOS Cluster-Liste und Verlauf; Einträge im Schlüsselbund kann iOS
+behalten – die App löscht sie beim ersten Start nach einer Neuinstallation, bevor
+sie irgendetwas anderes tut.
 
 Kontakt: über GitHub, github.com/marcobockelbrink/kube-pulse (Issues).
 
 ### English
-kube-pulse is a read-only monitoring app for Kubernetes. The app does not
+Kube Puls is a read-only monitoring app for Kubernetes. The app does not
 collect personal data for the developer and does not share data with third
 parties. There are no ads, no tracking and no analytics.
 
@@ -48,7 +51,9 @@ store is up to their operator.
 On your iPhone the app stores: your cluster list, the history of the last 7
 days, sign-in tokens and device certificates (in the iOS keychain) and a device
 key (in the Secure Enclave, not exportable). This data only leaves your device
-towards your own cluster or identity provider. It is removed when you delete
-the app or the cluster.
+towards your own cluster or identity provider. When you remove a cluster, the
+app deletes its data immediately. When you delete the app, iOS removes the
+cluster list and history; keychain items may be kept by iOS – the app wipes them
+on its first launch after a reinstall, before doing anything else.
 
 Contact: via GitHub, github.com/marcobockelbrink/kube-pulse (issues).

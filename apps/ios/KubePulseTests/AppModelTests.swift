@@ -118,7 +118,13 @@ final class StubIdP: URLProtocol, @unchecked Sendable {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var log: [Request] = []
   static var requests: [Request] { lock.lock(); defer { lock.unlock() }; return log }
-  static func reset() { lock.lock(); log = []; lock.unlock() }
+  nonisolated(unsafe) private static var revokeDelayValue: TimeInterval = 0
+  /// Verzögerung der Antwort auf `/revoke` (langsamer Anmeldedienst).
+  static var revokeDelay: TimeInterval {
+    get { lock.lock(); defer { lock.unlock() }; return revokeDelayValue }
+    set { lock.lock(); revokeDelayValue = newValue; lock.unlock() }
+  }
+  static func reset() { lock.lock(); log = []; revokeDelayValue = 0; lock.unlock() }
 
   static var session: URLSession {
     let cfg = URLSessionConfiguration.ephemeral
@@ -147,9 +153,17 @@ final class StubIdP: URLProtocol, @unchecked Sendable {
       ? #"{"issuer":"\#(issuer)","authorization_endpoint":"\#(issuer)/auth","token_endpoint":"\#(issuer)/token","revocation_endpoint":"\#(issuer)/revoke"}"#
       : "{}"
     let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
-    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
-    client?.urlProtocol(self, didLoad: Data(json.utf8))
-    client?.urlProtocolDidFinishLoading(self)
+    let respond = { [self] in
+      client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: Data(json.utf8))
+      client?.urlProtocolDidFinishLoading(self)
+    }
+    let delay = url.path.hasSuffix("/revoke") ? Self.revokeDelay : 0
+    if delay > 0 {
+      DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: respond)
+    } else {
+      respond()
+    }
   }
 }
 
@@ -1365,11 +1379,12 @@ final class AppModelTests: XCTestCase {
     pod.restarts = 14
     let now = Date()
     pod.since = .init(date: now.addingTimeInterval(-22 * 60))
-    XCTAssertEqual(ClusterSummary.podLine(pod, now: now, language: "de"), "payments · crasht · seit 22 min · 14×")
-    XCTAssertEqual(ClusterSummary.podLine(pod, now: now, language: "en"), "payments · crashing · for 22 min · 14×")
+    // Die Zahl der Neustarts steht schon im Abzeichen daneben, nicht doppelt.
+    XCTAssertEqual(ClusterSummary.podLine(pod, now: now, language: "de"), "payments · crasht · seit 22 min")
+    XCTAssertEqual(ClusterSummary.podLine(pod, now: now, language: "en"), "payments · crashing · for 22 min")
     var noSince = pod
     noSince.clearSince()
-    XCTAssertEqual(ClusterSummary.podLine(noSince, now: now, language: "en"), "payments · crashing · 14×")
+    XCTAssertEqual(ClusterSummary.podLine(noSince, now: now, language: "en"), "payments · crashing")
   }
 
   // MARK: Ziehen zum Aktualisieren
@@ -1440,6 +1455,77 @@ final class AppModelTests: XCTestCase {
     _ = await (first, second)
     XCTAssertEqual(history.calls, 2, "ein gemeinsamer Abruf")
     XCTAssertEqual(history.maxConcurrent, 1, "nie zwei Abrufe gleichzeitig")
+  }
+
+  // MARK: Review: Fortschritt endet sauber, Aktualisieren respektiert Änderungen
+
+  /// Langsamer Widerruf der ersetzten Sitzung: „Fertig“ erscheint erst, wenn
+  /// nichts mehr läuft – das Schließen der Karte (wie die Ansicht nach 1,2 s)
+  /// greift dann sicher, die Karte bleibt nie hängen.
+  func testDoneCardClearsEvenWithSlowRevokeOfReplacedSession() async throws {
+    login.sid = { "session-\($0)" }
+    let model = makeModel()
+    let a = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.clearAddProgress()
+    StubIdP.revokeDelay = 0.3
+    var closers: [Task<Void, Never>] = []
+    let sub = model.$addProgress.sink { p in
+      if p == .done { closers.append(Task { @MainActor in model.clearAddProgress() }) }
+    }
+    defer { sub.cancel() }
+    model.add(from: URL(string: setupLink(name: "Staging", issuer: issuerA, ca: try serverCADER(), host: "staging.example.org"))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    for c in closers { await c.value }
+    XCTAssertEqual(revokedTokens(), ["refresh-1"], "ersetzte Sitzung widerrufen")
+    XCTAssertNil(model.addProgress, "Karte „Fertig“ schließt sich")
+
+    var renewClosers: [Task<Void, Never>] = []
+    let sub2 = model.$renewProgress.sink { p in
+      if p?.step == .done { renewClosers.append(Task { @MainActor in model.clearRenewProgress() }) }
+    }
+    defer { sub2.cancel() }
+    await model.renew(a)
+    for c in renewClosers { await c.value }
+    XCTAssertEqual(revokedTokens(), ["refresh-1", "refresh-2"])
+    XCTAssertNil(model.renewProgress, "Karte „Fertig“ beim Erneuern schließt sich")
+  }
+
+  /// Fehler mit Aufräumen (Widerruf beim Anmeldedienst): „Abbrechen“ in der
+  /// Fehlerkarte wirkt sofort, nicht erst nach dem Aufräumen.
+  func testFailedCardButtonsWorkAsSoonAsShown() async throws {
+    enrollFails.on = true
+    StubIdP.revokeDelay = 0.3
+    let model = makeModel()
+    var cancels: [Task<Void, Never>] = []
+    let sub = model.$addProgress.sink { p in
+      if case .failed = p { cancels.append(Task { @MainActor in model.cancelAdd() }) }
+    }
+    defer { sub.cancel() }
+    model.add(from: URL(string: setupLink(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    for c in cancels { await c.value }
+    XCTAssertEqual(cancels.count, 1)
+    XCTAssertNil(model.pendingAdd, "Abbrechen hat gewirkt")
+    XCTAssertNil(model.addProgress)
+  }
+
+  /// Während ein Cluster erneuert wird, startet Aktualisieren seinen Watcher
+  /// nicht neu (das Erneuern stoppt und startet ihn selbst).
+  func testRefreshSkipsClusterBeingRenewed() async throws {
+    let agent = ScriptedAgent(["Produktion": [.fail(URLError(.cannotConnectToHost)), .fail(URLError(.cannotConnectToHost))]])
+    let model = makeModel(source: { c, _ in agent.source(for: c.name) })
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    let failed = await waitUntil { agent.connects("Produktion") >= 1 }
+    XCTAssertTrue(failed)
+    login.delay = .milliseconds(300)
+    let renewing = Task { await model.renew(id) }
+    let started = await waitUntil { self.login.calls.count == 2 }
+    XCTAssertTrue(started)
+    let starts = model.watcherStarts
+    await model.refresh([id])
+    XCTAssertEqual(model.watcherStarts, starts, "kein Neustart mitten im Erneuern")
+    await renewing.value
   }
 
   /// Widerrufene Refresh-Tokens in Reihenfolge.

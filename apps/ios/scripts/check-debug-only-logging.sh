@@ -8,7 +8,7 @@
 set -euo pipefail
 
 IOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PATTERN='(^|[^A-Za-z_.])(import[[:space:]]+(os|OSLog)([[:space:]]|$)|Logger[[:space:]]*[(]|os_log[[:space:]]*[(]|os_signpost|OSSignposter|OSLog[[:space:]]*[(]|NSLog[[:space:]]*[(]|print[[:space:]]*[(])'
+PATTERN='(^|[^A-Za-z_])(import[[:space:]]+(os|OSLog|os[.]log)([[:space:]]|$)|Logger[[:space:]]*[(]|os_log[[:space:]]*[(]|os_signpost|OSSignposter|OSLog[[:space:]]*[(]|NSLog[[:space:]]*[(]|debugPrint[[:space:]]*[(]|dump[[:space:]]*[(]|print[[:space:]]*[(])'
 
 fail=0
 while IFS= read -r -d '' f; do
