@@ -37,7 +37,7 @@ type NotReadyNode struct {
 	Reason string
 }
 
-// CrashingPod is a pod with a container in CrashLoopBackOff.
+// CrashingPod is a pod with a crash-looping container (see crashLooping).
 type CrashingPod struct {
 	Namespace string
 	Name      string
@@ -88,23 +88,36 @@ func truncate(s string, max int) string {
 	return string(r)
 }
 
-// crashLooping reports whether a pod in a live phase has a CrashLoopBackOff
-// container, with the highest restart count and the finish time of the first
-// such container (init containers first).
+// crashLooping reports whether a pod counts as crashing: it is Running or
+// Pending, its restartPolicy is not Never, and a container (init containers
+// included) is either waiting in CrashLoopBackOff or currently terminated with
+// a non-zero exit code after at least one restart (between restarts current
+// Kubernetes shows state.terminated, not CrashLoopBackOff). Restarts is the
+// highest restart count among the crashing containers; Since is the finish
+// time of the first such container (init containers first): the current
+// termination if it is terminated, else the last termination.
 func crashLooping(pod *corev1.Pod) (CrashingPod, bool) {
 	if pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodPending {
+		return CrashingPod{}, false
+	}
+	if pod.Spec.RestartPolicy == corev1.RestartPolicyNever {
 		return CrashingPod{}, false
 	}
 	var c CrashingPod
 	found := false
 	statuses := append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...)
 	for _, cs := range statuses {
-		if cs.State.Waiting == nil || cs.State.Waiting.Reason != "CrashLoopBackOff" {
+		waiting := cs.State.Waiting != nil && cs.State.Waiting.Reason == "CrashLoopBackOff"
+		term := cs.State.Terminated
+		terminated := term != nil && term.ExitCode != 0 && cs.RestartCount >= 1
+		if !waiting && !terminated {
 			continue
 		}
 		if !found {
 			found = true
-			if t := cs.LastTerminationState.Terminated; t != nil {
+			if terminated {
+				c.Since = term.FinishedAt.Time
+			} else if t := cs.LastTerminationState.Terminated; t != nil {
 				c.Since = t.FinishedAt.Time
 			}
 		}

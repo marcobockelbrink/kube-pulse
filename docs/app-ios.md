@@ -24,7 +24,7 @@ Die Farbe rechnet der **Agent** (eine Regel für App und CLI):
 | Farbe | Bedingung |
 |---|---|
 | **Rot** | mindestens ein Node nicht bereit (`nodes_ready < nodes_total`) oder der Cluster hat keine Nodes |
-| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff`; nur Pods in Running/Pending) |
+| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff` oder ist aktuell mit Exit-Code ungleich 0 beendet und wurde mindestens einmal neu gestartet; nur Pods in Running/Pending mit `restartPolicy` ungleich `Never`) |
 | **Grün** | sonst |
 
 Alte beendete Pods (Failed/Succeeded) zählen nicht.
@@ -293,7 +293,7 @@ The **agent** computes the colour (one rule for app and CLI):
 | Colour | Condition |
 |---|---|
 | **Red** | at least one node not ready (`nodes_ready < nodes_total`), or the cluster has no nodes |
-| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff`; only pods in Running/Pending) |
+| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff` or currently terminated with a non-zero exit code after at least one restart; only pods in Running/Pending whose `restartPolicy` is not `Never`) |
 | **Green** | otherwise |
 
 Old terminated pods (Failed/Succeeded) do not count.

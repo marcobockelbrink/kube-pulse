@@ -362,7 +362,10 @@ func (x *NotReadyNode) GetReason() string {
 	return ""
 }
 
-// CrashingPod is a pod with a container in CrashLoopBackOff.
+// CrashingPod is a pod with a crash-looping container: phase Running or
+// Pending, restartPolicy not Never, and a container (init containers included)
+// either waiting in CrashLoopBackOff or currently terminated with a non-zero
+// exit code after at least one restart.
 type CrashingPod struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Namespace string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`

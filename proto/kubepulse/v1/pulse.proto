@@ -65,7 +65,10 @@ message NotReadyNode {
   string reason = 3;
 }
 
-// CrashingPod is a pod with a container in CrashLoopBackOff.
+// CrashingPod is a pod with a crash-looping container: phase Running or
+// Pending, restartPolicy not Never, and a container (init containers included)
+// either waiting in CrashLoopBackOff or currently terminated with a non-zero
+// exit code after at least one restart.
 message CrashingPod {
   string namespace = 1;
   string name = 2;
