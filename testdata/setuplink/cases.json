@@ -450,6 +450,16 @@
       "name": "parameters out of order",
       "link": "kubepulse://add?v=1&name=Prod%20Cluster&enroll=kp.example.com%3A9443&addr=kp.example.com%3A9090&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
       "error": "param"
+    },
+    {
+      "name": "ipv6 zone with combining mark",
+      "link": "kubepulse://add?v=1&name=Prod%20Cluster&addr=%5Bfe80%3A%3A1%25%CC%81eth0%5D%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "addr"
+    },
+    {
+      "name": "name with NUL byte",
+      "link": "kubepulse://add?v=1&name=a%00b&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&ca=MIIBbTCCAROgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJrdWJlLXB1bHNlIHRlc3QgQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEmt1YmUtcHVsc2UgdGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMqyUIuKs0Sq3w1rgA2pM8bQoy7EQoMkzheg-pCpuUoTa_7-QmxSLmRc9Q8G5M1ic85kyLrxC3AMMXXtp6XtmU-jQjBAMA4GA1UdDwEB_wQEAwIBBjAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBQbzQKv5JmSYbYYmALufI9z9KycvzAKBggqhkjOPQQDAgNIADBFAiAa4MMe9VQCk7C6gVpZ1gfABu2TB_nk1IcNv3MLwDy7sQIhALN8m0tEjWGpy4xwVbC6c4GKNJkcg6duGvbdoriyA0x_",
+      "error": "name"
     }
   ]
 }

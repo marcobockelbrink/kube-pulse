@@ -1,0 +1,251 @@
+import KubePulseKit
+import SwiftUI
+
+/// Startseite: großer Kreis mit dem schlimmsten Zustand über alle Cluster, ein
+/// Satz dazu, darunter je Cluster eine Zeile (schlimmste zuerst).
+struct OverviewView: View {
+  @EnvironmentObject private var model: AppModel
+  @Binding var path: [UUID]
+  @State private var showAdd = false
+
+  /// Nur ein Blatt zugleich: zwei `.sheet` an derselben Ansicht schließen sich
+  /// gegenseitig aus, ein Link bei offenen Einstellungen bliebe sonst unsichtbar.
+  private enum Sheet: Identifiable {
+    case settings, add
+    var id: Self { self }
+  }
+
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { context in
+      content(now: context.date)
+    }
+    .background(Theme.background.ignoresSafeArea())
+    .toolbar(.hidden, for: .navigationBar)
+    .errorAlert(enabled: sheet.wrappedValue == nil)
+    .sheet(item: sheet) { s in
+      switch s {
+      case .settings: SettingsView().errorAlert().lockCover()
+      case .add: AddClusterView().errorAlert().lockCover()
+      }
+    }
+  }
+
+  /// Hinzufügen hat Vorrang (Plus-Knopf oder ein Link wartet auf Bestätigung);
+  /// ein angenommener Link schließt die Einstellungen (`AppModel.add(link:)`).
+  private var sheet: Binding<Sheet?> {
+    Binding(
+      get: {
+        if showAdd || model.pendingAdd != nil { return .add }
+        return model.showSettings ? .settings : nil
+      },
+      set: { new in
+        guard new == nil else { return }
+        if showAdd || model.pendingAdd != nil {
+          showAdd = false
+          model.cancelAdd()
+        } else {
+          model.showSettings = false
+        }
+      })
+  }
+
+  private func content(now: Date) -> some View {
+    let light = model.overall(at: now)
+    let rows = model.rows(now: now)
+    return ScrollView {
+      VStack(spacing: 20) {
+        header
+        BigLight(light: light)
+          .padding(.top, 12)
+        headline(light: light, rows: rows, now: now)
+        if rows.contains(where: { $0.needsRenewal(now: now) }) {
+          RenewalBanner()
+        }
+        VStack(spacing: 10) {
+          ForEach(rows) { r in
+            Button {
+              path.append(r.id)
+            } label: {
+              ClusterRow(record: r, summary: model.summary(of: r.id, now: now), now: now)
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        if rows.isEmpty {
+          Button {
+            showAdd = true
+          } label: {
+            Label("overview.addFirst", systemImage: "plus")
+              .font(.headline)
+              .frame(maxWidth: .infinity, minHeight: 54)
+              .foregroundStyle(Theme.primaryButtonText)
+              .background(Theme.primaryButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+          }
+        }
+        footer.padding(.top, 8)
+      }
+      .padding(.horizontal, 20)
+      .padding(.bottom, 28)
+    }
+  }
+
+  private var header: some View {
+    HStack(alignment: .bottom) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: "kube-pulse")
+          .font(.footnote.weight(.semibold))
+          .textCase(.uppercase)
+          .tracking(1)
+          .foregroundStyle(Theme.secondary)
+        Text("overview.title")
+          .font(.system(size: 34, weight: .bold))
+          .foregroundStyle(Theme.text)
+      }
+      Spacer()
+      CircleButton(systemImage: "gearshape", label: "settings.title") { model.showSettings = true }
+      CircleButton(systemImage: "plus", label: "add.title") { showAdd = true }
+    }
+    .padding(.top, 8)
+  }
+
+  @ViewBuilder
+  private func headline(light: Light, rows: [ClusterRecord], now: Date) -> some View {
+    VStack(spacing: 6) {
+      Text(verbatim: sentence(light: light, rows: rows, now: now))
+        .font(.system(size: rows.isEmpty || light == .green ? 30 : 24, weight: .bold))
+        .multilineTextAlignment(.center)
+        .foregroundStyle(Theme.text)
+      Text(verbatim: subline(rows: rows, now: now))
+        .font(.subheadline)
+        .multilineTextAlignment(.center)
+        .foregroundStyle(Theme.secondary)
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  /// „Alles grün“ bzw. „Produktion: 1 Node nicht bereit“ (schlimmster Cluster).
+  private func sentence(light: Light, rows: [ClusterRecord], now: Date) -> String {
+    guard let worst = rows.first else { return L10n.string("overview.noClusters") }
+    if light == .green { return L10n.string("overview.allGreen") }
+    return "\(worst.config.name): \(model.summary(of: worst.id, now: now).reason())"
+  }
+
+  private func subline(rows: [ClusterRecord], now: Date) -> String {
+    if rows.isEmpty { return L10n.string("overview.noClustersHint") }
+    var ready = 0, crashing = 0, others = 0
+    for r in rows {
+      let s = model.summary(of: r.id, now: now)
+      if let p = s.pulse, !s.isStale {
+        ready += Int(p.nodesReady)
+        crashing += Int(p.podsCrashing)
+      }
+      if s.light != .green { others += 1 }
+    }
+    var parts = [L10n.format("overview.clusters %lld", rows.count)]
+    parts.append(L10n.format("overview.nodesReady %lld", ready))
+    parts.append(crashing == 0 ? L10n.string("overview.noCrashes") : L10n.format("reason.podsCrashing %lld", crashing))
+    if others > 1 { parts.append(L10n.format("overview.notGreen %lld", others)) }
+    return parts.joined(separator: " · ")
+  }
+
+  private var footer: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "eye")
+      Text("overview.footer")
+    }
+    .font(.footnote)
+    .foregroundStyle(Theme.secondary)
+  }
+}
+
+/// Großer Kreis mit zwei Ringen, Farbe und Symbol des Zustands.
+struct BigLight: View {
+  let light: Light
+  var body: some View {
+    let style = LightStyle(light)
+    ZStack {
+      Circle().fill(style.core.opacity(0.10)).frame(width: 184, height: 184)
+      Circle().fill(style.core.opacity(0.18)).frame(width: 136, height: 136)
+      Circle().fill(style.core).frame(width: 96, height: 96)
+      Image(systemName: style.symbol)
+        .font(.system(size: 44, weight: .bold))
+        .foregroundStyle(style.symbolColor)
+    }
+    .accessibilityElement()
+    .accessibilityLabel(Text(LocalizedStringKey(light.nameKey)))
+  }
+}
+
+struct ClusterRow: View {
+  let record: ClusterRecord
+  let summary: ClusterSummary
+  let now: Date
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Dot(color: LightStyle(summary.light).dot)
+      Text(verbatim: record.config.name)
+        .font(.body.weight(.semibold))
+        .foregroundStyle(Theme.text)
+        .lineLimit(1)
+      Spacer(minLength: 8)
+      Text(verbatim: detail)
+        .font(.footnote)
+        .foregroundStyle(Theme.secondary)
+        .lineLimit(1)
+      Image(systemName: "chevron.right")
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Theme.secondary.opacity(0.6))
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 14)
+    .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isButton)
+  }
+
+  /// „6/6 Nodes · vor 5 s“ bzw. Grund ohne Daten.
+  private var detail: String {
+    if let at = summary.receivedAt, summary.light == .green {
+      return "\(summary.reason()) · \(L10n.age(since: at, now: now))"
+    }
+    if let at = summary.receivedAt, summary.isStale {
+      return "\(summary.reason()) · \(L10n.age(since: at, now: now))"
+    }
+    return summary.reason()
+  }
+}
+
+struct CircleButton: View {
+  let systemImage: String
+  let label: LocalizedStringKey
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: systemImage)
+        .font(.system(size: 18, weight: .semibold))
+        .frame(width: 44, height: 44)
+        .foregroundStyle(Theme.text)
+        .background(Theme.control, in: Circle())
+    }
+    .accessibilityLabel(Text(label))
+  }
+}
+
+/// Hinweis ab Tag 20 der Kettenlaufzeit.
+struct RenewalBanner: View {
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: "clock.badge.exclamationmark")
+        .font(.title3)
+      Text("renewal.banner")
+        .font(.subheadline.weight(.semibold))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .foregroundStyle(Theme.warningText)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 14)
+    .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+  }
+}

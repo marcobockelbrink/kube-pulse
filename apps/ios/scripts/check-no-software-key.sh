@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Prüft, dass der Software-Schlüssel-Anbieter nie in eine Geräte-App gelangt.
+#
+# Schlüssel verlassen das Gerät nie: auf dem iPhone gibt es nur Secure-Enclave-
+# Schlüssel. `SimulatorSoftwareKeyProvider` steht unter
+# `#if targetEnvironment(simulator)`; dieses Skript belegt das an der gebauten,
+# gelinkten App in der Konfiguration, die ausgeliefert wird (Release; Debug
+# legt den Code in KubePulse.debug.dylib und das Binary ist nur ein Stub):
+#   1. Geräte-Build (iphoneos): kein Mach-O in KubePulse.app (Binary, dylibs,
+#      Frameworks/) darf den Namen enthalten.
+#      Gegenprobe: SecureEnclaveKeyProvider (gleiche Datei) MUSS darin stehen,
+#      sonst wurde das Falsche durchsucht.
+#   2. Gegenprobe (iphonesimulator): dieselbe Suche MUSS
+#      SimulatorSoftwareKeyProvider in der Simulator-App finden, sonst wäre die
+#      Suche wirkungslos (z. B. nach Umbenennung oder anderem Linken).
+# Die Typen bleiben trotz Dead-Stripping im Binary, weil ihre Konformität zu
+# DeviceKeyProvider in __swift5_proto steht.
+# Ohne Signatur (CODE_SIGNING_ALLOWED=NO), keine Geheimnisse nötig.
+# Aufruf: apps/ios/scripts/check-no-software-key.sh  (oder make -C apps/ios check-no-software-key)
+set -euo pipefail
+
+NEEDLE="SimulatorSoftwareKeyProvider"
+CONTROL="SecureEnclaveKeyProvider"
+CONFIG="${KEY_GUARD_CONFIG:-Release}"
+IOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DERIVED="${IOS_DIR}/build/key-guard"
+
+# Alte Build-Reste würden falsche Treffer (oder falsche Entwarnung) liefern.
+rm -rf "${DERIVED}"
+
+# Projekt aus project.yml erzeugen (KubePulse.xcodeproj ist git-ignoriert).
+make -C "${IOS_DIR}" project >/dev/null
+
+build() { # $1 = sdk, $2 = generische Destination
+  xcodebuild build -quiet \
+    -project "${IOS_DIR}/KubePulse.xcodeproj" -scheme KubePulse \
+    -configuration "${CONFIG}" -sdk "$1" -destination "$2" \
+    -derivedDataPath "${DERIVED}/$1" \
+    -onlyUsePackageVersionsFromResolvedFile \
+    CODE_SIGNING_ALLOWED=NO >/dev/null
+}
+
+# Alle Mach-O-Dateien der gebauten App (Binary, dylibs, Frameworks/, Erweiterungen).
+machos() { # $1 = sdk
+  local app="${DERIVED}/$1/Build/Products/${CONFIG}-$1/KubePulse.app"
+  [ -d "${app}" ] || { echo "FEHLER: App fehlt: ${app}" >&2; exit 2; }
+  local f found=0
+  while IFS= read -r -d '' f; do
+    if file -b "${f}" | grep -q 'Mach-O'; then
+      printf '%s\n' "${f}"
+      found=1
+    fi
+  done < <(find "${app}" -type f -print0)
+  [ "${found}" = 1 ] || { echo "FEHLER: kein Mach-O in ${app}" >&2; exit 2; }
+}
+
+# Gibt die Mach-O-Dateien der App aus, die $2 enthalten (Bytes oder Symboltabelle).
+search() { # $1 = sdk, $2 = Name
+  local f
+  machos "$1" | while IFS= read -r f; do
+    if grep -q -a -F "$2" "${f}" || nm -a "${f}" 2>/dev/null | grep -q -F "$2"; then
+      printf '%s\n' "${f#"${DERIVED}/"}"
+    fi
+  done
+}
+
+echo "== Geräte-Build (iphoneos, ${CONFIG})"
+build iphoneos "generic/platform=iOS"
+echo "Mach-O-Dateien:"; machos iphoneos | sed "s|${DERIVED}/|  |"
+found="$(search iphoneos "${NEEDLE}")"
+if [ -n "${found}" ]; then
+  echo "::error::${NEEDLE} im Geräte-Build gefunden:" >&2
+  echo "${found}" >&2
+  exit 1
+fi
+if [ -z "$(search iphoneos "${CONTROL}")" ]; then
+  echo "::error::${CONTROL} nicht in der Geräte-App gefunden - falsche Dateien durchsucht?" >&2
+  exit 1
+fi
+echo "ok: ${NEEDLE} fehlt in der Geräte-App, ${CONTROL} ist darin"
+
+echo "== Gegenprobe (iphonesimulator, ${CONFIG})"
+build iphonesimulator "generic/platform=iOS Simulator"
+found="$(search iphonesimulator "${NEEDLE}")"
+if [ -z "${found}" ]; then
+  echo "::error::Gegenprobe gescheitert: ${NEEDLE} nicht in der Simulator-App gefunden - Suche wirkungslos" >&2
+  exit 1
+fi
+echo "ok: Gegenprobe findet ${NEEDLE} in der Simulator-App:"
+echo "${found}" | sed 's|^|  |'

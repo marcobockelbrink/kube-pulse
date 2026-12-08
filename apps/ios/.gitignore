@@ -1,0 +1,10 @@
+# Von XcodeGen erzeugt (Quelle: project.yml)
+*.xcodeproj
+# Build-Produkte
+build/
+DerivedData/
+.build/
+.swiftpm/
+# Selbst gebaute Codegen-Werkzeuge (make proto)
+.tools/
+xcuserdata/

@@ -1,0 +1,138 @@
+import KubePulseKit
+import SwiftUI
+import UIKit
+
+extension Color {
+  /// Farbe für helles und dunkles Erscheinungsbild (Systemeinstellung).
+  init(light: UInt32, dark: UInt32) {
+    self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
+  }
+
+  init(hex: UInt32) { self.init(uiColor: UIColor(hex: hex)) }
+}
+
+extension UIColor {
+  convenience init(hex: UInt32) {
+    self.init(
+      red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+      blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+  }
+}
+
+/// Farben aus den Entwürfen (Übersicht dunkel, Detail hell) für beide Erscheinungsbilder.
+enum Theme {
+  static let background = Color(light: 0xF3F4F6, dark: 0x0B1120)
+  static let card = Color(light: 0xFFFFFF, dark: 0x131C2E)
+  static let text = Color(light: 0x0F172A, dark: 0xF1F5F9)
+  static let secondary = Color(light: 0x475569, dark: 0x94A3B8)
+  static let separator = Color(light: 0xE5E7EB, dark: 0x1E293B)
+  static let control = Color(light: 0xE2E8F0, dark: 0x1E293B)
+  static let accent = Color(light: 0x1D4ED8, dark: 0x60A5FA)
+  static let primaryButton = Color(light: 0x0F172A, dark: 0xF1F5F9)
+  static let primaryButtonText = Color(light: 0xFFFFFF, dark: 0x0F172A)
+  static let infoBackground = Color(light: 0xE0E7FF, dark: 0x1E1B4B)
+  static let infoText = Color(light: 0x312E81, dark: 0xC7D2FE)
+  static let warningBackground = Color(light: 0xFEF3C7, dark: 0x422006)
+  static let warningText = Color(light: 0x92400E, dark: 0xFCD34D)
+}
+
+/// Darstellung einer Ampelfarbe: Farbton, Helligkeit **und** Symbol unterscheiden
+/// sich (grün hell mit ✓, gelb mittel mit △, rot dunkel mit ✕, grau mit ?).
+struct LightStyle {
+  let core: Color
+  let symbolColor: Color
+  let dot: Color
+  let symbol: String
+  let headerBackground: Color
+  let headerText: Color
+  let headerSecondary: Color
+  let tileBackground: Color
+
+  init(_ light: Light) {
+    switch light {
+    case .green:
+      core = Color(hex: 0x22C55E)
+      symbolColor = Color(hex: 0x052E16)
+      dot = Color(light: 0x16A34A, dark: 0x22C55E)
+      symbol = "checkmark"
+      headerBackground = Color(light: 0xDCFCE7, dark: 0x052E16)
+      headerText = Color(light: 0x0F172A, dark: 0xDCFCE7)
+      headerSecondary = Color(light: 0x15803D, dark: 0x86EFAC)
+      // Dunkel: eine Stufe heller als der Kopf, damit die helle Schrift lesbar bleibt.
+      tileBackground = Color(light: 0xFFFFFF, dark: 0x14532D)
+    case .yellow:
+      core = Color(hex: 0xF59E0B)
+      symbolColor = Color(hex: 0x451A03)
+      dot = Color(light: 0xD97706, dark: 0xF59E0B)
+      symbol = "exclamationmark.triangle"
+      headerBackground = Color(light: 0xFEF3C7, dark: 0x422006)
+      headerText = Color(light: 0x0F172A, dark: 0xFEF3C7)
+      headerSecondary = Color(light: 0x92400E, dark: 0xFCD34D)
+      tileBackground = Color(light: 0xFFFFFF, dark: 0x713F12)
+    case .red:
+      core = Color(hex: 0xB91C1C)
+      symbolColor = .white
+      dot = Color(light: 0xDC2626, dark: 0xEF4444)
+      symbol = "xmark"
+      headerBackground = Color(hex: 0xB91C1C)
+      headerText = .white
+      headerSecondary = Color.white.opacity(0.95)
+      tileBackground = Color.white.opacity(0.14)
+    case .grey:
+      core = Color(light: 0x64748B, dark: 0x475569)
+      symbolColor = .white
+      dot = Color(light: 0x94A3B8, dark: 0x64748B)
+      symbol = "questionmark"
+      headerBackground = Color(light: 0xE2E8F0, dark: 0x1E293B)
+      headerText = Color(light: 0x0F172A, dark: 0xF1F5F9)
+      headerSecondary = Color(light: 0x334155, dark: 0xCBD5E1)
+      tileBackground = Color(light: 0xFFFFFF, dark: 0x0F172A).opacity(0.7)
+    }
+  }
+}
+
+extension Light {
+  var nameKey: String {
+    switch self {
+    case .green: "light.green"
+    case .yellow: "light.yellow"
+    case .red: "light.red"
+    case .grey: "light.grey"
+    }
+  }
+}
+
+/// Karte wie in den Entwürfen.
+struct Card<Content: View>: View {
+  var padding: CGFloat = 16
+  @ViewBuilder var content: Content
+  var body: some View {
+    content
+      .padding(.horizontal, padding)
+      .padding(.vertical, 14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+      .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
+  }
+}
+
+struct Dot: View {
+  let color: Color
+  var size: CGFloat = 12
+  var body: some View {
+    Circle().fill(color).frame(width: size, height: size).accessibilityHidden(true)
+  }
+}
+
+struct SectionTitle: View {
+  let key: LocalizedStringKey
+  init(_ key: LocalizedStringKey) { self.key = key }
+  var body: some View {
+    Text(key)
+      .font(.footnote.weight(.semibold))
+      .textCase(.uppercase)
+      .tracking(0.8)
+      .foregroundStyle(Theme.secondary)
+      .padding(.horizontal, 4)
+  }
+}

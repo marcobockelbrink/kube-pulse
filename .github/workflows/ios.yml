@@ -1,0 +1,61 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/ios/**"
+      - "proto/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "apps/ios/**"
+      - "proto/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+# Eine globale Gruppe: alle Runner teilen sich denselben Mac und denselben
+# Simulator, iOS-Jobs laufen deshalb nacheinander (keine Abbrueche).
+concurrency:
+  group: ios-simulator
+  cancel-in-progress: false
+
+jobs:
+  ios-test:
+    # Xcode gibt es nur auf dem Mac: der Job laeuft ausschliesslich auf dem
+    # lokalen Self-Hosted-Runner. PRs aus Forks werden uebersprungen (kein
+    # GitHub-Hosted-Ausweichen wie in ci.yml), damit kein fremder Code auf dem
+    # Mac laeuft. Gleiche Bedingung wie ci.yml, Runner-Labels siehe
+    # docs/security-and-runners.md
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, kube-pulse]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Werkzeuge pruefen
+        run: |
+          for tool in xcodegen protoc xcodebuild swift; do
+            command -v "$tool" >/dev/null || { echo "::error::$tool fehlt auf dem Runner (PATH: $PATH)"; exit 1; }
+          done
+
+      - name: generierter Code passt zu proto/
+        run: |
+          make -C apps/ios proto
+          git diff --exit-code -- apps/ios/KubePulseKit/Sources/KubePulseKit/Generated \
+            || { echo "::error::Generated/*.swift passt nicht zu proto/ - 'make ios-proto' laufen lassen und committen"; exit 1; }
+          test -z "$(git status --porcelain -- apps/ios/KubePulseKit/Sources/KubePulseKit/Generated)" \
+            || { echo "::error::Neue/fehlende Dateien in Generated/ - 'make ios-proto' laufen lassen und committen"; exit 1; }
+
+      # test erzeugt das Xcode-Projekt selbst (make project), kein Extra-Schritt
+      - name: test (KubePulseKit + App im Simulator)
+        run: make -C apps/ios test
+
+      # Software-Schluessel nur im Simulator: im Geraete-Build (iphoneos) darf
+      # SimulatorSoftwareKeyProvider nicht vorkommen; Gegenprobe im Simulator-Build.
+      - name: kein Software-Schluessel im Geraete-Build
+        run: apps/ios/scripts/check-no-software-key.sh

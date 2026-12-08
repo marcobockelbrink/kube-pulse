@@ -19,7 +19,7 @@ issuers:
     groupsClaim: groups
 
 logLevel: debug
-pulseInterval: 10s
+pulseInterval: 30s
 
 # Achtung: docker-lab nutzt Flannel, das NetworkPolicy NICHT durchsetzt.
 # Die Policy wird trotzdem gerendert, damit sie mitgetestet wird.

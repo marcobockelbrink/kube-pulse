@@ -1,0 +1,117 @@
+import KubePulseKit
+import SwiftUI
+
+@main
+struct KubePulseApp: App {
+  @State private var boot = Boot.make()
+
+  var body: some Scene {
+    WindowGroup {
+      switch boot {
+      case .ready(let model): RootView(model: model)
+      case .failed(let error): ConfigErrorView(error: error)
+      case .testHost: Color.clear
+      }
+    }
+  }
+}
+
+/// Start der App: echte Abhängigkeiten, im Test-Host nichts, in Debug-Builds
+/// optional die Vorschau (`-KPDemo <szenario>`).
+enum Boot {
+  case ready(AppModel)
+  case failed(AppConfigError)
+  case testHost
+
+  @MainActor static func make() -> Boot {
+    // Unit-Tests laufen in der App als Host: keine Keychain, keine Verbindungen.
+    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return .testHost }
+    #if DEBUG
+      if let demo = Demo.model(arguments: ProcessInfo.processInfo.arguments) { return .ready(demo) }
+    #endif
+    do {
+      return .ready(AppModel(environment: try AppEnvironment.production()))
+    } catch let e as AppConfigError {
+      return .failed(e)
+    } catch {
+      return .failed(.storage)
+    }
+  }
+}
+
+struct RootView: View {
+  @ObservedObject var model: AppModel
+  @Environment(\.scenePhase) private var phase
+  @State private var path: [UUID] = []
+
+  var body: some View {
+    NavigationStack(path: $path) {
+      OverviewView(path: $path)
+        .navigationDestination(for: UUID.self) { id in ClusterDetailView(id: id) }
+    }
+    .tint(Theme.accent)
+    .lockCover()
+    .environmentObject(model)
+    .onOpenURL { url in
+      // Nur Einrichtungs-Links; die OIDC-Rückkehr nimmt ASWebAuthenticationSession selbst an.
+      guard url.scheme?.lowercased() == "kubepulse" else { return }
+      path = []
+      model.add(from: url)
+    }
+    .onChange(of: phase, initial: true) { _, p in
+      switch p {
+      case .active: model.sceneBecameActive()
+      case .background: model.sceneEnteredBackground()
+      default: break
+      }
+    }
+    #if DEBUG
+      .onAppear {
+        if let name = Demo.openCluster(arguments: ProcessInfo.processInfo.arguments),
+          let r = model.clusters.first(where: { $0.config.name == name })
+        {
+          path = [r.id]
+        }
+      }
+    #endif
+  }
+}
+
+/// Fehlermeldung als Alert; `enabled` verhindert doppelte Alerts, solange ein Blatt offen ist.
+struct ErrorAlert: ViewModifier {
+  @EnvironmentObject private var model: AppModel
+  let enabled: Bool
+
+  func body(content: Content) -> some View {
+    content.alert(
+      "error.title",
+      isPresented: Binding(get: { enabled && model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })
+    ) {
+      Button("error.ok", role: .cancel) { model.errorMessage = nil }
+    } message: {
+      Text(verbatim: model.errorMessage ?? "")
+    }
+  }
+}
+
+extension View {
+  func errorAlert(enabled: Bool = true) -> some View { modifier(ErrorAlert(enabled: enabled)) }
+}
+
+struct ConfigErrorView: View {
+  let error: AppConfigError
+  var body: some View {
+    VStack(spacing: 16) {
+      Image(systemName: "exclamationmark.octagon")
+        .font(.system(size: 48))
+        .foregroundStyle(LightStyle(.red).dot)
+      Text("config.title").font(.title2.weight(.bold))
+      Text(error == .keychainAccessGroup ? "config.keychain" : "config.storage")
+        .multilineTextAlignment(.center)
+        .foregroundStyle(Theme.secondary)
+    }
+    .padding(32)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Theme.background.ignoresSafeArea())
+  }
+}
