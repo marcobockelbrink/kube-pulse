@@ -420,7 +420,7 @@ final class AppModel: ObservableObject {
     do {
       try wipeIfNeeded()
       // Schlüssel des Issuers vor der Anmeldung (bindet Code und Tokens daran).
-      let signer = try await enrollment.signer(for: config.issuer)
+      let signer = try await DebugTiming.measure("dpop.key") { try await enrollment.signer(for: config.issuer) }
       let login = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
       t = login
       addProgress = .signedIn
@@ -497,8 +497,10 @@ final class AppModel: ObservableObject {
       config: config, enrolledAt: env.now(), deviceNotAfter: notAfter, signedInAs: IDTokenName.parse(t.idToken))
     var replaced: Tokens?
     do {
-      replaced = try await tokens.store(t, issuer: config.issuer)
-      try saveClusters(clusters + [record])
+      try await DebugTiming.measure("save") {
+        replaced = try await tokens.store(t, issuer: config.issuer)
+        try saveClusters(clusters + [record])
+      }
     } catch {
       try? await enrollment.removeIdentity(for: config, lastOfIssuer: false)
       // Die neuen Tokens sind schon die Sitzung des Issuers; die alte ist ersetzt.
@@ -597,7 +599,7 @@ final class AppModel: ObservableObject {
     var fresh: Tokens?
     var replaced: (old: Tokens, new: Tokens)?
     do {
-      let signer = try await enrollment.signer(for: config.issuer)
+      let signer = try await DebugTiming.measure("dpop.key") { try await enrollment.signer(for: config.issuer) }
       let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
       fresh = t
       renewProgress = RenewProgress(id: id, step: .signedIn)
@@ -606,16 +608,18 @@ final class AppModel: ObservableObject {
       renewProgress = RenewProgress(id: id, step: .registering)
       await stopWatcher(id)
       let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
-      let old = try await tokens.store(t, issuer: config.issuer)
-      fresh = nil
-      if let old { replaced = (old, t) }
-      clientIDs.set(config.clientID, for: config.issuer)
-      if let i = clusters.firstIndex(where: { $0.id == id }) {
-        clusters[i].enrolledAt = env.now()
-        clusters[i].deviceNotAfter = notAfter
-        clusters[i].signedInAs = IDTokenName.parse(t.idToken) ?? clusters[i].signedInAs
+      try await DebugTiming.measure("save") {
+        let old = try await tokens.store(t, issuer: config.issuer)
+        fresh = nil
+        if let old { replaced = (old, t) }
+        clientIDs.set(config.clientID, for: config.issuer)
+        if let i = clusters.firstIndex(where: { $0.id == id }) {
+          clusters[i].enrolledAt = env.now()
+          clusters[i].deviceNotAfter = notAfter
+          clusters[i].signedInAs = IDTokenName.parse(t.idToken) ?? clusters[i].signedInAs
+        }
+        try saveClusters(clusters)
       }
-      try saveClusters(clusters)
       renewProgress = RenewProgress(id: id, step: .done)
       recordEvents([.deviceRenewed], for: id)
       // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.

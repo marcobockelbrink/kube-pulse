@@ -1,7 +1,7 @@
 # kube-pulse iOS: Codegen, Xcode-Projekt, Tests.
 # Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/ios <ziel>
 
-.PHONY: proto check-protoc tools project simulator test test-kit test-app e2e check check-no-software-key clean
+.PHONY: proto check-protoc tools project simulator test test-kit test-app e2e check check-no-software-key check-debug-only-logging clean
 
 PROTOC ?= protoc
 # Erwartete protoc-Version: anderer protoc → anderer Code → Drift-Prüfung in CI
@@ -99,8 +99,12 @@ e2e: simulator
 check-no-software-key:
 	scripts/check-no-software-key.sh
 
-# Alles, was CI prüft: Tests + Schlüssel-Schutz.
-check: test check-no-software-key
+# Logger/os_log/Signposts nur unter #if DEBUG (Release protokolliert nichts).
+check-debug-only-logging:
+	scripts/check-debug-only-logging.sh
+
+# Alles, was CI prüft: Tests + Schlüssel-Schutz + Protokollierung nur in Debug.
+check: check-debug-only-logging test check-no-software-key
 
 clean:
 	rm -rf $(TOOLS) build DerivedData $(KIT)/.build KubePulse.xcodeproj

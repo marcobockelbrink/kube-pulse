@@ -233,6 +233,19 @@ an `kube-pulse-viewer` gebunden, siehe `deploy/examples/rbac.yaml`), bob nicht, 
 der Cluster ist grün. Passwörter nur aus der git-ignorierten `.env` des
 Dev-Keycloaks, nie in Notizen oder Tickets.
 
+### Zeitmessung (nur Debug-Builds)
+
+Debug-Builds messen die Schritte beim Hinzufügen und Erneuern: `auth.session`
+(Browser-Anmeldung, inklusive Eingabe), `auth.exchange` (Code-Tausch),
+`dpop.key`, `enroll.keyCSR`, `enroll.rpc`, `enroll.saveChain`, `save`.
+Protokolliert werden nur Schrittname und Dauer, nie Tokens, URLs, Namen oder
+Zertifikate. Lesen: Console.app → iPhone bzw. Simulator wählen → Filter
+`subsystem:io.github.marcobockelbrink.kubepulse category:timing`, im Menü
+Aktion „Infomeldungen einschließen“ und „Debugmeldungen einschließen“
+aktivieren; Intervalle auch in Instruments
+(os_signpost). Release-Builds enthalten keinen Logger
+(`make -C apps/ios check-debug-only-logging`, läuft in der CI).
+
 ## Verlauf
 
 Der Verlauf zeigt, wann welcher Cluster die Farbe gewechselt hat und was sonst
@@ -496,6 +509,18 @@ Prerequisites: alice is authorized via RBAC (group `keycloak:/kube-pulse-viewers
 bound to `kube-pulse-viewer`, see `deploy/examples/rbac.yaml`), bob is not, and
 the cluster is green. Passwords only from the dev Keycloak's git-ignored `.env`,
 never in notes or tickets.
+
+#### Timing (debug builds only)
+
+Debug builds measure the steps of adding and renewing: `auth.session` (browser
+sign-in, including typing), `auth.exchange` (code exchange), `dpop.key`,
+`enroll.keyCSR`, `enroll.rpc`, `enroll.saveChain`, `save`. Only the step name and
+duration are logged, never tokens, URLs, names or certificates. To read them:
+Console.app → choose the iPhone or simulator → filter
+`subsystem:io.github.marcobockelbrink.kubepulse category:timing`, and enable
+Action → "Include Info Messages" and "Include Debug Messages"; intervals also show
+in Instruments (os_signpost). Release builds contain no logger
+(`make -C apps/ios check-debug-only-logging`, runs in CI).
 
 ### History
 

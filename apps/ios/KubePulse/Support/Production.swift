@@ -156,6 +156,7 @@ final class WebLogin: NSObject, LoginProvider, ASWebAuthenticationPresentationCo
   func login(issuer: URL, clientID: String, signer: DPoPSigner) async throws -> Tokens {
     let client = OIDCClient(issuer: issuer, clientID: clientID, session: session, dpop: signer, allowUnbound: true)
     let request = try await client.authorizationRequest(fresh: true)
+    let presented = DebugTiming.Mark()
     let callback: URL = try await withCheckedThrowingContinuation { cont in
       let s = ASWebAuthenticationSession(url: request.url, callback: .customScheme(Self.callbackScheme)) { url, error in
         if let url {
@@ -177,8 +178,12 @@ final class WebLogin: NSObject, LoginProvider, ASWebAuthenticationPresentationCo
       }
     }
     running = nil
+    // Enthält die Zeit, die der Nutzer im Browser braucht.
+    DebugTiming.end("auth.session", presented)
     let code = try client.authorizationCode(from: callback, state: request.state)
-    return try await client.exchange(code: code, verifier: request.verifier)
+    return try await DebugTiming.measure("auth.exchange") {
+      try await client.exchange(code: code, verifier: request.verifier)
+    }
   }
 
   nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
