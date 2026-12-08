@@ -61,7 +61,7 @@ test: test-kit test-app
 
 # Ohne den Ende-zu-Ende-Test (der braucht docker-lab, siehe `e2e`).
 test-kit:
-	cd $(KIT) && swift test --skip KubePulseKitE2ETests
+	cd $(KIT) && swift test --force-resolved-versions --skip KubePulseKitE2ETests
 
 # Legt den Test-Simulator an, falls es ihn für die Laufzeit noch nicht gibt
 # (Xcode bringt für iOS 27.2 kein „iPhone 17 Pro“ von Haus aus mit).
