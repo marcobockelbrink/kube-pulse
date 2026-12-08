@@ -81,6 +81,16 @@ Je Issuer `dpop: required` (Standard) oder `optional` in `issuers.yaml`. Bei `re
 
 *English:* With `dpop: required` (default) tokens must carry `cnf.jkt`: equal to the RFC 7638 thumbprint of the CSR key at enrollment, and of the client-certificate key on the pulse API. Any `cnf` present must be valid, also with `optional`. The agent does not verify DPoP proof JWTs. Use `optional` only for IdPs without DPoP (Zitadel); see ADR-003 for the residual risk.
 
+#### Reihenfolge beim Umstellen auf DPoP / DPoP rollout order
+
+Beim Umstieg auf `dpop: required` zählt die Reihenfolge, sonst sperrt man Geräte aus. Ablauf und Begründung: [deploy.md, „DPoP-gebundene Tokens (Umstellung)“](deploy.md#dpop-gebundene-tokens-umstellung).
+
+1. App und CLI aktualisieren (senden DPoP-Nachweise).
+2. Keycloak: im Client `kube-pulse` „Require DPoP bound tokens“ einschalten.
+3. Agent aktualisieren (`dpop: required`).
+
+*English:* Switching to `dpop: required` must follow this order or devices get locked out; details in [deploy.md](deploy.md#dpop-gebundene-tokens-umstellung): (1) update app and CLI (they send DPoP proofs), (2) enable "Require DPoP bound tokens" on the Keycloak client `kube-pulse`, (3) update the agent (`dpop: required`).
+
 ### 5. RBAC
 
 Beispiel: `deploy/examples/rbac.yaml`. Der Agent darf nur lesen und `subjectaccessreviews` anlegen. App-Nutzer bekommen `kube-pulse-viewer`, z. B. über die Gruppe `keycloak:/kube-pulse-viewers` (Keycloak, voller Pfad) bzw. `zitadel:kube-pulse-viewers` (Zitadel-Projektrolle). Das gibt **keine** echten Leserechte im Cluster.

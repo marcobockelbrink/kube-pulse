@@ -35,7 +35,8 @@ oidcCA:
 # Je Issuer optional "dpop": required (Standard, wenn weggelassen) verlangt
 # DPoP-gebundene Tokens (cnf.jkt) passend zum Geräteschlüssel; optional nur für
 # Anmeldedienste ohne DPoP (z. B. Zitadel) – ein vorhandenes cnf wird trotzdem
-# geprüft. Beispiel:
+# geprüft. "required" braucht Keycloak >= 26.4; Zitadel: "optional", siehe
+# zitadel/zitadel#5402. Umstellung: docs/deploy.md. Beispiel:
 #   - name: keycloak
 #     url: https://sso.example.org/realms/ops
 #     audience: kube-pulse
