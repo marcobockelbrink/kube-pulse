@@ -54,8 +54,8 @@ private func event(
   let a = UUID()
   let b = UUID()
 
-  private func makeLog(_ store: MemoryEventLogStore = MemoryEventLogStore(), maxEntries: Int = 500) -> EventLog {
-    EventLog(store: store, now: clock.closure, maxEntries: maxEntries)
+  private func makeLog(_ store: MemoryEventLogStore = MemoryEventLogStore()) -> EventLog {
+    EventLog(store: store, now: clock.closure)
   }
 
   @Test func mergingTheSameResponseTwiceHasNoDuplicates() async throws {
@@ -169,19 +169,53 @@ private func event(
     #expect(await log.entries(cluster: a).count == 1)
   }
 
-  @Test func capsAt500EntriesKeepingNewest() async throws {
+  /// Obergrenzen je Cluster: ein Agent, der viele Wechsel liefert, verdrängt
+  /// weder andere Cluster noch die App-Ereignisse des eigenen Clusters.
+  @Test func floodingClusterCannotEvictOtherHistory() async throws {
     let log = makeLog()
-    // 200 s Abstand: gleicher Inhalt, aber kein Replika-Duplikat.
+    try await log.record(.clusterAdded, clusterID: a)
+    clock.advance(1)
+    try await log.record(.connectionLost, clusterID: b)
+    try await log.merge(
+      agent: [event("ffff", at: clock.now.addingTimeInterval(-30), from: .green, to: .red)], clusterID: b,
+      recordingSince: nil)
+    // 600 Wechsel für A, 200 s Abstand (kein Replika-Duplikat), neueste zuerst.
     let events = (0..<600).map { i in
       event(String(format: "%04x", i), at: clock.now.addingTimeInterval(-200 * Double(i)), from: .green, to: .yellow)
     }
-    try await log.merge(agent: Array(events[0..<200]), clusterID: a, recordingSince: nil)
-    try await log.merge(agent: Array(events[200..<400]), clusterID: a, recordingSince: nil)
-    try await log.merge(agent: Array(events[400..<600]), clusterID: a, recordingSince: nil)
-    let entries = await log.entries(cluster: nil)
-    #expect(entries.count == 500)
-    #expect(entries.first?.time == clock.now)
-    #expect(entries.last?.time == clock.now.addingTimeInterval(-200 * 499))
+    for chunk in stride(from: 0, to: 600, by: 200) {
+      try await log.merge(agent: Array(events[chunk..<chunk + 200]), clusterID: a, recordingSince: nil)
+    }
+    let ofA = await log.entries(cluster: a)
+    let changesA = ofA.filter { $0.kind == .colorChange }
+    #expect(changesA.count == 200, "höchstens 200 Agent-Wechsel je Cluster")
+    #expect(changesA.first?.time == clock.now)
+    #expect(changesA.last?.time == clock.now.addingTimeInterval(-200 * 199), "älteste zuerst verworfen")
+    #expect(ofA.contains { $0.kind == .clusterAdded }, "App-Ereignis von A bleibt")
+    #expect(await log.entries(cluster: b).map(\.kind) == [.connectionLost, .colorChange], "B unberührt")
+  }
+
+  @Test func capsAppEventsPerClusterAt100() async throws {
+    let log = makeLog()
+    for i in 0..<120 {
+      clock.advance(1)
+      try await log.record(i % 2 == 0 ? .connectionLost : .connectionRestored, clusterID: a)
+    }
+    try await log.record(.clusterAdded, clusterID: b)
+    #expect(await log.entries(cluster: a).count == 100)
+    #expect(await log.entries(cluster: b).count == 1)
+  }
+
+  @Test func recordingSinceOutsideTheWindowIsIgnored() async throws {
+    let log = makeLog()
+    try await log.merge(agent: [], clusterID: a, recordingSince: clock.now.addingTimeInterval(301))
+    try await log.merge(agent: [], clusterID: b, recordingSince: clock.now.addingTimeInterval(-8 * 86400))
+    #expect(await log.entries(cluster: nil).isEmpty)
+    // Gültige Marke, danach eine aus der Zukunft: Marke bleibt.
+    let valid = clock.now.addingTimeInterval(-60)
+    try await log.merge(agent: [], clusterID: a, recordingSince: valid)
+    try await log.merge(agent: [], clusterID: a, recordingSince: clock.now.addingTimeInterval(3600))
+    #expect(await log.entries(cluster: a).map(\.time) == [valid])
   }
 
   @Test func mergeTakesAtMost200EventsPerResponse() async throws {

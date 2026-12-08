@@ -78,7 +78,7 @@ struct OverviewView: View {
             .buttonStyle(.plain)
           }
         }
-        if !rows.isEmpty {
+        if !rows.isEmpty || !model.events.isEmpty {
           HistoryButton(latest: model.events.first { $0.kind != .agentHistoryStart }, now: now) { showHistory = true }
         }
         if rows.isEmpty {

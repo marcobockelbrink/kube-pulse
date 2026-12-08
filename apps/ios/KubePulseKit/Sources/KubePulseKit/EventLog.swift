@@ -55,11 +55,17 @@ public protocol EventLogStore: Sendable {
 }
 
 /// Lokaler Verlauf aller Cluster: App-Ereignisse und zusammengeführte
-/// Farbwechsel der Agent-Replikas. Höchstens `maxEntries` Einträge und
-/// `maxAge` alt; neueste zuerst. Schreibt nach jeder Änderung in die Ablage,
+/// Farbwechsel der Agent-Replikas. Je Cluster höchstens `maxAgentEntries`
+/// Farbwechsel und `maxAppEntries` App-Ereignisse (plus die Marke), höchstens
+/// `maxAge` alt; neueste zuerst. Die Grenzen gelten je Cluster, damit ein
+/// Agent mit vielen Wechseln weder andere Cluster noch die App-Ereignisse
+/// verdrängt; die Gesamtgröße wächst nur mit der Zahl der Cluster. Schreibt nach jeder Änderung in die Ablage,
 /// nie bevor der gespeicherte Verlauf gelesen wurde. Kein Logging.
 public actor EventLog {
-  public static let defaultMaxEntries = 500
+  /// Farbwechsel je Cluster (wie der Ringpuffer des Agenten).
+  public static let defaultMaxAgentEntries = 200
+  /// App-Ereignisse je Cluster.
+  public static let defaultMaxAppEntries = 100
   public static let defaultMaxAge: TimeInterval = 7 * 86400
   /// Feste ID der Marke „Verlauf vollständig ab“ (eine je Cluster).
   static let historyStartID = "agent-history-start"
@@ -75,7 +81,8 @@ public actor EventLog {
 
   private let store: any EventLogStore
   private let now: @Sendable () -> Date
-  private let maxEntries: Int
+  private let maxAgentEntries: Int
+  private let maxAppEntries: Int
   private let maxAge: TimeInterval
   private var cache: [LogEntry]?
   /// Stand im Speicher ist noch nicht gespeichert (letztes Speichern schlug fehl).
@@ -83,11 +90,13 @@ public actor EventLog {
 
   public init(
     store: any EventLogStore, now: @escaping @Sendable () -> Date = { Date() },
-    maxEntries: Int = EventLog.defaultMaxEntries, maxAge: TimeInterval = EventLog.defaultMaxAge
+    maxAgentEntries: Int = EventLog.defaultMaxAgentEntries, maxAppEntries: Int = EventLog.defaultMaxAppEntries,
+    maxAge: TimeInterval = EventLog.defaultMaxAge
   ) {
     self.store = store
     self.now = now
-    self.maxEntries = maxEntries
+    self.maxAgentEntries = maxAgentEntries
+    self.maxAppEntries = maxAppEntries
     self.maxAge = maxAge
   }
 
@@ -118,8 +127,8 @@ public actor EventLog {
   /// - Start-Einträge des Agenten (`from` unbekannt) werden nicht übernommen.
   /// - Ungültige IDs, fehlende Zeit oder Zeit > 5 min in der Zukunft: verworfen.
   /// - `recordingSince` setzt die Marke „Verlauf vollständig ab“; es bleibt die
-  ///   früheste gesehene (springt nicht zwischen Replikas). `nil` lässt sie
-  ///   unverändert. Die Marke kann fehlen (noch nie geliefert oder älter als
+  ///   früheste gesehene (springt nicht zwischen Replikas). `nil`, mehr als
+  ///   5 min in der Zukunft oder älter als `maxAge`: Marke unverändert. Die Marke kann fehlen (noch nie geliefert oder älter als
   ///   `maxAge` und weggekappt).
   /// - Ändert sich nichts, wird nicht geschrieben.
   public func merge(agent events: [Kubepulse_V1_PulseEvent], clusterID: UUID, recordingSince: Date?) throws {
@@ -139,7 +148,8 @@ public actor EventLog {
       }
       all.append(entry)
     }
-    if let recordingSince {
+    let oldest = now().addingTimeInterval(-maxAge)
+    if let recordingSince, recordingSince <= latest, recordingSince >= oldest {
       let marker = all.firstIndex { $0.clusterID == clusterID && $0.kind == .agentHistoryStart }
       if let marker {
         if recordingSince < all[marker].time { all[marker].time = recordingSince }
@@ -229,7 +239,19 @@ public actor EventLog {
     let sorted = entries.filter { $0.time >= cutoff }.sorted {
       $0.time != $1.time ? $0.time > $1.time : $0.id > $1.id
     }
-    return Array(sorted.prefix(maxEntries))
+    // Neueste zuerst: je Cluster und Gruppe die ersten behalten.
+    var agent: [UUID: Int] = [:], app: [UUID: Int] = [:]
+    return sorted.filter { e in
+      switch e.kind {
+      case .agentHistoryStart: return true  // höchstens eine je Cluster
+      case .colorChange:
+        agent[e.clusterID, default: 0] += 1
+        return agent[e.clusterID]! <= maxAgentEntries
+      default:
+        app[e.clusterID, default: 0] += 1
+        return app[e.clusterID]! <= maxAppEntries
+      }
+    }
   }
 
   /// Eintrag aus einem Agent-Ereignis; `nil` bei ungültiger ID, ohne Zeit oder

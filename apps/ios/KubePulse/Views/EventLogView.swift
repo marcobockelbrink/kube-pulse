@@ -254,27 +254,30 @@ struct ClusterHistorySection: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
         } else {
-          ForEach(rows.prefix(Self.limit), id: \.key) { e in
+          let shown = Array(rows.prefix(Self.limit))
+          ForEach(Array(shown.enumerated()), id: \.element.key) { i, e in
             EventRow(entry: e, showDay: true)
-            Divider().overlay(Theme.separator)
+            if i < shown.count - 1 || rows.count > Self.limit { Divider().overlay(Theme.separator) }
           }
-          NavigationLink {
-            EventLogView(clusterID: id)
-          } label: {
-            HStack {
-              Text("history.showAll")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.accent)
-              Spacer()
-              Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.secondary.opacity(0.6))
+          if rows.count > Self.limit {
+            NavigationLink {
+              EventLogView(clusterID: id)
+            } label: {
+              HStack {
+                Text("history.showAll")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(Theme.accent)
+                Spacer()
+                Image(systemName: "chevron.right")
+                  .font(.footnote.weight(.semibold))
+                  .foregroundStyle(Theme.secondary.opacity(0.6))
+              }
+              .padding(.horizontal, 16)
+              .padding(.vertical, 14)
+              .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
         }
       }
       .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

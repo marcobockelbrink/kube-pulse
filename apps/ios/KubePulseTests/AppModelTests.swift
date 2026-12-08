@@ -62,6 +62,7 @@ final class MemoryClusterStore: ClusterStore, @unchecked Sendable {
   private var present: Bool
   private(set) var saves = 0
   private var loadFails = false
+  private var saveFails = false
   /// - Parameter missing: wie nach einer Neuinstallation (keine Datei).
   init(_ records: [ClusterRecord] = [], missing: Bool = false) { self.records = records; present = !missing }
   func exists() -> Bool { lock.lock(); defer { lock.unlock() }; return present }
@@ -75,7 +76,13 @@ final class MemoryClusterStore: ClusterStore, @unchecked Sendable {
     if failLoad { throw CocoaError(.fileReadNoPermission) }
     return saved
   }
+  /// `true`: Speichern scheitert (z. B. Speicher voll).
+  var failSave: Bool {
+    get { lock.lock(); defer { lock.unlock() }; return saveFails }
+    set { lock.lock(); saveFails = newValue; lock.unlock() }
+  }
   func save(_ records: [ClusterRecord]) throws {
+    if failSave { throw CocoaError(.fileWriteOutOfSpace) }
     lock.lock(); defer { lock.unlock() }
     self.records = records
     present = true
@@ -1062,6 +1069,21 @@ final class AppModelTests: XCTestCase {
     await model.flushEventLog()
     XCTAssertEqual(eventStore.saved.filter { $0.clusterID == a }.map(\.kind), [.clusterRemoved])
     XCTAssertEqual(Set(kinds(model, b)), [.clusterAdded, .deviceEnrolled])
+  }
+
+  /// Scheitert das Speichern der Liste, steht der Cluster beim nächsten Start
+  /// wieder da: sein Verlauf bleibt erhalten (auch beim Aktivwerden).
+  func testRemoveKeepsHistoryWhenListSaveFails() async throws {
+    let model = makeModel()
+    let a = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    _ = try await addCluster(model, name: "Staging", issuer: issuerA)
+    await model.flushEventLog()
+    clusterStore.failSave = true
+    await model.remove(a)
+    XCTAssertEqual(model.errorMessage, L10n.string("error.saveClusters"))
+    await model.sceneBecameActive()?.value
+    await model.flushEventLog()
+    XCTAssertEqual(Set(eventStore.saved.filter { $0.clusterID == a }.map(\.kind)), [.clusterAdded, .deviceEnrolled])
   }
 
   /// Verlauf beim Entfernen nicht lesbar (vor dem ersten Entsperren): nichts

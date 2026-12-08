@@ -229,6 +229,8 @@ final class AppModel: ObservableObject {
   /// Letzter Abruf des Agent-Verlaufs je Cluster (lokale Uhr).
   private var lastFetch: [UUID: Date] = [:]
   private var fetching: Set<UUID> = []
+  /// Entfernte Cluster, deren Liste nicht gespeichert wurde: Verlauf nicht löschen.
+  private var keepHistory: Set<UUID> = []
   /// Agent-Verlauf höchstens so oft je Cluster abrufen (nur im Vordergrund).
   static let eventFetchInterval: TimeInterval = 60
 
@@ -609,12 +611,15 @@ final class AppModel: ObservableObject {
     clusters = remaining
     states[id] = nil
     lastFetch[id] = nil
-    removeEvents(of: id)
     do {
       try saveClusters(remaining)
     } catch {
+      // Beim nächsten Start steht der Cluster wieder in der Liste: Verlauf behalten.
+      keepHistory.insert(id)
       errorMessage = L10n.string("error.saveClusters")
+      return
     }
+    removeEvents(of: id)
   }
 
   // MARK: Lebenszyklus und Sperre
@@ -819,7 +824,7 @@ final class AppModel: ObservableObject {
     logOp { [weak self] log in
       let all = await log.entries(cluster: nil)
       guard let self, !self.loadFailed else { return }
-      let known = Set(self.clusters.map(\.id))
+      let known = Set(self.clusters.map(\.id)).union(self.keepHistory)
       let orphans = Set(all.filter { $0.kind != .clusterRemoved && !known.contains($0.clusterID) }.map(\.clusterID))
       for id in orphans {
         do {
