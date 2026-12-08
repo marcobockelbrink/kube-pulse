@@ -44,10 +44,14 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>KPKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>kube-pulse uses Face ID to lock the cluster overview.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>kube-pulse connects to cluster agents on your local network.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
