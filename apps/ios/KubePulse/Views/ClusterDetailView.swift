@@ -17,6 +17,7 @@ struct ClusterDetailView: View {
         Color.clear
       }
     }
+    .refreshable { await model.refresh([id]) }
     .background(Theme.background.ignoresSafeArea())
     .overlay {
       if let p = model.renewProgress, p.id == id {

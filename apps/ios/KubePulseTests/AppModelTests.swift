@@ -1372,6 +1372,76 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(ClusterSummary.podLine(noSince, now: now, language: "en"), "payments · crashing · 14×")
   }
 
+  // MARK: Ziehen zum Aktualisieren
+
+  /// Grauer Cluster (Agent nicht erreichbar, Watcher wartet im Backoff):
+  /// Aktualisieren verbindet sofort neu, ohne den Backoff abzuwarten.
+  func testRefreshReconnectsGreyClusterImmediately() async throws {
+    let agent = ScriptedAgent(["Produktion": [.fail(URLError(.cannotConnectToHost)), .fail(URLError(.cannotConnectToHost))]])
+    let model = makeModel(source: { c, _ in agent.source(for: c.name) })
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    let failedTwice = await waitUntil { agent.connects("Produktion") == 2 }
+    XCTAssertTrue(failedTwice)
+    if case .live = model.state(of: id) { XCTFail("muss grau sein") }
+    // Nächster Versuch käme erst nach etwa 2 s Backoff.
+    let start = ContinuousClock.now
+    await model.refresh([id])
+    XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(1500))
+    XCTAssertEqual(agent.connects("Produktion"), 3)
+    guard case .live = model.state(of: id) else { return XCTFail("nach dem Aktualisieren live") }
+  }
+
+  /// Aktualisieren holt den ganzen Agent-Verlauf (`since` = nil), auch
+  /// innerhalb der Minute nach dem letzten automatischen Abruf.
+  func testRefreshFetchesFullHistoryBypassingThrottle() async throws {
+    let agent = ScriptedAgent([:])
+    let history = FakeHistory()
+    let model = makeModel(source: { c, _ in agent.source(for: c.name) }, history: history)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    let fetched = await waitUntil { history.calls == 1 }
+    XCTAssertTrue(fetched)
+    await model.flushEventLog()
+    await model.refresh(nil)
+    XCTAssertEqual(history.calls, 2, "Nutzer-Aktualisierung umgeht die Minutengrenze")
+    XCTAssertEqual(history.sinces.last ?? Date(), nil, "ganzer Verlauf")
+    _ = id
+  }
+
+  /// Ein laufender Live-Stream wird beim Aktualisieren nicht abgebaut.
+  func testRefreshKeepsLiveStream() async throws {
+    let agent = ScriptedAgent([:])
+    let model = makeModel(source: { c, _ in agent.source(for: c.name) }, history: FakeHistory())
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    let live = await waitUntil { if case .live = model.state(of: id) { true } else { false } }
+    XCTAssertTrue(live)
+    let starts = model.watcherStarts
+    await model.refresh([id])
+    XCTAssertEqual(model.watcherStarts, starts, "Watcher nicht neu gestartet")
+    XCTAssertEqual(agent.connects("Produktion"), 1, "keine neue Verbindung")
+  }
+
+  /// Zwei Aktualisierungen gleichzeitig (Übersicht und Detail, doppeltes
+  /// Ziehen): ein Abruf, nie zwei parallel – auch nicht neben einem laufenden.
+  func testConcurrentRefreshesCoalesce() async throws {
+    let agent = ScriptedAgent([:])
+    let history = FakeHistory()
+    let model = makeModel(source: { c, _ in agent.source(for: c.name) }, history: history)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    let fetched = await waitUntil { history.calls == 1 }
+    XCTAssertTrue(fetched)
+    await model.flushEventLog()
+    history.delay = .milliseconds(300)
+    async let first: Void = model.refresh(nil)
+    async let second: Void = model.refresh([id])
+    _ = await (first, second)
+    XCTAssertEqual(history.calls, 2, "ein gemeinsamer Abruf")
+    XCTAssertEqual(history.maxConcurrent, 1, "nie zwei Abrufe gleichzeitig")
+  }
+
   /// Widerrufene Refresh-Tokens in Reihenfolge.
   private func revokedTokens() -> [String] {
     StubIdP.requests.filter { $0.path.hasSuffix("/revoke") }.compactMap { r in

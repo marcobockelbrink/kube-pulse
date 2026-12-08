@@ -252,6 +252,12 @@ final class AppModel: ObservableObject {
   /// Letzter Abruf des Agent-Verlaufs je Cluster (lokale Uhr).
   private var lastFetch: [UUID: Date] = [:]
   private var fetching: Set<UUID> = []
+  /// Laufender Abruf des Agent-Verlaufs je Cluster (`full`: ganzer Verlauf).
+  private var fetchTasks: [UUID: (task: Task<Void, Never>, full: Bool)] = [:]
+  /// Laufende Aktualisierung (Ziehen) je Cluster; eine zweite schließt sich an.
+  private var refreshTasks: [UUID: Task<Void, Never>] = [:]
+  /// Höchstdauer einer Aktualisierung (danach endet der Spinner trotzdem).
+  var refreshTimeout: Duration = .seconds(5)
   /// Entfernte Cluster, deren Liste nicht gespeichert wurde: Verlauf nicht löschen.
   private var keepHistory: Set<UUID> = []
   /// Agent-Verlauf höchstens so oft je Cluster abrufen (nur im Vordergrund).
@@ -961,17 +967,26 @@ final class AppModel: ObservableObject {
   /// ganze Verlauf. Fehler bleiben still (nächster Versuch beim nächsten
   /// fälligen Puls).
   private func fetchAgentHistoryIfDue(_ id: UUID) {
-    guard active, let source = env.eventSource, let r = record(id), !fetching.contains(id) else { return }
+    guard active, env.eventSource != nil, record(id) != nil, !fetching.contains(id) else { return }
     let now = env.now()
     if let last = lastFetch[id], now >= last, now.timeIntervalSince(last) < Self.eventFetchInterval { return }
-    lastFetch[id] = now
+    startHistoryFetch(id, full: false)
+  }
+
+  /// Startet einen Abruf (nur wenn keiner läuft); `full`: ganzer Verlauf.
+  private func startHistoryFetch(_ id: UUID, full: Bool) {
+    guard active, let source = env.eventSource, let r = record(id), !fetching.contains(id) else { return }
+    lastFetch[id] = env.now()
     fetching.insert(id)
     let config = r.config, enrollment = enrollment, tokens = tokens, log = env.eventLog
-    Task { [weak self] in
-      defer { self?.fetching.remove(id) }
+    let task = Task { [weak self] in
+      defer {
+        self?.fetching.remove(id)
+        self?.fetchTasks[id] = nil
+      }
       // Steht das Leeren nach Neuinstallation noch aus, ist der Stand nicht maßgeblich.
       let wipePending = self?.needsLogWipe ?? true
-      let newest = wipePending ? nil : await log.newestAgentChange(cluster: id)
+      let newest = (wipePending || full) ? nil : await log.newestAgentChange(cluster: id)
       let since = newest.map { $0.addingTimeInterval(-Self.eventFetchOverlap) }
       guard
         let device = try? await enrollment.identity(for: config),
@@ -984,6 +999,69 @@ final class AppModel: ObservableObject {
         try? await log.merge(agent: history.events, clusterID: id, recordingSince: history.recordingSince)
       }.value
     }
+    fetchTasks[id] = (task, full)
+  }
+
+  // MARK: Aktualisieren (Ziehen)
+
+  /// Ziehen zum Aktualisieren; `nil` = alle Cluster.
+  /// Grauen Clustern (nicht live) sofort neu verbinden, ohne den Backoff
+  /// abzuwarten; laufende Live-Streams bleiben. Dazu den ganzen Agent-Verlauf
+  /// holen (`since` = nil), auch innerhalb der Minutengrenze automatischer
+  /// Abrufe, aber nie parallel zu einem laufenden Abruf. Kehrt zurück, wenn
+  /// die neu verbundenen Cluster wieder einen Puls haben und die Abrufe fertig
+  /// sind, spätestens nach `refreshTimeout`. Gleichzeitige Aufrufe schließen
+  /// sich je Cluster einer laufenden Aktualisierung an.
+  func refresh(_ ids: [UUID]?) async {
+    guard active else { return }
+    let targets = (ids ?? clusters.map(\.id)).filter { record($0) != nil }
+    let tasks = targets.map { id in
+      if let running = refreshTasks[id] { return running }
+      let task = Task { [weak self] in
+        await self?.refreshOne(id)
+        self?.refreshTasks[id] = nil
+      }
+      refreshTasks[id] = task
+      return task
+    }
+    for t in tasks { await t.value }
+  }
+
+  private func refreshOne(_ id: UUID) async {
+    let deadline = ContinuousClock.now + refreshTimeout
+    // Nur nicht verbundene Cluster neu verbinden; war er grau, ist jeder
+    // Live-Zustand danach ein frischer Puls.
+    if !isLive(id) { restartWatcher(id) }
+    let fetch = Task { [weak self] in await self?.fetchFullHistory(id) }
+    while ContinuousClock.now < deadline, !isLive(id), record(id) != nil {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    // Abruf höchstens bis zur Frist abwarten (er läuft danach im Hintergrund weiter).
+    let remaining = deadline - ContinuousClock.now
+    if remaining > .zero {
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { await fetch.value }
+        group.addTask { try? await Task.sleep(for: remaining) }
+        await group.next()
+        group.cancelAll()
+      }
+    }
+  }
+
+  private func isLive(_ id: UUID) -> Bool {
+    if case .live = state(of: id) { return true }
+    return false
+  }
+
+  /// Ganzer Agent-Verlauf auf Wunsch des Nutzers. Läuft schon ein Abruf,
+  /// wird er abgewartet; war er schon ein ganzer, genügt das.
+  private func fetchFullHistory(_ id: UUID) async {
+    while let running = fetchTasks[id] {
+      await running.task.value
+      if running.full { return }
+    }
+    startHistoryFetch(id, full: true)
+    await fetchTasks[id]?.task.value
   }
 
   // MARK: Vorschau (nur Debug)

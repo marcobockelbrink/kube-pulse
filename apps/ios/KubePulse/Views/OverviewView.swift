@@ -20,6 +20,8 @@ struct OverviewView: View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
       content(now: context.date)
     }
+    // Ziehen: graue Cluster sofort neu verbinden, ganzen Agent-Verlauf holen.
+    .refreshable { await model.refresh(nil) }
     .background(Theme.background.ignoresSafeArea())
     .toolbar(.hidden, for: .navigationBar)
     .navigationDestination(isPresented: $showHistory) { EventLogView(clusterID: nil) }
