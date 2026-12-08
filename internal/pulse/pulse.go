@@ -94,8 +94,8 @@ func truncate(s string, max int) string {
 // a non-zero exit code after at least one restart (between restarts current
 // Kubernetes shows state.terminated, not CrashLoopBackOff). Restarts is the
 // highest restart count among the crashing containers; Since is the finish
-// time of the last termination of the first such container (init containers
-// first), falling back to the current termination.
+// time of the first such container (init containers first): the current
+// termination if it is terminated, else the last termination.
 func crashLooping(pod *corev1.Pod) (CrashingPod, bool) {
 	if pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodPending {
 		return CrashingPod{}, false
@@ -115,10 +115,10 @@ func crashLooping(pod *corev1.Pod) (CrashingPod, bool) {
 		}
 		if !found {
 			found = true
-			if t := cs.LastTerminationState.Terminated; t != nil {
-				c.Since = t.FinishedAt.Time
-			} else if terminated {
+			if terminated {
 				c.Since = term.FinishedAt.Time
+			} else if t := cs.LastTerminationState.Terminated; t != nil {
+				c.Since = t.FinishedAt.Time
 			}
 		}
 		if int(cs.RestartCount) > c.Restarts {

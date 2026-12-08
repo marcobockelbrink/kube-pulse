@@ -302,3 +302,47 @@ func TestCrashDetectionTerminatedContainers(t *testing.T) {
 		})
 	}
 }
+
+func TestCrashTimeAndMixedContainers(t *testing.T) {
+	older := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+	newer := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	healthy := corev1.ContainerStatus{Name: "ok", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	run := func(t *testing.T, pod *corev1.Pod) CrashingPod {
+		t.Helper()
+		p, err := Collect(context.Background(), fake.NewSimpleClientset(readyNode("n1"), pod))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.PodsCrashing != 1 || p.Status != StatusYellow {
+			t.Fatalf("want crashing, got %d/%v", p.PodsCrashing, p.Status)
+		}
+		return p.CrashingPods[0]
+	}
+
+	t.Run("terminated: Since is the current termination, not the older last one", func(t *testing.T) {
+		pod := termPod(corev1.PodRunning, corev1.RestartPolicyAlways, 1, 3, false)
+		pod.Status.ContainerStatuses[0].State.Terminated.FinishedAt = metav1.NewTime(newer)
+		pod.Status.ContainerStatuses[0].LastTerminationState = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{FinishedAt: metav1.NewTime(older)}}
+		if c := run(t, pod); !c.Since.Equal(newer) {
+			t.Errorf("Since = %v, want %v", c.Since, newer)
+		}
+	})
+
+	t.Run("mixed pod: one healthy and one crashing container", func(t *testing.T) {
+		pod := termPod(corev1.PodRunning, corev1.RestartPolicyAlways, 1, 4, false)
+		pod.Status.ContainerStatuses = append([]corev1.ContainerStatus{healthy}, pod.Status.ContainerStatuses...)
+		if c := run(t, pod); c.Restarts != 4 {
+			t.Errorf("Restarts = %d, want 4", c.Restarts)
+		}
+	})
+
+	t.Run("restarts is the max across terminated crashing containers", func(t *testing.T) {
+		pod := termPod(corev1.PodRunning, corev1.RestartPolicyAlways, 1, 2, false)
+		second := pod.Status.ContainerStatuses[0]
+		second.Name, second.RestartCount = "c2", 9
+		pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, second)
+		if c := run(t, pod); c.Restarts != 9 {
+			t.Errorf("Restarts = %d, want 9", c.Restarts)
+		}
+	})
+}
