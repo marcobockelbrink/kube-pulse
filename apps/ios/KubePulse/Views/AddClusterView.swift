@@ -64,6 +64,26 @@ struct AddClusterView: View {
     .padding(.top, 16)
     .padding(.bottom, 20)
     .background(Theme.background.ignoresSafeArea())
+    .overlay {
+      if let progress = model.addProgress {
+        SignInProgressOverlay(
+          title: "progress.addTitle", progress: progress,
+          retry: { Task { await model.retryAdd() } },
+          cancel: {
+            model.cancelAdd()
+            dismiss()
+          })
+      }
+    }
+    .animation(.easeInOut(duration: 0.2), value: model.addProgress)
+    // „Fertig“ kurz stehen lassen, dann schließen.
+    .task(id: model.addProgress) {
+      guard model.addProgress == .done else { return }
+      try? await Task.sleep(for: .milliseconds(1200))
+      guard !Task.isCancelled, model.addProgress == .done else { return }
+      model.clearAddProgress()
+      dismiss()
+    }
     .interactiveDismissDisabled(model.busy != nil || model.unboundPrompt != nil)
     .alert(
       "add.unboundTitle",

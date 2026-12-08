@@ -29,14 +29,14 @@ targets:
     info:
       path: KubePulse/Info.plist
       properties:
-        CFBundleDisplayName: kube-pulse
+        CFBundleDisplayName: Kube Puls
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, de]
-        NSFaceIDUsageDescription: kube-pulse uses Face ID to lock the cluster overview.
-        NSLocalNetworkUsageDescription: kube-pulse connects to cluster agents on your local network.
+        NSFaceIDUsageDescription: Kube Puls uses Face ID to lock the cluster overview.
+        NSLocalNetworkUsageDescription: Kube Puls connects to cluster agents on your local network.
         # Nur Standard-TLS und Apples Krypto (Exportkontrolle: ausgenommen).
         ITSAppUsesNonExemptEncryption: false
         # Volle Keychain-Zugriffsgruppe (mit Team-Präfix) zur Laufzeit; nie die

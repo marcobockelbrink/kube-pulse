@@ -46,6 +46,13 @@ Fehler zeigt sie sofort „keine Verbindung“ und baut neu auf (1 s bis 30 s,
 ±20 %). Schweigt der Agent länger als 2 × Intervall + 10 s, gilt die Verbindung
 als verloren. Im Hintergrund läuft nichts.
 
+**Ziehen zum Aktualisieren** (Übersicht: alle Cluster, Detail: dieser Cluster)
+verbindet graue Cluster sofort neu, ohne die Wartezeit abzuwarten; bestehende
+Live-Verbindungen bleiben. Dazu holt die App den ganzen Agent-Verlauf (auch
+innerhalb der Minutengrenze, aber nie parallel zu einem laufenden Abruf). Der
+Spinner endet, sobald die neu verbundenen Cluster wieder einen Puls haben,
+spätestens nach 5 s.
+
 ## Bauen
 
 Voraussetzungen: Mac mit Xcode 27.2 (Simulator iOS 27.2),
@@ -100,7 +107,11 @@ Testfälle wie die CLI) und zeigt dann eine **Bestätigung** mit allen Werten un
 dem SHA-256-Fingerabdruck der Server-CA. Den Fingerabdruck vergleichen, z. B. mit
 `openssl x509 -in server-ca.pem -outform der | shasum -a 256`. Erst „Weiter zur
 Anmeldung“ speichert etwas oder nimmt Kontakt auf; dann folgen die Anmeldung im
-Browser und die automatische Geräte-Registrierung.
+Browser und die automatische Geräte-Registrierung. Eine Karte zeigt dabei die
+Schritte: „Anmelden …“ → „Angemeldet“ → „Gerät wird registriert …“ → „Fertig“;
+VoiceOver sagt jeden Wechsel an. Scheitert ein Schritt, steht dort eine
+verständliche Meldung mit „Erneut versuchen“ und „Abbrechen“. „Neu anmelden“ im
+Detail zeigt dieselben Schritte.
 
 Die Bestätigung **warnt** deutlich, wenn
 
@@ -229,6 +240,19 @@ an `kube-pulse-viewer` gebunden, siehe `deploy/examples/rbac.yaml`), bob nicht, 
 der Cluster ist grün. Passwörter nur aus der git-ignorierten `.env` des
 Dev-Keycloaks, nie in Notizen oder Tickets.
 
+### Zeitmessung (nur Debug-Builds)
+
+Debug-Builds messen die Schritte beim Hinzufügen und Erneuern: `auth.session`
+(Browser-Anmeldung, inklusive Eingabe), `auth.exchange` (Code-Tausch),
+`dpop.key`, `enroll.keyCSR`, `enroll.rpc`, `enroll.saveChain`, `save`.
+Protokolliert werden nur Schrittname und Dauer, nie Tokens, URLs, Namen oder
+Zertifikate. Lesen: Console.app → iPhone bzw. Simulator wählen → Filter
+`subsystem:io.github.marcobockelbrink.kubepulse category:timing`, im Menü
+Aktion „Infomeldungen einschließen“ und „Debugmeldungen einschließen“
+aktivieren; Intervalle auch in Instruments
+(os_signpost). Release-Builds enthalten keinen Logger
+(`make -C apps/ios check-debug-only-logging`, läuft in der CI).
+
 ## Verlauf
 
 Der Verlauf zeigt, wann welcher Cluster die Farbe gewechselt hat und was sonst
@@ -259,7 +283,8 @@ So entsteht er:
   (ohne Namen, bleibt 7 Tage); bei einer frischen Installation der ganze Verlauf.
 - Abgerufen wird, wenn die App verbunden ist, höchstens einmal pro Minute und
   nur im Vordergrund; nach dem ersten Abruf nur Wechsel ab dem jüngsten
-  gespeicherten (mit 2 min Überlappung).
+  gespeicherten (mit 2 min Überlappung). Ziehen zum Aktualisieren holt den
+  ganzen Verlauf.
 
 ## Bekannte Grenzen
 
@@ -314,6 +339,12 @@ shows "no connection" at once and reconnects (1 s to 30 s, ±20 %). If the agent
 stays silent for longer than 2 × interval + 10 s, the connection counts as lost.
 Nothing runs in the background.
 
+**Pull to refresh** (overview: all clusters, detail: that cluster) reconnects
+grey clusters at once instead of waiting for the backoff; live connections stay.
+It also fetches the full agent history (even within the one-minute limit, but
+never in parallel with a running fetch). The spinner ends once the reconnected
+clusters have a pulse again, after 5 s at the latest.
+
 ### Build
 
 Requirements: a Mac with Xcode 27.2 (iOS 27.2 simulator),
@@ -367,7 +398,10 @@ cases as the CLI) and then shows a **confirmation** with all values and the
 SHA-256 fingerprint of the server CA. Compare the fingerprint, e.g. with
 `openssl x509 -in server-ca.pem -outform der | shasum -a 256`. Only "Continue to
 sign-in" stores anything or makes contact; then the browser sign-in and the
-automatic device enrollment follow.
+automatic device enrollment follow. A card shows the steps: "Signing in…" →
+"Signed in" → "Registering device…" → "Done"; VoiceOver announces each change.
+If a step fails, the card shows a clear message with "Try again" and "Cancel".
+"Sign in again" in the detail view shows the same steps.
 
 The confirmation shows a clear **warning** if
 
@@ -490,6 +524,18 @@ bound to `kube-pulse-viewer`, see `deploy/examples/rbac.yaml`), bob is not, and
 the cluster is green. Passwords only from the dev Keycloak's git-ignored `.env`,
 never in notes or tickets.
 
+#### Timing (debug builds only)
+
+Debug builds measure the steps of adding and renewing: `auth.session` (browser
+sign-in, including typing), `auth.exchange` (code exchange), `dpop.key`,
+`enroll.keyCSR`, `enroll.rpc`, `enroll.saveChain`, `save`. Only the step name and
+duration are logged, never tokens, URLs, names or certificates. To read them:
+Console.app → choose the iPhone or simulator → filter
+`subsystem:io.github.marcobockelbrink.kubepulse category:timing`, and enable
+Action → "Include Info Messages" and "Include Debug Messages"; intervals also show
+in Instruments (os_signpost). Release builds contain no logger
+(`make -C apps/ios check-debug-only-logging`, runs in CI).
+
 ### History
 
 The history shows when each cluster changed colour and what else happened:
@@ -517,6 +563,7 @@ How it is built:
   name and is kept for 7 days; a fresh install deletes everything.
 - Fetched while connected, at most once per minute and only in the foreground;
   after the first fetch only changes since the newest stored one (2 min overlap).
+  Pull to refresh fetches the full history.
 
 ### Known limits
 

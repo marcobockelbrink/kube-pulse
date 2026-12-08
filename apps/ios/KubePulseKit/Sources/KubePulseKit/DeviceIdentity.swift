@@ -182,12 +182,18 @@ public actor DeviceEnrollment {
   public func enrollDevice(config: ClusterConfig, accessToken: String) async throws -> Date {
     let keys = keys, store = store, enroller = enroller
     return try await serialized(config.issuer) {
-      let key = try Self.issuerKey(config.issuer, keys: keys)
-      let csr = try CSR.make(key: key)
-      let result = try await enroller(config).enroll(csr: csr, accessToken: accessToken)
-      _ = try DeviceIdentity(key: key, chainDER: result.chainDER)  // Kette passt zum Schlüssel
-      let stored = StoredChain(chainDER: result.chainDER, notAfter: result.notAfter)
-      try await store.save(try stored.encoded(), account: Self.chainAccount(config.id))
+      let (key, csr) = try await DebugTiming.measure("enroll.keyCSR") {
+        let key = try Self.issuerKey(config.issuer, keys: keys)
+        return (key, try CSR.make(key: key))
+      }
+      let result = try await DebugTiming.measure("enroll.rpc") {
+        try await enroller(config).enroll(csr: csr, accessToken: accessToken)
+      }
+      try await DebugTiming.measure("enroll.saveChain") {
+        _ = try DeviceIdentity(key: key, chainDER: result.chainDER)  // Kette passt zum Schlüssel
+        let stored = StoredChain(chainDER: result.chainDER, notAfter: result.notAfter)
+        try await store.save(try stored.encoded(), account: Self.chainAccount(config.id))
+      }
       return result.notAfter
     }
   }

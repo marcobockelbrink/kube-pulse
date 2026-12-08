@@ -17,7 +17,26 @@ struct ClusterDetailView: View {
         Color.clear
       }
     }
+    .refreshable { await model.refresh([id]) }
     .background(Theme.background.ignoresSafeArea())
+    .overlay {
+      if let p = model.renewProgress, p.id == id {
+        SignInProgressOverlay(
+          title: "progress.renewTitle", progress: p.step,
+          retry: {
+            model.clearRenewProgress()
+            Task { await model.renew(id) }
+          },
+          cancel: { model.clearRenewProgress() })
+      }
+    }
+    .animation(.easeInOut(duration: 0.2), value: model.renewProgress)
+    .task(id: model.renewProgress) {
+      guard model.renewProgress?.step == .done else { return }
+      try? await Task.sleep(for: .milliseconds(1200))
+      guard !Task.isCancelled, model.renewProgress?.step == .done else { return }
+      model.clearRenewProgress()
+    }
     .navigationBarTitleDisplayMode(.inline)
     .confirmationDialog("detail.removeConfirm", isPresented: $confirmRemove, titleVisibility: .visible) {
       Button("detail.remove", role: .destructive) {
@@ -194,7 +213,7 @@ struct ClusterDetailView: View {
                   .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 8))
                   .accessibilityLabel(Text(L10n.format("detail.restarts %lld", Int(pod.restarts))))
               }
-              Text(verbatim: podLine(pod, now: now))
+              Text(verbatim: ClusterSummary.podLine(pod, now: now))
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
                 .lineLimit(1)
@@ -207,12 +226,6 @@ struct ClusterDetailView: View {
         }
       }
     }
-  }
-
-  private func podLine(_ pod: Kubepulse_V1_CrashingPod, now: Date) -> String {
-    var parts = [pod.namespace, "CrashLoopBackOff"]
-    if pod.hasSince { parts.append(L10n.format("detail.since %@", L10n.duration(since: pod.since.date, now: now))) }
-    return parts.joined(separator: " · ")
   }
 
   private func okRow(_ key: LocalizedStringKey) -> some View {

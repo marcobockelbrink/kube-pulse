@@ -142,6 +142,25 @@ struct UnboundPrompt: Identifiable, Equatable, Sendable {
 
 enum BusyStep: Equatable { case signingIn, registering, removing }
 
+/// Sichtbarer Fortschritt nach „Weiter zur Anmeldung“ bzw. „Neu anmelden“.
+enum AddProgress: Equatable, Sendable {
+  /// Browser-Anmeldung läuft (ab dem Tippen, auch während das Blatt offen ist).
+  case signingIn
+  /// Rücksprung aus dem Browser ist da, Tokens geholt.
+  case signedIn
+  /// Gerät wird beim Agenten registriert.
+  case registering
+  case done
+  /// Allgemeine, verständliche Meldung (`UserMessage`), nie Details.
+  case failed(String)
+}
+
+/// Fortschritt der Erneuerung eines Clusters.
+struct RenewProgress: Equatable, Sendable {
+  let id: UUID
+  let step: AddProgress
+}
+
 /// Client-ID je Issuer für die Token-Erneuerung (von TokenManager aus jedem Thread gelesen).
 final class ClientIDs: @unchecked Sendable {
   private let lock = NSLock()
@@ -170,6 +189,10 @@ final class AppModel: ObservableObject {
   /// geliefert: deutliche Warnung, erst nach Zustimmung weiter.
   @Published private(set) var unboundPrompt: UnboundPrompt?
   @Published private(set) var busy: BusyStep?
+  /// Fortschritt beim Hinzufügen (Karte in der Bestätigung).
+  @Published private(set) var addProgress: AddProgress?
+  /// Fortschritt beim Erneuern (Karte im Detail).
+  @Published private(set) var renewProgress: RenewProgress?
   @Published var errorMessage: String?
   /// Einstellungen offen (ein Einrichtungs-Link schließt sie, siehe `add(link:)`).
   @Published var showSettings = false
@@ -229,6 +252,16 @@ final class AppModel: ObservableObject {
   /// Letzter Abruf des Agent-Verlaufs je Cluster (lokale Uhr).
   private var lastFetch: [UUID: Date] = [:]
   private var fetching: Set<UUID> = []
+  /// Laufender Abruf des Agent-Verlaufs je Cluster (`full`: ganzer Verlauf).
+  private var fetchTasks: [UUID: (task: Task<Void, Never>, full: Bool)] = [:]
+  /// Laufende Aktualisierung (Ziehen) je Cluster; eine zweite schließt sich an.
+  private var refreshTasks: [UUID: Task<Void, Never>] = [:]
+  /// Cluster, der gerade erneuert bzw. entfernt wird: Aktualisieren lässt ihn
+  /// aus (Erneuern/Entfernen stoppen und starten seinen Watcher selbst).
+  private var renewing: UUID?
+  private var removing: UUID?
+  /// Höchstdauer einer Aktualisierung (danach endet der Spinner trotzdem).
+  var refreshTimeout: Duration = .seconds(5)
   /// Entfernte Cluster, deren Liste nicht gespeichert wurde: Verlauf nicht löschen.
   private var keepHistory: Set<UUID> = []
   /// Agent-Verlauf höchstens so oft je Cluster abrufen (nur im Vordergrund).
@@ -370,6 +403,13 @@ final class AppModel: ObservableObject {
     // Offene Warnung (ungebundenes Token) nur über cancelUnbound: dort wird widerrufen.
     guard busy == nil, unboundPrompt == nil else { return }
     pendingAdd = nil
+    addProgress = nil
+  }
+
+  /// Fortschrittskarte schließen (nach „Fertig“ oder vor einem neuen Versuch).
+  func clearAddProgress() {
+    guard busy == nil else { return }
+    addProgress = nil
   }
 
   /// Nach Bestätigung der angezeigten Bestätigung `id`: frische Anmeldung, Gerät
@@ -383,25 +423,40 @@ final class AppModel: ObservableObject {
     let config = pending.config
     let newIssuer = !hasCluster(of: config.issuer)
     busy = .signingIn
-    defer { busy = nil }
+    // Sofort sichtbar, auch während das Anmeldeblatt im Browser offen ist.
+    addProgress = .signingIn
+    // Endzustand („Fertig“/Fehler) erst, wenn nichts mehr läuft: sonst blieben
+    // Schließen, „Erneut versuchen“ und „Abbrechen“ (alle `busy == nil`) wirkungslos.
+    var outcome: AddProgress?
+    defer {
+      busy = nil
+      if let outcome { addProgress = outcome }
+    }
     var t: Tokens?
     do {
       try wipeIfNeeded()
       // Schlüssel des Issuers vor der Anmeldung (bindet Code und Tokens daran).
-      let signer = try await enrollment.signer(for: config.issuer)
+      let signer = try await DebugTiming.measure("dpop.key") { try await enrollment.signer(for: config.issuer) }
       let login = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
       t = login
+      addProgress = .signedIn
       if try await needsUnboundConsent(login, config: config, newIssuer: newIssuer) {
         heldLogin = (config, login)
+        // Die Warnung (Alert) übernimmt; die Karte kommt mit der Zustimmung wieder.
+        addProgress = nil
         unboundPrompt = UnboundPrompt(id: config.id, issuerHost: pending.issuerHost)
         return
       }
       try await finishAdd(config, login, newIssuer: newIssuer)
+      outcome = .done
     } catch is LoginCancelled {
       // Bestätigung bleibt offen, kein Fehler.
+      addProgress = nil
       if newIssuer { await abandonIssuer(config, tokens: nil) }
     } catch {
-      errorMessage = UserMessage.text(for: error)
+      // Meldung in der Fortschrittskarte (mit „Erneut versuchen“), kein Alert;
+      // sichtbar erst nach dem Aufräumen (siehe `outcome`).
+      outcome = .failed(UserMessage.text(for: error))
       if newIssuer {
         await abandonIssuer(config, tokens: t)
       } else if let t {
@@ -417,13 +472,19 @@ final class AppModel: ObservableObject {
     unboundPrompt = nil
     heldLogin = nil
     busy = .registering
-    defer { busy = nil }
+    addProgress = .signedIn
+    var outcome: AddProgress?
+    defer {
+      busy = nil
+      if let outcome { addProgress = outcome }
+    }
     let newIssuer = !hasCluster(of: held.config.issuer)
     do {
       try await tokens.allowUnbound(issuer: held.config.issuer)
       try await finishAdd(held.config, held.tokens, newIssuer: newIssuer)
+      outcome = .done
     } catch {
-      errorMessage = UserMessage.text(for: error)
+      outcome = .failed(UserMessage.text(for: error))
       if newIssuer {
         await abandonIssuer(held.config, tokens: held.tokens)
       } else {
@@ -453,13 +514,16 @@ final class AppModel: ObservableObject {
   private func finishAdd(_ config: ClusterConfig, _ t: Tokens, newIssuer: Bool) async throws {
     guard !loadFailed else { throw ClusterListUnavailable() }
     busy = .registering
+    addProgress = .registering
     let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
     let record = ClusterRecord(
       config: config, enrolledAt: env.now(), deviceNotAfter: notAfter, signedInAs: IDTokenName.parse(t.idToken))
     var replaced: Tokens?
     do {
-      replaced = try await tokens.store(t, issuer: config.issuer)
-      try saveClusters(clusters + [record])
+      try await DebugTiming.measure("save") {
+        replaced = try await tokens.store(t, issuer: config.issuer)
+        try saveClusters(clusters + [record])
+      }
     } catch {
       try? await enrollment.removeIdentity(for: config, lastOfIssuer: false)
       // Die neuen Tokens sind schon die Sitzung des Issuers; die alte ist ersetzt.
@@ -537,6 +601,12 @@ final class AppModel: ObservableObject {
 
   private func hasCluster(of issuer: URL) -> Bool { clusters.contains { $0.config.issuer == issuer } }
 
+  /// Neuer Versuch nach `.failed` mit derselben Bestätigung.
+  func retryAdd() async {
+    guard case .failed = addProgress, let pending = pendingAdd else { return }
+    await confirmAdd(pending.id)
+  }
+
   // MARK: Erneuern
 
   /// Frische Anmeldung beim Issuer des gewählten Clusters und neue Registrierung
@@ -545,39 +615,59 @@ final class AppModel: ObservableObject {
     guard let target = record(id), busy == nil, clusterListReadable() else { return }
     let config = target.config
     busy = .signingIn
-    defer { busy = nil }
+    renewProgress = RenewProgress(id: id, step: .signingIn)
+    renewing = id
+    // Endzustand erst, wenn nichts mehr läuft (auch der Widerruf der alten Sitzung).
+    var outcome: AddProgress?
+    defer {
+      busy = nil
+      renewing = nil
+      if let outcome { renewProgress = RenewProgress(id: id, step: outcome) }
+    }
     // Frische Anmeldung, solange sie nicht gespeichert ist (bei Fehler verwerfen).
     var fresh: Tokens?
     var replaced: (old: Tokens, new: Tokens)?
     do {
-      let signer = try await enrollment.signer(for: config.issuer)
+      let signer = try await DebugTiming.measure("dpop.key") { try await enrollment.signer(for: config.issuer) }
       let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
       fresh = t
+      renewProgress = RenewProgress(id: id, step: .signedIn)
       _ = try await needsUnboundConsent(t, config: config, newIssuer: false)
       busy = .registering
+      renewProgress = RenewProgress(id: id, step: .registering)
       await stopWatcher(id)
       let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
-      let old = try await tokens.store(t, issuer: config.issuer)
-      fresh = nil
-      if let old { replaced = (old, t) }
-      clientIDs.set(config.clientID, for: config.issuer)
-      if let i = clusters.firstIndex(where: { $0.id == id }) {
-        clusters[i].enrolledAt = env.now()
-        clusters[i].deviceNotAfter = notAfter
-        clusters[i].signedInAs = IDTokenName.parse(t.idToken) ?? clusters[i].signedInAs
+      try await DebugTiming.measure("save") {
+        let old = try await tokens.store(t, issuer: config.issuer)
+        fresh = nil
+        if let old { replaced = (old, t) }
+        clientIDs.set(config.clientID, for: config.issuer)
+        if let i = clusters.firstIndex(where: { $0.id == id }) {
+          clusters[i].enrolledAt = env.now()
+          clusters[i].deviceNotAfter = notAfter
+          clusters[i].signedInAs = IDTokenName.parse(t.idToken) ?? clusters[i].signedInAs
+        }
+        try saveClusters(clusters)
       }
-      try saveClusters(clusters)
+      outcome = .done
       recordEvents([.deviceRenewed], for: id)
       // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
       for c in clusters where c.config.issuer == config.issuer { restartWatcher(c.id) }
     } catch is LoginCancelled {
+      renewProgress = nil
       restartWatcher(id)
     } catch {
-      errorMessage = UserMessage.text(for: error)
+      outcome = .failed(UserMessage.text(for: error))
       if let fresh { await discardFreshLogin(fresh, config: config) }
       restartWatcher(id)
     }
     if let replaced { await revokeReplaced(replaced.old, by: replaced.new, config: config) }
+  }
+
+  /// Fortschrittskarte der Erneuerung schließen.
+  func clearRenewProgress() {
+    guard busy == nil else { return }
+    renewProgress = nil
   }
 
   // MARK: Entfernen
@@ -588,7 +678,11 @@ final class AppModel: ObservableObject {
   func remove(_ id: UUID) async {
     guard let target = record(id), busy == nil, clusterListReadable() else { return }
     busy = .removing
-    defer { busy = nil }
+    removing = id
+    defer {
+      busy = nil
+      removing = nil
+    }
     await stopWatcher(id)
     let issuer = target.config.issuer
     let last = !clusters.contains { $0.id != id && $0.config.issuer == issuer }
@@ -900,17 +994,26 @@ final class AppModel: ObservableObject {
   /// ganze Verlauf. Fehler bleiben still (nächster Versuch beim nächsten
   /// fälligen Puls).
   private func fetchAgentHistoryIfDue(_ id: UUID) {
-    guard active, let source = env.eventSource, let r = record(id), !fetching.contains(id) else { return }
+    guard active, env.eventSource != nil, record(id) != nil, !fetching.contains(id) else { return }
     let now = env.now()
     if let last = lastFetch[id], now >= last, now.timeIntervalSince(last) < Self.eventFetchInterval { return }
-    lastFetch[id] = now
+    startHistoryFetch(id, full: false)
+  }
+
+  /// Startet einen Abruf (nur wenn keiner läuft); `full`: ganzer Verlauf.
+  private func startHistoryFetch(_ id: UUID, full: Bool) {
+    guard active, let source = env.eventSource, let r = record(id), !fetching.contains(id) else { return }
+    lastFetch[id] = env.now()
     fetching.insert(id)
     let config = r.config, enrollment = enrollment, tokens = tokens, log = env.eventLog
-    Task { [weak self] in
-      defer { self?.fetching.remove(id) }
+    let task = Task { [weak self] in
+      defer {
+        self?.fetching.remove(id)
+        self?.fetchTasks[id] = nil
+      }
       // Steht das Leeren nach Neuinstallation noch aus, ist der Stand nicht maßgeblich.
       let wipePending = self?.needsLogWipe ?? true
-      let newest = wipePending ? nil : await log.newestAgentChange(cluster: id)
+      let newest = (wipePending || full) ? nil : await log.newestAgentChange(cluster: id)
       let since = newest.map { $0.addingTimeInterval(-Self.eventFetchOverlap) }
       guard
         let device = try? await enrollment.identity(for: config),
@@ -923,12 +1026,78 @@ final class AppModel: ObservableObject {
         try? await log.merge(agent: history.events, clusterID: id, recordingSince: history.recordingSince)
       }.value
     }
+    fetchTasks[id] = (task, full)
+  }
+
+  // MARK: Aktualisieren (Ziehen)
+
+  /// Ziehen zum Aktualisieren; `nil` = alle Cluster.
+  /// Grauen Clustern (nicht live) sofort neu verbinden, ohne den Backoff
+  /// abzuwarten; laufende Live-Streams bleiben. Dazu den ganzen Agent-Verlauf
+  /// holen (`since` = nil), auch innerhalb der Minutengrenze automatischer
+  /// Abrufe, aber nie parallel zu einem laufenden Abruf. Kehrt zurück, wenn
+  /// die neu verbundenen Cluster wieder einen Puls haben und die Abrufe fertig
+  /// sind, spätestens nach `refreshTimeout`. Gleichzeitige Aufrufe schließen
+  /// sich je Cluster einer laufenden Aktualisierung an.
+  func refresh(_ ids: [UUID]?) async {
+    guard active else { return }
+    let targets = (ids ?? clusters.map(\.id)).filter { record($0) != nil && !isChanging($0) }
+    let tasks = targets.map { id in
+      if let running = refreshTasks[id] { return running }
+      let task = Task { [weak self] in
+        await self?.refreshOne(id)
+        self?.refreshTasks[id] = nil
+      }
+      refreshTasks[id] = task
+      return task
+    }
+    for t in tasks { await t.value }
+  }
+
+  private func refreshOne(_ id: UUID) async {
+    let deadline = ContinuousClock.now + refreshTimeout
+    // Nur nicht verbundene Cluster neu verbinden; war er grau, ist jeder
+    // Live-Zustand danach ein frischer Puls.
+    if !isLive(id), !isChanging(id) { restartWatcher(id) }
+    let fetch = Task { [weak self] in await self?.fetchFullHistory(id) }
+    while ContinuousClock.now < deadline, !isLive(id), record(id) != nil {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    // Abruf höchstens bis zur Frist abwarten (er läuft danach im Hintergrund weiter).
+    let remaining = deadline - ContinuousClock.now
+    if remaining > .zero {
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { await fetch.value }
+        group.addTask { try? await Task.sleep(for: remaining) }
+        await group.next()
+        group.cancelAll()
+      }
+    }
+  }
+
+  private func isChanging(_ id: UUID) -> Bool { id == renewing || id == removing }
+
+  private func isLive(_ id: UUID) -> Bool {
+    if case .live = state(of: id) { return true }
+    return false
+  }
+
+  /// Ganzer Agent-Verlauf auf Wunsch des Nutzers. Läuft schon ein Abruf,
+  /// wird er abgewartet; war er schon ein ganzer, genügt das.
+  private func fetchFullHistory(_ id: UUID) async {
+    while let running = fetchTasks[id] {
+      await running.task.value
+      if running.full { return }
+    }
+    startHistoryFetch(id, full: true)
+    await fetchTasks[id]?.task.value
   }
 
   // MARK: Vorschau (nur Debug)
 
   #if DEBUG
     func setPendingForPreview(_ p: PendingCluster?) { pendingAdd = p.map { PendingCluster(config: $0.config, existing: clusters) } }
+    func setAddProgressForPreview(_ p: AddProgress?) { addProgress = p }
   #endif
 }
 
@@ -963,6 +1132,19 @@ struct ClusterSummary {
   var hiddenNotReadyNodes: Int {
     guard let p = pulse else { return 0 }
     return max(0, Int(p.nodesTotal - p.nodesReady) - notReadyNodes.count)
+  }
+
+  /// Zeile unter dem Pod-Namen.
+  /// Neutral („crasht“): der Agent zählt CrashLoopBackOff und mit Fehler
+  /// beendete Container, die Ursache steht nicht im Puls.
+  static func podLine(_ pod: Kubepulse_V1_CrashingPod, now: Date, language: String? = nil) -> String {
+    var parts = [pod.namespace, L10n.string("detail.podCrashing", language: language)]
+    if pod.hasSince {
+      parts.append(L10n.format(
+        "detail.since %@", L10n.duration(since: pod.since.date, now: now, language: language), language: language))
+    }
+    // Neustarts stehen im Abzeichen daneben.
+    return parts.joined(separator: " · ")
   }
 
   /// Kurzer Grund („1 Node nicht bereit“, „Keine Verbindung“ …).

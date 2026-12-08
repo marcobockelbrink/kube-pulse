@@ -1,0 +1,1 @@
+Green, yellow or red: see at a glance whether your Kubernetes clusters are healthy – strictly read-only, with a device key in the Secure Enclave.

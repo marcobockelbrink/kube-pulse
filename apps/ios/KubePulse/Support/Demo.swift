@@ -6,7 +6,8 @@
   /// Debug-Builds (Release enthält diesen Code nicht), ohne Netz und Keychain.
   ///
   /// Start: `-KPDemo green|mixed|grey|empty|add|locked` und optional
-  /// `-KPDemoOpen <Clustername>` (öffnet das Detail).
+  /// `-KPDemoOpen <Clustername>` (öffnet das Detail) bzw. bei `add`
+  /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten).
   @MainActor enum Demo {
     static func model(arguments: [String]) -> AppModel? {
       guard let i = arguments.firstIndex(of: "-KPDemo"), i + 1 < arguments.count else { return nil }
@@ -63,6 +64,14 @@
           name: "Produktion", addr: "pulse.example.org:9090", enrollAddr: "pulse.example.org:9443",
           issuer: URL(string: "https://login.example.org/realms/kube-pulse")!, clientID: "kube-pulse",
           serverCADER: ca)))
+        // `-KPDemoProgress signingIn|signedIn|registering|done|failed`: Fortschrittskarte.
+        if let j = arguments.firstIndex(of: "-KPDemoProgress"), j + 1 < arguments.count {
+          let steps: [String: AddProgress] = [
+            "signingIn": .signingIn, "signedIn": .signedIn, "registering": .registering, "done": .done,
+            "failed": .failed(L10n.string("error.network")),
+          ]
+          model.setAddProgressForPreview(steps[arguments[j + 1]])
+        }
       }
       return model
     }

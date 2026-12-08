@@ -1,0 +1,1 @@
+Grün, Gelb oder Rot: Sieh auf einen Blick, ob deine Kubernetes-Cluster gesund sind – rein lesend, mit Gerätebindung in der Secure Enclave.

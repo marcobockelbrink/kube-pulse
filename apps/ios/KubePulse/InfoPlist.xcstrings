@@ -7,13 +7,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "kube-pulse"
+            "value": "Kube Puls"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "kube-pulse"
+            "value": "Kube Puls"
           }
         }
       }
@@ -24,13 +24,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "kube-pulse nutzt Face ID, um die Cluster-Übersicht zu sperren."
+            "value": "Kube Puls nutzt Face ID, um die Cluster-Übersicht zu sperren."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "kube-pulse uses Face ID to lock the cluster overview."
+            "value": "Kube Puls uses Face ID to lock the cluster overview."
           }
         }
       }
@@ -41,13 +41,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "kube-pulse verbindet sich mit Cluster-Agenten in deinem lokalen Netzwerk."
+            "value": "Kube Puls verbindet sich mit Cluster-Agenten in deinem lokalen Netzwerk."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "kube-pulse connects to cluster agents on your local network."
+            "value": "Kube Puls connects to cluster agents on your local network."
           }
         }
       }

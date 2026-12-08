@@ -1,0 +1,1 @@
+First release: traffic light for multiple Kubernetes clusters, history of colour changes, setup by QR code, device key in the Secure Enclave, Face ID.

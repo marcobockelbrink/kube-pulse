@@ -1,0 +1,21 @@
+# App-Store-Texte / App Store metadata
+
+Texte für App Store Connect und TestFlight, je Sprache ein Ordner (`de-DE`, `en-US`),
+eine Datei je Feld. Grenzen von Apple: Name 30, Untertitel 30, Werbetext 170,
+Beschreibung 4000, Schlüsselwörter 100 Zeichen.
+
+| Datei | Feld in App Store Connect |
+|---|---|
+| `name.txt` | Name |
+| `subtitle.txt` | Untertitel |
+| `promotional_text.txt` | Werbetext |
+| `description.txt` | Beschreibung |
+| `keywords.txt` | Schlüsselwörter |
+| `release_notes.txt` | Neuerungen in dieser Version |
+| `testflight_what_to_test.txt` | TestFlight: Was soll getestet werden? |
+
+Dazu `privacy.md`: Antworten für „App-Datenschutz“ und Text für die
+Datenschutzerklärung (URL nötig vor der Einreichung).
+
+The texts are maintained here so they are reviewed like code. Apple's limits:
+name 30, subtitle 30, promotional text 170, description 4000, keywords 100 characters.

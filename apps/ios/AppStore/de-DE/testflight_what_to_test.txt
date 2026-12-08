@@ -1,0 +1,7 @@
+Bitte testen:
+1. Cluster per QR-Code hinzufügen und anmelden – kommt nach der Passwort-Eingabe sofort eine Fortschrittsanzeige?
+2. Ampel: grün, gelb (crashender Pod), rot (Node aus), grau (kein Netz).
+3. Verlauf: Wechsel erscheinen auch, wenn die App geschlossen war.
+4. In Übersicht und Detail nach unten ziehen: grauer Cluster verbindet sich sofort neu.
+5. Face ID: erst nach mehr als 5 Minuten im Hintergrund erneut.
+Voraussetzung: der kube-pulse-Agent im Cluster und Einrichtungs-Link vom Betreiber.

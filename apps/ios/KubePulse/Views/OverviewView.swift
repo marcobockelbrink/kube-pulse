@@ -20,6 +20,8 @@ struct OverviewView: View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
       content(now: context.date)
     }
+    // Ziehen: graue Cluster sofort neu verbinden, ganzen Agent-Verlauf holen.
+    .refreshable { await model.refresh(nil) }
     .background(Theme.background.ignoresSafeArea())
     .toolbar(.hidden, for: .navigationBar)
     .navigationDestination(isPresented: $showHistory) { EventLogView(clusterID: nil) }
@@ -42,12 +44,13 @@ struct OverviewView: View {
   private var sheet: Binding<Sheet?> {
     Binding(
       get: {
-        if showAdd || model.pendingAdd != nil { return .add }
+        // Auch nach dem Hinzufügen offen, bis die Karte „Fertig“ gezeigt hat.
+        if showAdd || model.pendingAdd != nil || model.addProgress != nil { return .add }
         return model.showSettings ? .settings : nil
       },
       set: { new in
         guard new == nil else { return }
-        if showAdd || model.pendingAdd != nil {
+        if showAdd || model.pendingAdd != nil || model.addProgress != nil {
           showAdd = false
           model.cancelAdd()
         } else {
@@ -102,7 +105,7 @@ struct OverviewView: View {
   private var header: some View {
     HStack(alignment: .bottom) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: "kube-pulse")
+        Text(verbatim: "Kube Puls")
           .font(.footnote.weight(.semibold))
           .textCase(.uppercase)
           .tracking(1)

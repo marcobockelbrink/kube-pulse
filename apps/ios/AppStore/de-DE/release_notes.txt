@@ -1,0 +1,1 @@
+Erste Version: Ampel für mehrere Kubernetes-Cluster, Verlauf der Farbwechsel, Einrichtung per QR-Code, Geräteschlüssel in der Secure Enclave, Face ID.
