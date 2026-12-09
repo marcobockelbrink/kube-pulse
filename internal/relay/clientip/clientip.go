@@ -66,3 +66,14 @@ func isTrusted(a netip.Addr, trusted []netip.Prefix) bool {
 	}
 	return false
 }
+
+// Key macht aus einer Client-Adresse den Schlüssel für Rate-Grenzen:
+// IPv4 bleibt einzeln, IPv6 wird auf das /56-Netz gekürzt – ein Anschluss
+// bekommt meist ein ganzes /56 oder /64 und könnte sonst mit jeder neuen
+// Adresse die Grenze umgehen.
+func Key(a netip.Addr) string {
+	if a.Is6() && !a.Is4In6() {
+		return netip.PrefixFrom(a, 56).Masked().String()
+	}
+	return a.Unmap().String()
+}

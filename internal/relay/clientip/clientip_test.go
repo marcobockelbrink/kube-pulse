@@ -48,3 +48,18 @@ func TestFromMalformedXFF(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestKeyGroupsIPv6By56(t *testing.T) {
+	a := Key(netip.MustParseAddr("2001:db8:1:2a:1::1"))
+	b := Key(netip.MustParseAddr("2001:db8:1:2b:ffff::9"))
+	c := Key(netip.MustParseAddr("2001:db8:1:100::1"))
+	if a != b {
+		t.Fatalf("same /56 differs: %s vs %s", a, b)
+	}
+	if a == c {
+		t.Fatalf("different /56 equal: %s", a)
+	}
+	if got := Key(netip.MustParseAddr("192.0.2.7")); got != "192.0.2.7" {
+		t.Fatalf("ipv4 key = %s", got)
+	}
+}
