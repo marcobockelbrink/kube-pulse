@@ -11,7 +11,6 @@ Der Chart legt **keine Schlüssel** an. Vorher anlegen (Namen frei wählbar):
 | `clientCA.secretName` | Key `ca.crt`, Root-CA der Geräte | ja |
 | `enrollCA.secretName` | Typ `kubernetes.io/tls`, Zwischen-CA für die Geräte-Anmeldung | nein (sonst kein Port 9443) |
 | `oidcCA.secretName` | Key `ca.crt`, private CA der OIDC-Issuer | nein |
-
 | `push.secretName` | Key `push_key` (64 Hex-Zeichen), nur mit `push.enabled` | nein (siehe „Push“) |
 
 Außerdem Pflicht: `issuers` (wie `deploy/examples/issuers.yaml`) und, solange
@@ -50,4 +49,7 @@ helm upgrade --install kube-pulse deploy/helm/kube-pulse \
 ```
 
 Das Secret wird nur gelesen (Key `push_key` als Datei unter
-`/etc/kube-pulse/push`); der Chart legt es nie an.
+`/etc/kube-pulse/push`); der Chart legt es nie an. Wer `push_key` kennt, kann Statusmeldungen
+für diesen Cluster fälschen – das Secret wie die anderen Schlüssel schützen. Was der Relay
+sieht und speichert: [docs/architecture.md → Push](../../../docs/architecture.md#push),
+[docs/relay.md](../../../docs/relay.md#push).

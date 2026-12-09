@@ -31,7 +31,7 @@ Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
 | **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Face-ID-Sperre | `apps/ios/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
 | **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
-| **Relay** (Go, optional) | Feedback aus der App, später Push; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
+| **Relay** (Go, optional) | Feedback aus der App und Push über APNs; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
 
 Zusammenspiel, Datenflüsse und Schlüssel: [docs/architecture.md](docs/architecture.md).
 
@@ -71,6 +71,20 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
      --issuer https://sso.example.org/realms/ops --client-id kube-pulse \
      --server-ca server-ca.pem --qr
    ```
+
+5. Optional Push-Benachrichtigungen (standardmäßig aus; ohne sie baut der Agent keine
+   Verbindung nach außen auf):
+
+   ```sh
+   kubectl -n kube-pulse create secret generic kube-pulse-push \
+     --from-literal=push_key=$(openssl rand -hex 32)
+   helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml \
+     --set push.enabled=true --set push.secretName=kube-pulse-push \
+     --set 'networkPolicy.relayCIDRs={<Relay-Adresse>/32}'
+   ```
+
+   Details: [Chart-README → Push](deploy/helm/kube-pulse/README.md#push),
+   [docs/architecture.md → Push](docs/architecture.md#push).
 
 ### Die App
 
@@ -147,7 +161,7 @@ Website: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/) ·
 | **iOS app "Kube Puls"** (Swift/SwiftUI) | traffic light for several clusters, history, Face ID lock | `apps/ios/` |
 | **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
 | **Helm chart** | installation in the cluster | `deploy/helm/kube-pulse/` |
-| **Relay** (Go, optional) | feedback from the app, later push; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
+| **Relay** (Go, optional) | feedback from the app and push through APNs; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
 
 How it fits together, data flows and keys: [docs/architecture.md](docs/architecture.md#english).
 
@@ -190,6 +204,20 @@ Full guide with all values, signature verification and NetworkPolicy notes:
      --issuer https://sso.example.org/realms/ops --client-id kube-pulse \
      --server-ca server-ca.pem --qr
    ```
+
+5. Optional push notifications (off by default; without them the agent opens no outbound
+   connection):
+
+   ```sh
+   kubectl -n kube-pulse create secret generic kube-pulse-push \
+     --from-literal=push_key=$(openssl rand -hex 32)
+   helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml \
+     --set push.enabled=true --set push.secretName=kube-pulse-push \
+     --set 'networkPolicy.relayCIDRs={<relay-address>/32}'
+   ```
+
+   Details: [chart README → Push](deploy/helm/kube-pulse/README.md#push),
+   [docs/architecture.md → Push](docs/architecture.md#push-1).
 
 ### The app
 

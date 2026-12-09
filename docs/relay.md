@@ -4,8 +4,8 @@
 
 ## Deutsch
 
-Der Relay ist ein kleiner, optionaler Go-Dienst außerhalb der Cluster. Heute nimmt er
-**Feedback** aus der App an; mit Teil 3 reicht er auch **Push-Benachrichtigungen** weiter
+Der Relay ist ein kleiner, optionaler Go-Dienst außerhalb der Cluster. Er nimmt
+**Feedback** aus der App an und reicht **Push-Benachrichtigungen** über Apple (APNs) weiter
 (Entwurf: [Spec](superpowers/specs/2026-12-09-push-feedback-design.md)).
 
 Für Überwachung, Anmeldung und Verlauf ist er nie nötig. Die App spricht ihn nur an, wenn
@@ -17,9 +17,65 @@ app@bockelbrink.net“ und behält die Eingaben.
 | Endpunkt | Zweck |
 |---|---|
 | `POST /v1/feedback` | Feedback (multipart): `text`, `email` (optional), `app_version`, `os_version`, `install_id`, bis zu 3 × `image` |
+| `PUT /v1/subscriptions/{cluster_id}/{device_id}` | Push-Anmeldung eines iPhones (JSON, unterschrieben mit `subscribe_key`) |
+| `DELETE /v1/subscriptions/{cluster_id}/{device_id}` | Abmeldung (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
+| `POST /v1/clusters/{cluster_id}/status` | Statusmeldung des Agents (JSON, unterschrieben mit `report_key`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
 Alles andere antwortet `404 {"error":"not_found"}`.
+
+### Push
+
+Ablauf und Datenschutz: [architecture.md → Push](architecture.md#push). Kurz: Der Agent
+meldet nur `green`/`yellow`/`red` und verschlüsselte Details; der Relay kennt keine
+Clusternamen und kann die Details nicht lesen.
+
+- **Unterschrift:** Header `KP-Timestamp` (Unix-Sekunden) und `KP-Signature` =
+  Hex(HMAC-SHA256(Schlüssel, `METHODE\nPFAD\nZEITSTEMPEL\nHex(SHA-256(Body))`)), gültig ±300 s.
+  Der Pfad enthält `cluster_id` und `device_id` – eine Unterschrift gilt nur für genau dieses
+  Gerät. Wiederholungen innerhalb von 300 s sind harmlos, weil `PUT`/`DELETE` idempotent sind.
+- **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
+  der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
+  Relay legt den Cluster nur an, wenn SHA-256(`report_key` ‖ `subscribe_key`) die
+  `cluster_id` ergibt und die Unterschrift mit diesem `report_key` stimmt. Bei bekannten
+  Clustern werden `keys` ignoriert – gespeicherte Schlüssel werden nie ersetzt.
+- **Anmeldung:** `platform` = `ios`, `token` Hex (64–200 Zeichen), `environment` nur
+  `production` (TestFlight und App Store; sonst `400 unsupported_environment`), Schalter
+  `red`, `yellow`, `green`, `details`. Nach einer Anmeldung bei einem schon roten Cluster geht
+  der Push sofort raus, ohne auf die nächste Meldung zu warten.
+- **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
+  `details` (optional, Base64, ≤ 2048 Zeichen).
+- Body je Anfrage ≤ 4 KB, `Content-Type: application/json`, genau ein Objekt ohne unbekannte
+  Felder; `cluster_id` und `device_id` je 32 Hex-Zeichen (klein).
+
+| Fehler | Bedeutung |
+|---|---|
+| `400 invalid_field` | Pfad, Content-Type oder Feld ungültig |
+| `400 unsupported_environment` | `environment` ist nicht `production` |
+| `401 bad_signature` | Unterschrift fehlt, falsch, älter/neuer als 300 s, oder `keys` passen nicht zur `cluster_id` |
+| `404 unknown_cluster` | Cluster unbekannt (Anmeldung; Statusmeldung ohne `keys`) |
+| `409 too_many_devices` | schon 50 Geräte für diesen Cluster |
+| `413 too_large` | Body über 4 KB |
+| `429 rate_limited` | Grenze erreicht (siehe unten) |
+| `503 push_unavailable` | APNs nicht eingerichtet oder 100 000 Cluster erreicht |
+
+| Grenze | Wert |
+|---|---|
+| Statusmeldungen je Cluster | 60 je rollierende Stunde (Überschuss gezählt, Sammel-Log höchstens einmal je Minute) |
+| Neue Cluster je IP-Adresse (IPv6: je /56) | 10 je Tag |
+| Cluster insgesamt | 100 000 |
+| Geräte je Cluster | 50 |
+
+Grenzen zählen erst nach gültiger Unterschrift: Fremde können das Kontingent eines Clusters
+nicht verbrauchen.
+
+- Gespeichert je Cluster: `cluster_id`, `report_key`, `subscribe_key`, Zeit der letzten
+  Meldung. Je Gerät: `device_id`, Push-Token, Schalter, zuletzt gemeldeter Status und Zeit des
+  letzten Pushes. Der Replika-Stand liegt nur im Speicher.
+- Aufräumen: Cluster samt Anmeldungen nach 90 Tagen ohne Meldung (täglicher Lauf); Tokens, die
+  Apple als ungültig meldet (`400 BadDeviceToken`, `410`), sofort.
+- Logs enthalten nie Token, Schlüssel, Unterschriften, Bodys, Details oder Geräte-IDs; die
+  `cluster_id` höchstens mit den ersten 8 Zeichen.
 
 ### Prüfungen beim Feedback
 
@@ -68,6 +124,22 @@ cosign verify ghcr.io/marcobockelbrink/kube-pulse-relay:<version> \
 | `--listen` | `RELAY_LISTEN` | `:8080` |
 | `--data` | `RELAY_DATA` | `/data` (muss existieren und UID 65532 gehören) |
 | `--trusted-proxies` | `RELAY_TRUSTED_PROXIES` | leer (kein Proxy vertrauenswürdig) |
+| – | `RELAY_APNS_KEY_FILE` | Pfad zum APNs-Schlüssel (`.p8`) im Container |
+| – | `RELAY_APNS_KEY_ID` | Key ID des Schlüssels (Apple Developer) |
+| – | `RELAY_APNS_TEAM_ID` | Team ID (Apple Developer) |
+| – | `RELAY_APNS_TOPIC` | Bundle-ID der App, `io.github.marcobockelbrink.kubepulse` |
+
+**Push einschalten:** Alle vier `RELAY_APNS_*` setzen. Fehlen alle, läuft der Relay ohne Push
+(eine Info-Zeile „push disabled: APNs not configured“ beim Start; die Push-Endpunkte antworten
+`503 push_unavailable`, Feedback läuft weiter). Sind nur einige gesetzt, startet der Relay
+nicht und nennt die fehlenden Variablen. Der Relay spricht nur mit der Production-Umgebung
+von APNs (`api.push.apple.com`); Builds aus Xcode (Sandbox-Token) werden nicht unterstützt.
+
+**Der `.p8`-Schlüssel** gehört in eine Datei, die nur der Container-Benutzer (UID 65532)
+lesen kann (`0400`), und wird schreibgeschützt in den Container eingehängt (Compose-`secrets`
+oder ein `:ro`-Volume) – nie ins Image, ins Repo oder in eine Umgebungsvariable. Er liegt
+nicht im Datenverzeichnis und gehört nicht in dessen Sicherung; bei Verlust in Apple
+Developer widerrufen und neu erzeugen.
 
 Beispiele mit Platzhaltern: [`deploy/relay/compose.example.yaml`](../deploy/relay/compose.example.yaml),
 [`deploy/relay/Caddyfile.example`](../deploy/relay/Caddyfile.example). TLS übernimmt der
@@ -82,7 +154,7 @@ docker cp <container>:/data/export/12 ./feedback-12
 docker exec <container> /relay feedback delete 12
 ```
 
-Sicherung: `/data/relay.db` (SQLite, WAL) und `/data/images/` verschlüsselt außer Haus
+Sicherung: `/data/relay.db` (SQLite, WAL; enthält auch Push-Anmeldungen und Cluster-Schlüssel) und `/data/images/` verschlüsselt außer Haus
 sichern; für eine konsistente Kopie den Container kurz anhalten oder `sqlite3 .backup` auf
 dem Host verwenden.
 
@@ -93,8 +165,8 @@ der jeweilige Betreiber.
 
 ## English
 
-The relay is a small, optional Go service outside the clusters. Today it accepts **feedback**
-from the app; with part 3 it will also forward **push notifications**
+The relay is a small, optional Go service outside the clusters. It accepts **feedback** from
+the app and forwards **push notifications** through Apple (APNs)
 ([spec](superpowers/specs/2026-12-09-push-feedback-design.md), German).
 
 It is never needed for monitoring, sign-in or history. The app only talks to it when someone
@@ -106,9 +178,64 @@ app@bockelbrink.net" and keeps the input.
 | Endpoint | Purpose |
 |---|---|
 | `POST /v1/feedback` | Feedback (multipart): `text`, `email` (optional), `app_version`, `os_version`, `install_id`, up to 3 × `image` |
+| `PUT /v1/subscriptions/{cluster_id}/{device_id}` | Push subscription of an iPhone (JSON, signed with `subscribe_key`) |
+| `DELETE /v1/subscriptions/{cluster_id}/{device_id}` | Unsubscribe (signed with `subscribe_key`; `200` even if already gone) |
+| `POST /v1/clusters/{cluster_id}/status` | Status report from the agent (JSON, signed with `report_key`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
 Everything else returns `404 {"error":"not_found"}`.
+
+### Push
+
+Flow and privacy: [architecture.md → Push](architecture.md#push-1). In short: the agent only
+reports `green`/`yellow`/`red` plus encrypted details; the relay knows no cluster names and
+cannot read the details.
+
+- **Signature:** headers `KP-Timestamp` (Unix seconds) and `KP-Signature` =
+  hex(HMAC-SHA256(key, `METHOD\nPATH\nTIMESTAMP\nhex(SHA-256(body))`)), valid ±300 s. The
+  path contains `cluster_id` and `device_id`, so a signature only covers that one device.
+  Replays within 300 s are harmless because `PUT`/`DELETE` are idempotent.
+- **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the
+  agent then sends the report once more with `keys` (`report_key`, `subscribe_key`). The relay
+  only creates the cluster if SHA-256(`report_key` ‖ `subscribe_key`) yields the `cluster_id`
+  and the signature verifies with that `report_key`. For known clusters `keys` are ignored –
+  stored keys are never replaced.
+- **Subscription:** `platform` = `ios`, `token` hex (64–200 characters), `environment` only
+  `production` (TestFlight and App Store; otherwise `400 unsupported_environment`), switches
+  `red`, `yellow`, `green`, `details`. Subscribing to a cluster that is already red sends the
+  push right away instead of waiting for the next report.
+- **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
+  `details` (optional, base64, ≤ 2048 characters).
+- Body ≤ 4 KB per request, `Content-Type: application/json`, exactly one object without
+  unknown fields; `cluster_id` and `device_id` 32 lowercase hex characters each.
+
+| Error | Meaning |
+|---|---|
+| `400 invalid_field` | path, content type or field invalid |
+| `400 unsupported_environment` | `environment` is not `production` |
+| `401 bad_signature` | signature missing, wrong, older/newer than 300 s, or `keys` do not match the `cluster_id` |
+| `404 unknown_cluster` | cluster unknown (subscription; status report without `keys`) |
+| `409 too_many_devices` | already 50 devices for this cluster |
+| `413 too_large` | body over 4 KB |
+| `429 rate_limited` | limit reached (see below) |
+| `503 push_unavailable` | APNs not configured or 100,000 clusters reached |
+
+| Limit | Value |
+|---|---|
+| Status reports per cluster | 60 per rolling hour (excess counted, summary log at most once a minute) |
+| New clusters per IP address (IPv6: per /56) | 10 per day |
+| Clusters in total | 100,000 |
+| Devices per cluster | 50 |
+
+Limits only count after a valid signature, so strangers cannot use up a cluster's quota.
+
+- Stored per cluster: `cluster_id`, `report_key`, `subscribe_key`, time of the last report.
+  Per device: `device_id`, push token, switches, last reported status and time of the last
+  push. Replica state is kept in memory only.
+- Cleanup: clusters and their subscriptions after 90 days without a report (daily run);
+  tokens Apple reports as invalid (`400 BadDeviceToken`, `410`) immediately.
+- Logs never contain tokens, keys, signatures, bodies, details or device IDs; the
+  `cluster_id` at most with its first 8 characters.
 
 ### Feedback checks
 
@@ -151,6 +278,22 @@ signed with cosign like the agent image).
 | `--listen` | `RELAY_LISTEN` | `:8080` |
 | `--data` | `RELAY_DATA` | `/data` (must exist and be owned by UID 65532) |
 | `--trusted-proxies` | `RELAY_TRUSTED_PROXIES` | empty (no proxy trusted) |
+| – | `RELAY_APNS_KEY_FILE` | path of the APNs key (`.p8`) inside the container |
+| – | `RELAY_APNS_KEY_ID` | key ID of that key (Apple Developer) |
+| – | `RELAY_APNS_TEAM_ID` | team ID (Apple Developer) |
+| – | `RELAY_APNS_TOPIC` | the app's bundle ID, `io.github.marcobockelbrink.kubepulse` |
+
+**Enabling push:** set all four `RELAY_APNS_*`. With none set the relay runs without push (one
+info line "push disabled: APNs not configured" at start; the push endpoints answer
+`503 push_unavailable`, feedback keeps working). With only some set the relay refuses to start
+and names the missing variables. The relay only talks to the APNs production environment
+(`api.push.apple.com`); builds run from Xcode (sandbox tokens) are not supported.
+
+**The `.p8` key** belongs in a file readable only by the container user (UID 65532, mode
+`0400`), mounted read-only into the container (Compose `secrets` or a `:ro` volume) – never in
+the image, the repository or an environment variable. It is not part of the data directory
+and does not belong in its backup; if it leaks, revoke it in Apple Developer and create a new
+one.
 
 Examples with placeholders: [`deploy/relay/compose.example.yaml`](../deploy/relay/compose.example.yaml),
 [`deploy/relay/Caddyfile.example`](../deploy/relay/Caddyfile.example). The reverse proxy
@@ -165,7 +308,7 @@ docker cp <container>:/data/export/12 ./feedback-12
 docker exec <container> /relay feedback delete 12
 ```
 
-Backup: back up `/data/relay.db` (SQLite, WAL) and `/data/images/` encrypted and off-site;
+Backup: back up `/data/relay.db` (SQLite, WAL; also holds push subscriptions and cluster keys) and `/data/images/` encrypted and off-site;
 for a consistent copy stop the container briefly or use `sqlite3 .backup` on the host.
 
 ### Self-hosting
