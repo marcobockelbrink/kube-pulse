@@ -246,8 +246,8 @@ public nonisolated struct Kubepulse_V1_ListEventsResponse: Sendable {
   /// Clears the value of `coveredSince`. Subsequent reads from it will return its default value.
   public mutating func clearCoveredSince() {self._coveredSince = nil}
 
-  /// Set once entries were dropped (200 entries / 7 days): time of the oldest
-  /// kept entry, or the age limit if all were dropped. Unset = never truncated.
+  /// Set once entries were dropped (200 entries / 7 days): time of the newest
+  /// dropped entry. Unset = never truncated.
   public var truncatedBefore: SwiftProtobuf.Google_Protobuf_Timestamp {
     get {_truncatedBefore ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
     set {_truncatedBefore = newValue}

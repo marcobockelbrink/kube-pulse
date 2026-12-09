@@ -45,7 +45,7 @@ func TestHistoryCoveredSinceWithoutPeers(t *testing.T) {
 }
 
 // Behavior: after the 200-entry cap dropped entries, TruncatedBefore is the
-// time of the oldest kept entry.
+// time of the newest dropped entry.
 func TestHistoryTruncatedBeforeAfterCap(t *testing.T) {
 	now := t0.Add(24 * time.Hour)
 	s := storeAt(&now)
@@ -57,13 +57,13 @@ func TestHistoryTruncatedBeforeAfterCap(t *testing.T) {
 		s.Set(at(time.Duration(i)*time.Second, st))
 	}
 	h := s.History(time.Time{})
-	oldest := h.Events[len(h.Events)-1].Time
-	if !h.TruncatedBefore.Equal(oldest) || !oldest.Equal(t0.Add(time.Second)) {
-		t.Fatalf("TruncatedBefore = %v, oldest kept = %v", h.TruncatedBefore, oldest)
+	if !h.TruncatedBefore.Equal(t0) {
+		t.Fatalf("TruncatedBefore = %v, want newest dropped %v", h.TruncatedBefore, t0)
 	}
 }
 
-// Behavior: TruncatedBefore is only set once something was dropped for age.
+// Behavior: TruncatedBefore is only set once something was dropped for age,
+// and then it is the time of the newest dropped entry.
 func TestHistoryTruncatedBeforeAfterAgePrune(t *testing.T) {
 	now := t0
 	s := storeAt(&now)
@@ -74,8 +74,25 @@ func TestHistoryTruncatedBeforeAfterAgePrune(t *testing.T) {
 	}
 	now = t0.Add(8 * 24 * time.Hour)
 	h := s.History(time.Time{})
-	if want := now.Add(-MaxEventAge); !h.TruncatedBefore.Equal(want) {
-		t.Fatalf("all dropped: TruncatedBefore = %v, want age limit %v", h.TruncatedBefore, want)
+	if want := t0.Add(time.Hour); !h.TruncatedBefore.Equal(want) {
+		t.Fatalf("all dropped: TruncatedBefore = %v, want newest dropped %v", h.TruncatedBefore, want)
+	}
+}
+
+// Behavior: a change after a quiet week must not move TruncatedBefore past
+// entries the app already had: only the entry that aged out counts.
+func TestHistoryTruncatedBeforeNotMovedByLaterChange(t *testing.T) {
+	now := t0
+	s := storeAt(&now)
+	s.Set(at(0, StatusGreen))
+	now = t0.Add(8 * 24 * time.Hour)
+	s.History(time.Time{}) // the app fetches; the first entry is pruned
+	later := t0.Add(8*24*time.Hour + time.Hour)
+	now = later
+	s.Set(Pulse{Timestamp: later, Status: StatusRed})
+	h := s.History(time.Time{})
+	if !h.TruncatedBefore.Equal(t0) {
+		t.Fatalf("TruncatedBefore = %v, want newest dropped %v, not the later change %v", h.TruncatedBefore, t0, later)
 	}
 }
 
@@ -86,7 +103,7 @@ func readyPod(started time.Time, ready bool) corev1.Pod {
 	}
 	return corev1.Pod{Status: corev1.PodStatus{
 		Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: c}},
-		ContainerStatuses: []corev1.ContainerStatus{{State: corev1.ContainerState{
+		ContainerStatuses: []corev1.ContainerStatus{{Name: AgentContainerName, State: corev1.ContainerState{
 			Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(started)}}}},
 	}}
 }
@@ -108,5 +125,18 @@ func TestPeersSinceEmpty(t *testing.T) {
 	p.Status.ContainerStatuses[0].State = corev1.ContainerState{}
 	if got := PeersSince([]corev1.Pod{p}); !got.IsZero() {
 		t.Fatalf("PeersSince(not running) = %v, want zero", got)
+	}
+}
+
+// Behavior: the agent container is found by name even if a sidecar is sorted
+// before it.
+func TestPeersSinceFindsAgentContainerByName(t *testing.T) {
+	p := readyPod(at10(9), true)
+	p.Status.ContainerStatuses = []corev1.ContainerStatus{
+		{Name: "a-sidecar", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(at10(7))}}},
+		{Name: AgentContainerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(at10(9))}}},
+	}
+	if got := PeersSince([]corev1.Pod{p}); !got.Equal(at10(9)) {
+		t.Fatalf("PeersSince = %v, want %v", got, at10(9))
 	}
 }

@@ -239,7 +239,7 @@ func TestListEventsSetsCoverageFields(t *testing.T) {
 	if !resp.GetCoveredSince().AsTime().Equal(peer) {
 		t.Errorf("covered_since = %v, want peer start %v", resp.GetCoveredSince().AsTime(), peer)
 	}
-	if want := t0.Add(time.Second); resp.GetTruncatedBefore() == nil || !resp.GetTruncatedBefore().AsTime().Equal(want) {
+	if want := t0; resp.GetTruncatedBefore() == nil || !resp.GetTruncatedBefore().AsTime().Equal(want) {
 		t.Errorf("truncated_before = %v, want %v", resp.GetTruncatedBefore(), want)
 	}
 }

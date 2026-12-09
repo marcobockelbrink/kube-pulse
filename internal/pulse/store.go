@@ -17,8 +17,9 @@ type Store struct {
 	started bool
 	start   time.Time // timestamp of the first pulse
 	capped  time.Time // oldest kept entry after entries were dropped for MaxEvents
-	// truncated is set once any entry was dropped (MaxEvents or MaxEventAge).
-	truncated  bool
+	// dropped is the time of the newest entry dropped so far (MaxEvents or
+	// MaxEventAge); zero = nothing dropped yet.
+	dropped    time.Time
 	peersSince time.Time // earliest start of a ready sibling replica; zero = unknown
 	last       Status
 	events     []Event          // oldest first
@@ -44,9 +45,9 @@ func (s *Store) Set(p Pulse) {
 	s.last = p.Status
 	s.events = append(s.events, newEvent(from, p))
 	if over := len(s.events) - MaxEvents; over > 0 {
+		s.dropped = s.events[over-1].Time
 		s.events = append(s.events[:0], s.events[over:]...)
 		s.capped = s.events[0].Time
-		s.truncated = true
 	}
 	s.prune()
 }
@@ -59,7 +60,7 @@ func (s *Store) prune() {
 		i++
 	}
 	if i > 0 {
-		s.truncated = true
+		s.dropped = s.events[i-1].Time
 		s.events = append(s.events[:0], s.events[i:]...)
 	}
 }
@@ -83,7 +84,8 @@ type History struct {
 	// of the oldest ready sibling replica (see SetPeersSince).
 	CoveredSince time.Time
 	// TruncatedBefore is zero while nothing was ever dropped. Afterwards it is
-	// the time of the oldest kept entry, or the age limit if none is left.
+	// the time of the newest dropped entry: everything the replica recorded
+	// up to then may be missing.
 	TruncatedBefore time.Time
 }
 
@@ -116,13 +118,7 @@ func (s *Store) History(since time.Time) History {
 	if !s.peersSince.IsZero() && s.peersSince.Before(h.CoveredSince) {
 		h.CoveredSince = s.peersSince
 	}
-	if s.truncated {
-		if len(s.events) > 0 {
-			h.TruncatedBefore = s.events[0].Time
-		} else {
-			h.TruncatedBefore = s.clock().Add(-MaxEventAge)
-		}
-	}
+	h.TruncatedBefore = s.dropped
 	h.Events = make([]Event, 0, len(s.events))
 	for i := len(s.events) - 1; i >= 0; i-- {
 		if e := s.events[i]; !e.Time.Before(since) {

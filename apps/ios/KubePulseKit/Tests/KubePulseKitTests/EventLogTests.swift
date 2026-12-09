@@ -472,6 +472,25 @@ private func event(
     #expect(!entries.contains { $0.kind == .historyTruncated || $0.kind == .historyGap })
   }
 
+  /// Ruhige Woche: Der Agent hat den letzten Eintrag vor dem letzten Abruf
+  /// verworfen (`truncatedBefore` = jüngster verworfener Eintrag) und danach
+  /// kam ein neuer Wechsel. Nichts, was die App nicht hatte, fehlt: keine
+  /// Kürzungsmarke, auch wenn der neue Eintrag nach dem letzten Abruf liegt.
+  @Test func newestDroppedBeforeLastFetchIsSilentEvenWithLaterChange() async throws {
+    let log = makeLog()
+    let t = clock.now
+    try await log.merge(agent: [], clusterID: a, recordingSince: t.addingTimeInterval(-86400))
+    clock.advance(3600)
+    let dropped = t.addingTimeInterval(-1800)
+    let change = event("abcd", at: t.addingTimeInterval(3000), from: .green, to: .red)
+    try await log.merge(
+      agent: [change], clusterID: a, recordingSince: nil, coveredSince: t.addingTimeInterval(-86400),
+      truncatedBefore: dropped)
+    let entries = await log.entries(cluster: a)
+    #expect(!entries.contains { $0.kind == .historyTruncated || $0.kind == .historyGap })
+    #expect(entries.contains { $0.kind == .colorChange })
+  }
+
   /// Älterer Agent ohne die neuen Felder: unverändert `recordingSince` allein.
   @Test func oldAgentWithoutCoverageKeepsTodaysBehaviour() async throws {
     let log = makeLog()

@@ -490,8 +490,8 @@ type ListEventsResponse struct {
 	// Start of the period the cluster-wide history covers: the earlier of this
 	// replica's first pulse and the start of the oldest ready sibling replica.
 	CoveredSince *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=covered_since,json=coveredSince,proto3" json:"covered_since,omitempty"`
-	// Set once entries were dropped (200 entries / 7 days): time of the oldest
-	// kept entry, or the age limit if all were dropped. Unset = never truncated.
+	// Set once entries were dropped (200 entries / 7 days): time of the newest
+	// dropped entry. Unset = never truncated.
 	TruncatedBefore *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=truncated_before,json=truncatedBefore,proto3" json:"truncated_before,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
