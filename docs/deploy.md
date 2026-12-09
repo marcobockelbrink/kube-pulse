@@ -69,6 +69,7 @@ helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-val
 | `service.type` | `ClusterIP` | bei `LoadBalancer`/`NodePort` gilt `externalTrafficPolicy` (Default `Local`, sonst sehen die Limits je IP nur die Knoten-IP) |
 | `networkPolicy.enabled` | `true` | Default-Deny, eingehend 9090/9443 |
 | `networkPolicy.apiServerCIDRs` | – (Pflicht, wenn an) | `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` |
+| `networkPolicy.dnsPorts` | `[53]` | Zielports von CoreDNS (Gardener: `[53, 8053]`) |
 | `networkPolicy.idpCIDRs` / `idpPorts` | leer / `[443]` | Ziele der OIDC-Issuer; leer = kein Zugriff auf Issuer |
 | `networkPolicy.ingressFrom` | leer (= überall) | NetworkPolicyPeer-Liste |
 
@@ -91,6 +92,33 @@ Calico …), nicht mit Flannel. Vor dem Einsatz prüfen:
   eine eigene Regel.
 - **Issuer:** Ohne `idpCIDRs` erreicht der Agent die OIDC-Issuer nicht; die
   Installation gelingt trotzdem, erst Login/Anmeldung schlagen fehl.
+
+### Gardener
+
+Auf Gardener-Shoots (geprüft mit Kubernetes 1.36 und Cilium) braucht die
+NetworkPolicy zwei Anpassungen, sonst erreicht der Agent den API-Server
+nicht – bleibt aber Ready (die TCP-Probe prüft nur den Port):
+
+- **DNS:** CoreDNS lauscht auf Port 8053 (Service 53 → targetPort 8053),
+  und NetworkPolicy prüft den Zielport nach der Umsetzung.
+  `networkPolicy.dnsPorts: [53, 8053]` setzen.
+- **API-Server:** Gardener setzt in Pods `KUBERNETES_SERVICE_HOST` auf den
+  Namen `api.<shoot>.<projekt>.internal.<domain>`; der zeigt auf den
+  Loadbalancer, nicht auf die Adresse aus der Endpointslice. Die Adresse,
+  zu der der Name aus einem Pod heraus auflöst, gehört in
+  `networkPolicy.apiServerCIDRs`, Port `443`
+  (`networkPolicy.apiServerPort: 443`).
+- Cilium läuft dort bereits mit `policy-cidr-match-mode: nodes`.
+
+```yaml
+networkPolicy:
+  dnsPorts: [53, 8053]
+  apiServerCIDRs: ["203.0.113.10/32"]   # Auflösung von api.<shoot>… aus einem Pod
+  apiServerPort: 443
+```
+
+Ändert sich die Loadbalancer-Adresse (z. B. nach Neuanlage des Shoots),
+muss der Wert nachgezogen werden.
 
 ### DPoP-gebundene Tokens (Umstellung)
 

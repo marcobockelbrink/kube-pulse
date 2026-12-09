@@ -376,6 +376,22 @@ func TestNetworkPolicyRestrictsTraffic(t *testing.T) {
 	t.Run("with enrollment", func(t *testing.T) { check(t, true) })
 }
 
+// Verhalten: Auf Gardener lauscht CoreDNS auf 8053 (Service 53 → targetPort
+// 8053); NetworkPolicy prüft nach der Umsetzung den Zielport. Mit
+// dnsPorts [53, 8053] muss die DNS-Regel beide Ports für UDP und TCP öffnen.
+func TestNetworkPolicyDNSPorts(t *testing.T) {
+	v := minimalValues()
+	v["networkPolicy"] = map[string]any{
+		"apiServerCIDRs": []any{"10.0.0.1/32"},
+		"dnsPorts":       []any{53, 8053},
+	}
+	np := one[*networkingv1.NetworkPolicy](t, render(t, v))
+	want := []string{"TCP/53", "TCP/8053", "UDP/53", "UDP/8053"}
+	if got := portNums(np.Spec.Egress[0].Ports); !slices.Equal(got, want) {
+		t.Errorf("dns egress ports = %v, want %v", got, want)
+	}
+}
+
 func TestNetworkPolicyRequiresAPIServer(t *testing.T) {
 	v := minimalValues()
 	delete(v, "networkPolicy")
