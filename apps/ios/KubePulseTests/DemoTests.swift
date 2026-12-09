@@ -272,4 +272,27 @@ final class DemoTests: XCTestCase {
 
     XCTAssertTrue(real.model.isLocked)
   }
+
+  func testLongBackgroundIsNotHiddenByShortOneDuringDemo() {
+    let clock = Clock(Date())
+    let real = makeReal(now: { clock.now }, owner: CountingOwner())
+    defer { real.defaults.removePersistentDomain(forName: real.suite) }
+    let (session, _) = makeSession(real.model)
+    real.model.lockEnabled = false
+    real.model.lockEnabled = true
+    session.sceneBecameActive()
+    session.startDemo()
+
+    // Lange im Hintergrund, zurück in die Demo, dann nur kurz weg, zurück, Beenden.
+    session.sceneEnteredBackground()
+    clock.advance(AppModel.lockGracePeriod * 2)
+    session.sceneBecameActive()
+    session.sceneEnteredBackground()
+    clock.advance(30)
+    session.sceneBecameActive()
+    session.endDemo()
+    session.sceneBecameActive()
+
+    XCTAssertTrue(real.model.isLocked)
+  }
 }

@@ -764,7 +764,9 @@ final class AppModel: ObservableObject {
     // Gesperrt wird erst beim Zurückkommen, wenn die Karenzzeit vorbei ist.
     // Bis dahin verdeckt die App-Übersicht (Task-Switcher) nichts Neues: der
     // Inhalt ist rein lesend und das iPhone selbst ist gesperrt.
-    backgroundedAt = env.now()
+    // Der früheste Zeitpunkt zählt (im Zweifel sperren): Während der Demo
+    // kommt das echte Modell nicht zurück, mehrere Hintergrund-Phasen folgen.
+    if backgroundedAt == nil { backgroundedAt = env.now() }
   }
 
   func unlock() async {
