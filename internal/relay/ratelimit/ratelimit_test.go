@@ -12,7 +12,7 @@ type clock struct {
 	t  time.Time
 }
 
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
 func (c *clock) set(t time.Time) { c.mu.Lock(); c.t = t; c.mu.Unlock() }
 
 func TestDailyAllowsUpToLimit(t *testing.T) {
@@ -70,4 +70,24 @@ func TestDailyConcurrent(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestDailyExhaustedDoesNotCount(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
+	d := NewDaily(2, 100, c.now)
+	if d.Exhausted("a") {
+		t.Fatal("fresh key exhausted")
+	}
+	d.Allow("a")
+	if d.Exhausted("a") {
+		t.Fatal("exhausted after 1 of 2")
+	}
+	d.Allow("a")
+	if !d.Exhausted("a") {
+		t.Fatal("not exhausted after 2 of 2")
+	}
+	c.set(time.Date(2026, 12, 10, 0, 0, 1, 0, time.UTC))
+	if d.Exhausted("a") {
+		t.Fatal("still exhausted next day")
+	}
 }

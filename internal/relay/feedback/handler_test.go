@@ -309,3 +309,14 @@ func TestFeedbackLogsNoContent(t *testing.T) {
 		}
 	}
 }
+
+func TestFeedbackExhaustedIPRejectedBeforeReading(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < 20; i++ {
+		e.h.PerIP.Allow("198.51.100.1")
+	}
+	// Kaputter Körper: würde gelesen, käme invalid_field; erwartet ist 429.
+	if code, errc := e.postRaw(t, bytes.NewBufferString("garbage"), "multipart/form-data; boundary=x", "198.51.100.1:1"); code != 429 || errc != "rate_limited" {
+		t.Fatalf("code=%d err=%s", code, errc)
+	}
+}

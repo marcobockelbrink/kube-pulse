@@ -39,8 +39,13 @@ const (
 	maxEmail     = 254
 	maxVersion   = 64
 	maxImages    = 3
-	// Gleichzeitig bearbeitete Anfragen (Bilder dekodieren kostet Speicher).
-	parallel = 2
+	// Gleichzeitig eingelesene Anfragen (je bis 8 MB im Speicher).
+	parallelReads = 16
+	// Gleichzeitig dekodierte Anfragen (Bilder dekodieren kostet Speicher).
+	parallelDecodes = 2
+	// Frist zum Einlesen des Körpers: ein langsamer Sender belegt keinen
+	// Platz bis zum Server-Timeout.
+	readDeadline = 20 * time.Second
 )
 
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -55,8 +60,9 @@ type Handler struct {
 	Now        func() time.Time
 	Log        *slog.Logger
 
-	once  sync.Once
-	slots chan struct{}
+	once    sync.Once
+	reads   chan struct{}
+	decodes chan struct{}
 }
 
 type apiError struct {
@@ -89,22 +95,33 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 		return
 	}
-	h.once.Do(func() { h.slots = make(chan struct{}, parallel) })
-	select {
-	case h.slots <- struct{}{}:
-		defer func() { <-h.slots }()
-	default:
+	h.once.Do(func() {
+		h.reads = make(chan struct{}, parallelReads)
+		h.decodes = make(chan struct{}, parallelDecodes)
+	})
+	ip := clientip.Key(clientip.From(r, h.Trusted))
+	if h.PerIP.Exhausted(ip) {
+		h.fail(w, errRate, "ip")
+		return
+	}
+	if !tryAcquire(h.reads) {
 		h.fail(w, errRate, "busy")
 		return
 	}
-
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(readDeadline))
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequest)
 	sub, aerr := readParts(r)
+	<-h.reads
 	if aerr != nil {
 		h.fail(w, *aerr, "read")
 		return
 	}
-	f, images, aerr := h.validate(r, sub)
+	if !tryAcquire(h.decodes) {
+		h.fail(w, errRate, "busy")
+		return
+	}
+	f, images, aerr := h.validate(ip, sub)
+	<-h.decodes
 	if aerr != nil {
 		h.fail(w, *aerr, "validate")
 		return
@@ -126,6 +143,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Log.Info("feedback stored", "id", id, "images", len(names))
 	writeJSON(w, http.StatusCreated, map[string]bool{"ok": true})
+}
+
+func tryAcquire(c chan struct{}) bool {
+	select {
+	case c <- struct{}{}:
+		return true
+	default:
+		return false
+	}
 }
 
 // readParts liest alle Teile mit Größengrenzen in den Speicher.
@@ -196,7 +222,7 @@ func classify(err error) *apiError {
 
 // validate prüft in der Reihenfolge der Spec und liefert den Datensatz
 // samt neu kodierten Bildern.
-func (h *Handler) validate(r *http.Request, sub *submission) (store.Feedback, [][]byte, *apiError) {
+func (h *Handler) validate(ip string, sub *submission) (store.Feedback, [][]byte, *apiError) {
 	fl := sub.fields
 	if !uuidRE.MatchString(fl["install_id"]) || !versionOK(fl["app_version"]) || !versionOK(fl["os_version"]) {
 		return store.Feedback{}, nil, &errField
@@ -225,7 +251,6 @@ func (h *Handler) validate(r *http.Request, sub *submission) (store.Feedback, []
 	}
 	// Erst die IP-Grenze, dann die je Installation: so kann eine Adresse
 	// nicht beliebig viele erfundene Installations-IDs anlegen.
-	ip := clientip.Key(clientip.From(r, h.Trusted))
 	if !h.PerIP.Allow(ip) || !h.PerInstall.Allow(strings.ToLower(fl["install_id"])) {
 		return store.Feedback{}, nil, &errRate
 	}
