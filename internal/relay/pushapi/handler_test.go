@@ -773,3 +773,17 @@ func TestSubscriptionsRateLimitedPerCluster(t *testing.T) {
 	// Ohne gültige Unterschrift zählt nichts und es bleibt 401.
 	wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production")}), 401, "bad_signature")
 }
+
+// Wiederholte (eingespielte) Anfragen verbrauchen kein Kontingent: Wer eine
+// mitgeschnittene Anmeldung oft einspielt, sperrt den Cluster nicht aus.
+func TestReplaysDoNotConsumeSubscriptionQuota(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	r := req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:], ts: e.clock.Now()}
+	wantOK(t, e.do(r))
+	for i := 0; i < subscriptionsPerHour+5; i++ {
+		wantErr(t, e.do(r), 409, "replayed")
+	}
+	e.clock.Add(time.Second)
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
+}

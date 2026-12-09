@@ -237,12 +237,6 @@ func (h *Handler) subscriptionRequest(w http.ResponseWriter, r *http.Request) (c
 	if !h.verify(c.SubscribeKey, r, body) {
 		return "", "", nil, &errSignature
 	}
-	// Erst nach geprüfter Unterschrift zählen: Fremde verbrauchen nichts.
-	if ok, wait := h.subsRate.allow(cluster, h.Now()); !ok {
-		e := errRate
-		e.retry = wait
-		return "", "", nil, &e
-	}
 	return cluster, device, body, nil
 }
 
@@ -259,6 +253,10 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	done := false
 	defer func() { h.replay.finish(cluster, key, done) }()
+	if aerr := h.subscriptionRate(cluster); aerr != nil {
+		h.fail(w, *aerr, "subscribe", cluster)
+		return
+	}
 	var s pushproto.Subscription
 	switch {
 	case !jsonContent(r) || !decodeStrict(body, &s):
@@ -315,6 +313,10 @@ func (h *Handler) unsubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	done := false
 	defer func() { h.replay.finish(cluster, key, done) }()
+	if aerr := h.subscriptionRate(cluster); aerr != nil {
+		h.fail(w, *aerr, "unsubscribe", cluster)
+		return
+	}
 	if err := h.Store.DeleteSubscription(r.Context(), cluster, device); err != nil {
 		h.Log.Error("push: delete subscription failed", "cluster", short(cluster), "err", err)
 		h.fail(w, errInternal, "unsubscribe", cluster)
@@ -475,6 +477,17 @@ func (h *Handler) fail(w http.ResponseWriter, e apiError, stage, cluster string)
 	h.Log.Debug("push rejected", "stage", stage, "code", e.code, "cluster", short(cluster))
 	h.rejects.add(h.Log, e.code)
 	httpx.Problem(w, e.status, e.code, e.retry)
+}
+
+// subscriptionRate zählt eine An- oder Abmeldung. Aufgerufen erst nach
+// claim: Fremde (ohne Schlüssel) und Wiederholungen verbrauchen nichts.
+func (h *Handler) subscriptionRate(cluster string) *apiError {
+	if ok, wait := h.subsRate.allow(cluster, h.Now()); !ok {
+		e := errRate
+		e.retry = wait
+		return &e
+	}
+	return nil
 }
 
 // dailyRate ist errRate mit Retry-After bis zum Tageswechsel der Tageszähler.

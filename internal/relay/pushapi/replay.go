@@ -128,8 +128,10 @@ func (g *replayGuard) expire(now time.Time) {
 }
 
 // evictOldestDone verdrängt den ältesten abgeschlossenen Eintrag (mu
-// gehalten). Viele Cluster zusammen können so niemanden aussperren; der
-// Preis ist, dass der älteste Eintrag vor Ablauf vergessen wird.
+// gehalten). Bewusste Abwägung: Eine volle Tabelle soll nicht Push für alle
+// stoppen (das bräuchte nur eine Flut über viele eigene Cluster). Der Preis:
+// Der älteste Eintrag kann vor Ablauf erneut wirken. Das nutzt nur, wer
+// zusätzlich TLS mitlesen kann und gleichzeitig flutet.
 func (g *replayGuard) evictOldestDone() bool {
 	// Freigegebene Leichen am Kopf gleich mit entfernen.
 	for len(g.queue) > 0 {
