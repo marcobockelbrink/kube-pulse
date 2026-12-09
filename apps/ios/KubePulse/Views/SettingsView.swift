@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.isDemo) private var isDemo
   @State private var removing: ClusterRecord?
   @State private var path: [UUID] = []
   @State private var showFeedback = false
@@ -11,14 +12,17 @@ struct SettingsView: View {
   var body: some View {
     NavigationStack(path: $path) {
       Form {
-        Section {
-          Toggle("settings.lock", isOn: Binding(
-            get: { model.lockEnabled },
-            set: { on in Task { await model.setLockEnabled(on) } }))
-        } header: {
-          Text("settings.security")
-        } footer: {
-          Text("settings.lockFooter")
+        // In der Demo keine App-Sperre (das Demo-Modell hat sie aus).
+        if !isDemo {
+          Section {
+            Toggle("settings.lock", isOn: Binding(
+              get: { model.lockEnabled },
+              set: { on in Task { await model.setLockEnabled(on) } }))
+          } header: {
+            Text("settings.security")
+          } footer: {
+            Text("settings.lockFooter")
+          }
         }
         Section {
           if model.clusters.isEmpty {
@@ -34,13 +38,15 @@ struct SettingsView: View {
               }
             }
             .swipeActions {
-              Button("detail.remove", role: .destructive) { removing = c }
+              if !isDemo {
+                Button("detail.remove", role: .destructive) { removing = c }
+              }
             }
           }
         } header: {
           Text("settings.clusters")
         } footer: {
-          Text("settings.clustersFooter")
+          if !isDemo { Text("settings.clustersFooter") }
         }
         Section {
           Button {

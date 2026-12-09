@@ -6,6 +6,7 @@ import SwiftUI
 struct ClusterDetailView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.isDemo) private var isDemo
   let id: UUID
   @State private var confirmRemove = false
 
@@ -55,7 +56,8 @@ struct ClusterDetailView: View {
     return ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         header(record: record, summary: s)
-        if needsAction(record: record, summary: s, now: now) {
+        // In der Demo gibt es nichts zu erneuern oder zu entfernen.
+        if !isDemo, needsAction(record: record, summary: s, now: now) {
           renewCard(record: record, summary: s)
         }
         if let note = stateNote(s) {
@@ -71,16 +73,18 @@ struct ClusterDetailView: View {
         }
         ClusterHistorySection(id: id)
         info(record: record, summary: s, now: now)
-        Button(role: .destructive) {
-          confirmRemove = true
-        } label: {
-          Text("detail.remove")
-            .font(.body.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 50)
+        if !isDemo {
+          Button(role: .destructive) {
+            confirmRemove = true
+          } label: {
+            Text("detail.remove")
+              .font(.body.weight(.semibold))
+              .frame(maxWidth: .infinity, minHeight: 50)
+          }
+          .disabled(model.busy != nil)
+          .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+          .padding(.top, 4)
         }
-        .disabled(model.busy != nil)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .padding(.top, 4)
       }
       .padding(.horizontal, 20)
       .padding(.bottom, 28)

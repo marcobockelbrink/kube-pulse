@@ -8,7 +8,7 @@ struct KubePulseApp: App {
   var body: some Scene {
     WindowGroup {
       switch boot {
-      case .ready(let model): RootView(model: model)
+      case .ready(let session): SessionRootView(session: session)
       case .failed(let error): ConfigErrorView(error: error)
       case .testHost: Color.clear
       }
@@ -17,9 +17,9 @@ struct KubePulseApp: App {
 }
 
 /// Start der App: echte Abhängigkeiten, im Test-Host nichts, in Debug-Builds
-/// optional die Vorschau (`-KPDemo <szenario>`).
+/// optional die Vorschau (`-KPDemo <szenario>`). Die Demo hängt an der Sitzung.
 enum Boot {
-  case ready(AppModel)
+  case ready(AppSession)
   case failed(AppConfigError)
   case testHost
 
@@ -27,10 +27,10 @@ enum Boot {
     // Unit-Tests laufen in der App als Host: keine Keychain, keine Verbindungen.
     if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return .testHost }
     #if DEBUG
-      if let demo = Demo.model(arguments: ProcessInfo.processInfo.arguments) { return .ready(demo) }
+      if let demo = Demo.model(arguments: ProcessInfo.processInfo.arguments) { return .ready(AppSession(real: demo)) }
     #endif
     do {
-      return .ready(AppModel(environment: try AppEnvironment.production()))
+      return .ready(AppSession(real: AppModel(environment: try AppEnvironment.production())))
     } catch let e as AppConfigError {
       return .failed(e)
     } catch {
@@ -41,6 +41,7 @@ enum Boot {
 
 struct RootView: View {
   @ObservedObject var model: AppModel
+  @EnvironmentObject private var session: AppSession
   @Environment(\.scenePhase) private var phase
   @State private var path: [UUID] = []
 
@@ -56,12 +57,12 @@ struct RootView: View {
       // Nur Einrichtungs-Links; die OIDC-Rückkehr nimmt ASWebAuthenticationSession selbst an.
       guard url.scheme?.lowercased() == "kubepulse" else { return }
       path = []
-      model.add(from: url)
+      session.handle(url: url)
     }
     .onChange(of: phase, initial: true) { _, p in
       switch p {
-      case .active: model.sceneBecameActive()
-      case .background: model.sceneEnteredBackground()
+      case .active: session.sceneBecameActive()
+      case .background: session.sceneEnteredBackground()
       default: break
       }
     }

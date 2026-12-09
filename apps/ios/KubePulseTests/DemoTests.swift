@@ -116,4 +116,135 @@ final class DemoTests: XCTestCase {
     XCTAssertEqual(lights(model), start)
     XCTAssertEqual(model.events, events)
   }
+
+  // MARK: Sitzung (echtes Modell + Demo)
+
+  private struct Real {
+    let model: AppModel
+    let store: MemoryClusterStore
+    let secrets: MemorySecrets
+    let events: MemoryEventLogStore
+    let defaults: UserDefaults
+    let suite: String
+  }
+
+  /// Echtes Modell mit Attrappen wie in `AppModelTests` (ein Cluster gespeichert).
+  private func makeReal() -> Real {
+    let store = MemoryClusterStore([DemoScenario.records(now: Date())[2]])
+    let secrets = MemorySecrets()
+    let events = MemoryEventLogStore()
+    let suite = "DemoTests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    let model = AppModel(environment: AppEnvironment(
+      clusterStore: store, secrets: secrets, keys: MemoryKeys(), login: FakeLogin(),
+      enroller: { _ in FailingEnroller() }, pulseSource: nil,
+      oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: StubIdP.session) },
+      ownerAuth: AlwaysOwner(), defaults: defaults, now: { Date() }, wipeSecrets: {},
+      eventLog: EventLog(store: events), eventSource: nil))
+    return Real(model: model, store: store, secrets: secrets, events: events, defaults: defaults, suite: suite)
+  }
+
+  /// Sitzung, die sich jeden erzeugten Treiber merkt.
+  private func makeSession(_ real: AppModel) -> (AppSession, () -> [DemoDriver]) {
+    var drivers: [DemoDriver] = []
+    let session = AppSession(real: real) {
+      let model = DemoScenario.makeModel()
+      let driver = DemoDriver(model: model)
+      drivers.append(driver)
+      return (model, driver)
+    }
+    return (session, { drivers })
+  }
+
+  func testStartDemoDoesNotTouchRealModel() async {
+    let real = makeReal()
+    defer { real.defaults.removePersistentDomain(forName: real.suite) }
+    await real.model.flushEventLog()
+    let clusters = real.model.clusters.map(\.id)
+    let saves = real.store.saves, eventSaves = real.events.saves
+    let defaults = real.defaults.dictionaryRepresentation().count
+    let standard = Set(UserDefaults.standard.dictionaryRepresentation().keys)
+    let (session, drivers) = makeSession(real.model)
+
+    session.startDemo()
+    XCTAssertTrue(session.isDemo)
+    drivers().first?.step()
+    await session.demo?.flushEventLog()
+    session.endDemo()
+    await real.model.flushEventLog()
+
+    XCTAssertEqual(real.model.clusters.map(\.id), clusters)
+    XCTAssertEqual(real.store.saved.map(\.id), clusters)
+    XCTAssertEqual(real.store.saves, saves)
+    XCTAssertEqual(real.events.saves, eventSaves)
+    XCTAssertTrue(real.model.events.isEmpty)
+    let secrets = await real.secrets.items
+    XCTAssertTrue(secrets.isEmpty)
+    XCTAssertEqual(real.defaults.dictionaryRepresentation().count, defaults)
+    XCTAssertEqual(Set(UserDefaults.standard.dictionaryRepresentation().keys), standard)
+  }
+
+  func testEndDemoStopsDriver() {
+    let real = makeReal()
+    defer { real.defaults.removePersistentDomain(forName: real.suite) }
+    let (session, drivers) = makeSession(real.model)
+    session.startDemo()
+    XCTAssertEqual(drivers().map(\.isRunning), [true])
+
+    session.endDemo()
+
+    XCTAssertNil(session.demo)
+    XCTAssertFalse(session.isDemo)
+    XCTAssertEqual(drivers().map(\.isRunning), [false])
+  }
+
+  func testRestartDemoStartsFresh() async throws {
+    let real = makeReal()
+    defer { real.defaults.removePersistentDomain(forName: real.suite) }
+    let (session, drivers) = makeSession(real.model)
+    session.startDemo()
+    let first = try XCTUnwrap(session.demo)
+    let start = lights(first)
+    drivers()[0].step()
+    XCTAssertNotEqual(lights(first), start)
+    session.endDemo()
+
+    session.startDemo()
+
+    let second = try XCTUnwrap(session.demo)
+    XCTAssertFalse(second === first)
+    XCTAssertEqual(lights(second), start)
+    XCTAssertEqual(drivers().map(\.isRunning), [false, true])
+    // Zweiter Start ohne Beenden: kein zweiter Takt, keine neue Demo.
+    session.startDemo()
+    XCTAssertTrue(session.demo === second)
+    XCTAssertEqual(drivers().filter(\.isRunning).count, 1)
+  }
+
+  func testAddOwnClusterLeavesDemo() {
+    let real = makeReal()
+    defer { real.defaults.removePersistentDomain(forName: real.suite) }
+    let (session, drivers) = makeSession(real.model)
+    session.startDemo()
+
+    session.endDemoAndAddCluster()
+
+    XCTAssertNil(session.demo)
+    XCTAssertTrue(session.openAddRequested)
+    XCTAssertEqual(drivers().map(\.isRunning), [false])
+  }
+
+  func testSetupLinkEndsDemo() throws {
+    let real = makeReal()
+    defer { real.defaults.removePersistentDomain(forName: real.suite) }
+    let (session, drivers) = makeSession(real.model)
+    session.startDemo()
+
+    session.handle(url: URL(string: setupLink(
+      name: "Produktion", issuer: "https://login.example.org/realms/a", ca: try serverCADER()))!)
+
+    XCTAssertNil(session.demo)
+    XCTAssertEqual(drivers().map(\.isRunning), [false])
+    XCTAssertEqual(real.model.pendingAdd?.config.name, "Produktion")
+  }
 }

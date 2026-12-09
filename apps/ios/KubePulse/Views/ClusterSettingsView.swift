@@ -6,6 +6,7 @@ import SwiftUI
 struct ClusterSettingsView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.isDemo) private var isDemo
   let id: UUID
   @State private var confirmRemove = false
 
@@ -23,9 +24,12 @@ struct ClusterSettingsView: View {
                 ClusterSummary(state: model.state(of: id), now: .now).pulse?.agentVersion))
             }
           }
-          Section {
-            Button("cluster.remove", role: .destructive) { confirmRemove = true }
-              .disabled(model.busy != nil)
+          // Die Demo hat nichts zu entfernen.
+          if !isDemo {
+            Section {
+              Button("cluster.remove", role: .destructive) { confirmRemove = true }
+                .disabled(model.busy != nil)
+            }
           }
         }
         .navigationTitle(Text(verbatim: record.config.name))
