@@ -11,6 +11,8 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +23,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
 	"google.golang.org/grpc"
@@ -414,5 +418,57 @@ func TestCollectWithoutNamespaceSkipsPeers(t *testing.T) {
 				t.Errorf("got %d peer list calls, want 0", peerCalls)
 			}
 		})
+	}
+}
+
+// Verhalten: Fehler, Erholung, Fehler warnt zweimal (je Übergang ok->Fehler).
+func TestCollectPeerListRecoveryWarnsAgain(t *testing.T) {
+	lbl := map[string]string{"app": "kp"}
+	cs := fake.NewSimpleClientset(peerPod("kp-a", "kp", lbl, time.Now().Add(-time.Hour)))
+	calls := 0
+	cs.PrependReactor("list", "pods", func(act k8stesting.Action) (bool, runtime.Object, error) {
+		if !isPeerList(act) {
+			return false, nil, nil
+		}
+		calls++
+		if calls == 2 {
+			return false, nil, nil
+		}
+		return true, nil, errors.New("boom")
+	})
+	var logs bytes.Buffer
+	a := peerAgent(t, cs, config.Config{PodNamespace: "kp", PeerSelector: "app=kp"}, &logs)
+	for i := 0; i < 4; i++ { // fail, ok, fail, fail
+		a.collect(context.Background())
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 2 {
+		t.Errorf("want 2 warnings (fail, ok, fail, fail), got %d:\n%s", n, logs.String())
+	}
+}
+
+// Verhalten: Hängt der API-Server, kehrt collect nach dem Timeout zurück und
+// blockiert den Pulsloop nicht.
+func TestCollectReturnsWhenAPIServerHangs(t *testing.T) {
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
+	t.Cleanup(func() { close(done); srv.Close() })
+	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := peerAgent(t, nil, config.Config{PodNamespace: "kp", PeerSelector: "app=kp"}, &bytes.Buffer{})
+	a.setClientset(cs)
+	a.apiTimeout = 100 * time.Millisecond
+	finished := make(chan struct{})
+	go func() { a.collect(context.Background()); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("collect did not return although the API server hangs")
 	}
 }

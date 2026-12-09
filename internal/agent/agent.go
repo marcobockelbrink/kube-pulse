@@ -38,7 +38,8 @@ type Agent struct {
 
 	oidcClient *http.Client // HTTP client for OIDC discovery/JWKS (nil = default)
 
-	peersFailing bool // last sibling lookup failed; only touched by collect
+	apiTimeout   time.Duration // per-call limit for pulse and peer lookups; 0 = defaultAPITimeout
+	peersFailing bool          // last sibling lookup failed; only touched by collect
 }
 
 // clientset returns the current Kubernetes client (nil while disconnected).
@@ -218,9 +219,21 @@ func (a *Agent) pulseLoop(ctx context.Context) {
 	}
 }
 
+const defaultAPITimeout = 10 * time.Second
+
+func (a *Agent) apiContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := a.apiTimeout
+	if d <= 0 {
+		d = defaultAPITimeout
+	}
+	return context.WithTimeout(ctx, d)
+}
+
 // collect performs one collection round and stores the result.
 func (a *Agent) collect(ctx context.Context) {
-	p, err := pulse.Collect(ctx, a.clientset())
+	cctx, cancel := a.apiContext(ctx)
+	p, err := pulse.Collect(cctx, a.clientset())
+	cancel()
 	if err != nil {
 		a.logger.Warn(a.tr.T("agent.pulse_failed"), slog.Any("error", err))
 		return
@@ -248,6 +261,8 @@ func (a *Agent) updatePeers(ctx context.Context) {
 	if a.cfg.PodNamespace == "" || a.cfg.PeerSelector == "" {
 		return
 	}
+	ctx, cancel := a.apiContext(ctx)
+	defer cancel()
 	list, err := a.clientset().CoreV1().Pods(a.cfg.PodNamespace).List(ctx, metav1.ListOptions{LabelSelector: a.cfg.PeerSelector})
 	if err != nil {
 		a.store.SetPeersSince(time.Time{})
