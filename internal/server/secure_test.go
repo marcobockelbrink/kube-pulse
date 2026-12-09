@@ -64,6 +64,8 @@ type envOpts struct {
 	// dpop is the issuer's DPoP policy; empty = "optional", so the tests
 	// that predate DPoP keep using unbound tokens.
 	dpop string
+	// push is the push setup handed to New; nil = push off.
+	push *PushInfo
 }
 
 func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
@@ -118,7 +120,7 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 	go reloader.Run(ctx, o.reload)
 	go func() {
 		defer close(e.served)
-		_ = Serve(ctx, lis, New(store, 50*time.Millisecond), Security{
+		_ = Serve(ctx, lis, New(store, 50*time.Millisecond, o.push), Security{
 			TLS: reloader.TLSConfig(), Auth: authn, Logger: logger,
 			RecheckEvery: o.recheck, MaxStream: o.maxStream,
 		})
@@ -614,5 +616,53 @@ func TestListEventsSecuredLikeGetPulse(t *testing.T) {
 	}
 	if !ok || !denied {
 		t.Errorf("audit misses ListEvents lines (ok=%v denied=%v):\n%s", ok, denied, logs)
+	}
+}
+
+// Verhalten: GetPushConfig ist genauso abgesichert wie GetPulse (mTLS, an das
+// Gerät gebundenes Token, RBAC) und liefert nur dem berechtigten Aufrufer die
+// Schlüssel; der erlaubte Aufruf steht im Audit.
+func TestGetPushConfigRequiresAuth(t *testing.T) {
+	e := newSecureEnv(t, envOpts{dpop: "required", push: testPushInfo(t)})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	other := e.pki.ClientCert(t, "kc", "alice")
+	req := &kubepulsev1.GetPushConfigRequest{}
+
+	if _, err := e.client(t, &c).GetPushConfig(withToken(""), req); code(err) != codes.Unauthenticated {
+		t.Errorf("no token: want Unauthenticated, got %v", err)
+	}
+	if _, err := e.client(t, &c).GetPushConfig(withToken(e.token(t, "alice", time.Hour)), req); code(err) != codes.Unauthenticated ||
+		status.Convert(err).Message() != "token not bound to device key" {
+		t.Errorf("unbound token: want 'token not bound to device key', got %v", err)
+	}
+	if _, err := e.client(t, &c).GetPushConfig(withToken(e.boundToken(t, "alice", other)), req); code(err) != codes.Unauthenticated {
+		t.Errorf("token bound to other device: want Unauthenticated, got %v", err)
+	}
+	if _, err := e.client(t, &c).GetPushConfig(withToken(e.boundToken(t, "bob", c)), req); code(err) != codes.PermissionDenied {
+		t.Errorf("token of other person: want PermissionDenied, got %v", err)
+	}
+	if _, err := e.client(t, nil).GetPushConfig(withToken(e.boundToken(t, "alice", c)), req); code(err) != codes.Unavailable {
+		t.Errorf("no client certificate: want handshake failure, got %v", err)
+	}
+	e.allowed.Store(false)
+	if _, err := e.client(t, &c).GetPushConfig(withToken(e.boundToken(t, "alice", c)), req); code(err) != codes.PermissionDenied {
+		t.Errorf("no RBAC: want PermissionDenied, got %v", err)
+	}
+	e.allowed.Store(true)
+	resp, err := e.client(t, &c).GetPushConfig(withToken(e.boundToken(t, "alice", c)), req)
+	if err != nil || resp.GetClusterId() == "" || len(resp.GetSubscribeKey()) != 32 {
+		t.Fatalf("bound token: want push config, got %v err=%v", resp, err)
+	}
+
+	var ok, denied bool
+	for _, line := range strings.Split(e.logs.String(), "\n") {
+		if !strings.Contains(line, "method=/kubepulse.v1.PulseService/GetPushConfig") || !strings.Contains(line, "audit=true") {
+			continue
+		}
+		ok = ok || (strings.Contains(line, "result=OK") && strings.Contains(line, "sub=alice"))
+		denied = denied || strings.Contains(line, "result=PermissionDenied")
+	}
+	if !ok || !denied {
+		t.Errorf("audit misses GetPushConfig lines (ok=%v denied=%v)", ok, denied)
 	}
 }

@@ -470,3 +470,158 @@ func TestPeerDiscoveryWiring(t *testing.T) {
 		t.Errorf("peer selector arg missing: %v", c.Args)
 	}
 }
+
+func pushValues() map[string]any {
+	v := minimalValues()
+	v["push"] = map[string]any{"enabled": true, "secretName": "kube-pulse-push"}
+	v["networkPolicy"] = map[string]any{
+		"apiServerCIDRs": []any{"10.0.0.1/32"},
+		"relayCIDRs":     []any{"192.0.2.10/32"},
+	}
+	return v
+}
+
+func hasEnv(c corev1.Container, name string) bool {
+	return slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == name })
+}
+
+// Verhalten: Ohne push.enabled bleibt der Agent offline: kein Schlüssel-Volume,
+// keine Push-Einstellungen, keine zusätzliche Egress-Regel (auch nicht auf 443
+// außer dem IdP).
+func TestPushOffByDefault(t *testing.T) {
+	v := minimalValues()
+	v["networkPolicy"] = map[string]any{
+		"apiServerCIDRs": []any{"10.0.0.1/32"},
+		"idpCIDRs":       []any{"192.168.65.254/32"},
+	}
+	objs := render(t, v)
+	d := one[*appsv1.Deployment](t, objs)
+	c := agentContainer(t, d)
+	if slices.ContainsFunc(d.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == "push" }) {
+		t.Error("volume push must not exist when push is off")
+	}
+	if hasEnv(c, "KUBE_PULSE_PUSH_KEY_FILE") || hasArgPrefix(c.Args, "--relay-url") || hasArgPrefix(c.Args, "--push-key-file") {
+		t.Errorf("push settings must be absent: env=%v args=%v", c.Env, c.Args)
+	}
+	np := one[*networkingv1.NetworkPolicy](t, objs)
+	if len(np.Spec.Egress) != 3 {
+		t.Fatalf("want 3 egress rules (dns, api server, idp), got %d", len(np.Spec.Egress))
+	}
+	for _, r := range np.Spec.Egress[:2] {
+		if slices.Contains(portNums(r.Ports), "TCP/443") {
+			t.Errorf("unexpected 443 egress: %+v", r)
+		}
+	}
+}
+
+// Verhalten: push.enabled ohne push.secretName bricht das Rendern ab; die
+// Meldung nennt push.secretName und den Befehl zum Anlegen des Secrets.
+func TestPushRequiresSecretName(t *testing.T) {
+	v := pushValues()
+	v["push"] = map[string]any{"enabled": true}
+	_, stderr, err := template(t, v)
+	if err == nil {
+		t.Fatal("push.enabled without secretName must fail")
+	}
+	for _, want := range []string{
+		"push.secretName",
+		"kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("error must contain %q, got: %s", want, stderr)
+		}
+	}
+}
+
+// Verhalten: Der Push-Schlüssel kommt als Datei aus dem Betreiber-Secret,
+// nur lesbar; Agent bekommt Dateipfad und Relay-URL.
+func TestPushMountsSecretReadOnly(t *testing.T) {
+	d := one[*appsv1.Deployment](t, render(t, pushValues()))
+	c := agentContainer(t, d)
+	var vol *corev1.Volume
+	for i := range d.Spec.Template.Spec.Volumes {
+		if d.Spec.Template.Spec.Volumes[i].Name == "push" {
+			vol = &d.Spec.Template.Spec.Volumes[i]
+		}
+	}
+	if vol == nil || vol.Secret == nil || vol.Secret.SecretName != "kube-pulse-push" ||
+		len(vol.Secret.Items) != 1 || vol.Secret.Items[0].Key != "push_key" || vol.Secret.Items[0].Path != "push_key" {
+		t.Fatalf("volume push must project only push_key of kube-pulse-push: %+v", vol)
+	}
+	if vol.Secret.DefaultMode == nil || *vol.Secret.DefaultMode != 0o440 {
+		t.Errorf("defaultMode = %v, want 0440 (fsGroup reads)", vol.Secret.DefaultMode)
+	}
+	mounted := slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+		return m.Name == "push" && m.MountPath == "/etc/kube-pulse/push" && m.ReadOnly
+	})
+	if !mounted {
+		t.Errorf("push must be mounted read-only at /etc/kube-pulse/push: %+v", c.VolumeMounts)
+	}
+	envOK := slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool {
+		return e.Name == "KUBE_PULSE_PUSH_KEY_FILE" && e.Value == "/etc/kube-pulse/push/push_key"
+	})
+	if !envOK {
+		t.Errorf("env KUBE_PULSE_PUSH_KEY_FILE missing: %+v", c.Env)
+	}
+	if !slices.Contains(c.Args, "--relay-url=https://api.kube-puls.bockelbrink.net") {
+		t.Errorf("--relay-url missing: %v", c.Args)
+	}
+	if s := find[*corev1.Secret](render(t, pushValues())); len(s) != 0 {
+		t.Errorf("chart must not render secrets, got %d", len(s))
+	}
+}
+
+// Verhalten: Mit NetworkPolicy darf der Agent nur die relayCIDRs auf 443
+// erreichen; fehlen sie, bricht das Rendern mit Hinweis auf dig ab.
+func TestPushEgressOnlyRelayCIDRs(t *testing.T) {
+	np := one[*networkingv1.NetworkPolicy](t, render(t, pushValues()))
+	if len(np.Spec.Egress) != 3 {
+		t.Fatalf("want 3 egress rules (dns, api server, relay), got %d: %+v", len(np.Spec.Egress), np.Spec.Egress)
+	}
+	relay := np.Spec.Egress[2]
+	if !slices.Equal(portNums(relay.Ports), []string{"TCP/443"}) || len(relay.To) != 1 ||
+		relay.To[0].IPBlock == nil || relay.To[0].IPBlock.CIDR != "192.0.2.10/32" {
+		t.Errorf("relay egress = %+v", relay)
+	}
+
+	v := pushValues()
+	v["networkPolicy"] = map[string]any{"apiServerCIDRs": []any{"10.0.0.1/32"}}
+	if _, stderr, err := template(t, v); err == nil || !strings.Contains(stderr, "networkPolicy.relayCIDRs") ||
+		!strings.Contains(stderr, "dig +short api.kube-puls.bockelbrink.net") {
+		t.Errorf("missing relayCIDRs must fail with dig hint; err=%v stderr=%s", err, stderr)
+	}
+
+	// Ohne NetworkPolicy genügt das Secret.
+	v = pushValues()
+	v["networkPolicy"] = map[string]any{"enabled": false}
+	render(t, v)
+}
+
+// Verhalten: Die Relay-URL kommt unverändert beim Agent an, auch mit Zeichen,
+// die YAML sonst umdeutet (`#` nach Leerzeichen, `: `).
+func TestPushRelayURLQuoted(t *testing.T) {
+	for _, u := range []string{
+		"https://relay.example/a#b",
+		"https://relay.example/a #b",
+		"https://relay.example/a: b",
+	} {
+		v := pushValues()
+		v["push"].(map[string]any)["relayURL"] = u
+		c := agentContainer(t, one[*appsv1.Deployment](t, render(t, v)))
+		if !slices.Contains(c.Args, "--relay-url="+u) {
+			t.Errorf("relayURL %q did not round-trip: %v", u, c.Args)
+		}
+	}
+}
+
+// Verhalten: Der dig-Hinweis nennt den Host aus push.relayURL, nicht einen
+// fest eingetragenen.
+func TestPushDigHintUsesRelayHost(t *testing.T) {
+	v := pushValues()
+	v["push"].(map[string]any)["relayURL"] = "https://relay.example.org:8443/base"
+	v["networkPolicy"] = map[string]any{"apiServerCIDRs": []any{"10.0.0.1/32"}}
+	_, stderr, err := template(t, v)
+	if err == nil || !strings.Contains(stderr, "dig +short relay.example.org)") || strings.Contains(stderr, "kube-puls.bockelbrink.net") {
+		t.Errorf("dig hint must use the relayURL host; err=%v stderr=%s", err, stderr)
+	}
+}

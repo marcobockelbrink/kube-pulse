@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
 
@@ -138,5 +142,108 @@ func TestCleanupPurgesExportsAndOrphans(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "export", "7")); !os.IsNotExist(err) {
 		t.Fatal("export not purged")
+	}
+}
+
+func feedbackRequest(t *testing.T) *http.Request {
+	t.Helper()
+	var b bytes.Buffer
+	mw := multipart.NewWriter(&b)
+	for k, v := range map[string]string{"text": "hallo", "app_version": "1.0 (5)", "os_version": "27.2", "install_id": "3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e"} {
+		_ = mw.WriteField(k, v)
+	}
+	_ = mw.Close()
+	r := httptest.NewRequest("POST", "/v1/feedback", &b)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	r.RemoteAddr = "192.0.2.9:1234"
+	return r
+}
+
+const testCID = "0123456789abcdef0123456789abcdef"
+
+func TestPushEndpointsUnavailableWithoutAPNs(t *testing.T) {
+	var logs bytes.Buffer
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeFn)
+	for _, m := range []struct{ method, path string }{
+		{"PUT", "/v1/subscriptions/" + testCID + "/" + testCID},
+		{"DELETE", "/v1/subscriptions/" + testCID + "/" + testCID},
+		{"POST", "/v1/clusters/" + testCID + "/status"},
+	} {
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w, httptest.NewRequest(m.method, m.path, strings.NewReader("{}")))
+		if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"push_unavailable"}` {
+			t.Fatalf("%s %s: code=%d body=%q", m.method, m.path, w.Code, w.Body.String())
+		}
+	}
+	w := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(w, feedbackRequest(t))
+	if w.Code != 201 {
+		t.Fatalf("feedback code=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(logs.String(), "push disabled: APNs not configured") {
+		t.Fatalf("missing startup line: %s", logs.String())
+	}
+}
+
+func TestPushRoutesWiredWithSender(t *testing.T) {
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Sender: &apns.Fake{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeFn)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/v1/clusters/"+testCID+"/status", strings.NewReader(`{"replica":"0123456789abcdef","status":"red","time":"2026-12-09T10:00:00Z"}`))
+	r.Header.Set("Content-Type", "application/json")
+	srv.Handler.ServeHTTP(w, r)
+	if w.Code != 404 || strings.TrimSpace(w.Body.String()) != `{"error":"unknown_cluster"}` {
+		t.Fatalf("code=%d body=%q", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	srv.Handler.ServeHTTP(w, feedbackRequest(t))
+	if w.Code != 201 {
+		t.Fatalf("feedback code=%d", w.Code)
+	}
+}
+
+func TestCleanupRemovesStaleClusters(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	imgDir := filepath.Join(dir, "images")
+	_ = os.Mkdir(imgDir, 0o700)
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	stale := strings.Repeat("a", 32)
+	fresh := strings.Repeat("b", 32)
+	for id, last := range map[string]time.Time{stale: now.AddDate(0, 0, -91), fresh: now.AddDate(0, 0, -89)} {
+		if err := st.CreateCluster(ctx, store.Cluster{ID: id, ReportKey: []byte("r"), SubscribeKey: []byte("s"), LastReport: last}, 10); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutSubscription(ctx, store.Subscription{ClusterID: id, DeviceID: "d", Platform: "ios", Token: "aa"}, 50); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var logs bytes.Buffer
+	if err := Cleanup(ctx, st, imgDir, now, slog.New(slog.NewTextHandler(&logs, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetCluster(ctx, stale); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("stale cluster kept: %v", err)
+	}
+	if l, _ := st.ListSubscriptions(ctx, stale); len(l) != 0 {
+		t.Fatalf("stale subscriptions kept: %d", len(l))
+	}
+	if _, err := st.GetCluster(ctx, fresh); err != nil {
+		t.Fatalf("fresh cluster removed: %v", err)
+	}
+	if strings.Contains(logs.String(), stale[:8]) {
+		t.Fatalf("cleanup logged cluster id: %s", logs.String())
 	}
 }

@@ -20,6 +20,7 @@ import (
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/version"
 )
 
@@ -29,12 +30,36 @@ type Server struct {
 	kubepulsev1.UnimplementedPulseServiceServer
 	store    *pulse.Store
 	interval time.Duration
+	push     *PushInfo
+}
+
+// PushInfo is the push setup of the agent. The report key stays in Keys for
+// the reporter; GetPushConfig hands out only the subscribe and detail keys.
+type PushInfo struct {
+	RelayURL  string
+	ClusterID string
+	Keys      pushproto.Keys
 }
 
 // New returns a PulseService server backed by store. RPCs fail with
-// Unavailable until the first pulse has been collected.
-func New(store *pulse.Store, interval time.Duration) *Server {
-	return &Server{store: store, interval: interval}
+// Unavailable until the first pulse has been collected. push == nil means
+// push is switched off: GetPushConfig fails with FailedPrecondition.
+func New(store *pulse.Store, interval time.Duration, push *PushInfo) *Server {
+	return &Server{store: store, interval: interval, push: push}
+}
+
+// GetPushConfig returns what an app needs to register at the relay: relay
+// URL, cluster ID, subscribe key and detail key. Never the report key.
+func (s *Server) GetPushConfig(_ context.Context, _ *kubepulsev1.GetPushConfigRequest) (*kubepulsev1.PushConfig, error) {
+	if s.push == nil {
+		return nil, status.Error(codes.FailedPrecondition, "push notifications are not enabled")
+	}
+	return &kubepulsev1.PushConfig{
+		RelayUrl:     s.push.RelayURL,
+		ClusterId:    s.push.ClusterID,
+		SubscribeKey: s.push.Keys.Subscribe[:],
+		DetailKey:    s.push.Keys.Detail[:],
+	}, nil
 }
 
 // GetPulse returns the latest collected pulse.

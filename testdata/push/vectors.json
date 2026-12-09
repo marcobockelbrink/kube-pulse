@@ -1,0 +1,29 @@
+{
+  "push_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "report_key": "b99fb76087c0062e1d9b3fbf0bdf0b0a5dc47b4918a07afe2ad5be8cad7f9df7",
+  "subscribe_key": "94e7fc18bd96dfdc634994c1f99c00168074e436cf4b241b91cb3918724e427b",
+  "detail_key": "5d906ac0e1dcc3de9364b7b41cf516e0711318134248b82fad976f93921a9200",
+  "cluster_id": "66bd7e29306bc0837bebbf2b330fbb46",
+  "status_signature": {
+    "key": "report_key",
+    "method": "POST",
+    "path": "/v1/clusters/66bd7e29306bc0837bebbf2b330fbb46/status",
+    "timestamp": 1765300000,
+    "body": "{\"replica\":\"0011223344556677\",\"status\":\"red\",\"time\":\"2025-12-09T17:06:40Z\"}",
+    "signature": "c0ed74762b56f5ddb2213d0a9cffb219b322d23e4ce1565c7c628cfa5f4a0790"
+  },
+  "subscription_signature": {
+    "key": "subscribe_key",
+    "method": "PUT",
+    "path": "/v1/subscriptions/66bd7e29306bc0837bebbf2b330fbb46/0123456789abcdef0123456789abcdef",
+    "timestamp": 1765300000,
+    "body": "{\"platform\":\"ios\",\"token\":\"abababababababababababababababababababababababababababababababab\",\"environment\":\"production\",\"red\":true,\"yellow\":false,\"green\":false,\"details\":true}",
+    "signature": "86ffa29a5a3d3435c0df757b3872d4312a77afc4c65cc62b76c7f730e1b2f985"
+  },
+  "details": {
+    "cluster_id": "66bd7e29306bc0837bebbf2b330fbb46",
+    "plaintext": "{\"nodes_not_ready\":1,\"pods_crashing\":2,\"names\":[\"node-a\",\"web-7d9f\"]}",
+    "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
+    "blob": "oKGio6SlpqeoqaqrNUrtkeFFHWJ+zEkBq8lru26QVmL3JXJYLykuWiHPo9KZfzVGgcm1kMGEb+bTempQz7oUaJ7RJiVzNT5CcumrZLmKyavAwb9lYeLPaUa++MHBfFojLg=="
+  }
+}

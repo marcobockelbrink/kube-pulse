@@ -8,6 +8,11 @@
 // For information on using the generated types, please see the documentation:
 //   https://github.com/apple/swift-protobuf/
 
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
+import Foundation
+#endif
 import SwiftProtobuf
 
 // If the compiler emits an error on this type, it is because this file
@@ -60,6 +65,40 @@ public nonisolated enum Kubepulse_V1_Status: SwiftProtobuf.Enum, Swift.CaseItera
     .red,
   ]
 
+}
+
+public nonisolated struct Kubepulse_V1_GetPushConfigRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// PushConfig carries the keys an app may hold. The report key and the
+/// push key never leave the agent.
+public nonisolated struct Kubepulse_V1_PushConfig: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Base URL of the relay (https).
+  public var relayURL: String = String()
+
+  /// Hex of the first 16 bytes of SHA-256(report_key || subscribe_key).
+  public var clusterID: String = String()
+
+  /// 32 bytes; signs subscription requests.
+  public var subscribeKey: Data = Data()
+
+  /// 32 bytes; decrypts the details in a push.
+  public var detailKey: Data = Data()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 public nonisolated struct Kubepulse_V1_GetPulseRequest: Sendable {
@@ -316,6 +355,70 @@ fileprivate nonisolated let _protobuf_package = "kubepulse.v1"
 
 nonisolated extension Kubepulse_V1_Status: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0STATUS_UNSPECIFIED\0\u{1}STATUS_GREEN\0\u{1}STATUS_YELLOW\0\u{1}STATUS_RED\0")
+}
+
+nonisolated extension Kubepulse_V1_GetPushConfigRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GetPushConfigRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_GetPushConfigRequest, rhs: Kubepulse_V1_GetPushConfigRequest) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_PushConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PushConfig"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}relay_url\0\u{3}cluster_id\0\u{3}subscribe_key\0\u{3}detail_key\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.relayURL) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.clusterID) }()
+      case 3: try { try decoder.decodeSingularBytesField(value: &self.subscribeKey) }()
+      case 4: try { try decoder.decodeSingularBytesField(value: &self.detailKey) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.relayURL.isEmpty {
+      try visitor.visitSingularStringField(value: self.relayURL, fieldNumber: 1)
+    }
+    if !self.clusterID.isEmpty {
+      try visitor.visitSingularStringField(value: self.clusterID, fieldNumber: 2)
+    }
+    if !self.subscribeKey.isEmpty {
+      try visitor.visitSingularBytesField(value: self.subscribeKey, fieldNumber: 3)
+    }
+    if !self.detailKey.isEmpty {
+      try visitor.visitSingularBytesField(value: self.detailKey, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_PushConfig, rhs: Kubepulse_V1_PushConfig) -> Bool {
+    if lhs.relayURL != rhs.relayURL {return false}
+    if lhs.clusterID != rhs.clusterID {return false}
+    if lhs.subscribeKey != rhs.subscribeKey {return false}
+    if lhs.detailKey != rhs.detailKey {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
 }
 
 nonisolated extension Kubepulse_V1_GetPulseRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {

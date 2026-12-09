@@ -1,0 +1,351 @@
+// Package notify entscheidet, welches Gerät wann einen Push bekommt.
+//
+// Wirksamer Status eines Clusters = schlechtester Status aller Replikas mit
+// Meldung im Replika-Fenster. Rot/Gelb gehen sofort raus, Grün erst nach
+// GreenDelay durchgehend Grün und nur an Geräte, denen vorher Rot oder Gelb
+// gepusht wurde (ein still vermerkter Stand zählt nicht). Je Gerät höchstens ein Push je Cooldown; ein verpasster
+// Wechsel wird danach mit dem dann gültigen Stand nachgereicht.
+//
+// Der Replika-Stand liegt nur im Speicher; zuletzt gemeldeter Status und
+// Push-Zeit je Gerät liegen im Store, damit ein Neustart nicht doppelt pusht.
+package notify
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
+)
+
+// Status-Werte.
+const (
+	Green  = "green"
+	Yellow = "yellow"
+	Red    = "red"
+)
+
+// TickInterval ist der Abstand, in dem Run offene Arbeit prüft.
+const TickInterval = 15 * time.Second
+
+// configLogEvery: höchstens eine Error-Zeile je APNs-Einrichtungsfehler und Minute.
+const configLogEvery = time.Minute
+
+// SubscriptionStore ist der Teil des Stores, den der Notifier braucht.
+type SubscriptionStore interface {
+	ListSubscriptions(ctx context.Context, clusterID string) ([]store.Subscription, error)
+	MarkNotified(ctx context.Context, clusterID, deviceID, status string, at time.Time) error
+	SetLastNotified(ctx context.Context, clusterID, deviceID, status string) error
+	DeleteByToken(ctx context.Context, token string) error
+}
+
+// Config: Nullwerte bekommen die Vorgaben (20 min, 2 min, 5 min, time.Now,
+// slog.Default).
+type Config struct {
+	Store                               SubscriptionStore
+	Sender                              apns.Sender
+	Now                                 func() time.Time
+	ReplicaWindow, GreenDelay, Cooldown time.Duration
+	Log                                 *slog.Logger
+}
+
+type replica struct {
+	status, details string
+	at              time.Time
+}
+
+type cluster struct {
+	replicas   map[string]replica
+	eff        string    // zuletzt berechneter wirksamer Status
+	details    string    // Details dazu
+	greenSince time.Time // seit wann wirksam grün; Nullzeit, wenn nicht grün
+	dirty      bool      // neue Meldung oder Statuswechsel seit der letzten Auswertung
+	pending    bool      // offene Arbeit: Grün-Uhr, Sperrzeit, Wiederholung
+}
+
+// Notifier hält den Replika-Stand und verschickt Pushes.
+type Notifier struct {
+	cfg  Config
+	wake chan struct{}
+
+	mu        sync.Mutex // schützt clusters und configLog; nie während Store/APNs halten
+	clusters  map[string]*cluster
+	configLog time.Time // letzte Error-Zeile zu einem APNs-Einrichtungsfehler
+
+	evalMu sync.Mutex // eine Auswertung zur Zeit
+}
+
+// New legt einen Notifier an.
+func New(cfg Config) *Notifier {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.ReplicaWindow <= 0 {
+		cfg.ReplicaWindow = 20 * time.Minute
+	}
+	if cfg.GreenDelay <= 0 {
+		cfg.GreenDelay = 2 * time.Minute
+	}
+	if cfg.Cooldown <= 0 {
+		cfg.Cooldown = 5 * time.Minute
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	return &Notifier{cfg: cfg, wake: make(chan struct{}, 1), clusters: map[string]*cluster{}}
+}
+
+func rank(status string) int {
+	switch status {
+	case Red:
+		return 3
+	case Yellow:
+		return 2
+	case Green:
+		return 1
+	}
+	return 0
+}
+
+func short(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// Report merkt die Meldung einer Replika und weckt Run. Blockiert nie auf
+// Store oder APNs. Unbekannte Status werden ignoriert.
+func (n *Notifier) Report(clusterID, replicaID, status, details string) {
+	if rank(status) == 0 {
+		return
+	}
+	now := n.cfg.Now()
+	n.mu.Lock()
+	c := n.clusters[clusterID]
+	if c == nil {
+		c = &cluster{replicas: map[string]replica{}}
+		n.clusters[clusterID] = c
+	}
+	c.replicas[replicaID] = replica{status, details, now}
+	n.refresh(clusterID, c, now)
+	c.dirty = true
+	n.mu.Unlock()
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+}
+
+// refresh entfernt abgelaufene Replikas, berechnet den wirksamen Status und
+// führt die Grün-Uhr nach. Ohne lebende Replika wird der Cluster vergessen
+// (Rückgabe false). Aufruf nur mit n.mu.
+func (n *Notifier) refresh(id string, c *cluster, now time.Time) bool {
+	cutoff := now.Add(-n.cfg.ReplicaWindow)
+	var best replica
+	for r, st := range c.replicas {
+		if st.at.Before(cutoff) {
+			delete(c.replicas, r)
+			continue
+		}
+		if rank(st.status) > rank(best.status) ||
+			(rank(st.status) == rank(best.status) && st.at.After(best.at)) {
+			best = st
+		}
+	}
+	if len(c.replicas) == 0 {
+		delete(n.clusters, id)
+		return false
+	}
+	if best.status != c.eff {
+		c.dirty = true
+	}
+	c.eff, c.details = best.status, best.details
+	if c.eff == Green {
+		if c.greenSince.IsZero() {
+			c.greenSince = now
+		}
+	} else {
+		c.greenSince = time.Time{}
+	}
+	return true
+}
+
+type job struct {
+	id, eff, details string
+	greenSince       time.Time
+}
+
+// Tick wertet alle Cluster mit neuer Meldung, Statuswechsel oder offener
+// Arbeit aus.
+func (n *Notifier) Tick(ctx context.Context) { n.evaluate(ctx, false) }
+
+func (n *Notifier) evaluate(ctx context.Context, onlyDirty bool) {
+	n.evalMu.Lock()
+	defer n.evalMu.Unlock()
+	now := n.cfg.Now()
+
+	n.mu.Lock()
+	var jobs []job
+	for id, c := range n.clusters {
+		if !n.refresh(id, c, now) {
+			continue
+		}
+		if c.dirty || (!onlyDirty && c.pending) {
+			c.dirty = false
+			jobs = append(jobs, job{id, c.eff, c.details, c.greenSince})
+		}
+	}
+	n.mu.Unlock()
+
+	for _, j := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
+		pending := n.evaluateCluster(ctx, j, now)
+		n.mu.Lock()
+		if c := n.clusters[j.id]; c != nil {
+			c.pending = pending
+		}
+		n.mu.Unlock()
+	}
+}
+
+// evaluateCluster entscheidet je Anmeldung und liefert, ob noch Arbeit offen
+// ist (Grün-Uhr läuft, Sperrzeit, vorübergehender Fehler).
+func (n *Notifier) evaluateCluster(ctx context.Context, j job, now time.Time) bool {
+	log := n.cfg.Log.With("cluster", short(j.id))
+	pending := false
+	greenReady := false
+	if j.eff == Green {
+		greenReady = now.Sub(j.greenSince) >= n.cfg.GreenDelay
+		if !greenReady {
+			pending = true
+		}
+	}
+	subs, err := n.cfg.Store.ListSubscriptions(ctx, j.id)
+	if err != nil {
+		log.Warn("notify: list subscriptions failed", "err", err)
+		return true
+	}
+	for _, sub := range subs {
+		due, want := decide(j.eff, greenReady, sub)
+		if !due {
+			continue
+		}
+		if !want {
+			if err := n.cfg.Store.SetLastNotified(ctx, j.id, sub.DeviceID, j.eff); err != nil {
+				log.Warn("notify: record status failed", "err", err)
+			}
+			continue
+		}
+		if !sub.LastPushAt.IsZero() && now.Before(sub.LastPushAt.Add(n.cfg.Cooldown)) {
+			pending = true
+			continue
+		}
+		details := ""
+		if sub.Details {
+			details = j.details
+		}
+		err := n.cfg.Sender.Send(ctx, sub.Platform, sub.Token, apns.Payload(j.id, j.eff, details), j.id)
+		switch {
+		case err == nil:
+			n.mark(ctx, log, j.id, sub.DeviceID, j.eff, now)
+		case errors.Is(err, apns.ErrBadToken):
+			log.Info("notify: device token invalid, subscription removed")
+			if err := n.cfg.Store.DeleteByToken(ctx, sub.Token); err != nil {
+				log.Warn("notify: delete subscription failed", "err", err)
+			}
+		case errors.Is(err, apns.ErrRejected):
+			// Dauerhaft abgelehnt: vermerken, damit nicht jeder Tick erneut sendet.
+			log.Warn("notify: push rejected", "err", err)
+			n.mark(ctx, log, j.id, sub.DeviceID, j.eff, now)
+		case errors.Is(err, apns.ErrConfig):
+			// Einrichtung falsch: nicht als zugestellt vermerken, Betreiber
+			// per Error-Zeile (höchstens einmal je Minute) aufmerksam machen.
+			n.logConfigError(log, err, now)
+			pending = true
+		default: // ErrUnavailable und Unbekanntes (z. B. ctx beendet): später erneut
+			log.Warn("notify: push unavailable, will retry", "err", err)
+			pending = true
+		}
+	}
+	return pending
+}
+
+// logConfigError meldet einen APNs-Einrichtungsfehler als Error, höchstens
+// einmal je configLogEvery. err enthält nie Token oder JWT.
+func (n *Notifier) logConfigError(log *slog.Logger, err error, now time.Time) {
+	n.mu.Lock()
+	due := n.configLog.IsZero() || now.Sub(n.configLog) >= configLogEvery
+	if due {
+		n.configLog = now
+	}
+	n.mu.Unlock()
+	if due {
+		log.Error("notify: APNs configuration rejected by Apple, pushes are retried", "err", err)
+	}
+}
+
+func (n *Notifier) mark(ctx context.Context, log *slog.Logger, clusterID, deviceID, status string, now time.Time) {
+	if err := n.cfg.Store.MarkNotified(ctx, clusterID, deviceID, status, now); err != nil {
+		log.Warn("notify: mark notified failed", "err", err)
+	}
+}
+
+// decide: due = dem Gerät ist ein neuer Status zu melden; want = per Push
+// (sonst nur still vermerken). LastNotified umfasst auch still vermerkte
+// Stände, LastPushed nur gepushte.
+func decide(eff string, greenReady bool, sub store.Subscription) (due, want bool) {
+	last := sub.LastNotified
+	switch eff {
+	case Red:
+		return last != Red, sub.Red
+	case Yellow:
+		return last != Yellow, sub.Yellow
+	case Green:
+		// Grün nur, wenn Rot oder Gelb vorher tatsächlich gepusht wurde;
+		// sonst still vermerken.
+		pushed := sub.LastPushed == Red || sub.LastPushed == Yellow
+		return greenReady && (last == Red || last == Yellow), sub.Green && pushed
+	}
+	return false, false
+}
+
+// Run wertet nach jeder Meldung die betroffenen Cluster aus und ruft alle
+// TickInterval Tick; endet mit ctx.
+func (n *Notifier) Run(ctx context.Context) {
+	t := time.NewTicker(TickInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-n.wake:
+			n.evaluate(ctx, true)
+		case <-t.C:
+			n.Tick(ctx)
+		}
+	}
+}
+
+// Wake markiert einen im Speicher bekannten Cluster zur Auswertung und weckt
+// Run (etwa nach einer neuen Anmeldung). Unbekannte Cluster: nichts.
+func (n *Notifier) Wake(clusterID string) {
+	n.mu.Lock()
+	c := n.clusters[clusterID]
+	if c != nil {
+		c.dirty = true
+	}
+	n.mu.Unlock()
+	if c == nil {
+		return
+	}
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+}

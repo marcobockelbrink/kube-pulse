@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"testing"
@@ -11,19 +12,26 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/version"
 )
 
 func startTestServer(t *testing.T, store *pulse.Store) kubepulsev1.PulseServiceClient {
 	t.Helper()
+	return startTestServerPush(t, store, nil)
+}
+
+func startTestServerPush(t *testing.T, store *pulse.Store, push *PushInfo) kubepulsev1.PulseServiceClient {
+	t.Helper()
 	lis := bufconn.Listen(1024 * 1024)
 	grpcServer := grpc.NewServer()
-	kubepulsev1.RegisterPulseServiceServer(grpcServer, New(store, 50*time.Millisecond))
+	kubepulsev1.RegisterPulseServiceServer(grpcServer, New(store, 50*time.Millisecond, push))
 	go func() { _ = grpcServer.Serve(lis) }()
 	t.Cleanup(grpcServer.Stop)
 
@@ -109,7 +117,7 @@ func TestWatchPulseSendsCurrentPulseImmediately(t *testing.T) {
 
 	lis := bufconn.Listen(1024 * 1024)
 	grpcServer := grpc.NewServer()
-	kubepulsev1.RegisterPulseServiceServer(grpcServer, New(store, time.Minute))
+	kubepulsev1.RegisterPulseServiceServer(grpcServer, New(store, time.Minute, nil))
 	go func() { _ = grpcServer.Serve(lis) }()
 	t.Cleanup(grpcServer.Stop)
 	conn, err := grpc.NewClient("passthrough://bufnet",
@@ -145,7 +153,7 @@ func TestGetPulseCarriesStatus(t *testing.T) {
 		CrashingPods:  []pulse.CrashingPod{{Namespace: "prod", Name: "api-0", Restarts: 14, Since: since}, {Namespace: "a", Name: "b"}},
 		NotReadyNodes: []pulse.NotReadyNode{{Name: "n1", Reason: "KubeletNotReady"}},
 	})
-	srv := New(store, 30*time.Second)
+	srv := New(store, 30*time.Second, nil)
 	got, err := srv.GetPulse(context.Background(), &kubepulsev1.GetPulseRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -298,6 +306,56 @@ func TestEventProtoFieldNumbersStable(t *testing.T) {
 			if f := fields.ByName(protoreflect.Name(name)); f == nil || int(f.Number()) != num {
 				t.Errorf("%s.%s: want number %d, got %v", msg.ProtoReflect().Descriptor().Name(), name, num, f)
 			}
+		}
+	}
+}
+
+// testPushInfo builds a PushInfo from a fixed push key, the way the agent will.
+func testPushInfo(t *testing.T) *PushInfo {
+	t.Helper()
+	pk, err := pushproto.ParsePushKey("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := pushproto.Derive(pk)
+	return &PushInfo{
+		RelayURL:  "https://relay.example.test",
+		ClusterID: pushproto.ClusterID(keys.Report, keys.Subscribe),
+		Keys:      keys,
+	}
+}
+
+// Verhalten: Ohne Push (nil) meldet GetPushConfig "Voraussetzung nicht
+// erfüllt", damit die App den Schalter ausblendet.
+func TestGetPushConfigDisabled(t *testing.T) {
+	client := startTestServerPush(t, &pulse.Store{}, nil)
+	_, err := client.GetPushConfig(context.Background(), &kubepulsev1.GetPushConfigRequest{})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("want FailedPrecondition, got %v", err)
+	}
+}
+
+// Verhalten: Die Antwort nennt Relay, Cluster-ID sowie Subscribe- und
+// Detail-Schlüssel, aber nirgends den Report-Schlüssel oder den push_key.
+func TestGetPushConfigNeverLeaksReportKey(t *testing.T) {
+	push := testPushInfo(t)
+	client := startTestServerPush(t, &pulse.Store{}, push)
+	resp, err := client.GetPushConfig(context.Background(), &kubepulsev1.GetPushConfigRequest{})
+	if err != nil {
+		t.Fatalf("GetPushConfig: %v", err)
+	}
+	if resp.GetRelayUrl() != push.RelayURL || resp.GetClusterId() != push.ClusterID ||
+		!bytes.Equal(resp.GetSubscribeKey(), push.Keys.Subscribe[:]) || !bytes.Equal(resp.GetDetailKey(), push.Keys.Detail[:]) {
+		t.Errorf("unexpected response: %+v", resp)
+	}
+	pk, _ := pushproto.ParsePushKey("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+	wire, err := proto.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, secret := range map[string][]byte{"report_key": push.Keys.Report[:], "push_key": pk[:]} {
+		if bytes.Contains(wire, secret) {
+			t.Errorf("response contains the %s bytes", name)
 		}
 	}
 }

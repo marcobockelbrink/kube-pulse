@@ -126,3 +126,38 @@ func TestCLIDeleteRemovesExport(t *testing.T) {
 		t.Fatal("export dir survived delete")
 	}
 }
+
+func TestPartialAPNsConfigRefusesStart(t *testing.T) {
+	for _, k := range []string{"RELAY_APNS_KEY_FILE", "RELAY_APNS_KEY_ID", "RELAY_APNS_TEAM_ID", "RELAY_APNS_TOPIC"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("RELAY_APNS_KEY_FILE", "/secret/AuthKey-geheim.p8")
+	t.Setenv("RELAY_APNS_KEY_ID", "KEYID-GEHEIM")
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"serve", "--data", t.TempDir(), "--listen", "127.0.0.1:0"}, &out, &errb); rc != 1 {
+		t.Fatalf("rc=%d stderr=%s", rc, errb.String())
+	}
+	s := errb.String()
+	if !strings.HasPrefix(s, "kube-pulse-relay:") || !strings.Contains(s, "RELAY_APNS_TEAM_ID") || !strings.Contains(s, "RELAY_APNS_TOPIC") {
+		t.Fatalf("stderr %q", s)
+	}
+	if strings.Contains(s, "RELAY_APNS_KEY_ID") || strings.Contains(s, "geheim") || strings.Contains(s, "GEHEIM") {
+		t.Fatalf("stderr names set variables or values: %q", s)
+	}
+}
+
+func TestAPNsConfigWithBadKeyRefusesStart(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "key.p8")
+	_ = os.WriteFile(key, []byte("not a key"), 0o600)
+	t.Setenv("RELAY_APNS_KEY_FILE", key)
+	t.Setenv("RELAY_APNS_KEY_ID", "K")
+	t.Setenv("RELAY_APNS_TEAM_ID", "T")
+	t.Setenv("RELAY_APNS_TOPIC", "io.example")
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"serve", "--data", t.TempDir(), "--listen", "127.0.0.1:0"}, &out, &errb); rc != 1 {
+		t.Fatalf("rc=%d stderr=%s", rc, errb.String())
+	}
+	if !strings.HasPrefix(errb.String(), "kube-pulse-relay:") {
+		t.Fatalf("stderr %q", errb.String())
+	}
+}

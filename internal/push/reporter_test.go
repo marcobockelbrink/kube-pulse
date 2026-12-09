@@ -1,0 +1,396 @@
+package push
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
+)
+
+type got struct {
+	method, path string
+	header       http.Header
+	body         []byte
+	report       pushproto.StatusReport
+}
+
+type relay struct {
+	srv  *httptest.Server
+	reqs chan got
+	mu   sync.Mutex
+	h    func(n int, w http.ResponseWriter, g got) // n = 1-based request number
+	n    int
+}
+
+func newRelay(t *testing.T, h func(n int, w http.ResponseWriter, g got)) *relay {
+	t.Helper()
+	r := &relay{reqs: make(chan got, 100), h: h}
+	r.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		b, _ := io.ReadAll(req.Body)
+		g := got{method: req.Method, path: req.URL.EscapedPath(), header: req.Header.Clone(), body: b}
+		_ = json.Unmarshal(b, &g.report)
+		r.mu.Lock()
+		r.n++
+		n := r.n
+		r.mu.Unlock()
+		if r.h != nil {
+			r.h(n, w, g)
+		} else {
+			w.WriteHeader(http.StatusNoContent)
+		}
+		r.reqs <- g
+	}))
+	t.Cleanup(r.srv.Close)
+	return r
+}
+
+func (r *relay) next(t *testing.T) got {
+	t.Helper()
+	select {
+	case g := <-r.reqs:
+		return g
+	case <-time.After(3 * time.Second):
+		t.Fatal("no request arrived")
+		return got{}
+	}
+}
+
+func (r *relay) none(t *testing.T, d time.Duration) {
+	t.Helper()
+	select {
+	case g := <-r.reqs:
+		t.Fatalf("unexpected request: %s", g.body)
+	case <-time.After(d):
+	}
+}
+
+var testKeys = func() pushproto.Keys {
+	k, err := pushproto.ParsePushKey(strings.Repeat("ab", 32))
+	if err != nil {
+		panic(err)
+	}
+	return pushproto.Derive(k)
+}()
+
+func startReporter(t *testing.T, r *relay, mod func(c *ReporterConfig)) (*Reporter, string) {
+	t.Helper()
+	id := pushproto.ClusterID(testKeys.Report, testKeys.Subscribe)
+	cfg := ReporterConfig{
+		RelayURL:   r.srv.URL,
+		ClusterID:  id,
+		Keys:       testKeys,
+		Replica:    Replica("pod-0"),
+		Client:     r.srv.Client(),
+		Now:        func() time.Time { return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) },
+		Heartbeat:  time.Hour,
+		MinBackoff: 5 * time.Millisecond,
+		MaxBackoff: 20 * time.Millisecond,
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	if mod != nil {
+		mod(&cfg)
+	}
+	rep := NewReporter(cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { rep.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return rep, id
+}
+
+func pl(s pulse.Status) pulse.Pulse { return pulse.Pulse{Status: s} }
+
+// Verhalten: Nur ein Statuswechsel löst eine Meldung aus.
+func TestReporterSendsOnChangeOnly(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(pl(pulse.StatusGreen))
+	if g := r.next(t); g.report.Status != "green" {
+		t.Fatalf("first = %q", g.report.Status)
+	}
+	rep.Observe(pl(pulse.StatusGreen))
+	r.none(t, 100*time.Millisecond)
+	rep.Observe(pl(pulse.StatusRed))
+	if g := r.next(t); g.report.Status != "red" {
+		t.Fatalf("second = %q", g.report.Status)
+	}
+	r.none(t, 100*time.Millisecond)
+}
+
+// Verhalten: Ohne Wechsel kommt nach dem Herzschlag-Intervall eine erneute Meldung.
+func TestReporterHeartbeat(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) { c.Heartbeat = 30 * time.Millisecond })
+	rep.Observe(pl(pulse.StatusYellow))
+	r.next(t)
+	g := r.next(t)
+	if g.report.Status != "yellow" {
+		t.Fatalf("heartbeat status = %q", g.report.Status)
+	}
+}
+
+// Verhalten: Kennt der Relay den Cluster nicht, wird dieselbe Meldung genau
+// einmal sofort mit den Schlüsseln wiederholt.
+func TestReporterRetriesWithKeysOnUnknownCluster(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if g.report.Keys == nil {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"unknown_cluster"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(pl(pulse.StatusRed))
+	first := r.next(t)
+	second := r.next(t)
+	if first.report.Keys != nil || second.report.Keys == nil {
+		t.Fatalf("keys: first=%v second=%v", first.report.Keys, second.report.Keys)
+	}
+	if second.report.Keys.Report != base64.StdEncoding.EncodeToString(testKeys.Report[:]) ||
+		second.report.Keys.Subscribe != base64.StdEncoding.EncodeToString(testKeys.Subscribe[:]) {
+		t.Fatal("keys do not match derived keys")
+	}
+	if first.report.Status != second.report.Status || first.report.Time != second.report.Time || first.report.Replica != second.report.Replica {
+		t.Fatal("retry must be the same report")
+	}
+	r.none(t, 100*time.Millisecond)
+}
+
+// Verhalten: Fällt der Relay aus, wird nach Wartezeit nur der neueste Stand gesendet.
+func TestReporterBackoffSendsLatestOnly(t *testing.T) {
+	var down atomic.Bool
+	down.Store(true)
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if down.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.MinBackoff, c.MaxBackoff = 80*time.Millisecond, 80*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusYellow))
+	r.next(t) // fails
+	rep.Observe(pl(pulse.StatusRed))
+	rep.Observe(pl(pulse.StatusGreen))
+	rep.Observe(pl(pulse.StatusRed))
+	down.Store(false)
+	g := r.next(t)
+	if g.report.Status != "red" {
+		t.Fatalf("after outage got %q, want latest (red)", g.report.Status)
+	}
+	r.none(t, 200*time.Millisecond)
+}
+
+// Verhalten: Ein fehlgeschlagener Herzschlag bleibt offen, auch wenn danach ein
+// Puls mit gleichem Status eintrifft; sobald der Relay wieder da ist, kommt
+// die Meldung vor dem nächsten Herzschlag.
+func TestReporterFailedHeartbeatStaysPending(t *testing.T) {
+	var down atomic.Bool
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if down.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.Heartbeat = 400 * time.Millisecond
+		c.MinBackoff, c.MaxBackoff = 100*time.Millisecond, 100*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusRed))
+	r.next(t) // ok
+	down.Store(true)
+	r.next(t) // heartbeat, fails
+	rep.Observe(pl(pulse.StatusRed))
+	down.Store(false)
+	start := time.Now()
+	g := r.next(t)
+	if g.report.Status != "red" || time.Since(start) > 300*time.Millisecond {
+		t.Fatalf("pending heartbeat not retried in time (status %q, after %s)", g.report.Status, time.Since(start))
+	}
+}
+
+// Verhalten: Die Wartezeit verdoppelt sich bis zum Höchstwert.
+func TestReporterBackoffDoubles(t *testing.T) {
+	var mu sync.Mutex
+	var times []time.Time
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		mu.Lock()
+		times = append(times, time.Now())
+		mu.Unlock()
+		w.WriteHeader(http.StatusTooManyRequests) // 429 counts as failure
+	})
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.MinBackoff, c.MaxBackoff = 40*time.Millisecond, 80*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusRed))
+	for i := 0; i < 4; i++ {
+		r.next(t)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	gaps := []time.Duration{times[1].Sub(times[0]), times[2].Sub(times[1]), times[3].Sub(times[2])}
+	if gaps[0] < 35*time.Millisecond || gaps[1] < 75*time.Millisecond || gaps[2] < 75*time.Millisecond || gaps[2] > 250*time.Millisecond {
+		t.Fatalf("gaps = %v", gaps)
+	}
+}
+
+// Verhalten: Observe blockiert nie, auch wenn niemand Run ausführt.
+func TestObserveNeverBlocks(t *testing.T) {
+	rep := NewReporter(ReporterConfig{ClusterID: "x", Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 1000; i++ {
+			rep.Observe(pl(pulse.StatusRed))
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Observe blocked")
+	}
+}
+
+// Verhalten: Die Unterschrift stimmt über Methode, Pfad und genau den gesendeten Body.
+func TestReporterSignatureVerifies(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, id := startReporter(t, r, nil)
+	rep.Observe(pl(pulse.StatusRed))
+	g := r.next(t)
+	if g.method != http.MethodPost || g.path != "/v1/clusters/"+id+"/status" {
+		t.Fatalf("%s %s", g.method, g.path)
+	}
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	err := pushproto.Verify(testKeys.Report[:], g.method, g.path, g.header.Get(pushproto.HeaderTimestamp), g.header.Get(pushproto.HeaderSignature), g.body, now)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if g.header.Get("Content-Type") != "application/json" {
+		t.Fatalf("content-type %q", g.header.Get("Content-Type"))
+	}
+	if g.report.Replica != Replica("pod-0") || len(g.report.Replica) != 16 {
+		t.Fatalf("replica %q", g.report.Replica)
+	}
+	if _, err := time.Parse(time.RFC3339, g.report.Time); err != nil {
+		t.Fatalf("time: %v", err)
+	}
+}
+
+// Verhalten: Namen stehen nie im Klartext im Body; mit dem Detail-Schlüssel
+// lassen sie sich öffnen. Bei Grün gibt es keine Details.
+func TestReporterDetailsEncrypted(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, id := startReporter(t, r, nil)
+	rep.Observe(pulse.Pulse{
+		Status:        pulse.StatusRed,
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "secret-node-1"}, {Name: "secret-node-2"}},
+		CrashingPods:  []pulse.CrashingPod{{Namespace: "prod", Name: "billing-0"}},
+		PodsCrashing:  7,
+	})
+	g := r.next(t)
+	for _, s := range []string{"secret-node", "billing", "prod"} {
+		if bytes.Contains(g.body, []byte(s)) {
+			t.Fatalf("body leaks %q", s)
+		}
+	}
+	d, err := pushproto.OpenDetails(testKeys.Detail, id, g.report.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.NodesNotReady != 2 || d.PodsCrashing != 7 || len(d.Names) != 3 || d.Names[0] != "secret-node-1" || d.Names[2] != "prod/billing-0" {
+		t.Fatalf("details = %+v", d)
+	}
+	rep.Observe(pl(pulse.StatusGreen))
+	if g := r.next(t); g.report.Details != "" {
+		t.Fatal("green must not carry details")
+	}
+}
+
+// Verhalten: Unbekannter Status wird nicht gemeldet.
+func TestReporterSkipsUnknownStatus(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(pl(0))
+	r.none(t, 100*time.Millisecond)
+}
+
+// Verhalten: Umleitungen werden nicht verfolgt (Unterschrift gilt nur für diesen Pfad).
+func TestReporterDoesNotFollowRedirects(t *testing.T) {
+	var hits atomic.Int32
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		hits.Add(1)
+		w.Header().Set("Location", "/elsewhere")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	})
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) { c.MinBackoff, c.MaxBackoff = time.Hour, time.Hour })
+	rep.Observe(pl(pulse.StatusRed))
+	r.next(t)
+	r.none(t, 100*time.Millisecond)
+	if hits.Load() != 1 {
+		t.Fatalf("hits = %d", hits.Load())
+	}
+}
+
+// Verhalten: Der Pod-Name wird zur 16-stelligen Replika-Kennung gehasht.
+func TestReplica(t *testing.T) {
+	a, b := Replica("kube-pulse-0"), Replica("kube-pulse-1")
+	if len(a) != 16 || a == b || a != Replica("kube-pulse-0") {
+		t.Fatalf("%q %q", a, b)
+	}
+}
+
+// Verhalten: Fehler werden nur beim Wechsel von ok zu gestört geloggt, ohne URL.
+func TestReporterLogsTransitionsOnly(t *testing.T) {
+	var down atomic.Bool
+	down.Store(true)
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if down.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	var buf syncBuf
+	rep, id := startReporter(t, r, func(c *ReporterConfig) {
+		c.Log = slog.New(slog.NewTextHandler(&buf, nil))
+		c.MinBackoff, c.MaxBackoff = 5*time.Millisecond, 5*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusRed))
+	for i := 0; i < 4; i++ {
+		r.next(t)
+	}
+	down.Store(false)
+	r.next(t)
+	time.Sleep(50 * time.Millisecond) // let the recovery log line land
+	out := buf.String()
+	if strings.Count(out, "level=WARN") != 1 || strings.Count(out, "level=INFO") != 1 {
+		t.Fatalf("want one WARN and one INFO, got:\n%s", out)
+	}
+	if strings.Contains(out, r.srv.URL) || strings.Contains(out, id) {
+		t.Fatalf("log leaks url or full cluster id:\n%s", out)
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }

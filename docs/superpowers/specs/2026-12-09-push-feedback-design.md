@@ -219,8 +219,13 @@ Prüfungen in dieser Reihenfolge, Abbruch beim ersten Fehler:
 
 ### Schlüssel und Kopplung (Agent bleibt rein lesend und zustandslos)
 
-- Das Helm-Chart legt pro Installation ein Secret mit `push_key` an
-  (zufällig, 256 bit). Beim Upgrade bleibt es erhalten.
+- Das Secret mit `push_key` legt der Betreiber an (Entscheidung Marco,
+  09.12.2026), nicht das Chart: Ein vom Chart erzeugter Zufallswert bliebe
+  bei Argo CD, Flux und `helm template` nicht stabil, und das Chart legt
+  grundsätzlich keine Secrets an (`TestNoSecretsRendered`). `push.enabled=true`
+  verlangt `push.secretName`. Anlegen mit
+  `kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)`
+  (64 Hex-Zeichen, 256 bit).
 - Aus `push_key` leitet der Agent per HKDF drei Schlüssel ab:
   `report_key` (Statusmeldungen unterschreiben), `subscribe_key`
   (Geräte-Anmeldungen unterschreiben), `detail_key` (Details verschlüsseln).
@@ -228,8 +233,7 @@ Prüfungen in dieser Reihenfolge, Abbruch beim ersten Fehler:
   hex. Die ID prüft sich selbst: Der Server nimmt beim ersten Kontakt
   `report_key` und `subscribe_key` an und kontrolliert, dass sie zur ID
   passen. Niemand kann eine fremde ID mit eigenen Schlüsseln belegen.
-  `detail_key` und `push_key` erreichen den Server nie. Alternativ gibt der Betreiber ein eigenes
-  Secret an (`push.secretName`), wie heute bei TLS.
+  `detail_key` und `push_key` erreichen den Server nie.
 - Push ist im Chart **standardmäßig aus** (`push.enabled: false`,
   Entscheidung Marco): Der Betreiber schaltet es bei Bedarf bewusst ein,
   damit ein sonst nur lesendes Werkzeug nicht ungefragt nach außen
@@ -314,10 +318,12 @@ Prüfungen in dieser Reihenfolge, Abbruch beim ersten Fehler:
 ### APNs-Zugang
 
 - Token-basiert (.p8-Schlüssel) über HTTP/2 an Apple; Schlüssel nur auf dem
-  Server als Datei/Secret, nie im Repo. Sandbox und Produktion getrennt
-  (TestFlight und App Store = Produktion, Xcode-Debug = Sandbox). Die App
-  schickt bei der Anmeldung `environment` mit; der Server wählt danach den
-  Apple-Endpunkt.
+  Server als Datei/Secret, nie im Repo.
+- Nur Production-APNs (Entscheidung Marco, 09.12.2026): Der APNs-Schlüssel
+  ist auf das Topic `io.github.marcobockelbrink.kubepulse` und die
+  Production-Umgebung beschränkt. Der Relay nimmt nur
+  `environment: "production"` an. Push wird mit TestFlight-Builds getestet;
+  Xcode-Debug-Builds bekommen keine Pushes.
 - Den .p8-Schlüssel legt Marco im Apple-Developer-Konto an. Bis dahin und in
   allen Tests stellt ein Fake-`Sender` zu; Ende-zu-Ende-Prüfung erst mit
   echtem Schlüssel auf dem Server.

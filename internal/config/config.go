@@ -4,8 +4,10 @@ package config
 import (
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/labels"
@@ -50,6 +52,12 @@ type Config struct {
 	// PeerSelector is the label selector of the sibling replicas in
 	// PodNamespace; empty disables the sibling lookup.
 	PeerSelector string
+
+	// PushKeyFile is the file with the 64-hex-character push key; together
+	// with RelayURL it switches push notifications on. Both empty = push off.
+	PushKeyFile string
+	// RelayURL is the https:// base URL of the push relay.
+	RelayURL string
 }
 
 // Load parses flags and environment variables into a Config.
@@ -87,6 +95,8 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.OIDCCA, "oidc-ca", "", "PEM bundle trusted for OIDC issuers (empty = system CAs)")
 	fs.StringVar(&cfg.OIDCConfig, "oidc-config", "/etc/kube-pulse/oidc/issuers.yaml", "YAML file with the trusted OIDC issuers")
 	fs.StringVar(&cfg.PeerSelector, "peer-selector", "", "label selector of the sibling replicas in the pod namespace (empty = no sibling lookup)")
+	fs.StringVar(&cfg.PushKeyFile, "push-key-file", "", "file with the push key (64 hex characters); empty = push off")
+	fs.StringVar(&cfg.RelayURL, "relay-url", "", "https:// base URL of the push relay; empty = push off")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -110,6 +120,8 @@ func applyEnv(cfg *Config) error {
 		"KUBE_PULSE_OIDC_CA":        &cfg.OIDCCA,
 		"KUBE_PULSE_PEER_SELECTOR":  &cfg.PeerSelector,
 		"POD_NAMESPACE":             &cfg.PodNamespace,
+		"KUBE_PULSE_PUSH_KEY_FILE":  &cfg.PushKeyFile,
+		"KUBE_PULSE_RELAY_URL":      &cfg.RelayURL,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v
@@ -154,6 +166,16 @@ func validate(cfg Config) error {
 	}
 	if _, err := labels.Parse(cfg.PeerSelector); err != nil {
 		return fmt.Errorf("peer-selector: %w", err)
+	}
+	if (cfg.PushKeyFile == "") != (cfg.RelayURL == "") {
+		return fmt.Errorf("push-key-file and relay-url must be set together")
+	}
+	if cfg.RelayURL != "" {
+		if u, err := url.Parse(cfg.RelayURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("relay-url must be an https:// URL")
+		} else if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(cfg.RelayURL, "#") {
+			return fmt.Errorf("relay-url must be an https:// URL without credentials, query or fragment")
+		}
 	}
 	return nil
 }

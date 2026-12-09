@@ -45,7 +45,7 @@ flowchart LR
 | **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Vertrag** | Protobuf ist die einzige Schnittstelle: `PulseService` und `EnrollService`. Jede App erzeugt ihren Client-Code daraus. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm-Chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole. Erzeugt keine Schlüssel. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
-| **Relay** (Go, optional) | Eigener kleiner Dienst außerhalb der Cluster: nimmt Feedback aus der App an (SQLite), später auch Push. Für Überwachung, Anmeldung und Verlauf nie nötig; ohne Internet läuft alles ohne ihn. | `cmd/relay/`, `internal/relay/`, [relay.md](relay.md) |
+| **Relay** (Go, optional) | Eigener kleiner Dienst außerhalb der Cluster: nimmt Feedback aus der App an (SQLite) und reicht Push-Benachrichtigungen über APNs weiter. Für Überwachung, Anmeldung und Verlauf nie nötig; ohne Internet läuft alles ohne ihn. | `cmd/relay/`, `internal/relay/`, [relay.md](relay.md) |
 
 Regeln, die Go und App gleich auslegen müssen, haben geteilte Testfälle statt geteilten
 Code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004](adr/004-native-apps.md)).
@@ -126,6 +126,45 @@ Offene Streams werden alle 5 Minuten neu geprüft und enden mit dem Token, spät
 Er enthält Name, Puls- und Enroll-Adresse, Issuer, Client-ID und die öffentliche Server-CA,
 keine Geheimnisse; höchstens 4096 Bytes. Die App zeigt vor dem Speichern alle Werte und
 den SHA-256-Fingerabdruck der Server-CA ([app-ios.md](app-ios.md)).
+
+### Push
+
+Optional, im Chart standardmäßig aus (`push.enabled: false`); ohne Push baut der Agent keine
+Verbindung nach außen auf ([deploy/helm/kube-pulse/README.md](../deploy/helm/kube-pulse/README.md#push)).
+
+```text
+Agent ──(1) Statusmeldung──▶ Relay ──(3) Push──▶ APNs ──▶ iPhone
+                               ▲                          │
+                               └──(2) Anmeldung ──────────┘
+App ──GetPushConfig (gRPC, mTLS)──▶ Agent
+```
+
+- **Schlüssel.** Der Betreiber legt im Cluster ein Secret mit `push_key` (32 Byte) an. Daraus
+  leiten Agent und App per HKDF `report_key`, `subscribe_key` und `detail_key` ab;
+  `cluster_id` = erste 16 Byte von SHA-256(`report_key` ‖ `subscribe_key`)
+  (`internal/pushproto`). Die App holt über `GetPushConfig` nur `relay_url`, `cluster_id`,
+  `subscribe_key` und `detail_key` – nie `push_key` oder `report_key`.
+- **(1) Statusmeldung.** Der Agent meldet bei jedem Farbwechsel sofort, sonst alle 15 min
+  `green|yellow|red`, eine Replika-Kennung (Hash des Pod-Namens) und optional mit `detail_key`
+  verschlüsselte Details (AES-256-GCM: Zahl nicht bereiter Nodes, abstürzender Pods, höchstens
+  drei Namen). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
+  und `subscribe_key` mit; der Relay prüft, dass sie die `cluster_id` ergeben.
+- **(2) Anmeldung.** Die App meldet je Cluster das Push-Token des Geräts, eine zufällige
+  `device_id` und die Schalter (rot/gelb/grün/Details) an, unterschrieben mit `subscribe_key`.
+- **(3) Entscheidung und Push.** Der Relay nimmt den schlechtesten Status aller Replikas der
+  letzten 20 min; Rot/Gelb sofort, „wieder grün“ nach 2 min durchgehend Grün, höchstens ein
+  Push je Gerät und Cluster alle 5 min. Die Nutzlast enthält `cluster_id`, Status und – wenn
+  eingeschaltet – den verschlüsselten Detail-Blob; die Notification Service Extension der
+  App setzt Clustername und Details erst auf dem iPhone ein.
+- **Was der Relay sieht:** `cluster_id`, `report_key`, `subscribe_key`, Status, Replika-
+  Kennung, Zeitpunkte, Push-Tokens, `device_id`, Schalter und die IP-Adressen der Anfragen
+  (nur im Speicher für Grenzen). **Nicht:** Clusternamen, Adressen, Pod- oder Node-Namen
+  (nur verschlüsselt), `push_key`, `detail_key`, Personen oder Tokens der Anmeldung.
+- Wer `subscribe_key` kennt (jede Person mit `GetPushConfig`-Recht), kann Geräte an- und
+  abmelden, aber keinen Status fälschen; das braucht `report_key`, der den Cluster nie
+  verlässt.
+
+Endpunkte, Grenzen und Betrieb: [relay.md](relay.md#push).
 
 ### Vertrauensgrenzen und Schlüssel
 
@@ -259,7 +298,7 @@ Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md); App: [app
 | **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Contract** | Protobuf is the only interface: `PulseService` and `EnrollService`. Each app generates its client code from it. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole. Never creates keys. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
-| **Relay** (Go, optional) | Small separate service outside the clusters: accepts feedback from the app (SQLite), later also push. Never needed for monitoring, sign-in or history; without internet everything works without it. | `cmd/relay/`, `internal/relay/`, [relay.md](relay.md#english) |
+| **Relay** (Go, optional) | Small separate service outside the clusters: accepts feedback from the app (SQLite) and forwards push notifications through APNs. Never needed for monitoring, sign-in or history; without internet everything works without it. | `cmd/relay/`, `internal/relay/`, [relay.md](relay.md#english) |
 
 Rules Go and the apps must interpret identically have shared test vectors instead of shared
 code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004](adr/004-native-apps.md)).
@@ -336,6 +375,45 @@ most ([security-grpc.md](security-grpc.md)).
 It holds the name, pulse and enroll addresses, issuer, client ID and the public server CA, no
 secrets; at most 4096 bytes. Before saving anything the app shows all values and the SHA-256
 fingerprint of the server CA ([app-ios.md](app-ios.md#english)).
+
+### Push
+
+Optional and off by default in the chart (`push.enabled: false`); without push the agent
+opens no outbound connection ([deploy/helm/kube-pulse/README.md](../deploy/helm/kube-pulse/README.md#push)).
+
+```text
+Agent ──(1) status report──▶ Relay ──(3) push──▶ APNs ──▶ iPhone
+                               ▲                          │
+                               └──(2) subscription ───────┘
+App ──GetPushConfig (gRPC, mTLS)──▶ Agent
+```
+
+- **Keys.** The operator creates a Secret with `push_key` (32 bytes) in the cluster. Agent
+  and app derive `report_key`, `subscribe_key` and `detail_key` from it with HKDF;
+  `cluster_id` = first 16 bytes of SHA-256(`report_key` ‖ `subscribe_key`)
+  (`internal/pushproto`). Through `GetPushConfig` the app only gets `relay_url`,
+  `cluster_id`, `subscribe_key` and `detail_key` – never `push_key` or `report_key`.
+- **(1) Status report.** On every color change right away, otherwise every 15 min, the agent
+  reports `green|yellow|red`, a replica tag (hash of the pod name) and optional details
+  encrypted with `detail_key` (AES-256-GCM: number of nodes not ready, crashing pods, at most
+  three names). Signed with `report_key`. On first contact it also sends `report_key` and
+  `subscribe_key`; the relay checks that they yield the `cluster_id`.
+- **(2) Subscription.** Per cluster the app registers the device's push token, a random
+  `device_id` and the switches (red/yellow/green/details), signed with `subscribe_key`.
+- **(3) Decision and push.** The relay takes the worst status of all replicas from the last
+  20 min; red/yellow right away, "green again" after 2 min of continuous green, at most one
+  push per device and cluster every 5 min. The payload carries `cluster_id`, the status and –
+  if enabled – the encrypted details blob; the app's Notification Service Extension fills in
+  the cluster name and details only on the iPhone.
+- **What the relay sees:** `cluster_id`, `report_key`, `subscribe_key`, status, replica tag,
+  timestamps, push tokens, `device_id`, switches and request IP addresses (memory only, for
+  limits). **Not:** cluster names, addresses, pod or node names (encrypted only), `push_key`,
+  `detail_key`, people or sign-in tokens.
+- Anyone who knows `subscribe_key` (every person allowed to call `GetPushConfig`) can add and
+  remove devices but cannot fake a status; that needs `report_key`, which never leaves the
+  cluster.
+
+Endpoints, limits and operation: [relay.md](relay.md#push-1).
 
 ### Trust boundaries and keys
 

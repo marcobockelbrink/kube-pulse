@@ -18,6 +18,26 @@ service PulseService {
   // ListEvents returns the traffic-light changes this replica has seen
   // (in memory only, at most 200 entries and 7 days), newest first.
   rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+
+  // GetPushConfig returns what an app needs to register for push
+  // notifications at the relay. FAILED_PRECONDITION if the agent has push
+  // switched off; UNIMPLEMENTED from agents older than 0.5.
+  rpc GetPushConfig(GetPushConfigRequest) returns (PushConfig);
+}
+
+message GetPushConfigRequest {}
+
+// PushConfig carries the keys an app may hold. The report key and the
+// push key never leave the agent.
+message PushConfig {
+  // Base URL of the relay (https).
+  string relay_url = 1;
+  // Hex of the first 16 bytes of SHA-256(report_key || subscribe_key).
+  string cluster_id = 2;
+  // 32 bytes; signs subscription requests.
+  bytes subscribe_key = 3;
+  // 32 bytes; decrypts the details in a push.
+  bytes detail_key = 4;
 }
 
 message GetPulseRequest {}
