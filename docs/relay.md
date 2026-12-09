@@ -42,7 +42,11 @@ Clusternamen und kann die Details nicht lesen.
 - **Anmeldung:** `platform` = `ios`, `token` Hex (64–200 Zeichen), `environment` nur
   `production` (TestFlight und App Store; sonst `400 unsupported_environment`), Schalter
   `red`, `yellow`, `green`, `details`. Nach einer Anmeldung bei einem schon roten Cluster geht
-  der Push sofort raus, ohne auf die nächste Meldung zu warten.
+  der Push sofort raus, ohne auf die nächste Meldung zu warten – sofern der Relay seit seinem
+  Start schon eine Meldung dieses Clusters bekommen hat (der Replika-Stand liegt nur im
+  Speicher). Sonst kommt der Push mit dem nächsten Herzschlag des Agents (spätestens 15 min).
+- **„Wieder grün“** geht nur an Geräte, denen vorher Rot oder Gelb tatsächlich gepusht wurde;
+  ein still vermerkter Stand (Schalter aus) zählt nicht.
 - **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
   `details` (optional, Base64, ≤ 2048 Zeichen).
 - Body je Anfrage ≤ 4 KB, `Content-Type: application/json`, genau ein Objekt ohne unbekannte
@@ -57,6 +61,7 @@ Clusternamen und kann die Details nicht lesen.
 | `409 too_many_devices` | schon 50 Geräte für diesen Cluster |
 | `413 too_large` | Body über 4 KB |
 | `429 rate_limited` | Grenze erreicht (siehe unten) |
+| `500 internal` | Fehler im Relay (etwa Datenbank); der Agent versucht es später erneut |
 | `503 push_unavailable` | APNs nicht eingerichtet oder 100 000 Cluster erreicht |
 
 | Grenze | Wert |
@@ -69,9 +74,28 @@ Clusternamen und kann die Details nicht lesen.
 Grenzen zählen erst nach gültiger Unterschrift: Fremde können das Kontingent eines Clusters
 nicht verbrauchen.
 
+- **Wer Cluster anlegen kann:** jeder. Ein Cluster entsteht beim Erstkontakt mit selbst
+  erzeugten Schlüsseln; der Relay prüft nur, dass Schlüssel und `cluster_id` zusammenpassen.
+  Dagegen schützen die Grenzen: 10 neue Cluster je IP-Adresse (IPv6: je /56) und Tag, 100 000
+  insgesamt. Ist die Tabelle voll, bekommen **neue** Cluster `503 push_unavailable`, bis der
+  Aufräumlauf Cluster ohne Meldung seit 90 Tagen entfernt; bestehende Cluster melden und pushen
+  weiter. Der Relay loggt das als Error („push: cluster limit reached“, höchstens einmal je
+  Minute).
+- **Viele Cluster hinter einem NAT:** Die 10 neuen Cluster je Adresse und Tag gelten für alle
+  Cluster hinter derselben öffentlichen Adresse. Der 11. meldet sich erst am nächsten Tag an;
+  sein Agent wiederholt die Meldung bis dahin mit Wartezeit (bis 5 min) und läuft sonst normal.
+- **Abgewiesene Anfragen** (falsche Unterschrift, ungültige Felder …) sperren keine Adresse –
+  sonst könnten Fremde hinter demselben NAT gültige Anfragen aussperren. Einzelne Abweisungen
+  stehen nur im Debug-Log; im Info-Log erscheint höchstens einmal je Minute eine Sammelzeile je
+  Fehlercode („push rejected“, `code`, `count`). Wer zusätzlich drosseln will, kann am
+  Reverse-Proxy (z. B. Caddy) eine Rate-Grenze ergänzen.
+- **APNs-Einrichtungsfehler** (`BadTopic`, `TopicDisallowed`, `MissingTopic`, Zertifikat,
+  sonstige `403`) verbrauchen keinen Alarm: Der Relay versucht es weiter und loggt höchstens
+  einmal je Minute eine Error-Zeile, ohne Token.
+
 - Gespeichert je Cluster: `cluster_id`, `report_key`, `subscribe_key`, Zeit der letzten
-  Meldung. Je Gerät: `device_id`, Push-Token, Schalter, zuletzt gemeldeter Status und Zeit des
-  letzten Pushes. Der Replika-Stand liegt nur im Speicher.
+  Meldung. Je Gerät: `device_id`, Push-Token, Schalter, zuletzt gemeldeter und zuletzt
+  gepushter Status, Zeit des letzten Pushes. Der Replika-Stand liegt nur im Speicher.
 - Aufräumen: Cluster samt Anmeldungen nach 90 Tagen ohne Meldung (täglicher Lauf); Tokens, die
   Apple als ungültig meldet (`400 BadDeviceToken`, `410`), sofort.
 - Logs enthalten nie Token, Schlüssel, Unterschriften, Bodys, Details oder Geräte-IDs; die
@@ -143,7 +167,11 @@ Developer widerrufen und neu erzeugen.
 
 Beispiele mit Platzhaltern: [`deploy/relay/compose.example.yaml`](../deploy/relay/compose.example.yaml),
 [`deploy/relay/Caddyfile.example`](../deploy/relay/Caddyfile.example). TLS übernimmt der
-Reverse-Proxy; der Relay selbst spricht nur HTTP im internen Netz.
+Reverse-Proxy; der Relay selbst spricht nur HTTP im internen Netz. Der Relay muss unter dem
+Wurzelpfad erreichbar sein, und der Proxy reicht den Pfad unverändert durch (kein Präfix, kein
+Abschneiden, kein Umschreiben): Die Unterschrift deckt den kodierten Pfad ab, ein veränderter
+Pfad ergibt `401 bad_signature`. Durchzureichen sind `/v1/feedback`, `/healthz`,
+`/v1/subscriptions/*` und `/v1/clusters/*`.
 
 Feedback lesen (das Image hat keine Shell, der Befehl läuft direkt):
 
@@ -203,7 +231,11 @@ cannot read the details.
 - **Subscription:** `platform` = `ios`, `token` hex (64–200 characters), `environment` only
   `production` (TestFlight and App Store; otherwise `400 unsupported_environment`), switches
   `red`, `yellow`, `green`, `details`. Subscribing to a cluster that is already red sends the
-  push right away instead of waiting for the next report.
+  push right away instead of waiting for the next report – provided the relay has received a
+  report from that cluster since it started (replica state is kept in memory only). Otherwise
+  the push comes with the agent's next heartbeat (at most 15 min).
+- **"Green again"** only goes to devices that were actually pushed red or yellow before; a
+  silently recorded state (switch off) does not count.
 - **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
   `details` (optional, base64, ≤ 2048 characters).
 - Body ≤ 4 KB per request, `Content-Type: application/json`, exactly one object without
@@ -218,6 +250,7 @@ cannot read the details.
 | `409 too_many_devices` | already 50 devices for this cluster |
 | `413 too_large` | body over 4 KB |
 | `429 rate_limited` | limit reached (see below) |
+| `500 internal` | relay error (e.g. database); the agent retries later |
 | `503 push_unavailable` | APNs not configured or 100,000 clusters reached |
 
 | Limit | Value |
@@ -229,9 +262,27 @@ cannot read the details.
 
 Limits only count after a valid signature, so strangers cannot use up a cluster's quota.
 
+- **Who can create clusters:** anyone. A cluster is created on first contact with self-made
+  keys; the relay only checks that the keys match the `cluster_id`. The limits guard against
+  abuse: 10 new clusters per IP address (IPv6: per /56) per day, 100,000 in total. When the
+  table is full, **new** clusters get `503 push_unavailable` until the cleanup removes clusters
+  without a report for 90 days; existing clusters keep reporting and pushing. The relay logs
+  this at Error ("push: cluster limit reached", at most once a minute).
+- **Many clusters behind one NAT:** the 10 new clusters per address and day apply to all
+  clusters behind the same public address. The 11th registers the next day; until then its
+  agent keeps retrying with backoff (up to 5 min) and otherwise runs normally.
+- **Rejected requests** (bad signature, invalid fields …) never block an address – otherwise
+  strangers behind the same NAT could lock out valid requests. Single rejections only go to the
+  debug log; the info log gets at most one summary line per error code per minute ("push
+  rejected", `code`, `count`). Operators who want extra throttling can add a rate limit at the
+  reverse proxy (e.g. Caddy).
+- **APNs configuration errors** (`BadTopic`, `TopicDisallowed`, `MissingTopic`, certificate,
+  any other `403`) do not consume an alert: the relay keeps retrying and logs an error line at
+  most once a minute, without the token.
+
 - Stored per cluster: `cluster_id`, `report_key`, `subscribe_key`, time of the last report.
-  Per device: `device_id`, push token, switches, last reported status and time of the last
-  push. Replica state is kept in memory only.
+  Per device: `device_id`, push token, switches, last reported and last pushed status, time
+  of the last push. Replica state is kept in memory only.
 - Cleanup: clusters and their subscriptions after 90 days without a report (daily run);
   tokens Apple reports as invalid (`400 BadDeviceToken`, `410`) immediately.
 - Logs never contain tokens, keys, signatures, bodies, details or device IDs; the
@@ -297,7 +348,11 @@ one.
 
 Examples with placeholders: [`deploy/relay/compose.example.yaml`](../deploy/relay/compose.example.yaml),
 [`deploy/relay/Caddyfile.example`](../deploy/relay/Caddyfile.example). The reverse proxy
-terminates TLS; the relay itself only speaks HTTP on the internal network.
+terminates TLS; the relay itself only speaks HTTP on the internal network. The relay must be
+served at the root path and the proxy must pass the path through unchanged (no prefix, no
+stripping, no rewriting): the signature covers the escaped path, so a changed path yields
+`401 bad_signature`. Forward `/v1/feedback`, `/healthz`, `/v1/subscriptions/*` and
+`/v1/clusters/*`.
 
 Reading feedback (the image has no shell, the command runs directly):
 

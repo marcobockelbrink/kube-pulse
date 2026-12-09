@@ -42,7 +42,7 @@ Einschalten:
 
 ```sh
 kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
-dig +short api.kube-puls.bockelbrink.net   # Adressen als relayCIDRs eintragen
+dig +short <Host aus push.relayURL>   # Adressen als relayCIDRs eintragen
 helm upgrade --install kube-pulse deploy/helm/kube-pulse \
   --set push.enabled=true --set push.secretName=kube-pulse-push \
   --set 'networkPolicy.relayCIDRs={<Adresse>/32}'
@@ -53,3 +53,13 @@ Das Secret wird nur gelesen (Key `push_key` als Datei unter
 für diesen Cluster fälschen – das Secret wie die anderen Schlüssel schützen. Was der Relay
 sieht und speichert: [docs/architecture.md → Push](../../../docs/architecture.md#push),
 [docs/relay.md](../../../docs/relay.md#push).
+
+**Viele Cluster hinter einem NAT:** Der Relay nimmt je öffentlicher IP-Adresse (IPv6: je /56)
+höchstens 10 neue Cluster am Tag an. Der 11. Cluster hinter derselben Adresse meldet sich erst
+am nächsten Tag an; sein Agent wiederholt die Meldung bis dahin mit Wartezeit und läuft sonst
+normal.
+
+**Proxy:** Der Agent beachtet `HTTPS_PROXY` und `NO_PROXY` (Go-Standard). Der Chart hat dafür
+keinen Wert; die Variablen am Agent-Container selbst ergänzen (etwa per Kustomize oder
+Post-Renderer). Mit Proxy muss die NetworkPolicy den Proxy erlauben statt des Relays:
+`networkPolicy.relayCIDRs` = Adressen des Proxys, `networkPolicy.relayPort` = sein Port.
