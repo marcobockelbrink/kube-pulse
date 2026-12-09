@@ -3,7 +3,7 @@
 // Wirksamer Status eines Clusters = schlechtester Status aller Replikas mit
 // Meldung im Replika-Fenster. Rot/Gelb gehen sofort raus, Grün erst nach
 // GreenDelay durchgehend Grün und nur an Geräte, denen vorher Rot oder Gelb
-// gemeldet wurde. Je Gerät höchstens ein Push je Cooldown; ein verpasster
+// gepusht wurde (ein still vermerkter Stand zählt nicht). Je Gerät höchstens ein Push je Cooldown; ein verpasster
 // Wechsel wird danach mit dem dann gültigen Stand nachgereicht.
 //
 // Der Replika-Stand liegt nur im Speicher; zuletzt gemeldeter Status und
@@ -274,7 +274,8 @@ func (n *Notifier) mark(ctx context.Context, log *slog.Logger, clusterID, device
 }
 
 // decide: due = dem Gerät ist ein neuer Status zu melden; want = per Push
-// (sonst nur still vermerken).
+// (sonst nur still vermerken). LastNotified umfasst auch still vermerkte
+// Stände, LastPushed nur gepushte.
 func decide(eff string, greenReady bool, sub store.Subscription) (due, want bool) {
 	last := sub.LastNotified
 	switch eff {
@@ -283,7 +284,10 @@ func decide(eff string, greenReady bool, sub store.Subscription) (due, want bool
 	case Yellow:
 		return last != Yellow, sub.Yellow
 	case Green:
-		return greenReady && (last == Red || last == Yellow), sub.Green
+		// Grün nur, wenn Rot oder Gelb vorher tatsächlich gepusht wurde;
+		// sonst still vermerken.
+		pushed := sub.LastPushed == Red || sub.LastPushed == Yellow
+		return greenReady && (last == Red || last == Yellow), sub.Green && pushed
 	}
 	return false, false
 }

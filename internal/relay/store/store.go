@@ -70,12 +70,15 @@ CREATE TABLE IF NOT EXISTS subscription (
   green INTEGER NOT NULL DEFAULT 0,
   details INTEGER NOT NULL DEFAULT 0,
   last_notified TEXT NOT NULL DEFAULT '',
+  last_pushed TEXT NOT NULL DEFAULT '',
   last_push_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (cluster_id, device_id)
 );
 CREATE INDEX IF NOT EXISTS subscription_token ON subscription(token);
-PRAGMA user_version = 2;
 `
+
+// schemaVersion: 3 = subscription.last_pushed.
+const schemaVersion = 3
 
 // Open öffnet (oder legt an) die Datenbank unter path. Die Datei ist nur
 // für den Eigentümer lesbar (0600).
@@ -98,7 +101,60 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate ergänzt Spalten, die ältere Datenbanken noch nicht haben. Jeder
+// Schritt prüft selbst, ob er nötig ist, und läuft so nur einmal.
+func migrate(db *sql.DB) error {
+	has, err := hasColumn(db, "subscription", "last_pushed")
+	if err != nil {
+		return err
+	}
+	if !has {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.Exec(`ALTER TABLE subscription ADD COLUMN last_pushed TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+		// Bisher gepushte Rot/Gelb-Stände übernehmen, damit „wieder grün“ nach
+		// dem Update nicht verloren geht.
+		if _, err := tx.Exec(`UPDATE subscription SET last_pushed = last_notified
+			WHERE last_push_at != 0 AND last_notified IN ('red', 'yellow')`); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	_, err = db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
+	return err
+}
+
+func hasColumn(db *sql.DB, table, column string) (bool, error) {
+	// table ist eine feste Konstante dieses Pakets, nie Nutzereingabe.
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('` + table + `')`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // Close schließt die Datenbank.
@@ -280,12 +336,15 @@ type Cluster struct {
 }
 
 // Subscription ist die Anmeldung eines Geräts für einen Cluster.
-// LastNotified ist "", "green", "yellow" oder "red"; LastPushAt ist die
-// Nullzeit, solange nie gepusht wurde.
+// LastNotified ist "", "green", "yellow" oder "red" (gepusht oder still
+// vermerkt); LastPushed ist der zuletzt tatsächlich gepushte Status ("" nach
+// einem still vermerkten Grün); LastPushAt ist die Nullzeit, solange nie
+// gepusht wurde.
 type Subscription struct {
 	ClusterID, DeviceID, Platform, Token string
 	Red, Yellow, Green, Details          bool
 	LastNotified                         string
+	LastPushed                           string
 	LastPushAt                           time.Time
 }
 
@@ -419,7 +478,7 @@ func (s *Store) DeleteSubscription(ctx context.Context, clusterID, deviceID stri
 // ListSubscriptions liefert alle Anmeldungen eines Clusters.
 func (s *Store) ListSubscriptions(ctx context.Context, clusterID string) ([]Subscription, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cluster_id, device_id, platform, token, red, yellow, green, details, last_notified, last_push_at
+		`SELECT cluster_id, device_id, platform, token, red, yellow, green, details, last_notified, last_pushed, last_push_at
 		 FROM subscription WHERE cluster_id = ? ORDER BY device_id`, clusterID)
 	if err != nil {
 		return nil, err
@@ -430,7 +489,7 @@ func (s *Store) ListSubscriptions(ctx context.Context, clusterID string) ([]Subs
 		var sub Subscription
 		var ns int64
 		if err := rows.Scan(&sub.ClusterID, &sub.DeviceID, &sub.Platform, &sub.Token, &sub.Red, &sub.Yellow,
-			&sub.Green, &sub.Details, &sub.LastNotified, &ns); err != nil {
+			&sub.Green, &sub.Details, &sub.LastNotified, &sub.LastPushed, &ns); err != nil {
 			return nil, err
 		}
 		sub.LastPushAt = fromNanos(ns)
@@ -439,20 +498,24 @@ func (s *Store) ListSubscriptions(ctx context.Context, clusterID string) ([]Subs
 	return out, rows.Err()
 }
 
-// MarkNotified merkt, welcher Status dem Gerät zuletzt gemeldet wurde und wann.
+// MarkNotified merkt, welcher Status dem Gerät zuletzt gepusht wurde und wann.
 func (s *Store) MarkNotified(ctx context.Context, clusterID, deviceID, status string, at time.Time) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE subscription SET last_notified = ?, last_push_at = ? WHERE cluster_id = ? AND device_id = ?`,
-		status, nanos(at), clusterID, deviceID)
+		`UPDATE subscription SET last_notified = ?, last_pushed = ?, last_push_at = ? WHERE cluster_id = ? AND device_id = ?`,
+		status, status, nanos(at), clusterID, deviceID)
 	return err
 }
 
 // SetLastNotified merkt den Status, ohne dass ein Push ging (Gerät hat den
-// Schalter aus). last_push_at bleibt, damit keine Sperrzeit beginnt.
+// Schalter aus). last_push_at bleibt, damit keine Sperrzeit beginnt;
+// last_pushed bleibt ebenfalls, außer bei Grün: Ein still vermerktes Grün
+// schließt die rote/gelbe Phase ab, ein späteres Grün geht nicht noch einmal raus.
 func (s *Store) SetLastNotified(ctx context.Context, clusterID, deviceID, status string) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE subscription SET last_notified = ? WHERE cluster_id = ? AND device_id = ?`,
-		status, clusterID, deviceID)
+		`UPDATE subscription SET last_notified = ?,
+		   last_pushed = CASE WHEN ? = 'green' THEN '' ELSE last_pushed END
+		 WHERE cluster_id = ? AND device_id = ?`,
+		status, status, clusterID, deviceID)
 	return err
 }
 

@@ -354,3 +354,88 @@ func TestSetLastNotifiedKeepsLastPushAt(t *testing.T) {
 		t.Fatalf("d2 = %+v, want red without a push time", subs[1])
 	}
 }
+
+// Eine Datenbank aus der Zeit vor last_pushed bekommt die Spalte beim Öffnen
+// (einmalig); schon gepushte Rot/Gelb-Stände werden übernommen.
+func TestOpenAddsLastPushedColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+CREATE TABLE cluster (id TEXT PRIMARY KEY, report_key BLOB NOT NULL, subscribe_key BLOB NOT NULL,
+  created_at INTEGER NOT NULL, last_report_at INTEGER NOT NULL);
+CREATE TABLE subscription (cluster_id TEXT NOT NULL REFERENCES cluster(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL, platform TEXT NOT NULL, token TEXT NOT NULL,
+  red INTEGER NOT NULL DEFAULT 0, yellow INTEGER NOT NULL DEFAULT 0, green INTEGER NOT NULL DEFAULT 0,
+  details INTEGER NOT NULL DEFAULT 0, last_notified TEXT NOT NULL DEFAULT '',
+  last_push_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cluster_id, device_id));
+INSERT INTO cluster VALUES ('a', x'00', x'00', 1, 1);
+INSERT INTO subscription (cluster_id, device_id, platform, token, last_notified, last_push_at)
+  VALUES ('a', 'd1', 'ios', 't1', 'red', 5), ('a', 'd2', 'ios', 't2', 'yellow', 0);
+PRAGMA user_version = 2;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	for i := 0; i < 2; i++ { // zweites Öffnen: Migration läuft nicht erneut
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		subs, err := s.ListSubscriptions(context.Background(), "a")
+		_ = s.Close()
+		if err != nil || len(subs) != 2 {
+			t.Fatalf("subs = %+v, %v", subs, err)
+		}
+		if subs[0].LastPushed != "red" || subs[1].LastPushed != "" {
+			t.Fatalf("open %d: d1 = %+v, d2 = %+v; want red pushed for d1 only", i, subs[0], subs[1])
+		}
+	}
+}
+
+// MarkNotified merkt den gepushten Status; SetLastNotified lässt ihn stehen,
+// außer bei Grün (still vermerktes Grün setzt ihn zurück).
+func TestLastPushedOnlyFromMarkNotified(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", now), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d1", "tok"), 50); err != nil {
+		t.Fatal(err)
+	}
+	get := func() Subscription {
+		subs, err := s.ListSubscriptions(ctx, "a")
+		if err != nil || len(subs) != 1 {
+			t.Fatalf("subs = %+v, %v", subs, err)
+		}
+		return subs[0]
+	}
+	if err := s.SetLastNotified(ctx, "a", "d1", "yellow"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.LastPushed != "" {
+		t.Fatalf("silent yellow set last pushed: %+v", got)
+	}
+	if err := s.MarkNotified(ctx, "a", "d1", "red", now); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.LastPushed != "red" {
+		t.Fatalf("after push: %+v", got)
+	}
+	if err := s.SetLastNotified(ctx, "a", "d1", "yellow"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.LastPushed != "red" || got.LastNotified != "yellow" {
+		t.Fatalf("silent yellow: %+v", got)
+	}
+	if err := s.SetLastNotified(ctx, "a", "d1", "green"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.LastPushed != "" || got.LastNotified != "green" {
+		t.Fatalf("silent green: %+v", got)
+	}
+}

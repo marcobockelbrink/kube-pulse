@@ -447,3 +447,47 @@ func TestWakeAfterSubscribe(t *testing.T) {
 		t.Fatalf("calls after wake = %d, want 1", n)
 	}
 }
+
+// Verhalten: „wieder grün“ geht nur an Geräte, denen vorher Rot oder Gelb
+// tatsächlich gepusht wurde – ein still vermerktes Gelb (Schalter aus) zählt nicht.
+func TestGreenNotSentAfterSilentYellow(t *testing.T) {
+	e := newEnv(t, store.Subscription{DeviceID: "d1", Token: "tok1", Red: true, Green: true})
+	e.report("r1", "yellow", "")
+	e.wantStatuses()
+	e.report("r1", "green", "")
+	e.advance(2 * time.Minute)
+	e.advance(10 * time.Minute)
+	e.wantStatuses()
+
+	// Ein gepushtes Rot macht das spätere Grün wieder fällig.
+	e.report("r1", "red", "")
+	e.wantStatuses("red")
+	e.advance(10 * time.Minute)
+	e.report("r1", "green", "")
+	e.advance(2 * time.Minute)
+	e.wantStatuses("red", "green")
+}
+
+// Verhalten: Ein still vermerktes Grün (Schalter aus) setzt den gepushten
+// Stand zurück; ein späteres Grün nach stillem Gelb geht nicht noch einmal raus.
+func TestSilentGreenResetsPushedState(t *testing.T) {
+	e := newEnv(t, store.Subscription{DeviceID: "d1", Token: "tok1", Red: true})
+	e.report("r1", "red", "")
+	e.wantStatuses("red")
+	e.advance(10 * time.Minute)
+	e.report("r1", "green", "")
+	e.advance(2 * time.Minute)
+	e.wantStatuses("red")
+	if s := e.sub("d1"); s.LastNotified != "green" || s.LastPushed != "" {
+		t.Fatalf("sub = %+v, want green recorded and pushed state reset", s)
+	}
+	// Grün jetzt an, Gelb aus: stilles Gelb, dann Grün – kein Push.
+	if err := e.st.PutSubscription(e.ctx, store.Subscription{ClusterID: cid, DeviceID: "d1", Platform: "ios", Token: "tok1", Red: true, Green: true}, 50); err != nil {
+		t.Fatal(err)
+	}
+	e.report("r1", "yellow", "")
+	e.report("r1", "green", "")
+	e.advance(2 * time.Minute)
+	e.advance(10 * time.Minute)
+	e.wantStatuses("red")
+}
