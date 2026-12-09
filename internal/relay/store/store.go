@@ -16,6 +16,12 @@ import (
 // ErrNotFound: kein Eintrag mit dieser Nummer.
 var ErrNotFound = errors.New("not found")
 
+// ErrFull: eine Obergrenze ist erreicht (Cluster insgesamt, Geräte je Cluster).
+var ErrFull = errors.New("limit reached")
+
+// ErrExists: der Eintrag ist schon vorhanden.
+var ErrExists = errors.New("already exists")
+
 // Feedback ist eine Rückmeldung aus der App. Images enthält Dateinamen
 // relativ zum Bildordner.
 type Feedback struct {
@@ -46,7 +52,29 @@ CREATE TABLE IF NOT EXISTS feedback_image (
   name TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS feedback_image_fid ON feedback_image(feedback_id);
-PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS cluster (
+  id TEXT PRIMARY KEY,
+  report_key BLOB NOT NULL,
+  subscribe_key BLOB NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_report_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cluster_last_report ON cluster(last_report_at);
+CREATE TABLE IF NOT EXISTS subscription (
+  cluster_id TEXT NOT NULL REFERENCES cluster(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  token TEXT NOT NULL,
+  red INTEGER NOT NULL DEFAULT 0,
+  yellow INTEGER NOT NULL DEFAULT 0,
+  green INTEGER NOT NULL DEFAULT 0,
+  details INTEGER NOT NULL DEFAULT 0,
+  last_notified TEXT NOT NULL DEFAULT '',
+  last_push_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (cluster_id, device_id)
+);
+CREATE INDEX IF NOT EXISTS subscription_token ON subscription(token);
+PRAGMA user_version = 2;
 `
 
 // Open öffnet (oder legt an) die Datenbank unter path. Die Datei ist nur
@@ -241,4 +269,197 @@ func (s *Store) images(ctx context.Context, q querier, id int64) ([]string, erro
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// Cluster ist ein Cluster, der Statusmeldungen schickt.
+type Cluster struct {
+	ID           string
+	ReportKey    []byte
+	SubscribeKey []byte
+	LastReport   time.Time
+}
+
+// Subscription ist die Anmeldung eines Geräts für einen Cluster.
+// LastNotified ist "", "green", "yellow" oder "red"; LastPushAt ist die
+// Nullzeit, solange nie gepusht wurde.
+type Subscription struct {
+	ClusterID, DeviceID, Platform, Token string
+	Red, Yellow, Green, Details          bool
+	LastNotified                         string
+	LastPushAt                           time.Time
+}
+
+func nanos(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UTC().UnixNano()
+}
+
+func fromNanos(ns int64) time.Time {
+	if ns == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns).UTC()
+}
+
+// GetCluster liefert den Cluster oder ErrNotFound.
+func (s *Store) GetCluster(ctx context.Context, id string) (Cluster, error) {
+	var c Cluster
+	var ns int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, report_key, subscribe_key, last_report_at FROM cluster WHERE id = ?`, id).
+		Scan(&c.ID, &c.ReportKey, &c.SubscribeKey, &ns)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Cluster{}, ErrNotFound
+	}
+	if err != nil {
+		return Cluster{}, err
+	}
+	c.LastReport = fromNanos(ns)
+	return c, nil
+}
+
+// CreateCluster legt c an, sofern es weniger als max Cluster gibt (sonst
+// ErrFull). Existiert die ID schon, kommt ErrExists.
+func (s *Store) CreateCluster(ctx context.Context, c Cluster, max int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cluster WHERE id = ?)`, c.ID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrExists
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM cluster`).Scan(&n); err != nil {
+		return err
+	}
+	if n >= max {
+		return ErrFull
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO cluster (id, report_key, subscribe_key, created_at, last_report_at) VALUES (?, ?, ?, ?, ?)`,
+		c.ID, c.ReportKey, c.SubscribeKey, nanos(c.LastReport), nanos(c.LastReport)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// TouchCluster setzt den Zeitpunkt der letzten Meldung.
+func (s *Store) TouchCluster(ctx context.Context, id string, t time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE cluster SET last_report_at = ? WHERE id = ?`, nanos(t), id)
+	return err
+}
+
+// CountClusters liefert die Zahl aller Cluster.
+func (s *Store) CountClusters(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM cluster`).Scan(&n)
+	return n, err
+}
+
+// PutSubscription legt die Anmeldung an oder aktualisiert sie. Eine
+// vorhandene Zeile behält last_notified und last_push_at und zählt nicht
+// gegen maxPerCluster; ein neues Gerät bei vollem Cluster ergibt ErrFull,
+// ein unbekannter Cluster ErrNotFound.
+func (s *Store) PutSubscription(ctx context.Context, sub Subscription, maxPerCluster int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cluster WHERE id = ?)`, sub.ClusterID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM subscription WHERE cluster_id = ? AND device_id = ?)`,
+		sub.ClusterID, sub.DeviceID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE subscription SET platform = ?, token = ?, red = ?, yellow = ?, green = ?, details = ?
+			 WHERE cluster_id = ? AND device_id = ?`,
+			sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details, sub.ClusterID, sub.DeviceID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM subscription WHERE cluster_id = ?`, sub.ClusterID).Scan(&n); err != nil {
+		return err
+	}
+	if n >= maxPerCluster {
+		return ErrFull
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO subscription (cluster_id, device_id, platform, token, red, yellow, green, details, last_notified, last_push_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`,
+		sub.ClusterID, sub.DeviceID, sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteSubscription entfernt die Anmeldung; fehlt sie, ist das kein Fehler.
+func (s *Store) DeleteSubscription(ctx context.Context, clusterID, deviceID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM subscription WHERE cluster_id = ? AND device_id = ?`, clusterID, deviceID)
+	return err
+}
+
+// ListSubscriptions liefert alle Anmeldungen eines Clusters.
+func (s *Store) ListSubscriptions(ctx context.Context, clusterID string) ([]Subscription, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT cluster_id, device_id, platform, token, red, yellow, green, details, last_notified, last_push_at
+		 FROM subscription WHERE cluster_id = ? ORDER BY device_id`, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Subscription
+	for rows.Next() {
+		var sub Subscription
+		var ns int64
+		if err := rows.Scan(&sub.ClusterID, &sub.DeviceID, &sub.Platform, &sub.Token, &sub.Red, &sub.Yellow,
+			&sub.Green, &sub.Details, &sub.LastNotified, &ns); err != nil {
+			return nil, err
+		}
+		sub.LastPushAt = fromNanos(ns)
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+// MarkNotified merkt, welcher Status dem Gerät zuletzt gemeldet wurde und wann.
+func (s *Store) MarkNotified(ctx context.Context, clusterID, deviceID, status string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE subscription SET last_notified = ?, last_push_at = ? WHERE cluster_id = ? AND device_id = ?`,
+		status, nanos(at), clusterID, deviceID)
+	return err
+}
+
+// DeleteByToken entfernt alle Anmeldungen mit diesem Token (jeder Cluster).
+func (s *Store) DeleteByToken(ctx context.Context, token string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM subscription WHERE token = ?`, token)
+	return err
+}
+
+// DeleteStaleClusters löscht Cluster ohne Meldung seit before samt ihrer
+// Anmeldungen und liefert die Zahl der entfernten Cluster.
+func (s *Store) DeleteStaleClusters(ctx context.Context, before time.Time) (int, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM cluster WHERE last_report_at < ?`, nanos(before))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
