@@ -14,6 +14,10 @@ Beschreibung 4000, Schlüsselwörter 100 Zeichen.
 | `release_notes.txt` | Neuerungen in dieser Version |
 | `testflight_what_to_test.txt` | TestFlight: Was soll getestet werden? |
 
+Dazu `review_notes.txt` (nur Englisch, eine Datei für beide Sprachen):
+Hinweise für Apples Prüfer („Beta App Review“-Informationen bzw. „Notizen“ bei
+der Prüfung). Sie führen zum Demo-Modus, weil Prüfer keinen eigenen Cluster haben.
+
 Dazu `privacy.md`: Antworten für „App-Datenschutz“ und Text für die
 Datenschutzerklärung (URL nötig vor der Einreichung).
 

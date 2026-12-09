@@ -1,0 +1,15 @@
+Kube Puls is a read-only monitor for your own Kubernetes clusters. It shows a traffic light (green, yellow, red) per cluster and never changes anything in a cluster.
+
+HOW TO TRY IT WITHOUT A CLUSTER (DEMO MODE)
+1. Launch the app. On first launch it asks for Face ID or the device passcode (App Lock, on by default; it can be turned off in Settings).
+2. On the welcome screen ("No cluster yet"), tap "Try the demo".
+3. The demo shows three sample clusters ("Produktion", "Staging", "docker-lab") with made-up data. Their state changes about every 75 seconds (for example Staging turns green, docker-lab loses and regains its connection, Produktion turns red because a node is not ready), and each change appears in the history.
+4. Tap a cluster to see its details (nodes, crashing pods, recent events). Tap "History" on the overview to see the event log of all clusters.
+5. A banner at the top ("Demo · sample data") stays visible on every demo screen. Tap "Exit" to leave the demo, or "Add your own cluster" to leave it and start adding a real cluster.
+
+The demo needs no account or server: its data is generated on the device, and it never connects to a cluster. Demo data is discarded when you exit and never mixes with real clusters. (Only "Send feedback" in Settings uses the network, as outside the demo.)
+
+REAL USE
+Real use needs your own Kubernetes cluster with the Kube Puls agent installed (Helm chart) and an OpenID Connect login (for example Keycloak or Zitadel). The cluster admin creates a setup link (kubepulse://add?...) or QR code with "kubepulse setup-link". Opening that link in the app shows a confirmation with the server fingerprint; after signing in once, the iPhone registers its own device certificate (key in the Secure Enclave) and connects to the agent over mutual TLS.
+
+Source code: https://github.com/marcobockelbrink/kube-pulse

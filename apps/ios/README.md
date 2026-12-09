@@ -16,6 +16,17 @@ make -C apps/ios proto     # Swift-Code aus proto/ neu erzeugen (protoc 36.2)
 make -C apps/ios e2e       # Ende zu Ende gegen docker-lab (opt-in, siehe Doku)
 ```
 
+### Demo-Modus
+
+Ohne eigenen Cluster: auf dem Begrüßungsbildschirm „Demo ansehen“. Drei
+erfundene Cluster, deren Zustand sich etwa alle 75 s ändert (`DemoDriver`),
+mit Verlauf; oben steht immer ein Band „Demo · erfundene Daten“ mit „Beenden“.
+Die Demo hat ein eigenes `AppModel` mit Attrappen (`DemoScenario`): keine
+Verbindung zu Clustern, keine Keychain, eigene Einstellungs-Ablage `KPDemo`
+(beim Beenden geleert); ein Einrichtungs-Link beendet sie.
+Für Apples Prüfer, siehe `AppStore/review_notes.txt`. Debug-Builds haben
+weiterhin die Vorschau per `-KPDemo green|mixed|grey|empty|add|locked`.
+
 ## English
 
 Native iPhone app (Swift/SwiftUI): a traffic light for several Kubernetes
@@ -29,3 +40,9 @@ clusters, read-only. Guide, security model and setup: [docs/app-ios.md](../../do
 The `make` targets above: generate the project, run kit and app tests on the
 simulator, run everything CI checks, regenerate Swift code from `proto/`, and the
 opt-in end-to-end test against docker-lab.
+
+Demo mode: without a cluster, tap "Try the demo" on the welcome screen. Three
+sample clusters change state about every 75 s and fill the history; a banner
+"Demo · sample data" with "Exit" stays on top. The demo runs on its own
+`AppModel` with in-memory stand-ins (`DemoScenario`): no cluster connections,
+no keychain, its own defaults suite `KPDemo` (cleared on exit); a setup link ends it. Reviewer notes: `AppStore/review_notes.txt`.
