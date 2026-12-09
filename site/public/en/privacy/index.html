@@ -41,9 +41,19 @@
     <p>Controller: Marco Bockelbrink, Hasenweg 7, 32051 Herford, Germany, email <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a> (see also the <a href="/en/imprint/">legal notice</a>).</p>
 
     <h2 id="app">The Kube Puls app</h2>
-    <p>Kube Puls is a read-only monitoring app for Kubernetes. The app does not collect personal data for the developer and does not share data with third parties. There are no ads, no tracking and no analytics.</p>
-    <p>The app only connects to services you set up yourself: your kube-pulse agent in your cluster and your identity provider (OpenID Connect). What those services store is up to their operator.</p>
+    <p>Kube Puls is a read-only monitoring app for Kubernetes. The app does not collect personal data for the developer – except what you send yourself as feedback (see below) – and does not share data with third parties. There are no ads, no tracking and no analytics.</p>
+    <p>For monitoring, the app only connects to services you set up yourself: your kube-pulse agent in your cluster and your identity provider (OpenID Connect). What those services store is up to their operator.</p>
     <p>On your iPhone the app stores: your cluster list, the history of the last 7 days, sign-in tokens and device certificates (in the iOS keychain) and a device key (in the Secure Enclave, not exportable). This data only leaves your device towards your own cluster or identity provider. When you remove a cluster, the app deletes its data immediately. When you delete the app, iOS removes the cluster list and history; keychain items may be kept by iOS – the app wipes them on its first launch after a reinstall, before doing anything else.</p>
+    <h2 id="feedback">Feedback from the app</h2>
+    <p>Under Settings → "Send feedback" you can send a message. This only happens when you tap "Send" yourself.</p>
+    <ul>
+      <li>Stored: your text, your email address (only if you enter it), up to 3 images, the app and iOS version and the time. The app shrinks images first and removes metadata such as location and device; the server stores them once more as new files.</li>
+      <li>Not stored: your IP address and data about your clusters. To limit the number of messages (5 per installation per day) the server uses a random ID of this installation and the IP address in memory only.</li>
+      <li>Purpose: answering you and improving the app. Screenshots can show cluster names or addresses – only send what you want to share.</li>
+      <li>Location: a server run by Marco Bockelbrink at Hetzner in Germany. Nothing is passed on to third parties.</li>
+      <li>Deletion: automatically after 12 months, immediately on request to <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a>.</li>
+      <li>Legal basis: your consent by sending (Art. 6(1)(a) GDPR); you can withdraw it at any time by email.</li>
+    </ul>
     <p>Contact: <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a>; for questions and bugs also via GitHub, <a href="https://github.com/marcobockelbrink/kube-pulse">github.com/marcobockelbrink/kube-pulse</a> (issues).</p>
     <p class="back"><a href="/en/">Back to the home page</a></p>
   </div>
