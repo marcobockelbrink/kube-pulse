@@ -17,6 +17,10 @@ Person den Puls sehen darf. Schutzschichten: siehe `docs/security-grpc.md`.
 Basis `gcr.io/distroless/static-debian13:nonroot` (per Digest), statisches
 Binary, `linux/amd64` + `linux/arm64`, läuft als UID 65532, keine Shell.
 
+Die Build-Version (`VERSION`, aus `docker/metadata-action`: `X.Y.Z` bzw.
+`sha-…`) landet per `-ldflags` im Binary; der Agent meldet sie im Puls
+(`agent_version`), die App zeigt sie je Cluster.
+
 Signatur und SBOM vor dem Einsatz prüfen:
 
 ```sh

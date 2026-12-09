@@ -5,14 +5,17 @@ struct SettingsView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var removing: ClusterRecord?
+  @State private var path: [UUID] = []
 
   var body: some View {
-    NavigationStack {
+    NavigationStack(path: $path) {
       Form {
         Section {
           Toggle("settings.lock", isOn: Binding(
             get: { model.lockEnabled },
             set: { on in Task { await model.setLockEnabled(on) } }))
+        } header: {
+          Text("settings.security")
         } footer: {
           Text("settings.lockFooter")
         }
@@ -21,11 +24,13 @@ struct SettingsView: View {
             Text("settings.noClusters").foregroundStyle(.secondary)
           }
           ForEach(model.clusters) { c in
-            VStack(alignment: .leading, spacing: 2) {
-              Text(verbatim: c.config.name)
-              Text(verbatim: c.config.issuer.host() ?? c.config.issuer.absoluteString)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            NavigationLink(value: c.id) {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: c.config.name)
+                Text(verbatim: c.config.issuer.host() ?? c.config.issuer.absoluteString)
+                  .font(.footnote)
+                  .foregroundStyle(.secondary)
+              }
             }
             .swipeActions {
               Button("detail.remove", role: .destructive) { removing = c }
@@ -38,9 +43,29 @@ struct SettingsView: View {
         }
         Section {
           Label("settings.readOnly", systemImage: "eye")
-          LabeledContent("settings.version", value: Self.version)
+          Link(destination: SiteLinks.privacy()) { Label("settings.privacy", systemImage: "hand.raised") }
+          Link(destination: SiteLinks.imprint()) { Label("settings.imprint", systemImage: "info.circle") }
+          Link(destination: SiteLinks.github) {
+            Label("settings.github", systemImage: "chevron.left.forwardslash.chevron.right")
+          }
+        } header: {
+          Text("settings.about")
+        } footer: {
+          Text(verbatim: Self.versionLine)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 24)
+            .textSelection(.enabled)
+            .contextMenu {
+              Button("settings.copyVersion", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = Self.versionLine
+              }
+            }
+            .accessibilityLabel(Text(verbatim: Self.versionLine))
         }
       }
+      .navigationDestination(for: UUID.self) { ClusterSettingsView(id: $0) }
       .navigationTitle("settings.title")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -48,6 +73,15 @@ struct SettingsView: View {
           Button("settings.done") { dismiss() }
         }
       }
+      #if DEBUG
+        .onAppear {
+          if let name = Demo.settings(arguments: ProcessInfo.processInfo.arguments),
+            let r = model.clusters.first(where: { $0.config.name == name })
+          {
+            path = [r.id]
+          }
+        }
+      #endif
       .confirmationDialog(
         "detail.removeConfirm", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
         titleVisibility: .visible, presenting: removing
@@ -59,10 +93,5 @@ struct SettingsView: View {
     }
   }
 
-  static var version: String {
-    let info = Bundle.main.infoDictionary
-    let v = info?["CFBundleShortVersionString"] as? String ?? "?"
-    let b = info?["CFBundleVersion"] as? String ?? "?"
-    return "\(v) (\(b))"
-  }
+  static var versionLine: String { AppInfo.versionLine(info: Bundle.main.infoDictionary) }
 }

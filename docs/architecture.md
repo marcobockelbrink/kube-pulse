@@ -73,7 +73,9 @@ Pods und Nodes über die Kubernetes-API (`internal/agent/agent.go` `pulseLoop`,
 **GetPulse / WatchPulse** (Port 9090). `GetPulse` liefert den letzten Puls, vor dem ersten
 Puls `Unavailable`. `WatchPulse` schickt den letzten Puls sofort und dann in jedem
 Intervall erneut (`internal/server/server.go`). Jeder Puls trägt `interval_seconds`, damit
-der Client „veraltet“ berechnen kann (`proto/kubepulse/v1/pulse.proto`). Die App beobachtet
+der Client „veraltet“ berechnen kann (`proto/kubepulse/v1/pulse.proto`). Außerdem nennt er die
+Build-Version des Agenten (`agent_version`, beim Image-Build aus dem Git-Tag per
+`-ldflags` gesetzt, lokal `dev`). Die App beobachtet
 nur im Vordergrund ([app-ios.md](app-ios.md)).
 
 **ListEvents** (Port 9090). Liefert den Verlauf der Farbwechsel dieser Replika, neueste
@@ -282,7 +284,8 @@ nodes through the Kubernetes API (`internal/agent/agent.go` `pulseLoop`, `intern
 **GetPulse / WatchPulse** (port 9090). `GetPulse` returns the latest pulse, `Unavailable` before
 the first one. `WatchPulse` sends the latest pulse right away and then once per interval
 (`internal/server/server.go`). Every pulse carries `interval_seconds` so the client can compute
-staleness (`proto/kubepulse/v1/pulse.proto`). The app only watches in the foreground ([app-ios.md](app-ios.md#english)).
+staleness (`proto/kubepulse/v1/pulse.proto`). It also names the agent's
+build version (`agent_version`, set from the Git tag via `-ldflags` at image build, `dev` locally). The app only watches in the foreground ([app-ios.md](app-ios.md#english)).
 
 **ListEvents** (port 9090). Returns this replica's colour-change history, newest first,
 optionally from `since`, plus `recording_since`. The history is in memory only, at most 200

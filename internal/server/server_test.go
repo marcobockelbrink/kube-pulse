@@ -16,6 +16,7 @@ import (
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/version"
 )
 
 func startTestServer(t *testing.T, store *pulse.Store) kubepulsev1.PulseServiceClient {
@@ -50,6 +51,25 @@ func TestGetPulse(t *testing.T) {
 	}
 	if p.Timestamp == nil {
 		t.Error("timestamp missing")
+	}
+}
+
+// Verhalten: Der Puls nennt die Build-Version des Agenten, damit die App sie
+// je Cluster anzeigen kann.
+func TestGetPulseCarriesAgentVersion(t *testing.T) {
+	old := version.Version
+	version.Version = "1.2.3"
+	t.Cleanup(func() { version.Version = old })
+	store := &pulse.Store{}
+	store.Set(pulse.Pulse{Timestamp: time.Now()})
+	client := startTestServer(t, store)
+
+	p, err := client.GetPulse(context.Background(), &kubepulsev1.GetPulseRequest{})
+	if err != nil {
+		t.Fatalf("GetPulse: %v", err)
+	}
+	if p.GetAgentVersion() != "1.2.3" {
+		t.Errorf("agent_version = %q, want 1.2.3", p.GetAgentVersion())
 	}
 }
 
@@ -149,7 +169,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 	want := map[string]int{
 		"timestamp": 1, "pods_total": 2, "pods_running": 3, "pods_pending": 4, "pods_failed": 5,
 		"pods_succeeded": 6, "pods_unknown": 7, "nodes_total": 8, "nodes_ready": 9,
-		"status": 10, "not_ready_nodes": 11, "crashing_pods": 12, "pods_crashing": 13, "interval_seconds": 14,
+		"status": 10, "not_ready_nodes": 11, "crashing_pods": 12, "pods_crashing": 13, "interval_seconds": 14, "agent_version": 15,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {

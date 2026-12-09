@@ -72,6 +72,7 @@ struct RootView: View {
         {
           path = [r.id]
         }
+        if Demo.settings(arguments: ProcessInfo.processInfo.arguments) != nil { model.showSettings = true }
       }
     #endif
   }

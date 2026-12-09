@@ -20,6 +20,7 @@ import (
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/version"
 )
 
 // Server implements kubepulse.v1.PulseServiceServer. It serves the latest
@@ -206,6 +207,7 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 		Status:          kubepulsev1.Status(p.Status),
 		PodsCrashing:    int32(p.PodsCrashing),
 		IntervalSeconds: int32(interval / time.Second),
+		AgentVersion:    version.Version,
 	}
 	out.NotReadyNodes = notReadyNodesToProto(p.NotReadyNodes)
 	out.CrashingPods = crashingPodsToProto(p.CrashingPods)

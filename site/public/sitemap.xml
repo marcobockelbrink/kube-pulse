@@ -30,4 +30,14 @@
     <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/support/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/support/"/>
   </url>
+  <url>
+    <loc>https://kube-puls.bockelbrink.net/impressum/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/impressum/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/imprint/"/>
+  </url>
+  <url>
+    <loc>https://kube-puls.bockelbrink.net/en/imprint/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/impressum/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/imprint/"/>
+  </url>
 </urlset>

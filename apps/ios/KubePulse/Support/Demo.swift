@@ -100,6 +100,13 @@
       ]
     }
 
+    /// `-KPDemoSettings <Clustername|->`: Einstellungsblatt öffnen, optional
+    /// gleich mit der Unterseite eines Clusters (für Screenshots).
+    static func settings(arguments: [String]) -> String? {
+      guard let i = arguments.firstIndex(of: "-KPDemoSettings"), i + 1 < arguments.count else { return nil }
+      return arguments[i + 1]
+    }
+
     static func openCluster(arguments: [String]) -> String? {
       guard let i = arguments.firstIndex(of: "-KPDemoOpen"), i + 1 < arguments.count else { return nil }
       return arguments[i + 1]
@@ -123,6 +130,7 @@
       p.podsRunning = running
       p.podsTotal = running
       p.intervalSeconds = 15
+      p.agentVersion = "0.4.0"
       return p
     }
   }

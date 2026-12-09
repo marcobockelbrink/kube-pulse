@@ -1,0 +1,46 @@
+import KubePulseKit
+import SwiftUI
+
+/// Unterseite eines Clusters im Einstellungsblatt: Name, Anmeldedienst,
+/// Agent-Version und „Cluster entfernen“. Push-Schalter folgen mit Teil 3.
+struct ClusterSettingsView: View {
+  @EnvironmentObject private var model: AppModel
+  @Environment(\.dismiss) private var dismiss
+  let id: UUID
+  @State private var confirmRemove = false
+
+  var body: some View {
+    Group {
+      if let record = model.record(id) {
+        Form {
+          Section {
+            LabeledContent("cluster.name") { Text(verbatim: record.config.name) }
+            LabeledContent("cluster.issuer") {
+              Text(verbatim: record.config.issuer.host() ?? record.config.issuer.absoluteString)
+            }
+            LabeledContent("cluster.agentVersion") {
+              Text(verbatim: AgentVersionText.display(
+                ClusterSummary(state: model.state(of: id), now: .now).pulse?.agentVersion))
+            }
+          }
+          Section {
+            Button("cluster.remove", role: .destructive) { confirmRemove = true }
+              .disabled(model.busy != nil)
+          }
+        }
+        .navigationTitle(Text(verbatim: record.config.name))
+      } else {
+        Color.clear.onAppear { dismiss() }
+      }
+    }
+    .navigationBarTitleDisplayMode(.inline)
+    .confirmationDialog("detail.removeConfirm", isPresented: $confirmRemove, titleVisibility: .visible) {
+      Button("detail.remove", role: .destructive) {
+        // Schließen übernimmt der Zweig ohne Datensatz oben (einmal, nicht doppelt).
+        Task { await model.remove(id) }
+      }
+    } message: {
+      Text("detail.removeMessage")
+    }
+  }
+}

@@ -129,6 +129,10 @@ public nonisolated struct Kubepulse_V1_Pulse: Sendable {
   /// Collection interval of the agent.
   public var intervalSeconds: Int32 = 0
 
+  /// Build version of the agent, e.g. "0.3.0"; "dev" for local builds.
+  /// Empty from agents older than 0.4.
+  public var agentVersion: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -354,7 +358,7 @@ nonisolated extension Kubepulse_V1_WatchPulseRequest: SwiftProtobuf.Message, Swi
 
 nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pulse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -376,6 +380,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       case 12: try { try decoder.decodeRepeatedMessageField(value: &self.crashingPods) }()
       case 13: try { try decoder.decodeSingularInt32Field(value: &self.podsCrashing) }()
       case 14: try { try decoder.decodeSingularInt32Field(value: &self.intervalSeconds) }()
+      case 15: try { try decoder.decodeSingularStringField(value: &self.agentVersion) }()
       default: break
       }
     }
@@ -428,6 +433,9 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
     if self.intervalSeconds != 0 {
       try visitor.visitSingularInt32Field(value: self.intervalSeconds, fieldNumber: 14)
     }
+    if !self.agentVersion.isEmpty {
+      try visitor.visitSingularStringField(value: self.agentVersion, fieldNumber: 15)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -446,6 +454,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.crashingPods != rhs.crashingPods {return false}
     if lhs.podsCrashing != rhs.podsCrashing {return false}
     if lhs.intervalSeconds != rhs.intervalSeconds {return false}
+    if lhs.agentVersion != rhs.agentVersion {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -169,8 +169,11 @@ type Pulse struct {
 	PodsCrashing int32 `protobuf:"varint,13,opt,name=pods_crashing,json=podsCrashing,proto3" json:"pods_crashing,omitempty"`
 	// Collection interval of the agent.
 	IntervalSeconds int32 `protobuf:"varint,14,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Build version of the agent, e.g. "0.3.0"; "dev" for local builds.
+	// Empty from agents older than 0.4.
+	AgentVersion  string `protobuf:"bytes,15,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Pulse) Reset() {
@@ -299,6 +302,13 @@ func (x *Pulse) GetIntervalSeconds() int32 {
 		return x.IntervalSeconds
 	}
 	return 0
+}
+
+func (x *Pulse) GetAgentVersion() string {
+	if x != nil {
+		return x.AgentVersion
+	}
+	return ""
 }
 
 // NotReadyNode is a node without Ready=True.
@@ -660,7 +670,7 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\n" +
 	"\x1eproto/kubepulse/v1/pulse.proto\x12\fkubepulse.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x11\n" +
 	"\x0fGetPulseRequest\"\x13\n" +
-	"\x11WatchPulseRequest\"\xd5\x04\n" +
+	"\x11WatchPulseRequest\"\xfa\x04\n" +
 	"\x05Pulse\x128\n" +
 	"\ttimestamp\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x1d\n" +
 	"\n" +
@@ -680,7 +690,8 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\x0fnot_ready_nodes\x18\v \x03(\v2\x1a.kubepulse.v1.NotReadyNodeR\rnotReadyNodes\x12>\n" +
 	"\rcrashing_pods\x18\f \x03(\v2\x19.kubepulse.v1.CrashingPodR\fcrashingPods\x12#\n" +
 	"\rpods_crashing\x18\r \x01(\x05R\fpodsCrashing\x12)\n" +
-	"\x10interval_seconds\x18\x0e \x01(\x05R\x0fintervalSeconds\"l\n" +
+	"\x10interval_seconds\x18\x0e \x01(\x05R\x0fintervalSeconds\x12#\n" +
+	"\ragent_version\x18\x0f \x01(\tR\fagentVersion\"l\n" +
 	"\fNotReadyNode\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
 	"\x05since\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12\x16\n" +
