@@ -36,10 +36,8 @@ struct ClusterSettingsView: View {
     .navigationBarTitleDisplayMode(.inline)
     .confirmationDialog("detail.removeConfirm", isPresented: $confirmRemove, titleVisibility: .visible) {
       Button("detail.remove", role: .destructive) {
-        Task {
-          await model.remove(id)
-          if model.record(id) == nil { dismiss() }
-        }
+        // Schließen übernimmt der Zweig ohne Datensatz oben (einmal, nicht doppelt).
+        Task { await model.remove(id) }
       }
     } message: {
       Text("detail.removeMessage")

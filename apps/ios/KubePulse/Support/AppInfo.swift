@@ -1,20 +1,25 @@
 import Foundation
 
-/// Links auf die Kube-Puls-Webseite; Deutsch für deutsche Geräte, sonst Englisch.
+/// Links auf die Kube-Puls-Webseite in der Sprache der App-Texte: Deutsch für
+/// deutsche Texte, sonst Englisch.
 enum SiteLinks {
   static let base = URL(string: "https://kube-puls.bockelbrink.net")!
   static let github = URL(string: "https://github.com/marcobockelbrink/kube-pulse")!
 
-  static func privacy(for locale: Locale = .current) -> URL {
-    page(german: "datenschutz/", english: "en/privacy/", locale: locale)
+  /// Sprache, in der die App ihre Texte gerade zeigt (z. B. "de", "en").
+  static var appLanguage: String { Bundle.main.preferredLocalizations.first ?? "en" }
+
+  static func privacy(language: String = appLanguage) -> URL {
+    page(german: "datenschutz/", english: "en/privacy/", language: language)
   }
 
-  static func imprint(for locale: Locale = .current) -> URL {
-    page(german: "impressum/", english: "en/imprint/", locale: locale)
+  static func imprint(language: String = appLanguage) -> URL {
+    page(german: "impressum/", english: "en/imprint/", language: language)
   }
 
-  private static func page(german: String, english: String, locale: Locale) -> URL {
-    URL(string: locale.language.languageCode == .german ? german : english, relativeTo: base)!.absoluteURL
+  private static func page(german: String, english: String, language: String) -> URL {
+    let isGerman = Locale.Language(identifier: language).languageCode == .german
+    return URL(string: isGerman ? german : english, relativeTo: base)!.absoluteURL
   }
 }
 
