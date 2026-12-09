@@ -9,8 +9,10 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY gen ./gen
 ARG TARGETOS TARGETARCH
+# Build-Version des Agenten (image.yml setzt sie aus dem Git-Tag bzw. sha-…)
+ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags='-s -w' -o /out/kube-pulse-agent ./cmd/agent
+    go build -trimpath -ldflags="-s -w -X github.com/kubemobadmin/kube-pulse/internal/version.Version=${VERSION}" -o /out/kube-pulse-agent ./cmd/agent
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.source="https://github.com/marcobockelbrink/kube-pulse" \

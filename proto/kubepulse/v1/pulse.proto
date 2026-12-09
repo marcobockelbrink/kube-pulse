@@ -49,6 +49,9 @@ message Pulse {
   int32 pods_crashing = 13;
   // Collection interval of the agent.
   int32 interval_seconds = 14;
+  // Build version of the agent, e.g. "0.3.0"; "dev" for local builds.
+  // Empty from agents older than 0.4.
+  string agent_version = 15;
 }
 
 enum Status {
