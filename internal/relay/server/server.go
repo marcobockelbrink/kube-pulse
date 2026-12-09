@@ -1,5 +1,5 @@
-// Package server baut den HTTP-Server des Relays: Routen, Zeitgrenzen,
-// Datenablage und den täglichen Aufräumlauf.
+// Package server baut den HTTP-Server des Relays: Routen (Feedback, Push),
+// Zeitgrenzen, Datenablage, Notifier und den täglichen Aufräumlauf.
 package server
 
 import (
@@ -12,9 +12,13 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/feedback"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/pushapi"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
@@ -24,6 +28,12 @@ const (
 	retention = 365 * 24 * time.Hour
 	// Höchstzahl gemerkter Schlüssel je Rate-Grenze und Tag.
 	maxKeys = 100_000
+	// Cluster ohne Meldung seit 90 Tagen werden samt Anmeldungen gelöscht.
+	clusterRetention = 90 * 24 * time.Hour
+	// Push-Grenzen: Cluster gesamt, Geräte je Cluster, neue Cluster je IP und Tag.
+	maxClusters      = 100_000
+	maxDevices       = 50
+	newClustersPerIP = 10
 )
 
 // Config stellt den Server ein.
@@ -32,11 +42,13 @@ type Config struct {
 	DataDir        string
 	TrustedProxies []netip.Prefix
 	Log            *slog.Logger
+	// Sender verschickt Pushes; nil schaltet Push ab (503 push_unavailable).
+	Sender apns.Sender
 }
 
 // New öffnet die Daten unter cfg.DataDir (muss existieren und beschreibbar
-// sein), startet den Aufräumlauf und liefert den Server. closeFn beendet
-// den Aufräumlauf und schließt die Datenbank.
+// sein), startet den Aufräumlauf und – mit cfg.Sender – den Notifier und
+// liefert den Server. closeFn beendet beide und schließt die Datenbank.
 func New(cfg Config) (*http.Server, func(), error) {
 	fi, err := os.Stat(cfg.DataDir)
 	if err != nil {
@@ -64,8 +76,32 @@ func New(cfg Config) (*http.Server, func(), error) {
 		Now:        now,
 		Log:        cfg.Log,
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
 	mux := http.NewServeMux()
 	mux.Handle("/v1/feedback", fb)
+	if cfg.Sender != nil {
+		n := notify.New(notify.Config{Store: st, Sender: cfg.Sender, Now: now, Log: cfg.Log})
+		(&pushapi.Handler{
+			Store:       st,
+			Notifier:    n,
+			Trusted:     cfg.TrustedProxies,
+			Now:         now,
+			Log:         cfg.Log,
+			NewPerIP:    ratelimit.NewDaily(newClustersPerIP, maxKeys, now),
+			MaxClusters: maxClusters,
+			MaxDevices:  maxDevices,
+		}).Register(mux)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			n.Run(ctx)
+		}()
+	} else {
+		cfg.Log.Info("push disabled: APNs not configured")
+		pushapi.Unavailable(mux)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
@@ -86,10 +122,9 @@ func New(cfg Config) (*http.Server, func(), error) {
 		MaxHeaderBytes:    16 << 10,
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
+	wg.Add(1)
 	go func() {
-		defer close(done)
+		defer wg.Done()
 		t := time.NewTicker(24 * time.Hour)
 		defer t.Stop()
 		for {
@@ -105,7 +140,7 @@ func New(cfg Config) (*http.Server, func(), error) {
 	}()
 	closeFn := func() {
 		cancel()
-		<-done
+		wg.Wait()
 		_ = st.Close()
 	}
 	return srv, closeFn, nil
@@ -114,10 +149,18 @@ func New(cfg Config) (*http.Server, func(), error) {
 // Cleanup löscht Feedback, das älter als 12 Monate ist, samt Bildern,
 // leert den Export-Ordner (Kopien für `feedback show`) und entfernt
 // Bilddateien ohne Eintrag (etwa nach einem Absturz zwischen Schreiben und
-// Speichern), sofern sie älter als eine Stunde sind.
+// Speichern), sofern sie älter als eine Stunde sind. Push-Cluster ohne
+// Meldung seit 90 Tagen fallen samt Anmeldungen weg.
 func Cleanup(ctx context.Context, st *store.Store, imgDir string, now time.Time, log *slog.Logger) error {
 	if err := cleanupOld(ctx, st, imgDir, now, log); err != nil {
 		return err
+	}
+	n, err := st.DeleteStaleClusters(ctx, now.Add(-clusterRetention))
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		log.Info("cleanup removed stale push clusters", "count", n)
 	}
 	exportDir := filepath.Join(filepath.Dir(imgDir), "export")
 	if err := os.RemoveAll(exportDir); err != nil {

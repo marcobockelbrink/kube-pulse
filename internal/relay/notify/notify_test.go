@@ -424,3 +424,26 @@ func TestRunEvaluatesAfterReport(t *testing.T) {
 		t.Fatal("Run did not stop on cancel")
 	}
 }
+
+// Neue Anmeldung bei schon rotem Cluster: Wake reicht, um ohne weitere
+// Meldung zu pushen.
+func TestWakeAfterSubscribe(t *testing.T) {
+	e := newEnv(t)
+	e.report("r1", Red, "")
+	if n := len(e.fake.Calls()); n != 0 {
+		t.Fatalf("pushed without subscriber: %d", n)
+	}
+	if err := e.st.PutSubscription(e.ctx, store.Subscription{ClusterID: cid, DeviceID: "d1", Platform: "ios", Token: "aa", Red: true}, 50); err != nil {
+		t.Fatal(err)
+	}
+	e.n.Tick(e.ctx)
+	if n := len(e.fake.Calls()); n != 0 {
+		t.Fatalf("pushed without wake: %d", n)
+	}
+	e.n.Wake(cid)
+	e.n.Wake("ffffffffffffffffffffffffffffffff") // unbekannt: nichts
+	e.n.Tick(e.ctx)
+	if n := len(e.fake.Calls()); n != 1 {
+		t.Fatalf("calls after wake = %d, want 1", n)
+	}
+}

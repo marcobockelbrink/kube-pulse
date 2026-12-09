@@ -304,3 +304,21 @@ func (n *Notifier) Run(ctx context.Context) {
 		}
 	}
 }
+
+// Wake markiert einen im Speicher bekannten Cluster zur Auswertung und weckt
+// Run (etwa nach einer neuen Anmeldung). Unbekannte Cluster: nichts.
+func (n *Notifier) Wake(clusterID string) {
+	n.mu.Lock()
+	c := n.clusters[clusterID]
+	if c != nil {
+		c.dirty = true
+	}
+	n.mu.Unlock()
+	if c == nil {
+		return
+	}
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+}

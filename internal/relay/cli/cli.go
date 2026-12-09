@@ -5,7 +5,10 @@
 //	relay feedback show <nr> [--data DIR] [--out DIR]
 //	relay feedback delete <nr> [--data DIR]
 //
-// Umgebung: RELAY_LISTEN, RELAY_DATA, RELAY_TRUSTED_PROXIES.
+// Umgebung: RELAY_LISTEN, RELAY_DATA, RELAY_TRUSTED_PROXIES; für Push
+// RELAY_APNS_KEY_FILE, RELAY_APNS_KEY_ID, RELAY_APNS_TEAM_ID,
+// RELAY_APNS_TOPIC (alle vier oder keine; ohne sie antworten die
+// Push-Endpunkte 503).
 package cli
 
 import (
@@ -25,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/clientip"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/server"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
@@ -92,8 +96,16 @@ func serve(args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
+	sender, err := apnsFromEnv()
+	if err != nil {
+		return fail(stderr, err)
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	srv, closeFn, err := server.New(server.Config{Listen: *listen, DataDir: *data, TrustedProxies: trusted, Log: log})
+	cfg := server.Config{Listen: *listen, DataDir: *data, TrustedProxies: trusted, Log: log}
+	if sender != nil {
+		cfg.Sender = sender
+	}
+	srv, closeFn, err := server.New(cfg)
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -117,6 +129,35 @@ func serve(args []string, stderr io.Writer) int {
 		}
 	}
 	return 0
+}
+
+// apnsVars sind die Einstellungen für APNs, in fester Reihenfolge.
+var apnsVars = []string{"RELAY_APNS_KEY_FILE", "RELAY_APNS_KEY_ID", "RELAY_APNS_TEAM_ID", "RELAY_APNS_TOPIC"}
+
+// apnsFromEnv baut den APNs-Client, wenn alle vier Variablen gesetzt sind;
+// keine gesetzt ergibt nil (Push aus). Teilweise gesetzt ist ein Fehler, der
+// nur die Namen der fehlenden Variablen nennt.
+func apnsFromEnv() (*apns.Client, error) {
+	vals := make([]string, len(apnsVars))
+	var missing []string
+	for i, k := range apnsVars {
+		vals[i] = strings.TrimSpace(os.Getenv(k))
+		if vals[i] == "" {
+			missing = append(missing, k)
+		}
+	}
+	switch len(missing) {
+	case len(apnsVars):
+		return nil, nil
+	case 0:
+	default:
+		return nil, fmt.Errorf("push: incomplete APNs settings, missing %s", strings.Join(missing, ", "))
+	}
+	c, err := apns.New(apns.Config{KeyFile: vals[0], KeyID: vals[1], TeamID: vals[2], Topic: vals[3]})
+	if err != nil {
+		return nil, fmt.Errorf("push: %w", err)
+	}
+	return c, nil
 }
 
 // parse liest Flags vor und nach einer optionalen Nummer.
