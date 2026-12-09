@@ -31,6 +31,9 @@ const (
 // TickInterval ist der Abstand, in dem Run offene Arbeit prüft.
 const TickInterval = 15 * time.Second
 
+// configLogEvery: höchstens eine Error-Zeile je APNs-Einrichtungsfehler und Minute.
+const configLogEvery = time.Minute
+
 // SubscriptionStore ist der Teil des Stores, den der Notifier braucht.
 type SubscriptionStore interface {
 	ListSubscriptions(ctx context.Context, clusterID string) ([]store.Subscription, error)
@@ -68,8 +71,9 @@ type Notifier struct {
 	cfg  Config
 	wake chan struct{}
 
-	mu       sync.Mutex // schützt clusters; nie während Store/APNs halten
-	clusters map[string]*cluster
+	mu        sync.Mutex // schützt clusters und configLog; nie während Store/APNs halten
+	clusters  map[string]*cluster
+	configLog time.Time // letzte Error-Zeile zu einem APNs-Einrichtungsfehler
 
 	evalMu sync.Mutex // eine Auswertung zur Zeit
 }
@@ -259,12 +263,31 @@ func (n *Notifier) evaluateCluster(ctx context.Context, j job, now time.Time) bo
 			// Dauerhaft abgelehnt: vermerken, damit nicht jeder Tick erneut sendet.
 			log.Warn("notify: push rejected", "err", err)
 			n.mark(ctx, log, j.id, sub.DeviceID, j.eff, now)
+		case errors.Is(err, apns.ErrConfig):
+			// Einrichtung falsch: nicht als zugestellt vermerken, Betreiber
+			// per Error-Zeile (höchstens einmal je Minute) aufmerksam machen.
+			n.logConfigError(log, err, now)
+			pending = true
 		default: // ErrUnavailable und Unbekanntes (z. B. ctx beendet): später erneut
 			log.Warn("notify: push unavailable, will retry", "err", err)
 			pending = true
 		}
 	}
 	return pending
+}
+
+// logConfigError meldet einen APNs-Einrichtungsfehler als Error, höchstens
+// einmal je configLogEvery. err enthält nie Token oder JWT.
+func (n *Notifier) logConfigError(log *slog.Logger, err error, now time.Time) {
+	n.mu.Lock()
+	due := n.configLog.IsZero() || now.Sub(n.configLog) >= configLogEvery
+	if due {
+		n.configLog = now
+	}
+	n.mu.Unlock()
+	if due {
+		log.Error("notify: APNs configuration rejected by Apple, pushes are retried", "err", err)
+	}
 }
 
 func (n *Notifier) mark(ctx context.Context, log *slog.Logger, clusterID, deviceID, status string, now time.Time) {

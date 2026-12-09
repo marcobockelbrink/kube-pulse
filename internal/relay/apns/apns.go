@@ -32,7 +32,17 @@ var (
 	ErrRejected = errors.New("apns: rejected")
 	// ErrUnavailable: transient failure (5xx, 429, network, provider token).
 	ErrUnavailable = errors.New("apns: unavailable")
+	// ErrConfig: the relay's APNs setup is wrong (topic, certificate, any
+	// other 403). It wraps ErrUnavailable, so the alert is retried instead
+	// of being consumed; the operator has to fix the configuration.
+	ErrConfig = fmt.Errorf("%w: configuration", ErrUnavailable)
 )
+
+// configReasons are 400 reasons caused by the relay's setup, not by the message.
+var configReasons = map[string]bool{"BadTopic": true, "TopicDisallowed": true, "MissingTopic": true}
+
+// providerTokenReasons are 403 reasons fixed by minting a new JWT.
+var providerTokenReasons = map[string]bool{"ExpiredProviderToken": true, "InvalidProviderToken": true}
 
 const (
 	defaultBaseURL = "https://api.push.apple.com"
@@ -134,9 +144,13 @@ func (c *Client) providerToken() (string, error) {
 	return c.jwt, nil
 }
 
-func (c *Client) dropToken() {
+// dropToken forgets the cached JWT, but only if it is still the one that
+// failed: a concurrent request may already have minted a fresh one.
+func (c *Client) dropToken(used string) {
 	c.mu.Lock()
-	c.jwt = ""
+	if c.jwt == used {
+		c.jwt = ""
+	}
 	c.mu.Unlock()
 }
 
@@ -203,9 +217,11 @@ func (c *Client) Send(ctx context.Context, platform, token string, payload []byt
 	case resp.StatusCode == 410,
 		resp.StatusCode == 400 && (reason == "BadDeviceToken" || reason == "DeviceTokenNotForTopic"):
 		return wrap(ErrBadToken)
-	case resp.StatusCode == 403 && (reason == "ExpiredProviderToken" || reason == "InvalidProviderToken"):
-		c.dropToken()
+	case resp.StatusCode == 403 && providerTokenReasons[reason]:
+		c.dropToken(jwt)
 		return wrap(ErrUnavailable)
+	case resp.StatusCode == 403, resp.StatusCode == 400 && configReasons[reason]:
+		return wrap(ErrConfig)
 	case resp.StatusCode == 429, resp.StatusCode >= 500:
 		return wrap(ErrUnavailable)
 	default:

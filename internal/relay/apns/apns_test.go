@@ -365,3 +365,101 @@ func TestFake(t *testing.T) {
 		t.Errorf("calls %+v", calls)
 	}
 }
+
+// Verhalten: Fehler in der Einrichtung (Topic, Zertifikat, sonstige 403)
+// verbrauchen keinen Alarm: ErrConfig (ein ErrUnavailable, also erneuter
+// Versuch). Fehler der einzelnen Nachricht bleiben ErrRejected.
+func TestConfigFailuresAreRetried(t *testing.T) {
+	cases := []struct {
+		status int
+		reason string
+		want   error
+		config bool
+	}{
+		{400, "BadTopic", ErrUnavailable, true},
+		{400, "TopicDisallowed", ErrUnavailable, true},
+		{400, "MissingTopic", ErrUnavailable, true},
+		{403, "BadCertificate", ErrUnavailable, true},
+		{403, "BadCertificateEnvironment", ErrUnavailable, true},
+		{403, "Forbidden", ErrUnavailable, true},
+		{403, "", ErrUnavailable, true},
+		{403, "InvalidProviderToken", ErrUnavailable, false},
+		{403, "ExpiredProviderToken", ErrUnavailable, false},
+		{413, "PayloadTooLarge", ErrRejected, false},
+		{400, "BadMessageId", ErrRejected, false},
+		{400, "BadCollapseId", ErrRejected, false},
+		{400, "BadPriority", ErrRejected, false},
+	}
+	for _, c := range cases {
+		f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(c.status)
+			if c.reason != "" {
+				_, _ = w.Write([]byte(`{"reason":"` + c.reason + `"}`))
+			}
+		})
+		err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c")
+		if !errors.Is(err, c.want) || errors.Is(err, ErrConfig) != c.config {
+			t.Errorf("%d %s: got %v, want %v (config %v)", c.status, c.reason, err, c.want, c.config)
+		}
+		if err != nil && strings.Contains(err.Error(), goodToken) {
+			t.Error("error leaks device token")
+		}
+	}
+}
+
+// Verhalten: Scheitern zwei gleichzeitige Sendungen mit demselben JWT, wird
+// höchstens einmal neu unterschrieben – das zweite 403 verwirft nicht den
+// inzwischen neuen JWT.
+func TestConcurrentProviderToken403sRemintOnce(t *testing.T) {
+	var mu sync.Mutex
+	var first string
+	var auths []string
+	arrived := make(chan struct{}, 2)
+	release := make(chan struct{})
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		a := r.Header.Get("Authorization")
+		mu.Lock()
+		if first == "" {
+			first = a
+		}
+		old := a == first
+		auths = append(auths, a)
+		mu.Unlock()
+		if old {
+			arrived <- struct{}{}
+			<-release
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"reason":"ExpiredProviderToken"}`))
+		}
+	})
+	// Ein JWT vorab erzeugen, damit beide Sendungen denselben benutzen.
+	if _, err := f.client.providerToken(); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { errs <- f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c") }()
+	}
+	<-arrived
+	<-arrived
+	release <- struct{}{} // erstes 403: JWT verworfen
+	if err := <-errs; !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("first: %v", err)
+	}
+	f.advance(time.Second)
+	if err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c"); err != nil {
+		t.Fatal(err) // neuer JWT
+	}
+	release <- struct{}{} // zweites 403 mit dem alten JWT
+	if err := <-errs; !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("second: %v", err)
+	}
+	if err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(auths) != 4 || auths[2] == first || auths[3] != auths[2] {
+		t.Fatalf("JWT re-minted more than once: %d requests, new=%v same=%v", len(auths), auths[2] != first, auths[3] == auths[2])
+	}
+}

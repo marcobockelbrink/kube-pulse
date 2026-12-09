@@ -3,9 +3,11 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -491,3 +493,45 @@ func TestSilentGreenResetsPushedState(t *testing.T) {
 	e.advance(10 * time.Minute)
 	e.wantStatuses("red")
 }
+
+// Verhalten: Ein Fehler in der APNs-Einrichtung verbraucht keinen Alarm (es
+// wird weiter versucht) und erscheint als Error, höchstens einmal je Minute,
+// ohne Token.
+func TestConfigErrorRetriedAndLoggedAsError(t *testing.T) {
+	e := newEnv(t, all("d1", "tok1"))
+	var logs syncBuf
+	e.n = New(Config{
+		Store: e.st, Sender: e.fake, Now: e.clock.Now,
+		Log: slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	e.fake.FailToken("tok1", fmt.Errorf("%w: status 400 BadTopic", apns.ErrConfig))
+	e.report("r1", "red", "")
+	e.advance(15 * time.Second)
+	e.advance(15 * time.Second)
+	if s := e.sub("d1"); s.LastNotified != "" {
+		t.Fatalf("alert consumed by a configuration error: %+v", s)
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 {
+		t.Fatalf("error lines = %d, want 1:\n%s", n, logs.String())
+	}
+	e.advance(time.Minute)
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 2 {
+		t.Fatalf("error lines = %d, want 2 after a minute:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "tok1") {
+		t.Fatal("log contains token")
+	}
+	e.fake.FailToken("tok1", nil)
+	e.advance(15 * time.Second)
+	if s := e.sub("d1"); s.LastNotified != "red" {
+		t.Fatalf("not sent after the fix: %+v", s)
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
