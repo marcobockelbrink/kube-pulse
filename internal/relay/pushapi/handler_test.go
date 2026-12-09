@@ -549,3 +549,133 @@ func TestPushLogsWithoutSecrets(t *testing.T) {
 		t.Errorf("log lacks short cluster id:\n%s", logs)
 	}
 }
+
+// countingStore zählt Store-Abfragen nach Clustern.
+type countingStore struct {
+	*store.Store
+	mu   sync.Mutex
+	gets int
+}
+
+func (c *countingStore) GetCluster(ctx context.Context, id string) (store.Cluster, error) {
+	c.mu.Lock()
+	c.gets++
+	c.mu.Unlock()
+	return c.Store.GetCluster(ctx, id)
+}
+
+func (c *countingStore) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.gets }
+
+// manualTimer ersetzt time.AfterFunc: der Test löst die Sammelzeile selbst aus.
+type manualTimer struct {
+	mu    sync.Mutex
+	armed []func()
+}
+
+func (m *manualTimer) afterFunc(_ time.Duration, f func()) {
+	m.mu.Lock()
+	m.armed = append(m.armed, f)
+	m.mu.Unlock()
+}
+
+func (m *manualTimer) fire(t *testing.T) {
+	t.Helper()
+	m.mu.Lock()
+	fs := m.armed
+	m.armed = nil
+	m.mu.Unlock()
+	if len(fs) != 1 {
+		t.Fatalf("armed timers = %d, want 1", len(fs))
+	}
+	fs[0]()
+}
+
+func countLines(logs, substr string) int {
+	n := 0
+	for _, l := range strings.Split(logs, "\n") {
+		if strings.Contains(l, substr) {
+			n++
+		}
+	}
+	return n
+}
+
+// Verhalten: Eine Flut abgewiesener Anfragen erzeugt keine Info-Zeile je
+// Anfrage, sondern höchstens eine Sammelzeile je Code und Minute; die letzte
+// Sammelzeile kommt auch ohne weitere Anfrage (Timer).
+func TestRejectionsLoggedAggregated(t *testing.T) {
+	e := newEnv(t)
+	timer := &manualTimer{}
+	e.h.rejects.afterFunc = timer.afterFunc
+	k, cid := e.register(1, "")
+	for i := 0; i < 50; i++ {
+		wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Report[:], ip: "198.51.100.1"}), 401, "bad_signature")
+		wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: []byte("{"), key: k.Subscribe[:], ip: "198.51.100.2"}), 400, "invalid_field")
+	}
+	if n := countLines(e.logs.String(), "push rejected"); n != 0 {
+		t.Fatalf("%d rejection lines before the summary:\n%s", n, e.logs.String())
+	}
+	timer.fire(t)
+	logs := e.logs.String()
+	if countLines(logs, "push rejected") != 2 ||
+		countLines(logs, "code=bad_signature count=50") != 1 || countLines(logs, "code=invalid_field count=50") != 1 {
+		t.Fatalf("want one summary line per code:\n%s", logs)
+	}
+	// Nächste Runde: wieder genau ein Timer, wieder eine Zeile.
+	wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Report[:], ip: "198.51.100.1"}), 401, "bad_signature")
+	timer.fire(t)
+	if n := countLines(e.logs.String(), "code=bad_signature count=1"); n != 1 {
+		t.Fatalf("second summary missing:\n%s", e.logs.String())
+	}
+}
+
+// Verhalten: Nach 120 abgewiesenen Anfragen je Adresse und Minute antwortet
+// der Relay 429 rate_limited, ohne die Datenbank zu fragen; andere Adressen
+// und dieselbe Adresse nach einer Minute sind nicht betroffen.
+func TestRejectedRequestsLimitedPerIP(t *testing.T) {
+	e := newEnv(t)
+	e.h.rejects.afterFunc = (&manualTimer{}).afterFunc
+	k, cid := e.register(1, "")
+	cs := &countingStore{Store: e.st}
+	e.h.Store = cs
+	bad := req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Report[:], ip: "198.51.100.9"}
+	for i := 0; i < 120; i++ {
+		wantErr(t, e.do(bad), 401, "bad_signature")
+	}
+	before := cs.count()
+	wantErr(t, e.do(bad), 429, "rate_limited")
+	good := bad
+	good.key = k.Subscribe[:]
+	wantErr(t, e.do(good), 429, "rate_limited")
+	st := req{method: "POST", path: statusPath(cid), body: statusBody(t, "red", nil), key: k.Report[:], ip: "198.51.100.9"}
+	wantErr(t, e.do(st), 429, "rate_limited")
+	if got := cs.count(); got != before {
+		t.Fatalf("store lookups after limit: %d, want %d", got, before)
+	}
+	other := bad
+	other.ip = "198.51.100.10"
+	wantErr(t, e.do(other), 401, "bad_signature")
+	e.clock.Add(time.Minute)
+	wantErr(t, e.do(bad), 401, "bad_signature")
+}
+
+// Verhalten: Ist die Obergrenze aller Cluster erreicht, meldet der Relay das
+// als Error, höchstens einmal je Minute.
+func TestClusterLimitLoggedAsErrorOncePerMinute(t *testing.T) {
+	e := newEnv(t)
+	e.h.MaxClusters = 1
+	e.register(1, "")
+	for i := 0; i < 3; i++ {
+		k, cid := keysFor(byte(2 + i))
+		wantErr(t, e.do(req{method: "POST", path: statusPath(cid), body: statusBody(t, "green", &k), key: k.Report[:]}), 503, "push_unavailable")
+	}
+	if n := countLines(e.logs.String(), `level=ERROR msg="push: cluster limit reached"`); n != 1 {
+		t.Fatalf("error lines = %d, want 1:\n%s", n, e.logs.String())
+	}
+	e.clock.Add(time.Minute)
+	k, cid := keysFor(9)
+	wantErr(t, e.do(req{method: "POST", path: statusPath(cid), body: statusBody(t, "green", &k), key: k.Report[:]}), 503, "push_unavailable")
+	if n := countLines(e.logs.String(), `level=ERROR msg="push: cluster limit reached"`); n != 2 {
+		t.Fatalf("error lines = %d, want 2:\n%s", n, e.logs.String())
+	}
+}

@@ -13,6 +13,7 @@ package pushapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
+	"sort"
 	"sync"
 	"time"
 
@@ -39,9 +41,18 @@ const (
 	reportWindow   = time.Hour
 	// Abstand der Sammel-Logzeile für abgewiesene Meldungen.
 	dropLogEvery = time.Minute
-	minToken     = 64
-	maxToken     = 200
-	keyLen       = 32
+	// Abgewiesene Anfragen je Adresse (IPv6: /56) und Minute; darüber 429
+	// rate_limited vor jeder Datenbankabfrage. Die Tabelle hält höchstens
+	// rejectMaxKeys Adressen.
+	rejectLimit   = 120
+	rejectWindow  = time.Minute
+	rejectMaxKeys = 10_000
+	// Abstand der Sammelzeile für abgewiesene Anfragen und der Error-Zeile
+	// „cluster limit reached“.
+	rejectLogEvery = time.Minute
+	minToken       = 64
+	maxToken       = 200
+	keyLen         = 32
 )
 
 // Routen (Go-1.22-Muster).
@@ -57,10 +68,19 @@ type Notifier interface {
 	Wake(clusterID string)
 }
 
+// Storage ist der Teil des Stores, den die Endpunkte brauchen.
+type Storage interface {
+	GetCluster(ctx context.Context, id string) (store.Cluster, error)
+	CreateCluster(ctx context.Context, c store.Cluster, max int) error
+	TouchCluster(ctx context.Context, id string, t time.Time) error
+	PutSubscription(ctx context.Context, sub store.Subscription, maxPerCluster int) error
+	DeleteSubscription(ctx context.Context, clusterID, deviceID string) error
+}
+
 // Handler bedient die Push-Endpunkte. MaxClusters und MaxDevices müssen
 // gesetzt sein; NewPerIP begrenzt neue Cluster je Adresse und Tag.
 type Handler struct {
-	Store       *store.Store
+	Store       Storage
 	Notifier    Notifier
 	Trusted     []netip.Prefix
 	Now         func() time.Time
@@ -74,6 +94,11 @@ type Handler struct {
 	mux     *http.ServeMux
 	reports *hourly
 	drops   dropCounter
+	rejects rejectLog
+	perIP   rejectLimiter
+
+	fullMu  sync.Mutex
+	fullLog time.Time // letzte Error-Zeile „cluster limit reached“
 }
 
 type apiError struct {
@@ -100,9 +125,26 @@ func (h *Handler) init() {
 // Register hängt die drei Routen in mux ein.
 func (h *Handler) Register(mux *http.ServeMux) {
 	h.init()
-	mux.HandleFunc(routePut, h.subscribe)
-	mux.HandleFunc(routeDelete, h.unsubscribe)
-	mux.HandleFunc(routeStatus, h.status)
+	mux.HandleFunc(routePut, h.guard(h.subscribe))
+	mux.HandleFunc(routeDelete, h.guard(h.unsubscribe))
+	mux.HandleFunc(routeStatus, h.guard(h.status))
+}
+
+// guard weist eine Adresse, die in dieser Minute schon rejectLimit
+// abgewiesene Anfragen hatte, mit 429 ab – vor Body und Datenbank.
+func (h *Handler) guard(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.perIP.blocked(h.ipKey(r), h.Now()) {
+			h.rejects.add(h.Log, errRate.code)
+			writeJSON(w, errRate.status, map[string]string{"error": errRate.code})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h *Handler) ipKey(r *http.Request) string {
+	return clientip.Key(clientip.From(r, h.Trusted))
 }
 
 // ServeHTTP bedient die Routen über einen eigenen Mux (Tests, Einbettung
@@ -215,7 +257,7 @@ func (h *Handler) subscriptionRequest(w http.ResponseWriter, r *http.Request) (c
 func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	cluster, device, body, aerr := h.subscriptionRequest(w, r)
 	if aerr != nil {
-		h.fail(w, *aerr, "subscribe", cluster)
+		h.fail(w, r, *aerr, "subscribe", cluster)
 		return
 	}
 	var s pushproto.Subscription
@@ -230,7 +272,7 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 		aerr = &errEnvironment
 	}
 	if aerr != nil {
-		h.fail(w, *aerr, "subscribe", cluster)
+		h.fail(w, r, *aerr, "subscribe", cluster)
 		return
 	}
 	err := h.Store.PutSubscription(r.Context(), store.Subscription{
@@ -239,14 +281,14 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	}, h.MaxDevices)
 	switch {
 	case errors.Is(err, store.ErrFull):
-		h.fail(w, errDevices, "subscribe", cluster)
+		h.fail(w, r, errDevices, "subscribe", cluster)
 		return
 	case errors.Is(err, store.ErrNotFound): // gerade aufgeräumt
-		h.fail(w, errUnknown, "subscribe", cluster)
+		h.fail(w, r, errUnknown, "subscribe", cluster)
 		return
 	case err != nil:
 		h.Log.Error("push: store subscription failed", "cluster", short(cluster), "err", err)
-		h.fail(w, errInternal, "subscribe", cluster)
+		h.fail(w, r, errInternal, "subscribe", cluster)
 		return
 	}
 	// Ein schon roter Cluster soll das neue Gerät sofort erreichen.
@@ -263,12 +305,12 @@ func hexString(s string) bool {
 func (h *Handler) unsubscribe(w http.ResponseWriter, r *http.Request) {
 	cluster, device, _, aerr := h.subscriptionRequest(w, r)
 	if aerr != nil {
-		h.fail(w, *aerr, "unsubscribe", cluster)
+		h.fail(w, r, *aerr, "unsubscribe", cluster)
 		return
 	}
 	if err := h.Store.DeleteSubscription(r.Context(), cluster, device); err != nil {
 		h.Log.Error("push: delete subscription failed", "cluster", short(cluster), "err", err)
-		h.fail(w, errInternal, "unsubscribe", cluster)
+		h.fail(w, r, errInternal, "unsubscribe", cluster)
 		return
 	}
 	h.Log.Info("push: subscription removed", "cluster", short(cluster))
@@ -315,17 +357,17 @@ func firstContactKeys(k *pushproto.ReportKeys, cluster string) (report, subscrib
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	cluster := r.PathValue("cluster")
 	if !isHex(cluster, 32) {
-		h.fail(w, errField, "status", "")
+		h.fail(w, r, errField, "status", "")
 		return
 	}
 	body, aerr := readBody(w, r)
 	if aerr != nil {
-		h.fail(w, *aerr, "status", cluster)
+		h.fail(w, r, *aerr, "status", cluster)
 		return
 	}
 	var rep pushproto.StatusReport
 	if !jsonContent(r) || !decodeStrict(body, &rep) || !validReport(&rep) {
-		h.fail(w, errField, "status", cluster)
+		h.fail(w, r, errField, "status", cluster)
 		return
 	}
 	ctx := r.Context()
@@ -334,17 +376,17 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		// Bekannter Cluster: gespeicherte Schlüssel gelten, keys im Body nie.
 		if !h.verify(c.ReportKey, r, body) {
-			h.fail(w, errSignature, "status", cluster)
+			h.fail(w, r, errSignature, "status", cluster)
 			return
 		}
 	case errors.Is(err, store.ErrNotFound):
 		if aerr := h.firstContact(r, cluster, &rep, body); aerr != nil {
-			h.fail(w, *aerr, "first-contact", cluster)
+			h.fail(w, r, *aerr, "first-contact", cluster)
 			return
 		}
 	default:
 		h.Log.Error("push: get cluster failed", "err", err)
-		h.fail(w, errInternal, "status", cluster)
+		h.fail(w, r, errInternal, "status", cluster)
 		return
 	}
 	now := h.Now()
@@ -355,7 +397,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.Store.TouchCluster(ctx, cluster, now); err != nil {
 		h.Log.Error("push: touch cluster failed", "cluster", short(cluster), "err", err)
-		h.fail(w, errInternal, "status", cluster)
+		h.fail(w, r, errInternal, "status", cluster)
 		return
 	}
 	h.Notifier.Report(cluster, rep.Replica, rep.Status, rep.Details)
@@ -368,7 +410,7 @@ func (h *Handler) firstContact(r *http.Request, cluster string, rep *pushproto.S
 	if rep.Keys == nil {
 		return &errUnknown
 	}
-	ip := clientip.Key(clientip.From(r, h.Trusted))
+	ip := h.ipKey(r)
 	if h.NewPerIP.Exhausted(ip) {
 		return &errRate
 	}
@@ -388,7 +430,7 @@ func (h *Handler) firstContact(r *http.Request, cluster string, rep *pushproto.S
 		h.Log.Info("push: cluster registered", "cluster", short(cluster))
 		return nil
 	case errors.Is(err, store.ErrFull):
-		h.Log.Warn("push: cluster limit reached")
+		h.logClusterLimit()
 		return &errUnavailable
 	case errors.Is(err, store.ErrExists):
 		// Gleichzeitiger Erstkontakt: gegen die gespeicherten Schlüssel prüfen.
@@ -407,8 +449,15 @@ func (h *Handler) firstContact(r *http.Request, cluster string, rep *pushproto.S
 	}
 }
 
-func (h *Handler) fail(w http.ResponseWriter, e apiError, stage, cluster string) {
-	h.Log.Info("push rejected", "stage", stage, "code", e.code, "cluster", short(cluster))
+// fail antwortet mit e. Einzelzeilen gehen nur ins Debug-Log; Info bekommt
+// höchstens einmal je Minute eine Sammelzeile je Code. Abweisungen wegen der
+// Anfrage (4xx) zählen gegen die Adresse, Serverfehler (5xx) nicht.
+func (h *Handler) fail(w http.ResponseWriter, r *http.Request, e apiError, stage, cluster string) {
+	h.Log.Debug("push rejected", "stage", stage, "code", e.code, "cluster", short(cluster))
+	h.rejects.add(h.Log, e.code)
+	if e.status < http.StatusInternalServerError {
+		h.perIP.record(h.ipKey(r), h.Now())
+	}
 	writeJSON(w, e.status, map[string]string{"error": e.code})
 }
 
@@ -485,4 +534,109 @@ func (d *dropCounter) add(log *slog.Logger, now time.Time) {
 	}
 	log.Warn("push: status reports rate limited", "dropped", d.n)
 	d.n, d.last = 0, now
+}
+
+// logClusterLimit meldet die volle Cluster-Tabelle als Error, höchstens
+// einmal je rejectLogEvery.
+func (h *Handler) logClusterLimit() {
+	now := h.Now()
+	h.fullMu.Lock()
+	due := h.fullLog.IsZero() || now.Sub(h.fullLog) >= rejectLogEvery
+	if due {
+		h.fullLog = now
+	}
+	h.fullMu.Unlock()
+	if due {
+		h.Log.Error("push: cluster limit reached", "max", h.MaxClusters)
+	}
+}
+
+// rejectLog zählt abgewiesene Anfragen je Code. Die erste Abweisung nach
+// einer Sammelzeile stellt einen Timer; läuft er ab, geht je Code eine
+// Info-Zeile raus. So kommt höchstens eine Zeile je Code und Minute, und
+// auch die letzte Runde wird ohne weitere Anfrage geloggt.
+type rejectLog struct {
+	mu        sync.Mutex
+	counts    map[string]int
+	armed     bool
+	afterFunc func(time.Duration, func()) // nil: time.AfterFunc (Tests ersetzen ihn)
+}
+
+func (l *rejectLog) add(log *slog.Logger, code string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.counts == nil {
+		l.counts = map[string]int{}
+	}
+	l.counts[code]++
+	if l.armed {
+		return
+	}
+	l.armed = true
+	after := l.afterFunc
+	if after == nil {
+		after = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	}
+	after(rejectLogEvery, func() { l.flush(log) })
+}
+
+func (l *rejectLog) flush(log *slog.Logger) {
+	l.mu.Lock()
+	counts := l.counts
+	l.counts, l.armed = nil, false
+	l.mu.Unlock()
+	codes := make([]string, 0, len(counts))
+	for c := range counts {
+		codes = append(codes, c)
+	}
+	sort.Strings(codes)
+	for _, c := range codes {
+		log.Info("push rejected", "code", c, "count", counts[c], "period", rejectLogEvery.String())
+	}
+}
+
+// rejectLimiter zählt abgewiesene Anfragen je Adresse in festen Fenstern
+// (nur im Speicher). Ist die Tabelle auch nach dem Entfernen abgelaufener
+// Fenster voll, wird eine neue Adresse nicht gezählt (fail open): Die
+// Grenze schützt die Datenbank vor einzelnen lauten Adressen, nicht vor
+// einem verteilten Angriff, und darf echte Agents nicht aussperren.
+type rejectLimiter struct {
+	mu sync.Mutex
+	m  map[string]*rejectWindowState
+}
+
+type rejectWindowState struct {
+	start time.Time
+	n     int
+}
+
+func (l *rejectLimiter) blocked(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w := l.m[key]
+	return w != nil && now.Sub(w.start) < rejectWindow && w.n >= rejectLimit
+}
+
+func (l *rejectLimiter) record(key string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.m == nil {
+		l.m = map[string]*rejectWindowState{}
+	}
+	w := l.m[key]
+	if w != nil && now.Sub(w.start) < rejectWindow {
+		w.n++
+		return
+	}
+	if w == nil && len(l.m) >= rejectMaxKeys {
+		for k, v := range l.m {
+			if now.Sub(v.start) >= rejectWindow {
+				delete(l.m, k)
+			}
+		}
+		if len(l.m) >= rejectMaxKeys {
+			return
+		}
+	}
+	l.m[key] = &rejectWindowState{start: now, n: 1}
 }
