@@ -371,6 +371,10 @@ final class AppModel: ObservableObject {
   /// Für Tests und die Vorschau.
   func setState(_ state: ClusterState, for id: UUID) { states[id] = state }
 
+  /// Für den Demo-Modus (`DemoDriver`): Vorgang am Verlauf, danach neue Anzeige.
+  @discardableResult
+  func updateEventLog(_ op: @escaping @MainActor (EventLog) async -> Void) -> Task<Void, Never> { logOp(op) }
+
   // MARK: Hinzufügen
 
   /// Einrichtungs-Link (`kubepulse://add?…`). Zeigt nur die Bestätigung; gespeichert
@@ -760,7 +764,9 @@ final class AppModel: ObservableObject {
     // Gesperrt wird erst beim Zurückkommen, wenn die Karenzzeit vorbei ist.
     // Bis dahin verdeckt die App-Übersicht (Task-Switcher) nichts Neues: der
     // Inhalt ist rein lesend und das iPhone selbst ist gesperrt.
-    backgroundedAt = env.now()
+    // Der früheste Zeitpunkt zählt (im Zweifel sperren): Während der Demo
+    // kommt das echte Modell nicht zurück, mehrere Hintergrund-Phasen folgen.
+    if backgroundedAt == nil { backgroundedAt = env.now() }
   }
 
   func unlock() async {

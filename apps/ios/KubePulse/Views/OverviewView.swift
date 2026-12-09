@@ -5,6 +5,8 @@ import SwiftUI
 /// Satz dazu, darunter je Cluster eine Zeile (schlimmste zuerst).
 struct OverviewView: View {
   @EnvironmentObject private var model: AppModel
+  @EnvironmentObject private var session: AppSession
+  @Environment(\.isDemo) private var isDemo
   @Binding var path: [UUID]
   @State private var showAdd = false
   @State private var showHistory = false
@@ -30,10 +32,16 @@ struct OverviewView: View {
         if ProcessInfo.processInfo.arguments.contains("-KPDemoHistory") { showHistory = true }
       }
     #endif
+    // „Eigenen Cluster hinzufügen“ aus der Demo: hier im echten Modell öffnen.
+    .onChange(of: session.openAddRequested, initial: true) { _, requested in
+      guard requested, !isDemo else { return }
+      session.openAddRequested = false
+      showAdd = true
+    }
     .errorAlert(enabled: sheet.wrappedValue == nil)
     .sheet(item: sheet) { s in
       switch s {
-      case .settings: SettingsView().errorAlert().lockCover()
+      case .settings: SettingsView().demoBanner().errorAlert().lockCover()
       case .add: AddClusterView().errorAlert().lockCover()
       }
     }
@@ -94,6 +102,7 @@ struct OverviewView: View {
               .foregroundStyle(Theme.primaryButtonText)
               .background(Theme.primaryButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
           }
+          DemoStartButton { session.startDemo() }
         }
         footer.padding(.top, 8)
       }
@@ -116,7 +125,10 @@ struct OverviewView: View {
       }
       Spacer()
       CircleButton(systemImage: "gearshape", label: "settings.title") { model.showSettings = true }
-      CircleButton(systemImage: "plus", label: "add.title") { showAdd = true }
+      // In der Demo führt Hinzufügen hinaus (Demo endet, echtes Hinzufügen öffnet).
+      CircleButton(systemImage: "plus", label: "add.title") {
+        if isDemo { session.endDemoAndAddCluster() } else { showAdd = true }
+      }
     }
     .padding(.top, 8)
   }
@@ -168,6 +180,29 @@ struct OverviewView: View {
     }
     .font(.footnote)
     .foregroundStyle(Theme.secondary)
+  }
+}
+
+/// „Demo ansehen“ auf dem Begrüßungsbildschirm, mit kurzem Hinweis darunter.
+struct DemoStartButton: View {
+  let action: () -> Void
+
+  var body: some View {
+    VStack(spacing: 8) {
+      Button(action: action) {
+        Label("demo.start", systemImage: "play.circle")
+          .font(.headline)
+          .frame(maxWidth: .infinity, minHeight: 54)
+          .foregroundStyle(Theme.text)
+          .background(Theme.control, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
+      .accessibilityHint(Text("demo.startHint"))
+      Text("demo.startHint")
+        .font(.footnote)
+        .multilineTextAlignment(.center)
+        .foregroundStyle(Theme.secondary)
+        .accessibilityHidden(true)
+    }
   }
 }
 
