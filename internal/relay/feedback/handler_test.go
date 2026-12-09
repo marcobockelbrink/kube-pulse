@@ -291,7 +291,7 @@ func TestFeedbackStoreFailureIsGeneric(t *testing.T) {
 	r.Header.Set("Content-Type", ct)
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
-	if w.Code != 500 || strings.TrimSpace(w.Body.String()) != `{"error":"internal"}` {
+	if w.Code != 500 || strings.TrimSpace(w.Body.String()) != `{"type":"about:blank","title":"Internal Server Error","status":500,"error":"internal"}` {
 		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
 	}
 	if len(e.files(t)) != 0 {
@@ -403,5 +403,59 @@ func TestInFlightPerIP(t *testing.T) {
 	f.release("a")
 	if !f.acquire("a") {
 		t.Fatal("not released")
+	}
+}
+
+func TestFeedbackErrorsAreProblemDetails(t *testing.T) {
+	e := newEnv(t)
+	r := httptest.NewRequest(http.MethodPost, "/v1/feedback", strings.NewReader("x"))
+	r.Header.Set("Content-Type", "text/plain")
+	r.RemoteAddr = "198.51.100.1:1"
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if ct := w.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("content-type %q", ct)
+	}
+	var p struct {
+		Type, Title, Error string
+		Status             int
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Type != "about:blank" ||
+		p.Status != w.Code || p.Title != http.StatusText(w.Code) || p.Error == "" {
+		t.Fatalf("body %s", w.Body.String())
+	}
+}
+
+func TestFeedbackRateLimitHasRetryAfter(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < 5; i++ {
+		e.post(t, baseParts("x"))
+	}
+	b, ct := body(t, baseParts("x"))
+	r := httptest.NewRequest(http.MethodPost, "/v1/feedback", b)
+	r.Header.Set("Content-Type", ct)
+	r.RemoteAddr = "198.51.100.1:1234"
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	// Uhr steht auf 12:00 UTC: frei ab Mitternacht UTC, also in 12 h.
+	if w.Code != 429 || w.Header().Get("Retry-After") != "43200" {
+		t.Fatalf("code=%d Retry-After=%q", w.Code, w.Header().Get("Retry-After"))
+	}
+}
+
+func TestFeedbackBusyHasRetryAfter(t *testing.T) {
+	e := newEnv(t)
+	e.h.setup()
+	for i := 0; i < cap(e.h.reads); i++ {
+		e.h.reads <- struct{}{}
+	}
+	b, ct := body(t, baseParts("x"))
+	r := httptest.NewRequest(http.MethodPost, "/v1/feedback", b)
+	r.Header.Set("Content-Type", ct)
+	r.RemoteAddr = "198.51.100.1:1234"
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if w.Code != 503 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("code=%d Retry-After=%q", w.Code, w.Header().Get("Retry-After"))
 	}
 }

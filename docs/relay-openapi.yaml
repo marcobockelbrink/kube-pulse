@@ -1,0 +1,403 @@
+openapi: 3.1.0
+info:
+  title: kube-pulse relay
+  version: "1"
+  summary: Feedback and push relay for Kube Puls.
+  description: |
+    The relay receives in-app feedback and forwards cluster status changes as
+    push notifications. It never talks to a cluster; agents and apps call it.
+    The relay is optional: agents only call it when `push.enabled` is set.
+
+    **Signed requests.** The push routes carry `KP-Timestamp` (Unix seconds)
+    and `KP-Signature`: lowercase hex HMAC-SHA256 over
+    `METHOD "\n" PATH "\n" TIMESTAMP "\n" hex(SHA-256(body))`, with the key
+    derived from the cluster's push key (see docs/relay.md). The timestamp must
+    be within ±300 s. Each signed request takes effect once; sending the very
+    same request again yields `409 replayed`; while the first one is still
+    running, `503 busy` with `Retry-After: 1`. A rejected request may be
+    retried unchanged. Each cluster has its own quota of remembered requests
+    (200 per 10 minutes); a cluster that exceeds it gets `503 busy`.
+
+    **Errors** are RFC 9457 problem documents (`application/problem+json`)
+    with `type: about:blank`. The extension member `error` carries the machine
+    readable code. `429` and `503 busy` responses carry `Retry-After`.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://api.kube-puls.bockelbrink.net
+    description: Public relay operated by the project
+tags:
+  - name: feedback
+    description: In-app feedback from the iOS app.
+  - name: push
+    description: Signed routes for agents (status) and apps (subscriptions).
+  - name: health
+    description: Liveness for the container runtime.
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: health
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: The relay is running.
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: "ok\n"
+  /v1/feedback:
+    post:
+      tags: [feedback]
+      operationId: sendFeedback
+      summary: Send in-app feedback
+      security: []
+      description: |
+        Unauthenticated; limited to 5 per install and 20 per address (/56 for
+        IPv6) per UTC day. Images are re-encoded as JPEG and metadata dropped.
+        Request body at most 8 MiB.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [text, app_version, os_version, install_id]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                email:
+                  type: string
+                  maxLength: 254
+                  description: Optional reply address.
+                app_version:
+                  type: string
+                  maxLength: 64
+                os_version:
+                  type: string
+                  maxLength: 64
+                install_id:
+                  type: string
+                  format: uuid
+                  description: Random per install, used only for rate limiting.
+                image:
+                  type: array
+                  maxItems: 3
+                  items:
+                    type: string
+                    format: binary
+                    description: PNG or JPEG screenshot.
+      responses:
+        "201":
+          $ref: "#/components/responses/OK"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "405":
+          $ref: "#/components/responses/Problem"
+        "408":
+          $ref: "#/components/responses/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+  /v1/subscriptions/{cluster}/{device}:
+    parameters:
+      - $ref: "#/components/parameters/Cluster"
+      - $ref: "#/components/parameters/Device"
+      - $ref: "#/components/parameters/Timestamp"
+      - $ref: "#/components/parameters/Signature"
+    put:
+      tags: [push]
+      operationId: subscribe
+      summary: Subscribe a device to a cluster's notifications
+      description: Signed with the cluster's subscribe key. At most 50 devices per cluster.
+      security:
+        - subscribeSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Subscription"
+      responses:
+        "200":
+          $ref: "#/components/responses/OK"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+    delete:
+      tags: [push]
+      operationId: unsubscribe
+      summary: Remove a device's subscription
+      description: Signed with the cluster's subscribe key over an empty body. Removing an absent subscription succeeds.
+      security:
+        - subscribeSignature: []
+      responses:
+        "200":
+          $ref: "#/components/responses/OK"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+  /v1/clusters/{cluster}/status:
+    parameters:
+      - $ref: "#/components/parameters/Cluster"
+      - $ref: "#/components/parameters/Timestamp"
+      - $ref: "#/components/parameters/Signature"
+    post:
+      tags: [push]
+      operationId: reportStatus
+      summary: Report a cluster's traffic-light status
+      description: |
+        Signed with the cluster's report key. An unknown cluster answers
+        `404 unknown_cluster`; the agent then resends once with `keys`
+        (first contact). At most 60 reports per cluster per rolling hour and
+        10 new clusters per address per UTC day.
+      security:
+        - reportSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StatusReport"
+      responses:
+        "200":
+          $ref: "#/components/responses/OK"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+components:
+  securitySchemes:
+    reportSignature:
+      type: apiKey
+      in: header
+      name: KP-Signature
+      description: HMAC-SHA256 with the cluster's report key (see top-level description).
+    subscribeSignature:
+      type: apiKey
+      in: header
+      name: KP-Signature
+      description: HMAC-SHA256 with the cluster's subscribe key (see top-level description).
+  parameters:
+    Cluster:
+      name: cluster
+      in: path
+      required: true
+      description: cluster_id, 32 lowercase hex characters.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{32}$"
+    Device:
+      name: device
+      in: path
+      required: true
+      description: Random device id chosen by the app, 32 lowercase hex characters.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{32}$"
+    Timestamp:
+      name: KP-Timestamp
+      in: header
+      required: true
+      description: Unix time in seconds; must be within ±300 s of the relay's clock.
+      schema:
+        type: string
+        pattern: "^[0-9]+$"
+    Signature:
+      name: KP-Signature
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+  schemas:
+    Subscription:
+      type: object
+      additionalProperties: false
+      required: [platform, token, environment, red, yellow, green, details]
+      properties:
+        platform:
+          type: string
+          const: ios
+        token:
+          type: string
+          description: APNs device token, hex.
+          pattern: "^[0-9a-fA-F]{64,200}$"
+        environment:
+          type: string
+          const: production
+        red:
+          type: boolean
+        yellow:
+          type: boolean
+        green:
+          type: boolean
+        details:
+          type: boolean
+          description: Include the encrypted details in the notification.
+    StatusReport:
+      type: object
+      additionalProperties: false
+      required: [replica, status, time]
+      properties:
+        replica:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        status:
+          type: string
+          enum: [green, yellow, red]
+        time:
+          type: string
+          format: date-time
+        details:
+          type: string
+          contentEncoding: base64
+          maxLength: 2048
+          description: AES-256-GCM sealed details (nonce‖ciphertext); the relay cannot read them.
+        keys:
+          type: object
+          additionalProperties: false
+          required: [report, subscribe]
+          description: Only on first contact; base64 of the 32-byte report and subscribe keys.
+          properties:
+            report:
+              type: string
+              contentEncoding: base64
+            subscribe:
+              type: string
+              contentEncoding: base64
+    OK:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          const: true
+    Problem:
+      type: object
+      description: RFC 9457 problem document.
+      required: [type, title, status, error]
+      properties:
+        type:
+          type: string
+          const: about:blank
+        title:
+          type: string
+          description: HTTP status text.
+        status:
+          type: integer
+        error:
+          type: string
+          description: Machine readable code.
+          enum:
+            - not_found
+            - method_not_allowed
+            - invalid_field
+            - invalid_text
+            - invalid_email
+            - invalid_image
+            - too_many_images
+            - unsupported_environment
+            - bad_signature
+            - unknown_cluster
+            - too_many_devices
+            - replayed
+            - too_large
+            - timeout
+            - rate_limited
+            - busy
+            - push_unavailable
+            - internal
+  headers:
+    RetryAfter:
+      description: Seconds until a retry can succeed.
+      schema:
+        type: integer
+        minimum: 1
+  responses:
+    OK:
+      description: Done.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/OK"
+    Problem:
+      description: Error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    BadRequest:
+      description: invalid_field and the other validation codes.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: "`replayed` (this exact signed request was already used) or `too_many_devices`."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RateLimited:
+      description: rate_limited.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Busy:
+      description: "`busy` (try again after Retry-After) or `push_unavailable` (relay without APNs, no Retry-After)."
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
