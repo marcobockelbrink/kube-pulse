@@ -15,6 +15,12 @@ English version below: [English](#english).
 - **Detail:** Zahlen (Nodes bereit, Pods), Liste der nicht bereiten Nodes und
   crashenden Pods (je höchstens 20, dazu die volle Anzahl), letzter Puls,
   angemeldet als, Gerät gültig bis.
+- **Einstellungen** (Zahnrad): Sicherheit (App-Sperre); Cluster mit Unterseite
+  (Name, Anmeldedienst, Agent-Version, Entfernen); Über (nur lesend,
+  Datenschutz, Impressum, Quellcode auf GitHub – Links auf Deutsch oder
+  Englisch je nach Gerätesprache); ganz unten die App-Version mit Build,
+  antippen und halten zum Kopieren. Ältere Agents ohne Versionsangabe
+  zeigen „unbekannt“.
 - Sprache folgt dem System (Deutsch oder Englisch), hell und dunkel nach Systemeinstellung.
 
 ### Ampel-Regeln
@@ -309,6 +315,11 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   first. Tap for details.
 - **Detail:** numbers (nodes ready, pods), the not-ready nodes and crashing pods
   (at most 20 each, plus the full count), last pulse, signed in as, device valid until.
+- **Settings** (gear): security (app lock); clusters with a page each (name,
+  sign-in service, agent version, remove); about (read-only, privacy, legal
+  notice, source code on GitHub – links in German or English by device
+  language); at the very bottom the app version with build, long-press to copy.
+  Older agents without a version show "unknown".
 - Language follows the system (German or English); light and dark mode follow the system.
 
 ### Traffic-light rules
