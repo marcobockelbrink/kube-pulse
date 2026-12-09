@@ -54,7 +54,7 @@ Shell, mit cosign signiert wie das Agent-Image).
 
 ```bash
 cosign verify ghcr.io/marcobockelbrink/kube-pulse-relay:<version> \
-  --certificate-identity-regexp '^https://github.com/marcobockelbrink/kube-pulse/' \
+  --certificate-identity-regexp '^https://github.com/marcobockelbrink/kube-pulse/.github/workflows/image.yml@refs/(heads/main|tags/v[0-9.]+)$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
