@@ -550,22 +550,6 @@ func TestPushLogsWithoutSecrets(t *testing.T) {
 	}
 }
 
-// countingStore zählt Store-Abfragen nach Clustern.
-type countingStore struct {
-	*store.Store
-	mu   sync.Mutex
-	gets int
-}
-
-func (c *countingStore) GetCluster(ctx context.Context, id string) (store.Cluster, error) {
-	c.mu.Lock()
-	c.gets++
-	c.mu.Unlock()
-	return c.Store.GetCluster(ctx, id)
-}
-
-func (c *countingStore) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.gets }
-
 // manualTimer ersetzt time.AfterFunc: der Test löst die Sammelzeile selbst aus.
 type manualTimer struct {
 	mu    sync.Mutex
@@ -629,34 +613,21 @@ func TestRejectionsLoggedAggregated(t *testing.T) {
 	}
 }
 
-// Verhalten: Nach 120 abgewiesenen Anfragen je Adresse und Minute antwortet
-// der Relay 429 rate_limited, ohne die Datenbank zu fragen; andere Adressen
-// und dieselbe Adresse nach einer Minute sind nicht betroffen.
-func TestRejectedRequestsLimitedPerIP(t *testing.T) {
+// Verhalten: Eine Flut abgewiesener Anfragen von einer Adresse sperrt die
+// Adresse nicht – hinter demselben NAT (oder /56) melden Agents und Apps mit
+// gültiger Unterschrift weiter.
+func TestRejectedBurstDoesNotBlockValidRequests(t *testing.T) {
 	e := newEnv(t)
 	e.h.rejects.afterFunc = (&manualTimer{}).afterFunc
 	k, cid := e.register(1, "")
-	cs := &countingStore{Store: e.st}
-	e.h.Store = cs
 	bad := req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Report[:], ip: "198.51.100.9"}
-	for i := 0; i < 120; i++ {
+	for i := 0; i < 500; i++ {
 		wantErr(t, e.do(bad), 401, "bad_signature")
 	}
-	before := cs.count()
-	wantErr(t, e.do(bad), 429, "rate_limited")
 	good := bad
 	good.key = k.Subscribe[:]
-	wantErr(t, e.do(good), 429, "rate_limited")
-	st := req{method: "POST", path: statusPath(cid), body: statusBody(t, "red", nil), key: k.Report[:], ip: "198.51.100.9"}
-	wantErr(t, e.do(st), 429, "rate_limited")
-	if got := cs.count(); got != before {
-		t.Fatalf("store lookups after limit: %d, want %d", got, before)
-	}
-	other := bad
-	other.ip = "198.51.100.10"
-	wantErr(t, e.do(other), 401, "bad_signature")
-	e.clock.Add(time.Minute)
-	wantErr(t, e.do(bad), 401, "bad_signature")
+	wantOK(t, e.do(good))
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: statusBody(t, "red", nil), key: k.Report[:], ip: "198.51.100.9"}))
 }
 
 // Verhalten: Ist die Obergrenze aller Cluster erreicht, meldet der Relay das
