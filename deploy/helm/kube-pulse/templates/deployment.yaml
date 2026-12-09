@@ -46,7 +46,7 @@ spec:
             - --client-ca=/etc/kube-pulse/client-ca/ca.crt
             - --oidc-config=/etc/kube-pulse/oidc/issuers.yaml
             - --max-conns-per-ip={{ .Values.maxConnsPerIP }}
-            - --peer-selector=app.kubernetes.io/name={{ .Chart.Name }},app.kubernetes.io/instance={{ .Release.Name }}
+            - --peer-selector={{ include "kube-pulse.peerSelector" . }}
             {{- if .Values.enrollCA.secretName }}
             - --enroll-addr=:9443
             - --enroll-ca-cert=/etc/kube-pulse/enroll-ca/tls.crt

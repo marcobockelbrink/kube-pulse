@@ -38,7 +38,7 @@ type Agent struct {
 
 	oidcClient *http.Client // HTTP client for OIDC discovery/JWKS (nil = default)
 
-	apiTimeout   time.Duration // per-call limit for pulse and peer lookups; 0 = defaultAPITimeout
+	apiTimeout   time.Duration // per-call limit for pulse and peer lookups; 0 = max(minAPITimeout, 2/3 pulse interval)
 	peersFailing bool          // last sibling lookup failed; only touched by collect
 }
 
@@ -219,13 +219,18 @@ func (a *Agent) pulseLoop(ctx context.Context) {
 	}
 }
 
-const defaultAPITimeout = 10 * time.Second
+const minAPITimeout = 10 * time.Second
+
+// callTimeout is the per-call limit for pulse and peer lookups.
+func (a *Agent) callTimeout() time.Duration {
+	if a.apiTimeout > 0 {
+		return a.apiTimeout
+	}
+	return max(minAPITimeout, a.cfg.PulseInterval*2/3)
+}
 
 func (a *Agent) apiContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	d := a.apiTimeout
-	if d <= 0 {
-		d = defaultAPITimeout
-	}
+	d := a.callTimeout()
 	return context.WithTimeout(ctx, d)
 }
 

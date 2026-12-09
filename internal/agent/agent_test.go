@@ -328,7 +328,7 @@ func peerPod(name, ns string, labels map[string]string, started time.Time) *core
 		Status: corev1.PodStatus{
 			Phase:      corev1.PodRunning,
 			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-			ContainerStatuses: []corev1.ContainerStatus{{
+			ContainerStatuses: []corev1.ContainerStatus{{Name: pulse.AgentContainerName,
 				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(started)}},
 			}},
 		},
@@ -470,5 +470,28 @@ func TestCollectReturnsWhenAPIServerHangs(t *testing.T) {
 	case <-finished:
 	case <-time.After(3 * time.Second):
 		t.Fatal("collect did not return although the API server hangs")
+	}
+}
+
+// Behavior: the per-call limit follows the pulse interval (two thirds, at
+// least 10 s); the test override wins.
+func TestCallTimeoutFollowsPulseInterval(t *testing.T) {
+	cases := []struct {
+		interval time.Duration
+		want     time.Duration
+	}{
+		{5 * time.Second, 10 * time.Second},
+		{15 * time.Second, 10 * time.Second},
+		{60 * time.Second, 40 * time.Second},
+	}
+	for _, c := range cases {
+		a := &Agent{cfg: config.Config{PulseInterval: c.interval}}
+		if got := a.callTimeout(); got != c.want {
+			t.Errorf("interval %v: callTimeout = %v, want %v", c.interval, got, c.want)
+		}
+	}
+	a := &Agent{cfg: config.Config{PulseInterval: time.Minute}, apiTimeout: time.Second}
+	if got := a.callTimeout(); got != time.Second {
+		t.Errorf("override: callTimeout = %v, want 1s", got)
 	}
 }

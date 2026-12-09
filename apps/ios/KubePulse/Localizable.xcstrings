@@ -1857,13 +1857,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zu dieser Zeit lief im Cluster kein kube-pulse-Agent – alle Replikas wurden neu gestartet. Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein."
+            "value": "Für diese Zeit konnte kein kube-pulse-Agent im Cluster eine durchgehende Aufzeichnung nachweisen – meist, weil alle Replikas neu gestartet wurden. Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No kube-pulse agent was running in the cluster at this time – all replicas restarted. Color changes before it that the app had not fetched yet were not recorded. The history may be incomplete here."
+            "value": "For this time no kube-pulse agent in the cluster could show a continuous recording – usually because all replicas restarted. Color changes before it that the app had not fetched yet were not recorded. The history may be incomplete here."
           }
         }
       }

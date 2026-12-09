@@ -126,6 +126,10 @@ struct InfoButton: View {
         .font(.body)
         .foregroundStyle(Theme.secondary)
         .frame(minWidth: 28, minHeight: 28)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        // Trefferfläche 44 × 44 pt; das negative Padding hält das Zeilenlayout bei 28 pt.
+        .padding(-8)
     }
     .buttonStyle(.plain)
     .accessibilityLabel(Text("history.explanation"))

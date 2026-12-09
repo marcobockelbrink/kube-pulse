@@ -1355,10 +1355,10 @@ final class AppModelTests: XCTestCase {
     let change = LogEntry(id: "a1", clusterID: UUID(), time: Date(), kind: .colorChange, from: .green, to: .yellow)
     XCTAssertEqual(
       EventText.help(gap, language: "de"),
-      "Zu dieser Zeit lief im Cluster kein kube-pulse-Agent – alle Replikas wurden neu gestartet. Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein.")
+      "Für diese Zeit konnte kein kube-pulse-Agent im Cluster eine durchgehende Aufzeichnung nachweisen – meist, weil alle Replikas neu gestartet wurden. Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein.")
     XCTAssertEqual(
       EventText.help(gap, language: "en"),
-      "No kube-pulse agent was running in the cluster at this time – all replicas restarted. Color changes before it that the app had not fetched yet were not recorded. The history may be incomplete here.")
+      "For this time no kube-pulse agent in the cluster could show a continuous recording – usually because all replicas restarted. Color changes before it that the app had not fetched yet were not recorded. The history may be incomplete here.")
     XCTAssertEqual(
       EventText.help(cut, language: "de"),
       "Der Agent behält höchstens 200 Einträge und 7 Tage. Ältere Einträge sind herausgefallen, bevor die App sie abholen konnte. Der Verlauf davor kann unvollständig sein.")
