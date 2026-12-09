@@ -16,11 +16,13 @@ report() { # file reason
   status=1
 }
 
-# Counterpart of a page directory ("" = site root): datenschutz <-> en/privacy, else same path under en/.
+# Counterpart of a page directory ("" = site root): datenschutz <-> en/privacy, impressum <-> en/imprint, else same path under en/.
 pair_of() {
   case "$1" in
     "") echo "en" ;;
     datenschutz) echo "en/privacy" ;;
+    impressum) echo "en/imprint" ;;
+    en/imprint) echo "impressum" ;;
     en/privacy) echo "datenschutz" ;;
     en) echo "" ;;
     en/*) echo "${1#en/}" ;;
