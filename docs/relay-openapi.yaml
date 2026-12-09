@@ -17,6 +17,7 @@ info:
     running, `503 busy` with `Retry-After: 1`. A rejected request may be
     retried unchanged. Each cluster has its own quota of remembered requests
     (200 per 10 minutes); a cluster that exceeds it gets `503 busy`.
+    Subscribe and unsubscribe are limited to 120 per cluster and hour.
 
     **Errors** are RFC 9457 problem documents (`application/problem+json`)
     with `type: about:blank`. The extension member `error` carries the machine
@@ -141,6 +142,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
         "500":
           $ref: "#/components/responses/Problem"
         "503":
@@ -165,6 +168,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
         "500":
           $ref: "#/components/responses/Problem"
         "503":

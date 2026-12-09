@@ -56,8 +56,10 @@ Clusternamen und kann die Details nicht lesen.
   unverändert wiederholt werden. Der Relay merkt sich die Unterschriften nur im Speicher
   (je 10 min). Läuft die erste noch, bekommt die gleiche `503 busy` mit `Retry-After: 1`.
   Jeder Cluster hat eine eigene Quote (200 gemerkte Anfragen); wer sie überschreitet, bekommt
-  `503 busy` statt ungeschützter Ausführung – andere Cluster bleiben unberührt. Gesamtgrenze
-  200 000. Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
+  `503 busy` statt ungeschützter Ausführung – andere Cluster bleiben unberührt. Ist die
+  Gesamtgrenze (200 000) erreicht, verdrängt eine neue Anfrage den ältesten abgeschlossenen
+  Eintrag, statt abgewiesen zu werden. An- und Abmeldungen sind auf 120 je Cluster und Stunde
+  begrenzt (`429` mit `Retry-After`; gezählt erst nach geprüfter Unterschrift). Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
   Anfrage, zu große Header), sind schlichte `400`/`431` ohne Problem-Dokument.
 - **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
   der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
@@ -271,7 +273,10 @@ cannot read the details.
   keeps signatures in memory only (10 min each). While the first request is still running, the
   same one gets `503 busy` with `Retry-After: 1`. Each cluster has its own quota (200
   remembered requests); a cluster that exceeds it gets `503 busy` instead of unprotected
-  execution – other clusters are unaffected. Overall limit 200,000. Errors produced by the Go
+  execution – other clusters are unaffected. When the overall limit (200,000) is reached, a new
+  request evicts the oldest completed entry instead of being rejected. Subscribe and
+  unsubscribe are limited to 120 per cluster and hour (`429` with `Retry-After`; counted only
+  after the signature verified). Errors produced by the Go
   HTTP server itself before relay code runs (malformed request, oversized headers) are plain
   `400`/`431` without a problem document.
 - **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the

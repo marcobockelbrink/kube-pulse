@@ -38,8 +38,9 @@ import (
 const (
 	maxBody = 4 << 10
 	// Statusmeldungen je Cluster in einer rollierenden Stunde.
-	reportsPerHour = 60
-	reportWindow   = time.Hour
+	reportsPerHour       = 60
+	subscriptionsPerHour = 120 // An- und Abmeldungen je Cluster
+	reportWindow         = time.Hour
 	// Abstand der Sammel-Logzeile für abgewiesene Meldungen.
 	dropLogEvery = time.Minute
 	// Abstand der Sammelzeile für abgewiesene Anfragen und der Error-Zeile
@@ -79,13 +80,14 @@ type Handler struct {
 	// MaxReplayPerCluster ist die Quote eines Clusters darin (0 = Standard).
 	MaxReplayPerCluster int
 
-	once    sync.Once
-	muxOnce sync.Once
-	mux     *http.ServeMux
-	replay  *replayGuard
-	reports *hourly
-	drops   dropCounter
-	rejects rejectLog
+	once     sync.Once
+	muxOnce  sync.Once
+	mux      *http.ServeMux
+	replay   *replayGuard
+	subsRate *hourly // An- und Abmeldungen je Cluster
+	reports  *hourly
+	drops    dropCounter
+	rejects  rejectLog
 
 	fullMu  sync.Mutex
 	fullLog time.Time // letzte Error-Zeile „cluster limit reached“
@@ -114,6 +116,7 @@ var (
 func (h *Handler) init() {
 	h.once.Do(func() {
 		h.reports = newHourly(reportsPerHour, reportWindow, h.MaxClusters)
+		h.subsRate = newHourly(subscriptionsPerHour, reportWindow, h.MaxClusters)
 		h.replay = newReplayGuard(h.MaxReplayEntries, h.MaxReplayPerCluster)
 	})
 }
@@ -233,6 +236,12 @@ func (h *Handler) subscriptionRequest(w http.ResponseWriter, r *http.Request) (c
 	}
 	if !h.verify(c.SubscribeKey, r, body) {
 		return "", "", nil, &errSignature
+	}
+	// Erst nach geprüfter Unterschrift zählen: Fremde verbrauchen nichts.
+	if ok, wait := h.subsRate.allow(cluster, h.Now()); !ok {
+		e := errRate
+		e.retry = wait
+		return "", "", nil, &e
 	}
 	return cluster, device, body, nil
 }

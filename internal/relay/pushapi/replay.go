@@ -39,7 +39,8 @@ type queued struct {
 // replayGuard merkt sich Unterschriften, deren Anfrage gewirkt hat oder
 // gerade wirkt, nur im Speicher. Jeder Cluster hat eine eigene Quote: wer
 // seine füllt, sperrt nur sich selbst (fail closed). Die Gesamtgrenze
-// schützt den Speicher. Abgelaufene Einträge fallen über eine nach Ablauf
+// schützt den Speicher: Ist sie erreicht, wird der älteste abgeschlossene
+// Eintrag verdrängt statt abzuweisen. Abgelaufene Einträge fallen über eine nach Ablauf
 // sortierte Schlange heraus, ohne die Tabelle zu durchsuchen.
 type replayGuard struct {
 	mu         sync.Mutex
@@ -74,8 +75,11 @@ func (g *replayGuard) claim(cluster, key string, now time.Time) claimResult {
 		}
 		return claimPending
 	}
-	if g.count[cluster] >= g.perCluster || len(g.entries) >= g.max {
-		return claimFull
+	if g.count[cluster] >= g.perCluster {
+		return claimFull // nur dieser Cluster ist über seiner Quote
+	}
+	if len(g.entries) >= g.max && !g.evictOldestDone() {
+		return claimFull // nur laufende Anfragen in der Tabelle
 	}
 	exp := now.Add(replayTTL)
 	g.entries[key] = replayEntry{exp: exp}
@@ -121,6 +125,33 @@ func (g *replayGuard) expire(now time.Time) {
 		}
 		g.queue = live
 	}
+}
+
+// evictOldestDone verdrängt den ältesten abgeschlossenen Eintrag (mu
+// gehalten). Viele Cluster zusammen können so niemanden aussperren; der
+// Preis ist, dass der älteste Eintrag vor Ablauf vergessen wird.
+func (g *replayGuard) evictOldestDone() bool {
+	// Freigegebene Leichen am Kopf gleich mit entfernen.
+	for len(g.queue) > 0 {
+		q := g.queue[0]
+		e, ok := g.entries[q.key]
+		if ok && e.exp.Equal(q.exp) {
+			if !e.done {
+				break
+			}
+			g.remove(q.cluster, q.key)
+			g.queue = g.queue[1:]
+			return true
+		}
+		g.queue = g.queue[1:]
+	}
+	for _, q := range g.queue {
+		if e, ok := g.entries[q.key]; ok && e.exp.Equal(q.exp) && e.done {
+			g.remove(q.cluster, q.key)
+			return true
+		}
+	}
+	return false
 }
 
 func (g *replayGuard) remove(cluster, key string) {

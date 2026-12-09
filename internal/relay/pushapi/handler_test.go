@@ -754,3 +754,22 @@ func TestReplayWithRewrittenTimestampRejected(t *testing.T) {
 	wantOK(t, send(strconv.FormatInt(ts.Unix(), 10)))
 	wantErr(t, send("0"+strconv.FormatInt(ts.Unix(), 10)), 409, "replayed")
 }
+
+// An- und Abmeldungen sind je Cluster begrenzt wie Statusmeldungen, damit ein
+// Cluster mit eigenen Schlüsseln den Relay nicht beliebig beschäftigt.
+func TestSubscriptionsRateLimitedPerCluster(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	for i := 0; i < subscriptionsPerHour; i++ {
+		e.clock.Add(time.Second)
+		wantOK(t, e.do(req{method: "DELETE", path: subPath(cid, device), key: k.Subscribe[:]}))
+	}
+	e.clock.Add(time.Second)
+	w := e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]})
+	wantErr(t, w, 429, "rate_limited")
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatal("429 without Retry-After")
+	}
+	// Ohne gültige Unterschrift zählt nichts und es bleibt 401.
+	wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production")}), 401, "bad_signature")
+}

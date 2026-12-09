@@ -64,20 +64,35 @@ func TestReplayEntryOutlivesSignatureWindow(t *testing.T) {
 	}
 }
 
-// Abgelaufene Einträge geben die Quote frei, ohne die ganze Tabelle bei
-// jedem Aufruf zu durchsuchen.
+// Abgelaufene Einträge geben die Quote des Clusters frei.
 func TestReplayExpiryFreesQuota(t *testing.T) {
-	g := newReplayGuard(2, 2)
-	g.claim("a", "k1", t0)
-	g.finish("a", "k1", true)
-	g.claim("a", "k2", t0)
-	g.finish("a", "k2", true)
-	if g.claim("b", "x", t0) != claimFull {
-		t.Fatal("global cap not enforced")
+	g := newReplayGuard(100, 2)
+	for _, k := range []string{"k1", "k2"} {
+		g.claim("a", k, t0)
+		g.finish("a", k, true)
 	}
-	later := t0.Add(replayTTL + time.Second)
-	if r := g.claim("a", "k3", later); r != claimed {
+	if g.claim("a", "k3", t0) != claimFull {
+		t.Fatal("cluster quota not enforced")
+	}
+	if r := g.claim("a", "k3", t0.Add(replayTTL+time.Second)); r != claimed {
 		t.Fatalf("after expiry: %v", r)
+	}
+}
+
+// Ist die Gesamttabelle voll, verdrängt ein Cluster innerhalb seiner Quote
+// den ältesten abgeschlossenen Eintrag, statt abgewiesen zu werden: viele
+// fremde Cluster zusammen können niemanden aussperren.
+func TestReplayGlobalFullEvictsOldestDone(t *testing.T) {
+	g := newReplayGuard(2, 10)
+	g.claim("x", "x1", t0)
+	g.finish("x", "x1", true)
+	g.claim("y", "y1", t0.Add(time.Second))
+	g.finish("y", "y1", true)
+	if r := g.claim("a", "a1", t0.Add(2*time.Second)); r != claimed {
+		t.Fatalf("global full: %v, want claimed", r)
+	}
+	if r := g.claim("y", "y1", t0.Add(3*time.Second)); r != claimSeen {
+		t.Fatalf("newer entry evicted: %v", r)
 	}
 }
 
