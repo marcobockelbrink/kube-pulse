@@ -252,6 +252,8 @@ final class AppModel: ObservableObject {
   /// Letzter Abruf des Agent-Verlaufs je Cluster (lokale Uhr).
   private var lastFetch: [UUID: Date] = [:]
   private var fetching: Set<UUID> = []
+  /// Cluster, deren ganzer Verlauf in dieser Vordergrund-Sitzung schon geholt wurde.
+  private var fullFetched: Set<UUID> = []
   /// Laufender Abruf des Agent-Verlaufs je Cluster (`full`: ganzer Verlauf).
   private var fetchTasks: [UUID: (task: Task<Void, Never>, full: Bool)] = [:]
   /// Laufende Aktualisierung (Ziehen) je Cluster; eine zweite schließt sich an.
@@ -736,6 +738,7 @@ final class AppModel: ObservableObject {
       return nil
     }
     resumed = false
+    fullFetched.removeAll()  // je Vordergrund-Sitzung ein ganzer Abruf
     if lockEnabled, let since = backgroundedAt {
       let away = env.now().timeIntervalSince(since)
       // Uhr zurückgestellt (negativ) oder Karenzzeit vorbei: sperren.
@@ -991,13 +994,14 @@ final class AppModel: ObservableObject {
   /// Nur ab dem jüngsten gespeicherten Agent-Wechsel des Clusters minus
   /// `eventFetchOverlap` (Überlappung gegen Uhrenabweichung und Replika-
   /// Versatz; Duplikate fängt `merge` ab), ohne gespeicherten Wechsel der
-  /// ganze Verlauf. Fehler bleiben still (nächster Versuch beim nächsten
+  /// ganze Verlauf. Der erste Abruf je Vordergrund-Sitzung holt immer den ganzen
+  /// Verlauf (nur so zeigt sich eine Lücke, die ein Teil-Abruf verdeckt). Fehler bleiben still (nächster Versuch beim nächsten
   /// fälligen Puls).
   private func fetchAgentHistoryIfDue(_ id: UUID) {
     guard active, env.eventSource != nil, record(id) != nil, !fetching.contains(id) else { return }
     let now = env.now()
     if let last = lastFetch[id], now >= last, now.timeIntervalSince(last) < Self.eventFetchInterval { return }
-    startHistoryFetch(id, full: false)
+    startHistoryFetch(id, full: !fullFetched.contains(id))
   }
 
   /// Startet einen Abruf (nur wenn keiner läuft); `full`: ganzer Verlauf.
@@ -1027,6 +1031,7 @@ final class AppModel: ObservableObject {
           agent: history.events, clusterID: id, recordingSince: history.recordingSince,
           coveredSince: history.coveredSince, truncatedBefore: history.truncatedBefore)
       }.value
+      if full { self.fullFetched.insert(id) }  // erst nach erfolgreichem Zusammenführen
     }
     fetchTasks[id] = (task, full)
   }

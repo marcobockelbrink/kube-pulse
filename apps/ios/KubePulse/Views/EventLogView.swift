@@ -22,6 +22,15 @@ enum EventText {
     }
   }
 
+  /// Erklärung für Zeilen, die Fragen aufwerfen (Lücke, Kürzung); sonst nil.
+  static func help(_ e: LogEntry, language: String? = nil) -> String? {
+    switch e.kind {
+    case .historyGap: L10n.string("event.historyGap.help", language: language)
+    case .historyTruncated: L10n.string("event.historyTruncated.help", language: language)
+    default: nil
+    }
+  }
+
   /// Für VoiceOver: „von Grün zu Gelb“ statt des Pfeils.
   static func spokenTitle(_ e: LogEntry, language: String? = nil) -> String {
     guard e.kind == .colorChange else { return title(e, language: language) }
@@ -106,6 +115,32 @@ struct EventDot: View {
   }
 }
 
+/// ⓘ an einer Zeile: zeigt die Erklärung in einem Popover (auf dem iPhone als Blase).
+struct InfoButton: View {
+  let text: String
+  @State private var shown = false
+
+  var body: some View {
+    Button { shown = true } label: {
+      Image(systemName: "info.circle")
+        .font(.body)
+        .foregroundStyle(Theme.secondary)
+        .frame(minWidth: 28, minHeight: 28)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text("history.explanation"))
+    .popover(isPresented: $shown) {
+      Text(verbatim: text)
+        .font(.subheadline)
+        .foregroundStyle(Theme.text)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16)
+        .frame(maxWidth: 320, alignment: .leading)
+        .presentationCompactAdaptation(.popover)
+    }
+  }
+}
+
 /// Zeile eines Eintrags. Mit `clusterName` (Übersicht über alle Cluster) steht
 /// der Name oben, sonst das Ereignis. `showDay`: Datum mit anzeigen, wenn nicht heute.
 struct EventRow: View {
@@ -116,6 +151,15 @@ struct EventRow: View {
   var body: some View {
     let title = EventText.title(entry)
     let reasons = EventText.reasons(entry)
+    HStack(alignment: .top, spacing: 12) {
+      rowContent(title: title, reasons: reasons)
+      if let help = EventText.help(entry) { InfoButton(text: help) }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+  }
+
+  private func rowContent(title: String, reasons: String) -> some View {
     HStack(alignment: .top, spacing: 12) {
       EventDot(entry: entry)
       VStack(alignment: .leading, spacing: 3) {
@@ -143,8 +187,6 @@ struct EventRow: View {
         }
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: spoken))
   }
