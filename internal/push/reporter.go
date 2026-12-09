@@ -153,7 +153,11 @@ func (r *Reporter) Run(ctx context.Context) {
 			return
 		case <-r.wake:
 			if p := r.newest(); p != nil {
-				dirty = statusString(p.Status) != "" && statusString(p.Status) != sent
+				// only ever set: a pending report (e.g. a failed heartbeat)
+				// must survive a later pulse with the same status
+				if st := statusString(p.Status); st != "" && st != sent {
+					dirty = true
+				}
 			}
 		case <-hb.C:
 			if p := r.newest(); p != nil && statusString(p.Status) != "" {

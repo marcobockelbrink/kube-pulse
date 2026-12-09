@@ -217,7 +217,10 @@ func (a *Agent) setupPush() (*server.PushInfo, *push.Reporter, error) {
 	}
 	keys := pushproto.Derive(pk)
 	id := pushproto.ClusterID(keys.Report, keys.Subscribe)
-	host, _ := os.Hostname() // pod name in Kubernetes
+	host, err := os.Hostname() // pod name in Kubernetes
+	if err != nil {
+		a.logger.Warn("push: cannot determine hostname, replica id is derived from an empty name")
+	}
 	rep := push.NewReporter(push.ReporterConfig{
 		RelayURL:  a.cfg.RelayURL,
 		ClusterID: id,

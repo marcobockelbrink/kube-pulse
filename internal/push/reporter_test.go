@@ -196,6 +196,35 @@ func TestReporterBackoffSendsLatestOnly(t *testing.T) {
 	r.none(t, 200*time.Millisecond)
 }
 
+// Verhalten: Ein fehlgeschlagener Herzschlag bleibt offen, auch wenn danach ein
+// Puls mit gleichem Status eintrifft; sobald der Relay wieder da ist, kommt
+// die Meldung vor dem nächsten Herzschlag.
+func TestReporterFailedHeartbeatStaysPending(t *testing.T) {
+	var down atomic.Bool
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if down.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.Heartbeat = 400 * time.Millisecond
+		c.MinBackoff, c.MaxBackoff = 100*time.Millisecond, 100*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusRed))
+	r.next(t) // ok
+	down.Store(true)
+	r.next(t) // heartbeat, fails
+	rep.Observe(pl(pulse.StatusRed))
+	down.Store(false)
+	start := time.Now()
+	g := r.next(t)
+	if g.report.Status != "red" || time.Since(start) > 300*time.Millisecond {
+		t.Fatalf("pending heartbeat not retried in time (status %q, after %s)", g.report.Status, time.Since(start))
+	}
+}
+
 // Verhalten: Die Wartezeit verdoppelt sich bis zum Höchstwert.
 func TestReporterBackoffDoubles(t *testing.T) {
 	var mu sync.Mutex

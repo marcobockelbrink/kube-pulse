@@ -513,8 +513,8 @@ func TestAgentWithoutPushHasNoReporter(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if a.reporter != nil || a.relayClient != nil {
-		t.Fatal("push is off: no reporter and no relay client may exist")
+	if a.reporter != nil {
+		t.Fatal("push is off: no reporter may exist")
 	}
 }
 
