@@ -14,10 +14,31 @@ services:
     environment:
       # Nur von diesem Netz wird X-Forwarded-For geglaubt (das Netz des Proxys).
       RELAY_TRUSTED_PROXIES: "<proxy-network-cidr>"
+      # Push (optional): alle vier setzen oder keine. Ohne sie antworten die
+      # Push-Endpunkte 503, Feedback läuft weiter.
+      # Push (optional): set all four or none.
+      RELAY_APNS_KEY_FILE: /run/secrets/apns_key
+      RELAY_APNS_KEY_ID: "<apns-key-id>"
+      RELAY_APNS_TEAM_ID: "<apple-team-id>"
+      RELAY_APNS_TOPIC: io.github.marcobockelbrink.kubepulse
+    secrets:
+      # Schreibgeschützt unter /run/secrets/apns_key eingehängt.
+      # Mounted read-only at /run/secrets/apns_key.
+      - apns_key
     volumes:
       - <data-dir>:/data
     networks: [<proxy-network>]
     # Kein ports:-Eintrag: erreichbar nur über den Proxy.
+
+secrets:
+  apns_key:
+    # Datei außerhalb des Datenverzeichnisses, nur für den Container-Benutzer
+    # lesbar: `chown 65532:65532` und `chmod 0400` (Compose ohne Swarm übernimmt
+    # Besitzer und Rechte der Datei).
+    # File outside the data directory, readable only by the container user:
+    # `chown 65532:65532` and `chmod 0400` (Compose without Swarm keeps the
+    # file's owner and mode).
+    file: <path-to-apns-key.p8>
 
 networks:
   <proxy-network>:

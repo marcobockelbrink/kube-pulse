@@ -1,0 +1,324 @@
+package pushproto
+
+import (
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+var update = flag.Bool("update", false, "schreibt testdata/push/vectors.json neu")
+
+const vectorsPath = "../../testdata/push/vectors.json"
+
+const vectorTimestamp = 1765300000
+
+// vectors ist das Format der Testvektor-Datei; die Swift-Tests lesen dieselbe.
+type vectors struct {
+	PushKey      string `json:"push_key"`
+	ReportKey    string `json:"report_key"`
+	SubscribeKey string `json:"subscribe_key"`
+	DetailKey    string `json:"detail_key"`
+	ClusterID    string `json:"cluster_id"`
+
+	StatusSignature       signatureVector `json:"status_signature"`
+	SubscriptionSignature signatureVector `json:"subscription_signature"`
+
+	Details detailsVector `json:"details"`
+}
+
+type signatureVector struct {
+	Key       string `json:"key"` // report_key oder subscribe_key
+	Method    string `json:"method"`
+	Path      string `json:"path"`
+	Timestamp int64  `json:"timestamp"`
+	Body      string `json:"body"`
+	Signature string `json:"signature"`
+}
+
+type detailsVector struct {
+	ClusterID string `json:"cluster_id"` // AAD
+	Plaintext string `json:"plaintext"`
+	Nonce     string `json:"nonce"`
+	Blob      string `json:"blob"`
+}
+
+func fixedPushKey() [32]byte {
+	var k [32]byte
+	for i := range k {
+		k[i] = byte(i)
+	}
+	return k
+}
+
+func buildVectors(t *testing.T) vectors {
+	t.Helper()
+	pk := fixedPushKey()
+	keys := Derive(pk)
+	cid := ClusterID(keys.Report, keys.Subscribe)
+
+	statusBody := `{"replica":"0011223344556677","status":"red","time":"2025-12-09T17:06:40Z"}`
+	statusPath := "/v1/clusters/" + cid + "/status"
+	subBody := `{"platform":"ios","token":"` + strings.Repeat("ab", 32) + `","environment":"production","red":true,"yellow":false,"green":false,"details":true}`
+	subPath := "/v1/subscriptions/" + cid + "/" + strings.Repeat("0123456789abcdef", 2)
+
+	d := Details{NodesNotReady: 1, PodsCrashing: 2, Names: []string{"node-a", "web-7d9f"}}
+	var nonce [12]byte
+	for i := range nonce {
+		nonce[i] = byte(0xa0 + i)
+	}
+	blob, err := sealWithNonce(keys.Detail, cid, d, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return vectors{
+		PushKey:      hex.EncodeToString(pk[:]),
+		ReportKey:    hex.EncodeToString(keys.Report[:]),
+		SubscribeKey: hex.EncodeToString(keys.Subscribe[:]),
+		DetailKey:    hex.EncodeToString(keys.Detail[:]),
+		ClusterID:    cid,
+		StatusSignature: signatureVector{
+			Key: "report_key", Method: "POST", Path: statusPath, Timestamp: vectorTimestamp, Body: statusBody,
+			Signature: Sign(keys.Report[:], "POST", statusPath, vectorTimestamp, []byte(statusBody)),
+		},
+		SubscriptionSignature: signatureVector{
+			Key: "subscribe_key", Method: "PUT", Path: subPath, Timestamp: vectorTimestamp, Body: subBody,
+			Signature: Sign(keys.Subscribe[:], "PUT", subPath, vectorTimestamp, []byte(subBody)),
+		},
+		Details: detailsVector{
+			ClusterID: cid,
+			Plaintext: string(plain),
+			Nonce:     hex.EncodeToString(nonce[:]),
+			Blob:      blob,
+		},
+	}
+}
+
+func loadVectors(t *testing.T) vectors {
+	t.Helper()
+	if *update {
+		out, err := json.MarshalIndent(buildVectors(t), "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(vectorsPath, append(out, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(vectorsPath)
+	if err != nil {
+		t.Fatalf("Testvektoren fehlen (go test ./internal/pushproto -update): %v", err)
+	}
+	var v vectors
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func unhex32(t *testing.T, s string) [32]byte {
+	t.Helper()
+	k, err := ParsePushKey(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func TestDeriveMatchesVectors(t *testing.T) {
+	v := loadVectors(t)
+	keys := Derive(unhex32(t, v.PushKey))
+	if got := hex.EncodeToString(keys.Report[:]); got != v.ReportKey {
+		t.Errorf("report_key = %s, want %s", got, v.ReportKey)
+	}
+	if got := hex.EncodeToString(keys.Subscribe[:]); got != v.SubscribeKey {
+		t.Errorf("subscribe_key = %s, want %s", got, v.SubscribeKey)
+	}
+	if got := hex.EncodeToString(keys.Detail[:]); got != v.DetailKey {
+		t.Errorf("detail_key = %s, want %s", got, v.DetailKey)
+	}
+	if got := ClusterID(keys.Report, keys.Subscribe); got != v.ClusterID || len(got) != 32 {
+		t.Errorf("cluster_id = %s, want %s", got, v.ClusterID)
+	}
+}
+
+func TestVectorsAreUpToDate(t *testing.T) {
+	want := buildVectors(t)
+	if got := loadVectors(t); got != want {
+		t.Fatalf("vectors.json veraltet, mit -update neu schreiben:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestSignMatchesVectors(t *testing.T) {
+	v := loadVectors(t)
+	for name, c := range map[string]struct {
+		sv  signatureVector
+		key string
+	}{
+		"status":       {v.StatusSignature, v.ReportKey},
+		"subscription": {v.SubscriptionSignature, v.SubscribeKey},
+	} {
+		key, _ := hex.DecodeString(c.key)
+		if got := Sign(key, c.sv.Method, c.sv.Path, c.sv.Timestamp, []byte(c.sv.Body)); got != c.sv.Signature {
+			t.Errorf("%s: Sign = %s, want %s", name, got, c.sv.Signature)
+		}
+		now := time.Unix(c.sv.Timestamp, 0)
+		if err := Verify(key, c.sv.Method, c.sv.Path, strconv.FormatInt(c.sv.Timestamp, 10), c.sv.Signature, []byte(c.sv.Body), now); err != nil {
+			t.Errorf("%s: Verify: %v", name, err)
+		}
+	}
+}
+
+func TestVerifyRejectsStaleAndWrongPath(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	now := time.Unix(vectorTimestamp, 0)
+	body := []byte(`{"x":1}`)
+	sig := Sign(key, "POST", "/v1/clusters/a/status", vectorTimestamp-301, body)
+
+	err := Verify(key, "POST", "/v1/clusters/a/status", strconv.Itoa(vectorTimestamp-301), sig, body, now)
+	if !errors.Is(err, ErrStale) {
+		t.Errorf("301 s alt: err = %v, want ErrStale", err)
+	}
+	future := Sign(key, "POST", "/v1/clusters/a/status", vectorTimestamp+301, body)
+	err = Verify(key, "POST", "/v1/clusters/a/status", strconv.Itoa(vectorTimestamp+301), future, body, now)
+	if !errors.Is(err, ErrStale) {
+		t.Errorf("301 s Zukunft: err = %v, want ErrStale", err)
+	}
+	ok := Sign(key, "POST", "/v1/clusters/a/status", vectorTimestamp-300, body)
+	if err := Verify(key, "POST", "/v1/clusters/a/status", strconv.Itoa(vectorTimestamp-300), ok, body, now); err != nil {
+		t.Errorf("300 s alt muss gelten: %v", err)
+	}
+	// Unterschrift für anderen Pfad
+	err = Verify(key, "POST", "/v1/clusters/b/status", strconv.Itoa(vectorTimestamp-300), ok, body, now)
+	if !errors.Is(err, ErrBadSignature) {
+		t.Errorf("anderer Pfad: err = %v, want ErrBadSignature", err)
+	}
+	// anderer Body, andere Methode
+	if err := Verify(key, "POST", "/v1/clusters/a/status", strconv.Itoa(vectorTimestamp-300), ok, []byte(`{"x":2}`), now); !errors.Is(err, ErrBadSignature) {
+		t.Errorf("anderer Body: err = %v", err)
+	}
+	if err := Verify(key, "PUT", "/v1/clusters/a/status", strconv.Itoa(vectorTimestamp-300), ok, body, now); !errors.Is(err, ErrBadSignature) {
+		t.Errorf("andere Methode: err = %v", err)
+	}
+	// kaputte Kopfzeilen
+	if err := Verify(key, "POST", "/p", "abc", ok, body, now); !errors.Is(err, ErrBadSignature) {
+		t.Errorf("kein Zeitstempel: err = %v", err)
+	}
+	if err := Verify(key, "POST", "/p", "", "", body, now); !errors.Is(err, ErrBadSignature) {
+		t.Errorf("leer: err = %v", err)
+	}
+}
+
+func TestSealOpenRoundTrip(t *testing.T) {
+	keys := Derive(fixedPushKey())
+	cid := ClusterID(keys.Report, keys.Subscribe)
+	in := Details{NodesNotReady: 2, PodsCrashing: 1, Names: []string{"a", "b"}}
+	blob, err := SealDetails(keys.Detail, cid, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := OpenDetails(keys.Detail, cid, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.NodesNotReady != 2 || out.PodsCrashing != 1 || strings.Join(out.Names, ",") != "a,b" {
+		t.Errorf("out = %+v", out)
+	}
+	// zwei Aufrufe: unterschiedliche Nonce
+	blob2, _ := SealDetails(keys.Detail, cid, in)
+	if blob == blob2 {
+		t.Error("Nonce wird wiederverwendet")
+	}
+}
+
+func TestOpenMatchesVectors(t *testing.T) {
+	v := loadVectors(t)
+	dk := unhex32(t, v.DetailKey)
+	d, err := OpenDetails(dk, v.Details.ClusterID, v.Details.Blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(d)
+	if string(got) != v.Details.Plaintext {
+		t.Errorf("plaintext = %s, want %s", got, v.Details.Plaintext)
+	}
+}
+
+func TestOpenRejectsOtherClusterID(t *testing.T) {
+	keys := Derive(fixedPushKey())
+	cid := ClusterID(keys.Report, keys.Subscribe)
+	blob, err := SealDetails(keys.Detail, cid, Details{Names: []string{"x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenDetails(keys.Detail, strings.Repeat("0", 32), blob); err == nil {
+		t.Error("fremde cluster_id (AAD) akzeptiert")
+	}
+	if _, err := OpenDetails(keys.Detail, cid, "!!!"); err == nil {
+		t.Error("kaputtes Base64 akzeptiert")
+	}
+	if _, err := OpenDetails(keys.Detail, cid, base64.StdEncoding.EncodeToString([]byte("kurz"))); err == nil {
+		t.Error("zu kurzer Blob akzeptiert")
+	}
+}
+
+func TestSealDetailsStaysUnder2048(t *testing.T) {
+	keys := Derive(fixedPushKey())
+	cid := ClusterID(keys.Report, keys.Subscribe)
+	var names []string
+	for i := 0; i < 20; i++ {
+		names = append(names, strings.Repeat("n", 500))
+	}
+	blob, err := SealDetails(keys.Detail, cid, Details{NodesNotReady: 20, Names: names})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blob) > MaxDetails {
+		t.Fatalf("len = %d > %d", len(blob), MaxDetails)
+	}
+	d, err := OpenDetails(keys.Detail, cid, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Names) > 3 {
+		t.Errorf("%d Namen", len(d.Names))
+	}
+	if d.NodesNotReady != 20 {
+		t.Errorf("Zähler verloren: %+v", d)
+	}
+	// kurze Namen bleiben unverkürzt
+	short, _ := SealDetails(keys.Detail, cid, Details{Names: []string{"a", "b", "c", "d", "e"}})
+	d, _ = OpenDetails(keys.Detail, cid, short)
+	if strings.Join(d.Names, ",") != "a,b,c" {
+		t.Errorf("Namen = %v, want a,b,c", d.Names)
+	}
+}
+
+func TestParsePushKeyRejectsShortAndNonHex(t *testing.T) {
+	good := strings.Repeat("ab", 32)
+	if _, err := ParsePushKey("  " + good + "\n"); err != nil {
+		t.Errorf("Leerraum am Rand: %v", err)
+	}
+	for name, s := range map[string]string{
+		"kurz":     good[:62],
+		"lang":     good + "00",
+		"kein hex": strings.Repeat("zz", 32),
+		"leer":     "",
+		"innen":    good[:10] + " " + good[11:],
+	} {
+		if _, err := ParsePushKey(s); err == nil {
+			t.Errorf("%s: akzeptiert", name)
+		}
+	}
+}

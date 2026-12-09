@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -118,5 +120,322 @@ func TestQueriesAreParameterized(t *testing.T) {
 	got, err := s.GetFeedback(ctx, id)
 	if err != nil || got.Text != evil || got.Email != evil {
 		t.Fatalf("got %+v err %v", got, err)
+	}
+}
+
+func newCluster(id string, last time.Time) Cluster {
+	return Cluster{ID: id, ReportKey: []byte("report-" + id), SubscribeKey: []byte("subscribe-" + id), LastReport: last}
+}
+
+func newSub(cluster, device, token string) Subscription {
+	return Subscription{ClusterID: cluster, DeviceID: device, Platform: "ios", Token: token, Red: true, Details: true}
+}
+
+func TestCreateClusterRespectsMax(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", now), 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateCluster(ctx, newCluster("b", now), 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateCluster(ctx, newCluster("c", now), 2); !errors.Is(err, ErrFull) {
+		t.Fatalf("third cluster: err = %v, want ErrFull", err)
+	}
+	if err := s.CreateCluster(ctx, newCluster("a", now), 10); !errors.Is(err, ErrExists) {
+		t.Fatalf("duplicate: err = %v, want ErrExists", err)
+	}
+	n, err := s.CountClusters(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("count = %d, %v", n, err)
+	}
+	got, err := s.GetCluster(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.ReportKey) != "report-a" || string(got.SubscribeKey) != "subscribe-a" || !got.LastReport.Equal(now) {
+		t.Fatalf("got %+v", got)
+	}
+	if _, err := s.GetCluster(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	later := now.Add(time.Hour)
+	if err := s.TouchCluster(ctx, "a", later); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetCluster(ctx, "a")
+	if !got.LastReport.Equal(later) {
+		t.Fatalf("last report = %v, want %v", got.LastReport, later)
+	}
+}
+
+func TestPutSubscriptionKeepsLastNotified(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", now), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d1", "tok1"), 50); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkNotified(ctx, "a", "d1", "red", now); err != nil {
+		t.Fatal(err)
+	}
+	upd := newSub("a", "d1", "tok2")
+	upd.Red, upd.Yellow, upd.Green, upd.Details = false, true, true, false
+	if err := s.PutSubscription(ctx, upd, 50); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := s.ListSubscriptions(ctx, "a")
+	if err != nil || len(subs) != 1 {
+		t.Fatalf("subs = %+v, %v", subs, err)
+	}
+	g := subs[0]
+	if g.LastNotified != "red" || !g.LastPushAt.Equal(now) {
+		t.Fatalf("lost state: %+v", g)
+	}
+	if g.Token != "tok2" || g.Red || !g.Yellow || !g.Green || g.Details || g.Platform != "ios" {
+		t.Fatalf("not updated: %+v", g)
+	}
+	if err := s.PutSubscription(ctx, newSub("zzz", "d1", "t"), 50); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown cluster: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestPutSubscriptionMaxPerCluster(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	if err := s.CreateCluster(ctx, newCluster("a", time.Now()), 10); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		if err := s.PutSubscription(ctx, newSub("a", fmt.Sprintf("d%02d", i), "tok"), 50); err != nil {
+			t.Fatalf("device %d: %v", i, err)
+		}
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d50", "tok"), 50); !errors.Is(err, ErrFull) {
+		t.Fatalf("51st device: err = %v, want ErrFull", err)
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d07", "tok-new"), 50); err != nil {
+		t.Fatalf("update of existing device: %v", err)
+	}
+	subs, _ := s.ListSubscriptions(ctx, "a")
+	if len(subs) != 50 {
+		t.Fatalf("len = %d, want 50", len(subs))
+	}
+	if err := s.DeleteSubscription(ctx, "a", "d07"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d50", "tok"), 50); err != nil {
+		t.Fatalf("after delete: %v", err)
+	}
+}
+
+func TestDeleteStaleClustersCascades(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("old", now.Add(-100*24*time.Hour)), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateCluster(ctx, newCluster("new", now), 10); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"old", "new"} {
+		if err := s.PutSubscription(ctx, newSub(c, "d1", "tok-"+c), 50); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := s.DeleteStaleClusters(ctx, now.Add(-90*24*time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("removed = %d, %v", n, err)
+	}
+	if _, err := s.GetCluster(ctx, "old"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old cluster still there: %v", err)
+	}
+	if subs, _ := s.ListSubscriptions(ctx, "old"); len(subs) != 0 {
+		t.Fatalf("subscriptions of old cluster survived: %+v", subs)
+	}
+	if subs, _ := s.ListSubscriptions(ctx, "new"); len(subs) != 1 {
+		t.Fatalf("new cluster lost its subscription: %+v", subs)
+	}
+}
+
+func TestDeleteByToken(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	for _, c := range []string{"a", "b"} {
+		if err := s.CreateCluster(ctx, newCluster(c, time.Now()), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range [][3]string{{"a", "d1", "bad"}, {"b", "d1", "bad"}, {"a", "d2", "good"}} {
+		if err := s.PutSubscription(ctx, newSub(p[0], p[1], p[2]), 50); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteByToken(ctx, "bad"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.ListSubscriptions(ctx, "a")
+	b, _ := s.ListSubscriptions(ctx, "b")
+	if len(a) != 1 || a[0].DeviceID != "d2" || len(b) != 0 {
+		t.Fatalf("a = %+v, b = %+v", a, b)
+	}
+}
+
+// Eine Datenbank, die nur die alten Tabellen kennt, wird beim Öffnen
+// erweitert; vorhandene Rückmeldungen bleiben.
+func TestOpenUpgradesOldDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+CREATE TABLE feedback (id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL, text TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '', app_version TEXT NOT NULL DEFAULT '', os_version TEXT NOT NULL DEFAULT '');
+CREATE TABLE feedback_image (feedback_id INTEGER NOT NULL REFERENCES feedback(id) ON DELETE CASCADE, name TEXT NOT NULL);
+INSERT INTO feedback (created_at, text) VALUES (1, 'alt');
+PRAGMA user_version = 1;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.CreateCluster(ctx, newCluster("a", time.Now()), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d1", "tok"), 50); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.ListFeedback(ctx); err != nil || len(list) != 1 {
+		t.Fatalf("feedback = %+v, %v", list, err)
+	}
+}
+
+func TestSetLastNotifiedKeepsLastPushAt(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", now), 10); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"d1", "d2"} {
+		if err := s.PutSubscription(ctx, newSub("a", d, "tok-"+d), 50); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkNotified(ctx, "a", "d1", "red", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLastNotified(ctx, "a", "d1", "yellow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLastNotified(ctx, "a", "d2", "red"); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := s.ListSubscriptions(ctx, "a")
+	if err != nil || len(subs) != 2 {
+		t.Fatalf("subs = %+v, %v", subs, err)
+	}
+	if subs[0].LastNotified != "yellow" || !subs[0].LastPushAt.Equal(now) {
+		t.Fatalf("d1 = %+v, want yellow with last push kept", subs[0])
+	}
+	if subs[1].LastNotified != "red" || !subs[1].LastPushAt.IsZero() {
+		t.Fatalf("d2 = %+v, want red without a push time", subs[1])
+	}
+}
+
+// Eine Datenbank aus der Zeit vor last_pushed bekommt die Spalte beim Öffnen
+// (einmalig); schon gepushte Rot/Gelb-Stände werden übernommen.
+func TestOpenAddsLastPushedColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+CREATE TABLE cluster (id TEXT PRIMARY KEY, report_key BLOB NOT NULL, subscribe_key BLOB NOT NULL,
+  created_at INTEGER NOT NULL, last_report_at INTEGER NOT NULL);
+CREATE TABLE subscription (cluster_id TEXT NOT NULL REFERENCES cluster(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL, platform TEXT NOT NULL, token TEXT NOT NULL,
+  red INTEGER NOT NULL DEFAULT 0, yellow INTEGER NOT NULL DEFAULT 0, green INTEGER NOT NULL DEFAULT 0,
+  details INTEGER NOT NULL DEFAULT 0, last_notified TEXT NOT NULL DEFAULT '',
+  last_push_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cluster_id, device_id));
+INSERT INTO cluster VALUES ('a', x'00', x'00', 1, 1);
+INSERT INTO subscription (cluster_id, device_id, platform, token, last_notified, last_push_at)
+  VALUES ('a', 'd1', 'ios', 't1', 'red', 5), ('a', 'd2', 'ios', 't2', 'yellow', 0);
+PRAGMA user_version = 2;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	for i := 0; i < 2; i++ { // zweites Öffnen: Migration läuft nicht erneut
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		subs, err := s.ListSubscriptions(context.Background(), "a")
+		_ = s.Close()
+		if err != nil || len(subs) != 2 {
+			t.Fatalf("subs = %+v, %v", subs, err)
+		}
+		if subs[0].LastPushed != "red" || subs[1].LastPushed != "" {
+			t.Fatalf("open %d: d1 = %+v, d2 = %+v; want red pushed for d1 only", i, subs[0], subs[1])
+		}
+	}
+}
+
+// MarkNotified merkt den gepushten Status; SetLastNotified lässt ihn stehen,
+// außer bei Grün (still vermerktes Grün setzt ihn zurück).
+func TestLastPushedOnlyFromMarkNotified(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", now), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d1", "tok"), 50); err != nil {
+		t.Fatal(err)
+	}
+	get := func() Subscription {
+		subs, err := s.ListSubscriptions(ctx, "a")
+		if err != nil || len(subs) != 1 {
+			t.Fatalf("subs = %+v, %v", subs, err)
+		}
+		return subs[0]
+	}
+	if err := s.SetLastNotified(ctx, "a", "d1", "yellow"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.LastPushed != "" {
+		t.Fatalf("silent yellow set last pushed: %+v", got)
+	}
+	if err := s.MarkNotified(ctx, "a", "d1", "red", now); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.LastPushed != "red" {
+		t.Fatalf("after push: %+v", got)
+	}
+	if err := s.SetLastNotified(ctx, "a", "d1", "yellow"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.LastPushed != "red" || got.LastNotified != "yellow" {
+		t.Fatalf("silent yellow: %+v", got)
+	}
+	if err := s.SetLastNotified(ctx, "a", "d1", "green"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.LastPushed != "" || got.LastNotified != "green" {
+		t.Fatalf("silent green: %+v", got)
 	}
 }

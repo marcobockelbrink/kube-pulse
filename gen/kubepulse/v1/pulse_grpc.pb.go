@@ -19,9 +19,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PulseService_GetPulse_FullMethodName   = "/kubepulse.v1.PulseService/GetPulse"
-	PulseService_WatchPulse_FullMethodName = "/kubepulse.v1.PulseService/WatchPulse"
-	PulseService_ListEvents_FullMethodName = "/kubepulse.v1.PulseService/ListEvents"
+	PulseService_GetPulse_FullMethodName      = "/kubepulse.v1.PulseService/GetPulse"
+	PulseService_WatchPulse_FullMethodName    = "/kubepulse.v1.PulseService/WatchPulse"
+	PulseService_ListEvents_FullMethodName    = "/kubepulse.v1.PulseService/ListEvents"
+	PulseService_GetPushConfig_FullMethodName = "/kubepulse.v1.PulseService/GetPushConfig"
 )
 
 // PulseServiceClient is the client API for PulseService service.
@@ -38,6 +39,10 @@ type PulseServiceClient interface {
 	// ListEvents returns the traffic-light changes this replica has seen
 	// (in memory only, at most 200 entries and 7 days), newest first.
 	ListEvents(ctx context.Context, in *ListEventsRequest, opts ...grpc.CallOption) (*ListEventsResponse, error)
+	// GetPushConfig returns what an app needs to register for push
+	// notifications at the relay. FAILED_PRECONDITION if the agent has push
+	// switched off; UNIMPLEMENTED from agents older than 0.5.
+	GetPushConfig(ctx context.Context, in *GetPushConfigRequest, opts ...grpc.CallOption) (*PushConfig, error)
 }
 
 type pulseServiceClient struct {
@@ -87,6 +92,16 @@ func (c *pulseServiceClient) ListEvents(ctx context.Context, in *ListEventsReque
 	return out, nil
 }
 
+func (c *pulseServiceClient) GetPushConfig(ctx context.Context, in *GetPushConfigRequest, opts ...grpc.CallOption) (*PushConfig, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PushConfig)
+	err := c.cc.Invoke(ctx, PulseService_GetPushConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PulseServiceServer is the server API for PulseService service.
 // All implementations must embed UnimplementedPulseServiceServer
 // for forward compatibility.
@@ -101,6 +116,10 @@ type PulseServiceServer interface {
 	// ListEvents returns the traffic-light changes this replica has seen
 	// (in memory only, at most 200 entries and 7 days), newest first.
 	ListEvents(context.Context, *ListEventsRequest) (*ListEventsResponse, error)
+	// GetPushConfig returns what an app needs to register for push
+	// notifications at the relay. FAILED_PRECONDITION if the agent has push
+	// switched off; UNIMPLEMENTED from agents older than 0.5.
+	GetPushConfig(context.Context, *GetPushConfigRequest) (*PushConfig, error)
 	mustEmbedUnimplementedPulseServiceServer()
 }
 
@@ -119,6 +138,9 @@ func (UnimplementedPulseServiceServer) WatchPulse(*WatchPulseRequest, grpc.Serve
 }
 func (UnimplementedPulseServiceServer) ListEvents(context.Context, *ListEventsRequest) (*ListEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListEvents not implemented")
+}
+func (UnimplementedPulseServiceServer) GetPushConfig(context.Context, *GetPushConfigRequest) (*PushConfig, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPushConfig not implemented")
 }
 func (UnimplementedPulseServiceServer) mustEmbedUnimplementedPulseServiceServer() {}
 func (UnimplementedPulseServiceServer) testEmbeddedByValue()                      {}
@@ -188,6 +210,24 @@ func _PulseService_ListEvents_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PulseService_GetPushConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPushConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PulseServiceServer).GetPushConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PulseService_GetPushConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PulseServiceServer).GetPushConfig(ctx, req.(*GetPushConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PulseService_ServiceDesc is the grpc.ServiceDesc for PulseService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -202,6 +242,10 @@ var PulseService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListEvents",
 			Handler:    _PulseService_ListEvents_Handler,
+		},
+		{
+			MethodName: "GetPushConfig",
+			Handler:    _PulseService_GetPushConfig_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

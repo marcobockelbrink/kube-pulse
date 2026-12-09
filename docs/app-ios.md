@@ -313,6 +313,10 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
 ## Bekannte Grenzen
 
 - Kein Widget, kein Push, keine Aktualisierung im Hintergrund (eigene Schritte danach).
+  Für Push bietet der Agent schon `GetPushConfig` (gleiche Absicherung wie `GetPulse`): Es
+  liefert `relay_url`, `cluster_id`, `subscribe_key` und `detail_key`, nie `push_key` oder
+  `report_key`; bei abgeschaltetem Push `FailedPrecondition`
+  ([Absicherung](security-grpc.md#push-einstellungen-getpushconfig)).
 - Keine Eingabe von Hand, nur Einrichtungs-Link.
 - Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
   und neu hinzufügen.
@@ -615,6 +619,10 @@ identity, no tracking.
 ### Known limits
 
 - No widget, no push, no background refresh (separate steps later).
+  For push the agent already offers `GetPushConfig` (same protection as `GetPulse`): it
+  returns `relay_url`, `cluster_id`, `subscribe_key` and `detail_key`, never `push_key` or
+  `report_key`; with push off it answers `FailedPrecondition`
+  ([security](security-grpc.md#push-einstellungen-getpushconfig)).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.
 - iPhone only (no iPad/Mac layout), no Android app yet (native later, ADR-004).

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +23,8 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
 	"github.com/kubemobadmin/kube-pulse/internal/kube"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/push"
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/server"
 )
 
@@ -37,6 +40,9 @@ type Agent struct {
 	cs kubernetes.Interface // nil until the first successful connect
 
 	oidcClient *http.Client // HTTP client for OIDC discovery/JWKS (nil = default)
+
+	reporter    *push.Reporter // nil while push is off
+	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
 
 	apiTimeout   time.Duration // per-call limit for pulse and peer lookups; 0 = max(minAPITimeout, 2/3 pulse interval)
 	peersFailing bool          // last sibling lookup failed; only touched by collect
@@ -104,6 +110,11 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.logger.Info("no enrollment CA configured, device enrollment listener disabled")
 	}
 
+	pushInfo, reporter, err := a.setupPush()
+	if err != nil {
+		return err
+	}
+
 	// Bind the gRPC port first so a taken port fails the agent right away
 	// instead of leaving it running without its API.
 	lis, err := net.Listen("tcp", a.cfg.GRPCAddr)
@@ -162,13 +173,18 @@ func (a *Agent) Run(ctx context.Context) error {
 		}()
 	}
 	go func() {
-		srv := server.New(a.store, a.cfg.PulseInterval)
+		srv := server.New(a.store, a.cfg.PulseInterval, pushInfo)
 		if err := server.Serve(ctx, lis, srv, sec); err != nil {
 			a.logger.Error(a.tr.T("agent.grpc_stopped"), slog.Any("error", err))
 			serveErr <- err
 			cancel()
 		}
 	}()
+
+	if reporter != nil {
+		a.reporter = reporter
+		go reporter.Run(ctx)
+	}
 
 	// Every replica collects on its own: the agent only reads, so there is
 	// nothing that must happen exactly once (no leader election, ADR-001).
@@ -181,6 +197,39 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.logger.Info(a.tr.T("agent.shutdown"))
 		return nil
 	}
+}
+
+// setupPush reads the push key and builds the reporter. Without push
+// configuration it returns nils: no reporter, no HTTP client, no goroutine.
+// An unreadable or invalid key is an error; neither key nor file content is
+// ever put into it.
+func (a *Agent) setupPush() (*server.PushInfo, *push.Reporter, error) {
+	if a.cfg.PushKeyFile == "" || a.cfg.RelayURL == "" {
+		return nil, nil, nil
+	}
+	raw, err := os.ReadFile(a.cfg.PushKeyFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("push-key-file: cannot read file")
+	}
+	pk, err := pushproto.ParsePushKey(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return nil, nil, fmt.Errorf("push-key-file: invalid push key (want 64 hex characters)")
+	}
+	keys := pushproto.Derive(pk)
+	id := pushproto.ClusterID(keys.Report, keys.Subscribe)
+	host, err := os.Hostname() // pod name in Kubernetes
+	if err != nil {
+		a.logger.Warn("push: cannot determine hostname, replica id is derived from an empty name")
+	}
+	rep := push.NewReporter(push.ReporterConfig{
+		RelayURL:  a.cfg.RelayURL,
+		ClusterID: id,
+		Keys:      keys,
+		Replica:   push.Replica(host),
+		Client:    a.relayClient,
+		Log:       a.logger,
+	})
+	return &server.PushInfo{RelayURL: a.cfg.RelayURL, ClusterID: id, Keys: keys}, rep, nil
 }
 
 // httpClientForOIDC returns the client for discovery/JWKS: a test override,
@@ -244,6 +293,9 @@ func (a *Agent) collect(ctx context.Context) {
 		return
 	}
 	a.store.Set(p)
+	if a.reporter != nil {
+		a.reporter.Observe(p)
+	}
 	a.updatePeers(ctx)
 	a.logger.Info(a.tr.T("agent.pulse_collected"),
 		slog.Int("pods_total", p.PodsTotal),

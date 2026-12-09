@@ -21,7 +21,7 @@ var allEnv = []string{"KUBE_PULSE_LOG_LEVEL", "KUBE_PULSE_INTERVAL", "KUBECONFIG
 	"KUBE_PULSE_LANG", "KUBE_PULSE_TLS_CERT", "KUBE_PULSE_TLS_KEY", "KUBE_PULSE_CLIENT_CA",
 	"KUBE_PULSE_OIDC_CONFIG", "KUBE_PULSE_MAX_CONNS_PER_IP", "KUBE_PULSE_ENROLL_ADDR", "KUBE_PULSE_ENROLL_CA_CERT",
 	"KUBE_PULSE_ENROLL_CA_KEY", "KUBE_PULSE_ENROLL_RATE_PER_IP", "KUBE_PULSE_OIDC_CA",
-	"KUBE_PULSE_PEER_SELECTOR", "POD_NAMESPACE"}
+	"KUBE_PULSE_PEER_SELECTOR", "POD_NAMESPACE", "KUBE_PULSE_PUSH_KEY_FILE", "KUBE_PULSE_RELAY_URL"}
 
 func clearEnv(t *testing.T) {
 	t.Helper()
@@ -158,4 +158,54 @@ func TestParsePeerSelectorFlagAndEnv(t *testing.T) {
 			t.Errorf("want peer-selector error, got %v", err)
 		}
 	})
+}
+
+// Verhalten: Push braucht Schlüsseldatei und Relay-URL gemeinsam; nur eines
+// von beiden verhindert den Start, beide leer heißt Push aus.
+func TestConfigPushNeedsBothOrNeither(t *testing.T) {
+	for name, args := range map[string][]string{
+		"key file only": {"--push-key-file", "/k"},
+		"relay only":    {"--relay-url", "https://relay.example.test"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearEnv(t)
+			withArgs(t, args...)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "push-key-file and relay-url must be set together") {
+				t.Fatalf("want 'must be set together', got %v", err)
+			}
+		})
+	}
+	t.Run("both, env wins", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t, "--push-key-file", "/flag", "--relay-url", "https://flag.example.test")
+		t.Setenv("KUBE_PULSE_PUSH_KEY_FILE", "/env")
+		t.Setenv("KUBE_PULSE_RELAY_URL", "https://env.example.test")
+		cfg, err := Load()
+		if err != nil || cfg.PushKeyFile != "/env" || cfg.RelayURL != "https://env.example.test" {
+			t.Fatalf("got %+v err=%v", cfg, err)
+		}
+	})
+	t.Run("neither", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t)
+		cfg, err := Load()
+		if err != nil || cfg.PushKeyFile != "" || cfg.RelayURL != "" {
+			t.Fatalf("got %+v err=%v", cfg, err)
+		}
+	})
+}
+
+// Verhalten: Der Relay wird nur über HTTPS erreicht; http:// und Unsinn
+// verhindern den Start.
+func TestConfigRelayURLMustBeHTTPS(t *testing.T) {
+	for _, u := range []string{"http://relay.example.test", "relay.example.test", "ftp://x", "https://",
+		"https://user:pw@relay.example.test", "https://relay.example.test/?q=1", "https://relay.example.test/#frag"} {
+		t.Run(u, func(t *testing.T) {
+			clearEnv(t)
+			withArgs(t, "--push-key-file", "/k", "--relay-url", u)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "relay-url must be an https:// URL") {
+				t.Fatalf("want https error, got %v", err)
+			}
+		})
+	}
 }

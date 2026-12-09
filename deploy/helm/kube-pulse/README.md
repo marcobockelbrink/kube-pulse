@@ -11,6 +11,7 @@ Der Chart legt **keine Schlüssel** an. Vorher anlegen (Namen frei wählbar):
 | `clientCA.secretName` | Key `ca.crt`, Root-CA der Geräte | ja |
 | `enrollCA.secretName` | Typ `kubernetes.io/tls`, Zwischen-CA für die Geräte-Anmeldung | nein (sonst kein Port 9443) |
 | `oidcCA.secretName` | Key `ca.crt`, private CA der OIDC-Issuer | nein |
+| `push.secretName` | Key `push_key` (64 Hex-Zeichen), nur mit `push.enabled` | nein (siehe „Push“) |
 
 Außerdem Pflicht: `issuers` (wie `deploy/examples/issuers.yaml`) und, solange
 `networkPolicy.enabled`, `networkPolicy.apiServerCIDRs`.
@@ -21,3 +22,44 @@ lehnt der Chart ab. Umstellung: Abschnitt „DPoP-gebundene Tokens“ in
 [docs/deploy.md](../../../docs/deploy.md).
 
 Ablauf, Signaturprüfung und alle Werte: [docs/deploy.md](../../../docs/deploy.md).
+
+## Push
+
+Optional meldet der Agent Status-Wechsel an das Relay. Gesendet werden die
+Cluster-ID, der Status und verschlüsselte Details; der Schlüssel dazu liegt nur
+im Secret des Betreibers. Standard ist **aus**: ohne `push.enabled` baut der
+Agent keine ausgehende Verbindung auf (air-gapped tauglich).
+
+| Value | Standard | Bedeutung |
+|---|---|---|
+| `push.enabled` | `false` | Push einschalten |
+| `push.secretName` | `""` | Secret mit Key `push_key`; Pflicht, wenn `push.enabled` |
+| `push.relayURL` | `https://api.kube-puls.bockelbrink.net` | Relay (nur https) |
+| `networkPolicy.relayCIDRs` | `[]` | Adressen des Relays; Pflicht bei Push mit `networkPolicy.enabled` |
+| `networkPolicy.relayPort` | `443` | Zielport des Relays (TCP) |
+
+Einschalten:
+
+```sh
+kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
+dig +short <Host aus push.relayURL>   # Adressen als relayCIDRs eintragen
+helm upgrade --install kube-pulse deploy/helm/kube-pulse \
+  --set push.enabled=true --set push.secretName=kube-pulse-push \
+  --set 'networkPolicy.relayCIDRs={<Adresse>/32}'
+```
+
+Das Secret wird nur gelesen (Key `push_key` als Datei unter
+`/etc/kube-pulse/push`); der Chart legt es nie an. Wer `push_key` kennt, kann Statusmeldungen
+für diesen Cluster fälschen – das Secret wie die anderen Schlüssel schützen. Was der Relay
+sieht und speichert: [docs/architecture.md → Push](../../../docs/architecture.md#push),
+[docs/relay.md](../../../docs/relay.md#push).
+
+**Viele Cluster hinter einem NAT:** Der Relay nimmt je öffentlicher IP-Adresse (IPv6: je /56)
+höchstens 10 neue Cluster am Tag an. Der 11. Cluster hinter derselben Adresse meldet sich erst
+am nächsten Tag an; sein Agent wiederholt die Meldung bis dahin mit Wartezeit und läuft sonst
+normal.
+
+**Proxy:** Der Agent beachtet `HTTPS_PROXY` und `NO_PROXY` (Go-Standard). Der Chart hat dafür
+keinen Wert; die Variablen am Agent-Container selbst ergänzen (etwa per Kustomize oder
+Post-Renderer). Mit Proxy muss die NetworkPolicy den Proxy erlauben statt des Relays:
+`networkPolicy.relayCIDRs` = Adressen des Proxys, `networkPolicy.relayPort` = sein Port.

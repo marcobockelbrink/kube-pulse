@@ -1,4 +1,8 @@
 {{- $tls := required "tls.secretName: server certificate secret (kubernetes.io/tls) is required" .Values.tls.secretName -}}
+{{- $pushSecret := "" -}}
+{{- if .Values.push.enabled -}}
+{{- $pushSecret = required "push.secretName: push is enabled, so the operator must create the key secret first: kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)  (then set push.secretName=kube-pulse-push)" .Values.push.secretName -}}
+{{- end -}}
 {{- $clientCA := required "clientCA.secretName: client root CA secret (key ca.crt) is required" .Values.clientCA.secretName -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -56,11 +60,18 @@ spec:
             {{- if .Values.oidcCA.secretName }}
             - --oidc-ca=/etc/kube-pulse/oidc-ca/ca.crt
             {{- end }}
+            {{- if .Values.push.enabled }}
+            - {{ printf "--relay-url=%s" .Values.push.relayURL | quote }}
+            {{- end }}
           env:
             - name: POD_NAMESPACE
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            {{- if .Values.push.enabled }}
+            - name: KUBE_PULSE_PUSH_KEY_FILE
+              value: /etc/kube-pulse/push/push_key
+            {{- end }}
           ports:
             - name: pulse
               containerPort: 9090
@@ -107,6 +118,11 @@ spec:
               mountPath: /etc/kube-pulse/oidc-ca
               readOnly: true
             {{- end }}
+            {{- if .Values.push.enabled }}
+            - name: push
+              mountPath: /etc/kube-pulse/push
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tls
           secret:
@@ -130,6 +146,13 @@ spec:
           secret:
             secretName: {{ .Values.oidcCA.secretName }}
             items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
+        {{- if .Values.push.enabled }}
+        - name: push
+          secret:
+            secretName: {{ $pushSecret }}
+            items: [{key: push_key, path: push_key}]
+            defaultMode: 0440
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
