@@ -60,15 +60,20 @@ import SwiftUI
     real.add(from: url)
   }
 
-  /// Szenenwechsel gehen an das angezeigte Modell. In der Demo nach der
-  /// Rückkehr sofort frische Zeitstempel (der Takt lief im Hintergrund nicht).
+  /// Rückkehr geht nur an das angezeigte Modell (sonst fragte das echte
+  /// Modell mitten in der Demo nach Face ID). Endet die Demo, meldet die neue
+  /// Wurzelansicht die aktive Szene, und das echte Modell sperrt nach der
+  /// Karenzzeit. In der Demo sofort frische Zeitstempel (der Takt ruhte).
   func sceneBecameActive() {
     shown.sceneBecameActive()
     driver?.refreshTimestamps()
   }
 
+  /// Hintergrund geht an beide Modelle: Das echte Modell merkt sich die Zeit
+  /// für die Sperre, auch wenn gerade die Demo zu sehen ist.
   func sceneEnteredBackground() {
-    shown.sceneEnteredBackground()
+    real.sceneEnteredBackground()
+    demo?.sceneEnteredBackground()
   }
 }
 

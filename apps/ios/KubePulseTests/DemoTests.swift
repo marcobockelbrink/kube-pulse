@@ -129,7 +129,9 @@ final class DemoTests: XCTestCase {
   }
 
   /// Echtes Modell mit Attrappen wie in `AppModelTests` (ein Cluster gespeichert).
-  private func makeReal() -> Real {
+  private func makeReal(
+    now: @escaping @Sendable () -> Date = { Date() }, owner: any OwnerAuthenticator = AlwaysOwner()
+  ) -> Real {
     let store = MemoryClusterStore([DemoScenario.records(now: Date())[2]])
     let secrets = MemorySecrets()
     let events = MemoryEventLogStore()
@@ -139,7 +141,7 @@ final class DemoTests: XCTestCase {
       clusterStore: store, secrets: secrets, keys: MemoryKeys(), login: FakeLogin(),
       enroller: { _ in FailingEnroller() }, pulseSource: nil,
       oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: StubIdP.session) },
-      ownerAuth: AlwaysOwner(), defaults: defaults, now: { Date() }, wipeSecrets: {},
+      ownerAuth: owner, defaults: defaults, now: now, wipeSecrets: {},
       eventLog: EventLog(store: events), eventSource: nil))
     return Real(model: model, store: store, secrets: secrets, events: events, defaults: defaults, suite: suite)
   }
@@ -246,5 +248,28 @@ final class DemoTests: XCTestCase {
     XCTAssertNil(session.demo)
     XCTAssertEqual(drivers().map(\.isRunning), [false])
     XCTAssertEqual(real.model.pendingAdd?.config.name, "Produktion")
+  }
+
+  func testRealModelLocksAfterLongBackgroundDuringDemo() async {
+    let clock = Clock(Date())
+    let real = makeReal(now: { clock.now }, owner: CountingOwner())
+    defer { real.defaults.removePersistentDomain(forName: real.suite) }
+    let (session, _) = makeSession(real.model)
+    // Sperre an, aber gerade entsperrt (Ausschalten entsperrt, Einschalten sperrt nicht).
+    real.model.lockEnabled = false
+    real.model.lockEnabled = true
+    session.sceneBecameActive()
+    XCTAssertFalse(real.model.isLocked)
+    session.startDemo()
+
+    // In der Demo länger als die Karenzzeit im Hintergrund, dann zurück und beenden.
+    session.sceneEnteredBackground()
+    clock.advance(AppModel.lockGracePeriod + 1)
+    session.sceneBecameActive()
+    XCTAssertFalse(real.model.isLocked, "die Demo selbst sperrt nicht")
+    session.endDemo()
+    session.sceneBecameActive()  // neue Wurzelansicht meldet die aktive Szene
+
+    XCTAssertTrue(real.model.isLocked)
   }
 }
