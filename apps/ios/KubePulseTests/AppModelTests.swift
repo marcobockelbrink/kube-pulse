@@ -1284,6 +1284,15 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(EventText.symbol(.historyGap), "clock.badge.exclamationmark")
   }
 
+  /// Gekürzter Agent-Verlauf: eigener Text (de/en), Symbol wie bei der Lücke.
+  func testTruncatedTitleDeEn() {
+    let cut = LogEntry(id: "t1", clusterID: UUID(), time: Date(), kind: .historyTruncated)
+    XCTAssertEqual(EventText.title(cut, language: "de"), "Ältere Einträge nicht mehr verfügbar")
+    XCTAssertEqual(EventText.title(cut, language: "en"), "Older entries no longer available")
+    XCTAssertEqual(EventText.spokenTitle(cut, language: "en"), "Older entries no longer available")
+    XCTAssertEqual(EventText.symbol(.historyTruncated), "clock.badge.exclamationmark")
+  }
+
   /// Zweiter Abruf nur ab dem jüngsten gespeicherten Wechsel (minus 120 s Überlappung).
   func testSecondAgentHistoryFetchAsksOnlyForNewerEvents() async throws {
     let clock = Clock(Date())
@@ -1305,6 +1314,58 @@ final class AppModelTests: XCTestCase {
     XCTAssertTrue(ok, "nach einer Minute erneut")
     XCTAssertEqual(history.sinces.first ?? Date(), nil, "erster Abruf: ganzer Verlauf")
     XCTAssertEqual(history.sinces.last ?? nil, newest.addingTimeInterval(-120))
+  }
+
+  /// Je Vordergrund-Sitzung genau ein ganzer Abruf (`since` = nil), danach
+  /// inkrementell; nach Hintergrund und Zurück wieder ein ganzer Abruf.
+  func testFirstFetchPerForegroundSessionIsFull() async throws {
+    let clock = Clock(Date())
+    let agent = ScriptedAgent([:])
+    let history = FakeHistory()
+    let model = makeModel(now: { clock.now }, source: { c, _ in agent.source(for: c.name) }, history: history)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    var ok = await waitUntil { history.calls == 1 }
+    XCTAssertTrue(ok, "Abruf beim Verbinden")
+    await model.flushEventLog()
+    ok = await waitUntil { self.kinds(model, id).contains(.colorChange) }
+    XCTAssertTrue(ok, "Agent-Wechsel übernommen")
+
+    clock.advance(61)
+    agent.push("Produktion")
+    ok = await waitUntil { history.calls == 2 }
+    XCTAssertTrue(ok, "zweiter Abruf")
+    XCTAssertNil(history.sinces[0] ?? nil, "erster Abruf der Sitzung: ganz")
+    XCTAssertNotNil(history.sinces[1], "zweiter Abruf: inkrementell")
+
+    await model.flushEventLog()
+    model.sceneEnteredBackground()
+    clock.advance(61)
+    model.sceneBecameActive()
+    agent.push("Produktion")
+    ok = await waitUntil { history.calls == 3 }
+    XCTAssertTrue(ok, "Abruf in der neuen Sitzung")
+    XCTAssertNil(history.sinces[2] ?? nil, "neue Vordergrund-Sitzung: wieder ganz")
+  }
+
+  /// Erklärtexte nur für Lücke und Kürzung, sonst nil.
+  func testHelpTextForGapAndTruncated() {
+    let gap = LogEntry(id: "g1", clusterID: UUID(), time: Date(), kind: .historyGap)
+    let cut = LogEntry(id: "t1", clusterID: UUID(), time: Date(), kind: .historyTruncated)
+    let change = LogEntry(id: "a1", clusterID: UUID(), time: Date(), kind: .colorChange, from: .green, to: .yellow)
+    XCTAssertEqual(
+      EventText.help(gap, language: "de"),
+      "Für diese Zeit konnte kein kube-pulse-Agent im Cluster eine durchgehende Aufzeichnung nachweisen – meist, weil alle Replikas neu gestartet wurden. Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein.")
+    XCTAssertEqual(
+      EventText.help(gap, language: "en"),
+      "For this time no kube-pulse agent in the cluster could show a continuous recording – usually because all replicas restarted. Color changes before it that the app had not fetched yet were not recorded. The history may be incomplete here.")
+    XCTAssertEqual(
+      EventText.help(cut, language: "de"),
+      "Der Agent behält höchstens 200 Einträge und 7 Tage. Ältere Einträge sind herausgefallen, bevor die App sie abholen konnte. Der Verlauf davor kann unvollständig sein.")
+    XCTAssertEqual(
+      EventText.help(cut, language: "en"),
+      "The agent keeps at most 200 entries and 7 days. Older entries dropped out before the app could fetch them. The history before this may be incomplete.")
+    XCTAssertNil(EventText.help(change, language: "de"))
   }
 
   // MARK: Fortschritt nach der Anmeldung

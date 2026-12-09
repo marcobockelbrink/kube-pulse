@@ -205,6 +205,45 @@ func TestListEventsMapsFields(t *testing.T) {
 	}
 }
 
+// Verhalten: ListEvents setzt covered_since (frühestens der eigene Start) und
+// truncated_before nur, wenn der Verlauf gekürzt wurde.
+func TestListEventsSetsCoverageFields(t *testing.T) {
+	store := &pulse.Store{}
+	t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	store.Set(pulse.Pulse{Timestamp: t0, Status: pulse.StatusGreen})
+	client := startTestServer(t, store)
+	resp, err := client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if !resp.GetCoveredSince().AsTime().Equal(t0) {
+		t.Errorf("covered_since = %v, want %v", resp.GetCoveredSince().AsTime(), t0)
+	}
+	if resp.GetTruncatedBefore() != nil {
+		t.Errorf("truncated_before must be nil when nothing was dropped, got %v", resp.GetTruncatedBefore())
+	}
+
+	peer := t0.Add(-2 * time.Hour)
+	store.SetPeersSince(peer)
+	for i := 1; i <= pulse.MaxEvents; i++ {
+		st := pulse.StatusYellow
+		if i%2 == 0 {
+			st = pulse.StatusGreen
+		}
+		store.Set(pulse.Pulse{Timestamp: t0.Add(time.Duration(i) * time.Second), Status: st})
+	}
+	resp, err = client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if !resp.GetCoveredSince().AsTime().Equal(peer) {
+		t.Errorf("covered_since = %v, want peer start %v", resp.GetCoveredSince().AsTime(), peer)
+	}
+	if want := t0; resp.GetTruncatedBefore() == nil || !resp.GetTruncatedBefore().AsTime().Equal(want) {
+		t.Errorf("truncated_before = %v, want %v", resp.GetTruncatedBefore(), want)
+	}
+}
+
 // Verhalten: Vor dem ersten Puls antwortet ListEvents wie GetPulse mit
 // Unavailable; ein ungültiger Zeitstempel ist InvalidArgument.
 func TestListEventsErrors(t *testing.T) {
@@ -225,7 +264,7 @@ func TestListEventsErrors(t *testing.T) {
 func TestEventProtoFieldNumbersStable(t *testing.T) {
 	for msg, want := range map[protoreflect.ProtoMessage]map[string]int{
 		&kubepulsev1.ListEventsRequest{}:  {"since": 1},
-		&kubepulsev1.ListEventsResponse{}: {"events": 1, "recording_since": 2},
+		&kubepulsev1.ListEventsResponse{}: {"events": 1, "recording_since": 2, "covered_since": 3, "truncated_before": 4},
 		&kubepulsev1.PulseEvent{}: {"id": 1, "time": 2, "from": 3, "to": 4, "not_ready_nodes": 5,
 			"crashing_pods": 6, "pods_crashing": 7},
 		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3},

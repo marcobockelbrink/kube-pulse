@@ -11,6 +11,11 @@ app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{/* Same labels as selectorLabels, as a comma-separated label selector. */}}
+{{- define "kube-pulse.peerSelector" -}}
+{{- include "kube-pulse.selectorLabels" . | replace ": " "=" | replace "\n" "," -}}
+{{- end -}}
+
 {{- define "kube-pulse.labels" -}}
 {{ include "kube-pulse.selectorLabels" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}

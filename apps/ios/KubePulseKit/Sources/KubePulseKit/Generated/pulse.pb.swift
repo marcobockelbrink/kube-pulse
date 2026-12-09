@@ -235,11 +235,35 @@ public nonisolated struct Kubepulse_V1_ListEventsResponse: Sendable {
   /// Clears the value of `recordingSince`. Subsequent reads from it will return its default value.
   public mutating func clearRecordingSince() {self._recordingSince = nil}
 
+  /// Start of the period the cluster-wide history covers: the earlier of this
+  /// replica's first pulse and the start of the oldest ready sibling replica.
+  public var coveredSince: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_coveredSince ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_coveredSince = newValue}
+  }
+  /// Returns true if `coveredSince` has been explicitly set.
+  public var hasCoveredSince: Bool {self._coveredSince != nil}
+  /// Clears the value of `coveredSince`. Subsequent reads from it will return its default value.
+  public mutating func clearCoveredSince() {self._coveredSince = nil}
+
+  /// Set once entries were dropped (200 entries / 7 days): time of the newest
+  /// dropped entry. Unset = never truncated.
+  public var truncatedBefore: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_truncatedBefore ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_truncatedBefore = newValue}
+  }
+  /// Returns true if `truncatedBefore` has been explicitly set.
+  public var hasTruncatedBefore: Bool {self._truncatedBefore != nil}
+  /// Clears the value of `truncatedBefore`. Subsequent reads from it will return its default value.
+  public mutating func clearTruncatedBefore() {self._truncatedBefore = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _recordingSince: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _coveredSince: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _truncatedBefore: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// PulseEvent is a change of the traffic light seen by one agent replica.
@@ -556,7 +580,7 @@ nonisolated extension Kubepulse_V1_ListEventsRequest: SwiftProtobuf.Message, Swi
 
 nonisolated extension Kubepulse_V1_ListEventsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ListEventsResponse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}events\0\u{3}recording_since\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}events\0\u{3}recording_since\0\u{3}covered_since\0\u{3}truncated_before\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -566,6 +590,8 @@ nonisolated extension Kubepulse_V1_ListEventsResponse: SwiftProtobuf.Message, Sw
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.events) }()
       case 2: try { try decoder.decodeSingularMessageField(value: &self._recordingSince) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._coveredSince) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._truncatedBefore) }()
       default: break
       }
     }
@@ -582,12 +608,20 @@ nonisolated extension Kubepulse_V1_ListEventsResponse: SwiftProtobuf.Message, Sw
     try { if let v = self._recordingSince {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
     } }()
+    try { if let v = self._coveredSince {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._truncatedBefore {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Kubepulse_V1_ListEventsResponse, rhs: Kubepulse_V1_ListEventsResponse) -> Bool {
     if lhs.events != rhs.events {return false}
     if lhs._recordingSince != rhs._recordingSince {return false}
+    if lhs._coveredSince != rhs._coveredSince {return false}
+    if lhs._truncatedBefore != rhs._truncatedBefore {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

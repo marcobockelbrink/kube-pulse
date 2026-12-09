@@ -487,8 +487,14 @@ type ListEventsResponse struct {
 	// Start of the history this replica can provide: its first pulse, moved
 	// forward when older entries were dropped (200 entries / 7 days).
 	RecordingSince *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=recording_since,json=recordingSince,proto3" json:"recording_since,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Start of the period the cluster-wide history covers: the earlier of this
+	// replica's first pulse and the start of the oldest ready sibling replica.
+	CoveredSince *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=covered_since,json=coveredSince,proto3" json:"covered_since,omitempty"`
+	// Set once entries were dropped (200 entries / 7 days): time of the newest
+	// dropped entry. Unset = never truncated.
+	TruncatedBefore *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=truncated_before,json=truncatedBefore,proto3" json:"truncated_before,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ListEventsResponse) Reset() {
@@ -531,6 +537,20 @@ func (x *ListEventsResponse) GetEvents() []*PulseEvent {
 func (x *ListEventsResponse) GetRecordingSince() *timestamppb.Timestamp {
 	if x != nil {
 		return x.RecordingSince
+	}
+	return nil
+}
+
+func (x *ListEventsResponse) GetCoveredSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CoveredSince
+	}
+	return nil
+}
+
+func (x *ListEventsResponse) GetTruncatedBefore() *timestamppb.Timestamp {
+	if x != nil {
+		return x.TruncatedBefore
 	}
 	return nil
 }
@@ -671,10 +691,12 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\brestarts\x18\x03 \x01(\x05R\brestarts\x120\n" +
 	"\x05since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"E\n" +
 	"\x11ListEventsRequest\x120\n" +
-	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\x8b\x01\n" +
+	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\x93\x02\n" +
 	"\x12ListEventsResponse\x120\n" +
 	"\x06events\x18\x01 \x03(\v2\x18.kubepulse.v1.PulseEventR\x06events\x12C\n" +
-	"\x0frecording_since\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0erecordingSince\"\xc5\x02\n" +
+	"\x0frecording_since\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0erecordingSince\x12?\n" +
+	"\rcovered_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\fcoveredSince\x12E\n" +
+	"\x10truncated_before\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x0ftruncatedBefore\"\xc5\x02\n" +
 	"\n" +
 	"PulseEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12.\n" +
@@ -733,22 +755,24 @@ var file_proto_kubepulse_v1_pulse_proto_depIdxs = []int32{
 	9,  // 6: kubepulse.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
 	8,  // 7: kubepulse.v1.ListEventsResponse.events:type_name -> kubepulse.v1.PulseEvent
 	9,  // 8: kubepulse.v1.ListEventsResponse.recording_since:type_name -> google.protobuf.Timestamp
-	9,  // 9: kubepulse.v1.PulseEvent.time:type_name -> google.protobuf.Timestamp
-	0,  // 10: kubepulse.v1.PulseEvent.from:type_name -> kubepulse.v1.Status
-	0,  // 11: kubepulse.v1.PulseEvent.to:type_name -> kubepulse.v1.Status
-	4,  // 12: kubepulse.v1.PulseEvent.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
-	5,  // 13: kubepulse.v1.PulseEvent.crashing_pods:type_name -> kubepulse.v1.CrashingPod
-	1,  // 14: kubepulse.v1.PulseService.GetPulse:input_type -> kubepulse.v1.GetPulseRequest
-	2,  // 15: kubepulse.v1.PulseService.WatchPulse:input_type -> kubepulse.v1.WatchPulseRequest
-	6,  // 16: kubepulse.v1.PulseService.ListEvents:input_type -> kubepulse.v1.ListEventsRequest
-	3,  // 17: kubepulse.v1.PulseService.GetPulse:output_type -> kubepulse.v1.Pulse
-	3,  // 18: kubepulse.v1.PulseService.WatchPulse:output_type -> kubepulse.v1.Pulse
-	7,  // 19: kubepulse.v1.PulseService.ListEvents:output_type -> kubepulse.v1.ListEventsResponse
-	17, // [17:20] is the sub-list for method output_type
-	14, // [14:17] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	9,  // 9: kubepulse.v1.ListEventsResponse.covered_since:type_name -> google.protobuf.Timestamp
+	9,  // 10: kubepulse.v1.ListEventsResponse.truncated_before:type_name -> google.protobuf.Timestamp
+	9,  // 11: kubepulse.v1.PulseEvent.time:type_name -> google.protobuf.Timestamp
+	0,  // 12: kubepulse.v1.PulseEvent.from:type_name -> kubepulse.v1.Status
+	0,  // 13: kubepulse.v1.PulseEvent.to:type_name -> kubepulse.v1.Status
+	4,  // 14: kubepulse.v1.PulseEvent.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
+	5,  // 15: kubepulse.v1.PulseEvent.crashing_pods:type_name -> kubepulse.v1.CrashingPod
+	1,  // 16: kubepulse.v1.PulseService.GetPulse:input_type -> kubepulse.v1.GetPulseRequest
+	2,  // 17: kubepulse.v1.PulseService.WatchPulse:input_type -> kubepulse.v1.WatchPulseRequest
+	6,  // 18: kubepulse.v1.PulseService.ListEvents:input_type -> kubepulse.v1.ListEventsRequest
+	3,  // 19: kubepulse.v1.PulseService.GetPulse:output_type -> kubepulse.v1.Pulse
+	3,  // 20: kubepulse.v1.PulseService.WatchPulse:output_type -> kubepulse.v1.Pulse
+	7,  // 21: kubepulse.v1.PulseService.ListEvents:output_type -> kubepulse.v1.ListEventsResponse
+	19, // [19:22] is the sub-list for method output_type
+	16, // [16:19] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_proto_kubepulse_v1_pulse_proto_init() }

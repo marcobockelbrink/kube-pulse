@@ -27,7 +27,7 @@ func TestEventsOnlyOnColorChangeWithStartEntry(t *testing.T) {
 	s.Set(Pulse{Timestamp: t0.Add(3 * time.Minute), Status: StatusYellow, PodsCrashing: 2}) // other reasons, same color
 	s.Set(at(4*time.Minute, StatusGreen))
 
-	ev, since := s.Events(time.Time{})
+	ev, since := eventsOf(s, time.Time{})
 	if !since.Equal(t0) {
 		t.Errorf("recording since = %v, want first pulse %v", since, t0)
 	}
@@ -51,7 +51,7 @@ func TestEventsOnlyOnColorChangeWithStartEntry(t *testing.T) {
 // Verhalten: Vor dem ersten Puls gibt es keinen Verlauf und keine Startzeit.
 func TestEventsEmptyBeforeFirstPulse(t *testing.T) {
 	var s Store
-	ev, since := s.Events(time.Time{})
+	ev, since := eventsOf(&s, time.Time{})
 	if len(ev) != 0 || !since.IsZero() {
 		t.Fatalf("want nothing before first pulse, got %v since %v", ev, since)
 	}
@@ -69,7 +69,7 @@ func TestEventsCappedAt200(t *testing.T) {
 		}
 		s.Set(at(time.Duration(i)*time.Second, st))
 	}
-	ev, since := s.Events(time.Time{})
+	ev, since := eventsOf(s, time.Time{})
 	if len(ev) != 200 {
 		t.Fatalf("got %d events, want 200", len(ev))
 	}
@@ -91,7 +91,7 @@ func TestEventsDropOlderThan7Days(t *testing.T) {
 	s.Set(at(3*24*time.Hour, StatusGreen))
 
 	now = t0.Add(7*24*time.Hour + 30*time.Minute)
-	ev, since := s.Events(time.Time{})
+	ev, since := eventsOf(s, time.Time{})
 	if len(ev) != 2 || ev[1].To != StatusRed || ev[0].To != StatusGreen {
 		t.Fatalf("want the red and the later green entry, got %+v", ev)
 	}
@@ -100,7 +100,7 @@ func TestEventsDropOlderThan7Days(t *testing.T) {
 	}
 
 	now = t0.Add(11 * 24 * time.Hour)
-	if ev, _ := s.Events(time.Time{}); len(ev) != 0 {
+	if ev, _ := eventsOf(s, time.Time{}); len(ev) != 0 {
 		t.Fatalf("want no entries after 11 days, got %+v", ev)
 	}
 }
@@ -113,7 +113,7 @@ func TestEventsSinceFilter(t *testing.T) {
 	s.Set(at(time.Minute, StatusYellow))
 	s.Set(at(2*time.Minute, StatusGreen))
 
-	ev, since := s.Events(t0.Add(time.Minute))
+	ev, since := eventsOf(s, t0.Add(time.Minute))
 	if len(ev) != 2 || ev[0].To != StatusGreen || ev[1].To != StatusYellow {
 		t.Fatalf("want yellow and green, newest first, got %+v", ev)
 	}
@@ -133,7 +133,7 @@ func TestEventIDDeterministic(t *testing.T) {
 	idOf := func(p Pulse) string {
 		s := storeAt(&now)
 		s.Set(p)
-		ev, _ := s.Events(time.Time{})
+		ev, _ := eventsOf(s, time.Time{})
 		return ev[0].ID
 	}
 	id := idOf(p)
@@ -174,10 +174,16 @@ func TestEventsAreCopies(t *testing.T) {
 	p := Pulse{Timestamp: t0, Status: StatusYellow, CrashingPods: []CrashingPod{{Name: "a"}}}
 	s.Set(p)
 	p.CrashingPods[0].Name = "changed"
-	ev, _ := s.Events(time.Time{})
+	ev, _ := eventsOf(s, time.Time{})
 	ev[0].CrashingPods[0].Name = "changed too"
-	ev, _ = s.Events(time.Time{})
+	ev, _ = eventsOf(s, time.Time{})
 	if ev[0].CrashingPods[0].Name != "a" {
 		t.Fatalf("history was modified from outside: %+v", ev[0])
 	}
+}
+
+// eventsOf returns the entries and the recording start of s's history.
+func eventsOf(s *Store, since time.Time) ([]Event, time.Time) {
+	h := s.History(since)
+	return h.Events, h.RecordingSince
 }

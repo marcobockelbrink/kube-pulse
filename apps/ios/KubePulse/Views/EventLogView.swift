@@ -18,6 +18,16 @@ enum EventText {
     case .connectionRestored: return L10n.string("event.connectionRestored", language: language)
     case .agentHistoryStart: return L10n.string("event.agentHistoryStart", language: language)
     case .historyGap: return L10n.string("event.historyGap", language: language)
+    case .historyTruncated: return L10n.string("event.historyTruncated", language: language)
+    }
+  }
+
+  /// Erklärung für Zeilen, die Fragen aufwerfen (Lücke, Kürzung); sonst nil.
+  static func help(_ e: LogEntry, language: String? = nil) -> String? {
+    switch e.kind {
+    case .historyGap: L10n.string("event.historyGap.help", language: language)
+    case .historyTruncated: L10n.string("event.historyTruncated.help", language: language)
+    default: nil
     }
   }
 
@@ -56,7 +66,7 @@ enum EventText {
     case .connectionLost: "wifi.slash"
     case .connectionRestored: "wifi"
     case .colorChange, .agentHistoryStart: "clock"
-    case .historyGap: "clock.badge.exclamationmark"
+    case .historyGap, .historyTruncated: "clock.badge.exclamationmark"
     }
   }
 
@@ -99,8 +109,38 @@ struct EventDot: View {
   private var label: String {
     switch entry.kind {
     case .colorChange: L10n.string((entry.to ?? .grey).nameKey)
-    case .historyGap: EventText.title(entry)
+    case .historyGap, .historyTruncated: EventText.title(entry)
     default: L10n.string("history.appEvent")
+    }
+  }
+}
+
+/// ⓘ an einer Zeile: zeigt die Erklärung in einem Popover (auf dem iPhone als Blase).
+struct InfoButton: View {
+  let text: String
+  @State private var shown = false
+
+  var body: some View {
+    Button { shown = true } label: {
+      Image(systemName: "info.circle")
+        .font(.body)
+        .foregroundStyle(Theme.secondary)
+        .frame(minWidth: 28, minHeight: 28)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        // Trefferfläche 44 × 44 pt; das negative Padding hält das Zeilenlayout bei 28 pt.
+        .padding(-8)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text("history.explanation"))
+    .popover(isPresented: $shown) {
+      Text(verbatim: text)
+        .font(.subheadline)
+        .foregroundStyle(Theme.text)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16)
+        .frame(maxWidth: 320, alignment: .leading)
+        .presentationCompactAdaptation(.popover)
     }
   }
 }
@@ -115,6 +155,15 @@ struct EventRow: View {
   var body: some View {
     let title = EventText.title(entry)
     let reasons = EventText.reasons(entry)
+    HStack(alignment: .top, spacing: 12) {
+      rowContent(title: title, reasons: reasons)
+      if let help = EventText.help(entry) { InfoButton(text: help) }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+  }
+
+  private func rowContent(title: String, reasons: String) -> some View {
     HStack(alignment: .top, spacing: 12) {
       EventDot(entry: entry)
       VStack(alignment: .leading, spacing: 3) {
@@ -142,8 +191,6 @@ struct EventRow: View {
         }
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: spoken))
   }

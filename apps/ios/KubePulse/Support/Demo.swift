@@ -87,6 +87,7 @@
                  reasons: ["payments/api-7f9c4d8b6-x2kqp (14×)", "monitoring/metrics-exporter-5b7d9-1 (13×)", "+23"]),
         LogEntry(id: "a1", clusterID: lab, time: ago(40 * 60), kind: .connectionRestored),
         LogEntry(id: "a2", clusterID: lab, time: ago(52 * 60), kind: .connectionLost),
+        LogEntry(id: "g1", clusterID: prod, time: ago(20 * 3600), kind: .historyGap),
         LogEntry(id: "d3", clusterID: prod, time: ago(26 * 3600), kind: .colorChange, from: .red, to: .green),
         LogEntry(id: "d4", clusterID: prod, time: ago(27 * 3600), kind: .colorChange, from: .green, to: .red,
                  reasons: ["worker-2"]),

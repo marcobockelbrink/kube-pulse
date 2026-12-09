@@ -55,14 +55,18 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 		}
 		since = ts.AsTime()
 	}
-	events, recording := s.store.Events(since)
-	if recording.IsZero() {
+	h := s.store.History(since)
+	events := h.Events
+	if h.RecordingSince.IsZero() {
 		return nil, status.Error(codes.Unavailable, "no pulse collected yet")
 	}
 	if len(events) > pulse.MaxEvents {
 		events = events[:pulse.MaxEvents]
 	}
-	out := &kubepulsev1.ListEventsResponse{RecordingSince: timestamppb.New(recording)}
+	out := &kubepulsev1.ListEventsResponse{RecordingSince: timestamppb.New(h.RecordingSince), CoveredSince: timestamppb.New(h.CoveredSince)}
+	if !h.TruncatedBefore.IsZero() {
+		out.TruncatedBefore = timestamppb.New(h.TruncatedBefore)
+	}
 	for _, e := range events {
 		out.Events = append(out.Events, &kubepulsev1.PulseEvent{
 			Id:            e.ID,

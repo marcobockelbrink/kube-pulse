@@ -434,3 +434,23 @@ func TestIssuersDPoP(t *testing.T) {
 		t.Errorf("dpop: maybe must fail naming dpop; err=%v stderr=%s", err, stderr)
 	}
 }
+
+// Verhalten: Jede Replika kennt ihren Namespace und den Selector ihrer
+// Geschwister, um die Abdeckung des Verlaufs ehrlich zu melden.
+func TestPeerDiscoveryWiring(t *testing.T) {
+	d := one[*appsv1.Deployment](t, render(t, minimalValues()))
+	c := agentContainer(t, d)
+	var found bool
+	for _, e := range c.Env {
+		if e.Name == "POD_NAMESPACE" && e.ValueFrom != nil && e.ValueFrom.FieldRef != nil &&
+			e.ValueFrom.FieldRef.FieldPath == "metadata.namespace" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("POD_NAMESPACE from fieldRef metadata.namespace missing")
+	}
+	if !hasArgPrefix(c.Args, "--peer-selector=app.kubernetes.io/name=kube-pulse,app.kubernetes.io/instance=t") {
+		t.Errorf("peer selector arg missing: %v", c.Args)
+	}
+}

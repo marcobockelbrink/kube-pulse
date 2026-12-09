@@ -17,9 +17,13 @@ type Store struct {
 	started bool
 	start   time.Time // timestamp of the first pulse
 	capped  time.Time // oldest kept entry after entries were dropped for MaxEvents
-	last    Status
-	events  []Event          // oldest first
-	now     func() time.Time // clock for the age limit; nil = time.Now
+	// dropped is the time of the newest entry dropped so far (MaxEvents or
+	// MaxEventAge); zero = nothing dropped yet.
+	dropped    time.Time
+	peersSince time.Time // earliest start of a ready sibling replica; zero = unknown
+	last       Status
+	events     []Event          // oldest first
+	now        func() time.Time // clock for the age limit; nil = time.Now
 }
 
 // Set stores p as the latest pulse and records a history entry for the
@@ -41,6 +45,7 @@ func (s *Store) Set(p Pulse) {
 	s.last = p.Status
 	s.events = append(s.events, newEvent(from, p))
 	if over := len(s.events) - MaxEvents; over > 0 {
+		s.dropped = s.events[over-1].Time
 		s.events = append(s.events[:0], s.events[over:]...)
 		s.capped = s.events[0].Time
 	}
@@ -55,6 +60,7 @@ func (s *Store) prune() {
 		i++
 	}
 	if i > 0 {
+		s.dropped = s.events[i-1].Time
 		s.events = append(s.events[:0], s.events[i:]...)
 	}
 }
@@ -66,16 +72,39 @@ func (s *Store) clock() time.Time {
 	return time.Now()
 }
 
-// Events returns the history entries at or after since (zero = all), newest
-// first, and the start of the history this replica can provide: the first
-// pulse, moved forward to the age limit or to the oldest kept entry once
-// older entries were dropped. Before the first pulse it returns nothing and
-// the zero time.
-func (s *Store) Events(since time.Time) ([]Event, time.Time) {
+// History is the answer to a history query.
+type History struct {
+	// Events are the entries at or after the requested time, newest first.
+	Events []Event
+	// RecordingSince is the start of the history this replica can provide:
+	// the first pulse, moved forward to the age limit or to the oldest kept
+	// entry once older entries were dropped. Zero before the first pulse.
+	RecordingSince time.Time
+	// CoveredSince is the earlier of this replica's first pulse and the start
+	// of the oldest ready sibling replica (see SetPeersSince).
+	CoveredSince time.Time
+	// TruncatedBefore is zero while nothing was ever dropped. Afterwards it is
+	// the time of the newest dropped entry: everything the replica recorded
+	// up to then may be missing.
+	TruncatedBefore time.Time
+}
+
+// SetPeersSince records the earliest start of a ready sibling replica; the
+// zero time means unknown.
+func (s *Store) SetPeersSince(t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.peersSince = t
+}
+
+// History returns the entries at or after since (zero = all), newest first,
+// together with the coverage information. Before the first pulse it returns
+// the zero History.
+func (s *Store) History(since time.Time) History {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.started {
-		return nil, time.Time{}
+		return History{}
 	}
 	s.prune()
 	recording := s.start
@@ -85,13 +114,18 @@ func (s *Store) Events(since time.Time) ([]Event, time.Time) {
 	if s.capped.After(recording) {
 		recording = s.capped
 	}
-	out := make([]Event, 0, len(s.events))
+	h := History{RecordingSince: recording, CoveredSince: s.start}
+	if !s.peersSince.IsZero() && s.peersSince.Before(h.CoveredSince) {
+		h.CoveredSince = s.peersSince
+	}
+	h.TruncatedBefore = s.dropped
+	h.Events = make([]Event, 0, len(s.events))
 	for i := len(s.events) - 1; i >= 0; i-- {
 		if e := s.events[i]; !e.Time.Before(since) {
-			out = append(out, e.clone())
+			h.Events = append(h.Events, e.clone())
 		}
 	}
-	return out, recording
+	return h
 }
 
 // Get returns the latest pulse and whether one has been collected yet.

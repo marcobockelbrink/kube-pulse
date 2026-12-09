@@ -21,6 +21,10 @@ public struct LogEntry: Codable, Sendable, Identifiable, Equatable {
     /// dem letzten Abruf auf (alle Replikas neu gestartet), dazwischen fehlen
     /// Wechsel. Erzeugt die App beim Zusammenführen, Zeit = `recording_since`.
     case historyGap
+    /// Der Agent hat ältere Einträge verworfen (Obergrenze oder Alter), ohne
+    /// Unterbrechung der Aufzeichnung. Erzeugt die App beim Zusammenführen,
+    /// Zeit = `truncated_before`.
+    case historyTruncated
 
     /// Vom Agenten stammende Arten; alle anderen erzeugt die App.
     var isAgent: Bool { self == .colorChange || self == .agentHistoryStart }
@@ -127,9 +131,9 @@ public actor EventLog {
   /// letzte App-Ereignis dieses Clusters von derselben Art, passiert nichts
   /// (zweimal `.connectionLost` = ein Eintrag). Agent-Arten werden ignoriert.
   public func record(_ kind: LogEntry.Kind, clusterID: UUID) throws {
-    guard !kind.isAgent, kind != .historyGap else { return }
+    guard !kind.isAgent, kind != .historyGap, kind != .historyTruncated else { return }
     var all = try loaded()
-    let lastApp = all.first { $0.clusterID == clusterID && !$0.kind.isAgent && $0.kind != .historyGap }
+    let lastApp = all.first { $0.clusterID == clusterID && !$0.kind.isAgent && $0.kind != .historyGap && $0.kind != .historyTruncated }
     if lastApp?.kind == kind { return }
     all.append(LogEntry(id: UUID().uuidString, clusterID: clusterID, time: now(), kind: kind))
     try commit(all)
@@ -153,8 +157,18 @@ public actor EventLog {
   ///   der Zukunft oder älter als `maxAge`: Marke unverändert (nur `mergedAt`
   ///   neu). Die Marke kann fehlen (noch nie geliefert oder `mergedAt` älter
   ///   als `maxAge` und weggekappt).
+  /// - `coveredSince` (Agent mit Replika-Abdeckung) ersetzt `recordingSince` als
+  ///   Grundlage der Marke und der Lückenprüfung: Startet nur eine Replika neu
+  ///   und eine andere deckt den Zeitraum ab, ist es keine Lücke. Ohne Lücke:
+  ///   Liegt `truncatedBefore` mehr als 120 s nach dem letzten Zusammenführen,
+  ///   fehlen Einträge, die der Agent verworfen hat: Eintrag `.historyTruncated`
+  ///   bei `truncatedBefore`, die Marke rückt dorthin vor. Ohne beide Felder
+  ///   (älterer Agent) gilt allein `recordingSince` wie zuvor.
   /// - Ändert sich nichts, wird nicht geschrieben.
-  public func merge(agent events: [Kubepulse_V1_PulseEvent], clusterID: UUID, recordingSince: Date?) throws {
+  public func merge(
+    agent events: [Kubepulse_V1_PulseEvent], clusterID: UUID, recordingSince: Date?,
+    coveredSince: Date? = nil, truncatedBefore: Date? = nil
+  ) throws {
     var all = try loaded()
     let latest = now().addingTimeInterval(Self.maxFutureSkew)
     // Älteste zuerst, damit Wechsel einer Antwort schon da sind, bevor ein
@@ -174,22 +188,27 @@ public actor EventLog {
     let mergedAt = now()
     let oldest = mergedAt.addingTimeInterval(-maxAge)
     let marker = all.firstIndex { $0.clusterID == clusterID && $0.kind == .agentHistoryStart }
-    if let recordingSince, recordingSince <= latest, recordingSince >= oldest {
-      if let marker {
-        let stored = all[marker].mergedAt
-        let last = [stored, lastMerge[clusterID]].compactMap { $0 }.max()
-        if let last, recordingSince > last.addingTimeInterval(Self.replicaWindow) {
-          all.append(LogEntry(id: UUID().uuidString, clusterID: clusterID, time: recordingSince, kind: .historyGap))
-          all[marker].time = recordingSince
-        } else if recordingSince < all[marker].time {
-          all[marker].time = recordingSince
-        }
-      } else {
-        all.append(
-          LogEntry(
-            id: Self.historyStartID, clusterID: clusterID, time: recordingSince, kind: .agentHistoryStart,
-            mergedAt: mergedAt))
+    let base = (coveredSince ?? recordingSince).flatMap { $0 <= latest && $0 >= oldest ? $0 : nil }
+    let cut = truncatedBefore.flatMap { $0 <= latest ? $0 : nil }
+    // Beginn der Abdeckung: nie vor `truncatedBefore`, das der Agent verworfen hat.
+    let start = base.map { b in cut.map { max(b, $0) } ?? b }
+    if let marker {
+      let stored = all[marker].mergedAt
+      let last = [stored, lastMerge[clusterID]].compactMap { $0 }.max()
+      if let last, let base, base > last.addingTimeInterval(Self.replicaWindow) {
+        all.append(LogEntry(id: UUID().uuidString, clusterID: clusterID, time: base, kind: .historyGap))
+        all[marker].time = base
+      } else if let last, let cut, cut > last.addingTimeInterval(Self.replicaWindow) {
+        all.append(LogEntry(id: UUID().uuidString, clusterID: clusterID, time: cut, kind: .historyTruncated))
+        all[marker].time = cut
+      } else if let start, start < all[marker].time {
+        all[marker].time = start
       }
+    } else if let start {
+      all.append(
+        LogEntry(
+          id: Self.historyStartID, clusterID: clusterID, time: start, kind: .agentHistoryStart,
+          mergedAt: mergedAt))
     }
     lastMerge[clusterID] = mergedAt
     // Gespeichertes `mergedAt` nachziehen, wenn ohnehin geschrieben wird oder es

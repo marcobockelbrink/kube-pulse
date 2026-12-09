@@ -72,6 +72,11 @@ helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-val
 | `networkPolicy.idpCIDRs` / `idpPorts` | leer / `[443]` | Ziele der OIDC-Issuer; leer = kein Zugriff auf Issuer |
 | `networkPolicy.ingressFrom` | leer (= überall) | NetworkPolicyPeer-Liste |
 
+Die Replikas finden einander über die Pod-Liste im eigenen Namespace
+(Selector aus den Chart-Labels, `POD_NAMESPACE` per Downward API); dafür ist
+keine zusätzliche RBAC-Berechtigung nötig, und so meldet der Verlauf ehrlich,
+seit wann die Replikas zusammen aufzeichnen.
+
 Die NetworkPolicy wirkt nur mit einem CNI, das sie durchsetzt (Cilium,
 Calico …), nicht mit Flannel. Vor dem Einsatz prüfen:
 

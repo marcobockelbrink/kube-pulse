@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,7 +20,8 @@ func withArgs(t *testing.T, args ...string) {
 var allEnv = []string{"KUBE_PULSE_LOG_LEVEL", "KUBE_PULSE_INTERVAL", "KUBECONFIG", "KUBE_PULSE_GRPC_ADDR",
 	"KUBE_PULSE_LANG", "KUBE_PULSE_TLS_CERT", "KUBE_PULSE_TLS_KEY", "KUBE_PULSE_CLIENT_CA",
 	"KUBE_PULSE_OIDC_CONFIG", "KUBE_PULSE_MAX_CONNS_PER_IP", "KUBE_PULSE_ENROLL_ADDR", "KUBE_PULSE_ENROLL_CA_CERT",
-	"KUBE_PULSE_ENROLL_CA_KEY", "KUBE_PULSE_ENROLL_RATE_PER_IP", "KUBE_PULSE_OIDC_CA"}
+	"KUBE_PULSE_ENROLL_CA_KEY", "KUBE_PULSE_ENROLL_RATE_PER_IP", "KUBE_PULSE_OIDC_CA",
+	"KUBE_PULSE_PEER_SELECTOR", "POD_NAMESPACE"}
 
 func clearEnv(t *testing.T) {
 	t.Helper()
@@ -119,4 +121,41 @@ func TestLoadErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Verhalten: Der Selector der Geschwister-Replikas kommt per Flag oder Env
+// (Env gewinnt), der eigene Namespace per POD_NAMESPACE; ein ungültiger
+// Selector verhindert den Start.
+func TestParsePeerSelectorFlagAndEnv(t *testing.T) {
+	t.Run("flag", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t, "--peer-selector", "app=a")
+		t.Setenv("POD_NAMESPACE", "kp")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.PeerSelector != "app=a" || cfg.PodNamespace != "kp" {
+			t.Errorf("got selector %q namespace %q", cfg.PeerSelector, cfg.PodNamespace)
+		}
+	})
+	t.Run("env wins over flag", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t, "--peer-selector", "app=a")
+		t.Setenv("KUBE_PULSE_PEER_SELECTOR", "app=b")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.PeerSelector != "app=b" {
+			t.Errorf("got %q, want app=b", cfg.PeerSelector)
+		}
+	})
+	t.Run("invalid selector fails start", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t, "--peer-selector", "app in (")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "peer-selector") {
+			t.Errorf("want peer-selector error, got %v", err)
+		}
+	})
 }
