@@ -43,7 +43,8 @@ func TestUnknownRouteIs404JSON(t *testing.T) {
 	srv, _ := newTest(t)
 	w := httptest.NewRecorder()
 	srv.Handler.ServeHTTP(w, httptest.NewRequest("GET", "/images/x.jpg", nil))
-	if w.Code != 404 || strings.TrimSpace(w.Body.String()) != `{"error":"not_found"}` {
+	if w.Code != 404 || strings.TrimSpace(w.Body.String()) != `{"type":"about:blank","title":"Not Found","status":404,"error":"not_found"}` ||
+		w.Header().Get("Content-Type") != "application/problem+json" {
 		t.Fatalf("code=%d body=%q", w.Code, w.Body.String())
 	}
 }
@@ -175,7 +176,7 @@ func TestPushEndpointsUnavailableWithoutAPNs(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		srv.Handler.ServeHTTP(w, httptest.NewRequest(m.method, m.path, strings.NewReader("{}")))
-		if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"push_unavailable"}` {
+		if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"type":"about:blank","title":"Service Unavailable","status":503,"error":"push_unavailable"}` {
 			t.Fatalf("%s %s: code=%d body=%q", m.method, m.path, w.Code, w.Body.String())
 		}
 	}
@@ -199,7 +200,7 @@ func TestPushRoutesWiredWithSender(t *testing.T) {
 	r := httptest.NewRequest("POST", "/v1/clusters/"+testCID+"/status", strings.NewReader(`{"replica":"0123456789abcdef","status":"red","time":"2026-12-09T10:00:00Z"}`))
 	r.Header.Set("Content-Type", "application/json")
 	srv.Handler.ServeHTTP(w, r)
-	if w.Code != 404 || strings.TrimSpace(w.Body.String()) != `{"error":"unknown_cluster"}` {
+	if w.Code != 404 || strings.TrimSpace(w.Body.String()) != `{"type":"about:blank","title":"Not Found","status":404,"error":"unknown_cluster"}` {
 		t.Fatalf("code=%d body=%q", w.Code, w.Body.String())
 	}
 	w = httptest.NewRecorder()

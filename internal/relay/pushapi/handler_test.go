@@ -176,11 +176,20 @@ func wantErr(t *testing.T, w *httptest.ResponseRecorder, code int, errCode strin
 	if w.Code != code {
 		t.Fatalf("code=%d want %d body=%s", w.Code, code, w.Body.String())
 	}
-	var got map[string]string
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got["error"] != errCode {
+	// RFC 9457 Problem Details; "error" bleibt als Erweiterung für bestehende Clients.
+	var got struct {
+		Type   string `json:"type"`
+		Title  string `json:"title"`
+		Status int    `json:"status"`
+		Error  string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Error != errCode {
 		t.Fatalf("body=%s want error %q", w.Body.String(), errCode)
 	}
-	if ct := w.Header().Get("Content-Type"); ct != "application/json" {
+	if got.Type != "about:blank" || got.Title != http.StatusText(code) || got.Status != code {
+		t.Fatalf("not a problem document: %s", w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "application/problem+json" {
 		t.Fatalf("content-type %q", ct)
 	}
 }
@@ -220,6 +229,7 @@ func TestSubscribeNeedsValidSignature(t *testing.T) {
 	// DELETE: unterschrieben, idempotent.
 	wantErr(t, e.do(req{method: "DELETE", path: p}), 401, "bad_signature")
 	wantOK(t, e.do(req{method: "DELETE", path: p, key: k.Subscribe[:]}))
+	e.clock.Add(time.Second) // neue Anfrage, keine Wiederholung derselben
 	wantOK(t, e.do(req{method: "DELETE", path: p, key: k.Subscribe[:]}))
 	if n := len(e.subs(cid)); n != 0 {
 		t.Fatalf("subscriptions after delete: %d", n)
@@ -233,7 +243,7 @@ func TestSubscribeReplayAfter6MinRejected(t *testing.T) {
 	r := req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:], ts: signedAt}
 	wantOK(t, e.do(r))
 	e.clock.Add(4 * time.Minute)
-	wantOK(t, e.do(r)) // innerhalb ±300 s harmlos (idempotent)
+	wantErr(t, e.do(r), 409, "replayed") // innerhalb ±300 s: schon verbraucht
 	e.clock.Add(2 * time.Minute)
 	wantErr(t, e.do(r), 401, "bad_signature")
 	// Zukunft ebenso
@@ -312,6 +322,7 @@ func TestSubscribeTooManyDevices(t *testing.T) {
 	}
 	wantErr(t, e.do(req{method: "PUT", path: subPath(cid, fmt.Sprintf("%032x", 7)), body: subBody(t, "production"), key: k.Subscribe[:]}), 409, "too_many_devices")
 	// Vorhandenes Gerät darf sich weiter aktualisieren.
+	e.clock.Add(time.Second)
 	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, fmt.Sprintf("%032x", 1)), body: subBody(t, "production"), key: k.Subscribe[:]}))
 }
 
@@ -426,13 +437,19 @@ func TestStatusRateLimitPerCluster(t *testing.T) {
 		wantOK(t, send())
 	}
 	e.clock.Add(30 * time.Second)
-	wantErr(t, send(), 429, "rate_limited")
+	w := send()
+	wantErr(t, w, 429, "rate_limited")
+	// Die älteste Meldung (Erstkontakt) fällt in 30 Minuten aus dem Fenster.
+	if ra := w.Header().Get("Retry-After"); ra != "1800" {
+		t.Fatalf("Retry-After %q, want 1800", ra)
+	}
 	// Fremde ohne gültige Unterschrift verbrauchen kein Kontingent – und
 	// bekommen 401, nicht 429.
 	wantErr(t, e.do(req{method: "POST", path: statusPath(cid), body: statusBody(t, "green", nil)}), 401, "bad_signature")
 	// Rollierend: nach Ablauf der ersten Meldung (vor 1 h) wieder frei.
 	e.clock.Add(30 * time.Minute) // jetzt genau 1 h nach Meldung 1
 	wantOK(t, send())
+	e.clock.Add(time.Second)
 	wantErr(t, send(), 429, "rate_limited")
 	// anderer Cluster unberührt
 	k2, cid2 := e.register(2, "")
@@ -649,4 +666,124 @@ func TestClusterLimitLoggedAsErrorOncePerMinute(t *testing.T) {
 	if n := countLines(e.logs.String(), `level=ERROR msg="push: cluster limit reached"`); n != 2 {
 		t.Fatalf("error lines = %d, want 2:\n%s", n, e.logs.String())
 	}
+}
+
+// Eine mitgeschnittene, gültig unterschriebene Anfrage darf innerhalb des
+// Zeitfensters nicht noch einmal wirken (409 replayed).
+func TestReplayedRequestRejected(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	sub := req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}
+	wantOK(t, e.do(sub))
+	e.clock.Add(10 * time.Second)
+	unsub := req{method: "DELETE", path: subPath(cid, device), key: k.Subscribe[:], ts: e.clock.Now()}
+	wantOK(t, e.do(unsub))
+	e.clock.Add(10 * time.Second)
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
+	// Angreifer spielt die alte Abmeldung erneut ein.
+	e.clock.Add(10 * time.Second)
+	wantErr(t, e.do(unsub), 409, "replayed")
+	if n := len(e.subs(cid)); n != 1 {
+		t.Fatalf("subscription lost by replay: %d", n)
+	}
+	// Auch eine Statusmeldung wirkt nur einmal.
+	st := req{method: "POST", path: statusPath(cid), body: statusBody(t, "red", nil), key: k.Report[:], ts: e.clock.Now()}
+	wantOK(t, e.do(st))
+	wantErr(t, e.do(st), 409, "replayed")
+}
+
+// Nur erfolgreich ausgeführte Anfragen gelten als verbraucht: Eine abgelehnte
+// darf unverändert wiederholt werden.
+func TestRejectedRequestMayBeRetriedIdentically(t *testing.T) {
+	e := newEnv(t)
+	e.h.MaxDevices = 1
+	k, cid := e.register(1, "")
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device2), body: subBody(t, "production"), key: k.Subscribe[:]}))
+	r := req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:], ts: e.clock.Now()}
+	wantErr(t, e.do(r), 409, "too_many_devices")
+	wantOK(t, e.do(req{method: "DELETE", path: subPath(cid, device2), key: k.Subscribe[:]}))
+	wantOK(t, e.do(r))
+}
+
+// Ist die Tabelle gesehener Anfragen voll, wird abgelehnt statt ungeschützt
+// ausgeführt (fail closed), mit Retry-After.
+func TestReplayCacheFullFailsClosed(t *testing.T) {
+	e := newEnv(t)
+	e.h.MaxReplayPerCluster = 1
+	k, cid := e.register(1, "") // belegt den einzigen Platz dieses Clusters
+	w := e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]})
+	wantErr(t, w, 503, "busy")
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatal("503 busy without Retry-After")
+	}
+	// Nach Ablauf des Zeitfensters ist wieder Platz.
+	e.clock.Add(11 * time.Minute)
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
+}
+
+func TestNewClustersPerIPLimitHasRetryAfter(t *testing.T) {
+	e := newEnv(t)
+	e.h.NewPerIP = ratelimit.NewDaily(1, 1000, e.clock.Now)
+	e.register(1, "198.51.100.7")
+	k, cid := keysFor(2)
+	w := e.do(req{method: "POST", path: statusPath(cid), body: statusBody(t, "green", &k), key: k.Report[:], ip: "198.51.100.7"})
+	wantErr(t, w, 429, "rate_limited")
+	// Uhr steht auf 10:00 UTC: frei ab Mitternacht UTC, also in 14 h.
+	if ra := w.Header().Get("Retry-After"); ra != "50400" {
+		t.Fatalf("Retry-After %q, want 50400", ra)
+	}
+}
+
+// Eine Wiederholung mit anders geschriebenem, aber gleichwertigem Zeitstempel
+// ("0" davor) ist dieselbe Anfrage.
+func TestReplayWithRewrittenTimestampRejected(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	ts := e.clock.Now()
+	body := statusBody(t, "red", nil)
+	send := func(tsHeader string) *httptest.ResponseRecorder {
+		hr := httptest.NewRequest("POST", statusPath(cid), bytes.NewReader(body))
+		hr.Header.Set("Content-Type", "application/json")
+		hr.RemoteAddr = "192.0.2.1:40000"
+		hr.Header.Set(pushproto.HeaderTimestamp, tsHeader)
+		hr.Header.Set(pushproto.HeaderSignature, pushproto.Sign(k.Report[:], "POST", statusPath(cid), ts.Unix(), body))
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, hr)
+		return w
+	}
+	wantOK(t, send(strconv.FormatInt(ts.Unix(), 10)))
+	wantErr(t, send("0"+strconv.FormatInt(ts.Unix(), 10)), 409, "replayed")
+}
+
+// An- und Abmeldungen sind je Cluster begrenzt wie Statusmeldungen, damit ein
+// Cluster mit eigenen Schlüsseln den Relay nicht beliebig beschäftigt.
+func TestSubscriptionsRateLimitedPerCluster(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	for i := 0; i < subscriptionsPerHour; i++ {
+		e.clock.Add(time.Second)
+		wantOK(t, e.do(req{method: "DELETE", path: subPath(cid, device), key: k.Subscribe[:]}))
+	}
+	e.clock.Add(time.Second)
+	w := e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]})
+	wantErr(t, w, 429, "rate_limited")
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatal("429 without Retry-After")
+	}
+	// Ohne gültige Unterschrift zählt nichts und es bleibt 401.
+	wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production")}), 401, "bad_signature")
+}
+
+// Wiederholte (eingespielte) Anfragen verbrauchen kein Kontingent: Wer eine
+// mitgeschnittene Anmeldung oft einspielt, sperrt den Cluster nicht aus.
+func TestReplaysDoNotConsumeSubscriptionQuota(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	r := req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:], ts: e.clock.Now()}
+	wantOK(t, e.do(r))
+	for i := 0; i < subscriptionsPerHour+5; i++ {
+		wantErr(t, e.do(r), 409, "replayed")
+	}
+	e.clock.Add(time.Second)
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
 }

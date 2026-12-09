@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kubemobadmin/kube-pulse/internal/relay/clientip"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/httpx"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/imaging"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
@@ -109,19 +110,20 @@ func (f *inFlight) release(key string) {
 type apiError struct {
 	status int
 	code   string
+	retry  time.Duration // > 0: Retry-After
 }
 
 var (
-	errTooLarge      = apiError{http.StatusRequestEntityTooLarge, "too_large"}
-	errText          = apiError{http.StatusBadRequest, "invalid_text"}
-	errEmail         = apiError{http.StatusBadRequest, "invalid_email"}
-	errField         = apiError{http.StatusBadRequest, "invalid_field"}
-	errTooManyImages = apiError{http.StatusBadRequest, "too_many_images"}
-	errImage         = apiError{http.StatusBadRequest, "invalid_image"}
-	errRate          = apiError{http.StatusTooManyRequests, "rate_limited"}
-	errBusy          = apiError{http.StatusServiceUnavailable, "busy"}
-	errTimeout       = apiError{http.StatusRequestTimeout, "timeout"}
-	errInternal      = apiError{http.StatusInternalServerError, "internal"}
+	errTooLarge      = apiError{status: http.StatusRequestEntityTooLarge, code: "too_large"}
+	errText          = apiError{status: http.StatusBadRequest, code: "invalid_text"}
+	errEmail         = apiError{status: http.StatusBadRequest, code: "invalid_email"}
+	errField         = apiError{status: http.StatusBadRequest, code: "invalid_field"}
+	errTooManyImages = apiError{status: http.StatusBadRequest, code: "too_many_images"}
+	errImage         = apiError{status: http.StatusBadRequest, code: "invalid_image"}
+	errRate          = apiError{status: http.StatusTooManyRequests, code: "rate_limited"}
+	errBusy          = apiError{status: http.StatusServiceUnavailable, code: "busy", retry: 5 * time.Second}
+	errTimeout       = apiError{status: http.StatusRequestTimeout, code: "timeout"}
+	errInternal      = apiError{status: http.StatusInternalServerError, code: "internal"}
 )
 
 // submission sammelt die eingelesenen Teile vor der Prüfung.
@@ -135,13 +137,13 @@ type submission struct {
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		httpx.Problem(w, http.StatusMethodNotAllowed, "method_not_allowed", 0)
 		return
 	}
 	h.setup()
 	ip := clientip.Key(clientip.From(r, h.Trusted))
 	if h.PerIP.Exhausted(ip) {
-		h.fail(w, errRate, "ip")
+		h.fail(w, h.dailyRate(), "ip")
 		return
 	}
 	if !h.inflight.acquire(ip) {
@@ -303,7 +305,8 @@ func (h *Handler) validate(ip string, sub *submission) (store.Feedback, [][]byte
 	// Installations-IDs anlegen.
 	install := strings.ToLower(fl["install_id"])
 	if h.PerInstall.Exhausted(install) || !h.PerIP.Allow(ip) || !h.PerInstall.Allow(install) {
-		return store.Feedback{}, nil, &errRate
+		e := h.dailyRate()
+		return store.Feedback{}, nil, &e
 	}
 	return store.Feedback{
 		CreatedAt:  h.Now().UTC(),
@@ -389,7 +392,14 @@ func (h *Handler) removeImages(names []string) {
 
 func (h *Handler) fail(w http.ResponseWriter, e apiError, stage string) {
 	h.Log.Info("feedback rejected", "stage", stage, "code", e.code)
-	writeJSON(w, e.status, map[string]string{"error": e.code})
+	httpx.Problem(w, e.status, e.code, e.retry)
+}
+
+// dailyRate ist errRate mit Retry-After bis zum Tageswechsel der Tageszähler.
+func (h *Handler) dailyRate() apiError {
+	e := errRate
+	e.retry = httpx.UntilUTCMidnight(h.Now())
+	return e
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

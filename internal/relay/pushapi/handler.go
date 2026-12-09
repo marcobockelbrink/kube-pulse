@@ -24,11 +24,13 @@ import (
 	"net/http"
 	"net/netip"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/clientip"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/httpx"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
@@ -36,8 +38,9 @@ import (
 const (
 	maxBody = 4 << 10
 	// Statusmeldungen je Cluster in einer rollierenden Stunde.
-	reportsPerHour = 60
-	reportWindow   = time.Hour
+	reportsPerHour       = 60
+	subscriptionsPerHour = 120 // An- und Abmeldungen je Cluster
+	reportWindow         = time.Hour
 	// Abstand der Sammel-Logzeile für abgewiesene Meldungen.
 	dropLogEvery = time.Minute
 	// Abstand der Sammelzeile für abgewiesene Anfragen und der Error-Zeile
@@ -72,13 +75,19 @@ type Handler struct {
 	NewPerIP    *ratelimit.Daily
 	MaxClusters int
 	MaxDevices  int
+	// MaxReplayEntries begrenzt die Tabelle gesehener Unterschriften (0 = Standard).
+	MaxReplayEntries int
+	// MaxReplayPerCluster ist die Quote eines Clusters darin (0 = Standard).
+	MaxReplayPerCluster int
 
-	once    sync.Once
-	muxOnce sync.Once
-	mux     *http.ServeMux
-	reports *hourly
-	drops   dropCounter
-	rejects rejectLog
+	once     sync.Once
+	muxOnce  sync.Once
+	mux      *http.ServeMux
+	replay   *replayGuard
+	subsRate *hourly // An- und Abmeldungen je Cluster
+	reports  *hourly
+	drops    dropCounter
+	rejects  rejectLog
 
 	fullMu  sync.Mutex
 	fullLog time.Time // letzte Error-Zeile „cluster limit reached“
@@ -87,23 +96,34 @@ type Handler struct {
 type apiError struct {
 	status int
 	code   string
+	retry  time.Duration // > 0: Retry-After
 }
 
 var (
-	errField       = apiError{http.StatusBadRequest, "invalid_field"}
-	errEnvironment = apiError{http.StatusBadRequest, "unsupported_environment"}
-	errSignature   = apiError{http.StatusUnauthorized, "bad_signature"}
-	errUnknown     = apiError{http.StatusNotFound, "unknown_cluster"}
-	errDevices     = apiError{http.StatusConflict, "too_many_devices"}
-	errTooLarge    = apiError{http.StatusRequestEntityTooLarge, "too_large"}
-	errRate        = apiError{http.StatusTooManyRequests, "rate_limited"}
-	errInternal    = apiError{http.StatusInternalServerError, "internal"}
-	errUnavailable = apiError{http.StatusServiceUnavailable, "push_unavailable"}
+	errField       = apiError{status: http.StatusBadRequest, code: "invalid_field"}
+	errEnvironment = apiError{status: http.StatusBadRequest, code: "unsupported_environment"}
+	errSignature   = apiError{status: http.StatusUnauthorized, code: "bad_signature"}
+	errUnknown     = apiError{status: http.StatusNotFound, code: "unknown_cluster"}
+	errDevices     = apiError{status: http.StatusConflict, code: "too_many_devices"}
+	errTooLarge    = apiError{status: http.StatusRequestEntityTooLarge, code: "too_large"}
+	errRate        = apiError{status: http.StatusTooManyRequests, code: "rate_limited"}
+	errInternal    = apiError{status: http.StatusInternalServerError, code: "internal"}
+	errUnavailable = apiError{status: http.StatusServiceUnavailable, code: "push_unavailable"}
+	errReplayed    = apiError{status: http.StatusConflict, code: "replayed"}
+	errBusy        = apiError{status: http.StatusServiceUnavailable, code: "busy", retry: time.Minute}
 )
 
 func (h *Handler) init() {
-	h.once.Do(func() { h.reports = newHourly(reportsPerHour, reportWindow, h.MaxClusters) })
+	h.once.Do(func() {
+		h.reports = newHourly(reportsPerHour, reportWindow, h.MaxClusters)
+		h.subsRate = newHourly(subscriptionsPerHour, reportWindow, h.MaxClusters)
+		h.replay = newReplayGuard(h.MaxReplayEntries, h.MaxReplayPerCluster)
+	})
 }
+
+// Routes sind die Muster, die Register einhängt (für den Abgleich mit der
+// OpenAPI-Beschreibung).
+var Routes = []string{routePut, routeDelete, routeStatus}
 
 // Register hängt die drei Routen in mux ein.
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -120,7 +140,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.mux = http.NewServeMux()
 		h.Register(h.mux)
 		h.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+			httpx.Problem(w, http.StatusNotFound, "not_found", 0)
 		})
 	})
 	h.mux.ServeHTTP(w, r)
@@ -130,7 +150,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // (Relay ohne APNs-Einstellungen).
 func Unavailable(mux *http.ServeMux) {
 	f := func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, errUnavailable.status, map[string]string{"error": errUnavailable.code})
+		httpx.Problem(w, errUnavailable.status, errUnavailable.code, 0)
 	}
 	for _, p := range []string{routePut, routeDelete, routeStatus} {
 		mux.HandleFunc(p, f)
@@ -226,6 +246,17 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, *aerr, "subscribe", cluster)
 		return
 	}
+	key, aerr := h.claim(r, cluster)
+	if aerr != nil {
+		h.fail(w, *aerr, "subscribe", cluster)
+		return
+	}
+	done := false
+	defer func() { h.replay.finish(cluster, key, done) }()
+	if aerr := h.subscriptionRate(cluster); aerr != nil {
+		h.fail(w, *aerr, "subscribe", cluster)
+		return
+	}
 	var s pushproto.Subscription
 	switch {
 	case !jsonContent(r) || !decodeStrict(body, &s):
@@ -259,6 +290,7 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ein schon roter Cluster soll das neue Gerät sofort erreichen.
 	h.Notifier.Wake(cluster)
+	done = true
 	h.Log.Info("push: subscription stored", "cluster", short(cluster))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -274,11 +306,23 @@ func (h *Handler) unsubscribe(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, *aerr, "unsubscribe", cluster)
 		return
 	}
+	key, aerr := h.claim(r, cluster)
+	if aerr != nil {
+		h.fail(w, *aerr, "unsubscribe", cluster)
+		return
+	}
+	done := false
+	defer func() { h.replay.finish(cluster, key, done) }()
+	if aerr := h.subscriptionRate(cluster); aerr != nil {
+		h.fail(w, *aerr, "unsubscribe", cluster)
+		return
+	}
 	if err := h.Store.DeleteSubscription(r.Context(), cluster, device); err != nil {
 		h.Log.Error("push: delete subscription failed", "cluster", short(cluster), "err", err)
 		h.fail(w, errInternal, "unsubscribe", cluster)
 		return
 	}
+	done = true
 	h.Log.Info("push: subscription removed", "cluster", short(cluster))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -355,10 +399,19 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, errInternal, "status", cluster)
 		return
 	}
+	key, aerr := h.claim(r, cluster)
+	if aerr != nil {
+		h.fail(w, *aerr, "status", cluster)
+		return
+	}
+	done := false
+	defer func() { h.replay.finish(cluster, key, done) }()
 	now := h.Now()
-	if !h.reports.allow(cluster, now) {
+	if ok, wait := h.reports.allow(cluster, now); !ok {
 		h.drops.add(h.Log, now)
-		writeJSON(w, errRate.status, map[string]string{"error": errRate.code})
+		e := errRate
+		e.retry = wait
+		httpx.Problem(w, e.status, e.code, e.retry)
 		return
 	}
 	if err := h.Store.TouchCluster(ctx, cluster, now); err != nil {
@@ -366,6 +419,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, errInternal, "status", cluster)
 		return
 	}
+	done = true
 	h.Notifier.Report(cluster, rep.Replica, rep.Status, rep.Details)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -378,14 +432,14 @@ func (h *Handler) firstContact(r *http.Request, cluster string, rep *pushproto.S
 	}
 	ip := clientip.Key(clientip.From(r, h.Trusted))
 	if h.NewPerIP.Exhausted(ip) {
-		return &errRate
+		return h.dailyRate()
 	}
 	report, subscribe, ok := firstContactKeys(rep.Keys, cluster)
 	if !ok || !h.verify(report[:], r, body) {
 		return &errSignature
 	}
 	if !h.NewPerIP.Allow(ip) {
-		return &errRate
+		return h.dailyRate()
 	}
 	ctx := r.Context()
 	err := h.Store.CreateCluster(ctx, store.Cluster{
@@ -422,7 +476,43 @@ func (h *Handler) firstContact(r *http.Request, cluster string, rep *pushproto.S
 func (h *Handler) fail(w http.ResponseWriter, e apiError, stage, cluster string) {
 	h.Log.Debug("push rejected", "stage", stage, "code", e.code, "cluster", short(cluster))
 	h.rejects.add(h.Log, e.code)
-	writeJSON(w, e.status, map[string]string{"error": e.code})
+	httpx.Problem(w, e.status, e.code, e.retry)
+}
+
+// subscriptionRate zählt eine An- oder Abmeldung. Aufgerufen erst nach
+// claim: Fremde (ohne Schlüssel) und Wiederholungen verbrauchen nichts.
+func (h *Handler) subscriptionRate(cluster string) *apiError {
+	if ok, wait := h.subsRate.allow(cluster, h.Now()); !ok {
+		e := errRate
+		e.retry = wait
+		return &e
+	}
+	return nil
+}
+
+// dailyRate ist errRate mit Retry-After bis zum Tageswechsel der Tageszähler.
+func (h *Handler) dailyRate() *apiError {
+	e := errRate
+	e.retry = httpx.UntilUTCMidnight(h.Now())
+	return &e
+}
+
+// claim reserviert die Unterschrift der (schon geprüften) Anfrage. Hat sie
+// schon gewirkt: 409 replayed. Läuft sie noch, oder ist die Quote des
+// Clusters (bzw. die Tabelle) voll: 503 busy mit Retry-After.
+func (h *Handler) claim(r *http.Request, cluster string) (string, *apiError) {
+	key := cluster + ":" + strings.ToLower(r.Header.Get(pushproto.HeaderSignature))
+	switch h.replay.claim(cluster, key, h.Now()) {
+	case claimSeen:
+		return "", &errReplayed
+	case claimPending:
+		e := errBusy
+		e.retry = time.Second
+		return "", &e
+	case claimFull: // geloggt wie jede Ablehnung: gesammelt je Minute (fail)
+		return "", &errBusy
+	}
+	return key, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -448,7 +538,9 @@ func newHourly(limit int, window time.Duration, maxKeys int) *hourly {
 	return &hourly{limit: limit, window: window, maxKeys: maxKeys, seen: map[string][]time.Time{}}
 }
 
-func (l *hourly) allow(key string, now time.Time) bool {
+// allow zählt eine Meldung. Bei Ablehnung ist wait die Zeit, bis wieder
+// Platz ist (eine Minute, wenn die Tabelle voll ist).
+func (l *hourly) allow(key string, now time.Time) (ok bool, wait time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-l.window)
@@ -456,7 +548,7 @@ func (l *hourly) allow(key string, now time.Time) bool {
 	if !known && len(l.seen) >= l.maxKeys {
 		l.prune(cutoff)
 		if len(l.seen) >= l.maxKeys {
-			return false
+			return false, time.Minute
 		}
 	}
 	i := 0
@@ -466,10 +558,10 @@ func (l *hourly) allow(key string, now time.Time) bool {
 	ts = ts[i:]
 	if len(ts) >= l.limit {
 		l.seen[key] = ts
-		return false
+		return false, ts[0].Add(l.window).Sub(now)
 	}
 	l.seen[key] = append(ts, now)
-	return true
+	return true, 0
 }
 
 // prune entfernt Schlüssel ohne Meldung im Fenster (mu gehalten).

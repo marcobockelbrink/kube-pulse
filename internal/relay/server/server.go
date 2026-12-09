@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/feedback"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/httpx"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/pushapi"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
@@ -107,14 +107,12 @@ func New(cfg Config) (*http.Server, func(), error) {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "not_found"})
+		httpx.Problem(w, http.StatusNotFound, "not_found", 0)
 	})
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           mux,
+		Handler:           httpx.Secure(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      30 * time.Second,

@@ -22,7 +22,25 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `POST /v1/clusters/{cluster_id}/status` | Statusmeldung des Agents (JSON, unterschrieben mit `report_key`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
-Alles andere antwortet `404 {"error":"not_found"}`.
+Alles andere antwortet `404 not_found`. Die maschinenlesbare Beschreibung steht in
+[relay-openapi.yaml](relay-openapi.yaml) (OpenAPI 3.1); ein Test hält sie mit den Routen
+des Servers gleich.
+
+**Fehler** sind Problem-Dokumente nach RFC 9457 (`application/problem+json`), zum Beispiel
+`{"type":"about:blank","title":"Not Found","status":404,"error":"unknown_cluster"}`. Das Feld
+`error` trägt den Code aus den Tabellen unten. Antworten `429` und `503 busy` nennen in
+`Retry-After` die Sekunden bis zum nächsten sinnvollen Versuch (Tageslimits: bis Mitternacht
+UTC; Statusmeldungen: bis die älteste Meldung aus dem Stundenfenster fällt).
+
+**Header auf jeder Antwort:** `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`,
+`Strict-Transport-Security: max-age=31536000`,
+`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`,
+`Referrer-Policy: no-referrer`.
+
+**Ohne Relay:** Push ist im Chart aus (`push.enabled: false`). Dann baut der Agent keine
+Verbindung nach außen auf, und die Netzwerk-Policy gibt keinen Ausgang frei – Cluster ohne
+Internet (air-gapped) laufen ohne Einschränkung. Nur Push und das Feedback aus der App
+brauchen den Relay.
 
 ### Push
 
@@ -33,7 +51,16 @@ Clusternamen und kann die Details nicht lesen.
 - **Unterschrift:** Header `KP-Timestamp` (Unix-Sekunden) und `KP-Signature` =
   Hex(HMAC-SHA256(Schlüssel, `METHODE\nPFAD\nZEITSTEMPEL\nHex(SHA-256(Body))`)), gültig ±300 s.
   Der Pfad enthält `cluster_id` und `device_id` – eine Unterschrift gilt nur für genau dieses
-  Gerät. Wiederholungen innerhalb von 300 s sind harmlos, weil `PUT`/`DELETE` idempotent sind.
+  Gerät. Jede unterschriebene Anfrage wirkt nur einmal: Wer genau dieselbe Anfrage noch einmal
+  schickt (etwa mitgeschnitten), bekommt `409 replayed`. Eine abgelehnte Anfrage darf
+  unverändert wiederholt werden. Der Relay merkt sich die Unterschriften nur im Speicher
+  (je 10 min). Läuft die erste noch, bekommt die gleiche `503 busy` mit `Retry-After: 1`.
+  Jeder Cluster hat eine eigene Quote (200 gemerkte Anfragen); wer sie überschreitet, bekommt
+  `503 busy` statt ungeschützter Ausführung – andere Cluster bleiben unberührt. Ist die
+  Gesamtgrenze (200 000) erreicht, verdrängt eine neue Anfrage den ältesten abgeschlossenen
+  Eintrag, statt abgewiesen zu werden. An- und Abmeldungen sind auf 120 je Cluster und Stunde
+  begrenzt (`429` mit `Retry-After`; gezählt erst nach geprüfter Unterschrift). Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
+  Anfrage, zu große Header), sind schlichte `400`/`431` ohne Problem-Dokument.
 - **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
   der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
   Relay legt den Cluster nur an, wenn SHA-256(`report_key` ‖ `subscribe_key`) die
@@ -59,10 +86,12 @@ Clusternamen und kann die Details nicht lesen.
 | `401 bad_signature` | Unterschrift fehlt, falsch, älter/neuer als 300 s, oder `keys` passen nicht zur `cluster_id` |
 | `404 unknown_cluster` | Cluster unbekannt (Anmeldung; Statusmeldung ohne `keys`) |
 | `409 too_many_devices` | schon 50 Geräte für diesen Cluster |
+| `409 replayed` | genau diese unterschriebene Anfrage hat schon gewirkt |
 | `413 too_large` | Body über 4 KB |
 | `429 rate_limited` | Grenze erreicht (siehe unten) |
 | `500 internal` | Fehler im Relay (etwa Datenbank); der Agent versucht es später erneut |
 | `503 push_unavailable` | APNs nicht eingerichtet oder 100 000 Cluster erreicht |
+| `503 busy` | gleiche Anfrage läuft noch, oder Quote gemerkter Anfragen voll; nach `Retry-After` erneut |
 
 | Grenze | Wert |
 |---|---|
@@ -211,7 +240,24 @@ app@bockelbrink.net" and keeps the input.
 | `POST /v1/clusters/{cluster_id}/status` | Status report from the agent (JSON, signed with `report_key`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
-Everything else returns `404 {"error":"not_found"}`.
+Everything else returns `404 not_found`. The machine-readable description is
+[relay-openapi.yaml](relay-openapi.yaml) (OpenAPI 3.1); a test keeps it in line with the
+server's routes.
+
+**Errors** are RFC 9457 problem documents (`application/problem+json`), for example
+`{"type":"about:blank","title":"Not Found","status":404,"error":"unknown_cluster"}`. The
+`error` member carries the code from the tables below. `429` and `503 busy` responses give the
+seconds until a retry makes sense in `Retry-After` (daily limits: until midnight UTC; status
+reports: until the oldest report leaves the one-hour window).
+
+**Headers on every response:** `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`,
+`Strict-Transport-Security: max-age=31536000`,
+`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`,
+`Referrer-Policy: no-referrer`.
+
+**Without the relay:** push is off in the chart (`push.enabled: false`). The agent then opens
+no outbound connection and the network policy allows no egress – air-gapped clusters work
+without restriction. Only push and in-app feedback need the relay.
 
 ### Push
 
@@ -222,7 +268,17 @@ cannot read the details.
 - **Signature:** headers `KP-Timestamp` (Unix seconds) and `KP-Signature` =
   hex(HMAC-SHA256(key, `METHOD\nPATH\nTIMESTAMP\nhex(SHA-256(body))`)), valid ±300 s. The
   path contains `cluster_id` and `device_id`, so a signature only covers that one device.
-  Replays within 300 s are harmless because `PUT`/`DELETE` are idempotent.
+  Each signed request takes effect once: sending the very same request again (for example a
+  captured one) yields `409 replayed`. A rejected request may be retried unchanged. The relay
+  keeps signatures in memory only (10 min each). While the first request is still running, the
+  same one gets `503 busy` with `Retry-After: 1`. Each cluster has its own quota (200
+  remembered requests); a cluster that exceeds it gets `503 busy` instead of unprotected
+  execution – other clusters are unaffected. When the overall limit (200,000) is reached, a new
+  request evicts the oldest completed entry instead of being rejected. Subscribe and
+  unsubscribe are limited to 120 per cluster and hour (`429` with `Retry-After`; counted only
+  after the signature verified). Errors produced by the Go
+  HTTP server itself before relay code runs (malformed request, oversized headers) are plain
+  `400`/`431` without a problem document.
 - **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the
   agent then sends the report once more with `keys` (`report_key`, `subscribe_key`). The relay
   only creates the cluster if SHA-256(`report_key` ‖ `subscribe_key`) yields the `cluster_id`
@@ -248,10 +304,12 @@ cannot read the details.
 | `401 bad_signature` | signature missing, wrong, older/newer than 300 s, or `keys` do not match the `cluster_id` |
 | `404 unknown_cluster` | cluster unknown (subscription; status report without `keys`) |
 | `409 too_many_devices` | already 50 devices for this cluster |
+| `409 replayed` | this exact signed request has already taken effect |
 | `413 too_large` | body over 4 KB |
 | `429 rate_limited` | limit reached (see below) |
 | `500 internal` | relay error (e.g. database); the agent retries later |
 | `503 push_unavailable` | APNs not configured or 100,000 clusters reached |
+| `503 busy` | same request still running, or quota of remembered requests full; retry after `Retry-After` |
 
 | Limit | Value |
 |---|---|
