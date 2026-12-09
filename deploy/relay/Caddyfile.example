@@ -1,10 +1,19 @@
 # Beispiel-Site für Caddy (TLS übernimmt Caddy). <relay-host> und <container>
-# ersetzen. Nur die beiden öffentlichen Pfade werden durchgereicht.
+# ersetzen. Nur die öffentlichen Pfade werden durchgereicht, unverändert und
+# ohne Präfix: Die Push-Unterschrift deckt den Pfad ab, ein umgeschriebener
+# Pfad ergibt 401 bad_signature.
 <relay-host> {
-	@api path /v1/feedback /healthz
-	handle @api {
+	@feedback path /v1/feedback /healthz
+	handle @feedback {
 		request_body {
 			max_size 8MiB
+		}
+		reverse_proxy <container>:8080
+	}
+	@push path /v1/subscriptions/* /v1/clusters/*
+	handle @push {
+		request_body {
+			max_size 4KiB
 		}
 		reverse_proxy <container>:8080
 	}

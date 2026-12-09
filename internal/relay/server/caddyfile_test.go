@@ -1,0 +1,78 @@
+package server
+
+import (
+	"bufio"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+)
+
+// caddyPaths liest alle Pfade aus `@name path …`-Matchern der Beispiel-Site.
+func caddyPaths(t *testing.T) []string {
+	t.Helper()
+	f, err := os.Open("../../../deploy/relay/Caddyfile.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) >= 3 && strings.HasPrefix(fields[0], "@") && fields[1] == "path" {
+			out = append(out, fields[2:]...)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// caddyMatch bildet Caddys path-Matcher nach: `*` am Ende = Präfix, sonst exakt.
+func caddyMatch(pattern, path string) bool {
+	if p, ok := strings.CutSuffix(pattern, "*"); ok {
+		return strings.HasPrefix(path, p)
+	}
+	return pattern == path
+}
+
+// Verhalten: Jede Route, die der Relay bedient, reicht die Beispiel-Site von
+// Caddy durch – sonst bekommt der Agent 404 und meldet sich nie an.
+func TestCaddyfileExampleCoversAllRoutes(t *testing.T) {
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Sender: &apns.Fake{},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeFn)
+	paths := caddyPaths(t)
+	for _, r := range []struct{ method, path string }{
+		{"POST", "/v1/feedback"},
+		{"GET", "/healthz"},
+		{"PUT", "/v1/subscriptions/" + testCID + "/" + testCID},
+		{"DELETE", "/v1/subscriptions/" + testCID + "/" + testCID},
+		{"POST", "/v1/clusters/" + testCID + "/status"},
+	} {
+		// Der Relay bedient die Route (nicht die Sammel-404).
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w, httptest.NewRequest(r.method, r.path, strings.NewReader("{}")))
+		if strings.Contains(w.Body.String(), `"not_found"`) {
+			t.Fatalf("%s %s: relay does not serve this route", r.method, r.path)
+		}
+		covered := false
+		for _, p := range paths {
+			if caddyMatch(p, r.path) {
+				covered = true
+			}
+		}
+		if !covered {
+			t.Errorf("Caddyfile.example does not forward %s %s (matcher paths %v)", r.method, r.path, paths)
+		}
+	}
+}
