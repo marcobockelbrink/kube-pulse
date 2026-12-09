@@ -1,0 +1,271 @@
+// Package cli ist die Befehlszeile des Relays:
+//
+//	relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs]
+//	relay feedback list [--data DIR]
+//	relay feedback show <nr> [--data DIR] [--out DIR]
+//	relay feedback delete <nr> [--data DIR]
+//
+// Umgebung: RELAY_LISTEN, RELAY_DATA, RELAY_TRUSTED_PROXIES.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/kubemobadmin/kube-pulse/internal/relay/clientip"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/server"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
+)
+
+const prefix = "kube-pulse-relay: "
+
+const usage = `usage:
+  relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs]
+  relay feedback list [--data DIR]
+  relay feedback show <nr> [--data DIR] [--out DIR]
+  relay feedback delete <nr> [--data DIR]
+`
+
+// Run führt einen Befehl aus und liefert den Exit-Code (0 ok, 1 Fehler,
+// 2 falscher Aufruf).
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, prefix+"missing command\n"+usage)
+		return 2
+	}
+	switch args[0] {
+	case "serve":
+		return serve(args[1:], stderr)
+	case "feedback":
+		if len(args) < 2 {
+			fmt.Fprint(stderr, prefix+"missing feedback command\n"+usage)
+			return 2
+		}
+		switch args[1] {
+		case "list":
+			return list(args[2:], stdout, stderr)
+		case "show":
+			return show(args[2:], stdout, stderr)
+		case "delete":
+			return del(args[2:], stdout, stderr)
+		}
+	}
+	fmt.Fprintf(stderr, prefix+"unknown command %q\n%s", strings.Join(args, " "), usage)
+	return 2
+}
+
+func env(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func fail(stderr io.Writer, err error) int {
+	fmt.Fprintln(stderr, prefix+err.Error())
+	return 1
+}
+
+func serve(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	listen := fs.String("listen", env("RELAY_LISTEN", ":8080"), "listen address")
+	data := fs.String("data", env("RELAY_DATA", "/data"), "data directory (must exist, writable)")
+	proxies := fs.String("trusted-proxies", env("RELAY_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	trusted, err := clientip.Parse(*proxies)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	srv, closeFn, err := server.New(server.Config{Listen: *listen, DataDir: *data, TrustedProxies: trusted, Log: log})
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer closeFn()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("relay listening", "addr", *listen)
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return fail(stderr, err)
+		}
+	case <-ctx.Done():
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(sctx); err != nil {
+			return fail(stderr, err)
+		}
+	}
+	return 0
+}
+
+// parse liest Flags vor und nach einer optionalen Nummer.
+func parse(name string, args []string, stderr io.Writer, withOut bool) (data, out string, nr int64, rc int) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	d := fs.String("data", env("RELAY_DATA", "/data"), "data directory")
+	var o *string
+	if withOut {
+		o = fs.String("out", "", "export directory (default <data>/export)")
+	}
+	if err := fs.Parse(args); err != nil {
+		return "", "", 0, 2
+	}
+	if name != "list" {
+		if fs.NArg() < 1 {
+			fmt.Fprintln(stderr, prefix+"missing feedback number")
+			return "", "", 0, 2
+		}
+		n, err := strconv.ParseInt(strings.TrimPrefix(fs.Arg(0), "#"), 10, 64)
+		if err != nil || n <= 0 {
+			fmt.Fprintf(stderr, prefix+"invalid feedback number %q\n", fs.Arg(0))
+			return "", "", 0, 2
+		}
+		nr = n
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return "", "", 0, 2
+		}
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, prefix+"unexpected argument %q\n", fs.Arg(0))
+		return "", "", 0, 2
+	}
+	if o != nil {
+		out = *o
+	}
+	return *d, out, nr, 0
+}
+
+func openStore(data string) (*store.Store, error) {
+	p := filepath.Join(data, "relay.db")
+	if _, err := os.Stat(p); err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return store.Open(p)
+}
+
+func list(args []string, stdout, stderr io.Writer) int {
+	data, _, _, rc := parse("list", args, stderr, false)
+	if rc != 0 {
+		return rc
+	}
+	st, err := openStore(data)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer st.Close()
+	all, err := st.ListFeedback(context.Background())
+	if err != nil {
+		return fail(stderr, err)
+	}
+	for _, f := range all {
+		mail := "-"
+		if f.Email != "" {
+			mail = f.Email
+		}
+		fmt.Fprintf(stdout, "#%d  %s  %s  %d Bild(er)  %s\n", f.ID, f.CreatedAt.Format("2006-01-02 15:04"), mail, len(f.Images), preview(f.Text, 60))
+	}
+	if len(all) == 0 {
+		fmt.Fprintln(stdout, "(kein Feedback)")
+	}
+	return 0
+}
+
+func preview(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n]) + "…"
+}
+
+func show(args []string, stdout, stderr io.Writer) int {
+	data, out, nr, rc := parse("show", args, stderr, true)
+	if rc != 0 {
+		return rc
+	}
+	st, err := openStore(data)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer st.Close()
+	f, err := st.GetFeedback(context.Background(), nr)
+	if err != nil {
+		return fail(stderr, fmt.Errorf("feedback #%d: %w", nr, err))
+	}
+	fmt.Fprintf(stdout, "Feedback #%d vom %s\nE-Mail: %s\nApp: %s  iOS: %s\n\n%s\n", f.ID,
+		f.CreatedAt.Format("2006-01-02 15:04 MST"), orDash(f.Email), f.AppVersion, f.OSVersion, f.Text)
+	if len(f.Images) == 0 {
+		return 0
+	}
+	if out == "" {
+		out = filepath.Join(data, "export")
+	}
+	dir := filepath.Join(out, strconv.FormatInt(f.ID, 10))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fail(stderr, err)
+	}
+	fmt.Fprintln(stdout, "\nBilder:")
+	for _, n := range f.Images {
+		b, err := os.ReadFile(filepath.Join(data, "images", filepath.Base(n)))
+		if err != nil {
+			return fail(stderr, err)
+		}
+		dst := filepath.Join(dir, filepath.Base(n))
+		if err := os.WriteFile(dst, b, 0o600); err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintln(stdout, "  "+dst)
+	}
+	return 0
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func del(args []string, stdout, stderr io.Writer) int {
+	data, _, nr, rc := parse("delete", args, stderr, false)
+	if rc != 0 {
+		return rc
+	}
+	st, err := openStore(data)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer st.Close()
+	names, err := st.DeleteFeedback(context.Background(), nr)
+	if err != nil {
+		return fail(stderr, fmt.Errorf("feedback #%d: %w", nr, err))
+	}
+	for _, n := range names {
+		if err := os.Remove(filepath.Join(data, "images", filepath.Base(n))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintln(stderr, prefix+err.Error())
+		}
+	}
+	fmt.Fprintf(stdout, "Feedback #%d gelöscht (%d Bild(er)).\n", nr, len(names))
+	return 0
+}
