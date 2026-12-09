@@ -192,6 +192,24 @@ func (s *Store) deleteWhere(ctx context.Context, where string, arg any) ([]strin
 	return names, tx.Commit()
 }
 
+// ImageNames liefert alle Bildnamen, auf die ein Eintrag verweist.
+func (s *Store) ImageNames(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name FROM feedback_image`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out[n] = true
+	}
+	return out, rows.Err()
+}
+
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (Feedback, error) {

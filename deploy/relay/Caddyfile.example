@@ -4,7 +4,7 @@
 	@api path /v1/feedback /healthz
 	handle @api {
 		request_body {
-			max_size 8MB
+			max_size 8MiB
 		}
 		reverse_proxy <container>:8080
 	}

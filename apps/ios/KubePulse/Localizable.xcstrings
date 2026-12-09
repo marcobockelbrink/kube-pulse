@@ -2146,13 +2146,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mitgeschickt werden nur App- und iOS-Version, keine Clusterdaten. Gespeichert auf einem Server in Deutschland, gelöscht nach 12 Monaten."
+            "value": "Mitgeschickt werden App- und iOS-Version und eine zufällige Kennung dieser Installation (nur gegen Missbrauch), keine Clusterdaten. Gespeichert auf einem Server in Deutschland, gelöscht nach 12 Monaten."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only the app and iOS version are included, no cluster data. Stored on a server in Germany, deleted after 12 months."
+            "value": "The app and iOS version and a random ID of this installation (only against abuse) are included, no cluster data. Stored on a server in Germany, deleted after 12 months."
           }
         }
       }

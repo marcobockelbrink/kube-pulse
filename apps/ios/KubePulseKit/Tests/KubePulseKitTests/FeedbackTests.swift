@@ -88,3 +88,13 @@ private func parts(_ r: HTTPStub.Request) -> [(name: String, filename: String?, 
     }
   }
 }
+
+@Suite struct FeedbackBusyTests {
+  @Test(arguments: [(503, "busy"), (408, "timeout")])
+  func busyAndTimeoutAreServerErrors(status: Int, code: String) async {
+    let stub = HTTPStub { _ in .init(status: status, json: #"{"error":"\#(code)"}"#) }
+    await #expect(throws: FeedbackError.server) {
+      try await FeedbackClient(base: relay, session: stub.session).send(submission())
+    }
+  }
+}

@@ -111,8 +111,50 @@ func New(cfg Config) (*http.Server, func(), error) {
 	return srv, closeFn, nil
 }
 
-// Cleanup löscht Feedback, das älter als 12 Monate ist, samt Bildern.
+// Cleanup löscht Feedback, das älter als 12 Monate ist, samt Bildern,
+// leert den Export-Ordner (Kopien für `feedback show`) und entfernt
+// Bilddateien ohne Eintrag (etwa nach einem Absturz zwischen Schreiben und
+// Speichern), sofern sie älter als eine Stunde sind.
 func Cleanup(ctx context.Context, st *store.Store, imgDir string, now time.Time, log *slog.Logger) error {
+	if err := cleanupOld(ctx, st, imgDir, now, log); err != nil {
+		return err
+	}
+	exportDir := filepath.Join(filepath.Dir(imgDir), "export")
+	if err := os.RemoveAll(exportDir); err != nil {
+		log.Error("cleanup: remove exports failed", "err", err)
+	}
+	return removeOrphans(ctx, st, imgDir, now, log)
+}
+
+func removeOrphans(ctx context.Context, st *store.Store, imgDir string, now time.Time, log *slog.Logger) error {
+	known, err := st.ImageNames(ctx)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(imgDir)
+	if err != nil {
+		return err
+	}
+	removed := 0
+	for _, e := range entries {
+		if e.IsDir() || known[e.Name()] {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || now.Sub(info.ModTime()) < time.Hour {
+			continue
+		}
+		if err := os.Remove(filepath.Join(imgDir, e.Name())); err == nil {
+			removed++
+		}
+	}
+	if removed > 0 {
+		log.Info("cleanup removed orphaned images", "count", removed)
+	}
+	return nil
+}
+
+func cleanupOld(ctx context.Context, st *store.Store, imgDir string, now time.Time, log *slog.Logger) error {
 	names, err := st.DeleteOlderThan(ctx, now.Add(-retention))
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"log/slog"
@@ -318,5 +319,89 @@ func TestFeedbackExhaustedIPRejectedBeforeReading(t *testing.T) {
 	// Kaputter Körper: würde gelesen, käme invalid_field; erwartet ist 429.
 	if code, errc := e.postRaw(t, bytes.NewBufferString("garbage"), "multipart/form-data; boundary=x", "198.51.100.1:1"); code != 429 || errc != "rate_limited" {
 		t.Fatalf("code=%d err=%s", code, errc)
+	}
+}
+
+func TestFeedbackBusyIs503(t *testing.T) {
+	e := newEnv(t)
+	e.h.setup()
+	for i := 0; i < cap(e.h.reads); i++ {
+		e.h.reads <- struct{}{}
+	}
+	if code, errc := e.post(t, baseParts("x")); code != 503 || errc != "busy" {
+		t.Fatalf("code=%d err=%s", code, errc)
+	}
+}
+
+func TestFeedbackInstallLimitDoesNotSpendIPQuota(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < 21; i++ {
+		e.post(t, baseParts("x")) // 5 ok, Rest an der Installationsgrenze
+	}
+	other := []part{field("text", "x"), field("app_version", "1"), field("os_version", "2"), field("install_id", "11111111-2222-4333-8444-555555555555")}
+	if code, errc := e.post(t, other); code != 201 {
+		t.Fatalf("other install from same IP: code=%d err=%s", code, errc)
+	}
+}
+
+func TestFeedbackSpoofedXFFFromUntrustedIgnored(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < 20; i++ {
+		e.h.PerIP.Allow("198.51.100.1")
+	}
+	b, ct := body(t, baseParts("x"))
+	r := httptest.NewRequest(http.MethodPost, "/v1/feedback", b)
+	r.Header.Set("Content-Type", ct)
+	r.Header.Set("X-Forwarded-For", "203.0.113.99")
+	r.RemoteAddr = "198.51.100.1:1"
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if w.Code != 429 {
+		t.Fatalf("spoofed XFF bypassed limit: %d", w.Code)
+	}
+}
+
+func TestFeedbackTruncatedUploadLeavesNothing(t *testing.T) {
+	e := newEnv(t)
+	b, ct := body(t, append(baseParts("x"), file(pngData(t))))
+	cut := bytes.NewBuffer(b.Bytes()[:b.Len()-40])
+	if code, _ := e.postRaw(t, cut, ct, "198.51.100.1:1"); code < 400 {
+		t.Fatalf("truncated upload accepted: %d", code)
+	}
+	if e.count(t) != 0 || len(e.files(t)) != 0 {
+		t.Fatal("partial data stored")
+	}
+}
+
+func TestFeedbackDecompressionBombRejected(t *testing.T) {
+	e := newEnv(t)
+	var b bytes.Buffer
+	_ = png.Encode(&b, image.NewGray(image.Rect(0, 0, 5000, 10)))
+	if code, errc := e.post(t, append(baseParts("x"), file(b.Bytes()))); code != 400 || errc != "invalid_image" {
+		t.Fatalf("code=%d err=%s", code, errc)
+	}
+}
+
+func TestClassifyTimeoutIsRetryable(t *testing.T) {
+	err := fmt.Errorf("read: %w", os.ErrDeadlineExceeded)
+	if got := classify(err); got.code != "timeout" || got.status != http.StatusRequestTimeout {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestInFlightPerIP(t *testing.T) {
+	f := newInFlight(2)
+	if !f.acquire("a") || !f.acquire("a") {
+		t.Fatal("first two denied")
+	}
+	if f.acquire("a") {
+		t.Fatal("third allowed")
+	}
+	if !f.acquire("b") {
+		t.Fatal("other ip denied")
+	}
+	f.release("a")
+	if !f.acquire("a") {
+		t.Fatal("not released")
 	}
 }

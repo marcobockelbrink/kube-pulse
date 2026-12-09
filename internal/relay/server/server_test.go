@@ -101,3 +101,42 @@ func TestNewFailsWithoutWritableData(t *testing.T) {
 		t.Fatal("started on missing data dir")
 	}
 }
+
+func TestCleanupPurgesExportsAndOrphans(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	imgDir := filepath.Join(dir, "images")
+	_ = os.Mkdir(imgDir, 0o700)
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-2 * time.Hour)
+	for _, n := range []string{"kept.jpg", "orphan-old.jpg", "orphan-new.jpg"} {
+		_ = os.WriteFile(filepath.Join(imgDir, n), []byte("x"), 0o600)
+	}
+	_ = os.Chtimes(filepath.Join(imgDir, "orphan-old.jpg"), old, old)
+	_ = os.Chtimes(filepath.Join(imgDir, "kept.jpg"), old, old)
+	_ = os.Chtimes(filepath.Join(imgDir, "orphan-new.jpg"), now, now)
+	_, _ = st.InsertFeedback(context.Background(), store.Feedback{CreatedAt: now, Text: "x", Images: []string{"kept.jpg"}})
+	exp := filepath.Join(dir, "export", "7")
+	_ = os.MkdirAll(exp, 0o700)
+	_ = os.WriteFile(filepath.Join(exp, "a.jpg"), []byte("x"), 0o600)
+
+	if err := Cleanup(context.Background(), st, imgDir, now, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(imgDir, "kept.jpg")); err != nil {
+		t.Fatal("referenced image removed")
+	}
+	if _, err := os.Stat(filepath.Join(imgDir, "orphan-old.jpg")); !os.IsNotExist(err) {
+		t.Fatal("old orphan kept")
+	}
+	if _, err := os.Stat(filepath.Join(imgDir, "orphan-new.jpg")); err != nil {
+		t.Fatal("fresh orphan removed (could be an upload in flight)")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "export", "7")); !os.IsNotExist(err) {
+		t.Fatal("export not purged")
+	}
+}

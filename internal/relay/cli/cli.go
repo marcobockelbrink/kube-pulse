@@ -183,7 +183,7 @@ func list(args []string, stdout, stderr io.Writer) int {
 		if f.Email != "" {
 			mail = f.Email
 		}
-		fmt.Fprintf(stdout, "#%d  %s  %s  %d Bild(er)  %s\n", f.ID, f.CreatedAt.Format("2006-01-02 15:04"), mail, len(f.Images), preview(f.Text, 60))
+		fmt.Fprintf(stdout, "#%d  %s  %s  %d Bild(er)  %s\n", f.ID, f.CreatedAt.Format("2006-01-02 15:04"), clean(mail), len(f.Images), preview(clean(f.Text), 60))
 	}
 	if len(all) == 0 {
 		fmt.Fprintln(stdout, "(kein Feedback)")
@@ -214,7 +214,7 @@ func show(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, fmt.Errorf("feedback #%d: %w", nr, err))
 	}
 	fmt.Fprintf(stdout, "Feedback #%d vom %s\nE-Mail: %s\nApp: %s  iOS: %s\n\n%s\n", f.ID,
-		f.CreatedAt.Format("2006-01-02 15:04 MST"), orDash(f.Email), f.AppVersion, f.OSVersion, f.Text)
+		f.CreatedAt.Format("2006-01-02 15:04 MST"), clean(orDash(f.Email)), clean(f.AppVersion), clean(f.OSVersion), clean(f.Text))
 	if len(f.Images) == 0 {
 		return 0
 	}
@@ -238,6 +238,22 @@ func show(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "  "+dst)
 	}
 	return 0
+}
+
+// clean entfernt Steuerzeichen (außer Zeilenumbruch und Tab) und
+// Richtungs-Steuerzeichen, damit eingesandter Text das Terminal nicht
+// steuern kann (Escape-Sequenzen, Zwischenablage über OSC 52 usw.).
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f,
+			r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func orDash(s string) string {
@@ -265,6 +281,9 @@ func del(args []string, stdout, stderr io.Writer) int {
 		if err := os.Remove(filepath.Join(data, "images", filepath.Base(n))); err != nil && !errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintln(stderr, prefix+err.Error())
 		}
+	}
+	if err := os.RemoveAll(filepath.Join(data, "export", strconv.FormatInt(nr, 10))); err != nil {
+		fmt.Fprintln(stderr, prefix+err.Error())
 	}
 	fmt.Fprintf(stdout, "Feedback #%d gelöscht (%d Bild(er)).\n", nr, len(names))
 	return 0

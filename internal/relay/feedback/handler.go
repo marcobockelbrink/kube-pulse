@@ -39,13 +39,15 @@ const (
 	maxEmail     = 254
 	maxVersion   = 64
 	maxImages    = 3
-	// Gleichzeitig eingelesene Anfragen (je bis 8 MB im Speicher).
-	parallelReads = 16
+	// Gleichzeitig eingelesene Anfragen (je bis 8 MB im Speicher), gesamt
+	// und je Adresse – ein einzelner Absender kann nicht alle Plätze belegen.
+	parallelReads      = 16
+	parallelReadsPerIP = 2
 	// Gleichzeitig dekodierte Anfragen (Bilder dekodieren kostet Speicher).
 	parallelDecodes = 2
 	// Frist zum Einlesen des Körpers: ein langsamer Sender belegt keinen
 	// Platz bis zum Server-Timeout.
-	readDeadline = 20 * time.Second
+	readDeadline = 60 * time.Second
 )
 
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -60,9 +62,48 @@ type Handler struct {
 	Now        func() time.Time
 	Log        *slog.Logger
 
-	once    sync.Once
-	reads   chan struct{}
-	decodes chan struct{}
+	once     sync.Once
+	reads    chan struct{}
+	decodes  chan struct{}
+	inflight *inFlight
+}
+
+// setup legt die Plätze an (einmalig, auch für Tests aufrufbar).
+func (h *Handler) setup() {
+	h.once.Do(func() {
+		h.reads = make(chan struct{}, parallelReads)
+		h.decodes = make(chan struct{}, parallelDecodes)
+		h.inflight = newInFlight(parallelReadsPerIP)
+	})
+}
+
+// inFlight zählt laufende Anfragen je Adresse.
+type inFlight struct {
+	mu    sync.Mutex
+	limit int
+	n     map[string]int
+}
+
+func newInFlight(limit int) *inFlight { return &inFlight{limit: limit, n: map[string]int{}} }
+
+func (f *inFlight) acquire(key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.n[key] >= f.limit {
+		return false
+	}
+	f.n[key]++
+	return true
+}
+
+func (f *inFlight) release(key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.n[key] <= 1 {
+		delete(f.n, key)
+		return
+	}
+	f.n[key]--
 }
 
 type apiError struct {
@@ -78,6 +119,8 @@ var (
 	errTooManyImages = apiError{http.StatusBadRequest, "too_many_images"}
 	errImage         = apiError{http.StatusBadRequest, "invalid_image"}
 	errRate          = apiError{http.StatusTooManyRequests, "rate_limited"}
+	errBusy          = apiError{http.StatusServiceUnavailable, "busy"}
+	errTimeout       = apiError{http.StatusRequestTimeout, "timeout"}
 	errInternal      = apiError{http.StatusInternalServerError, "internal"}
 )
 
@@ -95,17 +138,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 		return
 	}
-	h.once.Do(func() {
-		h.reads = make(chan struct{}, parallelReads)
-		h.decodes = make(chan struct{}, parallelDecodes)
-	})
+	h.setup()
 	ip := clientip.Key(clientip.From(r, h.Trusted))
 	if h.PerIP.Exhausted(ip) {
 		h.fail(w, errRate, "ip")
 		return
 	}
+	if !h.inflight.acquire(ip) {
+		h.fail(w, errBusy, "busy-ip")
+		return
+	}
+	defer h.inflight.release(ip)
 	if !tryAcquire(h.reads) {
-		h.fail(w, errRate, "busy")
+		h.fail(w, errBusy, "busy")
 		return
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(readDeadline))
@@ -117,7 +162,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !tryAcquire(h.decodes) {
-		h.fail(w, errRate, "busy")
+		h.fail(w, errBusy, "busy")
 		return
 	}
 	f, images, aerr := h.validate(ip, sub)
@@ -217,6 +262,9 @@ func classify(err error) *apiError {
 	if errors.As(err, &mbe) {
 		return &errTooLarge
 	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return &errTimeout
+	}
 	return &errField
 }
 
@@ -249,9 +297,12 @@ func (h *Handler) validate(ip string, sub *submission) (store.Feedback, [][]byte
 		}
 		jpegs = append(jpegs, j)
 	}
-	// Erst die IP-Grenze, dann die je Installation: so kann eine Adresse
-	// nicht beliebig viele erfundene Installations-IDs anlegen.
-	if !h.PerIP.Allow(ip) || !h.PerInstall.Allow(strings.ToLower(fl["install_id"])) {
+	// Eine schon ausgeschöpfte Installation verbraucht kein IP-Kontingent
+	// (wichtig hinter Carrier-NAT). Danach erst die IP-Grenze zählen, dann die
+	// je Installation: so kann eine Adresse nicht beliebig viele erfundene
+	// Installations-IDs anlegen.
+	install := strings.ToLower(fl["install_id"])
+	if h.PerInstall.Exhausted(install) || !h.PerIP.Allow(ip) || !h.PerInstall.Allow(install) {
 		return store.Feedback{}, nil, &errRate
 	}
 	return store.Feedback{

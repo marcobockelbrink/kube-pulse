@@ -24,7 +24,14 @@ struct FeedbackView: View {
   }
 
   private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private var canSend: Bool { !sending && !trimmed.isEmpty && text.count <= Self.maxText }
+  private var count: Int { Self.length(text) }
+  private var canSend: Bool { !sending && !trimmed.isEmpty && count <= Self.maxText }
+
+  /// Länge wie der Server sie zählt: Unicode-Skalare nach dem Entfernen von
+  /// Leerraum am Rand (ein Familien-Emoji zählt 5).
+  static func length(_ s: String) -> Int {
+    s.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+  }
 
   var body: some View {
     Form {
@@ -33,9 +40,9 @@ struct FeedbackView: View {
           .lineLimit(6...14)
         HStack {
           Spacer()
-          Text(verbatim: "\(text.count)/\(Self.maxText)")
+          Text(verbatim: "\(count)/\(Self.maxText)")
             .font(.caption.monospacedDigit())
-            .foregroundStyle(text.count > Self.maxText ? .red : .secondary)
+            .foregroundStyle(count > Self.maxText ? .red : .secondary)
         }
       } header: {
         Text("feedback.text.header")

@@ -68,3 +68,14 @@ final class FeedbackImagesTests: XCTestCase {
     XCTAssertEqual(InstallID.current(defaults: d), a)
   }
 }
+
+// Verhalten: Der Zeichenzähler zählt wie der Server (Unicode-Skalare nach
+// dem Entfernen von Leerraum am Rand), damit „passt“ in der App auch beim
+// Server passt.
+final class FeedbackLengthTests: XCTestCase {
+  func testCountsLikeServer() {
+    XCTAssertEqual(FeedbackView.length("  hallo \n"), 5)
+    XCTAssertEqual(FeedbackView.length("👨‍👩‍👧"), 5)  // 1 Graphem, 5 Skalare
+    XCTAssertEqual(FeedbackView.length("Ä"), 1)
+  }
+}

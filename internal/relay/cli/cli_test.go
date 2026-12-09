@@ -78,3 +78,51 @@ func TestCLIServeFailsWithoutData(t *testing.T) {
 		t.Fatalf("stderr %q", errb.String())
 	}
 }
+
+func TestCLIStripsControlChars(t *testing.T) {
+	data := t.TempDir()
+	st, err := store.Open(filepath.Join(data, "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.InsertFeedback(context.Background(), store.Feedback{CreatedAt: time.Now(), Text: "hi\x1b]52;c;QUJD\a\x1b[2J\u009bX\nzeile2\tok", Email: "a\x1b[31m@b.de", AppVersion: "1", OSVersion: "2"})
+	_ = st.Close()
+	for _, args := range [][]string{{"feedback", "list", "--data", data}, {"feedback", "show", "1", "--data", data}} {
+		var out, errb bytes.Buffer
+		if rc := Run(args, &out, &errb); rc != 0 {
+			t.Fatalf("%v rc=%d %s", args, rc, errb.String())
+		}
+		s := out.String()
+		if strings.ContainsAny(s, "\x1b\a\u009b") {
+			t.Fatalf("%v: control chars in output %q", args, s)
+		}
+	}
+	var out, errb bytes.Buffer
+	Run([]string{"feedback", "show", "1", "--data", data}, &out, &errb)
+	if !strings.Contains(out.String(), "zeile2\tok") {
+		t.Fatalf("newline/tab lost: %q", out.String())
+	}
+}
+
+func TestCLIDeleteRemovesExport(t *testing.T) {
+	data := t.TempDir()
+	imgDir := filepath.Join(data, "images")
+	_ = os.Mkdir(imgDir, 0o700)
+	_ = os.WriteFile(filepath.Join(imgDir, "abc.jpg"), []byte("j"), 0o600)
+	st, _ := store.Open(filepath.Join(data, "relay.db"))
+	_, _ = st.InsertFeedback(context.Background(), store.Feedback{CreatedAt: time.Now(), Text: "x", AppVersion: "1", OSVersion: "2", Images: []string{"abc.jpg"}})
+	_ = st.Close()
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"feedback", "show", "1", "--data", data}, &out, &errb); rc != 0 {
+		t.Fatalf("show: %s", errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(data, "export", "1", "abc.jpg")); err != nil {
+		t.Fatal("export missing")
+	}
+	if rc := Run([]string{"feedback", "delete", "1", "--data", data}, &out, &errb); rc != 0 {
+		t.Fatalf("delete: %s", errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(data, "export", "1")); !os.IsNotExist(err) {
+		t.Fatal("export dir survived delete")
+	}
+}
