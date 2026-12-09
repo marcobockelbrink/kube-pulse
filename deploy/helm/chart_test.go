@@ -596,3 +596,32 @@ func TestPushEgressOnlyRelayCIDRs(t *testing.T) {
 	v["networkPolicy"] = map[string]any{"enabled": false}
 	render(t, v)
 }
+
+// Verhalten: Die Relay-URL kommt unverändert beim Agent an, auch mit Zeichen,
+// die YAML sonst umdeutet (`#` nach Leerzeichen, `: `).
+func TestPushRelayURLQuoted(t *testing.T) {
+	for _, u := range []string{
+		"https://relay.example/a#b",
+		"https://relay.example/a #b",
+		"https://relay.example/a: b",
+	} {
+		v := pushValues()
+		v["push"].(map[string]any)["relayURL"] = u
+		c := agentContainer(t, one[*appsv1.Deployment](t, render(t, v)))
+		if !slices.Contains(c.Args, "--relay-url="+u) {
+			t.Errorf("relayURL %q did not round-trip: %v", u, c.Args)
+		}
+	}
+}
+
+// Verhalten: Der dig-Hinweis nennt den Host aus push.relayURL, nicht einen
+// fest eingetragenen.
+func TestPushDigHintUsesRelayHost(t *testing.T) {
+	v := pushValues()
+	v["push"].(map[string]any)["relayURL"] = "https://relay.example.org:8443/base"
+	v["networkPolicy"] = map[string]any{"apiServerCIDRs": []any{"10.0.0.1/32"}}
+	_, stderr, err := template(t, v)
+	if err == nil || !strings.Contains(stderr, "dig +short relay.example.org)") || strings.Contains(stderr, "kube-puls.bockelbrink.net") {
+		t.Errorf("dig hint must use the relayURL host; err=%v stderr=%s", err, stderr)
+	}
+}

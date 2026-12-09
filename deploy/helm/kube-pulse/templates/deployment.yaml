@@ -61,7 +61,7 @@ spec:
             - --oidc-ca=/etc/kube-pulse/oidc-ca/ca.crt
             {{- end }}
             {{- if .Values.push.enabled }}
-            - --relay-url={{ .Values.push.relayURL }}
+            - {{ printf "--relay-url=%s" .Values.push.relayURL | quote }}
             {{- end }}
           env:
             - name: POD_NAMESPACE
