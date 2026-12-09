@@ -295,4 +295,31 @@ final class DemoTests: XCTestCase {
 
     XCTAssertTrue(real.model.isLocked)
   }
+
+  func testEveryScriptStepLogsExactlyOneEntry() async throws {
+    let model = DemoScenario.makeModel()
+    await model.flushEventLog()
+    let driver = DemoDriver(model: model)
+    let prod = try id(model, "Produktion"), staging = try id(model, "Staging"), lab = try id(model, "docker-lab")
+    // Erwarteter neuester Eintrag je Schritt (Cluster, Art, Farben).
+    let script: [(UUID, LogEntry.Kind, Light?, Light?)] = [
+      (staging, .colorChange, .yellow, .green),
+      (prod, .colorChange, .red, .green),
+      (lab, .connectionLost, nil, nil),
+      (lab, .connectionRestored, nil, nil),
+      (staging, .colorChange, .green, .yellow),
+      (prod, .colorChange, .green, .red),
+    ]
+    for (n, expected) in script.enumerated() {
+      let before = model.events.count
+      driver.step()
+      await model.flushEventLog()
+      XCTAssertEqual(model.events.count, before + 1, "Schritt \(n + 1)")
+      let newest = try XCTUnwrap(model.events.first)
+      XCTAssertEqual(newest.clusterID, expected.0, "Schritt \(n + 1)")
+      XCTAssertEqual(newest.kind, expected.1, "Schritt \(n + 1)")
+      XCTAssertEqual(newest.from, expected.2, "Schritt \(n + 1)")
+      XCTAssertEqual(newest.to, expected.3, "Schritt \(n + 1)")
+    }
+  }
 }
