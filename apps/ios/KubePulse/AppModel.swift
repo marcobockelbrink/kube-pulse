@@ -1023,7 +1023,9 @@ final class AppModel: ObservableObject {
       else { return }
       await self.logOp { [weak self] log in
         guard self?.record(id) != nil else { return }  // inzwischen entfernt
-        try? await log.merge(agent: history.events, clusterID: id, recordingSince: history.recordingSince)
+        try? await log.merge(
+          agent: history.events, clusterID: id, recordingSince: history.recordingSince,
+          coveredSince: history.coveredSince, truncatedBefore: history.truncatedBefore)
       }.value
     }
     fetchTasks[id] = (task, full)

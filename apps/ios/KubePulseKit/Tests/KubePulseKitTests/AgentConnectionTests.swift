@@ -224,7 +224,28 @@ struct AgentConnectionTests {
     let got = try await conn.listEvents(since: nil, accessToken: "tok")
     #expect(got.events.isEmpty)
     #expect(got.recordingSince == nil)
+    #expect(got.coveredSince == nil)
+    #expect(got.truncatedBefore == nil)
     #expect(agent.eventRequests.with { $0 }.map(\.hasSince) == [false])
+  }
+
+  @Test func listEventsMapsCoverageFields() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    var resp = Kubepulse_V1_ListEventsResponse()
+    let covered = Date(timeIntervalSince1970: 1_800_000_000)
+    let truncated = covered.addingTimeInterval(3600)
+    resp.coveredSince = .init(date: covered)
+    resp.truncatedBefore = .init(date: truncated)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA, events: resp)
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+
+    let got = try await conn.listEvents(since: nil, accessToken: "tok")
+    #expect(got.coveredSince == covered)
+    #expect(got.truncatedBefore == truncated)
   }
 
   @Test func listEventsCapsResponseAt200() async throws {

@@ -83,10 +83,20 @@ public struct AgentHistory: Sendable {
   public var events: [Kubepulse_V1_PulseEvent]
   /// Ab hier ist der Verlauf dieser Replika vollständig; `nil`, wenn nicht gesetzt.
   public var recordingSince: Date?
+  /// Ab hier deckt mindestens eine bereite Replika den Verlauf ab; `nil` bei
+  /// älteren Agenten (dann gilt `recordingSince`).
+  public var coveredSince: Date?
+  /// Zeit des ältesten behaltenen Eintrags, sobald der Agent Einträge verworfen
+  /// hat (Obergrenze oder Alter); `nil`, wenn nie verworfen oder nicht gesetzt.
+  public var truncatedBefore: Date?
 
-  public init(events: [Kubepulse_V1_PulseEvent], recordingSince: Date?) {
+  public init(
+    events: [Kubepulse_V1_PulseEvent], recordingSince: Date?, coveredSince: Date? = nil, truncatedBefore: Date? = nil
+  ) {
     self.events = events
     self.recordingSince = recordingSince
+    self.coveredSince = coveredSince
+    self.truncatedBefore = truncatedBefore
   }
 }
 
@@ -162,7 +172,9 @@ public struct AgentConnection: PulseSource, EventHistorySource, DeviceEnroller, 
     }
     return AgentHistory(
       events: Array(response.events.prefix(Self.maxEvents)),
-      recordingSince: response.hasRecordingSince ? response.recordingSince.date : nil)
+      recordingSince: response.hasRecordingSince ? response.recordingSince.date : nil,
+      coveredSince: response.hasCoveredSince ? response.coveredSince.date : nil,
+      truncatedBefore: response.hasTruncatedBefore ? response.truncatedBefore.date : nil)
   }
 
   /// Ein Watch-Aufruf: holt das Token, baut die Verbindung auf und liefert die

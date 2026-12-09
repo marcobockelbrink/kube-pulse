@@ -1851,6 +1851,23 @@
         }
       }
     },
+    "event.historyTruncated": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ältere Einträge nicht mehr verfügbar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Older entries no longer available"
+          }
+        }
+      }
+    },
     "history.agentSince %@": {
       "extractionState": "manual",
       "localizations": {

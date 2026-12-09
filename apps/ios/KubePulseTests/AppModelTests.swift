@@ -1284,6 +1284,15 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(EventText.symbol(.historyGap), "clock.badge.exclamationmark")
   }
 
+  /// Gekürzter Agent-Verlauf: eigener Text (de/en), Symbol wie bei der Lücke.
+  func testTruncatedTitleDeEn() {
+    let cut = LogEntry(id: "t1", clusterID: UUID(), time: Date(), kind: .historyTruncated)
+    XCTAssertEqual(EventText.title(cut, language: "de"), "Ältere Einträge nicht mehr verfügbar")
+    XCTAssertEqual(EventText.title(cut, language: "en"), "Older entries no longer available")
+    XCTAssertEqual(EventText.spokenTitle(cut, language: "en"), "Older entries no longer available")
+    XCTAssertEqual(EventText.symbol(.historyTruncated), "clock.badge.exclamationmark")
+  }
+
   /// Zweiter Abruf nur ab dem jüngsten gespeicherten Wechsel (minus 120 s Überlappung).
   func testSecondAgentHistoryFetchAsksOnlyForNewerEvents() async throws {
     let clock = Clock(Date())

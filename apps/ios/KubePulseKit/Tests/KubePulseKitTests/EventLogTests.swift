@@ -386,6 +386,70 @@ private func event(
     #expect(entries.filter { $0.kind == .agentHistoryStart }.map(\.time) == [restart])
   }
 
+  /// Eine Replika startet neu, eine Schwester deckt den Zeitraum ab (`coveredSince`
+  /// weit vor dem letzten Abruf): keine Lücke.
+  @Test func replicaRestartCoveredBySiblingIsNoGap() async throws {
+    let log = makeLog()
+    let t = clock.now
+    try await log.merge(agent: [], clusterID: a, recordingSince: t.addingTimeInterval(-3600))
+    clock.advance(3600 + 3600)
+    try await log.merge(
+      agent: [], clusterID: a, recordingSince: t.addingTimeInterval(3600), coveredSince: t.addingTimeInterval(-86400))
+    #expect(!(await log.entries(cluster: a)).contains { $0.kind == .historyGap })
+  }
+
+  /// Alle Replikas neu gestartet: `coveredSince` liegt nach dem letzten Abruf.
+  @Test func allReplicasRestartedIsGap() async throws {
+    let log = makeLog()
+    let t = clock.now
+    try await log.merge(agent: [], clusterID: a, recordingSince: t.addingTimeInterval(-3600))
+    clock.advance(2 * 3600)
+    let restart = t.addingTimeInterval(3600)
+    try await log.merge(agent: [], clusterID: a, recordingSince: restart, coveredSince: restart)
+    let entries = await log.entries(cluster: a)
+    #expect(entries.filter { $0.kind == .historyGap }.map(\.time) == [restart])
+    #expect(!entries.contains { $0.kind == .historyTruncated })
+  }
+
+  /// Der Agent hat Einträge verworfen (Obergrenze), aber durchgehend aufgezeichnet:
+  /// kein „Neustart“, sondern „ältere Einträge nicht mehr verfügbar“.
+  @Test func truncationIsNotLabelledRestart() async throws {
+    let log = makeLog()
+    let t = clock.now
+    try await log.merge(agent: [], clusterID: a, recordingSince: t.addingTimeInterval(-3600))
+    clock.advance(2 * 3600)
+    let cut = t.addingTimeInterval(3600)
+    try await log.merge(
+      agent: [], clusterID: a, recordingSince: cut, coveredSince: t.addingTimeInterval(-86400), truncatedBefore: cut)
+    let entries = await log.entries(cluster: a)
+    #expect(entries.filter { $0.kind == .historyTruncated }.map(\.time) == [cut])
+    #expect(!entries.contains { $0.kind == .historyGap })
+  }
+
+  /// Verwerfen vor dem letzten Abruf: dort war nichts, was wir nicht schon haben.
+  @Test func quietWeekTruncationBeforeLastMergeIsSilent() async throws {
+    let log = makeLog()
+    let t = clock.now
+    try await log.merge(agent: [], clusterID: a, recordingSince: t.addingTimeInterval(-86400))
+    clock.advance(2 * 3600)
+    try await log.merge(
+      agent: [], clusterID: a, recordingSince: nil, coveredSince: t.addingTimeInterval(-86400),
+      truncatedBefore: t.addingTimeInterval(-3600))
+    let entries = await log.entries(cluster: a)
+    #expect(!entries.contains { $0.kind == .historyTruncated || $0.kind == .historyGap })
+  }
+
+  /// Älterer Agent ohne die neuen Felder: unverändert `recordingSince` allein.
+  @Test func oldAgentWithoutCoverageKeepsTodaysBehaviour() async throws {
+    let log = makeLog()
+    let t = clock.now
+    try await log.merge(agent: [], clusterID: a, recordingSince: t.addingTimeInterval(-3600))
+    clock.advance(2 * 3600)
+    let restart = t.addingTimeInterval(3600)
+    try await log.merge(agent: [], clusterID: a, recordingSince: restart)
+    #expect((await log.entries(cluster: a)).filter { $0.kind == .historyGap }.map(\.time) == [restart])
+  }
+
   /// Replikas mit verschiedenem Beginn, beide vor dem letzten Abruf: keine Lücke.
   @Test func alternatingReplicasStartedBeforeTheLastFetchMakeNoGap() async throws {
     let log = makeLog()
