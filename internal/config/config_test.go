@@ -198,7 +198,8 @@ func TestConfigPushNeedsBothOrNeither(t *testing.T) {
 // Verhalten: Der Relay wird nur über HTTPS erreicht; http:// und Unsinn
 // verhindern den Start.
 func TestConfigRelayURLMustBeHTTPS(t *testing.T) {
-	for _, u := range []string{"http://relay.example.test", "relay.example.test", "ftp://x", "https://"} {
+	for _, u := range []string{"http://relay.example.test", "relay.example.test", "ftp://x", "https://",
+		"https://user:pw@relay.example.test", "https://relay.example.test/?q=1", "https://relay.example.test/#frag"} {
 		t.Run(u, func(t *testing.T) {
 			clearEnv(t)
 			withArgs(t, "--push-key-file", "/k", "--relay-url", u)

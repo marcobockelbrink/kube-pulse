@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/labels"
@@ -172,6 +173,8 @@ func validate(cfg Config) error {
 	if cfg.RelayURL != "" {
 		if u, err := url.Parse(cfg.RelayURL); err != nil || u.Scheme != "https" || u.Host == "" {
 			return fmt.Errorf("relay-url must be an https:// URL")
+		} else if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(cfg.RelayURL, "#") {
+			return fmt.Errorf("relay-url must be an https:// URL without credentials, query or fragment")
 		}
 	}
 	return nil

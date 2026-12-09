@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -39,6 +40,7 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 )
 
 func TestPulseLoopStoresPulse(t *testing.T) {
@@ -494,4 +496,98 @@ func TestCallTimeoutFollowsPulseInterval(t *testing.T) {
 	if got := a.callTimeout(); got != time.Second {
 		t.Errorf("override: callTimeout = %v, want 1s", got)
 	}
+}
+
+// Verhalten: Ohne Push-Konfiguration gibt es keinen Reporter, keinen
+// HTTP-Client für den Relay und keine ausgehende Verbindung.
+func TestAgentWithoutPushHasNoReporter(t *testing.T) {
+	addr := freeAddr(t)
+	a, sec := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: addr})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	client, callCtx := sec.client(t, addr)
+	if !waitFor(3*time.Second, func() bool { _, err := client.GetPulse(callCtx, &kubepulsev1.GetPulseRequest{}); return err == nil }) {
+		t.Fatal("agent does not serve")
+	}
+	cancel()
+	<-done
+	if a.reporter != nil || a.relayClient != nil {
+		t.Fatal("push is off: no reporter and no relay client may exist")
+	}
+}
+
+// Verhalten: Ein ungültiger Push-Schlüssel verhindert den Start; der Schlüssel
+// steht nicht in der Fehlermeldung.
+func TestAgentRefusesInvalidPushKey(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "push_key")
+	if err := os.WriteFile(keyFile, []byte("not-a-key-SECRETCONTENT"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: time.Second, GRPCAddr: "127.0.0.1:0",
+		PushKeyFile: keyFile, RelayURL: "https://relay.example.test"})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := a.Run(ctx)
+	if err == nil {
+		t.Fatal("expected Run to refuse an invalid push key")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("Run must refuse right away")
+	}
+	if strings.Contains(err.Error(), "SECRETCONTENT") {
+		t.Fatalf("error leaks key content: %v", err)
+	}
+}
+
+// Verhalten: Mit Push meldet der Agent den Status mit gültiger Unterschrift
+// an den Relay.
+func TestAgentReportsStatusToRelay(t *testing.T) {
+	hexKey := strings.Repeat("0f", 32)
+	keyFile := filepath.Join(t.TempDir(), "push_key")
+	if err := os.WriteFile(keyFile, []byte(hexKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pk, err := pushproto.ParsePushKey(hexKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := pushproto.Derive(pk)
+	id := pushproto.ClusterID(keys.Report, keys.Subscribe)
+
+	type seen struct {
+		path, ts, sig string
+		body          []byte
+	}
+	reqs := make(chan seen, 4)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		reqs <- seen{r.URL.EscapedPath(), r.Header.Get(pushproto.HeaderTimestamp), r.Header.Get(pushproto.HeaderSignature), b}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	addr := freeAddr(t)
+	a, _ := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: addr,
+		PushKeyFile: keyFile, RelayURL: srv.URL})
+	a.relayClient = srv.Client()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+
+	select {
+	case s := <-reqs:
+		if s.path != "/v1/clusters/"+id+"/status" {
+			t.Fatalf("path = %s", s.path)
+		}
+		if err := pushproto.Verify(keys.Report[:], http.MethodPost, s.path, s.ts, s.sig, s.body, time.Now()); err != nil {
+			t.Fatalf("signature: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent did not report to the relay")
+	}
+	cancel()
+	<-done
 }

@@ -1,0 +1,343 @@
+// Package push reports status changes of the cluster to the push relay.
+//
+// The reporter never holds up the pulse: Observe only stores the newest pulse
+// and wakes the reporter goroutine. Failures back off (doubling) and, once the
+// relay is back, only the newest state is sent.
+package push
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
+)
+
+const (
+	// DefaultHeartbeat is how often the unchanged status is repeated.
+	DefaultHeartbeat = 15 * time.Minute
+	// DefaultMinBackoff and DefaultMaxBackoff bound the wait after a failure.
+	DefaultMinBackoff = 5 * time.Second
+	DefaultMaxBackoff = 5 * time.Minute
+
+	requestTimeout = 10 * time.Second
+	maxResponse    = 4 << 10 // response bytes read at most
+	maxNames       = 3
+)
+
+// ReporterConfig configures a Reporter. Zero durations take the defaults.
+type ReporterConfig struct {
+	RelayURL  string
+	ClusterID string
+	Keys      pushproto.Keys
+	Replica   string
+	// Client is copied; the copy gets a 10 s timeout (if none) and never
+	// follows redirects. nil = a client with the system roots.
+	Client *http.Client
+	Now    func() time.Time
+
+	Heartbeat, MinBackoff, MaxBackoff time.Duration
+	Log                               *slog.Logger
+}
+
+// Reporter sends status reports to the relay.
+type Reporter struct {
+	cfg    ReporterConfig
+	client *http.Client
+
+	mu     sync.Mutex
+	latest *pulse.Pulse
+	wake   chan struct{}
+
+	failing bool // only touched by Run
+}
+
+// Replica is the replica id of a pod: hex of the first 8 bytes of SHA-256(podName).
+func Replica(podName string) string {
+	sum := sha256.Sum256([]byte(podName))
+	return hex.EncodeToString(sum[:8])
+}
+
+// NewReporter creates a Reporter. It opens no connection until Run sends.
+func NewReporter(cfg ReporterConfig) *Reporter {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Heartbeat <= 0 {
+		cfg.Heartbeat = DefaultHeartbeat
+	}
+	if cfg.MinBackoff <= 0 {
+		cfg.MinBackoff = DefaultMinBackoff
+	}
+	if cfg.MaxBackoff < cfg.MinBackoff {
+		cfg.MaxBackoff = max(DefaultMaxBackoff, cfg.MinBackoff)
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	var c http.Client
+	if cfg.Client != nil {
+		c = *cfg.Client
+	} else {
+		c.Transport = http.DefaultTransport.(*http.Transport).Clone()
+	}
+	if c.Timeout == 0 {
+		c.Timeout = requestTimeout
+	}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Reporter{cfg: cfg, client: &c, wake: make(chan struct{}, 1)}
+}
+
+// Observe hands over the newest pulse. It never blocks; the newest wins.
+func (r *Reporter) Observe(p pulse.Pulse) {
+	r.mu.Lock()
+	r.latest = &p
+	r.mu.Unlock()
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (r *Reporter) newest() *pulse.Pulse {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.latest
+}
+
+func statusString(s pulse.Status) string {
+	switch s {
+	case pulse.StatusGreen:
+		return "green"
+	case pulse.StatusYellow:
+		return "yellow"
+	case pulse.StatusRed:
+		return "red"
+	}
+	return ""
+}
+
+// Run reports until ctx is cancelled.
+func (r *Reporter) Run(ctx context.Context) {
+	hb := time.NewTimer(r.cfg.Heartbeat)
+	defer hb.Stop()
+	var retry *time.Timer
+	var retryC <-chan time.Time
+	defer func() {
+		if retry != nil {
+			retry.Stop()
+		}
+	}()
+
+	var sent string // last status the relay acknowledged
+	dirty := false  // newest state still has to be sent
+	backoff := r.cfg.MinBackoff
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.wake:
+			if p := r.newest(); p != nil {
+				dirty = statusString(p.Status) != "" && statusString(p.Status) != sent
+			}
+		case <-hb.C:
+			if p := r.newest(); p != nil && statusString(p.Status) != "" {
+				dirty = true
+			}
+			hb.Reset(r.cfg.Heartbeat)
+		case <-retryC:
+			retryC = nil
+		}
+		if !dirty || retryC != nil {
+			continue
+		}
+		p := r.newest()
+		if p == nil {
+			dirty = false
+			continue
+		}
+		status := statusString(p.Status)
+		if err := r.send(ctx, *p, status); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			r.noteFailure(err)
+			if retry == nil {
+				retry = time.NewTimer(backoff)
+			} else {
+				retry.Reset(backoff)
+			}
+			retryC = retry.C
+			backoff = min(backoff*2, r.cfg.MaxBackoff)
+			continue
+		}
+		r.noteSuccess()
+		sent, dirty, backoff = status, false, r.cfg.MinBackoff
+		if !hb.Stop() {
+			select {
+			case <-hb.C:
+			default:
+			}
+		}
+		hb.Reset(r.cfg.Heartbeat)
+		// a newer, different state may have arrived meanwhile
+		if n := r.newest(); n != nil && statusString(n.Status) != "" && statusString(n.Status) != sent {
+			dirty = true
+			select {
+			case r.wake <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// httpError is a non-2xx answer of the relay.
+type httpError struct {
+	code           int
+	unknownCluster bool // 404 with {"error":"unknown_cluster"}
+}
+
+func (e httpError) Error() string { return "relay answered " + strconv.Itoa(e.code) }
+
+func (r *Reporter) shortID() string {
+	if len(r.cfg.ClusterID) > 8 {
+		return r.cfg.ClusterID[:8]
+	}
+	return r.cfg.ClusterID
+}
+
+func (r *Reporter) noteFailure(err error) {
+	if r.failing {
+		return
+	}
+	r.failing = true
+	attrs := []any{slog.String("cluster_id", r.shortID())}
+	var he httpError
+	if errors.As(err, &he) {
+		attrs = append(attrs, slog.Int("status_code", he.code))
+	} else {
+		attrs = append(attrs, slog.String("error_class", errorClass(err)))
+	}
+	r.cfg.Log.Warn("push relay not reachable, reports are retried", attrs...)
+}
+
+func (r *Reporter) noteSuccess() {
+	if !r.failing {
+		return
+	}
+	r.failing = false
+	r.cfg.Log.Info("push relay reachable again", slog.String("cluster_id", r.shortID()))
+}
+
+// errorClass names a transport error without URL or other request data.
+func errorClass(err error) string {
+	var ne net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.As(err, &ne) && ne.Timeout():
+		return "timeout"
+	case errors.As(err, &ne):
+		return "network"
+	}
+	return "request"
+}
+
+func details(p pulse.Pulse) pushproto.Details {
+	d := pushproto.Details{NodesNotReady: len(p.NotReadyNodes), PodsCrashing: max(p.PodsCrashing, len(p.CrashingPods))}
+	if p.NodesTotal > p.NodesReady {
+		d.NodesNotReady = max(d.NodesNotReady, p.NodesTotal-p.NodesReady)
+	}
+	for _, n := range p.NotReadyNodes {
+		d.Names = append(d.Names, n.Name)
+	}
+	for _, c := range p.CrashingPods {
+		d.Names = append(d.Names, c.Namespace+"/"+c.Name)
+	}
+	if len(d.Names) > maxNames {
+		d.Names = d.Names[:maxNames]
+	}
+	return d
+}
+
+// send reports one state; on 404 unknown_cluster it repeats once with keys.
+func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string) error {
+	rep := pushproto.StatusReport{
+		Replica: r.cfg.Replica,
+		Status:  status,
+		Time:    r.cfg.Now().UTC().Format(time.RFC3339),
+	}
+	if p.Status != pulse.StatusGreen {
+		sealed, err := pushproto.SealDetails(r.cfg.Keys.Detail, r.cfg.ClusterID, details(p))
+		if err != nil {
+			return fmt.Errorf("seal details: %w", err)
+		}
+		rep.Details = sealed
+	}
+	err := r.post(ctx, rep)
+	var he httpError
+	if errors.As(err, &he) && he.code == http.StatusNotFound && he.unknownCluster {
+		rep.Keys = &pushproto.ReportKeys{
+			Report:    base64.StdEncoding.EncodeToString(r.cfg.Keys.Report[:]),
+			Subscribe: base64.StdEncoding.EncodeToString(r.cfg.Keys.Subscribe[:]),
+		}
+		err = r.post(ctx, rep)
+	}
+	return err
+}
+
+func (r *Reporter) post(ctx context.Context, rep pushproto.StatusReport) error {
+	body, err := json.Marshal(rep)
+	if err != nil {
+		return err
+	}
+	u, err := url.JoinPath(r.cfg.RelayURL, "v1", "clusters", r.cfg.ClusterID, "status")
+	if err != nil {
+		return fmt.Errorf("relay url: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("relay request: %w", err)
+	}
+	ts := r.cfg.Now().Unix()
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(pushproto.HeaderTimestamp, strconv.FormatInt(ts, 10))
+	req.Header.Set(pushproto.HeaderSignature, pushproto.Sign(r.cfg.Keys.Report[:], http.MethodPost, req.URL.EscapedPath(), ts, body))
+	resp, err := r.client.Do(req)
+	if err != nil {
+		// url.Error embeds the URL; keep only its cause.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	he := httpError{code: resp.StatusCode}
+	if resp.StatusCode == http.StatusNotFound {
+		var e struct {
+			Error string `json:"error"`
+		}
+		he.unknownCluster = json.Unmarshal(b, &e) == nil && e.Error == "unknown_cluster"
+	}
+	return he
+}
