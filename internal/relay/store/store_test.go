@@ -321,3 +321,36 @@ PRAGMA user_version = 1;`); err != nil {
 		t.Fatalf("feedback = %+v, %v", list, err)
 	}
 }
+
+func TestSetLastNotifiedKeepsLastPushAt(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", now), 10); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"d1", "d2"} {
+		if err := s.PutSubscription(ctx, newSub("a", d, "tok-"+d), 50); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkNotified(ctx, "a", "d1", "red", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLastNotified(ctx, "a", "d1", "yellow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLastNotified(ctx, "a", "d2", "red"); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := s.ListSubscriptions(ctx, "a")
+	if err != nil || len(subs) != 2 {
+		t.Fatalf("subs = %+v, %v", subs, err)
+	}
+	if subs[0].LastNotified != "yellow" || !subs[0].LastPushAt.Equal(now) {
+		t.Fatalf("d1 = %+v, want yellow with last push kept", subs[0])
+	}
+	if subs[1].LastNotified != "red" || !subs[1].LastPushAt.IsZero() {
+		t.Fatalf("d2 = %+v, want red without a push time", subs[1])
+	}
+}

@@ -447,6 +447,15 @@ func (s *Store) MarkNotified(ctx context.Context, clusterID, deviceID, status st
 	return err
 }
 
+// SetLastNotified merkt den Status, ohne dass ein Push ging (Gerät hat den
+// Schalter aus). last_push_at bleibt, damit keine Sperrzeit beginnt.
+func (s *Store) SetLastNotified(ctx context.Context, clusterID, deviceID, status string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE subscription SET last_notified = ? WHERE cluster_id = ? AND device_id = ?`,
+		status, clusterID, deviceID)
+	return err
+}
+
 // DeleteByToken entfernt alle Anmeldungen mit diesem Token (jeder Cluster).
 func (s *Store) DeleteByToken(ctx context.Context, token string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM subscription WHERE token = ?`, token)
