@@ -292,6 +292,24 @@ So entsteht er:
   gespeicherten (mit 2 min Überlappung). Ziehen zum Aktualisieren holt den
   ganzen Verlauf.
 
+## Feedback
+
+Einstellungen → „Feedback senden“: Text (Pflicht, höchstens 4000 Zeichen), E-Mail für
+Rückfragen (freiwillig) und bis zu 3 Bilder aus der Fotomediathek (`PhotosPicker`, keine
+Fotofreigabe nötig). Die App verkleinert jedes Bild auf höchstens 2000 px Kantenlänge und
+speichert es neu als JPEG ohne Metadaten (`Support/FeedbackImages.swift`). Mitgeschickt werden
+App- und iOS-Version und eine zufällige Installations-ID (nur für die Rate-Grenze), keine
+Clusterdaten.
+
+Ziel ist der Relay-Server unter `https://api.kube-puls.bockelbrink.net`
+(`RelayLinks.base`, Server: [relay.md](relay.md)). Die App spricht ihn nur beim Absenden an.
+Ohne Internet erscheint „Ohne Internet nicht möglich – schreib an app@bockelbrink.net“; Text,
+E-Mail und Bilder bleiben erhalten. Vorschau im Simulator: `-KPDemo green -KPDemoSettings feedback`.
+
+App Store Connect: Mit der ersten Version, die Feedback enthält, die Datenschutzangaben
+ergänzen – „Kontaktinformationen: E-Mail-Adresse (optional)“ und „Nutzerinhalte: Feedback,
+Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
+
 ## Bekannte Grenzen
 
 - Kein Widget, kein Push, keine Aktualisierung im Hintergrund (eigene Schritte danach).
@@ -575,6 +593,24 @@ How it is built:
 - Fetched while connected, at most once per minute and only in the foreground;
   after the first fetch only changes since the newest stored one (2 min overlap).
   Pull to refresh fetches the full history.
+
+### Feedback
+
+Settings → "Send feedback": text (required, at most 4000 characters), an email for follow-up
+questions (optional) and up to 3 images from the photo library (`PhotosPicker`, no photo
+permission needed). The app shrinks each image to at most 2000 px on its longest side and
+re-encodes it as JPEG without metadata (`Support/FeedbackImages.swift`). It adds the app and
+iOS version and a random installation ID (only for the rate limit), no cluster data.
+
+The target is the relay server at `https://api.kube-puls.bockelbrink.net`
+(`RelayLinks.base`, server: [relay.md](relay.md#english)). The app only contacts it when
+sending. Without internet it shows "Not possible without internet – write to
+app@bockelbrink.net" and keeps text, email and images. Simulator preview:
+`-KPDemo green -KPDemoSettings feedback`.
+
+App Store Connect: with the first version that includes feedback, extend the privacy details –
+"Contact info: email address (optional)" and "User content: feedback, photos", not linked to
+identity, no tracking.
 
 ### Known limits
 

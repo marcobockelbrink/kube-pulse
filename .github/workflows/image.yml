@@ -1,6 +1,6 @@
 name: Image
 
-# Baut das Agent-Image; nur Pushes auf main und Versions-Tags veröffentlichen
+# Baut die Images (Agent und Relay); nur Pushes auf main und Versions-Tags veröffentlichen
 # es (GHCR), signiert per cosign keyless und mit SBOM-Attestation.
 # Läuft bewusst auf GitHub-Hosted-Runnern: Registry-Login und
 # Signatur-Identität sollen nicht auf dem gemeinsam genutzten Mac landen.
@@ -13,12 +13,19 @@ on:
 permissions:
   contents: read
 
-env:
-  IMAGE: ghcr.io/marcobockelbrink/kube-pulse
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: agent
+            target: ""
+            prefix: "kube-pulse:"
+          - name: relay
+            target: relay
+            prefix: "kube-pulse-relay:"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,16 +38,21 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
+          target: ${{ matrix.target }}
           load: true
-          tags: kube-pulse:test
+          tags: kube-pulse-${{ matrix.name }}:test
 
       - name: test image (nonroot, no shell, no start without config)
-        run: hack/test-image.sh kube-pulse:test
+        env:
+          IMG: kube-pulse-${{ matrix.name }}:test
+          PREFIX: ${{ matrix.prefix }}
+        run: hack/test-image.sh "$IMG" "$PREFIX"
 
       - name: build (all platforms)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           push: false
 
@@ -48,6 +60,16 @@ jobs:
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ""
+            image: ghcr.io/marcobockelbrink/kube-pulse
+          - target: relay
+            image: ghcr.io/marcobockelbrink/kube-pulse-relay
+    env:
+      IMAGE: ${{ matrix.image }}
     permissions:
       contents: read
       packages: write
@@ -80,6 +102,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
+          target: ${{ matrix.target }}
           push: true
           provenance: mode=max
           tags: ${{ steps.meta.outputs.tags }}

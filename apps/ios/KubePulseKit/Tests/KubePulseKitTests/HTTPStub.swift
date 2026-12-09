@@ -10,6 +10,8 @@ final class HTTPStub: Sendable {
     let url: URL
     let form: [String: String]
     var headers: [String: String] = [:]
+    /// Roher Körper der Anfrage (z. B. multipart).
+    var body = Data()
 
     func header(_ name: String) -> String? {
       headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
@@ -78,8 +80,11 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
       return
     }
     let body = Self.body(of: request)
+    // Nur URL-kodierte Körper als Formular lesen (multipart würde URLComponents sprengen).
+    let isMultipart = request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/") == true
     let req = HTTPStub.Request(
-      method: request.httpMethod ?? "GET", url: url, form: Self.form(body), headers: request.allHTTPHeaderFields ?? [:])
+      method: request.httpMethod ?? "GET", url: url, form: isMultipart ? [:] : Self.form(body), headers: request.allHTTPHeaderFields ?? [:],
+      body: body)
     let resp = stub.handle(req)
     // `client` wird genau einmal von dieser Queue aus bedient, nachdem
     // startLoading zurückgekehrt ist.

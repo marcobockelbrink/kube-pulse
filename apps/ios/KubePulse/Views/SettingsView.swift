@@ -6,6 +6,7 @@ struct SettingsView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var removing: ClusterRecord?
   @State private var path: [UUID] = []
+  @State private var showFeedback = false
 
   var body: some View {
     NavigationStack(path: $path) {
@@ -42,6 +43,15 @@ struct SettingsView: View {
           Text("settings.clustersFooter")
         }
         Section {
+          Button {
+            showFeedback = true
+          } label: {
+            Label("settings.feedback", systemImage: "bubble.left.and.text.bubble.right")
+          }
+        } header: {
+          Text("settings.help")
+        }
+        Section {
           Label("settings.readOnly", systemImage: "eye")
           Link(destination: SiteLinks.privacy()) { Label("settings.privacy", systemImage: "hand.raised") }
           Link(destination: SiteLinks.imprint()) { Label("settings.imprint", systemImage: "info.circle") }
@@ -66,6 +76,7 @@ struct SettingsView: View {
         }
       }
       .navigationDestination(for: UUID.self) { ClusterSettingsView(id: $0) }
+      .navigationDestination(isPresented: $showFeedback) { FeedbackView() }
       .navigationTitle("settings.title")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -75,9 +86,10 @@ struct SettingsView: View {
       }
       #if DEBUG
         .onAppear {
-          if let name = Demo.settings(arguments: ProcessInfo.processInfo.arguments),
-            let r = model.clusters.first(where: { $0.config.name == name })
-          {
+          let name = Demo.settings(arguments: ProcessInfo.processInfo.arguments)
+          if name == "feedback" {
+            showFeedback = true
+          } else if let name, let r = model.clusters.first(where: { $0.config.name == name }) {
             path = [r.id]
           }
         }

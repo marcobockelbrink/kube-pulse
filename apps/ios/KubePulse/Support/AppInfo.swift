@@ -23,12 +23,25 @@ enum SiteLinks {
   }
 }
 
+/// Adresse des Relay-Servers (Feedback). Die App spricht ihn nur an, wenn
+/// jemand Feedback absendet.
+enum RelayLinks {
+  static let base = URL(string: "https://api.kube-puls.bockelbrink.net")!
+}
+
 /// Versionszeile ganz unten im Einstellungsblatt.
 enum AppInfo {
   static func versionLine(info: [String: Any]?) -> String {
     let v = info?["CFBundleShortVersionString"] as? String ?? "?"
     let b = info?["CFBundleVersion"] as? String ?? "?"
     return "Kube Puls \(v) (Build \(b))"
+  }
+
+  /// Kurzform für Feedback, z. B. "1.2 (7)".
+  static func shortVersion(info: [String: Any]?) -> String {
+    let v = info?["CFBundleShortVersionString"] as? String ?? "?"
+    let b = info?["CFBundleVersion"] as? String ?? "?"
+    return "\(v) (\(b))"
   }
 }
 

@@ -41,9 +41,19 @@
     <p>Verantwortlich: Marco Bockelbrink, Hasenweg 7, 32051 Herford, Deutschland, E-Mail <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a> (siehe auch <a href="/impressum/">Impressum</a>).</p>
 
     <h2 id="app">Die App Kube Puls</h2>
-    <p>Kube Puls ist eine rein lesende Überwachungs-App für Kubernetes. Die App erhebt keine personenbezogenen Daten für den Entwickler und gibt keine Daten an Dritte weiter. Es gibt keine Werbung, kein Tracking und keine Analyse.</p>
-    <p>Die App verbindet sich ausschließlich mit Diensten, die du selbst einrichtest: deinem kube-pulse-Agenten im Cluster und deinem Anmeldedienst (OpenID Connect). Was diese Dienste speichern, bestimmt ihr Betreiber.</p>
+    <p>Kube Puls ist eine rein lesende Überwachungs-App für Kubernetes. Die App erhebt keine personenbezogenen Daten für den Entwickler – außer dem, was du selbst als Feedback schickst (siehe unten) – und gibt keine Daten an Dritte weiter. Es gibt keine Werbung, kein Tracking und keine Analyse.</p>
+    <p>Für die Überwachung verbindet sich die App ausschließlich mit Diensten, die du selbst einrichtest: deinem kube-pulse-Agenten im Cluster und deinem Anmeldedienst (OpenID Connect). Was diese Dienste speichern, bestimmt ihr Betreiber.</p>
     <p>Auf deinem iPhone speichert die App: die Liste deiner Cluster, den Verlauf der letzten 7 Tage, Anmelde-Tokens und Gerätezertifikate (im iOS-Schlüsselbund) und einen Geräteschlüssel (in der Secure Enclave, nicht exportierbar). Diese Daten verlassen dein Gerät nur in Richtung deines eigenen Clusters bzw. Anmeldedienstes. Entfernst du einen Cluster, löscht die App seine Daten sofort. Löschst du die App, entfernt iOS Cluster-Liste und Verlauf; Einträge im Schlüsselbund kann iOS behalten – die App löscht sie beim ersten Start nach einer Neuinstallation, bevor sie irgendetwas anderes tut.</p>
+    <h2 id="feedback">Feedback aus der App</h2>
+    <p>Unter Einstellungen → „Feedback senden“ kannst du eine Nachricht schicken. Das passiert nur, wenn du selbst auf „Senden“ tippst.</p>
+    <ul>
+      <li>Gespeichert werden: dein Text, deine E-Mail-Adresse (nur wenn du sie angibst), bis zu 3 Bilder, die App- und iOS-Version und der Zeitpunkt. Die App verkleinert Bilder vorher und entfernt Metadaten wie Ort und Gerät; der Server speichert sie noch einmal neu ab.</li>
+      <li>Nicht gespeichert werden: deine IP-Adresse und Daten deiner Cluster. Für die Begrenzung der Anzahl (5 Nachrichten je Installation und Tag) verwendet der Server eine zufällige ID dieser Installation und die IP-Adresse nur im Arbeitsspeicher.</li>
+      <li>Zweck: dir antworten und die App verbessern. Screenshots können Clusternamen oder Adressen zeigen – schicke nur, was du teilen möchtest.</li>
+      <li>Speicherort: ein Server von Marco Bockelbrink bei Hetzner in Deutschland. Kein Versand an Dritte.</li>
+      <li>Löschung: automatisch nach 12 Monaten, auf Anfrage an <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a> sofort.</li>
+      <li>Rechtsgrundlage: deine Einwilligung durch das Absenden (Art. 6 Abs. 1 lit. a DSGVO); du kannst sie jederzeit per E-Mail widerrufen.</li>
+    </ul>
     <p>Kontakt: <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a>, für Fragen und Fehler auch über GitHub, <a href="https://github.com/marcobockelbrink/kube-pulse">github.com/marcobockelbrink/kube-pulse</a> (Issues).</p>
     <p class="back"><a href="/">Zurück zur Startseite</a></p>
   </div>

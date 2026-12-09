@@ -1,0 +1,24 @@
+# Beispiel: Relay-Server mit Docker Compose hinter einem Reverse-Proxy (Caddy).
+# Platzhalter in <...> ersetzen. Das Datenverzeichnis muss es geben und es
+# muss UID/GID 65532 gehören (z. B. `install -d -m 0700 -o 65532 -g 65532 <data-dir>`).
+# Example: relay server with Docker Compose behind a reverse proxy (Caddy).
+# Replace placeholders in <...>. The data directory must exist and be owned
+# by UID/GID 65532.
+services:
+  relay:
+    image: ghcr.io/marcobockelbrink/kube-pulse-relay:<version>@sha256:<digest>
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # Nur von diesem Netz wird X-Forwarded-For geglaubt (das Netz des Proxys).
+      RELAY_TRUSTED_PROXIES: "<proxy-network-cidr>"
+    volumes:
+      - <data-dir>:/data
+    networks: [<proxy-network>]
+    # Kein ports:-Eintrag: erreichbar nur über den Proxy.
+
+networks:
+  <proxy-network>:
+    external: true
