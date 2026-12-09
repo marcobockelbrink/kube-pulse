@@ -73,6 +73,8 @@ networkPolicy:
   # Namespace default), z. B. ["10.0.0.10/32"]. Pflicht, wenn enabled.
   apiServerCIDRs: []
   apiServerPort: 6443
+  # Zielports von CoreDNS (nach der Service-Umsetzung); leer = [53]. Gardener: [53, 8053]
+  dnsPorts: [53]
   # Adressen der OIDC-Issuer (Discovery + JWKS)
   idpCIDRs: []
   idpPorts: [443]
