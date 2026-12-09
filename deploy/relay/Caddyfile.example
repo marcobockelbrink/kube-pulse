@@ -1,0 +1,14 @@
+# Beispiel-Site für Caddy (TLS übernimmt Caddy). <relay-host> und <container>
+# ersetzen. Nur die beiden öffentlichen Pfade werden durchgereicht.
+<relay-host> {
+	@api path /v1/feedback /healthz
+	handle @api {
+		request_body {
+			max_size 8MB
+		}
+		reverse_proxy <container>:8080
+	}
+	handle {
+		respond 404
+	}
+}

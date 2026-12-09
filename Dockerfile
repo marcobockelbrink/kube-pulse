@@ -14,6 +14,24 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X github.com/kubemobadmin/kube-pulse/internal/version.Version=${VERSION}" -o /out/kube-pulse-agent ./cmd/agent
 
+# Relay-Server (Feedback, später Push): eigenes Image, Ziel `relay`.
+#   docker build --target relay -t kube-pulse-relay .
+FROM build AS relay-build
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w -X github.com/kubemobadmin/kube-pulse/internal/version.Version=${VERSION}" -o /out/relay ./cmd/relay
+
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS relay
+LABEL org.opencontainers.image.source="https://github.com/marcobockelbrink/kube-pulse" \
+      org.opencontainers.image.description="kube-pulse relay: feedback (and later push) for the Kube Puls app" \
+      org.opencontainers.image.licenses="Apache-2.0"
+COPY --from=relay-build --chown=65532:65532 /out/relay /relay
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/relay"]
+CMD ["serve"]
+
+# Agent: letzte Stage, damit `docker build .` weiter das Agent-Image baut.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.source="https://github.com/marcobockelbrink/kube-pulse" \
       org.opencontainers.image.description="kube-pulse agent: read-only cluster pulse over mTLS gRPC" \

@@ -31,6 +31,7 @@ Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
 | **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Face-ID-Sperre | `apps/ios/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
 | **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
+| **Relay** (Go, optional) | Feedback aus der App, später Push; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
 
 Zusammenspiel, Datenflüsse und Schlüssel: [docs/architecture.md](docs/architecture.md).
 
@@ -102,6 +103,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 
 - [docs/architecture.md](docs/architecture.md): Architektur, Datenflüsse, Schlüssel, Grenzen
 - [docs/deploy.md](docs/deploy.md): Image, Secrets, Helm, NetworkPolicy, DPoP-Umstellung
+- [docs/relay.md](docs/relay.md): Relay-Server (Feedback), Betrieb und Grenzen
 - [docs/security-grpc.md](docs/security-grpc.md): Absicherung der gRPC-API im Betrieb
 - [docs/app-ios.md](docs/app-ios.md): iOS-App bauen, installieren, Sicherheitsmodell
 - [docs/security-and-runners.md](docs/security-and-runners.md): GitHub-Security, CI-Runner, SonarQube
@@ -145,6 +147,7 @@ Website: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/) ·
 | **iOS app "Kube Puls"** (Swift/SwiftUI) | traffic light for several clusters, history, Face ID lock | `apps/ios/` |
 | **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
 | **Helm chart** | installation in the cluster | `deploy/helm/kube-pulse/` |
+| **Relay** (Go, optional) | feedback from the app, later push; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
 
 How it fits together, data flows and keys: [docs/architecture.md](docs/architecture.md#english).
 
@@ -219,6 +222,7 @@ Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-gr
 
 - [docs/architecture.md](docs/architecture.md#english): architecture, data flows, keys, limits
 - [docs/deploy.md](docs/deploy.md): image, secrets, Helm, NetworkPolicy, DPoP rollout
+- [docs/relay.md](docs/relay.md#english): relay server (feedback), operation and limits
 - [docs/security-grpc.md](docs/security-grpc.md): operating the gRPC security
 - [docs/app-ios.md](docs/app-ios.md#english): build, install and security model of the iOS app
 - [docs/security-and-runners.md](docs/security-and-runners.md): GitHub security, CI runners, SonarQube

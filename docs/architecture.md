@@ -45,6 +45,7 @@ flowchart LR
 | **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Vertrag** | Protobuf ist die einzige Schnittstelle: `PulseService` und `EnrollService`. Jede App erzeugt ihren Client-Code daraus. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm-Chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole. Erzeugt keine Schlüssel. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
+| **Relay** (Go, optional) | Eigener kleiner Dienst außerhalb der Cluster: nimmt Feedback aus der App an (SQLite), später auch Push. Für Überwachung, Anmeldung und Verlauf nie nötig; ohne Internet läuft alles ohne ihn. | `cmd/relay/`, `internal/relay/`, [relay.md](relay.md) |
 
 Regeln, die Go und App gleich auslegen müssen, haben geteilte Testfälle statt geteilten
 Code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004](adr/004-native-apps.md)).
@@ -258,6 +259,7 @@ Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md); App: [app
 | **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Contract** | Protobuf is the only interface: `PulseService` and `EnrollService`. Each app generates its client code from it. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole. Never creates keys. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
+| **Relay** (Go, optional) | Small separate service outside the clusters: accepts feedback from the app (SQLite), later also push. Never needed for monitoring, sign-in or history; without internet everything works without it. | `cmd/relay/`, `internal/relay/`, [relay.md](relay.md#english) |
 
 Rules Go and the apps must interpret identically have shared test vectors instead of shared
 code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004](adr/004-native-apps.md)).
