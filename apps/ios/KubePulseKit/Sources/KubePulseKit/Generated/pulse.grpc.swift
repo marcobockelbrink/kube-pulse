@@ -59,11 +59,25 @@ public enum Kubepulse_V1_PulseService: Sendable {
                 type: .unary
             )
         }
+        /// Namespace for "GetPushConfig" metadata.
+        public enum GetPushConfig: Sendable {
+            /// Request type for "GetPushConfig".
+            public typealias Input = Kubepulse_V1_GetPushConfigRequest
+            /// Response type for "GetPushConfig".
+            public typealias Output = Kubepulse_V1_PushConfig
+            /// Descriptor for "GetPushConfig".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "kubepulse.v1.PulseService"),
+                method: "GetPushConfig",
+                type: .unary
+            )
+        }
         /// Descriptors for all methods in the "kubepulse.v1.PulseService" service.
         public static let descriptors: [GRPCCore.MethodDescriptor] = [
             GetPulse.descriptor,
             WatchPulse.descriptor,
-            ListEvents.descriptor
+            ListEvents.descriptor,
+            GetPushConfig.descriptor
         ]
     }
 }
@@ -156,6 +170,31 @@ extension Kubepulse_V1_PulseService {
             deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_ListEventsResponse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ListEventsResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "GetPushConfig" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > GetPushConfig returns what an app needs to register for push
+        /// > notifications at the relay. FAILED_PRECONDITION if the agent has push
+        /// > switched off; UNIMPLEMENTED from agents older than 0.5.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_GetPushConfigRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_GetPushConfigRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_PushConfig` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func getPushConfig<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_GetPushConfigRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_GetPushConfigRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_PushConfig>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_PushConfig>) async throws -> Result
         ) async throws -> Result where Result: Sendable
     }
 
@@ -280,6 +319,42 @@ extension Kubepulse_V1_PulseService {
                 onResponse: handleResponse
             )
         }
+
+        /// Call the "GetPushConfig" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > GetPushConfig returns what an app needs to register for push
+        /// > notifications at the relay. FAILED_PRECONDITION if the agent has push
+        /// > switched off; UNIMPLEMENTED from agents older than 0.5.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_GetPushConfigRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_GetPushConfigRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_PushConfig` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func getPushConfig<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_GetPushConfigRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_GetPushConfigRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_PushConfig>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_PushConfig>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Kubepulse_V1_PulseService.Method.GetPushConfig.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
     }
 }
 
@@ -367,6 +442,37 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_ListEventsRequest>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_ListEventsResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "GetPushConfig" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > GetPushConfig returns what an app needs to register for push
+    /// > notifications at the relay. FAILED_PRECONDITION if the agent has push
+    /// > switched off; UNIMPLEMENTED from agents older than 0.5.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Kubepulse_V1_GetPushConfigRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func getPushConfig<Result>(
+        request: GRPCCore.ClientRequest<Kubepulse_V1_GetPushConfigRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_PushConfig>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.getPushConfig(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_GetPushConfigRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_PushConfig>(),
             options: options,
             onResponse: handleResponse
         )
@@ -468,6 +574,41 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
             metadata: metadata
         )
         return try await self.listEvents(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "GetPushConfig" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > GetPushConfig returns what an app needs to register for push
+    /// > notifications at the relay. FAILED_PRECONDITION if the agent has push
+    /// > switched off; UNIMPLEMENTED from agents older than 0.5.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func getPushConfig<Result>(
+        _ message: Kubepulse_V1_GetPushConfigRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_PushConfig>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Kubepulse_V1_GetPushConfigRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.getPushConfig(
             request: request,
             options: options,
             onResponse: handleResponse

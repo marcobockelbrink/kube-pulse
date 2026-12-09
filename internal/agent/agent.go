@@ -162,7 +162,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}()
 	}
 	go func() {
-		srv := server.New(a.store, a.cfg.PulseInterval)
+		srv := server.New(a.store, a.cfg.PulseInterval, nil)
 		if err := server.Serve(ctx, lis, srv, sec); err != nil {
 			a.logger.Error(a.tr.T("agent.grpc_stopped"), slog.Any("error", err))
 			serveErr <- err
