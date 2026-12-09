@@ -190,6 +190,8 @@ public actor EventLog {
     let marker = all.firstIndex { $0.clusterID == clusterID && $0.kind == .agentHistoryStart }
     let base = (coveredSince ?? recordingSince).flatMap { $0 <= latest && $0 >= oldest ? $0 : nil }
     let cut = truncatedBefore.flatMap { $0 <= latest ? $0 : nil }
+    // Beginn der Abdeckung: nie vor `truncatedBefore`, das der Agent verworfen hat.
+    let start = base.map { b in cut.map { max(b, $0) } ?? b }
     if let marker {
       let stored = all[marker].mergedAt
       let last = [stored, lastMerge[clusterID]].compactMap { $0 }.max()
@@ -199,13 +201,13 @@ public actor EventLog {
       } else if let last, let cut, cut > last.addingTimeInterval(Self.replicaWindow) {
         all.append(LogEntry(id: UUID().uuidString, clusterID: clusterID, time: cut, kind: .historyTruncated))
         all[marker].time = cut
-      } else if let base, base < all[marker].time {
-        all[marker].time = base
+      } else if let start, start < all[marker].time {
+        all[marker].time = start
       }
-    } else if let base {
+    } else if let start {
       all.append(
         LogEntry(
-          id: Self.historyStartID, clusterID: clusterID, time: base, kind: .agentHistoryStart,
+          id: Self.historyStartID, clusterID: clusterID, time: start, kind: .agentHistoryStart,
           mergedAt: mergedAt))
     }
     lastMerge[clusterID] = mergedAt

@@ -386,6 +386,10 @@ private func event(
     #expect(entries.filter { $0.kind == .agentHistoryStart }.map(\.time) == [restart])
   }
 
+  private func markers(_ log: EventLog) async -> [Date] {
+    await log.entries(cluster: a).filter { $0.kind == .agentHistoryStart }.map(\.time)
+  }
+
   /// Eine Replika startet neu, eine Schwester deckt den Zeitraum ab (`coveredSince`
   /// weit vor dem letzten Abruf): keine Lücke.
   @Test func replicaRestartCoveredBySiblingIsNoGap() async throws {
@@ -396,6 +400,7 @@ private func event(
     try await log.merge(
       agent: [], clusterID: a, recordingSince: t.addingTimeInterval(3600), coveredSince: t.addingTimeInterval(-86400))
     #expect(!(await log.entries(cluster: a)).contains { $0.kind == .historyGap })
+    #expect(await markers(log) == [t.addingTimeInterval(-86400)])
   }
 
   /// Alle Replikas neu gestartet: `coveredSince` liegt nach dem letzten Abruf.
@@ -409,6 +414,7 @@ private func event(
     let entries = await log.entries(cluster: a)
     #expect(entries.filter { $0.kind == .historyGap }.map(\.time) == [restart])
     #expect(!entries.contains { $0.kind == .historyTruncated })
+    #expect(await markers(log) == [restart])
   }
 
   /// Der Agent hat Einträge verworfen (Obergrenze), aber durchgehend aufgezeichnet:
@@ -424,6 +430,33 @@ private func event(
     let entries = await log.entries(cluster: a)
     #expect(entries.filter { $0.kind == .historyTruncated }.map(\.time) == [cut])
     #expect(!entries.contains { $0.kind == .historyGap })
+    #expect(await markers(log) == [cut])
+  }
+
+  /// Nach dem Verwerfen bleibt die Marke bei `truncatedBefore`; ein weiterer
+  /// Abruf mit denselben Marken zieht sie nicht auf `coveredSince` zurück.
+  @Test func secondMergeAfterTruncationKeepsTheMarkerAtTheCut() async throws {
+    let log = makeLog()
+    let t = clock.now
+    try await log.merge(agent: [], clusterID: a, recordingSince: t.addingTimeInterval(-3600))
+    clock.advance(2 * 3600)
+    let cut = t.addingTimeInterval(3600)
+    let covered = t.addingTimeInterval(-86400)
+    try await log.merge(agent: [], clusterID: a, recordingSince: cut, coveredSince: covered, truncatedBefore: cut)
+    clock.advance(60)
+    try await log.merge(agent: [], clusterID: a, recordingSince: cut, coveredSince: covered, truncatedBefore: cut)
+    #expect(await markers(log) == [cut])
+    #expect((await log.entries(cluster: a)).filter { $0.kind == .historyTruncated }.count == 1)
+  }
+
+  /// Erste Marke eines gekürzten Verlaufs beginnt bei `truncatedBefore`.
+  @Test func firstMarkerNeverClaimsASpanBeforeTheCut() async throws {
+    let log = makeLog()
+    let t = clock.now
+    let cut = t.addingTimeInterval(-3600)
+    try await log.merge(
+      agent: [], clusterID: a, recordingSince: nil, coveredSince: t.addingTimeInterval(-86400), truncatedBefore: cut)
+    #expect(await markers(log) == [cut])
   }
 
   /// Verwerfen vor dem letzten Abruf: dort war nichts, was wir nicht schon haben.
