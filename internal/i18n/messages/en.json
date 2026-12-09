@@ -3,6 +3,7 @@
   "agent.connected": "connected to kubernetes API",
   "agent.pulse_collected": "pulse collected",
   "agent.pulse_failed": "pulse collection failed, will retry next tick",
+  "agent.peers_failed": "sibling replica lookup failed, history coverage falls back to this replica",
   "agent.client_missing": "cannot build kubernetes client, skipping tick",
   "agent.grpc_stopped": "gRPC server stopped",
   "agent.shutdown": "shutdown signal received, stopping agent"

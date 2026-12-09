@@ -3,6 +3,7 @@
   "agent.connected": "Verbindung zur Kubernetes-API hergestellt",
   "agent.pulse_collected": "Puls gesammelt",
   "agent.pulse_failed": "Puls-Sammlung fehlgeschlagen, nächster Tick versucht erneut",
+  "agent.peers_failed": "Abfrage der Geschwister-Replikas fehlgeschlagen, Verlaufsabdeckung gilt nur für diese Replika",
   "agent.client_missing": "Kubernetes-Client nicht erzeugbar, Tick wird übersprungen",
   "agent.grpc_stopped": "gRPC-Server gestoppt",
   "agent.shutdown": "Shutdown-Signal empfangen, Agent wird gestoppt"

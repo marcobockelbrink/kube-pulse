@@ -1,15 +1,19 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -312,4 +316,103 @@ func TestAgentEnrollEndToEnd(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func peerPod(name, ns string, labels map[string]string, started time.Time) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels},
+		Status: corev1.PodStatus{
+			Phase:      corev1.PodRunning,
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			ContainerStatuses: []corev1.ContainerStatus{{
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(started)}},
+			}},
+		},
+	}
+}
+
+func peerAgent(t *testing.T, cs *fake.Clientset, cfg config.Config, logs *bytes.Buffer) *Agent {
+	t.Helper()
+	tr, err := i18n.New("en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{cfg: cfg, logger: slog.New(slog.NewTextHandler(logs, nil)), tr: tr, store: &pulse.Store{}}
+	a.setClientset(cs)
+	return a
+}
+
+func isPeerList(act k8stesting.Action) bool {
+	la, ok := act.(k8stesting.ListAction)
+	return ok && !la.GetListRestrictions().Labels.Empty()
+}
+
+// Verhalten: Die Abdeckung reicht bis zum Start des ältesten bereiten
+// Geschwister-Pods im eigenen Namespace; fremde Namespaces zählen nicht.
+func TestCollectSetsPeersSinceFromOwnPods(t *testing.T) {
+	lbl := map[string]string{"app": "kp"}
+	now := time.Now()
+	cs := fake.NewSimpleClientset(
+		peerPod("kp-a", "kp", lbl, now.Add(-1*time.Hour)),
+		peerPod("kp-b", "kp", lbl, now.Add(-2*time.Hour)),
+		peerPod("other", "elsewhere", lbl, now.Add(-5*time.Hour)),
+	)
+	a := peerAgent(t, cs, config.Config{PodNamespace: "kp", PeerSelector: "app=kp"}, &bytes.Buffer{})
+	a.collect(context.Background())
+	got := a.store.History(time.Time{}).CoveredSince
+	if want := now.Add(-2 * time.Hour); !got.Equal(want) {
+		t.Errorf("CoveredSince = %v, want %v", got, want)
+	}
+}
+
+// Verhalten: Schlägt die Geschwister-Abfrage fehl, gilt der eigene Start,
+// der Puls wird trotzdem gespeichert und nur der Übergang wird gewarnt.
+func TestCollectPeerListErrorKeepsOwnStart(t *testing.T) {
+	lbl := map[string]string{"app": "kp"}
+	cs := fake.NewSimpleClientset(peerPod("kp-a", "kp", lbl, time.Now().Add(-time.Hour)))
+	cs.PrependReactor("list", "pods", func(act k8stesting.Action) (bool, runtime.Object, error) {
+		if isPeerList(act) {
+			return true, nil, errors.New("boom")
+		}
+		return false, nil, nil
+	})
+	var logs bytes.Buffer
+	a := peerAgent(t, cs, config.Config{PodNamespace: "kp", PeerSelector: "app=kp"}, &logs)
+	a.collect(context.Background())
+	a.collect(context.Background())
+	a.collect(context.Background())
+	if _, ok := a.store.Get(); !ok {
+		t.Fatal("pulse not stored")
+	}
+	h := a.store.History(time.Time{})
+	if !h.CoveredSince.Equal(h.RecordingSince) || h.CoveredSince.IsZero() {
+		t.Errorf("CoveredSince = %v, want own start %v", h.CoveredSince, h.RecordingSince)
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
+		t.Errorf("want 1 warning for 3 failing pulses, got %d:\n%s", n, logs.String())
+	}
+}
+
+// Verhalten: Ohne Namespace oder Selector fragt der Agent keine Geschwister ab.
+func TestCollectWithoutNamespaceSkipsPeers(t *testing.T) {
+	for name, cfg := range map[string]config.Config{
+		"no namespace": {PeerSelector: "app=kp"},
+		"no selector":  {PodNamespace: "kp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cs := fake.NewSimpleClientset(peerPod("kp-a", "kp", map[string]string{"app": "kp"}, time.Now()))
+			peerCalls := 0
+			cs.PrependReactor("list", "pods", func(act k8stesting.Action) (bool, runtime.Object, error) {
+				if isPeerList(act) {
+					peerCalls++
+				}
+				return false, nil, nil
+			})
+			a := peerAgent(t, cs, cfg, &bytes.Buffer{})
+			a.collect(context.Background())
+			if peerCalls != 0 {
+				t.Errorf("got %d peer list calls, want 0", peerCalls)
+			}
+		})
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
@@ -36,6 +37,8 @@ type Agent struct {
 	cs kubernetes.Interface // nil until the first successful connect
 
 	oidcClient *http.Client // HTTP client for OIDC discovery/JWKS (nil = default)
+
+	peersFailing bool // last sibling lookup failed; only touched by collect
 }
 
 // clientset returns the current Kubernetes client (nil while disconnected).
@@ -223,6 +226,7 @@ func (a *Agent) collect(ctx context.Context) {
 		return
 	}
 	a.store.Set(p)
+	a.updatePeers(ctx)
 	a.logger.Info(a.tr.T("agent.pulse_collected"),
 		slog.Int("pods_total", p.PodsTotal),
 		slog.Int("pods_running", p.PodsRunning),
@@ -233,6 +237,28 @@ func (a *Agent) collect(ctx context.Context) {
 		slog.Int("nodes_total", p.NodesTotal),
 		slog.Int("nodes_ready", p.NodesReady),
 	)
+}
+
+// updatePeers tells the store since when the ready sibling replicas have been
+// running, so the history can report how far back the replicas together
+// reach. Without namespace or selector it does nothing; on error the store
+// falls back to this replica's own start. Only the switch from ok to failing
+// is logged.
+func (a *Agent) updatePeers(ctx context.Context) {
+	if a.cfg.PodNamespace == "" || a.cfg.PeerSelector == "" {
+		return
+	}
+	list, err := a.clientset().CoreV1().Pods(a.cfg.PodNamespace).List(ctx, metav1.ListOptions{LabelSelector: a.cfg.PeerSelector})
+	if err != nil {
+		a.store.SetPeersSince(time.Time{})
+		if !a.peersFailing {
+			a.logger.Warn(a.tr.T("agent.peers_failed"), slog.Any("error", err))
+		}
+		a.peersFailing = true
+		return
+	}
+	a.peersFailing = false
+	a.store.SetPeersSince(pulse.PeersSince(list.Items))
 }
 
 func newLogger(level string) *slog.Logger {

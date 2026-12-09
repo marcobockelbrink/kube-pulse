@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 // Config holds the runtime configuration of the kube-pulse agent.
@@ -41,6 +43,13 @@ type Config struct {
 	// OIDCCA is an optional PEM bundle to trust for the OIDC issuers (dev);
 	// empty = system CAs.
 	OIDCCA string
+
+	// PodNamespace is the namespace of this pod (env POD_NAMESPACE, from the
+	// downward API); empty disables the sibling lookup.
+	PodNamespace string
+	// PeerSelector is the label selector of the sibling replicas in
+	// PodNamespace; empty disables the sibling lookup.
+	PeerSelector string
 }
 
 // Load parses flags and environment variables into a Config.
@@ -77,6 +86,7 @@ func parseFlags(args []string) (Config, error) {
 	fs.IntVar(&cfg.EnrollRatePerIP, "enroll-rate-per-ip", 30, "enrollment calls per source IP and minute")
 	fs.StringVar(&cfg.OIDCCA, "oidc-ca", "", "PEM bundle trusted for OIDC issuers (empty = system CAs)")
 	fs.StringVar(&cfg.OIDCConfig, "oidc-config", "/etc/kube-pulse/oidc/issuers.yaml", "YAML file with the trusted OIDC issuers")
+	fs.StringVar(&cfg.PeerSelector, "peer-selector", "", "label selector of the sibling replicas in the pod namespace (empty = no sibling lookup)")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -98,6 +108,8 @@ func applyEnv(cfg *Config) error {
 		"KUBE_PULSE_ENROLL_CA_CERT": &cfg.EnrollCACert,
 		"KUBE_PULSE_ENROLL_CA_KEY":  &cfg.EnrollCAKey,
 		"KUBE_PULSE_OIDC_CA":        &cfg.OIDCCA,
+		"KUBE_PULSE_PEER_SELECTOR":  &cfg.PeerSelector,
+		"POD_NAMESPACE":             &cfg.PodNamespace,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v
@@ -139,6 +151,9 @@ func validate(cfg Config) error {
 	}
 	if cfg.PulseInterval <= 0 {
 		return fmt.Errorf("pulse interval must be positive, got %s", cfg.PulseInterval)
+	}
+	if _, err := labels.Parse(cfg.PeerSelector); err != nil {
+		return fmt.Errorf("peer-selector: %w", err)
 	}
 	return nil
 }
