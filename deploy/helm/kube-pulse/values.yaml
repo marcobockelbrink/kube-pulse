@@ -43,6 +43,16 @@ oidcCA:
 #     dpop: required
 issuers: []
 
+# Push-Meldungen an das Relay (Status-Wechsel). Standard aus: ohne Push baut
+# der Agent keine ausgehende Verbindung ins Internet auf (air-gapped tauglich).
+# Gesendet werden Cluster-ID, Status und verschlüsselte Details.
+push:
+  enabled: false
+  # Secret mit Key push_key (64 Hex-Zeichen), vom Betreiber angelegt. Pflicht, wenn enabled:
+  #   kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
+  secretName: ""
+  relayURL: https://api.kube-puls.bockelbrink.net
+
 logLevel: info
 pulseInterval: 30s
 lang: en
@@ -78,6 +88,10 @@ networkPolicy:
   # Adressen der OIDC-Issuer (Discovery + JWKS)
   idpCIDRs: []
   idpPorts: [443]
+  # Adressen des Push-Relays (dig +short <Host von push.relayURL>). Pflicht, wenn
+  # push.enabled; ohne Push wird keine Regel erzeugt.
+  relayCIDRs: []
+  relayPort: 443
   # Leer = eingehend von überall (Ports 9090/9443); sonst NetworkPolicyPeer-Liste
   ingressFrom: []
 

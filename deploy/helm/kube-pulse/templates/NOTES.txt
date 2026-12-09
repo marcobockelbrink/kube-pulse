@@ -7,5 +7,12 @@ Anmeldung:    {{ include "kube-pulse.fullname" . }}.{{ .Release.Namespace }}.svc
 Geräte-Anmeldung ist aus (enrollCA.secretName leer).
 {{- end }}
 
+{{- if .Values.push.enabled }}
+Push meldet Status-Wechsel an {{ .Values.push.relayURL }}.
+{{- else }}
+Push ist aus. Einschalten: push.enabled=true, push.secretName=kube-pulse-push und vorher
+kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
+{{- end }}
+
 Wer den Puls lesen darf, steuert RBAC: verb "get" auf "pulses" in der
 API-Gruppe "kubepulse.io" (Beispiel: deploy/examples/rbac.yaml).

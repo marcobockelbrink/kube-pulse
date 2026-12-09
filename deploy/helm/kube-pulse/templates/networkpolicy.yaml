@@ -3,8 +3,11 @@
 {{- if not $np.apiServerCIDRs -}}
 {{- fail "networkPolicy.apiServerCIDRs: set the Kubernetes API server addresses (kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes) or disable networkPolicy" -}}
 {{- end -}}
+{{- if and .Values.push.enabled (not $np.relayCIDRs) -}}
+{{- fail "networkPolicy.relayCIDRs: push is on, so the policy must allow the relay; resolve the host and set its addresses (dig +short api.kube-puls.bockelbrink.net), or disable networkPolicy" -}}
+{{- end -}}
 # Default deny: eingehend nur Puls (und Anmeldung), ausgehend nur DNS,
-# API-Server und die OIDC-Issuer. Wirkt nur mit einem CNI, das
+# API-Server, die OIDC-Issuer und (nur mit push.enabled) das Relay. Wirkt nur mit einem CNI, das
 # NetworkPolicy durchsetzt (z. B. Cilium, Calico; nicht Flannel).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -64,5 +67,15 @@ spec:
         - port: {{ . }}
           protocol: TCP
         {{- end }}
+    {{- end }}
+    {{- if .Values.push.enabled }}
+    - to:
+        {{- range $np.relayCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $np.relayPort }}
+          protocol: TCP
     {{- end }}
 {{- end }}
