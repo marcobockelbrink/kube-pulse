@@ -82,9 +82,10 @@ verschlüsselten Detail-Blob; den Text baut das Telefon.
   neutrale Nachricht (Cluster-ID, Status, Details), APNs und FCM bauen
   daraus ihre Nutzlast; ein Verteiler wählt nach `platform`.
 - Anmeldung nimmt `platform: "android"` an; FCM-Token-Prüfung:
-  Zeichen `[A-Za-z0-9_:-]`, Länge 100–4096. iOS-Prüfung bleibt.
-- FCM-Antworten `UNREGISTERED` (404) und `INVALID_ARGUMENT` beim Token
-  löschen die Anmeldung wie APNs 410/`BadDeviceToken`.
+  Zeichen `[A-Za-z0-9_:-]`, Länge 100–1024 (echte Tokens ~160–200; hält PUT-Bodies unter 4 KB). iOS-Prüfung bleibt.
+- Nur ausdrückliche FCM-Codes löschen die Anmeldung: `UNREGISTERED` (404) und
+  `INVALID_ARGUMENT` (400), wie APNs 410/`BadDeviceToken`. 404/400 ohne
+  FCM-Code und `SENDER_ID_MISMATCH` (falsches Projekt im Relay) löschen nie.
 - Einstellung `RELAY_FCM_CREDENTIALS_FILE` (Projekt-ID steht in der
   Datei). Fehlt sie, nimmt der Relay Android-Anmeldungen mit 503
   `push_unavailable` nicht an; iOS läuft weiter. Ebenso umgekehrt.

@@ -31,7 +31,7 @@ const (
 // TickInterval ist der Abstand, in dem Run offene Arbeit prüft.
 const TickInterval = 15 * time.Second
 
-// configLogEvery: höchstens eine Error-Zeile je APNs-Einrichtungsfehler und Minute.
+// configLogEvery: höchstens eine Error-Zeile je Einrichtungsfehler eines Push-Dienstes und Minute.
 const configLogEvery = time.Minute
 
 // SubscriptionStore ist der Teil des Stores, den der Notifier braucht.
@@ -71,9 +71,9 @@ type Notifier struct {
 	cfg  Config
 	wake chan struct{}
 
-	mu        sync.Mutex // schützt clusters und configLog; nie während Store/APNs halten
+	mu        sync.Mutex // schützt clusters und configLog; nie während Store/Zustellung halten
 	clusters  map[string]*cluster
-	configLog time.Time // letzte Error-Zeile zu einem APNs-Einrichtungsfehler
+	configLog time.Time // letzte Error-Zeile zu einem Einrichtungsfehler
 
 	evalMu sync.Mutex // eine Auswertung zur Zeit
 }
@@ -118,7 +118,7 @@ func short(id string) string {
 }
 
 // Report merkt die Meldung einer Replika und weckt Run. Blockiert nie auf
-// Store oder APNs. Unbekannte Status werden ignoriert.
+// Store oder Zustellung. Unbekannte Status werden ignoriert.
 func (n *Notifier) Report(clusterID, replicaID, status, details string) {
 	if rank(status) == 0 {
 		return
@@ -276,7 +276,7 @@ func (n *Notifier) evaluateCluster(ctx context.Context, j job, now time.Time) bo
 	return pending
 }
 
-// logConfigError meldet einen APNs-Einrichtungsfehler als Error, höchstens
+// logConfigError meldet einen Einrichtungsfehler (APNs oder FCM) als Error, höchstens
 // einmal je configLogEvery. err enthält nie Token oder JWT.
 func (n *Notifier) logConfigError(log *slog.Logger, err error, now time.Time) {
 	n.mu.Lock()
@@ -286,7 +286,7 @@ func (n *Notifier) logConfigError(log *slog.Logger, err error, now time.Time) {
 	}
 	n.mu.Unlock()
 	if due {
-		log.Error("notify: APNs configuration rejected by Apple, pushes are retried", "err", err)
+		log.Error("notify: push provider rejected the relay configuration, pushes are retried", "err", err)
 	}
 }
 

@@ -38,6 +38,7 @@ const (
 	scope           = "https://www.googleapis.com/auth/firebase.messaging"
 	assertionTTL    = time.Hour
 	refreshMargin   = 5 * time.Minute
+	failureBackoff  = 30 * time.Second // a failed token fetch is not retried sooner
 	maxResponse     = 64 << 10
 	minTokenLen     = 100
 	maxTokenLen     = 1024 // real tokens are ~160–200; keeps PUT bodies under 4 KB
@@ -70,9 +71,11 @@ type Client struct {
 	email    string
 	key      *rsa.PrivateKey
 
-	mu      sync.Mutex // guards access and expires; held while fetching
-	access  string
-	expires time.Time
+	mu        sync.Mutex // guards the fields below; held while fetching
+	access    string
+	expires   time.Time
+	failErr   error // last token-fetch failure, returned until failUntil
+	failUntil time.Time
 }
 
 type serviceAccount struct {
@@ -208,18 +211,29 @@ func (c *Client) Send(ctx context.Context, platform, token string, m deliver.Mes
 	if resp.StatusCode == http.StatusOK {
 		return nil
 	}
-	code := fcmErrorCode(b)
+	fcmCode, status := parseGoogleError(b)
+	code := fcmCode
+	if code == "" {
+		code = status
+	}
 	wrap := func(e error) error { return fmt.Errorf("%w: status %d %s", e, resp.StatusCode, code) }
+	// Only an explicit FCM error code deletes a subscription: a 404 or 400
+	// from a proxy, a deleted project or a truncated body must not silently
+	// unsubscribe every Android device. Our payload is fixed and tested, so
+	// INVALID_ARGUMENT means the token.
 	switch {
-	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusBadRequest:
-		return wrap(deliver.ErrBadToken) // UNREGISTERED, INVALID_ARGUMENT (token)
-	case resp.StatusCode == http.StatusForbidden && code == "SENDER_ID_MISMATCH":
-		return wrap(deliver.ErrBadToken) // token belongs to another project
+	case resp.StatusCode == http.StatusNotFound && fcmCode == "UNREGISTERED",
+		resp.StatusCode == http.StatusBadRequest && fcmCode == "INVALID_ARGUMENT":
+		return wrap(deliver.ErrBadToken)
+	case resp.StatusCode == http.StatusNotFound:
+		return wrap(deliver.ErrUnavailable)
+	case resp.StatusCode == http.StatusForbidden:
+		// Includes SENDER_ID_MISMATCH: with a wrong project's key mounted,
+		// every token reports it, so treat it as the relay's configuration.
+		return wrap(deliver.ErrConfig) // missing role, API disabled, wrong project
 	case resp.StatusCode == http.StatusUnauthorized:
 		c.dropToken(access) // expired or revoked access token: fetch a new one
 		return wrap(deliver.ErrUnavailable)
-	case resp.StatusCode == http.StatusForbidden:
-		return wrap(deliver.ErrConfig) // missing role, API disabled
 	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 500:
 		return wrap(deliver.ErrUnavailable)
 	default:
@@ -227,9 +241,9 @@ func (c *Client) Send(ctx context.Context, platform, token string, m deliver.Mes
 	}
 }
 
-// fcmErrorCode extracts the FcmError code (or the gRPC status) from a
-// Google error body; only known-safe characters are kept.
-func fcmErrorCode(b []byte) string {
+// parseGoogleError extracts the FcmError code and the gRPC status from a Google
+// error body; anything else (HTML, garbage) yields empty strings.
+func parseGoogleError(b []byte) (fcmCode, status string) {
 	var e struct {
 		Error struct {
 			Status  string `json:"status"`
@@ -240,18 +254,22 @@ func fcmErrorCode(b []byte) string {
 		} `json:"error"`
 	}
 	if json.Unmarshal(b, &e) != nil {
-		return ""
+		return "", ""
 	}
-	code := e.Error.Status
 	for _, d := range e.Error.Details {
-		if strings.HasSuffix(d.Type, "google.firebase.fcm.v1.FcmError") && d.ErrorCode != "" {
-			code = d.ErrorCode
+		if strings.HasSuffix(d.Type, "google.firebase.fcm.v1.FcmError") {
+			fcmCode = safeCode(d.ErrorCode)
 		}
 	}
-	if len(code) > 40 || strings.Trim(code, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_") != "" {
+	return fcmCode, safeCode(e.Error.Status)
+}
+
+// safeCode keeps only short upper-case codes (they end up in logs).
+func safeCode(c string) string {
+	if len(c) > 40 || strings.Trim(c, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_") != "" {
 		return ""
 	}
-	return code
+	return c
 }
 
 // accessToken returns a cached OAuth token or fetches a new one. The lock
@@ -263,6 +281,20 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 	if c.access != "" && now.Before(c.expires.Add(-refreshMargin)) {
 		return c.access, nil
 	}
+	if c.failErr != nil && now.Before(c.failUntil) {
+		return "", c.failErr
+	}
+	tok, err := c.fetchToken(ctx, now)
+	if err != nil {
+		c.failErr, c.failUntil = err, now.Add(failureBackoff)
+		return "", err
+	}
+	c.failErr = nil
+	return tok, nil
+}
+
+// fetchToken exchanges a signed assertion for an access token; c.mu is held.
+func (c *Client) fetchToken(ctx context.Context, now time.Time) (string, error) {
 	assertion, err := c.assertion(now)
 	if err != nil {
 		return "", fmt.Errorf("%w: sign assertion", deliver.ErrConfig)

@@ -317,7 +317,12 @@ func TestErrorMapping(t *testing.T) {
 	}{
 		{404, "NOT_FOUND", "UNREGISTERED", deliver.ErrBadToken, false, true},
 		{400, "INVALID_ARGUMENT", "INVALID_ARGUMENT", deliver.ErrBadToken, false, true},
-		{403, "PERMISSION_DENIED", "SENDER_ID_MISMATCH", deliver.ErrBadToken, false, true},
+		// Falsches Projekt im Relay sieht genauso aus: nicht löschen, Betreiber warnen.
+		{403, "PERMISSION_DENIED", "SENDER_ID_MISMATCH", deliver.ErrConfig, true, false},
+		// Ohne FCM-Fehlercode ist die Ursache unklar: nie löschen.
+		{404, "NOT_FOUND", "", deliver.ErrUnavailable, false, false},
+		{400, "INVALID_ARGUMENT", "", deliver.ErrRejected, false, false},
+		{400, "FAILED_PRECONDITION", "", deliver.ErrRejected, false, false},
 		{403, "PERMISSION_DENIED", "", deliver.ErrConfig, true, false},
 		{403, "PERMISSION_DENIED", "THIRD_PARTY_AUTH_ERROR", deliver.ErrConfig, true, false},
 		{429, "RESOURCE_EXHAUSTED", "QUOTA_EXCEEDED", deliver.ErrUnavailable, false, false},
@@ -333,6 +338,49 @@ func TestErrorMapping(t *testing.T) {
 		if err != nil && strings.Contains(err.Error(), goodToken) {
 			t.Errorf("error leaks device token: %v", err)
 		}
+	}
+}
+
+func TestNonGoogleErrorBodyNeverDeletes(t *testing.T) {
+	for _, status := range []int{400, 404} {
+		f := setup(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, "<html>Not Found</html>")
+		})
+		err := f.client.Send(context.Background(), "android", goodToken, deliver.Message{ClusterID: "c", Status: "red"})
+		if err == nil || errors.Is(err, deliver.ErrBadToken) {
+			t.Errorf("%d with HTML body: got %v, must not be ErrBadToken", status, err)
+		}
+	}
+}
+
+func TestTokenFailureIsCachedBriefly(t *testing.T) {
+	f := setup(t, nil)
+	f.mu.Lock()
+	f.tokenStatus = 500
+	f.mu.Unlock()
+	send := func() error {
+		return f.client.Send(context.Background(), "android", goodToken, deliver.Message{ClusterID: "c", Status: "red"})
+	}
+	if err := send(); !errors.Is(err, deliver.ErrUnavailable) {
+		t.Fatalf("first: %v", err)
+	}
+	if err := send(); !errors.Is(err, deliver.ErrUnavailable) {
+		t.Fatalf("second: %v", err)
+	}
+	if n := f.tokenCalls.Load(); n != 1 {
+		t.Fatalf("token calls within 30 s = %d, want 1", n)
+	}
+	f.mu.Lock()
+	f.tokenStatus = 0
+	f.mu.Unlock()
+	f.advance(31 * time.Second)
+	if err := send(); err != nil {
+		t.Fatalf("after 31 s: %v", err)
+	}
+	if n := f.tokenCalls.Load(); n != 2 {
+		t.Fatalf("token calls = %d, want 2", n)
 	}
 }
 
