@@ -21,4 +21,6 @@ dependencies {
     // nur Tests: HTTPS-Anmeldedienst-Attrappe
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.okhttp.tls)
+    // nur Tests: virtuelle Zeit für Watch-Schleife und Demo-Takt
+    testImplementation(libs.kotlinx.coroutines.test)
 }
