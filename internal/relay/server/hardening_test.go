@@ -18,7 +18,7 @@ import (
 
 // Jede Antwort trägt die Sicherheits-Header, auch Fehler und /healthz.
 func TestSecurityHeadersOnEveryResponse(t *testing.T) {
-	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Sender: &deliver.Fake{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Senders: deliver.Router{"ios": &deliver.Fake{}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

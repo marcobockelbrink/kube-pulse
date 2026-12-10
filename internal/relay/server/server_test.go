@@ -185,13 +185,13 @@ func TestPushEndpointsUnavailableWithoutAPNs(t *testing.T) {
 	if w.Code != 201 {
 		t.Fatalf("feedback code=%d body=%s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(logs.String(), "push disabled: APNs not configured") {
+	if !strings.Contains(logs.String(), "push disabled: neither APNs nor FCM configured") {
 		t.Fatalf("missing startup line: %s", logs.String())
 	}
 }
 
 func TestPushRoutesWiredWithSender(t *testing.T) {
-	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Sender: &deliver.Fake{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Senders: deliver.Router{"ios": &deliver.Fake{}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,5 +246,20 @@ func TestCleanupRemovesStaleClusters(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), stale[:8]) {
 		t.Fatalf("cleanup logged cluster id: %s", logs.String())
+	}
+}
+
+func TestPushRoutesWiredWithOnlyFCM(t *testing.T) {
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Senders: deliver.Router{"android": &deliver.Fake{}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeFn)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/v1/clusters/"+testCID+"/status", strings.NewReader(`{"replica":"0123456789abcdef","status":"red","time":"2026-12-09T10:00:00Z"}`))
+	r.Header.Set("Content-Type", "application/json")
+	srv.Handler.ServeHTTP(w, r)
+	if w.Code != 404 || !strings.Contains(w.Body.String(), `"error":"unknown_cluster"`) {
+		t.Fatalf("push routes not wired with FCM only: code=%d body=%q", w.Code, w.Body.String())
 	}
 }

@@ -7,8 +7,9 @@
 //
 // Umgebung: RELAY_LISTEN, RELAY_DATA, RELAY_TRUSTED_PROXIES; für Push
 // RELAY_APNS_KEY_FILE, RELAY_APNS_KEY_ID, RELAY_APNS_TEAM_ID,
-// RELAY_APNS_TOPIC (alle vier oder keine; ohne sie antworten die
-// Push-Endpunkte 503).
+// RELAY_APNS_TOPIC (alle vier oder keine) und RELAY_FCM_CREDENTIALS_FILE
+// (Dienstkonto-JSON für Android). Ohne beides antworten die Push-Endpunkte
+// 503; fehlt eines, nimmt der Relay nur Anmeldungen dieser Plattform nicht an.
 package cli
 
 import (
@@ -30,6 +31,8 @@ import (
 
 	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/clientip"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/fcm"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/server"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
@@ -96,15 +99,13 @@ func serve(args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	sender, err := apnsFromEnv()
+	senders, err := sendersFromEnv()
 	if err != nil {
 		return fail(stderr, err)
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	cfg := server.Config{Listen: *listen, DataDir: *data, TrustedProxies: trusted, Log: log}
-	if sender != nil {
-		cfg.Sender = sender
-	}
+	cfg.Senders = senders
 	srv, closeFn, err := server.New(cfg)
 	if err != nil {
 		return fail(stderr, err)
@@ -158,6 +159,27 @@ func apnsFromEnv() (*apns.Client, error) {
 		return nil, fmt.Errorf("push: %w", err)
 	}
 	return c, nil
+}
+
+// sendersFromEnv baut die Zustelldienste aus der Umgebung: APNs (alle vier
+// RELAY_APNS_*), FCM (RELAY_FCM_CREDENTIALS_FILE). Fehler nennen nie Werte.
+func sendersFromEnv() (deliver.Router, error) {
+	r := deliver.Router{}
+	a, err := apnsFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	if a != nil {
+		r["ios"] = a
+	}
+	if p := strings.TrimSpace(os.Getenv("RELAY_FCM_CREDENTIALS_FILE")); p != "" {
+		c, err := fcm.New(fcm.Config{CredentialsFile: p})
+		if err != nil {
+			return nil, fmt.Errorf("push: %w", err)
+		}
+		r["android"] = c
+	}
+	return r, nil
 }
 
 // parse liest Flags vor und nach einer optionalen Nummer.
