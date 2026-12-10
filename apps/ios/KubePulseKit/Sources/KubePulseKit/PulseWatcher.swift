@@ -138,7 +138,9 @@ public actor PulseWatcher {
     // Gleiche Nicht-live-Zustände nicht wiederholen (Neuversuche ohne Änderung).
     switch (state, new) {
     case (.noConnection, .noConnection), (.loginRequired, .loginRequired), (.deviceExpired, .deviceExpired),
-      (.notAuthorized, .notAuthorized):
+      (.notAuthorized, .notAuthorized), (.agentTooOld, .agentTooOld):
+      return
+    case (.updateRequired(let a), .updateRequired(let b)) where a == b:
       return
     default: break
     }
@@ -164,13 +166,30 @@ public actor PulseWatcher {
   /// Höchstens so viele erzwungene Erneuerungen ohne stabile Phase dazwischen.
   static let maxForcedRefreshes = 2
 
-  enum Classified { case noConnection, loginRequired, deviceExpired, tokenRejected, notAuthorized }
+  enum Classified: Equatable {
+    case noConnection, loginRequired, deviceExpired, tokenRejected, notAuthorized, agentTooOld
+    case updateRequired(Int32)
+  }
+
+  /// Passt der Puls zur App? `nil` = ja; sonst der Zustand, der angezeigt wird.
+  /// Fehlende Stufen (0) zählen als 1, ein alter Agent wird also nie gesperrt.
+  static func compatibility(
+    of pulse: Kubepulse_V1_Pulse, appLevel: Int32 = ProtocolLevel.app, minAgentLevel: Int32 = ProtocolLevel.minAgent
+  ) -> ClusterState? {
+    let required = ProtocolLevel.effective(pulse.minAppLevel)
+    if required > appLevel { return .updateRequired(minAppLevel: required) }
+    if ProtocolLevel.effective(pulse.protocolLevel) < minAgentLevel { return .agentTooOld }
+    return nil
+  }
 
   static func classify(_ error: any Error) -> Classified {
     switch error {
     case OIDCError.loginRequired, OIDCError.invalidGrant, OIDCError.notSenderConstrained: return .loginRequired
     case is DeviceIdentityError: return .deviceExpired
+    case PulseWatcherError.incompatible(.updateRequired(let level)): return .updateRequired(level)
+    case PulseWatcherError.incompatible: return .agentTooOld
     case let e as RPCError:
+      if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { return .updateRequired(level) }
       // Antworten des Agenten; Handshake-Fehler (auch abgelehntes
       // Client-Zertifikat) kommen als `unavailable` und bleiben .noConnection.
       switch e.code {
@@ -183,7 +202,7 @@ public actor PulseWatcher {
   }
 }
 
-enum PulseWatcherError: Error { case stalled, released }
+enum PulseWatcherError: Error { case stalled, released, incompatible(ClusterState) }
 
 /// Schwacher Verweis auf den Watcher (die Schleife hält ihn nicht fest).
 private final class Weak<T: AnyObject & Sendable>: Sendable {
@@ -243,6 +262,13 @@ private struct Loop: Sendable {
         case .notAuthorized:
           _ = await update(.notAuthorized)
           return
+        case .updateRequired(let level):
+          // Kein Wiederholen bis zum nächsten start() (Vordergrund, App-Start).
+          _ = await update(.updateRequired(minAppLevel: level))
+          return
+        case .agentTooOld:
+          _ = await update(.agentTooOld)
+          return
         case .tokenRejected:
           if (forced && pulses == 0) || forcedAttempts >= PulseWatcher.maxForcedRefreshes {
             // Erneuertes Token sofort abgelehnt oder Budget erschöpft.
@@ -278,6 +304,9 @@ private struct Loop: Sendable {
     try await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask {
         for try await pulse in stream {
+          if let incompatible = PulseWatcher.compatibility(of: pulse) {
+            throw PulseWatcherError.incompatible(incompatible)
+          }
           await lastPulse.record(interval: pulse.intervalSeconds, at: uptime())
           guard await update(.live(pulse, receivedAt: Date())) else { throw PulseWatcherError.released }
         }
