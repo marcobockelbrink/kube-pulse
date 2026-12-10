@@ -66,6 +66,8 @@ type envOpts struct {
 	dpop string
 	// push is the push setup handed to New; nil = push off.
 	push *PushInfo
+	// minApp is Security.MinAppLevel; 0 = the default version.MinAppLevel.
+	minApp int
 }
 
 func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
@@ -122,7 +124,7 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 		defer close(e.served)
 		_ = Serve(ctx, lis, New(store, 50*time.Millisecond, o.push), Security{
 			TLS: reloader.TLSConfig(), Auth: authn, Logger: logger,
-			RecheckEvery: o.recheck, MaxStream: o.maxStream,
+			RecheckEvery: o.recheck, MaxStream: o.maxStream, MinAppLevel: o.minApp,
 		})
 	}()
 	return e

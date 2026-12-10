@@ -145,6 +145,7 @@ type Security struct {
 	RecheckEvery  time.Duration       // re-check of open streams (default 5 min)
 	MaxStream     time.Duration       // max stream lifetime (default 1 h)
 	MaxConnsPerIP int                 // concurrent connections per source IP (default 64)
+	MinAppLevel   int                 // lowest app protocol level served (default version.MinAppLevel)
 }
 
 // Limits of the gRPC server (see design doc).

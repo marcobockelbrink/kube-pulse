@@ -229,7 +229,9 @@ func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	go func() { _ = server.ServeEnroll(ctx, lis, svc, reloader.ServerOnlyTLSConfig(), 64) }()
+	go func() {
+		_ = server.ServeEnroll(ctx, lis, svc, reloader.ServerOnlyTLSConfig(), server.EnrollOptions{MaxConnsPerIP: 64})
+	}()
 
 	st := &Store{Dir: filepath.Join(dir, "store")}
 	key, err := st.Key()
