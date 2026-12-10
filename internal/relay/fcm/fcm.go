@@ -40,7 +40,7 @@ const (
 	refreshMargin   = 5 * time.Minute
 	maxResponse     = 64 << 10
 	minTokenLen     = 100
-	maxTokenLen     = 4096
+	maxTokenLen     = 1024 // real tokens are ~160–200; keeps PUT bodies under 4 KB
 )
 
 // projectID: Google Cloud project IDs are 6–30 characters; checked so the

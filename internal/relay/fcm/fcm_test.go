@@ -416,8 +416,8 @@ func TestNewRejectsECKey(t *testing.T) {
 }
 
 func TestValidToken(t *testing.T) {
-	valid := []string{goodToken, strings.Repeat("a", 100), strings.Repeat("A:_-9", 819)}
-	invalid := []string{"", strings.Repeat("a", 99), strings.Repeat("a", 4097), goodToken + " ", goodToken + "/", goodToken + "ä", goodToken + "\n"}
+	valid := []string{goodToken, strings.Repeat("a", 100), strings.Repeat("A:_-9", 204)}
+	invalid := []string{"", strings.Repeat("a", 99), strings.Repeat("a", 1025), goodToken + " ", goodToken + "/", goodToken + "ä", goodToken + "\n"}
 	for _, s := range valid {
 		if !ValidToken(s) {
 			t.Errorf("ValidToken(%.20q…) = false", s)
