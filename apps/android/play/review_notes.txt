@@ -1,0 +1,25 @@
+Kube Puls is a read-only monitor for your own Kubernetes clusters. It shows a traffic light (green, yellow, red) per cluster and never changes anything in a cluster.
+
+HOW TO TRY IT WITHOUT A CLUSTER (DEMO MODE)
+Reviewers do not need an account, a server or a cluster.
+1. Launch the app. The welcome screen shows "Add cluster" and "Try the demo".
+2. Tap "Try the demo" (German: "Demo ansehen").
+3. The demo shows three sample clusters ("Produktion", "Staging", "docker-lab") with made-up data. Their state changes about every 75 seconds (for example Produktion turns red because a node is not ready, Staging has crashing pods).
+4. Tap a cluster to see its details (nodes, crashing pods, last pulse). The gear icon opens Settings with the cluster list, privacy policy and legal notice.
+5. A banner at the top ("Demo · made-up data") stays visible on every demo screen. Tap "Exit" to leave the demo, or "Add your own cluster" to leave it and start adding a real cluster.
+
+The demo's data is generated on the device; it never connects to a cluster, the identity provider or the push server, and it never mixes with real clusters. Notifications are not available in the demo, because they need a real cluster whose agent has push turned on.
+
+APP LOCK
+The app lock is on by default when the device has a screen lock: on launch and after more than 5 minutes in the background the app asks for fingerprint, face or the device screen lock. It can be turned off in Settings. Without a screen lock on the device the app does not lock.
+
+PERMISSIONS
+- INTERNET: connections to the user's own cluster agent, identity provider and (only with notifications on) the push server.
+- POST_NOTIFICATIONS: requested only when the user turns on the first notification switch for a real cluster.
+- QR codes are scanned with the Google Play services code scanner; the app has no camera permission.
+
+REAL USE
+Real use needs your own Kubernetes cluster with the open-source kube-pulse agent installed (Helm chart) and an OpenID Connect login (for example Keycloak or Zitadel). The cluster admin creates a setup link (kubepulse://add?...) or QR code with "kubepulse setup-link". Opening that link in the app shows a confirmation with the server fingerprint; after signing in once in the browser, the phone registers its own device certificate (key in the hardware-backed Android Keystore) and connects to the agent over mutual TLS (TLS 1.3).
+
+Privacy policy: https://kube-puls.bockelbrink.net/en/privacy/
+Source code: https://github.com/marcobockelbrink/kube-pulse

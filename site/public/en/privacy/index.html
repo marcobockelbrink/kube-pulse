@@ -41,11 +41,28 @@
     <p>Controller: Marco Bockelbrink, Hasenweg 7, 32051 Herford, Germany, email <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a> (see also the <a href="/en/imprint/">legal notice</a>).</p>
 
     <h2 id="app">The Kube Puls app</h2>
-    <p>Kube Puls is a read-only monitoring app for Kubernetes. The app does not collect personal data for the developer – except what you send yourself as feedback (see below) – and does not share data with third parties. There are no ads, no tracking and no analytics.</p>
+    <p>Kube Puls is a read-only monitoring app for Kubernetes, for iPhone and Android. The app does not collect personal data for the developer – except what you send yourself as feedback and what notifications need if you turn them on (both see below). Beyond that it does not share data with third parties. There are no ads, no tracking and no analytics.</p>
     <p>For monitoring, the app only connects to services you set up yourself: your kube-pulse agent in your cluster and your identity provider (OpenID Connect). What those services store is up to their operator.</p>
     <p>On your iPhone the app stores: your cluster list, the history of the last 7 days, sign-in tokens and device certificates (in the iOS keychain) and a device key (in the Secure Enclave, not exportable). This data only leaves your device towards your own cluster or identity provider. When you remove a cluster, the app deletes its data immediately. When you delete the app, iOS removes the cluster list and history; keychain items may be kept by iOS – the app wipes them on its first launch after a reinstall, before doing anything else.</p>
+    <p>On your Android phone the app stores: your cluster list, sign-in tokens, device certificates and the notification keys in an encrypted file whose key lives in the Android Keystore, plus one device key per identity provider in the hardware-backed Android Keystore (StrongBox or TEE, not exportable). This data is excluded from Android backups and only leaves your phone towards your own cluster or identity provider. When you remove a cluster, the app deletes its data immediately. When you uninstall the app, Android deletes its data; device keys from an earlier installation are removed by the app on its first launch after a reinstall.</p>
+    <p>The Android app is distributed through Google Play. Google's privacy policy applies to downloads, updates and installation data; from Google Play the developer only receives aggregate statistics (such as the number of installs) and crash reports that Google Play creates itself.</p>
+    <p>To scan QR codes the app uses the code scanner of Google Play services. It runs on the phone; the app only receives the scanned link, no camera images, and needs no camera permission for it.</p>
+
+    <h2 id="push">Notifications (Android)</h2>
+    <p>Notifications are off until you turn on one of the switches "Red", "Yellow", "Green again" for a cluster. Before that the app does not talk to Google or to the push server. Your cluster's kube-pulse agent must have push turned on as well (off by default in the Helm chart).</p>
+    <ul>
+      <li>Delivery via Google Firebase Cloud Messaging (FCM). For this, Firebase creates an FCM token on your phone (an identifier of this app installation for delivery). The app uses only Messaging from Firebase; Firebase Analytics and the advertising ID are turned off.</li>
+      <li>When you turn notifications on, the app registers your phone with the push server set by your cluster's agent (by default the server run by Marco Bockelbrink at Hetzner in Germany). Sent are: a random cluster ID, a random device ID of this installation, the FCM token and your switches. The registration is signed with a key from your cluster.</li>
+      <li>Neither the push server nor Google ever sees cluster names, addresses or plain-text details. Google receives a data-only message with the cluster ID, the status (red/yellow/green) and – only if you turn on "Include details" – an encrypted field. Only your phone fills in the cluster name from its own storage and decrypts the details.</li>
+      <li>All connections are encrypted (TLS).</li>
+      <li>Deletion: when you turn off all switches of a cluster or remove the cluster, the app unregisters the phone from the push server. When Google reports an FCM token as invalid (for example after uninstalling), the server deletes the registration; clusters without a report for 90 days are deleted together with their registrations.</li>
+      <li>Purpose and legal basis: delivering the notifications you asked for; your consent by turning them on (Art. 6(1)(a) GDPR), which you can withdraw at any time by turning them off. Google processes the FCM token and the messages as the provider of Firebase Cloud Messaging, also outside the EU; Google's privacy policy applies.</li>
+      <li>If someone runs the push server themselves, its operator is responsible for the data stored there.</li>
+    </ul>
+    <p>The iPhone app currently has no notifications.</p>
+
     <h2 id="feedback">Feedback from the app</h2>
-    <p>Under Settings → "Send feedback" you can send a message. This only happens when you tap "Send" yourself.</p>
+    <p>In the iPhone app you can send a message under Settings → "Send feedback" (the Android app does not have this yet). This only happens when you tap "Send" yourself.</p>
     <ul>
       <li>Stored: your text, your email address (only if you enter it), up to 3 images, the app and iOS version and the time. The app shrinks images first and removes metadata such as location and device; the server stores them once more as new files.</li>
       <li>Not stored: your IP address and data about your clusters. To limit the number of messages (5 per installation per day) the server uses a random ID of this installation and the IP address in memory only.</li>

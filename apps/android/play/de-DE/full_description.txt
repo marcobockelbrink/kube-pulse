@@ -1,0 +1,28 @@
+Kube Puls zeigt dir auf einen Blick, ob deine Kubernetes-Cluster gesund sind: eine Ampel für alle Cluster, nur lesend.
+
+GRÜN, GELB, ROT
+• Grün: alle Nodes bereit, keine crashenden Pods.
+• Gelb: mindestens ein Pod crasht – mit Namen, Namespace und Zahl der Neustarts.
+• Rot: mindestens ein Node ist nicht bereit – mit Name und Grund.
+• Grau: keine frischen Daten. Kube Puls zeigt nie Grün, wenn es den Cluster nicht wirklich gesehen hat.
+
+PUSH-BENACHRICHTIGUNGEN
+Lege je Cluster fest, wann dein Telefon sich meldet: bei Rot, bei Gelb und wenn der Cluster wieder grün ist. Clusternamen und Details werden erst auf deinem Gerät zusammengesetzt; der Push-Dienst sieht sie nicht im Klartext.
+
+MEHRERE CLUSTER
+Füge Cluster per QR-Code oder Einrichtungs-Link hinzu. Vor dem Übernehmen siehst du Adressen und den Fingerabdruck des Server-Zertifikats. Tippe einen Cluster an, um Nodes und Pods mit Status zu sehen.
+
+DEMO-MODUS
+Noch keinen Cluster zur Hand? Mit dem Demo-Modus probierst du die App mit drei erfundenen Clustern aus.
+
+SICHERHEIT ZUERST
+• Rein lesend: Die App kann am Cluster nichts ändern.
+• Anmeldung über deinen eigenen Anmeldedienst (OpenID Connect, z. B. Keycloak).
+• Der Geräteschlüssel liegt im hardwaregestützten Android Keystore deines Telefons (StrongBox, wenn vorhanden) und lässt sich nicht exportieren. Login-Tokens werden an diesen Schlüssel gebunden (DPoP), wenn dein Anmeldedienst das unterstützt; sonst warnt die App vorher deutlich.
+• Live-Verbindungen zum Cluster nutzen mTLS (TLS 1.3) und vertrauen nur dem Zertifikat deines Clusters.
+• Keine Werbung, kein Tracking, keine Analyse. Cluster-Liste und Schlüssel bleiben verschlüsselt auf deinem Telefon, nicht in Backups, und gehen nur an deinen eigenen Cluster und deinen Anmeldedienst.
+
+VORAUSSETZUNG
+Kube Puls braucht den quelloffenen kube-pulse-Agenten in deinem Cluster und einen OpenID-Connect-Anmeldedienst. Agent, Helm-Chart und Anleitung findest du auf GitHub: github.com/marcobockelbrink/kube-pulse
+
+Datenschutz: https://kube-puls.bockelbrink.net/datenschutz/

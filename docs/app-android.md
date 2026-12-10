@@ -1,0 +1,252 @@
+# Android-App kube-pulse
+
+Die App zeigt auf dem Android-Telefon auf einen Blick, ob alle eingerichteten
+Cluster grün sind. Sie ist rein lesendes Monitoring: Sie ändert nie etwas am
+Cluster, und der Agent hat nur Leserechte (ADR-001). Code:
+[`apps/android/`](../apps/android/), Entscheidung für native Apps:
+[ADR-004](adr/004-native-apps.md). Sie folgt der iOS-App
+([docs/app-ios.md](app-ios.md)) bei Ampel-Regeln, Einrichtungs-Link und
+Sicherheitsmodell; hier stehen nur die Android-Eigenheiten.
+
+English version below: [English](#english).
+
+## Was die App zeigt
+
+- **Übersicht:** großer Kreis mit dem schlimmsten Zustand über alle Cluster,
+  darunter je Cluster eine Zeile; Tippen öffnet das Detail.
+- **Detail:** Nodes und Pods mit Status, nicht bereite Nodes und crashende Pods,
+  letzter Puls, angemeldet als, Gerät gültig bis, „Neu anmelden“, „Cluster entfernen“.
+- **Einstellungen** (Zahnrad): App-Sperre; Cluster mit Unterseite (Name,
+  Anmeldedienst, Agent-Version, Benachrichtigungs-Schalter, Entfernen);
+  Voreinstellung für neue Cluster; Demo; Über (nur lesend, Datenschutz,
+  Impressum, Quellcode).
+- **Benachrichtigungen** je Cluster: Rot, Gelb, Wieder grün, Details mitsenden
+  (siehe [Push](#push)).
+- **Demo** ohne Cluster: auf dem Begrüßungsbildschirm „Demo ansehen“. Drei
+  erfundene Cluster, deren Zustand sich etwa alle 75 s ändert; das Band
+  „Demo · erfundene Daten“ mit „Beenden“ bleibt sichtbar. Die Demo verbindet
+  sich mit nichts und mischt sich nie mit echten Clustern.
+- Deutsch und Englisch nach Systemsprache, hell und dunkel nach Systemeinstellung.
+- Ampel-Regeln (rot/gelb/grün/grau, „nie grün ohne frische Daten“) wie iOS:
+  [docs/app-ios.md#ampel-regeln](app-ios.md#ampel-regeln). Die App beobachtet
+  die Cluster nur im Vordergrund.
+
+Noch nicht in der Android-App (kommt mit Updates im Test): Verlauf, Feedback.
+
+## Bauen und testen
+
+Voraussetzungen: JDK 17, Android SDK mit Plattform 36 (`ANDROID_HOME` oder
+`apps/android/local.properties` mit `sdk.dir=…`). Gradle kommt über den Wrapper.
+Die App läuft ab Android 10 (API 29).
+
+| Befehl (aus dem Repo-Wurzelverzeichnis) | Was es tut |
+|---|---|
+| `make -C apps/android test` | Unit-Tests: `:core:test` (reines Kotlin, gemeinsame Vektoren aus `testdata/`) und `:app:testDebugUnitTest` (Robolectric) |
+| `make -C apps/android check` | Alles, was die CI prüft: Tests, Lint, Berechtigungs-Prüfung des Manifests, Debug-APK, Release-Bundle |
+| `make -C apps/android bundle` | Release-Bundle `apps/android/app/build/outputs/bundle/release/app-release.aab` |
+
+**Instrumentierte Tests** (Emulator oder Gerät, nicht in der CI): Keystore-Schlüssel,
+TLS 1.3 mit Client-Zertifikat, gRPC, verschlüsselte Ablage.
+
+```sh
+cd apps/android
+ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+```
+
+`PushProbeTest` läuft nur mit eigenen Argumenten gegen einen lokalen Relay
+(siehe [apps/android/README.md](../apps/android/README.md)); `R8SmokeTest` prüft
+den minifizierten Release-Build (`-Pkp.r8Smoke`).
+
+### Firebase (Push) beim Bauen
+
+`google-services.json` liegt **nie** im Repo. Der Build liest sie aus
+`$KP_GOOGLE_SERVICES_JSON`, sonst aus `~/.config/kube-puls/google-services.json`.
+Fehlt sie (CI), baut die App ohne Push (`BuildConfig.PUSH_ENABLED = false`); zeigt
+`KP_GOOGLE_SERVICES_JSON` auf eine fehlende Datei, bricht der Build ab.
+
+### Release-Signierung (Play-Upload-Schlüssel)
+
+Play App Signing verwaltet den App-Schlüssel; lokal gibt es nur den
+**Upload-Schlüssel**. Er liegt außerhalb des Repos, das Passwort nur im
+macOS-Schlüsselbund:
+
+- Keystore: `~/.config/kube-puls/upload-keystore.p12` (PKCS12, RSA 4096, Alias
+  `upload`), anderer Ort über `KP_UPLOAD_KEYSTORE`.
+- Passwort: Schlüsselbund-Eintrag `kube-puls-upload-key`, Konto `upload`.
+
+```sh
+export KP_UPLOAD_KEY_PASSWORD="$(security find-generic-password -s kube-puls-upload-key -a upload -w)"
+make -C apps/android bundle
+jarsigner -verify apps/android/app/build/outputs/bundle/release/app-release.aab   # "jar verified."
+unset KP_UPLOAD_KEY_PASSWORD
+```
+
+Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt das Bundle unsigniert (so baut die CI).
+Ist das Passwort oder `KP_UPLOAD_KEYSTORE` gesetzt, aber der Keystore fehlt,
+bricht der Build ab, statt still unsigniert zu bauen. Geht der Upload-Schlüssel
+verloren, lässt er sich in der Play Console zurücksetzen; der App-Schlüssel bei
+Google bleibt.
+
+## Installieren
+
+- **Geschlossener Test bei Google Play:** Mitglied der Google-Gruppe
+  [kube-puls-tester](https://groups.google.com/g/kube-puls-tester) werden, dann
+  über den Einladungslink installieren (siehe Webseite, Abschnitt „Beta für Android“).
+- **Entwicklung:** `make -C apps/android check`, dann
+  `adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Cluster hinzufügen
+
+Wie iOS: Einrichtungs-Link `kubepulse://add?…` öffnen, QR-Code in der App
+scannen („QR-Code scannen“ nutzt den Code-Scanner der Google-Play-Dienste, ohne
+Kamera-Berechtigung) oder den Link einfügen. Die App zeigt alle Werte und den
+SHA-256-Fingerabdruck der Server-CA; erst „Weiter zur Anmeldung“ nimmt Kontakt
+auf. Anmeldung im Browser (Custom Tab, PKCE, `prompt=login`), danach registriert
+sich das Telefon mit eigenem Zertifikat. Link erzeugen und Warnungen:
+[docs/app-ios.md#cluster-hinzufügen-einrichtungs-link](app-ios.md#cluster-hinzufügen-einrichtungs-link).
+
+## Sicherheitsmodell
+
+Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheitsmodell)):
+
+- **Geräteschlüssel:** ein P-256-Schlüssel je Anmeldedienst im Android Keystore,
+  StrongBox wenn vorhanden, sonst TEE; nie exportierbar, nie ein Software-Schlüssel.
+  Ohne gesicherte Hardware zeigt die App eine klare Meldung statt auszuweichen.
+  Derselbe Schlüssel bindet die Tokens (DPoP), unterschreibt den CSR und dient als
+  mTLS-Client-Schlüssel.
+- **Verbindung:** gRPC über TLS 1.3, Vertrauen nur in die Server-CA aus dem
+  Einrichtungs-Link, Hostname-Prüfung, Client-Zertifikat aus dem Keystore.
+- **Ablage:** Cluster-Liste, Tokens, Zertifikatsketten und Push-Schlüssel in einer
+  Datei, verschlüsselt mit einem AES-GCM-Schlüssel aus dem Keystore, im
+  No-Backup-Verzeichnis; `allowBackup=false`, Datenextraktion ausgeschlossen.
+  Nach einer Neuinstallation löscht die App alte Keystore-Schlüssel.
+- **App-Sperre:** an, sobald das Gerät eine Displaysperre hat; fragt beim Öffnen
+  und nach mehr als 5 Minuten im Hintergrund (Biometrie oder Displaysperre).
+  Die App-Vorschau im Task-Wechsler ist verdeckt.
+- **Berechtigungen:** nur `INTERNET`, `POST_NOTIFICATIONS` (erst beim ersten
+  Push-Schalter) und die normalen Berechtigungen von Biometrie und FCM; der Build
+  prüft das zusammengeführte Manifest gegen eine Erlaubt-Liste.
+- **Logs** nur in Debug-Builds, nie Tokens, Schlüssel oder Clusternamen.
+
+## Push
+
+- Zustellung über Firebase Cloud Messaging (nur `firebase-messaging`; Analytics
+  und Werbe-ID per Manifest aus). Das FCM-Token entsteht erst, wenn der erste
+  Schalter an ist; vorher spricht die App nicht mit Google.
+- Der Agent des Clusters muss Push eingeschaltet haben (`push.enabled=true`,
+  `push.secretName`). Die App holt per `GetPushConfig` Relay-Adresse, Cluster-ID
+  und Schlüssel und meldet das Telefon beim Relay an
+  (`platform: "android"`, FCM-Token, Schalter), unterschrieben mit `subscribe_key`.
+- Der Relay schickt reine Datennachrichten (`cid`, `st`, optional `d`). Das
+  Telefon setzt den Clusternamen aus seiner Ablage ein und entschlüsselt die
+  Details; Google und der Relay sehen weder Namen noch Klartext. Meldungen für
+  entfernte Cluster oder ausgeschaltete Schalter verwirft das Telefon; lässt sich
+  ein Cluster nicht zuordnen, erscheint „Ein Cluster hat seinen Status geändert“.
+- Voreinstellung für neue Cluster: Rot an, Rest aus (änderbar). Alle Schalter
+  aus oder Cluster entfernen → Abmeldung beim Relay. Neues FCM-Token → alle
+  Cluster mit Push werden neu angemeldet.
+- Relay: [docs/relay.md](relay.md). Datenschutz:
+  [Webseite, Abschnitt Benachrichtigungen](https://kube-puls.bockelbrink.net/datenschutz/#push).
+
+## Google Play
+
+Store-Texte, Grafiken, Screenshots, Antworten „Datensicherheit“ und Hinweise für
+die Prüfung liegen in [`apps/android/play/`](../apps/android/play/). Google prüft
+ohne Cluster: die Demo ist der Weg dafür (`review_notes.txt`). Hochladen per Play
+Developer API von Hand, nicht aus der CI.
+
+## Bekannte Grenzen
+
+- Kein Verlauf und kein Feedback (kommen später).
+- Keine manuelle Eingabe: nur der Einrichtungs-Link bringt die Server-CA sicher mit.
+- Push braucht Internet (Relay und Google); ohne Internet läuft alles andere weiter.
+- Telefone ohne StrongBox/TEE für P-256 werden nicht unterstützt.
+
+---
+
+## English
+
+The app shows on an Android phone at a glance whether all configured clusters are
+green. It is read-only monitoring: it never changes anything in a cluster, and the
+agent only has read access (ADR-001). Code: [`apps/android/`](../apps/android/).
+Traffic-light rules, setup link and security model follow the iOS app
+([docs/app-ios.md](app-ios.md#english)); this page covers what is specific to Android.
+
+### What the app shows
+
+Overview with the worst state across all clusters and one row per cluster; detail
+with nodes and pods; settings with app lock, per-cluster page (name, identity
+provider, agent version, notification switches, remove), defaults for new clusters,
+demo and about links. Notifications per cluster: red, yellow, green again, include
+details. Demo without a cluster: "Try the demo" on the welcome screen, three sample
+clusters that change about every 75 s, a "Demo · made-up data" banner with "Exit";
+the demo connects to nothing. German and English, light and dark. Not yet on
+Android: history and feedback.
+
+### Build and test
+
+JDK 17 and the Android SDK with platform 36. From the repository root:
+`make -C apps/android test` (unit tests: `:core:test`, `:app:testDebugUnitTest`),
+`make -C apps/android check` (everything CI runs: tests, lint, manifest permission
+check, debug APK, release bundle), `make -C apps/android bundle` (release bundle).
+Instrumented tests on an emulator or device (not in CI):
+`ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest` in
+`apps/android`.
+
+`google-services.json` is never in the repository: the build reads it from
+`$KP_GOOGLE_SERVICES_JSON` or `~/.config/kube-puls/google-services.json`. Without it
+(CI) the app builds without push.
+
+Release signing: Play App Signing holds the app key; locally there is only the
+upload key at `~/.config/kube-puls/upload-keystore.p12` (PKCS12, RSA 4096, alias
+`upload`; override with `KP_UPLOAD_KEYSTORE`), its password only in the macOS
+keychain (service `kube-puls-upload-key`, account `upload`):
+
+```sh
+export KP_UPLOAD_KEY_PASSWORD="$(security find-generic-password -s kube-puls-upload-key -a upload -w)"
+make -C apps/android bundle
+```
+
+Without `KP_UPLOAD_KEY_PASSWORD` the bundle stays unsigned (CI). If the password or
+`KP_UPLOAD_KEYSTORE` is set but the keystore is missing, the build fails instead of
+silently producing an unsigned bundle.
+
+### Install
+
+Closed test on Google Play: join the Google group
+[kube-puls-tester](https://groups.google.com/g/kube-puls-tester) and install via the
+invite link. Development: `adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk`.
+
+### Security model
+
+As strict as iOS: one P-256 key per identity provider in the Android Keystore
+(StrongBox if present, otherwise TEE; never exportable, never a software key), used
+for DPoP, the CSR and the mTLS client certificate; gRPC over TLS 1.3 trusting only
+the setup link's server CA; cluster list, tokens, chains and push keys in a file
+encrypted with a Keystore AES-GCM key in the no-backup directory, backups disabled;
+app lock with biometrics or the screen lock; only the `INTERNET` and
+`POST_NOTIFICATIONS` permissions plus the normal ones from biometrics and FCM,
+checked against an allow-list at build time; logs only in debug builds, never
+tokens, keys or cluster names.
+
+### Push
+
+Delivery via Firebase Cloud Messaging (messaging only, analytics and advertising
+ID off). The FCM token is created only when the first switch is turned on. The
+cluster's agent must have push enabled; the app fetches the relay address, cluster
+ID and keys with `GetPushConfig` and registers the phone with the relay
+(`platform: "android"`). The relay sends data-only messages (`cid`, `st`, optional
+`d`); the phone fills in the cluster name and decrypts the details, so neither
+Google nor the relay sees names or plain text. Notices for removed clusters or
+switches that are off are dropped on the phone. Default for new clusters: red on.
+Turning all switches off or removing the cluster unregisters the phone.
+
+### Google Play
+
+Listing texts, graphics, screenshots, Data safety answers and reviewer notes live in
+[`apps/android/play/`](../apps/android/play/). Reviewers use the demo mode.
+
+### Known limits
+
+No history and no feedback yet; no manual entry; push needs internet; phones without
+StrongBox/TEE support for P-256 are not supported.

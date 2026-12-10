@@ -1,5 +1,9 @@
 # Kube Puls für Android
 
+Native Android-App (Kotlin, Jetpack Compose): Ampel für mehrere Kubernetes-Cluster, rein lesend, mit Push.
+Anleitung, Sicherheitsmodell und Push: [docs/app-android.md](../../docs/app-android.md).
+Store-Eintrag, Datensicherheit und Prüfhinweise: [`play/`](play/).
+
 Gradle-Projekt mit zwei Modulen:
 
 - `core` – reines Kotlin/JVM (Paket `io.github.marcobockelbrink.kubepulse.core`), ohne Android.
@@ -24,6 +28,36 @@ Aus dem Repo-Wurzelverzeichnis:
 | `make -C apps/android test` | Unit-Tests (`:core:test`, `:app:testDebugUnitTest`) |
 | `make -C apps/android check` | Tests, Lint, Debug-APK, Release-Bundle (wie CI) |
 | `make -C apps/android bundle` | Release-Bundle (`app/build/outputs/bundle/release/`) |
+
+## Instrumentierte Tests (Emulator)
+
+Nicht in der CI. Ein Emulator (API 29+) oder Gerät muss laufen:
+
+```sh
+ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+```
+
+Sie prüfen Keystore-Schlüssel (StrongBox/TEE, nicht exportierbar), TLS 1.3 mit Client-Zertifikat,
+gRPC und die verschlüsselte Ablage. `PushProbeTest` wird ohne eigene Argumente übersprungen (siehe unten);
+`R8SmokeTest` läuft gegen den minifizierten Release-Build (`-Pkp.r8Smoke`, Befehl in `app/build.gradle.kts`).
+
+## Release-Signierung
+
+Play App Signing hält den App-Schlüssel; lokal gibt es nur den Upload-Schlüssel, nie im Repo:
+
+- Keystore `~/.config/kube-puls/upload-keystore.p12` (PKCS12, RSA 4096, Alias `upload`),
+  anderer Pfad über `KP_UPLOAD_KEYSTORE`.
+- Passwort nur im macOS-Schlüsselbund (Dienst `kube-puls-upload-key`, Konto `upload`), für Store und Schlüssel gleich.
+
+```sh
+export KP_UPLOAD_KEY_PASSWORD="$(security find-generic-password -s kube-puls-upload-key -a upload -w)"
+make -C apps/android bundle      # signiert: app/build/outputs/bundle/release/app-release.aab
+jarsigner -verify apps/android/app/build/outputs/bundle/release/app-release.aab
+unset KP_UPLOAD_KEY_PASSWORD
+```
+
+Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt `bundleRelease` unsigniert (CI). Ist das Passwort oder
+`KP_UPLOAD_KEYSTORE` gesetzt und der Keystore fehlt, bricht der Build ab.
 
 ## Versionen
 
@@ -52,3 +86,18 @@ den Argumenten `kp.relay` und `kp.relayCa`, sonst wird er übersprungen. Ablauf:
    -Pandroid.testInstrumentationRunnerArguments.kp.relayCa=<Base64 der CA-PEM>`
 
 Die Schlüssel des Probe-Clusters entstehen im Test und werden nicht ausgegeben; nie gegen den echten Relay laufen lassen.
+
+## English
+
+Native Android app (Kotlin, Jetpack Compose), read-only, with push. Guide and security model:
+[docs/app-android.md](../../docs/app-android.md#english); Play listing, Data safety and reviewer notes: [`play/`](play/).
+
+- Build/test: `make -C apps/android test` (unit tests), `make -C apps/android check` (everything CI runs),
+  `make -C apps/android bundle` (release bundle). Instrumented tests:
+  `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`.
+- `google-services.json` lives outside the repository (`$KP_GOOGLE_SERVICES_JSON` or
+  `~/.config/kube-puls/google-services.json`); without it the app builds without push (CI).
+- Release signing: upload key at `~/.config/kube-puls/upload-keystore.p12` (or `KP_UPLOAD_KEYSTORE`),
+  password from the macOS keychain via
+  `export KP_UPLOAD_KEY_PASSWORD=$(security find-generic-password -s kube-puls-upload-key -a upload -w)`.
+  Without it the bundle stays unsigned.
