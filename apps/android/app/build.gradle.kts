@@ -32,6 +32,28 @@ if (kpGoogleServicesEnv && !googleServicesJson.isFile) {
 }
 val googleServicesFile: File? = googleServicesJson.takeIf { it.isFile }
 
+// Release-Signierung mit dem Play-Upload-Schlüssel, der nie im Repo liegt:
+// Keystore (PKCS12, Alias "upload") aus KP_UPLOAD_KEYSTORE oder ~/.config/kube-puls/upload-keystore.p12,
+// Passwort nur aus KP_UPLOAD_KEY_PASSWORD (lokal aus dem macOS-Schlüsselbund, siehe apps/android/README.md).
+// Ohne Passwort bleibt bundleRelease unsigniert (CI). Ist das Passwort gesetzt, aber der Keystore fehlt,
+// oder zeigt KP_UPLOAD_KEYSTORE ins Leere, bricht der Build ab: sonst entstünde still ein unsigniertes Bundle.
+val kpUploadKeystoreEnv = providers.environmentVariable("KP_UPLOAD_KEYSTORE").orNull
+val kpUploadKeystore: File = File(
+    kpUploadKeystoreEnv ?: "${System.getProperty("user.home")}/.config/kube-puls/upload-keystore.p12",
+)
+val kpUploadKeyPassword: String? = providers.environmentVariable("KP_UPLOAD_KEY_PASSWORD").orNull
+    ?.takeIf { it.isNotEmpty() }
+if ((kpUploadKeystoreEnv != null || kpUploadKeyPassword != null) && !kpUploadKeystore.isFile) {
+    throw GradleException(
+        "Upload-Keystore nicht gefunden: ${kpUploadKeystore.path}. " +
+            "KP_UPLOAD_KEYSTORE korrigieren oder KP_UPLOAD_KEYSTORE/KP_UPLOAD_KEY_PASSWORD entfernen (dann unsigniert).",
+    )
+}
+if (kpUploadKeystoreEnv != null && kpUploadKeyPassword == null) {
+    throw GradleException("KP_UPLOAD_KEYSTORE ist gesetzt, aber KP_UPLOAD_KEY_PASSWORD fehlt.")
+}
+val kpReleaseSigning = kpUploadKeyPassword != null
+
 // R8-Rauchtest: mit -Pkp.r8Smoke laufen die instrumentierten Tests gegen den minifizierten Release-Build
 // (Debug-Signatur, zusätzliche Regeln r8-smoke-rules.pro). Ohne die Eigenschaft ändert sich nichts.
 //   ./gradlew :app:connectedReleaseAndroidTest -Pkp.r8Smoke \
@@ -66,11 +88,24 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (kpReleaseSigning) {
+            create("upload") {
+                storeFile = kpUploadKeystore
+                storeType = "PKCS12"
+                storePassword = kpUploadKeyPassword
+                keyAlias = "upload"
+                keyPassword = kpUploadKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (kpReleaseSigning) signingConfig = signingConfigs.getByName("upload")
             if (kpR8Smoke) {
                 proguardFile("r8-smoke-rules.pro")
                 signingConfig = signingConfigs.getByName("debug")

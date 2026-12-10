@@ -14,7 +14,7 @@ test:
 check:
 	$(GRADLE) $(GRADLE_FLAGS) :core:test :app:testDebugUnitTest :app:lintDebug :app:checkDebugManifestPermissions :app:checkReleaseManifestPermissions :app:assembleDebug :app:bundleRelease
 
-# Release-Bundle (bisher unsigniert)
+# Release-Bundle; signiert nur mit KP_UPLOAD_KEY_PASSWORD (siehe README), sonst unsigniert
 bundle:
 	$(GRADLE) $(GRADLE_FLAGS) :app:bundleRelease
 
