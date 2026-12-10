@@ -77,7 +77,7 @@ public struct RelayClient: Sendable {
   }
 
   public func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) {
-    guard Self.isToken(apnsToken) else { throw .invalidConfig }
+    guard Self.isTokenHex(apnsToken) else { throw .invalidConfig }
     // Feste Reihenfolge (die Unterschrift gilt über die Bytes).
     let body = #"{"platform":"ios","token":"\#(apnsToken)","environment":"production","red":\#(switches.red),"yellow":\#(switches.yellow),"green":\#(switches.green),"details":\#(switches.details)}"#
     try await call(c, deviceID: deviceID, method: "PUT", body: Data(body.utf8))
@@ -87,7 +87,7 @@ public struct RelayClient: Sendable {
     try await call(c, deviceID: deviceID, method: "DELETE", body: Data())
   }
 
-  static func isToken(_ s: String) -> Bool {
+  public static func isTokenHex(_ s: String) -> Bool {
     (64...200).contains(s.utf8.count) && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
   }
 

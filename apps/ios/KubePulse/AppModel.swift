@@ -71,6 +71,8 @@ struct AppEnvironment {
   var eventLog: EventLog
   /// Agent-Verlauf (`ListEvents`); `nil`: kein Abruf (Tests, Vorschau).
   var eventSource: (@Sendable (ClusterConfig, DeviceIdentity) -> any EventHistorySource)?
+  /// Push; `nil`: Build ohne Push (Debug), Demo, Tests ohne Push.
+  var push: PushEnvironment? = nil
 }
 
 /// Wartet auf Bestätigung; bis dahin ist nichts gespeichert oder kontaktiert.
@@ -206,7 +208,26 @@ final class AppModel: ObservableObject {
 
   static let lockKey = "lockEnabled"
 
-  private let env: AppEnvironment
+  // MARK: Push-Zustand (Logik in PushCoordinator.swift)
+
+  /// Voreinstellung für neue Cluster (nur auf dem Gerät).
+  @Published var pushDefaults: PushSwitches = .defaultNew {
+    didSet { env.defaults.set(try? JSONEncoder().encode(pushDefaults), forKey: Self.pushDefaultsKey) }
+  }
+  /// Letzter Push-Fehler für die Anzeige; die Ansicht setzt ihn zurück.
+  @Published var pushProblem: PushProblem?
+  /// Einmaliger Hinweis nach dem Update auf die Push-Version.
+  @Published var showPushIntro = false
+  /// Je Cluster: angemeldete und gewünschte Schalter (nicht geheim, in UserDefaults).
+  @Published var pushRecords: [UUID: PushRecord] = [:]
+  @Published var pushAvailability: [UUID: PushAvailState] = [:]
+  var pushPermission: NotificationPermission = .notAsked
+  var pushApplying: Set<UUID> = []
+  var pushReapply: Set<UUID> = []
+  /// „Weiter zur Anmeldung“ mit Push-Schalter an (gilt bis zum Ende dieses Hinzufügens).
+  var pushOnAdd = false
+
+  let env: AppEnvironment
   /// Eine Instanz für Watcher und Registrierung (serialisiert Schlüsselvorgänge).
   let enrollment: DeviceEnrollment
   let tokens: TokenManager
@@ -297,6 +318,7 @@ final class AppModel: ObservableObject {
     }
     loadClusters()
     sweepRemovedClusters()
+    loadPushState()
   }
 
   /// Liest die Cluster-Liste; scheitert das, bleibt `loadFailed` gesetzt.
@@ -427,10 +449,11 @@ final class AppModel: ObservableObject {
   /// registrieren, Cluster speichern. Andere `id` oder Konflikt: nichts geschieht.
   /// Liefert der Anmeldedienst beim ersten Cluster seines Issuers ein
   /// ungebundenes Token, wartet die Übernahme auf `confirmUnbound`/`cancelUnbound`.
-  func confirmAdd(_ id: UUID) async {
+  func confirmAdd(_ id: UUID, push: Bool = false) async {
     guard let pending = pendingAdd, pending.id == id, pending.conflict == nil, busy == nil, unboundPrompt == nil,
       clusterListReadable()
     else { return }
+    pushOnAdd = push
     let config = pending.config
     let newIssuer = !hasCluster(of: config.issuer)
     busy = .signingIn
@@ -459,6 +482,7 @@ final class AppModel: ObservableObject {
         return
       }
       try await finishAdd(config, login, newIssuer: newIssuer)
+      await pushAfterAdd(config.id)
       outcome = .done
     } catch is LoginCancelled {
       // Bestätigung bleibt offen, kein Fehler.
@@ -493,6 +517,7 @@ final class AppModel: ObservableObject {
     do {
       try await tokens.allowUnbound(issuer: held.config.issuer)
       try await finishAdd(held.config, held.tokens, newIssuer: newIssuer)
+      await pushAfterAdd(held.config.id)
       outcome = .done
     } catch {
       outcome = .failed(UserMessage.text(for: error))
@@ -719,6 +744,7 @@ final class AppModel: ObservableObject {
     clusters = remaining
     states[id] = nil
     lastFetch[id] = nil
+    await forgetPush(id)
     do {
       try saveClusters(remaining)
     } catch {
@@ -755,6 +781,7 @@ final class AppModel: ObservableObject {
     }
     backgroundedAt = nil
     for c in clusters { startWatcher(c) }
+    if env.push != nil { Task { await self.syncPush() } }
     guard isLocked else { return nil }
     return Task { await unlock() }
   }
