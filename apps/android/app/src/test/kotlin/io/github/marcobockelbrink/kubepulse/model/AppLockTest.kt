@@ -22,11 +22,11 @@ class AppLockTest {
     }
 
     private var now = 1_000_000L
-    private var available = true
+    private var status: () -> ScreenLock = { ScreenLock.AVAILABLE }
 
     private fun kotlinx.coroutines.test.TestScope.lock(settings: Settings = Settings()) = AppLock(
         settings = settings,
-        canAuthenticate = { available },
+        screenLock = { status() },
         elapsedMillis = { now },
         scope = backgroundScope,
         io = StandardTestDispatcher(testScheduler),
@@ -42,7 +42,7 @@ class AppLockTest {
     @Test
     fun staysOpenWhenDisabledOrNoScreenLock() = runTest {
         assertFalse(lock(Settings(enabled = false)).isLocked.value)
-        available = false // keine Displaysperre eingerichtet: nie aussperren
+        status = { ScreenLock.NO_SCREEN_LOCK } // sicher keine Displaysperre: nie aussperren (wie iOS ohne Code)
         assertFalse(lock().isLocked.value)
     }
 
@@ -112,18 +112,60 @@ class AppLockTest {
         assertTrue(l.isLocked.value)
     }
 
-    /** Displaysperre im Hintergrund entfernt: nach der Prüfung wieder offen (sonst käme niemand hinein). */
+    /** Sicher keine Displaysperre mehr (im Hintergrund entfernt): nach der Prüfung offen, sonst käme niemand hinein. */
     @Test
-    fun screenLockRemovedWhileAwayOpensAfterCheck() = runTest {
+    fun noScreenLockOpens() = runTest {
         val l = lock()
         l.unlock { true }.join()
         l.onBackground()
         now += 6 * 60_000
-        available = false
+        status = { ScreenLock.NO_SCREEN_LOCK }
         l.onForeground()
         assertTrue("erst sperren", l.isLocked.value)
         runCurrent()
         assertFalse(l.isLocked.value)
         assertFalse(l.available.value)
+    }
+
+    /** Unklare Antwort (Hardware gerade weg, Fehlerstatus, Ausnahme): gesperrt bleibt gesperrt. */
+    @Test
+    fun unknownStatusKeepsLock() = runTest {
+        for (answer in listOf<() -> ScreenLock>({ ScreenLock.UNKNOWN }, { throw IllegalStateException("biometric service down") })) {
+            status = { ScreenLock.AVAILABLE }
+            val l = lock()
+            l.unlock { true }.join()
+            l.onBackground()
+            now += 6 * 60_000
+            status = answer
+            l.onForeground()
+            runCurrent()
+            assertTrue("nach der Karenzzeit gesperrt", l.isLocked.value)
+
+            // Auch eine schon bestehende Sperre löst sich nicht (kurz weg, unklare Antwort).
+            l.onBackground()
+            now += 60_000
+            l.onForeground()
+            runCurrent()
+            assertTrue("bestehende Sperre bleibt", l.isLocked.value)
+
+            // Die Abfrage läuft wie sonst; erst ihr Erfolg entsperrt.
+            l.unlock { false }.join()
+            assertTrue(l.isLocked.value)
+            l.unlock { true }.join()
+            assertFalse(l.isLocked.value)
+        }
+    }
+
+    /** Beim Start dieselbe Regel: unklar oder Ausnahme heißt gesperrt (sofern die Sperre an ist). */
+    @Test
+    fun startupUnknownDoesNotDisableLock() = runTest {
+        status = { ScreenLock.UNKNOWN }
+        val a = lock()
+        assertTrue(a.ready.value)
+        assertTrue(a.isLocked.value)
+        status = { throw SecurityException("no access") }
+        val b = lock()
+        assertTrue(b.ready.value)
+        assertTrue(b.isLocked.value)
     }
 }

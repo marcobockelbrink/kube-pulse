@@ -16,6 +16,7 @@ import io.github.marcobockelbrink.kubepulse.model.AppLock
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.LockReason
 import io.github.marcobockelbrink.kubepulse.model.LockSettings
+import io.github.marcobockelbrink.kubepulse.model.ScreenLock
 import io.github.marcobockelbrink.kubepulse.model.testConfig
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
 import androidx.compose.runtime.getValue
@@ -219,7 +220,7 @@ class ScreensTest {
                 override fun load() = true
                 override fun save(enabled: Boolean) {}
             },
-            canAuthenticate = { true },
+            screenLock = { ScreenLock.AVAILABLE },
             elapsedMillis = { 0L },
             scope = ui.scope,
             io = Dispatchers.Unconfined,

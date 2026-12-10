@@ -6,6 +6,7 @@ import io.github.marcobockelbrink.kubepulse.model.AppLock
 import io.github.marcobockelbrink.kubepulse.model.AppModel
 import io.github.marcobockelbrink.kubepulse.model.LockReason
 import io.github.marcobockelbrink.kubepulse.model.LockSettings
+import io.github.marcobockelbrink.kubepulse.model.ScreenLock
 import io.github.marcobockelbrink.kubepulse.ui.UiEnv
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +35,7 @@ class FakeGraph(val ui: UiEnv) : AppGraph {
             override fun load() = true
             override fun save(enabled: Boolean) {}
         },
-        canAuthenticate = { true },
+        screenLock = { ScreenLock.AVAILABLE },
         elapsedMillis = { now },
         scope = ui.scope,
         io = Dispatchers.Unconfined,

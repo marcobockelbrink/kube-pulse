@@ -12,6 +12,9 @@ import kotlinx.coroutines.withContext
 /** Wofür die Sperre nach Fingerabdruck, Gesicht oder Displaysperre fragt (Text im Dialog). */
 enum class LockReason { UNLOCK, DISABLE }
 
+/** Ob sich die App sperren lässt: Displaysperre da, sicher keine, oder unklar (Fehler, Hardware gerade weg). */
+enum class ScreenLock { AVAILABLE, NO_SCREEN_LOCK, UNKNOWN }
+
 /** Gespeicherter Schalter der App-Sperre (blockierend, nur auf dem IO-Dispatcher aufgerufen). */
 interface LockSettings {
     fun load(): Boolean
@@ -24,14 +27,16 @@ interface LockSettings {
  * - Voreinstellung an. Gesperrt beim Öffnen der App und nach mindestens [GRACE_MILLIS] im Hintergrund
  *   (früheste Hintergrund-Meldung zählt, im Zweifel sperren).
  * - Ausschalten nur nach erfolgreicher Abfrage, Einschalten ohne.
- * - Ohne eingerichtete Displaysperre ([canAuthenticate] `false`) wird nie gesperrt (sonst käme niemand mehr hinein).
+ * - Nur wenn sicher keine Displaysperre eingerichtet ist ([ScreenLock.NO_SCREEN_LOCK]), wird nie gesperrt
+ *   (sonst käme niemand mehr hinein). Eine unklare Antwort ([ScreenLock.UNKNOWN], Fehler) lässt die Sperre,
+ *   wie sie ist; die Abfrage läuft dann wie sonst.
  * - Bis der Schalter gelesen ist ([ready] `false`), zeigt die Oberfläche nichts vom Inhalt.
  *
  * @param elapsedMillis monotone Zeit inkl. Tiefschlaf (`SystemClock.elapsedRealtime`).
  */
 class AppLock(
     private val settings: LockSettings,
-    private val canAuthenticate: () -> Boolean,
+    private val screenLock: () -> ScreenLock,
     private val elapsedMillis: () -> Long,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
@@ -45,19 +50,36 @@ class AppLock(
     val enabled: StateFlow<Boolean> = mutableEnabled.asStateFlow()
     val isLocked: StateFlow<Boolean> = mutableLocked.asStateFlow()
 
-    /** Eine Displaysperre ist eingerichtet (sonst lässt sich die Sperre nicht nutzen). */
+    /** Eine Displaysperre ist sicher eingerichtet (nur dann lässt sich die Sperre einschalten). */
     val available: StateFlow<Boolean> = mutableAvailable.asStateFlow()
 
     private var backgroundedAt: Long? = null
     private var asking = false
 
+    /** Zuletzt bekannte Antwort; nur [ScreenLock.NO_SCREEN_LOCK] darf eine Sperre lösen oder auslassen. */
+    private var lastScreenLock = ScreenLock.UNKNOWN
+
     private val loaded: Job = scope.launch {
-        // Unlesbare Einstellung: sperren (im Zweifel sicher), sofern eine Displaysperre da ist.
-        val (on, possible) = withContext(io) { (runCatching { settings.load() }.getOrDefault(true)) to canAuthenticate() }
+        // Unlesbare Einstellung: an (im Zweifel sicher).
+        val (on, status) = withContext(io) { (runCatching { settings.load() }.getOrDefault(true)) to checkScreenLock() }
+        apply(status)
         mutableEnabled.value = on
-        mutableAvailable.value = possible
-        mutableLocked.value = on && possible
+        mutableLocked.value = on && status != ScreenLock.NO_SCREEN_LOCK
         mutableReady.value = true
+    }
+
+    /** Fehler beim Nachsehen zählen als unklar (nie als „keine Displaysperre“). */
+    private fun checkScreenLock(): ScreenLock = try {
+        screenLock()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        ScreenLock.UNKNOWN
+    }
+
+    private fun apply(status: ScreenLock) {
+        lastScreenLock = status
+        mutableAvailable.value = status == ScreenLock.AVAILABLE
     }
 
     /** App im Hintergrund; gesperrt wird erst beim Zurückkommen. */
@@ -74,18 +96,19 @@ class AppLock(
         val since = backgroundedAt
         backgroundedAt = null
         val due = since != null && elapsedMillis() - since >= GRACE_MILLIS
-        if (due && loaded.isCompleted && mutableEnabled.value && mutableAvailable.value) mutableLocked.value = true
+        if (due && loaded.isCompleted && mutableEnabled.value && lastScreenLock != ScreenLock.NO_SCREEN_LOCK) mutableLocked.value = true
         return scope.launch {
             loaded.join()
             if (since == null) return@launch
             // Displaysperre kann inzwischen ein- oder ausgeschaltet worden sein.
-            val possible = withContext(io) { canAuthenticate() }
-            mutableAvailable.value = possible
-            if (!possible) {
-                mutableLocked.value = false // sonst käme niemand mehr hinein
-                return@launch
+            val status = withContext(io) { checkScreenLock() }
+            apply(status)
+            when (status) {
+                // Sicher keine Displaysperre: sonst käme niemand mehr hinein (wie iOS ohne Gerätecode).
+                ScreenLock.NO_SCREEN_LOCK -> mutableLocked.value = false
+                // Unklar oder vorhanden: sperren, falls fällig; eine bestehende Sperre bleibt in jedem Fall.
+                ScreenLock.AVAILABLE, ScreenLock.UNKNOWN -> if (due && mutableEnabled.value) mutableLocked.value = true
             }
-            if (due && mutableEnabled.value) mutableLocked.value = true
         }
     }
 

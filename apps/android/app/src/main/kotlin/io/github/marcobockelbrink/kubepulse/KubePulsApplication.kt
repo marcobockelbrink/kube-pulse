@@ -1,6 +1,7 @@
 package io.github.marcobockelbrink.kubepulse
 
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
@@ -20,6 +21,7 @@ import io.github.marcobockelbrink.kubepulse.model.AppLock
 import io.github.marcobockelbrink.kubepulse.model.AppModel
 import io.github.marcobockelbrink.kubepulse.model.LockSettings
 import io.github.marcobockelbrink.kubepulse.model.ModelHost
+import io.github.marcobockelbrink.kubepulse.model.ScreenLock
 import io.github.marcobockelbrink.kubepulse.model.productionEnvironment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +53,7 @@ class KubePulsApplication : Application(), AppGraph {
     override val model: StateFlow<AppModel?> get() = models.value
 
     override val lock: AppLock by lazy {
-        AppLock(PrefsLockSettings(this), { canAuthenticate(this) }, SystemClock::elapsedRealtime, appScope, Dispatchers.IO)
+        AppLock(PrefsLockSettings(this), { screenLock(this) }, SystemClock::elapsedRealtime, appScope, Dispatchers.IO)
     }
 
     override fun prompter(activity: FragmentActivity, onResult: (Boolean) -> Unit): Prompter = BiometricPrompter(activity, onResult)
@@ -82,11 +84,22 @@ class KubePulsApplication : Application(), AppGraph {
     }
 
     companion object {
-        /** Fingerabdruck/Gesicht oder Displaysperre eingerichtet? (Sonst sperrt die App nie.) */
-        fun canAuthenticate(context: Context): Boolean = try {
-            BiometricManager.from(context).canAuthenticate(BIOMETRIC_WEAK or DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
+        /**
+         * Displaysperre eingerichtet? Blockierend (auf IO aufrufen).
+         *
+         * - [ScreenLock.NO_SCREEN_LOCK] nur bei `KeyguardManager.isDeviceSecure == false` (wie iOS `passcodeNotSet`).
+         * - Jeder Fehlerstatus, jede Ausnahme oder fehlende Antwort ist [ScreenLock.UNKNOWN]: Sperre bleibt.
+         */
+        fun screenLock(context: Context): ScreenLock = try {
+            val keyguard = context.getSystemService(KeyguardManager::class.java)
+            when {
+                keyguard == null -> ScreenLock.UNKNOWN
+                !keyguard.isDeviceSecure -> ScreenLock.NO_SCREEN_LOCK
+                BiometricManager.from(context).canAuthenticate(BIOMETRIC_WEAK or DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS -> ScreenLock.AVAILABLE
+                else -> ScreenLock.UNKNOWN
+            }
         } catch (_: RuntimeException) {
-            false
+            ScreenLock.UNKNOWN
         }
     }
 }
