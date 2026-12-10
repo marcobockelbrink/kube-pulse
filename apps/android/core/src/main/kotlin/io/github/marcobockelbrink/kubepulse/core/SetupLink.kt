@@ -5,7 +5,6 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
-import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
@@ -198,7 +197,8 @@ object SetupLink {
         val cert = CertificateFactory.getInstance("X.509")
             .generateCertificate(ByteArrayInputStream(der)) as? X509Certificate
         if (cert != null && cert.encoded.contentEquals(der)) cert else null
-    } catch (e: CertificateException) {
+    } catch (e: Exception) {
+        // Das JDK wirft bei kaputtem DER nicht nur CertificateException; Errors bleiben unberührt.
         null
     }
 

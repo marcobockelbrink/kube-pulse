@@ -67,4 +67,38 @@ class SetupLinkTest {
             }
         }
     }
+
+    @Test
+    fun malformedCaNeverEscapesAsOtherException() {
+        val link = cases("valid")[0].jsonObject.str("link")
+        val marker = "&ca="
+        val head = link.substring(0, link.indexOf(marker) + marker.length)
+        val der = java.util.Base64.getUrlDecoder().decode(link.substring(head.length))
+        val enc = java.util.Base64.getUrlEncoder().withoutPadding()
+
+        val mutations = ArrayList<ByteArray>()
+        for (n in 0 until der.size) mutations.add(der.copyOf(n))
+        for (pos in der.indices) {
+            for (v in intArrayOf(0x00, 0xFF, 0x80, 0x01)) {
+                mutations.add(der.copyOf().also { it[pos] = (it[pos].toInt() xor v).toByte() })
+            }
+        }
+        val rnd = java.util.Random(42)
+        repeat(500) {
+            val m = der.copyOf()
+            repeat(1 + rnd.nextInt(4)) { m[rnd.nextInt(m.size)] = rnd.nextInt(256).toByte() }
+            mutations.add(m)
+        }
+
+        for ((i, m) in mutations.withIndex()) {
+            if (m.isEmpty()) continue
+            try {
+                SetupLink.parse(head + enc.encodeToString(m))
+            } catch (e: SetupLinkException) {
+                // erlaubt
+            } catch (e: Exception) {
+                fail("mutation #$i escaped as ${e::class.java.name}: ${e.message}")
+            }
+        }
+    }
 }
