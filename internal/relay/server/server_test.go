@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
 
@@ -191,7 +191,7 @@ func TestPushEndpointsUnavailableWithoutAPNs(t *testing.T) {
 }
 
 func TestPushRoutesWiredWithSender(t *testing.T) {
-	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Sender: &apns.Fake{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Sender: &deliver.Fake{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

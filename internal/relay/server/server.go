@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/feedback"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/httpx"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
@@ -43,7 +43,7 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	Log            *slog.Logger
 	// Sender verschickt Pushes; nil schaltet Push ab (503 push_unavailable).
-	Sender apns.Sender
+	Sender deliver.Sender
 }
 
 // New öffnet die Daten unter cfg.DataDir (muss existieren und beschreibbar

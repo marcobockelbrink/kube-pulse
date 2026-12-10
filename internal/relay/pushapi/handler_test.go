@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
-	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
@@ -57,7 +57,7 @@ type env struct {
 	ctx   context.Context
 	st    *store.Store
 	clock *clock
-	fake  *apns.Fake
+	fake  *deliver.Fake
 	n     *notify.Notifier
 	h     *Handler
 	logs  *syncBuf
@@ -73,7 +73,7 @@ func newEnv(t *testing.T) *env {
 	c := &clock{t: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
 	logs := &syncBuf{}
 	log := slog.New(slog.NewTextHandler(logs, nil))
-	fake := &apns.Fake{}
+	fake := &deliver.Fake{}
 	n := notify.New(notify.Config{Store: st, Sender: fake, Now: c.Now, Log: log})
 	h := &Handler{
 		Store: st, Notifier: n, Now: c.Now, Log: log,
@@ -350,7 +350,7 @@ func TestStatusFirstContactWithKeys(t *testing.T) {
 	// Meldung erreicht den Notifier: Gerät anmelden, auswerten → Push rot.
 	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
 	e.n.Tick(e.ctx)
-	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].Token != token || !strings.Contains(string(calls[0].Payload), `"st":"red"`) {
+	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].Token != token || calls[0].Message.Status != "red" {
 		t.Fatalf("calls %+v", calls)
 	}
 	// Unterschrift mit falschem Schlüssel beim Erstkontakt
@@ -503,7 +503,7 @@ func TestWakeAfterSubscribe(t *testing.T) {
 	}
 	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
 	e.n.Tick(e.ctx) // keine neue Meldung – nur das Wecken der Anmeldung
-	if calls := e.fake.Calls(); len(calls) != 1 || !strings.Contains(string(calls[0].Payload), `"st":"red"`) {
+	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].Message.Status != "red" {
 		t.Fatalf("calls %+v", calls)
 	}
 }

@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
 
@@ -39,7 +38,7 @@ type env struct {
 	t     *testing.T
 	ctx   context.Context
 	st    *store.Store
-	fake  *apns.Fake
+	fake  *deliver.Fake
 	clock *clock
 	n     *Notifier
 }
@@ -62,7 +61,7 @@ func newEnv(t *testing.T, subs ...store.Subscription) *env {
 			t.Fatal(err)
 		}
 	}
-	e := &env{t: t, ctx: ctx, st: st, fake: &apns.Fake{}, clock: c}
+	e := &env{t: t, ctx: ctx, st: st, fake: &deliver.Fake{}, clock: c}
 	e.n = e.newNotifier()
 	return e
 }
@@ -93,18 +92,10 @@ func (e *env) sent() []sent {
 	e.t.Helper()
 	var out []sent
 	for _, c := range e.fake.Calls() {
-		var p struct {
-			CID string `json:"cid"`
-			ST  string `json:"st"`
-			D   string `json:"d"`
+		if c.Message.ClusterID != cid {
+			e.t.Fatalf("cid = %q", c.Message.ClusterID)
 		}
-		if err := json.Unmarshal(c.Payload, &p); err != nil {
-			e.t.Fatal(err)
-		}
-		if p.CID != cid || c.CollapseID != cid {
-			e.t.Fatalf("cid = %q, collapse = %q", p.CID, c.CollapseID)
-		}
-		out = append(out, sent{c.Token, p.ST, p.D})
+		out = append(out, sent{c.Token, c.Message.Status, c.Message.Details})
 	}
 	return out
 }
@@ -301,7 +292,7 @@ func TestNoDuplicateAfterRestart(t *testing.T) {
 
 func TestBadTokenDeletesSubscription(t *testing.T) {
 	e := newEnv(t, all("d1", "tok1"), all("d2", "tok2"))
-	e.fake.FailToken("tok1", apns.ErrBadToken)
+	e.fake.FailToken("tok1", deliver.ErrBadToken)
 	e.report("r1", "red", "")
 	subs, err := e.st.ListSubscriptions(e.ctx, cid)
 	if err != nil || len(subs) != 1 || subs[0].DeviceID != "d2" {
@@ -354,7 +345,7 @@ func TestQuickFlapDoesNotRepush(t *testing.T) {
 
 func TestUnavailableRetriedOnTick(t *testing.T) {
 	e := newEnv(t, all("d1", "tok1"))
-	e.fake.FailToken("tok1", apns.ErrUnavailable)
+	e.fake.FailToken("tok1", deliver.ErrUnavailable)
 	e.report("r1", "red", "")
 	if s := e.sub("d1"); s.LastNotified != "" {
 		t.Fatalf("marked despite failure: %+v", s)
@@ -371,7 +362,7 @@ func TestUnavailableRetriedOnTick(t *testing.T) {
 
 func TestRejectedMarksNotified(t *testing.T) {
 	e := newEnv(t, all("d1", "tok1"))
-	e.fake.FailToken("tok1", apns.ErrRejected)
+	e.fake.FailToken("tok1", deliver.ErrRejected)
 	e.report("r1", "red", "")
 	e.advance(time.Minute)
 	e.wantStatuses("red")
@@ -396,12 +387,12 @@ func TestUnknownStatusIgnored(t *testing.T) {
 
 // signalSender meldet jede Sendung über einen Kanal.
 type signalSender struct {
-	apns.Fake
+	deliver.Fake
 	ch chan struct{}
 }
 
-func (s *signalSender) Send(ctx context.Context, platform, token string, payload []byte, collapseID string) error {
-	err := s.Fake.Send(ctx, platform, token, payload, collapseID)
+func (s *signalSender) Send(ctx context.Context, platform, token string, m deliver.Message) error {
+	err := s.Fake.Send(ctx, platform, token, m)
 	s.ch <- struct{}{}
 	return err
 }
@@ -504,7 +495,7 @@ func TestConfigErrorRetriedAndLoggedAsError(t *testing.T) {
 		Store: e.st, Sender: e.fake, Now: e.clock.Now,
 		Log: slog.New(slog.NewTextHandler(&logs, nil)),
 	})
-	e.fake.FailToken("tok1", fmt.Errorf("%w: status 400 BadTopic", apns.ErrConfig))
+	e.fake.FailToken("tok1", fmt.Errorf("%w: status 400 BadTopic", deliver.ErrConfig))
 	e.report("r1", "red", "")
 	e.advance(15 * time.Second)
 	e.advance(15 * time.Second)

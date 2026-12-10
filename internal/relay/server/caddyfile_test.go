@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 )
 
 // caddyPaths liest alle Pfade aus `@name path …`-Matchern der Beispiel-Site.
@@ -45,7 +45,7 @@ func caddyMatch(pattern, path string) bool {
 // Verhalten: Jede Route, die der Relay bedient, reicht die Beispiel-Site von
 // Caddy durch – sonst bekommt der Agent 404 und meldet sich nie an.
 func TestCaddyfileExampleCoversAllRoutes(t *testing.T) {
-	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Sender: &apns.Fake{},
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Sender: &deliver.Fake{},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)

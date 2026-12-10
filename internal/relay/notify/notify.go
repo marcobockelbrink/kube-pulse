@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
 
@@ -46,7 +46,7 @@ type SubscriptionStore interface {
 // slog.Default).
 type Config struct {
 	Store                               SubscriptionStore
-	Sender                              apns.Sender
+	Sender                              deliver.Sender
 	Now                                 func() time.Time
 	ReplicaWindow, GreenDelay, Cooldown time.Duration
 	Log                                 *slog.Logger
@@ -250,20 +250,20 @@ func (n *Notifier) evaluateCluster(ctx context.Context, j job, now time.Time) bo
 		if sub.Details {
 			details = j.details
 		}
-		err := n.cfg.Sender.Send(ctx, sub.Platform, sub.Token, apns.Payload(j.id, j.eff, details), j.id)
+		err := n.cfg.Sender.Send(ctx, sub.Platform, sub.Token, deliver.Message{ClusterID: j.id, Status: j.eff, Details: details})
 		switch {
 		case err == nil:
 			n.mark(ctx, log, j.id, sub.DeviceID, j.eff, now)
-		case errors.Is(err, apns.ErrBadToken):
+		case errors.Is(err, deliver.ErrBadToken):
 			log.Info("notify: device token invalid, subscription removed")
 			if err := n.cfg.Store.DeleteByToken(ctx, sub.Token); err != nil {
 				log.Warn("notify: delete subscription failed", "err", err)
 			}
-		case errors.Is(err, apns.ErrRejected):
+		case errors.Is(err, deliver.ErrRejected):
 			// Dauerhaft abgelehnt: vermerken, damit nicht jeder Tick erneut sendet.
 			log.Warn("notify: push rejected", "err", err)
 			n.mark(ctx, log, j.id, sub.DeviceID, j.eff, now)
-		case errors.Is(err, apns.ErrConfig):
+		case errors.Is(err, deliver.ErrConfig):
 			// Einrichtung falsch: nicht als zugestellt vermerken, Betreiber
 			// per Error-Zeile (höchstens einmal je Minute) aufmerksam machen.
 			n.logConfigError(log, err, now)
