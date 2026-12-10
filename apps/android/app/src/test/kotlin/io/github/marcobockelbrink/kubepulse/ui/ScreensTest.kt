@@ -18,6 +18,9 @@ import io.github.marcobockelbrink.kubepulse.model.LockReason
 import io.github.marcobockelbrink.kubepulse.model.LockSettings
 import io.github.marcobockelbrink.kubepulse.model.testConfig
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -238,5 +241,22 @@ class ScreensTest {
         assertTrue(asked >= 1)
         compose.onNodeWithText(s(R.string.lock_locked)).assertDoesNotExist()
         compose.onNodeWithText("Echt").assertExists()
+    }
+
+    /** Wie iOS `LockCover` (`phase != .active`): außerhalb des Vordergrunds nichts vom Inhalt, auch ohne Sperre. */
+    @Test
+    fun coverHidesContentOutsideForeground() {
+        ui.seed(testConfig("Echt"))
+        val model = ui.model()
+        var foreground by mutableStateOf(false)
+        compose.setContent { KubePulsRoot(model, foreground = foreground) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Echt").assertDoesNotExist()
+        compose.onNodeWithText("Kube Puls").assertExists()
+
+        foreground = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Echt").assertExists()
+        compose.onNodeWithText("Kube Puls").assertDoesNotExist()
     }
 }

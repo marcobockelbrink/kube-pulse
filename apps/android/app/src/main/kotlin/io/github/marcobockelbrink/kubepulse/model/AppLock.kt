@@ -65,16 +65,28 @@ class AppLock(
         if (backgroundedAt == null) backgroundedAt = elapsedMillis()
     }
 
-    /** App im Vordergrund: nach Ablauf der Karenzzeit sperren. */
-    fun onForeground(): Job = scope.launch {
-        loaded.join()
-        val since = backgroundedAt ?: return@launch
+    /**
+     * App im Vordergrund: nach Ablauf der Karenzzeit sperren – synchron, bevor das erste Bild entsteht
+     * (wie iOS `sceneBecameActive`). Entschieden wird mit der zuletzt bekannten Displaysperre; die Prüfung
+     * auf IO danach entsperrt nur, wenn inzwischen keine Displaysperre mehr eingerichtet ist.
+     */
+    fun onForeground(): Job {
+        val since = backgroundedAt
         backgroundedAt = null
-        // Displaysperre kann inzwischen ein- oder ausgeschaltet worden sein.
-        val possible = withContext(io) { canAuthenticate() }
-        mutableAvailable.value = possible
-        if (!mutableEnabled.value || elapsedMillis() - since < GRACE_MILLIS) return@launch
-        if (possible) mutableLocked.value = true
+        val due = since != null && elapsedMillis() - since >= GRACE_MILLIS
+        if (due && loaded.isCompleted && mutableEnabled.value && mutableAvailable.value) mutableLocked.value = true
+        return scope.launch {
+            loaded.join()
+            if (since == null) return@launch
+            // Displaysperre kann inzwischen ein- oder ausgeschaltet worden sein.
+            val possible = withContext(io) { canAuthenticate() }
+            mutableAvailable.value = possible
+            if (!possible) {
+                mutableLocked.value = false // sonst käme niemand mehr hinein
+                return@launch
+            }
+            if (due && mutableEnabled.value) mutableLocked.value = true
+        }
     }
 
     /** Fragt nach Fingerabdruck, Gesicht oder Displaysperre; entsperrt nur bei Erfolg. */

@@ -100,4 +100,30 @@ class AppLockTest {
         assertTrue(settings.enabled)
         assertFalse("Einschalten sperrt nicht sofort", l.isLocked.value)
     }
+
+    /** Wie iOS `sceneBecameActive`: nach der Karenzzeit gesperrt, bevor irgendetwas weiterläuft (kein Bild vom Inhalt). */
+    @Test
+    fun returnAfterGraceLocksSynchronously() = runTest {
+        val l = lock()
+        l.unlock { true }.join()
+        l.onBackground()
+        now += 5 * 60_000
+        l.onForeground() // weder join noch runCurrent: kein Bild dazwischen
+        assertTrue(l.isLocked.value)
+    }
+
+    /** Displaysperre im Hintergrund entfernt: nach der Prüfung wieder offen (sonst käme niemand hinein). */
+    @Test
+    fun screenLockRemovedWhileAwayOpensAfterCheck() = runTest {
+        val l = lock()
+        l.unlock { true }.join()
+        l.onBackground()
+        now += 6 * 60_000
+        available = false
+        l.onForeground()
+        assertTrue("erst sperren", l.isLocked.value)
+        runCurrent()
+        assertFalse(l.isLocked.value)
+        assertFalse(l.available.value)
+    }
 }

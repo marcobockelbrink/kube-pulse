@@ -40,6 +40,7 @@
     </plurals>
 
     <!-- Zeit -->
+    <string name="age_just_now">gerade eben</string>
     <string name="age_seconds">vor %d s</string>
     <string name="age_minutes">vor %d min</string>
     <string name="age_hours">vor %d h</string>

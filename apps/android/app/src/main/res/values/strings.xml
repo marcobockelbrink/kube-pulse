@@ -42,6 +42,7 @@
     </plurals>
 
     <!-- Zeit -->
+    <string name="age_just_now">just now</string>
     <string name="age_seconds">%d s ago</string>
     <string name="age_minutes">%d min ago</string>
     <string name="age_hours">%d h ago</string>

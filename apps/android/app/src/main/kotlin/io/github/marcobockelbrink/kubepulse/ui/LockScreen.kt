@@ -25,9 +25,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.marcobockelbrink.kubepulse.R
 
-/** Sperrbildschirm (iOS `LockView`): deckt alles ab und zeigt nichts vom Inhalt. */
+/**
+ * Sperrbildschirm (iOS `LockView`): deckt alles ab und zeigt nichts vom Inhalt.
+ * Ohne [onUnlock] nur die Abdeckung (App nicht im Vordergrund, nicht gesperrt).
+ */
 @Composable
-fun LockScreen(onUnlock: () -> Unit) {
+fun LockScreen(onUnlock: (() -> Unit)?) {
     val k = Kp.colors
     Column(
         Modifier.fillMaxSize().background(k.background).padding(32.dp),
@@ -38,6 +41,7 @@ fun LockScreen(onUnlock: () -> Unit) {
             Icon(Icons.Filled.Lock, contentDescription = null, tint = k.text, modifier = Modifier.size(40.dp))
         }
         Text("Kube Puls", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = k.text)
+        if (onUnlock == null) return@Column
         Text(stringResource(R.string.lock_locked), style = MaterialTheme.typography.bodyMedium, color = k.secondary)
         Button(
             onClick = onUnlock,

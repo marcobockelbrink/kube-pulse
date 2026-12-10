@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +74,7 @@ sealed interface Route {
  * Sperre, unlesbare Ablage und Fehlermeldungen. [lock] `null` = ohne App-Sperre (Vorschau, Tests).
  *
  * @param authenticate fragt nach Fingerabdruck, Gesicht oder Displaysperre (BiometricPrompt).
+ * @param foreground Activity vorne und aktiv; sonst deckt der Sperrbildschirm den Inhalt ab.
  * @param onScanQr öffnet den Google Code Scanner; `null` = kein Scanner (Tests).
  */
 @Composable
@@ -84,10 +86,16 @@ fun KubePulsRoot(
     scanFailed: Boolean = false,
     dark: Boolean? = null,
     debugStart: String? = null,
+    foreground: Boolean = true,
 ) {
     KubePulsTheme(dark) {
         Box(Modifier.fillMaxSize().background(Kp.colors.background)) {
-            Content(model, lock, authenticate, onScanQr, scanFailed, debugStart)
+            // Außerhalb des Vordergrunds (wie iOS `phase != .active`) abgedeckt; der Inhalt bleibt darunter
+            // erhalten (Navigation), ist aber für Bedienungshilfen unsichtbar.
+            Box(if (foreground) Modifier.fillMaxSize() else Modifier.fillMaxSize().clearAndSetSemantics {}) {
+                Content(model, lock, authenticate, onScanQr, scanFailed, debugStart)
+            }
+            if (!foreground) LockScreen(onUnlock = null)
         }
     }
 }

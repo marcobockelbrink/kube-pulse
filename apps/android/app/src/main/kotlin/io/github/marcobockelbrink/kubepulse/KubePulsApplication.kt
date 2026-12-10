@@ -8,6 +8,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.core.content.edit
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -18,11 +19,14 @@ import io.github.marcobockelbrink.kubepulse.login.OidcAuthCodeFlow
 import io.github.marcobockelbrink.kubepulse.model.AppLock
 import io.github.marcobockelbrink.kubepulse.model.AppModel
 import io.github.marcobockelbrink.kubepulse.model.LockSettings
+import io.github.marcobockelbrink.kubepulse.model.ModelHost
 import io.github.marcobockelbrink.kubepulse.model.productionEnvironment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -30,39 +34,48 @@ import okhttp3.OkHttpClient
  * Hält Modell, Anmeldung und Sperre für die ganze Prozess-Lebensdauer (sie überleben das Neuanlegen der
  * Activity, z. B. während der Custom Tab vorne ist). Vorder-/Hintergrund kommt vom Prozess-Lebenszyklus.
  */
-class KubePulsApplication : Application() {
+class KubePulsApplication : Application(), AppGraph {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** OkHttp richtet beim Bauen TLS und Vertrauensspeicher ein: nur auf IO anfassen. */
     private val oidc by lazy { OidcClient(OkHttpClient()) }
 
     val login: CustomTabsLogin by lazy {
-        CustomTabsLogin(OidcAuthCodeFlow(oidc), Dispatchers.IO) { request ->
+        CustomTabsLogin(OidcAuthCodeFlow { oidc }, Dispatchers.IO) { request ->
             startActivity(LoginActivity.intent(this, request).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 
-    val model: AppModel by lazy { AppModel(productionEnvironment(this, oidc, login), appScope) }
+    /** Ablage-Pfad (legt das Verzeichnis an), OkHttp und Keystore-Hüllen entstehen auf IO, nie auf Main. */
+    private lateinit var models: ModelHost<AppModel>
+    override val model: StateFlow<AppModel?> get() = models.value
 
-    val lock: AppLock by lazy {
+    override val lock: AppLock by lazy {
         AppLock(PrefsLockSettings(this), { canAuthenticate(this) }, SystemClock::elapsedRealtime, appScope, Dispatchers.IO)
     }
 
+    override fun prompter(activity: FragmentActivity, onResult: (Boolean) -> Unit): Prompter = BiometricPrompter(activity, onResult)
+
     override fun onCreate() {
         super.onCreate()
+        models = ModelHost(appScope, Dispatchers.IO) { AppModel(productionEnvironment(this, oidc, login), appScope) }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
-                model.onForeground()
+                // Sperre zuerst und synchron: vor dem ersten Bild entschieden.
                 lock.onForeground()
+                models.whenReady { it.onForeground() }
             }
 
             override fun onStop(owner: LifecycleOwner) {
-                model.onBackground()
                 lock.onBackground()
+                models.whenReady { it.onBackground() }
             }
         })
         // Rücksprung aus dem Browser nach einem Prozess-Tod: Anmeldung fortsetzen.
         appScope.launch {
             login.resumable.filterNotNull().collect { request ->
-                model.resumeLogin(request.config).join()
+                val m = models.value.filterNotNull().first()
+                m.resumeLogin(request.config).join()
                 login.dropOrphan()
             }
         }

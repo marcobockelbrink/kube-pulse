@@ -108,7 +108,10 @@ interface AuthCodeFlow {
 }
 
 /** [AuthCodeFlow] mit dem echten [OidcClient]: frische Anmeldung (`prompt=login`, `max_age=0`), DPoP. */
-class OidcAuthCodeFlow(private val oidc: OidcClient) : AuthCodeFlow {
+/** [client] wird erst beim ersten Aufruf (auf IO) gebaut: OkHttp richtet dabei TLS ein. */
+class OidcAuthCodeFlow(private val client: () -> OidcClient) : AuthCodeFlow {
+    private val oidc get() = client()
+
     override suspend fun discover(issuer: String) = oidc.discover(issuer)
 
     override fun authorizationUrl(discovery: Discovery, clientId: String, pkce: Pkce, key: DeviceKeyMaterial) =

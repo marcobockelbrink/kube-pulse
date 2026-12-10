@@ -75,9 +75,13 @@ fun lightName(res: Resources, light: Light): String = res.getString(
 )
 
 /** „vor 5 s“, „vor 3 min“ … */
+/** Bis hierhin (Sekunden) heißt ein Puls „gerade eben“ statt „vor 0 s“. */
+private const val JUST_NOW_SECONDS = 5L
+
 fun age(res: Resources, since: Instant, now: Instant): String {
     val s = maxOf(0L, Duration.between(since, now).seconds)
     return when {
+        s < JUST_NOW_SECONDS -> res.getString(R.string.age_just_now)
         s < 60 -> res.getString(R.string.age_seconds, s.toInt())
         s < 3600 -> res.getString(R.string.age_minutes, (s / 60).toInt())
         s < 86_400 -> res.getString(R.string.age_hours, (s / 3600).toInt())
