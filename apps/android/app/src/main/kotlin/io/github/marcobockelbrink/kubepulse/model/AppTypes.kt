@@ -15,6 +15,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.watch.DeviceKeyLost
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSourceException
+import io.github.marcobockelbrink.kubepulse.push.NoFcmToken
 import io.github.marcobockelbrink.kubepulse.push.PushServices
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
@@ -164,6 +165,7 @@ enum class Problem {
             is EnrollException.LoginRequired -> LOGIN
             is EnrollException.Unavailable -> NETWORK
             is EnrollException -> AGENT
+            is NoFcmToken -> PUSH_UNAVAILABLE
             is PushException -> when (e.error) {
                 PushError.OFFLINE -> NETWORK
                 PushError.UNAUTHORIZED -> PUSH_REJECTED

@@ -134,14 +134,17 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
 - Zustellung über Firebase Cloud Messaging (nur `firebase-messaging`; Analytics
   und Werbe-ID per Manifest aus). Push nur nach Bestätigung: beim Hinzufügen
   mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus
-  der Voreinstellung, an = die ganze Voreinstellung) und „Weiter zur Anmeldung“,
+  der Voreinstellung, an = die ganze Voreinstellung, ist sie ganz aus: Rot) und
+  „Weiter zur Anmeldung“,
   oder später mit einem Schalter auf der Cluster-Seite. Erst dann fragt die App
   nach der Erlaubnis (ab Android 13), holt das FCM-Token und meldet beim Relay an;
   vorher spricht sie nicht mit Google Firebase und nicht mit dem Relay (der
   QR-Scanner ist ein Modul der Google-Play-Dienste). Schalter aus: kein Push,
   kein FCM, kein Relay. Scheitert `GetPushConfig` beim Hinzufügen, bleibt die Wahl
   gespeichert und wird beim nächsten Vordergrund oder Öffnen der Cluster-Seite
-  nachgeholt. In der Demo und in Builds ohne Push fehlt der Schalter.
+  nachgeholt (ohne FCM-Token, z. B. ohne Play-Dienste, höchstens 3 Versuche,
+  dann mit Hinweis verworfen). In der Demo und in Builds ohne Push fehlt der
+  Schalter.
 - Der Agent des Clusters muss Push eingeschaltet haben (`push.enabled=true`,
   `push.secretName`). Die App holt per `GetPushConfig` Relay-Adresse, Cluster-ID
   und Schlüssel und meldet das Telefon beim Relay an

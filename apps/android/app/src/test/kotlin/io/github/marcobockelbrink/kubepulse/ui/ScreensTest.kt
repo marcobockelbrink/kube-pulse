@@ -198,6 +198,7 @@ class ScreensTest {
             compose.waitForIdle()
 
             compose.onNodeWithText(s(R.string.add_push_switch)).performScrollTo().assertIsOn()
+            compose.onNodeWithText(s(R.string.add_push_defaults_note)).assertExists()
             compose.onNodeWithText(s(R.string.add_push_switch)).performClick()
             compose.waitForIdle()
             compose.onNodeWithText(s(R.string.add_push_switch)).assertIsOff()

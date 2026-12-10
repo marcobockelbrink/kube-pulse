@@ -472,4 +472,119 @@ class AppModelPushTest {
 
         assertEquals(listOf(cfg.clusterId), env.notifications.cancelled)
     }
+
+    /** Voreinstellung ganz aus, Schalter auf der Bestätigung trotzdem an: Rot (wie die Beschriftung sagt). */
+    @Test
+    fun switchOnWithAllDefaultsOffSubscribesRed() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        env.login = { _, _ -> env.tokens(access = "fresh") }
+        agentEnrolls(env)
+        val cfg = relayConfig(1)
+        env.pushAvailability = { PushAvailability.Available(cfg) }
+        val model = env.model()
+        runCurrent()
+        model.setPushDefaults(off)!!.join()
+
+        model.add(validLink())
+        assertFalse("vorbelegt aus", model.addPush.value)
+        model.setAddPush(true)
+        model.confirmAdd()!!.join()
+        runCurrent()
+
+        assertEquals(listOf(RelayCall("PUT", cfg.clusterId, TOKEN_A, PushSwitches.DEFAULT_NEW)), env.relay.calls)
+        assertEquals(PushSwitches.DEFAULT_NEW, model.clusters.value.single().push)
+    }
+
+    /** Ohne Play-Dienste (nie ein FCM-Token): nach 3 Versuchen aufgeben, Wahl löschen, Hinweis zeigen. */
+    @Test
+    fun missingFcmTokenStopsRetryingAfterThreeAttempts() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        env.fcmToken = null
+        env.login = { _, _ -> env.tokens(access = "fresh") }
+        agentEnrolls(env)
+        env.pushAvailability = { PushAvailability.Available(relayConfig(1)) }
+        val model = env.model()
+        runCurrent()
+
+        model.add(validLink())
+        model.confirmAdd()!!.join() // Versuch 1
+        runCurrent()
+        val id = model.clusters.value.single().id
+        assertEquals(1, env.fcmCalls)
+        assertEquals("noch still", null, model.problem.value)
+        assertEquals(PushSwitches.DEFAULT_NEW, env.reopen().wantedPush(id))
+
+        model.onForeground() // Versuch 2
+        runCurrent()
+        model.onBackground()
+        assertEquals(null, model.problem.value)
+        model.onForeground() // Versuch 3: aufgeben
+        runCurrent()
+        model.onBackground()
+
+        assertEquals(3, env.fcmCalls)
+        assertEquals(Problem.PUSH_UNAVAILABLE, model.problem.value)
+        assertNull("Wahl gelöscht", env.reopen().wantedPush(id))
+        model.onForeground() // kein weiterer Versuch
+        runCurrent()
+        model.onBackground()
+        assertEquals(3, env.fcmCalls)
+        assertTrue(env.relay.calls.isEmpty())
+    }
+
+    /** Benachrichtigungen im System aus und keine Abfrage mehr möglich: Hinweis wie bei setPush. */
+    @Test
+    fun blockedNotificationsOnAddShowHint() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = false
+        env.notifications.asks = 1 // schon einmal gefragt: keine Abfrage mehr
+        env.login = { _, _ -> env.tokens(access = "fresh") }
+        agentEnrolls(env)
+        env.pushAvailability = { PushAvailability.Available(relayConfig(1)) }
+        val model = env.model()
+        runCurrent()
+
+        model.add(validLink())
+        model.confirmAdd()!!.join()
+        runCurrent()
+
+        assertFalse(model.notificationRequest.value)
+        assertEquals(Problem.NOTIFICATIONS_OFF, model.problem.value)
+        assertTrue(env.relay.calls.isEmpty())
+        assertEquals(ClusterRow.PUSH_OFF, model.clusters.value.single().push)
+    }
+
+    /** Prozess-Tod während der Anmeldung im Browser: die bestätigte Push-Wahl gilt nach dem Fortsetzen. */
+    @Test
+    fun resumeAfterProcessDeathAppliesStoredPushChoice() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        agentEnrolls(env)
+        val cfg = relayConfig(1)
+        env.pushAvailability = { PushAvailability.Available(cfg) }
+        val hanging = CompletableDeferred<Nothing>()
+        env.login = { _, _ -> hanging.await() } // Browser vorne, dann stirbt der Prozess
+        val dying = env.model()
+        runCurrent()
+        dying.setPushDefaults(PushSwitches(red = true, yellow = true, green = false, details = false))!!.join()
+        dying.add(validLink())
+        val config = dying.pending.value!!.config
+        assertTrue(dying.addPush.value)
+        dying.confirmAdd()
+        runCurrent()
+        assertTrue("vor der Anmeldung kein Push-Kontakt", env.relay.calls.isEmpty() && env.fcmCalls == 0)
+
+        env.login = { _, _ -> env.tokens(access = "after-restart") }
+        val fresh = env.model()
+        runCurrent()
+        fresh.resumeLogin(config).join()
+        runCurrent()
+
+        assertEquals(AddProgress.Done, fresh.addProgress.value)
+        val chosen = PushSwitches(red = true, yellow = true, green = false, details = false)
+        assertEquals(listOf(RelayCall("PUT", cfg.clusterId, TOKEN_A, chosen)), env.relay.calls)
+        assertEquals(chosen, env.reopen().record(config.id)?.push)
+    }
 }

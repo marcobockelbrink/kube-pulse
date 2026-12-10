@@ -18,6 +18,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.push.NoFcmToken
 import io.github.marcobockelbrink.kubepulse.push.PushRegistrar
 import io.github.marcobockelbrink.kubepulse.core.watch.DeviceKeyLost
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
@@ -123,7 +124,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     /**
      * Schalter „Benachrichtigen, wenn der Cluster rot wird“ auf der Bestätigung (Einwilligung in Push für
      * diesen Cluster). Vorbelegt: an, wenn ein Schalter der Voreinstellung an ist; an heißt nach dem
-     * Bestätigen die ganze Voreinstellung. Aus: kein Push, kein FCM, kein Relay.
+     * Bestätigen die ganze Voreinstellung (ist sie ganz aus: Rot). Aus: kein Push, kein FCM, kein Relay.
      */
     val addPush: StateFlow<Boolean> = mutableAddPush.asStateFlow()
 
@@ -181,6 +182,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     val notificationRequest: StateFlow<Boolean> = mutableNotificationRequest.asStateFlow()
 
     private val watchers = HashMap<UUID, Watching>()
+
+    /** Versuche je Cluster, bei denen es kein FCM-Token gab (nur auf [scope], nicht gespeichert). */
+    private val fcmMisses = HashMap<UUID, Int>()
     private var heldLogin: Pair<ClusterConfig, Tokens>? = null
 
     /** App im Vordergrund (vom Lebenszyklus gemeldet). */
@@ -370,8 +374,13 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     fun confirmAdd(): Job? {
         val p = mutablePending.value ?: return null
         if (p.conflict != null || mutableBusy.value != null || mutableUnbound.value != null || !listReadable()) return null
-        // Push-Wahl jetzt festhalten (Einwilligung mit „Weiter“): an = die ganze Voreinstellung.
-        val pushChoice = mutablePushDefaults.value.takeIf { pushInBuild && mutableAddPush.value && it.anyOn }
+        // Push-Wahl jetzt festhalten (Einwilligung mit „Weiter“): an = die ganze Voreinstellung; ist die ganz
+        // aus, Rot (wie die Beschriftung des Schalters).
+        val pushChoice = if (pushInBuild && mutableAddPush.value) {
+            mutablePushDefaults.value.takeIf { it.anyOn } ?: PushSwitches.DEFAULT_NEW
+        } else {
+            null
+        }
         mutableBusy.value = BusyStep.SIGNING_IN
         mutableAddProgress.value = AddProgress.SigningIn
         return scope.launch {
@@ -813,8 +822,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
      * Beim Hinzufügen bestätigte Push-Schalter ([ClusterRepository.wantedPush]) setzen: Push-Zugang holen,
      * einmal um Erlaubnis fragen (ab Android 13), FCM-Token holen, beim Relay anmelden.
      *
-     * - Erledigt (angemeldet), abgelehnt (dann aus), Push am Agenten aus, Agent zu alt oder ein bleibender
-     *   Relay-Fehler: die offene Wahl wird gelöscht.
+     * - Erledigt (angemeldet), abgelehnt bzw. im System aus (dann aus, Hinweis [Problem.NOTIFICATIONS_OFF]),
+     *   Push am Agenten aus, Agent zu alt oder ein bleibender Relay-Fehler: die offene Wahl wird gelöscht.
+     * - Kein FCM-Token (keine Play-Dienste): nach [MAX_FCM_ATTEMPTS] Versuchen gelöscht, mit Hinweis.
      * - Agent oder Relay gerade nicht erreichbar: die Wahl bleibt und wird beim nächsten Vordergrund bzw.
      *   beim Öffnen der Cluster-Seite still erneut versucht ([startRealIfForeground], [loadPush]).
      */
@@ -836,11 +846,19 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     repo.setPush(id, ClusterRow.PUSH_OFF)
                     repo.setWantedPush(id, null)
                 }
+                mutableProblem.value = Problem.NOTIFICATIONS_OFF // wie setPush
             } else {
                 val result = io { reg.apply(id, cfg, wanted) }
-                val error = (result.exceptionOrNull() as? PushException)?.error
-                val retry = result.isFailure && (error == PushError.OFFLINE || error == PushError.UNAVAILABLE)
+                val failure = result.exceptionOrNull()
+                val error = (failure as? PushException)?.error
+                val retry = when {
+                    result.isSuccess -> false
+                    // Kein FCM-Token (z. B. keine Play-Dienste): nur [MAX_FCM_ATTEMPTS] Versuche je Prozess.
+                    failure is NoFcmToken -> (fcmMisses.merge(id, 1, Int::plus) ?: 1) < MAX_FCM_ATTEMPTS
+                    else -> error == PushError.OFFLINE || error == PushError.UNAVAILABLE
+                }
                 if (!retry) {
+                    fcmMisses.remove(id)
                     forgetWantedPush(id)
                     result.onFailure { mutableProblem.value = Problem.of(it) }
                 }
@@ -1103,6 +1121,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     }
 
     internal companion object {
+        /** So oft wird eine offene Push-Wahl ohne FCM-Token (keine Play-Dienste) versucht, dann verworfen. */
+        const val MAX_FCM_ATTEMPTS = 3
+
         /** Wie iOS `refreshTimeout`. */
         val REFRESH_TIMEOUT = 5.seconds
 

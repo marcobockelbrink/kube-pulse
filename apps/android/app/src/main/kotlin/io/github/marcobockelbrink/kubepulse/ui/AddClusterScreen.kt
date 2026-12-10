@@ -246,6 +246,12 @@ private fun PushChoice(on: Boolean, enabled: Boolean, onChange: (Boolean) -> Uni
             SwitchRow(stringResource(R.string.add_push_switch), on, enabled, onChange)
         }
         Text(
+            stringResource(R.string.add_push_defaults_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = k.secondary,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        Text(
             stringResource(R.string.add_push_footer),
             style = MaterialTheme.typography.bodySmall,
             color = k.secondary,

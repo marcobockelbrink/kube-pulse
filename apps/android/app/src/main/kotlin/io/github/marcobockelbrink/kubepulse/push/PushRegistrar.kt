@@ -21,6 +21,9 @@ interface RelayApi {
     suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit>
 }
 
+/** Es gab kein FCM-Token (Build ohne Firebase, keine Play-Dienste, Fehler); für die Oberfläche wie „Push-Dienst nicht erreichbar“. */
+class NoFcmToken : Exception("push: no FCM token")
+
 /** Aktuelles FCM-Token; `null`, wenn es keins gibt (Build ohne Firebase, keine Play-Dienste, Fehler). */
 fun interface FcmTokens {
     suspend fun current(): String?
@@ -88,7 +91,7 @@ class PushRegistrar(
         val device = repo.deviceId()
         when {
             switches.anyOn -> {
-                val token = fcm.current() ?: return@withLock Result.failure(PushException(PushError.UNAVAILABLE))
+                val token = fcm.current() ?: return@withLock Result.failure(NoFcmToken())
                 relay.subscribe(cfg, device, token, switches).onSuccess { repo.applyPush(id, switches, tokenTag(token)) }
             }
             // Immer abmelden, auch ohne bestätigte Anmeldung (die Antwort kann verloren gegangen sein).

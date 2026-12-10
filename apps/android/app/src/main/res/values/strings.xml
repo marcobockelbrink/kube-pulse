@@ -157,6 +157,7 @@
     <string name="add_step2_title">Register device</string>
     <string name="add_step2_detail">Automatic, takes a second</string>
     <string name="add_push_switch">Notify me when the cluster turns red</string>
+    <string name="add_push_defaults_note">Your default for new clusters applies (Settings → Notifications); you can change it any time in the cluster’s settings.</string>
     <string name="add_push_footer">Only with this switch on does the app register this device with Google (FCM) and the push server after sign-in. You can change it later on the cluster’s page.</string>
     <string name="add_secure_key">The key stays in the secure hardware of this device (StrongBox or TEE). The app can only read, never change anything in the cluster.</string>
     <string name="add_how_to_link">Open the setup link (kubepulse://add…) from your admin</string>
