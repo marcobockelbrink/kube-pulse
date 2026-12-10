@@ -32,6 +32,8 @@ enum class LogoutResult {
  * höchstens 2 erzwungene Erneuerungen je 60 s. `invalid_grant`, Issuer-Abweichung, nicht-https,
  * `invalid_client`, `unauthorized_client` beenden die Sitzung ([OidcException.LoginRequired]);
  * Netzfehler behalten die Tokens.
+ * Ungebundene Tokens nur nach ausdrücklicher Zustimmung je Issuer ([allowUnbound]); eine gebundene Sitzung
+ * wird nie ungebunden, und sobald ein gebundenes Token kommt, endet die Zustimmung.
  *
  * Alle Vorgänge eines Issuers (Abruf, Erneuerung, Speichern, Abmelden) laufen nacheinander unter einem
  * [Mutex]; wer auf eine laufende Erneuerung gewartet hat, bekommt deren Ergebnis statt einer zweiten.
@@ -58,6 +60,16 @@ class TokenManager(
 
     private fun state(issuer: String) = states.computeIfAbsent(issuer) { IssuerState() }
 
+    /** Hat der Nutzer für diesen Issuer ungebundenen Tokens zugestimmt? */
+    suspend fun allowsUnbound(issuer: String): Boolean = store.loadUnboundConsent(issuer)
+
+    /**
+     * Zustimmung des Nutzers: Dieser Issuer darf ungebundene Tokens liefern (Dienst ohne DPoP, z. B.
+     * Zitadel). Gilt auch für erneute Anmeldungen, bis zur Abmeldung oder bis ein gebundenes Token kommt.
+     * Danach [OidcClient.exchange] mit `allowUnbound = allowsUnbound(issuer)`.
+     */
+    suspend fun allowUnbound(issuer: String) = store.saveUnboundConsent(issuer)
+
     /**
      * Gültiges Access-Token (noch mehr als 60 s), sonst wird mit [key] (DPoP) erneuert. [force] erneuert
      * auch ein noch gültiges Token (z. B. wenn der Agent es abgelehnt hat) – höchstens 2-mal je 60 s und
@@ -81,29 +93,34 @@ class TokenManager(
             val refreshToken = stored.refreshToken ?: throw OidcException.LoginRequired()
             if (forcing) s.forcedAt.addLast(now)
 
-            val result = try {
-                Result.success(refresh(issuer, stored, refreshToken, key).accessToken)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-            s.last = result
-            s.version++
-            result.getOrThrow()
+            // Die Erneuerung läuft zu Ende, auch wenn der Aufrufer abbricht: sonst ginge ein beim
+            // Dienst schon rotiertes Refresh-Token verloren (wie die unstrukturierte Task in Swift).
+            withContext(NonCancellable) {
+                val result = try {
+                    Result.success(refresh(issuer, stored, refreshToken, key).accessToken)
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                s.last = result
+                s.version++
+                result
+            }.getOrThrow()
         }
     }
 
     /**
-     * Speichert Tokens nach einer Anmeldung (ersetzt eine bestehende Sitzung). Ungebundene Tokens
-     * liefert [OidcClient.exchange] nur mit Zustimmung.
+     * Speichert Tokens nach einer Anmeldung (ersetzt eine bestehende Sitzung). Gebundene Tokens beenden
+     * die Zustimmung zu ungebundenen.
      * @return die ersetzte Sitzung (zum Widerrufen durch den Aufrufer), sonst `null`.
+     * @throws OidcException.NotSenderConstrained ungebundene Tokens ohne Zustimmung (nichts gespeichert).
      */
     suspend fun store(issuer: String, tokens: Tokens): Tokens? {
         val s = state(issuer)
         return s.mutex.withLock {
+            if (!tokens.isBound && !store.loadUnboundConsent(issuer)) throw OidcException.NotSenderConstrained()
             val previous = store.load(issuer)
             store.save(issuer, tokens)
+            if (tokens.isBound) store.deleteUnboundConsent(issuer)
             s.last = Result.success(tokens.accessToken)
             s.version++
             previous
@@ -137,6 +154,7 @@ class TokenManager(
             } finally {
                 withContext(NonCancellable) {
                     store.delete(issuer)
+                    store.deleteUnboundConsent(issuer)
                     s.last = Result.failure(OidcException.LoginRequired())
                     s.version++
                 }
@@ -152,8 +170,9 @@ class TokenManager(
 
     private suspend fun refresh(issuer: String, stored: Tokens, refreshToken: String, key: DeviceKeyMaterial): Tokens {
         val fresh = try {
-            // Eine gebundene Sitzung bleibt gebunden; eine ungebundene gibt es nur nach Zustimmung.
-            client.refresh(client.discover(issuer), stored.clientId, refreshToken, key, allowUnbound = !stored.isBound)
+            // Eine gebundene Sitzung bleibt gebunden; ungebunden nur mit (noch bestehender) Zustimmung.
+            val allowUnbound = !stored.isBound && store.loadUnboundConsent(issuer)
+            client.refresh(client.discover(issuer), stored.clientId, refreshToken, key, allowUnbound)
         } catch (e: OidcException) {
             if (!e.endsSession) throw e
             // Refresh-Token abgelaufen/widerrufen/benutzt, Client abgelehnt oder Dienst nicht mehr
@@ -162,6 +181,7 @@ class TokenManager(
             throw OidcException.LoginRequired(e)
         }
         store.save(issuer, fresh)
+        if (fresh.isBound) store.deleteUnboundConsent(issuer)
         return fresh
     }
 

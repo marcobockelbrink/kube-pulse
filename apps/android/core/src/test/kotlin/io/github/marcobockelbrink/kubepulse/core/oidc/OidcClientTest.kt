@@ -3,11 +3,15 @@ package io.github.marcobockelbrink.kubepulse.core.oidc
 import io.github.marcobockelbrink.kubepulse.core.crypto.Jwk
 import io.github.marcobockelbrink.kubepulse.core.crypto.Pkce
 import io.github.marcobockelbrink.kubepulse.core.crypto.TestKeys
+import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
@@ -20,6 +24,8 @@ import java.security.MessageDigest
 import java.security.Signature
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 inline fun <reified T : Throwable> expectThrows(noinline block: suspend () -> Unit): T =
@@ -364,6 +370,51 @@ class OidcClientTest {
             runBlocking { c.refresh(c.discover(issuer), CLIENT_ID, "rt", key) }
             assertTrue(jar.stored.isEmpty())
             assertTrue(idp.requests.all { it.header("Cookie") == null })
+        }
+    }
+
+    @Test
+    fun hardenedClientIgnoresCallerSettings() {
+        val c = OidcClient(OkHttpClient.Builder().addInterceptor { it.proceed(it.request()) }.build(), TestClock())
+        assertFalse(c.http.followRedirects)
+        assertFalse(c.http.followSslRedirects)
+        assertFalse(c.http.retryOnConnectionFailure)
+        assertEquals(CookieJar.NO_COOKIES, c.http.cookieJar)
+        assertNull(c.http.cache)
+        assertTrue(c.http.interceptors.isEmpty())
+        assertTrue(c.http.networkInterceptors.isEmpty())
+    }
+
+    @Test
+    fun callerInterceptorsAreNotInvoked() = tokens().use { idp ->
+        // Ein Interceptor des Aufrufers sähe Code, Verifier und Refresh-Token.
+        val seen = AtomicInteger()
+        val http = idp.http.newBuilder()
+            .addInterceptor { seen.incrementAndGet(); it.proceed(it.request()) }
+            .addNetworkInterceptor { seen.incrementAndGet(); it.proceed(it.request()) }
+            .build()
+        val c = OidcClient(http, TestClock())
+        runBlocking { c.refresh(c.discover(idp.issuer()), CLIENT_ID, "rt", key) }
+        assertEquals(0, seen.get())
+    }
+
+    @Test
+    fun bodyIsNotReadOnTheCallersThread() = FakeIdp.keycloak { r ->
+        // Kopfzeilen sofort, Körper langsam (~700 ms): blockiert das Lesen den Aufrufer-Thread?
+        if (r.path == TOKEN_PATH) json(tokenJson("at", "rt")).throttleBody(16, 100, TimeUnit.MILLISECONDS) else MockResponse()
+    }.use { idp ->
+        val single = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        try {
+            runBlocking(single) {
+                val c = client(idp)
+                val d = c.discover(idp.issuer())
+                val call = async { c.refresh(d, CLIENT_ID, "rt", key) }
+                delay(150)
+                assertTrue("der einzige Aufrufer-Thread war blockiert", call.isActive)
+                assertEquals("at", call.await().accessToken)
+            }
+        } finally {
+            single.close()
         }
     }
 

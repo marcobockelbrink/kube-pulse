@@ -116,11 +116,18 @@ class OidcClient(
     private val clock: Clock = Clock.systemUTC(),
     val redirectUri: String = REDIRECT_URI,
 ) {
-    private val http: OkHttpClient = http.newBuilder()
+    internal val http: OkHttpClient = http.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .cookieJar(CookieJar.NO_COOKIES)
         .cache(null)
+        // eine POST-Wiederholung nach Verbindungsfehler wäre ein zweiter Token-Tausch (Refresh-Rotation)
+        .retryOnConnectionFailure(false)
+        // Interceptors des Aufrufers sähen Codes, Verifier und Refresh-Tokens
+        .apply {
+            interceptors().clear()
+            networkInterceptors().clear()
+        }
         .build()
 
     // Discovery
@@ -305,23 +312,13 @@ class OidcClient(
 
     private suspend fun send(req: Request): Pair<Int, String> = sendWithNonce(req).let { it.first to it.second }
 
+    /** Main-safe: Senden und Lesen des Körpers laufen auf OkHttps eigenen Threads. */
     private suspend fun sendWithNonce(req: Request): Triple<Int, String, String?> {
         if (!req.url.isHttps) throw OidcException.InsecureUrl()
-        val response = try {
-            http.newCall(req).await()
+        return try {
+            http.newCall(req).awaitRead()
         } catch (e: IOException) {
             throw OidcException.Network(e)
-        }
-        return response.use { r ->
-            if (r.code in 300..399) throw OidcException.RedirectNotAllowed()
-            if (!r.request.url.isHttps) throw OidcException.InsecureUrl()
-            val bytes = try {
-                r.body?.byteStream()?.use { it.readNBytes(MAX_BODY_BYTES + 1) } ?: ByteArray(0)
-            } catch (e: IOException) {
-                throw OidcException.Network(e)
-            }
-            if (bytes.size > MAX_BODY_BYTES) throw OidcException.InvalidResponse()
-            Triple(r.code, String(bytes, Charsets.UTF_8), r.header("DPoP-Nonce"))
         }
     }
 
@@ -345,7 +342,6 @@ class OidcClient(
         const val REDIRECT_URI = "io.github.marcobockelbrink.kubepulse:/oauth/callback"
         const val SCOPE = "openid offline_access"
         private const val MAX_LIFETIME_SECONDS = 86_400.0
-        private const val MAX_BODY_BYTES = 256 * 1024
         private val FORM = "application/x-www-form-urlencoded".toMediaType()
 
         /** RFC 9449 §8.1: `nonce = 1*NQCHAR` (sichtbares ASCII ohne `"` und `\`), höchstens 512 Zeichen. */
@@ -418,11 +414,15 @@ class OidcClient(
     }
 }
 
-/** Ausführen ohne Thread zu blockieren; Abbruch der Coroutine bricht den Aufruf ab. */
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+/**
+ * Ausführen und Antwort lesen auf OkHttps Thread (blockiert den Aufrufer nie); Abbruch der Coroutine
+ * bricht den Aufruf ab. Liefert Status, Körper (höchstens [MAX_BODY_BYTES]) und `DPoP-Nonce`.
+ */
+private suspend fun Call.awaitRead(): Triple<Int, String, String?> = suspendCancellableCoroutine { cont ->
     enqueue(object : Callback {
         override fun onResponse(call: Call, response: Response) {
-            cont.resume(response) { _, r, _ -> r.close() }
+            val read = runCatching { response.use(::read) }
+            read.fold(cont::resume, cont::resumeWithException)
         }
 
         override fun onFailure(call: Call, e: IOException) {
@@ -430,4 +430,14 @@ private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont 
         }
     })
     cont.invokeOnCancellation { cancel() }
+}
+
+private const val MAX_BODY_BYTES = 256 * 1024
+
+private fun read(r: Response): Triple<Int, String, String?> {
+    if (r.code in 300..399) throw OidcException.RedirectNotAllowed()
+    if (!r.request.url.isHttps) throw OidcException.InsecureUrl()
+    val bytes = r.body?.byteStream()?.use { it.readNBytes(MAX_BODY_BYTES + 1) } ?: ByteArray(0)
+    if (bytes.size > MAX_BODY_BYTES) throw OidcException.InvalidResponse()
+    return Triple(r.code, String(bytes, Charsets.UTF_8), r.header("DPoP-Nonce"))
 }

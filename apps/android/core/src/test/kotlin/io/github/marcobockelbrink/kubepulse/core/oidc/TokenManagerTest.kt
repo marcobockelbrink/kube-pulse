@@ -6,7 +6,9 @@ import io.github.marcobockelbrink.kubepulse.core.crypto.TestKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -24,12 +26,20 @@ import java.util.concurrent.TimeUnit
 /** Speicher-Ersatz für die verschlüsselte Ablage (Task 9). */
 class MemoryTokenStore : TokenStore {
     val items = ConcurrentHashMap<String, Tokens>()
+    val consents: MutableSet<String> = ConcurrentHashMap.newKeySet()
     override suspend fun load(issuer: String): Tokens? = items[issuer]
     override suspend fun save(issuer: String, tokens: Tokens) {
         items[issuer] = tokens
     }
     override suspend fun delete(issuer: String) {
         items.remove(issuer)
+    }
+    override suspend fun loadUnboundConsent(issuer: String): Boolean = issuer in consents
+    override suspend fun saveUnboundConsent(issuer: String) {
+        consents += issuer
+    }
+    override suspend fun deleteUnboundConsent(issuer: String) {
+        consents -= issuer
     }
 }
 
@@ -425,14 +435,47 @@ class TokenManagerTest {
     }
 
     @Test
+    fun unboundSessionNeedsExplicitOptIn() = runBlocking {
+        val r = rotating()
+        val m = manager(r.idp)
+        expectThrows<OidcException.NotSenderConstrained> { m.store(r.issuer, unbound("a1", "r1", 600)) }
+        assertNull(store.items[r.issuer])
+        assertFalse(m.allowsUnbound(r.issuer))
+
+        m.allowUnbound(r.issuer)
+        assertTrue(m.allowsUnbound(r.issuer))
+        m.store(r.issuer, unbound("a1", "r1", 600))
+        assertEquals("a1", m.accessToken(r.issuer, key))
+        assertFalse("Zustimmung gilt nur für diesen Issuer", m.allowsUnbound("https://other.example.test/realms/y"))
+
+        // erneute Anmeldung (ungebunden) bleibt mit der Zustimmung möglich
+        m.store(r.issuer, unbound("b1", "s1", 600))
+        assertTrue(m.allowsUnbound(r.issuer))
+        assertEquals("b1", m.accessToken(r.issuer, key))
+    }
+
+    @Test
     fun optedInSessionRefreshesUnbound() = runBlocking {
-        // Eine ungebundene Sitzung gibt es nur nach Zustimmung (exchange mit allowUnbound).
         val r = rotating()
         r.tokenType = "Bearer"
         val m = manager(r.idp)
+        m.allowUnbound(r.issuer)
         m.store(r.issuer, unbound("a1", "r1", -1))
         assertEquals("a2", m.accessToken(r.issuer, key))
         assertEquals(false, store.items[r.issuer]?.isBound)
+    }
+
+    @Test
+    fun unboundSessionWithoutConsentIsNotRefreshedUnbound() = runBlocking {
+        // Zustimmung fehlt (z. B. von außen gelöscht): die Erneuerung bleibt nicht still ungebunden.
+        val r = rotating()
+        r.tokenType = "Bearer"
+        val m = manager(r.idp)
+        m.allowUnbound(r.issuer)
+        m.store(r.issuer, unbound("a1", "r1", -1))
+        store.consents.clear()
+        expectThrows<OidcException.NotSenderConstrained> { m.accessToken(r.issuer, key) }
+        assertEquals("a1", store.items[r.issuer]?.accessToken)
     }
 
     @Test
@@ -451,9 +494,11 @@ class TokenManagerTest {
         // als gebunden, ein späteres ungebundenes Token wird abgelehnt.
         val r = rotating()
         val m = manager(r.idp)
+        m.allowUnbound(r.issuer)
         m.store(r.issuer, unbound("a1", "r1", -1))
         assertEquals("a2", m.accessToken(r.issuer, key))
         assertEquals(true, store.items[r.issuer]?.isBound)
+        assertFalse(m.allowsUnbound(r.issuer))
 
         r.tokenType = "Bearer"
         clock.advance(600)
@@ -462,11 +507,57 @@ class TokenManagerTest {
     }
 
     @Test
+    fun storingBoundTokensEndsOptIn() = runBlocking {
+        val r = rotating()
+        val m = manager(r.idp)
+        m.allowUnbound(r.issuer)
+        m.store(r.issuer, bound("a1", "r1", 600))
+        assertFalse(m.allowsUnbound(r.issuer))
+    }
+
+    @Test
     fun logoutForgetsOptIn() = runBlocking {
         val r = rotating()
         val m = manager(r.idp)
+        m.allowUnbound(r.issuer)
         m.store(r.issuer, unbound("a1", "r1", 600))
         m.logout(r.issuer, key)
+        assertFalse(m.allowsUnbound(r.issuer))
         assertTrue(store.items.isEmpty())
+        assertTrue(store.consents.isEmpty())
+    }
+
+    // Abbruch und gemeinsame Ergebnisse
+
+    @Test
+    fun cancelledCallerDoesNotLoseRotatedRefreshToken() = runBlocking {
+        val r = rotating(delayMs = 300)
+        val m = manager(r.idp)
+        m.store(r.issuer, bound("a1", "r1", -1))
+        val caller = launch(Dispatchers.Default) { m.accessToken(r.issuer, key) }
+        // warten, bis die Erneuerung beim Anmeldedienst angekommen ist (r1 ist dort schon verbraucht)
+        while (r.idp.requests(TOKEN_PATH).isEmpty()) delay(5)
+        caller.cancelAndJoin()
+        assertEquals("a2", m.accessToken(r.issuer, key))
+        assertEquals("r2", store.items[r.issuer]?.refreshToken)
+        assertEquals(1, r.idp.requests(TOKEN_PATH).size)
+    }
+
+    @Test
+    fun waitersShareRefreshFailure() = runBlocking {
+        lateinit var idp: FakeIdp
+        idp = FakeIdp { req ->
+            if (req.path == DISCOVERY_PATH) json(discoveryJson(idp.issuer()))
+            else MockResponse().setResponseCode(503).setHeadersDelay(300, TimeUnit.MILLISECONDS)
+        }
+        closeables += idp
+        val m = manager(idp)
+        m.store(idp.issuer(), bound("a1", "r1", -1))
+        val results = (0 until 5).map {
+            async(Dispatchers.Default) { runCatching { m.accessToken(idp.issuer(), key) } }
+        }.awaitAll()
+        assertTrue(results.all { (it.exceptionOrNull() as? OidcException.HttpStatus)?.status == 503 })
+        assertEquals(1, idp.requests(TOKEN_PATH).size)
+        assertEquals("r1", store.items[idp.issuer()]?.refreshToken)
     }
 }

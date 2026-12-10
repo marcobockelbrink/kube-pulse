@@ -17,14 +17,18 @@ interface TokenStore {
     suspend fun load(issuer: String): Tokens?
     suspend fun save(issuer: String, tokens: Tokens)
     suspend fun delete(issuer: String)
+
+    /** Hat der Nutzer für diesen Issuer ungebundenen Tokens zugestimmt? (Swift: Eintrag `unbound.<issuer>`) */
+    suspend fun loadUnboundConsent(issuer: String): Boolean
+    suspend fun saveUnboundConsent(issuer: String)
+    suspend fun deleteUnboundConsent(issuer: String)
 }
 
 /**
  * Tokens eines Anmeldedienstes. [toString] verrät keine Token-Inhalte.
  *
- * @property isBound `token_type: DPoP`: an den Geräteschlüssel gebunden (`cnf.jkt`). Eine
- *   ungebundene Sitzung entsteht nur nach Zustimmung (`allowUnbound` beim Code-Tausch); ihre
- *   Erneuerung darf ungebunden bleiben, eine gebundene nie.
+ * @property isBound `token_type: DPoP`: an den Geräteschlüssel gebunden (`cnf.jkt`). Ungebunden
+ *   nur nach Zustimmung je Issuer ([TokenManager.allowUnbound]); eine gebundene Sitzung wird nie ungebunden.
  * @property idToken nicht geprüft (das macht der Agent), nur für einen Anzeigenamen.
  * @property clientId Client, an den die Tokens ausgegeben wurden (für Erneuerung und Widerruf).
  */
