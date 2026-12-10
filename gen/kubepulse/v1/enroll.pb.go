@@ -25,7 +25,12 @@ const (
 type EnrollDeviceRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// PKCS#10 certificate signing request (DER), EC P-256 key, max 4 KiB.
-	CsrDer        []byte `protobuf:"bytes,1,opt,name=csr_der,json=csrDer,proto3" json:"csr_der,omitempty"`
+	CsrDer []byte `protobuf:"bytes,1,opt,name=csr_der,json=csrDer,proto3" json:"csr_der,omitempty"`
+	// ID token of the fresh login (optional, at most 8 KiB). Some issuers (Zitadel, RFC 9068)
+	// put no auth_time into the access token; the agent then takes auth_time and
+	// acr from this ID token, after verifying it and that issuer and subject
+	// match the access token. Ignored when the access token has auth_time.
+	IdToken       string `protobuf:"bytes,2,opt,name=id_token,json=idToken,proto3" json:"id_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -65,6 +70,13 @@ func (x *EnrollDeviceRequest) GetCsrDer() []byte {
 		return x.CsrDer
 	}
 	return nil
+}
+
+func (x *EnrollDeviceRequest) GetIdToken() string {
+	if x != nil {
+		return x.IdToken
+	}
+	return ""
 }
 
 type EnrollDeviceResponse struct {
@@ -125,9 +137,10 @@ var File_proto_kubepulse_v1_enroll_proto protoreflect.FileDescriptor
 
 const file_proto_kubepulse_v1_enroll_proto_rawDesc = "" +
 	"\n" +
-	"\x1fproto/kubepulse/v1/enroll.proto\x12\fkubepulse.v1\x1a\x1fgoogle/protobuf/timestamp.proto\".\n" +
+	"\x1fproto/kubepulse/v1/enroll.proto\x12\fkubepulse.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"I\n" +
 	"\x13EnrollDeviceRequest\x12\x17\n" +
-	"\acsr_der\x18\x01 \x01(\fR\x06csrDer\"\x83\x01\n" +
+	"\acsr_der\x18\x01 \x01(\fR\x06csrDer\x12\x19\n" +
+	"\bid_token\x18\x02 \x01(\tR\aidToken\"\x83\x01\n" +
 	"\x14EnrollDeviceResponse\x122\n" +
 	"\x15certificate_chain_der\x18\x01 \x03(\fR\x13certificateChainDer\x127\n" +
 	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter2f\n" +

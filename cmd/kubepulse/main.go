@@ -88,7 +88,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 
 	switch cmd {
 	case "enroll":
-		access, err := cli.FreshAccessToken(ctx, st, cli.LoginConfig{Issuer: *issuer, ClientID: *clientID, AllowUnbound: *allowUnbound, HTTPClient: httpClient, OpenBrowser: openBrowser})
+		access, idToken, err := cli.FreshAccessToken(ctx, st, cli.LoginConfig{Issuer: *issuer, ClientID: *clientID, AllowUnbound: *allowUnbound, HTTPClient: httpClient, OpenBrowser: openBrowser})
 		if err != nil {
 			return err
 		}
@@ -96,7 +96,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		notAfter, err := cli.Enroll(ctx, st, *addr, tlsCfg, access)
+		notAfter, err := cli.Enroll(ctx, st, *addr, tlsCfg, access, idToken)
 		if err != nil {
 			return err
 		}

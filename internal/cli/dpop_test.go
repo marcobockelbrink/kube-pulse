@@ -371,7 +371,7 @@ func TestEnrollNeverUsesTokenOfOtherIssuer(t *testing.T) {
 	loggedIn(ctx, t, y, st) // fresh enough for enrollment
 	yRequests := y.TokenRequests()
 
-	tok, err := FreshAccessToken(ctx, st, LoginConfig{Issuer: x.URL(), ClientID: "kube-pulse", HTTPClient: x.Client(), OpenBrowser: browserFor(x)})
+	tok, _, err := FreshAccessToken(ctx, st, LoginConfig{Issuer: x.URL(), ClientID: "kube-pulse", HTTPClient: x.Client(), OpenBrowser: browserFor(x)})
 	if err != nil {
 		t.Fatal(err)
 	}

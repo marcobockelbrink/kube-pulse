@@ -72,6 +72,11 @@ func (s sizedEnroll) EnrollDevice(context.Context, *kubepulsev1.EnrollDeviceRequ
 
 func enrollCall(t *testing.T, e *secureEnv, size int) error {
 	t.Helper()
+	return enrollCallWith(t, e, size, &kubepulsev1.EnrollDeviceRequest{})
+}
+
+func enrollCallWith(t *testing.T, e *secureEnv, size int, req *kubepulsev1.EnrollDeviceRequest) error {
+	t.Helper()
 	reloader, err := NewCertReloader(e.certFile, e.keyFile, e.caFile, slog.Default())
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +99,7 @@ func enrollCall(t *testing.T, e *secureEnv, size int) error {
 	t.Cleanup(func() { _ = conn.Close() })
 	cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer ccancel()
-	_, err = kubepulsev1.NewEnrollServiceClient(conn).EnrollDevice(cctx, &kubepulsev1.EnrollDeviceRequest{}, grpc.MaxCallRecvMsgSize(64<<20))
+	_, err = kubepulsev1.NewEnrollServiceClient(conn).EnrollDevice(cctx, req, grpc.MaxCallRecvMsgSize(64<<20))
 	return err
 }
 
@@ -107,6 +112,21 @@ func TestEnrollServerSendLimit(t *testing.T) {
 	}
 	if err := enrollCall(t, e, 65<<10); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("65 KiB response must fail with ResourceExhausted, got %v", err)
+	}
+}
+
+// Verhalten: Eine Anmeldung mit größtem CSR (4 KiB) und einem ID-Token bis
+// 8 KiB (Zitadel mit Rollen und Profil) kommt an; deutlich größere Anfragen
+// bricht der Server mit ResourceExhausted ab.
+func TestEnrollServerRecvLimitFitsIDToken(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	ok := &kubepulsev1.EnrollDeviceRequest{CsrDer: make([]byte, 4<<10), IdToken: strings.Repeat("a", 8<<10)}
+	if err := enrollCallWith(t, e, 1, ok); err != nil {
+		t.Fatalf("4 KiB CSR plus 8 KiB ID token must arrive, got %v", err)
+	}
+	big := &kubepulsev1.EnrollDeviceRequest{CsrDer: make([]byte, 4<<10), IdToken: strings.Repeat("a", 32<<10)}
+	if err := enrollCallWith(t, e, 1, big); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("36 KiB request must fail with ResourceExhausted, got %v", err)
 	}
 }
 

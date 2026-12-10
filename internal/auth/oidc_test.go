@@ -260,6 +260,34 @@ func TestVerifyMultiAudienceRequiresAZP(t *testing.T) {
 	}
 }
 
+// Verhalten: JWT-Access-Tokens nach RFC 9068 (Zitadel) nennen den Client in
+// client_id statt azp und führen die Projekt-ID als zweite Audience. Ohne azp
+// zählt client_id; ein Token für eine andere App bleibt abgelehnt.
+func TestVerifyMultiAudienceAcceptsClientID(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	own := p.Token(t, map[string]any{"sub": "u", "aud": []string{"kube-pulse", "project-1"}, "client_id": "kube-pulse"})
+	if _, err := v.Verify(context.Background(), own); err != nil {
+		t.Fatalf("RFC 9068 token issued to kube-pulse must be accepted: %v", err)
+	}
+	foreign := p.Token(t, map[string]any{"sub": "u", "aud": []string{"kube-pulse", "project-1"}, "client_id": "other-app"})
+	if _, err := v.Verify(context.Background(), foreign); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("token issued to another app must be rejected, got %v", err)
+	}
+	both := p.Token(t, map[string]any{"sub": "u", "aud": []string{"kube-pulse", "project-1"}, "azp": "other-app", "client_id": "kube-pulse"})
+	if _, err := v.Verify(context.Background(), both); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("a present azp decides, got %v", err)
+	}
+	// A present but unusable azp (null, not a string) never falls back to
+	// client_id: fail closed, like a malformed cnf.
+	for _, bad := range []any{nil, 42} {
+		tok := p.Token(t, map[string]any{"sub": "u", "aud": []string{"kube-pulse", "project-1"}, "azp": bad, "client_id": "kube-pulse"})
+		if _, err := v.Verify(context.Background(), tok); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("azp %v must be rejected, got %v", bad, err)
+		}
+	}
+}
+
 // Verhalten: Ein noch nicht gültiges Token (nbf) wird nach der Uhr des
 // Verifiers bewertet.
 func TestVerifyNotBeforeUsesVerifierClock(t *testing.T) {

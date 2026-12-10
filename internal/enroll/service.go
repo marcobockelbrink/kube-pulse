@@ -94,11 +94,15 @@ func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceReque
 		return nil, err
 	}
 	*id = tok
-	if err := auth.RequireFreshLogin(tok, s.now(), freshLoginMaxAge); err != nil {
+	login, err := s.loginEvent(ctx, tok, req.GetIdToken())
+	if err != nil {
+		return nil, err
+	}
+	if err := auth.RequireFreshLogin(login, s.now(), freshLoginMaxAge); err != nil {
 		return nil, errFreshLogin
 	}
 	cfg, _ := s.verifier.Issuer(tok.Issuer)
-	if err := auth.RequireACR(tok, cfg.EnrollACR); err != nil {
+	if err := auth.RequireACR(login, cfg.EnrollACR); err != nil {
 		return nil, errStrongerAuth
 	}
 	// DPoP: the token must be bound to the key in the CSR (per issuer
@@ -123,6 +127,29 @@ func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceReque
 		return nil, err
 	}
 	return &kubepulsev1.EnrollDeviceResponse{CertificateChainDer: chain, NotAfter: timestamppb.New(notAfter)}, nil
+}
+
+// loginEvent returns the identity whose auth_time and acr describe the login.
+// That is the access token itself when it carries auth_time. Issuers that put
+// none into the access token (Zitadel, RFC 9068) prove the login with the ID
+// token of the same login instead: it must verify and name the same issuer and
+// subject. Without a usable ID token the access token is returned unchanged,
+// so RequireFreshLogin rejects it.
+func (s *Service) loginEvent(ctx context.Context, tok auth.TokenIdentity, idToken string) (auth.TokenIdentity, error) {
+	if !tok.AuthTime.IsZero() || idToken == "" {
+		return tok, nil
+	}
+	idt, err := s.verifier.Verify(ctx, idToken)
+	if err != nil {
+		if errors.Is(err, auth.ErrUnavailable) {
+			return auth.TokenIdentity{}, err
+		}
+		return tok, nil
+	}
+	if idt.Issuer != tok.Issuer || idt.Subject != tok.Subject {
+		return tok, nil
+	}
+	return idt, nil
 }
 
 var (

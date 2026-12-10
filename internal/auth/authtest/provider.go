@@ -159,7 +159,12 @@ type loginState struct {
 	dpopRotate    bool   // issue a new nonce on every use_dpop_nonce answer
 	tokenType     string // overrides token_type in responses
 	tokenRequests int
-	lastProof     map[string]any
+
+	// rfc9068: access tokens like Zitadel's (RFC 9068): client in client_id,
+	// a second audience, no azp and no auth_time; the login time is only in
+	// the separate ID token.
+	rfc9068   bool
+	lastProof map[string]any
 }
 
 type codeGrant struct {
@@ -189,6 +194,15 @@ func (p *Provider) SetTokenType(tt string) {
 	p.login.mu.Lock()
 	defer p.login.mu.Unlock()
 	p.login.tokenType = tt
+}
+
+// SetRFC9068AccessTokens makes the token endpoint issue access tokens like
+// Zitadel (RFC 9068): aud [kube-pulse, project], client_id instead of azp and
+// no auth_time. The ID token is separate and carries azp and auth_time.
+func (p *Provider) SetRFC9068AccessTokens(on bool) {
+	p.login.mu.Lock()
+	defer p.login.mu.Unlock()
+	p.login.rfc9068 = on
 }
 
 // TokenRequests counts requests to the token endpoint.
@@ -353,16 +367,26 @@ func (p *Provider) handleToken(t *testing.T) http.HandlerFunc {
 		if p.login.tokenType != "" {
 			tokenType = p.login.tokenType
 		}
+		rfc9068 := p.login.rfc9068
 		p.login.mu.Unlock()
 		claims := map[string]any{"sub": sub, "aud": "kube-pulse", "azp": "kube-pulse",
 			"auth_time": authTime.Unix(), "exp": time.Now().Add(ttl).Unix()}
+		idToken := ""
+		if rfc9068 {
+			idToken = p.Token(t, claims)
+			claims = map[string]any{"sub": sub, "aud": []string{"kube-pulse", "project-1"}, "client_id": "kube-pulse",
+				"exp": time.Now().Add(ttl).Unix()}
+		}
 		if jkt != "" {
 			claims["cnf"] = map[string]any{"jkt": jkt}
 		}
 		access := p.Token(t, claims)
+		if idToken == "" {
+			idToken = access
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": tokenType,
-			"expires_in": int(ttl.Seconds()), "refresh_token": rt, "id_token": access})
+			"expires_in": int(ttl.Seconds()), "refresh_token": rt, "id_token": idToken})
 	}
 }
 

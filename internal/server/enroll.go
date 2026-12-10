@@ -25,9 +25,15 @@ type EnrollOptions struct {
 	Logger        *slog.Logger // audit of calls rejected before the service (default slog.Default())
 }
 
+// enrollMaxRecvMsgSize bounds an enrollment request: CSR (<= 4 KiB), the
+// optional ID token of the login (<= 8 KiB; Zitadel with roles and profile
+// claims) and framing.
+const enrollMaxRecvMsgSize = maxRecvMsgSize + 8<<10 + 1<<10
+
 // ServeEnroll serves only the EnrollService on lis with server-side TLS (no
 // client certificate) until ctx is cancelled. It uses the same limits as the
-// PulseService and allows unary calls only.
+// PulseService (except the larger request, see enrollMaxRecvMsgSize) and
+// allows unary calls only.
 func ServeEnroll(ctx context.Context, lis net.Listener, svc kubepulsev1.EnrollServiceServer, tlsCfg *tls.Config, opts EnrollOptions) error {
 	if tlsCfg == nil || svc == nil {
 		_ = lis.Close()
@@ -38,7 +44,7 @@ func ServeEnroll(ctx context.Context, lis net.Listener, svc kubepulsev1.EnrollSe
 	}
 	grpcServer := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsCfg)),
-		grpc.MaxRecvMsgSize(maxRecvMsgSize+1024), // CSR (<= 4 KiB) plus framing
+		grpc.MaxRecvMsgSize(enrollMaxRecvMsgSize),
 		grpc.MaxSendMsgSize(enrollMaxSendMsgSize),
 		grpc.MaxHeaderListSize(maxHeaderListSize),
 		grpc.MaxConcurrentStreams(4),
