@@ -169,9 +169,8 @@ noch zusammenpassen, tragen sie eine **Protokollstufe** (eine ganze Zahl; heute 
 - Fehlt eine Angabe (ältere App oder älterer Agent), gilt Stufe 1. Nichts wird gesperrt, solange
   niemand die Stufe anhebt.
 
-Was Nutzer sehen, sobald die Apps das auswerten: „App-Update nötig“ (App zu alt für den Agenten)
-oder „Agent zu alt“ (bitte den Cluster-Admin fragen). Die Apps für Android und iOS ziehen das
-noch nach; bis dahin ändert sich in der App nichts, der Agent prüft aber schon.
+Was Nutzer in der Android- und der iOS-App sehen: „App-Update nötig“ (App zu alt für den
+Agenten, mit Knopf zum Store) oder „Agent zu alt“ (bitte den Cluster-Admin fragen).
 
 Renovate-Tipp:
 
@@ -186,9 +185,8 @@ Renovate-Tipp:
 level on every call; if it is below the agent's minimum (`MinAppLevel`) the agent refuses with
 `app_too_old` before authentication and returns no data. The agent reports its level and minimum
 in the pulse, so the app can tell when the agent is too old. A missing value means level 1, so
-nothing is locked out until someone raises the level. Once the apps evaluate this, users see
-"App update needed" or "Agent too old" (Android and iOS follow; until then the app shows nothing
-new). Renovate: the level only rises on a protocol break, so search the release notes for
+nothing is locked out until someone raises the level. In the Android and iOS apps users see
+"App update needed" (with a button to the store) or "Agent too old" (ask the cluster admin). Renovate: the level only rises on a protocol break, so search the release notes for
 "Protokollstufe" before a minor/major agent update, group image and chart together, pin minor
 versions, and with a raised level wait until users' apps are updated before rolling out the agent.
 

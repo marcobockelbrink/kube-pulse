@@ -3,5 +3,5 @@ Please test:
 2. Traffic light: green, yellow (crashing pod), red (node down), grey (no network).
 3. History: changes also appear when the app was closed.
 4. Pull down in overview and detail: a grey cluster reconnects immediately.
-5. Face ID: asked again only after more than 5 minutes in the background.
+5. Face ID: asked again only after 5 minutes or more in the background.
 Requires the kube-pulse agent in your cluster and a setup link from its operator.

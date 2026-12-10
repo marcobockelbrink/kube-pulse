@@ -2798,7 +2798,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This cluster's agent is too old for this app. Ask your admin to update the kube-pulse agent."
+            "value": "The agent of this cluster is too old for this app. Ask your admin to update the kube-pulse agent."
           }
         }
       }
@@ -2866,7 +2866,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This cluster's agent needs a newer version of Kube Puls. Update the app to see the cluster again."
+            "value": "The agent of this cluster needs a newer version of Kube Puls. Update the app to see this cluster again."
           }
         }
       }
@@ -3670,13 +3670,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fragt beim Öffnen der App und nach mehr als 5 Minuten im Hintergrund nach Face ID oder Gerätecode."
+            "value": "Fragt beim Öffnen der App und nach 5 Minuten oder länger im Hintergrund nach Face ID oder Gerätecode."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Asks for Face ID or your passcode when you open the app and after more than 5 minutes in the background."
+            "value": "Asks for Face ID or your passcode when you open the app and after 5 minutes or more in the background."
           }
         }
       }
@@ -3897,7 +3897,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "App update required"
+            "value": "App update needed"
           }
         }
       }

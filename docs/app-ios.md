@@ -46,6 +46,13 @@ Die App ergänzt:
   Zukunft (Uhr zurückgestellt), gilt der Puls ebenfalls als veraltet.
 - **Gesamtergebnis:** der schlimmste Zustand gewinnt, Reihenfolge rot > gelb >
   grau > grün; ohne Cluster grau.
+- **App-Update nötig / Agent zu alt** (grau): App und Agent haben eine
+  Protokollstufe (siehe [Betrieb](deploy.md)). Verlangt der Agent eine neuere App,
+  zeigt die App „App-Update nötig“, oben in der Übersicht einen Sammelhinweis und
+  einen Knopf „Im App Store öffnen“ (aus TestFlight installiert: TestFlight). Ist
+  der Agent zu alt für die App, steht „Agent zu alt“ – dann muss der Cluster-Admin
+  den Agenten aktualisieren. In beiden Fällen versucht die App es erst beim
+  nächsten Öffnen erneut und schreibt nichts in den Verlauf.
 
 Die App beobachtet die Cluster nur im Vordergrund (`WatchPulse`). Bei jedem
 Fehler zeigt sie sofort „keine Verbindung“ und baut neu auf (1 s bis 30 s,
@@ -171,7 +178,7 @@ gibt es nicht, weil nur der Link die Server-CA sicher mitbringt.
   Zugriffsgruppe für ein späteres Widget). Die Cluster-Liste (nichts Geheimes)
   liegt in Application Support, nicht im Backup.
 - **Face-ID-Sperre, standardmäßig an:** Die Übersicht ist beim Kaltstart und
-  nach mehr als 5 Minuten im Hintergrund gesperrt, bis Face ID bzw. der
+  nach 5 Minuten oder länger im Hintergrund gesperrt, bis Face ID bzw. der
   Gerätecode bestätigt (kürzeres Sperren des iPhones oder ein App-Wechsel fragt
   nicht erneut; eine zurückgestellte Uhr sperrt sofort). Ausschalten in den Einstellungen geht nur nach Face ID bzw. Gerätecode.
 - **Neuinstallation leert die Keychain:** Die Keychain überlebt das Löschen der
@@ -366,6 +373,13 @@ The app adds:
   pulse. A receive time more than 5 s in the future (clock set back) also counts as stale.
 - **Overall result:** the worst state wins, order red > yellow > grey > green;
   grey without clusters.
+- **App update needed / Agent too old** (grey): app and agent carry a protocol
+  level (see [operations](deploy.md)). If the agent needs a newer app, the app shows
+  "App update needed", a notice at the top of the overview and an "Open in the
+  App Store" button (installed from TestFlight: TestFlight). If the agent is too old
+  for the app, it shows "Agent too old" – the cluster admin has to update the agent.
+  In both cases the app only tries again the next time it is opened and writes
+  nothing to the history.
 
 The app watches clusters only in the foreground (`WatchPulse`). On any error it
 shows "no connection" at once and reconnects (1 s to 30 s, ±20 %). If the agent
@@ -485,7 +499,7 @@ the link brings the server CA safely.
   later widget). The cluster list (nothing secret) lives in Application Support,
   excluded from backups.
 - **Face ID lock, on by default:** the overview is locked on cold start and after
-  more than 5 minutes in the background until Face ID or the device passcode
+  5 minutes or more in the background until Face ID or the device passcode
   confirms (briefly locking the iPhone or switching apps does not ask again; a
   clock moved backwards locks immediately).
   Turning it off in Settings also requires Face ID or the passcode.
