@@ -114,7 +114,7 @@ public protocol EventHistorySource: Sendable {
 /// aus `addr` bzw. `enrollAddr`; TLS 1.3 Pflicht; das Token geht je Aufruf als
 /// `authorization: Bearer …` mit. Mit `identity` meldet sich das Gerät per
 /// Client-Zertifikat an (mTLS, PulseService); ohne nur TLS (EnrollService).
-public struct AgentConnection: PulseSource, EventHistorySource, DeviceEnroller, Sendable {
+public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource, DeviceEnroller, Sendable {
   public let config: ClusterConfig
   private let identity: DeviceIdentity?
 
@@ -164,6 +164,31 @@ public struct AgentConnection: PulseSource, EventHistorySource, DeviceEnroller, 
       throw AgentConnectionError.invalidResponse
     }
     return (response.certificateChainDer, response.notAfter.date)
+  }
+
+  /// Holt Relay-Adresse, Cluster-ID und Schlüssel für Push (unärer Aufruf wie
+  /// `listEvents`). Push im Chart aus → `.disabled`, alter Agent ohne die RPC →
+  /// `.agentTooOld`; `app_too_old` wie beim Enrollment.
+  public func pushConfig(accessToken: String) async throws -> PushAvailability {
+    let transport = try Self.makeTransport(
+      endpoint: try AgentEndpoint(config.addr), serverCA: config.serverCADER, identity: identity)
+    var options = CallOptions.defaults
+    options.waitForReady = false
+    options.timeout = Self.listEventsTimeout
+    do {
+      let p = try await withGRPCClient(transport: transport) { client in
+        try await Kubepulse_V1_PulseService.Client(wrapping: client).getPushConfig(
+          Kubepulse_V1_GetPushConfigRequest(), metadata: Self.bearer(accessToken), options: options)
+      }
+      return .available(try PushClusterConfig(p))
+    } catch let e as RPCError {
+      if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { throw AgentConnectionError.appTooOld(minAppLevel: level) }
+      switch e.code {
+      case .failedPrecondition: return .disabled
+      case .unimplemented: return .agentTooOld
+      default: throw e
+      }
+    }
   }
 
   /// Holt den Farbwechsel-Verlauf einer Agent-Replika (ein unärer Aufruf über
