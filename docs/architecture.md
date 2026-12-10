@@ -275,6 +275,28 @@ siehe [security-grpc.md](security-grpc.md#grenzen) und [deploy.md](deploy.md)).
   gegen die Last mehrerer Replikas ([ADR-001](adr/001-project-context.md#ha-design)).
 - **Keine Analyse, kein Tracking** in der App ([app-ios.md](app-ios.md#sicherheitsmodell)).
 
+### Protokollstufe
+
+Die Stufe zeigt, ob App und Agent zusammenpassen (Hintergrund: [Spec](superpowers/specs/2026-12-10-protocol-level-design.md)).
+Die Konstanten `ProtocolLevel` und `MinAppLevel` stehen in `internal/version/version.go`.
+
+- **Wann erhöhen:** `ProtocolLevel` bei jedem Bruch, den eine ältere App nicht versteht (Feld entfernt oder
+  umgenutzt, Bedeutung geändert). `MinAppLevel` auf denselben Wert, wenn alte Apps den Agenten nicht mehr
+  nutzen können; sonst darf sie niedriger bleiben. Neue, optionale Felder brauchen keine Erhöhung.
+- **Wie es läuft:** gRPC-Metadatum `kp-protocol` der App (fehlt = 1, unlesbar = `INVALID_ARGUMENT`
+  `bad_protocol`, zu klein = `FAILED_PRECONDITION` `app_too_old` mit Trailer `kp-min-app-level`),
+  geprüft vor der Anmeldung auf Pulse- und Enrollment-Server. Im `Pulse` stehen `protocol_level` (16) und
+  `min_app_level` (17).
+- **CI-Sperre:** Job `proto-compat` (`scripts/proto-compat.sh`, lokal `make proto-compat`) lässt `buf breaking`
+  (Regeln `WIRE_JSON`, `RPC_NO_DELETE`, `SERVICE_NO_DELETE`) gegen den Ziel-Branch (PR) bzw. den Stand vor dem Push laufen. Ein Bruch geht nur durch, wenn `ProtocolLevel`
+  erhöht wurde und `MinAppLevel == ProtocolLevel` ist. Die PR-Beschreibung nennt den Bruch.
+- **Bekannte Lücken:** `buf` sieht keine inhaltlichen Brüche (z. B. der Agent füllt ein Feld nicht mehr):
+  dann Stufe von Hand erhöhen. Das Löschen einer ganzen, ungenutzten Nachricht meldet `buf` nicht (entfernte RPCs und Dienste schon).
+  Die Signatur der `buf`-Prüfsummen-Datei (minisig) wird in CI nicht geprüft, nur SHA-256.
+- **`buf` anheben:** neue Version wählen, die mindestens 14 Tage alt ist; in `scripts/install-buf.sh`
+  `BUF_VERSION` und die SHA-256 der Binärdateien aus `sha256.txt` des Release eintragen. Vorher
+  `sha256.txt` gegen `sha256.txt.minisig` mit dem öffentlichen minisign-Schlüssel von buf prüfen.
+
 ### Entscheidungen (ADRs)
 
 - [ADR-001: Projektkontext, HA ohne Leader](adr/001-project-context.md)
@@ -520,6 +542,28 @@ Per-IP limits only work if the agent sees the real client IP (`externalTrafficPo
 - **Planned:** a native Android app ([ADR-004](adr/004-native-apps.md)); an informer cache against
   the load of several replicas ([ADR-001](adr/001-project-context.md#ha-design)).
 - **No analytics, no tracking** in the app ([app-ios.md](app-ios.md#english)).
+
+### Protocol level
+
+The level tells whether app and agent fit together (background: [spec](superpowers/specs/2026-12-10-protocol-level-design.md)).
+The constants `ProtocolLevel` and `MinAppLevel` live in `internal/version/version.go`.
+
+- **When to raise:** `ProtocolLevel` for every break an older app cannot handle (field removed or
+  repurposed, meaning changed). `MinAppLevel` to the same value when old apps can no longer use the
+  agent; otherwise it may stay lower. New optional fields need no raise.
+- **How it works:** gRPC metadata `kp-protocol` from the app (missing = 1, malformed =
+  `INVALID_ARGUMENT` `bad_protocol`, too low = `FAILED_PRECONDITION` `app_too_old` with trailer
+  `kp-min-app-level`), checked before authentication on the pulse and enrollment servers. `Pulse`
+  carries `protocol_level` (16) and `min_app_level` (17).
+- **CI guard:** job `proto-compat` (`scripts/proto-compat.sh`, locally `make proto-compat`) runs
+  `buf breaking` (rules `WIRE_JSON`, `RPC_NO_DELETE`, `SERVICE_NO_DELETE`) against the target branch (PR) or the pre-push state. A break passes only if
+  `ProtocolLevel` was raised and `MinAppLevel == ProtocolLevel`. The PR description names the break.
+- **Known gaps:** `buf` cannot see semantic breaks (e.g. the agent stops filling a field): raise the
+  level by hand. `buf` does not flag deleting a whole, unused message (removed RPCs and services are flagged). CI checks only SHA-256,
+  not the minisig signature of buf's checksum file.
+- **Bumping `buf`:** pick a release at least 14 days old; in `scripts/install-buf.sh` set `BUF_VERSION`
+  and the SHA-256 of the binaries from the release's `sha256.txt`. First verify `sha256.txt` against
+  `sha256.txt.minisig` with buf's public minisign key.
 
 ### Decisions (ADRs)
 

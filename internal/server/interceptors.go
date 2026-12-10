@@ -81,6 +81,11 @@ func (s Security) authenticate(ctx context.Context, ci callInfo) (auth.Identity,
 func (s Security) unaryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	start := time.Now()
 	ci := callInfoFrom(ctx)
+	// protocol level first: it reveals only the minimum level, no data
+	if err := rejectOldApp(ctx, s.MinAppLevel, func(md metadata.MD) { _ = grpc.SetTrailer(ctx, md) }); err != nil {
+		s.audit(info.FullMethod, ci, auth.Identity{}, status.Code(err), auditReason(err), start)
+		return nil, err
+	}
 	id, err := s.authenticate(ctx, ci)
 	if err != nil {
 		st := statusFor(err)
@@ -95,6 +100,11 @@ func (s Security) unaryInterceptor(ctx context.Context, req any, info *grpc.Unar
 func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	start := time.Now()
 	ci := callInfoFrom(ss.Context())
+	// protocol level first, before the first message is sent
+	if err := rejectOldApp(ss.Context(), s.MinAppLevel, ss.SetTrailer); err != nil {
+		s.audit(info.FullMethod, ci, auth.Identity{}, status.Code(err), auditReason(err), start)
+		return err
+	}
 	id, err := s.authenticate(ss.Context(), ci)
 	if err != nil {
 		st := statusFor(err)

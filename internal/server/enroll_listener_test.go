@@ -39,7 +39,9 @@ func TestEnrollListenerNoClientCertPulseStillMTLS(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go func() { _ = ServeEnroll(ctx, lis, stubEnroll{}, reloader.ServerOnlyTLSConfig(), 64) }()
+	go func() {
+		_ = ServeEnroll(ctx, lis, stubEnroll{}, reloader.ServerOnlyTLSConfig(), EnrollOptions{MaxConnsPerIP: 64})
+	}()
 
 	noCert := &tls.Config{RootCAs: e.pki.ServerCAPool(), ServerName: "localhost", MinVersion: tls.VersionTLS13}
 	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(noCert)))

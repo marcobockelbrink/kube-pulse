@@ -1,6 +1,7 @@
 # Protokollstufe: App und Agent erkennen, wenn sie nicht zusammenpassen
 
 Stand: 10.12.2026 · Weg A, von Marco freigegeben
+Status: umgesetzt (Agent); Apps folgen
 
 ## Warum
 

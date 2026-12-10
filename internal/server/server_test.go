@@ -81,6 +81,25 @@ func TestGetPulseCarriesAgentVersion(t *testing.T) {
 	}
 }
 
+// Verhalten: Der Puls nennt den Protokollstand des Agenten und den Mindeststand
+// der App, damit die App erkennt, ob sie zu alt ist.
+func TestPulseCarriesProtocolLevels(t *testing.T) {
+	store := &pulse.Store{}
+	store.Set(pulse.Pulse{Timestamp: time.Now()})
+	client := startTestServer(t, store)
+
+	p, err := client.GetPulse(context.Background(), &kubepulsev1.GetPulseRequest{})
+	if err != nil {
+		t.Fatalf("GetPulse: %v", err)
+	}
+	if p.GetProtocolLevel() != 1 {
+		t.Errorf("protocol_level = %d, want 1", p.GetProtocolLevel())
+	}
+	if p.GetMinAppLevel() != 1 {
+		t.Errorf("min_app_level = %d, want 1", p.GetMinAppLevel())
+	}
+}
+
 func TestGetPulseUnavailableWhenEmpty(t *testing.T) {
 	client := startTestServer(t, &pulse.Store{})
 	_, err := client.GetPulse(context.Background(), &kubepulsev1.GetPulseRequest{})
@@ -178,6 +197,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"timestamp": 1, "pods_total": 2, "pods_running": 3, "pods_pending": 4, "pods_failed": 5,
 		"pods_succeeded": 6, "pods_unknown": 7, "nodes_total": 8, "nodes_ready": 9,
 		"status": 10, "not_ready_nodes": 11, "crashing_pods": 12, "pods_crashing": 13, "interval_seconds": 14, "agent_version": 15,
+		"protocol_level": 16, "min_app_level": 17,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {

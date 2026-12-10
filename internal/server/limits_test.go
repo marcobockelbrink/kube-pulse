@@ -82,7 +82,9 @@ func enrollCall(t *testing.T, e *secureEnv, size int) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go func() { _ = ServeEnroll(ctx, lis, sizedEnroll{size: size}, reloader.ServerOnlyTLSConfig(), 64) }()
+	go func() {
+		_ = ServeEnroll(ctx, lis, sizedEnroll{size: size}, reloader.ServerOnlyTLSConfig(), EnrollOptions{MaxConnsPerIP: 64})
+	}()
 
 	cfg := &tls.Config{RootCAs: e.pki.ServerCAPool(), ServerName: "localhost", MinVersion: tls.VersionTLS13}
 	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cfg)))

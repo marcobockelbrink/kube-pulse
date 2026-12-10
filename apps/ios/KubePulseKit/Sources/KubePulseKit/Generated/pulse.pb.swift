@@ -122,61 +122,115 @@ public nonisolated struct Kubepulse_V1_WatchPulseRequest: Sendable {
 }
 
 /// Pulse is one collection round of cluster state.
-public nonisolated struct Kubepulse_V1_Pulse: Sendable {
+public nonisolated struct Kubepulse_V1_Pulse: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   /// Collection timestamp (RFC 3339 via google.protobuf.Timestamp).
   public var timestamp: SwiftProtobuf.Google_Protobuf_Timestamp {
-    get {_timestamp ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
-    set {_timestamp = newValue}
+    get {_storage._timestamp ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._timestamp = newValue}
   }
   /// Returns true if `timestamp` has been explicitly set.
-  public var hasTimestamp: Bool {self._timestamp != nil}
+  public var hasTimestamp: Bool {_storage._timestamp != nil}
   /// Clears the value of `timestamp`. Subsequent reads from it will return its default value.
-  public mutating func clearTimestamp() {self._timestamp = nil}
+  public mutating func clearTimestamp() {_uniqueStorage()._timestamp = nil}
 
-  public var podsTotal: Int32 = 0
+  public var podsTotal: Int32 {
+    get {_storage._podsTotal}
+    set {_uniqueStorage()._podsTotal = newValue}
+  }
 
-  public var podsRunning: Int32 = 0
+  public var podsRunning: Int32 {
+    get {_storage._podsRunning}
+    set {_uniqueStorage()._podsRunning = newValue}
+  }
 
-  public var podsPending: Int32 = 0
+  public var podsPending: Int32 {
+    get {_storage._podsPending}
+    set {_uniqueStorage()._podsPending = newValue}
+  }
 
-  public var podsFailed: Int32 = 0
+  public var podsFailed: Int32 {
+    get {_storage._podsFailed}
+    set {_uniqueStorage()._podsFailed = newValue}
+  }
 
-  public var podsSucceeded: Int32 = 0
+  public var podsSucceeded: Int32 {
+    get {_storage._podsSucceeded}
+    set {_uniqueStorage()._podsSucceeded = newValue}
+  }
 
-  public var podsUnknown: Int32 = 0
+  public var podsUnknown: Int32 {
+    get {_storage._podsUnknown}
+    set {_uniqueStorage()._podsUnknown = newValue}
+  }
 
-  public var nodesTotal: Int32 = 0
+  public var nodesTotal: Int32 {
+    get {_storage._nodesTotal}
+    set {_uniqueStorage()._nodesTotal = newValue}
+  }
 
-  public var nodesReady: Int32 = 0
+  public var nodesReady: Int32 {
+    get {_storage._nodesReady}
+    set {_uniqueStorage()._nodesReady = newValue}
+  }
 
   /// Traffic light, computed by the agent.
-  public var status: Kubepulse_V1_Status = .unspecified
+  public var status: Kubepulse_V1_Status {
+    get {_storage._status}
+    set {_uniqueStorage()._status = newValue}
+  }
 
   /// At most 20 entries.
-  public var notReadyNodes: [Kubepulse_V1_NotReadyNode] = []
+  public var notReadyNodes: [Kubepulse_V1_NotReadyNode] {
+    get {_storage._notReadyNodes}
+    set {_uniqueStorage()._notReadyNodes = newValue}
+  }
 
   /// At most 20 entries, most restarts first.
-  public var crashingPods: [Kubepulse_V1_CrashingPod] = []
+  public var crashingPods: [Kubepulse_V1_CrashingPod] {
+    get {_storage._crashingPods}
+    set {_uniqueStorage()._crashingPods = newValue}
+  }
 
   /// Full number of crashing pods, also above the list limit.
-  public var podsCrashing: Int32 = 0
+  public var podsCrashing: Int32 {
+    get {_storage._podsCrashing}
+    set {_uniqueStorage()._podsCrashing = newValue}
+  }
 
   /// Collection interval of the agent.
-  public var intervalSeconds: Int32 = 0
+  public var intervalSeconds: Int32 {
+    get {_storage._intervalSeconds}
+    set {_uniqueStorage()._intervalSeconds = newValue}
+  }
 
   /// Build version of the agent, e.g. "0.3.0"; "dev" for local builds.
   /// Empty from agents older than 0.4.
-  public var agentVersion: String = String()
+  public var agentVersion: String {
+    get {_storage._agentVersion}
+    set {_uniqueStorage()._agentVersion = newValue}
+  }
+
+  /// Protocol level the agent speaks. 0 (unset) from agents older than this field.
+  public var protocolLevel: Int32 {
+    get {_storage._protocolLevel}
+    set {_uniqueStorage()._protocolLevel = newValue}
+  }
+
+  /// Lowest app protocol level the agent still supports; apps below it must update.
+  public var minAppLevel: Int32 {
+    get {_storage._minAppLevel}
+    set {_uniqueStorage()._minAppLevel = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
-  fileprivate var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 /// NotReadyNode is a node without Ready=True.
@@ -461,103 +515,181 @@ nonisolated extension Kubepulse_V1_WatchPulseRequest: SwiftProtobuf.Message, Swi
 
 nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pulse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0")
+
+  fileprivate class _StorageClass {
+    var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+    var _podsTotal: Int32 = 0
+    var _podsRunning: Int32 = 0
+    var _podsPending: Int32 = 0
+    var _podsFailed: Int32 = 0
+    var _podsSucceeded: Int32 = 0
+    var _podsUnknown: Int32 = 0
+    var _nodesTotal: Int32 = 0
+    var _nodesReady: Int32 = 0
+    var _status: Kubepulse_V1_Status = .unspecified
+    var _notReadyNodes: [Kubepulse_V1_NotReadyNode] = []
+    var _crashingPods: [Kubepulse_V1_CrashingPod] = []
+    var _podsCrashing: Int32 = 0
+    var _intervalSeconds: Int32 = 0
+    var _agentVersion: String = String()
+    var _protocolLevel: Int32 = 0
+    var _minAppLevel: Int32 = 0
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _timestamp = source._timestamp
+      _podsTotal = source._podsTotal
+      _podsRunning = source._podsRunning
+      _podsPending = source._podsPending
+      _podsFailed = source._podsFailed
+      _podsSucceeded = source._podsSucceeded
+      _podsUnknown = source._podsUnknown
+      _nodesTotal = source._nodesTotal
+      _nodesReady = source._nodesReady
+      _status = source._status
+      _notReadyNodes = source._notReadyNodes
+      _crashingPods = source._crashingPods
+      _podsCrashing = source._podsCrashing
+      _intervalSeconds = source._intervalSeconds
+      _agentVersion = source._agentVersion
+      _protocolLevel = source._protocolLevel
+      _minAppLevel = source._minAppLevel
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularMessageField(value: &self._timestamp) }()
-      case 2: try { try decoder.decodeSingularInt32Field(value: &self.podsTotal) }()
-      case 3: try { try decoder.decodeSingularInt32Field(value: &self.podsRunning) }()
-      case 4: try { try decoder.decodeSingularInt32Field(value: &self.podsPending) }()
-      case 5: try { try decoder.decodeSingularInt32Field(value: &self.podsFailed) }()
-      case 6: try { try decoder.decodeSingularInt32Field(value: &self.podsSucceeded) }()
-      case 7: try { try decoder.decodeSingularInt32Field(value: &self.podsUnknown) }()
-      case 8: try { try decoder.decodeSingularInt32Field(value: &self.nodesTotal) }()
-      case 9: try { try decoder.decodeSingularInt32Field(value: &self.nodesReady) }()
-      case 10: try { try decoder.decodeSingularEnumField(value: &self.status) }()
-      case 11: try { try decoder.decodeRepeatedMessageField(value: &self.notReadyNodes) }()
-      case 12: try { try decoder.decodeRepeatedMessageField(value: &self.crashingPods) }()
-      case 13: try { try decoder.decodeSingularInt32Field(value: &self.podsCrashing) }()
-      case 14: try { try decoder.decodeSingularInt32Field(value: &self.intervalSeconds) }()
-      case 15: try { try decoder.decodeSingularStringField(value: &self.agentVersion) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularMessageField(value: &_storage._timestamp) }()
+        case 2: try { try decoder.decodeSingularInt32Field(value: &_storage._podsTotal) }()
+        case 3: try { try decoder.decodeSingularInt32Field(value: &_storage._podsRunning) }()
+        case 4: try { try decoder.decodeSingularInt32Field(value: &_storage._podsPending) }()
+        case 5: try { try decoder.decodeSingularInt32Field(value: &_storage._podsFailed) }()
+        case 6: try { try decoder.decodeSingularInt32Field(value: &_storage._podsSucceeded) }()
+        case 7: try { try decoder.decodeSingularInt32Field(value: &_storage._podsUnknown) }()
+        case 8: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesTotal) }()
+        case 9: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesReady) }()
+        case 10: try { try decoder.decodeSingularEnumField(value: &_storage._status) }()
+        case 11: try { try decoder.decodeRepeatedMessageField(value: &_storage._notReadyNodes) }()
+        case 12: try { try decoder.decodeRepeatedMessageField(value: &_storage._crashingPods) }()
+        case 13: try { try decoder.decodeSingularInt32Field(value: &_storage._podsCrashing) }()
+        case 14: try { try decoder.decodeSingularInt32Field(value: &_storage._intervalSeconds) }()
+        case 15: try { try decoder.decodeSingularStringField(value: &_storage._agentVersion) }()
+        case 16: try { try decoder.decodeSingularInt32Field(value: &_storage._protocolLevel) }()
+        case 17: try { try decoder.decodeSingularInt32Field(value: &_storage._minAppLevel) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._timestamp {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
-    } }()
-    if self.podsTotal != 0 {
-      try visitor.visitSingularInt32Field(value: self.podsTotal, fieldNumber: 2)
-    }
-    if self.podsRunning != 0 {
-      try visitor.visitSingularInt32Field(value: self.podsRunning, fieldNumber: 3)
-    }
-    if self.podsPending != 0 {
-      try visitor.visitSingularInt32Field(value: self.podsPending, fieldNumber: 4)
-    }
-    if self.podsFailed != 0 {
-      try visitor.visitSingularInt32Field(value: self.podsFailed, fieldNumber: 5)
-    }
-    if self.podsSucceeded != 0 {
-      try visitor.visitSingularInt32Field(value: self.podsSucceeded, fieldNumber: 6)
-    }
-    if self.podsUnknown != 0 {
-      try visitor.visitSingularInt32Field(value: self.podsUnknown, fieldNumber: 7)
-    }
-    if self.nodesTotal != 0 {
-      try visitor.visitSingularInt32Field(value: self.nodesTotal, fieldNumber: 8)
-    }
-    if self.nodesReady != 0 {
-      try visitor.visitSingularInt32Field(value: self.nodesReady, fieldNumber: 9)
-    }
-    if self.status != .unspecified {
-      try visitor.visitSingularEnumField(value: self.status, fieldNumber: 10)
-    }
-    if !self.notReadyNodes.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.notReadyNodes, fieldNumber: 11)
-    }
-    if !self.crashingPods.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.crashingPods, fieldNumber: 12)
-    }
-    if self.podsCrashing != 0 {
-      try visitor.visitSingularInt32Field(value: self.podsCrashing, fieldNumber: 13)
-    }
-    if self.intervalSeconds != 0 {
-      try visitor.visitSingularInt32Field(value: self.intervalSeconds, fieldNumber: 14)
-    }
-    if !self.agentVersion.isEmpty {
-      try visitor.visitSingularStringField(value: self.agentVersion, fieldNumber: 15)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._timestamp {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+      } }()
+      if _storage._podsTotal != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._podsTotal, fieldNumber: 2)
+      }
+      if _storage._podsRunning != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._podsRunning, fieldNumber: 3)
+      }
+      if _storage._podsPending != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._podsPending, fieldNumber: 4)
+      }
+      if _storage._podsFailed != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._podsFailed, fieldNumber: 5)
+      }
+      if _storage._podsSucceeded != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._podsSucceeded, fieldNumber: 6)
+      }
+      if _storage._podsUnknown != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._podsUnknown, fieldNumber: 7)
+      }
+      if _storage._nodesTotal != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._nodesTotal, fieldNumber: 8)
+      }
+      if _storage._nodesReady != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._nodesReady, fieldNumber: 9)
+      }
+      if _storage._status != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._status, fieldNumber: 10)
+      }
+      if !_storage._notReadyNodes.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._notReadyNodes, fieldNumber: 11)
+      }
+      if !_storage._crashingPods.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._crashingPods, fieldNumber: 12)
+      }
+      if _storage._podsCrashing != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._podsCrashing, fieldNumber: 13)
+      }
+      if _storage._intervalSeconds != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._intervalSeconds, fieldNumber: 14)
+      }
+      if !_storage._agentVersion.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._agentVersion, fieldNumber: 15)
+      }
+      if _storage._protocolLevel != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._protocolLevel, fieldNumber: 16)
+      }
+      if _storage._minAppLevel != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._minAppLevel, fieldNumber: 17)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Kubepulse_V1_Pulse, rhs: Kubepulse_V1_Pulse) -> Bool {
-    if lhs._timestamp != rhs._timestamp {return false}
-    if lhs.podsTotal != rhs.podsTotal {return false}
-    if lhs.podsRunning != rhs.podsRunning {return false}
-    if lhs.podsPending != rhs.podsPending {return false}
-    if lhs.podsFailed != rhs.podsFailed {return false}
-    if lhs.podsSucceeded != rhs.podsSucceeded {return false}
-    if lhs.podsUnknown != rhs.podsUnknown {return false}
-    if lhs.nodesTotal != rhs.nodesTotal {return false}
-    if lhs.nodesReady != rhs.nodesReady {return false}
-    if lhs.status != rhs.status {return false}
-    if lhs.notReadyNodes != rhs.notReadyNodes {return false}
-    if lhs.crashingPods != rhs.crashingPods {return false}
-    if lhs.podsCrashing != rhs.podsCrashing {return false}
-    if lhs.intervalSeconds != rhs.intervalSeconds {return false}
-    if lhs.agentVersion != rhs.agentVersion {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._timestamp != rhs_storage._timestamp {return false}
+        if _storage._podsTotal != rhs_storage._podsTotal {return false}
+        if _storage._podsRunning != rhs_storage._podsRunning {return false}
+        if _storage._podsPending != rhs_storage._podsPending {return false}
+        if _storage._podsFailed != rhs_storage._podsFailed {return false}
+        if _storage._podsSucceeded != rhs_storage._podsSucceeded {return false}
+        if _storage._podsUnknown != rhs_storage._podsUnknown {return false}
+        if _storage._nodesTotal != rhs_storage._nodesTotal {return false}
+        if _storage._nodesReady != rhs_storage._nodesReady {return false}
+        if _storage._status != rhs_storage._status {return false}
+        if _storage._notReadyNodes != rhs_storage._notReadyNodes {return false}
+        if _storage._crashingPods != rhs_storage._crashingPods {return false}
+        if _storage._podsCrashing != rhs_storage._podsCrashing {return false}
+        if _storage._intervalSeconds != rhs_storage._intervalSeconds {return false}
+        if _storage._agentVersion != rhs_storage._agentVersion {return false}
+        if _storage._protocolLevel != rhs_storage._protocolLevel {return false}
+        if _storage._minAppLevel != rhs_storage._minAppLevel {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
