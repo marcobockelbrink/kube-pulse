@@ -52,7 +52,8 @@ Die App ergänzt:
   einen Knopf „Im App Store öffnen“ (aus TestFlight installiert: TestFlight). Ist
   der Agent zu alt für die App, steht „Agent zu alt“ – dann muss der Cluster-Admin
   den Agenten aktualisieren. In beiden Fällen versucht die App es erst beim
-  nächsten Öffnen erneut und schreibt nichts in den Verlauf.
+  nächsten Öffnen oder beim Herunterziehen erneut (keine Schleife) und schreibt
+  nichts in den Verlauf.
 
 Die App beobachtet die Cluster nur im Vordergrund (`WatchPulse`). Bei jedem
 Fehler zeigt sie sofort „keine Verbindung“ und baut neu auf (1 s bis 30 s,
@@ -378,8 +379,8 @@ The app adds:
   "App update needed", a notice at the top of the overview and an "Open in the
   App Store" button (installed from TestFlight: TestFlight). If the agent is too old
   for the app, it shows "Agent too old" – the cluster admin has to update the agent.
-  In both cases the app only tries again the next time it is opened and writes
-  nothing to the history.
+  In both cases the app only tries again the next time it is opened or on
+  pull-to-refresh (no loop) and writes nothing to the history.
 
 The app watches clusters only in the foreground (`WatchPulse`). On any error it
 shows "no connection" at once and reconnects (1 s to 30 s, ±20 %). If the agent
