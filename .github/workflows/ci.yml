@@ -46,3 +46,37 @@ jobs:
 
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
+  proto-compat:
+    # Bricht der Protobuf-Kontrakt (buf breaking, WIRE_JSON), muss die
+    # Protokollstufe steigen. Siehe scripts/proto-compat.sh.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","kube-pulse"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Volle Historie: origin/<base> bzw. HEAD~1 muessen vorhanden sein
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: guard script tests
+        run: bash scripts/tests/proto_compat_test.sh
+
+      - name: protocol compatibility
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            ref="origin/$BASE_REF"
+          else
+            # push: the state before the push; fall back to HEAD~1 (new branch, forced push)
+            ref="HEAD~1"
+            if [ -n "$BEFORE_SHA" ] && [ "${BEFORE_SHA//0/}" != "" ] \
+              && git rev-parse --verify --quiet "$BEFORE_SHA^{commit}" >/dev/null; then
+              ref="$BEFORE_SHA"
+            fi
+          fi
+          scripts/proto-compat.sh "$ref"

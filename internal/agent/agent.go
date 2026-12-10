@@ -165,7 +165,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if enrollLis != nil {
 		svc := enroll.NewService(verifier, authorizer, signer, a.logger, nil, a.cfg.EnrollRatePerIP)
 		go func() {
-			if err := server.ServeEnroll(ctx, enrollLis, svc, reloader.ServerOnlyTLSConfig(), a.cfg.MaxConnsPerIP); err != nil {
+			if err := server.ServeEnroll(ctx, enrollLis, svc, reloader.ServerOnlyTLSConfig(), server.EnrollOptions{MaxConnsPerIP: a.cfg.MaxConnsPerIP, Logger: a.logger}); err != nil {
 				a.logger.Error("enrollment server stopped", slog.Any("error", err))
 				serveErr <- err
 				cancel()

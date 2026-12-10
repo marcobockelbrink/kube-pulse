@@ -5,6 +5,7 @@ struct SettingsView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
   @Environment(\.isDemo) private var isDemo
+  @EnvironmentObject private var session: AppSession
   @State private var removing: ClusterRecord?
   @State private var path: [UUID] = []
   @State private var showFeedback = false
@@ -53,6 +54,17 @@ struct SettingsView: View {
             showFeedback = true
           } label: {
             Label("settings.feedback", systemImage: "bubble.left.and.text.bubble.right")
+          }
+          // Demo auch neben eigenen Clustern: Sie läuft in einem eigenen Modell,
+          // die echten Cluster bleiben unberührt (testStartDemoDoesNotTouchRealModel).
+          if !isDemo {
+            Button {
+              model.showSettings = false
+              session.startDemo()
+            } label: {
+              Label("demo.start", systemImage: "play.circle")
+            }
+            .accessibilityHint(Text("demo.startHint"))
           }
         } header: {
           Text("settings.help")

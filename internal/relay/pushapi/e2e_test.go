@@ -17,6 +17,7 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/push"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/pushapi"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
@@ -68,7 +69,7 @@ func TestEndToEndAgentToPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	fake := &apns.Fake{}
+	fake := &deliver.Fake{}
 	n := notify.New(notify.Config{Store: st, Sender: fake, Now: clock, Log: log})
 	h := &pushapi.Handler{
 		Store: st, Notifier: n, Now: clock, Log: log,
@@ -130,7 +131,7 @@ func TestEndToEndAgentToPush(t *testing.T) {
 		t.Fatalf("pushes = %d, want 1", len(calls))
 	}
 	c := calls[0]
-	if c.Platform != "ios" || c.Token != devToken || c.CollapseID != cid {
+	if c.Platform != "ios" || c.Token != devToken || c.Message.ClusterID != cid {
 		t.Fatalf("call = %+v", c)
 	}
 	var p struct {
@@ -144,11 +145,11 @@ func TestEndToEndAgentToPush(t *testing.T) {
 		ST  string `json:"st"`
 		D   string `json:"d"`
 	}
-	if err := json.Unmarshal(c.Payload, &p); err != nil {
+	if err := json.Unmarshal(apns.Payload(c.Message.ClusterID, c.Message.Status, c.Message.Details), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.CID != cid || p.ST != "red" || p.APS.Alert.LocKey != "push.generic" || p.APS.Mutable != 1 {
-		t.Fatalf("payload = %s", c.Payload)
+		t.Fatalf("message = %+v", c.Message)
 	}
 	d, err := pushproto.OpenDetails(keys.Detail, cid, p.D)
 	if err != nil {

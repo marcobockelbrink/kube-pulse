@@ -156,6 +156,42 @@ Verb `get` auf `pulses` in der API-Gruppe `kubepulse.io`.
 Health: Liveness/Readiness sind TCP-Proben auf 9090. Es gibt bewusst keinen
 unauthentifizierten Health-Endpunkt.
 
+## Updates und Renovate
+
+Agent und App entwickeln sich getrennt. Damit ein Cluster-Admin nicht raten muss, ob beide
+noch zusammenpassen, tragen sie eine **Protokollstufe** (eine ganze Zahl; heute 1).
+
+- Die App nennt dem Agenten ihre Stufe bei jedem Aufruf. Ist sie unter der Untergrenze des
+  Agenten (`MinAppLevel`), lehnt der Agent ab (`app_too_old`), noch vor der Anmeldeprüfung, und
+  liefert keine Daten.
+- Der Agent nennt seine Stufe und die Untergrenze im Puls. Ist der Agent für die App zu alt,
+  zeigt die App das an.
+- Fehlt eine Angabe (ältere App oder älterer Agent), gilt Stufe 1. Nichts wird gesperrt, solange
+  niemand die Stufe anhebt.
+
+Was Nutzer sehen, sobald die Apps das auswerten: „App-Update nötig“ (App zu alt für den Agenten)
+oder „Agent zu alt“ (bitte den Cluster-Admin fragen). Die Apps für Android und iOS ziehen das
+noch nach; bis dahin ändert sich in der App nichts, der Agent prüft aber schon.
+
+Renovate-Tipp:
+
+- Die Stufe steigt nur bei einem Bruch im Protokoll, nicht bei jeder Version. Vor einem
+  Minor-/Major-Update des Agenten die Release-Hinweise nach „Protokollstufe“ durchsuchen.
+- Agent-Image und Chart zusammen in einer Gruppe aktualisieren; Minor-Versionen festhalten
+  (z. B. `rangeStrategy: pin`), und Updates mit gestiegener Stufe erst ausrollen, wenn die
+  Apps der Nutzer aktuell sind.
+- Reihenfolge bei gestiegener Stufe: erst App-Update im Store abwarten, dann den Agenten.
+
+*English:* Agent and app carry a **protocol level** (an integer, currently 1). The app sends its
+level on every call; if it is below the agent's minimum (`MinAppLevel`) the agent refuses with
+`app_too_old` before authentication and returns no data. The agent reports its level and minimum
+in the pulse, so the app can tell when the agent is too old. A missing value means level 1, so
+nothing is locked out until someone raises the level. Once the apps evaluate this, users see
+"App update needed" or "Agent too old" (Android and iOS follow; until then the app shows nothing
+new). Renovate: the level only rises on a protocol break, so search the release notes for
+"Protokollstufe" before a minor/major agent update, group image and chart together, pin minor
+versions, and with a raised level wait until users' apps are updated before rolling out the agent.
+
 ## Lokal: docker-lab
 
 Voraussetzungen: docker-lab läuft, Dev-Keycloak (`hack/dev/keycloak`) läuft,
