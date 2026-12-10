@@ -15,7 +15,11 @@ import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
 import io.github.marcobockelbrink.kubepulse.store.Sealer
 import io.github.marcobockelbrink.kubepulse.store.StoredChain
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.plus
+import kotlin.coroutines.CoroutineContext
+import io.github.marcobockelbrink.kubepulse.agent.EnrolledChain
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -51,6 +55,39 @@ import kotlin.random.Random
 
 const val ISSUER = "https://login.example.org/realms/kube-pulse"
 
+/**
+ * Merkt sich, auf welchem (markierten) Dispatcher gerade Code läuft, und sammelt Keystore-, Signatur-,
+ * Ablage- und Netzzugriffe, die auf „main“ passieren.
+ */
+object ThreadMarks {
+    val current = ThreadLocal<String?>()
+    val onMain = mutableListOf<String>()
+    var recorded = 0
+
+    fun record(what: String) {
+        recorded++
+        if (current.get() == "main") onMain += what
+    }
+
+    fun reset() {
+        onMain.clear()
+        recorded = 0
+    }
+}
+
+/** Testdispatcher mit Namen: setzt [ThreadMarks.current], solange ein Block darauf läuft. */
+class MarkedDispatcher(private val delegate: CoroutineDispatcher, private val name: String) : CoroutineDispatcher() {
+    override fun dispatch(context: CoroutineContext, block: Runnable) = delegate.dispatch(context) {
+        val old = ThreadMarks.current.get()
+        ThreadMarks.current.set(name)
+        try {
+            block.run()
+        } finally {
+            ThreadMarks.current.set(old)
+        }
+    }
+}
+
 /** Software-AES-GCM statt Keystore (Robolectric hat keinen); zählt jeden Zugriff. */
 class SoftSealer : Sealer {
     private val key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -58,6 +95,7 @@ class SoftSealer : Sealer {
     var opens = 0
 
     override fun seal(plain: ByteArray): ByteArray {
+        ThreadMarks.record("store write")
         seals++
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv)) }
@@ -65,6 +103,7 @@ class SoftSealer : Sealer {
     }
 
     override fun open(sealed: ByteArray): ByteArray {
+        ThreadMarks.record("store read")
         opens++
         val c = Cipher.getInstance("AES/GCM/NoPadding")
             .apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, 12)) }
@@ -79,6 +118,7 @@ class FakeKeys : IssuerKeys {
     var existingError: Exception? = null
 
     private fun material(kp: KeyPair) = DeviceKeyMaterial(kp.public as ECPublicKey) { data ->
+        ThreadMarks.record("sign")
         Signature.getInstance("SHA256withECDSA").run {
             initSign(kp.private)
             update(data)
@@ -87,27 +127,32 @@ class FakeKeys : IssuerKeys {
     }
 
     override fun forIssuer(issuer: String): DeviceKeyMaterial {
+        ThreadMarks.record("keystore forIssuer")
         calls++
         return material(keys.getOrPut(issuer) { newKeyPair() })
     }
 
     override fun existing(issuer: String): DeviceKeyMaterial {
+        ThreadMarks.record("keystore existing")
         calls++
         existingError?.let { throw it }
         return material(keys[issuer] ?: throw DeviceKeyMissing())
     }
 
     override fun privateKey(issuer: String): PrivateKey {
+        ThreadMarks.record("keystore privateKey")
         calls++
         return keys[issuer]?.private ?: throw DeviceKeyMissing()
     }
 
     override fun has(issuer: String): Boolean {
+        ThreadMarks.record("keystore has")
         calls++
         return issuer in keys
     }
 
     override fun delete(issuer: String) {
+        ThreadMarks.record("keystore delete")
         calls++
         keys.remove(issuer)
     }
@@ -142,9 +187,39 @@ fun testConfig(name: String, issuer: String = ISSUER, id: UUID = UUID.nameUUIDFr
     serverCaDer = byteArrayOf(1, 2, 3),
 )
 
+/** Ungeprüftes ID-Token (nur Nutzlast zählt). */
+fun idToken(user: String, sid: String?): String {
+    val json = buildString {
+        append("{\"preferred_username\":\"").append(user).append('"')
+        sid?.let { append(",\"sid\":\"").append(it).append('"') }
+        append('}')
+    }
+    return "e30." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray()) + ".sig"
+}
+
+/** Gültiger Einrichtungs-Link aus den gemeinsamen Testvektoren (Issuer [LINK_ISSUER]). */
+fun validLink(): String {
+    val dir = System.getProperty("kp.testdata") ?: error("kp.testdata not set")
+    val root = kotlinx.serialization.json.Json.parseToJsonElement(File(dir, "setuplink/cases.json").readText())
+    val first = (root as kotlinx.serialization.json.JsonObject)["valid"].let { it as kotlinx.serialization.json.JsonArray }[0]
+    return ((first as kotlinx.serialization.json.JsonObject)["link"] as kotlinx.serialization.json.JsonPrimitive).content
+}
+
+const val LINK_ISSUER = "https://idp.example.com/realms/ops"
+
 /** Echte Ablage in einer temporären Datei, alles andere als zählende Attrappen. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class TestEnv(private val test: TestScope) {
+class TestEnv(private val test: TestScope, marked: Boolean = false) {
+    /** `marked`: Modell auf „main“, Arbeit auf „io“ (beide markiert, siehe [ThreadMarks]). */
+    val main: CoroutineDispatcher? = if (marked) MarkedDispatcher(StandardTestDispatcher(test.testScheduler), "main") else null
+    val io: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler).let { if (marked) MarkedDispatcher(it, "io") else it }
+
+    /** Anmeldung im Browser (Standard: abgebrochen). */
+    var login: suspend (ClusterConfig, DeviceKeyMaterial) -> Tokens = { _, _ -> throw LoginCancelled() }
+
+    /** Registrierung beim Agenten (Standard: scheitert). Signiert wie die echte CSR mit dem Schlüssel. */
+    var enroll: suspend (ClusterConfig, DeviceKeyMaterial) -> EnrolledChain = { _, _ -> throw IllegalStateException("no agent in tests") }
+
     val dir: File = Files.createTempDirectory("kp-store").toFile()
     val file = File(dir, "store.bin")
     val sealer = SoftSealer()
@@ -168,6 +243,7 @@ class TestEnv(private val test: TestScope) {
             .dispatcher(Dispatcher(DirectExecutor))
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
+                    ThreadMarks.record("network")
                     dnsCalls++
                     throw UnknownHostException("offline")
                 }
@@ -180,8 +256,8 @@ class TestEnv(private val test: TestScope) {
         repository = repo,
         keys = keys,
         oidc = oidc,
-        login = { _, _ -> logins++; throw LoginCancelled() },
-        enroller = { _, _, _ -> enrolls++; throw IllegalStateException("no agent in tests") },
+        login = { config, key -> logins++; login(config, key) },
+        enroller = { config, _, key -> enrolls++; enroll(config, key) },
         pulseSources = { _: ClusterConfig, _: ClientIdentity ->
             object : PulseSource {
                 override suspend fun open(token: String): Flow<PulseSnapshot> {
@@ -192,21 +268,27 @@ class TestEnv(private val test: TestScope) {
         },
         timeSource = test.testScheduler.timeSource,
         clock = clock,
-        io = StandardTestDispatcher(test.testScheduler),
+        io = io,
         random = FixedRandom(0.5),
     )
 
-    fun model() = AppModel(env, test.backgroundScope)
+    fun model() = AppModel(env, main?.let { test.backgroundScope + it } ?: test.backgroundScope)
 
     /** Neue Instanz auf derselben Datei (wie ein Neustart der App). */
     fun reopen(): ClusterRepository = ClusterRepository(SecureFile(file, sealer)) { wipes++ }.also { check(it.open()) }
 
-    fun tokens(expiresIn: Duration = Duration.ofHours(1), refresh: String? = "refresh-1") = Tokens(
-        accessToken = "access-1",
+    fun tokens(
+        expiresIn: Duration = Duration.ofHours(1),
+        refresh: String? = "refresh-1",
+        access: String = "access-1",
+        idToken: String? = null,
+        bound: Boolean = true,
+    ) = Tokens(
+        accessToken = access,
         refreshToken = refresh,
-        idToken = null,
+        idToken = idToken,
         expiresAt = clock.instant().plus(expiresIn),
-        isBound = true,
+        isBound = bound,
         clientId = "kube-pulse",
     )
 

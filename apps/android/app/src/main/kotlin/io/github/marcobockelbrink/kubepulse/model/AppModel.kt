@@ -17,9 +17,11 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.watch.DeviceKeyLost
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseWatcher
+import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
 import io.github.marcobockelbrink.kubepulse.security.mapDeviceKeyErrors
 import io.github.marcobockelbrink.kubepulse.store.AndroidTokenStore
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
+import io.github.marcobockelbrink.kubepulse.store.StoreStatus
 import io.github.marcobockelbrink.kubepulse.store.StoreUnavailable
 import io.github.marcobockelbrink.kubepulse.store.StoredChain
 import kotlinx.coroutines.CancellationException
@@ -34,11 +36,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
@@ -63,6 +67,9 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) : ViewModel() {
     private val scope: CoroutineScope = scope ?: viewModelScope
+
+    /** Für die Watcher: gleiche Lebensdauer wie [scope], aber auf [AppEnvironment.io] (Keystore, TLS, DPoP, Ablage). */
+    private val workScope: CoroutineScope = this.scope + env.io
     private val repo get() = env.repository
     private val tokenStore = AndroidTokenStore(env.repository, env.io)
     val tokens = TokenManager(tokenStore, env.oidc, env.clock)
@@ -76,6 +83,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private val demo = MutableStateFlow<DemoSession?>(null)
 
     private val mutableLoadFailed = MutableStateFlow(false)
+    private val mutableStoreStatus = MutableStateFlow(StoreStatus.CLOSED)
     private val mutablePending = MutableStateFlow<PendingCluster?>(null)
     private val mutableUnbound = MutableStateFlow<UnboundPrompt?>(null)
     private val mutableBusy = MutableStateFlow<BusyStep?>(null)
@@ -85,6 +93,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     /** Die Ablage ließ sich nicht lesen: Ändern ist gesperrt (sonst überschriebe das Speichern die echte Liste). */
     val loadFailed: StateFlow<Boolean> = mutableLoadFailed.asStateFlow()
+
+    /**
+     * Zustand der Ablage. [StoreStatus.UNAVAILABLE]: vorhanden, aber nicht lesbar oder nicht prüfbar – nichts
+     * wurde gelöscht; die Oberfläche bietet ein ausdrücklich bestätigtes Zurücksetzen an.
+     */
+    val storeStatus: StateFlow<StoreStatus> = mutableStoreStatus.asStateFlow()
     val pending: StateFlow<PendingCluster?> = mutablePending.asStateFlow()
     val unboundPrompt: StateFlow<UnboundPrompt?> = mutableUnbound.asStateFlow()
     val busy: StateFlow<BusyStep?> = mutableBusy.asStateFlow()
@@ -151,6 +165,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     private fun openStore(): Boolean {
         val ok = repo.open()
+        mutableStoreStatus.value = repo.status
         mutableLoadFailed.value = !ok
         if (ok) records.value = repo.records()
         return ok
@@ -165,7 +180,11 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         return true
     }
 
-    private suspend fun <T> io(block: () -> T): T = withContext(env.io) { block() }
+    /**
+     * Alles mit Keystore, Signatur (DPoP, CSR), Ablage oder Netz läuft hier, nie auf Main (StrongBox-Signaturen
+     * dauern bis zu einigen 100 ms, Keystore-Abfragen lesen dessen Datenbank).
+     */
+    private suspend fun <T> io(block: suspend () -> T): T = withContext(env.io) { block() }
 
     private fun record(id: UUID): ClusterRecord? = records.value.firstOrNull { it.id == id }
 
@@ -290,7 +309,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 val t = env.login.login(config, key)
                 fresh = t
                 mutableAddProgress.value = AddProgress.SignedIn
-                if (needsUnboundConsent(t, issuer, newIssuer)) {
+                if (io { needsUnboundConsent(t, issuer, newIssuer) }) {
                     heldLogin = config to t
                     mutableAddProgress.value = null
                     mutableUnbound.value = UnboundPrompt(config.id, p.issuerHost)
@@ -335,7 +354,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             val newIssuer = !hasCluster(issuer)
             var outcome: AddProgress? = null
             try {
-                tokens.allowUnbound(issuer)
+                io { tokens.allowUnbound(issuer) }
                 finishAdd(config, t)
                 outcome = AddProgress.Done
             } catch (e: CancellationException) {
@@ -394,7 +413,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             signedInAs = IdTokenClaims.displayName(t.idToken),
             push = null, // Push-Anmeldung (mit pushDefaults) übernimmt die Push-Schicht
         )
-        val replaced = tokens.store(issuer, t)
+        val replaced = io { tokens.store(issuer, t) }
         try {
             io { repo.putCluster(record, StoredChain(chain.chainDer, chain.notAfter)) }
         } catch (e: Exception) {
@@ -414,7 +433,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
      */
     private suspend fun discardFreshLogin(t: Tokens, config: ClusterConfig) {
         val kept = try {
-            tokenStore.load(config.issuer.toString())
+            io { tokenStore.load(config.issuer.toString()) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -436,8 +455,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val refresh = t.refreshToken ?: return
         val issuer = config.issuer.toString()
         try {
-            val key = keyOrNull(issuer)
-            env.oidc.revoke(env.oidc.discover(issuer), t.clientId, refresh, key)
+            io { env.oidc.revoke(env.oidc.discover(issuer), t.clientId, refresh, env.keys.existingOrNull(issuer)) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -450,18 +468,19 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (hasCluster(issuer)) return
         t?.let { revoke(it, config) }
         try {
-            tokens.logout(issuer, keyOrNull(issuer))
-            io { env.keys.delete(issuer) }
+            io {
+                tokens.logout(issuer, env.keys.existingOrNull(issuer))
+                env.keys.delete(issuer)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
         }
     }
 
-    private suspend fun keyOrNull(issuer: String) = try {
-        io { env.keys.existing(issuer) }
-    } catch (e: CancellationException) {
-        throw e
+    /** Vorhandener Schlüssel oder `null` (Widerruf dann ohne DPoP-Nachweis). Nur auf [AppEnvironment.io]. */
+    private fun IssuerKeys.existingOrNull(issuer: String) = try {
+        existing(issuer)
     } catch (_: Exception) {
         null
     }
@@ -489,12 +508,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 val t = env.login.login(config, key)
                 fresh = t
                 mutableRenewProgress.value = RenewProgress(id, AddProgress.SignedIn)
-                needsUnboundConsent(t, issuer, newIssuer = false)
+                io { needsUnboundConsent(t, issuer, newIssuer = false) }
                 mutableBusy.value = BusyStep.REGISTERING
                 mutableRenewProgress.value = RenewProgress(id, AddProgress.Registering)
                 watchers[id]?.watcher?.stop()
                 val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, env.keys.existing(issuer)) }
-                val old = tokens.store(issuer, t)
+                val old = io { tokens.store(issuer, t) }
                 fresh = null
                 old?.let { replaced = it to t }
                 val current = record(id) ?: target
@@ -548,7 +567,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 val last = records.value.none { it.id != id && it.config.issuer.toString() == issuer }
                 if (last) {
                     try {
-                        tokens.logout(issuer, keyOrNull(issuer))
+                        io { tokens.logout(issuer, env.keys.existingOrNull(issuer)) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -632,13 +651,13 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val issuer = config.issuer.toString()
         val source = object : PulseSource {
             override suspend fun open(token: String): Flow<PulseSnapshot> =
-                sources.source(config, identity(id, issuer)).open(token)
+                io { sources.source(config, identity(id, issuer)).open(token) }.flowOn(env.io)
         }
         val w = PulseWatcher(
             source = source,
             tokens = { force -> accessToken(issuer, force) },
             chainValid = { chainValid(id, issuer) },
-            scope = scope,
+            scope = workScope, // Prüfungen, Token, TLS-Aufbau nie auf Main
             clock = env.clock,
             random = env.random,
             timeSource = env.timeSource,
@@ -654,8 +673,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
      * sie einordnet, Netz u. Ä.: Neuversuch).
      */
     private suspend fun accessToken(issuer: String, force: Boolean): String = mapDeviceKeyErrors {
-        val key = withContext(env.io) { env.keys.existing(issuer) }
-        tokens.accessToken(issuer, key, force)
+        io { tokens.accessToken(issuer, env.keys.existing(issuer), force) }
     }
 
     private fun identity(id: UUID, issuer: String): ClientIdentity = mapDeviceKeyErrors {

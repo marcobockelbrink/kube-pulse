@@ -1,6 +1,7 @@
 package io.github.marcobockelbrink.kubepulse.model
 
 import android.content.Context
+import android.os.UserManager
 import io.github.marcobockelbrink.kubepulse.agent.AgentChannel
 import io.github.marcobockelbrink.kubepulse.agent.ElapsedRealtime
 import io.github.marcobockelbrink.kubepulse.agent.Enroller
@@ -21,7 +22,13 @@ fun storeFile(context: Context): File = File(context.noBackupFilesDir, "kube-pul
  * gRPC mit gepinntem mTLS, `PulseWatcher` mit `elapsedRealtime` (läuft im Tiefschlaf weiter).
  */
 fun productionEnvironment(context: Context, login: LoginProvider): AppEnvironment {
-    val repository = ClusterRepository(SecureFile(storeFile(context), KeystoreSealer()), DeviceKeys::wipeAppEntries)
+    val userManager = context.getSystemService(UserManager::class.java)
+    val repository = ClusterRepository(
+        SecureFile(storeFile(context), KeystoreSealer()),
+        // Vor dem ersten Entsperren (z. B. Start durch eine Push-Nachricht) nie als Neuinstallation werten.
+        userUnlocked = { userManager?.isUserUnlocked ?: false },
+        wipeKeys = DeviceKeys::wipeAppEntries,
+    )
     val enroller = Enroller()
     return AppEnvironment(
         repository = repository,

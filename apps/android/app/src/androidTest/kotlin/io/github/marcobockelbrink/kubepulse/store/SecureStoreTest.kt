@@ -43,7 +43,7 @@ class SecureStoreTest {
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private fun repository(file: File) =
-        ClusterRepository(SecureFile(file, KeystoreSealer()), DeviceKeys::wipeAppEntries)
+        ClusterRepository(SecureFile(file, KeystoreSealer()), wipeKeys = DeviceKeys::wipeAppEntries)
 
     @Test
     fun fileIsEncryptedAtRest() {

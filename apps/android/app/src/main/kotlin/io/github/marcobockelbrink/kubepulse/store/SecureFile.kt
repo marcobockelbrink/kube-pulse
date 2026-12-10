@@ -5,6 +5,9 @@ import android.security.keystore.KeyProperties
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -74,19 +77,41 @@ class KeystoreSealer(private val alias: String = ALIAS) : Sealer {
     }
 }
 
+/** Gibt es die Datei? [UNKNOWN], wenn sich das nicht sicher feststellen lässt (nie als „fehlt“ werten). */
+enum class Presence { ABSENT, PRESENT, UNKNOWN }
+
 /**
- * Eine verschlüsselte Datei ([sealer]). Schreiben ist atomar (temporäre Datei, `fsync`, Umbenennen):
- * nach einem Absturz liegt der alte oder der neue Inhalt vor, nie ein halber.
+ * Eine verschlüsselte Datei ([sealer]). Schreiben ist atomar (temporäre Datei, `fsync`, Umbenennen,
+ * `fsync` des Verzeichnisses): nach einem Absturz liegt der alte oder der neue Inhalt vor, nie ein halber,
+ * und nach dem Zurückkehren von [write] auch kein älterer.
  */
-class SecureFile(val file: File, private val sealer: Sealer) {
-    fun exists(): Boolean = file.isFile
+class SecureFile(
+    val file: File,
+    private val sealer: Sealer,
+    private val syncDirectory: (File) -> Unit = ::fsyncDirectory,
+) {
+    /**
+     * [Presence.ABSENT] nur, wenn das Verzeichnis zugänglich ist und die Datei darin nachweislich fehlt.
+     * Kann das System nicht nachsehen (EACCES, EIO, gesperrter Speicher), ist es [Presence.UNKNOWN].
+     */
+    fun presence(): Presence = try {
+        val path = file.toPath()
+        val dir = file.parentFile
+        when {
+            Files.exists(path) -> Presence.PRESENT
+            dir != null && Files.isDirectory(dir.toPath()) && Files.isReadable(dir.toPath()) &&
+                Files.isExecutable(dir.toPath()) && Files.notExists(path) -> Presence.ABSENT
+            else -> Presence.UNKNOWN
+        }
+    } catch (_: SecurityException) {
+        Presence.UNKNOWN
+    }
 
     /**
-     * Entschlüsselter Inhalt, `null` wenn die Datei fehlt.
-     * @throws IOException wenn sie sich nicht lesen oder entschlüsseln lässt.
+     * Entschlüsselter Inhalt.
+     * @throws IOException wenn die Datei fehlt oder sich nicht lesen oder entschlüsseln lässt.
      */
-    fun read(): ByteArray? {
-        if (!file.isFile) return null
+    fun read(): ByteArray {
         val sealed = file.readBytes()
         return try {
             sealer.open(sealed)
@@ -114,5 +139,15 @@ class SecureFile(val file: File, private val sealer: Sealer) {
             tmp.delete()
             throw e
         }
+        syncDirectory(file.parentFile ?: return)
+    }
+}
+
+/** Schreibt den Verzeichniseintrag (Umbenennung) auf den Datenträger. */
+internal fun fsyncDirectory(dir: File) {
+    try {
+        FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+    } catch (_: IOException) {
+        // Nicht jede Plattform erlaubt das für Verzeichnisse; die Umbenennung selbst ist trotzdem atomar.
     }
 }

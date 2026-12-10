@@ -55,6 +55,20 @@ class StoredChain(chainDer: List<ByteArray>, val notAfter: Instant) {
     override fun toString(): String = "StoredChain(notAfter=$notAfter)"
 }
 
+/** Zustand der Ablage. */
+enum class StoreStatus {
+    /** Noch nicht geöffnet. */
+    CLOSED,
+    OPEN,
+
+    /**
+     * Vorhanden, aber nicht lesbar (Datei gesperrt, Verzeichnis nicht prüfbar, Gerät noch nicht entsperrt,
+     * Schlüssel weg). Nichts wird gelöscht oder überschrieben; erneut [ClusterRepository.open] versuchen
+     * oder ausdrücklich zurücksetzen.
+     */
+    UNAVAILABLE,
+}
+
 /** Die Ablage ist nicht gelesen (z. B. unlesbar): nichts wird geändert oder überschrieben (fail closed). */
 class StoreUnavailable(cause: Throwable? = null) : IOException("store unavailable", cause)
 
@@ -62,17 +76,26 @@ class StoreUnavailable(cause: Throwable? = null) : IOException("store unavailabl
  * Die eine verschlüsselte Ablage der App ([SecureFile] im No-Backup-Verzeichnis): Cluster-Liste,
  * Ketten, Tokens je Issuer, Zustimmungen zu ungebundenen Tokens und Push-Schlüssel.
  *
- * - [open] liest die Datei. Fehlt sie, ist die App neu installiert: zuerst [wipeKeys] (alte
- *   Keystore-Einträge), dann eine leere Ablage schreiben. Ist sie unlesbar, bleibt die Ablage gesperrt:
- *   jede Änderung wirft [StoreUnavailable] und die Datei wird nie überschrieben.
+ * - [open] liest die Datei. Fehlt sie **nachweislich** ([SecureFile.presence]) und ist das Gerät entsperrt
+ *   ([userUnlocked]), ist die App neu installiert: zuerst [wipeKeys] (alte Keystore-Einträge), dann eine
+ *   leere Ablage schreiben. Ist sie unlesbar oder lässt sich das Fehlen nicht sicher feststellen, bleibt
+ *   die Ablage gesperrt ([StoreStatus.UNAVAILABLE]): nichts wird gelöscht, jede Änderung wirft
+ *   [StoreUnavailable] und die Datei wird nie überschrieben.
  * - Jede Änderung schreibt die ganze Datei; erst danach gilt sie im Speicher (scheitert das Schreiben,
  *   bleibt der alte Stand).
  * - Thread-sicher; alle Aufrufe blockieren (Datei-E/A), also nicht auf dem Main-Thread aufrufen.
  */
-class ClusterRepository(private val file: SecureFile, private val wipeKeys: () -> Unit) {
+class ClusterRepository(
+    private val file: SecureFile,
+    private val userUnlocked: () -> Boolean = { true },
+    private val wipeKeys: () -> Unit,
+) {
     private val lock = Any()
 
     @Volatile private var data: StoreData? = null
+
+    @Volatile var status: StoreStatus = StoreStatus.CLOSED
+        private set
 
     /** Ist die Ablage gelesen (bzw. nach Neuinstallation angelegt)? */
     val isOpen: Boolean get() = data != null
@@ -84,16 +107,23 @@ class ClusterRepository(private val file: SecureFile, private val wipeKeys: () -
     fun open(): Boolean = synchronized(lock) {
         if (data != null) return true
         try {
-            val bytes = file.read()
-            data = if (bytes == null) {
-                wipeKeys()
-                StoreData.EMPTY.also { file.write(StoreCodec.encode(it)) }
-            } else {
-                StoreCodec.decode(bytes)
+            // Vor dem ersten Entsperren sind Dateien im CE-Speicher nicht auffindbar: das ist keine Neuinstallation.
+            if (!userUnlocked()) throw StoreUnavailable()
+            data = when (file.presence()) {
+                // Nur eine nachweislich fehlende Datei ist eine Neuinstallation.
+                Presence.ABSENT -> {
+                    wipeKeys()
+                    StoreData.EMPTY.also { file.write(StoreCodec.encode(it)) }
+                }
+                Presence.PRESENT -> StoreCodec.decode(file.read())
+                // Nicht feststellbar: nichts löschen, nichts schreiben.
+                Presence.UNKNOWN -> throw StoreUnavailable()
             }
+            status = StoreStatus.OPEN
             true
         } catch (_: Exception) {
-            false // unlesbar, Schlüssel fehlt oder Keystore nicht bereit: gesperrt bleiben, später erneut
+            status = StoreStatus.UNAVAILABLE
+            false // unlesbar, nicht prüfbar, Schlüssel fehlt oder Keystore nicht bereit: gesperrt bleiben, später erneut
         }
     }
 

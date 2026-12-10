@@ -58,6 +58,45 @@ class ClusterRepositoryTest {
     }
 
     @Test
+    fun storeThatCannotBeCheckedIsNeverWipedOrOverwritten() {
+        // Datei vorhanden, aber ihr Verzeichnis ist nicht zugänglich (wie gesperrter Speicher vor dem ersten
+        // Entsperren oder EACCES/EIO): das ist keine Neuinstallation.
+        val dir = Files.createTempDirectory("kp-store").toFile()
+        val locked = File(dir, "store").apply { mkdirs() }
+        val file = File(locked, "store.bin")
+        val sealer = SoftSealer()
+        assertTrue(ClusterRepository(SecureFile(file, sealer)) {}.open())
+        val bytes = file.readBytes()
+        var wipes = 0
+        check(locked.setExecutable(false, false) && locked.setReadable(false, false))
+        try {
+            val repo = ClusterRepository(SecureFile(file, sealer)) { wipes++ }
+            assertFalse(repo.open())
+            assertEquals(StoreStatus.UNAVAILABLE, repo.status)
+            assertEquals("keine Schlüssel gelöscht", 0, wipes)
+        } finally {
+            locked.setExecutable(true, false)
+            locked.setReadable(true, false)
+        }
+        assertEquals("Datei unverändert", bytes.toList(), file.readBytes().toList())
+        assertTrue(ClusterRepository(SecureFile(file, sealer)) { wipes++ }.open())
+        assertEquals(0, wipes)
+    }
+
+    @Test
+    fun lockedUserNeverCountsAsFreshInstall() {
+        // Vor dem ersten Entsperren sind Dateinamen im CE-Speicher nicht auffindbar: „fehlt“ wäre gelogen.
+        val dir = Files.createTempDirectory("kp-store").toFile()
+        val file = File(dir, "store.bin")
+        var wipes = 0
+        val repo = ClusterRepository(SecureFile(file, SoftSealer()), userUnlocked = { false }) { wipes++ }
+        assertFalse(repo.open())
+        assertEquals(StoreStatus.UNAVAILABLE, repo.status)
+        assertEquals(0, wipes)
+        assertFalse("nichts angelegt", file.exists())
+    }
+
+    @Test
     fun missingFileWipesKeysOnceAndCreatesEmptyStore() {
         val dir = Files.createTempDirectory("kp-store").toFile()
         val file = File(dir, "store.bin")
