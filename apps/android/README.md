@@ -64,6 +64,20 @@ Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt `bundleRelease` unsigniert (CI). Ist das Pa
 - `versionCode` aus der Gradle-Property `kp.versionCode` (Standard 1), z. B. `./gradlew -Pkp.versionCode=7 …`
 - `versionName` aus der Datei `VERSION` im Repo-Wurzelverzeichnis, sonst `0.1.0`
 
+## Abhängigkeiten prüfen
+
+`gradle/verification-metadata.xml` hält die SHA-256 jeder Bibliothek und jedes Plugins fest; weicht eine
+heruntergeladene Datei ab, bricht der Build ab („Dependency verification failed“). Nach einem Versions-Bump
+die Datei in zwei Läufen neu schreiben und den Diff ansehen, bevor er committet wird:
+
+```sh
+./gradlew --no-configuration-cache --write-verification-metadata sha256 :core:test :app:testDebugUnitTest \
+  :app:lintDebug :app:checkDebugManifestPermissions :app:checkReleaseManifestPermissions :app:assembleDebug \
+  :app:bundleRelease :app:assembleAndroidTest
+./gradlew --no-configuration-cache --write-verification-metadata sha256 -Pkp.r8Smoke \
+  :app:assembleAndroidTest :app:assembleRelease
+```
+
 ## Firebase (Push)
 
 `google-services.json` liegt nie im Repo. Der Build sucht sie unter `$KP_GOOGLE_SERVICES_JSON`,
@@ -98,6 +112,8 @@ Native Android app (Kotlin, Jetpack Compose), read-only, with push. Guide and se
   `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`.
 - `google-services.json` lives outside the repository (`$KP_GOOGLE_SERVICES_JSON` or
   `~/.config/kube-puls/google-services.json`); without it the app builds without push (CI).
+- Dependency verification: `gradle/verification-metadata.xml` pins SHA-256 for every artifact; after a version
+  bump regenerate it with the two `--write-verification-metadata sha256` runs shown above and review the diff.
 - Release signing: upload key at `~/.config/kube-puls/upload-keystore.p12` (or `KP_UPLOAD_KEYSTORE`),
   password from the macOS keychain via
   `export KP_UPLOAD_KEY_PASSWORD=$(security find-generic-password -s kube-puls-upload-key -a upload -w)`.
