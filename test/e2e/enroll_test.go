@@ -179,7 +179,7 @@ func enrollFlow(ctx context.Context, t *testing.T, certs, pulseAddr, enrollAddr,
 	// 2) bob (not in the group): enrollment is denied by RBAC
 	bobStore := &cli.Store{Dir: filepath.Join(work, "bob")}
 	bobTok := login("bob", bobPW, bobStore)
-	if _, err := cli.Enroll(ctx, bobStore, enrollAddr, enrollTLS, bobTok); status.Code(err) != codes.PermissionDenied {
+	if _, err := cli.Enroll(ctx, bobStore, enrollAddr, enrollTLS, bobTok, ""); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("bob enroll: expected PermissionDenied, got %v", err)
 	}
 
@@ -238,7 +238,7 @@ func enrollWithRetry(ctx context.Context, st *cli.Store, enrollAddr string, enro
 	var err error
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err = cli.Enroll(ctx, st, enrollAddr, enrollTLS, tok); err == nil {
+		if _, err = cli.Enroll(ctx, st, enrollAddr, enrollTLS, tok, ""); err == nil {
 			return nil
 		}
 		time.Sleep(500 * time.Millisecond)

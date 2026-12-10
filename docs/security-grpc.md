@@ -44,7 +44,7 @@ Am besten mit cert-manager als Secret `kube-pulse-tls` (`tls.crt`, `tls.key`), g
 Die App bzw. `kubepulse enroll` erzeugt einen Schlüssel (EC P-256; auf dem Handy im Secure Enclave bzw. Android-Keystore) und schickt eine CSR mit ihrem OIDC-Token an `--enroll-addr` (Standard `:9443`). Dort gilt nur Server-TLS, ein Client-Zertifikat ist nicht nötig. Die Puls-API auf `:9090` bleibt bei hartem mTLS.
 
 Der Agent stellt ein Zertifikat nur aus, wenn alle Bedingungen erfüllt sind:
-- **Frischer Login:** `auth_time` liegt höchstens 5 Minuten zurück. Per Refresh erneuerte Tokens reichen nicht. Antwort sonst: `Unauthenticated` „fresh login required“; die App startet dann den Login mit `prompt=login`.
+- **Frischer Login:** `auth_time` liegt höchstens 5 Minuten zurück. Per Refresh erneuerte Tokens reichen nicht. Antwort sonst: `Unauthenticated` „fresh login required“; die App startet dann den Login mit `prompt=login`. Hat das Access-Token kein `auth_time` (Zitadel, RFC 9068), schickt die App das ID-Token ihres frischen Logins im Feld `id_token` mit (höchstens 8 KiB). Der Agent prüft es wie ein Access-Token (Signatur, Issuer, Audience) und nimmt `auth_time` und `acr` nur daraus, wenn Issuer und `sub` mit dem Access-Token übereinstimmen. Gebunden ist es an die Person, nicht an genau dieses Access-Token (`at_hash` wird noch nicht geprüft). Hat das Access-Token selbst `auth_time`, zählt allein dieses.
 - **Optional MFA:** Ist `enrollAcr` beim Issuer gesetzt, muss der `acr`-Claim passen. Sonst `PermissionDenied`.
 - **RBAC:** `get` auf `kubepulse.io/pulses`, wie bei der Puls-API.
 - **Limits:** höchstens 10 Anmeldungen pro Person und Stunde (je Replika) und 30 Aufrufe pro IP und Minute (`--enroll-rate-per-ip`).
@@ -70,10 +70,11 @@ Das Skript akzeptiert nur eine Zwischen-CA. `<sub>` ist der **`sub`-Claim** der 
 
 Beispiel: `deploy/examples/issuers.yaml` → `/etc/kube-pulse/oidc/issuers.yaml`. Eigene CA des IdP (nur Dev): `--oidc-ca`.
 
-- **`auth_time` muss im Access-Token stehen.** Sonst schlägt jede Geräte-Anmeldung fehl. In Keycloak braucht es dafür einen Mapper „User Session Note“ `AUTH_TIME` → Claim `auth_time` (long, Access-Token). Vorlage: `hack/dev/keycloak/kube-pulse-realm.json`.
+- **`auth_time` im Access-Token oder im mitgeschickten ID-Token.** Fehlt es in beiden, schlägt jede Geräte-Anmeldung fehl. In Keycloak braucht es für das Access-Token einen Mapper „User Session Note“ `AUTH_TIME` → Claim `auth_time` (long, Access-Token). Vorlage: `hack/dev/keycloak/kube-pulse-realm.json`. Zitadel schreibt es nur ins ID-Token; App und CLI schicken es deshalb bei der Anmeldung mit.
+- **Mehrere Audiences:** Dann muss das Token für kube-pulse ausgestellt sein: `azp` gleich `audience`, ohne `azp` zählt `client_id` (RFC 9068, Zitadel).
 
 - **Keycloak:** Client `kube-pulse` (public, PKCE) anlegen. Einen Audience-Mapper anlegen, damit `kube-pulse` im `aud` steht, und einen Group-Mapper (`groups`) **mit vollem Pfad** („Full group path“ an). Der Agent übernimmt Gruppen unverändert (`/kube-pulse-viewers`). So kann eine gleichnamige Untergruppe (`/team-x/kube-pulse-viewers`) keine Rechte erben.
-- **Zitadel:** Im Projekt eine Native App anlegen. „Assert Roles on Authentication“ einschalten. `audience` ist die Projekt- bzw. Client-ID, `groupsClaim` ist `urn:zitadel:iam:org:project:roles`.
+- **Zitadel:** Im Projekt eine Native App anlegen, **Access-Token-Typ JWT** (der Standard „Bearer“ ist undurchsichtig, der Agent lehnt ihn ab). „Assert Roles on Authentication“ einschalten. `audience` ist die Client-ID der App, `groupsClaim` ist `urn:zitadel:iam:org:project:roles`. Ein eigenes Projekt nehmen: Zitadel schreibt die Client-IDs aller Apps eines Projekts ins `aud`.
 
 ### 4a. DPoP-Bindung der Tokens
 

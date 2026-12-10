@@ -76,7 +76,7 @@ func TestEnrollRejectsTokenBoundToOtherKey(t *testing.T) {
 	if err := enrollWithRetry(ctx, keyA, enrollAddr, enrollTLS, aliceTok); err != nil {
 		t.Fatalf("token with its own key: %v", err)
 	}
-	_, err = cli.Enroll(ctx, keyB, enrollAddr, enrollTLS, aliceTok)
+	_, err = cli.Enroll(ctx, keyB, enrollAddr, enrollTLS, aliceTok, "")
 	if status.Code(err) != codes.PermissionDenied || !strings.Contains(status.Convert(err).Message(), "not bound to device key") {
 		t.Fatalf("token bound to key A + CSR for key B: want PermissionDenied \"token not bound to device key\", got %v", err)
 	}

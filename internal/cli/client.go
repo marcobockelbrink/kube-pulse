@@ -49,8 +49,9 @@ func withBearer(ctx context.Context, token string) context.Context {
 
 // Enroll sends a CSR for the store's device key (the key accessToken is bound
 // to via DPoP) to the agent's enrollment endpoint and stores the returned
-// certificate chain.
-func Enroll(ctx context.Context, st *Store, addr string, tlsCfg *tls.Config, accessToken string) (time.Time, error) {
+// certificate chain. idToken is the ID token of the same login ("" if none);
+// the agent takes the login time from it when the access token has none.
+func Enroll(ctx context.Context, st *Store, addr string, tlsCfg *tls.Config, accessToken, idToken string) (time.Time, error) {
 	key, err := st.Key()
 	if err != nil {
 		return time.Time{}, err
@@ -64,7 +65,7 @@ func Enroll(ctx context.Context, st *Store, addr string, tlsCfg *tls.Config, acc
 		return time.Time{}, err
 	}
 	defer func() { _ = conn.Close() }()
-	resp, err := kubepulsev1.NewEnrollServiceClient(conn).EnrollDevice(withBearer(ctx, accessToken), &kubepulsev1.EnrollDeviceRequest{CsrDer: csr})
+	resp, err := kubepulsev1.NewEnrollServiceClient(conn).EnrollDevice(withBearer(ctx, accessToken), &kubepulsev1.EnrollDeviceRequest{CsrDer: csr, IdToken: idToken})
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -176,35 +177,38 @@ func WatchWithRefresh(ctx context.Context, addr string, tlsCfg *tls.Config, toke
 }
 
 // FreshAccessToken returns an access token whose login is fresh enough for
-// device enrollment, starting a forced re-authentication if the stored
-// session is missing, cannot be refreshed or is too old. cfg.Issuer is used
+// device enrollment and the ID token of a new login ("" when a stored session
+// is reused: its access token carries auth_time itself). It starts a forced
+// re-authentication if the stored session is missing, cannot be refreshed or
+// is too old. cfg.Issuer is used
 // when there is no stored session.
-func FreshAccessToken(ctx context.Context, st *Store, cfg LoginConfig) (string, error) {
+func FreshAccessToken(ctx context.Context, st *Store, cfg LoginConfig) (accessToken, idToken string, err error) {
 	// With an explicit issuer, a session of another issuer is never used: the
 	// mismatch error leads to a fresh login at cfg.Issuer.
 	if tok, err := CurrentTokenFor(ctx, st, cfg.HTTPClient, cfg.Issuer, cfg.Warnings); err == nil && !NeedsFreshLogin(tok.AccessToken, time.Now()) {
-		return tok.AccessToken, nil
+		return tok.AccessToken, "", nil
 	}
 	if sess, err := st.LoadSession(); err == nil && cfg.Issuer == "" {
 		cfg.Issuer, cfg.ClientID = sess.Issuer, sess.ClientID
 	}
 	if cfg.Issuer == "" {
-		return "", errors.New("no login yet: --issuer is required")
+		return "", "", errors.New("no login yet: --issuer is required")
 	}
 	cfg.Fresh = true
 	if cfg.Key == nil {
 		key, err := st.Key()
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		cfg.Key = key
 	}
 	tok, err := Login(ctx, cfg)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := st.SaveSession(NewSession(cfg, tok)); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return tok.AccessToken, nil
+	id, _ := tok.Extra("id_token").(string)
+	return tok.AccessToken, id, nil
 }

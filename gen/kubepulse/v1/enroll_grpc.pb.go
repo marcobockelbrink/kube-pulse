@@ -28,7 +28,8 @@ const (
 //
 // EnrollService issues device certificates after an OIDC login. It is served
 // on its own TLS listener (no client certificate required). Callers need a
-// fresh OIDC login (auth_time within 5 minutes) and RBAC get on
+// fresh OIDC login (auth_time within 5 minutes; from the access token, or from
+// id_token when the access token carries none) and RBAC get on
 // kubepulse.io/pulses. The certificate identifies exactly the person in the
 // token; names or extensions requested in the CSR are ignored.
 type EnrollServiceClient interface {
@@ -59,7 +60,8 @@ func (c *enrollServiceClient) EnrollDevice(ctx context.Context, in *EnrollDevice
 //
 // EnrollService issues device certificates after an OIDC login. It is served
 // on its own TLS listener (no client certificate required). Callers need a
-// fresh OIDC login (auth_time within 5 minutes) and RBAC get on
+// fresh OIDC login (auth_time within 5 minutes; from the access token, or from
+// id_token when the access token carries none) and RBAC get on
 // kubepulse.io/pulses. The certificate identifies exactly the person in the
 // token; names or extensions requested in the CSR are ignored.
 type EnrollServiceServer interface {

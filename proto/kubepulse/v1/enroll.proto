@@ -8,7 +8,8 @@ option go_package = "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepul
 
 // EnrollService issues device certificates after an OIDC login. It is served
 // on its own TLS listener (no client certificate required). Callers need a
-// fresh OIDC login (auth_time within 5 minutes) and RBAC get on
+// fresh OIDC login (auth_time within 5 minutes; from the access token, or from
+// id_token when the access token carries none) and RBAC get on
 // kubepulse.io/pulses. The certificate identifies exactly the person in the
 // token; names or extensions requested in the CSR are ignored.
 service EnrollService {
@@ -18,6 +19,11 @@ service EnrollService {
 message EnrollDeviceRequest {
   // PKCS#10 certificate signing request (DER), EC P-256 key, max 4 KiB.
   bytes csr_der = 1;
+  // ID token of the fresh login (optional, at most 8 KiB). Some issuers (Zitadel, RFC 9068)
+  // put no auth_time into the access token; the agent then takes auth_time and
+  // acr from this ID token, after verifying it and that issuer and subject
+  // match the access token. Ignored when the access token has auth_time.
+  string id_token = 2;
 }
 
 message EnrollDeviceResponse {

@@ -111,9 +111,19 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 		return TokenIdentity{}, fmt.Errorf("%w: token not yet valid", ErrUnauthenticated)
 	}
 	// A token with several audiences must have been issued to kube-pulse
-	// (azp), not to another app that merely lists us as an audience.
+	// (azp), not to another app that merely lists us as an audience. JWT
+	// access tokens after RFC 9068 (Zitadel) name the client in client_id
+	// instead; it counts only when there is no azp.
 	if auds, ok := claims["aud"].([]any); ok && len(auds) > 1 {
-		if azp, _ := claims["azp"].(string); azp != is.cfg.Audience {
+		// A present but unusable azp (null, no string) stays "" and is
+		// refused: no fallback to client_id (fail closed).
+		var azp string
+		if raw, present := claims["azp"]; present {
+			azp, _ = raw.(string)
+		} else {
+			azp, _ = claims["client_id"].(string)
+		}
+		if azp != is.cfg.Audience {
 			return TokenIdentity{}, fmt.Errorf("%w: token issued to another client", ErrUnauthenticated)
 		}
 	}

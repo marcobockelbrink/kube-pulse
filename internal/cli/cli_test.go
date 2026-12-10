@@ -250,7 +250,7 @@ func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	notAfter, err := Enroll(ctx, st, lis.Addr().String(), tlsCfg, tok.AccessToken)
+	notAfter, err := Enroll(ctx, st, lis.Addr().String(), tlsCfg, tok.AccessToken, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Enroll(ctx, st, lis.Addr().String(), tlsCfg, other.AccessToken); status.Code(err) != codes.PermissionDenied {
+	if _, err := Enroll(ctx, st, lis.Addr().String(), tlsCfg, other.AccessToken, ""); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("token bound to another key: want PermissionDenied, got %v", err)
 	}
 }
@@ -342,6 +342,58 @@ func TestWatchReconnectsWithFreshToken(t *testing.T) {
 	}
 }
 
+// Verhalten: Bei einem Issuer wie Zitadel (RFC 9068: Access-Token ohne
+// auth_time und azp, mit client_id und zweiter Audience) meldet enroll das
+// Gerät trotzdem an: die CLI schickt das ID-Token des frischen Logins mit, und
+// der Agent nimmt die Anmeldezeit von dort.
+func TestEnrollWithRFC9068AccessToken(t *testing.T) {
+	pki := authtest.NewPKI(t)
+	p := authtest.NewProvider(t)
+	p.SetRFC9068AccessTokens(true)
+	p.SetTokenType("Bearer") // Zitadel binds no tokens (dpop: optional)
+	caCert, caKey := pki.IntermediateCA()
+	verifier := auth.NewVerifier(context.Background(), []auth.IssuerConfig{{Name: "zitadel", URL: p.URL(), Audience: "kube-pulse",
+		GroupsClaim: "groups", DPoP: auth.DPoPOptional}}, p.Client())
+	svc := enroll.NewService(verifier, allowAll{}, enroll.NewSigner(caCert, caKey, nil), slog.New(slog.NewTextHandler(io.Discard, nil)), nil, 30)
+
+	dir := t.TempDir()
+	certFile, keyFile, caFile := pki.WriteFiles(t, dir)
+	reloader, err := server.NewCertReloader(certFile, keyFile, caFile, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() {
+		_ = server.ServeEnroll(ctx, lis, svc, reloader.ServerOnlyTLSConfig(), server.EnrollOptions{MaxConnsPerIP: 64})
+	}()
+
+	st := &Store{Dir: filepath.Join(dir, "store")}
+	access, idToken, err := FreshAccessToken(ctx, st, LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", AllowUnbound: true,
+		Warnings: io.Discard, HTTPClient: p.Client(), OpenBrowser: browserFor(p)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPath := filepath.Join(dir, "server-ca.pem")
+	if err := os.WriteFile(caPath, pemCert(pki), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg, err := ServerTLS(caPath, "localhost", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Enroll(ctx, st, lis.Addr().String(), tlsCfg, access, idToken); err != nil {
+		t.Fatalf("enroll with an RFC 9068 access token and the ID token: %v", err)
+	}
+	if dev, err := st.LoadDevice(); err != nil || len(dev.Certificate) != 2 {
+		t.Fatalf("device certificate not stored: %v", err)
+	}
+}
+
 // Verhalten: enroll startet den frischen Login selbst – bei veraltetem
 // Login und auch ganz ohne gespeicherte Sitzung (dann mit --issuer).
 func TestEnrollUsesFreshLogin(t *testing.T) {
@@ -352,7 +404,7 @@ func TestEnrollUsesFreshLogin(t *testing.T) {
 	cfg := LoginConfig{Issuer: p.URL(), ClientID: "kube-pulse", HTTPClient: p.Client(), OpenBrowser: browserFor(p)}
 
 	// no session at all
-	tok, err := FreshAccessToken(ctx, st, cfg)
+	tok, _, err := FreshAccessToken(ctx, st, cfg)
 	if err != nil || tok == "" {
 		t.Fatalf("no session: %v", err)
 	}
@@ -361,14 +413,14 @@ func TestEnrollUsesFreshLogin(t *testing.T) {
 	}
 	// a stored, still fresh login is reused (no new authorize request)
 	before := p.LastAuthorizeQuery().Get("state")
-	if _, err := FreshAccessToken(ctx, st, cfg); err != nil {
+	if _, _, err := FreshAccessToken(ctx, st, cfg); err != nil {
 		t.Fatal(err)
 	}
 	if p.LastAuthorizeQuery().Get("state") != before {
 		t.Error("fresh session must be reused")
 	}
 	// without session and without issuer: clear error
-	if _, err := FreshAccessToken(ctx, &Store{Dir: t.TempDir()}, LoginConfig{ClientID: "kube-pulse"}); err == nil {
+	if _, _, err := FreshAccessToken(ctx, &Store{Dir: t.TempDir()}, LoginConfig{ClientID: "kube-pulse"}); err == nil {
 		t.Error("missing issuer must be reported")
 	}
 }

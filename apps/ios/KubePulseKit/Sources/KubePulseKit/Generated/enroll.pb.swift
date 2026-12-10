@@ -33,6 +33,12 @@ public nonisolated struct Kubepulse_V1_EnrollDeviceRequest: Sendable {
   /// PKCS#10 certificate signing request (DER), EC P-256 key, max 4 KiB.
   public var csrDer: Data = Data()
 
+  /// ID token of the fresh login (optional, at most 8 KiB). Some issuers (Zitadel, RFC 9068)
+  /// put no auth_time into the access token; the agent then takes auth_time and
+  /// acr from this ID token, after verifying it and that issuer and subject
+  /// match the access token. Ignored when the access token has auth_time.
+  public var idToken: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -69,7 +75,7 @@ fileprivate nonisolated let _protobuf_package = "kubepulse.v1"
 
 nonisolated extension Kubepulse_V1_EnrollDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".EnrollDeviceRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}csr_der\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}csr_der\0\u{3}id_token\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -78,6 +84,7 @@ nonisolated extension Kubepulse_V1_EnrollDeviceRequest: SwiftProtobuf.Message, S
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularBytesField(value: &self.csrDer) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.idToken) }()
       default: break
       }
     }
@@ -87,11 +94,15 @@ nonisolated extension Kubepulse_V1_EnrollDeviceRequest: SwiftProtobuf.Message, S
     if !self.csrDer.isEmpty {
       try visitor.visitSingularBytesField(value: self.csrDer, fieldNumber: 1)
     }
+    if !self.idToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.idToken, fieldNumber: 2)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Kubepulse_V1_EnrollDeviceRequest, rhs: Kubepulse_V1_EnrollDeviceRequest) -> Bool {
     if lhs.csrDer != rhs.csrDer {return false}
+    if lhs.idToken != rhs.idToken {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

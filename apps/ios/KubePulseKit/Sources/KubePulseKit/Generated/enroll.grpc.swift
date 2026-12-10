@@ -59,7 +59,8 @@ extension Kubepulse_V1_EnrollService {
     /// >
     /// > EnrollService issues device certificates after an OIDC login. It is served
     /// > on its own TLS listener (no client certificate required). Callers need a
-    /// > fresh OIDC login (auth_time within 5 minutes) and RBAC get on
+    /// > fresh OIDC login (auth_time within 5 minutes; from the access token, or from
+    /// > id_token when the access token carries none) and RBAC get on
     /// > kubepulse.io/pulses. The certificate identifies exactly the person in the
     /// > token; names or extensions requested in the CSR are ignored.
     public protocol ClientProtocol: Sendable {
@@ -93,7 +94,8 @@ extension Kubepulse_V1_EnrollService {
     /// >
     /// > EnrollService issues device certificates after an OIDC login. It is served
     /// > on its own TLS listener (no client certificate required). Callers need a
-    /// > fresh OIDC login (auth_time within 5 minutes) and RBAC get on
+    /// > fresh OIDC login (auth_time within 5 minutes; from the access token, or from
+    /// > id_token when the access token carries none) and RBAC get on
     /// > kubepulse.io/pulses. The certificate identifies exactly the person in the
     /// > token; names or extensions requested in the CSR are ignored.
     public struct Client<Transport>: ClientProtocol where Transport: GRPCCore.ClientTransport {

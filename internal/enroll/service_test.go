@@ -25,10 +25,19 @@ type fakeVerifier struct {
 	id      auth.TokenIdentity
 	err     error
 	issuers map[string]auth.IssuerConfig
+	// other tokens (e.g. ID tokens) by their raw value; unknown ones other
+	// than "tok" are invalid.
+	byToken map[string]auth.TokenIdentity
 }
 
 func (f *fakeVerifier) Verify(_ context.Context, tok string) (auth.TokenIdentity, error) {
 	if tok == "" {
+		return auth.TokenIdentity{}, auth.ErrUnauthenticated
+	}
+	if id, ok := f.byToken[tok]; ok {
+		return id, nil
+	}
+	if tok != "tok" && f.byToken != nil {
 		return auth.TokenIdentity{}, auth.ErrUnauthenticated
 	}
 	return f.id, f.err
@@ -304,5 +313,54 @@ func TestEnrollAuditDPoPUnchecked(t *testing.T) {
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, "dpop=unchecked") || strings.Contains(logs, "dpop=unbound") {
 		t.Errorf("rejected before the binding check must log dpop=unchecked:\n%s", logs)
+	}
+}
+
+// Verhalten: Zitadel (RFC 9068) schreibt kein auth_time ins Access-Token.
+// Dann gilt die Anmeldezeit aus dem mitgeschickten ID-Token derselben Person
+// beim selben Issuer; fehlt es, passt es nicht oder ist es zu alt, bleibt die
+// Anmeldung abgelehnt.
+func TestEnrollFreshLoginFromIDToken(t *testing.T) {
+	f := newSvc(t)
+	f.v.id.AuthTime = time.Time{} // access token without auth_time
+	fresh := auth.TokenIdentity{Issuer: "kc", Subject: "alice", AuthTime: f.now.Add(-time.Minute)}
+	f.v.byToken = map[string]auth.TokenIdentity{
+		"id-fresh":        fresh,
+		"id-old":          {Issuer: "kc", Subject: "alice", AuthTime: f.now.Add(-10 * time.Minute)},
+		"id-other-person": {Issuer: "kc", Subject: "mallory", AuthTime: f.now.Add(-time.Minute)},
+		"id-other-issuer": {Issuer: "kc2", Subject: "alice", AuthTime: f.now.Add(-time.Minute)},
+		"id-no-auth-time": {Issuer: "kc", Subject: "alice"},
+	}
+	enroll := func(idToken string) error {
+		_, err := f.svc.EnrollDevice(callCtx("tok", "192.0.2.1"),
+			&kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, f.key, nil), IdToken: idToken})
+		return err
+	}
+
+	if err := enroll("id-fresh"); err != nil {
+		t.Fatalf("fresh ID token of the same person must allow enrollment: %v", err)
+	}
+	for _, idToken := range []string{"", "id-old", "id-other-person", "id-other-issuer", "id-no-auth-time", "id-invalid"} {
+		t.Run("rejects "+idToken, func(t *testing.T) {
+			err := enroll(idToken)
+			if status.Code(err) != codes.Unauthenticated {
+				t.Fatalf("expected Unauthenticated, got %v", err)
+			}
+		})
+	}
+}
+
+// Verhalten: Hat das Access-Token selbst auth_time, entscheidet es allein; ein
+// mitgeschicktes ID-Token macht eine alte Anmeldung nicht frisch.
+func TestEnrollAccessTokenAuthTimeWins(t *testing.T) {
+	f := newSvc(t)
+	f.v.id.AuthTime = f.now.Add(-10 * time.Minute)
+	f.v.byToken = map[string]auth.TokenIdentity{
+		"id-fresh": {Issuer: "kc", Subject: "alice", AuthTime: f.now.Add(-time.Minute)},
+	}
+	_, err := f.svc.EnrollDevice(callCtx("tok", "192.0.2.1"),
+		&kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, f.key, nil), IdToken: "id-fresh"})
+	if status.Code(err) != codes.Unauthenticated || !strings.Contains(status.Convert(err).Message(), "fresh login required") {
+		t.Fatalf("stale access token must stay stale, got %v", err)
 	}
 }
