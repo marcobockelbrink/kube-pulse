@@ -1,11 +1,49 @@
 # Nur für den R8-Rauchtest (-Pkp.r8Smoke, siehe R8SmokeTest). Nie im normalen Release.
 #
-# 1. Eigene Klassen erreichbar machen: bis Task 10 ruft die Oberfläche AgentChannel/GrpcPulseSource
-#    noch nicht auf, R8 würde sie samt gRPC und Nachrichtenklassen entfernen. Bewusst NICHT
-#    behalten: kubepulse.v1.** (protobuf-lite) und com.google.protobuf.** – genau die prüft der Test.
--keep class io.github.marcobockelbrink.kubepulse.** { *; }
+# Keine Keep-Regel für die App-Klassen (io.github.marcobockelbrink.kubepulse.**): die Oberfläche nutzt
+# AgentChannel, GrpcPulseSource, DeviceKeys und die Nachrichtenklassen selbst, R8 behandelt sie wie im
+# echten Release. Bewusst NICHT behalten: kubepulse.v1.** (protobuf-lite) und com.google.protobuf.** –
+# genau die prüft der Test.
+#
+# App-API, die so nur der Test aufruft (die App selbst nutzt sie nicht in dieser Form, R8 entfernt bzw.
+# inlinet sie sonst):
+# - Geräteschlüssel ohne Hardware-Pflicht (der Emulator-Keystore kann reine Software sein); die App nutzt
+#   nur DeviceKeys().
+# - Der Getter des öffentlichen Schlüssels (die App liest das Feld, R8 inlinet den Getter).
+-keepclassmembers class io.github.marcobockelbrink.kubepulse.security.DeviceKeys {
+    <init>(boolean);
+}
+-keepclassmembers class io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial {
+    java.security.interfaces.ECPublicKey getPublicKey();
+}
+# - Die Einstiege des Tests in den Verbindungsweg (die App ruft sie nur aus Lambdas, R8 inlinet bzw. entfernt
+#   sie dort) und die Getter, die er am Ergebnis prüft. Alles dahinter (PinnedTls, gRPC, protobuf-lite,
+#   PulseMapper) bleibt R8 überlassen wie im echten Release.
+-keep class io.github.marcobockelbrink.kubepulse.agent.ClientIdentity {
+    <init>(java.util.List, java.security.PrivateKey);
+}
+-keep class io.github.marcobockelbrink.kubepulse.agent.GrpcPulseSource {
+    <init>(kotlin.jvm.functions.Function0);
+    *** open(java.lang.String, kotlin.coroutines.Continuation);
+}
+-keep class io.github.marcobockelbrink.kubepulse.agent.AgentChannel {
+    public static *** INSTANCE;
+    public *** open(java.lang.String, byte[], io.github.marcobockelbrink.kubepulse.agent.ClientIdentity);
+}
+-keep class io.github.marcobockelbrink.kubepulse.core.PulseSnapshot {
+    *** getStatus();
+    *** getPodsTotal();
+    *** getNotReadyNodes();
+    *** getIntervalSeconds();
+    *** getAgentVersion();
+    *** getProtocolLevel();
+    *** getMinAppLevel();
+}
+-keep class io.github.marcobockelbrink.kubepulse.core.NotReadyNode {
+    *** getName();
+}
 
-# 2. Was nur der Test selbst aufruft (Test-Server, Test-PKI, runBlocking). Diese Klassen liegen in der
+# Was nur der Test selbst aufruft (Test-Server, Test-PKI, runBlocking). Diese Klassen liegen in der
 #    App-APK, der Test-APK fehlen sie; ohne Regel entfernt R8 sie, weil die App sie nicht nutzt.
 -keep class kotlin.** { *; }
 -keep class kotlinx.** { *; }

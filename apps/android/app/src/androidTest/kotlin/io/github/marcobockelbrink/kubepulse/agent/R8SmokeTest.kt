@@ -18,7 +18,6 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.security.KeyPair
-import java.security.KeyStore
 import java.util.UUID
 
 /**
@@ -33,10 +32,13 @@ class R8SmokeTest {
     private val issuer = "https://idp-${UUID.randomUUID()}.example"
     private var server: io.grpc.Server? = null
 
+    // Nur App-API, die auch die App selbst nutzt (sonst entfernt oder verschiebt R8 sie im Release).
+    private val keys = DeviceKeys(requireSecureHardware = false)
+
     @After
     fun tearDown() {
         server?.shutdownNow()
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(DeviceKeys.alias(issuer))
+        keys.delete(issuer)
     }
 
     private object Bytes : MethodDescriptor.Marshaller<ByteArray> {
@@ -71,7 +73,6 @@ class R8SmokeTest {
                 next.startCall(call, headers)
         }
         val pki = TestPki()
-        val keys = DeviceKeys(requireSecureHardware = false)
         val key = keys.forIssuer(issuer)
         val leaf = pki.deviceLeaf(KeyPair(key.publicKey, keys.privateKey(issuer)))
         server = Tls13GrpcServer.start(pki.serverTls(), true, service, pass)
