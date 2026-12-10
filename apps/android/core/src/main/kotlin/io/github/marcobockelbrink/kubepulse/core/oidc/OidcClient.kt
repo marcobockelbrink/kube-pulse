@@ -24,6 +24,7 @@ import java.net.URISyntaxException
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.time.Clock
+import java.time.Duration
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -111,11 +112,30 @@ sealed class OidcException(message: String, cause: Throwable? = null) : Exceptio
  * - `token_type: DPoP` = gebunden; `Bearer`/fehlend nur mit `allowUnbound` (Zustimmung je Issuer).
  * - Tokens und Codes nie protokollieren.
  */
-class OidcClient(
+class OidcClient internal constructor(
     http: OkHttpClient,
-    private val clock: Clock = Clock.systemUTC(),
-    val redirectUri: String = REDIRECT_URI,
+    private val clock: Clock,
+    val redirectUri: String,
+    timeouts: Timeouts,
 ) {
+    constructor(
+        http: OkHttpClient,
+        clock: Clock = Clock.systemUTC(),
+        redirectUri: String = REDIRECT_URI,
+    ) : this(http, clock, redirectUri, Timeouts.DEFAULT)
+
+    /** Feste Zeitgrenzen je Aufruf (überschreiben die des übergebenen Clients); nur Tests ändern sie. */
+    internal data class Timeouts(val connect: Duration, val read: Duration, val write: Duration, val call: Duration) {
+        companion object {
+            val DEFAULT = Timeouts(
+                connect = Duration.ofSeconds(10),
+                read = Duration.ofSeconds(15),
+                write = Duration.ofSeconds(15),
+                call = Duration.ofSeconds(30),
+            )
+        }
+    }
+
     internal val http: OkHttpClient = http.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -123,6 +143,11 @@ class OidcClient(
         .cache(null)
         // eine POST-Wiederholung nach Verbindungsfehler wäre ein zweiter Token-Tausch (Refresh-Rotation)
         .retryOnConnectionFailure(false)
+        // feste Zeitgrenzen: die Erneuerung im TokenManager ist nicht abbrechbar und hält die Sperre des Issuers
+        .connectTimeout(timeouts.connect)
+        .readTimeout(timeouts.read)
+        .writeTimeout(timeouts.write)
+        .callTimeout(timeouts.call)
         // Interceptors des Aufrufers sähen Codes, Verifier und Refresh-Tokens
         .apply {
             interceptors().clear()

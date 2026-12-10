@@ -6,6 +6,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.InterruptedIOException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -98,6 +99,10 @@ class TokenManager(
             withContext(NonCancellable) {
                 val result = try {
                     Result.success(refresh(issuer, stored, refreshToken, key).accessToken)
+                } catch (e: CancellationException) {
+                    // z. B. eine Zeitüberschreitung in der Ablage: nicht als Abbruch an Aufrufer und
+                    // Wartende weitergeben, die selbst nicht abgebrochen wurden. Tokens bleiben.
+                    Result.failure(OidcException.Network(InterruptedIOException("refresh interrupted").apply { initCause(e) }))
                 } catch (e: Exception) {
                     Result.failure(e)
                 }

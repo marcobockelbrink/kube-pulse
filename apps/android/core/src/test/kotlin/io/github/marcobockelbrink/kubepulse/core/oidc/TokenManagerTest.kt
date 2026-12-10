@@ -3,6 +3,7 @@ package io.github.marcobockelbrink.kubepulse.core.oidc
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.crypto.Jwk
 import io.github.marcobockelbrink.kubepulse.core.crypto.TestKeys
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,6 +21,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -559,5 +561,57 @@ class TokenManagerTest {
         assertTrue(results.all { (it.exceptionOrNull() as? OidcException.HttpStatus)?.status == 503 })
         assertEquals(1, idp.requests(TOKEN_PATH).size)
         assertEquals("r1", store.items[idp.issuer()]?.refreshToken)
+    }
+
+    // Zeitgrenzen
+
+    @Test(timeout = 10_000)
+    fun refreshIsBoundedEvenWithCallerReadTimeoutZero() = runBlocking {
+        val stall = java.util.concurrent.atomic.AtomicBoolean(true)
+        lateinit var idp: FakeIdp
+        idp = FakeIdp { req ->
+            when {
+                req.path == DISCOVERY_PATH -> json(discoveryJson(idp.issuer()))
+                stall.get() -> MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                else -> json(tokenJson("a2", "r2"))
+            }
+        }
+        closeables += idp
+        val caller = idp.http.newBuilder().readTimeout(0, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
+        val fast = OidcClient.Timeouts(
+            connect = Duration.ofMillis(500),
+            read = Duration.ofMillis(300),
+            write = Duration.ofMillis(300),
+            call = Duration.ofMillis(1000),
+        )
+        val m = TokenManager(store, OidcClient(caller, clock, OidcClient.REDIRECT_URI, fast), clock)
+        m.store(idp.issuer(), bound("a1", "r1", -1))
+        val started = System.nanoTime()
+        expectThrows<OidcException.Network> { m.accessToken(idp.issuer(), key) }
+        assertTrue("nach höchstens ~1 s abgebrochen", System.nanoTime() - started < 2_000_000_000L)
+        assertEquals("r1", store.items[idp.issuer()]?.refreshToken)
+        // die Sperre ist wieder frei
+        stall.set(false)
+        assertEquals("a2", m.accessToken(idp.issuer(), key))
+    }
+
+    @Test
+    fun cancellationInsideRefreshIsNotSharedAsCancellation() = runBlocking {
+        // z. B. TimeoutCancellationException aus der Ablage: kein CancellationException an Aufrufer
+        // und Wartende, die selbst nicht abgebrochen wurden.
+        val r = rotating(delayMs = 300)
+        store.items[r.issuer] = bound("a1", "r1", -1)
+        val failing = object : TokenStore by store {
+            override suspend fun save(issuer: String, tokens: Tokens) = throw CancellationException("store timed out")
+        }
+        val m = TokenManager(failing, OidcClient(r.idp.http, clock), clock)
+        val results = (0 until 3).map {
+            async(Dispatchers.Default) { runCatching { m.accessToken(r.issuer, key) } }
+        }.awaitAll()
+        for (res in results) {
+            val e = res.exceptionOrNull()
+            assertTrue("$e", e is OidcException.Network)
+        }
+        assertEquals(1, r.idp.requests(TOKEN_PATH).size)
     }
 }

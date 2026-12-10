@@ -375,7 +375,18 @@ class OidcClientTest {
 
     @Test
     fun hardenedClientIgnoresCallerSettings() {
-        val c = OidcClient(OkHttpClient.Builder().addInterceptor { it.proceed(it.request()) }.build(), TestClock())
+        val caller = OkHttpClient.Builder()
+            .addInterceptor { it.proceed(it.request()) }
+            .connectTimeout(0, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.SECONDS)
+            .writeTimeout(0, TimeUnit.SECONDS)
+            .build()
+        val c = OidcClient(caller, TestClock())
+        // feste Zeitgrenzen, damit die nicht abbrechbare Erneuerung die Sperre nie endlos hält
+        assertEquals(10_000, c.http.connectTimeoutMillis)
+        assertEquals(15_000, c.http.readTimeoutMillis)
+        assertEquals(15_000, c.http.writeTimeoutMillis)
+        assertEquals(30_000, c.http.callTimeoutMillis)
         assertFalse(c.http.followRedirects)
         assertFalse(c.http.followSslRedirects)
         assertFalse(c.http.retryOnConnectionFailure)
