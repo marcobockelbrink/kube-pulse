@@ -1,10 +1,10 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
 enum class PushStatus(val wire: String) {
-    RED("red"), YELLOW("yellow"), GREEN("green");
+    RED("red"), YELLOW("yellow"), GREEN("green"), UNKNOWN("");
 
     companion object {
-        fun parse(s: String?): PushStatus? = entries.firstOrNull { it.wire == s }
+        fun parse(s: String?): PushStatus = entries.firstOrNull { it != UNKNOWN && it.wire == s } ?: UNKNOWN
     }
 }
 
@@ -16,11 +16,14 @@ data class PushNotice(val clusterId: String, val status: PushStatus, val details
     companion object {
         private val CLUSTER_ID = Regex("[0-9a-f]{32}")
 
-        /** `null`, wenn `cid` keine cluster_id oder `st` kein bekannter Status ist. */
+        /** Längster angenommener Detail-Blob (Zeichen), wie `pushproto.MaxDetails`. */
+        const val MAX_DETAILS = 2048
+
+        /** `null`, wenn `cid` keine cluster_id ist. Unbekannter `st` → [PushStatus.UNKNOWN] (allgemeiner Text). */
         fun from(data: Map<String, String>): PushNotice? {
             val cid = data["cid"]?.takeIf { CLUSTER_ID.matches(it) } ?: return null
-            val st = PushStatus.parse(data["st"]) ?: return null
-            return PushNotice(cid, st, data["d"]?.takeIf { it.isNotEmpty() })
+            val st = PushStatus.parse(data["st"])
+            return PushNotice(cid, st, data["d"]?.takeIf { it.isNotEmpty() && it.length <= MAX_DETAILS })
         }
     }
 }

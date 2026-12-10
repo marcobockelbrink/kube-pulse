@@ -35,7 +35,7 @@ private object TestTls {
 }
 
 /** Ein aufgezeichneter Aufruf beim Anmeldedienst (Formular schon dekodiert). */
-class Recorded(val method: String, val path: String, val headers: okhttp3.Headers, val body: String) {
+class Recorded(val method: String, val path: String, val headers: okhttp3.Headers, val body: String, val query: String? = null) {
     val form: Map<String, String> by lazy {
         if (body.isEmpty()) emptyMap() else body.split('&').associate {
             val (k, v) = it.split('=', limit = 2)
@@ -63,6 +63,7 @@ class FakeIdp(var handler: (Recorded) -> MockResponse) : AutoCloseable {
                     request.requestUrl?.encodedPath ?: "",
                     request.headers,
                     request.body.readUtf8(),
+                    request.requestUrl?.encodedQuery,
                 )
                 synchronized(recorded) { recorded += r }
                 return handler(r)

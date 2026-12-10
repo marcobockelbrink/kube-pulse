@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,15 +92,6 @@ class RelayClientTest {
     }
 
     @Test
-    fun httpRelayIsRefusedWithoutRequest() = withRelay({ json("{}") }) { idp, c ->
-        val config = cfg(idp).copy(relayUrl = idp.url("/").replace("https://", "http://"))
-        assertThrows(IllegalArgumentException::class.java) {
-            runBlocking { c.subscribe(config, device, token, PushSwitches.DEFAULT_NEW) }
-        }
-        assertTrue(idp.requests.isEmpty())
-    }
-
-    @Test
     fun invalidIdsAndTokensAreRefusedWithoutRequest() = withRelay({ json("{}") }) { idp, c ->
         for (bad in listOf("", "x".repeat(99), "x".repeat(1025), "a b".repeat(40), "a/b".repeat(40))) {
             assertThrows(IllegalArgumentException::class.java) {
@@ -116,5 +108,72 @@ class RelayClientTest {
     fun configNeverPrintsKeys() {
         val s = PushClusterConfig("https://r.example", cid, key, key).toString()
         assertFalse(s.contains("subscribeKey=[") || s.contains("00010203"))
+    }
+}
+
+private fun boom(@Suppress("UNUSED_PARAMETER") h: okhttp3.OkHttpClient, @Suppress("UNUSED_PARAMETER") r: okhttp3.Request): okhttp3.Call =
+    throw IllegalStateException("boom")
+
+class RelayClientFixTest {
+    private val cid = "66bd7e29306bc0837bebbf2b330fbb46"
+    private val device = "0123456789abcdef0123456789abcdef"
+    private val token = "a".repeat(120)
+    private val key = ByteArray(32) { it.toByte() }
+    private val clock = TestClock()
+
+    private fun check(base: (FakeIdp) -> String, expectPath: String, expectQuery: String? = null) =
+        FakeIdp { json("""{"ok":true}""") }.use { idp ->
+            val c = RelayClient(idp.http, clock)
+            val cfg = PushClusterConfig(base(idp), cid, key, ByteArray(32))
+            assertTrue(runBlocking { c.subscribe(cfg, device, token, PushSwitches.DEFAULT_NEW) }.isSuccess)
+            val req = idp.requests.single()
+            assertEquals(expectPath, req.path)
+            assertEquals(
+                RelaySignature.sign(key, "PUT", expectPath, clock.instant().epochSecond, req.body.toByteArray()),
+                req.header("KP-Signature"),
+            )
+            assertNull(req.query)
+        }
+
+    @Test
+    fun relayBasePathIsKept() {
+        check({ it.url("/relay/") }, "/relay/v1/subscriptions/$cid/$device")
+        check({ it.url("/relay") }, "/relay/v1/subscriptions/$cid/$device")
+        check({ it.url("/") }, "/v1/subscriptions/$cid/$device")
+    }
+
+    @Test
+    fun relayQueryAndFragmentAreDropped() =
+        check({ it.url("/relay/") + "?q=1#frag" }, "/relay/v1/subscriptions/$cid/$device")
+
+    @Test
+    fun relayUserinfoIsInvalidConfig() = FakeIdp { json("{}") }.use { idp ->
+        val c = RelayClient(idp.http, clock)
+        val url = idp.url("/").replace("https://", "https://user:pw@")
+        val r = runBlocking { c.subscribe(PushClusterConfig(url, cid, key, key), device, token, PushSwitches.DEFAULT_NEW) }
+        assertEquals(PushError.INVALID_CONFIG, (r.exceptionOrNull() as PushException).error)
+        assertTrue(idp.requests.isEmpty())
+    }
+
+    @Test
+    fun badConfigIsResultNotThrow() = FakeIdp { json("{}") }.use { idp ->
+        val c = RelayClient(idp.http, clock)
+        fun err(cfg: PushClusterConfig) =
+            (runBlocking { c.unsubscribe(cfg, device) }.exceptionOrNull() as PushException).error
+        assertEquals(PushError.INVALID_CONFIG, err(PushClusterConfig(idp.url("/").replace("https://", "http://"), cid, key, key)))
+        assertEquals(PushError.INVALID_CONFIG, err(PushClusterConfig("not a url", cid, key, key)))
+        assertEquals(PushError.INVALID_CONFIG, err(PushClusterConfig(idp.url("/"), "../x", key, key)))
+        assertEquals(PushError.INVALID_CONFIG, err(PushClusterConfig(idp.url("/"), cid, ByteArray(0), key)))
+        assertTrue(idp.requests.isEmpty())
+    }
+
+    @Test
+    fun unexpectedExceptionBecomesServerError() = FakeIdp { json("{}") }.use { idp ->
+        val c = RelayClient(idp.http, clock, ::boom)
+        val cfg = PushClusterConfig(idp.url("/"), cid, key, key)
+        val r = runBlocking { c.subscribe(cfg, device, token, PushSwitches.DEFAULT_NEW) }
+        assertEquals(PushError.SERVER, (r.exceptionOrNull() as PushException).error)
+        val u = runBlocking { c.unsubscribe(cfg, device) }
+        assertEquals(PushError.SERVER, (u.exceptionOrNull() as PushException).error)
     }
 }

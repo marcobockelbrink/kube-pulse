@@ -62,7 +62,6 @@ class PushBlocksTest {
         assertEquals("QUJD", n.details)
         assertNull(PushNotice.from(mapOf("cid" to cid, "st" to "green"))!!.details)
         assertNull(PushNotice.from(mapOf("st" to "red")))
-        assertNull(PushNotice.from(mapOf("cid" to cid, "st" to "purple")))
         assertNull(PushNotice.from(mapOf("cid" to "../x", "st" to "red")))
     }
 
@@ -125,5 +124,64 @@ class PushBlocksTest {
         assertEquals(PushSwitches(red = true, yellow = false, green = false, details = false), PushSwitches.DEFAULT_NEW)
         assertEquals(true, PushSwitches.DEFAULT_NEW.anyOn)
         assertEquals(false, PushSwitches(false, false, false, true).anyOn)
+    }
+
+    @Test
+    fun unknownStatusRendersFallback() {
+        val n = PushNotice.from(mapOf("cid" to cid, "st" to "purple"))!!
+        assertEquals(PushStatus.UNKNOWN, n.status)
+        assertEquals("Ein Cluster hat seinen Status geändert" to "", PushText.render(n, "Produktion", null, de))
+        assertEquals("A cluster changed its status", PushText.render(n, "Production", null, en).first)
+        assertEquals(PushStatus.UNKNOWN, PushNotice.from(mapOf("cid" to cid))!!.status)
+    }
+
+    @Test
+    fun oversizedDetailsAreIgnored() {
+        val n = PushNotice.from(mapOf("cid" to cid, "st" to "red", "d" to "A".repeat(2049)))!!
+        assertNull(n.details)
+        assertEquals("Produktion ist rot", PushText.render(n, "Produktion", null, de).first)
+        assertEquals("A".repeat(2048), PushNotice.from(mapOf("cid" to cid, "st" to "red", "d" to "A".repeat(2048)))!!.details)
+    }
+
+    private fun noLoneSurrogates(s: String) {
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (Character.isHighSurrogate(c)) { assertEquals(true, i + 1 < s.length && Character.isLowSurrogate(s[i + 1])); i += 2; continue }
+            assertEquals(false, Character.isLowSurrogate(c)); i++
+        }
+    }
+
+    @Test
+    fun untrustedNamesAreSanitised() {
+        val n = PushNotice(cid, PushStatus.RED, null)
+        val evil = "node-a\nFAKE\u202Eevil\u2066x\u2029y\u0007z\u200Fq"
+        val (_, body) = PushText.render(n, "Prod", PushDetails(1, 0, listOf(evil, "x".repeat(300))), de)
+        for (bad in listOf('\n', '\u202E', '\u2066', '\u2029', '\u0007', '\u200F')) assertEquals(false, body.contains(bad))
+        assertEquals(true, body.contains("node-a FAKE evil x y z q"))
+        assertEquals(false, body.contains("  "))
+        // 300 Zeichen auf 64 Codepoints gekappt
+        assertEquals(true, body.contains("x".repeat(64)) && !body.contains("x".repeat(65)))
+        // Emoji genau an der Schnittstelle: ganz oder gar nicht, nie halb
+        val emoji = "\uD83D\uDE00"
+        val at63 = "a".repeat(63) + emoji + "tail"
+        val b1 = PushText.render(n, "P", PushDetails(0, 0, listOf(at63)), de).second
+        assertEquals(true, b1.contains("a".repeat(63) + emoji) && !b1.contains("tail"))
+        val at64 = "a".repeat(64) + emoji
+        val b2 = PushText.render(n, "P", PushDetails(0, 0, listOf(at64)), de).second
+        assertEquals("a".repeat(64), b2)
+        noLoneSurrogates(b1); noLoneSurrogates(b2)
+    }
+
+    @Test
+    fun localNameIsSanitisedAndCapped() {
+        val n = PushNotice(cid, PushStatus.RED, null)
+        val t = PushText.render(n, "Pro\nd\u202Euktion", null, de).first
+        assertEquals("Pro d uktion ist rot", t)
+        val emoji = "\uD83D\uDE00"
+        val long = PushText.render(n, "a".repeat(79) + emoji + "zzz", null, de).first
+        assertEquals("a".repeat(79) + emoji + " ist rot", long)
+        noLoneSurrogates(PushText.render(n, "a".repeat(80) + emoji, null, de).first)
+        assertEquals("Ein Cluster hat seinen Status geändert", PushText.render(n, "\n\u202E ", null, de).first)
     }
 }
