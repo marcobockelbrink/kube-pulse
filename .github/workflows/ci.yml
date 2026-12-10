@@ -67,10 +67,16 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
             ref="origin/$BASE_REF"
           else
+            # push: the state before the push; fall back to HEAD~1 (new branch, forced push)
             ref="HEAD~1"
+            if [ -n "$BEFORE_SHA" ] && [ "${BEFORE_SHA//0/}" != "" ] \
+              && git rev-parse --verify --quiet "$BEFORE_SHA^{commit}" >/dev/null; then
+              ref="$BEFORE_SHA"
+            fi
           fi
           scripts/proto-compat.sh "$ref"

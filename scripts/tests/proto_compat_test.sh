@@ -4,10 +4,11 @@
 set -uo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-if [ -n "${BUF:-}" ]; then :; elif command -v buf >/dev/null 2>&1; then BUF="$(command -v buf)"; else
-  BUF="$("$root/scripts/install-buf.sh")" || { echo "FAIL: buf is not available" >&2; exit 1; }
-fi
-export BUF
+# The guard must use the pinned buf; tests never fall back to a PATH buf.
+export BUF_INSTALL_DIR="${BUF_INSTALL_DIR:-$root/bin/tools}"
+unset BUF
+REAL_BUF="$("$root/scripts/install-buf.sh")" || { echo "FAIL: pinned buf is not available" >&2; exit 1; }
+export BUF="$REAL_BUF"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -38,9 +39,9 @@ break_proto() { # dir  (removes a field)
 }
 commit() { git -C "$1" add -A; git -C "$1" -c user.name=t -c user.email=t@t commit -q -m change; }
 
-check() { # name want dir [ref]
+check() { # name want dir [ref]  (extra env via CHECK_ENV, e.g. "BUF=/x")
   local out rc
-  out="$(cd "$3" && scripts/proto-compat.sh "${4:-main}" 2>&1)"; rc=$?
+  out="$(cd "$3" && env ${CHECK_ENV:-} scripts/proto-compat.sh "${4:-main}" 2>&1)"; rc=$?
   if [ "$rc" -eq "$2" ]; then echo "ok   $1"; else echo "FAIL $1: want exit $2, got $rc"; echo "$out" | sed 's/^/     /'; fails=$((fails+1)); fi
 }
 
@@ -72,6 +73,26 @@ check "same tree as reference -> 0" 0 "$d"
 check "unknown ref -> 2" 2 "$d" nope
 d="$work/dirty"; mkrepo "$d"; break_proto "$d"
 check "uncommitted break -> 1" 1 "$d"
+
+# broken head proto must be a tool error, never "break" (even with bumped levels)
+d="$work/brokenhead"; mkrepo "$d"; git -C "$d" checkout -q -b feat
+echo 'garbage {' >> "$d/proto/kubepulse/v1/pulse.proto"; setlevels "$d" 2 2; commit "$d"
+check "broken head proto -> 2" 2 "$d"
+
+# broken reference proto is a tool error as well
+d="$work/brokenbase"; mkrepo "$d"
+echo 'garbage {' >> "$d/proto/kubepulse/v1/pulse.proto"; commit "$d"; git -C "$d" checkout -q -b feat
+sed -i.bak '/garbage/d' "$d/proto/kubepulse/v1/pulse.proto"; rm -f "$d/proto/kubepulse/v1/pulse.proto.bak"; commit "$d"
+check "broken reference proto -> 2" 2 "$d"
+
+# a lenient stub buf first on PATH must not change the result
+stub="$work/stubbin"; mkdir "$stub"; printf '#!/bin/sh\nexit 0\n' > "$stub/buf"; chmod +x "$stub/buf"
+d="$work/pathstub"; mkrepo "$d"; git -C "$d" checkout -q -b feat; break_proto "$d"; commit "$d"
+CHECK_ENV="-u BUF PATH=$stub:$PATH" check "PATH stub buf is ignored -> 1" 1 "$d"
+
+# BUF override with the wrong version is refused
+printf '#!/bin/sh\necho 0.0.1\nexit 0\n' > "$stub/oldbuf"; chmod +x "$stub/oldbuf"
+CHECK_ENV="BUF=$stub/oldbuf" check "BUF with wrong version -> 2" 2 "$d"
 
 if [ "$fails" -ne 0 ]; then echo "$fails test(s) failed"; exit 1; fi
 echo "all proto-compat tests passed"

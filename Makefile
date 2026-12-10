@@ -14,7 +14,7 @@ ios-proto:
 # Prüft, dass der Kontrakt nicht ohne Stufenerhöhung bricht (buf breaking, gepinnt). REF ist der Vergleichsstand.
 REF ?= origin/main
 proto-compat:
-	scripts/proto-compat.sh $(REF)
+	scripts/proto-compat.sh "$(REF)"
 
 build:
 	go build -o bin/kube-pulse-agent ./cmd/agent

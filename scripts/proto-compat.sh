@@ -9,8 +9,9 @@
 # reference value AND set MinAppLevel == ProtocolLevel. No break: always ok.
 # The reference is read with `git archive`, nothing is checked out.
 #
-# buf: $BUF, else `buf` on PATH, else the pinned binary in bin/tools
-# (installed by scripts/install-buf.sh).
+# buf: always the pinned binary from scripts/install-buf.sh (no PATH lookup);
+# $BUF is accepted only if its version equals the pin.
+# A proto that does not compile (head or reference) is a tool error, not a break.
 # Exit: 0 ok, 1 break without level bump, 2 tool/usage error.
 set -euo pipefail
 
@@ -20,11 +21,14 @@ cd "$root"
 
 fail() { echo "proto-compat: $*" >&2; exit 2; }
 
-buf="${BUF:-}"
-if [ -z "$buf" ]; then
-  if command -v buf >/dev/null 2>&1; then buf="$(command -v buf)"; else
-    buf="$(scripts/install-buf.sh)" || fail "buf not available"
-  fi
+# Always the pinned buf. BUF is honoured only if it reports the pinned version.
+pinned="$(scripts/install-buf.sh --version)" || fail "cannot read pinned buf version"
+if [ -n "${BUF:-}" ]; then
+  buf="$BUF"
+  have="$("$buf" --version 2>/dev/null || true)"
+  [ "$have" = "${pinned#v}" ] || fail "BUF reports '$have', pinned is ${pinned#v}"
+else
+  buf="$(scripts/install-buf.sh)" || fail "pinned buf not available"
 fi
 
 git rev-parse --verify --quiet "$ref^{commit}" >/dev/null \
@@ -42,6 +46,9 @@ git archive "$ref" proto internal/version/version.go | tar -x -C "$tmp/base" \
   || fail "cannot extract $ref"
 # the rules come from the current buf.yaml; the baseline needs a module root too
 cp proto/buf.yaml "$tmp/base/proto/buf.yaml"
+
+"$buf" build proto -o /dev/null || fail "proto/ at HEAD does not build"
+"$buf" build "$tmp/base/proto" -o /dev/null || fail "proto/ at $ref does not build"
 
 set +e
 out="$("$buf" breaking proto --against "$tmp/base/proto" 2>&1)"
