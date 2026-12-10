@@ -1,4 +1,4 @@
-.PHONY: build run test vet clean proto ios-proto image image-test
+.PHONY: build run test vet clean proto ios-proto proto-compat image image-test
 
 # Regeneriert die Go-Artefakte aus dem Protobuf-Kontrakt (braucht protoc + protoc-gen-go + protoc-gen-go-grpc)
 proto:
@@ -10,6 +10,11 @@ proto:
 # Regeneriert den Swift-Code der iOS-App (KubePulseKit) aus demselben Kontrakt
 ios-proto:
 	$(MAKE) -C apps/ios proto
+
+# Prüft, dass der Kontrakt nicht ohne Stufenerhöhung bricht (buf breaking, gepinnt). REF ist der Vergleichsstand.
+REF ?= origin/main
+proto-compat:
+	scripts/proto-compat.sh $(REF)
 
 build:
 	go build -o bin/kube-pulse-agent ./cmd/agent

@@ -1,0 +1,9 @@
+# Module root for `buf breaking` (scripts/proto-compat.sh, CI job proto-compat).
+# Category WIRE_JSON: flags changes that break old apps on the wire or in JSON.
+# A flagged break needs ProtocolLevel raised and MinAppLevel == ProtocolLevel.
+version: v2
+modules:
+  - path: .
+breaking:
+  use:
+    - WIRE_JSON
