@@ -228,6 +228,8 @@ final class AppModel: ObservableObject {
   var pushReapply: Set<UUID> = []
   /// „Weiter zur Anmeldung“ mit Push-Schalter an (gilt bis zum Ende dieses Hinzufügens).
   var pushOnAdd = false
+  /// Angetippte Mitteilung: diese Cluster-Seite öffnen; die Ansicht setzt es zurück.
+  @Published var openClusterRequest: UUID?
 
   let env: AppEnvironment
   /// Eine Instanz für Watcher und Registrierung (serialisiert Schlüsselvorgänge).

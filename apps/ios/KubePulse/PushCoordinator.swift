@@ -177,6 +177,17 @@ extension AppModel {
     await setPush(pushDefaults.anyOn ? pushDefaults : .defaultNew, for: id)
   }
 
+  /// Angetippte Mitteilung: Cluster über seine `cid` finden. Unbekannt oder ohne
+  /// gültige Kennung bleibt die App, wo sie ist (Übersicht).
+  func openFromPush(userInfo: [AnyHashable: Any]) {
+    guard let notice = PushNotice(userInfo: userInfo),
+      let id = pushRecords.first(where: { $0.value.clusterID == notice.clusterID })?.key,
+      clusters.contains(where: { $0.id == id })
+    else { return }
+    showSettings = false
+    openClusterRequest = id
+  }
+
   /// Nach dem Entfernen: beim Relay abmelden (Fehler egal), Ablage und Mitteilungen weg.
   func forgetPush(_ id: UUID) async {
     guard let push = env.push else { return }

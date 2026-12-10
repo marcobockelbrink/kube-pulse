@@ -290,3 +290,32 @@ final class PushStringsTests: XCTestCase {
     XCTAssertEqual(L10n.string("push.generic", language: "en"), "A cluster changed its status")
   }
 }
+
+@MainActor
+final class PushSystemTests: XCTestCase {
+  func testTokenHexEncoding() {
+    XCTAssertEqual(PushAppDelegate.hex(Data([0x00, 0xab, 0x0f, 0xff])), "00ab0fff")
+  }
+
+  func testForegroundShowsBanner() {
+    XCTAssertEqual(PushAppDelegate.foregroundOptions, [.banner, .sound, .list])
+  }
+}
+
+extension AppModelTests {
+  func testTapOpensCluster() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let model = makeModel(push: rig.env)
+    await model.didReceiveAPNsToken(apnsToken)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    model.openFromPush(userInfo: ["cid": cfg.clusterID, "st": "red"])
+    XCTAssertEqual(model.openClusterRequest, id)
+
+    model.openClusterRequest = nil
+    model.openFromPush(userInfo: ["cid": String(repeating: "f", count: 32), "st": "red"])
+    XCTAssertNil(model.openClusterRequest, "unbekannter Cluster: Übersicht")
+    model.openFromPush(userInfo: ["st": "red"])
+    XCTAssertNil(model.openClusterRequest)
+  }
+}

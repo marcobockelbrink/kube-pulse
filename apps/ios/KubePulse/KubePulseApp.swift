@@ -3,12 +3,13 @@ import SwiftUI
 
 @main
 struct KubePulseApp: App {
+  @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var pushDelegate
   @State private var boot = Boot.make()
 
   var body: some Scene {
     WindowGroup {
       switch boot {
-      case .ready(let session): SessionRootView(session: session)
+      case .ready(let session): SessionRootView(session: session).onAppear { pushDelegate.attach(session) }
       case .failed(let error): ConfigErrorView(error: error)
       case .testHost: Color.clear
       }
@@ -58,6 +59,12 @@ struct RootView: View {
       guard url.scheme?.lowercased() == "kubepulse" else { return }
       path = []
       session.handle(url: url)
+    }
+    .onChange(of: model.openClusterRequest, initial: true) { _, id in
+      // Angetippte Mitteilung: direkt auf die Cluster-Seite.
+      guard let id else { return }
+      path = [id]
+      model.openClusterRequest = nil
     }
     .onChange(of: phase, initial: true) { _, p in
       switch p {
