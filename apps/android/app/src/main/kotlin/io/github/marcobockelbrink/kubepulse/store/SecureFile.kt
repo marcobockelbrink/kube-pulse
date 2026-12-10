@@ -141,6 +141,13 @@ class SecureFile(
         }
         syncDirectory(file.parentFile ?: return)
     }
+
+    /** Löscht die Datei (und eine liegengebliebene temporäre). @throws IOException wenn sie danach noch da ist. */
+    fun delete() {
+        File(file.parentFile, file.name + ".tmp").delete()
+        if (!file.delete() && file.exists()) throw IOException("delete failed")
+        syncDirectory(file.parentFile ?: return)
+    }
 }
 
 /** Schreibt den Verzeichniseintrag (Umbenennung) auf den Datenträger. */

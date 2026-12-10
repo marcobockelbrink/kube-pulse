@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -44,6 +45,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
@@ -156,6 +158,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     /** Ampel neu berechnen (Veraltung hängt an der Zeit); im Vordergrund jede Sekunde von selbst. */
     fun tick() = ticks.update { it + 1 }
+
+    /** Takt für die Oberfläche („vor 5 s“ altert auch ohne neue Daten). */
+    val tickCount: StateFlow<Long> = ticks.asStateFlow()
+
+    /** Jetzt laut Uhr des Modells (für Alter und Veraltung in der Oberfläche). */
+    fun now(): java.time.Instant = env.clock.instant()
 
     fun clearProblem() {
         mutableProblem.value = null
@@ -692,12 +700,94 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
     }
 
+    // Ziehen zum Aktualisieren
+
+    /**
+     * Ziehen zum Aktualisieren (wie iOS `refresh`); `null` = alle Cluster. Cluster ohne Live-Daten sofort
+     * neu verbinden, ohne den Backoff abzuwarten; laufende Live-Ströme bleiben. Kehrt zurück, wenn sie
+     * wieder einen Puls haben, spätestens nach [REFRESH_TIMEOUT]. In der Demo nur frische Zeitstempel.
+     */
+    fun refresh(ids: List<UUID>? = null): Job = scope.launch {
+        demo.value?.let {
+            it.driver.refreshTimestamps()
+            return@launch
+        }
+        if (!active || mutableBusy.value != null) return@launch
+        val targets = (ids ?: records.value.map { it.id }).filter { record(it) != null && states.value[it] !is ClusterState.Live }
+        targets.forEach { id -> watchers[id]?.watcher?.start() }
+        if (targets.isEmpty()) return@launch
+        withTimeoutOrNull(REFRESH_TIMEOUT) {
+            states.first { s -> targets.all { s[it] is ClusterState.Live || record(it) == null } }
+        }
+    }
+
+    // Ablage nicht lesbar
+
+    /** Ablage erneut lesen (z. B. nach dem Entsperren); löscht nie etwas. */
+    fun retryStore(): Job = scope.launch {
+        opened.join()
+        if (!mutableLoadFailed.value) return@launch
+        if (withContext(env.io) { openStore() }) startRealIfForeground()
+    }
+
+    /**
+     * Ablage zurücksetzen – nur nach ausdrücklicher Bestätigung in der Oberfläche und nur, wenn sie nicht
+     * lesbar ist ([StoreStatus.UNAVAILABLE]): Datei und alle `kp.*`-Keystore-Einträge löschen, dann eine
+     * leere Ablage anlegen. Danach werden Cluster neu über ihre Einrichtungs-Links hinzugefügt.
+     */
+    fun resetStore(): Job? {
+        if (!opened.isCompleted || mutableStoreStatus.value != StoreStatus.UNAVAILABLE || mutableBusy.value != null) return null
+        mutableBusy.value = BusyStep.REMOVING
+        return scope.launch {
+            val ok = try {
+                withContext(env.io) {
+                    repo.reset()
+                    openStore()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                mutableStoreStatus.value = repo.status
+                mutableProblem.value = Problem.STORE_WRITE
+                false
+            } finally {
+                mutableBusy.value = null
+            }
+            if (ok) startRealIfForeground()
+        }
+    }
+
+    // Anmeldung nach Prozess-Tod
+
+    /**
+     * Setzt eine Anmeldung fort, deren Prozess starb, während der Browser vorne war: Hinzufügen (Cluster
+     * noch nicht gespeichert) oder Neu-Anmelden (Cluster vorhanden). Die Tokens holt der [LoginProvider] aus
+     * dem gespeicherten Rücksprung, ohne den Browser erneut zu öffnen.
+     */
+    fun resumeLogin(config: ClusterConfig): Job = scope.launch {
+        opened.join()
+        endDemo()
+        if (record(config.id) != null) {
+            signIn(config.id)?.join()
+            return@launch
+        }
+        if (mutablePending.value?.id != config.id) {
+            if (mutablePending.value != null || mutableBusy.value != null) return@launch
+            if (records.value.any { it.config.addr == config.addr && it.config.issuer == config.issuer }) return@launch
+            mutablePending.value = PendingCluster(config, records.value)
+        }
+        confirmAdd()?.join()
+    }
+
     override fun onCleared() {
         watchers.values.forEach { it.watcher.stop() }
         demo.value?.driver?.stop()
     }
 
     internal companion object {
+        /** Wie iOS `refreshTimeout`. */
+        val REFRESH_TIMEOUT = 5.seconds
+
         /** `true` nur, wenn beide ID-Tokens eine Sitzung (`sid`) nennen und sie sich unterscheiden. */
         fun separateSessions(a: Tokens, b: Tokens?): Boolean {
             val sa = IdTokenClaims.sessionId(a.idToken) ?: return false

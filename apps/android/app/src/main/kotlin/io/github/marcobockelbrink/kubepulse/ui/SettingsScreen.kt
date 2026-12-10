@@ -1,0 +1,166 @@
+package io.github.marcobockelbrink.kubepulse.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.model.ClusterRow
+import java.util.UUID
+
+/** Zustand der App-Sperre für die Einstellungen; `null` = keine Sperre (Demo, Tests). */
+data class LockOption(val enabled: Boolean, val available: Boolean)
+
+/**
+ * Einstellungen (iOS `SettingsView`): Sicherheit (App-Sperre) · Cluster (Unterseite je Cluster) · Demo ·
+ * Über (nur lesend, Datenschutz, Impressum, Quellcode, Version). Links in der Sprache der App-Texte.
+ */
+@Composable
+fun SettingsScreen(
+    rows: List<ClusterRow>,
+    isDemo: Boolean,
+    lock: LockOption?,
+    versionLine: String,
+    onToggleLock: (Boolean) -> Unit,
+    onOpenCluster: (UUID) -> Unit,
+    onStartDemo: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BackButton(onBack)
+        Text(stringResource(R.string.settings_title), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Kp.colors.text)
+
+        // In der Demo keine App-Sperre (wie iOS).
+        if (!isDemo && lock != null) {
+            Section(stringResource(R.string.settings_security), footer = stringResource(if (lock.available) R.string.settings_lock_footer else R.string.settings_lock_unavailable)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clickable(enabled = lock.available, role = Role.Switch) { onToggleLock(!lock.enabled) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Kp.colors.secondary)
+                    Text(stringResource(R.string.settings_lock), Modifier.weight(1f).padding(start = 14.dp), color = Kp.colors.text)
+                    Switch(checked = lock.enabled && lock.available, onCheckedChange = null, enabled = lock.available)
+                }
+            }
+        }
+
+        Section(stringResource(R.string.settings_clusters), footer = if (!isDemo && rows.isNotEmpty()) stringResource(R.string.settings_clusters_footer) else null) {
+            if (rows.isEmpty()) {
+                Text(stringResource(R.string.settings_no_clusters), Modifier.padding(16.dp), color = Kp.colors.secondary)
+            }
+            rows.forEachIndexed { i, r ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onOpenCluster(r.id) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.name, color = Kp.colors.text)
+                        Text(r.record.config.issuer.host ?: r.record.config.issuer.toString(), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary)
+                }
+            }
+        }
+
+        if (!isDemo) {
+            Section(stringResource(R.string.settings_demo)) {
+                Column(Modifier.padding(16.dp)) { DemoStartButton(onStartDemo) }
+            }
+        }
+
+        Section(stringResource(R.string.settings_about)) {
+            LinkRow(painterResource(R.drawable.ic_eye), stringResource(R.string.settings_read_only), null)
+            HorizontalDivider(Modifier.padding(start = 52.dp), color = Kp.colors.separator)
+            val privacy = stringResource(R.string.url_privacy)
+            LinkRow(rememberVectorPainter(Icons.Filled.Lock), stringResource(R.string.settings_privacy)) { openUrl(context, privacy) }
+            HorizontalDivider(Modifier.padding(start = 52.dp), color = Kp.colors.separator)
+            val imprint = stringResource(R.string.url_imprint)
+            LinkRow(rememberVectorPainter(Icons.Filled.Info), stringResource(R.string.settings_imprint)) { openUrl(context, imprint) }
+            HorizontalDivider(Modifier.padding(start = 52.dp), color = Kp.colors.separator)
+            LinkRow(painterResource(R.drawable.ic_link), stringResource(R.string.settings_github)) { openUrl(context, SiteLinks.GITHUB) }
+        }
+        Text(
+            versionLine,
+            Modifier.fillMaxWidth().padding(top = 24.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = Kp.colors.secondary,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+internal fun Section(title: String, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle(title)
+        Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card), content = content)
+        footer?.let { Text(it, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary) }
+    }
+}
+
+@Composable
+private fun LinkRow(icon: Painter, text: String, onClick: (() -> Unit)?) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (onClick != null) Kp.colors.accent else Kp.colors.secondary, modifier = Modifier.size(22.dp))
+        Text(text, Modifier.weight(1f).padding(start = 14.dp), color = if (onClick != null) Kp.colors.accent else Kp.colors.text)
+    }
+}

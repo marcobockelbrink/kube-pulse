@@ -127,6 +127,22 @@ class ClusterRepository(
         }
     }
 
+    /**
+     * Nur auf ausdrücklichen Wunsch (bestätigter Dialog) und nur bei [StoreStatus.UNAVAILABLE]: löscht die
+     * Datei und alle Keystore-Einträge der App ([wipeKeys]); danach legt [open] eine leere Ablage an.
+     * Vor dem ersten Entsperren nie (die Datei wäre gar nicht erreichbar).
+     *
+     * @throws StoreUnavailable wenn das Gerät noch nicht entsperrt ist.
+     * @throws IllegalStateException wenn die Ablage lesbar ist (dann gibt es nichts zurückzusetzen).
+     */
+    fun reset(): Unit = synchronized(lock) {
+        check(data == null) { "store is readable" }
+        if (!userUnlocked()) throw StoreUnavailable()
+        file.delete()
+        wipeKeys()
+        status = StoreStatus.CLOSED
+    }
+
     fun records(): List<ClusterRecord> = data?.records ?: emptyList()
 
     fun record(id: UUID): ClusterRecord? = data?.records?.firstOrNull { it.id == id }

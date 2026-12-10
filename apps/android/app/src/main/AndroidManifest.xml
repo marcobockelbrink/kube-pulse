@@ -1,15 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- androidx.biometric bringt USE_FINGERPRINT für Android < 9 mit; minSdk 29 braucht nur USE_BIOMETRIC. -->
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
 
     <application
+        android:name=".KubePulsApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/Theme.KubePuls">
 
         <!-- Firebase nur für Messaging: kein Analytics, keine Werbe-ID -->
         <meta-data
@@ -18,13 +24,47 @@
         <meta-data
             android:name="google_analytics_adid_collection_enabled"
             android:value="false" />
+        <!-- QR-Scanner (Google Code Scanner) schon bei der Installation laden -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Einrichtungs-Link kubepulse://add?… (zeigt nur die Bestätigung) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kubepulse" android:host="add" />
+            </intent-filter>
+        </activity>
+
+        <!-- Hält die laufende Anmeldung und öffnet den Custom Tab; nur die App startet sie. -->
+        <activity
+            android:name=".login.LoginActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.KubePuls.Transparent" />
+
+        <!-- Redirect-URI io.github.marcobockelbrink.kubepulse:/oauth/callback -->
+        <activity
+            android:name=".login.RedirectActivity"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@style/Theme.KubePuls.Transparent">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="io.github.marcobockelbrink.kubepulse" />
             </intent-filter>
         </activity>
     </application>

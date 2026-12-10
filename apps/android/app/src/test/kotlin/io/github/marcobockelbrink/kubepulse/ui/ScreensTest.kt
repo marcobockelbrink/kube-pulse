@@ -1,0 +1,242 @@
+package io.github.marcobockelbrink.kubepulse.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.model.AppLock
+import io.github.marcobockelbrink.kubepulse.model.ClusterRow
+import io.github.marcobockelbrink.kubepulse.model.LockReason
+import io.github.marcobockelbrink.kubepulse.model.LockSettings
+import io.github.marcobockelbrink.kubepulse.model.testConfig
+import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
+import java.time.Instant
+
+@RunWith(RobolectricTestRunner::class)
+class ScreensTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val app: Application = ApplicationProvider.getApplicationContext()
+    private fun s(id: Int) = app.getString(id)
+    private val ui = UiEnv()
+
+    @After
+    fun tearDown() = ui.close()
+
+    @Test
+    fun welcomeShowsAddAndDemo() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.overview_no_clusters)).assertExists()
+        compose.onNodeWithText(s(R.string.overview_add_first)).assertExists()
+        compose.onNodeWithText(s(R.string.demo_start)).assertExists()
+    }
+
+    @Test
+    fun demoShowsBannerAndThreeClusters() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.demo_banner)).assertIsDisplayed()
+        compose.onNodeWithText(s(R.string.demo_add_own)).assertExists()
+        compose.onNodeWithText(s(R.string.demo_end)).assertExists()
+        for (name in listOf("Produktion", "Staging", "docker-lab")) {
+            compose.onNodeWithText(name, substring = false).assertExists()
+        }
+
+        compose.onNodeWithText(s(R.string.demo_end)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_banner)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.overview_no_clusters)).assertExists()
+    }
+
+    @Test
+    fun settingsOffersDemoWhileClustersExist() {
+        ui.seed(testConfig("Echt"))
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Echt").assertExists()
+
+        compose.onNodeWithContentDescription(s(R.string.settings_title)).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_banner)).assertExists()
+        assertTrue(model.isDemo.value)
+    }
+
+    @Test
+    fun detailShowsNotReadyNodesAndCrashingPods() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        // Produktion ist rot: worker-4 nicht bereit
+        compose.onNodeWithText("Produktion").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.detail_nodes)).assertExists()
+        compose.onNodeWithText("worker-4").assertExists()
+        compose.onNodeWithText("KubeletNotReady").assertExists()
+        compose.onNodeWithContentDescription(s(R.string.nav_back)).performClick()
+        compose.waitForIdle()
+
+        // Staging ist gelb: crashende Pods mit Namespace
+        compose.onNodeWithText("Staging").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.detail_crashing_pods)).assertExists()
+        compose.onNodeWithText("api-7f9c4d8b6-x2kqp").assertExists()
+    }
+
+    private fun row(state: ClusterState): ClusterRow {
+        val now = Instant.now()
+        val record = ClusterRecord(testConfig("Produktion"), now, now.plus(Duration.ofDays(30)), "alice", null)
+        return ClusterRow(record, state, io.github.marcobockelbrink.kubepulse.core.light(state, now))
+    }
+
+    @Test
+    fun updateRequiredExplainsAndOpensPlayStore() {
+        val r = row(ClusterState.UpdateRequired(minAppLevel = 2))
+        assertEquals(Light.GREY, r.light)
+        compose.setContent {
+            KubePulsTheme { ClusterDetail(r, Instant.now(), isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {}) }
+        }
+        compose.onNodeWithText(s(R.string.light_grey), substring = true).assertExists()
+        compose.onNodeWithText(s(R.string.state_update_required), substring = true).assertExists()
+        compose.onNodeWithText(s(R.string.note_update_required)).assertExists()
+
+        compose.onNodeWithText(s(R.string.update_open_store)).performScrollTo().performClick()
+        val started: Intent = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals("market://details?id=io.github.marcobockelbrink.kubepulse", started.dataString)
+    }
+
+    @Test
+    fun agentTooOldAsksForAgentUpdate() {
+        val r = row(ClusterState.AgentTooOld)
+        assertEquals(Light.GREY, r.light)
+        compose.setContent {
+            KubePulsTheme { ClusterDetail(r, Instant.now(), isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {}) }
+        }
+        compose.onNodeWithText(s(R.string.state_agent_too_old), substring = true).assertExists()
+        compose.onNodeWithText(s(R.string.note_agent_too_old)).assertExists()
+        // Die App ist aktuell genug: kein Store-Knopf
+        compose.onNodeWithText(s(R.string.update_open_store)).assertDoesNotExist()
+    }
+
+    @Test
+    fun storeUnavailableRetryReadsAgain() {
+        val broken = UiEnv(BrokenSealer())
+        broken.writeUnreadableStore(testConfig("Echt"))
+        val model = broken.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.store_unavailable_title)).assertExists()
+        compose.onNodeWithText("Echt").assertDoesNotExist()
+
+        (broken.sealer as BrokenSealer).broken = false // z. B. Gerät inzwischen entsperrt
+        compose.onNodeWithText(s(R.string.store_retry)).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.store_unavailable_title)).assertDoesNotExist()
+        compose.onNodeWithText("Echt").assertExists()
+        assertEquals("nie gelöscht", 0, broken.wipes)
+        broken.close()
+    }
+
+    @Test
+    fun storeResetNeedsConfirmationAndWipes() {
+        val broken = UiEnv(BrokenSealer())
+        broken.writeUnreadableStore(testConfig("Echt"))
+        val before = broken.file.readBytes()
+        val model = broken.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+
+        // Abbrechen löscht nichts
+        compose.onNodeWithText(s(R.string.store_reset)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.store_reset_confirm_text)).assertExists()
+        compose.onNodeWithText(s(R.string.store_reset_cancel)).performClick()
+        compose.waitForIdle()
+        assertTrue(before.contentEquals(broken.file.readBytes()))
+        assertEquals(0, broken.wipes)
+
+        // Bestätigen: Datei und kp.*-Schlüssel weg, leere Ablage, Begrüßung
+        compose.onNodeWithText(s(R.string.store_reset)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.store_reset_confirm)).performClick()
+        compose.waitForIdle()
+
+        assertTrue("Schlüssel gelöscht", broken.wipes >= 1)
+        assertFalse("alter Inhalt weg", before.contentEquals(broken.file.readBytes()))
+        assertTrue(model.clusters.value.isEmpty())
+        compose.onNodeWithText(s(R.string.store_unavailable_title)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.overview_no_clusters)).assertExists()
+        broken.close()
+    }
+
+    @Test
+    fun lockCoversContentUntilUnlocked() {
+        ui.seed(testConfig("Echt"))
+        val model = ui.model()
+        var asked = 0
+        val lock = AppLock(
+            settings = object : LockSettings {
+                override fun load() = true
+                override fun save(enabled: Boolean) {}
+            },
+            canAuthenticate = { true },
+            elapsedMillis = { 0L },
+            scope = ui.scope,
+            io = Dispatchers.Unconfined,
+        )
+        compose.setContent {
+            KubePulsRoot(model, lock = lock, authenticate = { reason ->
+                asked++
+                assertEquals(LockReason.UNLOCK, reason)
+                true
+            })
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.lock_locked)).assertExists()
+        compose.onNodeWithText("Echt").assertDoesNotExist()
+
+        compose.onNodeWithText(s(R.string.lock_unlock)).performClick()
+        compose.waitForIdle()
+        assertTrue(asked >= 1)
+        compose.onNodeWithText(s(R.string.lock_locked)).assertDoesNotExist()
+        compose.onNodeWithText("Echt").assertExists()
+    }
+}

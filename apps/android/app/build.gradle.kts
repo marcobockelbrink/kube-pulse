@@ -139,13 +139,22 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.androidx.lifecycle.process)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    // Anmeldung im Browser (Custom Tabs), App-Sperre, QR über Google Code Scanner (ohne Kamera-Berechtigung)
+    implementation(libs.androidx.browser)
+    implementation(libs.androidx.biometric)
+    implementation(libs.play.services.code.scanner)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.compose.tooling.preview)
+    implementation(libs.compose.material.icons.core)
     debugImplementation(libs.compose.tooling)
+    // Compose-UI-Tests unter Robolectric brauchen die leere Test-Activity im Debug-Manifest
+    debugImplementation(libs.compose.ui.test.manifest)
 
     implementation(libs.protobuf.kotlin.lite)
     implementation(libs.grpc.okhttp)
@@ -164,6 +173,8 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 
     // Instrumentierte Tests (Emulator): Keystore, TLS 1.3 mit Client-Zertifikat, gRPC
     androidTestImplementation(libs.junit)
@@ -179,6 +190,8 @@ dependencies {
 val kpAllowedPermissions = setOf(
     "android.permission.INTERNET",
     "android.permission.POST_NOTIFICATIONS",
+    // App-Sperre (BiometricPrompt mit Displaysperre als Ausweich); normale Berechtigung, ohne Rückfrage
+    "android.permission.USE_BIOMETRIC",
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.WAKE_LOCK",
     "com.google.android.c2dm.permission.RECEIVE",
