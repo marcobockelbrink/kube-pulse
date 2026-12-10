@@ -155,7 +155,7 @@
     <string name="add_step2_title">Gerät registrieren</string>
     <string name="add_step2_detail">Automatisch, dauert eine Sekunde</string>
     <string name="add_push_switch">Benachrichtigen, wenn der Cluster rot wird</string>
-    <string name="add_push_defaults_note">Es gilt deine Voreinstellung für neue Cluster (Einstellungen → Benachrichtigungen); ändern kannst du das jederzeit in den Cluster-Einstellungen.</string>
+    <string name="add_push_defaults_note">Es gilt deine Voreinstellung für neue Cluster (Einstellungen → Benachrichtigungen), ist sie ganz aus, nur „Rot“; ändern kannst du das jederzeit in den Cluster-Einstellungen.</string>
     <string name="add_push_footer">Nur wenn der Schalter an ist, meldet die App dieses Gerät nach der Anmeldung bei Google (FCM) und beim Push-Server an. Ändern kannst du das später auf der Cluster-Seite.</string>
     <string name="add_secure_key">Der Schlüssel bleibt im gesicherten Hardware-Speicher dieses Geräts (StrongBox oder TEE). Die App kann nur lesen, nie etwas am Cluster ändern.</string>
     <string name="add_how_to_link">Öffne den Einrichtungs-Link (kubepulse://add…) deines Admins</string>

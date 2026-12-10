@@ -68,7 +68,9 @@ Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt `bundleRelease` unsigniert (CI). Ist das Pa
 
 `gradle/verification-metadata.xml` hält die SHA-256 jeder Bibliothek und jedes Plugins fest; weicht eine
 heruntergeladene Datei ab, bricht der Build ab („Dependency verification failed“). Nach einem Versions-Bump
-die Datei in zwei Läufen neu schreiben und den Diff ansehen, bevor er committet wird:
+die Datei in zwei Läufen neu schreiben und den Diff ansehen, bevor er committet wird. Gradle trägt nur die Builds des eigenen Systems ein; für `aapt2`,
+`protoc` und `protoc-gen-grpc-java` die Linux- (CI) und Intel-Mac-Varianten von Maven Central bzw. Google Maven
+laden, gegen die veröffentlichte `.sha1` prüfen und die SHA-256 von Hand ergänzen (oder die Läufe zusätzlich unter Linux ausführen):
 
 ```sh
 ./gradlew --no-configuration-cache --write-verification-metadata sha256 :core:test :app:testDebugUnitTest \
@@ -113,7 +115,8 @@ Native Android app (Kotlin, Jetpack Compose), read-only, with push. Guide and se
 - `google-services.json` lives outside the repository (`$KP_GOOGLE_SERVICES_JSON` or
   `~/.config/kube-puls/google-services.json`); without it the app builds without push (CI).
 - Dependency verification: `gradle/verification-metadata.xml` pins SHA-256 for every artifact; after a version
-  bump regenerate it with the two `--write-verification-metadata sha256` runs shown above and review the diff.
+  bump regenerate it with the two `--write-verification-metadata sha256` runs shown above and review the diff; Gradle only records the
+  host's builds of `aapt2`, `protoc` and `protoc-gen-grpc-java`, so add the Linux (CI) and Intel-Mac hashes as well.
 - Release signing: upload key at `~/.config/kube-puls/upload-keystore.p12` (or `KP_UPLOAD_KEYSTORE`),
   password from the macOS keychain via
   `export KP_UPLOAD_KEY_PASSWORD=$(security find-generic-password -s kube-puls-upload-key -a upload -w)`.
