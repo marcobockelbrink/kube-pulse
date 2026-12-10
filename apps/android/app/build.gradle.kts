@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import com.google.gms.googleservices.GoogleServicesTask
 
 plugins {
@@ -16,18 +17,31 @@ val kpVersionCode = providers.gradleProperty("kp.versionCode").map { it.toInt() 
 
 // google-services.json liegt nie im Repo: Pfad aus KP_GOOGLE_SERVICES_JSON oder
 // ~/.config/kube-puls/google-services.json. Ohne Datei (CI) baut die App ohne Push.
-val googleServicesJson: File? = (
+val googleServicesJson: File = (
     providers.environmentVariable("KP_GOOGLE_SERVICES_JSON").orNull
         ?: "${System.getProperty("user.home")}/.config/kube-puls/google-services.json"
-    ).let(::File).takeIf { it.isFile }
+    ).let(::File)
+val kpGoogleServicesEnv = providers.environmentVariable("KP_GOOGLE_SERVICES_JSON").isPresent
+// Ist die Variable gesetzt, muss die Datei existieren: sonst würde Push still abgeschaltet.
+// Nur der Pfad kommt in die Meldung, nie der Inhalt. Ohne Variable und ohne Datei: PUSH_ENABLED=false (CI).
+if (kpGoogleServicesEnv && !googleServicesJson.isFile) {
+    throw GradleException(
+        "KP_GOOGLE_SERVICES_JSON zeigt auf keine existierende Datei: ${googleServicesJson.path}. " +
+            "Pfad korrigieren oder die Variable entfernen (dann wird ohne Push gebaut).",
+    )
+}
+val googleServicesFile: File? = googleServicesJson.takeIf { it.isFile }
 
-if (googleServicesJson != null) {
+if (googleServicesFile != null) {
     apply(plugin = libs.plugins.google.services.get().pluginId)
     // Das Plugin sucht nur in app/ und app/src/<variant>/ und setzt die Liste beim Anlegen
     // seiner Tasks (Varianten-Callback in afterEvaluate). Danach auf die externe Datei umlenken.
+    // Das stützt sich auf Interna von com.google.gms.google-services 4.4.4 (gepinnt im Version
+    // Catalog). Jede Anhebung der Version muss mit `make -C apps/android check` und echter
+    // google-services.json erneut geprüft werden (processDebugGoogleServices muss laufen).
     afterEvaluate {
         tasks.withType<GoogleServicesTask>().configureEach {
-            googleServicesJsonFiles.set(listOf(googleServicesJson))
+            googleServicesJsonFiles.set(listOf(googleServicesFile))
         }
     }
 }
@@ -42,7 +56,7 @@ android {
         targetSdk = 36
         versionCode = kpVersionCode.get()
         versionName = kpVersionName.get()
-        buildConfigField("boolean", "PUSH_ENABLED", (googleServicesJson != null).toString())
+        buildConfigField("boolean", "PUSH_ENABLED", (googleServicesFile != null).toString())
     }
 
     buildTypes {
@@ -124,4 +138,46 @@ dependencies {
     implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
+}
+
+// Erlaubte Berechtigungen im zusammengeführten Manifest (Debug und Release). Alles andere,
+// auch aus Bibliotheken, lässt die Prüfung fehlschlagen.
+val kpAllowedPermissions = setOf(
+    "android.permission.INTERNET",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.WAKE_LOCK",
+    "com.google.android.c2dm.permission.RECEIVE",
+    "io.github.marcobockelbrink.kubepulse.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+)
+
+abstract class CheckManifestPermissions : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val manifest: RegularFileProperty
+
+    @get:Input
+    abstract val allowed: SetProperty<String>
+
+    @TaskAction
+    fun check() {
+        val text = manifest.get().asFile.readText()
+        val used = Regex("""<uses-permission(?:-sdk-\d+)?\s[^>]*?android:name="([^"]+)"""")
+            .findAll(text).map { it.groupValues[1] }.toSet()
+        val extra = used - allowed.get()
+        if (extra.isNotEmpty()) {
+            throw GradleException("Nicht erlaubte Berechtigungen im zusammengeführten Manifest: ${extra.sorted()}")
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val cap = variant.name.replaceFirstChar { it.uppercase() }
+        val task = tasks.register<CheckManifestPermissions>("check${cap}ManifestPermissions") {
+            manifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            allowed.set(kpAllowedPermissions)
+        }
+        tasks.matching { it.name == "check" }.configureEach { dependsOn(task) }
+    }
 }

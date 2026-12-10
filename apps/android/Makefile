@@ -12,7 +12,7 @@ test:
 
 # Alles, was CI prüft: Tests, Lint, Debug-APK, Release-Bundle (unsigniert ohne KP_UPLOAD_KEYSTORE)
 check:
-	$(GRADLE) $(GRADLE_FLAGS) :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:bundleRelease
+	$(GRADLE) $(GRADLE_FLAGS) :core:test :app:testDebugUnitTest :app:lintDebug :app:checkDebugManifestPermissions :app:checkReleaseManifestPermissions :app:assembleDebug :app:bundleRelease
 
 # Release-Bundle (bisher unsigniert)
 bundle:
