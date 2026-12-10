@@ -27,4 +27,16 @@ apps/android/**/build/
 apps/android/local.properties
 # Firebase-Konfiguration nie einchecken (liegt unter ~/.config/kube-puls/ oder KP_GOOGLE_SERVICES_JSON)
 apps/android/app/google-services.json
+
+# Schlüssel und Signier-Material beider Apps nie einchecken
+# (Android-Upload-Schlüssel, Apple-.p8/Profile, Firebase-Konfiguration)
+*.p12
+*.jks
+*.keystore
+*.p8
+*.mobileprovision
 google-services.json
+GoogleService-Info.plist
+.env
+*.env
+!*.env.example

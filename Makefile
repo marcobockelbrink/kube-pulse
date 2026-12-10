@@ -1,4 +1,4 @@
-.PHONY: build run test vet clean proto ios-proto proto-compat image image-test
+.PHONY: build run test vet clean proto ios-proto proto-compat secret-scan hooks image image-test
 
 # Regeneriert die Go-Artefakte aus dem Protobuf-Kontrakt (braucht protoc + protoc-gen-go + protoc-gen-go-grpc)
 proto:
@@ -15,6 +15,14 @@ ios-proto:
 REF ?= origin/main
 proto-compat:
 	scripts/proto-compat.sh "$(REF)"
+
+# Geheimnis-Scan über die ganze Historie (gitleaks, gepinnt, geschwärzt).
+secret-scan:
+	scripts/secret-scan.sh
+
+# Commit-Haken einschalten: blockiert Commits mit Geheimnissen (einmal je Klon).
+hooks:
+	git config core.hooksPath .githooks
 
 build:
 	go build -o bin/kube-pulse-agent ./cmd/agent
