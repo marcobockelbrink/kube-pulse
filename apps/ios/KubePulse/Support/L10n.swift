@@ -22,9 +22,13 @@ enum L10n {
     return b
   }
 
-  /// „vor 5 s“, „vor 3 min“ …
+  /// Jünger als das gilt als „gerade eben“ (wie Android).
+  static let justNowSeconds = 5
+
+  /// „gerade eben“, „vor 5 s“, „vor 3 min“ …
   static func age(since date: Date, now: Date, language: String? = nil) -> String {
     let s = max(0, Int(now.timeIntervalSince(date)))
+    if s < justNowSeconds { return string("age.justNow", language: language) }
     if s < 60 { return format("age.seconds %lld", s, language: language) }
     if s < 3600 { return format("age.minutes %lld", s / 60, language: language) }
     if s < 86_400 { return format("age.hours %lld", s / 3600, language: language) }
@@ -70,6 +74,7 @@ enum UserMessage {
       case .unauthenticated: return L10n.string("error.enrollRejected")
       default: return L10n.string("error.agentUnreachable")
       }
+    case AgentConnectionError.appTooOld: return L10n.string("error.appTooOld")
     case is AgentConnectionError: return L10n.string("error.agentUnreachable")
     case is URLError: return L10n.string("error.network")
     default: return L10n.string("error.unknown")

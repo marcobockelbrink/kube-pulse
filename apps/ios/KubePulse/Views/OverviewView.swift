@@ -76,6 +76,9 @@ struct OverviewView: View {
         BigLight(light: light)
           .padding(.top, 12)
         headline(light: light, rows: rows, now: now)
+        if model.needsAppUpdate {
+          UpdateBanner()
+        }
         if rows.contains(where: { $0.needsRenewal(now: now) }) {
           RenewalBanner()
         }
@@ -316,6 +319,43 @@ struct CircleButton: View {
         .background(Theme.control, in: Circle())
     }
     .accessibilityLabel(Text(label))
+  }
+}
+
+/// Sammelhinweis: mindestens ein Cluster verlangt eine neuere App.
+struct UpdateBanner: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 12) {
+        Image(systemName: "arrow.down.app")
+          .font(.title3)
+        Text("update.banner")
+          .font(.subheadline.weight(.semibold))
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .foregroundStyle(Theme.warningText)
+      StoreButton()
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 14)
+    .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+  }
+}
+
+/// Öffnet Kube Puls im App Store (aus TestFlight installiert: in TestFlight).
+struct StoreButton: View {
+  @Environment(\.openURL) private var openURL
+
+  var body: some View {
+    Button {
+      Task { openURL(StoreLink.url(isTestFlight: await StoreLink.isTestFlight())) }
+    } label: {
+      Text("update.openStore")
+        .font(.headline)
+        .frame(maxWidth: .infinity, minHeight: 50)
+        .foregroundStyle(Theme.primaryButtonText)
+        .background(Theme.primaryButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
   }
 }
 

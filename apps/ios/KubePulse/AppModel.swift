@@ -352,6 +352,11 @@ final class AppModel: ObservableObject {
 
   func state(of id: UUID) -> ClusterState { states[id] ?? .noConnection }
 
+  /// Mindestens ein Cluster verlangt eine neuere App (Sammelhinweis in der Übersicht).
+  var needsAppUpdate: Bool {
+    clusters.contains { if case .updateRequired = state(of: $0.id) { true } else { false } }
+  }
+
   func summary(of id: UUID, now: Date) -> ClusterSummary { ClusterSummary(state: state(of: id), now: now) }
 
   /// Cluster, schlimmster zuerst (dann nach Name).
@@ -980,6 +985,8 @@ final class AppModel: ObservableObject {
       recordEvents([.notAuthorized], for: id)
     case .deviceExpired:
       break  // zeigt die Ansicht mit Erneuern-Hinweis; keine eigene Art im Verlauf
+    case .updateRequired, .agentTooOld:
+      break  // Hinweis in der Ansicht; keine eigene Art im Verlauf (wie Android)
     }
   }
 
@@ -1167,6 +1174,8 @@ struct ClusterSummary {
     case .loginRequired: return L10n.string("state.loginRequired", language: language)
     case .deviceExpired: return L10n.string("state.deviceExpired", language: language)
     case .notAuthorized: return L10n.string("state.notAuthorized", language: language)
+    case .updateRequired: return L10n.string("state.updateRequired", language: language)
+    case .agentTooOld: return L10n.string("state.agentTooOld", language: language)
     case .live(let p, _):
       if isStale { return L10n.string("state.stale", language: language) }
       switch light {
