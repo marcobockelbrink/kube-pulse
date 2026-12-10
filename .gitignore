@@ -19,3 +19,13 @@ hack/dev/keycloak/certs/
 
 # Ausroll-Ziel der Website (Server-Details nicht veröffentlichen)
 site/deploy.env
+
+# Schlüssel und Signier-Material beider Apps nie einchecken
+# (Android-Upload-Schlüssel, Apple-.p8/Profile, Firebase-Konfiguration)
+*.p12
+*.jks
+*.keystore
+*.p8
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist

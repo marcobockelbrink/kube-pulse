@@ -19,6 +19,26 @@ Für public repos sind Secret Scanning, Push Protection und CodeQL kostenlos.
 
 Hinweis: Secret-Scanning-Validity-Checks bleiben vorerst `disabled` (providerabhängig).
 
+### Geheimnis-Scan im Repo (beide Apps, Agent, Relay)
+
+Zusätzlich zu GitHubs Secret Scanning, gleich für alle Teile des Repos:
+
+- **Commit-Haken:** `.githooks/pre-commit` blockiert Commits mit Geheimnissen (gitleaks über die
+  vorgemerkten Änderungen, Ausgabe geschwärzt). Einmal je Klon einschalten: `make hooks`
+  (`git config core.hooksPath .githooks`). Braucht `gitleaks` im PATH (`brew install gitleaks`)
+  oder die gepinnte Fassung aus `scripts/install-gitleaks.sh`.
+- **CI:** Job `secret-scan` prüft bei jedem PR und Push die ganze Historie
+  (`scripts/secret-scan.sh`, lokal `make secret-scan`). gitleaks ist mit Version und SHA-256 der
+  Release-Archive gepinnt (`scripts/install-gitleaks.sh`).
+- **Bekannte Testdaten** (Hex-Testvektoren, absichtlich kaputte Schlüssel in Tests) stehen per
+  Fingerabdruck in `.gitleaksignore`. Neue Einträge nur nach Prüfung, dass es kein echtes
+  Geheimnis ist.
+- **`.gitignore`** schließt Signier- und Zugangsdateien beider Apps aus: `*.p12`, `*.jks`,
+  `*.keystore` (Android-Upload-Schlüssel), `*.p8`, `*.mobileprovision` (Apple),
+  `google-services.json`, `GoogleService-Info.plist` (Firebase).
+- Tests dazu: `scripts/tests/secret_scan_test.sh` (Haken blockiert und schwärzt, Ignore-Regeln,
+  Historien-Scan).
+
 ## 2. Dependabot
 
 `.github/dependabot.yml`: `gomod` (max. 10 offene PRs) und `github-actions`, je wöchentlich.

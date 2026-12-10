@@ -1,0 +1,16 @@
+# Known gitleaks false positives, by fingerprint (commit:file:rule:line).
+# All are test fixtures: dummy keys in tests and hex test vectors in testdata/push.
+# Add an entry only after checking that the finding is not a real secret.
+68f5e49d007ffcf2834b0f2f07e296d8462653f9:internal/relay/apns/apns_test.go:generic-api-key:25
+68f5e49d007ffcf2834b0f2f07e296d8462653f9:internal/relay/pushapi/e2e_test.go:generic-api-key:111
+68f5e49d007ffcf2834b0f2f07e296d8462653f9:internal/relay/pushapi/handler_test.go:generic-api-key:32
+68f5e49d007ffcf2834b0f2f07e296d8462653f9:testdata/push/vectors.json:generic-api-key:3
+68f5e49d007ffcf2834b0f2f07e296d8462653f9:testdata/push/vectors.json:generic-api-key:4
+68f5e49d007ffcf2834b0f2f07e296d8462653f9:testdata/push/vectors.json:generic-api-key:5
+6e8930d77b750afe2e50e6facb0aa79fbb7d9449:internal/relay/pushapi/e2e_test.go:generic-api-key:111
+8ba1a378058f4bfcc6f9453c51b649904ee47b0e:internal/relay/apns/apns_test.go:generic-api-key:25
+97221fb20fc8fc93adab5ec254c79e5bf0b0a5f1:testdata/push/vectors.json:generic-api-key:3
+97221fb20fc8fc93adab5ec254c79e5bf0b0a5f1:testdata/push/vectors.json:generic-api-key:4
+97221fb20fc8fc93adab5ec254c79e5bf0b0a5f1:testdata/push/vectors.json:generic-api-key:5
+a2eb63e882eed5f3a479afba0d8e1c545060b082:internal/relay/pushapi/handler_test.go:generic-api-key:32
+caa15a7d017eb85c8af4d226154fc3f129b9864e:internal/relay/fcm/fcm_test.go:private-key:391
