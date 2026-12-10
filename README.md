@@ -128,7 +128,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 ### Status
 
 Meilensteine M0 bis M8 sind umgesetzt: Agent, Puls, Protobuf-API, i18n, HA ohne Leader,
-gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v0.3.0. Die iOS-App läuft und wird
+gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v0.4.0. Die iOS-App läuft und wird
 für den App Store vorbereitet; bis dahin Installation per Xcode. Mehr zur App auf der
 Webseite [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net).
 Liste aller Meilensteine: [docs/milestones.md](docs/milestones.md).
@@ -261,7 +261,7 @@ Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-gr
 ### Status
 
 Milestones M0 to M8 are implemented: agent, pulse, Protobuf API, i18n, HA without a leader,
-gRPC security and device enrollment. Current version: v0.3.0. The iOS app works and is being
+gRPC security and device enrollment. Current version: v0.4.0. The iOS app works and is being
 prepared for the App Store; until then it is installed via Xcode. More about the app on the
 website [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/).
 Full milestone list: [docs/milestones.md](docs/milestones.md).
