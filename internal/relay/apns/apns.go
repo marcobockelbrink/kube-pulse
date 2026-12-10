@@ -21,21 +21,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 )
 
+// Errors are the platform-neutral ones from package deliver, so the
+// notifier handles APNs and FCM alike.
 var (
-	// ErrBadToken: the device token is invalid or no longer registered
-	// (400 BadDeviceToken / DeviceTokenNotForTopic, 410, or not hex).
-	ErrBadToken = errors.New("apns: bad device token")
-	// ErrRejected: Apple or this client refused the request permanently
-	// (other 4xx, unsupported platform).
-	ErrRejected = errors.New("apns: rejected")
-	// ErrUnavailable: transient failure (5xx, 429, network, provider token).
-	ErrUnavailable = errors.New("apns: unavailable")
-	// ErrConfig: the relay's APNs setup is wrong (topic, certificate, any
-	// other 403). It wraps ErrUnavailable, so the alert is retried instead
-	// of being consumed; the operator has to fix the configuration.
-	ErrConfig = fmt.Errorf("%w: configuration", ErrUnavailable)
+	ErrBadToken    = deliver.ErrBadToken
+	ErrRejected    = deliver.ErrRejected
+	ErrUnavailable = deliver.ErrUnavailable
+	ErrConfig      = deliver.ErrConfig
 )
 
 // configReasons are 400 reasons caused by the relay's setup, not by the message.
@@ -50,11 +46,6 @@ const (
 	maxTokenLen    = 200
 	maxBody        = 4096
 )
-
-// Sender sends one push payload to one device.
-type Sender interface {
-	Send(ctx context.Context, platform, token string, payload []byte, collapseID string) error
-}
 
 // Config configures a Client.
 type Config struct {
@@ -166,16 +157,18 @@ func isHex(s string) bool {
 	return true
 }
 
-// Send delivers payload to a device. Only platform "ios" is supported; any
-// other value returns ErrRejected. A non-hex token returns ErrBadToken
-// without any request. Errors never contain the device token or the JWT.
-func (c *Client) Send(ctx context.Context, platform, token string, payload []byte, collapseID string) error {
+// Send delivers m to a device as an alert payload, collapsed per cluster.
+// Only platform "ios" is supported; any other value returns ErrRejected. A
+// non-hex token returns ErrBadToken without any request. Errors never
+// contain the device token or the JWT.
+func (c *Client) Send(ctx context.Context, platform, token string, m deliver.Message) error {
 	if platform != "ios" {
 		return fmt.Errorf("%w: unsupported platform", ErrRejected)
 	}
 	if !isHex(token) {
 		return fmt.Errorf("%w: token is not hex", ErrBadToken)
 	}
+	payload, collapseID := Payload(m.ClusterID, m.Status, m.Details), m.ClusterID
 	jwt, err := c.providerToken()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -249,3 +242,5 @@ func Payload(clusterID, status, details string) []byte {
 	b, _ := json.Marshal(p)
 	return b
 }
+
+var _ deliver.Sender = (*Client)(nil)

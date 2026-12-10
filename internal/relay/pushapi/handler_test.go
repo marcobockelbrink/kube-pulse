@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
-	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
@@ -57,7 +57,7 @@ type env struct {
 	ctx   context.Context
 	st    *store.Store
 	clock *clock
-	fake  *apns.Fake
+	fake  *deliver.Fake
 	n     *notify.Notifier
 	h     *Handler
 	logs  *syncBuf
@@ -73,7 +73,7 @@ func newEnv(t *testing.T) *env {
 	c := &clock{t: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
 	logs := &syncBuf{}
 	log := slog.New(slog.NewTextHandler(logs, nil))
-	fake := &apns.Fake{}
+	fake := &deliver.Fake{}
 	n := notify.New(notify.Config{Store: st, Sender: fake, Now: c.Now, Log: log})
 	h := &Handler{
 		Store: st, Notifier: n, Now: c.Now, Log: log,
@@ -288,7 +288,7 @@ func TestSubscribeValidation(t *testing.T) {
 		return e.do(req{method: "PUT", path: subPath(cid, device), body: body, key: k.Subscribe[:]})
 	}
 	for name, body := range map[string]string{
-		"platform":   `{"platform":"android","token":"` + token + `","environment":"production"}`,
+		"platform":   `{"platform":"windows","token":"` + token + `","environment":"production"}`,
 		"short":      `{"platform":"ios","token":"abcd","environment":"production"}`,
 		"long":       `{"platform":"ios","token":"` + strings.Repeat("a", 202) + `","environment":"production"}`,
 		"nothex":     `{"platform":"ios","token":"` + strings.Repeat("z", 64) + `","environment":"production"}`,
@@ -350,7 +350,7 @@ func TestStatusFirstContactWithKeys(t *testing.T) {
 	// Meldung erreicht den Notifier: Gerät anmelden, auswerten → Push rot.
 	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
 	e.n.Tick(e.ctx)
-	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].Token != token || !strings.Contains(string(calls[0].Payload), `"st":"red"`) {
+	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].Token != token || calls[0].Message.Status != "red" {
 		t.Fatalf("calls %+v", calls)
 	}
 	// Unterschrift mit falschem Schlüssel beim Erstkontakt
@@ -503,7 +503,7 @@ func TestWakeAfterSubscribe(t *testing.T) {
 	}
 	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
 	e.n.Tick(e.ctx) // keine neue Meldung – nur das Wecken der Anmeldung
-	if calls := e.fake.Calls(); len(calls) != 1 || !strings.Contains(string(calls[0].Payload), `"st":"red"`) {
+	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].Message.Status != "red" {
 		t.Fatalf("calls %+v", calls)
 	}
 }
@@ -786,4 +786,72 @@ func TestReplaysDoNotConsumeSubscriptionQuota(t *testing.T) {
 	}
 	e.clock.Add(time.Second)
 	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
+}
+
+// androidToken hat die Form eines FCM-Registrierungstokens.
+var androidToken = "dKq3:APA91b" + strings.Repeat("Ab0_-", 30)
+
+func androidBody(t *testing.T, tok string) []byte {
+	return mustJSON(t, pushproto.Subscription{Platform: "android", Token: tok, Environment: "production", Red: true})
+}
+
+func bothPlatforms(p string) bool { return p == "ios" || p == "android" }
+
+func TestSubscribeAndroidAccepted(t *testing.T) {
+	e := newEnv(t)
+	e.h.Platforms = bothPlatforms
+	k, cid := e.register(1, "")
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: androidBody(t, androidToken), key: k.Subscribe[:]}))
+	l, err := e.st.ListSubscriptions(e.ctx, cid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l) != 1 || l[0].Platform != "android" || l[0].Token != androidToken || !l[0].Red {
+		t.Fatalf("subscriptions = %+v", l)
+	}
+}
+
+func TestSubscribeAndroidBadTokenRejected(t *testing.T) {
+	e := newEnv(t)
+	e.h.Platforms = bothPlatforms
+	k, cid := e.register(1, "")
+	for name, tok := range map[string]string{
+		"slash":     androidToken + "/x",
+		"space":     androidToken + " x",
+		"umlaut":    androidToken + "ä",
+		"short":     strings.Repeat("a", 99),
+		"long":      strings.Repeat("a", 1025),
+		"ios token": token,
+	} {
+		e.clock.Add(time.Second)
+		w := e.do(req{method: "PUT", path: subPath(cid, device), body: androidBody(t, tok), key: k.Subscribe[:]})
+		if w.Code != 400 {
+			t.Errorf("%s: code=%d %s", name, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestSubscribeIOSWithAndroidTokenRejected(t *testing.T) {
+	e := newEnv(t)
+	e.h.Platforms = bothPlatforms
+	k, cid := e.register(1, "")
+	body := mustJSON(t, pushproto.Subscription{Platform: "ios", Token: androidToken, Environment: "production", Red: true})
+	wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: body, key: k.Subscribe[:]}), 400, "invalid_field")
+}
+
+func TestSubscribeAndroidWithoutFCMUnavailable(t *testing.T) {
+	e := newEnv(t) // Platforms nil: nur APNs eingerichtet
+	k, cid := e.register(1, "")
+	wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: androidBody(t, androidToken), key: k.Subscribe[:]}), 503, "push_unavailable")
+	e.clock.Add(time.Second)
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
+}
+
+func TestSubscribeIOSWithoutAPNsUnavailable(t *testing.T) {
+	e := newEnv(t)
+	e.h.Platforms = func(p string) bool { return p == "android" }
+	k, cid := e.register(1, "")
+	wantErr(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}), 503, "push_unavailable")
+	e.clock.Add(time.Second)
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: androidBody(t, androidToken), key: k.Subscribe[:]}))
 }

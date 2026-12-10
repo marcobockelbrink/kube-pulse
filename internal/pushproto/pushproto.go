@@ -236,8 +236,8 @@ type ReportKeys struct {
 
 // Subscription ist der Body von PUT /v1/subscriptions/{cluster_id}/{device_id}.
 type Subscription struct {
-	Platform    string `json:"platform"`    // "ios"
-	Token       string `json:"token"`       // Hex, 64–200 Zeichen
+	Platform    string `json:"platform"`    // "ios" oder "android"
+	Token       string `json:"token"`       // ios: Hex, 64–200; android: FCM-Token, 100–1024 aus [A-Za-z0-9_:-]
 	Environment string `json:"environment"` // nur "production"
 	Red         bool   `json:"red"`
 	Yellow      bool   `json:"yellow"`

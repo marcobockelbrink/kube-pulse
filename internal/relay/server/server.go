@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/feedback"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/httpx"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
@@ -42,12 +42,14 @@ type Config struct {
 	DataDir        string
 	TrustedProxies []netip.Prefix
 	Log            *slog.Logger
-	// Sender verschickt Pushes; nil schaltet Push ab (503 push_unavailable).
-	Sender apns.Sender
+	// Senders verschickt Pushes je Plattform ("ios" = APNs, "android" = FCM).
+	// Leer schaltet Push ab (503 push_unavailable); fehlt nur eine
+	// Plattform, nimmt der Relay deren Anmeldungen mit 503 nicht an.
+	Senders deliver.Router
 }
 
 // New öffnet die Daten unter cfg.DataDir (muss existieren und beschreibbar
-// sein), startet den Aufräumlauf und – mit cfg.Sender – den Notifier und
+// sein), startet den Aufräumlauf und – mit cfg.Senders – den Notifier und
 // liefert den Server. closeFn beendet beide und schließt die Datenbank.
 func New(cfg Config) (*http.Server, func(), error) {
 	fi, err := os.Stat(cfg.DataDir)
@@ -81,8 +83,8 @@ func New(cfg Config) (*http.Server, func(), error) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/v1/feedback", fb)
-	if cfg.Sender != nil {
-		n := notify.New(notify.Config{Store: st, Sender: cfg.Sender, Now: now, Log: cfg.Log})
+	if len(cfg.Senders) > 0 {
+		n := notify.New(notify.Config{Store: st, Sender: cfg.Senders, Now: now, Log: cfg.Log})
 		(&pushapi.Handler{
 			Store:       st,
 			Notifier:    n,
@@ -92,6 +94,7 @@ func New(cfg Config) (*http.Server, func(), error) {
 			NewPerIP:    ratelimit.NewDaily(newClustersPerIP, maxKeys, now),
 			MaxClusters: maxClusters,
 			MaxDevices:  maxDevices,
+			Platforms:   cfg.Senders.Has,
 		}).Register(mux)
 		wg.Add(1)
 		go func() {
@@ -99,7 +102,7 @@ func New(cfg Config) (*http.Server, func(), error) {
 			n.Run(ctx)
 		}()
 	} else {
-		cfg.Log.Info("push disabled: APNs not configured")
+		cfg.Log.Info("push disabled: neither APNs nor FCM configured")
 		pushapi.Unavailable(mux)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
