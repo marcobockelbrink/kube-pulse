@@ -57,6 +57,7 @@ android {
         versionCode = kpVersionCode.get()
         versionName = kpVersionName.get()
         buildConfigField("boolean", "PUSH_ENABLED", (googleServicesFile != null).toString())
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -138,6 +139,13 @@ dependencies {
     implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
+
+    // Instrumentierte Tests (Emulator): Keystore, TLS 1.3 mit Client-Zertifikat, gRPC
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.okhttp.mockwebserver)
+    androidTestImplementation(libs.okhttp.tls)
 }
 
 // Erlaubte Berechtigungen im zusammengeführten Manifest (Debug und Release). Alles andere,
