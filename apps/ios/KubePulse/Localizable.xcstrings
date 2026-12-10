@@ -671,6 +671,23 @@
         }
       }
     },
+    "age.justNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gerade eben"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "just now"
+          }
+        }
+      }
+    },
     "age.minutes %lld": {
       "extractionState": "manual",
       "localizations": {
