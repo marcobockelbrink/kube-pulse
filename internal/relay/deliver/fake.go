@@ -1,4 +1,4 @@
-package apns
+package deliver
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 
 // Call is one recorded Fake.Send invocation.
 type Call struct {
-	Platform, Token, CollapseID string
-	Payload                     []byte
+	Platform, Token string
+	Message         Message
 }
 
 // Fake is a Sender for tests: it records calls and can fail per token.
@@ -29,10 +29,10 @@ func (f *Fake) FailToken(token string, err error) {
 }
 
 // Send records the call and returns the configured error, if any.
-func (f *Fake) Send(_ context.Context, platform, token string, payload []byte, collapseID string) error {
+func (f *Fake) Send(_ context.Context, platform, token string, m Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, Call{platform, token, collapseID, append([]byte(nil), payload...)})
+	f.calls = append(f.calls, Call{platform, token, m})
 	return f.errs[token]
 }
 
@@ -43,7 +43,4 @@ func (f *Fake) Calls() []Call {
 	return append([]Call(nil), f.calls...)
 }
 
-var (
-	_ Sender = (*Fake)(nil)
-	_ Sender = (*Client)(nil)
-)
+var _ Sender = (*Fake)(nil)

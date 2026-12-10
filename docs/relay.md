@@ -5,7 +5,8 @@
 ## Deutsch
 
 Der Relay ist ein kleiner, optionaler Go-Dienst außerhalb der Cluster. Er nimmt
-**Feedback** aus der App an und reicht **Push-Benachrichtigungen** über Apple (APNs) weiter
+**Feedback** aus der App an und reicht **Push-Benachrichtigungen** über Apple (APNs) und
+Google (Firebase Cloud Messaging, FCM) weiter
 (Entwurf: [Spec](superpowers/specs/2026-12-09-push-feedback-design.md)).
 
 Für Überwachung, Anmeldung und Verlauf ist er nie nötig. Die App spricht ihn nur an, wenn
@@ -90,7 +91,7 @@ Clusternamen und kann die Details nicht lesen.
 | `413 too_large` | Body über 4 KB |
 | `429 rate_limited` | Grenze erreicht (siehe unten) |
 | `500 internal` | Fehler im Relay (etwa Datenbank); der Agent versucht es später erneut |
-| `503 push_unavailable` | APNs nicht eingerichtet oder 100 000 Cluster erreicht |
+| `503 push_unavailable` | kein Push-Dienst eingerichtet, für Anmeldungen: der Dienst dieser Plattform (APNs für `ios`, FCM für `android`) fehlt, oder 100 000 Cluster erreicht |
 | `503 busy` | gleiche Anfrage läuft noch, oder Quote gemerkter Anfragen voll; nach `Retry-After` erneut |
 
 | Grenze | Wert |
@@ -118,8 +119,9 @@ nicht verbrauchen.
   stehen nur im Debug-Log; im Info-Log erscheint höchstens einmal je Minute eine Sammelzeile je
   Fehlercode („push rejected“, `code`, `count`). Wer zusätzlich drosseln will, kann am
   Reverse-Proxy (z. B. Caddy) eine Rate-Grenze ergänzen.
-- **APNs-Einrichtungsfehler** (`BadTopic`, `TopicDisallowed`, `MissingTopic`, Zertifikat,
-  sonstige `403`) verbrauchen keinen Alarm: Der Relay versucht es weiter und loggt höchstens
+- **Einrichtungsfehler** bei APNs (`BadTopic`, `TopicDisallowed`, `MissingTopic`, Zertifikat,
+  sonstige `403`) und FCM (`403` ohne `SENDER_ID_MISMATCH`, Ablehnung am Token-Endpunkt)
+  verbrauchen keinen Alarm: Der Relay versucht es weiter und loggt höchstens
   einmal je Minute eine Error-Zeile, ohne Token.
 
 - Gespeichert je Cluster: `cluster_id`, `report_key`, `subscribe_key`, Zeit der letzten
@@ -181,12 +183,22 @@ cosign verify ghcr.io/marcobockelbrink/kube-pulse-relay:<version> \
 | – | `RELAY_APNS_KEY_ID` | Key ID des Schlüssels (Apple Developer) |
 | – | `RELAY_APNS_TEAM_ID` | Team ID (Apple Developer) |
 | – | `RELAY_APNS_TOPIC` | Bundle-ID der App, `io.github.marcobockelbrink.kubepulse` |
+| – | `RELAY_FCM_CREDENTIALS_FILE` | Pfad zum JSON-Schlüssel des Google-Dienstkontos (Android-Push) im Container |
 
-**Push einschalten:** Alle vier `RELAY_APNS_*` setzen. Fehlen alle, läuft der Relay ohne Push
-(eine Info-Zeile „push disabled: APNs not configured“ beim Start; die Push-Endpunkte antworten
+**Push einschalten:** Für iPhones alle vier `RELAY_APNS_*` setzen, für Android
+`RELAY_FCM_CREDENTIALS_FILE`; jedes für sich oder beides. Fehlt beides, läuft der Relay ohne Push
+(eine Info-Zeile „push disabled: neither APNs nor FCM configured“ beim Start; die Push-Endpunkte antworten
 `503 push_unavailable`, Feedback läuft weiter). Sind nur einige gesetzt, startet der Relay
 nicht und nennt die fehlenden Variablen. Der Relay spricht nur mit der Production-Umgebung
 von APNs (`api.push.apple.com`); Builds aus Xcode (Sandbox-Token) werden nicht unterstützt.
+Fehlt nur eine Plattform, lehnt der Relay deren Anmeldungen mit `503 push_unavailable` ab.
+
+**FCM:** Der Relay schickt reine Datennachrichten (`cid`, `st`, ggf. das verschlüsselte `d`);
+den sichtbaren Text baut das Telefon. Google sieht damit dasselbe wie Apple. Das Dienstkonto
+bekommt im Firebase-Projekt **nur** die Rolle „Firebase Cloud Messaging API Admin“ – nicht den
+Admin-SDK-Schlüssel aus den Firebase-Einstellungen, der das ganze Projekt ändern darf. Die
+JSON-Datei wird wie der `.p8`-Schlüssel behandelt (siehe unten); bei Verlust den Schlüssel in
+der Google Cloud Console löschen und neu erzeugen.
 
 **Der `.p8`-Schlüssel** gehört in eine Datei, die nur der Container-Benutzer (UID 65532)
 lesen kann (`0400`), und wird schreibgeschützt in den Container eingehängt (Compose-`secrets`
@@ -223,7 +235,8 @@ der jeweilige Betreiber.
 ## English
 
 The relay is a small, optional Go service outside the clusters. It accepts **feedback** from
-the app and forwards **push notifications** through Apple (APNs)
+the app and forwards **push notifications** through Apple (APNs) and Google (Firebase Cloud
+Messaging, FCM)
 ([spec](superpowers/specs/2026-12-09-push-feedback-design.md), German).
 
 It is never needed for monitoring, sign-in or history. The app only talks to it when someone
@@ -308,7 +321,7 @@ cannot read the details.
 | `413 too_large` | body over 4 KB |
 | `429 rate_limited` | limit reached (see below) |
 | `500 internal` | relay error (e.g. database); the agent retries later |
-| `503 push_unavailable` | APNs not configured or 100,000 clusters reached |
+| `503 push_unavailable` | no push provider configured; for subscriptions: the provider of that platform (APNs for `ios`, FCM for `android`) is missing; or 100,000 clusters reached |
 | `503 busy` | same request still running, or quota of remembered requests full; retry after `Retry-After` |
 
 | Limit | Value |
@@ -334,8 +347,9 @@ Limits only count after a valid signature, so strangers cannot use up a cluster'
   debug log; the info log gets at most one summary line per error code per minute ("push
   rejected", `code`, `count`). Operators who want extra throttling can add a rate limit at the
   reverse proxy (e.g. Caddy).
-- **APNs configuration errors** (`BadTopic`, `TopicDisallowed`, `MissingTopic`, certificate,
-  any other `403`) do not consume an alert: the relay keeps retrying and logs an error line at
+- **Configuration errors** at APNs (`BadTopic`, `TopicDisallowed`, `MissingTopic`, certificate,
+  any other `403`) and FCM (`403` other than `SENDER_ID_MISMATCH`, refusal at the token
+  endpoint) do not consume an alert: the relay keeps retrying and logs an error line at
   most once a minute, without the token.
 
 - Stored per cluster: `cluster_id`, `report_key`, `subscribe_key`, time of the last report.
@@ -391,12 +405,22 @@ signed with cosign like the agent image).
 | – | `RELAY_APNS_KEY_ID` | key ID of that key (Apple Developer) |
 | – | `RELAY_APNS_TEAM_ID` | team ID (Apple Developer) |
 | – | `RELAY_APNS_TOPIC` | the app's bundle ID, `io.github.marcobockelbrink.kubepulse` |
+| – | `RELAY_FCM_CREDENTIALS_FILE` | path of the Google service-account JSON key (Android push) inside the container |
 
-**Enabling push:** set all four `RELAY_APNS_*`. With none set the relay runs without push (one
-info line "push disabled: APNs not configured" at start; the push endpoints answer
+**Enabling push:** for iPhones set all four `RELAY_APNS_*`, for Android set
+`RELAY_FCM_CREDENTIALS_FILE`; either or both. With neither the relay runs without push (one
+info line "push disabled: neither APNs nor FCM configured" at start; the push endpoints answer
 `503 push_unavailable`, feedback keeps working). With only some set the relay refuses to start
 and names the missing variables. The relay only talks to the APNs production environment
-(`api.push.apple.com`); builds run from Xcode (sandbox tokens) are not supported.
+(`api.push.apple.com`); builds run from Xcode (sandbox tokens) are not supported. With only
+one platform configured, subscriptions for the other get `503 push_unavailable`.
+
+**FCM:** the relay sends data-only messages (`cid`, `st`, the encrypted `d` if requested); the
+phone builds the visible text, so Google sees the same as Apple. Give the service account
+**only** the role "Firebase Cloud Messaging API Admin" in the Firebase project – not the Admin
+SDK key from the Firebase settings, which may change the whole project. Treat the JSON file like
+the `.p8` key (see below); if it leaks, delete the key in the Google Cloud Console and create a
+new one.
 
 **The `.p8` key** belongs in a file readable only by the container user (UID 65532, mode
 `0400`), mounted read-only into the container (Compose `secrets` or a `:ro` volume) – never in

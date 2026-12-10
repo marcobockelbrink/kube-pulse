@@ -30,6 +30,7 @@ import (
 
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/clientip"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/fcm"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/httpx"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
@@ -75,6 +76,9 @@ type Handler struct {
 	NewPerIP    *ratelimit.Daily
 	MaxClusters int
 	MaxDevices  int
+	// Platforms meldet, für welche Plattform ein Zustelldienst eingerichtet
+	// ist ("ios" = APNs, "android" = FCM). nil heißt: nur "ios".
+	Platforms func(platform string) bool
 	// MaxReplayEntries begrenzt die Tabelle gesehener Unterschriften (0 = Standard).
 	MaxReplayEntries int
 	// MaxReplayPerCluster ist die Quote eines Clusters darin (0 = Standard).
@@ -261,10 +265,10 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !jsonContent(r) || !decodeStrict(body, &s):
 		aerr = &errField
-	case s.Platform != "ios":
+	case !validToken(s.Platform, s.Token):
 		aerr = &errField
-	case len(s.Token) < minToken || len(s.Token) > maxToken || !hexString(s.Token):
-		aerr = &errField
+	case !h.platformReady(s.Platform):
+		aerr = &errUnavailable
 	case s.Environment != "production":
 		aerr = &errEnvironment
 	}
@@ -293,6 +297,25 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	done = true
 	h.Log.Info("push: subscription stored", "cluster", short(cluster))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// validToken prüft das Token nach Plattform: APNs Hex (64–200), FCM
+// Registrierungstoken ([A-Za-z0-9_:-], 100–1024). Unbekannte Plattform: false.
+func validToken(platform, token string) bool {
+	switch platform {
+	case "ios":
+		return len(token) >= minToken && len(token) <= maxToken && hexString(token)
+	case "android":
+		return fcm.ValidToken(token)
+	}
+	return false
+}
+
+func (h *Handler) platformReady(platform string) bool {
+	if h.Platforms == nil {
+		return platform == "ios"
+	}
+	return h.Platforms(platform)
 }
 
 func hexString(s string) bool {

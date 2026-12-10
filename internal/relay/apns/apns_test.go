@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 )
 
 const goodToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -81,12 +84,10 @@ func TestSendHeaders(t *testing.T) {
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
 		got = r.Header.Clone()
 		gotPath, gotMethod, gotProto = r.URL.Path, r.Method, r.Proto
-		gotBody = make([]byte, 100)
-		n, _ := r.Body.Read(gotBody)
-		gotBody = gotBody[:n]
+		gotBody, _ = io.ReadAll(r.Body)
 		w.WriteHeader(200)
 	})
-	if err := f.client.Send(context.Background(), "ios", goodToken, []byte(`{"a":1}`), "cluster1"); err != nil {
+	if err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "cluster1", Status: "red"}); err != nil {
 		t.Fatal(err)
 	}
 	if gotMethod != "POST" || gotPath != "/3/device/"+goodToken {
@@ -107,7 +108,7 @@ func TestSendHeaders(t *testing.T) {
 	if !strings.HasPrefix(got.Get("Authorization"), "bearer ") || strings.Count(got.Get("Authorization"), ".") != 2 {
 		t.Errorf("authorization %q", got.Get("Authorization"))
 	}
-	if string(gotBody) != `{"a":1}` {
+	if string(gotBody) != string(Payload("cluster1", "red", "")) {
 		t.Errorf("body %q", gotBody)
 	}
 }
@@ -117,7 +118,7 @@ func TestSendOmitsEmptyCollapseID(t *testing.T) {
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
 		_, has = r.Header["Apns-Collapse-Id"]
 	})
-	if err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), ""); err != nil {
+	if err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{}); err != nil {
 		t.Fatal(err)
 	}
 	if has {
@@ -128,7 +129,7 @@ func TestSendOmitsEmptyCollapseID(t *testing.T) {
 func TestJWTVerifiesWithPublicKey(t *testing.T) {
 	var auth string
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) { auth = r.Header.Get("Authorization") })
-	if err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c"); err != nil {
+	if err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"}); err != nil {
 		t.Fatal(err)
 	}
 	parts := strings.Split(strings.TrimPrefix(auth, "bearer "), ".")
@@ -179,7 +180,7 @@ func TestJWTReusedThenRenewedAfter50Min(t *testing.T) {
 		mu.Unlock()
 	})
 	send := func() {
-		if err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c"); err != nil {
+		if err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -218,7 +219,7 @@ func TestBadTokenMapsToErrBadToken(t *testing.T) {
 				_, _ = w.Write([]byte(`{"reason":"` + c.reason + `"}`))
 			}
 		})
-		err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c")
+		err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"})
 		if !errors.Is(err, c.want) {
 			t.Errorf("%d %s: got %v, want %v", c.status, c.reason, err, c.want)
 		}
@@ -244,12 +245,12 @@ func TestExpiredProviderTokenDropsCachedJWT(t *testing.T) {
 			_, _ = w.Write([]byte(`{"reason":"ExpiredProviderToken"}`))
 		}
 	})
-	err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c")
+	err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"})
 	if !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("got %v", err)
 	}
 	f.advance(time.Second) // new iat -> different JWT
-	if err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c"); err != nil {
+	if err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"}); err != nil {
 		t.Fatal(err)
 	}
 	if auths[0] == auths[1] {
@@ -261,7 +262,7 @@ func TestNetworkErrorIsUnavailable(t *testing.T) {
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) {})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := f.client.Send(ctx, "ios", goodToken, []byte("{}"), "c"); !errors.Is(err, ErrUnavailable) {
+	if err := f.client.Send(ctx, "ios", goodToken, deliver.Message{ClusterID: "c"}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -270,11 +271,11 @@ func TestSendRejectsInvalidInputWithoutRequest(t *testing.T) {
 	var hits int
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) { hits++ })
 	for _, tok := range []string{"../x", "zz", "", "abc/def", goodToken + "?x=1"} {
-		if err := f.client.Send(context.Background(), "ios", tok, []byte("{}"), "c"); !errors.Is(err, ErrBadToken) {
+		if err := f.client.Send(context.Background(), "ios", tok, deliver.Message{ClusterID: "c"}); !errors.Is(err, ErrBadToken) {
 			t.Errorf("token %q: got %v, want ErrBadToken", tok, err)
 		}
 	}
-	if err := f.client.Send(context.Background(), "android", goodToken, []byte("{}"), "c"); !errors.Is(err, ErrRejected) {
+	if err := f.client.Send(context.Background(), "android", goodToken, deliver.Message{ClusterID: "c"}); !errors.Is(err, ErrRejected) {
 		t.Errorf("platform: got %v", err)
 	}
 	if hits != 0 {
@@ -351,21 +352,6 @@ func TestNewRequiresFields(t *testing.T) {
 	}
 }
 
-func TestFake(t *testing.T) {
-	f := &Fake{}
-	f.FailToken(goodToken, ErrBadToken)
-	if err := f.Send(context.Background(), "ios", goodToken, []byte("p"), "c"); !errors.Is(err, ErrBadToken) {
-		t.Errorf("got %v", err)
-	}
-	if err := f.Send(context.Background(), "ios", "aa", []byte("q"), "d"); err != nil {
-		t.Fatal(err)
-	}
-	calls := f.Calls()
-	if len(calls) != 2 || calls[1].Token != "aa" || string(calls[1].Payload) != "q" || calls[1].CollapseID != "d" || calls[1].Platform != "ios" {
-		t.Errorf("calls %+v", calls)
-	}
-}
-
 // Verhalten: Fehler in der Einrichtung (Topic, Zertifikat, sonstige 403)
 // verbrauchen keinen Alarm: ErrConfig (ein ErrUnavailable, also erneuter
 // Versuch). Fehler der einzelnen Nachricht bleiben ErrRejected.
@@ -397,7 +383,7 @@ func TestConfigFailuresAreRetried(t *testing.T) {
 				_, _ = w.Write([]byte(`{"reason":"` + c.reason + `"}`))
 			}
 		})
-		err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c")
+		err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"})
 		if !errors.Is(err, c.want) || errors.Is(err, ErrConfig) != c.config {
 			t.Errorf("%d %s: got %v, want %v (config %v)", c.status, c.reason, err, c.want, c.config)
 		}
@@ -438,7 +424,7 @@ func TestConcurrentProviderToken403sRemintOnce(t *testing.T) {
 	}
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
-		go func() { errs <- f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c") }()
+		go func() { errs <- f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"}) }()
 	}
 	<-arrived
 	<-arrived
@@ -447,14 +433,14 @@ func TestConcurrentProviderToken403sRemintOnce(t *testing.T) {
 		t.Fatalf("first: %v", err)
 	}
 	f.advance(time.Second)
-	if err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c"); err != nil {
+	if err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"}); err != nil {
 		t.Fatal(err) // neuer JWT
 	}
 	release <- struct{}{} // zweites 403 mit dem alten JWT
 	if err := <-errs; !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("second: %v", err)
 	}
-	if err := f.client.Send(context.Background(), "ios", goodToken, []byte("{}"), "c"); err != nil {
+	if err := f.client.Send(context.Background(), "ios", goodToken, deliver.Message{ClusterID: "c"}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

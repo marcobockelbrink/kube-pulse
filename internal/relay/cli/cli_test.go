@@ -3,6 +3,11 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,4 +165,66 @@ func TestAPNsConfigWithBadKeyRefusesStart(t *testing.T) {
 	if !strings.HasPrefix(errb.String(), "kube-pulse-relay:") {
 		t.Fatalf("stderr %q", errb.String())
 	}
+}
+
+func clearPushEnv(t *testing.T) {
+	for _, k := range append([]string{"RELAY_FCM_CREDENTIALS_FILE"}, apnsVars...) {
+		t.Setenv(k, "")
+	}
+}
+
+func TestSendersFromEnvNone(t *testing.T) {
+	clearPushEnv(t)
+	r, err := sendersFromEnv()
+	if err != nil || r.Has("ios") || r.Has("android") {
+		t.Fatalf("router=%v err=%v, want empty", r, err)
+	}
+}
+
+func TestSendersFromEnvFCMOnly(t *testing.T) {
+	clearPushEnv(t)
+	t.Setenv("RELAY_FCM_CREDENTIALS_FILE", fcmCredentials(t))
+	r, err := sendersFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Has("android") || r.Has("ios") {
+		t.Fatalf("router=%v, want android only", r)
+	}
+}
+
+func TestBadFCMCredentialsRefuseStart(t *testing.T) {
+	clearPushEnv(t)
+	p := filepath.Join(t.TempDir(), "fcm.json")
+	_ = os.WriteFile(p, []byte(`{"type":"service_account","project_id":"kube-puls","private_key":"GEHEIM-SCHLUESSEL","client_email":"a@b","token_uri":"https://oauth2.googleapis.com/token"}`), 0o600)
+	t.Setenv("RELAY_FCM_CREDENTIALS_FILE", p)
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"serve", "--data", t.TempDir(), "--listen", "127.0.0.1:0"}, &out, &errb); rc != 1 {
+		t.Fatalf("rc=%d stderr=%s", rc, errb.String())
+	}
+	s := errb.String()
+	if !strings.HasPrefix(s, "kube-pulse-relay:") || strings.Contains(s, "GEHEIM") {
+		t.Fatalf("stderr %q", s)
+	}
+}
+
+// fcmCredentials schreibt eine gültige Dienstkonto-Datei mit frischem Schlüssel.
+func fcmCredentials(t *testing.T) string {
+	t.Helper()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(k)
+	b, _ := json.Marshal(map[string]string{
+		"type": "service_account", "project_id": "kube-puls",
+		"private_key":  string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+		"client_email": "kube-puls-relay@kube-puls.iam.gserviceaccount.com",
+		"token_uri":    "https://oauth2.googleapis.com/token",
+	})
+	p := filepath.Join(t.TempDir(), "fcm.json")
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
