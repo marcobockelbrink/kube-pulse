@@ -47,6 +47,24 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
+  secret-scan:
+    # Geheimnis-Scan über die ganze Historie (gitleaks, gepinnt, Ausgabe geschwärzt).
+    # Bekannte Testdaten stehen per Fingerabdruck in .gitleaksignore.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","kube-pulse"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: secret-scan tests
+        run: bash scripts/tests/secret_scan_test.sh
+
+      - name: secret scan (history)
+        run: scripts/secret-scan.sh
+
   proto-compat:
     # Bricht der Protobuf-Kontrakt (buf breaking, WIRE_JSON), muss die
     # Protokollstufe steigen. Siehe scripts/proto-compat.sh.
