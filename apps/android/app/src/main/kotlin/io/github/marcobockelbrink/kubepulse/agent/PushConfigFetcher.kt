@@ -1,0 +1,61 @@
+package io.github.marcobockelbrink.kubepulse.agent
+
+import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
+import io.grpc.Deadline
+import io.grpc.ManagedChannel
+import io.grpc.Status
+import kubepulse.v1.PulseOuterClass
+import kubepulse.v1.PulseServiceGrpcKt
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** Kann dieser Cluster Push? */
+sealed interface PushAvailability {
+    /** Schlüssel und Relay des Agenten (Prüfung der Werte beim Relay-Aufruf, `RelayClient`). */
+    data class Available(val config: PushClusterConfig) : PushAvailability
+
+    /** `FAILED_PRECONDITION`: Push ist am Agenten abgeschaltet. */
+    data object Disabled : PushAvailability
+
+    /** `UNIMPLEMENTED`: Agent älter als 0.5. */
+    data object AgentTooOld : PushAvailability
+}
+
+/**
+ * `GetPushConfig` über einen Kanal aus [channels] (mTLS wie der Puls), mit `authorization` und
+ * `kp-protocol`, Frist [timeout] nach [ticker]. Alle übrigen Fehler kommen als `PulseSourceException`
+ * (auch `AppTooOld` bei `FAILED_PRECONDITION` `app_too_old`).
+ */
+class PushConfigFetcher(
+    private val channels: () -> ManagedChannel,
+    private val ticker: Deadline.Ticker = ElapsedRealtime().ticker,
+    private val timeout: Duration = 15.seconds,
+) {
+    suspend fun fetch(accessToken: String): PushAvailability {
+        val headers = AgentCalls.headers(accessToken)
+        val channel = channels()
+        val cfg = try {
+            PulseServiceGrpcKt.PulseServiceCoroutineStub(channel)
+                .withDeadline(Deadline.after(timeout.inWholeNanoseconds, TimeUnit.NANOSECONDS, ticker))
+                .getPushConfig(PulseOuterClass.GetPushConfigRequest.getDefaultInstance(), headers)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (AgentCalls.appTooOld(e) == null) {
+                when (Status.fromThrowable(e).code) {
+                    Status.Code.FAILED_PRECONDITION -> return PushAvailability.Disabled
+                    Status.Code.UNIMPLEMENTED -> return PushAvailability.AgentTooOld
+                    else -> Unit
+                }
+            }
+            throw AgentCalls.toPulseSourceException(e)
+        } finally {
+            channel.shutdownNow()
+        }
+        return PushAvailability.Available(
+            PushClusterConfig(cfg.relayUrl, cfg.clusterId, cfg.subscribeKey.toByteArray(), cfg.detailKey.toByteArray()),
+        )
+    }
+}

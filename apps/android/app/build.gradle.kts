@@ -32,6 +32,12 @@ if (kpGoogleServicesEnv && !googleServicesJson.isFile) {
 }
 val googleServicesFile: File? = googleServicesJson.takeIf { it.isFile }
 
+// R8-Rauchtest: mit -Pkp.r8Smoke laufen die instrumentierten Tests gegen den minifizierten Release-Build
+// (Debug-Signatur, zusätzliche Regeln r8-smoke-rules.pro). Ohne die Eigenschaft ändert sich nichts.
+//   ./gradlew :app:connectedReleaseAndroidTest -Pkp.r8Smoke \
+//     -Pandroid.testInstrumentationRunnerArguments.class=io.github.marcobockelbrink.kubepulse.agent.R8SmokeTest
+val kpR8Smoke = providers.gradleProperty("kp.r8Smoke").isPresent
+
 if (googleServicesFile != null) {
     apply(plugin = libs.plugins.google.services.get().pluginId)
     // Das Plugin sucht nur in app/ und app/src/<variant>/ und setzt die Liste beim Anlegen
@@ -65,8 +71,13 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (kpR8Smoke) {
+                proguardFile("r8-smoke-rules.pro")
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
+    if (kpR8Smoke) testBuildType = "release"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -139,6 +150,9 @@ dependencies {
     implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
+    // nur Tests: In-Prozess-Agent (gRPC ohne Netz) und Test-PKI
+    testImplementation(libs.grpc.inprocess)
+    testImplementation(libs.okhttp.tls)
 
     // Instrumentierte Tests (Emulator): Keystore, TLS 1.3 mit Client-Zertifikat, gRPC
     androidTestImplementation(libs.junit)
