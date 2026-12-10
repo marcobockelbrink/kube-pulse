@@ -25,15 +25,19 @@ Zusätzlich zu GitHubs Secret Scanning, gleich für alle Teile des Repos:
 
 - **Commit-Haken:** `.githooks/pre-commit` blockiert Commits mit Geheimnissen (gitleaks über die
   vorgemerkten Änderungen, Ausgabe geschwärzt). Einmal je Klon einschalten: `make hooks`
-  (`git config core.hooksPath .githooks`). Braucht `gitleaks` im PATH (`brew install gitleaks`)
-  oder die gepinnte Fassung aus `scripts/install-gitleaks.sh`.
-- **CI:** Job `secret-scan` prüft bei jedem PR und Push die ganze Historie
-  (`scripts/secret-scan.sh`, lokal `make secret-scan`). gitleaks ist mit Version und SHA-256 der
+  (`git config core.hooksPath .githooks`). Der Haken nutzt die gepinnte Fassung
+  (`scripts/install-gitleaks.sh`, einmal nach `bin/tools` geladen), offline ersatzweise
+  `gitleaks` aus dem PATH. Ohne gitleaks blockiert er.
+- **CI:** Job `secret-scan` prüft bei jedem PR und Push die ganze Historie des Branches
+  (alle Vorgänger von `HEAD`; `scripts/secret-scan.sh`, lokal `make secret-scan`). Ein
+  Repository- oder Werkzeugfehler zählt als Fehler (Exit 2), nie als „sauber“. gitleaks ist mit Version und SHA-256 der
   Release-Archive gepinnt (`scripts/install-gitleaks.sh`).
-- **Bekannte Testdaten** (Hex-Testvektoren, absichtlich kaputte Schlüssel in Tests) stehen per
-  Fingerabdruck in `.gitleaksignore`. Neue Einträge nur nach Prüfung, dass es kein echtes
-  Geheimnis ist.
-- **`.gitignore`** schließt Signier- und Zugangsdateien beider Apps aus: `*.p12`, `*.jks`,
+- **Bekannte Testdaten** (64-stellige Hex-Testvektoren in Relay-Tests und `testdata/push`,
+  absichtlich gekürzte PEM-Stummel im FCM-Test) sind in `.gitleaks.toml` über Wert und Pfad
+  freigegeben, nicht über Commit oder Zeile; das übersteht Squash-Merges. Derselbe Wert
+  außerhalb dieser Testdateien wird weiter gemeldet. Neue Einträge nur nach Prüfung, dass es
+  kein echtes Geheimnis ist. Im Haken (nur vorgemerkte Änderungen) gelten dieselben Regeln.
+- **`.gitignore`** schließt `.env`-Dateien sowie Signier- und Zugangsdateien beider Apps aus: `*.p12`, `*.jks`,
   `*.keystore` (Android-Upload-Schlüssel), `*.p8`, `*.mobileprovision` (Apple),
   `google-services.json`, `GoogleService-Info.plist` (Firebase).
 - Tests dazu: `scripts/tests/secret_scan_test.sh` (Haken blockiert und schwärzt, Ignore-Regeln,

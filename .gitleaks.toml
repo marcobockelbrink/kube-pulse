@@ -1,0 +1,22 @@
+# gitleaks configuration: default rules plus narrow allowlists for known test
+# fixtures. Allowlists match the fixture values and paths (not commits or line
+# numbers), so they survive squash merges and edits. Add entries only after
+# checking that the finding is not a real secret.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Push test vectors: 64-hex keys and device tokens in relay tests and testdata/push"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(internal/relay/.+_test\.go|testdata/push/vectors\.json)$''']
+regexTarget = "secret"
+regexes = ['''^[0-9a-f]{64}$''']
+
+[[allowlists]]
+description = "Truncated PEM stubs (not parseable keys) in the relay FCM tests"
+targetRules = ["private-key"]
+condition = "AND"
+paths = ['''^internal/relay/fcm/fcm_test\.go$''']
+regexTarget = "match"
+regexes = ['''-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----''']

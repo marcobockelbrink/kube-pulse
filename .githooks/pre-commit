@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # Blocks commits that contain secrets (gitleaks, staged changes only, redacted).
-# Enable once per clone: git config core.hooksPath .githooks
-# Uses gitleaks from PATH, or the pinned one from bin/tools (make tools).
+# Enable once per clone: make hooks  (git config core.hooksPath .githooks)
+# gitleaks: $GITLEAKS_BIN, else the pinned release (scripts/install-gitleaks.sh,
+# downloaded once into bin/tools), else gitleaks from PATH (e.g. offline).
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
-bin="$(command -v gitleaks || true)"
-if [ -z "$bin" ]; then
-  for c in "$root"/bin/tools/gitleaks-*; do [ -x "$c" ] && bin="$c" && break; done
+bin="${GITLEAKS_BIN:-}"
+if [ -z "$bin" ] && [ -x "$root/scripts/install-gitleaks.sh" ]; then
+  bin="$("$root/scripts/install-gitleaks.sh" 2>/dev/null || true)"
 fi
-if [ -z "$bin" ]; then
-  echo "pre-commit: gitleaks not found. Install it (brew install gitleaks) or run scripts/install-gitleaks.sh." >&2
+[ -z "$bin" ] && bin="$(command -v gitleaks || true)"
+if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+  echo "pre-commit: gitleaks not found. Run scripts/install-gitleaks.sh or brew install gitleaks. Commit blocked." >&2
   exit 1
 fi
-if ! "$bin" git --pre-commit --staged --redact --no-banner --exit-code 1 "$root"; then
-  echo "pre-commit: possible secret in the staged changes (see above, values redacted). Commit blocked." >&2
+cfg=()
+[ -f "$root/.gitleaks.toml" ] && cfg=(--config "$root/.gitleaks.toml")
+if ! "$bin" git "${cfg[@]}" --pre-commit --staged --redact --verbose --no-banner --exit-code 1 "$root"; then
+  echo "pre-commit: possible secret in the staged changes (values redacted above). Commit blocked." >&2
   exit 1
 fi

@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Tests für den Geheimnis-Schutz: Commit-Haken (.githooks/pre-commit),
 # .gitignore für Schlüsseldateien und den Historien-Scan (scripts/secret-scan.sh).
-# Läuft in Wegwerf-Repos unter mktemp; das echte Repo wird nicht verändert.
+# Läuft in Wegwerf-Repos unter mktemp; im echten Repo landet höchstens die
+# gepinnte gitleaks-Fassung in bin/tools (git-ignoriert).
 set -uo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+# Immer die gepinnte Fassung, auch im Haken (nicht die aus PATH).
+GITLEAKS_BIN="$("$root/scripts/install-gitleaks.sh")" || { echo "cannot install gitleaks"; exit 2; }
+export GITLEAKS_BIN
 fails=0
 pass() { echo "ok   - $1"; }
 fail() { echo "FAIL - $1"; fails=$((fails + 1)); }
@@ -24,6 +28,7 @@ new_repo() {
   mkdir -p "$d/.githooks"
   cp "$root/.githooks/pre-commit" "$d/.githooks/pre-commit" 2>/dev/null || true
   cp "$root/.gitignore" "$d/.gitignore" 2>/dev/null || true
+  cp "$root/.gitleaks.toml" "$d/.gitleaks.toml" 2>/dev/null || true
   git -C "$d" config core.hooksPath .githooks
   echo "$d"
 }
@@ -32,10 +37,11 @@ new_repo() {
 d="$(new_repo)"
 { fake_aws_id; fake_secret; } > "$d/config.txt"
 git -C "$d" add config.txt
-if git -C "$d" commit -q -m "add config" >/dev/null 2>&1; then
-  fail "pre-commit blocks a staged secret"
-else
+out="$(git -C "$d" commit -q -m "add config" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && grep -q "possible secret" <<<"$out" && grep -q "REDACTED" <<<"$out"; then
   pass "pre-commit blocks a staged secret"
+else
+  fail "pre-commit blocks a staged secret (rc=$rc)"
 fi
 rm -rf "$d"
 
@@ -55,7 +61,7 @@ d="$(new_repo)"
 { fake_aws_id; fake_secret; } > "$d/config.txt"
 git -C "$d" add config.txt
 out="$(git -C "$d" commit -q -m "add config" 2>&1 || true)"
-if grep -q "EXAMPLEKEY7Qz3\|Z7Q3XK4LMN2PQRST" <<<"$out"; then
+if ! grep -q "REDACTED" <<<"$out" || grep -q "EXAMPLEKEY7Qz3\|Z7Q3XK4LMN2PQRST" <<<"$out"; then
   fail "pre-commit output is redacted"
 else
   pass "pre-commit output is redacted"
@@ -96,6 +102,33 @@ if [ -x "$root/scripts/secret-scan.sh" ]; then
 else
   fail "scripts/secret-scan.sh exists and is executable"
 fi
+
+# 6. Die Ausnahmen sind eng: nur Hex-Testvektoren in Relay-Tests und testdata/push.
+hex="9f2c4e7a1b3d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
+d="$(new_repo)"
+git -C "$d" config core.hooksPath /dev/null
+mkdir -p "$d/internal/relay/x" "$d/internal/agent"
+printf 'package x\nconst apiKey = "%s"\n' "$hex" > "$d/internal/relay/x/x_test.go"
+git -C "$d" add -A; git -C "$d" commit -q -m fixture
+if (cd "$d" && "$root/scripts/secret-scan.sh" >/dev/null 2>&1); then
+  pass "allowlist: hex fixture in relay test passes"
+else
+  fail "allowlist: hex fixture in relay test passes"
+fi
+printf 'package agent\nconst apiKey = "%s"\n' "$hex" > "$d/internal/agent/a.go"
+git -C "$d" add -A; git -C "$d" commit -q -m prod
+if (cd "$d" && "$root/scripts/secret-scan.sh" >/dev/null 2>&1); then
+  fail "allowlist: same value outside tests is still found"
+else
+  pass "allowlist: same value outside tests is still found"
+fi
+rm -rf "$d"
+
+# 7. Der Scan meldet einen Fehler statt "sauber", wenn kein Repo da ist.
+d="$(mktemp -d)"
+(cd "$d" && "$root/scripts/secret-scan.sh" >/dev/null 2>&1); rc=$?
+if [ "$rc" -eq 2 ]; then pass "history scan: no repo is a tool error (2)"; else fail "history scan: no repo is a tool error (got $rc)"; fi
+rm -rf "$d"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "all secret-scan tests passed"; else echo "$fails test(s) failed"; fi

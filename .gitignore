@@ -29,3 +29,6 @@ site/deploy.env
 *.mobileprovision
 google-services.json
 GoogleService-Info.plist
+.env
+*.env
+!*.env.example
