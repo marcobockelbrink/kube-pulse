@@ -41,7 +41,9 @@ fun light(state: ClusterState, now: Instant): Light = when (state) {
     ClusterState.NoConnection,
     ClusterState.LoginRequired,
     ClusterState.DeviceExpired,
-    ClusterState.NotAuthorized -> Light.GREY
+    ClusterState.NotAuthorized,
+    is ClusterState.UpdateRequired,
+    ClusterState.AgentTooOld -> Light.GREY
 }
 
 /** Der schlimmste Zustand gewinnt; ohne Cluster grau. */

@@ -2,6 +2,7 @@ package io.github.marcobockelbrink.kubepulse.core.watch
 
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.MAX_PULSE_INTERVAL_SECONDS
+import io.github.marcobockelbrink.kubepulse.core.Protocol
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,9 @@ sealed class PulseSourceException(message: String, cause: Throwable? = null) : E
 
     /** RBAC oder Identität passt nicht: nicht berechtigt, keine Neuversuche. */
     class PermissionDenied : PulseSourceException("agent: permission denied")
+
+    /** Der Agent lehnt diese App als zu alt ab (`FAILED_PRECONDITION` `app_too_old`, Metadatum `min_app_level`). */
+    class AppTooOld(val minAppLevel: Int) : PulseSourceException("agent: app too old")
 
     /** Alles andere (Netz, Handshake, `Unavailable`, `ResourceExhausted`): Neuversuch mit Backoff. */
     class Other(cause: Throwable? = null) : PulseSourceException("agent: unavailable", cause)
@@ -86,8 +90,11 @@ class Backoff(val initial: Duration, val maximum: Duration, jitter: Double) {
  *   mindestens [STABLE_DURATION] lief ([timeSource], monoton). Budget erschöpft oder das erneuerte
  *   Token ohne Puls abgelehnt → [ClusterState.LoginRequired].
  * - [PulseSourceException.PermissionDenied] → [ClusterState.NotAuthorized]; Anmeldung weg →
- *   [ClusterState.LoginRequired]; Kette ungültig → [ClusterState.DeviceExpired]. Diese Zustände
- *   beenden die Versuche bis zum nächsten [start].
+ *   [ClusterState.LoginRequired]; Kette ungültig → [ClusterState.DeviceExpired].
+ * - Protokollstufe: [PulseSourceException.AppTooOld] oder ein Puls mit `minAppLevel` über [appLevel] →
+ *   [ClusterState.UpdateRequired]; ein Puls mit `protocolLevel` unter [minAgentLevel] →
+ *   [ClusterState.AgentTooOld] (fehlende Stufe 0 zählt als 1). Ein solcher Puls wird nie [ClusterState.Live].
+ * - Diese Zustände beenden die Versuche bis zum nächsten [start].
  * - Nur der aktuelle Lauf (Generation) setzt den Zustand; nach [stop]/[start] ändert ein alter Lauf
  *   nichts mehr. Die Schleife läuft in [scope] und endet mit ihm.
  * - `receivedAt` ist die lokale Empfangszeit ([clock]). Es wird nichts protokolliert.
@@ -101,6 +108,8 @@ class PulseWatcher(
     private val random: Random = Random.Default,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val backoff: Backoff = Backoff.STANDARD,
+    private val appLevel: Int = Protocol.LEVEL,
+    private val minAgentLevel: Int = Protocol.MIN_AGENT_LEVEL,
 ) {
     private val mutableState = MutableStateFlow<ClusterState>(ClusterState.NoConnection)
 
@@ -159,7 +168,7 @@ class PulseWatcher(
                 val pulses = last.count
                 val stable = last.firstAt?.let { it.elapsedNow() >= STABLE_DURATION } ?: false
                 if (stable) forcedAttempts = 0
-                when (val outcome = classify(e)) {
+                when (val outcome = classify(e, appLevel)) {
                     is Outcome.Stop -> {
                         update(outcome.state, gen)
                         return
@@ -201,12 +210,21 @@ class PulseWatcher(
         // Läuft sie ab, scheitert dieser Bereich mit Stalled und bricht das Lesen ab.
         var stall = stallWatchdog(last)
         source.open(tokens(forced)).collect { pulse ->
+            // Unverträglicher Agent: nie als Live anzeigen.
+            incompatibility(pulse)?.let { throw Incompatible(it) }
             last.record(pulse.intervalSeconds, timeSource.markNow())
             stall.cancel()
             stall = stallWatchdog(last)
             if (!update(ClusterState.Live(pulse, clock.instant()), gen)) throw Superseded()
         }
         throw StreamEnded()
+    }
+
+    /** Passt der Agent laut Puls nicht zu dieser App: der Endzustand dafür, sonst `null`. */
+    private fun incompatibility(pulse: PulseSnapshot): ClusterState? = when {
+        pulse.effectiveProtocolLevel < minAgentLevel -> ClusterState.AgentTooOld
+        pulse.effectiveMinAppLevel > appLevel -> ClusterState.UpdateRequired(pulse.effectiveMinAppLevel)
+        else -> null
     }
 
     private fun CoroutineScope.stallWatchdog(last: LastPulse): Job {
@@ -240,6 +258,7 @@ class PulseWatcher(
     private class Stalled : Exception("no pulse within stall timeout")
     private class StreamEnded : Exception("stream ended")
     private class Superseded : Exception("watcher restarted")
+    private class Incompatible(val state: ClusterState) : Exception("protocol level mismatch")
 
     internal sealed interface Outcome {
         data object NoConnection : Outcome
@@ -264,7 +283,11 @@ class PulseWatcher(
             return (2L * i + 10).seconds
         }
 
-        internal fun classify(error: Throwable): Outcome = when (error) {
+        internal fun classify(error: Throwable, appLevel: Int = Protocol.LEVEL): Outcome = when (error) {
+            is Incompatible -> Outcome.Stop(error.state)
+            // Fehlt die verlangte Stufe, liegt sie jedenfalls über der eigenen.
+            is PulseSourceException.AppTooOld ->
+                Outcome.Stop(ClusterState.UpdateRequired(maxOf(error.minAppLevel, appLevel + 1)))
             is ChainInvalid -> Outcome.Stop(ClusterState.DeviceExpired)
             is PulseSourceException.Unauthenticated -> Outcome.TokenRejected
             is PulseSourceException.PermissionDenied -> Outcome.Stop(ClusterState.NotAuthorized)
