@@ -70,8 +70,9 @@ Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt `bundleRelease` unsigniert (CI). Ist das Pa
 sonst unter `~/.config/kube-puls/google-services.json`, und liest sie von dort (kein Kopieren nach `app/`).
 Ohne Datei (z. B. in CI) baut die App trotzdem, dann mit `BuildConfig.PUSH_ENABLED = false`.
 Firebase wird nur für Messaging genutzt; Analytics und Werbe-ID sind im Manifest abgeschaltet.
-Das FCM-Token entsteht erst, wenn der erste Push-Schalter an ist (`firebase_messaging_auto_init_enabled=false`
-im Manifest); vorher spricht die App nicht mit Google.
+Das FCM-Token entsteht erst, nachdem der Nutzer Push bestätigt hat: Schalter „Benachrichtigen, wenn der Cluster
+rot wird“ beim Hinzufügen plus „Weiter zur Anmeldung“, oder ein Schalter auf der Cluster-Seite
+(`firebase_messaging_auto_init_enabled=false` im Manifest); vorher spricht die App nicht mit Google Firebase.
 
 ### Push-Probe (nur Emulator, von Hand)
 

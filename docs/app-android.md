@@ -121,18 +121,27 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   No-Backup-Verzeichnis; `allowBackup=false`, Datenextraktion ausgeschlossen.
   Nach einer Neuinstallation löscht die App alte Keystore-Schlüssel.
 - **App-Sperre:** an, sobald das Gerät eine Displaysperre hat; fragt beim Öffnen
-  und nach mehr als 5 Minuten im Hintergrund (Biometrie oder Displaysperre).
+  und nach 5 Minuten oder länger im Hintergrund (Biometrie oder Displaysperre).
   Die App-Vorschau im Task-Wechsler ist verdeckt.
-- **Berechtigungen:** nur `INTERNET`, `POST_NOTIFICATIONS` (erst beim ersten
-  Push-Schalter) und die normalen Berechtigungen von Biometrie und FCM; der Build
+- **Berechtigungen:** nur `INTERNET`, `POST_NOTIFICATIONS` (erst nach der
+  Bestätigung von Push für einen Cluster) und die normalen Berechtigungen von
+  Biometrie und FCM; der Build
   prüft das zusammengeführte Manifest gegen eine Erlaubt-Liste.
 - **Logs** nur in Debug-Builds, nie Tokens, Schlüssel oder Clusternamen.
 
 ## Push
 
 - Zustellung über Firebase Cloud Messaging (nur `firebase-messaging`; Analytics
-  und Werbe-ID per Manifest aus). Das FCM-Token entsteht erst, wenn der erste
-  Schalter an ist; vorher spricht die App nicht mit Google.
+  und Werbe-ID per Manifest aus). Push nur nach Bestätigung: beim Hinzufügen
+  mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus
+  der Voreinstellung, an = die ganze Voreinstellung) und „Weiter zur Anmeldung“,
+  oder später mit einem Schalter auf der Cluster-Seite. Erst dann fragt die App
+  nach der Erlaubnis (ab Android 13), holt das FCM-Token und meldet beim Relay an;
+  vorher spricht sie nicht mit Google Firebase und nicht mit dem Relay (der
+  QR-Scanner ist ein Modul der Google-Play-Dienste). Schalter aus: kein Push,
+  kein FCM, kein Relay. Scheitert `GetPushConfig` beim Hinzufügen, bleibt die Wahl
+  gespeichert und wird beim nächsten Vordergrund oder Öffnen der Cluster-Seite
+  nachgeholt. In der Demo und in Builds ohne Push fehlt der Schalter.
 - Der Agent des Clusters muss Push eingeschaltet haben (`push.enabled=true`,
   `push.secretName`). Die App holt per `GetPushConfig` Relay-Adresse, Cluster-ID
   und Schlüssel und meldet das Telefon beim Relay an
@@ -142,8 +151,10 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   Details; Google und der Relay sehen weder Namen noch Klartext. Meldungen für
   entfernte Cluster oder ausgeschaltete Schalter verwirft das Telefon; lässt sich
   ein Cluster nicht zuordnen, erscheint „Ein Cluster hat seinen Status geändert“.
-- Voreinstellung für neue Cluster: Rot an, Rest aus (änderbar). Alle Schalter
-  aus oder Cluster entfernen → Abmeldung beim Relay. Neues FCM-Token → alle
+- Voreinstellung für neue Cluster: Rot an, Rest aus (änderbar); sie belegt den
+  Schalter beim Hinzufügen vor. Alle Schalter aus oder Cluster entfernen →
+  Abmeldung beim Relay; Entfernen nimmt auch die Benachrichtigung des Clusters
+  weg. Neues FCM-Token → alle
   Cluster mit Push werden neu angemeldet.
 - Relay: [docs/relay.md](relay.md). Datenschutz:
   [Webseite, Abschnitt Benachrichtigungen](https://kube-puls.bockelbrink.net/datenschutz/#push).
@@ -232,14 +243,21 @@ tokens, keys or cluster names.
 ### Push
 
 Delivery via Firebase Cloud Messaging (messaging only, analytics and advertising
-ID off). The FCM token is created only when the first switch is turned on. The
+ID off). Push only after the user confirms it: on the add screen with the switch
+"Notify me when the cluster turns red" (preset from the default; on = the whole
+default set) plus "Continue to sign-in", or later with a switch on the cluster's
+page. Only then does the app ask for the permission (Android 13+), fetch the FCM
+token and register with the relay; with the switch off there is no push, no FCM and
+no relay call. If `GetPushConfig` fails while adding, the choice is stored and
+retried on the next foreground or cluster-page open. The
 cluster's agent must have push enabled; the app fetches the relay address, cluster
 ID and keys with `GetPushConfig` and registers the phone with the relay
 (`platform: "android"`). The relay sends data-only messages (`cid`, `st`, optional
 `d`); the phone fills in the cluster name and decrypts the details, so neither
 Google nor the relay sees names or plain text. Notices for removed clusters or
 switches that are off are dropped on the phone. Default for new clusters: red on.
-Turning all switches off or removing the cluster unregisters the phone.
+Turning all switches off or removing the cluster unregisters the phone; removing
+also clears the cluster's notification.
 
 ### Google Play
 

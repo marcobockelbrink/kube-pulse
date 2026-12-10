@@ -24,15 +24,20 @@ Stand: Version mit Push, ohne Feedback (Feedback kommt später, dann unten ergä
 
 - Was: FCM-Registrierungstoken, eine zufällige Geräte-ID dieser Installation
   (von der App erzeugt, nicht die Android-ID) und eine zufällige Cluster-ID.
-- Wann: nur, wenn der Nutzer für einen Cluster einen Benachrichtigungs-Schalter
-  einschaltet. Vorher spricht die App weder mit Google noch mit dem Push-Server
-  (`firebase_messaging_auto_init_enabled=false`).
+- Wann: nur nach ausdrücklicher Bestätigung durch den Nutzer – beim Hinzufügen
+  eines Clusters mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“
+  (vorbelegt nach der Voreinstellung in den Einstellungen) und „Weiter zur
+  Anmeldung“, oder später mit einem Schalter auf der Cluster-Seite. Bleibt der
+  Schalter aus, richtet die App keinen Push ein. Vorher spricht die App weder mit
+  Google Firebase noch mit dem Push-Server
+  (`firebase_messaging_auto_init_enabled=false`); der QR-Code-Scanner ist ein
+  Modul der Google-Play-Dienste und hat damit nichts zu tun.
 - Erhoben / collected: **ja** – der Push-Server (Relay, Standard: Server des
   Entwicklers bei Hetzner, Deutschland) speichert Token, Geräte-ID und Schalter.
 - Geteilt / shared: **nein** im Sinne von Google Play: Firebase Cloud Messaging ist
   ein Dienstleister, der die Daten im Auftrag zustellt (Ausnahme „Dienstleister“).
 - Verarbeitung flüchtig? / Ephemeral: **nein** (gespeichert bis zur Abmeldung).
-- Erforderlich oder optional: **optional** (Nutzer schaltet Benachrichtigungen ein).
+- Erforderlich oder optional: **optional** (Nutzer bestätigt Benachrichtigungen je Cluster).
 - Zweck / Purpose: **App-Funktionalität / App functionality** (Zustellung der
   gewünschten Benachrichtigungen). Nicht für Analyse, Werbung, Personalisierung,
   Betrugsprävention oder Kontoverwaltung.

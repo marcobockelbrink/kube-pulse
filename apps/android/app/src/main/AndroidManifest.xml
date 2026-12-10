@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Benachrichtigungen (ab Android 13 erfragt, erst beim ersten eingeschalteten Push-Schalter) -->
+    <!-- Benachrichtigungen (ab Android 13 erfragt, erst nach Bestätigung von Push beim Hinzufügen oder auf der Cluster-Seite) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- androidx.biometric bringt USE_FINGERPRINT für Android < 9 mit; minSdk 29 braucht nur USE_BIOMETRIC. -->
     <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />

@@ -8,14 +8,14 @@ Reviewers do not need an account, a server or a cluster.
 4. Tap a cluster to see its details (nodes, crashing pods, last pulse). The gear icon opens Settings with the cluster list, privacy policy and legal notice.
 5. A banner at the top ("Demo · made-up data") stays visible on every demo screen. Tap "Exit" to leave the demo, or "Add your own cluster" to leave it and start adding a real cluster.
 
-The demo's data is generated on the device; it never connects to a cluster, the identity provider or the push server, and it never mixes with real clusters. Notifications are not available in the demo, because they need a real cluster whose agent has push turned on.
+The demo's data is generated on the device; it never connects to a cluster, the identity provider or the push server, and it never mixes with real clusters. The demo's cluster pages show the notification switches (Red, Yellow, Green again, Include details) so reviewers can see them; in the demo they only change demo data on the device and never contact Google or the push server. Real notifications need a real cluster whose agent has push turned on.
 
 APP LOCK
-The app lock is on by default when the device has a screen lock: on launch and after more than 5 minutes in the background the app asks for fingerprint, face or the device screen lock. It can be turned off in Settings. Without a screen lock on the device the app does not lock.
+The app lock is on by default when the device has a screen lock: on launch and after 5 minutes or longer in the background the app asks for fingerprint, face or the device screen lock. It can be turned off in Settings. Without a screen lock on the device the app does not lock.
 
 PERMISSIONS
-- INTERNET: connections to the user's own cluster agent, identity provider and (only with notifications on) the push server.
-- POST_NOTIFICATIONS: requested only when the user turns on the first notification switch for a real cluster.
+- INTERNET: connections to the user's own cluster agent, identity provider and (only after the user confirmed notifications) the push server.
+- POST_NOTIFICATIONS: requested only after the user confirms notifications for a real cluster: the switch "Notify me when the cluster turns red" on the add screen plus "Continue to sign-in", or a notification switch on the cluster's page. With the switch off, the app makes no push contact at all.
 - QR codes are scanned with the Google Play services code scanner; the app has no camera permission.
 
 REAL USE
