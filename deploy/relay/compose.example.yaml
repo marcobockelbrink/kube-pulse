@@ -21,10 +21,13 @@ services:
       RELAY_APNS_KEY_ID: "<apns-key-id>"
       RELAY_APNS_TEAM_ID: "<apple-team-id>"
       RELAY_APNS_TOPIC: io.github.marcobockelbrink.kubepulse
+      # Android-Push (optional) / Android push (optional).
+      RELAY_FCM_CREDENTIALS_FILE: /run/secrets/fcm_key
     secrets:
-      # Schreibgeschützt unter /run/secrets/apns_key eingehängt.
-      # Mounted read-only at /run/secrets/apns_key.
+      # Schreibgeschützt unter /run/secrets/… eingehängt.
+      # Mounted read-only at /run/secrets/….
       - apns_key
+      - fcm_key
     volumes:
       - <data-dir>:/data
     networks: [<proxy-network>]
@@ -39,6 +42,11 @@ secrets:
     # `chown 65532:65532` and `chmod 0400` (Compose without Swarm keeps the
     # file's owner and mode).
     file: <path-to-apns-key.p8>
+  fcm_key:
+    # JSON-Schlüssel des Dienstkontos (nur Rolle „Firebase Cloud Messaging API
+    # Admin“), gleiche Rechte wie oben. Service-account JSON key (role
+    # "Firebase Cloud Messaging API Admin" only), same mode as above.
+    file: <path-to-fcm-service-account.json>
 
 networks:
   <proxy-network>:
