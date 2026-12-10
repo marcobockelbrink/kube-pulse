@@ -1197,6 +1197,54 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(connectionKinds(model, id), [.connectionRestored, .connectionLost], "Hintergrund ist kein Verbindungsverlust")
   }
 
+  func testUpdateRequiredShowsReasonAndBanner() async throws {
+    let now = Date()
+    let model = makeModel(now: { now })
+    let a = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    let b = try await addCluster(model, name: "Staging", issuer: issuerA)
+    model.setState(.live(pulse(status: .green), receivedAt: now), for: b)
+    model.setState(.updateRequired(minAppLevel: 2), for: a)
+    XCTAssertEqual(ClusterSummary(state: .updateRequired(minAppLevel: 2), now: now).reason(language: "de"), "App-Update nötig")
+    XCTAssertTrue(model.needsAppUpdate, "Sammelhinweis in der Übersicht")
+    XCTAssertEqual(model.overall, .grey)
+
+    model.setState(.live(pulse(status: .green), receivedAt: now), for: a)
+    model.setState(.agentTooOld, for: b)
+    XCTAssertEqual(ClusterSummary(state: .agentTooOld, now: now).reason(language: "de"), "Agent zu alt")
+    XCTAssertFalse(model.needsAppUpdate, "Agent zu alt ist kein App-Update")
+  }
+
+  func testUpdateRequiredStopsUntilForegroundAndWritesNoLogEntry() async throws {
+    let agent = ScriptedAgent(["Produktion": [.fail(RPCError(code: .failedPrecondition, message: "app_too_old"))]])
+    let model = makeModel(source: { c, _ in agent.source(for: c.name) })
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    model.sceneBecameActive()
+    let ok = await waitUntil { if case .updateRequired = model.state(of: id) { return true }; return false }
+    XCTAssertTrue(ok)
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(agent.connects("Produktion"), 1, "kein Wiederholen in Schleife")
+    await model.flushEventLog()
+    XCTAssertEqual(connectionKinds(model, id), [], "kein Verlaufseintrag")
+
+    model.sceneEnteredBackground()
+    try await Task.sleep(for: .milliseconds(100))
+    model.sceneBecameActive()
+    let live = await waitLive(model, id)
+    XCTAssertTrue(live, "nach dem Vordergrund ein neuer Versuch")
+    XCTAssertEqual(agent.connects("Produktion"), 2)
+  }
+
+  func testEnrollmentTooOldShowsAppTooOldMessage() {
+    let text = UserMessage.text(for: AgentConnectionError.appTooOld(minAppLevel: 2))
+    XCTAssertEqual(text, L10n.string("error.appTooOld"))
+    XCTAssertTrue(text.contains("App Store"), text)
+  }
+
+  func testStoreLinkPointsToTestFlightOrAppStore() {
+    XCTAssertEqual(StoreLink.url(isTestFlight: true).absoluteString, "itms-beta://beta.itunes.apple.com/v1/app/6844105474")
+    XCTAssertEqual(StoreLink.url(isTestFlight: false).absoluteString, "https://apps.apple.com/app/id6844105474")
+  }
+
   func testLoginRequiredAndNotAuthorizedRecordedOnce() async throws {
     let agent = ScriptedAgent([
       "Produktion": [.fail(OIDCError.loginRequired), .fail(OIDCError.loginRequired)],

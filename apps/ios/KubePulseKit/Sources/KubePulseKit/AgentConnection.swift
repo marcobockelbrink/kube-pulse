@@ -19,6 +19,8 @@ public enum AgentConnectionError: Error, Equatable, Sendable {
   case streamEnded
   /// Antwort des EnrollService ohne Kette oder Ablaufdatum.
   case invalidResponse
+  /// Der Agent verlangt eine neuere App (mindestens diese Protokollstufe).
+  case appTooOld(minAppLevel: Int32)
 }
 
 /// Host und Port aus `host:port` bzw. `[IPv6]:port` (Klammern entfernt).
@@ -145,9 +147,15 @@ public struct AgentConnection: PulseSource, EventHistorySource, DeviceEnroller, 
     var options = CallOptions.defaults
     options.waitForReady = false
     options.timeout = Self.enrollTimeout
-    let response = try await withGRPCClient(transport: transport) { client in
-      try await Kubepulse_V1_EnrollService.Client(wrapping: client).enrollDevice(
-        request, metadata: Self.bearer(accessToken), options: options)
+    let response: Kubepulse_V1_EnrollDeviceResponse
+    do {
+      response = try await withGRPCClient(transport: transport) { client in
+        try await Kubepulse_V1_EnrollService.Client(wrapping: client).enrollDevice(
+          request, metadata: Self.bearer(accessToken), options: options)
+      }
+    } catch let e as RPCError {
+      if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { throw AgentConnectionError.appTooOld(minAppLevel: level) }
+      throw e
     }
     guard !response.certificateChainDer.isEmpty, response.hasNotAfter else {
       throw AgentConnectionError.invalidResponse
@@ -209,8 +217,9 @@ public struct AgentConnection: PulseSource, EventHistorySource, DeviceEnroller, 
     return stream
   }
 
+  /// Token und Protokollstufe; jeder Aufruf an den Agenten trägt beides.
   static func bearer(_ token: String) -> Metadata {
-    ["authorization": "Bearer \(token)"]
+    ["authorization": "Bearer \(token)", ProtocolLevel.metadataKey: "\(ProtocolLevel.app)"]
   }
 
   /// Transport mit festem Vertrauensanker (nur Server-CA), voller Prüfung

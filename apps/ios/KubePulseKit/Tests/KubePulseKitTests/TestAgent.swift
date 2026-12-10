@@ -121,6 +121,8 @@ enum WatchScript: Sendable {
   case sendThenReject([Kubepulse_V1_Pulse], RPCError.Code)
   /// Nur mit `authorization: Bearer <token>` Pulse (und offen halten), sonst `unauthenticated`.
   case requireToken(String, [Kubepulse_V1_Pulse])
+  /// Lehnt jeden Aufruf mit Code, Nachricht und Trailern ab (z. B. `app_too_old`).
+  case rejectWith(RPCError.Code, message: String, trailers: Metadata)
 }
 
 enum TestHost: Sendable { case ipv4, ipv6 }
@@ -134,6 +136,8 @@ final class TestAgent: Sendable {
   let authorizations = Locked<[String]>([])
   /// Empfangene ListEvents-Anfragen.
   let eventRequests = Locked<[Kubepulse_V1_ListEventsRequest]>([])
+  /// Empfangene `kp-protocol`-Werte, ein Eintrag je Aufruf ("" = fehlte).
+  let protocolHeaders = Locked<[String]>([])
   private let serveTask: Task<Void, Never>
   private let server: GRPCServer<HTTP2ServerTransport.Posix>
   /// Beendet offen gehaltene Streams beim Stopp (statt `serve()` hart abzubrechen).
@@ -145,7 +149,8 @@ final class TestAgent: Sendable {
   init(
     serverCert: (certDER: Data, keyPEM: String), serverCA: TestCA, enrollCA: TestCA,
     requireClientCert: Bool = true, host: TestHost = .ipv4, port: Int = 0, watch: WatchScript = .sendThenHold([]),
-    events: Kubepulse_V1_ListEventsResponse = .init()
+    events: Kubepulse_V1_ListEventsResponse = .init(),
+    enrollReject: RPCError? = nil
   ) async throws {
     let auths = authorizations
     let chain: [TLSConfig.CertificateSource] = [.bytes(Array(serverCert.certDER), format: .der)]
@@ -164,7 +169,7 @@ final class TestAgent: Sendable {
     let transport = HTTP2ServerTransport.Posix(address: address, transportSecurity: security)
     server = GRPCServer(transport: transport, services: [AgentService(
       script: watch, events: events, enrollCA: enrollCA, authorizations: auths, eventRequests: eventRequests,
-      shutdown: shutdown)])
+      protocolHeaders: protocolHeaders, enrollReject: enrollReject, shutdown: shutdown)])
     let server = server
     serveTask = Task { try? await server.serve() }
     let listening = try await server.listeningAddress
@@ -228,11 +233,13 @@ private struct AgentService: RegistrableRPCService {
   let enrollCA: TestCA
   let authorizations: Locked<[String]>
   let eventRequests: Locked<[Kubepulse_V1_ListEventsRequest]>
+  let protocolHeaders: Locked<[String]>
+  let enrollReject: RPCError?
   let shutdown: ShutdownSignal
 
   func registerMethods<Transport: ServerTransport>(with router: inout RPCRouter<Transport>) {
     let script = script, auths = authorizations, enrollCA = enrollCA, events = events, eventRequests = eventRequests
-    let shutdown = shutdown
+    let shutdown = shutdown, protocolHeaders = protocolHeaders, enrollReject = enrollReject
     router.registerHandler(
       forMethod: Kubepulse_V1_PulseService.Method.ListEvents.descriptor,
       deserializer: ProtobufDeserializer<Kubepulse_V1_ListEventsRequest>(),
@@ -240,6 +247,7 @@ private struct AgentService: RegistrableRPCService {
     ) { request, _ in
       let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
       auths.with { $0.append(auth) }
+      protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
       return StreamingServerResponse { writer in
         for try await m in request.messages { eventRequests.with { $0.append(m) } }
         try await writer.write(events)
@@ -253,6 +261,7 @@ private struct AgentService: RegistrableRPCService {
     ) { request, _ in
       let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
       auths.with { $0.append(auth) }
+      protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
       return StreamingServerResponse { writer in
         switch script {
         case .sendThenHold(let pulses):
@@ -263,6 +272,8 @@ private struct AgentService: RegistrableRPCService {
           for p in pulses { try await writer.write(p) }
         case .reject(let code):
           throw RPCError(code: code, message: "rejected by test agent")
+        case .rejectWith(let code, let message, let trailers):
+          throw RPCError(code: code, message: message, metadata: trailers)
         case .sendThenReject(let pulses, let code):
           for p in pulses { try await writer.write(p) }
           throw RPCError(code: code, message: "rejected by test agent")
@@ -282,7 +293,9 @@ private struct AgentService: RegistrableRPCService {
     ) { request, _ in
       let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
       auths.with { $0.append(auth) }
+      protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
       return StreamingServerResponse { writer in
+        if let enrollReject { throw enrollReject }
         var csrDER = Data()
         for try await m in request.messages { csrDER = m.csrDer }
         let csr = try CertificateSigningRequest(derEncoded: Array(csrDER))
@@ -300,8 +313,12 @@ private struct AgentService: RegistrableRPCService {
   }
 }
 
-func pulse(_ status: Kubepulse_V1_Status, interval: Int32 = 10) -> Kubepulse_V1_Pulse {
+func pulse(
+  _ status: Kubepulse_V1_Status, interval: Int32 = 10, protocolLevel: Int32 = 0, minAppLevel: Int32 = 0
+) -> Kubepulse_V1_Pulse {
   var p = Kubepulse_V1_Pulse()
+  p.protocolLevel = protocolLevel
+  p.minAppLevel = minAppLevel
   p.status = status
   p.intervalSeconds = interval
   p.nodesTotal = 3

@@ -671,6 +671,23 @@
         }
       }
     },
+    "age.justNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gerade eben"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "just now"
+          }
+        }
+      }
+    },
     "age.minutes %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -1507,6 +1524,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "The agent cannot be reached or could not be verified."
+          }
+        }
+      }
+    },
+    "error.appTooOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Cluster braucht eine neuere Version von Kube Puls. Aktualisiere die App im App Store."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cluster needs a newer version of Kube Puls. Update the app in the App Store."
           }
         }
       }
@@ -2752,6 +2786,23 @@
         }
       }
     },
+    "note.agentTooOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent dieses Clusters ist zu alt für diese App. Bitte deinen Admin, den kube-pulse-Agenten zu aktualisieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent of this cluster is too old for this app. Ask your admin to update the kube-pulse agent."
+          }
+        }
+      }
+    },
     "note.noConnection": {
       "extractionState": "manual",
       "localizations": {
@@ -2799,6 +2850,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "No fresh pulse – the numbers are out of date."
+          }
+        }
+      }
+    },
+    "note.updateRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent dieses Clusters braucht eine neuere Version von Kube Puls. Aktualisiere die App, um den Cluster wieder zu sehen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent of this cluster needs a newer version of Kube Puls. Update the app to see this cluster again."
           }
         }
       }
@@ -3602,13 +3670,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fragt beim Öffnen der App und nach mehr als 5 Minuten im Hintergrund nach Face ID oder Gerätecode."
+            "value": "Fragt beim Öffnen der App und nach 5 Minuten oder länger im Hintergrund nach Face ID oder Gerätecode."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Asks for Face ID or your passcode when you open the app and after more than 5 minutes in the background."
+            "value": "Asks for Face ID or your passcode when you open the app and after 5 minutes or more in the background."
           }
         }
       }
@@ -3694,6 +3762,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Settings"
+          }
+        }
+      }
+    },
+    "state.agentTooOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent zu alt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent too old"
           }
         }
       }
@@ -3796,6 +3881,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unknown state"
+          }
+        }
+      }
+    },
+    "state.updateRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App-Update nötig"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App update needed"
+          }
+        }
+      }
+    },
+    "update.banner": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Cluster braucht eine neuere Version der App."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A cluster needs a newer version of the app."
+          }
+        }
+      }
+    },
+    "update.openStore": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im App Store öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in the App Store"
           }
         }
       }
