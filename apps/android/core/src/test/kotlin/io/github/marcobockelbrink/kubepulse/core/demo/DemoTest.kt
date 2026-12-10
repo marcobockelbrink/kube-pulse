@@ -203,6 +203,22 @@ class DemoTest {
     }
 
     @Test
+    fun concurrentStartsLeaveNoTickerAfterStop() {
+        // start() von mehreren Threads gleichzeitig: nach stop() darf kein Takt übrig bleiben.
+        val parent = kotlinx.coroutines.SupervisorJob()
+        val d = DemoDriver(kotlinx.coroutines.CoroutineScope(parent + kotlinx.coroutines.Dispatchers.Default), Clock.systemUTC())
+        val threads = (0 until 4).map {
+            Thread { repeat(2_000) { d.start(stepEvery = 1.seconds, freshEvery = 1.seconds) } }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        d.stop()
+        val running = parent.children.count { it.isActive }
+        parent.cancel()
+        assertEquals("übrig gebliebene Takte", 0, running)
+    }
+
+    @Test
     fun secondStartReplacesTicker() = runTest {
         val d = driver()
         d.start()

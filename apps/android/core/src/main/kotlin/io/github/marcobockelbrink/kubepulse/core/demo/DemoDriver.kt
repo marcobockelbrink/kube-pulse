@@ -34,6 +34,9 @@ class DemoDriver(private val scope: CoroutineScope, private val clock: Clock) {
     private var next = 0
     private var jobs: List<Job> = emptyList()
 
+    /** Erhöht bei jedem start()/stop(): ein Takt eines alten Laufs wendet nichts mehr an. */
+    private var generation = 0
+
     val isRunning: Boolean get() = synchronized(lock) { jobs.isNotEmpty() }
 
     /** Nächster Schritt des Drehbuchs. */
@@ -63,24 +66,33 @@ class DemoDriver(private val scope: CoroutineScope, private val clock: Clock) {
 
     /** Startet den Takt (ein zweiter Start ersetzt den ersten, nie zwei Takte). */
     fun start(stepEvery: Duration = 75.seconds, freshEvery: Duration = 5.seconds) {
-        stop()
-        refreshTimestamps()
+        // Abbrechen und Zuweisen in einem Schritt: gleichzeitige Starts hinterlassen nie zwei Takte.
         synchronized(lock) {
-            jobs = listOf(repeating(stepEvery) { step() }, repeating(freshEvery) { refreshTimestamps() })
+            cancelLocked()
+            val gen = generation
+            refreshTimestamps()
+            jobs = listOf(repeating(stepEvery, gen) { step() }, repeating(freshEvery, gen) { refreshTimestamps() })
         }
     }
 
     fun stop() {
-        synchronized(lock) {
-            jobs.forEach { it.cancel() }
-            jobs = emptyList()
-        }
+        synchronized(lock) { cancelLocked() }
     }
 
-    private fun repeating(every: Duration, action: () -> Unit): Job = scope.launch {
+    private fun cancelLocked() {
+        jobs.forEach { it.cancel() }
+        jobs = emptyList()
+        generation++
+    }
+
+    private fun repeating(every: Duration, gen: Int, action: () -> Unit): Job = scope.launch {
         while (isActive) {
             delay(every)
-            action()
+            // Nur der aktuelle Lauf: nach stop() oder neuem start() kein Schritt mehr.
+            synchronized(lock) {
+                if (gen != generation) return@launch
+                action()
+            }
         }
     }
 

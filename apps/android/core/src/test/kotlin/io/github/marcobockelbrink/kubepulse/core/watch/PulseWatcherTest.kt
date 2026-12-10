@@ -6,15 +6,20 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.light
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -70,6 +75,9 @@ internal class ScriptedSource(
     val tokens = mutableListOf<String>()
     val openedAt = mutableListOf<Long>()
 
+    /** Anzahl der Ströme, die von außen abgebrochen wurden (stop(), neues start(), Frist). */
+    var cancelled = 0
+
     override suspend fun open(token: String): Flow<PulseSnapshot> {
         val i = tokens.size
         tokens += token
@@ -83,7 +91,7 @@ internal class ScriptedSource(
             }
             if (s.hold) awaitCancellation()
             s.end?.let { throw it }
-        }
+        }.onCompletion { cause -> if (cause is CancellationException) cancelled++ }
     }
 }
 
@@ -271,6 +279,63 @@ class PulseWatcherTest {
     }
 
     @Test
+    fun stopCancelsOpenStream() = runTest {
+        val src = source(green)
+        val h = harness(src)
+        h.watcher.start()
+        runCurrent()
+        assertEquals(0, src.cancelled)
+        h.watcher.stop()
+        runCurrent()
+        assertEquals("stop() bricht den offenen Strom sofort ab", 1, src.cancelled)
+        advanceTimeBy(10.minutes)
+        runCurrent()
+        assertEquals("kein neuer Aufbau nach stop()", 1, src.tokens.size)
+    }
+
+    @Test
+    fun secondStartCancelsOpenStream() = runTest {
+        val src = source(green)
+        val h = harness(src)
+        h.watcher.start()
+        runCurrent()
+        h.watcher.start()
+        runCurrent()
+        assertEquals("neues start() bricht den alten Strom sofort ab", 1, src.cancelled)
+        assertEquals(2, src.tokens.size)
+        h.watcher.stop()
+    }
+
+    @Test
+    fun tokenFinishingAfterStopDoesNotGoLive() = runTest {
+        // Das Token kommt erst nach stop() (Erneuerung läuft nicht abbrechbar zu Ende), die Quelle
+        // liefert sofort einen Puls: der alte Lauf darf den Zustand nicht mehr ändern.
+        val src = object : PulseSource {
+            override suspend fun open(token: String): Flow<PulseSnapshot> = object : Flow<PulseSnapshot> {
+                // Ohne Abbruchprüfung (anders als flow {}), wie ein Strom, der schon Daten hat.
+                override suspend fun collect(collector: FlowCollector<PulseSnapshot>) {
+                    collector.emit(pulse(PulseStatus.GREEN))
+                    awaitCancellation()
+                }
+            }
+        }
+        lateinit var watcher: PulseWatcher
+        watcher = PulseWatcher(
+            src,
+            { withContext(NonCancellable) { delay(5.seconds) }; "tok" },
+            { true }, backgroundScope, virtualClock(), FixedRandom(0.5), testScheduler.timeSource,
+        )
+        val seen = mutableListOf<ClusterState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { watcher.state.toList(seen) }
+        watcher.start()
+        advanceTimeBy(1.seconds)
+        watcher.stop()
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertEquals(listOf("none"), kinds(seen))
+    }
+
+    @Test
     fun stopCancelsAndDoesNotKeepGreen() = runTest {
         val h = harness(source(green))
         h.watcher.start()
@@ -386,6 +451,18 @@ class PulseWatcherTest {
         advanceTimeBy(6500.milliseconds)
         runCurrent()
         assertEquals(listOf(0L, 1000L, 3000L, 4000L, 6000L), src.openedAt)
+        h.watcher.stop()
+    }
+
+    @Test
+    fun streamFailingWithoutPulseKeepsBackingOff() = runTest {
+        // Strom öffnet, scheitert aber ohne Puls: kein Zurücksetzen des Backoffs.
+        val src = source(ScriptedSource.Script(gaps = emptyList(), end = PulseSourceException.Other()))
+        val h = harness(src)
+        h.watcher.start()
+        advanceTimeBy(7500.milliseconds)
+        runCurrent()
+        assertEquals(listOf(0L, 1000L, 3000L, 7000L), src.openedAt)
         h.watcher.stop()
     }
 

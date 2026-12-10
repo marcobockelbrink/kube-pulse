@@ -162,7 +162,7 @@ class PulseWatcher(
             try {
                 if (!chainValid()) throw ChainInvalid()
                 watch(forced, last, gen) // endet immer mit Fehler
-            } catch (e: Throwable) {
+            } catch (e: Exception) { // Errors (z. B. OutOfMemoryError) laufen durch
                 currentCoroutineContext().ensureActive() // gestoppt oder Bereich beendet
                 if (!isCurrent(gen)) return
                 val pulses = last.count
@@ -227,17 +227,18 @@ class PulseWatcher(
         else -> null
     }
 
-    private fun CoroutineScope.stallWatchdog(last: LastPulse): Job {
-        val remaining = last.remaining()
-        return launch {
+    /** Wartet bis zur Frist und prüft danach erneut (ein Puls kann sie inzwischen verschoben haben). */
+    private fun CoroutineScope.stallWatchdog(last: LastPulse): Job = launch {
+        while (true) {
+            val remaining = last.remaining()
+            if (remaining <= Duration.ZERO) throw Stalled()
             delay(remaining)
-            throw Stalled()
         }
     }
 
     /** Zeitpunkt (monoton) und Intervall des letzten Pulses eines Versuchs. */
-    private class LastPulse(var since: TimeMark) {
-        var interval = 0
+    private class LastPulse(@Volatile var since: TimeMark) {
+        @Volatile var interval = 0
         var count = 0
 
         /** Zeitpunkt des ersten Pulses. */
