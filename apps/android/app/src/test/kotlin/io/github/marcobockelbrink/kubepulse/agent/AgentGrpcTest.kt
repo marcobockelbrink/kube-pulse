@@ -9,7 +9,7 @@ import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.crypto.P256Signer
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSourceException
-import io.grpc.Deadline
+import io.grpc.Context
 import io.grpc.ManagedChannel
 import io.grpc.Metadata
 import io.grpc.Server
@@ -21,6 +21,7 @@ import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
@@ -45,7 +46,9 @@ import java.security.spec.ECGenParameterSpec
 import java.time.Instant
 import java.util.Collections
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
 /** gRPC-Client gegen einen In-Prozess-Agenten: Metadaten, Fehlerzuordnung, Enrollment, Push-Konfiguration. */
 class AgentGrpcTest {
@@ -59,9 +62,6 @@ class AgentGrpcTest {
         channels.forEach { it.shutdownNow() }
         server?.shutdownNow()
     }
-
-    // Ohne Android-Laufzeit gibt es kein elapsedRealtime: Systemuhr von gRPC.
-    private val sys: Deadline.Ticker = Deadline.getSystemTicker()
 
     private fun channel(): ManagedChannel = InProcessChannelBuilder.forName(name).directExecutor().build().also { channels += it }
 
@@ -164,7 +164,7 @@ class AgentGrpcTest {
             .setDetailKey(ByteString.copyFrom(ByteArray(32) { 2 }))
             .build()
         serve(pulse = pushServer { cfg })
-        val ok = PushConfigFetcher(::channel, sys).fetch("tok-p")
+        val ok = PushConfigFetcher(::channel).fetch("tok-p")
         assertEquals(
             PushAvailability.Available(PushClusterConfig("https://relay.example", "0123456789abcdef0123456789abcdef", ByteArray(32) { 1 }, ByteArray(32) { 2 })),
             ok,
@@ -174,20 +174,20 @@ class AgentGrpcTest {
 
         server?.shutdownNow()
         serve(pulse = pushServer { throw status(Status.FAILED_PRECONDITION, "push disabled") })
-        assertEquals(PushAvailability.Disabled, PushConfigFetcher(::channel, sys).fetch("t"))
+        assertEquals(PushAvailability.Disabled, PushConfigFetcher(::channel).fetch("t"))
 
         server?.shutdownNow()
         serve(pulse = pushServer { throw status(Status.UNIMPLEMENTED) })
-        assertEquals(PushAvailability.AgentTooOld, PushConfigFetcher(::channel, sys).fetch("t"))
+        assertEquals(PushAvailability.AgentTooOld, PushConfigFetcher(::channel).fetch("t"))
 
         server?.shutdownNow()
         serve(pulse = pushServer { throw status(Status.FAILED_PRECONDITION, "app_too_old", minAppTrailer("2")) })
-        val tooOld = collectError { PushConfigFetcher(::channel, sys).fetch("t") }
+        val tooOld = collectError { PushConfigFetcher(::channel).fetch("t") }
         assertEquals(2, (tooOld as PulseSourceException.AppTooOld).minAppLevel)
 
         server?.shutdownNow()
         serve(pulse = pushServer { throw status(Status.PERMISSION_DENIED) })
-        assertTrue(collectError { PushConfigFetcher(::channel, sys).fetch("t") } is PulseSourceException.PermissionDenied)
+        assertTrue(collectError { PushConfigFetcher(::channel).fetch("t") } is PulseSourceException.PermissionDenied)
     }
 
     // ---- EnrollDevice ----
@@ -230,7 +230,7 @@ class AgentGrpcTest {
         val leaf = leafFor(kp)
         var csr = ByteArray(0)
         serve(enroll = enrollServer { csr = it.csrDer.toByteArray(); response(leaf.certificate.encoded, enrollCa.certificate.encoded) })
-        val chain = Enroller(channels = { channel() }, ticker = sys).enroll(cluster, "tok-e", key)
+        val chain = Enroller(channels = { channel() }).enroll(cluster, "tok-e", key)
         assertEquals(2, chain.chainDer.size)
         assertArrayEquals(leaf.certificate.encoded, chain.chainDer[0])
         assertArrayEquals(enrollCa.certificate.encoded, chain.chainDer[1])
@@ -245,7 +245,7 @@ class AgentGrpcTest {
         val (_, key) = softwareKey()
         val (otherKp, _) = softwareKey()
         serve(enroll = enrollServer { response(leafFor(otherKp).certificate.encoded, enrollCa.certificate.encoded) })
-        val e = collectError { Enroller(channels = { channel() }, ticker = sys).enroll(cluster, "t", key) }
+        val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", key) }
         assertEquals(EnrollException.InvalidChain::class, e::class)
     }
 
@@ -264,7 +264,7 @@ class AgentGrpcTest {
         for ((i, r) in bad.withIndex()) {
             server?.shutdownNow()
             serve(enroll = enrollServer { r })
-            val e = collectError { Enroller(channels = { channel() }, ticker = sys).enroll(cluster, "t", key) }
+            val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", key) }
             assertEquals("case $i", EnrollException.InvalidChain::class, e::class)
         }
     }
@@ -284,25 +284,70 @@ class AgentGrpcTest {
         for ((err, expected) in cases) {
             server?.shutdownNow()
             serve(enroll = enrollServer { throw err })
-            val e = collectError { Enroller(channels = { channel() }, ticker = sys).enroll(cluster, "t", key) }
+            val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", key) }
             assertEquals("${err.status.code}", expected, e::class)
             if (e is EnrollException.AppTooOld) assertEquals(4, e.minAppLevel)
         }
     }
 
     @Test
-    fun enrollDeadlineUsesInjectedTicker() = runBlocking {
+    fun enrollGivesUpAfterTimeout() = runBlocking {
         val (_, key) = softwareKey()
-        var called = false
-        serve(enroll = enrollServer { called = true; error("not reached") })
-        // Die Uhr springt nach dem Setzen der Frist um 31 s: die Frist (30 s) ist abgelaufen, bevor der Aufruf startet.
-        val now = AtomicLong(0)
-        val ticker = object : Deadline.Ticker() {
-            override fun nanoTime(): Long = now.getAndSet(31_000_000_000L)
-        }
-        val e = collectError { Enroller(channels = { channel() }, ticker = ticker).enroll(cluster, "t", key) }
+        serve(enroll = enrollServer { awaitCancellation() })
+        val started = System.nanoTime()
+        val e = collectError { Enroller(channels = { channel() }, timeout = 300.milliseconds).enroll(cluster, "t", key) }
+        val tookMs = (System.nanoTime() - started) / 1_000_000
         assertEquals(EnrollException.Unavailable::class, e::class)
-        assertTrue("server must not be called after the deadline", !called)
+        assertEquals(Status.Code.DEADLINE_EXCEEDED, Status.fromThrowable(e.cause).code)
+        assertTrue("took $tookMs ms", tookMs in 250..5_000)
+    }
+
+    // ---- Frist aus einem io.grpc.Context (Review Task 8, Important #1) ----
+
+    private fun <T> withContextDeadline(block: suspend () -> T): T {
+        val timer = Executors.newSingleThreadScheduledExecutor()
+        val ctx = Context.current().withDeadlineAfter(60, TimeUnit.SECONDS, timer)
+        try {
+            return ctx.call { runBlocking { block() } }
+        } finally {
+            ctx.cancel(null)
+            timer.shutdownNow()
+        }
+    }
+
+    @Test
+    fun enrollInsideContextWithDeadlineMapsErrors() {
+        val (_, key) = softwareKey()
+        serve(enroll = enrollServer { throw status(Status.UNAVAILABLE) })
+        val e = withContextDeadline { collectError { Enroller(channels = { channel() }).enroll(cluster, "t", key) } }
+        assertEquals(EnrollException.Unavailable::class, e::class)
+    }
+
+    @Test
+    fun pushConfigInsideContextWithDeadlineMapsErrors() {
+        serve(pulse = pushServer { throw status(Status.FAILED_PRECONDITION, "push disabled") })
+        val r = withContextDeadline { PushConfigFetcher(::channel).fetch("t") }
+        assertEquals(PushAvailability.Disabled, r)
+    }
+
+    // ---- Fehler beim Öffnen des Kanals (Review Task 8, Minor #1) ----
+
+    @Test
+    fun enrollWrapsChannelOpenErrors() = runBlocking {
+        val (_, key) = softwareKey()
+        for (err in listOf(IllegalArgumentException("bad address"), java.security.cert.CertificateException("bad ca"))) {
+            val e = collectError { Enroller(channels = { throw err }).enroll(cluster, "t", key) }
+            assertEquals("$err", EnrollException.Unavailable::class, e::class)
+            assertEquals(err, e.cause)
+        }
+    }
+
+    @Test
+    fun pushConfigWrapsChannelOpenErrors() = runBlocking {
+        val err = IllegalArgumentException("bad address")
+        val e = collectError { PushConfigFetcher({ throw err }).fetch("t") }
+        assertEquals(PulseSourceException.Other::class, e::class)
+        assertEquals(err, e.cause)
     }
 
     private suspend fun collectError(block: suspend () -> Unit): Throwable {

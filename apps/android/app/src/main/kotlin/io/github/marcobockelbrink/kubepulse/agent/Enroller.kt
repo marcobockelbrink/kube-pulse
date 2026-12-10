@@ -4,7 +4,6 @@ import com.google.protobuf.ByteString
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.crypto.Csr
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
-import io.grpc.Deadline
 import io.grpc.ManagedChannel
 import io.grpc.Status
 import kubepulse.v1.Enroll
@@ -51,30 +50,31 @@ sealed class EnrollException(message: String, cause: Throwable? = null) : Except
 /**
  * Geräteanmeldung `kubepulse.v1.EnrollService/EnrollDevice` auf `enroll` (Protokoll-Notizen §3): CSR mit
  * dem Geräteschlüssel, nur TLS-Serverprüfung, einmal `authorization: Bearer` (Access-Token des gerade
- * erfolgten interaktiven Logins) und `kp-protocol`, Frist [timeout] nach [ticker], `waitForReady` aus.
+ * erfolgten interaktiven Logins) und `kp-protocol`, Frist [timeout], `waitForReady` aus. Die Frist läuft auf
+ * der Systemuhr von gRPC und pausiert im Tiefschlaf; für diesen Aufruf im Vordergrund ist das hingenommen.
  * Die Antwort muss genau `[leaf, enrollment CA]` sein, der Leaf den Geräteschlüssel tragen und von der
- * CA signiert sein. Fehler kommen als [EnrollException]; nur ein kaputter Geräteschlüssel (CSR-Selbstprüfung)
- * als `KeyMaterialException`.
+ * CA signiert sein. Fehler kommen als [EnrollException], auch beim Öffnen des Kanals (Adresse, CA); nur ein
+ * kaputter Geräteschlüssel (CSR-Selbstprüfung) als `KeyMaterialException`.
  */
 class Enroller(
     private val channels: (ClusterConfig) -> ManagedChannel = { AgentChannel.open(it.enrollAddr, it.serverCaDer, null) },
-    private val ticker: Deadline.Ticker = ElapsedRealtime().ticker,
     private val timeout: Duration = 30.seconds,
 ) {
     suspend fun enroll(cfg: ClusterConfig, accessToken: String, key: DeviceKeyMaterial): EnrolledChain {
         val request = Enroll.EnrollDeviceRequest.newBuilder().setCsrDer(ByteString.copyFrom(Csr.build(key))).build()
         val headers = AgentCalls.headers(accessToken)
-        val channel = channels(cfg)
+        var channel: ManagedChannel? = null
         val response = try {
+            channel = channels(cfg)
             EnrollServiceGrpcKt.EnrollServiceCoroutineStub(channel)
-                .withDeadline(Deadline.after(timeout.inWholeNanoseconds, TimeUnit.NANOSECONDS, ticker))
+                .withDeadlineAfter(timeout.inWholeNanoseconds, TimeUnit.NANOSECONDS)
                 .enrollDevice(request, headers)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             throw map(e)
         } finally {
-            channel.shutdownNow()
+            channel?.shutdownNow()
         }
         return validate(response, key)
     }

@@ -7,11 +7,14 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.crypto.P256Signer
+import java.security.InvalidAlgorithmParameterException
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.KeyStoreException
 import java.security.MessageDigest
 import java.security.PrivateKey
+import java.security.ProviderException
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
@@ -30,8 +33,14 @@ class NoSecureHardware : Exception("no StrongBox or TEE for EC P-256")
  * @param requireSecureHardware `true` (Produktion): ein Schlüssel außerhalb von StrongBox/TEE wird nie
  * benutzt, sondern gelöscht, und es kommt [NoSecureHardware]. `false` nur für Tests auf dem Emulator,
  * dessen Keystore reine Software sein kann.
+ * @param generateKey legt den Schlüssel an (`strongBox` = mit StrongBox); nur Tests ersetzen das.
  */
-class DeviceKeys(private val requireSecureHardware: Boolean = true) {
+class DeviceKeys internal constructor(
+    private val requireSecureHardware: Boolean,
+    private val generateKey: (alias: String, strongBox: Boolean) -> Unit,
+) {
+    constructor(requireSecureHardware: Boolean = true) : this(requireSecureHardware, ::generateKeystoreKey)
+
     private val keyStore: KeyStore by lazy { KeyStore.getInstance(PROVIDER).apply { load(null) } }
 
     /**
@@ -60,25 +69,25 @@ class DeviceKeys(private val requireSecureHardware: Boolean = true) {
     /** Löscht den Schlüssel für [issuer] (z. B. bei Neuinstallation oder ungültigem Schlüssel). */
     fun delete(issuer: String) = synchronized(LOCK) { keyStore.deleteEntry(alias(issuer)) }
 
+    /**
+     * Erst StrongBox, sonst TEE. StrongBox scheitert je nach Hersteller nicht nur mit
+     * [StrongBoxUnavailableException], sondern auch mit `ProviderException`, `KeyStoreException` oder
+     * `InvalidAlgorithmParameterException` (Parameter nicht unterstützt). Ein halb angelegter Eintrag wird
+     * vor dem zweiten Versuch entfernt. Scheitert auch TEE, kommt dieser Fehler durch.
+     */
     private fun generate(alias: String) {
         try {
-            generate(alias, strongBox = true)
-        } catch (_: StrongBoxUnavailableException) {
-            generate(alias, strongBox = false)
+            generateKey(alias, true)
+        } catch (e: Exception) {
+            if (!isStrongBoxFailure(e)) throw e
+            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+            generateKey(alias, false)
         }
     }
 
-    private fun generate(alias: String, strongBox: Boolean) {
-        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE)
-            .setIsStrongBoxBacked(strongBox)
-            .build()
-        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).run {
-            initialize(spec)
-            generateKeyPair()
-        }
-    }
+    private fun isStrongBoxFailure(e: Exception): Boolean =
+        e is StrongBoxUnavailableException || e is ProviderException || e is KeyStoreException ||
+            e is InvalidAlgorithmParameterException
 
     private fun isSecureHardware(key: PrivateKey): Boolean {
         val info = KeyFactory.getInstance(key.algorithm, PROVIDER).getKeySpec(key, KeyInfo::class.java)
@@ -110,6 +119,19 @@ class DeviceKeys(private val requireSecureHardware: Boolean = true) {
         fun alias(issuer: String): String {
             val hash = MessageDigest.getInstance("SHA-256").digest(issuer.toByteArray(Charsets.UTF_8))
             return "kp.key." + hash.copyOf(16).joinToString("") { "%02x".format(it) }
+        }
+
+        /** Legt den P-256-Schlüssel unter [alias] im Keystore an, mit oder ohne StrongBox. */
+        internal fun generateKeystoreKey(alias: String, strongBox: Boolean) {
+            val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE)
+                .setIsStrongBoxBacked(strongBox)
+                .build()
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).run {
+                initialize(spec)
+                generateKeyPair()
+            }
         }
     }
 }

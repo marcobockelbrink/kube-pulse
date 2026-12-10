@@ -1,7 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.agent
 
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
-import io.grpc.Deadline
 import io.grpc.ManagedChannel
 import io.grpc.Status
 import kubepulse.v1.PulseOuterClass
@@ -25,20 +24,21 @@ sealed interface PushAvailability {
 
 /**
  * `GetPushConfig` über einen Kanal aus [channels] (mTLS wie der Puls), mit `authorization` und
- * `kp-protocol`, Frist [timeout] nach [ticker]. Alle übrigen Fehler kommen als `PulseSourceException`
- * (auch `AppTooOld` bei `FAILED_PRECONDITION` `app_too_old`).
+ * `kp-protocol`, Frist [timeout] (Systemuhr von gRPC, pausiert im Tiefschlaf; für diesen Aufruf hingenommen).
+ * Alle übrigen Fehler kommen als `PulseSourceException`, auch beim Öffnen des Kanals und `AppTooOld` bei
+ * `FAILED_PRECONDITION` `app_too_old`.
  */
 class PushConfigFetcher(
     private val channels: () -> ManagedChannel,
-    private val ticker: Deadline.Ticker = ElapsedRealtime().ticker,
     private val timeout: Duration = 15.seconds,
 ) {
     suspend fun fetch(accessToken: String): PushAvailability {
         val headers = AgentCalls.headers(accessToken)
-        val channel = channels()
+        var channel: ManagedChannel? = null
         val cfg = try {
+            channel = channels()
             PulseServiceGrpcKt.PulseServiceCoroutineStub(channel)
-                .withDeadline(Deadline.after(timeout.inWholeNanoseconds, TimeUnit.NANOSECONDS, ticker))
+                .withDeadlineAfter(timeout.inWholeNanoseconds, TimeUnit.NANOSECONDS)
                 .getPushConfig(PulseOuterClass.GetPushConfigRequest.getDefaultInstance(), headers)
         } catch (e: CancellationException) {
             throw e
@@ -52,7 +52,7 @@ class PushConfigFetcher(
             }
             throw AgentCalls.toPulseSourceException(e)
         } finally {
-            channel.shutdownNow()
+            channel?.shutdownNow()
         }
         return PushAvailability.Available(
             PushClusterConfig(cfg.relayUrl, cfg.clusterId, cfg.subscribeKey.toByteArray(), cfg.detailKey.toByteArray()),

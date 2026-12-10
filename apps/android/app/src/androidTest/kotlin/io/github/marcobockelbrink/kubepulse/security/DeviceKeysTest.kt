@@ -3,6 +3,7 @@ package io.github.marcobockelbrink.kubepulse.security
 import android.os.Build
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.marcobockelbrink.kubepulse.core.crypto.Csr
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
@@ -19,10 +20,12 @@ import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.security.InvalidAlgorithmParameterException
 import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
+import java.security.ProviderException
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.UUID
 
@@ -110,6 +113,33 @@ class DeviceKeysTest {
         val hex = hash.copyOf(16).joinToString("") { "%02x".format(it) }
         assertEquals("kp.key.$hex", DeviceKeys.alias(a))
         assertTrue(keyStore.containsAlias("kp.key.$hex"))
+    }
+
+    /**
+     * StrongBox scheitert je nach Hersteller nicht nur mit StrongBoxUnavailableException (Review Task 8,
+     * Minor #2): jeder dieser Fehler muss auf TEE zurückfallen und einen Schlüssel liefern.
+     */
+    @Test
+    fun strongBoxFailuresFallBackToTee() {
+        val failures = listOf(
+            { StrongBoxUnavailableException("no strongbox") },
+            { ProviderException("strongbox rejected parameters") },
+            { java.security.KeyStoreException("strongbox keystore error") },
+            { InvalidAlgorithmParameterException("strongbox does not support this") },
+        )
+        for (failure in failures) {
+            val issuer = issuer()
+            val attempts = mutableListOf<Boolean>()
+            val keys = DeviceKeys(requireSecureHardware = false, generateKey = { alias, strongBox ->
+                attempts += strongBox
+                if (strongBox) throw failure()
+                DeviceKeys.generateKeystoreKey(alias, strongBox)
+            })
+            val key = keys.forIssuer(issuer)
+            assertEquals("${failure()}", listOf(true, false), attempts)
+            assertTrue(keyStore.containsAlias(DeviceKeys.alias(issuer)))
+            Csr.build(key)
+        }
     }
 
     @Test
