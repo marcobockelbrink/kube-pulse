@@ -81,9 +81,11 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     }
     let body = Self.body(of: request)
     // Nur URL-kodierte Körper als Formular lesen (multipart würde URLComponents sprengen).
-    let isMultipart = request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/") == true
+    // JSON ebenfalls nicht (URLComponents bricht bei `{` hart ab).
+    let type = request.value(forHTTPHeaderField: "Content-Type") ?? ""
+    let notForm = type.hasPrefix("multipart/") || type.hasPrefix("application/json")
     let req = HTTPStub.Request(
-      method: request.httpMethod ?? "GET", url: url, form: isMultipart ? [:] : Self.form(body), headers: request.allHTTPHeaderFields ?? [:],
+      method: request.httpMethod ?? "GET", url: url, form: notForm ? [:] : Self.form(body), headers: request.allHTTPHeaderFields ?? [:],
       body: body)
     let resp = stub.handle(req)
     // `client` wird genau einmal von dieser Queue aus bedient, nachdem
