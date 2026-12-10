@@ -215,7 +215,9 @@ final class AppModel: ObservableObject {
     didSet { env.defaults.set(try? JSONEncoder().encode(pushDefaults), forKey: Self.pushDefaultsKey) }
   }
   /// Letzter Push-Fehler für die Anzeige; die Ansicht setzt ihn zurück.
-  @Published var pushProblem: PushProblem?
+  @Published var pushProblem: PushProblem? {
+    didSet { if let p = pushProblem { errorMessage = L10n.string(p.messageKey) } }
+  }
   /// Einmaliger Hinweis nach dem Update auf die Push-Version.
   @Published var showPushIntro = false
   /// Je Cluster: angemeldete und gewünschte Schalter (nicht geheim, in UserDefaults).

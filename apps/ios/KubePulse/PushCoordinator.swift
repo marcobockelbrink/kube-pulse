@@ -47,6 +47,16 @@ enum PushUIState: Equatable {
 
 enum PushProblem: Equatable {
   case notificationsOff, unavailable, rejected, tooManyDevices, gaveUp
+
+  var messageKey: String {
+    switch self {
+    case .notificationsOff: "problem.notificationsOff"
+    case .unavailable: "problem.pushUnavailable"
+    case .rejected: "problem.pushRejected"
+    case .tooManyDevices: "problem.pushTooManyDevices"
+    case .gaveUp: "problem.pushGaveUp"
+    }
+  }
 }
 
 enum PushAvailState: Equatable { case loading, disabled, agentTooOld, failed, ready }

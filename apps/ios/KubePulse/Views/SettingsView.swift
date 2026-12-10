@@ -25,6 +25,7 @@ struct SettingsView: View {
             Text("settings.lockFooter")
           }
         }
+        if !isDemo, model.env.push != nil { PushDefaultsSection() }
         Section {
           if model.clusters.isEmpty {
             Text("settings.noClusters").foregroundStyle(.secondary)

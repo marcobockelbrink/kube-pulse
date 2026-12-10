@@ -264,3 +264,29 @@ extension AppModelTests {
     return condition()
   }
 }
+
+final class PushStringsTests: XCTestCase {
+  static let keys = [
+    "add.push.switch", "add.push.defaultsNote", "add.push.footer",
+    "push.title", "push.red", "push.yellow", "push.green", "push.details", "push.footer",
+    "settings.push.defaults", "push.defaultsFooter",
+    "push.disabledHint", "push.agentTooOldHint", "push.loading", "push.failed", "push.retry",
+    "push.blocked", "push.openSettings",
+    "problem.notificationsOff", "problem.pushUnavailable", "problem.pushRejected",
+    "problem.pushTooManyDevices", "problem.pushGaveUp",
+    "push.intro.title", "push.intro.message", "push.intro.setUp", "push.intro.later",
+    "push.generic",
+  ]
+
+  func testPushStringsExistInBothLanguages() {
+    for key in Self.keys {
+      for lang in ["de", "en"] {
+        let s = L10n.string(key, language: lang)
+        XCTAssertNotEqual(s, key, "\(key) fehlt (\(lang))")
+        XCTAssertFalse(s.contains("FCM") || s.contains("Google"), "\(key) (\(lang)) nennt Android-Dienste")
+      }
+    }
+    XCTAssertEqual(L10n.string("push.generic", language: "de"), "Ein Cluster hat seinen Status geändert")
+    XCTAssertEqual(L10n.string("push.generic", language: "en"), "A cluster changed its status")
+  }
+}

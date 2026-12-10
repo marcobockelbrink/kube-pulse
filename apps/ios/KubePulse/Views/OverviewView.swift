@@ -39,6 +39,21 @@ struct OverviewView: View {
       showAdd = true
     }
     .errorAlert(enabled: sheet.wrappedValue == nil)
+    // Einmal nach dem Update auf die Push-Version (nur mit vorhandenen Clustern).
+    .alert(
+      "push.intro.title",
+      isPresented: Binding(
+        get: { model.showPushIntro && sheet.wrappedValue == nil && !model.isLocked },
+        set: { if !$0 { model.dismissPushIntro() } })
+    ) {
+      Button("push.intro.setUp") {
+        model.dismissPushIntro()
+        model.showSettings = true
+      }
+      Button("push.intro.later", role: .cancel) { model.dismissPushIntro() }
+    } message: {
+      Text("push.intro.message")
+    }
     .sheet(item: sheet) { s in
       switch s {
       case .settings: SettingsView().demoBanner().errorAlert().lockCover()

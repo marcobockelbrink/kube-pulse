@@ -2,7 +2,7 @@ import KubePulseKit
 import SwiftUI
 
 /// Unterseite eines Clusters im Einstellungsblatt: Name, Anmeldedienst,
-/// Agent-Version und „Cluster entfernen“. Push-Schalter folgen mit Teil 3.
+/// Agent-Version, Benachrichtigungen und „Cluster entfernen“.
 struct ClusterSettingsView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
@@ -24,6 +24,7 @@ struct ClusterSettingsView: View {
                 ClusterSummary(state: model.state(of: id), now: .now).pulse?.agentVersion))
             }
           }
+          if !isDemo { PushSection(id: id) }
           // Die Demo hat nichts zu entfernen.
           if !isDemo {
             Section {
