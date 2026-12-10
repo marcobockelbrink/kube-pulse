@@ -288,7 +288,7 @@ Die Konstanten `ProtocolLevel` und `MinAppLevel` stehen in `internal/version/ver
   geprüft vor der Anmeldung auf Pulse- und Enrollment-Server. Im `Pulse` stehen `protocol_level` (16) und
   `min_app_level` (17).
 - **CI-Sperre:** Job `proto-compat` (`scripts/proto-compat.sh`, lokal `make proto-compat`) lässt `buf breaking`
-  (Regeln `WIRE_JSON`) gegen den Stand vor dem Push laufen. Ein Bruch besteht nur, wenn `ProtocolLevel`
+  (Regeln `WIRE_JSON`) gegen den Ziel-Branch (PR) bzw. den Stand vor dem Push laufen. Ein Bruch besteht nur, wenn `ProtocolLevel`
   erhöht wurde und `MinAppLevel == ProtocolLevel` ist. Die PR-Beschreibung nennt den Bruch.
 - **Bekannte Lücken:** `buf` sieht keine inhaltlichen Brüche (z. B. der Agent füllt ein Feld nicht mehr):
   dann Stufe von Hand erhöhen. `WIRE_JSON` meldet das Löschen einer ganzen Nachricht oder eines Dienstes nicht.
@@ -556,7 +556,7 @@ The constants `ProtocolLevel` and `MinAppLevel` live in `internal/version/versio
   `kp-min-app-level`), checked before authentication on the pulse and enrollment servers. `Pulse`
   carries `protocol_level` (16) and `min_app_level` (17).
 - **CI guard:** job `proto-compat` (`scripts/proto-compat.sh`, locally `make proto-compat`) runs
-  `buf breaking` (rules `WIRE_JSON`) against the pre-push state. A break passes only if
+  `buf breaking` (rules `WIRE_JSON`) against the target branch (PR) or the pre-push state. A break passes only if
   `ProtocolLevel` was raised and `MinAppLevel == ProtocolLevel`. The PR description names the break.
 - **Known gaps:** `buf` cannot see semantic breaks (e.g. the agent stops filling a field): raise the
   level by hand. `WIRE_JSON` does not flag deleting a whole message or service. CI checks only SHA-256,
