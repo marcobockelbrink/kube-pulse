@@ -19,3 +19,12 @@ hack/dev/keycloak/certs/
 
 # Ausroll-Ziel der Website (Server-Details nicht veröffentlichen)
 site/deploy.env
+
+# Android (apps/android): Build-Ausgaben, lokale SDK-Pfade
+apps/android/.gradle/
+apps/android/.kotlin/
+apps/android/**/build/
+apps/android/local.properties
+# Firebase-Konfiguration nie einchecken (liegt unter ~/.config/kube-puls/ oder KP_GOOGLE_SERVICES_JSON)
+apps/android/app/google-services.json
+google-services.json
