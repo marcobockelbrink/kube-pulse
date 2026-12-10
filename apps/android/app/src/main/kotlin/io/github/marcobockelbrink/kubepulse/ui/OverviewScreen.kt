@@ -1,0 +1,185 @@
+package io.github.marcobockelbrink.kubepulse.ui
+
+import android.content.res.Resources
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.model.ClusterRow
+import java.time.Instant
+import java.util.UUID
+
+/**
+ * Startseite (iOS `OverviewView`): großer Kreis mit dem schlimmsten Zustand, ein Satz dazu, je Cluster
+ * eine Zeile (schlimmste zuerst). Ohne Cluster die Begrüßung ([WelcomeContent]) mit „Cluster hinzufügen“
+ * und „Demo ansehen“. Ziehen verbindet graue Cluster sofort neu.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OverviewScreen(
+    rows: List<ClusterRow>,
+    overall: Light,
+    now: Instant,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    onOpen: (UUID) -> Unit,
+    onSettings: () -> Unit,
+    onAdd: () -> Unit,
+    onStartDemo: () -> Unit,
+) {
+    val res = LocalResources.current
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Header(onSettings, onAdd)
+            BigLight(overall)
+            Headline(res, overall, rows, now)
+            if (rows.any { it.state is ClusterState.UpdateRequired }) {
+                NoticeBox(stringResource(R.string.update_banner), Kp.colors.warningBackground, Kp.colors.warningText, icon = Icons.Filled.Warning)
+            }
+            if (rows.any { it.record.needsRenewal(now) }) RenewalBanner()
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { r -> ClusterLine(res, r, now) { onOpen(r.id) } }
+            }
+            if (rows.isEmpty()) WelcomeContent(onAdd, onStartDemo)
+            Footer()
+        }
+    }
+}
+
+@Composable
+private fun Header(onSettings: () -> Unit, onAdd: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "KUBE PULS",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp),
+                color = Kp.colors.secondary,
+            )
+            Text(stringResource(R.string.overview_title), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Kp.colors.text)
+        }
+        CircleIconButton(Icons.Filled.Settings, stringResource(R.string.settings_title), onSettings)
+        Spacer(Modifier.size(10.dp))
+        CircleIconButton(Icons.Filled.Add, stringResource(R.string.add_title), onAdd)
+    }
+}
+
+@Composable
+private fun Headline(res: Resources, light: Light, rows: List<ClusterRow>, now: Instant) {
+    Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            sentence(res, light, rows, now),
+            fontSize = if (rows.isEmpty() || light == Light.GREEN) 30.sp else 24.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            color = Kp.colors.text,
+        )
+        Spacer(Modifier.size(6.dp))
+        Text(subline(res, rows, now), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = Kp.colors.secondary)
+    }
+}
+
+/** „Alles grün“ bzw. „Produktion: 1 Node nicht bereit“ (schlimmster Cluster). */
+private fun sentence(res: Resources, light: Light, rows: List<ClusterRow>, now: Instant): String {
+    val worst = rows.firstOrNull() ?: return res.getString(R.string.overview_no_clusters)
+    if (light == Light.GREEN) return res.getString(R.string.overview_all_green)
+    return "${worst.name}: ${worst.summary(now).reason(res)}"
+}
+
+private fun subline(res: Resources, rows: List<ClusterRow>, now: Instant): String {
+    if (rows.isEmpty()) return res.getString(R.string.overview_no_clusters_hint)
+    var ready = 0
+    var crashing = 0
+    var others = 0
+    for (r in rows) {
+        val s = r.summary(now)
+        val p = s.pulse
+        if (p != null && !s.isStale) {
+            ready += p.nodesReady
+            crashing += p.podsCrashing
+        }
+        if (s.light != Light.GREEN) others++
+    }
+    val parts = mutableListOf(
+        res.getQuantityString(R.plurals.overview_clusters, rows.size, rows.size),
+        res.getQuantityString(R.plurals.overview_nodes_ready, ready, ready),
+        if (crashing == 0) res.getString(R.string.overview_no_crashes) else res.getQuantityString(R.plurals.reason_pods_crashing, crashing, crashing),
+    )
+    if (others > 1) parts += res.getString(R.string.overview_not_green, others)
+    return parts.joinToString(" · ")
+}
+
+/** Eine Cluster-Zeile: Punkt, Name, „6/6 Nodes · vor 5 s“ bzw. Grund ohne Daten. */
+@Composable
+private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, onClick: () -> Unit) {
+    val s = r.summary(now)
+    val at = s.receivedAt
+    val detail = if (at != null && (s.light == Light.GREEN || s.isStale)) "${s.reason(res)} · ${age(res, at, now)}" else s.reason(res)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(Kp.colors.card)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Dot(lightStyle(s.light).dot)
+        Text(r.name, fontWeight = FontWeight.SemiBold, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary.copy(alpha = 0.6f))
+    }
+}
+
+@Composable
+private fun Footer() {
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(painterResource(R.drawable.ic_eye), contentDescription = null, tint = Kp.colors.secondary, modifier = Modifier.size(16.dp))
+        Text(stringResource(R.string.overview_footer), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+    }
+}

@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deutsche Texte wie iOS (Localizable.xcstrings), angepasst an Android. -->
+<resources>
+    <!-- Navigation -->
+    <string name="nav_back">Zurück</string>
+
+    <!-- Ampel -->
+    <string name="light_green">Grün</string>
+    <string name="light_yellow">Gelb</string>
+    <string name="light_red">Rot</string>
+    <string name="light_grey">Keine Daten</string>
+
+    <!-- Zustände -->
+    <string name="state_no_connection">Keine Verbindung</string>
+    <string name="state_login_required">Anmeldung nötig</string>
+    <string name="state_device_expired">Gerät abgelaufen – neu anmelden</string>
+    <string name="state_not_authorized">Keine Berechtigung</string>
+    <string name="state_stale">Daten veraltet</string>
+    <string name="state_unknown">Zustand unbekannt</string>
+    <string name="state_update_required">App-Update nötig</string>
+    <string name="state_agent_too_old">Agent zu alt</string>
+
+    <string name="note_no_connection">Der Agent ist gerade nicht erreichbar. Die App versucht es weiter, solange sie offen ist.</string>
+    <string name="note_not_authorized">Der Agent lehnt dein Konto ab (RBAC). Bitte deinen Admin um Lesezugriff.</string>
+    <string name="note_stale">Kein frischer Puls – die Zahlen sind veraltet.</string>
+    <string name="note_update_required">Der Agent dieses Clusters braucht eine neuere Version von Kube Puls. Aktualisiere die App, um den Cluster wieder zu sehen.</string>
+    <string name="note_agent_too_old">Der Agent dieses Clusters ist zu alt für diese App. Bitte deinen Admin, den kube-pulse-Agenten zu aktualisieren.</string>
+    <string name="update_open_store">Im Play Store öffnen</string>
+    <string name="update_banner">Ein Cluster braucht eine neuere Version der App.</string>
+
+    <string name="reason_no_nodes">Keine Nodes</string>
+    <plurals name="reason_nodes_not_ready">
+        <item quantity="one">%d Node nicht bereit</item>
+        <item quantity="other">%d Nodes nicht bereit</item>
+    </plurals>
+    <string name="reason_nodes_ready">%1$d/%2$d Nodes</string>
+    <plurals name="reason_pods_crashing">
+        <item quantity="one">%d Pod crasht</item>
+        <item quantity="other">%d Pods crashen</item>
+    </plurals>
+
+    <!-- Zeit -->
+    <string name="age_just_now">gerade eben</string>
+    <string name="age_seconds">vor %d s</string>
+    <string name="age_minutes">vor %d min</string>
+    <string name="age_hours">vor %d h</string>
+    <plurals name="age_days">
+        <item quantity="one">vor %d Tag</item>
+        <item quantity="other">vor %d Tagen</item>
+    </plurals>
+    <string name="duration_seconds">%d s</string>
+    <string name="duration_minutes">%d min</string>
+    <string name="duration_hours">%d h</string>
+    <plurals name="duration_days">
+        <item quantity="one">%d Tag</item>
+        <item quantity="other">%d Tagen</item>
+    </plurals>
+
+    <!-- Übersicht -->
+    <string name="overview_title">Cluster</string>
+    <string name="overview_add_first">Cluster hinzufügen</string>
+    <string name="overview_all_green">Alles grün</string>
+    <plurals name="overview_clusters">
+        <item quantity="one">%d Cluster</item>
+        <item quantity="other">%d Cluster</item>
+    </plurals>
+    <plurals name="overview_nodes_ready">
+        <item quantity="one">%d Node bereit</item>
+        <item quantity="other">%d Nodes bereit</item>
+    </plurals>
+    <string name="overview_not_green">%d nicht grün</string>
+    <string name="overview_no_crashes">keine Crashes</string>
+    <string name="overview_footer">Nur lesend · aktualisiert laufend</string>
+    <string name="overview_no_clusters">Noch kein Cluster</string>
+    <string name="overview_no_clusters_hint">Füge einen Cluster über einen Einrichtungs-Link deines Admins hinzu.</string>
+    <string name="renewal_banner">Gerät läuft ab – neu anmelden</string>
+
+    <!-- Demo -->
+    <string name="demo_banner">Demo · erfundene Daten</string>
+    <string name="demo_add_own">Eigenen Cluster hinzufügen</string>
+    <string name="demo_end">Beenden</string>
+    <string name="demo_start">Demo ansehen</string>
+    <string name="demo_start_hint">Beispiel-Cluster, deren Zustand sich ändert. Ohne Konto, ohne Verbindung.</string>
+
+    <!-- Detail -->
+    <string name="detail_nodes">Nodes</string>
+    <string name="detail_all_nodes_ready">Alle Nodes bereit</string>
+    <string name="detail_crashing_pods">Crashende Pods</string>
+    <string name="detail_no_crashing_pods">Keine crashenden Pods</string>
+    <string name="detail_nodes_ready">Nodes bereit</string>
+    <string name="detail_pods_running">Pods laufen</string>
+    <string name="detail_pods_crashing">crashen</string>
+    <string name="detail_pod_crashing">crasht</string>
+    <string name="detail_not_ready">nicht bereit</string>
+    <string name="detail_not_ready_for">nicht bereit · %s</string>
+    <string name="detail_since">seit %s</string>
+    <string name="detail_more_nodes">+%d weitere</string>
+    <string name="detail_more_crashing">+%d weitere</string>
+    <plurals name="detail_restarts">
+        <item quantity="one">%d Neustart</item>
+        <item quantity="other">%d Neustarts</item>
+    </plurals>
+    <string name="detail_last_pulse">Letzter Puls</string>
+    <string name="detail_no_pulse">noch keiner</string>
+    <string name="detail_signed_in_as">Angemeldet als</string>
+    <string name="detail_device_valid">Gerät gültig bis</string>
+    <string name="detail_device_expired">abgelaufen</string>
+    <plurals name="detail_valid_until">
+        <item quantity="one">%1$s (noch %2$d Tag)</item>
+        <item quantity="other">%1$s (noch %2$d Tage)</item>
+    </plurals>
+    <string name="detail_renew">Neu anmelden</string>
+    <string name="detail_remove">Cluster entfernen</string>
+    <string name="detail_remove_confirm">Diesen Cluster entfernen?</string>
+    <string name="detail_remove_message">Schlüssel und Zertifikat dieses Geräts für den Cluster werden gelöscht. War es der letzte Cluster des Anmeldedienstes, wirst du dort auch abgemeldet.</string>
+    <string name="detail_remove_cancel">Abbrechen</string>
+
+    <!-- Fortschritt -->
+    <string name="progress_add_title">Cluster wird hinzugefügt</string>
+    <string name="progress_renew_title">Neu anmelden</string>
+    <string name="progress_signing_in">Anmelden …</string>
+    <string name="progress_signed_in">Angemeldet</string>
+    <string name="progress_register">Gerät registrieren</string>
+    <string name="progress_registering">Gerät wird registriert …</string>
+    <string name="progress_registered">Gerät registriert</string>
+    <string name="progress_done">Fertig</string>
+    <string name="progress_failed_title">Hat nicht geklappt</string>
+    <string name="progress_retry">Erneut versuchen</string>
+    <string name="progress_cancel">Abbrechen</string>
+
+    <!-- Hinzufügen -->
+    <string name="add_title">Cluster hinzufügen</string>
+    <string name="add_subtitle">Du meldest dich einmal an, danach holt sich dieses Gerät sein eigenes Zertifikat.</string>
+    <string name="add_cancel">Abbrechen</string>
+    <string name="add_continue">Weiter zur Anmeldung</string>
+    <string name="add_signing_in">Anmeldung läuft …</string>
+    <string name="add_registering">Gerät wird registriert …</string>
+    <string name="add_connects_to">Verbindet sich mit</string>
+    <string name="add_registers_at">Registriert dieses Gerät bei</string>
+    <string name="add_signs_in_at">Anmeldung bei</string>
+    <string name="add_conflict_client">%s ist schon mit einer anderen Client-ID eingerichtet. Dieser Link lässt sich nicht übernehmen – bitte deinen Admin um einen Link mit derselben Client-ID.</string>
+    <string name="add_warn_shared_login">Dieser Link nutzt deine bestehende Anmeldung bei %1$s und schickt sie an einen neuen Server %2$s. Nur bestätigen, wenn du diesen Cluster selbst eingerichtet hast.</string>
+    <string name="add_warn_enroll_host">Dieses Gerät registriert sich bei %1$s, nicht beim Agenten %2$s. Nur bestätigen, wenn dein Admin das so angegeben hat.</string>
+    <string name="add_check_values">Nur weiter, wenn du diesen Link von deinem Admin erwartest. Fingerprint abgleichen.</string>
+    <string name="add_name">Name</string>
+    <string name="add_fingerprint">Fingerprint der Server-CA (SHA-256)</string>
+    <string name="add_agent_address">Agent-Adresse</string>
+    <string name="add_enroll_address">Registrierungs-Adresse</string>
+    <string name="add_issuer">Anmeldung über</string>
+    <string name="add_client_id">Client-ID</string>
+    <string name="add_step1">Schritt 1 von 2</string>
+    <string name="add_step2">Schritt 2 von 2</string>
+    <string name="add_step1_title">Anmelden</string>
+    <string name="add_step1_detail">Im Browser bei Keycloak oder Zitadel</string>
+    <string name="add_step2_title">Gerät registrieren</string>
+    <string name="add_step2_detail">Automatisch, dauert eine Sekunde</string>
+    <string name="add_push_switch">Benachrichtigen, wenn der Cluster rot wird</string>
+    <string name="add_push_defaults_note">Es gilt deine Voreinstellung für neue Cluster (Einstellungen → Benachrichtigungen), ist sie ganz aus, nur „Rot“; ändern kannst du das jederzeit in den Cluster-Einstellungen.</string>
+    <string name="add_push_footer">Nur wenn der Schalter an ist, meldet die App dieses Gerät nach der Anmeldung bei Google (FCM) und beim Push-Server an. Ändern kannst du das später auf der Cluster-Seite.</string>
+    <string name="add_secure_key">Der Schlüssel bleibt im gesicherten Hardware-Speicher dieses Geräts (StrongBox oder TEE). Die App kann nur lesen, nie etwas am Cluster ändern.</string>
+    <string name="add_how_to_link">Öffne den Einrichtungs-Link (kubepulse://add…) deines Admins</string>
+    <string name="add_how_to_qr">oder scanne seinen QR-Code</string>
+    <string name="add_how_to_paste">oder kopiere den Link und füge ihn hier ein</string>
+    <string name="add_scan_qr">QR-Code scannen</string>
+    <string name="add_paste">Link einfügen</string>
+    <string name="add_scan_unavailable">Der QR-Scanner ist gerade nicht verfügbar. Füge den Link stattdessen ein.</string>
+    <string name="add_manual_later">Manuelle Eingabe gibt es noch nicht: Der Einrichtungs-Link bringt die Server-CA des Clusters mit, die die App braucht, um dem Agenten zu vertrauen.</string>
+    <string name="add_unbound_title">Tokens nicht an dein Gerät gebunden</string>
+    <string name="add_unbound_message">Dieser Anmeldedienst bindet Tokens nicht an dein Gerät. Ein abgegriffenes Token könnte missbraucht werden.</string>
+    <string name="add_unbound_issuer">Anmeldedienst: %s. Nur fortfahren, wenn dein Betreiber diesen Dienst bewusst ohne Bindung (dpop: optional) eingerichtet hat.</string>
+    <string name="add_unbound_cancel">Abbrechen</string>
+    <string name="add_unbound_confirm">Trotzdem verwenden</string>
+
+    <!-- Fehler -->
+    <string name="error_title">Das hat nicht geklappt</string>
+    <string name="error_ok">OK</string>
+    <string name="problem_invalid_link">Das ist kein gültiger kube-pulse-Einrichtungs-Link.</string>
+    <string name="problem_duplicate">Ein Cluster mit dieser Agent-Adresse ist schon eingerichtet.</string>
+    <string name="problem_pending_open">Ein anderer Einrichtungs-Link wartet noch auf Bestätigung. Bestätige oder verwirf ihn zuerst.</string>
+    <string name="problem_store_unreadable">Die Cluster-Liste ließ sich nicht lesen. Bis sie wieder lesbar ist, lassen sich keine Cluster hinzufügen, erneuern oder entfernen.</string>
+    <string name="problem_store_write">Die Cluster-Liste ließ sich nicht speichern.</string>
+    <string name="problem_network">Keine Netzverbindung. Versuche es später noch einmal.</string>
+    <string name="problem_login">Die Anmeldung ist fehlgeschlagen.</string>
+    <string name="problem_not_sender_constrained">Der Anmeldedienst hat ein Token geliefert, das nicht an dein Gerät gebunden ist, obwohl seine Tokens bisher gebunden waren. Abgelehnt.</string>
+    <string name="problem_not_authorized">Der Agent erlaubt deinem Konto keine Geräte-Registrierung.</string>
+    <string name="problem_rate_limited">Gerade zu viele Registrierungen. Versuche es in ein paar Minuten noch einmal.</string>
+    <string name="problem_app_too_old">Dieser Cluster braucht eine neuere Version von Kube Puls. Aktualisiere die App im Play Store.</string>
+    <string name="problem_no_secure_hardware">Dieses Gerät hat keinen gesicherten Hardware-Speicher (StrongBox oder TEE) für den Geräteschlüssel.</string>
+    <string name="problem_agent">Der Agent ist nicht erreichbar oder ließ sich nicht prüfen.</string>
+    <string name="problem_unknown">Ein unerwarteter Fehler ist aufgetreten.</string>
+
+    <!-- Ablage nicht lesbar -->
+    <string name="store_unavailable_title">Cluster-Liste nicht lesbar</string>
+    <string name="store_unavailable_text">Die verschlüsselte Cluster-Liste auf diesem Gerät ließ sich nicht lesen, z. B. weil das Gerät noch nicht entsperrt war oder ihr Schlüssel fehlt. Nichts wurde gelöscht. Bis sie lesbar ist, lassen sich keine Cluster hinzufügen, erneuern oder entfernen.</string>
+    <string name="store_retry">Erneut versuchen</string>
+    <string name="store_reset">Ablage zurücksetzen</string>
+    <string name="store_reset_hint">Nur wenn erneutes Versuchen nicht hilft: Zurücksetzen löscht alles, danach fügst du deine Cluster neu hinzu.</string>
+    <string name="store_reset_confirm_title">Ablage zurücksetzen?</string>
+    <string name="store_reset_confirm_text">Das löscht die Cluster-Liste, Anmeldungen und alle Geräteschlüssel dieser App auf diesem Gerät. Danach fügst du deine Cluster mit ihren Einrichtungs-Links neu hinzu. Das lässt sich nicht rückgängig machen.</string>
+    <string name="store_reset_confirm">Zurücksetzen</string>
+    <string name="store_reset_cancel">Abbrechen</string>
+
+    <!-- Sperre -->
+    <string name="lock_locked">Gesperrt</string>
+    <string name="lock_unlock">Entsperren</string>
+    <string name="lock_reason">Kube Puls entsperren</string>
+    <string name="lock_disable_reason">App-Sperre ausschalten</string>
+
+    <!-- Einstellungen -->
+    <string name="settings_title">Einstellungen</string>
+    <string name="settings_security">Sicherheit</string>
+    <string name="settings_lock">App sperren</string>
+    <string name="settings_lock_footer">Fragt beim Öffnen der App und nach 5 Minuten oder länger im Hintergrund nach Fingerabdruck, Gesicht oder Displaysperre.</string>
+    <string name="settings_lock_unavailable">Richte auf diesem Gerät eine Displaysperre ein, um die App-Sperre zu nutzen.</string>
+    <string name="settings_clusters">Cluster</string>
+    <string name="settings_no_clusters">Keine Cluster</string>
+    <string name="settings_clusters_footer">Tippe auf einen Cluster, um Details zu sehen oder ihn zu entfernen.</string>
+    <string name="settings_demo">Demo</string>
+    <string name="settings_about">Über</string>
+    <string name="settings_read_only">Nur lesend: Die App ändert nie etwas an einem Cluster.</string>
+    <string name="settings_privacy">Datenschutz</string>
+    <string name="settings_imprint">Impressum</string>
+    <string name="settings_github">Quellcode auf GitHub</string>
+    <string name="url_privacy">https://kube-puls.bockelbrink.net/datenschutz/</string>
+    <string name="url_imprint">https://kube-puls.bockelbrink.net/impressum/</string>
+
+    <!-- Cluster-Einstellungen -->
+    <string name="cluster_name">Name</string>
+    <string name="cluster_issuer">Anmeldedienst</string>
+    <string name="cluster_agent_version">Agent-Version</string>
+    <string name="cluster_agent_version_unknown">unbekannt</string>
+    <string name="cluster_remove">Cluster entfernen</string>
+
+    <!-- Push (Task 11) -->
+    <string name="push_channel">Cluster-Status</string>
+    <string name="push_channel_description">Wenn ein Cluster rot, gelb oder wieder grün wird</string>
+    <string name="push_title">Benachrichtigungen</string>
+    <string name="push_red">Rot</string>
+    <string name="push_yellow">Gelb</string>
+    <string name="push_green">Wieder grün</string>
+    <string name="push_details">Details mitsenden</string>
+    <string name="settings_notifications">Benachrichtigungen</string>
+    <string name="settings_push_defaults">Voreinstellung für neue Cluster</string>
+    <string name="push_defaults_footer">Gilt für Cluster, die du ab jetzt hinzufügst. Bestehende Cluster änderst du auf ihrer eigenen Seite.</string>
+    <string name="push_footer">Details (Anzahl und Namen betroffener Nodes und Pods) kommen verschlüsselt; nur dein Telefon kann sie lesen.</string>
+    <string name="push_disabled_hint">Push ist beim Agenten dieses Clusters ausgeschaltet. Zum Einschalten im Helm-Chart push.enabled=true und push.secretName setzen.</string>
+    <string name="push_agent_too_old_hint">Für Benachrichtigungen muss der Agent dieses Clusters aktualisiert werden (ab Version 0.5).</string>
+    <string name="push_not_in_build">Diese Version der App kann keine Benachrichtigungen empfangen.</string>
+    <string name="push_loading">Benachrichtigungen werden geprüft …</string>
+    <string name="push_failed">Die Benachrichtigungs-Einstellungen ließen sich nicht laden.</string>
+    <string name="push_retry">Erneut versuchen</string>
+    <string name="push_blocked">Benachrichtigungen für Kube Puls sind in den Systemeinstellungen ausgeschaltet.</string>
+    <string name="push_open_settings">Einstellungen öffnen</string>
+    <string name="push_summary_off">aus</string>
+    <string name="push_summary_green">Grün</string>
+    <string name="problem_notifications_off">Benachrichtigungen sind nicht erlaubt. Du kannst sie für Kube Puls in den Systemeinstellungen erlauben.</string>
+    <string name="problem_push_unavailable">Der Push-Dienst ist gerade nicht erreichbar. Versuche es später noch einmal.</string>
+    <string name="problem_push_rejected">Der Push-Dienst hat die Anmeldung für diesen Cluster abgelehnt.</string>
+    <string name="problem_push_too_many_devices">Für diesen Cluster sind schon zu viele Geräte für Benachrichtigungen angemeldet.</string>
+</resources>

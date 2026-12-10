@@ -1,0 +1,1 @@
+Kubernetes-Ampel für alle Cluster: rein lesend, mit Push bei Rot.

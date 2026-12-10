@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KubePuls" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kp_background</item>
+    </style>
+</resources>

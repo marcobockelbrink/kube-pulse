@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kp_background">#FF0B1120</color>
+    <!-- Akzent der Benachrichtigungen (wie Kp.colors.accent) -->
+    <color name="kp_notification">#FF60A5FA</color>
+</resources>

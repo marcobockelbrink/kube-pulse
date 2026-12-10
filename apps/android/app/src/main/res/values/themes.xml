@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fensterhintergrund wie die Oberfläche (kein weißes Aufblitzen beim Start). -->
+    <style name="Theme.KubePuls" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/kp_background</item>
+    </style>
+    <style name="Theme.KubePuls.Transparent" parent="@android:style/Theme.Translucent.NoTitleBar" />
+</resources>

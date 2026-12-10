@@ -1,0 +1,37 @@
+package io.github.marcobockelbrink.kubepulse.push
+
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+
+/** Was der FCM-Dienst von der Application braucht. */
+interface PushHost {
+    /** Die eine Ablage des Prozesses (baut sie bei Bedarf; blockierend, nie auf Main aufrufen). */
+    fun pushRepository(): ClusterRepository
+
+    /** Neues FCM-Token: alle Cluster mit Push neu anmelden (kehrt sofort zurück). */
+    fun onNewFcmToken(token: String)
+}
+
+/**
+ * Empfängt die Datennachrichten des Relays (`cid`, `st`, `d`) und zeigt sie als Benachrichtigung; den Text
+ * baut [PushNotifications] aus der Ablage. Läuft auf einem Hintergrund-Thread von Firebase (nie Main).
+ * Nichts wird protokolliert, weder Token noch Inhalt.
+ */
+class KpMessagingService : FirebaseMessagingService() {
+    override fun onMessageReceived(message: RemoteMessage) {
+        val host = application as? PushHost
+        // Ablage nicht zu öffnen (z. B. Keystore nicht bereit): allgemeiner Text statt keiner Meldung.
+        val repo = try {
+            host?.pushRepository()
+        } catch (_: Exception) {
+            null
+        }
+        val content = PushNotifications.content(message.data, repo, PushNotifications.locale(this)) ?: return
+        PushNotifications.show(this, content)
+    }
+
+    override fun onNewToken(token: String) {
+        (application as? PushHost)?.onNewFcmToken(token)
+    }
+}

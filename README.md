@@ -29,6 +29,7 @@ Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
 | **Agent** (Go) | läuft im Cluster, liest Pods und Nodes, bedient die gRPC-API (`:9090`) und die Geräte-Anmeldung (`:9443`) | `cmd/agent/`, `internal/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link` | `cmd/kubepulse/` |
 | **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Face-ID-Sperre | `apps/ios/` |
+| **Android-App „Kube Puls“** (Kotlin/Compose) | Ampel für mehrere Cluster, Push je Cluster, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
 | **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
 | **Relay** (Go, optional) | Feedback aus der App und Push über APNs; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
@@ -95,6 +96,11 @@ Farbwechsel (CLI: `kubepulse events`). Bauen, Installieren und Sicherheitsmodell
 [docs/app-ios.md](docs/app-ios.md). Native Apps statt gemeinsamer KMP-Schicht:
 [ADR-004](docs/adr/004-native-apps.md).
 
+Die Android-App (`apps/android/`, Kotlin/Jetpack Compose) zeigt dieselbe Ampel, mit
+Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün) über den Relay und Firebase Cloud
+Messaging; Clusternamen und Details sieht dabei nur das Telefon. Bauen (`make -C apps/android check`),
+Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
+
 ### Sicherheit in Kürze
 
 - **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes und
@@ -120,6 +126,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 - [docs/relay.md](docs/relay.md): Relay-Server (Feedback), Betrieb und Grenzen
 - [docs/security-grpc.md](docs/security-grpc.md): Absicherung der gRPC-API im Betrieb
 - [docs/app-ios.md](docs/app-ios.md): iOS-App bauen, installieren, Sicherheitsmodell
+- [docs/app-android.md](docs/app-android.md): Android-App bauen, signieren, Sicherheitsmodell, Push
 - [docs/security-and-runners.md](docs/security-and-runners.md): GitHub-Security, CI-Runner, SonarQube
 - [docs/milestones.md](docs/milestones.md): Meilensteine
 - Entscheidungen: [ADR-001](docs/adr/001-project-context.md), [ADR-002](docs/adr/002-grpc-security.md),
@@ -159,6 +166,7 @@ Website: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/) ·
 | **Agent** (Go) | runs in the cluster, reads pods and nodes, serves the gRPC API (`:9090`) and device enrollment (`:9443`) | `cmd/agent/`, `internal/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link` | `cmd/kubepulse/` |
 | **iOS app "Kube Puls"** (Swift/SwiftUI) | traffic light for several clusters, history, Face ID lock | `apps/ios/` |
+| **Android app "Kube Puls"** (Kotlin/Compose) | traffic light for several clusters, push per cluster, app lock; closed test on Google Play | `apps/android/` |
 | **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
 | **Helm chart** | installation in the cluster | `deploy/helm/kube-pulse/` |
 | **Relay** (Go, optional) | feedback from the app and push through APNs; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
@@ -228,6 +236,11 @@ it shows all values and the fingerprint of the server CA. Plus a history of colo
 [docs/app-ios.md](docs/app-ios.md#english). Native apps instead of a shared KMP layer:
 [ADR-004](docs/adr/004-native-apps.md).
 
+The Android app (`apps/android/`, Kotlin/Jetpack Compose) shows the same traffic light with
+notifications per cluster (red, yellow, green again) via the relay and Firebase Cloud
+Messaging; only the phone sees cluster names and details. Build (`make -C apps/android check`),
+signing and security model: [docs/app-android.md](docs/app-android.md#english).
+
 ### Security in brief
 
 - **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes and `create`
@@ -253,6 +266,7 @@ Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-gr
 - [docs/relay.md](docs/relay.md#english): relay server (feedback), operation and limits
 - [docs/security-grpc.md](docs/security-grpc.md): operating the gRPC security
 - [docs/app-ios.md](docs/app-ios.md#english): build, install and security model of the iOS app
+- [docs/app-android.md](docs/app-android.md#english): build, signing, security model and push of the Android app
 - [docs/security-and-runners.md](docs/security-and-runners.md): GitHub security, CI runners, SonarQube
 - [docs/milestones.md](docs/milestones.md): milestones
 - Decisions: [ADR-001](docs/adr/001-project-context.md), [ADR-002](docs/adr/002-grpc-security.md),
@@ -269,10 +283,12 @@ Full milestone list: [docs/milestones.md](docs/milestones.md).
 ## Entwicklung / Development
 
 Agent, CLI und Tests lokal; die iOS-App baut man mit `make -C apps/ios …`
-([docs/app-ios.md](docs/app-ios.md)). Lokaler Test-Cluster: `hack/dev/docker-lab.sh`
+([docs/app-ios.md](docs/app-ios.md)), die Android-App mit `make -C apps/android …`
+([docs/app-android.md](docs/app-android.md)). Lokaler Test-Cluster: `hack/dev/docker-lab.sh`
 ([docs/deploy.md](docs/deploy.md)).
 *English:* agent, CLI and tests locally; the iOS app is built with `make -C apps/ios …`
-([docs/app-ios.md](docs/app-ios.md#english)). Local test cluster: `hack/dev/docker-lab.sh`.
+([docs/app-ios.md](docs/app-ios.md#english)), the Android app with `make -C apps/android …`
+([docs/app-android.md](docs/app-android.md#english)). Local test cluster: `hack/dev/docker-lab.sh`.
 
 ## Build & run
 
