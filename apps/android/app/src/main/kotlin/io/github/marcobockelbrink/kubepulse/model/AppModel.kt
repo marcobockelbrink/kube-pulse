@@ -82,8 +82,10 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private val tokenStore = AndroidTokenStore(env.repository, env.io)
     val tokens = TokenManager(tokenStore, env.oidc, env.clock)
 
-    /** Voreinstellung der Push-Schalter neuer Cluster (Rot an, Rest aus); angewendet mit der Push-Anmeldung. */
-    val pushDefaults: PushSwitches = PushSwitches.DEFAULT_NEW
+    private val mutablePushDefaults = MutableStateFlow(PushSwitches.DEFAULT_NEW)
+
+    /** Voreinstellung der Push-Schalter neuer Cluster (ab Werk Rot an, Rest aus; in der Ablage gespeichert). */
+    val pushDefaults: StateFlow<PushSwitches> = mutablePushDefaults.asStateFlow()
 
     private val records = MutableStateFlow<List<ClusterRecord>>(emptyList())
     private val states = MutableStateFlow<Map<UUID, ClusterState>>(emptyMap())
@@ -176,7 +178,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         fun rows(): Flow<List<ClusterRow>> = combine(driver.clusters, push, ticks) { list, switches, _ ->
             sortRows(
                 list.map { c ->
-                    ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: pushDefaults) to c.state
+                    ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: mutablePushDefaults.value) to c.state
                 },
             )
         }
@@ -211,7 +213,10 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val ok = repo.open()
         mutableStoreStatus.value = repo.status
         mutableLoadFailed.value = !ok
-        if (ok) records.value = repo.records()
+        if (ok) {
+            records.value = repo.records()
+            mutablePushDefaults.value = repo.pushDefaults()
+        }
         return ok
     }
 
@@ -725,23 +730,45 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
     }
 
+    /**
+     * Voreinstellung für neue Cluster ändern (nur auf dem Gerät, kein Relay-Aufruf; gilt für den nächsten neuen
+     * Cluster). In der Demo nicht änderbar: die Ablage bleibt unberührt.
+     */
+    fun setPushDefaults(switches: PushSwitches): Job? {
+        if (demo.value != null || !listReadable()) return null
+        return scope.launch {
+            try {
+                io { repo.setPushDefaults(switches) }
+                mutablePushDefaults.value = switches
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                mutableProblem.value = Problem.STORE_WRITE
+            }
+        }
+    }
+
+    /** Push ist in diesem Build eingebaut (mit google-services.json gebaut). */
+    val pushInBuild: Boolean get() = env.push?.enabled == true
+
     /** Dürfen Benachrichtigungen erscheinen? (Hinweis auf der Cluster-Seite, wenn nicht.) */
     fun notificationsAllowed(): Boolean = env.push?.notifications?.allowed() ?: true
 
     /**
-     * Voreinstellung für einen neuen Cluster (Rot an): Push-Zugang holen, einmal um Erlaubnis fragen, beim
+     * Gespeicherte Voreinstellung für einen neuen Cluster (ab Werk Rot an): Push-Zugang holen, einmal um Erlaubnis fragen, beim
      * Relay anmelden. Push am Agenten aus oder Agent zu alt: bleibt unverändert (aus). Abgelehnt: aus.
      */
     private suspend fun applyPushDefaults(id: UUID) {
         val reg = registrar ?: return
-        if (env.push?.enabled != true || !pushDefaults.anyOn) return
+        val defaults = mutablePushDefaults.value
+        if (env.push?.enabled != true || !defaults.anyOn) return
         mutablePushBusy.update { it + id }
         try {
             val cfg = fetchPushConfig(id) ?: return
             if (!ensureNotifications()) {
                 io { repo.setPush(id, ClusterRow.PUSH_OFF) }
             } else {
-                io { reg.apply(id, cfg, pushDefaults) }.onFailure { mutableProblem.value = Problem.of(it) }
+                io { reg.apply(id, cfg, defaults) }.onFailure { mutableProblem.value = Problem.of(it) }
             }
             records.value = repo.records()
         } catch (e: CancellationException) {

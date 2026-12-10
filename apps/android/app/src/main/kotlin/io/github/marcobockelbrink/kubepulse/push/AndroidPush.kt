@@ -35,7 +35,8 @@ class FirebaseTokens(private val enabled: Boolean) : FcmTokens {
         return try {
             val messaging = FirebaseMessaging.getInstance()
             if (!messaging.isAutoInitEnabled) messaging.isAutoInitEnabled = true
-            withTimeoutOrNull(TIMEOUT) { messaging.token.awaitOrNull() }?.takeIf { it.isNotEmpty() }
+            // Nur Tokens in der Form, die der Relay annimmt (sonst würde RelayClient werfen).
+            withTimeoutOrNull(TIMEOUT) { messaging.token.awaitOrNull() }?.takeIf { TOKEN.matches(it) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -45,6 +46,7 @@ class FirebaseTokens(private val enabled: Boolean) : FcmTokens {
 
     private companion object {
         val TIMEOUT = 20.seconds
+        val TOKEN = Regex("[A-Za-z0-9_:-]{100,1024}")
     }
 }
 

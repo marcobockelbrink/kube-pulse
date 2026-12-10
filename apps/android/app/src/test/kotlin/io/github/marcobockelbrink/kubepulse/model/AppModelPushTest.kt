@@ -68,6 +68,34 @@ class AppModelPushTest {
     }
 
     @Test
+    fun changedDefaultsApplyToNextNewCluster() = runTest {
+        val env = TestEnv(this)
+        env.login = { _, _ -> env.tokens(access = "fresh") }
+        env.notifications.allowed = true
+        agentEnrolls(env)
+        val cfg = relayConfig(1)
+        env.pushAvailability = { PushAvailability.Available(cfg) }
+        val model = env.model()
+        runCurrent()
+        assertEquals("ab Werk: Rot an, Rest aus", PushSwitches.DEFAULT_NEW, model.pushDefaults.value)
+
+        val changed = PushSwitches(red = true, yellow = true, green = false, details = true)
+        model.setPushDefaults(changed)!!.join()
+        runCurrent()
+        assertTrue("Voreinstellung ändern meldet nichts beim Relay", env.relay.calls.isEmpty())
+        assertEquals(changed, env.reopen().pushDefaults())
+
+        model.add(validLink())
+        model.confirmAdd()!!.join()
+        runCurrent()
+
+        val row = model.clusters.value.single()
+        assertEquals(changed, row.record.push)
+        assertEquals(listOf(RelayCall("PUT", cfg.clusterId, TOKEN_A, changed)), env.relay.calls)
+        assertEquals(changed, env.reopen().record(row.id)?.push)
+    }
+
+    @Test
     fun turningOnAsksPermissionOnce() = runTest {
         val env = TestEnv(this)
         val a = testConfig("Produktion")
@@ -203,6 +231,50 @@ class AppModelPushTest {
 
         assertEquals(listOf(RelayCall("DELETE", cfg.clusterId, null, null)), env.relay.calls)
         assertTrue(env.reopen().pendingUnsubscribes().isEmpty())
+    }
+
+    /** Antwort auf die Anmeldung ging verloren (der Relay kann sie gespeichert haben): Entfernen meldet trotzdem ab. */
+    @Test
+    fun lostSubscribeAnswerStillUnsubscribesOnRemove() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        val a = testConfig("Produktion")
+        val cfg = relayConfig(1)
+        env.seed(a, push = cfg)
+        val model = env.model()
+        runCurrent()
+        env.relay.failure = PushError.OFFLINE // z. B. Lesezeitüberschreitung nach dem PUT
+        model.setPush(a.id, red)!!.join()
+
+        model.remove(a.id)!!.join()
+        runCurrent()
+        assertEquals("Abmeldung vorgemerkt", listOf(cfg), env.reopen().pendingUnsubscribes().map { it.config })
+
+        env.relay.failure = null
+        model.onForeground()
+        runCurrent()
+        assertEquals(listOf(RelayCall("DELETE", cfg.clusterId, null, null)), env.relay.calls)
+        assertTrue(env.reopen().pendingUnsubscribes().isEmpty())
+    }
+
+    @Test
+    fun allOffUnsubscribesWithoutConfirmedSubscription() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        val a = testConfig("Produktion")
+        val cfg = relayConfig(1)
+        env.seed(a, push = cfg)
+        val model = env.model()
+        runCurrent()
+        env.relay.failure = PushError.OFFLINE
+        model.setPush(a.id, red)!!.join()
+        env.relay.failure = null
+
+        model.setPush(a.id, off)!!.join()
+
+        assertEquals("abgemeldet, obwohl nie bestätigt", listOf(RelayCall("DELETE", cfg.clusterId, null, null)), env.relay.calls)
+        runCurrent()
+        assertFalse(model.clusters.value.single().push.anyOn)
     }
 
     @Test

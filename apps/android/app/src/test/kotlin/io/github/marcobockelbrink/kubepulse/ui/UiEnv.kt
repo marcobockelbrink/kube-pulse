@@ -7,6 +7,7 @@ import io.github.marcobockelbrink.kubepulse.model.AppModel
 import io.github.marcobockelbrink.kubepulse.model.FakeKeys
 import io.github.marcobockelbrink.kubepulse.model.LoginCancelled
 import io.github.marcobockelbrink.kubepulse.model.SoftSealer
+import io.github.marcobockelbrink.kubepulse.push.PushServices
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
@@ -38,7 +39,7 @@ class BrokenSealer(private val inner: Sealer = SoftSealer()) : Sealer {
  * Modell für Compose-Tests unter Robolectric: Modell auf `Dispatchers.Main` (Main-Looper), Arbeit
  * unmittelbar (die Tests prüfen Oberfläche, nicht Threads), keine Verbindungen.
  */
-class UiEnv(val sealer: Sealer = SoftSealer()) {
+class UiEnv(val sealer: Sealer = SoftSealer(), push: PushServices? = null) {
     val dir: File = Files.createTempDirectory("kp-ui").toFile()
     val file = File(dir, "store.bin")
     var wipes = 0
@@ -56,6 +57,7 @@ class UiEnv(val sealer: Sealer = SoftSealer()) {
         timeSource = TimeSource.Monotonic,
         clock = Clock.systemUTC(),
         io = Dispatchers.Unconfined,
+        push = push,
     )
 
     fun model() = AppModel(env, scope)

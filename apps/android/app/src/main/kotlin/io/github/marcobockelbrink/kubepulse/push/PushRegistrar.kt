@@ -83,11 +83,8 @@ class PushRegistrar(
                 val token = fcm.current() ?: return@withLock Result.failure(PushException(PushError.UNAVAILABLE))
                 relay.subscribe(cfg, device, token, switches).onSuccess { repo.applyPush(id, switches, tokenTag(token)) }
             }
-            repo.pushSynced(id) != null -> relay.unsubscribe(cfg, device).onSuccess { repo.applyPush(id, switches, null) }
-            else -> {
-                repo.applyPush(id, switches, null) // war nie angemeldet: nichts beim Relay zu tun
-                Result.success(Unit)
-            }
+            // Immer abmelden, auch ohne bestätigte Anmeldung (die Antwort kann verloren gegangen sein).
+            else -> relay.unsubscribe(cfg, device).gone().onSuccess { repo.applyPush(id, switches, null) }
         }
     }
 
@@ -103,7 +100,7 @@ class PushRegistrar(
                 repo.dropPendingUnsubscribe(p) // der Relay räumt Anmeldungen ohne Meldungen selbst auf
                 continue
             }
-            val r = relay.unsubscribe(p.config, repo.deviceId())
+            val r = relay.unsubscribe(p.config, repo.deviceId()).gone()
             if (r.isSuccess || r.permanentFailure()) repo.dropPendingUnsubscribe(p)
         }
         val wanted = repo.records().filter { it.push?.anyOn == true }.mapNotNull { r -> repo.pushConfig(r.id)?.let { r to it } }
@@ -115,6 +112,10 @@ class PushRegistrar(
             relay.subscribe(cfg, repo.deviceId(), current, record.push!!).onSuccess { repo.markPushSynced(record.id, tag) }
         }
     }
+
+    /** Abmelden: „Relay kennt den Cluster nicht“ heißt, es gibt nichts mehr abzumelden. */
+    private fun Result<Unit>.gone(): Result<Unit> =
+        if ((exceptionOrNull() as? PushException)?.error == PushError.UNKNOWN_CLUSTER) Result.success(Unit) else this
 
     private fun Result<Unit>.permanentFailure(): Boolean =
         (exceptionOrNull() as? PushException)?.error.let { it == PushError.INVALID_CONFIG || it == PushError.UNAUTHORIZED }

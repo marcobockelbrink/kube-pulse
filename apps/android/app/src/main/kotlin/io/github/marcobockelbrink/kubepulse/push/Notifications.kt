@@ -16,6 +16,7 @@ import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.push.DetailCipher
 import io.github.marcobockelbrink.kubepulse.core.push.PushNotice
 import io.github.marcobockelbrink.kubepulse.core.push.PushStatus
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.PushText
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import java.util.Locale
@@ -26,8 +27,10 @@ import java.util.UUID
  * (Tag = `cid`, eine neue ersetzt die alte).
  *
  * - Den Text baut das Telefon: Name nur aus der Ablage, Details nur entschlüsselt (AES-GCM, AAD = `cid`) und
- *   nur, wenn der Details-Schalter an ist. Unbekannter Cluster, unlesbare Ablage oder unbekannter Status:
- *   allgemeiner Text. Fremde Zeichen säubert und kürzt [PushText].
+ *   nur, wenn der Details-Schalter an ist. Allgemeiner Text nur, wenn sich der Cluster nicht bestimmen lässt
+ *   (Ablage unlesbar, cid unbekannt) oder der Status unbekannt ist. Verworfen wird eine Meldung, deren
+ *   Schalter aus ist, und eine für einen vom Nutzer entfernten Cluster (Abmeldung noch offen). Fremde Zeichen
+ *   säubert und kürzt [PushText].
  * - Auf dem Sperrbildschirm erscheint nur die allgemeine Fassung (ohne Namen).
  * - Tippen öffnet die App beim Cluster-Detail ([EXTRA_CLUSTER]); App-Sperre und Abdeckung gelten wie immer.
  */
@@ -50,11 +53,17 @@ object PushNotifications {
      */
     fun content(data: Map<String, String>, repo: ClusterRepository?, locale: Locale): Content? {
         val notice = PushNotice.from(data) ?: return null
-        val record = try {
-            if (repo != null && repo.open()) repo.records().firstOrNull { repo.pushConfig(it.id)?.clusterId == notice.clusterId } else null
+        val readable = try {
+            repo != null && repo.open()
         } catch (_: Exception) {
-            null // Ablage nicht lesbar: allgemeiner Text
+            false
         }
+        // Ablage nicht lesbar: der Cluster lässt sich nicht bestimmen → allgemeiner Text.
+        val record = if (readable) repo!!.records().firstOrNull { repo.pushConfig(it.id)?.clusterId == notice.clusterId } else null
+        if (readable && record == null && repo!!.unsubscribePending(notice.clusterId)) {
+            return null // vom Nutzer entfernt, Abmeldung beim Relay noch offen: nicht mehr melden
+        }
+        if (record != null && !wanted(record.push, notice.status)) return null // Schalter dafür ist aus
         val cfg = record?.let { repo?.pushConfig(it.id) }
         val details = if (cfg != null && record.push?.details == true && notice.status != PushStatus.UNKNOWN) {
             DetailCipher.openOrNull(cfg.detailKey, notice.clusterId, notice.details)
@@ -63,6 +72,17 @@ object PushNotifications {
         }
         val (title, text) = PushText.render(notice, record?.config?.name, details, locale)
         return Content(notice.clusterId, title, text, record?.id)
+    }
+
+    /** Gilt der Schalter für diesen Status? Unbekannter Status: allgemeiner Text (lässt sich keinem Schalter zuordnen). */
+    private fun wanted(switches: PushSwitches?, status: PushStatus): Boolean {
+        val s = switches ?: return false
+        return when (status) {
+            PushStatus.RED -> s.red
+            PushStatus.YELLOW -> s.yellow
+            PushStatus.GREEN -> s.green
+            PushStatus.UNKNOWN -> s.anyOn
+        }
     }
 
     /** Kanal anlegen (idempotent); Name und Beschreibung in der Gerätesprache. */

@@ -236,6 +236,9 @@
     <string name="push_yellow">Gelb</string>
     <string name="push_green">Wieder grün</string>
     <string name="push_details">Details mitsenden</string>
+    <string name="settings_notifications">Benachrichtigungen</string>
+    <string name="settings_push_defaults">Voreinstellung für neue Cluster</string>
+    <string name="push_defaults_footer">Gilt für Cluster, die du ab jetzt hinzufügst. Bestehende Cluster änderst du auf ihrer eigenen Seite.</string>
     <string name="push_footer">Details (Anzahl und Namen betroffener Nodes und Pods) kommen verschlüsselt; nur dein Telefon kann sie lesen.</string>
     <string name="push_disabled_hint">Push ist beim Agenten dieses Clusters ausgeschaltet. Zum Einschalten im Helm-Chart push.enabled=true und push.secretName setzen.</string>
     <string name="push_agent_too_old_hint">Für Benachrichtigungen muss der Agent dieses Clusters aktualisiert werden (ab Version 0.5).</string>

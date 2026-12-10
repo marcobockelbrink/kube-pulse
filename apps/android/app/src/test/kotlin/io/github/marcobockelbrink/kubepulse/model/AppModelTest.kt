@@ -121,7 +121,7 @@ class AppModelTest {
         assertEquals(listOf(real.id), model.clusters.value.map { it.id })
         model.startDemo()
         runCurrent()
-        assertEquals(model.pushDefaults, model.clusters.value.first { it.id == demoId }.push)
+        assertEquals(model.pushDefaults.value, model.clusters.value.first { it.id == demoId }.push)
         model.endDemo()
     }
 

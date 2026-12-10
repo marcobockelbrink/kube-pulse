@@ -54,6 +54,7 @@ sealed interface Route {
     data class Detail(val id: UUID) : Route
     data object Settings : Route
     data class ClusterSettings(val id: UUID) : Route
+    data object PushDefaults : Route
 
     companion object {
         fun encode(r: Route): String = when (r) {
@@ -61,11 +62,13 @@ sealed interface Route {
             Settings -> "s"
             is Detail -> "d:${r.id}"
             is ClusterSettings -> "c:${r.id}"
+            PushDefaults -> "p"
         }
 
         fun decode(s: String): Route? = when {
             s == "o" -> Overview
             s == "s" -> Settings
+            s == "p" -> PushDefaults
             s.startsWith("d:") -> runCatching { Detail(UUID.fromString(s.substring(2))) }.getOrNull()
             s.startsWith("c:") -> runCatching { ClusterSettings(UUID.fromString(s.substring(2))) }.getOrNull()
             else -> null
@@ -359,6 +362,8 @@ private fun Screen(
                 onToggleLock = { on -> authenticate?.let { lock?.setEnabled(on, it) } },
                 onOpenCluster = { push(Route.ClusterSettings(it)) },
                 pushStates = model.pushStates.collectAsStateWithLifecycle().value,
+                pushDefaults = model.pushDefaults.collectAsStateWithLifecycle().value.takeIf { !isDemo && model.pushInBuild },
+                onOpenPushDefaults = { push(Route.PushDefaults) },
                 onStartDemo = onStartDemo,
                 onBack = pop,
             )
@@ -390,6 +395,17 @@ private fun Screen(
                     onOpenNotificationSettings = { openNotificationSettings(context) },
                     onBack = pop,
                     onRemove = { model.remove(row.id) },
+                )
+            }
+        }
+        Route.PushDefaults -> {
+            if (isDemo || !model.pushInBuild) {
+                LaunchedEffect(top) { pop() }
+            } else {
+                PushDefaultsScreen(
+                    defaults = model.pushDefaults.collectAsStateWithLifecycle().value,
+                    onChange = { model.setPushDefaults(it) },
+                    onBack = pop,
                 )
             }
         }

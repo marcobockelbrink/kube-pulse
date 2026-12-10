@@ -239,6 +239,9 @@
     <string name="push_yellow">Yellow</string>
     <string name="push_green">Green again</string>
     <string name="push_details">Include details</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_push_defaults">Default for new clusters</string>
+    <string name="push_defaults_footer">Applies to clusters you add from now on. Change existing clusters on their own page.</string>
     <string name="push_footer">Details (number and names of affected nodes and pods) travel encrypted; only your phone can read them.</string>
     <string name="push_disabled_hint">Push is switched off at this cluster’s agent. To switch it on, set push.enabled=true and push.secretName in the Helm chart.</string>
     <string name="push_agent_too_old_hint">For notifications, this cluster’s agent needs an update (version 0.5 or newer).</string>

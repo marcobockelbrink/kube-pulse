@@ -169,7 +169,7 @@ enum class Problem {
                 PushError.UNAUTHORIZED -> PUSH_REJECTED
                 PushError.TOO_MANY_DEVICES -> PUSH_TOO_MANY_DEVICES
                 PushError.RATE_LIMITED -> RATE_LIMITED
-                PushError.UNAVAILABLE, PushError.SERVER, PushError.INVALID_CONFIG -> PUSH_UNAVAILABLE
+                PushError.UNAVAILABLE, PushError.UNKNOWN_CLUSTER, PushError.SERVER, PushError.INVALID_CONFIG -> PUSH_UNAVAILABLE
             }
             is PulseSourceException.AppTooOld -> APP_TOO_OLD
             is PulseSourceException.PermissionDenied -> NOT_AUTHORIZED

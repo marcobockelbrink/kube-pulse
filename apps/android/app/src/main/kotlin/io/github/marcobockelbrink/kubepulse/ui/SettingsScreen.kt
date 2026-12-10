@@ -47,7 +47,8 @@ import java.util.UUID
 data class LockOption(val enabled: Boolean, val available: Boolean)
 
 /**
- * Einstellungen (iOS `SettingsView`): Sicherheit (App-Sperre) · Cluster (Unterseite je Cluster) · Demo ·
+ * Einstellungen (iOS `SettingsView`): Sicherheit (App-Sperre) · Cluster (Unterseite je Cluster) ·
+ * Benachrichtigungen (Voreinstellung für neue Cluster) · Demo ·
  * Über (nur lesend, Datenschutz, Impressum, Quellcode, Version). Links in der Sprache der App-Texte.
  */
 @Composable
@@ -61,6 +62,9 @@ fun SettingsScreen(
     onStartDemo: () -> Unit,
     onBack: () -> Unit,
     pushStates: Map<UUID, PushState> = emptyMap(),
+    /** Voreinstellung für neue Cluster; `null` = keine Zeile (Demo, Build ohne Push). */
+    pushDefaults: PushSwitches? = null,
+    onOpenPushDefaults: () -> Unit = {},
 ) {
     val context = LocalContext.current
     Column(
@@ -120,6 +124,24 @@ fun SettingsScreen(
             }
         }
 
+        pushDefaults?.let { d ->
+            Section(stringResource(R.string.settings_notifications)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clickable(role = Role.Button, onClick = onOpenPushDefaults)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.settings_push_defaults), Modifier.weight(1f), color = Kp.colors.text)
+                    Text(pushSummary(d), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary)
+                }
+            }
+        }
+
         if (!isDemo) {
             Section(stringResource(R.string.settings_demo)) {
                 Column(Modifier.padding(16.dp)) { DemoStartButton(onStartDemo) }
@@ -144,6 +166,34 @@ fun SettingsScreen(
             color = Kp.colors.secondary,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+/**
+ * Unterseite „Voreinstellung für neue Cluster“: dieselben vier Schalter wie je Cluster. Gilt nur für Cluster,
+ * die danach hinzukommen; kein Relay-Aufruf.
+ */
+@Composable
+fun PushDefaultsScreen(defaults: PushSwitches, onChange: (PushSwitches) -> Unit, onBack: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BackButton(onBack)
+        Text(stringResource(R.string.settings_push_defaults), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Kp.colors.text)
+        Section(stringResource(R.string.push_title), footer = stringResource(R.string.push_defaults_footer)) {
+            SwitchRow(stringResource(R.string.push_red), defaults.red, true) { onChange(defaults.copy(red = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            SwitchRow(stringResource(R.string.push_yellow), defaults.yellow, true) { onChange(defaults.copy(yellow = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            SwitchRow(stringResource(R.string.push_green), defaults.green, true) { onChange(defaults.copy(green = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            SwitchRow(stringResource(R.string.push_details), defaults.details, true) { onChange(defaults.copy(details = it)) }
+        }
     }
 }
 

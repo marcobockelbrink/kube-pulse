@@ -123,4 +123,28 @@ class NotificationsTest {
         // Sperrbildschirm: öffentliche Fassung ohne Namen (Robolectric läuft auf Englisch).
         assertEquals("A cluster changed its status", n.publicVersion.extras.getString(NotificationCompat.EXTRA_TITLE))
     }
+
+    @Test
+    fun noticeForSwitchedOffClusterIsDropped() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches(red = true, yellow = false, green = false, details = false))
+
+        // Gelb ist aus: der Relay hätte sie nicht schicken sollen (alte Anmeldung) – nicht anzeigen.
+        assertNull(PushNotifications.content(mapOf("cid" to cid, "st" to "yellow"), repo, Locale.GERMAN))
+        assertNull(PushNotifications.content(mapOf("cid" to cid, "st" to "green"), repo, Locale.GERMAN))
+        // Rot ist an: angezeigt.
+        assertEquals("Produktion ist rot", PushNotifications.content(mapOf("cid" to cid, "st" to "red"), repo, Locale.GERMAN)!!.title)
+    }
+
+    @Test
+    fun noticeForRemovedClusterIsDropped() {
+        val repo = repo()
+        val record = seed(repo, "Produktion", PushSwitches.DEFAULT_NEW)
+        repo.removeCluster(record.id) // Abmeldung beim Relay vorgemerkt (z. B. offline)
+
+        assertNull(PushNotifications.content(mapOf("cid" to cid, "st" to "red"), repo, Locale.GERMAN))
+        // Völlig unbekannte cluster_id: weiter der allgemeine Text.
+        val other = "fedcba9876543210fedcba9876543210"
+        assertEquals("Ein Cluster hat seinen Status geändert", PushNotifications.content(mapOf("cid" to other, "st" to "red"), repo, Locale.GERMAN)!!.title)
+    }
 }

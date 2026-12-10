@@ -23,7 +23,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Fehlerarten beim Relay, für die Oberfläche. */
-enum class PushError { OFFLINE, UNAUTHORIZED, TOO_MANY_DEVICES, RATE_LIMITED, UNAVAILABLE, SERVER, INVALID_CONFIG }
+enum class PushError { OFFLINE, UNAUTHORIZED, TOO_MANY_DEVICES, RATE_LIMITED, UNAVAILABLE, SERVER, INVALID_CONFIG, UNKNOWN_CLUSTER }
 
 class PushException(val error: PushError) : Exception("push: $error")
 
@@ -118,7 +118,8 @@ class RelayClient internal constructor(
             status == 409 && code == "too_many_devices" -> PushError.TOO_MANY_DEVICES
             status == 401 -> PushError.UNAUTHORIZED
             status == 429 -> PushError.RATE_LIMITED
-            status == 404 && code == "unknown_cluster" -> PushError.UNAVAILABLE
+            // Relay kennt den Cluster nicht (noch nie gemeldet oder vergessen): beim Abmelden heißt das „schon weg“
+            status == 404 && code == "unknown_cluster" -> PushError.UNKNOWN_CLUSTER
             status == 502 || status == 503 || status == 504 -> PushError.UNAVAILABLE
             else -> PushError.SERVER
         }

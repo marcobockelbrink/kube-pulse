@@ -21,6 +21,12 @@ import io.github.marcobockelbrink.kubepulse.model.testConfig
 import io.github.marcobockelbrink.kubepulse.model.PushState
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
+import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import io.github.marcobockelbrink.kubepulse.store.SecureFile
+import io.github.marcobockelbrink.kubepulse.model.FakeNotifications
+import io.github.marcobockelbrink.kubepulse.model.FakeRelay
+import io.github.marcobockelbrink.kubepulse.push.PushServices
+import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -144,6 +150,37 @@ class ScreensTest {
         val started: Intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
         assertEquals("market://details?id=io.github.marcobockelbrink.kubepulse", started.dataString)
+    }
+
+    @Test
+    fun pushDefaultsPageChangesStoredDefaults() {
+        val relay = FakeRelay()
+        val push = PushServices(true, relay, { null }, { _, _, _ -> PushAvailability.Disabled }, FakeNotifications(allowed = true))
+        val env = UiEnv(push = push)
+        try {
+            env.seed(testConfig("Echt"))
+            val model = env.model()
+            compose.setContent { KubePulsRoot(model) }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(s(R.string.settings_title)).performClick()
+            compose.waitForIdle()
+
+            compose.onNodeWithText(s(R.string.settings_notifications)).performScrollTo().assertExists()
+            compose.onNodeWithText(s(R.string.settings_push_defaults)).performScrollTo().performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText(s(R.string.push_defaults_footer)).assertExists()
+            compose.onNodeWithText(s(R.string.push_yellow)).performScrollTo().performClick()
+            compose.waitForIdle()
+
+            val expected = PushSwitches(red = true, yellow = true, green = false, details = false)
+            assertEquals(expected, model.pushDefaults.value)
+            val reread = ClusterRepository(SecureFile(env.file, env.sealer)) {}
+            assertTrue(reread.open())
+            assertEquals(expected, reread.pushDefaults())
+            assertTrue("kein Relay-Aufruf", relay.calls.isEmpty())
+        } finally {
+            env.close()
+        }
     }
 
     @Test

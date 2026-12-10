@@ -191,17 +191,17 @@ class ClusterRepository(
     }
 
     /**
-     * Push-Zugang des Clusters (vom Agenten) speichern. Ändert er sich, während das Gerät mit dem alten
-     * angemeldet ist, wird die alte Anmeldung zum Abmelden vorgemerkt und die neue fällig.
+     * Push-Zugang des Clusters (vom Agenten) speichern. Ändert er sich, wird die Anmeldung unter dem alten
+     * zum Abmelden vorgemerkt – immer, nicht nur nach bestätigter Anmeldung: eine verlorene Antwort kann eine
+     * Anmeldung hinterlassen haben, und DELETE ist beim Relay folgenlos, wenn es keine gibt.
      */
     fun savePushConfig(id: UUID, config: PushClusterConfig, now: Instant = Instant.now()) = mutate { d ->
         val old = d.push[id]
         if (old == config) return@mutate d
-        val queue = old != null && id in d.synced
         d.copy(
             push = d.push + (id to config),
             synced = d.synced - id,
-            unsub = if (queue) d.unsub + PendingUnsubscribe(old!!, now) else d.unsub,
+            unsub = if (old != null) d.unsub + PendingUnsubscribe(old, now) else d.unsub,
         )
     }
 
@@ -221,18 +221,26 @@ class ClusterRepository(
         return id
     }
 
+    /** Push-Voreinstellung für neue Cluster (ab Werk: Rot an, Rest aus). */
+    fun pushDefaults(): PushSwitches = data?.pushDefaults ?: PushSwitches.DEFAULT_NEW
+
+    fun setPushDefaults(switches: PushSwitches) = mutate { d -> d.copy(pushDefaults = switches) }
+
     fun pendingUnsubscribes(): List<PendingUnsubscribe> = data?.unsub ?: emptyList()
+
+    /** Abmeldung für diese cluster_id vorgemerkt (Cluster vom Nutzer entfernt). */
+    fun unsubscribePending(clusterId: String): Boolean = data?.unsub?.any { it.config.clusterId == clusterId } ?: false
 
     fun dropPendingUnsubscribe(p: PendingUnsubscribe) = mutate { d -> d.copy(unsub = d.unsub - p) }
 
     /**
      * Entfernt den Cluster, seine Kette und seinen Push-Eintrag (Tokens gehören dem Issuer, siehe Aufrufer).
-     * War das Gerät beim Relay angemeldet, wird die Abmeldung im selben Schreibvorgang vorgemerkt (geht
-     * auch offline; nachgeholt von `PushRegistrar.sync`).
+     * Hat der Cluster einen Push-Zugang, wird die Abmeldung im selben Schreibvorgang vorgemerkt – auch ohne
+     * bestätigte Anmeldung (verlorene Antwort); geht offline, nachgeholt von `PushRegistrar.sync`.
      */
     fun removeCluster(id: UUID, now: Instant = Instant.now()) = mutate { d ->
         val cfg = d.push[id]
-        val queue = cfg != null && id in d.synced
+        val queue = cfg != null
         d.copy(
             records = d.records.filterNot { it.id == id },
             chains = d.chains - id,
@@ -280,6 +288,8 @@ internal data class StoreData(
     val synced: Map<UUID, String> = emptyMap(),
     /** Vorgemerkte Abmeldungen entfernter Cluster. */
     val unsub: List<PendingUnsubscribe> = emptyList(),
+    /** Push-Voreinstellung für neue Cluster; `null` = ab Werk ([PushSwitches.DEFAULT_NEW]). */
+    val pushDefaults: PushSwitches? = null,
 ) {
     companion object {
         val EMPTY = StoreData(emptyList(), emptyMap(), emptyMap(), emptySet(), emptyMap())
@@ -327,6 +337,7 @@ internal object StoreCodec {
                 })
             }
         })
+        d.pushDefaults?.let { put("push_defaults", switches(it)) }
     }.toString().toByteArray(Charsets.UTF_8)
 
     private fun pushConfig(p: PushClusterConfig): JsonObject = buildJsonObject {
@@ -360,7 +371,8 @@ internal object StoreCodec {
             val o = it as? JsonObject ?: throw Invalid("push_unsubscribe")
             PendingUnsubscribe(pushConfig(o["config"] ?: throw Invalid("push_unsubscribe")), Instant.ofEpochMilli(o.long("since_ms")))
         }
-        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub)
+        val defaults = root["push_defaults"]?.let { switches(it as? JsonObject ?: throw Invalid("push_defaults")) }
+        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub, defaults)
     }
 
     fun record(r: ClusterRecord): JsonObject = buildJsonObject {
@@ -375,15 +387,17 @@ internal object StoreCodec {
         put("enrolled_at_ms", r.enrolledAt.toEpochMilli())
         put("device_not_after_ms", r.deviceNotAfter.toEpochMilli())
         r.signedInAs?.let { put("signed_in_as", it) }
-        r.push?.let { p ->
-            put("push", buildJsonObject {
-                put("red", p.red)
-                put("yellow", p.yellow)
-                put("green", p.green)
-                put("details", p.details)
-            })
-        }
+        r.push?.let { put("push", switches(it)) }
     }
+
+    private fun switches(p: PushSwitches): JsonObject = buildJsonObject {
+        put("red", p.red)
+        put("yellow", p.yellow)
+        put("green", p.green)
+        put("details", p.details)
+    }
+
+    private fun switches(p: JsonObject) = PushSwitches(p.bool("red"), p.bool("yellow"), p.bool("green"), p.bool("details"))
 
     fun record(e: JsonElement): ClusterRecord {
         val o = e as? JsonObject ?: throw Invalid("cluster")
@@ -401,9 +415,7 @@ internal object StoreCodec {
             clientId = o.str("client"),
             serverCaDer = bytes(o.str("ca")),
         )
-        val push = (o["push"] as? JsonObject)?.let { p ->
-            PushSwitches(p.bool("red"), p.bool("yellow"), p.bool("green"), p.bool("details"))
-        }
+        val push = (o["push"] as? JsonObject)?.let { switches(it) }
         return ClusterRecord(
             config = config,
             enrolledAt = Instant.ofEpochMilli(o.long("enrolled_at_ms")),

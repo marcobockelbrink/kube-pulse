@@ -67,6 +67,8 @@ class PushProbeTest {
         val relay = args.getString("kp.relay")
         val ca = args.getString("kp.relayCa")
         assumeTrue("nur mit -e kp.relay und kp.relayCa", relay != null && ca != null)
+        // Setzt notfalls die echte Ablage zurück: nie auf einem echten Telefon.
+        assumeTrue("nur im Emulator", android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.HARDWARE.contains("ranchu"))
         assertTrue("Build ohne google-services.json", BuildConfig.PUSH_ENABLED)
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
 
