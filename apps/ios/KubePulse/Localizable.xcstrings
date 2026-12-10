@@ -1511,6 +1511,23 @@
         }
       }
     },
+    "error.appTooOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Cluster braucht eine neuere Version von Kube Puls. Aktualisiere die App im App Store."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cluster needs a newer version of Kube Puls. Update the app in the App Store."
+          }
+        }
+      }
+    },
     "error.deviceLocked": {
       "extractionState": "manual",
       "localizations": {
@@ -2752,6 +2769,23 @@
         }
       }
     },
+    "note.agentTooOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent dieses Clusters ist zu alt für diese App. Bitte deinen Admin, den kube-pulse-Agenten zu aktualisieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cluster's agent is too old for this app. Ask your admin to update the kube-pulse agent."
+          }
+        }
+      }
+    },
     "note.noConnection": {
       "extractionState": "manual",
       "localizations": {
@@ -2799,6 +2833,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "No fresh pulse – the numbers are out of date."
+          }
+        }
+      }
+    },
+    "note.updateRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent dieses Clusters braucht eine neuere Version von Kube Puls. Aktualisiere die App, um den Cluster wieder zu sehen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cluster's agent needs a newer version of Kube Puls. Update the app to see the cluster again."
           }
         }
       }
@@ -3698,6 +3749,23 @@
         }
       }
     },
+    "state.agentTooOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent zu alt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent too old"
+          }
+        }
+      }
+    },
     "state.deviceExpired": {
       "extractionState": "manual",
       "localizations": {
@@ -3796,6 +3864,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unknown state"
+          }
+        }
+      }
+    },
+    "state.updateRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App-Update nötig"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App update required"
+          }
+        }
+      }
+    },
+    "update.banner": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Cluster braucht eine neuere Version der App."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A cluster needs a newer version of the app."
+          }
+        }
+      }
+    },
+    "update.openStore": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im App Store öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in the App Store"
           }
         }
       }

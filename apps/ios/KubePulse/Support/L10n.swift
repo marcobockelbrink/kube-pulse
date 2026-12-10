@@ -70,6 +70,7 @@ enum UserMessage {
       case .unauthenticated: return L10n.string("error.enrollRejected")
       default: return L10n.string("error.agentUnreachable")
       }
+    case AgentConnectionError.appTooOld: return L10n.string("error.appTooOld")
     case is AgentConnectionError: return L10n.string("error.agentUnreachable")
     case is URLError: return L10n.string("error.network")
     default: return L10n.string("error.unknown")

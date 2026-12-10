@@ -67,6 +67,9 @@ struct ClusterDetailView: View {
               .foregroundStyle(Theme.secondary)
           }
         }
+        if case .updateRequired = s.state {
+          StoreButton()
+        }
         if s.pulse != nil {
           nodes(s, now: now)
           pods(s, now: now)
@@ -327,6 +330,8 @@ struct ClusterDetailView: View {
     case .noConnection: return L10n.string("note.noConnection")
     case .notAuthorized: return L10n.string("note.notAuthorized")
     case .loginRequired, .deviceExpired: return nil
+    case .updateRequired: return L10n.string("note.updateRequired")
+    case .agentTooOld: return L10n.string("note.agentTooOld")
     case .live: return s.isStale ? L10n.string("note.stale") : nil
     }
   }
