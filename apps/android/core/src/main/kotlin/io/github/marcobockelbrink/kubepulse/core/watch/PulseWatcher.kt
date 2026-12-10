@@ -50,6 +50,14 @@ sealed class PulseSourceException(message: String, cause: Throwable? = null) : E
 }
 
 /**
+ * Der Geräteschlüssel des Issuers ist weg oder unbrauchbar (Keystore geleert, Schlüssel dauerhaft
+ * ungültig). Die App wirft das aus dem Token-Abruf bzw. der Verbindung; [PulseWatcher] zeigt dann
+ * [ClusterState.DeviceExpired], denn eine neue Anmeldung allein bindet keinen neuen Schlüssel an Kette
+ * und Tokens.
+ */
+class DeviceKeyLost(cause: Throwable? = null) : Exception("device key lost", cause)
+
+/**
  * Exponentieller Backoff mit Streuung: [initial], dann je Versuch doppelt, höchstens [maximum]; die
  * Streuung verschiebt um ±[jitter] (Anteil, höchstens 0,5, damit die Wartezeit nie 0 wird). An der
  * Obergrenze streut sie nur nach unten (Ergebnis nie über [maximum]).
@@ -90,7 +98,7 @@ class Backoff(val initial: Duration, val maximum: Duration, jitter: Double) {
  *   mindestens [STABLE_DURATION] lief ([timeSource], monoton). Budget erschöpft oder das erneuerte
  *   Token ohne Puls abgelehnt → [ClusterState.LoginRequired].
  * - [PulseSourceException.PermissionDenied] → [ClusterState.NotAuthorized]; Anmeldung weg →
- *   [ClusterState.LoginRequired]; Kette ungültig → [ClusterState.DeviceExpired].
+ *   [ClusterState.LoginRequired]; Kette ungültig oder [DeviceKeyLost] → [ClusterState.DeviceExpired].
  * - Protokollstufe: [PulseSourceException.AppTooOld] oder ein Puls mit `minAppLevel` über [appLevel] →
  *   [ClusterState.UpdateRequired]; ein Puls mit `protocolLevel` unter [minAgentLevel] →
  *   [ClusterState.AgentTooOld] (fehlende Stufe 0 zählt als 1). Ein solcher Puls wird nie [ClusterState.Live].
@@ -289,7 +297,7 @@ class PulseWatcher(
             // Fehlt die verlangte Stufe, liegt sie jedenfalls über der eigenen.
             is PulseSourceException.AppTooOld ->
                 Outcome.Stop(ClusterState.UpdateRequired(maxOf(error.minAppLevel, appLevel + 1)))
-            is ChainInvalid -> Outcome.Stop(ClusterState.DeviceExpired)
+            is ChainInvalid, is DeviceKeyLost -> Outcome.Stop(ClusterState.DeviceExpired)
             is PulseSourceException.Unauthenticated -> Outcome.TokenRejected
             is PulseSourceException.PermissionDenied -> Outcome.Stop(ClusterState.NotAuthorized)
             // Sitzung weg (TokenManager meldet das als LoginRequired) oder ein gebundener Issuer liefert

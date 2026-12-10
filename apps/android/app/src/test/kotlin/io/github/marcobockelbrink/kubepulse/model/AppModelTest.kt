@@ -1,0 +1,171 @@
+package io.github.marcobockelbrink.kubepulse.model
+
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.security.UnrecoverableKeyException
+import java.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class AppModelTest {
+    private val pushConfig = PushClusterConfig("https://relay.example.org", "c-1", ByteArray(32) { 1 }, ByteArray(32) { 2 })
+
+    @Test
+    fun removeClusterDeletesChainTokensAndPushEntry() = runTest {
+        val env = TestEnv(this)
+        val a = testConfig("Produktion")
+        env.seed(a, push = pushConfig, consent = true)
+        val model = env.model()
+        runCurrent()
+        assertEquals(1, model.clusters.value.size)
+
+        model.remove(a.id)!!.join()
+
+        // Nach einem Neustart (neue Instanz, dieselbe Datei) ist nichts mehr da.
+        val stored = env.reopen()
+        assertTrue(stored.records().isEmpty())
+        assertNull("Kette", stored.chain(a.id))
+        assertNull("Push-Eintrag", stored.pushConfig(a.id))
+        assertNull("Tokens des letzten Clusters des Issuers", stored.tokens(ISSUER))
+        assertFalse("Zustimmung zu ungebundenen Tokens", stored.unboundConsent(ISSUER))
+        assertFalse("Geräteschlüssel des Issuers", env.keys.has(ISSUER))
+        runCurrent()
+        assertTrue(model.clusters.value.isEmpty())
+    }
+
+    @Test
+    fun removeKeepsIssuerSessionWhileOtherClustersUseIt() = runTest {
+        val env = TestEnv(this)
+        val a = testConfig("Produktion")
+        val b = testConfig("Staging")
+        env.seed(a, push = pushConfig)
+        env.seed(b)
+        val model = env.model()
+        runCurrent()
+
+        model.remove(a.id)!!.join()
+
+        val stored = env.reopen()
+        assertEquals(listOf(b.id), stored.records().map { it.id })
+        assertNull(stored.chain(a.id))
+        assertNull(stored.pushConfig(a.id))
+        assertEquals("access-1", stored.tokens(ISSUER)?.accessToken)
+        assertTrue(env.keys.has(ISSUER))
+        assertEquals("kein Widerruf, die Sitzung gilt weiter", 0, env.dnsCalls)
+    }
+
+    @Test
+    fun demoNeverTouchesRealStore() = runTest {
+        val env = TestEnv(this)
+        val real = testConfig("Echt")
+        env.seed(real, push = pushConfig)
+        val model = env.model()
+        runCurrent()
+        val bytes = env.file.readBytes()
+        val seals = env.sealer.seals
+        val opens = env.sealer.opens
+
+        model.startDemo()
+        runCurrent()
+        assertTrue(model.isDemo.value)
+        assertEquals(3, model.clusters.value.size)
+        assertFalse(model.clusters.value.any { it.id == real.id })
+        val demoId = model.clusters.value.first().id
+
+        model.onForeground() // in der Demo: keine echten Watcher
+        runCurrent()
+        val all = PushSwitches(red = true, yellow = true, green = true, details = true)
+        model.setPush(demoId, all)
+        model.setPush(real.id, all)
+        assertNull(model.remove(demoId))
+        assertNull(model.signIn(demoId))
+        assertNull(model.remove(real.id))
+        assertNull(model.signIn(real.id))
+        advanceTimeBy(5.minutes) // Drehbuch läuft
+        runCurrent()
+        assertEquals(all, model.clusters.value.first { it.id == demoId }.push)
+
+        assertEquals("Ablage geschrieben", seals, env.sealer.seals)
+        assertEquals("Ablage gelesen", opens, env.sealer.opens)
+        assertArrayEquals(bytes, env.file.readBytes())
+        assertEquals("Keystore", 0, env.keys.calls)
+        assertEquals("Anmeldung", 0, env.logins)
+        assertEquals("Registrierung", 0, env.enrolls)
+        assertEquals("Verbindungen", 0, env.sourceOpens)
+        assertEquals("Anmeldedienst (Tokens)", 0, env.dnsCalls)
+        assertNull(env.repo.record(real.id)?.push)
+
+        // Ende verwirft die Demo-Daten; ein neuer Start beginnt frisch.
+        model.onBackground()
+        model.endDemo()
+        runCurrent()
+        assertFalse(model.isDemo.value)
+        assertEquals(listOf(real.id), model.clusters.value.map { it.id })
+        model.startDemo()
+        runCurrent()
+        assertEquals(model.pushDefaults, model.clusters.value.first { it.id == demoId }.push)
+        model.endDemo()
+    }
+
+    @Test
+    fun lostDeviceKeyWhileFetchingTokenMeansDeviceExpired() {
+        for (error in listOf(KeyPermanentlyInvalidatedException("invalidated"), UnrecoverableKeyException("gone"))) {
+            runTest {
+                val env = TestEnv(this)
+                val a = testConfig("Produktion")
+                env.seed(a)
+                env.keys.existingError = error
+                val model = env.model()
+                model.onForeground()
+                runCurrent()
+                assertEquals(error.javaClass.simpleName, ClusterState.DeviceExpired, model.clusters.value.single().state)
+                val calls = env.keys.calls
+                advanceTimeBy(10.minutes)
+                runCurrent()
+                assertEquals("keine Neuversuche", calls, env.keys.calls)
+                assertEquals(0, env.sourceOpens)
+                model.onBackground()
+            }
+        }
+    }
+
+    @Test
+    fun transientTokenErrorRetriesAndNeverAsksForLogin() = runTest {
+        val env = TestEnv(this)
+        val a = testConfig("Produktion")
+        // Abgelaufenes Access-Token: Erneuerung nötig, aber der Anmeldedienst ist nicht erreichbar.
+        env.seed(a, tokens = env.tokens(expiresIn = Duration.ofHours(-1)))
+        val model = env.model()
+        val seen = mutableListOf<ClusterState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            model.clusters.collect { rows -> rows.firstOrNull()?.let { seen += it.state } }
+        }
+        model.onForeground()
+        runCurrent()
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertEquals(ClusterState.NoConnection, model.clusters.value.single().state)
+        assertTrue("Neuversuche mit Backoff, waren ${env.dnsCalls}", env.dnsCalls >= 3)
+        assertFalse(seen.any { it == ClusterState.LoginRequired || it == ClusterState.DeviceExpired })
+        assertEquals("Tokens bleiben", "access-1", env.reopen().tokens(ISSUER)?.accessToken)
+        model.onBackground()
+    }
+}

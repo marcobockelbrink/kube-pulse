@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.crypto.P256Signer
+import java.security.GeneralSecurityException
 import java.security.InvalidAlgorithmParameterException
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -18,6 +19,28 @@ import java.security.ProviderException
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+
+/** Für den Issuer liegt kein Geräteschlüssel im Keystore (gelöscht, nach Neuinstallation geleert). */
+class DeviceKeyMissing : GeneralSecurityException("no device key for issuer")
+
+/**
+ * Geräteschlüssel je Issuer (in Tests ersetzbar). Nur [forIssuer] legt an; alles andere nutzt nur einen
+ * vorhandenen Schlüssel, denn ein neuer passte weder zur Kette noch zu gebundenen Tokens.
+ */
+interface IssuerKeys {
+    /** Schlüssel für [issuer]; legt ihn beim ersten Mal an (vor der Anmeldung eines neuen Clusters). */
+    fun forIssuer(issuer: String): DeviceKeyMaterial
+
+    /** Vorhandener Schlüssel; @throws DeviceKeyMissing wenn es keinen gibt. */
+    fun existing(issuer: String): DeviceKeyMaterial
+
+    /** Privater Teil des vorhandenen Schlüssels (mTLS); @throws DeviceKeyMissing wenn es keinen gibt. */
+    fun privateKey(issuer: String): PrivateKey
+
+    fun has(issuer: String): Boolean
+
+    fun delete(issuer: String)
+}
 
 /** Das Gerät kann keinen P-256-Schlüssel in StrongBox oder TEE halten; einen Software-Schlüssel gibt es nicht. */
 class NoSecureHardware : Exception("no StrongBox or TEE for EC P-256")
@@ -38,7 +61,7 @@ class NoSecureHardware : Exception("no StrongBox or TEE for EC P-256")
 class DeviceKeys internal constructor(
     private val requireSecureHardware: Boolean,
     private val generateKey: (alias: String, strongBox: Boolean) -> Unit,
-) {
+) : IssuerKeys {
     constructor(requireSecureHardware: Boolean = true) : this(requireSecureHardware, ::generateKeystoreKey)
 
     private val keyStore: KeyStore by lazy { KeyStore.getInstance(PROVIDER).apply { load(null) } }
@@ -48,9 +71,21 @@ class DeviceKeys internal constructor(
      *
      * @throws NoSecureHardware wenn [requireSecureHardware] gilt und der Schlüssel nicht in Hardware liegt.
      */
-    fun forIssuer(issuer: String): DeviceKeyMaterial = synchronized(LOCK) {
+    override fun forIssuer(issuer: String): DeviceKeyMaterial = synchronized(LOCK) {
         val alias = alias(issuer)
         if (!keyStore.containsAlias(alias)) generate(alias)
+        material(alias)
+    }
+
+    override fun existing(issuer: String): DeviceKeyMaterial = synchronized(LOCK) {
+        val alias = alias(issuer)
+        if (!keyStore.containsAlias(alias)) throw DeviceKeyMissing()
+        material(alias)
+    }
+
+    override fun has(issuer: String): Boolean = synchronized(LOCK) { keyStore.containsAlias(alias(issuer)) }
+
+    private fun material(alias: String): DeviceKeyMaterial {
         val private = keyStore.getKey(alias, null) as? PrivateKey
             ?: throw IllegalStateException("keystore entry is not a private key")
         if (requireSecureHardware && !isSecureHardware(private)) {
@@ -58,16 +93,16 @@ class DeviceKeys internal constructor(
             throw NoSecureHardware()
         }
         val public = keyStore.getCertificate(alias).publicKey as ECPublicKey
-        DeviceKeyMaterial(public, KeystoreSigner(private))
+        return DeviceKeyMaterial(public, KeystoreSigner(private))
     }
 
     /** Privater Schlüssel für das mTLS-Client-Zertifikat (bleibt im Keystore, nur eine Referenz). */
-    fun privateKey(issuer: String): PrivateKey = synchronized(LOCK) {
-        keyStore.getKey(alias(issuer), null) as? PrivateKey ?: throw IllegalStateException("no device key for issuer")
+    override fun privateKey(issuer: String): PrivateKey = synchronized(LOCK) {
+        keyStore.getKey(alias(issuer), null) as? PrivateKey ?: throw DeviceKeyMissing()
     }
 
     /** Löscht den Schlüssel für [issuer] (z. B. bei Neuinstallation oder ungültigem Schlüssel). */
-    fun delete(issuer: String) = synchronized(LOCK) { keyStore.deleteEntry(alias(issuer)) }
+    override fun delete(issuer: String) = synchronized(LOCK) { keyStore.deleteEntry(alias(issuer)) }
 
     /**
      * Erst StrongBox, sonst TEE. StrongBox scheitert je nach Hersteller nicht nur mit
@@ -111,6 +146,18 @@ class DeviceKeys internal constructor(
 
     companion object {
         private const val PROVIDER = "AndroidKeyStore"
+
+        /** Präfix aller Keystore-Einträge der App (Geräteschlüssel `kp.key.*`, Ablage-Schlüssel `kp.store`). */
+        const val APP_ALIAS_PREFIX = "kp."
+
+        /**
+         * Löscht alle Keystore-Einträge der App. Der Keystore überlebt auf manchen Geräten eine
+         * Neuinstallation, die Dateien nicht: alte Schlüssel dürfen dann nicht still weiter gelten.
+         */
+        fun wipeAppEntries() = synchronized(LOCK) {
+            val ks = KeyStore.getInstance(PROVIDER).apply { load(null) }
+            ks.aliases().toList().filter { it.startsWith(APP_ALIAS_PREFIX) }.forEach { ks.deleteEntry(it) }
+        }
 
         /** Prozessweit: zwei Instanzen dürfen nie gleichzeitig denselben Alias anlegen (sonst überschreibt der zweite Schlüssel den ersten). */
         private val LOCK = Any()

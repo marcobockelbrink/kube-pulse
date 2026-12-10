@@ -99,6 +99,10 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     lint {
         warningsAsErrors = false
         abortOnError = true
@@ -134,6 +138,9 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
@@ -153,6 +160,10 @@ dependencies {
     // nur Tests: In-Prozess-Agent (gRPC ohne Netz) und Test-PKI
     testImplementation(libs.grpc.inprocess)
     testImplementation(libs.okhttp.tls)
+    // Ablage und App-Modell: Robolectric (Dateien, Context), virtuelle Zeit
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.kotlinx.coroutines.test)
 
     // Instrumentierte Tests (Emulator): Keystore, TLS 1.3 mit Client-Zertifikat, gRPC
     androidTestImplementation(libs.junit)
@@ -160,6 +171,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.okhttp.tls)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
 }
 
 // Erlaubte Berechtigungen im zusammengeführten Manifest (Debug und Release). Alles andere,

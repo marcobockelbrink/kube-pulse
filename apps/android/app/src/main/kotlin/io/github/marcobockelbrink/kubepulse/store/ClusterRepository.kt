@@ -1,0 +1,315 @@
+package io.github.marcobockelbrink.kubepulse.store
+
+import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
+import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.io.IOException
+import java.net.URI
+import java.net.URISyntaxException
+import java.time.Duration
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+
+/**
+ * Gespeicherter Cluster: Einrichtung plus Anzeige-Angaben zur Geräte-Registrierung (wie
+ * `ClusterRecord` in iOS). Kette, Tokens und Push-Schlüssel liegen getrennt in derselben Ablage.
+ *
+ * @property signedInAs Name aus dem ID-Token (ungeprüft, nur Anzeige); nie protokollieren.
+ * @property push Push-Schalter; `null` = nie eingestellt (ältere Einträge) = aus.
+ */
+data class ClusterRecord(
+    val config: ClusterConfig,
+    val enrolledAt: Instant,
+    val deviceNotAfter: Instant,
+    val signedInAs: String?,
+    val push: PushSwitches?,
+) {
+    val id: UUID get() = config.id
+
+    /** Ab Tag 20 der Kettenlaufzeit um eine neue Anmeldung bitten (wie iOS). */
+    fun needsRenewal(now: Instant): Boolean = !now.isBefore(enrolledAt.plus(RENEWAL_AFTER))
+
+    override fun toString(): String = "ClusterRecord(id=$id)"
+
+    companion object {
+        val RENEWAL_AFTER: Duration = Duration.ofDays(20)
+    }
+}
+
+/** Gerätekette eines Clusters (`[leaf, enrollment CA]`, DER) und ihr Ablauf. */
+class StoredChain(chainDer: List<ByteArray>, val notAfter: Instant) {
+    val chainDer: List<ByteArray> = chainDer.map { it.copyOf() }
+
+    override fun toString(): String = "StoredChain(notAfter=$notAfter)"
+}
+
+/** Die Ablage ist nicht gelesen (z. B. unlesbar): nichts wird geändert oder überschrieben (fail closed). */
+class StoreUnavailable(cause: Throwable? = null) : IOException("store unavailable", cause)
+
+/**
+ * Die eine verschlüsselte Ablage der App ([SecureFile] im No-Backup-Verzeichnis): Cluster-Liste,
+ * Ketten, Tokens je Issuer, Zustimmungen zu ungebundenen Tokens und Push-Schlüssel.
+ *
+ * - [open] liest die Datei. Fehlt sie, ist die App neu installiert: zuerst [wipeKeys] (alte
+ *   Keystore-Einträge), dann eine leere Ablage schreiben. Ist sie unlesbar, bleibt die Ablage gesperrt:
+ *   jede Änderung wirft [StoreUnavailable] und die Datei wird nie überschrieben.
+ * - Jede Änderung schreibt die ganze Datei; erst danach gilt sie im Speicher (scheitert das Schreiben,
+ *   bleibt der alte Stand).
+ * - Thread-sicher; alle Aufrufe blockieren (Datei-E/A), also nicht auf dem Main-Thread aufrufen.
+ */
+class ClusterRepository(private val file: SecureFile, private val wipeKeys: () -> Unit) {
+    private val lock = Any()
+
+    @Volatile private var data: StoreData? = null
+
+    /** Ist die Ablage gelesen (bzw. nach Neuinstallation angelegt)? */
+    val isOpen: Boolean get() = data != null
+
+    /**
+     * Liest die Ablage (erneuter Aufruf nach einem Fehlschlag versucht es wieder).
+     * @return `true`, wenn sie jetzt offen ist.
+     */
+    fun open(): Boolean = synchronized(lock) {
+        if (data != null) return true
+        try {
+            val bytes = file.read()
+            data = if (bytes == null) {
+                wipeKeys()
+                StoreData.EMPTY.also { file.write(StoreCodec.encode(it)) }
+            } else {
+                StoreCodec.decode(bytes)
+            }
+            true
+        } catch (_: Exception) {
+            false // unlesbar, Schlüssel fehlt oder Keystore nicht bereit: gesperrt bleiben, später erneut
+        }
+    }
+
+    fun records(): List<ClusterRecord> = data?.records ?: emptyList()
+
+    fun record(id: UUID): ClusterRecord? = data?.records?.firstOrNull { it.id == id }
+
+    fun chain(id: UUID): StoredChain? = data?.chains?.get(id)
+
+    fun pushConfig(id: UUID): PushClusterConfig? = data?.push?.get(id)
+
+    /** Neuer oder erneuerter Cluster samt Kette (ersetzt einen Eintrag mit derselben ID). */
+    fun putCluster(record: ClusterRecord, chain: StoredChain) = mutate { d ->
+        val records = if (d.records.any { it.id == record.id }) {
+            d.records.map { if (it.id == record.id) record else it }
+        } else {
+            d.records + record
+        }
+        d.copy(records = records, chains = d.chains + (record.id to chain))
+    }
+
+    fun setPush(id: UUID, switches: PushSwitches) = mutate { d ->
+        if (d.records.none { it.id == id }) return@mutate d
+        d.copy(records = d.records.map { if (it.id == id) it.copy(push = switches) else it })
+    }
+
+    fun savePushConfig(id: UUID, config: PushClusterConfig) = mutate { d -> d.copy(push = d.push + (id to config)) }
+
+    /** Entfernt den Cluster, seine Kette und seinen Push-Eintrag (Tokens gehören dem Issuer, siehe Aufrufer). */
+    fun removeCluster(id: UUID) = mutate { d ->
+        d.copy(records = d.records.filterNot { it.id == id }, chains = d.chains - id, push = d.push - id)
+    }
+
+    // Tokens und Zustimmungen je Issuer (für AndroidTokenStore)
+
+    fun tokens(issuer: String): Tokens? = requireData().tokens[issuer]
+
+    fun saveTokens(issuer: String, tokens: Tokens) = mutate { d -> d.copy(tokens = d.tokens + (issuer to tokens)) }
+
+    fun deleteTokens(issuer: String) = mutate { d -> if (issuer in d.tokens) d.copy(tokens = d.tokens - issuer) else d }
+
+    fun unboundConsent(issuer: String): Boolean = issuer in requireData().unbound
+
+    fun saveUnboundConsent(issuer: String) = mutate { d -> d.copy(unbound = d.unbound + issuer) }
+
+    fun deleteUnboundConsent(issuer: String) = mutate { d -> if (issuer in d.unbound) d.copy(unbound = d.unbound - issuer) else d }
+
+    private fun requireData(): StoreData = data ?: throw StoreUnavailable()
+
+    private fun mutate(change: (StoreData) -> StoreData): Unit = synchronized(lock) {
+        val current = requireData()
+        val next = change(current)
+        if (next == current) return
+        file.write(StoreCodec.encode(next))
+        data = next
+    }
+}
+
+/** Inhalt der Ablage (unveränderlich; jede Änderung ist eine Kopie). */
+internal data class StoreData(
+    val records: List<ClusterRecord>,
+    val chains: Map<UUID, StoredChain>,
+    val tokens: Map<String, Tokens>,
+    val unbound: Set<String>,
+    val push: Map<UUID, PushClusterConfig>,
+) {
+    companion object {
+        val EMPTY = StoreData(emptyList(), emptyMap(), emptyMap(), emptySet(), emptyMap())
+    }
+}
+
+/**
+ * JSON der Ablage, Version 1. Unbekannte Felder werden ignoriert, fehlende optionale (z. B. `push`
+ * älterer Einträge) gelten als nicht gesetzt. Ein unlesbarer Pflichtteil macht die ganze Ablage
+ * unlesbar (fail closed, nie still Cluster verlieren).
+ */
+internal object StoreCodec {
+    private const val VERSION = 1L
+    private val b64 = Base64.getEncoder()
+    private val b64d = Base64.getDecoder()
+
+    class Invalid(what: String) : IOException("store: invalid $what")
+
+    fun encode(d: StoreData): ByteArray = buildJsonObject {
+        put("v", VERSION)
+        put("clusters", buildJsonArray { d.records.forEach { add(record(it)) } })
+        put("chains", buildJsonObject {
+            d.chains.forEach { (id, c) ->
+                put(id.toString(), buildJsonObject {
+                    put("der", buildJsonArray { c.chainDer.forEach { add(JsonPrimitive(b64.encodeToString(it))) } })
+                    put("not_after_ms", c.notAfter.toEpochMilli())
+                })
+            }
+        })
+        put("tokens", buildJsonObject { d.tokens.forEach { (issuer, t) -> put(issuer, Json.parseToJsonElement(t.toJson())) } })
+        put("unbound", buildJsonArray { d.unbound.sorted().forEach { add(JsonPrimitive(it)) } })
+        put("push", buildJsonObject {
+            d.push.forEach { (id, p) ->
+                put(id.toString(), buildJsonObject {
+                    put("relay_url", p.relayUrl)
+                    put("cluster_id", p.clusterId)
+                    put("subscribe_key", b64.encodeToString(p.subscribeKey))
+                    put("detail_key", b64.encodeToString(p.detailKey))
+                })
+            }
+        })
+    }.toString().toByteArray(Charsets.UTF_8)
+
+    fun decode(bytes: ByteArray): StoreData {
+        val root = try {
+            Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as? JsonObject
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: throw Invalid("json")
+        if (root.long("v") != VERSION) throw Invalid("version")
+        val records = (root["clusters"] as? JsonArray ?: throw Invalid("clusters")).map { record(it) }
+        val chains = root.obj("chains").entries.associate { (k, v) -> uuid(k) to chain(v) }
+        val tokens = root.obj("tokens").entries.associate { (k, v) ->
+            k to (Tokens.fromJson(v.toString()) ?: throw Invalid("tokens"))
+        }
+        val unbound = (root["unbound"] as? JsonArray ?: JsonArray(emptyList())).map {
+            (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: throw Invalid("unbound")
+        }.toSet()
+        val push = root.obj("push").entries.associate { (k, v) -> uuid(k) to pushConfig(v) }
+        return StoreData(records, chains, tokens, unbound, push)
+    }
+
+    fun record(r: ClusterRecord): JsonObject = buildJsonObject {
+        val c = r.config
+        put("id", c.id.toString())
+        put("name", c.name)
+        put("addr", c.addr)
+        put("enroll", c.enrollAddr)
+        put("issuer", c.issuer.toString())
+        put("client", c.clientId)
+        put("ca", b64.encodeToString(c.serverCaDer))
+        put("enrolled_at_ms", r.enrolledAt.toEpochMilli())
+        put("device_not_after_ms", r.deviceNotAfter.toEpochMilli())
+        r.signedInAs?.let { put("signed_in_as", it) }
+        r.push?.let { p ->
+            put("push", buildJsonObject {
+                put("red", p.red)
+                put("yellow", p.yellow)
+                put("green", p.green)
+                put("details", p.details)
+            })
+        }
+    }
+
+    fun record(e: JsonElement): ClusterRecord {
+        val o = e as? JsonObject ?: throw Invalid("cluster")
+        val issuer = try {
+            URI(o.str("issuer"))
+        } catch (_: URISyntaxException) {
+            throw Invalid("issuer")
+        }
+        val config = ClusterConfig(
+            id = uuid(o.str("id")),
+            name = o.str("name"),
+            addr = o.str("addr"),
+            enrollAddr = o.str("enroll"),
+            issuer = issuer,
+            clientId = o.str("client"),
+            serverCaDer = bytes(o.str("ca")),
+        )
+        val push = (o["push"] as? JsonObject)?.let { p ->
+            PushSwitches(p.bool("red"), p.bool("yellow"), p.bool("green"), p.bool("details"))
+        }
+        return ClusterRecord(
+            config = config,
+            enrolledAt = Instant.ofEpochMilli(o.long("enrolled_at_ms")),
+            deviceNotAfter = Instant.ofEpochMilli(o.long("device_not_after_ms")),
+            signedInAs = o.optStr("signed_in_as"),
+            push = push,
+        )
+    }
+
+    private fun chain(e: JsonElement): StoredChain {
+        val o = e as? JsonObject ?: throw Invalid("chain")
+        val der = (o["der"] as? JsonArray ?: throw Invalid("chain")).map {
+            bytes((it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: throw Invalid("chain"))
+        }
+        return StoredChain(der, Instant.ofEpochMilli(o.long("not_after_ms")))
+    }
+
+    private fun pushConfig(e: JsonElement): PushClusterConfig {
+        val o = e as? JsonObject ?: throw Invalid("push")
+        return PushClusterConfig(o.str("relay_url"), o.str("cluster_id"), bytes(o.str("subscribe_key")), bytes(o.str("detail_key")))
+    }
+
+    private fun JsonObject.obj(name: String): JsonObject = when (val v = this[name]) {
+        null -> JsonObject(emptyMap())
+        is JsonObject -> v
+        else -> throw Invalid(name)
+    }
+
+    private fun JsonObject.optStr(name: String): String? =
+        (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun JsonObject.str(name: String): String = optStr(name) ?: throw Invalid(name)
+
+    private fun JsonObject.long(name: String): Long =
+        (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: throw Invalid(name)
+
+    private fun JsonObject.bool(name: String): Boolean =
+        (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: throw Invalid(name)
+
+    private fun uuid(s: String): UUID = try {
+        UUID.fromString(s)
+    } catch (_: IllegalArgumentException) {
+        throw Invalid("id")
+    }
+
+    private fun bytes(s: String): ByteArray = try {
+        b64d.decode(s)
+    } catch (_: IllegalArgumentException) {
+        throw Invalid("base64")
+    }
+}

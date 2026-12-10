@@ -224,6 +224,23 @@ class PulseWatcherTest {
     }
 
     @Test
+    fun lostDeviceKeyFromTokensMeansDeviceExpired() = runTest {
+        // Geräteschlüssel weg (Keystore geleert, Schlüssel ungültig): Anmelden allein hilft nicht, das
+        // Gerät muss neu registriert werden. Keine Neuversuche bis zum nächsten start().
+        val src = source(green)
+        var tokenCalls = 0
+        val h = harness(src, tokens = { tokenCalls += 1; throw DeviceKeyLost(java.security.UnrecoverableKeyException("gone")) })
+        h.watcher.start()
+        runCurrent()
+        assertEquals(ClusterState.DeviceExpired, h.watcher.state.value)
+        advanceTimeBy(10.minutes)
+        runCurrent()
+        assertEquals(1, tokenCalls)
+        assertTrue(src.tokens.isEmpty())
+        h.watcher.stop()
+    }
+
+    @Test
     fun invalidChainMeansDeviceExpired() = runTest {
         val src = source(green)
         var checks = 0

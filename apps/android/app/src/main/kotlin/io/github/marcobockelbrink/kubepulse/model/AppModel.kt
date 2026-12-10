@@ -1,0 +1,690 @@
+package io.github.marcobockelbrink.kubepulse.model
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
+import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.SetupLink
+import io.github.marcobockelbrink.kubepulse.core.demo.DemoDriver
+import io.github.marcobockelbrink.kubepulse.core.light
+import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
+import io.github.marcobockelbrink.kubepulse.core.oidc.TokenManager
+import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.watch.DeviceKeyLost
+import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
+import io.github.marcobockelbrink.kubepulse.core.watch.PulseWatcher
+import io.github.marcobockelbrink.kubepulse.security.mapDeviceKeyErrors
+import io.github.marcobockelbrink.kubepulse.store.AndroidTokenStore
+import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
+import io.github.marcobockelbrink.kubepulse.store.StoreUnavailable
+import io.github.marcobockelbrink.kubepulse.store.StoredChain
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * App-Modell (wie iOS `AppModel` + `AppSession`): Cluster-Liste mit Zuständen, Ampel, Hinzufügen,
+ * Neu-Anmelden, Entfernen, Push-Schalter und Demo.
+ *
+ * - Die echte Ablage ([AppEnvironment.repository]) ist die einzige Quelle; ist sie unlesbar, wird nichts
+ *   geändert ([loadFailed], fail closed).
+ * - Ein Einrichtungs-Link zeigt nur die Bestätigung ([pending]); gespeichert und kontaktiert wird erst
+ *   nach [confirmAdd].
+ * - Die Demo ([startDemo]) hat eigene, frische Daten im Speicher: sie liest und schreibt nie die
+ *   Ablage, den Keystore oder Tokens und startet keine Verbindungen. Ändernde Aktionen wirken in der Demo
+ *   nur auf die Demo ([setPush]) oder gar nicht ([remove], [signIn]); ein Link beendet sie.
+ * - Watcher laufen nur im Vordergrund ([onForeground]/[onBackground]), je Cluster einer, mit
+ *   [AppEnvironment.timeSource]. Ein verlorener Geräteschlüssel wird „Gerät neu anmelden“
+ *   ([ClusterState.DeviceExpired]); Netz- und andere Fehler bleiben „keine Verbindung“ mit Neuversuch.
+ *
+ * Aktionen geben den gestarteten [Job] zurück (`null`, wenn nichts geschieht).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) : ViewModel() {
+    private val scope: CoroutineScope = scope ?: viewModelScope
+    private val repo get() = env.repository
+    private val tokenStore = AndroidTokenStore(env.repository, env.io)
+    val tokens = TokenManager(tokenStore, env.oidc, env.clock)
+
+    /** Voreinstellung der Push-Schalter neuer Cluster (Rot an, Rest aus); angewendet mit der Push-Anmeldung. */
+    val pushDefaults: PushSwitches = PushSwitches.DEFAULT_NEW
+
+    private val records = MutableStateFlow<List<ClusterRecord>>(emptyList())
+    private val states = MutableStateFlow<Map<UUID, ClusterState>>(emptyMap())
+    private val ticks = MutableStateFlow(0L)
+    private val demo = MutableStateFlow<DemoSession?>(null)
+
+    private val mutableLoadFailed = MutableStateFlow(false)
+    private val mutablePending = MutableStateFlow<PendingCluster?>(null)
+    private val mutableUnbound = MutableStateFlow<UnboundPrompt?>(null)
+    private val mutableBusy = MutableStateFlow<BusyStep?>(null)
+    private val mutableAddProgress = MutableStateFlow<AddProgress?>(null)
+    private val mutableRenewProgress = MutableStateFlow<RenewProgress?>(null)
+    private val mutableProblem = MutableStateFlow<Problem?>(null)
+
+    /** Die Ablage ließ sich nicht lesen: Ändern ist gesperrt (sonst überschriebe das Speichern die echte Liste). */
+    val loadFailed: StateFlow<Boolean> = mutableLoadFailed.asStateFlow()
+    val pending: StateFlow<PendingCluster?> = mutablePending.asStateFlow()
+    val unboundPrompt: StateFlow<UnboundPrompt?> = mutableUnbound.asStateFlow()
+    val busy: StateFlow<BusyStep?> = mutableBusy.asStateFlow()
+    val addProgress: StateFlow<AddProgress?> = mutableAddProgress.asStateFlow()
+    val renewProgress: StateFlow<RenewProgress?> = mutableRenewProgress.asStateFlow()
+
+    /** Letzte Meldung für einen Hinweis; [clearProblem] nach dem Anzeigen. */
+    val problem: StateFlow<Problem?> = mutableProblem.asStateFlow()
+
+    val isDemo: StateFlow<Boolean> = demo.map { it != null }.stateIn(this.scope, SharingStarted.Eagerly, false)
+
+    /** Angezeigte Cluster (echt oder Demo), schlimmster zuerst, dann nach Name. */
+    val clusters: StateFlow<List<ClusterRow>> = demo.flatMapLatest { d -> d?.rows() ?: realRows() }
+        .stateIn(this.scope, SharingStarted.Eagerly, emptyList())
+
+    /** Gesamtampel der angezeigten Cluster; ohne Cluster grau. */
+    val overall: StateFlow<Light> = clusters.map { rows -> rows.maxOfOrNull { it.light } ?: Light.GREY }
+        .stateIn(this.scope, SharingStarted.Eagerly, Light.GREY)
+
+    private val watchers = HashMap<UUID, Watching>()
+    private var heldLogin: Pair<ClusterConfig, Tokens>? = null
+
+    /** App im Vordergrund (vom Lebenszyklus gemeldet). */
+    private var foreground = false
+
+    /** Watcher des echten Modells laufen. */
+    private var active = false
+    private var ticker: Job? = null
+
+    private val opened: Job = this.scope.launch { withContext(env.io) { openStore() } }
+
+    private class Watching(val watcher: PulseWatcher, val collector: Job)
+
+    private inner class DemoSession(val driver: DemoDriver) {
+        val push = MutableStateFlow<Map<UUID, PushSwitches>>(emptyMap())
+
+        fun rows(): Flow<List<ClusterRow>> = combine(driver.clusters, push, ticks) { list, switches, _ ->
+            sortRows(
+                list.map { c ->
+                    ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: pushDefaults) to c.state
+                },
+            )
+        }
+    }
+
+    private fun realRows(): Flow<List<ClusterRow>> = combine(records, states, ticks) { list, s, _ ->
+        sortRows(list.map { it to (s[it.id] ?: ClusterState.NoConnection) })
+    }
+
+    private fun sortRows(items: List<Pair<ClusterRecord, ClusterState>>): List<ClusterRow> {
+        val now = env.clock.instant()
+        return items.map { (r, s) -> ClusterRow(r, s, light(s, now)) }
+            .sortedWith(compareByDescending<ClusterRow> { it.light }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    /** Ampel neu berechnen (Veraltung hängt an der Zeit); im Vordergrund jede Sekunde von selbst. */
+    fun tick() = ticks.update { it + 1 }
+
+    fun clearProblem() {
+        mutableProblem.value = null
+    }
+
+    // Ablage
+
+    private fun openStore(): Boolean {
+        val ok = repo.open()
+        mutableLoadFailed.value = !ok
+        if (ok) records.value = repo.records()
+        return ok
+    }
+
+    /** `false` (mit Hinweis), solange die Ablage nicht gelesen ist. */
+    private fun listReadable(): Boolean {
+        if (!opened.isCompleted || mutableLoadFailed.value) {
+            mutableProblem.value = Problem.STORE_UNREADABLE
+            return false
+        }
+        return true
+    }
+
+    private suspend fun <T> io(block: () -> T): T = withContext(env.io) { block() }
+
+    private fun record(id: UUID): ClusterRecord? = records.value.firstOrNull { it.id == id }
+
+    private fun hasCluster(issuer: String) = records.value.any { it.config.issuer.toString() == issuer }
+
+    // Lebenszyklus
+
+    /** App im Vordergrund: Watcher starten (bzw. in der Demo nur deren Zeitstempel auffrischen), Takt an. */
+    fun onForeground(): Job = scope.launch {
+        foreground = true
+        startTicker()
+        demo.value?.let {
+            it.driver.refreshTimestamps()
+            return@launch
+        }
+        startRealIfForeground()
+    }
+
+    /** App im Hintergrund: alle Watcher stoppen, Takt aus. */
+    fun onBackground() {
+        foreground = false
+        ticker?.cancel()
+        ticker = null
+        active = false
+        watchers.values.forEach { it.watcher.stop() }
+    }
+
+    private suspend fun startRealIfForeground() {
+        if (!foreground || active) return
+        opened.join()
+        if (mutableLoadFailed.value) withContext(env.io) { openStore() } // Start vor dem ersten Entsperren o. Ä.
+        if (mutableLoadFailed.value || !foreground || demo.value != null) return
+        active = true
+        records.value.forEach { startWatcher(it) }
+    }
+
+    private fun startTicker() {
+        if (ticker?.isActive == true) return
+        ticker = scope.launch {
+            while (isActive) {
+                tick()
+                delay(1.seconds)
+            }
+        }
+    }
+
+    // Demo
+
+    /** Startet die Demo (läuft sie schon, bleibt es bei der einen): frische erfundene Daten, nur im Speicher. */
+    fun startDemo() {
+        if (demo.value != null) return
+        val driver = DemoDriver(scope, env.clock)
+        driver.start()
+        demo.value = DemoSession(driver)
+    }
+
+    /** Beendet die Demo und verwirft ihre Daten (auch die Push-Schalter). */
+    fun endDemo() {
+        val d = demo.value ?: return
+        d.driver.stop()
+        demo.value = null
+        scope.launch { startRealIfForeground() }
+    }
+
+    // Hinzufügen
+
+    /**
+     * Einrichtungs-Link (`kubepulse://add?…`). Zeigt nur die Bestätigung; gespeichert und kontaktiert wird
+     * erst nach [confirmAdd]. Eine laufende Demo endet.
+     */
+    fun add(link: String) {
+        endDemo()
+        if (mutableBusy.value != null || !listReadable()) return
+        // Eine offene Bestätigung nie still ersetzen (ein fremder Link könnte sie austauschen).
+        if (mutablePending.value != null) {
+            mutableProblem.value = Problem.PENDING_OPEN
+            return
+        }
+        val config = try {
+            SetupLink.parse(link.trim())
+        } catch (_: Exception) {
+            mutableProblem.value = Problem.INVALID_LINK
+            return
+        }
+        if (records.value.any { it.config.addr == config.addr && it.config.issuer == config.issuer }) {
+            mutableProblem.value = Problem.DUPLICATE
+            return
+        }
+        mutablePending.value = PendingCluster(config, records.value)
+    }
+
+    fun cancelAdd() {
+        // Offene Warnung (ungebundenes Token) nur über cancelUnbound: dort wird widerrufen.
+        if (mutableBusy.value != null || mutableUnbound.value != null) return
+        mutablePending.value = null
+        mutableAddProgress.value = null
+    }
+
+    /** Fortschrittskarte schließen. */
+    fun clearAddProgress() {
+        if (mutableBusy.value == null) mutableAddProgress.value = null
+    }
+
+    /**
+     * Nach Bestätigung: frische Anmeldung, Gerät registrieren, Cluster speichern. Liefert der
+     * Anmeldedienst beim ersten Cluster seines Issuers ein ungebundenes Token, wartet die Übernahme auf
+     * [confirmUnbound]/[cancelUnbound].
+     */
+    fun confirmAdd(): Job? {
+        val p = mutablePending.value ?: return null
+        if (p.conflict != null || mutableBusy.value != null || mutableUnbound.value != null || !listReadable()) return null
+        mutableBusy.value = BusyStep.SIGNING_IN
+        mutableAddProgress.value = AddProgress.SigningIn
+        return scope.launch {
+            val config = p.config
+            val issuer = config.issuer.toString()
+            val newIssuer = !hasCluster(issuer)
+            var outcome: AddProgress? = null
+            var fresh: Tokens? = null
+            try {
+                val key = io { env.keys.forIssuer(issuer) }
+                val t = env.login.login(config, key)
+                fresh = t
+                mutableAddProgress.value = AddProgress.SignedIn
+                if (needsUnboundConsent(t, issuer, newIssuer)) {
+                    heldLogin = config to t
+                    mutableAddProgress.value = null
+                    mutableUnbound.value = UnboundPrompt(config.id, p.issuerHost)
+                    return@launch
+                }
+                finishAdd(config, t)
+                outcome = AddProgress.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: LoginCancelled) {
+                mutableAddProgress.value = null
+                if (newIssuer) abandonIssuer(config, null)
+            } catch (e: Exception) {
+                outcome = AddProgress.Failed(Problem.of(e))
+                if (newIssuer) {
+                    abandonIssuer(config, fresh)
+                } else {
+                    fresh?.let { discardFreshLogin(it, config) }
+                }
+            } finally {
+                mutableBusy.value = null
+                outcome?.let { mutableAddProgress.value = it }
+            }
+        }
+    }
+
+    /** Neuer Versuch nach [AddProgress.Failed] mit derselben Bestätigung. */
+    fun retryAdd(): Job? = if (mutableAddProgress.value is AddProgress.Failed) confirmAdd() else null
+
+    /** Zustimmung zur Warnung: Dieser Issuer darf ungebundene Tokens liefern. */
+    fun confirmUnbound(id: UUID): Job? {
+        val prompt = mutableUnbound.value ?: return null
+        val held = heldLogin ?: return null
+        if (prompt.id != id || mutableBusy.value != null || !listReadable()) return null
+        mutableUnbound.value = null
+        heldLogin = null
+        mutableBusy.value = BusyStep.REGISTERING
+        mutableAddProgress.value = AddProgress.SignedIn
+        return scope.launch {
+            val (config, t) = held
+            val issuer = config.issuer.toString()
+            val newIssuer = !hasCluster(issuer)
+            var outcome: AddProgress? = null
+            try {
+                tokens.allowUnbound(issuer)
+                finishAdd(config, t)
+                outcome = AddProgress.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                outcome = AddProgress.Failed(Problem.of(e))
+                if (newIssuer) abandonIssuer(config, t) else discardFreshLogin(t, config)
+            } finally {
+                mutableBusy.value = null
+                outcome?.let { mutableAddProgress.value = it }
+            }
+        }
+    }
+
+    /** Ablehnung der Warnung: Hinzufügen abbrechen, Token widerrufen und verwerfen. */
+    fun cancelUnbound(id: UUID): Job? {
+        val prompt = mutableUnbound.value ?: return null
+        val held = heldLogin ?: return null
+        if (prompt.id != id || mutableBusy.value != null) return null
+        mutableUnbound.value = null
+        heldLogin = null
+        mutablePending.value = null
+        mutableBusy.value = BusyStep.REMOVING
+        return scope.launch {
+            try {
+                val (config, t) = held
+                if (hasCluster(config.issuer.toString())) revoke(t, config) else abandonIssuer(config, t)
+            } finally {
+                mutableBusy.value = null
+            }
+        }
+    }
+
+    /**
+     * `true`: ungebundenes Token beim ersten Cluster eines Issuers ohne Zustimmung → Warnung zeigen. Bei
+     * einem schon eingerichteten Issuer ohne Zustimmung wird es abgelehnt (nie Herabstufen).
+     */
+    private suspend fun needsUnboundConsent(t: Tokens, issuer: String, newIssuer: Boolean): Boolean {
+        if (t.isBound) return false
+        if (tokens.allowsUnbound(issuer)) return false
+        if (newIssuer) return true
+        throw OidcException.NotSenderConstrained()
+    }
+
+    /** Registrieren und speichern; ersetzt die Anmeldung eine bestehende Sitzung, wird deren Token danach widerrufen. */
+    private suspend fun finishAdd(config: ClusterConfig, t: Tokens) {
+        if (!repo.isOpen) throw StoreUnavailable()
+        mutableBusy.value = BusyStep.REGISTERING
+        mutableAddProgress.value = AddProgress.Registering
+        val issuer = config.issuer.toString()
+        val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, env.keys.existing(issuer)) }
+        val record = ClusterRecord(
+            config = config,
+            enrolledAt = env.clock.instant(),
+            deviceNotAfter = chain.notAfter,
+            signedInAs = IdTokenClaims.displayName(t.idToken),
+            push = null, // Push-Anmeldung (mit pushDefaults) übernimmt die Push-Schicht
+        )
+        val replaced = tokens.store(issuer, t)
+        try {
+            io { repo.putCluster(record, StoredChain(chain.chainDer, chain.notAfter)) }
+        } catch (e: Exception) {
+            // Die neuen Tokens sind schon die Sitzung des Issuers; die alte ist ersetzt.
+            replaced?.let { revokeReplaced(it, t, config) }
+            throw e
+        }
+        records.value = repo.records()
+        mutablePending.value = null
+        if (active) startWatcher(record)
+        replaced?.let { revokeReplaced(it, t, config) }
+    }
+
+    /**
+     * Nicht übernommene Anmeldung bei einem schon eingerichteten Issuer verwerfen (best effort). Widerrufen
+     * wird nur, was nicht die gespeicherte Sitzung ist und sie nicht mitreißen kann (gleiche `sid`).
+     */
+    private suspend fun discardFreshLogin(t: Tokens, config: ClusterConfig) {
+        val kept = try {
+            tokenStore.load(config.issuer.toString())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        if (kept != null && kept.refreshToken == t.refreshToken) return // schon übernommen
+        if (t.isBound && kept != null && !separateSessions(t, kept)) return
+        revoke(t, config)
+    }
+
+    private suspend fun revokeReplaced(old: Tokens, new: Tokens, config: ClusterConfig) {
+        val refresh = old.refreshToken ?: return
+        if (refresh == new.refreshToken || !separateSessions(old, new)) return
+        revoke(old, config)
+    }
+
+    /** Widerruft das Refresh-Token einer nicht (mehr) gespeicherten Anmeldung (best effort, nichts protokolliert). */
+    private suspend fun revoke(t: Tokens, config: ClusterConfig) {
+        val refresh = t.refreshToken ?: return
+        val issuer = config.issuer.toString()
+        try {
+            val key = keyOrNull(issuer)
+            env.oidc.revoke(env.oidc.discover(issuer), t.clientId, refresh, key)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Gescheiterte erste Einrichtung eines Issuers: Token widerrufen, Sitzung, Zustimmung und Schlüssel löschen. */
+    private suspend fun abandonIssuer(config: ClusterConfig, t: Tokens?) {
+        val issuer = config.issuer.toString()
+        if (hasCluster(issuer)) return
+        t?.let { revoke(it, config) }
+        try {
+            tokens.logout(issuer, keyOrNull(issuer))
+            io { env.keys.delete(issuer) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun keyOrNull(issuer: String) = try {
+        io { env.keys.existing(issuer) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    // Neu anmelden
+
+    /**
+     * Frische Anmeldung beim Issuer des Clusters und neue Registrierung **nur** dieses Clusters. In der
+     * Demo wirkungslos.
+     */
+    fun signIn(id: UUID): Job? {
+        if (demo.value != null) return null
+        val target = record(id) ?: return null
+        if (mutableBusy.value != null || !listReadable()) return null
+        mutableBusy.value = BusyStep.SIGNING_IN
+        mutableRenewProgress.value = RenewProgress(id, AddProgress.SigningIn)
+        return scope.launch {
+            val config = target.config
+            val issuer = config.issuer.toString()
+            var outcome: AddProgress? = null
+            var fresh: Tokens? = null
+            var replaced: Pair<Tokens, Tokens>? = null
+            try {
+                val key = io { env.keys.forIssuer(issuer) }
+                val t = env.login.login(config, key)
+                fresh = t
+                mutableRenewProgress.value = RenewProgress(id, AddProgress.SignedIn)
+                needsUnboundConsent(t, issuer, newIssuer = false)
+                mutableBusy.value = BusyStep.REGISTERING
+                mutableRenewProgress.value = RenewProgress(id, AddProgress.Registering)
+                watchers[id]?.watcher?.stop()
+                val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, env.keys.existing(issuer)) }
+                val old = tokens.store(issuer, t)
+                fresh = null
+                old?.let { replaced = it to t }
+                val current = record(id) ?: target
+                val updated = current.copy(
+                    enrolledAt = env.clock.instant(),
+                    deviceNotAfter = chain.notAfter,
+                    signedInAs = IdTokenClaims.displayName(t.idToken) ?: current.signedInAs,
+                )
+                io { repo.putCluster(updated, StoredChain(chain.chainDer, chain.notAfter)) }
+                records.value = repo.records()
+                outcome = AddProgress.Done
+                // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
+                records.value.filter { it.config.issuer.toString() == issuer }.forEach { restartWatcher(it.id) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: LoginCancelled) {
+                mutableRenewProgress.value = null
+                restartWatcher(id)
+            } catch (e: Exception) {
+                outcome = AddProgress.Failed(Problem.of(e))
+                fresh?.let { discardFreshLogin(it, config) }
+                restartWatcher(id)
+            } finally {
+                mutableBusy.value = null
+                outcome?.let { mutableRenewProgress.value = RenewProgress(id, it) }
+            }
+            replaced?.let { (old, new) -> revokeReplaced(old, new, config) }
+        }
+    }
+
+    fun clearRenewProgress() {
+        if (mutableBusy.value == null) mutableRenewProgress.value = null
+    }
+
+    // Entfernen
+
+    /**
+     * Entfernt den Cluster samt Kette und Push-Eintrag. War es der letzte Cluster seines Issuers, zuerst
+     * beim Issuer abmelden (Widerruf, Tokens und Zustimmung löschen), danach den Schlüssel des Issuers.
+     * In der Demo wirkungslos.
+     */
+    fun remove(id: UUID): Job? {
+        if (demo.value != null) return null
+        val target = record(id) ?: return null
+        if (mutableBusy.value != null || !listReadable()) return null
+        mutableBusy.value = BusyStep.REMOVING
+        return scope.launch {
+            try {
+                watchers[id]?.watcher?.stop()
+                val issuer = target.config.issuer.toString()
+                val last = records.value.none { it.id != id && it.config.issuer.toString() == issuer }
+                if (last) {
+                    try {
+                        tokens.logout(issuer, keyOrNull(issuer))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        mutableProblem.value = Problem.of(e)
+                        if (active) startWatcher(target)
+                        return@launch
+                    }
+                }
+                try {
+                    io { repo.removeCluster(id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    mutableProblem.value = Problem.STORE_WRITE
+                    if (active) startWatcher(target)
+                    return@launch
+                }
+                if (last) {
+                    try {
+                        io { env.keys.delete(issuer) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Ein übrig gebliebener Schlüssel ist ohne Kette und Tokens nutzlos.
+                    }
+                }
+                discardWatcher(id)
+                records.value = repo.records()
+            } finally {
+                mutableBusy.value = null
+            }
+        }
+    }
+
+    // Push
+
+    /** Push-Schalter eines Clusters speichern; in der Demo nur in den Demo-Daten. */
+    fun setPush(id: UUID, switches: PushSwitches): Job? {
+        demo.value?.let { d ->
+            d.push.update { it + (id to switches) }
+            return null
+        }
+        if (record(id) == null || !listReadable()) return null
+        return scope.launch {
+            try {
+                io { repo.setPush(id, switches) }
+                records.value = repo.records()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                mutableProblem.value = Problem.STORE_WRITE
+            }
+        }
+    }
+
+    // Watcher
+
+    private fun startWatcher(record: ClusterRecord) {
+        val w = watcher(record) ?: return
+        w.start()
+    }
+
+    private fun restartWatcher(id: UUID) {
+        if (!active) return
+        record(id)?.let { startWatcher(it) }
+    }
+
+    private fun discardWatcher(id: UUID) {
+        watchers.remove(id)?.let {
+            it.watcher.stop()
+            it.collector.cancel()
+        }
+        states.update { it - id }
+    }
+
+    private fun watcher(record: ClusterRecord): PulseWatcher? {
+        watchers[record.id]?.let { return it.watcher }
+        val sources = env.pulseSources ?: return null
+        val id = record.id
+        val config = record.config
+        val issuer = config.issuer.toString()
+        val source = object : PulseSource {
+            override suspend fun open(token: String): Flow<PulseSnapshot> =
+                sources.source(config, identity(id, issuer)).open(token)
+        }
+        val w = PulseWatcher(
+            source = source,
+            tokens = { force -> accessToken(issuer, force) },
+            chainValid = { chainValid(id, issuer) },
+            scope = scope,
+            clock = env.clock,
+            random = env.random,
+            timeSource = env.timeSource,
+        )
+        val collector = scope.launch { w.state.collect { s -> states.update { it + (id to s) } } }
+        watchers[id] = Watching(w, collector)
+        return w
+    }
+
+    /**
+     * Token für den Watcher. Ein verlorener oder dauerhaft ungültiger Geräteschlüssel wird [DeviceKeyLost]
+     * (→ „Gerät neu anmelden“); andere Fehler laufen unverändert durch (Anmeldedienst: wie `TokenManager`
+     * sie einordnet, Netz u. Ä.: Neuversuch).
+     */
+    private suspend fun accessToken(issuer: String, force: Boolean): String = mapDeviceKeyErrors {
+        val key = withContext(env.io) { env.keys.existing(issuer) }
+        tokens.accessToken(issuer, key, force)
+    }
+
+    private fun identity(id: UUID, issuer: String): ClientIdentity = mapDeviceKeyErrors {
+        val chain = repo.chain(id) ?: throw DeviceKeyLost()
+        ClientIdentity(chain.chainDer, env.keys.privateKey(issuer))
+    }
+
+    /** Kette vorhanden, nicht abgelaufen und Schlüssel noch da. Ein Keystore-Fehler beim Nachsehen entscheidet nicht. */
+    private fun chainValid(id: UUID, issuer: String): Boolean {
+        val chain = repo.chain(id) ?: return false
+        if (!chain.notAfter.isAfter(env.clock.instant())) return false
+        return try {
+            env.keys.has(issuer)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    override fun onCleared() {
+        watchers.values.forEach { it.watcher.stop() }
+        demo.value?.driver?.stop()
+    }
+
+    internal companion object {
+        /** `true` nur, wenn beide ID-Tokens eine Sitzung (`sid`) nennen und sie sich unterscheiden. */
+        fun separateSessions(a: Tokens, b: Tokens?): Boolean {
+            val sa = IdTokenClaims.sessionId(a.idToken) ?: return false
+            val sb = IdTokenClaims.sessionId(b?.idToken) ?: return false
+            return sa != sb
+        }
+    }
+}
