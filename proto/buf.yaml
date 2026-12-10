@@ -1,6 +1,7 @@
 # Module root for `buf breaking` (scripts/proto-compat.sh, CI job proto-compat).
-# Category WIRE_JSON: flags changes that break old apps on the wire or in JSON.
-# Note: WIRE_JSON does not flag deleting a whole message or service.
+# WIRE_JSON flags changes that break old apps on the wire or in JSON; RPC_NO_DELETE
+# and SERVICE_NO_DELETE add removed RPCs and removed (or renamed) services.
+# Not flagged: deleting a whole message (when unused), behavior changes.
 # A flagged break needs ProtocolLevel raised and MinAppLevel == ProtocolLevel.
 version: v2
 modules:
@@ -8,3 +9,5 @@ modules:
 breaking:
   use:
     - WIRE_JSON
+    - RPC_NO_DELETE
+    - SERVICE_NO_DELETE

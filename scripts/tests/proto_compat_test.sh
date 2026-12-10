@@ -25,6 +25,11 @@ message Pulse {
   string status = 1;
   int32 count = 2;
 }
+message Req {}
+service PulseService {
+  rpc GetPulse(Req) returns (Pulse);
+  rpc ListThings(Req) returns (Pulse);
+}
 P
   setlevels "$1" 1 1
   git -C "$1" init -q -b main
@@ -73,6 +78,16 @@ check "same tree as reference -> 0" 0 "$d"
 check "unknown ref -> 2" 2 "$d" nope
 d="$work/dirty"; mkrepo "$d"; break_proto "$d"
 check "uncommitted break -> 1" 1 "$d"
+
+# one RPC removed, no bump -> 1
+d="$work/rpcgone"; mkrepo "$d"; git -C "$d" checkout -q -b feat
+sed -i.bak '/rpc ListThings/d' "$d/proto/kubepulse/v1/pulse.proto"; rm -f "$d/proto/kubepulse/v1/pulse.proto.bak"; commit "$d"
+check "RPC removed without bump -> 1" 1 "$d"
+
+# service renamed, no bump -> 1
+d="$work/svcrename"; mkrepo "$d"; git -C "$d" checkout -q -b feat
+sed -i.bak 's/service PulseService/service PulseService2/' "$d/proto/kubepulse/v1/pulse.proto"; rm -f "$d/proto/kubepulse/v1/pulse.proto.bak"; commit "$d"
+check "service renamed without bump -> 1" 1 "$d"
 
 # broken head proto must be a tool error, never "break" (even with bumped levels)
 d="$work/brokenhead"; mkrepo "$d"; git -C "$d" checkout -q -b feat
