@@ -1,6 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
-/** Die vier Schalter je Cluster (Rot, Gelb, Zurück auf Grün, Details mitsenden). */
+/** Die vier Schalter je Cluster (Rot, Gelb, Wieder grün, Details mitsenden). */
 data class PushSwitches(val red: Boolean, val yellow: Boolean, val green: Boolean, val details: Boolean) {
     /** Mindestens ein Statuswechsel löst einen Push aus (Details allein tun nichts). */
     val anyOn: Boolean get() = red || yellow || green
