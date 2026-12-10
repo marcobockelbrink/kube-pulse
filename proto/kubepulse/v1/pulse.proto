@@ -72,6 +72,10 @@ message Pulse {
   // Build version of the agent, e.g. "0.3.0"; "dev" for local builds.
   // Empty from agents older than 0.4.
   string agent_version = 15;
+  // Protocol level the agent speaks. 0 (unset) from agents older than this field.
+  int32 protocol_level = 16;
+  // Lowest app protocol level the agent still supports; apps below it must update.
+  int32 min_app_level = 17;
 }
 
 enum Status {

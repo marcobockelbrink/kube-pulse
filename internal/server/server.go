@@ -233,6 +233,8 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 		PodsCrashing:    int32(p.PodsCrashing),
 		IntervalSeconds: int32(interval / time.Second),
 		AgentVersion:    version.Version,
+		ProtocolLevel:   version.ProtocolLevel,
+		MinAppLevel:     version.MinAppLevel,
 	}
 	out.NotReadyNodes = notReadyNodesToProto(p.NotReadyNodes)
 	out.CrashingPods = crashingPodsToProto(p.CrashingPods)

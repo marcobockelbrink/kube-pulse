@@ -281,7 +281,11 @@ type Pulse struct {
 	IntervalSeconds int32 `protobuf:"varint,14,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
 	// Build version of the agent, e.g. "0.3.0"; "dev" for local builds.
 	// Empty from agents older than 0.4.
-	AgentVersion  string `protobuf:"bytes,15,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
+	AgentVersion string `protobuf:"bytes,15,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
+	// Protocol level the agent speaks. 0 (unset) from agents older than this field.
+	ProtocolLevel int32 `protobuf:"varint,16,opt,name=protocol_level,json=protocolLevel,proto3" json:"protocol_level,omitempty"`
+	// Lowest app protocol level the agent still supports; apps below it must update.
+	MinAppLevel   int32 `protobuf:"varint,17,opt,name=min_app_level,json=minAppLevel,proto3" json:"min_app_level,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -419,6 +423,20 @@ func (x *Pulse) GetAgentVersion() string {
 		return x.AgentVersion
 	}
 	return ""
+}
+
+func (x *Pulse) GetProtocolLevel() int32 {
+	if x != nil {
+		return x.ProtocolLevel
+	}
+	return 0
+}
+
+func (x *Pulse) GetMinAppLevel() int32 {
+	if x != nil {
+		return x.MinAppLevel
+	}
+	return 0
 }
 
 // NotReadyNode is a node without Ready=True.
@@ -789,7 +807,7 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\n" +
 	"detail_key\x18\x04 \x01(\fR\tdetailKey\"\x11\n" +
 	"\x0fGetPulseRequest\"\x13\n" +
-	"\x11WatchPulseRequest\"\xfa\x04\n" +
+	"\x11WatchPulseRequest\"\xc5\x05\n" +
 	"\x05Pulse\x128\n" +
 	"\ttimestamp\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x1d\n" +
 	"\n" +
@@ -810,7 +828,9 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\rcrashing_pods\x18\f \x03(\v2\x19.kubepulse.v1.CrashingPodR\fcrashingPods\x12#\n" +
 	"\rpods_crashing\x18\r \x01(\x05R\fpodsCrashing\x12)\n" +
 	"\x10interval_seconds\x18\x0e \x01(\x05R\x0fintervalSeconds\x12#\n" +
-	"\ragent_version\x18\x0f \x01(\tR\fagentVersion\"l\n" +
+	"\ragent_version\x18\x0f \x01(\tR\fagentVersion\x12%\n" +
+	"\x0eprotocol_level\x18\x10 \x01(\x05R\rprotocolLevel\x12\"\n" +
+	"\rmin_app_level\x18\x11 \x01(\x05R\vminAppLevel\"l\n" +
 	"\fNotReadyNode\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
 	"\x05since\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12\x16\n" +
