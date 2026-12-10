@@ -18,7 +18,7 @@ wie der Cluster heißt oder was kaputt ist.
 
 ## Ziele
 
-- Push je Cluster mit vier Schaltern: **Rot**, **Gelb**, **Zurück auf Grün**,
+- Push je Cluster mit vier Schaltern: **Rot**, **Gelb**, **Wieder grün**,
   **Details mitsenden**.
 - Voreinstellung für neu hinzugefügte Cluster: Rot an, alles andere aus;
   die Voreinstellung selbst ist in den Einstellungen änderbar.
