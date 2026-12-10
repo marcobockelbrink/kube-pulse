@@ -67,6 +67,8 @@ class AndroidNotificationAccess(private val context: Context) : NotificationAcce
         prefs.edit(commit = true) { putBoolean(KEY, true) }
     }
 
+    override fun cancel(tag: String) = PushNotifications.cancel(context, tag)
+
     private companion object {
         const val KEY = "notificationsAsked"
     }

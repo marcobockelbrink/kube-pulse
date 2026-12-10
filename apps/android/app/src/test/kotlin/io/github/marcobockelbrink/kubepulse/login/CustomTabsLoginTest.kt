@@ -8,6 +8,7 @@ import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
 import io.github.marcobockelbrink.kubepulse.model.AddProgress
+import io.github.marcobockelbrink.kubepulse.model.DeviceChains
 import io.github.marcobockelbrink.kubepulse.model.LoginCancelled
 import io.github.marcobockelbrink.kubepulse.model.Problem
 import io.github.marcobockelbrink.kubepulse.model.TestEnv
@@ -136,7 +137,7 @@ class CustomTabsLoginTest {
         val env = TestEnv(this)
         env.enroll = { _, key ->
             key.signer.signDer(byteArrayOf(1))
-            EnrolledChain(listOf(byteArrayOf(5)), env.clock.instant().plus(Duration.ofDays(30)))
+            EnrolledChain(DeviceChains.chainFor(key.publicKey), env.clock.instant().plus(Duration.ofDays(30)))
         }
         // Erster Prozess: Bestätigen startet den Browser, dann stirbt der Prozess.
         val launched = mutableListOf<LoginRequest>()

@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import okhttp3.Dispatcher
+import okhttp3.tls.HeldCertificate
 import okhttp3.Dns
 import java.net.InetAddress
 import okhttp3.OkHttpClient
@@ -43,6 +44,7 @@ import java.nio.file.Files
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
@@ -245,10 +247,28 @@ class FakeRelay : RelayApi {
 /** Benachrichtigungs-Erlaubnis wie ab Android 13 ([runtime]): [asks] zählt, wie oft gefragt wurde. */
 class FakeNotifications(var allowed: Boolean = false, private val runtime: Boolean = true) : NotificationAccess {
     var asks = 0
+
+    /** Tags (cluster_id) der weggenommenen Benachrichtigungen. */
+    val cancelled = mutableListOf<String>()
     override fun allowed(): Boolean = allowed
     override fun canAsk(): Boolean = runtime && asks == 0
     override fun markAsked() {
         asks++
+    }
+
+    override fun cancel(tag: String) {
+        cancelled += tag
+    }
+}
+
+/** Test-CA der Geräteketten: `[leaf, CA]` wie vom Agenten, Leaf mit dem gegebenen öffentlichen Schlüssel. */
+object DeviceChains {
+    private val ca: HeldCertificate = HeldCertificate.Builder().certificateAuthority(0).ecdsa256().build()
+
+    fun chainFor(publicKey: PublicKey): List<ByteArray> {
+        // Den privaten Teil braucht der Builder nur zum Halten; signiert wird mit der CA.
+        val leaf = HeldCertificate.Builder().keyPair(KeyPair(publicKey, ca.keyPair.private)).signedBy(ca).build()
+        return listOf(leaf.certificate.encoded, ca.certificate.encoded)
     }
 }
 
@@ -280,6 +300,10 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
 
     /** Antwort des Agenten auf `GetPushConfig` (Standard: Push im Chart aus). */
     var pushAvailability: suspend (ClusterConfig) -> PushAvailability = { PushAvailability.Disabled }
+
+    /** Wie oft das FCM-Token geholt wurde (Kontakt zu Google) bzw. `GetPushConfig` gefragt wurde. */
+    var fcmCalls = 0
+    var pushConfigCalls = 0
     var logins = 0
     var enrolls = 0
     var sourceOpens = 0
@@ -326,8 +350,8 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
         push = PushServices(
             enabled = true,
             relay = relay,
-            fcm = { fcmToken },
-            configs = { config, _, _ -> pushAvailability(config) },
+            fcm = { fcmCalls++; fcmToken },
+            configs = { config, _, _ -> pushConfigCalls++; pushAvailability(config) },
             notifications = notifications,
         ),
     )
@@ -361,10 +385,10 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     ): ClusterRecord {
         check(repo.open())
         val issuer = config.issuer.toString()
-        keys.forIssuer(issuer)
+        val key = keys.forIssuer(issuer)
         val now = clock.instant()
         val record = ClusterRecord(config, now, now.plus(Duration.ofDays(30)), "alice", null)
-        repo.putCluster(record, StoredChain(listOf(byteArrayOf(9), byteArrayOf(8)), now.plus(Duration.ofDays(30))))
+        repo.putCluster(record, StoredChain(DeviceChains.chainFor(key.publicKey), now.plus(Duration.ofDays(30))))
         tokens?.let { repo.saveTokens(issuer, it) }
         push?.let { repo.savePushConfig(config.id, it) }
         if (consent) repo.saveUnboundConsent(issuer)

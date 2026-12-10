@@ -7,12 +7,17 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
-import io.github.marcobockelbrink.kubepulse.KubePulsApplication
+
+/** Die Application, die den Login-Dienst hält (in Tests ersetzbar). */
+interface LoginHost {
+    val login: CustomTabsLogin
+}
 
 /**
  * Hält die laufende Anmeldung (Anfrage im Intent, übersteht den Prozess-Tod) und öffnet den Custom Tab.
  * Kommt der Rücksprung ([RedirectActivity] → [onNewIntent]), geht er an [CustomTabsLogin]; kehrt der
- * Nutzer ohne Rücksprung zurück ([onResume] nach dem Start), gilt die Anmeldung als abgebrochen.
+ * Nutzer ohne Rücksprung zurück ([onResume] nach dem Start) oder wird sie endgültig beendet ([onDestroy]),
+ * gilt die Anmeldung als abgebrochen.
  * Nicht exportiert: Nur die App selbst startet sie mit einer Anfrage.
  */
 class LoginActivity : Activity() {
@@ -59,11 +64,25 @@ class LoginActivity : Activity() {
         outState.putBoolean(KEY_LAUNCHED, launched)
     }
 
+    /**
+     * Endgültig beendet (z. B. Aufgabe weggewischt), ohne dass ein Ergebnis gemeldet wurde: als Abbruch melden,
+     * sonst wartete die Anmeldung ewig und „Anmelden …“ bliebe stehen. Neu anlegen (Drehen) meldet nichts.
+     */
+    override fun onDestroy() {
+        if (isFinishing) report(LoginResult.Cancelled)
+        super.onDestroy()
+    }
+
     private fun deliver(result: LoginResult) {
-        if (done) return
+        if (report(result)) finish()
+    }
+
+    /** Meldet [result] genau einmal; `false`, wenn schon gemeldet. */
+    private fun report(result: LoginResult): Boolean {
+        if (done) return false
         done = true
-        request?.let { (application as KubePulsApplication).login.onResult(it, result) }
-        finish()
+        request?.let { (application as? LoginHost)?.login?.onResult(it, result) }
+        return true
     }
 
     companion object {

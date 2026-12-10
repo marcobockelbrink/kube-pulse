@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.crypto.Csr
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
+import io.github.marcobockelbrink.kubepulse.security.leafMatchesKey
 import io.grpc.ManagedChannel
 import io.grpc.Status
 import kubepulse.v1.Enroll
@@ -11,7 +12,6 @@ import kubepulse.v1.EnrollServiceGrpcKt
 import java.io.ByteArrayInputStream
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.security.interfaces.ECPublicKey
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
@@ -100,8 +100,7 @@ class Enroller(
         } catch (_: Exception) {
             throw EnrollException.InvalidChain()
         }
-        val leafKey = leaf.publicKey as? ECPublicKey ?: throw EnrollException.InvalidChain()
-        if (leafKey.w != key.publicKey.w || leafKey.params.curve != key.publicKey.params.curve) throw EnrollException.InvalidChain()
+        if (!leafMatchesKey(der[0], key.publicKey)) throw EnrollException.InvalidChain()
         try {
             leaf.verify(ca.publicKey)
         } catch (_: Exception) {

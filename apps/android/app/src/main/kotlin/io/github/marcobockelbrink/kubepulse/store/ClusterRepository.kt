@@ -196,6 +196,8 @@ class ClusterRepository(
      * Anmeldung hinterlassen haben, und DELETE ist beim Relay folgenlos, wenn es keine gibt.
      */
     fun savePushConfig(id: UUID, config: PushClusterConfig, now: Instant = Instant.now()) = mutate { d ->
+        // Cluster inzwischen entfernt (Abfrage lief noch): nichts speichern, sonst bliebe ein Zugang ohne Cluster.
+        if (d.records.none { it.id == id }) return@mutate d
         val old = d.push[id]
         if (old == config) return@mutate d
         d.copy(
@@ -219,6 +221,18 @@ class ClusterRepository(
             }
         }
         return id
+    }
+
+    /**
+     * Vom Nutzer beim Hinzufügen bestätigte Push-Schalter, die noch nicht beim Relay gesetzt sind (z. B.
+     * `GetPushConfig` gescheitert); `null` = nichts offen. Wird beim nächsten Vordergrund oder Öffnen der
+     * Cluster-Seite nachgeholt.
+     */
+    fun wantedPush(id: UUID): PushSwitches? = data?.wanted?.get(id)
+
+    /** Offene Push-Wahl setzen ([switches] `null` oder alles aus: entfernen). */
+    fun setWantedPush(id: UUID, switches: PushSwitches?) = mutate { d ->
+        if (switches == null || !switches.anyOn) d.copy(wanted = d.wanted - id) else d.copy(wanted = d.wanted + (id to switches))
     }
 
     /** Push-Voreinstellung für neue Cluster (ab Werk: Rot an, Rest aus). */
@@ -246,6 +260,7 @@ class ClusterRepository(
             chains = d.chains - id,
             push = d.push - id,
             synced = d.synced - id,
+            wanted = d.wanted - id,
             unsub = if (queue) d.unsub + PendingUnsubscribe(cfg!!, now) else d.unsub,
         )
     }
@@ -290,6 +305,8 @@ internal data class StoreData(
     val unsub: List<PendingUnsubscribe> = emptyList(),
     /** Push-Voreinstellung für neue Cluster; `null` = ab Werk ([PushSwitches.DEFAULT_NEW]). */
     val pushDefaults: PushSwitches? = null,
+    /** Beim Hinzufügen bestätigte, noch nicht gesetzte Push-Schalter (siehe [ClusterRepository.wantedPush]). */
+    val wanted: Map<UUID, PushSwitches> = emptyMap(),
 ) {
     companion object {
         val EMPTY = StoreData(emptyList(), emptyMap(), emptyMap(), emptySet(), emptyMap())
@@ -338,6 +355,7 @@ internal object StoreCodec {
             }
         })
         d.pushDefaults?.let { put("push_defaults", switches(it)) }
+        if (d.wanted.isNotEmpty()) put("push_wanted", buildJsonObject { d.wanted.forEach { (id, w) -> put(id.toString(), switches(w)) } })
     }.toString().toByteArray(Charsets.UTF_8)
 
     private fun pushConfig(p: PushClusterConfig): JsonObject = buildJsonObject {
@@ -372,7 +390,10 @@ internal object StoreCodec {
             PendingUnsubscribe(pushConfig(o["config"] ?: throw Invalid("push_unsubscribe")), Instant.ofEpochMilli(o.long("since_ms")))
         }
         val defaults = root["push_defaults"]?.let { switches(it as? JsonObject ?: throw Invalid("push_defaults")) }
-        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub, defaults)
+        val wanted = root.obj("push_wanted").entries.associate { (k, v) ->
+            uuid(k) to switches(v as? JsonObject ?: throw Invalid("push_wanted"))
+        }
+        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub, defaults, wanted)
     }
 
     fun record(r: ClusterRecord): JsonObject = buildJsonObject {

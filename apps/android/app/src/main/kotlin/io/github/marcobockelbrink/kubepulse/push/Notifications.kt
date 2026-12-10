@@ -131,6 +131,9 @@ object PushNotifications {
         }
     }
 
+    /** Nimmt die Benachrichtigung des Clusters [tag] (`cluster_id`) weg (z. B. nach dem Entfernen). */
+    fun cancel(context: Context, tag: String) = NotificationManagerCompat.from(context).cancel(tag, ID)
+
     /** Sprache der App-Texte (Gerätesprache), für [PushText]. */
     fun locale(context: Context): Locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
 }

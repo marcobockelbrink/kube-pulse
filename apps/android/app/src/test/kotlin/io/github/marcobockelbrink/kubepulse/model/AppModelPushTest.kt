@@ -5,6 +5,7 @@ import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -16,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
 import java.time.Duration
 
 /** Push je Cluster: Voreinstellung, Erlaubnis, Anmeldung beim Relay, Abmeldung, neues FCM-Token. */
@@ -35,7 +37,7 @@ class AppModelPushTest {
     private fun TestScope.agentEnrolls(env: TestEnv) {
         env.enroll = { _, key ->
             key.signer.signDer(byteArrayOf(1))
-            EnrolledChain(listOf(byteArrayOf(5), byteArrayOf(6)), env.clock.instant().plus(Duration.ofDays(30)))
+            EnrolledChain(DeviceChains.chainFor(key.publicKey), env.clock.instant().plus(Duration.ofDays(30)))
         }
     }
 
@@ -312,5 +314,162 @@ class AppModelPushTest {
         model.onForeground()
         runCurrent()
         assertTrue(env.relay.calls.isEmpty())
+    }
+
+    /** Schalter auf der Bestätigung aus: kein FCM, kein Relay, keine Abfrage beim Agenten, keine Erlaubnis-Frage. */
+    @Test
+    fun addWithSwitchOffMakesNoPushContact() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        env.login = { _, _ -> env.tokens(access = "fresh") }
+        agentEnrolls(env)
+        env.pushAvailability = { PushAvailability.Available(relayConfig(1)) }
+        val model = env.model()
+        runCurrent()
+
+        model.add(validLink())
+        assertTrue("vorbelegt aus der Voreinstellung (Rot an)", model.addPush.value)
+        model.setAddPush(false)
+        model.confirmAdd()!!.join()
+        runCurrent()
+
+        assertEquals(AddProgress.Done, model.addProgress.value)
+        assertEquals("kein FCM-Token geholt", 0, env.fcmCalls)
+        assertTrue("kein Relay-Aufruf", env.relay.calls.isEmpty())
+        assertEquals("kein GetPushConfig", 0, env.pushConfigCalls)
+        assertFalse(model.notificationRequest.value)
+        assertEquals(ClusterRow.PUSH_OFF, model.clusters.value.single().push)
+
+        // Auch der nächste Vordergrund holt nichts nach.
+        model.onForeground()
+        runCurrent()
+        assertEquals(0, env.fcmCalls)
+        assertTrue(env.relay.calls.isEmpty())
+        model.onBackground()
+    }
+
+    /** Schalter an: erst nach „Weiter“ Erlaubnis, Token, Anmeldung beim Relay mit der ganzen Voreinstellung. */
+    @Test
+    fun addWithSwitchOnAppliesDefaults() = runTest {
+        val env = TestEnv(this)
+        env.login = { _, _ -> env.tokens(access = "fresh") }
+        agentEnrolls(env)
+        val cfg = relayConfig(1)
+        env.pushAvailability = { PushAvailability.Available(cfg) }
+        val model = env.model()
+        runCurrent()
+        // Voreinstellung ganz aus: Schalter auf der Bestätigung aus.
+        model.setPushDefaults(off)!!.join()
+        model.add(validLink())
+        runCurrent()
+        assertFalse(model.addPush.value)
+        model.cancelAdd()
+
+        val defaults = PushSwitches(red = false, yellow = true, green = true, details = true)
+        model.setPushDefaults(defaults)!!.join()
+        model.add(validLink())
+        runCurrent()
+        assertTrue("an, weil ein Schalter der Voreinstellung an ist", model.addPush.value)
+        assertEquals("vor der Bestätigung kein Kontakt", 0, env.fcmCalls + env.pushConfigCalls + env.relay.calls.size)
+        assertFalse(model.notificationRequest.value)
+
+        model.confirmAdd()!!.join()
+        runCurrent()
+        assertTrue("Erlaubnis-Abfrage (ab Android 13)", model.notificationRequest.value)
+        assertEquals(0, env.fcmCalls)
+        env.notifications.allowed = true
+        model.onNotificationPermission(true)
+        runCurrent()
+
+        assertEquals("die ganze Voreinstellung", listOf(RelayCall("PUT", cfg.clusterId, TOKEN_A, defaults)), env.relay.calls)
+        assertEquals(defaults, model.clusters.value.single().push)
+    }
+
+    /** GetPushConfig scheitert beim Hinzufügen: die Wahl bleibt gespeichert und wird nachgeholt. */
+    @Test
+    fun pushChoiceSurvivesFailedConfigFetch() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        env.login = { _, _ -> env.tokens(access = "fresh") }
+        agentEnrolls(env)
+        val cfg = relayConfig(1)
+        env.pushAvailability = { throw IOException("agent offline") }
+        val model = env.model()
+        runCurrent()
+
+        model.add(validLink())
+        model.confirmAdd()!!.join()
+        runCurrent()
+        assertTrue("noch nichts beim Relay", env.relay.calls.isEmpty())
+        val id = model.clusters.value.single().id
+        assertEquals("Wahl gespeichert", PushSwitches.DEFAULT_NEW, env.reopen().wantedPush(id))
+
+        // Cluster-Seite geöffnet, Agent noch offline: weiter nichts, die Wahl bleibt.
+        model.loadPush(id)?.join()
+        runCurrent()
+        assertTrue(env.relay.calls.isEmpty())
+
+        // Neustart der App (neues Modell, dieselbe Ablage), Agent wieder da: nächster Vordergrund holt es nach.
+        env.pushAvailability = { PushAvailability.Available(cfg) }
+        val restarted = env.model()
+        runCurrent()
+        restarted.onForeground()
+        runCurrent()
+        assertEquals(listOf(RelayCall("PUT", cfg.clusterId, TOKEN_A, PushSwitches.DEFAULT_NEW)), env.relay.calls)
+        assertEquals(PushSwitches.DEFAULT_NEW, env.reopen().record(id)?.push)
+        assertNull("erledigt", env.reopen().wantedPush(id))
+
+        // Erledigt: ein weiterer Vordergrund meldet nicht noch einmal an.
+        restarted.onBackground()
+        restarted.onForeground()
+        runCurrent()
+        assertEquals(1, env.relay.calls.size)
+        restarted.onBackground()
+    }
+
+    /** Entfernen, während GetPushConfig noch läuft: danach kein PUT für den entfernten Cluster. */
+    @Test
+    fun removeDuringPendingPushConfigMakesNoSubscribe() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        val a = testConfig("Produktion")
+        env.seed(a) // noch ohne Push-Zugang
+        val cfg = relayConfig(1)
+        val answer = CompletableDeferred<PushAvailability>()
+        env.pushAvailability = { answer.await() }
+        val model = env.model()
+        runCurrent()
+
+        val switching = model.setPush(a.id, red)!!
+        runCurrent()
+        assertEquals("GetPushConfig läuft", 1, env.pushConfigCalls)
+        model.remove(a.id)!!.join()
+        runCurrent()
+
+        answer.complete(PushAvailability.Available(cfg))
+        switching.join()
+        runCurrent()
+
+        assertTrue("kein PUT: ${env.relay.calls}", env.relay.calls.none { it.method == "PUT" })
+        val stored = env.reopen()
+        assertTrue(stored.records().isEmpty())
+        assertNull("kein Push-Zugang für den entfernten Cluster", stored.pushConfig(a.id))
+    }
+
+    /** Entfernen nimmt die angezeigte Benachrichtigung des Clusters weg (sie kann Details zeigen). */
+    @Test
+    fun removeCancelsClusterNotification() = runTest {
+        val env = TestEnv(this)
+        env.notifications.allowed = true
+        val a = testConfig("Produktion")
+        val cfg = relayConfig(1)
+        env.seed(a, push = cfg)
+        val model = env.model()
+        runCurrent()
+
+        model.remove(a.id)!!.join()
+        runCurrent()
+
+        assertEquals(listOf(cfg.clusterId), env.notifications.cancelled)
     }
 }

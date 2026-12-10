@@ -41,6 +41,9 @@ interface NotificationAccess {
 
     /** Vor dem Zeigen der Abfrage: merkt sich, dass gefragt wurde (nur einmal fragen). */
     fun markAsked()
+
+    /** Nimmt die Benachrichtigung des Clusters mit diesem Tag (`cluster_id`) weg, falls sie noch angezeigt wird. */
+    fun cancel(tag: String)
 }
 
 /**
@@ -75,8 +78,13 @@ class PushRegistrar(
 ) {
     private val mutex = Mutex()
 
-    /** Schalter beim Relay setzen (an: anmelden, alle aus: abmelden), dann speichern. */
+    /**
+     * Schalter beim Relay setzen (an: anmelden, alle aus: abmelden), dann speichern. Ist der Cluster
+     * inzwischen entfernt, geschieht nichts (kein PUT für einen entfernten Cluster; dessen Abmeldung holt
+     * [sync] nach).
+     */
     suspend fun apply(id: UUID, cfg: PushClusterConfig, switches: PushSwitches): Result<Unit> = mutex.withLock {
+        if (repo.record(id) == null) return@withLock Result.success(Unit)
         val device = repo.deviceId()
         when {
             switches.anyOn -> {

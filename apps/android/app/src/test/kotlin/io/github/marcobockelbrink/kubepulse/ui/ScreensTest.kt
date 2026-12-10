@@ -3,6 +3,8 @@ package io.github.marcobockelbrink.kubepulse.ui
 import android.app.Application
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -178,6 +180,45 @@ class ScreensTest {
             assertTrue(reread.open())
             assertEquals(expected, reread.pushDefaults())
             assertTrue("kein Relay-Aufruf", relay.calls.isEmpty())
+        } finally {
+            env.close()
+        }
+    }
+
+    /** Bestätigung zeigt den Push-Schalter, vorbelegt aus der Voreinstellung; ohne Push im Build nicht. */
+    @Test
+    fun addScreenShowsPushSwitchWithDefault() {
+        val push = PushServices(true, FakeRelay(), { null }, { _, _, _ -> PushAvailability.Disabled }, FakeNotifications(allowed = true))
+        val env = UiEnv(push = push)
+        try {
+            val model = env.model()
+            compose.waitForIdle()
+            model.add(io.github.marcobockelbrink.kubepulse.model.validLink())
+            compose.setContent { KubePulsTheme { AddClusterScreen(model, onClose = {}, onScanQr = null, scanFailed = false) } }
+            compose.waitForIdle()
+
+            compose.onNodeWithText(s(R.string.add_push_switch)).performScrollTo().assertIsOn()
+            compose.onNodeWithText(s(R.string.add_push_switch)).performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText(s(R.string.add_push_switch)).assertIsOff()
+            assertFalse(model.addPush.value)
+        } finally {
+            env.close()
+        }
+    }
+
+    @Test
+    fun addScreenHidesPushSwitchWithoutPushInBuild() {
+        val push = PushServices(false, FakeRelay(), { null }, { _, _, _ -> PushAvailability.Disabled }, FakeNotifications(allowed = true))
+        val env = UiEnv(push = push)
+        try {
+            val model = env.model()
+            compose.waitForIdle()
+            model.add(io.github.marcobockelbrink.kubepulse.model.validLink())
+            compose.setContent { KubePulsTheme { AddClusterScreen(model, onClose = {}, onScanQr = null, scanFailed = false) } }
+            compose.waitForIdle()
+            compose.onNodeWithText(s(R.string.add_continue)).assertExists()
+            compose.onNodeWithText(s(R.string.add_push_switch)).assertDoesNotExist()
         } finally {
             env.close()
         }

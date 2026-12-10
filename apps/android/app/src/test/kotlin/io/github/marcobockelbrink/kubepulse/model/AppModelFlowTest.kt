@@ -32,7 +32,7 @@ class AppModelFlowTest {
     private fun TestScope.agentEnrolls(env: TestEnv, notAfterDays: Long = 30) {
         env.enroll = { _, key ->
             key.signer.signDer(byteArrayOf(1)) // wie die CSR
-            EnrolledChain(listOf(byteArrayOf(5), byteArrayOf(6)), env.clock.instant().plus(Duration.ofDays(notAfterDays)))
+            EnrolledChain(DeviceChains.chainFor(key.publicKey), env.clock.instant().plus(Duration.ofDays(notAfterDays)))
         }
     }
 
@@ -271,5 +271,23 @@ class AppModelFlowTest {
         assertTrue("Relay-Anmeldungen und -Abmeldung liefen", env.relay.calls.map { it.method }.containsAll(listOf("PUT", "DELETE")))
         assertTrue("Zugriffe wurden gezählt (${ThreadMarks.recorded})", ThreadMarks.recorded >= 10)
         assertEquals("auf Main: ${ThreadMarks.onMain.distinct()}", emptyList<String>(), ThreadMarks.onMain)
+    }
+
+    /** Abgebrochenes Neu-Anmelden lässt einen laufenden Watcher in Ruhe (kein Neuaufbau der Verbindung). */
+    @Test
+    fun cancelledSignInKeepsRunningWatcher() = runTest {
+        val env = TestEnv(this)
+        val a = testConfig("Produktion")
+        env.seed(a)
+        val model = env.model()
+        model.onForeground()
+        runCurrent()
+        assertEquals("Watcher verbunden", 1, env.sourceOpens)
+
+        model.signIn(a.id)!!.join() // Login abgebrochen (Standard der TestEnv)
+        runCurrent()
+
+        assertEquals("nicht neu verbunden", 1, env.sourceOpens)
+        model.onBackground()
     }
 }

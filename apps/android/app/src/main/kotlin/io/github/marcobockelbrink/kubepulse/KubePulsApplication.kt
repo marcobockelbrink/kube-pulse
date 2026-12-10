@@ -16,6 +16,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.login.CustomTabsLogin
 import io.github.marcobockelbrink.kubepulse.login.LoginActivity
+import io.github.marcobockelbrink.kubepulse.login.LoginHost
 import io.github.marcobockelbrink.kubepulse.login.OidcAuthCodeFlow
 import io.github.marcobockelbrink.kubepulse.model.AppLock
 import io.github.marcobockelbrink.kubepulse.model.AppModel
@@ -38,13 +39,13 @@ import okhttp3.OkHttpClient
  * Hält Modell, Anmeldung und Sperre für die ganze Prozess-Lebensdauer (sie überleben das Neuanlegen der
  * Activity, z. B. während der Custom Tab vorne ist). Vorder-/Hintergrund kommt vom Prozess-Lebenszyklus.
  */
-class KubePulsApplication : Application(), AppGraph, PushHost {
+class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** OkHttp richtet beim Bauen TLS und Vertrauensspeicher ein: nur auf IO anfassen. */
     private val oidc by lazy { OidcClient(OkHttpClient()) }
 
-    val login: CustomTabsLogin by lazy {
+    override val login: CustomTabsLogin by lazy {
         CustomTabsLogin(OidcAuthCodeFlow { oidc }, Dispatchers.IO) { request ->
             startActivity(LoginActivity.intent(this, request).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }

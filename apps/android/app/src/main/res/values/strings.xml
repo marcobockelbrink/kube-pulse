@@ -156,6 +156,8 @@
     <string name="add_step1_detail">In the browser at Keycloak or Zitadel</string>
     <string name="add_step2_title">Register device</string>
     <string name="add_step2_detail">Automatic, takes a second</string>
+    <string name="add_push_switch">Notify me when the cluster turns red</string>
+    <string name="add_push_footer">Only with this switch on does the app register this device with Google (FCM) and the push server after sign-in. You can change it later on the cluster’s page.</string>
     <string name="add_secure_key">The key stays in the secure hardware of this device (StrongBox or TEE). The app can only read, never change anything in the cluster.</string>
     <string name="add_how_to_link">Open the setup link (kubepulse://add…) from your admin</string>
     <string name="add_how_to_qr">or scan its QR code</string>
@@ -209,7 +211,7 @@
     <string name="settings_title">Settings</string>
     <string name="settings_security">Security</string>
     <string name="settings_lock">Lock app</string>
-    <string name="settings_lock_footer">Asks for your fingerprint, face or screen lock when you open the app and after more than 5 minutes in the background.</string>
+    <string name="settings_lock_footer">Asks for your fingerprint, face or screen lock when you open the app and after 5 minutes or longer in the background.</string>
     <string name="settings_lock_unavailable">Set up a screen lock on this device to use the app lock.</string>
     <string name="settings_clusters">Clusters</string>
     <string name="settings_no_clusters">No clusters</string>

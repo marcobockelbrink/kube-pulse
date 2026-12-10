@@ -1,6 +1,7 @@
 package io.github.marcobockelbrink.kubepulse.model
 
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import io.github.marcobockelbrink.kubepulse.agent.EnrolledChain
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
@@ -166,6 +167,38 @@ class AppModelTest {
         assertTrue("Neuversuche mit Backoff, waren ${env.dnsCalls}", env.dnsCalls >= 3)
         assertFalse(seen.any { it == ClusterState.LoginRequired || it == ClusterState.DeviceExpired })
         assertEquals("Tokens bleiben", "access-1", env.reopen().tokens(ISSUER)?.accessToken)
+        model.onBackground()
+    }
+
+    /**
+     * Schlüssel verloren, zwei Cluster eines Issuers: Neu-Anmelden des einen legt einen neuen Schlüssel an.
+     * Der andere hat noch eine Kette zum alten Schlüssel und muss „Gerät neu anmelden“ zeigen, nicht
+     * endlos „keine Verbindung“ (wie iOS `reEnrollNeeded`).
+     */
+    @Test
+    fun twoClustersSameIssuerReEnrollOneMarksOtherDeviceExpired() = runTest {
+        val env = TestEnv(this)
+        val a = testConfig("Produktion")
+        val b = testConfig("Staging")
+        env.seed(a)
+        env.seed(b)
+        env.keys.delete(ISSUER) // z. B. nach einer Systemänderung
+        env.login = { _, _ -> env.tokens(access = "access-2", refresh = "refresh-2") }
+        env.enroll = { _, key -> EnrolledChain(DeviceChains.chainFor(key.publicKey), env.clock.instant().plus(Duration.ofDays(30))) }
+        val model = env.model()
+        model.onForeground()
+        runCurrent()
+        fun state(id: java.util.UUID) = model.clusters.value.first { it.id == id }.state
+        assertEquals(ClusterState.DeviceExpired, state(a.id))
+        assertEquals(ClusterState.DeviceExpired, state(b.id))
+
+        model.signIn(a.id)!!.join()
+        runCurrent()
+        advanceTimeBy(2.minutes)
+        runCurrent()
+
+        assertEquals("neu angemeldet, verbindet sich", ClusterState.NoConnection, state(a.id))
+        assertEquals("alte Kette passt nicht zum neuen Schlüssel", ClusterState.DeviceExpired, state(b.id))
         model.onBackground()
     }
 }

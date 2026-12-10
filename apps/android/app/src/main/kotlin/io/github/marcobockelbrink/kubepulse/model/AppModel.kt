@@ -15,6 +15,7 @@ import io.github.marcobockelbrink.kubepulse.core.oidc.TokenManager
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
 import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.push.PushRegistrar
@@ -22,6 +23,8 @@ import io.github.marcobockelbrink.kubepulse.core.watch.DeviceKeyLost
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseWatcher
 import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
+import io.github.marcobockelbrink.kubepulse.security.isDeviceKeyGone
+import io.github.marcobockelbrink.kubepulse.security.leafMatchesKey
 import io.github.marcobockelbrink.kubepulse.security.mapDeviceKeyErrors
 import io.github.marcobockelbrink.kubepulse.store.AndroidTokenStore
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
@@ -114,6 +117,25 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     val busy: StateFlow<BusyStep?> = mutableBusy.asStateFlow()
     val addProgress: StateFlow<AddProgress?> = mutableAddProgress.asStateFlow()
     val renewProgress: StateFlow<RenewProgress?> = mutableRenewProgress.asStateFlow()
+
+    private val mutableAddPush = MutableStateFlow(false)
+
+    /**
+     * Schalter „Benachrichtigen, wenn der Cluster rot wird“ auf der Bestätigung (Einwilligung in Push für
+     * diesen Cluster). Vorbelegt: an, wenn ein Schalter der Voreinstellung an ist; an heißt nach dem
+     * Bestätigen die ganze Voreinstellung. Aus: kein Push, kein FCM, kein Relay.
+     */
+    val addPush: StateFlow<Boolean> = mutableAddPush.asStateFlow()
+
+    fun setAddPush(on: Boolean) {
+        if (mutableBusy.value == null) mutableAddPush.value = on
+    }
+
+    /** Neue Bestätigung zeigen; der Push-Schalter steht wie die Voreinstellung. */
+    private fun showPending(p: PendingCluster, push: Boolean = mutablePushDefaults.value.anyOn) {
+        mutableAddPush.value = push
+        mutablePending.value = p
+    }
 
     /** Letzte Meldung für einen Hinweis; [clearProblem] nach dem Anzeigen. */
     val problem: StateFlow<Problem?> = mutableProblem.asStateFlow()
@@ -269,6 +291,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         active = true
         records.value.forEach { startWatcher(it) }
         launchPushSync() // Offenes beim Relay nachholen (Abmeldungen, neues Token)
+        // Beim Hinzufügen gewählter Push, der noch nicht gesetzt ist (z. B. Agent war nicht erreichbar).
+        records.value.filter { repo.wantedPush(it.id) != null }.forEach { r -> scope.launch { applyWantedPush(r.id) } }
     }
 
     private fun startTicker() {
@@ -323,7 +347,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             mutableProblem.value = Problem.DUPLICATE
             return
         }
-        mutablePending.value = PendingCluster(config, records.value)
+        showPending(PendingCluster(config, records.value))
     }
 
     fun cancelAdd() {
@@ -346,6 +370,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     fun confirmAdd(): Job? {
         val p = mutablePending.value ?: return null
         if (p.conflict != null || mutableBusy.value != null || mutableUnbound.value != null || !listReadable()) return null
+        // Push-Wahl jetzt festhalten (Einwilligung mit „Weiter“): an = die ganze Voreinstellung.
+        val pushChoice = mutablePushDefaults.value.takeIf { pushInBuild && mutableAddPush.value && it.anyOn }
         mutableBusy.value = BusyStep.SIGNING_IN
         mutableAddProgress.value = AddProgress.SigningIn
         return scope.launch {
@@ -355,6 +381,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             var outcome: AddProgress? = null
             var fresh: Tokens? = null
             try {
+                // Nur lokal; übersteht einen Prozess-Tod während der Anmeldung im Browser (resumeLogin).
+                io { repo.setWantedPush(config.id, pushChoice) }
                 val key = io { env.keys.forIssuer(issuer) }
                 val t = env.login.login(config, key)
                 fresh = t
@@ -372,6 +400,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             } catch (_: LoginCancelled) {
                 mutableAddProgress.value = null
                 if (newIssuer) abandonIssuer(config, null)
+                forgetWantedPush(config.id)
             } catch (e: Exception) {
                 outcome = AddProgress.Failed(Problem.of(e))
                 if (newIssuer) {
@@ -379,6 +408,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 } else {
                     fresh?.let { discardFreshLogin(it, config) }
                 }
+                forgetWantedPush(config.id)
             } finally {
                 mutableBusy.value = null
                 outcome?.let { mutableAddProgress.value = it }
@@ -412,6 +442,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             } catch (e: Exception) {
                 outcome = AddProgress.Failed(Problem.of(e))
                 if (newIssuer) abandonIssuer(config, t) else discardFreshLogin(t, config)
+                forgetWantedPush(config.id)
             } finally {
                 mutableBusy.value = null
                 outcome?.let { mutableAddProgress.value = it }
@@ -432,6 +463,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             try {
                 val (config, t) = held
                 if (hasCluster(config.issuer.toString())) revoke(t, config) else abandonIssuer(config, t)
+                forgetWantedPush(config.id)
             } finally {
                 mutableBusy.value = null
             }
@@ -461,7 +493,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             enrolledAt = env.clock.instant(),
             deviceNotAfter = chain.notAfter,
             signedInAs = IdTokenClaims.displayName(t.idToken),
-            push = null, // Voreinstellung erst mit Erlaubnis und Relay-Anmeldung (applyPushDefaults)
+            push = null, // Push erst mit Erlaubnis und Relay-Anmeldung (applyWantedPush), und nur, wenn gewählt
         )
         val replaced = io { tokens.store(issuer, t) }
         try {
@@ -474,7 +506,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         records.value = repo.records()
         mutablePending.value = null
         if (active) startWatcher(record)
-        if (registrar != null) scope.launch { applyPushDefaults(record.id) } // Hinzufügen wartet nicht darauf
+        // Nur mit dem Push-Schalter der Bestätigung; das Hinzufügen wartet nicht darauf.
+        if (registrar != null && repo.wantedPush(record.id) != null) scope.launch { applyWantedPush(record.id) }
         replaced?.let { revokeReplaced(it, t, config) }
     }
 
@@ -554,6 +587,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             var outcome: AddProgress? = null
             var fresh: Tokens? = null
             var replaced: Pair<Tokens, Tokens>? = null
+            var stopped = false // Watcher erst fürs Registrieren angehalten; nur dann neu starten
             try {
                 val key = io { env.keys.forIssuer(issuer) }
                 val t = env.login.login(config, key)
@@ -563,6 +597,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 mutableBusy.value = BusyStep.REGISTERING
                 mutableRenewProgress.value = RenewProgress(id, AddProgress.Registering)
                 watchers[id]?.watcher?.stop()
+                stopped = true
                 val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, env.keys.existing(issuer)) }
                 val old = io { tokens.store(issuer, t) }
                 fresh = null
@@ -582,11 +617,11 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 throw e
             } catch (_: LoginCancelled) {
                 mutableRenewProgress.value = null
-                restartWatcher(id)
+                if (stopped) restartWatcher(id)
             } catch (e: Exception) {
                 outcome = AddProgress.Failed(Problem.of(e))
                 fresh?.let { discardFreshLogin(it, config) }
-                restartWatcher(id)
+                if (stopped) restartWatcher(id)
             } finally {
                 mutableBusy.value = null
                 outcome?.let { mutableRenewProgress.value = RenewProgress(id, it) }
@@ -627,8 +662,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                         return@launch
                     }
                 }
+                var notificationTag: String? = null
                 try {
-                    io { repo.removeCluster(id, env.clock.instant()) } // merkt die Relay-Abmeldung vor
+                    io {
+                        notificationTag = repo.pushConfig(id)?.clusterId
+                        repo.removeCluster(id, env.clock.instant()) // merkt die Relay-Abmeldung vor
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -643,6 +682,15 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                         throw e
                     } catch (_: Exception) {
                         // Ein übrig gebliebener Schlüssel ist ohne Kette und Tokens nutzlos.
+                    }
+                }
+                // Eine angezeigte Benachrichtigung (Name, evtl. Details) gehört zu den Daten des Clusters.
+                notificationTag?.let { tag ->
+                    try {
+                        io { env.push?.notifications?.cancel(tag) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
                     }
                 }
                 discardWatcher(id)
@@ -687,6 +735,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         mutablePushBusy.update { it + id }
         return scope.launch {
             try {
+                io { repo.setWantedPush(id, null) } // eine offene Wahl vom Hinzufügen ist damit überholt
                 val before = record(id)?.push ?: ClusterRow.PUSH_OFF
                 val turningOn = (switches.red && !before.red) || (switches.yellow && !before.yellow) || (switches.green && !before.green)
                 if (turningOn && !ensureNotifications()) {
@@ -709,11 +758,17 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
     }
 
-    /** Cluster-Seite geöffnet: Push-Zugang beim Agenten abfragen (Push aus, Agent zu alt, Schlüssel neu?). */
+    /**
+     * Cluster-Seite geöffnet: Push-Zugang beim Agenten abfragen (Push aus, Agent zu alt, Schlüssel neu?).
+     * Ist eine beim Hinzufügen gewählte Push-Einstellung noch offen, wird sie dabei nachgeholt.
+     */
     fun loadPush(id: UUID): Job? {
         if (demo.value != null || env.push?.enabled != true || record(id) == null) return null
         if (!opened.isCompleted || mutableLoadFailed.value || fetchedPush.value[id] == PushState.Loading) return null
-        return scope.launch { fetchPushConfig(id) }
+        if (id in mutablePushBusy.value) return null
+        return scope.launch {
+            if (io { repo.wantedPush(id) } != null) applyWantedPush(id) else fetchPushConfig(id)
+        }
     }
 
     /** Antwort der Systemabfrage `POST_NOTIFICATIONS`. */
@@ -755,28 +810,58 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     fun notificationsAllowed(): Boolean = env.push?.notifications?.allowed() ?: true
 
     /**
-     * Gespeicherte Voreinstellung für einen neuen Cluster (ab Werk Rot an): Push-Zugang holen, einmal um Erlaubnis fragen, beim
-     * Relay anmelden. Push am Agenten aus oder Agent zu alt: bleibt unverändert (aus). Abgelehnt: aus.
+     * Beim Hinzufügen bestätigte Push-Schalter ([ClusterRepository.wantedPush]) setzen: Push-Zugang holen,
+     * einmal um Erlaubnis fragen (ab Android 13), FCM-Token holen, beim Relay anmelden.
+     *
+     * - Erledigt (angemeldet), abgelehnt (dann aus), Push am Agenten aus, Agent zu alt oder ein bleibender
+     *   Relay-Fehler: die offene Wahl wird gelöscht.
+     * - Agent oder Relay gerade nicht erreichbar: die Wahl bleibt und wird beim nächsten Vordergrund bzw.
+     *   beim Öffnen der Cluster-Seite still erneut versucht ([startRealIfForeground], [loadPush]).
      */
-    private suspend fun applyPushDefaults(id: UUID) {
+    private suspend fun applyWantedPush(id: UUID) {
         val reg = registrar ?: return
-        val defaults = mutablePushDefaults.value
-        if (env.push?.enabled != true || !defaults.anyOn) return
+        if (env.push?.enabled != true || demo.value != null || record(id) == null || id in mutablePushBusy.value) return
         mutablePushBusy.update { it + id }
         try {
-            val cfg = fetchPushConfig(id) ?: return
+            val wanted = io { repo.wantedPush(id) } ?: return
+            val cfg = fetchPushConfig(id)
+            if (cfg == null) {
+                val state = fetchedPush.value[id]
+                if (state == PushState.Disabled || state == PushState.AgentTooOld) forgetWantedPush(id)
+                return // sonst: später erneut
+            }
+            if (record(id) == null) return // inzwischen entfernt
             if (!ensureNotifications()) {
-                io { repo.setPush(id, ClusterRow.PUSH_OFF) }
+                io {
+                    repo.setPush(id, ClusterRow.PUSH_OFF)
+                    repo.setWantedPush(id, null)
+                }
             } else {
-                io { reg.apply(id, cfg, defaults) }.onFailure { mutableProblem.value = Problem.of(it) }
+                val result = io { reg.apply(id, cfg, wanted) }
+                val error = (result.exceptionOrNull() as? PushException)?.error
+                val retry = result.isFailure && (error == PushError.OFFLINE || error == PushError.UNAVAILABLE)
+                if (!retry) {
+                    forgetWantedPush(id)
+                    result.onFailure { mutableProblem.value = Problem.of(it) }
+                }
             }
             records.value = repo.records()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Push bleibt aus; die Cluster-Seite zeigt den Stand und lässt es erneut versuchen.
+            // Wahl bleibt offen; nächster Vordergrund oder die Cluster-Seite versucht es wieder.
         } finally {
             mutablePushBusy.update { it - id }
+        }
+    }
+
+    /** Offene Push-Wahl verwerfen (best effort; nur für Cluster ohne bzw. mit erledigter Anmeldung). */
+    private suspend fun forgetWantedPush(id: UUID) {
+        try {
+            io { repo.setWantedPush(id, null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
         }
     }
 
@@ -799,6 +884,11 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         } catch (e: Exception) {
             fetchedPush.update { if (stored == null) it + (id to PushState.Failed(Problem.of(e))) else it - id }
             return stored
+        }
+        // Während der Abfrage entfernt: nichts mehr speichern oder anmelden.
+        if (record(id) == null || io { repo.record(id) } == null) {
+            fetchedPush.update { it - id }
+            return null
         }
         return when (availability) {
             is PushAvailability.Available -> {
@@ -909,15 +999,22 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         ClientIdentity(chain.chainDer, env.keys.privateKey(issuer))
     }
 
-    /** Kette vorhanden, nicht abgelaufen und Schlüssel noch da. Ein Keystore-Fehler beim Nachsehen entscheidet nicht. */
+    /**
+     * Kette vorhanden, nicht abgelaufen, und ihr Blattzertifikat trägt den **aktuellen** Schlüssel des Issuers
+     * (wie iOS `loadIdentity` → `reEnrollNeeded`). Fehlt der Schlüssel, ist er dauerhaft ungültig oder gehört
+     * die Kette zu einem früheren Schlüssel (anderer Cluster desselben Issuers neu registriert): `false` →
+     * „Gerät neu anmelden“. Ein anderer Keystore-Fehler beim Nachsehen entscheidet nicht. Nur auf IO.
+     */
     private fun chainValid(id: UUID, issuer: String): Boolean {
         val chain = repo.chain(id) ?: return false
         if (!chain.notAfter.isAfter(env.clock.instant())) return false
-        return try {
-            env.keys.has(issuer)
-        } catch (_: Exception) {
-            true
+        val leaf = chain.chainDer.firstOrNull() ?: return false
+        val current = try {
+            env.keys.existing(issuer).publicKey
+        } catch (e: Exception) {
+            return !isDeviceKeyGone(e)
         }
+        return leafMatchesKey(leaf, current)
     }
 
     // Ziehen zum Aktualisieren
@@ -994,7 +1091,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (mutablePending.value?.id != config.id) {
             if (mutablePending.value != null || mutableBusy.value != null) return@launch
             if (records.value.any { it.config.addr == config.addr && it.config.issuer == config.issuer }) return@launch
-            mutablePending.value = PendingCluster(config, records.value)
+            // Die Push-Wahl der Bestätigung liegt in der Ablage (confirmAdd); ohne Eintrag war sie aus.
+            showPending(PendingCluster(config, records.value), push = io { repo.wantedPush(config.id) } != null)
         }
         confirmAdd()?.join()
     }

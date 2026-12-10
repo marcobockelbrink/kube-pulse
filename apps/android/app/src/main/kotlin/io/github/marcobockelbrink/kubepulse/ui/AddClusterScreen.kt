@@ -60,8 +60,8 @@ import kotlinx.coroutines.delay
 
 /**
  * Cluster hinzufügen (iOS `AddClusterView`): ohne Link die Anleitung (Link öffnen, QR-Code scannen, Link
- * einfügen); mit Link die Bestätigung mit allen Werten und dem SHA-256-Fingerprint der Server-CA. Erst
- * „Weiter zur Anmeldung“ speichert und kontaktiert etwas.
+ * einfügen); mit Link die Bestätigung mit allen Werten, dem SHA-256-Fingerprint der Server-CA und dem
+ * Push-Schalter. Erst „Weiter zur Anmeldung“ speichert und kontaktiert etwas.
  */
 @Composable
 fun AddClusterScreen(model: AppModel, onClose: () -> Unit, onScanQr: (() -> Unit)?, scanFailed: Boolean) {
@@ -69,6 +69,8 @@ fun AddClusterScreen(model: AppModel, onClose: () -> Unit, onScanQr: (() -> Unit
     val busy by model.busy.collectAsStateWithLifecycle()
     val progress by model.addProgress.collectAsStateWithLifecycle()
     val unbound by model.unboundPrompt.collectAsStateWithLifecycle()
+    val addPush by model.addPush.collectAsStateWithLifecycle()
+    val isDemo by model.isDemo.collectAsStateWithLifecycle()
     val k = Kp.colors
 
     Box(Modifier.fillMaxSize()) {
@@ -98,6 +100,9 @@ fun AddClusterScreen(model: AppModel, onClose: () -> Unit, onScanQr: (() -> Unit
                     p.warnings.forEach { Warning(it) }
                     Values(p)
                     Steps(registering = busy == BusyStep.REGISTERING)
+                    if (model.pushInBuild && !isDemo) {
+                        PushChoice(on = addPush, enabled = busy == null) { model.setAddPush(it) }
+                    }
                     NoticeBox(stringResource(R.string.add_secure_key), k.infoBackground, k.infoText, icon = Icons.Filled.Lock)
                 } else {
                     HowTo(model, onScanQr, scanFailed)
@@ -227,6 +232,26 @@ private fun Field(label: String, value: String, mono: Boolean = false, last: Boo
         )
     }
     if (!last) androidx.compose.material3.HorizontalDivider(color = Kp.colors.separator)
+}
+
+/**
+ * Einwilligung in Push für diesen Cluster: erst mit „Weiter“ und Schalter an meldet die App das Gerät bei
+ * Google (FCM) und beim Push-Server an. Nicht in der Demo und nicht in Builds ohne Push.
+ */
+@Composable
+private fun PushChoice(on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val k = Kp.colors
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(k.card)) {
+            SwitchRow(stringResource(R.string.add_push_switch), on, enabled, onChange)
+        }
+        Text(
+            stringResource(R.string.add_push_footer),
+            style = MaterialTheme.typography.bodySmall,
+            color = k.secondary,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
 }
 
 @Composable
