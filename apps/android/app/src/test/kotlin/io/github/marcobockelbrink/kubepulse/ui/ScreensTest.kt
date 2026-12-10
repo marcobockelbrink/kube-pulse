@@ -18,6 +18,8 @@ import io.github.marcobockelbrink.kubepulse.model.LockReason
 import io.github.marcobockelbrink.kubepulse.model.LockSettings
 import io.github.marcobockelbrink.kubepulse.model.ScreenLock
 import io.github.marcobockelbrink.kubepulse.model.testConfig
+import io.github.marcobockelbrink.kubepulse.model.PushState
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -142,6 +144,68 @@ class ScreensTest {
         val started: Intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
         assertEquals("market://details?id=io.github.marcobockelbrink.kubepulse", started.dataString)
+    }
+
+    @Test
+    fun disabledAndTooOldShowHint() {
+        val r = row(ClusterState.NoConnection)
+        var push by mutableStateOf<PushState>(PushState.Disabled)
+        val changes = mutableListOf<PushSwitches>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = push, onPushChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.push_title)).assertExists()
+        compose.onNodeWithText(s(R.string.push_disabled_hint), substring = true).assertExists()
+        compose.onNodeWithText(s(R.string.push_red)).assertDoesNotExist()
+
+        push = PushState.AgentTooOld
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_agent_too_old_hint)).assertExists()
+        compose.onNodeWithText(s(R.string.push_disabled_hint), substring = true).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.push_red)).assertDoesNotExist()
+
+        // Push verfügbar: die vier Schalter statt des Hinweises.
+        push = PushState.Ready
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_agent_too_old_hint)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.push_details)).assertExists()
+        compose.onNodeWithText(s(R.string.push_red)).performScrollTo().performClick()
+        assertEquals(listOf(PushSwitches(red = true, yellow = false, green = false, details = false)), changes)
+    }
+
+    @Test
+    fun notificationTapOpensDetailAfterUnlock() {
+        val record = ui.seed(testConfig("Echt"))
+        val model = ui.model()
+        val lock = AppLock(
+            settings = object : LockSettings {
+                override fun load() = true
+                override fun save(enabled: Boolean) {}
+            },
+            screenLock = { ScreenLock.AVAILABLE },
+            elapsedMillis = { 0L },
+            scope = ui.scope,
+            io = Dispatchers.Unconfined,
+        )
+        lock.onForeground()
+        var open by mutableStateOf<java.util.UUID?>(record.id)
+        compose.setContent {
+            KubePulsRoot(model, lock = lock, authenticate = { true }, openCluster = open, onClusterOpened = { open = null })
+        }
+        compose.waitForIdle()
+        // Gesperrt: erst die Sperre, kein Cluster-Inhalt.
+        compose.onNodeWithText(s(R.string.lock_locked)).assertExists()
+        compose.onNodeWithText(s(R.string.detail_signed_in_as), substring = true).assertDoesNotExist()
+
+        compose.onNodeWithText(s(R.string.lock_unlock)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.lock_locked)).assertDoesNotExist()
+        // Detail des Clusters (nur dort steht „Angemeldet als“), nicht die Übersicht.
+        compose.onNodeWithText(s(R.string.detail_signed_in_as), substring = true).assertExists()
+        compose.onNodeWithContentDescription(s(R.string.nav_back)).assertExists()
+        assertEquals("Wunsch verbraucht", null, open)
     }
 
     @Test

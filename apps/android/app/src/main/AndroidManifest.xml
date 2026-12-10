@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Benachrichtigungen (ab Android 13 erfragt, erst beim ersten eingeschalteten Push-Schalter) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- androidx.biometric bringt USE_FINGERPRINT für Android < 9 mit; minSdk 29 braucht nur USE_BIOMETRIC. -->
     <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
 
@@ -23,6 +25,10 @@
             android:value="true" />
         <meta-data
             android:name="google_analytics_adid_collection_enabled"
+            android:value="false" />
+        <!-- FCM-Token erst, wenn Push gebraucht wird (FirebaseTokens schaltet es dann ein): vorher kein Kontakt zu Google -->
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
             android:value="false" />
         <!-- QR-Scanner (Google Code Scanner) schon bei der Installation laden -->
         <meta-data
@@ -67,5 +73,14 @@
                 <data android:scheme="io.github.marcobockelbrink.kubepulse" />
             </intent-filter>
         </activity>
+
+        <!-- Datennachrichten des Relays (cid, st, d); nur Firebase stellt zu. -->
+        <service
+            android:name=".push.KpMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

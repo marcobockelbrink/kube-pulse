@@ -17,6 +17,7 @@ import kotlinx.serialization.json.put
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
+import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
@@ -54,6 +55,9 @@ class StoredChain(chainDer: List<ByteArray>, val notAfter: Instant) {
 
     override fun toString(): String = "StoredChain(notAfter=$notAfter)"
 }
+
+/** Vorgemerkte Abmeldung beim Relay (Cluster entfernt, Relay nicht erreichbar). */
+data class PendingUnsubscribe(val config: PushClusterConfig, val since: Instant)
 
 /** Zustand der Ablage. */
 enum class StoreStatus {
@@ -161,16 +165,81 @@ class ClusterRepository(
         d.copy(records = records, chains = d.chains + (record.id to chain))
     }
 
+    /** Nur die Schalter (Demo-freie Ablage ohne Push-Dienst); siehe [applyPush]. */
     fun setPush(id: UUID, switches: PushSwitches) = mutate { d ->
         if (d.records.none { it.id == id }) return@mutate d
         d.copy(records = d.records.map { if (it.id == id) it.copy(push = switches) else it })
     }
 
-    fun savePushConfig(id: UUID, config: PushClusterConfig) = mutate { d -> d.copy(push = d.push + (id to config)) }
+    /**
+     * Schalter speichern, nachdem der Relay sie angenommen hat. [synced]: Kennung des FCM-Tokens, mit dem das
+     * Gerät jetzt angemeldet ist (`null` = abgemeldet).
+     */
+    fun applyPush(id: UUID, switches: PushSwitches, synced: String?) = mutate { d ->
+        if (d.records.none { it.id == id }) return@mutate d
+        d.copy(
+            records = d.records.map { if (it.id == id) it.copy(push = switches) else it },
+            synced = if (synced == null) d.synced - id else d.synced + (id to synced),
+        )
+    }
 
-    /** Entfernt den Cluster, seine Kette und seinen Push-Eintrag (Tokens gehören dem Issuer, siehe Aufrufer). */
-    fun removeCluster(id: UUID) = mutate { d ->
-        d.copy(records = d.records.filterNot { it.id == id }, chains = d.chains - id, push = d.push - id)
+    /** Kennung des FCM-Tokens der letzten erfolgreichen Anmeldung beim Relay; `null` = nicht angemeldet. */
+    fun pushSynced(id: UUID): String? = data?.synced?.get(id)
+
+    fun markPushSynced(id: UUID, synced: String) = mutate { d ->
+        if (d.records.none { it.id == id }) d else d.copy(synced = d.synced + (id to synced))
+    }
+
+    /**
+     * Push-Zugang des Clusters (vom Agenten) speichern. Ändert er sich, während das Gerät mit dem alten
+     * angemeldet ist, wird die alte Anmeldung zum Abmelden vorgemerkt und die neue fällig.
+     */
+    fun savePushConfig(id: UUID, config: PushClusterConfig, now: Instant = Instant.now()) = mutate { d ->
+        val old = d.push[id]
+        if (old == config) return@mutate d
+        val queue = old != null && id in d.synced
+        d.copy(
+            push = d.push + (id to config),
+            synced = d.synced - id,
+            unsub = if (queue) d.unsub + PendingUnsubscribe(old!!, now) else d.unsub,
+        )
+    }
+
+    /** Geräte-ID beim Relay (32 Hex, zufällig, einmal je Installation). */
+    fun deviceId(): String {
+        data?.device?.let { return it }
+        var id = ""
+        mutate { d ->
+            if (d.device != null) {
+                id = d.device
+                d
+            } else {
+                id = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+                d.copy(device = id)
+            }
+        }
+        return id
+    }
+
+    fun pendingUnsubscribes(): List<PendingUnsubscribe> = data?.unsub ?: emptyList()
+
+    fun dropPendingUnsubscribe(p: PendingUnsubscribe) = mutate { d -> d.copy(unsub = d.unsub - p) }
+
+    /**
+     * Entfernt den Cluster, seine Kette und seinen Push-Eintrag (Tokens gehören dem Issuer, siehe Aufrufer).
+     * War das Gerät beim Relay angemeldet, wird die Abmeldung im selben Schreibvorgang vorgemerkt (geht
+     * auch offline; nachgeholt von `PushRegistrar.sync`).
+     */
+    fun removeCluster(id: UUID, now: Instant = Instant.now()) = mutate { d ->
+        val cfg = d.push[id]
+        val queue = cfg != null && id in d.synced
+        d.copy(
+            records = d.records.filterNot { it.id == id },
+            chains = d.chains - id,
+            push = d.push - id,
+            synced = d.synced - id,
+            unsub = if (queue) d.unsub + PendingUnsubscribe(cfg!!, now) else d.unsub,
+        )
     }
 
     // Tokens und Zustimmungen je Issuer (für AndroidTokenStore)
@@ -205,6 +274,12 @@ internal data class StoreData(
     val tokens: Map<String, Tokens>,
     val unbound: Set<String>,
     val push: Map<UUID, PushClusterConfig>,
+    /** Geräte-ID beim Relay. */
+    val device: String? = null,
+    /** Je Cluster: Kennung des FCM-Tokens der letzten Anmeldung beim Relay. */
+    val synced: Map<UUID, String> = emptyMap(),
+    /** Vorgemerkte Abmeldungen entfernter Cluster. */
+    val unsub: List<PendingUnsubscribe> = emptyList(),
 ) {
     companion object {
         val EMPTY = StoreData(emptyList(), emptyMap(), emptyMap(), emptySet(), emptyMap())
@@ -218,6 +293,7 @@ internal data class StoreData(
  */
 internal object StoreCodec {
     private const val VERSION = 1L
+    private val DEVICE = Regex("[0-9a-f]{32}")
     private val b64 = Base64.getEncoder()
     private val b64d = Base64.getDecoder()
 
@@ -238,15 +314,27 @@ internal object StoreCodec {
         put("unbound", buildJsonArray { d.unbound.sorted().forEach { add(JsonPrimitive(it)) } })
         put("push", buildJsonObject {
             d.push.forEach { (id, p) ->
-                put(id.toString(), buildJsonObject {
-                    put("relay_url", p.relayUrl)
-                    put("cluster_id", p.clusterId)
-                    put("subscribe_key", b64.encodeToString(p.subscribeKey))
-                    put("detail_key", b64.encodeToString(p.detailKey))
+                put(id.toString(), pushConfig(p))
+            }
+        })
+        d.device?.let { put("device", it) }
+        put("push_synced", buildJsonObject { d.synced.forEach { (id, h) -> put(id.toString(), h) } })
+        put("push_unsubscribe", buildJsonArray {
+            d.unsub.forEach { u ->
+                add(buildJsonObject {
+                    put("config", pushConfig(u.config))
+                    put("since_ms", u.since.toEpochMilli())
                 })
             }
         })
     }.toString().toByteArray(Charsets.UTF_8)
+
+    private fun pushConfig(p: PushClusterConfig): JsonObject = buildJsonObject {
+        put("relay_url", p.relayUrl)
+        put("cluster_id", p.clusterId)
+        put("subscribe_key", b64.encodeToString(p.subscribeKey))
+        put("detail_key", b64.encodeToString(p.detailKey))
+    }
 
     fun decode(bytes: ByteArray): StoreData {
         val root = try {
@@ -264,7 +352,15 @@ internal object StoreCodec {
             (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: throw Invalid("unbound")
         }.toSet()
         val push = root.obj("push").entries.associate { (k, v) -> uuid(k) to pushConfig(v) }
-        return StoreData(records, chains, tokens, unbound, push)
+        val device = root.optStr("device")?.also { if (!DEVICE.matches(it)) throw Invalid("device") }
+        val synced = root.obj("push_synced").entries.associate { (k, v) ->
+            uuid(k) to ((v as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw Invalid("push_synced"))
+        }
+        val unsub = (root["push_unsubscribe"] as? JsonArray ?: JsonArray(emptyList())).map {
+            val o = it as? JsonObject ?: throw Invalid("push_unsubscribe")
+            PendingUnsubscribe(pushConfig(o["config"] ?: throw Invalid("push_unsubscribe")), Instant.ofEpochMilli(o.long("since_ms")))
+        }
+        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub)
     }
 
     fun record(r: ClusterRecord): JsonObject = buildJsonObject {

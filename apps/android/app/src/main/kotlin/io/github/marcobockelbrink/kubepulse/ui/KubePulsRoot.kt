@@ -1,6 +1,15 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,13 +96,15 @@ fun KubePulsRoot(
     dark: Boolean? = null,
     debugStart: String? = null,
     foreground: Boolean = true,
+    openCluster: UUID? = null,
+    onClusterOpened: () -> Unit = {},
 ) {
     KubePulsTheme(dark) {
         Box(Modifier.fillMaxSize().background(Kp.colors.background)) {
             // Außerhalb des Vordergrunds (wie iOS `phase != .active`) abgedeckt; der Inhalt bleibt darunter
             // erhalten (Navigation), ist aber für Bedienungshilfen unsichtbar.
             Box(if (foreground) Modifier.fillMaxSize() else Modifier.fillMaxSize().clearAndSetSemantics {}) {
-                Content(model, lock, authenticate, onScanQr, scanFailed, debugStart)
+                Content(model, lock, authenticate, onScanQr, scanFailed, debugStart, openCluster, onClusterOpened)
             }
             if (!foreground) LockScreen(onUnlock = null)
         }
@@ -108,6 +119,8 @@ private fun Content(
     onScanQr: (() -> Unit)?,
     scanFailed: Boolean,
     debugStart: String?,
+    openCluster: UUID?,
+    onClusterOpened: () -> Unit,
 ) {
     val rows by model.clusters.collectAsStateWithLifecycle()
     val overall by model.overall.collectAsStateWithLifecycle()
@@ -164,6 +177,47 @@ private fun Content(
                     ?.let { stack = listOf(Route.Overview, Route.Settings, Route.ClusterSettings(it)) } ?: return@LaunchedEffect
             }
             debugDone = true
+        }
+    }
+
+    // Tipp auf eine Benachrichtigung: Detail des Clusters (erst nach der Sperre, die oben zuerst kommt).
+    LaunchedEffect(openCluster, rows, isDemo) {
+        val id = openCluster ?: return@LaunchedEffect
+        if (isDemo) {
+            model.endDemo() // die Meldung gilt einem echten Cluster
+            return@LaunchedEffect
+        }
+        if (rows.any { it.id == id }) {
+            showAdd = false
+            stack = listOf(Route.Overview, Route.Detail(id))
+            onClusterOpened()
+        }
+    }
+    // Nicht (mehr) vorhanden, z. B. inzwischen entfernt: nach kurzer Zeit verwerfen und bei der Übersicht
+    // bleiben. Die Frist läuft erst nach dem Entsperren (vorher kommt Content gar nicht hierher) und deckt das
+    // Laden der Liste beim Kaltstart ab.
+    LaunchedEffect(openCluster) {
+        if (openCluster == null) return@LaunchedEffect
+        delay(OPEN_CLUSTER_TIMEOUT_MS)
+        onClusterOpened()
+    }
+
+    // Benachrichtigungs-Erlaubnis (ab Android 13), wenn das Modell darum bittet; nur einmal je Bitte zeigen,
+    // auch wenn die Activity währenddessen neu angelegt wird.
+    val askNotifications by model.notificationRequest.collectAsStateWithLifecycle()
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        asked = false
+        model.onNotificationPermission(granted)
+    }
+    LaunchedEffect(askNotifications) {
+        if (!askNotifications) {
+            asked = false
+        } else if (!asked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            asked = true
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            model.onNotificationPermission(false)
         }
     }
 
@@ -304,6 +358,7 @@ private fun Screen(
                 versionLine = "Kube Puls ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                 onToggleLock = { on -> authenticate?.let { lock?.setEnabled(on, it) } },
                 onOpenCluster = { push(Route.ClusterSettings(it)) },
+                pushStates = model.pushStates.collectAsStateWithLifecycle().value,
                 onStartDemo = onStartDemo,
                 onBack = pop,
             )
@@ -313,8 +368,44 @@ private fun Screen(
             if (row == null) {
                 LaunchedEffect(top) { pop() }
             } else {
-                ClusterSettingsScreen(row, isDemo, busy, onBack = pop, onRemove = { model.remove(row.id) })
+                val pushStates by model.pushStates.collectAsStateWithLifecycle()
+                val pushBusy by model.pushBusy.collectAsStateWithLifecycle()
+                val context = LocalContext.current
+                // Bei jedem Öffnen und Zurückkommen: Push-Zugang beim Agenten prüfen, Systemschalter lesen.
+                var blocked by remember { mutableStateOf(false) }
+                LifecycleResumeEffect(row.id) {
+                    model.loadPush(row.id)
+                    blocked = !isDemo && !model.notificationsAllowed()
+                    onPauseOrDispose {}
+                }
+                ClusterSettingsScreen(
+                    row = row,
+                    isDemo = isDemo,
+                    busy = busy,
+                    push = pushStates[row.id],
+                    pushBusy = row.id in pushBusy,
+                    notificationsBlocked = blocked,
+                    onPushChange = { model.setPush(row.id, it) },
+                    onRetryPush = { model.loadPush(row.id) },
+                    onOpenNotificationSettings = { openNotificationSettings(context) },
+                    onBack = pop,
+                    onRemove = { model.remove(row.id) },
+                )
             }
         }
+    }
+}
+
+/** So lange wartet ein Tipp auf eine Benachrichtigung darauf, dass sein Cluster in der Liste erscheint. */
+private const val OPEN_CLUSTER_TIMEOUT_MS = 10_000L
+
+/** Benachrichtigungs-Einstellungen der App im System öffnen. */
+fun openNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(intent)
+    } catch (_: android.content.ActivityNotFoundException) {
     }
 }

@@ -116,6 +116,10 @@ fun problemText(res: Resources, p: Problem): String = res.getString(
         Problem.APP_TOO_OLD -> R.string.problem_app_too_old
         Problem.NO_SECURE_HARDWARE -> R.string.problem_no_secure_hardware
         Problem.AGENT -> R.string.problem_agent
+        Problem.NOTIFICATIONS_OFF -> R.string.problem_notifications_off
+        Problem.PUSH_UNAVAILABLE -> R.string.problem_push_unavailable
+        Problem.PUSH_REJECTED -> R.string.problem_push_rejected
+        Problem.PUSH_TOO_MANY_DEVICES -> R.string.problem_push_too_many_devices
         Problem.UNKNOWN -> R.string.problem_unknown
     },
 )

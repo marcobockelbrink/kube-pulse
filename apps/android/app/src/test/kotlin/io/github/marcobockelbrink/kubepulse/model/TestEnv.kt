@@ -6,7 +6,14 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
+import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.push.PushError
+import io.github.marcobockelbrink.kubepulse.core.push.PushException
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.push.NotificationAccess
+import io.github.marcobockelbrink.kubepulse.push.PushServices
+import io.github.marcobockelbrink.kubepulse.push.RelayApi
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.security.DeviceKeyMissing
 import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
@@ -207,6 +214,44 @@ fun validLink(): String {
 
 const val LINK_ISSUER = "https://idp.example.com/realms/ops"
 
+/** FCM-Tokens in der Form, die der Relay annimmt. */
+val TOKEN_A = "a".repeat(40) + ":" + "A1_-".repeat(30)
+val TOKEN_B = "b".repeat(40) + ":" + "B2_-".repeat(30)
+
+/** Ein Aufruf beim Relay (ohne Schlüssel). */
+data class RelayCall(val method: String, val clusterId: String, val token: String?, val switches: PushSwitches?)
+
+/** Relay-Attrappe: merkt sich Aufrufe; [failure] simuliert Fehler (z. B. offline). */
+class FakeRelay : RelayApi {
+    val calls = mutableListOf<RelayCall>()
+    val devices = mutableListOf<String>()
+    var failure: PushError? = null
+
+    private fun result(): Result<Unit> = failure?.let { Result.failure(PushException(it)) } ?: Result.success(Unit)
+
+    override suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Unit> {
+        ThreadMarks.record("network")
+        devices += deviceId
+        return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }
+    }
+
+    override suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit> {
+        ThreadMarks.record("network")
+        devices += deviceId
+        return result().also { if (it.isSuccess) calls += RelayCall("DELETE", cfg.clusterId, null, null) }
+    }
+}
+
+/** Benachrichtigungs-Erlaubnis wie ab Android 13 ([runtime]): [asks] zählt, wie oft gefragt wurde. */
+class FakeNotifications(var allowed: Boolean = false, private val runtime: Boolean = true) : NotificationAccess {
+    var asks = 0
+    override fun allowed(): Boolean = allowed
+    override fun canAsk(): Boolean = runtime && asks == 0
+    override fun markAsked() {
+        asks++
+    }
+}
+
 /** Echte Ablage in einer temporären Datei, alles andere als zählende Attrappen. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TestEnv(private val test: TestScope, marked: Boolean = false) {
@@ -227,6 +272,14 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     val repo = ClusterRepository(SecureFile(file, sealer)) { wipes++ }
     val keys = FakeKeys()
     var dnsCalls = 0
+    val relay = FakeRelay()
+    val notifications = FakeNotifications()
+
+    /** Aktuelles FCM-Token (`null`: kein Push-Dienst). */
+    var fcmToken: String? = TOKEN_A
+
+    /** Antwort des Agenten auf `GetPushConfig` (Standard: Push im Chart aus). */
+    var pushAvailability: suspend (ClusterConfig) -> PushAvailability = { PushAvailability.Disabled }
     var logins = 0
     var enrolls = 0
     var sourceOpens = 0
@@ -270,6 +323,13 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
         clock = clock,
         io = io,
         random = FixedRandom(0.5),
+        push = PushServices(
+            enabled = true,
+            relay = relay,
+            fcm = { fcmToken },
+            configs = { config, _, _ -> pushAvailability(config) },
+            notifications = notifications,
+        ),
     )
 
     fun model() = AppModel(env, main?.let { test.backgroundScope + it } ?: test.backgroundScope)

@@ -22,6 +22,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.github.marcobockelbrink.kubepulse.model.LockReason
+import io.github.marcobockelbrink.kubepulse.push.PushNotifications
 import io.github.marcobockelbrink.kubepulse.ui.Kp
 import io.github.marcobockelbrink.kubepulse.ui.KubePulsRoot
 import io.github.marcobockelbrink.kubepulse.ui.KubePulsTheme
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.UUID
 import kotlin.coroutines.resume
 
 /**
@@ -45,6 +47,9 @@ import kotlin.coroutines.resume
 class MainActivity : FragmentActivity() {
     private val graph get() = application as AppGraph
     private var scanFailed by mutableStateOf(false)
+
+    /** Aus einer Benachrichtigung: dieses Cluster-Detail öffnen (nach der Sperre). */
+    private var openCluster by mutableStateOf<UUID?>(null)
     private lateinit var prompter: Prompter
 
     /** Für diese Sperre schon von selbst gefragt (sonst endlos nach einem Abbruch). */
@@ -72,10 +77,15 @@ class MainActivity : FragmentActivity() {
                     scanFailed = scanFailed,
                     debugStart = debugStart,
                     foreground = state.isAtLeast(Lifecycle.State.RESUMED),
+                    openCluster = openCluster,
+                    onClusterOpened = { openCluster = null },
                 )
             }
         }
-        if (savedInstanceState == null) handleLink(intent)
+        if (savedInstanceState == null) {
+            handleLink(intent)
+            handleNotification(intent)
+        }
 
         // Gesperrt (beim Start oder nach der Karenzzeit): einmal von selbst fragen, sonst über den Knopf.
         lifecycleScope.launch {
@@ -104,6 +114,13 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleLink(intent)
+        handleNotification(intent)
+    }
+
+    /** Tipp auf eine Benachrichtigung: nur eine gültige Cluster-ID; geöffnet wird erst nach der Sperre. */
+    private fun handleNotification(intent: Intent?) {
+        val raw = intent?.getStringExtra(PushNotifications.EXTRA_CLUSTER) ?: return
+        openCluster = runCatching { UUID.fromString(raw) }.getOrNull()
     }
 
     /** Nur Einrichtungs-Links; den OIDC-Rücksprung nimmt die RedirectActivity an. */

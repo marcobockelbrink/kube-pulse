@@ -36,3 +36,19 @@ Aus dem Repo-Wurzelverzeichnis:
 sonst unter `~/.config/kube-puls/google-services.json`, und liest sie von dort (kein Kopieren nach `app/`).
 Ohne Datei (z. B. in CI) baut die App trotzdem, dann mit `BuildConfig.PUSH_ENABLED = false`.
 Firebase wird nur für Messaging genutzt; Analytics und Werbe-ID sind im Manifest abgeschaltet.
+Das FCM-Token entsteht erst, wenn der erste Push-Schalter an ist (`firebase_messaging_auto_init_enabled=false`
+im Manifest); vorher spricht die App nicht mit Google.
+
+### Push-Probe (nur Emulator, von Hand)
+
+`PushProbeTest` prüft den ganzen Weg: Relay → FCM → `KpMessagingService` → Benachrichtigung. Er läuft nur mit
+den Argumenten `kp.relay` und `kp.relayCa`, sonst wird er übersprungen. Ablauf:
+
+1. Relay mit FCM lokal starten (`RELAY_LISTEN=127.0.0.1:8080`, `RELAY_FCM_CREDENTIALS_FILE=…`), davor einen
+   TLS-Vorschalter auf `127.0.0.1:8443` mit Zertifikat für `10.0.2.2` (der Emulator erreicht so den Mac).
+2. `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+   -Pandroid.testInstrumentationRunnerArguments.class=io.github.marcobockelbrink.kubepulse.push.PushProbeTest
+   -Pandroid.testInstrumentationRunnerArguments.kp.relay=https://10.0.2.2:8443
+   -Pandroid.testInstrumentationRunnerArguments.kp.relayCa=<Base64 der CA-PEM>`
+
+Die Schlüssel des Probe-Clusters entstehen im Test und werden nicht ausgegeben; nie gegen den echten Relay laufen lassen.

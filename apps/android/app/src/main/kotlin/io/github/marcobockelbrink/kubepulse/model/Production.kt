@@ -6,6 +6,14 @@ import io.github.marcobockelbrink.kubepulse.agent.AgentChannel
 import io.github.marcobockelbrink.kubepulse.agent.ElapsedRealtime
 import io.github.marcobockelbrink.kubepulse.agent.Enroller
 import io.github.marcobockelbrink.kubepulse.agent.GrpcPulseSource
+import io.github.marcobockelbrink.kubepulse.agent.PushConfigFetcher
+import io.github.marcobockelbrink.kubepulse.BuildConfig
+import io.github.marcobockelbrink.kubepulse.core.push.RelayClient
+import io.github.marcobockelbrink.kubepulse.push.AndroidNotificationAccess
+import io.github.marcobockelbrink.kubepulse.push.FirebaseTokens
+import io.github.marcobockelbrink.kubepulse.push.PushServices
+import io.github.marcobockelbrink.kubepulse.push.RelayClientApi
+import okhttp3.OkHttpClient
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.security.DeviceKeys
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
@@ -18,7 +26,8 @@ fun storeFile(context: Context): File = File(context.noBackupFilesDir, "kube-pul
 
 /**
  * Echte Abhängigkeiten: verschlüsselte Ablage (Keystore-AES-GCM), Geräteschlüssel in StrongBox/TEE,
- * gRPC mit gepinntem mTLS, `PulseWatcher` mit `elapsedRealtime` (läuft im Tiefschlaf weiter).
+ * gRPC mit gepinntem mTLS, `PulseWatcher` mit `elapsedRealtime` (läuft im Tiefschlaf weiter), Push über
+ * Relay und FCM. Blockiert (Dateipfad, TLS, Keystore-Hüllen): nie auf Main aufrufen.
  */
 fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvider): AppEnvironment {
     val userManager = context.getSystemService(UserManager::class.java)
@@ -39,5 +48,15 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
             GrpcPulseSource { AgentChannel.open(config.addr, config.serverCaDer, identity) }
         },
         timeSource = ElapsedRealtime().timeSource,
+        push = PushServices(
+            enabled = BuildConfig.PUSH_ENABLED,
+            // Eigener OkHttp-Client (RelayClient setzt Zeitgrenzen, keine Weiterleitungen, nur https).
+            relay = RelayClientApi(RelayClient(OkHttpClient())),
+            fcm = FirebaseTokens(BuildConfig.PUSH_ENABLED),
+            configs = { config, identity, accessToken ->
+                PushConfigFetcher({ AgentChannel.open(config.addr, config.serverCaDer, identity) }).fetch(accessToken)
+            },
+            notifications = AndroidNotificationAccess(context.applicationContext),
+        ),
     )
 }

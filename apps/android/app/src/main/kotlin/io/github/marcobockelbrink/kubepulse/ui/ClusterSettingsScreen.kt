@@ -10,7 +10,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,10 +31,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
+import io.github.marcobockelbrink.kubepulse.model.PushState
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 
-/** Unterseite eines Clusters (iOS `ClusterSettingsView`): Name, Anmeldedienst, Agent-Version, Entfernen. */
+/**
+ * Unterseite eines Clusters (iOS `ClusterSettingsView`): Name, Anmeldedienst, Agent-Version, Push-Schalter
+ * (Rot, Gelb, Wieder grün, Details) bzw. ein Hinweis, warum es keinen Push gibt, und Entfernen.
+ *
+ * @param push `null` = keinen Push-Abschnitt zeigen (App ohne Push-Dienst).
+ * @param pushBusy die Schalter werden gerade beim Relay gesetzt.
+ * @param notificationsBlocked Benachrichtigungen sind im System für die App aus (Hinweis mit Sprung dorthin).
+ */
 @Composable
-fun ClusterSettingsScreen(row: ClusterRow, isDemo: Boolean, busy: Boolean, onBack: () -> Unit, onRemove: () -> Unit) {
+fun ClusterSettingsScreen(
+    row: ClusterRow,
+    isDemo: Boolean,
+    busy: Boolean,
+    push: PushState? = null,
+    pushBusy: Boolean = false,
+    notificationsBlocked: Boolean = false,
+    onPushChange: (PushSwitches) -> Unit = {},
+    onRetryPush: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onBack: () -> Unit,
+    onRemove: () -> Unit,
+) {
     var confirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val config = row.record.config
     val version = (row.state as? io.github.marcobockelbrink.kubepulse.core.ClusterState.Live)?.pulse?.agentVersion?.takeIf { it.isNotEmpty() }
@@ -47,6 +73,7 @@ fun ClusterSettingsScreen(row: ClusterRow, isDemo: Boolean, busy: Boolean, onBac
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             ValueRow(stringResource(R.string.cluster_agent_version), version)
         }
+        push?.let { PushSection(it, row.push, pushBusy, notificationsBlocked, onPushChange, onRetryPush, onOpenNotificationSettings) }
         // Die Demo hat nichts zu entfernen.
         if (!isDemo) {
             Section(" ") {
@@ -79,4 +106,76 @@ private fun ValueRow(label: String, value: String) {
         Text(label, color = Kp.colors.text)
         Text(value, Modifier.weight(1f).padding(start = 12.dp), color = Kp.colors.secondary, textAlign = TextAlign.End)
     }
+}
+
+@Composable
+private fun PushSection(
+    state: PushState,
+    switches: PushSwitches,
+    busy: Boolean,
+    blocked: Boolean,
+    onChange: (PushSwitches) -> Unit,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val footer = if (state == PushState.Ready) stringResource(R.string.push_footer) else null
+    Section(stringResource(R.string.push_title), footer = footer) {
+        when (state) {
+            PushState.Ready -> {
+                SwitchRow(stringResource(R.string.push_red), switches.red, !busy) { onChange(switches.copy(red = it)) }
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                SwitchRow(stringResource(R.string.push_yellow), switches.yellow, !busy) { onChange(switches.copy(yellow = it)) }
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                SwitchRow(stringResource(R.string.push_green), switches.green, !busy) { onChange(switches.copy(green = it)) }
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                SwitchRow(stringResource(R.string.push_details), switches.details, !busy) { onChange(switches.copy(details = it)) }
+                if (blocked && switches.anyOn) {
+                    HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                    HintText(stringResource(R.string.push_blocked))
+                    ActionText(stringResource(R.string.push_open_settings), onOpenSettings)
+                }
+            }
+            PushState.Loading -> Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.push_loading), Modifier.padding(start = 12.dp), color = Kp.colors.secondary)
+            }
+            PushState.Disabled -> HintText(stringResource(R.string.push_disabled_hint))
+            PushState.AgentTooOld -> HintText(stringResource(R.string.push_agent_too_old_hint))
+            PushState.NotInBuild -> HintText(stringResource(R.string.push_not_in_build))
+            is PushState.Failed -> {
+                HintText(stringResource(R.string.push_failed) + " " + problemText(LocalResources.current, state.problem))
+                ActionText(stringResource(R.string.push_retry), onRetry)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), color = Kp.colors.text)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+@Composable
+private fun HintText(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(16.dp), color = Kp.colors.secondary)
+}
+
+@Composable
+private fun ActionText(text: String, onClick: () -> Unit) {
+    Text(
+        text,
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(16.dp),
+        color = Kp.colors.accent,
+        fontWeight = FontWeight.SemiBold,
+    )
 }

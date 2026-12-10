@@ -1,0 +1,116 @@
+package io.github.marcobockelbrink.kubepulse.push
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import io.github.marcobockelbrink.kubepulse.MainActivity
+import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.push.DetailCipher
+import io.github.marcobockelbrink.kubepulse.core.push.PushNotice
+import io.github.marcobockelbrink.kubepulse.core.push.PushStatus
+import io.github.marcobockelbrink.kubepulse.core.push.PushText
+import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * Benachrichtigungen „<Name> ist rot“ im Kanal „Cluster-Status“ (hohe Wichtigkeit), eine je Cluster
+ * (Tag = `cid`, eine neue ersetzt die alte).
+ *
+ * - Den Text baut das Telefon: Name nur aus der Ablage, Details nur entschlüsselt (AES-GCM, AAD = `cid`) und
+ *   nur, wenn der Details-Schalter an ist. Unbekannter Cluster, unlesbare Ablage oder unbekannter Status:
+ *   allgemeiner Text. Fremde Zeichen säubert und kürzt [PushText].
+ * - Auf dem Sperrbildschirm erscheint nur die allgemeine Fassung (ohne Namen).
+ * - Tippen öffnet die App beim Cluster-Detail ([EXTRA_CLUSTER]); App-Sperre und Abdeckung gelten wie immer.
+ */
+object PushNotifications {
+    const val CHANNEL = "cluster_status"
+
+    /** Lokale ID (UUID) des Clusters, dessen Detail die App beim Tippen öffnet. */
+    const val EXTRA_CLUSTER = "io.github.marcobockelbrink.kubepulse.CLUSTER"
+
+    private const val ID = 1
+
+    /** Inhalt einer Benachrichtigung. [tag] = cluster_id (eine je Cluster), [cluster] = lokale ID oder `null`. */
+    data class Content(val tag: String, val title: String, val text: String, val cluster: UUID?) {
+        override fun toString(): String = "Content(tag=$tag)" // nie Namen ins Log
+    }
+
+    /**
+     * Inhalt aus den FCM-Daten (`cid`, `st`, `d`). `null`, wenn es keine Nachricht unseres Relays ist (keine
+     * cluster_id). [repo] `null`: Ablage nicht verfügbar (allgemeiner Text). Blockiert; nicht auf Main aufrufen.
+     */
+    fun content(data: Map<String, String>, repo: ClusterRepository?, locale: Locale): Content? {
+        val notice = PushNotice.from(data) ?: return null
+        val record = try {
+            if (repo != null && repo.open()) repo.records().firstOrNull { repo.pushConfig(it.id)?.clusterId == notice.clusterId } else null
+        } catch (_: Exception) {
+            null // Ablage nicht lesbar: allgemeiner Text
+        }
+        val cfg = record?.let { repo?.pushConfig(it.id) }
+        val details = if (cfg != null && record.push?.details == true && notice.status != PushStatus.UNKNOWN) {
+            DetailCipher.openOrNull(cfg.detailKey, notice.clusterId, notice.details)
+        } else {
+            null
+        }
+        val (title, text) = PushText.render(notice, record?.config?.name, details, locale)
+        return Content(notice.clusterId, title, text, record?.id)
+    }
+
+    /** Kanal anlegen (idempotent); Name und Beschreibung in der Gerätesprache. */
+    fun ensureChannel(context: Context) {
+        val channel = NotificationChannel(CHANNEL, context.getString(R.string.push_channel), NotificationManager.IMPORTANCE_HIGH).apply {
+            description = context.getString(R.string.push_channel_description)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+        }
+        context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+    }
+
+    /** Zeigt [content] (ersetzt eine frühere Meldung desselben Clusters); ohne Erlaubnis nichts. */
+    fun show(context: Context, content: Content) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        ensureChannel(context)
+        val open = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .setIdentifier(content.tag) // eine PendingIntent je Cluster
+        content.cluster?.let { open.putExtra(EXTRA_CLUSTER, it.toString()) }
+        val tap = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val generic = PushText.render(PushNotice(content.tag, PushStatus.UNKNOWN, null), null, null, locale(context)).first
+        val public = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(generic)
+            .build()
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(context, R.color.kp_notification))
+            .setContentTitle(content.title)
+            .apply { if (content.text.isNotEmpty()) setContentText(content.text).setStyle(NotificationCompat.BigTextStyle().bigText(content.text)) }
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(public)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(content.tag, ID, n)
+        } catch (_: SecurityException) {
+            // Erlaubnis gerade entzogen: nichts anzeigen.
+        }
+    }
+
+    /** Sprache der App-Texte (Gerätesprache), für [PushText]. */
+    fun locale(context: Context): Locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
+}

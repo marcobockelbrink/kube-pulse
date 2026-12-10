@@ -23,6 +23,8 @@ import io.github.marcobockelbrink.kubepulse.model.LockSettings
 import io.github.marcobockelbrink.kubepulse.model.ModelHost
 import io.github.marcobockelbrink.kubepulse.model.ScreenLock
 import io.github.marcobockelbrink.kubepulse.model.productionEnvironment
+import io.github.marcobockelbrink.kubepulse.push.PushHost
+import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,7 +38,7 @@ import okhttp3.OkHttpClient
  * Hält Modell, Anmeldung und Sperre für die ganze Prozess-Lebensdauer (sie überleben das Neuanlegen der
  * Activity, z. B. während der Custom Tab vorne ist). Vorder-/Hintergrund kommt vom Prozess-Lebenszyklus.
  */
-class KubePulsApplication : Application(), AppGraph {
+class KubePulsApplication : Application(), AppGraph, PushHost {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** OkHttp richtet beim Bauen TLS und Vertrauensspeicher ein: nur auf IO anfassen. */
@@ -48,7 +50,12 @@ class KubePulsApplication : Application(), AppGraph {
         }
     }
 
-    /** Ablage-Pfad (legt das Verzeichnis an), OkHttp und Keystore-Hüllen entstehen auf IO, nie auf Main. */
+    /**
+     * Die eine Umgebung des Prozesses (eine Ablage für Modell und FCM-Dienst). Ablage-Pfad (legt das
+     * Verzeichnis an), OkHttp und Keystore-Hüllen entstehen auf IO bzw. dem Firebase-Thread, nie auf Main.
+     */
+    private val environment by lazy { productionEnvironment(this, oidc, login) }
+
     private lateinit var models: ModelHost<AppModel>
     override val model: StateFlow<AppModel?> get() = models.value
 
@@ -60,7 +67,7 @@ class KubePulsApplication : Application(), AppGraph {
 
     override fun onCreate() {
         super.onCreate()
-        models = ModelHost(appScope, Dispatchers.IO) { AppModel(productionEnvironment(this, oidc, login), appScope) }
+        models = ModelHost(appScope, Dispatchers.IO) { AppModel(environment, appScope) }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 // Sperre zuerst und synchron: vor dem ersten Bild entschieden.
@@ -81,6 +88,12 @@ class KubePulsApplication : Application(), AppGraph {
                 login.dropOrphan()
             }
         }
+    }
+
+    override fun pushRepository(): ClusterRepository = environment.repository
+
+    override fun onNewFcmToken(token: String) {
+        appScope.launch { models.whenReady { it.onNewFcmToken(token) } }
     }
 
     companion object {

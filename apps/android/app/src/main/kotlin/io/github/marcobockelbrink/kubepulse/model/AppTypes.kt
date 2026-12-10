@@ -10,7 +10,12 @@ import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
+import io.github.marcobockelbrink.kubepulse.core.push.PushError
+import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.watch.DeviceKeyLost
+import io.github.marcobockelbrink.kubepulse.core.watch.PulseSourceException
+import io.github.marcobockelbrink.kubepulse.push.PushServices
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
 import io.github.marcobockelbrink.kubepulse.security.NoSecureHardware
@@ -84,7 +89,29 @@ class AppEnvironment(
     val clock: Clock = Clock.systemUTC(),
     val io: CoroutineDispatcher = Dispatchers.IO,
     val random: Random = Random.Default,
+    val push: PushServices? = null,
 )
+
+/** Push eines Clusters für die Cluster-Seite. */
+sealed interface PushState {
+    /** Wird beim Agenten abgefragt. */
+    data object Loading : PushState
+
+    /** Schalter verfügbar. */
+    data object Ready : PushState
+
+    /** Push ist am Agenten (Helm-Chart) ausgeschaltet. */
+    data object Disabled : PushState
+
+    /** Agent kennt `GetPushConfig` noch nicht. */
+    data object AgentTooOld : PushState
+
+    /** Diese App-Version wurde ohne Firebase gebaut. */
+    data object NotInBuild : PushState
+
+    /** Abfrage beim Agenten gescheitert (Neuversuch möglich). */
+    data class Failed(val problem: Problem) : PushState
+}
 
 /** Was gerade läuft (sperrt weitere Aktionen). */
 enum class BusyStep { SIGNING_IN, REGISTERING, REMOVING }
@@ -118,6 +145,10 @@ enum class Problem {
     APP_TOO_OLD,
     NO_SECURE_HARDWARE,
     AGENT,
+    NOTIFICATIONS_OFF,
+    PUSH_UNAVAILABLE,
+    PUSH_REJECTED,
+    PUSH_TOO_MANY_DEVICES,
     UNKNOWN,
     ;
 
@@ -133,6 +164,17 @@ enum class Problem {
             is EnrollException.LoginRequired -> LOGIN
             is EnrollException.Unavailable -> NETWORK
             is EnrollException -> AGENT
+            is PushException -> when (e.error) {
+                PushError.OFFLINE -> NETWORK
+                PushError.UNAUTHORIZED -> PUSH_REJECTED
+                PushError.TOO_MANY_DEVICES -> PUSH_TOO_MANY_DEVICES
+                PushError.RATE_LIMITED -> RATE_LIMITED
+                PushError.UNAVAILABLE, PushError.SERVER, PushError.INVALID_CONFIG -> PUSH_UNAVAILABLE
+            }
+            is PulseSourceException.AppTooOld -> APP_TOO_OLD
+            is PulseSourceException.PermissionDenied -> NOT_AUTHORIZED
+            is PulseSourceException.Unauthenticated, is DeviceKeyLost -> LOGIN
+            is PulseSourceException -> AGENT
             is IOException -> NETWORK
             else -> UNKNOWN
         }

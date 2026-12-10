@@ -3,6 +3,8 @@ package io.github.marcobockelbrink.kubepulse.model
 import io.github.marcobockelbrink.kubepulse.agent.EnrollException
 import io.github.marcobockelbrink.kubepulse.agent.EnrolledChain
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
+import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.store.StoreStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -243,6 +245,11 @@ class AppModelFlowTest {
         env.seed(a, tokens = env.tokens(expiresIn = Duration.ofHours(-1)))
         env.login = { _, _ -> env.tokens(access = "fresh", idToken = idToken("alice", "s9")) }
         agentEnrolls(env)
+        // Push an: Abruf beim Agenten, Relay-Anmeldung und Abmeldung laufen mit (Erlaubnis schon erteilt).
+        env.notifications.allowed = true
+        env.pushAvailability = { c ->
+            PushAvailability.Available(PushClusterConfig("https://relay.example.org", "%032x".format(c.name.length), ByteArray(32), ByteArray(32)))
+        }
         ThreadMarks.reset()
         val model = env.model()
 
@@ -261,6 +268,7 @@ class AppModelFlowTest {
         runCurrent()
         model.onBackground()
 
+        assertTrue("Relay-Anmeldungen und -Abmeldung liefen", env.relay.calls.map { it.method }.containsAll(listOf("PUT", "DELETE")))
         assertTrue("Zugriffe wurden gezählt (${ThreadMarks.recorded})", ThreadMarks.recorded >= 10)
         assertEquals("auf Main: ${ThreadMarks.onMain.distinct()}", emptyList<String>(), ThreadMarks.onMain)
     }

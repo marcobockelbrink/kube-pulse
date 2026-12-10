@@ -230,4 +230,28 @@
     <string name="cluster_agent_version">Agent version</string>
     <string name="cluster_agent_version_unknown">unknown</string>
     <string name="cluster_remove">Remove cluster</string>
+
+    <!-- Push (Task 11) -->
+    <string name="push_channel">Cluster status</string>
+    <string name="push_channel_description">When a cluster turns red, yellow or green again</string>
+    <string name="push_title">Notifications</string>
+    <string name="push_red">Red</string>
+    <string name="push_yellow">Yellow</string>
+    <string name="push_green">Green again</string>
+    <string name="push_details">Include details</string>
+    <string name="push_footer">Details (number and names of affected nodes and pods) travel encrypted; only your phone can read them.</string>
+    <string name="push_disabled_hint">Push is switched off at this cluster’s agent. To switch it on, set push.enabled=true and push.secretName in the Helm chart.</string>
+    <string name="push_agent_too_old_hint">For notifications, this cluster’s agent needs an update (version 0.5 or newer).</string>
+    <string name="push_not_in_build">This build of the app cannot receive notifications.</string>
+    <string name="push_loading">Checking notifications …</string>
+    <string name="push_failed">The notification settings could not be loaded.</string>
+    <string name="push_retry">Try again</string>
+    <string name="push_blocked">Notifications for Kube Puls are switched off in the system settings.</string>
+    <string name="push_open_settings">Open settings</string>
+    <string name="push_summary_off">off</string>
+    <string name="push_summary_green">Green</string>
+    <string name="problem_notifications_off">Notifications are not allowed. You can allow them for Kube Puls in the system settings.</string>
+    <string name="problem_push_unavailable">The push service is not reachable right now. Try again later.</string>
+    <string name="problem_push_rejected">The push service rejected the sign-up for this cluster.</string>
+    <string name="problem_push_too_many_devices">Too many devices are already signed up for notifications from this cluster.</string>
 </resources>

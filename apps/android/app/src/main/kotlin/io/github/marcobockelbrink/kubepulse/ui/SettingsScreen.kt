@@ -38,7 +38,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
+import io.github.marcobockelbrink.kubepulse.model.PushState
 import java.util.UUID
 
 /** Zustand der App-Sperre für die Einstellungen; `null` = keine Sperre (Demo, Tests). */
@@ -58,6 +60,7 @@ fun SettingsScreen(
     onOpenCluster: (UUID) -> Unit,
     onStartDemo: () -> Unit,
     onBack: () -> Unit,
+    pushStates: Map<UUID, PushState> = emptyMap(),
 ) {
     val context = LocalContext.current
     Column(
@@ -107,6 +110,10 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(r.name, color = Kp.colors.text)
                         Text(r.record.config.issuer.host ?: r.record.config.issuer.toString(), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+                    }
+                    // Kurzfassung der Push-Schalter („Rot · Gelb“, „aus“), wenn der Cluster Push kann.
+                    if (pushStates[r.id] == PushState.Ready) {
+                        Text(pushSummary(r.push), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary)
                 }
@@ -163,4 +170,15 @@ private fun LinkRow(icon: Painter, text: String, onClick: (() -> Unit)?) {
         Icon(icon, contentDescription = null, tint = if (onClick != null) Kp.colors.accent else Kp.colors.secondary, modifier = Modifier.size(22.dp))
         Text(text, Modifier.weight(1f).padding(start = 14.dp), color = if (onClick != null) Kp.colors.accent else Kp.colors.text)
     }
+}
+
+/** „Rot · Gelb · Grün“ bzw. „aus“ (Details zählen nicht: allein lösen sie nichts aus). */
+@Composable
+fun pushSummary(p: PushSwitches): String {
+    val parts = buildList {
+        if (p.red) add(stringResource(R.string.push_red))
+        if (p.yellow) add(stringResource(R.string.push_yellow))
+        if (p.green) add(stringResource(R.string.push_summary_green))
+    }
+    return if (parts.isEmpty()) stringResource(R.string.push_summary_off) else parts.joinToString(" · ")
 }

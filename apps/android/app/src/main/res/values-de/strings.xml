@@ -227,4 +227,28 @@
     <string name="cluster_agent_version">Agent-Version</string>
     <string name="cluster_agent_version_unknown">unbekannt</string>
     <string name="cluster_remove">Cluster entfernen</string>
+
+    <!-- Push (Task 11) -->
+    <string name="push_channel">Cluster-Status</string>
+    <string name="push_channel_description">Wenn ein Cluster rot, gelb oder wieder grün wird</string>
+    <string name="push_title">Benachrichtigungen</string>
+    <string name="push_red">Rot</string>
+    <string name="push_yellow">Gelb</string>
+    <string name="push_green">Wieder grün</string>
+    <string name="push_details">Details mitsenden</string>
+    <string name="push_footer">Details (Anzahl und Namen betroffener Nodes und Pods) kommen verschlüsselt; nur dein Telefon kann sie lesen.</string>
+    <string name="push_disabled_hint">Push ist beim Agenten dieses Clusters ausgeschaltet. Zum Einschalten im Helm-Chart push.enabled=true und push.secretName setzen.</string>
+    <string name="push_agent_too_old_hint">Für Benachrichtigungen muss der Agent dieses Clusters aktualisiert werden (ab Version 0.5).</string>
+    <string name="push_not_in_build">Diese Version der App kann keine Benachrichtigungen empfangen.</string>
+    <string name="push_loading">Benachrichtigungen werden geprüft …</string>
+    <string name="push_failed">Die Benachrichtigungs-Einstellungen ließen sich nicht laden.</string>
+    <string name="push_retry">Erneut versuchen</string>
+    <string name="push_blocked">Benachrichtigungen für Kube Puls sind in den Systemeinstellungen ausgeschaltet.</string>
+    <string name="push_open_settings">Einstellungen öffnen</string>
+    <string name="push_summary_off">aus</string>
+    <string name="push_summary_green">Grün</string>
+    <string name="problem_notifications_off">Benachrichtigungen sind nicht erlaubt. Du kannst sie für Kube Puls in den Systemeinstellungen erlauben.</string>
+    <string name="problem_push_unavailable">Der Push-Dienst ist gerade nicht erreichbar. Versuche es später noch einmal.</string>
+    <string name="problem_push_rejected">Der Push-Dienst hat die Anmeldung für diesen Cluster abgelehnt.</string>
+    <string name="problem_push_too_many_devices">Für diesen Cluster sind schon zu viele Geräte für Benachrichtigungen angemeldet.</string>
 </resources>

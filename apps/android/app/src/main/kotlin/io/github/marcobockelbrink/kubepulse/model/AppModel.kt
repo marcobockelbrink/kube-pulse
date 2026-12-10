@@ -13,7 +13,11 @@ import io.github.marcobockelbrink.kubepulse.core.light
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
 import io.github.marcobockelbrink.kubepulse.core.oidc.TokenManager
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
+import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
+import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.push.PushRegistrar
 import io.github.marcobockelbrink.kubepulse.core.watch.DeviceKeyLost
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseWatcher
@@ -25,6 +29,7 @@ import io.github.marcobockelbrink.kubepulse.store.StoreStatus
 import io.github.marcobockelbrink.kubepulse.store.StoreUnavailable
 import io.github.marcobockelbrink.kubepulse.store.StoredChain
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -46,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
@@ -119,6 +125,36 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     /** Gesamtampel der angezeigten Cluster; ohne Cluster grau. */
     val overall: StateFlow<Light> = clusters.map { rows -> rows.maxOfOrNull { it.light } ?: Light.GREY }
         .stateIn(this.scope, SharingStarted.Eagerly, Light.GREY)
+
+    // Push
+
+    private val registrar: PushRegistrar? = env.push?.let { PushRegistrar(env.repository, it.relay, it.fcm, env.clock) }
+    private val fetchedPush = MutableStateFlow<Map<UUID, PushState>>(emptyMap())
+    private val mutablePushBusy = MutableStateFlow<Set<UUID>>(emptySet())
+    private val mutableNotificationRequest = MutableStateFlow(false)
+    private var permissionAnswer: CompletableDeferred<Boolean>? = null
+
+    /**
+     * Push je angezeigtem Cluster für die Cluster-Seite (Demo: immer bereit, nur Demo-Daten). Leer, wenn die
+     * App keinen Push kennt (Tests, Vorschau).
+     */
+    val pushStates: StateFlow<Map<UUID, PushState>> = combine(clusters, demo, fetchedPush) { rows, d, fetched ->
+        val p = env.push
+        when {
+            d != null -> rows.associate { it.id to PushState.Ready }
+            p == null -> emptyMap()
+            !p.enabled -> rows.associate { it.id to PushState.NotInBuild }
+            else -> rows.associate { r ->
+                r.id to (fetched[r.id] ?: if (repo.pushConfig(r.id) != null) PushState.Ready else PushState.Loading)
+            }
+        }
+    }.stateIn(this.scope, SharingStarted.Eagerly, emptyMap())
+
+    /** Cluster, deren Push-Schalter gerade beim Relay gesetzt werden (Schalter gesperrt). */
+    val pushBusy: StateFlow<Set<UUID>> = mutablePushBusy.asStateFlow()
+
+    /** Die Oberfläche soll jetzt nach der Benachrichtigungs-Erlaubnis fragen; Antwort an [onNotificationPermission]. */
+    val notificationRequest: StateFlow<Boolean> = mutableNotificationRequest.asStateFlow()
 
     private val watchers = HashMap<UUID, Watching>()
     private var heldLogin: Pair<ClusterConfig, Tokens>? = null
@@ -227,6 +263,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (mutableLoadFailed.value || !foreground || demo.value != null) return
         active = true
         records.value.forEach { startWatcher(it) }
+        launchPushSync() // Offenes beim Relay nachholen (Abmeldungen, neues Token)
     }
 
     private fun startTicker() {
@@ -419,7 +456,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             enrolledAt = env.clock.instant(),
             deviceNotAfter = chain.notAfter,
             signedInAs = IdTokenClaims.displayName(t.idToken),
-            push = null, // Push-Anmeldung (mit pushDefaults) übernimmt die Push-Schicht
+            push = null, // Voreinstellung erst mit Erlaubnis und Relay-Anmeldung (applyPushDefaults)
         )
         val replaced = io { tokens.store(issuer, t) }
         try {
@@ -432,6 +469,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         records.value = repo.records()
         mutablePending.value = null
         if (active) startWatcher(record)
+        if (registrar != null) scope.launch { applyPushDefaults(record.id) } // Hinzufügen wartet nicht darauf
         replaced?.let { revokeReplaced(it, t, config) }
     }
 
@@ -585,7 +623,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     }
                 }
                 try {
-                    io { repo.removeCluster(id) }
+                    io { repo.removeCluster(id, env.clock.instant()) } // merkt die Relay-Abmeldung vor
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -604,6 +642,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 }
                 discardWatcher(id)
                 records.value = repo.records()
+                fetchedPush.update { it - id }
+                launchPushSync() // Abmeldung beim Relay; offline: beim nächsten Vordergrund
             } finally {
                 mutableBusy.value = null
             }
@@ -612,14 +652,23 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     // Push
 
-    /** Push-Schalter eines Clusters speichern; in der Demo nur in den Demo-Daten. */
+    /**
+     * Push-Schalter eines Clusters setzen; in der Demo nur in den Demo-Daten.
+     *
+     * - Wird ein Status-Schalter eingeschaltet, braucht es die Benachrichtigungs-Erlaubnis: einmal fragen
+     *   ([notificationRequest]); abgelehnt → Schalter bleibt, wie er war, mit Hinweis.
+     * - Erst nimmt der Relay die Schalter an (alle aus: Abmeldung), dann werden sie gespeichert; scheitert
+     *   das, bleibt der alte Stand und es gibt einen Hinweis.
+     * - Den Push-Zugang holt das Modell beim Agenten, falls er noch fehlt.
+     */
     fun setPush(id: UUID, switches: PushSwitches): Job? {
         demo.value?.let { d ->
             d.push.update { it + (id to switches) }
             return null
         }
         if (record(id) == null || !listReadable()) return null
-        return scope.launch {
+        val reg = registrar ?: return scope.launch {
+            // Ohne Push-Dienst (Tests, Vorschau): nur speichern.
             try {
                 io { repo.setPush(id, switches) }
                 records.value = repo.records()
@@ -627,6 +676,150 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 throw e
             } catch (_: Exception) {
                 mutableProblem.value = Problem.STORE_WRITE
+            }
+        }
+        if (env.push?.enabled != true || id in mutablePushBusy.value) return null
+        mutablePushBusy.update { it + id }
+        return scope.launch {
+            try {
+                val before = record(id)?.push ?: ClusterRow.PUSH_OFF
+                val turningOn = (switches.red && !before.red) || (switches.yellow && !before.yellow) || (switches.green && !before.green)
+                if (turningOn && !ensureNotifications()) {
+                    mutableProblem.value = Problem.NOTIFICATIONS_OFF
+                    return@launch
+                }
+                val cfg = io { repo.pushConfig(id) } ?: fetchPushConfig(id) ?: run {
+                    (fetchedPush.value[id] as? PushState.Failed)?.let { mutableProblem.value = it.problem }
+                    return@launch
+                }
+                io { reg.apply(id, cfg, switches) }.onFailure { mutableProblem.value = Problem.of(it) }
+                records.value = repo.records()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableProblem.value = if (e is IOException && e !is PushException) Problem.STORE_WRITE else Problem.of(e)
+            } finally {
+                mutablePushBusy.update { it - id }
+            }
+        }
+    }
+
+    /** Cluster-Seite geöffnet: Push-Zugang beim Agenten abfragen (Push aus, Agent zu alt, Schlüssel neu?). */
+    fun loadPush(id: UUID): Job? {
+        if (demo.value != null || env.push?.enabled != true || record(id) == null) return null
+        if (!opened.isCompleted || mutableLoadFailed.value || fetchedPush.value[id] == PushState.Loading) return null
+        return scope.launch { fetchPushConfig(id) }
+    }
+
+    /** Antwort der Systemabfrage `POST_NOTIFICATIONS`. */
+    fun onNotificationPermission(granted: Boolean) {
+        mutableNotificationRequest.value = false
+        permissionAnswer?.complete(granted)
+    }
+
+    /** Neues FCM-Token (`onNewToken`): alle Cluster mit Push mit dem neuen Token neu anmelden. */
+    fun onNewFcmToken(token: String) {
+        scope.launch {
+            opened.join()
+            if (!mutableLoadFailed.value) launchPushSync(token)
+        }
+    }
+
+    /** Dürfen Benachrichtigungen erscheinen? (Hinweis auf der Cluster-Seite, wenn nicht.) */
+    fun notificationsAllowed(): Boolean = env.push?.notifications?.allowed() ?: true
+
+    /**
+     * Voreinstellung für einen neuen Cluster (Rot an): Push-Zugang holen, einmal um Erlaubnis fragen, beim
+     * Relay anmelden. Push am Agenten aus oder Agent zu alt: bleibt unverändert (aus). Abgelehnt: aus.
+     */
+    private suspend fun applyPushDefaults(id: UUID) {
+        val reg = registrar ?: return
+        if (env.push?.enabled != true || !pushDefaults.anyOn) return
+        mutablePushBusy.update { it + id }
+        try {
+            val cfg = fetchPushConfig(id) ?: return
+            if (!ensureNotifications()) {
+                io { repo.setPush(id, ClusterRow.PUSH_OFF) }
+            } else {
+                io { reg.apply(id, cfg, pushDefaults) }.onFailure { mutableProblem.value = Problem.of(it) }
+            }
+            records.value = repo.records()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Push bleibt aus; die Cluster-Seite zeigt den Stand und lässt es erneut versuchen.
+        } finally {
+            mutablePushBusy.update { it - id }
+        }
+    }
+
+    /**
+     * `GetPushConfig` beim Agenten. Verfügbar: speichern (ein neuer Zugang meldet über [launchPushSync] neu
+     * an). Push aus oder Agent zu alt: als Zustand für die Cluster-Seite. Fehler: ein schon gespeicherter
+     * Zugang gilt weiter, sonst [PushState.Failed].
+     */
+    private suspend fun fetchPushConfig(id: UUID): PushClusterConfig? {
+        val source = env.push?.configs ?: return null
+        val r = record(id) ?: return null
+        val issuer = r.config.issuer.toString()
+        val stored = io { repo.pushConfig(id) }
+        if (stored == null) fetchedPush.update { it + (id to PushState.Loading) }
+        val availability = try {
+            val token = accessToken(issuer, false)
+            io { source.fetch(r.config, identity(id, issuer), token) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fetchedPush.update { if (stored == null) it + (id to PushState.Failed(Problem.of(e))) else it - id }
+            return stored
+        }
+        return when (availability) {
+            is PushAvailability.Available -> {
+                io { repo.savePushConfig(id, availability.config, env.clock.instant()) }
+                fetchedPush.update { it + (id to PushState.Ready) }
+                if (stored != null && stored != availability.config) launchPushSync()
+                availability.config
+            }
+            PushAvailability.Disabled -> {
+                fetchedPush.update { it + (id to PushState.Disabled) }
+                null
+            }
+            PushAvailability.AgentTooOld -> {
+                fetchedPush.update { it + (id to PushState.AgentTooOld) }
+                null
+            }
+        }
+    }
+
+    /** `true`, wenn Benachrichtigungen erlaubt sind oder der Nutzer es gerade erlaubt hat (nur einmal gefragt). */
+    private suspend fun ensureNotifications(): Boolean {
+        val n = env.push?.notifications ?: return false
+        if (io { n.allowed() }) return true
+        permissionAnswer?.let { return it.await() } // läuft schon
+        if (!io { n.canAsk() }) return false
+        io { n.markAsked() }
+        val answer = CompletableDeferred<Boolean>()
+        permissionAnswer = answer
+        mutableNotificationRequest.value = true
+        return try {
+            answer.await()
+        } finally {
+            if (permissionAnswer === answer) permissionAnswer = null
+            mutableNotificationRequest.value = false
+        }
+    }
+
+    /** Offenes beim Relay nachholen, im Hintergrund (nie in der Demo, nie mit unlesbarer Ablage). */
+    private fun launchPushSync(token: String? = null) {
+        val reg = registrar ?: return
+        if (env.push?.enabled != true || demo.value != null || !repo.isOpen) return
+        workScope.launch {
+            try {
+                reg.sync(token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Nächster Vordergrund oder nächstes Token versucht es wieder.
             }
         }
     }
