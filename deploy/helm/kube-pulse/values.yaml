@@ -14,6 +14,8 @@ image:
 imagePullSecrets: []
 
 # Server-Zertifikat (Secret vom Typ kubernetes.io/tls: tls.crt, tls.key). Pflicht.
+# tls.crt = Server-Zertifikat, dahinter die Server-CA (v2-Einrichtungs-Links holen
+# die CA aus dem Handshake).
 tls:
   secretName: ""
 

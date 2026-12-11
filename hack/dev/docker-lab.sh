@@ -67,7 +67,10 @@ case "$cmd" in
       pod-security.kubernetes.io/enforce=restricted \
       pod-security.kubernetes.io/enforce-version=latest >/dev/null
 
-    apply_secret tls kube-pulse-tls --cert="$certs/tls.crt" --key="$certs/tls.key"
+    # Kette Server-Zertifikat + Server-CA: v2-Einrichtungs-Links holen die CA aus dem Handshake.
+    chain=$(mktemp); trap 'rm -f "$chain"' EXIT
+    cat "$certs/tls.crt" "$certs/server-ca.crt" > "$chain"
+    apply_secret tls kube-pulse-tls --cert="$chain" --key="$certs/tls.key"
     apply_secret generic kube-pulse-client-ca --from-file=ca.crt="$certs/ca.crt"
     apply_secret tls kube-pulse-enroll-ca --cert="$certs/enroll-ca.crt" --key="$certs/enroll-ca.key"
     apply_secret generic kube-pulse-oidc-ca --from-file=ca.crt="$certs/server-ca.crt"

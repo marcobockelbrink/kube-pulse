@@ -42,6 +42,8 @@ Der Chart erzeugt **keine** Schlüssel. Vorher im Namespace anlegen:
 ```sh
 kubectl create namespace kube-pulse
 kubectl label namespace kube-pulse pod-security.kubernetes.io/enforce=restricted
+# tls.crt = Server-Zertifikat, dahinter die Server-CA (für v2-Einrichtungs-Links)
+cat server.crt server-ca.crt > tls.crt
 kubectl -n kube-pulse create secret tls kube-pulse-tls --cert=tls.crt --key=tls.key
 kubectl -n kube-pulse create secret generic kube-pulse-client-ca --from-file=ca.crt=client-root-ca.crt
 # optional: Geräte-Anmeldung (Zwischen-CA, siehe hack/issue-enrollment-ca.sh)
