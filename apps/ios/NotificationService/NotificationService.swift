@@ -21,7 +21,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     let info = request.content.userInfo
     let fields = ["cid", "st", "d"].reduce(into: [String: String]()) { r, k in r[k] = info[k] as? String }
     nonisolated(unsafe) let out = request.content.mutableCopy() as? UNMutableNotificationContent
-    let language = Bundle.main.preferredLocalizations.first ?? "en"
+    // Sprache des Geräts (die Extension hat keine .lproj-Ordner).
+    let language = Locale.preferredLanguages.first ?? "en"
     Task {
       var entry: PushEntry?
       if let cid = fields["cid"], PushNotice.isClusterID(cid), let group = Self.accessGroup() {

@@ -36,10 +36,12 @@ final class FakeAccess: NotificationAccess, @unchecked Sendable {
 
 final class FakeRelay: RelayAPI, @unchecked Sendable {
   enum Call: Equatable { case put(cluster: String, switches: PushSwitches, token: String), delete(cluster: String) }
-  private let m = Mutex<(calls: [Call], failures: [PushError])>(([], []))
+  private let m = Mutex<(calls: [Call], failures: [PushError], deleteFailures: [PushError])>(([], [], []))
   var calls: [Call] { m.withLock { $0.calls } }
   /// Nächste Antworten (der Reihe nach), danach Erfolg.
   func fail(_ e: PushError, times: Int) { m.withLock { $0.failures += Array(repeating: e, count: times) } }
+  /// Nächste Abmeldungen scheitern (der Reihe nach), danach Erfolg.
+  func failDelete(_ e: PushError, times: Int) { m.withLock { $0.deleteFailures += Array(repeating: e, count: times) } }
 
   func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) {
     let f: PushError? = m.withLock {
@@ -49,7 +51,11 @@ final class FakeRelay: RelayAPI, @unchecked Sendable {
     if let f { throw f }
   }
   func unsubscribe(_ c: PushClusterConfig, deviceID: String) async throws(PushError) {
-    m.withLock { $0.calls.append(.delete(cluster: c.clusterID)) }
+    let f: PushError? = m.withLock {
+      $0.calls.append(.delete(cluster: c.clusterID))
+      return $0.deleteFailures.isEmpty ? nil : $0.deleteFailures.removeFirst()
+    }
+    if let f { throw f }
   }
 }
 
@@ -317,5 +323,84 @@ extension AppModelTests {
     XCTAssertNil(model.openClusterRequest, "unbekannter Cluster: Übersicht")
     model.openFromPush(userInfo: ["st": "red"])
     XCTAssertNil(model.openClusterRequest)
+  }
+}
+
+// MARK: Nach der Prüfung des ganzen Branches
+
+extension AppModelTests {
+  /// Schalter an, aber Apple lieferte (noch) kein Token: Vordergrund fragt erneut nach dem Token.
+  func testPendingSwitchAsksForTokenAgainOnForeground() async throws {
+    let rig = pushRig(.available(try pushConfig(1)))
+    let model = makeModel(push: rig.env)
+    _ = try await addCluster(model, name: "Produktion", push: true)
+    XCTAssertEqual(rig.access.registers, 1)
+    await model.syncPush()
+    XCTAssertEqual(rig.access.registers, 2, "erneut beim System nach dem Token fragen")
+  }
+
+  /// Ohne Token zählt jeder Vordergrund als Versuch; nach drei Versuchen verworfen, mit Hinweis.
+  func testMissingTokenGivesUpAfterThreeAttempts() async throws {
+    let rig = pushRig(.available(try pushConfig(1)))
+    let model = makeModel(push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    await model.syncPush()
+    await model.syncPush()
+    XCTAssertEqual(model.pushProblem, .gaveUp)
+    XCTAssertEqual(model.pushState(of: id), .ready(.off, blocked: false), "Wahl verworfen")
+  }
+
+  /// Wiederholungen im Hintergrund bleiben still; nur das endgültige Aufgeben zeigt einen Hinweis.
+  func testBackgroundRetriesAreSilent() async throws {
+    let rig = pushRig(.available(try pushConfig(1)))
+    rig.relay.fail(.unavailable, times: 5)
+    let model = makeModel(push: rig.env)
+    await model.didReceiveAPNsToken(apnsToken)
+    _ = try await addCluster(model, name: "Produktion", push: true)
+    XCTAssertEqual(model.pushProblem, .unavailable, "selbst eingeschaltet: Hinweis sofort")
+    model.pushProblem = nil
+    model.errorMessage = nil
+    await model.syncPush()
+    XCTAssertNil(model.pushProblem, "zweiter Versuch im Hintergrund: still")
+    XCTAssertNil(model.errorMessage)
+    await model.syncPush()
+    XCTAssertEqual(model.pushProblem, .gaveUp)
+  }
+
+  /// Abmelden nach dem Entfernen scheitert (offline): später nachholen; bis dahin nur allgemeiner Text.
+  func testFailedUnsubscribeAfterRemoveIsRetried() async throws {
+    let c1 = try pushConfig(1)
+    let rig = pushRig(.available(c1))
+    let model = makeModel(push: rig.env)
+    await model.didReceiveAPNsToken(apnsToken)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    rig.relay.failDelete(.unavailable, times: 1)
+    await model.remove(id)
+    XCTAssertEqual(rig.relay.calls.last, .delete(cluster: c1.clusterID))
+    let kept = try await rig.vault.entry(clusterID: c1.clusterID)
+    XCTAssertEqual(kept?.switches, .off, "Schlüssel für die Abmeldung bleiben, Mitteilungen nur allgemein")
+    XCTAssertEqual(rig.access.removed, [c1.clusterID])
+
+    await model.syncPush()
+    XCTAssertEqual(rig.relay.calls.filter { $0 == .delete(cluster: c1.clusterID) }.count, 2, "Abmeldung nachgeholt")
+    let gone = try await rig.vault.entry(clusterID: c1.clusterID)
+    XCTAssertNil(gone)
+    await model.syncPush()
+    XCTAssertEqual(rig.relay.calls.filter { $0 == .delete(cluster: c1.clusterID) }.count, 2, "danach nichts mehr")
+  }
+
+  /// Token kommt, bevor die Sitzung steht (Start durch iOS): es geht nicht verloren.
+  func testTokenBeforeAttachIsKept() async throws {
+    let rig = pushRig(.available(try pushConfig(1)))
+    let model = makeModel(push: rig.env)
+    let delegate = PushAppDelegate()
+    delegate.application(UIApplication.shared, didRegisterForRemoteNotificationsWithDeviceToken: Data(repeating: 0xab, count: 32))
+    delegate.attach(AppSession(real: model))
+    var stored: String?
+    for _ in 0..<500 where stored == nil {
+      stored = try? await rig.vault.apnsToken()
+      if stored == nil { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+    XCTAssertEqual(stored, apnsToken)
   }
 }

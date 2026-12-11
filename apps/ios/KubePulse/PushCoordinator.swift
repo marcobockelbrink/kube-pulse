@@ -76,6 +76,8 @@ extension AppModel {
   static let pushDefaultsKey = "push.defaults"
   static let pushRecordsKey = "push.records"
   static let pushIntroKey = "push.introSeen"
+  /// Cluster-IDs, deren Abmeldung nach dem Entfernen noch aussteht (Schlüssel im Vault, Schalter aus).
+  static let pushPendingKey = "push.pendingUnsubscribe"
   /// Höchstens so viele Anmeldeversuche, dann wird die Wahl verworfen (Marco).
   static let pushMaxAttempts = 3
 
@@ -140,7 +142,7 @@ extension AppModel {
     pushRecords[id] = r
     savePushRecords()
     if s.anyOn { await push.access.registerForRemote() }
-    await applyPush(id)
+    await applyPush(id, quiet: false)
   }
 
   /// Neues (oder gleiches) APNs-Token: bei Wechsel alle angemeldeten Cluster neu anmelden,
@@ -158,14 +160,20 @@ extension AppModel {
         savePushRecords()
       }
     }
-    await syncPush()
+    await syncPush(askForToken: false)
   }
 
-  /// Offene Anmeldungen nachholen (Vordergrund, neues Token).
-  func syncPush() async {
-    guard env.push != nil else { return }
+  /// Offenes nachholen (Vordergrund, neues Token): ausstehende Abmeldungen, dann Anmeldungen.
+  /// Still bis auf das endgültige Aufgeben. `askForToken`: bei Schaltern an iOS erneut nach dem
+  /// APNs-Token fragen (nicht beim Eintreffen eines Tokens, sonst endlose Schleife).
+  func syncPush(askForToken: Bool = true) async {
+    guard let push = env.push else { return }
+    await retryPendingUnsubscribes(push)
+    if askForToken, pushRecords.values.contains(where: { ($0.wanted ?? $0.active).anyOn }) {
+      await push.access.registerForRemote()
+    }
     for id in pushRecords.keys.sorted(by: { $0.uuidString < $1.uuidString }) where pushRecords[id]?.wanted != nil {
-      await applyPush(id)
+      await applyPush(id, quiet: true)
     }
   }
 
@@ -188,7 +196,8 @@ extension AppModel {
     openClusterRequest = id
   }
 
-  /// Nach dem Entfernen: beim Relay abmelden (Fehler egal), Ablage und Mitteilungen weg.
+  /// Nach dem Entfernen: beim Relay abmelden, Ablage und Mitteilungen weg. Scheitert die
+  /// Abmeldung, bleiben nur die Schlüssel (Schalter aus → allgemeiner Text) bis zum Nachholen.
   func forgetPush(_ id: UUID) async {
     guard let push = env.push else { return }
     let r = pushRecords[id]
@@ -196,14 +205,50 @@ extension AppModel {
     pushAvailability[id] = nil
     savePushRecords()
     guard let cid = r?.clusterID else { return }
-    if let entry = try? await push.vault.entry(clusterID: cid), let device = try? await push.vault.deviceID() {
-      try? await push.relay.unsubscribe(entry.config, deviceID: device)
-    }
-    try? await push.vault.remove(clusterID: cid)
     await push.access.removeDelivered(clusterID: cid)
+    await unsubscribeOrKeep(cid, push)
   }
 
   // MARK: intern
+
+  private var pendingUnsubscribes: [String] {
+    get { env.defaults.stringArray(forKey: Self.pushPendingKey) ?? [] }
+    set { env.defaults.set(newValue, forKey: Self.pushPendingKey) }
+  }
+
+  /// Abmelden; gelingt es (oder kennt der Relay den Cluster nicht), Schlüssel löschen,
+  /// sonst Schlüssel mit Schaltern aus behalten und vormerken.
+  private func unsubscribeOrKeep(_ cid: String, _ push: PushEnvironment) async {
+    guard let entry = try? await push.vault.entry(clusterID: cid) else {
+      pendingUnsubscribes.removeAll { $0 == cid }
+      return
+    }
+    do {
+      let device = try await push.vault.deviceID()
+      do {
+        try await push.relay.unsubscribe(entry.config, deviceID: device)
+      } catch .unknownCluster {}
+      try? await push.vault.remove(clusterID: cid)
+      pendingUnsubscribes.removeAll { $0 == cid }
+    } catch {
+      var kept = entry
+      kept.switches = .off
+      try? await push.vault.put(kept)
+      if !pendingUnsubscribes.contains(cid) { pendingUnsubscribes.append(cid) }
+    }
+  }
+
+  private func retryPendingUnsubscribes(_ push: PushEnvironment) async {
+    // Cluster, die inzwischen wieder angemeldet sind, nicht abmelden.
+    let active = Set(pushRecords.values.compactMap(\.clusterID))
+    for cid in pendingUnsubscribes {
+      if active.contains(cid) {
+        pendingUnsubscribes.removeAll { $0 == cid }
+      } else {
+        await unsubscribeOrKeep(cid, push)
+      }
+    }
+  }
 
   private func ensureNotifications(_ push: PushEnvironment) async -> Bool {
     pushPermission = await push.access.status()
@@ -218,7 +263,7 @@ extension AppModel {
   }
 
   /// Ein Cluster zur Zeit; ändert sich der Wunsch währenddessen, läuft es noch einmal.
-  private func applyPush(_ id: UUID) async {
+  private func applyPush(_ id: UUID, quiet: Bool) async {
     if pushApplying.contains(id) {
       pushReapply.insert(id)
       return
@@ -227,17 +272,19 @@ extension AppModel {
     defer { pushApplying.remove(id) }
     repeat {
       pushReapply.remove(id)
-      await applyPushOnce(id)
+      await applyPushOnce(id, quiet: quiet)
     } while pushReapply.contains(id)
   }
 
-  private func applyPushOnce(_ id: UUID) async {
+  private struct NoAPNsToken: Error {}
+
+  private func applyPushOnce(_ id: UUID, quiet: Bool) async {
     guard let push = env.push, let rec = pushRecords[id], let wanted = rec.wanted, let cluster = record(id) else { return }
     do {
       let device = try await push.vault.deviceID()
       if wanted.anyOn {
-        // Ohne Token noch nichts: es kommt über `didReceiveAPNsToken`.
-        guard let token = try? await push.vault.apnsToken() else { return }
+        // Ohne Token zählt es als Versuch (still); das Token kommt über `didReceiveAPNsToken`.
+        guard let token = try? await push.vault.apnsToken() else { throw NoAPNsToken() }
         guard let cfg = try await fetchPushConfig(id) else {
           // Push beim Agenten aus oder Agent zu alt: Wunsch verwerfen, Hinweis zeigt die Seite.
           if record(id) != nil, pushRecords[id]?.wanted == wanted { pushRecords[id]?.wanted = nil }
@@ -252,6 +299,12 @@ extension AppModel {
           return
         }
         try await push.vault.put(PushEntry(name: cluster.config.name, config: cfg, switches: wanted))
+        guard record(id) != nil, pushRecords[id] != nil else {
+          // Während des Speicherns entfernt: nichts zurücklassen.
+          try? await push.relay.unsubscribe(cfg, deviceID: device)
+          try? await push.vault.remove(clusterID: cfg.clusterID)
+          return
+        }
         if let old = pushRecords[id]?.clusterID, old != cfg.clusterID { try? await push.vault.remove(clusterID: old) }
         pushRecords[id]?.clusterID = cfg.clusterID
         pushRecords[id]?.active = wanted
@@ -277,7 +330,7 @@ extension AppModel {
         pushRecords[id]?.wanted = nil
         pushRecords[id]?.attempts = 0
         pushProblem = .gaveUp
-      } else {
+      } else if !quiet, !(error is NoAPNsToken) {
         pushProblem = Self.problem(for: error)
       }
       savePushRecords()

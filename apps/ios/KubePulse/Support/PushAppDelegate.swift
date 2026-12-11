@@ -17,6 +17,8 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
 
   private weak var session: AppSession?
   private var pendingTap: [AnyHashable: Any]?
+  /// Token, das vor `attach` kam (Start durch iOS).
+  private var pendingToken: String?
 
   func application(
     _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -27,6 +29,11 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
 
   func attach(_ session: AppSession) {
     self.session = session
+    if let hex = pendingToken {
+      pendingToken = nil
+      let model = session.real
+      Task { await model.didReceiveAPNsToken(hex) }
+    }
     if let tap = pendingTap {
       pendingTap = nil
       session.openFromPush(userInfo: tap)
@@ -35,12 +42,15 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
 
   func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
     let hex = Self.hex(deviceToken)
-    guard let model = session?.real else { return }
+    guard let model = session?.real else {
+      pendingToken = hex
+      return
+    }
     Task { await model.didReceiveAPNsToken(hex) }
   }
 
   func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-    // Ohne Token bleibt die Wahl gespeichert; der nächste Start versucht es wieder.
+    // Ohne Token bleibt die Wahl gespeichert; der nächste Vordergrund fragt erneut (höchstens 3 Versuche).
   }
 
   nonisolated func userNotificationCenter(
