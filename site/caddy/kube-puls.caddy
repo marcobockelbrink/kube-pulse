@@ -5,6 +5,8 @@ kube-puls.bockelbrink.net {
 	import sicherheitskopfzeilen
 	root * /etc/caddy/kube-puls
 	encode zstd gzip
+	# No referrer to linked sites (GitHub, TestFlight, Play): fits the no-logs promise.
+	header Referrer-Policy "no-referrer"
 	header Content-Security-Policy "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 	file_server
 

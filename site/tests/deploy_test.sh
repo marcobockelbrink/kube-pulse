@@ -620,6 +620,13 @@ t_csp() {
   else echo "FAIL $name: block CSP differs from the literal in deploy_test.sh"; fail=1; fi
 }
 
+# (ref) the block sends no referrer to linked sites
+t_referrer() {
+  local name="referrer block file sends Referrer-Policy no-referrer"
+  if grep -qF 'header Referrer-Policy "no-referrer"' "$site/caddy/kube-puls.caddy"; then ok "$name"
+  else echo "FAIL $name"; fail=1; fi
+}
+
 # (v) an env file with a syntax error fails closed
 t_v() {
   local name="v env file with a syntax error is refused"
@@ -671,5 +678,5 @@ t_w() {
 t_a; t_b; t_c; t_c2; t_d; t_e; t_f; t_f2; t_g; t_h; t_h2; t_i; t_j
 t_k; t_k2; t_l; t_l2; t_m; t_n; t_n2; t_o; t_p; t_q; t_r
 t_s; t_t; t_u; t_h3; t_h4; t_i2
-t_csp; t_v; t_v2; t_w
+t_csp; t_referrer; t_v; t_v2; t_w
 exit "$fail"
