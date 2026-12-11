@@ -1,0 +1,14 @@
+# Example of the shared snippet `sicherheitskopfzeilen` that
+# site/caddy/kube-puls.caddy imports. The real snippet lives in the shared
+# Caddyfile on the server (not in this repo); this copy mirrors the headers the
+# site sends (as of 2026-12-11), so the site block can be reviewed and validated on its own.
+# Nothing here is secret: every visitor sees these headers on each response.
+(sicherheitskopfzeilen) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		-Server
+	}
+}
