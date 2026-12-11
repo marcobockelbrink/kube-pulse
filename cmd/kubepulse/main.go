@@ -5,7 +5,7 @@
 //	kubepulse get    --addr HOST:9090 [--server-ca FILE] [--server-name NAME]
 //	kubepulse watch  --addr HOST:9090 [--server-ca FILE] [--server-name NAME]
 //	kubepulse events --addr HOST:9090 [--since RFC3339|DURATION] [--server-ca FILE] [--server-name NAME]
-//	kubepulse setup-link --name N --addr H:9090 --enroll-addr H:9443 --issuer URL --server-ca FILE [--client-id ID] [--qr]
+//	kubepulse setup-link --name N --addr H:9090 --enroll-addr H:9443 --issuer URL --server-ca FILE [--client-id ID] [--embed-ca] [--qr]
 //
 // Credentials are kept in ~/.config/kubepulse (0700/0600). Developer tool:
 // on phones the device key lives in the Secure Enclave / Android Keystore.
