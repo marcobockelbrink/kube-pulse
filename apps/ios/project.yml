@@ -38,6 +38,7 @@ targets:
         CFBundleLocalizations: [en, de]
         NSFaceIDUsageDescription: Kube Puls uses Face ID to lock the cluster overview.
         NSLocalNetworkUsageDescription: Kube Puls connects to cluster agents on your local network.
+        NSCameraUsageDescription: Kube Puls uses the camera only to scan the QR code of a setup link.
         # Nur Standard-TLS und Apples Krypto (Exportkontrolle: ausgenommen).
         ITSAppUsesNonExemptEncryption: false
         # Volle Keychain-Zugriffsgruppe (mit Team-Präfix) zur Laufzeit; nie die

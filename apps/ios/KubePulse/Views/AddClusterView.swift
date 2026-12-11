@@ -13,6 +13,10 @@ struct AddClusterView: View {
   @Environment(\.dismiss) private var dismiss
   /// Push beim Hinzufügen (vorbelegt aus der Voreinstellung).
   @State private var pushOn: Bool?
+  @State private var scanning = false
+  @State private var scan: QRScanAvailability = .unsupported
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.isDemo) private var isDemo
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -273,6 +277,7 @@ struct AddClusterView: View {
         .font(.subheadline)
         .foregroundStyle(Theme.text)
       }
+      scanButton
       PasteButton(payloadType: String.self) { strings in
         guard let link = strings.first else { return }
         Task { @MainActor in model.add(link: link) }
@@ -282,6 +287,45 @@ struct AddClusterView: View {
       Text("add.manualLater")
         .font(.footnote)
         .foregroundStyle(Theme.secondary)
+    }
+    // Erlaubnis kann sich in den Einstellungen ändern: bei jeder Rückkehr neu prüfen.
+    .onChange(of: phase, initial: true) { _, p in
+      if p == .active { scan = QRScannerView.availability }
+    }
+    .sheet(isPresented: $scanning, onDismiss: { scan = QRScannerView.availability }) {
+      QRScannerSheet { code in model.add(link: code) }
+    }
+  }
+
+  /// Knopf „QR-Code scannen“ (wie Android); abgelehnt: Hinweis mit Weg in die Einstellungen.
+  @ViewBuilder private var scanButton: some View {
+    if !isDemo {
+      switch scan {
+      case .ready:
+        Button {
+          scanning = true
+        } label: {
+          Label("add.scanQR", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
+        .controlSize(.large)
+      case .denied:
+        VStack(alignment: .leading, spacing: 8) {
+          Label("add.scanDenied", systemImage: "camera.badge.ellipsis")
+            .font(.footnote)
+            .foregroundStyle(Theme.text)
+          Button("add.openSettings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+          }
+          .font(.footnote.weight(.semibold))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      case .unsupported:
+        EmptyView()
+      }
     }
   }
 }

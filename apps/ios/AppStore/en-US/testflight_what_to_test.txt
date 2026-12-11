@@ -1,5 +1,5 @@
 Please test:
-1. Add a cluster via QR code and sign in – do you see progress right after entering your password?
+1. Add a cluster via QR code (new: "Scan QR code" right in the app) and sign in – do you see progress right after entering your password?
 2. Traffic light: green, yellow (crashing pod), red (node down), grey (no network).
 3. History: changes also appear when the app was closed.
 4. Pull down in overview and detail: a grey cluster reconnects immediately.

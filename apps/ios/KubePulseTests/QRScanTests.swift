@@ -20,3 +20,23 @@ final class QRScanTests: XCTestCase {
     XCTAssertNil(QRScan.link(from: []))
   }
 }
+
+extension QRScanTests {
+  func testScannerStringsExistInBothLanguages() throws {
+    for key in ["add.scanQR", "add.scanHint", "add.scanDenied", "add.openSettings"] {
+      for lang in ["de", "en"] {
+        XCTAssertNotEqual(L10n.string(key, language: lang), key, "\(key) fehlt (\(lang))")
+      }
+    }
+    // Ohne Erklärtext beendet iOS die App beim Kamera-Zugriff.
+    XCTAssertNotNil(Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription"))
+    var url = URL(fileURLWithPath: #filePath)
+    url.deleteLastPathComponent()
+    url.deleteLastPathComponent()
+    let catalog = try JSONSerialization.jsonObject(
+      with: Data(contentsOf: url.appendingPathComponent("KubePulse/InfoPlist.xcstrings"))) as? [String: Any]
+    let entry = (catalog?["strings"] as? [String: Any])?["NSCameraUsageDescription"] as? [String: Any]
+    let langs = (entry?["localizations"] as? [String: Any])?.keys.sorted()
+    XCTAssertEqual(langs, ["de", "en"])
+  }
+}

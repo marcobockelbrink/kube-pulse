@@ -114,7 +114,11 @@ kubepulse setup-link --name prod --addr pulse.example.org:9090 \
 Der Link `kubepulse://add?…` enthält Name, Puls-Adresse, Enroll-Adresse,
 Issuer, Client-ID und die öffentliche Server-CA – **keine Geheimnisse**.
 `--qr` gibt ihn zusätzlich als QR-Code im Terminal aus. Auf dem iPhone: Link
-öffnen, QR-Code mit der Kamera-App scannen oder den Link in der App einfügen.
+öffnen, QR-Code in der App scannen („QR-Code scannen“, Apples Scanner aus VisionKit;
+iOS fragt beim ersten Mal nach der Kamera, abgelehnt → Hinweis mit Weg in die Einstellungen;
+Geräte ohne Scanner und der Simulator zeigen den Knopf nicht), mit der Kamera-App scannen
+oder den Link in der App einfügen. Ein gescannter Code läuft durch dieselbe Prüfung wie ein
+eingefügter Link; die App bekommt nur den Text des Codes, keine Kamerabilder.
 
 Die App prüft den Link streng (höchstens 4096 Bytes, dieselben Regeln und
 Testfälle wie die CLI) und zeigt dann eine **Bestätigung** mit allen Werten und
@@ -481,7 +485,10 @@ kubepulse setup-link --name prod --addr pulse.example.org:9090 \
 The link `kubepulse://add?…` carries name, pulse address, enrollment address,
 issuer, client ID and the public server CA – **no secrets**. `--qr` also prints
 it as a QR code in the terminal. On the iPhone: open the link, scan the QR code
-with the Camera app, or paste the link into the app.
+in the app ("Scan QR code", Apple's VisionKit scanner; iOS asks for the camera once, a
+denial shows a hint with a way to Settings; devices without a scanner and the simulator hide
+the button), scan it with the Camera app, or paste the link. A scanned code goes through the
+same checks as a pasted link; the app only gets the code's text, no camera images.
 
 The app validates the link strictly (at most 4096 bytes, same rules and test
 cases as the CLI) and then shows a **confirmation** with all values and the
