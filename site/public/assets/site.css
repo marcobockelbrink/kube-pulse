@@ -584,3 +584,44 @@ code {
     transition: background-color 0.15s ease;
   }
 }
+
+/* ---- QR codes: only on wider screens (on a phone, tap the link) ---- */
+
+.qr {
+  display: none;
+  margin: 1.25rem 0 0;
+}
+
+.qr img {
+  display: block;
+  width: 128px;
+  height: 128px;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.qr figcaption {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.qr-hero figcaption {
+  color: rgb(255 255 255 / 0.85);
+}
+
+.qr-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2rem;
+}
+
+.qr-hero {
+  max-width: 13rem;
+}
+
+@media (min-width: 760px) and (hover: hover) and (pointer: fine) {
+  .qr {
+    display: block;
+  }
+}
