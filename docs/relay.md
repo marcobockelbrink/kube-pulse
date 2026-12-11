@@ -206,6 +206,11 @@ oder ein `:ro`-Volume) – nie ins Image, ins Repo oder in eine Umgebungsvariabl
 nicht im Datenverzeichnis und gehört nicht in dessen Sicherung; bei Verlust in Apple
 Developer widerrufen und neu erzeugen.
 
+> **Achtung:** Den Relay-Port nie direkt ins Internet stellen. Der Relay spricht nur HTTP
+> ohne TLS und gehört hinter einen Reverse-Proxy, der TLS beendet. `--trusted-proxies` nur auf
+> die Adresse dieses Proxys setzen: Wer dort als vertrauenswürdig gilt, kann die
+> Absender-Adresse für die Rate-Grenzen vorgeben.
+
 Beispiele mit Platzhaltern: [`deploy/relay/compose.example.yaml`](../deploy/relay/compose.example.yaml),
 [`deploy/relay/Caddyfile.example`](../deploy/relay/Caddyfile.example). TLS übernimmt der
 Reverse-Proxy; der Relay selbst spricht nur HTTP im internen Netz. Der Relay muss unter dem
@@ -427,6 +432,11 @@ new one.
 the image, the repository or an environment variable. It is not part of the data directory
 and does not belong in its backup; if it leaks, revoke it in Apple Developer and create a new
 one.
+
+> **Warning:** Never expose the relay port to the internet directly. The relay speaks plain
+> HTTP without TLS and belongs behind a reverse proxy that terminates TLS. Set
+> `--trusted-proxies` only to that proxy's address: whoever is trusted there can dictate the
+> client address used for rate limits.
 
 Examples with placeholders: [`deploy/relay/compose.example.yaml`](../deploy/relay/compose.example.yaml),
 [`deploy/relay/Caddyfile.example`](../deploy/relay/Caddyfile.example). The reverse proxy
