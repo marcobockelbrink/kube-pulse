@@ -62,6 +62,9 @@ jobs:
       - name: secret-scan tests
         run: bash scripts/tests/secret_scan_test.sh
 
+      - name: retry script tests
+        run: bash scripts/tests/retry_test.sh
+
       - name: secret scan (history)
         run: scripts/secret-scan.sh
 
