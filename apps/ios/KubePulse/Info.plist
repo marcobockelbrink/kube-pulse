@@ -50,6 +50,8 @@
 	<string>$(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared</string>
 	<key>KPPushEnabled</key>
 	<string>$(KP_PUSH_ENABLED)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Kube Puls uses the camera only to scan the QR code of a setup link.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Kube Puls uses Face ID to lock the cluster overview.</string>
 	<key>NSLocalNetworkUsageDescription</key>

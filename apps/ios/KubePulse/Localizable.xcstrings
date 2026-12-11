@@ -273,6 +273,23 @@
         }
       }
     },
+    "add.openSettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        }
+      }
+    },
     "add.push.defaultsNote": {
       "extractionState": "manual",
       "localizations": {
@@ -354,6 +371,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "Registers this iPhone at"
+          }
+        }
+      }
+    },
+    "add.scanCancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "add.scanDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kube Puls darf die Kamera nicht nutzen. Erlaube sie in den Einstellungen (ist sie dort gesperrt, unter Bildschirmzeit) oder füge den Link stattdessen ein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kube Puls may not use the camera. Allow it in Settings (if it is locked there, under Screen Time) or paste the link instead."
+          }
+        }
+      }
+    },
+    "add.scanHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Halte die Kamera auf den QR-Code des Einrichtungs-Links."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Point the camera at the setup link’s QR code."
+          }
+        }
+      }
+    },
+    "add.scanQR": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR-Code scannen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan QR code"
           }
         }
       }
