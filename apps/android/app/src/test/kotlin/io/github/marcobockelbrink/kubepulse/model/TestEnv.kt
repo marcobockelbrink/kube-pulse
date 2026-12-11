@@ -306,6 +306,8 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     var pushConfigCalls = 0
     var logins = 0
     var enrolls = 0
+    /** `idToken` je Registrierung, in Reihenfolge. */
+    val enrolledIdTokens = mutableListOf<String?>()
     var sourceOpens = 0
 
     val clock: Clock = object : Clock() {
@@ -334,7 +336,7 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
         keys = keys,
         oidc = oidc,
         login = { config, key -> logins++; login(config, key) },
-        enroller = { config, _, key -> enrolls++; enroll(config, key) },
+        enroller = { config, _, idToken, key -> enrolls++; enrolledIdTokens += idToken; enroll(config, key) },
         pulseSources = { _: ClusterConfig, _: ClientIdentity ->
             object : PulseSource {
                 override suspend fun open(token: String): Flow<PulseSnapshot> {

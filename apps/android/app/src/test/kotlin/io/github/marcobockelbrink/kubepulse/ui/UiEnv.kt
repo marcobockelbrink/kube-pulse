@@ -52,7 +52,7 @@ class UiEnv(val sealer: Sealer = SoftSealer(), push: PushServices? = null) {
         keys = keys,
         oidc = OidcClient(OkHttpClient()),
         login = { _, _ -> throw LoginCancelled() },
-        enroller = { _, _, _ -> throw IllegalStateException("no agent in ui tests") },
+        enroller = { _, _, _, _ -> throw IllegalStateException("no agent in ui tests") },
         pulseSources = null,
         timeSource = TimeSource.Monotonic,
         clock = Clock.systemUTC(),

@@ -43,7 +43,7 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
         keys = DeviceKeys(),
         oidc = oidc,
         login = login,
-        enroller = { config, token, key -> enroller.enroll(config, token, key) },
+        enroller = { config, token, idToken, key -> enroller.enroll(config, token, idToken, key) },
         pulseSources = { config, identity ->
             GrpcPulseSource { AgentChannel.open(config.addr, config.serverCaDer, identity) }
         },

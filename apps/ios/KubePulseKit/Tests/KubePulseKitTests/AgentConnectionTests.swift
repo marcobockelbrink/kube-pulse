@@ -165,12 +165,28 @@ struct AgentConnectionTests {
       config: testConfig(addr: "127.0.0.1:1", enrollAddr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
       identity: nil)
 
-    let res = try await conn.enroll(csr: try CSR.make(key: key), accessToken: "fresh-1")
+    let res = try await conn.enroll(csr: try CSR.make(key: key), accessToken: "fresh-1", idToken: nil)
     #expect(res.chainDER.count == 2)
     #expect(res.notAfter == Date(timeIntervalSince1970: 1_900_000_000))
     let leaf = try Certificate(derEncoded: Array(res.chainDER[0]))
     #expect(leaf.publicKey == (try Certificate.PrivateKey(key).publicKey))
     #expect(agent.authorizations.with { $0 } == ["Bearer fresh-1"])
+  }
+
+  /// Zitadel-Access-Tokens (RFC 9068) tragen kein `auth_time`; die Frische der
+  /// Anmeldung belegt das ID-Token derselben Anmeldung, das mitgeht.
+  @Test func enrollSendsIDTokenOfTheLogin() async throws {
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      requireClientCert: false)
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testConfig(addr: "127.0.0.1:1", enrollAddr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      identity: nil)
+
+    _ = try await conn.enroll(
+      csr: try CSR.make(key: try ephemeralSoftwareKey()), accessToken: "fresh-1", idToken: "id-of-login-1")
+    #expect(agent.enrollIDTokens.with { $0 } == ["id-of-login-1"])
   }
 
   @Test func enrollRejectsForeignCA() async throws {
@@ -184,7 +200,7 @@ struct AgentConnectionTests {
       identity: nil)
 
     await #expect(throws: (any Error).self) {
-      _ = try await conn.enroll(csr: try CSR.make(key: try ephemeralSoftwareKey()), accessToken: "fresh-1")
+      _ = try await conn.enroll(csr: try CSR.make(key: try ephemeralSoftwareKey()), accessToken: "fresh-1", idToken: nil)
     }
     #expect(agent.authorizations.with { $0 }.isEmpty)
   }

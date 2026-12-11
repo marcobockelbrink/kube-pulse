@@ -180,7 +180,7 @@ private struct DemoKeys: DeviceKeyProvider {
 }
 
 private struct DemoEnroller: DeviceEnroller {
-  func enroll(csr: Data, accessToken: String) async throws -> (chainDER: [Data], notAfter: Date) {
+  func enroll(csr: Data, accessToken: String, idToken: String?) async throws -> (chainDER: [Data], notAfter: Date) {
     throw URLError(.notConnectedToInternet)
   }
 }

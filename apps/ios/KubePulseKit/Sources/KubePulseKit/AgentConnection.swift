@@ -139,11 +139,14 @@ public struct AgentConnection: PulseSource, EventHistorySource, DeviceEnroller, 
   }
 
   /// Meldet das Gerät an (eigener TLS-Port `enrollAddr`, ohne Client-Zertifikat).
-  public func enroll(csr: Data, accessToken: String) async throws -> (chainDER: [Data], notAfter: Date) {
+  /// `idToken` (derselben Anmeldung) belegt dem Agenten die Frische der
+  /// Anmeldung, wenn das Access-Token kein `auth_time` trägt (RFC 9068, Zitadel).
+  public func enroll(csr: Data, accessToken: String, idToken: String?) async throws -> (chainDER: [Data], notAfter: Date) {
     let transport = try Self.makeTransport(
       endpoint: try AgentEndpoint(config.enrollAddr), serverCA: config.serverCADER, identity: nil)
     var request = Kubepulse_V1_EnrollDeviceRequest()
     request.csrDer = csr
+    if let idToken { request.idToken = idToken }
     var options = CallOptions.defaults
     options.waitForReady = false
     options.timeout = Self.enrollTimeout

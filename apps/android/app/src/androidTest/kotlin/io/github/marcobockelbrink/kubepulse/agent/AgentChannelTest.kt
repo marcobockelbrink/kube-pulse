@@ -106,7 +106,7 @@ class AgentChannelTest {
             id = UUID.randomUUID(), name = "lab", addr = "localhost:1", enrollAddr = "localhost:$port",
             issuer = URI(issuer), clientId = "kube-pulse", serverCaDer = pki.serverCa.certificate.encoded,
         )
-        val chain = Enroller().enroll(cfg, "tok-enroll", key)
+        val chain = Enroller().enroll(cfg, "tok-enroll", null, key)
         assertArrayEquals(leaf.certificate.encoded, chain.chainDer[0])
         val (md, _) = seen.single()
         assertEquals(listOf("Bearer tok-enroll"), header(md, "authorization"))

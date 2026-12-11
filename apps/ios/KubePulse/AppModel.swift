@@ -526,7 +526,7 @@ final class AppModel: ObservableObject {
     guard !loadFailed else { throw ClusterListUnavailable() }
     busy = .registering
     addProgress = .registering
-    let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
+    let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken, idToken: t.idToken)
     let record = ClusterRecord(
       config: config, enrolledAt: env.now(), deviceNotAfter: notAfter, signedInAs: IDTokenName.parse(t.idToken))
     var replaced: Tokens?
@@ -647,7 +647,7 @@ final class AppModel: ObservableObject {
       busy = .registering
       renewProgress = RenewProgress(id: id, step: .registering)
       await stopWatcher(id)
-      let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken)
+      let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken, idToken: t.idToken)
       try await DebugTiming.measure("save") {
         let old = try await tokens.store(t, issuer: config.issuer)
         fresh = nil
