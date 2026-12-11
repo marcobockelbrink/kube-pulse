@@ -1,3 +1,4 @@
+import AVFoundation
 import KubePulseKit
 import SwiftUI
 
@@ -14,6 +15,8 @@ struct AddClusterView: View {
   /// Push beim Hinzufügen (vorbelegt aus der Voreinstellung).
   @State private var pushOn: Bool?
   @State private var scanning = false
+  /// Gescannter Code; verarbeitet erst, wenn das Scanner-Blatt zu ist.
+  @State private var scanned: String?
   @State private var scan: QRScanAvailability = .unsupported
   @Environment(\.scenePhase) private var phase
   @Environment(\.isDemo) private var isDemo
@@ -292,9 +295,24 @@ struct AddClusterView: View {
     .onChange(of: phase, initial: true) { _, p in
       if p == .active { scan = QRScannerView.availability }
     }
-    .sheet(isPresented: $scanning, onDismiss: { scan = QRScannerView.availability }) {
-      QRScannerSheet { code in model.add(link: code) }
+    .sheet(isPresented: $scanning, onDismiss: {
+      scan = QRScannerView.availability
+      if let code = scanned {
+        scanned = nil
+        model.add(link: code)
+      }
+    }) {
+      QRScannerSheet { code in scanned = code }
     }
+  }
+
+  /// Kamera-Erlaubnis vorher selbst einholen; abgelehnt → Hinweis statt leerem Scanner.
+  private func openScanner() async {
+    if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+      _ = await AVCaptureDevice.requestAccess(for: .video)
+    }
+    scan = QRScannerView.availability
+    if scan == .ready { scanning = true }
   }
 
   /// Knopf „QR-Code scannen“ (wie Android); abgelehnt: Hinweis mit Weg in die Einstellungen.
@@ -303,7 +321,7 @@ struct AddClusterView: View {
       switch scan {
       case .ready:
         Button {
-          scanning = true
+          Task { await openScanner() }
         } label: {
           Label("add.scanQR", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
         }

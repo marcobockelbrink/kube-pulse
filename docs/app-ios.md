@@ -350,6 +350,13 @@ So entsteht er:
 7. Cluster entfernen → keine Mitteilungen mehr, alte verschwinden.
 8. App löschen und neu installieren → keine Mitteilungen, Schalter aus.
 
+### Prüfliste TestFlight (QR-Scanner)
+
+1. Frische Installation, „QR-Code scannen“ → iOS fragt nach der Kamera; erlauben → Scanner startet.
+2. Einrichtungs-QR scannen → Bestätigung mit allen Werten.
+3. Fremden QR-Code (z. B. Webseite) scannen → Meldung „ungültiger Link“.
+4. Kamera ablehnen → Hinweis mit „Einstellungen öffnen“; dort erlauben, zurück → Knopf da.
+
 ## Feedback
 
 Einstellungen → „Feedback senden“: Text (Pflicht, höchstens 4000 Zeichen), E-Mail für

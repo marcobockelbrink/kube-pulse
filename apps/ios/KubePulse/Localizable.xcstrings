@@ -398,13 +398,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls darf die Kamera nicht nutzen. Erlaube sie in den Einstellungen oder füge den Link stattdessen ein."
+            "value": "Kube Puls darf die Kamera nicht nutzen. Erlaube sie in den Einstellungen (ist sie dort gesperrt, unter Bildschirmzeit) oder füge den Link stattdessen ein."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls may not use the camera. Allow it in Settings or paste the link instead."
+            "value": "Kube Puls may not use the camera. Allow it in Settings (if it is locked there, under Screen Time) or paste the link instead."
           }
         }
       }

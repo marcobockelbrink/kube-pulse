@@ -2,18 +2,19 @@ import AVFoundation
 import SwiftUI
 import VisionKit
 
-/// Blatt mit Apples QR-Scanner. Der erste passende Code schließt das Blatt und
-/// geht genau einmal an `onCode`; geprüft wird er wie ein eingefügter Link.
+/// Blatt mit Apples QR-Scanner. Der erste passende Code geht genau einmal an `onCode`
+/// und schließt das Blatt; verarbeiten soll ihn der Aufrufer erst nach dem Schließen
+/// (sonst kann eine Fehlermeldung nicht erscheinen, solange das Blatt noch offen ist).
 struct QRScannerSheet: View {
   let onCode: (String) -> Void
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     NavigationStack {
-      QRScannerView { code in
-        dismiss()
+      QRScannerView(onCode: { code in
         onCode(code)
-      }
+        dismiss()
+      }, onFailure: { dismiss() })
       .ignoresSafeArea()
       .overlay(alignment: .bottom) {
         Text("add.scanHint")
@@ -37,6 +38,8 @@ struct QRScannerSheet: View {
 /// `DataScannerViewController` nur für QR-Codes.
 struct QRScannerView: UIViewControllerRepresentable {
   let onCode: (String) -> Void
+  /// Scannen ließ sich nicht starten (Kamera weg, Erlaubnis entzogen): Blatt schließen.
+  let onFailure: () -> Void
 
   /// Verfügbarkeit für den Knopf (Gerät, Kamera-Erlaubnis).
   @MainActor static var availability: QRScanAvailability {
@@ -54,11 +57,18 @@ struct QRScannerView: UIViewControllerRepresentable {
       qualityLevel: .balanced, recognizesMultipleItems: true,
       isHighFrameRateTrackingEnabled: false, isHighlightingEnabled: true)
     vc.delegate = context.coordinator
-    try? vc.startScanning()
     return vc
   }
 
-  func updateUIViewController(_ vc: DataScannerViewController, context: Context) {}
+  /// Erst starten, wenn die Ansicht steht (in `make…` ist sie noch nicht im Fenster).
+  func updateUIViewController(_ vc: DataScannerViewController, context: Context) {
+    guard !vc.isScanning, !context.coordinator.started else { return }
+    context.coordinator.started = true
+    let fail = onFailure
+    Task { @MainActor in
+      do { try vc.startScanning() } catch { fail() }
+    }
+  }
 
   static func dismantleUIViewController(_ vc: DataScannerViewController, coordinator: Coordinator) {
     vc.stopScanning()
@@ -67,6 +77,7 @@ struct QRScannerView: UIViewControllerRepresentable {
   @MainActor final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     private let onCode: (String) -> Void
     private var done = false
+    var started = false
 
     init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
 
