@@ -11,6 +11,8 @@ import SwiftUI
 struct AddClusterView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
+  /// Push beim Hinzufügen (vorbelegt aus der Voreinstellung).
+  @State private var pushOn: Bool?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -31,6 +33,7 @@ struct AddClusterView: View {
             values(p)
             steps
             secureEnclaveNote
+            if model.env.push != nil { pushChoice }
           } else {
             howTo
           }
@@ -39,7 +42,8 @@ struct AddClusterView: View {
       .scrollBounceBehavior(.basedOnSize)
       if let p = model.pendingAdd {
         Button {
-          Task { await model.confirmAdd(p.id) }
+          let push = model.env.push != nil && (pushOn ?? model.pushDefaults.anyOn)
+          Task { await model.confirmAdd(p.id, push: push) }
         } label: {
           HStack(spacing: 8) {
             if model.busy != nil {
@@ -281,3 +285,19 @@ struct AddClusterView: View {
     }
   }
 }
+
+extension AddClusterView {
+  /// Schalter „Benachrichtigen, wenn der Cluster rot wird“ mit Erklärung (wie Android).
+  fileprivate var pushChoice: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Toggle(isOn: Binding(get: { pushOn ?? model.pushDefaults.anyOn }, set: { pushOn = $0 })) {
+        Text("add.push.switch").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+      }
+      Text("add.push.defaultsNote").font(.footnote).foregroundStyle(Theme.secondary)
+      Text("add.push.footer").font(.footnote).foregroundStyle(Theme.secondary)
+    }
+    .padding(16)
+    .background(Theme.control, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+  }
+}
+

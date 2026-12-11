@@ -273,6 +273,57 @@
         }
       }
     },
+    "add.push.defaultsNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Es gilt deine Voreinstellung für neue Cluster (Einstellungen → Benachrichtigungen), ist sie ganz aus, nur „Rot“; ändern kannst du das jederzeit auf der Cluster-Seite."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your default for new clusters applies (Settings → Notifications), or only “Red” if it is all off; you can change it any time on the cluster’s page."
+          }
+        }
+      }
+    },
+    "add.push.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur wenn der Schalter an ist, meldet die App dieses Gerät nach der Anmeldung bei Apple und beim Push-Server an. Ändern kannst du das später auf der Cluster-Seite."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only with this switch on does the app register this device with Apple and the push server after sign-in. You can change it later on the cluster’s page."
+          }
+        }
+      }
+    },
+    "add.push.switch": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benachrichtigen, wenn der Cluster rot wird"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notify me when the cluster turns red"
+          }
+        }
+      }
+    },
     "add.registering": {
       "extractionState": "manual",
       "localizations": {
@@ -3089,6 +3140,91 @@
         }
       }
     },
+    "problem.notificationsOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitteilungen sind nicht erlaubt. Du kannst sie für Kube Puls in den iOS-Einstellungen erlauben."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications are not allowed. You can allow them for Kube Puls in iOS Settings."
+          }
+        }
+      }
+    },
+    "problem.pushGaveUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benachrichtigungen ließen sich nach mehreren Versuchen nicht einrichten. Schalte sie auf der Cluster-Seite erneut ein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications could not be set up after several tries. Switch them on again on the cluster’s page."
+          }
+        }
+      }
+    },
+    "problem.pushRejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Push-Dienst hat die Anmeldung für diesen Cluster abgelehnt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The push service rejected the sign-up for this cluster."
+          }
+        }
+      }
+    },
+    "problem.pushTooManyDevices": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für diesen Cluster sind schon zu viele Geräte für Benachrichtigungen angemeldet."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many devices are already signed up for notifications from this cluster."
+          }
+        }
+      }
+    },
+    "problem.pushUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Push-Dienst ist gerade nicht erreichbar. Die App versucht es beim nächsten Öffnen erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The push service is not reachable right now. The app tries again the next time you open it."
+          }
+        }
+      }
+    },
     "progress.addTitle": {
       "extractionState": "manual",
       "localizations": {
@@ -3340,6 +3476,329 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@, pending"
+          }
+        }
+      }
+    },
+    "push.agentTooOldHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für Benachrichtigungen muss der Agent dieses Clusters aktualisiert werden (ab Version 0.5)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For notifications, this cluster’s agent needs an update (version 0.5 or newer)."
+          }
+        }
+      }
+    },
+    "push.blocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitteilungen für Kube Puls sind in den iOS-Einstellungen ausgeschaltet."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications for Kube Puls are switched off in iOS Settings."
+          }
+        }
+      }
+    },
+    "push.defaultsFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gilt für Cluster, die du ab jetzt hinzufügst. Bestehende Cluster änderst du auf ihrer eigenen Seite."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to clusters you add from now on. Change existing clusters on their own page."
+          }
+        }
+      }
+    },
+    "push.details": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details mitsenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include details"
+          }
+        }
+      }
+    },
+    "push.disabledHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push ist beim Agenten dieses Clusters ausgeschaltet. Zum Einschalten im Helm-Chart push.enabled=true und push.secretName setzen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push is switched off at this cluster’s agent. To switch it on, set push.enabled=true and push.secretName in the Helm chart."
+          }
+        }
+      }
+    },
+    "push.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Benachrichtigungs-Einstellungen ließen sich nicht laden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The notification settings could not be loaded."
+          }
+        }
+      }
+    },
+    "push.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details (Anzahl und Namen betroffener Nodes und Pods) kommen verschlüsselt; nur dein iPhone kann sie lesen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details (number and names of affected nodes and pods) travel encrypted; only your iPhone can read them."
+          }
+        }
+      }
+    },
+    "push.generic": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Cluster hat seinen Status geändert"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A cluster changed its status"
+          }
+        }
+      }
+    },
+    "push.green": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wieder grün"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Green again"
+          }
+        }
+      }
+    },
+    "push.intro.later": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Später"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        }
+      }
+    },
+    "push.intro.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kube Puls kann dich benachrichtigen, wenn ein Cluster rot, gelb oder wieder grün wird. Du schaltest das je Cluster auf seiner Seite ein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kube Puls can notify you when a cluster turns red, yellow or green again. You switch it on per cluster on its page."
+          }
+        }
+      }
+    },
+    "push.intro.setUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einrichten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up"
+          }
+        }
+      }
+    },
+    "push.intro.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benachrichtigungen einrichten?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up notifications?"
+          }
+        }
+      }
+    },
+    "push.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benachrichtigungen werden geprüft …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking notifications …"
+          }
+        }
+      }
+    },
+    "push.openSettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        }
+      }
+    },
+    "push.red": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rot"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Red"
+          }
+        }
+      }
+    },
+    "push.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut versuchen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        }
+      }
+    },
+    "push.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benachrichtigungen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications"
+          }
+        }
+      }
+    },
+    "push.yellow": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gelb"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yellow"
           }
         }
       }
@@ -3711,6 +4170,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Privacy"
+          }
+        }
+      }
+    },
+    "settings.push.defaults": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voreinstellung für neue Cluster"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default for new clusters"
           }
         }
       }

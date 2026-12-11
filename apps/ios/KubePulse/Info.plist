@@ -48,6 +48,8 @@
 	<false/>
 	<key>KPKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared</string>
+	<key>KPPushEnabled</key>
+	<string>$(KP_PUSH_ENABLED)</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Kube Puls uses Face ID to lock the cluster overview.</string>
 	<key>NSLocalNetworkUsageDescription</key>

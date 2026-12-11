@@ -4,6 +4,7 @@ import KubePulseKit
 import LocalAuthentication
 import Security
 import UIKit
+import UserNotifications
 
 /// Fehler beim Zusammenbau der App; die App zeigt dann nur eine Fehlerseite
 /// (fail closed, keine Keychain-Zugriffe mit falscher Gruppe).
@@ -59,7 +60,50 @@ extension AppEnvironment {
       now: { Date() },
       wipeSecrets: { try KeychainWipe.wipe(accessGroup: group) },
       eventLog: EventLog(store: eventStore),
-      eventSource: { AgentConnection(config: $0, device: $1) })
+      eventSource: { AgentConnection(config: $0, device: $1) },
+      push: PushBuild.isEnabled(Bundle.main.infoDictionary)
+        ? PushEnvironment(
+          vault: PushVault(store: SecureStore(accessGroup: group)),
+          relay: RelayClient(),
+          access: SystemNotifications(),
+          configSource: { AgentConnection(config: $0, device: $1) })
+        : nil)
+  }
+}
+
+/// Push nur in Builds mit `KPPushEnabled = YES` (Release mit `aps-environment`);
+/// Debug-Builds zeigen weder Schalter noch Hinweis.
+enum PushBuild {
+  static let infoKey = "KPPushEnabled"
+  static func isEnabled(_ info: [String: Any]?) -> Bool { (info?[infoKey] as? String) == "YES" }
+}
+
+// MARK: Mitteilungen
+
+/// Mitteilungen über `UNUserNotificationCenter`; das APNs-Token kommt über `PushAppDelegate`.
+struct SystemNotifications: NotificationAccess {
+  func status() async -> NotificationPermission {
+    switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+    case .authorized, .provisional, .ephemeral: .allowed
+    case .denied: .denied
+    default: .notAsked
+    }
+  }
+
+  func request() async -> Bool {
+    (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+  }
+
+  func registerForRemote() async {
+    await MainActor.run { UIApplication.shared.registerForRemoteNotifications() }
+  }
+
+  func removeDelivered(clusterID: String) async {
+    let center = UNUserNotificationCenter.current()
+    let ids = await center.deliveredNotifications()
+      .filter { $0.request.content.userInfo["cid"] as? String == clusterID }
+      .map(\.request.identifier)
+    center.removeDeliveredNotifications(withIdentifiers: ids)
   }
 }
 

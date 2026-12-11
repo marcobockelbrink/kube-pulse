@@ -4,4 +4,5 @@ Please test:
 3. History: changes also appear when the app was closed.
 4. Pull down in overview and detail: a grey cluster reconnects immediately.
 5. Face ID: asked again only after 5 minutes or more in the background.
+6. Notifications (new): turn them on when adding or in the cluster's settings – do you get "<name> is red", also with the app open? Does tapping open the cluster? (The agent needs push enabled.)
 Requires the kube-pulse agent in your cluster and a setup link from its operator.

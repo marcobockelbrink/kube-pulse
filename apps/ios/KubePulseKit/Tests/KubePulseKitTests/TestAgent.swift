@@ -152,7 +152,8 @@ final class TestAgent: Sendable {
     serverCert: (certDER: Data, keyPEM: String), serverCA: TestCA, enrollCA: TestCA,
     requireClientCert: Bool = true, host: TestHost = .ipv4, port: Int = 0, watch: WatchScript = .sendThenHold([]),
     events: Kubepulse_V1_ListEventsResponse = .init(),
-    enrollReject: RPCError? = nil
+    enrollReject: RPCError? = nil,
+    pushConfig: Result<Kubepulse_V1_PushConfig, RPCError> = .failure(RPCError(code: .unimplemented, message: "unimplemented"))
   ) async throws {
     let auths = authorizations
     let chain: [TLSConfig.CertificateSource] = [.bytes(Array(serverCert.certDER), format: .der)]
@@ -172,7 +173,7 @@ final class TestAgent: Sendable {
     server = GRPCServer(transport: transport, services: [AgentService(
       script: watch, events: events, enrollCA: enrollCA, authorizations: auths, eventRequests: eventRequests,
       protocolHeaders: protocolHeaders, enrollIDTokens: enrollIDTokens, enrollReject: enrollReject,
-      shutdown: shutdown)])
+      pushConfig: pushConfig, shutdown: shutdown)])
     let server = server
     serveTask = Task { try? await server.serve() }
     let listening = try await server.listeningAddress
@@ -239,12 +240,27 @@ private struct AgentService: RegistrableRPCService {
   let protocolHeaders: Locked<[String]>
   let enrollIDTokens: Locked<[String]>
   let enrollReject: RPCError?
+  let pushConfig: Result<Kubepulse_V1_PushConfig, RPCError>
   let shutdown: ShutdownSignal
 
   func registerMethods<Transport: ServerTransport>(with router: inout RPCRouter<Transport>) {
     let script = script, auths = authorizations, enrollCA = enrollCA, events = events, eventRequests = eventRequests
-    let shutdown = shutdown, protocolHeaders = protocolHeaders, enrollReject = enrollReject
+    let shutdown = shutdown, protocolHeaders = protocolHeaders, enrollReject = enrollReject, pushConfig = pushConfig
     let enrollIDTokens = enrollIDTokens
+    router.registerHandler(
+      forMethod: Kubepulse_V1_PulseService.Method.GetPushConfig.descriptor,
+      deserializer: ProtobufDeserializer<Kubepulse_V1_GetPushConfigRequest>(),
+      serializer: ProtobufSerializer<Kubepulse_V1_PushConfig>()
+    ) { request, _ in
+      let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
+      auths.with { $0.append(auth) }
+      protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
+      return StreamingServerResponse { writer in
+        for try await _ in request.messages {}
+        try await writer.write(try pushConfig.get())
+        return [:]
+      }
+    }
     router.registerHandler(
       forMethod: Kubepulse_V1_PulseService.Method.ListEvents.descriptor,
       deserializer: ProtobufDeserializer<Kubepulse_V1_ListEventsRequest>(),

@@ -89,3 +89,11 @@ extension EnvironmentValues {
     set { self[IsDemoKey.self] = newValue }
   }
 }
+
+extension AppSession {
+  /// Angetippte Mitteilung: gehört immer zum echten Modell, eine laufende Demo endet.
+  func openFromPush(userInfo: [AnyHashable: Any]) {
+    endDemo()
+    real.openFromPush(userInfo: userInfo)
+  }
+}

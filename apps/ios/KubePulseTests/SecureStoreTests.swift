@@ -60,3 +60,23 @@ final class SecureStoreTests: XCTestCase {
     }
   }
 }
+
+// Neuinstallation: Push-Einträge (Name, Schlüssel, Geräte-ID) gehen mit dem Wipe weg.
+final class PushVaultKeychainTests: XCTestCase {
+  func testWipeRemovesPushEntries() async throws {
+    let vault = PushVault(store: SecureStore(accessGroup: nil))
+    var p = Kubepulse_V1_PushConfig()
+    p.relayURL = "https://relay.example.test"
+    p.clusterID = String(repeating: "a", count: 32)
+    p.subscribeKey = Data(repeating: 1, count: 32)
+    p.detailKey = Data(repeating: 2, count: 32)
+    let cfg = try PushClusterConfig(p)
+    try await vault.put(PushEntry(name: "Produktion", config: cfg, switches: .defaultNew))
+    let before = try await vault.deviceID()
+    try KeychainWipe.wipe(accessGroup: nil)
+    let entry = try await vault.entry(clusterID: cfg.clusterID)
+    XCTAssertNil(entry)
+    let after = try await vault.deviceID()
+    XCTAssertNotEqual(before, after, "neue Geräte-ID nach Neuinstallation")
+  }
+}

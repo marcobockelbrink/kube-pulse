@@ -26,6 +26,7 @@ targets:
       - KubePulse
     dependencies:
       - package: KubePulseKit
+      - target: NotificationService
     info:
       path: KubePulse/Info.plist
       properties:
@@ -42,6 +43,8 @@ targets:
         # Volle Keychain-Zugriffsgruppe (mit Team-Präfix) zur Laufzeit; nie die
         # Team-ID im Swift-Code. Fehlt sie, startet die App nicht (fail closed).
         KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
+        # Push nur im Release-Build (dort mit aps-environment); Debug ohne Push.
+        KPPushEnabled: $(KP_PUSH_ENABLED)
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # Einrichtungs-Links (kubepulse://add) und OIDC-Redirect
@@ -51,20 +54,50 @@ targets:
             CFBundleURLSchemes: [kubepulse]
           - CFBundleURLName: io.github.marcobockelbrink.kubepulse.oauth
             CFBundleURLSchemes: [io.github.marcobockelbrink.kubepulse]
-    entitlements:
-      path: KubePulse/KubePulse.entitlements
-      properties:
-        keychain-access-groups:
-          - $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse
         PRODUCT_NAME: KubePulse
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Rechte als feste Dateien: Debug nur Keychain-Gruppe, Release zusätzlich aps-environment.
+        CODE_SIGN_ENTITLEMENTS: KubePulse/KubePulse.entitlements
+        KP_PUSH_ENABLED: "NO"
+      configs:
+        Release:
+          KP_PUSH_ENABLED: "YES"
+          # Gleiche Rechte plus aps-environment (nur Produktion, wie der Relay).
+          CODE_SIGN_ENTITLEMENTS: KubePulse/KubePulse-Release.entitlements
     scheme:
       testTargets:
         - KubePulseTests
+  # Passt Mitteilungen an (Name, Status, Details); liest nur die geteilte Keychain.
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - NotificationService
+    dependencies:
+      - package: KubePulseKit
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Kube Puls
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.NotificationService
+        PRODUCT_NAME: NotificationService
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
+        SKIP_INSTALL: YES
   KubePulseTests:
     type: bundle.unit-test
     platform: iOS
