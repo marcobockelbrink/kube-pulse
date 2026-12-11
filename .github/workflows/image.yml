@@ -110,9 +110,10 @@ jobs:
           build-args: VERSION=${{ steps.meta.outputs.version }}
 
       - name: sign
+        timeout-minutes: 25 # Wiederholungen bei Rekor-Störungen (scripts/retry.sh)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+        run: scripts/retry.sh cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: sbom
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
@@ -124,6 +125,7 @@ jobs:
           upload-release-assets: false
 
       - name: attest sbom
+        timeout-minutes: 25 # Wiederholungen bei Rekor-Störungen (scripts/retry.sh)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${IMAGE}@${DIGEST}"
+        run: scripts/retry.sh cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${IMAGE}@${DIGEST}"
