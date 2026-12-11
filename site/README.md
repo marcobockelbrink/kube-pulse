@@ -201,3 +201,14 @@ backup + our line; block only if written by that run; reload if one was
 attempted). Backups accumulate under `sites/`; clean up old ones by hand
 (`find … -mtime +30 -delete`, see above). One SSH master connection
 (`~/.ssh/cm-kp-%C`) is opened per run and closed at the end.
+
+## QR-Codes
+
+`public/assets/qr/*.svg` zeigen die Links zu TestFlight und zum Android-Test. Ändert sich ein Link, neu erzeugen
+(Stil als Attribut, damit die CSP `style-src 'self'` nicht stört):
+
+```sh
+qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/testflight.svg "https://testflight.apple.com/join/3pMTPp48"
+qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/android-test.svg "https://play.google.com/apps/testing/io.github.marcobockelbrink.kubepulse"
+sed -i '' 's/style="stroke:#000000"/stroke="#000000"/' public/assets/qr/*.svg
+```
