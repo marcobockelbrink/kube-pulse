@@ -73,6 +73,8 @@ struct AppEnvironment {
   var eventSource: (@Sendable (ClusterConfig, DeviceIdentity) -> any EventHistorySource)?
   /// Push; `nil`: Build ohne Push (Debug), Demo, Tests ohne Push.
   var push: PushEnvironment? = nil
+  /// Holt die Server-CA für v2-Einrichtungs-Links (nur bei der Einrichtung).
+  var serverCAFetcher: any ServerCAFetcher = TLSServerCAFetcher()
 }
 
 /// Wartet auf Bestätigung; bis dahin ist nichts gespeichert oder kontaktiert.
@@ -92,7 +94,9 @@ struct PendingCluster: Identifiable, Sendable {
   }
 
   let config: ClusterConfig
-  /// SHA-256 der Server-CA (DER), Hex in Gruppen.
+  /// SHA-256 der Server-CA (DER) aus dem Link; bei v2 ist `config.serverCADER` noch leer.
+  let caSHA256: Data
+  /// `caSHA256` als Hex in Gruppen.
   let fingerprint: String
   let agentHost: String
   let enrollHost: String
@@ -102,9 +106,11 @@ struct PendingCluster: Identifiable, Sendable {
   var id: UUID { config.id }
 
   /// - Parameter existing: bereits eingerichtete Cluster (für Konflikte und Warnungen).
-  init(config: ClusterConfig, existing: [ClusterRecord] = []) {
+  /// - Parameter caSHA256: Fingerabdruck aus dem Link; `nil` = aus `config.serverCADER` berechnen.
+  init(config: ClusterConfig, existing: [ClusterRecord] = [], caSHA256: Data? = nil) {
     self.config = config
-    fingerprint = Self.fingerprint(config.serverCADER)
+    self.caSHA256 = caSHA256 ?? Data(SHA256.hash(data: config.serverCADER))
+    fingerprint = Self.fingerprint(sha256: self.caSHA256)
     agentHost = Self.host(config.addr)
     enrollHost = Self.host(config.enrollAddr)
     issuerHost = config.issuer.host() ?? config.issuer.absoluteString
@@ -127,8 +133,10 @@ struct PendingCluster: Identifiable, Sendable {
   }
 
   /// „AB:CD:…“, 8 Bytes je Zeile.
-  static func fingerprint(_ der: Data) -> String {
-    let bytes = SHA256.hash(data: der).map { String(format: "%02X", $0) }
+  static func fingerprint(_ der: Data) -> String { fingerprint(sha256: Data(SHA256.hash(data: der))) }
+
+  static func fingerprint(sha256: Data) -> String {
+    let bytes = sha256.map { String(format: "%02X", $0) }
     return stride(from: 0, to: bytes.count, by: 8)
       .map { bytes[$0..<min($0 + 8, bytes.count)].joined(separator: ":") }
       .joined(separator: "\n")
@@ -146,6 +154,8 @@ enum BusyStep: Equatable { case signingIn, registering, removing }
 
 /// Sichtbarer Fortschritt nach „Weiter zur Anmeldung“ bzw. „Neu anmelden“.
 enum AddProgress: Equatable, Sendable {
+  /// v2-Link: Server-CA wird beim Agenten geholt und gegen den Fingerabdruck geprüft.
+  case checkingServer
   /// Browser-Anmeldung läuft (ab dem Tippen, auch während das Blatt offen ist).
   case signingIn
   /// Rücksprung aus dem Browser ist da, Tokens geholt.
@@ -420,18 +430,19 @@ final class AppModel: ObservableObject {
       errorMessage = L10n.string("error.pendingOpen")
       return
     }
-    let config: ClusterConfig
+    let parsed: ParsedSetupLink
     do {
-      config = try SetupLink.parse(link.trimmingCharacters(in: .whitespacesAndNewlines))
+      parsed = try SetupLink.parse(link.trimmingCharacters(in: .whitespacesAndNewlines))
     } catch {
       errorMessage = L10n.string("error.invalidLink")
       return
     }
+    let config = parsed.config
     if clusters.contains(where: { $0.config.addr == config.addr && $0.config.issuer == config.issuer }) {
       errorMessage = L10n.format("error.duplicate %@", config.addr)
       return
     }
-    pendingAdd = PendingCluster(config: config, existing: clusters)
+    pendingAdd = PendingCluster(config: config, existing: clusters, caSHA256: parsed.caSHA256)
     // Sonst bliebe die Bestätigung hinter dem Einstellungs-Blatt verborgen.
     showSettings = false
   }
@@ -458,9 +469,29 @@ final class AppModel: ObservableObject {
       clusterListReadable()
     else { return }
     pushOnAdd = push
-    let config = pending.config
+    var config = pending.config
     let newIssuer = !hasCluster(of: config.issuer)
     busy = .signingIn
+    // v2-Link: erst die Server-CA holen und prüfen, vor jeder Anmeldung.
+    if config.serverCADER.isEmpty {
+      addProgress = .checkingServer
+      do {
+        config.serverCADER = try await env.serverCAFetcher.fetchCA(
+          enrollAddr: config.enrollAddr, expectedSHA256: pending.caSHA256)
+      } catch {
+        busy = nil
+        switch error {
+        case .unreachable:
+          addProgress = .failed(L10n.string("error.network"))
+        case .mismatch, .notSent:
+          // Kein „Erneut versuchen“: der Link passt nicht zu diesem Agenten (möglicher Angriff).
+          addProgress = nil
+          pendingAdd = nil
+          errorMessage = L10n.string(error == .mismatch ? "error.caMismatch" : "error.caNotSent")
+        }
+        return
+      }
+    }
     // Sofort sichtbar, auch während das Anmeldeblatt im Browser offen ist.
     addProgress = .signingIn
     // Endzustand („Fertig“/Fehler) erst, wenn nichts mehr läuft: sonst blieben

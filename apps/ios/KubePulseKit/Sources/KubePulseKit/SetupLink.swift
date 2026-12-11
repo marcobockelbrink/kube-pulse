@@ -1,15 +1,25 @@
+import CryptoKit
 import Foundation
 import X509
 
 /// Fehler beim Lesen eines Einrichtungs-Links; `keyword` ist eines von
-/// v, name, addr, enroll, issuer, client, ca, param, length (wie in Go).
+/// v, name, addr, enroll, issuer, client, ca, caf, param, length (wie in Go).
 public struct SetupLinkError: Error, Equatable, CustomStringConvertible, Sendable {
   public let keyword: String
   public let detail: String
   public var description: String { "setuplink: \(keyword): \(detail)" }
 }
 
-/// Einrichtungs-Link `kubepulse://add?...`, Format v1. Regeln und Testfälle sind
+/// Ergebnis von `SetupLink.parse`: die Konfiguration und der SHA-256 der Server-CA.
+/// Bei v2 ist `config.serverCADER` noch leer; die App holt die CA bei der Einrichtung
+/// vom Agenten und prüft sie gegen `caSHA256`.
+public struct ParsedSetupLink: Sendable {
+  public let config: ClusterConfig
+  public let caSHA256: Data
+}
+
+/// Einrichtungs-Link `kubepulse://add?...`, Format v1 (CA eingebettet, `ca=`) oder
+/// v2 (nur SHA-256 der CA, `caf=`). Regeln und Testfälle sind
 /// dieselben wie in `internal/setuplink` (Go) und `testdata/setuplink/cases.json`.
 /// Ein Link gilt nur, wenn er Byte für Byte dem entspricht, was Build erzeugen würde.
 public enum SetupLink {
@@ -17,21 +27,35 @@ public enum SetupLink {
   static let maxLink = 4096
   static let maxName = 64
   static let maxClient = 128
-  static let paramOrder = ["v", "name", "addr", "enroll", "issuer", "client", "ca"]
+  static let paramOrderV1 = ["v", "name", "addr", "enroll", "issuer", "client", "ca"]
+  static let paramOrderV2 = ["v", "name", "addr", "enroll", "issuer", "client", "caf"]
 
   private struct Fields {
     var name = "", addr = "", enroll = "", issuer = "", client = ""
+    /// v1: die CA; v2: leer.
     var caDER = Data()
+    /// v2: der Fingerabdruck aus dem Link; v1: leer (wird aus caDER berechnet).
+    var caf = Data()
+  }
+
+  /// Bekannte Parameter je Version. Solange `v` noch nicht gelesen ist, sind die beider
+  /// Versionen erlaubt; eine Mischung fällt dann beim Kanon-Vergleich auf (wie Go).
+  private static func known(_ k: String, version: String?) -> Bool {
+    switch version {
+    case "1": paramOrderV1.contains(k)
+    case "2": paramOrderV2.contains(k)
+    default: paramOrderV1.contains(k) || k == "caf"
+    }
   }
 
   /// Achtung: Foundation kann beim Bau einer URL rohe Leerzeichen oder Nicht-ASCII-Zeichen
   /// normalisieren (prozentkodieren); dann wirkt ein nicht kanonischer Link kanonisch.
   /// Für die strenge Prüfung immer `parse(_: String)` mit dem rohen Link verwenden.
-  public static func parse(_ url: URL) throws -> ClusterConfig {
+  public static func parse(_ url: URL) throws -> ParsedSetupLink {
     try parse(url.absoluteString)
   }
 
-  public static func parse(_ link: String) throws -> ClusterConfig {
+  public static func parse(_ link: String) throws -> ParsedSetupLink {
     let bytes = Array(link.utf8)
     if bytes.count > maxLink { throw fail("length", "link is \(bytes.count) bytes, limit \(maxLink)") }
     guard bytes.starts(with: prefix.utf8) else { throw fail("param", "link must start with \(prefix)") }
@@ -45,38 +69,51 @@ public enum SetupLink {
         throw fail("param", "malformed parameter")
       }
       let k = String(decoding: seg[seg.startIndex..<eq], as: UTF8.self)
-      guard paramOrder.contains(k) else { throw fail("param", "unknown parameter \(k)") }
+      guard known(k, version: vals["v"]) else { throw fail("param", "unknown parameter \(k)") }
       if vals[k] != nil { throw fail("param", "duplicate parameter \(k)") }
       guard let dec = percentDecode(Array(seg[seg.index(after: eq)...])) else {
         throw fail("param", "parameter \(k) is not valid percent-encoding")
       }
       vals[k] = dec
     }
-    if vals["v"] != "1" { throw fail("v", "unsupported version") }
-
-    guard let der = base64URLDecode(vals["ca"] ?? ""), !der.isEmpty else {
-      throw fail("ca", "not base64url without padding")
+    var f = Fields(name: vals["name"] ?? "", addr: vals["addr"] ?? "", enroll: vals["enroll"] ?? "",
+                   issuer: vals["issuer"] ?? "", client: vals["client"] ?? "")
+    let cert: Certificate?
+    switch vals["v"] {
+    case "1":
+      guard let der = base64URLDecode(vals["ca"] ?? ""), !der.isEmpty else {
+        throw fail("ca", "not base64url without padding")
+      }
+      do { cert = try Certificate(derEncoded: Array(der)) } catch { throw fail("ca", "not an X.509 certificate") }
+      f.caDER = Data(der)
+    case "2":
+      guard let sum = base64URLDecode(vals["caf"] ?? ""), sum.count == SHA256.byteCount else {
+        throw fail("caf", "not \(SHA256.byteCount) bytes of base64url without padding")
+      }
+      cert = nil
+      f.caf = Data(sum)
+    default:
+      throw fail("v", "unsupported version")
     }
-    let cert: Certificate
-    do { cert = try Certificate(derEncoded: Array(der)) } catch { throw fail("ca", "not an X.509 certificate") }
-
-    let f = Fields(name: vals["name"] ?? "", addr: vals["addr"] ?? "", enroll: vals["enroll"] ?? "",
-                   issuer: vals["issuer"] ?? "", client: vals["client"] ?? "", caDER: Data(der))
     try validate(f, cert: cert)
     // Byteweise vergleichen: String == nutzt kanonische Äquivalenz (U+212A == "K").
     guard Array(build(f).utf8) == bytes else { throw fail("param", "link is not canonical") }
     // Nach validate() sollte das nie scheitern; falls Foundation den Aussteller dennoch
     // ablehnt, ist das ein Fehler des Ausstellers.
     guard let issuerURL = URL(string: f.issuer) else { throw fail("issuer", "not a valid https URL") }
-    return ClusterConfig(name: f.name, addr: f.addr, enrollAddr: f.enroll, issuer: issuerURL,
-                         clientID: f.client, serverCADER: f.caDER)
+    let config = ClusterConfig(name: f.name, addr: f.addr, enrollAddr: f.enroll, issuer: issuerURL,
+                               clientID: f.client, serverCADER: f.caDER)
+    let caSHA256 = cert == nil ? f.caf : Data(SHA256.hash(data: f.caDER))
+    return ParsedSetupLink(config: config, caSHA256: caSHA256)
   }
 
   // MARK: Canonical form
 
   private static func build(_ f: Fields) -> String {
-    let vals = ["1", f.name, f.addr, f.enroll, f.issuer, f.client, base64URLEncode(f.caDER)]
-    return prefix + zip(paramOrder, vals).map { "\($0)=\(escape($1))" }.joined(separator: "&")
+    let v1 = !f.caDER.isEmpty
+    let vals = [v1 ? "1" : "2", f.name, f.addr, f.enroll, f.issuer, f.client,
+                base64URLEncode(v1 ? f.caDER : f.caf)]
+    return prefix + zip(v1 ? paramOrderV1 : paramOrderV2, vals).map { "\($0)=\(escape($1))" }.joined(separator: "&")
   }
 
   private static func isUnreserved(_ b: UInt8) -> Bool {
@@ -171,7 +208,7 @@ public enum SetupLink {
 
   private static func fail(_ kw: String, _ detail: String) -> SetupLinkError { SetupLinkError(keyword: kw, detail: detail) }
 
-  private static func validate(_ f: Fields, cert: Certificate) throws {
+  private static func validate(_ f: Fields, cert: Certificate?) throws {
     let scalars = Array(f.name.unicodeScalars)
     if scalars.count < 1 || scalars.count > maxName { throw fail("name", "must be 1-\(maxName) characters") }
     var visible = false
@@ -195,6 +232,8 @@ public enum SetupLink {
       throw fail("client", "allowed characters are A-Z a-z 0-9 . _ -")
     }
 
+    // v2: die CA kommt erst bei der Einrichtung (ServerCAPick prüft dort CA:true).
+    guard let cert else { return }
     // Basic Constraints muss vorhanden sein und CA:true sagen (nie annehmen).
     guard let bc = try? cert.extensions.basicConstraints, case .isCertificateAuthority = bc else {
       throw fail("ca", "certificate is not a CA (BasicConstraints CA:true)")

@@ -1,5 +1,7 @@
 package io.github.marcobockelbrink.kubepulse.model
 
+import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
+
 import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
@@ -214,6 +216,23 @@ fun validLink(): String {
     return ((first as kotlinx.serialization.json.JsonObject)["link"] as kotlinx.serialization.json.JsonPrimitive).content
 }
 
+/** Einrichtungs-Link v2 aus den gemeinsamen Testvektoren (Fingerabdruck von [linkCaDer]). */
+fun validLinkV2(): String = casesLink("v2 basic")
+
+/** Die Server-CA (DER) der gemeinsamen Testvektoren, wie sie der Agent für [validLinkV2] mitschickt. */
+fun linkCaDer(): ByteArray =
+    java.util.Base64.getUrlDecoder().decode(validLink().substringAfter("&ca="))
+
+private fun casesLink(name: String): String {
+    val dir = System.getProperty("kp.testdata") ?: error("kp.testdata not set")
+    val root = kotlinx.serialization.json.Json.parseToJsonElement(File(dir, "setuplink/cases.json").readText())
+    val valid = (root as kotlinx.serialization.json.JsonObject)["valid"] as kotlinx.serialization.json.JsonArray
+    val c = valid.map { it as kotlinx.serialization.json.JsonObject }.single {
+        (it["name"] as kotlinx.serialization.json.JsonPrimitive).content == name
+    }
+    return (c["link"] as kotlinx.serialization.json.JsonPrimitive).content
+}
+
 const val LINK_ISSUER = "https://idp.example.com/realms/ops"
 
 /** FCM-Tokens in der Form, die der Relay annimmt. */
@@ -305,6 +324,10 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     var fcmCalls = 0
     var pushConfigCalls = 0
     var logins = 0
+    /** Abruf der Server-CA (v2-Links); Standard: Agent nicht erreichbar. */
+    var caFetch: suspend (String, ByteArray) -> ByteArray = { _, _ -> throw ServerCaFetchException.Unreachable(null) }
+    /** Enroll-Adressen der CA-Abrufe, in Reihenfolge. */
+    val caFetches = mutableListOf<String>()
     var enrolls = 0
     /** `idToken` je Registrierung, in Reihenfolge. */
     val enrolledIdTokens = mutableListOf<String?>()
@@ -356,6 +379,7 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
             configs = { config, _, _ -> pushConfigCalls++; pushAvailability(config) },
             notifications = notifications,
         ),
+        serverCaFetcher = { addr, sha -> caFetches += addr; caFetch(addr, sha) },
     )
 
     fun model() = AppModel(env, main?.let { test.backgroundScope + it } ?: test.backgroundScope)

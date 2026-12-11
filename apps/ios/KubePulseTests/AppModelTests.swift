@@ -293,6 +293,31 @@ func serverCADER() throws -> Data {
   return try derBytes(cert)
 }
 
+/// Ersatz für den CA-Abruf: liefert der Reihe nach die vorgegebenen Ergebnisse.
+final class FakeCAFetcher: ServerCAFetcher, @unchecked Sendable {
+  private let lock = NSLock()
+  private var results: [Result<Data, ServerCAFetchError>]
+  private var log: [(addr: String, sha: Data)] = []
+  init(_ results: [Result<Data, ServerCAFetchError>] = []) { self.results = results }
+  var calls: [(addr: String, sha: Data)] { lock.lock(); defer { lock.unlock() }; return log }
+  func fetchCA(enrollAddr: String, expectedSHA256: Data) async throws(ServerCAFetchError) -> Data {
+    let r: Result<Data, ServerCAFetchError> = lock.withLock {
+      log.append((enrollAddr, expectedSHA256))
+      return results.isEmpty ? .failure(.unreachable) : results.removeFirst()
+    }
+    return try r.get()
+  }
+}
+
+/// Einrichtungs-Link v2 (nur Fingerabdruck der CA, wie `kubepulse setup-link` ohne `--embed-ca`).
+func setupLinkV2(name: String, issuer: String, ca: Data, host: String = "pulse.example.org") -> String {
+  let v1 = setupLink(name: name, issuer: issuer, ca: ca, host: host)
+  let caf = Data(SHA256.hash(data: ca)).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+    .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+  let head = v1[..<v1.range(of: "&ca=")!.lowerBound].replacingOccurrences(of: "?v=1&", with: "?v=2&")
+  return head + "&caf=" + caf
+}
+
 /// Kanonischer Einrichtungs-Link (wie `kubepulse setup-link`).
 func setupLink(
   name: String, issuer: String, ca: Data, host: String = "pulse.example.org", enrollHost: String? = nil,
@@ -454,6 +479,7 @@ final class AppModelTests: XCTestCase {
   var enrollFails: Flag!
   var enrollLog: EnrollLog!
   var eventStore: MemoryEventLogStore!
+  var caFetcher: FakeCAFetcher!
 
   override func setUp() async throws {
     keys = MemoryKeys()
@@ -467,6 +493,7 @@ final class AppModelTests: XCTestCase {
     enrollFails = Flag()
     enrollLog = EnrollLog()
     eventStore = MemoryEventLogStore()
+    caFetcher = FakeCAFetcher()
   }
 
   override func tearDown() async throws {
@@ -491,7 +518,7 @@ final class AppModelTests: XCTestCase {
       oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: StubIdP.session) },
       ownerAuth: owner, defaults: defaults, now: now, wipeSecrets: { [wiper] in try wiper!.wipe() },
       eventLog: EventLog(store: eventStore, now: now),
-      eventSource: eventSource, push: push))
+      eventSource: eventSource, push: push, serverCAFetcher: caFetcher))
   }
 
   func addCluster(_ model: AppModel, name: String, issuer: String) async throws -> UUID {
@@ -1480,6 +1507,79 @@ final class AppModelTests: XCTestCase {
     await model.retryAdd()
     XCTAssertEqual(model.addProgress, .done)
     XCTAssertEqual(model.clusters.count, 1)
+  }
+
+  // MARK: Einrichtungs-Link v2 (CA-Fingerabdruck)
+
+  /// v2: Bestätigung zeigt den Fingerabdruck aus dem Link; „Weiter“ holt zuerst die CA
+  /// über die Enroll-Adresse, gespeichert wird genau diese CA.
+  func testV2LinkFetchesCABeforeLoginAndStoresIt() async throws {
+    let ca = try serverCADER()
+    caFetcher = FakeCAFetcher([.success(ca)])
+    let model = makeModel()
+    model.add(from: URL(string: setupLinkV2(name: "Produktion", issuer: issuerA, ca: ca))!)
+    let pending = try XCTUnwrap(model.pendingAdd, model.errorMessage ?? "")
+    let hex = SHA256.hash(data: ca).map { String(format: "%02X", $0) }.joined()
+    XCTAssertEqual(pending.fingerprint.filter { $0.isHexDigit }, hex)
+
+    await model.confirmAdd(pending.id)
+
+    XCTAssertEqual(model.addProgress, .done)
+    XCTAssertEqual(caFetcher.calls.map(\.addr), ["pulse.example.org:9443"])
+    XCTAssertEqual(caFetcher.calls.first?.sha, Data(SHA256.hash(data: ca)))
+    XCTAssertEqual(model.clusters.first?.config.serverCADER, ca)
+  }
+
+  /// CA passt nicht zum Link: Bestätigung verworfen, keine Anmeldung, nichts gespeichert,
+  /// kein „Erneut versuchen“ (möglicher Angriff).
+  func testV2MismatchDiscardsPendingWithoutLoginOrSaving() async throws {
+    caFetcher = FakeCAFetcher([.failure(.mismatch)])
+    let model = makeModel()
+    model.add(from: URL(string: setupLinkV2(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+
+    XCTAssertNil(model.pendingAdd)
+    XCTAssertNil(model.addProgress)
+    XCTAssertEqual(model.errorMessage, L10n.string("error.caMismatch"))
+    XCTAssertTrue(login.calls.isEmpty)
+    XCTAssertTrue(model.clusters.isEmpty)
+  }
+
+  /// Agent schickt keine CA: eigene Erklärung, Bestätigung verworfen.
+  func testV2NotSentExplainsAndDiscardsPending() async throws {
+    caFetcher = FakeCAFetcher([.failure(.notSent)])
+    let model = makeModel()
+    model.add(from: URL(string: setupLinkV2(name: "Produktion", issuer: issuerA, ca: try serverCADER()))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+
+    XCTAssertNil(model.pendingAdd)
+    XCTAssertEqual(model.errorMessage, L10n.string("error.caNotSent"))
+    XCTAssertTrue(login.calls.isEmpty)
+  }
+
+  /// Netzfehler beim Abruf: Karte mit „Erneut versuchen“; der neue Versuch holt erneut.
+  func testV2RetryAfterUnreachableFetchesAgain() async throws {
+    let ca = try serverCADER()
+    caFetcher = FakeCAFetcher([.failure(.unreachable), .success(ca)])
+    let model = makeModel()
+    model.add(from: URL(string: setupLinkV2(name: "Produktion", issuer: issuerA, ca: ca))!)
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    XCTAssertEqual(model.addProgress, .failed(L10n.string("error.network")))
+    XCTAssertNotNil(model.pendingAdd)
+    XCTAssertTrue(login.calls.isEmpty)
+
+    await model.retryAdd()
+
+    XCTAssertEqual(model.addProgress, .done)
+    XCTAssertEqual(caFetcher.calls.count, 2)
+    XCTAssertEqual(model.clusters.first?.config.serverCADER, ca)
+  }
+
+  /// v1-Links bringen die CA mit: kein Abruf.
+  func testV1LinkNeverFetches() async throws {
+    let model = makeModel()
+    _ = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    XCTAssertTrue(caFetcher.calls.isEmpty)
   }
 
   /// Abbruch im Browser: kein Fortschritt, keine Fehlermeldung.

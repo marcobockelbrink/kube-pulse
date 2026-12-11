@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -17,6 +18,8 @@ import (
 // runSetupLink prints the kubepulse://add link for the mobile app and, with
 // --qr, the same link as a QR code. It reads the public server CA only; the
 // link contains no secret and the command needs no cluster or login.
+// By default the link is v2 (only the CA's SHA-256; the agent must send the
+// CA in its TLS chain). --embed-ca writes v1 with the whole CA.
 func runSetupLink(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("setup-link", flag.ContinueOnError)
 	name := fs.String("name", "", "display name of the cluster in the app")
@@ -26,6 +29,7 @@ func runSetupLink(args []string, out io.Writer) error {
 	clientID := fs.String("client-id", "kube-pulse", "OIDC client ID")
 	serverCA := fs.String("server-ca", "", "PEM file with the CA of the agent's server certificate")
 	showQR := fs.Bool("qr", false, "also print the link as QR code")
+	embedCA := fs.Bool("embed-ca", false, "embed the whole CA (link v1, for app versions without v2 support)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -36,9 +40,17 @@ func runSetupLink(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	link, err := setuplink.Build(setuplink.Link{
-		Name: *name, Addr: *addr, EnrollAddr: *enrollAddr, Issuer: *issuer, ClientID: *clientID, ServerCA: ca,
-	})
+	if !ca.BasicConstraintsValid || !ca.IsCA {
+		return fmt.Errorf("setuplink: ca: %s is not a CA (BasicConstraints CA:true)", *serverCA)
+	}
+	l := setuplink.Link{
+		Name: *name, Addr: *addr, EnrollAddr: *enrollAddr, Issuer: *issuer, ClientID: *clientID,
+		CASHA256: sha256.Sum256(ca.Raw),
+	}
+	if *embedCA {
+		l.ServerCA = ca
+	}
+	link, err := setuplink.Build(l)
 	if err != nil {
 		return err
 	}

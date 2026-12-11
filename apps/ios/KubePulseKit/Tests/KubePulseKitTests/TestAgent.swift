@@ -147,16 +147,20 @@ final class TestAgent: Sendable {
 
   /// - Parameters:
   ///   - requireClientCert: mTLS (PulseService) oder nur TLS (EnrollService).
+  ///   - sendCA: Server-CA im Handshake mitsenden.
   ///   - port: 0 = freier Port; sonst derselbe Port wie vorher (Neustart).
   init(
     serverCert: (certDER: Data, keyPEM: String), serverCA: TestCA, enrollCA: TestCA,
-    requireClientCert: Bool = true, host: TestHost = .ipv4, port: Int = 0, watch: WatchScript = .sendThenHold([]),
+    requireClientCert: Bool = true, sendCA: Bool = false, host: TestHost = .ipv4, port: Int = 0,
+    watch: WatchScript = .sendThenHold([]),
     events: Kubepulse_V1_ListEventsResponse = .init(),
     enrollReject: RPCError? = nil,
     pushConfig: Result<Kubepulse_V1_PushConfig, RPCError> = .failure(RPCError(code: .unimplemented, message: "unimplemented"))
   ) async throws {
     let auths = authorizations
-    let chain: [TLSConfig.CertificateSource] = [.bytes(Array(serverCert.certDER), format: .der)]
+    // sendCA: Server-CA hinter dem Leaf (wie `tls.crt` für v2-Einrichtungs-Links).
+    var chain: [TLSConfig.CertificateSource] = [.bytes(Array(serverCert.certDER), format: .der)]
+    if sendCA { chain.append(.bytes(Array(serverCA.der), format: .der)) }
     let key: TLSConfig.PrivateKeySource = .bytes(Array(serverCert.keyPEM.utf8), format: .pem)
     let security: HTTP2ServerTransport.Posix.TransportSecurity
     if requireClientCert {

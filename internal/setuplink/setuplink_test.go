@@ -111,6 +111,7 @@ type caseFile struct {
 			Issuer   string `json:"issuer"`
 			Client   string `json:"client"`
 			CASHA256 string `json:"caSHA256"`
+			Version  int    `json:"version"`
 		} `json:"expect"`
 	} `json:"valid"`
 	Invalid []struct {
@@ -143,11 +144,14 @@ func TestParseAccepts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sum := sha256.Sum256(l.ServerCA.Raw)
 			e := c.Expect
 			if l.Name != e.Name || l.Addr != e.Addr || l.EnrollAddr != e.Enroll || l.Issuer != e.Issuer ||
-				l.ClientID != e.Client || hex.EncodeToString(sum[:]) != e.CASHA256 {
+				l.ClientID != e.Client || hex.EncodeToString(l.CASHA256[:]) != e.CASHA256 {
 				t.Fatalf("got %+v, want %+v", l, e)
+			}
+			// v1 embeds the CA, v2 carries only its fingerprint.
+			if (e.Version == 1) != (l.ServerCA != nil) {
+				t.Fatalf("version %d: ServerCA present = %v", e.Version, l.ServerCA != nil)
 			}
 			// Build output is canonical: it parses back to the same link.
 			s, err := Build(l)
@@ -172,5 +176,52 @@ func TestParseRejects(t *testing.T) {
 				t.Fatalf("error %q does not start with %q", err, want)
 			}
 		})
+	}
+}
+
+// v1 links carry the CA; their fingerprint is derived from it.
+func TestV1SetsCASHA256(t *testing.T) {
+	l, err := Parse(loadCases(t).Valid[0].Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.CASHA256 != sha256.Sum256(l.ServerCA.Raw) {
+		t.Fatal("CASHA256 is not the SHA-256 of the embedded CA")
+	}
+}
+
+// Without a CA, Build writes a v2 link with the fingerprint, and it parses back.
+func TestBuildV2RoundTrip(t *testing.T) {
+	v1, err := Parse(loadCases(t).Valid[0].Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := v1
+	in.ServerCA = nil
+	s, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(s, "kubepulse://add?v=2&") || strings.Contains(s, "&ca=") {
+		t.Fatalf("not a v2 link: %s", s)
+	}
+	out, err := Parse(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.ServerCA != nil || out.CASHA256 != v1.CASHA256 || out.Name != v1.Name {
+		t.Fatalf("round trip changed the link: %+v", out)
+	}
+}
+
+// A v2 link without a fingerprint cannot be built.
+func TestBuildV2NeedsFingerprint(t *testing.T) {
+	v1, err := Parse(loadCases(t).Valid[0].Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1.ServerCA, v1.CASHA256 = nil, [32]byte{}
+	if _, err := Build(v1); err == nil || !strings.HasPrefix(err.Error(), "setuplink: caf:") {
+		t.Fatalf("want caf error, got %v", err)
 	}
 }

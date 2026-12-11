@@ -120,6 +120,8 @@ fun problemText(res: Resources, p: Problem): String = res.getString(
         Problem.PUSH_UNAVAILABLE -> R.string.problem_push_unavailable
         Problem.PUSH_REJECTED -> R.string.problem_push_rejected
         Problem.PUSH_TOO_MANY_DEVICES -> R.string.problem_push_too_many_devices
+        Problem.CA_MISMATCH -> R.string.problem_ca_mismatch
+        Problem.CA_NOT_SENT -> R.string.problem_ca_not_sent
         Problem.UNKNOWN -> R.string.problem_unknown
     },
 )

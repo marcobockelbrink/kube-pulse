@@ -7,6 +7,7 @@ import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
 import io.github.marcobockelbrink.kubepulse.core.SetupLink
 import io.github.marcobockelbrink.kubepulse.core.demo.DemoDriver
 import io.github.marcobockelbrink.kubepulse.core.light
@@ -341,17 +342,18 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             mutableProblem.value = Problem.PENDING_OPEN
             return
         }
-        val config = try {
+        val parsed = try {
             SetupLink.parse(link.trim())
         } catch (_: Exception) {
             mutableProblem.value = Problem.INVALID_LINK
             return
         }
+        val config = parsed.config
         if (records.value.any { it.config.addr == config.addr && it.config.issuer == config.issuer }) {
             mutableProblem.value = Problem.DUPLICATE
             return
         }
-        showPending(PendingCluster(config, records.value))
+        showPending(PendingCluster(config, records.value, parsed.caSha256))
     }
 
     fun cancelAdd() {
@@ -384,11 +386,39 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         mutableBusy.value = BusyStep.SIGNING_IN
         mutableAddProgress.value = AddProgress.SigningIn
         return scope.launch {
-            val config = p.config
+            var config = p.config
             val issuer = config.issuer.toString()
             val newIssuer = !hasCluster(issuer)
             var outcome: AddProgress? = null
             var fresh: Tokens? = null
+            // v2-Link: erst die Server-CA holen und prüfen, vor jeder Anmeldung.
+            if (config.serverCaDer.isEmpty()) {
+                mutableAddProgress.value = AddProgress.CheckingServer
+                try {
+                    config = config.copy(serverCaDer = io { env.serverCaFetcher.fetch(config.enrollAddr, p.caSha256) })
+                } catch (e: CancellationException) {
+                    mutableBusy.value = null
+                    mutableAddProgress.value = null
+                    throw e
+                } catch (e: ServerCaFetchException) {
+                    mutableBusy.value = null
+                    if (e is ServerCaFetchException.Unreachable) {
+                        mutableAddProgress.value = AddProgress.Failed(Problem.NETWORK)
+                    } else {
+                        // Kein „Erneut versuchen“: der Link passt nicht zu diesem Agenten (möglicher Angriff).
+                        mutableAddProgress.value = null
+                        mutablePending.value = null
+                        mutableProblem.value = if (e is ServerCaFetchException.Mismatch) Problem.CA_MISMATCH else Problem.CA_NOT_SENT
+                    }
+                    return@launch
+                } catch (e: Exception) {
+                    // Unerwartet (nicht im Vertrag des Abrufers): nichts darf hängen bleiben; neuer Versuch möglich.
+                    mutableBusy.value = null
+                    mutableAddProgress.value = AddProgress.Failed(Problem.of(e))
+                    return@launch
+                }
+                mutableAddProgress.value = AddProgress.SigningIn
+            }
             try {
                 // Nur lokal; übersteht einen Prozess-Tod während der Anmeldung im Browser (resumeLogin).
                 io { repo.setWantedPush(config.id, pushChoice) }

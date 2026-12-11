@@ -4,7 +4,7 @@ import Testing
 @testable import KubePulseKit
 
 private struct Cases: Decodable {
-  struct Expect: Decodable { let name, addr, enroll, issuer, client, caSHA256: String }
+  struct Expect: Decodable { let name, addr, enroll, issuer, client, caSHA256: String; let version: Int }
   struct Valid: Decodable { let name: String; let link: String; let expect: Expect }
   struct Invalid: Decodable { let name: String; let link: String; let error: String }
   let valid: [Valid]
@@ -32,14 +32,17 @@ private func loadCases() throws -> Cases {
 
   @Test func validCasesAccepted() throws {
     for c in try loadCases().valid {
-      let cfg = try SetupLink.parse(c.link)
+      let parsed = try SetupLink.parse(c.link)
+      let cfg = parsed.config
       #expect(cfg.name == c.expect.name, "\(c.name)")
       #expect(cfg.addr == c.expect.addr, "\(c.name)")
       #expect(cfg.enrollAddr == c.expect.enroll, "\(c.name)")
       #expect(cfg.issuer.absoluteString == c.expect.issuer, "\(c.name)")
       #expect(cfg.clientID == c.expect.client, "\(c.name)")
-      let sha = SHA256.hash(data: cfg.serverCADER).map { String(format: "%02x", $0) }.joined()
+      let sha = parsed.caSHA256.map { String(format: "%02x", $0) }.joined()
       #expect(sha == c.expect.caSHA256, "\(c.name)")
+      // v1 bringt die CA mit, v2 nur ihren Fingerabdruck (CA wird erst beim Einrichten geholt).
+      #expect(cfg.serverCADER.isEmpty == (c.expect.version == 2), "\(c.name)")
     }
   }
 
@@ -58,13 +61,13 @@ private func loadCases() throws -> Cases {
 
   @Test func urlOverloadParsesValid() throws {
     let c = try #require(try loadCases().valid.first)
-    let cfg = try SetupLink.parse(try #require(URL(string: c.link)))
+    let cfg = try SetupLink.parse(try #require(URL(string: c.link))).config
     #expect(cfg.name == c.expect.name)
   }
 
   @Test func configRoundTripsThroughCodable() throws {
     let c = try #require(try loadCases().valid.first)
-    let cfg = try SetupLink.parse(c.link)
+    let cfg = try SetupLink.parse(c.link).config
     let back = try JSONDecoder().decode(ClusterConfig.self, from: JSONEncoder().encode(cfg))
     #expect(back.id == cfg.id)
     #expect(back.serverCADER == cfg.serverCADER)
@@ -78,7 +81,7 @@ private func loadCases() throws -> Cases {
     #expect(throws: SetupLinkError.self) { try SetupLink.parse(raw) }
     // Über URL ist das Ergebnis entweder ein Fehler oder genau der gemeinte Inhalt,
     // nie etwas Drittes (Foundation darf normalisieren, siehe Doku an parse(URL)).
-    if let url = URL(string: raw), let cfg = try? SetupLink.parse(url) {
+    if let url = URL(string: raw), let cfg = try? SetupLink.parse(url).config {
       #expect(cfg.name == "Prod Cluster")
     }
   }

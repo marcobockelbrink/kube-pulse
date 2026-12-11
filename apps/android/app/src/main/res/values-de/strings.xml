@@ -118,6 +118,7 @@
     <!-- Fortschritt -->
     <string name="progress_add_title">Cluster wird hinzugefügt</string>
     <string name="progress_renew_title">Neu anmelden</string>
+    <string name="progress_checking_server">Server prüfen …</string>
     <string name="progress_signing_in">Anmelden …</string>
     <string name="progress_signed_in">Angemeldet</string>
     <string name="progress_register">Gerät registrieren</string>
@@ -257,4 +258,6 @@
     <string name="problem_push_unavailable">Der Push-Dienst ist gerade nicht erreichbar. Versuche es später noch einmal.</string>
     <string name="problem_push_rejected">Der Push-Dienst hat die Anmeldung für diesen Cluster abgelehnt.</string>
     <string name="problem_push_too_many_devices">Für diesen Cluster sind schon zu viele Geräte für Benachrichtigungen angemeldet.</string>
+    <string name="problem_ca_mismatch">Die Server-CA passt nicht zum Link.</string>
+    <string name="problem_ca_not_sent">Der Agent schickt seine CA nicht mit. Bitte einen Link mit eingebetteter CA verwenden oder den Agent aktualisieren.</string>
 </resources>

@@ -3,6 +3,7 @@ package io.github.marcobockelbrink.kubepulse.model
 import io.github.marcobockelbrink.kubepulse.agent.EnrollException
 import io.github.marcobockelbrink.kubepulse.agent.EnrolledChain
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
 import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
@@ -84,6 +85,113 @@ class AppModelFlowTest {
         model.signIn(id)!!.join()
 
         assertEquals(listOf(first, second), env.enrolledIdTokens)
+    }
+
+    /** v2: Bestätigung zeigt den Fingerabdruck aus dem Link; „Weiter“ holt zuerst die CA, gespeichert wird genau sie. */
+    @Test
+    fun v2LinkFetchesCABeforeLoginAndStoresIt() = runTest {
+        val env = TestEnv(this)
+        val ca = linkCaDer()
+        env.caFetch = { _, _ -> assertEquals("vor der Anmeldung", 0, env.logins); ca }
+        env.login = { _, _ -> env.tokens(access = "fresh", idToken = idToken("alice", "s1")) }
+        agentEnrolls(env)
+        val model = env.model()
+        runCurrent()
+
+        model.add(validLinkV2())
+        val pending = model.pending.value!!
+        assertEquals(PendingCluster.fingerprint(ca), pending.fingerprint)
+        model.confirmAdd()!!.join()
+
+        assertEquals(AddProgress.Done, model.addProgress.value)
+        assertEquals(listOf("kp.example.com:9443"), env.caFetches)
+        runCurrent()
+        assertTrue(model.clusters.value.single().record.config.serverCaDer.contentEquals(ca))
+    }
+
+    /** CA passt nicht zum Link: Bestätigung verworfen, keine Anmeldung, nichts gespeichert, kein „Erneut versuchen“. */
+    @Test
+    fun v2MismatchDiscardsPendingWithoutLoginOrSaving() = runTest {
+        val env = TestEnv(this)
+        env.caFetch = { _, _ -> throw ServerCaFetchException.Mismatch() }
+        val model = env.model()
+        runCurrent()
+        model.add(validLinkV2())
+        model.confirmAdd()!!.join()
+
+        assertNull(model.pending.value)
+        assertNull(model.addProgress.value)
+        assertEquals(Problem.CA_MISMATCH, model.problem.value)
+        assertEquals(0, env.logins)
+        assertTrue(model.clusters.value.isEmpty())
+    }
+
+    /** Agent schickt keine CA: eigene Erklärung, Bestätigung verworfen. */
+    @Test
+    fun v2NotSentExplainsAndDiscardsPending() = runTest {
+        val env = TestEnv(this)
+        env.caFetch = { _, _ -> throw ServerCaFetchException.NotSent() }
+        val model = env.model()
+        runCurrent()
+        model.add(validLinkV2())
+        model.confirmAdd()!!.join()
+
+        assertNull(model.pending.value)
+        assertEquals(Problem.CA_NOT_SENT, model.problem.value)
+        assertEquals(0, env.logins)
+    }
+
+    /** Netzfehler beim Abruf: Karte mit „Erneut versuchen“; der neue Versuch holt erneut. */
+    @Test
+    fun v2RetryAfterUnreachableFetchesAgain() = runTest {
+        val env = TestEnv(this)
+        val ca = linkCaDer()
+        env.caFetch = { _, _ -> if (env.caFetches.size == 1) throw ServerCaFetchException.Unreachable(null) else ca }
+        env.login = { _, _ -> env.tokens(access = "fresh", idToken = idToken("alice", "s1")) }
+        agentEnrolls(env)
+        val model = env.model()
+        runCurrent()
+        model.add(validLinkV2())
+        model.confirmAdd()!!.join()
+        assertEquals(AddProgress.Failed(Problem.NETWORK), model.addProgress.value)
+        assertNotNull(model.pending.value)
+        assertEquals(0, env.logins)
+
+        model.retryAdd()!!.join()
+
+        assertEquals(AddProgress.Done, model.addProgress.value)
+        assertEquals(2, env.caFetches.size)
+    }
+
+    /** Unerwarteter Fehler beim Abruf: nichts bleibt hängen, Karte mit „Erneut versuchen“. */
+    @Test
+    fun v2UnexpectedFetchErrorDoesNotBlock() = runTest {
+        val env = TestEnv(this)
+        env.caFetch = { _, _ -> throw IllegalStateException("boom") }
+        val model = env.model()
+        runCurrent()
+        model.add(validLinkV2())
+        model.confirmAdd()!!.join()
+
+        assertNull(model.busy.value)
+        assertTrue(model.addProgress.value is AddProgress.Failed)
+        assertNotNull(model.pending.value)
+        assertEquals(0, env.logins)
+    }
+
+    /** v1-Links bringen die CA mit: kein Abruf. */
+    @Test
+    fun v1LinkNeverFetches() = runTest {
+        val env = TestEnv(this)
+        env.login = { _, _ -> env.tokens(access = "fresh", idToken = idToken("alice", "s1")) }
+        agentEnrolls(env)
+        val model = env.model()
+        runCurrent()
+        model.add(validLink())
+        model.confirmAdd()!!.join()
+
+        assertEquals(AddProgress.Done, model.addProgress.value)
+        assertTrue(env.caFetches.isEmpty())
     }
 
     @Test

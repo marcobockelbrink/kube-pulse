@@ -5,6 +5,7 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
+import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
@@ -41,7 +42,15 @@ data class ClusterConfig(
 }
 
 /**
- * Einrichtungs-Link `kubepulse://add?...`, Format v1. Regeln und Testfälle sind dieselben wie in
+ * Ergebnis von [SetupLink.parse]: die Konfiguration und der SHA-256 der Server-CA. Bei v2 ist
+ * `config.serverCaDer` noch leer; die App holt die CA bei der Einrichtung vom Agenten und prüft
+ * sie gegen [caSha256].
+ */
+class ParsedSetupLink(val config: ClusterConfig, val caSha256: ByteArray)
+
+/**
+ * Einrichtungs-Link `kubepulse://add?...`, Format v1 (CA eingebettet, `ca=`) oder v2 (nur SHA-256
+ * der CA, `caf=`). Regeln und Testfälle sind dieselben wie in
  * `internal/setuplink` (Go), `SetupLink.swift` (iOS) und `testdata/setuplink/cases.json`.
  * Ein Link gilt nur, wenn er Byte für Byte dem entspricht, was der Neuaufbau aus dem
  * gelesenen Inhalt ergäbe (kanonische Form).
@@ -52,13 +61,25 @@ object SetupLink {
     private const val MAX_NAME = 64
     private const val MAX_CLIENT = 128
     private const val MAX_HOST = 253
-    private val PARAM_ORDER = listOf("v", "name", "addr", "enroll", "issuer", "client", "ca")
+    private val PARAM_ORDER_V1 = listOf("v", "name", "addr", "enroll", "issuer", "client", "ca")
+    private val PARAM_ORDER_V2 = listOf("v", "name", "addr", "enroll", "issuer", "client", "caf")
+    private const val SHA256_BYTES = 32
+
+    /**
+     * Bekannte Parameter je Version. Solange `v` noch nicht gelesen ist, sind die beider Versionen
+     * erlaubt; eine Mischung fällt dann beim Kanon-Vergleich auf (wie Go).
+     */
+    private fun known(k: String, version: String?): Boolean = when (version) {
+        "1" -> k in PARAM_ORDER_V1
+        "2" -> k in PARAM_ORDER_V2
+        else -> k in PARAM_ORDER_V1 || k == "caf"
+    }
 
     private class Fail(val msg: String) : Exception(msg)
 
     private fun fail(kw: String, detail: String) = SetupLinkException(kw, detail)
 
-    fun parse(link: String, id: UUID = UUID.randomUUID()): ClusterConfig {
+    fun parse(link: String, id: UUID = UUID.randomUUID()): ParsedSetupLink {
         val size = link.toByteArray(Charsets.UTF_8).size
         if (size > MAX_LINK) throw fail("length", "link is $size bytes, limit $MAX_LINK")
         if (!link.startsWith(PREFIX)) throw fail("param", "link must start with $PREFIX")
@@ -71,16 +92,31 @@ object SetupLink {
             val eq = seg.indexOf('=')
             if (eq <= 0) throw fail("param", "malformed parameter")
             val k = seg.substring(0, eq)
-            if (k !in PARAM_ORDER) throw fail("param", "unknown parameter $k")
+            if (!known(k, vals["v"])) throw fail("param", "unknown parameter $k")
             if (k in vals) throw fail("param", "duplicate parameter $k")
             vals[k] = percentDecode(seg.substring(eq + 1))
                 ?: throw fail("param", "parameter $k not valid percent-encoding")
         }
-        if (vals["v"] != "1") throw fail("v", "unsupported version")
-
-        val der = base64UrlDecode(vals["ca"] ?: "")
-        if (der == null || der.isEmpty()) throw fail("ca", "not base64url without padding")
-        val cert = parseCertificate(der) ?: throw fail("ca", "not an X.509 certificate")
+        val der: ByteArray
+        val caf: ByteArray
+        val cert: X509Certificate?
+        when (vals["v"]) {
+            "1" -> {
+                val d = base64UrlDecode(vals["ca"] ?: "")
+                if (d == null || d.isEmpty()) throw fail("ca", "not base64url without padding")
+                cert = parseCertificate(d) ?: throw fail("ca", "not an X.509 certificate")
+                der = d
+                caf = MessageDigest.getInstance("SHA-256").digest(d)
+            }
+            "2" -> {
+                val sum = base64UrlDecode(vals["caf"] ?: "")
+                if (sum == null || sum.size != SHA256_BYTES) throw fail("caf", "not $SHA256_BYTES bytes of base64url without padding")
+                cert = null
+                der = ByteArray(0)
+                caf = sum
+            }
+            else -> throw fail("v", "unsupported version")
+        }
 
         val name = vals["name"] ?: ""
         val addr = vals["addr"] ?: ""
@@ -89,7 +125,7 @@ object SetupLink {
         val client = vals["client"] ?: ""
         validate(name, addr, enroll, issuer, client, cert)
 
-        if (build(name, addr, enroll, issuer, client, der) != link) {
+        if (build(name, addr, enroll, issuer, client, der, caf) != link) {
             throw fail("param", "link is not canonical")
         }
         val issuerUri = try {
@@ -97,14 +133,16 @@ object SetupLink {
         } catch (e: java.net.URISyntaxException) {
             throw fail("issuer", "not valid https URL")
         }
-        return ClusterConfig(id, name, addr, enroll, issuerUri, client, der)
+        return ParsedSetupLink(ClusterConfig(id, name, addr, enroll, issuerUri, client, der), caf)
     }
 
     // region Kanonische Form
 
-    private fun build(name: String, addr: String, enroll: String, issuer: String, client: String, der: ByteArray): String {
-        val vals = listOf("1", name, addr, enroll, issuer, client, base64UrlEncode(der))
-        return PREFIX + PARAM_ORDER.zip(vals).joinToString("&") { (k, v) -> "$k=${escape(v)}" }
+    /** v1, wenn [der] die CA enthält, sonst v2 mit dem Fingerabdruck [caf]. */
+    private fun build(name: String, addr: String, enroll: String, issuer: String, client: String, der: ByteArray, caf: ByteArray): String {
+        val v1 = der.isNotEmpty()
+        val vals = listOf(if (v1) "1" else "2", name, addr, enroll, issuer, client, base64UrlEncode(if (v1) der else caf))
+        return PREFIX + (if (v1) PARAM_ORDER_V1 else PARAM_ORDER_V2).zip(vals).joinToString("&") { (k, v) -> "$k=${escape(v)}" }
     }
 
     private fun isUnreserved(b: Int) =
@@ -206,7 +244,7 @@ object SetupLink {
 
     // region Prüfungen
 
-    private fun validate(name: String, addr: String, enroll: String, issuer: String, client: String, cert: X509Certificate) {
+    private fun validate(name: String, addr: String, enroll: String, issuer: String, client: String, cert: X509Certificate?) {
         val cps = name.codePoints().toArray()
         if (cps.size < 1 || cps.size > MAX_NAME) throw fail("name", "must be 1-$MAX_NAME characters")
         var visible = false
@@ -231,6 +269,8 @@ object SetupLink {
         }
 
         // getBasicConstraints() ist -1 ohne die Erweiterung oder ohne CA:true (wie Go).
+        // v2: die CA kommt erst bei der Einrichtung (ServerCaPick prüft dort CA:true).
+        if (cert == null) return
         if (cert.basicConstraints < 0) throw fail("ca", "certificate is not CA (BasicConstraints CA:true)")
     }
 

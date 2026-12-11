@@ -362,13 +362,17 @@ fun SignInProgressOverlay(title: String, progress: AddProgress, retry: () -> Uni
                     SecondaryButton(stringResource(R.string.progress_cancel), cancel, Modifier.weight(1f))
                 }
             } else {
-                val signIn = if (progress == AddProgress.SigningIn) StepState.ACTIVE else StepState.DONE
+                val checking = progress == AddProgress.CheckingServer
+                val signIn = if (progress == AddProgress.SigningIn || checking) StepState.ACTIVE else StepState.DONE
                 val register = when (progress) {
-                    AddProgress.SigningIn, AddProgress.SignedIn -> StepState.PENDING
+                    AddProgress.CheckingServer, AddProgress.SigningIn, AddProgress.SignedIn -> StepState.PENDING
                     AddProgress.Registering -> StepState.ACTIVE
                     else -> StepState.DONE
                 }
-                ProgressRow(signIn, R.string.progress_signing_in, R.string.progress_signed_in, R.string.progress_signing_in)
+                ProgressRow(
+                    signIn, if (checking) R.string.progress_checking_server else R.string.progress_signing_in,
+                    R.string.progress_signed_in, R.string.progress_signing_in,
+                )
                 ProgressRow(register, R.string.progress_registering, R.string.progress_registered, R.string.progress_register)
                 ProgressRow(if (progress == AddProgress.Done) StepState.DONE else StepState.PENDING, R.string.progress_done, R.string.progress_done, R.string.progress_done)
             }

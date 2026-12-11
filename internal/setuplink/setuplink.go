@@ -7,18 +7,24 @@
 //
 //	kubepulse://add?v=1&name=<pct>&addr=<host:port>&enroll=<host:port>&issuer=<https-URL>&client=<id>&ca=<base64url(DER)>
 //
+// Format v2 carries only the SHA-256 of the CA's DER bytes; the app fetches the
+// CA from the agent's TLS chain on setup and checks it against this value:
+//
+//	kubepulse://add?v=2&name=<pct>&addr=<host:port>&enroll=<host:port>&issuer=<https-URL>&client=<id>&caf=<base64url(SHA-256)>
+//
 // Canonical form: a link is accepted only if it is byte-for-byte what Build
 // would produce for its decoded content. So: parameters in the order above;
 // each value UTF-8, with every byte outside A-Z a-z 0-9 - _ . ~ written as
 // uppercase %XX (space is %20, a raw "+", raw space, raw non-ASCII, lowercase
 // hex, needless escapes, newlines, and padding are all
 // rejected with keyword param; ports have no leading zeros). ca is the unpadded base64url of exactly one DER
-// certificate with nothing after it.
+// certificate with nothing after it; caf is the unpadded base64url of exactly 32 bytes.
 // Errors read "setuplink: <keyword>: <detail>" where keyword is one of
-// v, name, addr, enroll, issuer, client, ca, param, length.
+// v, name, addr, enroll, issuer, client, ca, caf, param, length.
 package setuplink
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
@@ -34,7 +40,8 @@ import (
 const (
 	scheme     = "kubepulse"
 	action     = "add"
-	version    = "1"
+	versionCA  = "1" // CA embedded
+	versionFP  = "2" // CA fingerprint only
 	maxLink    = 4096
 	maxName    = 64
 	maxClient  = 128
@@ -44,31 +51,44 @@ const (
 // Link is the decoded content of a setup link.
 type Link struct {
 	Name       string
-	Addr       string // agent gRPC address host:port
-	EnrollAddr string // enrollment address host:port
-	Issuer     string // OIDC issuer, https, no query or fragment
-	ClientID   string // OIDC client ID
-	ServerCA   *x509.Certificate
+	Addr       string            // agent gRPC address host:port
+	EnrollAddr string            // enrollment address host:port
+	Issuer     string            // OIDC issuer, https, no query or fragment
+	ClientID   string            // OIDC client ID
+	ServerCA   *x509.Certificate // v1 only; nil for v2
+	CASHA256   [32]byte          // SHA-256 of the server CA (DER)
 }
 
-var paramOrder = []string{"v", "name", "addr", "enroll", "issuer", "client", "ca"}
+var (
+	paramOrderV1 = []string{"v", "name", "addr", "enroll", "issuer", "client", "ca"}
+	paramOrderV2 = []string{"v", "name", "addr", "enroll", "issuer", "client", "caf"}
+)
 
 func fail(kw, format string, a ...any) error {
 	return fmt.Errorf("setuplink: %s: %s", kw, fmt.Sprintf(format, a...))
 }
 
-// Build validates l and returns its link with deterministic parameter order.
+// Build validates l and returns its link with deterministic parameter order:
+// v1 with the CA if l.ServerCA is set, otherwise v2 with l.CASHA256.
 func Build(l Link) (string, error) {
 	if err := validate(l); err != nil {
 		return "", err
 	}
 	vals := map[string]string{
-		"v": version, "name": l.Name, "addr": l.Addr, "enroll": l.EnrollAddr,
+		"name": l.Name, "addr": l.Addr, "enroll": l.EnrollAddr,
 		"issuer": l.Issuer, "client": l.ClientID,
-		"ca": base64.RawURLEncoding.EncodeToString(l.ServerCA.Raw),
 	}
-	parts := make([]string, 0, len(paramOrder))
-	for _, k := range paramOrder {
+	order := paramOrderV2
+	if l.ServerCA != nil {
+		order = paramOrderV1
+		vals["v"] = versionCA
+		vals["ca"] = base64.RawURLEncoding.EncodeToString(l.ServerCA.Raw)
+	} else {
+		vals["v"] = versionFP
+		vals["caf"] = base64.RawURLEncoding.EncodeToString(l.CASHA256[:])
+	}
+	parts := make([]string, 0, len(order))
+	for _, k := range order {
 		parts = append(parts, k+"="+escape(vals[k]))
 	}
 	s := scheme + "://" + action + "?" + strings.Join(parts, "&")
@@ -105,7 +125,7 @@ func Parse(s string) (Link, error) {
 		if !ok || k == "" {
 			return Link{}, fail("param", "malformed parameter %q", seg)
 		}
-		if !knownParam(k) {
+		if !knownParam(k, vals["v"]) {
 			return Link{}, fail("param", "unknown parameter %q", k)
 		}
 		if _, dup := vals[k]; dup {
@@ -117,16 +137,25 @@ func Parse(s string) (Link, error) {
 		}
 		vals[k] = dec
 	}
-	if vals["v"] != version {
-		return Link{}, fail("v", "unsupported version %q", vals["v"])
-	}
 	l := Link{Name: vals["name"], Addr: vals["addr"], EnrollAddr: vals["enroll"], Issuer: vals["issuer"], ClientID: vals["client"]}
-	der, err := base64.RawURLEncoding.DecodeString(vals["ca"])
-	if err != nil || len(der) == 0 {
-		return Link{}, fail("ca", "not base64url without padding")
-	}
-	if l.ServerCA, err = x509.ParseCertificate(der); err != nil {
-		return Link{}, fail("ca", "not an X.509 certificate")
+	switch vals["v"] {
+	case versionCA:
+		der, err := base64.RawURLEncoding.DecodeString(vals["ca"])
+		if err != nil || len(der) == 0 {
+			return Link{}, fail("ca", "not base64url without padding")
+		}
+		if l.ServerCA, err = x509.ParseCertificate(der); err != nil {
+			return Link{}, fail("ca", "not an X.509 certificate")
+		}
+		l.CASHA256 = sha256.Sum256(der)
+	case versionFP:
+		sum, err := base64.RawURLEncoding.DecodeString(vals["caf"])
+		if err != nil || len(sum) != sha256.Size {
+			return Link{}, fail("caf", "not %d bytes of base64url without padding", sha256.Size)
+		}
+		copy(l.CASHA256[:], sum)
+	default:
+		return Link{}, fail("v", "unsupported version %q", vals["v"])
 	}
 	if err := validate(l); err != nil {
 		return Link{}, err
@@ -137,8 +166,18 @@ func Parse(s string) (Link, error) {
 	return l, nil
 }
 
-func knownParam(k string) bool {
-	for _, p := range paramOrder {
+// knownParam checks k against the version's parameters. The version may not
+// be known yet (v comes first in canonical links); then any parameter of
+// either version passes here and the canonical check rejects the mix.
+func knownParam(k, version string) bool {
+	order := append(append([]string{}, paramOrderV1...), "caf")
+	switch version {
+	case versionCA:
+		order = paramOrderV1
+	case versionFP:
+		order = paramOrderV2
+	}
+	for _, p := range order {
 		if p == k {
 			return true
 		}
@@ -183,7 +222,10 @@ func validate(l Link) error {
 		}
 	}
 	if l.ServerCA == nil {
-		return fail("ca", "missing")
+		if l.CASHA256 == ([sha256.Size]byte{}) {
+			return fail("caf", "missing CA fingerprint")
+		}
+		return nil
 	}
 	if !l.ServerCA.BasicConstraintsValid || !l.ServerCA.IsCA {
 		return fail("ca", "certificate is not a CA (BasicConstraints CA:true)")

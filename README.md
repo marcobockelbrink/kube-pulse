@@ -73,6 +73,11 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
      --server-ca server-ca.pem --qr
    ```
 
+   Der Link enthält nur den Fingerabdruck der Server-CA; die App holt die CA beim
+   Einrichten vom Agenten. Dafür muss `tls.crt` das Server-Zertifikat **und** dahinter die
+   Server-CA enthalten ([docs/deploy.md](docs/deploy.md)). `--embed-ca` erzeugt den
+   älteren, längeren Link mit eingebetteter CA.
+
 5. Optional Push-Benachrichtigungen (standardmäßig aus; ohne sie baut der Agent keine
    Verbindung nach außen auf):
 
@@ -212,6 +217,11 @@ Full guide with all values, signature verification and NetworkPolicy notes:
      --issuer https://sso.example.org/realms/ops --client-id kube-pulse \
      --server-ca server-ca.pem --qr
    ```
+
+   The link carries only the server CA's fingerprint; the app fetches the CA from the
+   agent during setup. For that, `tls.crt` must hold the server certificate **followed by**
+   the server CA ([docs/deploy.md](docs/deploy.md)). `--embed-ca` writes the older, longer
+   link with the CA embedded.
 
 5. Optional push notifications (off by default; without them the agent opens no outbound
    connection):
