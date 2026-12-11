@@ -1681,6 +1681,40 @@
         }
       }
     },
+    "error.caMismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Server-CA passt nicht zum Link."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server CA does not match the link."
+          }
+        }
+      }
+    },
+    "error.caNotSent": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent schickt seine CA nicht mit. Bitte einen Link mit eingebetteter CA verwenden oder den Agent aktualisieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent does not send its CA. Use a link with an embedded CA or update the agent."
+          }
+        }
+      }
+    },
     "error.deviceLocked": {
       "extractionState": "manual",
       "localizations": {
@@ -3340,6 +3374,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cancel"
+          }
+        }
+      }
+    },
+    "progress.checkingServer": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server prüfen …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking server …"
           }
         }
       }

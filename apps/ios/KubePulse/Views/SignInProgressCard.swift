@@ -22,7 +22,8 @@ struct SignInProgressCard: View {
         failure(message)
       } else {
         VStack(alignment: .leading, spacing: 14) {
-          row(signInState, active: "progress.signingIn", done: "progress.signedIn", pending: "progress.signingIn")
+          row(signInState, active: progress == .checkingServer ? "progress.checkingServer" : "progress.signingIn",
+              done: "progress.signedIn", pending: "progress.signingIn")
           row(registerState, active: "progress.registering", done: "progress.registered", pending: "progress.register")
           row(progress == .done ? .done : .pending, active: "progress.done", done: "progress.done", pending: "progress.done")
         }
@@ -39,12 +40,12 @@ struct SignInProgressCard: View {
   }
 
   private var signInState: RowState {
-    progress == .signingIn ? .active : .done
+    progress == .signingIn || progress == .checkingServer ? .active : .done
   }
 
   private var registerState: RowState {
     switch progress {
-    case .signingIn, .signedIn: return .pending
+    case .checkingServer, .signingIn, .signedIn: return .pending
     case .registering: return .active
     case .done, .failed: return .done
     }
@@ -127,6 +128,7 @@ struct SignInProgressCard: View {
   private func announce(_ p: AddProgress) {
     let text: String
     switch p {
+    case .checkingServer: text = L10n.string("progress.checkingServer")
     case .signingIn: text = L10n.string("progress.signingIn")
     case .signedIn: text = L10n.string("progress.signedIn")
     case .registering: text = L10n.string("progress.registering")
