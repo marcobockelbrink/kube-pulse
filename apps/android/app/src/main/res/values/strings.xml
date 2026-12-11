@@ -120,6 +120,7 @@
     <!-- Fortschritt -->
     <string name="progress_add_title">Adding cluster</string>
     <string name="progress_renew_title">Signing in again</string>
+    <string name="progress_checking_server">Checking server…</string>
     <string name="progress_signing_in">Signing in…</string>
     <string name="progress_signed_in">Signed in</string>
     <string name="progress_register">Register device</string>
@@ -260,4 +261,6 @@
     <string name="problem_push_unavailable">The push service is not reachable right now. Try again later.</string>
     <string name="problem_push_rejected">The push service rejected the sign-up for this cluster.</string>
     <string name="problem_push_too_many_devices">Too many devices are already signed up for notifications from this cluster.</string>
+    <string name="problem_ca_mismatch">The server CA does not match the link.</string>
+    <string name="problem_ca_not_sent">The agent does not send its CA. Use a link with an embedded CA or update the agent.</string>
 </resources>

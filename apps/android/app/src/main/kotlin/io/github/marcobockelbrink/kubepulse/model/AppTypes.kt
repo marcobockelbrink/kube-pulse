@@ -3,6 +3,8 @@ package io.github.marcobockelbrink.kubepulse.model
 import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
 import io.github.marcobockelbrink.kubepulse.agent.EnrollException
 import io.github.marcobockelbrink.kubepulse.agent.EnrolledChain
+import io.github.marcobockelbrink.kubepulse.agent.ServerCaFetcher
+import io.github.marcobockelbrink.kubepulse.agent.TlsServerCaFetcher
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.Light
@@ -91,6 +93,7 @@ class AppEnvironment(
     val io: CoroutineDispatcher = Dispatchers.IO,
     val random: Random = Random.Default,
     val push: PushServices? = null,
+    val serverCaFetcher: ServerCaFetcher = TlsServerCaFetcher(),
 )
 
 /** Push eines Clusters für die Cluster-Seite. */
@@ -119,6 +122,8 @@ enum class BusyStep { SIGNING_IN, REGISTERING, REMOVING }
 
 /** Sichtbarer Fortschritt beim Hinzufügen bzw. Neu-Anmelden (wie iOS `AddProgress`). */
 sealed interface AddProgress {
+    /** v2-Link: Server-CA wird beim Agenten geholt und gegen den Fingerabdruck geprüft. */
+    data object CheckingServer : AddProgress
     data object SigningIn : AddProgress
     data object SignedIn : AddProgress
     data object Registering : AddProgress
@@ -150,6 +155,10 @@ enum class Problem {
     PUSH_UNAVAILABLE,
     PUSH_REJECTED,
     PUSH_TOO_MANY_DEVICES,
+    /** v2-Link: Die CA des Agenten passt nicht zum Fingerabdruck. */
+    CA_MISMATCH,
+    /** v2-Link: Der Agent schickt seine CA nicht mit. */
+    CA_NOT_SENT,
     UNKNOWN,
     ;
 
@@ -184,7 +193,12 @@ enum class Problem {
 }
 
 /** Wartet auf Bestätigung; bis dahin ist nichts gespeichert oder kontaktiert (wie iOS `PendingCluster`). */
-class PendingCluster(val config: ClusterConfig, existing: List<ClusterRecord>) {
+class PendingCluster(
+    val config: ClusterConfig,
+    existing: List<ClusterRecord>,
+    /** SHA-256 der Server-CA aus dem Link; bei v2 ist `config.serverCaDer` noch leer. */
+    val caSha256: ByteArray = MessageDigest.getInstance("SHA-256").digest(config.serverCaDer),
+) {
     /** Blockiert die Übernahme: Issuer schon mit anderer Client-ID eingerichtet (Tokens gelten je Issuer). */
     sealed interface Conflict {
         data class ClientIdMismatch(val issuerHost: String) : Conflict
@@ -197,7 +211,7 @@ class PendingCluster(val config: ClusterConfig, existing: List<ClusterRecord>) {
     }
 
     val id: UUID get() = config.id
-    val fingerprint: String = fingerprint(config.serverCaDer)
+    val fingerprint: String = fingerprintOfSha256(caSha256)
     val agentHost: String = host(config.addr)
     val enrollHost: String = host(config.enrollAddr)
     val issuerHost: String = config.issuer.host ?: config.issuer.toString()
@@ -225,9 +239,10 @@ class PendingCluster(val config: ClusterConfig, existing: List<ClusterRecord>) {
         }
 
         /** „AB:CD:…“, 8 Bytes je Zeile. */
-        fun fingerprint(der: ByteArray): String =
-            MessageDigest.getInstance("SHA-256").digest(der).map { "%02X".format(it) }
-                .chunked(8).joinToString("\n") { it.joinToString(":") }
+        fun fingerprint(der: ByteArray): String = fingerprintOfSha256(MessageDigest.getInstance("SHA-256").digest(der))
+
+        fun fingerprintOfSha256(sha256: ByteArray): String =
+            sha256.map { "%02X".format(it) }.chunked(8).joinToString("\n") { it.joinToString(":") }
     }
 }
 
