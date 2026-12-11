@@ -354,8 +354,10 @@ So entsteht er:
 
 1. Frische Installation, „QR-Code scannen“ → iOS fragt nach der Kamera; erlauben → Scanner startet.
 2. Einrichtungs-QR scannen → Bestätigung mit allen Werten.
-3. Fremden QR-Code (z. B. Webseite) scannen → Meldung „ungültiger Link“.
+3. Fremden QR-Code (z. B. Webseite) scannen → nach etwa 1 s Meldung „ungültiger Link“.
 4. Kamera ablehnen → Hinweis mit „Einstellungen öffnen“; dort erlauben, zurück → Knopf da.
+5. Blatt mit fremdem QR-Code und Einrichtungs-QR nebeneinander scannen → der Einrichtungs-QR gewinnt.
+6. Scanner offen, App-Umschalter öffnen → Sperrbild statt Kamerabild.
 
 ## Feedback
 

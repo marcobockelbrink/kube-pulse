@@ -302,7 +302,8 @@ struct AddClusterView: View {
         model.add(link: code)
       }
     }) {
-      QRScannerSheet { code in scanned = code }
+      // Wie jedes Blatt: Sperrbildschirm darüber (sonst Kamerabild im App-Umschalter).
+      QRScannerSheet { code in scanned = code }.lockCover()
     }
   }
 
