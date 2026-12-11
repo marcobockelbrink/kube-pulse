@@ -14,10 +14,11 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/kp-caddy-validate.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/sites" "$tmp/kube-puls"
 cp "$block" "$tmp/sites/kube-puls.caddy"
-cat >"$tmp/Caddyfile" <<'CF'
-(sicherheitskopfzeilen) {
-	header -Server
-}
+# The snippet as in the repo example (mirrors the server's shared snippet).
+snippet="$here/../caddy/sicherheitskopfzeilen.caddy.example"
+[ -f "$snippet" ] || { echo "FAIL snippet example missing: $snippet"; exit 1; }
+cp "$snippet" "$tmp/Caddyfile"
+cat >>"$tmp/Caddyfile" <<'CF'
 
 other.example {
 	respond "unrelated site"
