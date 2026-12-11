@@ -46,7 +46,7 @@ struct DockerLabE2ETests {
     #expect(tokens.refreshToken != nil, "offline_access must yield a refresh token")
 
     // Registrieren (Port enrollAddr, Server-TLS gegen die gepinnte CA, TLS 1.3).
-    let notAfter = try await enrollment.enrollDevice(config: config, accessToken: tokens.accessToken)
+    let notAfter = try await enrollment.enrollDevice(config: config, accessToken: tokens.accessToken, idToken: tokens.idToken)
     #expect(notAfter > Date().addingTimeInterval(86_400), "device certificate should be valid for days")
 
     // Direkt einen Puls lesen: zeigt bei Fehlern die eigentliche Ursache.
@@ -104,7 +104,7 @@ struct DockerLabE2ETests {
     #expect(tokens.isBound)
 
     do {
-      try await enrollment.enrollDevice(config: config, accessToken: tokens.accessToken)
+      try await enrollment.enrollDevice(config: config, accessToken: tokens.accessToken, idToken: tokens.idToken)
       Issue.record("bob enrolled a device, expected PermissionDenied")
     } catch let e as RPCError {
       #expect(e.code == .permissionDenied, "expected PermissionDenied, got \(e.code)")

@@ -496,7 +496,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         mutableBusy.value = BusyStep.REGISTERING
         mutableAddProgress.value = AddProgress.Registering
         val issuer = config.issuer.toString()
-        val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, env.keys.existing(issuer)) }
+        val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, t.idToken, env.keys.existing(issuer)) }
         val record = ClusterRecord(
             config = config,
             enrolledAt = env.clock.instant(),
@@ -607,7 +607,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 mutableRenewProgress.value = RenewProgress(id, AddProgress.Registering)
                 watchers[id]?.watcher?.stop()
                 stopped = true
-                val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, env.keys.existing(issuer)) }
+                val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, t.idToken, env.keys.existing(issuer)) }
                 val old = io { tokens.store(issuer, t) }
                 fresh = null
                 old?.let { replaced = it to t }

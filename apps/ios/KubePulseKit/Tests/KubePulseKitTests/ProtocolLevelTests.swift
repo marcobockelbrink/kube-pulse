@@ -52,7 +52,7 @@ struct ProtocolLevelTests {
     let enrollConn = AgentConnection(
       config: testConfig(addr: "127.0.0.1:1", enrollAddr: "127.0.0.1:\(enrollAgent.port)", serverCA: serverCA),
       identity: nil)
-    _ = try await enrollConn.enroll(csr: try CSR.make(key: try ephemeralSoftwareKey()), accessToken: "tok")
+    _ = try await enrollConn.enroll(csr: try CSR.make(key: try ephemeralSoftwareKey()), accessToken: "tok", idToken: nil)
 
     #expect(agent.protocolHeaders.with { $0 } == ["1", "1"])
     #expect(enrollAgent.protocolHeaders.with { $0 } == ["1"])
@@ -135,7 +135,7 @@ struct ProtocolLevelTests {
       config: testConfig(addr: "127.0.0.1:1", enrollAddr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
       identity: nil)
     await #expect(throws: AgentConnectionError.appTooOld(minAppLevel: 3)) {
-      _ = try await conn.enroll(csr: try CSR.make(key: try ephemeralSoftwareKey()), accessToken: "tok")
+      _ = try await conn.enroll(csr: try CSR.make(key: try ephemeralSoftwareKey()), accessToken: "tok", idToken: nil)
     }
   }
 

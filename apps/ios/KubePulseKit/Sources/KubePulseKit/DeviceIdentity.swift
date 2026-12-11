@@ -75,8 +75,9 @@ struct StoredChain: Codable, Equatable {
 }
 
 /// Gegenstelle für die Geräteanmeldung (in der App `AgentConnection`).
+/// `idToken` stammt aus derselben Anmeldung wie `accessToken` (oder nil).
 public protocol DeviceEnroller: Sendable {
-  func enroll(csr: Data, accessToken: String) async throws -> (chainDER: [Data], notAfter: Date)
+  func enroll(csr: Data, accessToken: String, idToken: String?) async throws -> (chainDER: [Data], notAfter: Date)
 }
 
 /// Anmelden des Geräts und Laden der Identität je Cluster.
@@ -179,7 +180,7 @@ public actor DeviceEnrollment {
   /// bleiben Schlüssel und bisherige Kette unberührt.
   /// - Returns: Ablaufdatum des Gerätezertifikats.
   @discardableResult
-  public func enrollDevice(config: ClusterConfig, accessToken: String) async throws -> Date {
+  public func enrollDevice(config: ClusterConfig, accessToken: String, idToken: String?) async throws -> Date {
     let keys = keys, store = store, enroller = enroller
     return try await serialized(config.issuer) {
       let (key, csr) = try await DebugTiming.measure("enroll.keyCSR") {
@@ -187,7 +188,7 @@ public actor DeviceEnrollment {
         return (key, try CSR.make(key: key))
       }
       let result = try await DebugTiming.measure("enroll.rpc") {
-        try await enroller(config).enroll(csr: csr, accessToken: accessToken)
+        try await enroller(config).enroll(csr: csr, accessToken: accessToken, idToken: idToken)
       }
       try await DebugTiming.measure("enroll.saveChain") {
         _ = try DeviceIdentity(key: key, chainDER: result.chainDER)  // Kette passt zum Schlüssel

@@ -48,11 +48,12 @@ sealed class EnrollException(message: String, cause: Throwable? = null) : Except
 }
 
 /**
- * Geräteanmeldung `kubepulse.v1.EnrollService/EnrollDevice` auf `enroll` (Protokoll-Notizen §3): CSR mit
- * dem Geräteschlüssel, nur TLS-Serverprüfung, einmal `authorization: Bearer` (Access-Token des gerade
- * erfolgten interaktiven Logins) und `kp-protocol`, Frist [timeout], `waitForReady` aus. Die Frist läuft auf
- * der Systemuhr von gRPC und pausiert im Tiefschlaf; für diesen Aufruf im Vordergrund ist das hingenommen.
- * Die Antwort muss genau `[leaf, enrollment CA]` sein, der Leaf den Geräteschlüssel tragen und von der
+ * Geräteanmeldung `kubepulse.v1.EnrollService/EnrollDevice` auf `enroll` (Protokoll-Notizen §3): CSR mit dem
+ * Geräteschlüssel, nur TLS-Serverprüfung, einmal `authorization: Bearer` (Access-Token des gerade erfolgten
+ * interaktiven Logins), das ID-Token derselben Anmeldung im Feld `id_token` (Frischebeleg, wenn das Access-Token
+ * kein `auth_time` trägt, RFC 9068 wie bei Zitadel) und `kp-protocol`, Frist [timeout], `waitForReady` aus. Die
+ * Frist läuft auf der Systemuhr von gRPC und pausiert im Tiefschlaf; für diesen Aufruf im Vordergrund ist das
+ * hingenommen. Die Antwort muss genau `[leaf, enrollment CA]` sein, der Leaf den Geräteschlüssel tragen und von der
  * CA signiert sein. Fehler kommen als [EnrollException], auch beim Öffnen des Kanals (Adresse, CA); nur ein
  * kaputter Geräteschlüssel (CSR-Selbstprüfung) als `KeyMaterialException`.
  */
@@ -60,8 +61,15 @@ class Enroller(
     private val channels: (ClusterConfig) -> ManagedChannel = { AgentChannel.open(it.enrollAddr, it.serverCaDer, null) },
     private val timeout: Duration = 30.seconds,
 ) {
-    suspend fun enroll(cfg: ClusterConfig, accessToken: String, key: DeviceKeyMaterial): EnrolledChain {
-        val request = Enroll.EnrollDeviceRequest.newBuilder().setCsrDer(ByteString.copyFrom(Csr.build(key))).build()
+    suspend fun enroll(
+        cfg: ClusterConfig,
+        accessToken: String,
+        idToken: String?,
+        key: DeviceKeyMaterial,
+    ): EnrolledChain {
+        val request = Enroll.EnrollDeviceRequest.newBuilder().setCsrDer(ByteString.copyFrom(Csr.build(key)))
+            .apply { if (idToken != null) setIdToken(idToken) }
+            .build()
         val headers = AgentCalls.headers(accessToken)
         var channel: ManagedChannel? = null
         val response = try {

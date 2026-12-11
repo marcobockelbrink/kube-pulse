@@ -235,15 +235,25 @@ final class Flag: @unchecked Sendable {
 
 /// Registrierung, die der Agent ablehnt.
 struct FailingEnroller: DeviceEnroller {
-  func enroll(csr: Data, accessToken: String) async throws -> (chainDER: [Data], notAfter: Date) {
+  func enroll(csr: Data, accessToken: String, idToken: String?) async throws -> (chainDER: [Data], notAfter: Date) {
     throw URLError(.cannotConnectToHost)
   }
+}
+
+/// Merkt sich, was bei der Registrierung ankam (aus `@Sendable`-Closures).
+final class EnrollLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var seen: [String?] = []
+  var idTokens: [String?] { lock.lock(); defer { lock.unlock() }; return seen }
+  func record(_ idToken: String?) { lock.lock(); seen.append(idToken); lock.unlock() }
 }
 
 /// Signiert die CSR mit einer Test-CA (Kette passt zum neuen Schlüssel).
 struct LocalEnroller: DeviceEnroller {
   let notAfter: Date
-  func enroll(csr: Data, accessToken: String) async throws -> (chainDER: [Data], notAfter: Date) {
+  var log: EnrollLog?
+  func enroll(csr: Data, accessToken: String, idToken: String?) async throws -> (chainDER: [Data], notAfter: Date) {
+    log?.record(idToken)
     let req = try CertificateSigningRequest(derEncoded: Array(csr))
     let caKey = P256.Signing.PrivateKey()
     let name = try DistinguishedName { CommonName("test enrollment CA") }
@@ -442,6 +452,7 @@ final class AppModelTests: XCTestCase {
   var suiteName: String!
   var wiper: Wiper!
   var enrollFails: Flag!
+  var enrollLog: EnrollLog!
   var eventStore: MemoryEventLogStore!
 
   override func setUp() async throws {
@@ -454,6 +465,7 @@ final class AppModelTests: XCTestCase {
     StubIdP.reset()
     wiper = Wiper()
     enrollFails = Flag()
+    enrollLog = EnrollLog()
     eventStore = MemoryEventLogStore()
   }
 
@@ -470,9 +482,10 @@ final class AppModelTests: XCTestCase {
     if let history { eventSource = { _, _ in history } }
     return AppModel(environment: AppEnvironment(
       clusterStore: clusterStore, secrets: secrets, keys: keys, login: login,
-      enroller: { [enrollFails] _ in
+      enroller: { [enrollFails, enrollLog] _ in
         enrollFails!.on
-          ? FailingEnroller() as any DeviceEnroller : LocalEnroller(notAfter: Date().addingTimeInterval(30 * 86400))
+          ? FailingEnroller() as any DeviceEnroller
+          : LocalEnroller(notAfter: Date().addingTimeInterval(30 * 86400), log: enrollLog)
       },
       pulseSource: source,
       oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: StubIdP.session) },
@@ -731,6 +744,19 @@ final class AppModelTests: XCTestCase {
 
     XCTAssertEqual(model.record(a)?.enrolledAt, clock.now)
     XCTAssertEqual(model.record(b)?.enrolledAt, bEnrolled, "B wird nicht ungefragt neu registriert")
+  }
+
+  /// Hinzufügen und Erneuern schicken das ID-Token der gerade erfolgten
+  /// Anmeldung mit (Frischebeleg für Anmeldedienste ohne `auth_time` im
+  /// Access-Token, z. B. Zitadel).
+  func testEnrollSendsIDTokenOfTheFreshLogin() async throws {
+    login.sid = { "s\($0)" }
+    let model = makeModel()
+    let a = try await addCluster(model, name: "Produktion", issuer: issuerA)
+
+    await model.renew(a)
+
+    XCTAssertEqual(enrollLog.idTokens, [idTokenWith(["sid": "s1"]), idTokenWith(["sid": "s2"])])
   }
 
   func testWatchersStartOnlyOnColdStartOrAfterBackground() async throws {

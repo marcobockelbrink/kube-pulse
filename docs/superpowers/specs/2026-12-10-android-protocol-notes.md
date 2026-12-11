@@ -39,7 +39,7 @@ QR: same string. Android: intent filter scheme `kubepulse`, host `add`, plus in-
 - **Revoke (RFC 7009):** `token`, `token_type_hint=refresh_token`, `client_id`, with DPoP proof; no revocation endpoint → local logout only.
 - **Token response:** `access_token` required; `expires_in` > 0, capped 86400. `token_type` `DPoP` = bound; `Bearer`/missing = unbound (rejected unless user consented per issuer, `notSenderConstrained`); anything else invalid. A bound session never silently becomes unbound.
 - **HTTP hardening:** never follow redirects; no cookies/cache; https only; errors never contain tokens.
-- **Token handling:** stored per issuer (`token.<issuer>`, consent `unbound.<issuer>`); refresh when < 60 s left; one refresh in flight per issuer; forced refresh ≤ 2 per 60 s per issuer; `invalid_grant`, issuer mismatch, non-https, `invalid_client`, `unauthorized_client` end the session; network errors keep tokens. gRPC uses the **access token**; ID token only for a display name (unverified).
+- **Token handling:** stored per issuer (`token.<issuer>`, consent `unbound.<issuer>`); refresh when < 60 s left; one refresh in flight per issuer; forced refresh ≤ 2 per 60 s per issuer; `invalid_grant`, issuer mismatch, non-https, `invalid_client`, `unauthorized_client` end the session; network errors keep tokens. gRPC uses the **access token**; ID token for a display name (unverified in the app) and, on enroll, as the fresh-login proof the agent verifies.
 - **DPoP proofs only for token-endpoint POSTs** (code exchange, refresh, revoke) – not discovery, not gRPC.
   - Header `{"alg":"ES256","typ":"dpop+jwt","jwk":{"crv":"P-256","kty":"EC","x":b64u,"y":b64u}}`.
   - Claims `{"htm":"POST","htu":"<token URL without query/fragment>","iat":<floor seconds>,"jti":b64u(16 random bytes)}`, `nonce` only on retry.
@@ -54,7 +54,7 @@ QR: same string. Android: intent filter scheme `kubepulse`, host `add`, plus in-
 ## 3. Enrollment – gRPC `kubepulse.v1.EnrollService/EnrollDevice` on `enroll`
 
 - TLS 1.3, server auth only, ALPN h2; unary; client timeout 30 s, `waitForReady=false`.
-- Request `csr_der` ≤ 4 KiB; metadata exactly one `authorization: Bearer <access token>`.
+- Request `csr_der` ≤ 4 KiB, optional `id_token` (ID token of the same interactive login, ≤ 8 KiB; fresh-login proof when the access token has no `auth_time`, RFC 9068/Zitadel); metadata exactly one `authorization: Bearer <access token>`.
 - CSR: EC P-256, `ecdsa-with-SHA256`, self-signed, empty subject, no attributes (`K/CSR.swift`).
 - Response `certificate_chain_der = [leaf, enrollment CA]`, `not_after`; both required.
 - Leaf: CN `kube-pulse device`, URI SAN `kubepulse://<issuer short>/<sub>`, EKU clientAuth, 30 days (capped by CA). Check leaf public key == device key, else `invalidChain`.

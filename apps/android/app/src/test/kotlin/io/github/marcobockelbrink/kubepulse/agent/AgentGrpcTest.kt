@@ -230,7 +230,7 @@ class AgentGrpcTest {
         val leaf = leafFor(kp)
         var csr = ByteArray(0)
         serve(enroll = enrollServer { csr = it.csrDer.toByteArray(); response(leaf.certificate.encoded, enrollCa.certificate.encoded) })
-        val chain = Enroller(channels = { channel() }).enroll(cluster, "tok-e", key)
+        val chain = Enroller(channels = { channel() }).enroll(cluster, "tok-e", null, key)
         assertEquals(2, chain.chainDer.size)
         assertArrayEquals(leaf.certificate.encoded, chain.chainDer[0])
         assertArrayEquals(enrollCa.certificate.encoded, chain.chainDer[1])
@@ -240,12 +240,23 @@ class AgentGrpcTest {
         assertEquals(listOf(Protocol.LEVEL.toString()), header(seenHeaders.single(), "kp-protocol"))
     }
 
+    /** Zitadel-Access-Tokens (RFC 9068) tragen kein `auth_time`; das ID-Token derselben Anmeldung belegt die Frische. */
+    @Test
+    fun enrollSendsIdTokenOfTheLogin() = runBlocking {
+        val (kp, key) = softwareKey()
+        val leaf = leafFor(kp)
+        var sent = ""
+        serve(enroll = enrollServer { sent = it.idToken; response(leaf.certificate.encoded, enrollCa.certificate.encoded) })
+        Enroller(channels = { channel() }).enroll(cluster, "tok-e", "id-of-login-1", key)
+        assertEquals("id-of-login-1", sent)
+    }
+
     @Test
     fun enrollRejectsLeafWithOtherKey() = runBlocking {
         val (_, key) = softwareKey()
         val (otherKp, _) = softwareKey()
         serve(enroll = enrollServer { response(leafFor(otherKp).certificate.encoded, enrollCa.certificate.encoded) })
-        val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", key) }
+        val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", null, key) }
         assertEquals(EnrollException.InvalidChain::class, e::class)
     }
 
@@ -264,7 +275,7 @@ class AgentGrpcTest {
         for ((i, r) in bad.withIndex()) {
             server?.shutdownNow()
             serve(enroll = enrollServer { r })
-            val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", key) }
+            val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", null, key) }
             assertEquals("case $i", EnrollException.InvalidChain::class, e::class)
         }
     }
@@ -284,7 +295,7 @@ class AgentGrpcTest {
         for ((err, expected) in cases) {
             server?.shutdownNow()
             serve(enroll = enrollServer { throw err })
-            val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", key) }
+            val e = collectError { Enroller(channels = { channel() }).enroll(cluster, "t", null, key) }
             assertEquals("${err.status.code}", expected, e::class)
             if (e is EnrollException.AppTooOld) assertEquals(4, e.minAppLevel)
         }
@@ -295,7 +306,7 @@ class AgentGrpcTest {
         val (_, key) = softwareKey()
         serve(enroll = enrollServer { awaitCancellation() })
         val started = System.nanoTime()
-        val e = collectError { Enroller(channels = { channel() }, timeout = 300.milliseconds).enroll(cluster, "t", key) }
+        val e = collectError { Enroller(channels = { channel() }, timeout = 300.milliseconds).enroll(cluster, "t", null, key) }
         val tookMs = (System.nanoTime() - started) / 1_000_000
         assertEquals(EnrollException.Unavailable::class, e::class)
         assertEquals(Status.Code.DEADLINE_EXCEEDED, Status.fromThrowable(e.cause).code)
@@ -319,7 +330,7 @@ class AgentGrpcTest {
     fun enrollInsideContextWithDeadlineMapsErrors() {
         val (_, key) = softwareKey()
         serve(enroll = enrollServer { throw status(Status.UNAVAILABLE) })
-        val e = withContextDeadline { collectError { Enroller(channels = { channel() }).enroll(cluster, "t", key) } }
+        val e = withContextDeadline { collectError { Enroller(channels = { channel() }).enroll(cluster, "t", null, key) } }
         assertEquals(EnrollException.Unavailable::class, e::class)
     }
 
@@ -336,7 +347,7 @@ class AgentGrpcTest {
     fun enrollWrapsChannelOpenErrors() = runBlocking {
         val (_, key) = softwareKey()
         for (err in listOf(IllegalArgumentException("bad address"), java.security.cert.CertificateException("bad ca"))) {
-            val e = collectError { Enroller(channels = { throw err }).enroll(cluster, "t", key) }
+            val e = collectError { Enroller(channels = { throw err }).enroll(cluster, "t", null, key) }
             assertEquals("$err", EnrollException.Unavailable::class, e::class)
             assertEquals(err, e.cause)
         }

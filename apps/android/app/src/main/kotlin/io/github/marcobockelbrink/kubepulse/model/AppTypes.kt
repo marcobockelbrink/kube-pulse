@@ -63,7 +63,7 @@ class LoginCancelled : Exception("login cancelled")
 
 /** Registrierung des Geräts beim Agenten (`Enroller`). */
 fun interface DeviceEnroller {
-    suspend fun enroll(config: ClusterConfig, accessToken: String, key: DeviceKeyMaterial): EnrolledChain
+    suspend fun enroll(config: ClusterConfig, accessToken: String, idToken: String?, key: DeviceKeyMaterial): EnrolledChain
 }
 
 /** Puls-Strom eines Clusters mit der Geräte-Identität (mTLS). */
