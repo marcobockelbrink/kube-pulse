@@ -63,8 +63,13 @@ public struct TLSServerCAFetcher: ServerCAFetcher {
     let sec = tls.securityProtocolOptions
     sec_protocol_options_set_min_tls_protocol_version(sec, .TLSv13)
     sec_protocol_options_add_tls_application_protocol(sec, "h2")
-    sec_protocol_options_set_verify_block(sec, { _, trust, complete in
-      let result = Self.verify(sec_trust_copy_ref(trust).takeRetainedValue(), host: ep.host, expectedSHA256: expectedSHA256)
+    sec_protocol_options_set_verify_block(sec, { metadata, _, complete in
+      // Die vom Agenten gesendete Kette (nicht der vom System gebaute Pfad).
+      var sent: [SecCertificate] = []
+      _ = sec_protocol_metadata_access_peer_certificate_chain(metadata) { cert in
+        sent.append(sec_certificate_copy_ref(cert).takeRetainedValue())
+      }
+      let result = Self.verify(sentChain: sent, host: ep.host, expectedSHA256: expectedSHA256)
       verdict.set(result)
       if case .success = result { complete(true) } else { complete(false) }
     }, queue)
@@ -93,10 +98,8 @@ public struct TLSServerCAFetcher: ServerCAFetcher {
   }
 
   /// CA per Fingerabdruck aus der Kette, dann Leaf gegen genau diese CA (einziger Anker, Hostname).
-  static func verify(_ trust: SecTrust, host: String, expectedSHA256: Data) -> Result<Data, ServerCAFetchError> {
-    guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], !chain.isEmpty else {
-      return .failure(.notSent)
-    }
+  static func verify(sentChain chain: [SecCertificate], host: String, expectedSHA256: Data) -> Result<Data, ServerCAFetchError> {
+    guard !chain.isEmpty else { return .failure(.notSent) }
     let ca: Data
     do { ca = try ServerCAPick.pick(chainDER: chain.map { SecCertificateCopyData($0) as Data }, expectedSHA256: expectedSHA256) }
     catch { return .failure(error) }

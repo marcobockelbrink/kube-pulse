@@ -2,7 +2,6 @@ package io.github.marcobockelbrink.kubepulse.agent
 
 import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
 import kotlinx.coroutines.runBlocking
-import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -10,9 +9,14 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.security.Principal
+import java.security.PrivateKey
 import java.security.MessageDigest
+import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509ExtendedKeyManager
 import kotlin.concurrent.thread
 
 /**
@@ -31,13 +35,21 @@ class TlsServerCaFetcherTest {
 
     private fun newCa(name: String) = HeldCertificate.Builder().certificateAuthority(0).commonName(name).ecdsa256().build()
 
-    /** TLS-1.3-Agent auf 127.0.0.1; [sendCa]: Server-CA hinter dem Leaf. Liefert den Port. */
-    private fun agent(ca: HeldCertificate, sendCa: Boolean, host: String = "127.0.0.1"): Int {
+    /** TLS-1.3-Agent auf 127.0.0.1; [sendCa]: Server-CA ([sent], sonst [ca]) hinter dem Leaf. Liefert den Port. */
+    private fun agent(ca: HeldCertificate, sendCa: Boolean, host: String = "127.0.0.1", sent: HeldCertificate = ca): Int {
         val leaf = HeldCertificate.Builder().commonName("agent").addSubjectAlternativeName(host).ecdsa256().signedBy(ca).build()
-        val certs = HandshakeCertificates.Builder()
-            .apply { if (sendCa) heldCertificate(leaf, ca.certificate) else heldCertificate(leaf) }
-            .build()
-        val ss = certs.sslContext().serverSocketFactory.createServerSocket(0, 5, InetAddress.getByName("127.0.0.1")) as SSLServerSocket
+        // Eigener Key-Manager: sendet die Kette unverändert, auch wenn [sent] das Leaf nicht signiert hat.
+        val chain = if (sendCa) arrayOf(leaf.certificate, sent.certificate) else arrayOf(leaf.certificate)
+        val km = object : X509ExtendedKeyManager() {
+            override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?) = "agent"
+            override fun getCertificateChain(alias: String?) = chain
+            override fun getPrivateKey(alias: String?): PrivateKey = leaf.keyPair.private
+            override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?) = arrayOf("agent")
+            override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) = emptyArray<String>()
+            override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?) = null
+        }
+        val ctx = SSLContext.getInstance("TLS").apply { init(arrayOf(km), null, null) }
+        val ss = ctx.serverSocketFactory.createServerSocket(0, 5, InetAddress.getByName("127.0.0.1")) as SSLServerSocket
         ss.enabledProtocols = arrayOf("TLSv1.3")
         server = ss
         thread(isDaemon = true) {
@@ -86,6 +98,15 @@ class TlsServerCaFetcherTest {
         val attacker = newCa("attacker CA")
         val expected = newCa("server CA")
         val port = agent(attacker, sendCa = true)
+        assertFails<ServerCaFetchException.Mismatch> { TlsServerCaFetcher().fetch("127.0.0.1:$port", sha(expected.certificate.encoded)) }
+    }
+
+    /** Der Agent schickt die erwartete CA mit, sein Zertifikat stammt aber von einer anderen CA. */
+    @Test
+    fun fetchRejectsMatchingCAThatDidNotSignLeaf() {
+        val expected = newCa("server CA")
+        val other = newCa("other CA")
+        val port = agent(other, sendCa = true, sent = expected)
         assertFails<ServerCaFetchException.Mismatch> { TlsServerCaFetcher().fetch("127.0.0.1:$port", sha(expected.certificate.encoded)) }
     }
 

@@ -163,6 +163,22 @@ class AppModelFlowTest {
         assertEquals(2, env.caFetches.size)
     }
 
+    /** Unerwarteter Fehler beim Abruf: nichts bleibt hängen, Karte mit „Erneut versuchen“. */
+    @Test
+    fun v2UnexpectedFetchErrorDoesNotBlock() = runTest {
+        val env = TestEnv(this)
+        env.caFetch = { _, _ -> throw IllegalStateException("boom") }
+        val model = env.model()
+        runCurrent()
+        model.add(validLinkV2())
+        model.confirmAdd()!!.join()
+
+        assertNull(model.busy.value)
+        assertTrue(model.addProgress.value is AddProgress.Failed)
+        assertNotNull(model.pending.value)
+        assertEquals(0, env.logins)
+    }
+
     /** v1-Links bringen die CA mit: kein Abruf. */
     @Test
     fun v1LinkNeverFetches() = runTest {

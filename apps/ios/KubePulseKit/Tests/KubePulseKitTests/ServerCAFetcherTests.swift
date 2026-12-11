@@ -52,6 +52,20 @@ import Testing
     await a.stop()
   }
 
+  /// Der Agent schickt die erwartete CA mit, sein Zertifikat stammt aber von einer anderen CA:
+  /// gewählt wird aus der gesendeten Kette, die Prüfung des Leafs scheitert → `.mismatch`.
+  @Test func fetchRejectsMatchingCAThatDidNotSignLeaf() async throws {
+    let expected = try TestCA(name: "server CA")
+    let other = try TestCA(name: "other CA")
+    let a = try await TestAgent(
+      serverCert: try other.issueServer(ips: [[127, 0, 0, 1]]), serverCA: expected, enrollCA: try TestCA(name: "enroll CA"),
+      requireClientCert: false, sendCA: true)
+    await #expect(throws: ServerCAFetchError.mismatch) {
+      try await TLSServerCAFetcher().fetchCA(enrollAddr: "127.0.0.1:\(a.port)", expectedSHA256: self.sha(expected.der))
+    }
+    await a.stop()
+  }
+
   @Test func fetchReportsUnreachable() async throws {
     let ca = try TestCA(name: "server CA")
     let a = try await agent(ca, sendCA: true)

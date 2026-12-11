@@ -398,6 +398,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     config = config.copy(serverCaDer = io { env.serverCaFetcher.fetch(config.enrollAddr, p.caSha256) })
                 } catch (e: CancellationException) {
                     mutableBusy.value = null
+                    mutableAddProgress.value = null
                     throw e
                 } catch (e: ServerCaFetchException) {
                     mutableBusy.value = null
@@ -409,6 +410,11 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                         mutablePending.value = null
                         mutableProblem.value = if (e is ServerCaFetchException.Mismatch) Problem.CA_MISMATCH else Problem.CA_NOT_SENT
                     }
+                    return@launch
+                } catch (e: Exception) {
+                    // Unerwartet (nicht im Vertrag des Abrufers): nichts darf hängen bleiben; neuer Versuch möglich.
+                    mutableBusy.value = null
+                    mutableAddProgress.value = AddProgress.Failed(Problem.of(e))
                     return@launch
                 }
                 mutableAddProgress.value = AddProgress.SigningIn
