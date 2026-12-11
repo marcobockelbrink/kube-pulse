@@ -40,3 +40,38 @@ extension QRScanTests {
     XCTAssertEqual(langs, ["de", "en"])
   }
 }
+
+/// Ein fremder QR-Code darf nicht sofort gewinnen: Taucht kurz danach (in einem
+/// späteren Erkennungs-Aufruf) ein `kubepulse:`-Link auf, zählt der.
+extension QRScanTests {
+  func testSetupLinkWinsOverEarlierForeignCode() {
+    var pick = QRPick()
+    let t0 = Date(timeIntervalSince1970: 1000)
+    XCTAssertNil(pick.offer(["https://example.org"], at: t0), "fremder Code allein: noch warten")
+    XCTAssertEqual(
+      pick.offer(["https://example.org", "kubepulse://add?a=1"], at: t0.addingTimeInterval(0.4)),
+      "kubepulse://add?a=1")
+  }
+
+  func testSetupLinkIsTakenAtOnce() {
+    var pick = QRPick()
+    XCTAssertEqual(pick.offer(["kubepulse://add?a=1"], at: Date()), "kubepulse://add?a=1")
+  }
+
+  func testForeignCodeIsTakenAfterGrace() {
+    var pick = QRPick()
+    let t0 = Date(timeIntervalSince1970: 1000)
+    XCTAssertNil(pick.offer(["foo"], at: t0))
+    XCTAssertNil(pick.due(at: t0.addingTimeInterval(QRPick.grace - 0.1)), "noch in der Wartezeit")
+    XCTAssertEqual(pick.due(at: t0.addingTimeInterval(QRPick.grace)), "foo", "dann doch der fremde Code: add(link:) meldet ihn")
+  }
+
+  func testFirstForeignCodeIsKept() {
+    var pick = QRPick()
+    let t0 = Date(timeIntervalSince1970: 1000)
+    XCTAssertNil(pick.offer(["foo"], at: t0))
+    XCTAssertNil(pick.offer(["foo", "bar"], at: t0.addingTimeInterval(0.5)), "zweiter fremder Code verlängert nichts")
+    XCTAssertEqual(pick.pending, "foo")
+    XCTAssertEqual(pick.offer(["bar"], at: t0.addingTimeInterval(QRPick.grace)), "foo", "offer liefert nach der Wartezeit selbst")
+  }
+}

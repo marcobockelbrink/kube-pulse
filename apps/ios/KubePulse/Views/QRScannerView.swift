@@ -8,10 +8,12 @@ import VisionKit
 struct QRScannerSheet: View {
   let onCode: (String) -> Void
   @Environment(\.dismiss) private var dismiss
+  @State private var cancelled = false
 
   var body: some View {
     NavigationStack {
       QRScannerView(onCode: { code in
+        guard !cancelled else { return }
         onCode(code)
         dismiss()
       }, onFailure: { dismiss() })
@@ -27,7 +29,10 @@ struct QRScannerSheet: View {
       }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("add.scanCancel") { dismiss() }
+          Button("add.scanCancel") {
+            cancelled = true
+            dismiss()
+          }
         }
       }
       .navigationBarTitleDisplayMode(.inline)
@@ -71,12 +76,16 @@ struct QRScannerView: UIViewControllerRepresentable {
   }
 
   static func dismantleUIViewController(_ vc: DataScannerViewController, coordinator: Coordinator) {
+    coordinator.cancel()
     vc.stopScanning()
   }
 
   @MainActor final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     private let onCode: (String) -> Void
     private var done = false
+    private var pick = QRPick()
+    private var waiting = false
+    private var timer: Task<Void, Never>?
     var started = false
 
     init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
@@ -87,7 +96,25 @@ struct QRScannerView: UIViewControllerRepresentable {
         if case .barcode(let b) = item { return b.payloadStringValue }
         return nil
       }
-      guard let code = QRScan.link(from: payloads) else { return }
+      if let code = pick.offer(payloads, at: Date()) { return finish(s, code) }
+      // Nur ein fremder Code: kurz auf einen kubepulse:-Link warten, dann ihn nehmen.
+      guard !payloads.isEmpty, !waiting else { return }
+      waiting = true
+      // Nach der Pause ohne zweiten Uhrenvergleich liefern (Uhr kann springen).
+      timer = Task { @MainActor [weak self, weak s] in
+        try? await Task.sleep(for: .seconds(QRPick.grace))
+        guard !Task.isCancelled, let self, let s, !self.done, let code = self.pick.pending else { return }
+        self.finish(s, code)
+      }
+    }
+
+    /// Blatt geschlossen (Abbrechen, Wischen): nichts mehr liefern.
+    func cancel() {
+      done = true
+      timer?.cancel()
+    }
+
+    private func finish(_ s: DataScannerViewController, _ code: String) {
       done = true
       s.stopScanning()
       onCode(code)
