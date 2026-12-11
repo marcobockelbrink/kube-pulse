@@ -606,8 +606,9 @@ code {
   color: var(--muted);
 }
 
-.qr-hero figcaption {
-  color: rgb(255 255 255 / 0.85);
+.qr-hero figcaption,
+.qr-hero figcaption a {
+  color: #ffffff;
 }
 
 .qr-row {
