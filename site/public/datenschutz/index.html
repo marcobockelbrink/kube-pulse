@@ -48,7 +48,7 @@
     <p>Die Android-App wird über Google Play verteilt. Für Download, Updates und Kauf-/Installationsdaten gilt die Datenschutzerklärung von Google; der Entwickler erhält von Google Play nur zusammengefasste Statistiken (z. B. Zahl der Installationen) und Absturzberichte, die Google Play selbst erstellt.</p>
     <p>Zum Scannen von QR-Codes nutzt die App den Code-Scanner der Google-Play-Dienste. Er läuft auf dem Telefon, die App bekommt nur den gelesenen Link und keine Kamerabilder; eine Kamera-Berechtigung braucht die App dafür nicht.</p>
 
-    <h2 id="push">Benachrichtigungen (Android)</h2>
+    <h2 id="push">Benachrichtigungen (Android und iPhone)</h2>
     <p>Benachrichtigungen gibt es nur, nachdem du sie bestätigt hast: beim Hinzufügen eines Clusters mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ und „Weiter zur Anmeldung“ oder später mit einem der Schalter „Rot“, „Gelb“, „Wieder grün“ auf der Seite des Clusters. Der Schalter beim Hinzufügen steht so, wie du es in den Einstellungen voreingestellt hast (ab Werk an). Bestätigst du ihn eingeschaltet, gilt für den Cluster deine Voreinstellung aus der App (ab Werk nur „Rot“; hast du dort alles ausgeschaltet, ebenfalls nur „Rot“); lässt du ihn aus, richtet die App für diesen Cluster keinen Push ein. Vorher spricht die App nicht mit Google Firebase und nicht mit dem Push-Server (der QR-Code-Scanner ist ein Modul der Google-Play-Dienste, siehe oben, und hat mit Benachrichtigungen nichts zu tun). Ab Android 13 fragt Android zusätzlich nach der Erlaubnis für Benachrichtigungen. Der kube-pulse-Agent deines Clusters muss Push ebenfalls eingeschaltet haben (im Helm-Chart standardmäßig aus).</p>
     <ul>
       <li>Zustellung über Google Firebase Cloud Messaging (FCM). Dafür erzeugt Firebase auf deinem Telefon ein FCM-Token (eine Kennung dieser App-Installation für die Zustellung). Die App nutzt von Firebase nur Messaging; Firebase Analytics und die Werbe-ID sind abgeschaltet.</li>
@@ -59,7 +59,15 @@
       <li>Zweck und Rechtsgrundlage: Zustellung der von dir gewünschten Benachrichtigungen; deine Einwilligung, die du mit dieser Bestätigung gibst – dem Schalter beim Hinzufügen oder einem Schalter auf der Seite des Clusters (Art. 6 Abs. 1 lit. a DSGVO). Du kannst sie jederzeit widerrufen, indem du die Schalter ausschaltest oder den Cluster entfernst. Google verarbeitet FCM-Token und Nachrichten als Anbieter von Firebase Cloud Messaging, auch außerhalb der EU; es gilt die Datenschutzerklärung von Google.</li>
       <li>Betreibt jemand den Push-Server selbst, ist für die dort gespeicherten Daten dessen Betreiber verantwortlich.</li>
     </ul>
-    <p>Die iPhone-App hat derzeit keine Benachrichtigungen.</p>
+    <h3 id="push-ios">Benachrichtigungen (iPhone)</h3>
+    <p>Auf dem iPhone gilt dasselbe mit diesen Unterschieden:</p>
+    <ul>
+      <li>Zustellung über den Apple Push Notification service (APNs) statt Google. iOS fragt beim ersten eingeschalteten Schalter nach der Erlaubnis für Mitteilungen; lehnst du ab, bleiben die Schalter aus und die App meldet nichts beim Push-Server an. Vorher spricht die App nicht mit dem Push-Server.</li>
+      <li>Gesendet werden beim Anmelden: eine zufällige Cluster-ID, eine zufällige Geräte-ID dieser Installation, das APNs-Geräte-Token und deine Schalter, unterschrieben mit einem Schlüssel aus deinem Cluster.</li>
+      <li>Apple bekommt eine Mitteilung mit dem allgemeinen Text „Ein Cluster hat seinen Status geändert“, der Cluster-ID, dem Status und – nur mit „Details mitsenden“ – einem verschlüsselten Feld. Erst eine Erweiterung der App auf deinem iPhone setzt den Clusternamen ein und entschlüsselt die Details; sie liest dafür nur den iOS-Schlüsselbund und baut keine Verbindung auf. Push-Server und Apple sehen nie Clusternamen, Adressen oder Klartext-Details.</li>
+      <li>Die Schlüssel für Benachrichtigungen und die Geräte-ID liegen im iOS-Schlüsselbund (nur dieses Gerät). Nach einer Neuinstallation löscht die App sie beim ersten Start.</li>
+      <li>Löschung: wie oben; meldet Apple ein Geräte-Token als ungültig, löscht der Server die Anmeldung. Apple verarbeitet Geräte-Token und Mitteilungen als Anbieter von APNs; es gilt die Datenschutzerklärung von Apple.</li>
+    </ul>
 
     <h2 id="feedback">Feedback aus der App</h2>
     <p>In der iPhone-App kannst du unter Einstellungen → „Feedback senden“ eine Nachricht schicken (die Android-App hat das noch nicht). Das passiert nur, wenn du selbst auf „Senden“ tippst.</p>

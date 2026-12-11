@@ -12,4 +12,7 @@ The demo needs no account or server: its data is generated on the device, and it
 REAL USE
 Real use needs your own Kubernetes cluster with the Kube Puls agent installed (Helm chart) and an OpenID Connect login (for example Keycloak or Zitadel). The cluster admin creates a setup link (kubepulse://add?...) or QR code with "kubepulse setup-link". Opening that link in the app shows a confirmation with the server fingerprint; after signing in once, the iPhone registers its own device certificate (key in the Secure Enclave) and connects to the agent over mutual TLS.
 
+NOTIFICATIONS
+Push notifications are optional and only exist for real clusters whose agent has push enabled (not in the demo). The app asks for the notification permission only after the user turns a cluster's switch on.
+
 Source code: https://github.com/marcobockelbrink/kube-pulse

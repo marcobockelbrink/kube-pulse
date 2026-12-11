@@ -1,0 +1,59 @@
+import Foundation
+import KubePulseKit
+import UserNotifications
+
+/// Setzt Name, Status und (falls an) Details in die Mitteilung. Liest nur die Keychain
+/// (geteilte Gruppe der App), kein Netz, keine Logs mit Inhalten. Alles, was nicht passt,
+/// bleibt beim allgemeinen Text des Relays.
+final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
+  private var deliver: ((UNNotificationContent) -> Void)?
+  private var original: UNNotificationContent?
+  private let lock = NSLock()
+
+  override func didReceive(
+    _ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
+  ) {
+    lock.withLock {
+      deliver = contentHandler
+      original = request.content
+    }
+    // Nur die drei Felder des Relays über die Grenze (Sendable), nicht das ganze userInfo.
+    let info = request.content.userInfo
+    let fields = ["cid", "st", "d"].reduce(into: [String: String]()) { r, k in r[k] = info[k] as? String }
+    nonisolated(unsafe) let out = request.content.mutableCopy() as? UNMutableNotificationContent
+    let language = Bundle.main.preferredLocalizations.first ?? "en"
+    Task {
+      var entry: PushEntry?
+      if let cid = fields["cid"], PushNotice.isClusterID(cid), let group = Self.accessGroup() {
+        entry = try? await PushVault(store: SecureStore(accessGroup: group)).entry(clusterID: cid)
+      }
+      let r = PushRewrite.content(userInfo: fields, entry: entry, language: language)
+      guard let out else { return serviceExtensionTimeWillExpire() }
+      out.title = r.title
+      out.body = r.body
+      if let thread = r.thread { out.threadIdentifier = thread }
+      finish(out)
+    }
+  }
+
+  override func serviceExtensionTimeWillExpire() {
+    if let c = lock.withLock({ original }) { finish(c) }
+  }
+
+  /// Liefert genau einmal aus.
+  private func finish(_ c: UNNotificationContent) {
+    let handler: ((UNNotificationContent) -> Void)? = lock.withLock {
+      defer { deliver = nil }
+      return deliver
+    }
+    handler?(c)
+  }
+
+  /// Gleiche Gruppe wie die App (`KPKeychainAccessGroup` in Info.plist).
+  private static func accessGroup() -> String? {
+    guard let g = Bundle.main.object(forInfoDictionaryKey: "KPKeychainAccessGroup") as? String,
+      !g.contains("$("), g.hasSuffix("io.github.marcobockelbrink.kubepulse.shared")
+    else { return nil }
+    return g
+  }
+}

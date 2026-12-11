@@ -1,0 +1,40 @@
+import Foundation
+
+/// Was die Notification Service Extension aus einer Mitteilung macht: Name und Status nur,
+/// wenn der Cluster bekannt und der Schalter des Status an ist; Details nur mit Schalter und
+/// gültigem Inhalt. Sonst der allgemeine Text. Gruppiert wird je `cid`.
+public enum PushRewrite {
+  public struct Content: Equatable, Sendable {
+    public let title: String
+    public let body: String
+    /// `threadIdentifier`; `nil` bei ungültiger Kennung.
+    public let thread: String?
+  }
+
+  public static func content(userInfo: [AnyHashable: Any], entry: PushEntry?, language: String) -> Content {
+    guard let notice = PushNotice(userInfo: userInfo) else {
+      let t = PushText.render(PushNotice(clusterID: "", status: nil, details: nil), name: nil, details: nil, language: language)
+      return Content(title: t.title, body: t.body, thread: nil)
+    }
+    var name: String?
+    var details: PushDetails?
+    if let e = entry, e.config.clusterID == notice.clusterID, let status = notice.status, e.switches.allows(status) {
+      name = e.name
+      if e.switches.details {
+        details = DetailCipher.openOrNil(key: e.config.detailKey, clusterID: notice.clusterID, blob: notice.details)
+      }
+    }
+    let t = PushText.render(notice, name: name, details: details, language: language)
+    return Content(title: t.title, body: t.body, thread: notice.clusterID)
+  }
+}
+
+extension PushSwitches {
+  func allows(_ s: PushStatus) -> Bool {
+    switch s {
+    case .red: red
+    case .yellow: yellow
+    case .green: green
+    }
+  }
+}

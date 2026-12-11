@@ -300,6 +300,52 @@ So entsteht er:
   gespeicherten (mit 2 min Überlappung). Ziehen zum Aktualisieren holt den
   ganzen Verlauf.
 
+## Push
+
+- Zustellung über APNs (nur Produktion, wie der Relay). Push nur nach Bestätigung: beim
+  Hinzufügen mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus der
+  Voreinstellung) und „Weiter zur Anmeldung“, oder später in den Einstellungen auf der Seite des
+  Clusters (Rot, Gelb, Wieder grün, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
+  die App holt das APNs-Token und meldet beim Relay an. Abgelehnt: Schalter bleiben aus, kein
+  Relay. Scheitert die Anmeldung, bleibt die Wahl gespeichert und wird beim nächsten Vordergrund
+  oder Öffnen der Cluster-Seite nachgeholt (höchstens 3 Versuche, dann mit Hinweis verworfen).
+- Der Agent muss Push eingeschaltet haben (`push.enabled=true`); die App holt per
+  `GetPushConfig` Relay-Adresse, Cluster-ID und Schlüssel und meldet das Telefon an
+  (`platform: "ios"`, APNs-Token, Schalter), unterschrieben mit `subscribe_key`.
+  Push aus → Hinweis „beim Agenten aus“; alter Agent → „Agent zu alt“.
+- Der Relay schickt `aps.alert.loc-key = "push.generic"`, `mutable-content: 1`, `cid`, `st`,
+  optional `d`. Die **Notification Service Extension** (`NotificationService`, gleiche
+  Keychain-Gruppe, kein Netz) setzt Namen, Status und, mit „Details mitsenden“, den
+  entschlüsselten Text ein (`PushRewrite` im Kit). Unbekannter Cluster, Schalter aus,
+  ungültige Daten oder Zeitüberschreitung → allgemeiner Text. Gruppiert je Cluster.
+- Im Vordergrund erscheint die Mitteilung trotzdem als Banner. Antippen öffnet die
+  Cluster-Seite (eine laufende Demo endet).
+- Voreinstellung für neue Cluster: Rot an, Rest aus. Alle Schalter aus oder Cluster entfernen
+  → Abmeldung beim Relay; Entfernen nimmt auch seine Mitteilungen weg. Neues APNs-Token → alle
+  Cluster mit Push werden neu angemeldet.
+- Schlüssel, Geräte-ID und Token nur im Schlüsselbund (dieses Gerät); Neuinstallation löscht
+  sie. Schalter und Cluster-ID (nicht geheim) in UserDefaults.
+- Nur Release-Builds haben Push (`aps-environment: production`, `KP_PUSH_ENABLED=YES`);
+  Debug-Builds und die Demo zeigen weder Schalter noch Hinweis.
+- Simulator: `xcrun simctl push` liefert direkt an die Mitteilungszentrale und überspringt die
+  Extension; die Text-Anpassung prüfen daher Tests (`PushRewriteTests`) und das Gerät.
+- Vor dem ersten TestFlight-Build mit Push: App-ID der Extension
+  (`io.github.marcobockelbrink.kubepulse.NotificationService`) anlegen, Push-Fähigkeit der
+  App-ID prüfen, App-Datenschutz in App Store Connect anpassen
+  ([`AppStore/privacy.md`](../apps/ios/AppStore/privacy.md)).
+- Datenschutz: [Webseite](https://kube-puls.bockelbrink.net/datenschutz/#push-ios).
+
+### Prüfliste TestFlight (Push)
+
+1. Cluster mit Push-Agent hinzufügen, Schalter an → iOS fragt nach Erlaubnis, erlauben.
+2. Node stoppen → „<Name> ist rot“; App im Vordergrund → Banner trotzdem.
+3. Gelb an, Pod crashen lassen → „ist gelb“; Node zurück, „Wieder grün“ an → „ist wieder grün“.
+4. „Details mitsenden“ an → Text mit Nodes/Pods; aus → nur Titel.
+5. Mitteilung antippen → Cluster-Seite öffnet sich.
+6. Erlaubnis in den iOS-Einstellungen entziehen → Hinweis auf der Cluster-Seite.
+7. Cluster entfernen → keine Mitteilungen mehr, alte verschwinden.
+8. App löschen und neu installieren → keine Mitteilungen, Schalter aus.
+
 ## Feedback
 
 Einstellungen → „Feedback senden“: Text (Pflicht, höchstens 4000 Zeichen), E-Mail für
@@ -320,11 +366,7 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
 
 ## Bekannte Grenzen
 
-- Kein Widget, kein Push, keine Aktualisierung im Hintergrund (eigene Schritte danach).
-  Für Push bietet der Agent schon `GetPushConfig` (gleiche Absicherung wie `GetPulse`): Es
-  liefert `relay_url`, `cluster_id`, `subscribe_key` und `detail_key`, nie `push_key` oder
-  `report_key`; bei abgeschaltetem Push `FailedPrecondition`
-  ([Absicherung](security-grpc.md#push-einstellungen-getpushconfig)).
+- Kein Widget, keine Aktualisierung im Hintergrund (eigene Schritte danach).
 - Keine Eingabe von Hand, nur Einrichtungs-Link.
 - Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
   und neu hinzufügen.
@@ -613,6 +655,23 @@ How it is built:
   after the first fetch only changes since the newest stored one (2 min overlap).
   Pull to refresh fetches the full history.
 
+### Push
+
+Delivery via APNs (production only, like the relay). Push only after the user confirms it: on
+the add screen with "Notify me when the cluster turns red" plus "Continue to sign-in", or later
+in Settings on the cluster's page (red, yellow, green again, include details). Only then does iOS
+ask for the permission and the app register with the relay; if declined, switches stay off. A
+failed registration is retried on the next foreground or cluster-page open (at most 3 attempts).
+The agent must have push enabled; the app fetches relay address, cluster ID and keys with
+`GetPushConfig` and registers (`platform: "ios"`). The relay sends `loc-key = "push.generic"`
+with `mutable-content`, `cid`, `st` and optional `d`; the **Notification Service Extension**
+(same keychain group, no network) fills in name, status and decrypted details (`PushRewrite`).
+Unknown cluster, switch off, invalid data or timeout → generic text. Foreground notifications
+still show as a banner; tapping opens the cluster. Removing a cluster or turning all switches off
+unregisters it. Keys, device ID and token live only in the keychain and are wiped on reinstall.
+Only Release builds have push; `simctl push` skips the extension, so the text rewrite is checked
+by tests and on a device (checklist in the German section).
+
 ### Feedback
 
 Settings → "Send feedback": text (required, at most 4000 characters), an email for follow-up
@@ -633,11 +692,7 @@ identity, no tracking.
 
 ### Known limits
 
-- No widget, no push, no background refresh (separate steps later).
-  For push the agent already offers `GetPushConfig` (same protection as `GetPulse`): it
-  returns `relay_url`, `cluster_id`, `subscribe_key` and `detail_key`, never `push_key` or
-  `report_key`; with push off it answers `FailedPrecondition`
-  ([security](security-grpc.md#push-einstellungen-getpushconfig)).
+- No widget, no background refresh (separate steps later).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.
 - iPhone only (no iPad/Mac layout), no Android app yet (native later, ADR-004).

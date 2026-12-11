@@ -17,6 +17,15 @@ außerhalb des Geräts gespeichert/abrufbar):
 - Absturzberichte nur, falls der Nutzer sie in iOS für Entwickler freigibt
   (Apple-Standard, nicht Teil der App).
 
+### Ab der Version mit Push (vor dem Einreichen von Hand ändern)
+
+Mit Push speichert der Relay des Entwicklers (Standard-Push-Server) je Anmeldung eine
+zufällige Geräte-ID und das APNs-Geräte-Token. Vorschlag für App Store Connect:
+„Kennungen → Geräte-ID“, Zweck „App-Funktionalität“, **nicht** mit der Identität verknüpft,
+kein Tracking. Alles andere bleibt „nicht erfasst“ (Clusternamen und Details erreichen den
+Relay nie im Klartext). App-Datenschutz lässt sich nur in der Weboberfläche ändern.
+Volltext: Webseite, Abschnitt `#push-ios`.
+
 ## Datenschutzerklärung (Text für die Datenschutz-URL)
 
 ### Deutsch

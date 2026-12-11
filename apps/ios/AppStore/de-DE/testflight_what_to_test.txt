@@ -4,4 +4,5 @@ Bitte testen:
 3. Verlauf: Wechsel erscheinen auch, wenn die App geschlossen war.
 4. In Übersicht und Detail nach unten ziehen: grauer Cluster verbindet sich sofort neu.
 5. Face ID: erst nach 5 Minuten oder länger im Hintergrund erneut.
+6. Benachrichtigungen (neu): beim Hinzufügen oder in den Einstellungen des Clusters einschalten – kommt „<Name> ist rot“, auch bei offener App? Öffnet Antippen den Cluster? (Der Agent braucht Push eingeschaltet.)
 Voraussetzung: der kube-pulse-Agent im Cluster und Einrichtungs-Link vom Betreiber.

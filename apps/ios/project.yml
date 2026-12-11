@@ -26,6 +26,7 @@ targets:
       - KubePulse
     dependencies:
       - package: KubePulseKit
+      - target: NotificationService
     info:
       path: KubePulse/Info.plist
       properties:
@@ -70,6 +71,33 @@ targets:
     scheme:
       testTargets:
         - KubePulseTests
+  # Passt Mitteilungen an (Name, Status, Details); liest nur die geteilte Keychain.
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - NotificationService
+    dependencies:
+      - package: KubePulseKit
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Kube Puls
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.NotificationService
+        PRODUCT_NAME: NotificationService
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
+        SKIP_INSTALL: YES
   KubePulseTests:
     type: bundle.unit-test
     platform: iOS

@@ -48,7 +48,7 @@
     <p>The Android app is distributed through Google Play. Google's privacy policy applies to downloads, updates and installation data; from Google Play the developer only receives aggregate statistics (such as the number of installs) and crash reports that Google Play creates itself.</p>
     <p>To scan QR codes the app uses the code scanner of Google Play services. It runs on the phone; the app only receives the scanned link, no camera images, and needs no camera permission for it.</p>
 
-    <h2 id="push">Notifications (Android)</h2>
+    <h2 id="push">Notifications (Android and iPhone)</h2>
     <p>Notifications only start after you confirm them: when adding a cluster, with the switch "Notify me when the cluster turns red" and "Continue to sign-in", or later with one of the switches "Red", "Yellow", "Green again" on the cluster's page. The switch on the add screen follows your default in the settings (on out of the box). If you confirm with it on, the cluster gets the default set in the app (only "Red" out of the box; if you turned all of it off, also only "Red"); if you leave it off, the app sets up no push for that cluster. Before that the app does not talk to Google Firebase or to the push server (the QR code scanner is a Google Play services module, see above, and has nothing to do with notifications). On Android 13 and later, Android also asks for the notification permission. Your cluster's kube-pulse agent must have push turned on as well (off by default in the Helm chart).</p>
     <ul>
       <li>Delivery via Google Firebase Cloud Messaging (FCM). For this, Firebase creates an FCM token on your phone (an identifier of this app installation for delivery). The app uses only Messaging from Firebase; Firebase Analytics and the advertising ID are turned off.</li>
@@ -59,7 +59,15 @@
       <li>Purpose and legal basis: delivering the notifications you asked for; your consent, given with that confirmation – the switch on the add screen or a switch on the cluster's page (Art. 6(1)(a) GDPR). You can withdraw it at any time by turning the switches off or removing the cluster. Google processes the FCM token and the messages as the provider of Firebase Cloud Messaging, also outside the EU; Google's privacy policy applies.</li>
       <li>If someone runs the push server themselves, its operator is responsible for the data stored there.</li>
     </ul>
-    <p>The iPhone app currently has no notifications.</p>
+    <h3 id="push-ios">Notifications (iPhone)</h3>
+    <p>On the iPhone the same applies, with these differences:</p>
+    <ul>
+      <li>Delivery via the Apple Push Notification service (APNs) instead of Google. iOS asks for the notification permission when you turn on the first switch; if you decline, the switches stay off and the app registers nothing with the push server. Before that the app does not talk to the push server.</li>
+      <li>Sent when registering: a random cluster ID, a random device ID of this installation, the APNs device token and your switches, signed with a key from your cluster.</li>
+      <li>Apple receives a notification with the generic text "A cluster changed its status", the cluster ID, the status and – only with "Include details" – an encrypted field. Only an extension of the app on your iPhone fills in the cluster name and decrypts the details; it only reads the iOS keychain and opens no connection. Neither the push server nor Apple ever sees cluster names, addresses or plain-text details.</li>
+      <li>The notification keys and the device ID are stored in the iOS keychain (this device only). After a reinstall the app deletes them on first launch.</li>
+      <li>Deletion: as above; when Apple reports a device token as invalid, the server deletes the registration. Apple processes device tokens and notifications as the provider of APNs; Apple's privacy policy applies.</li>
+    </ul>
 
     <h2 id="feedback">Feedback from the app</h2>
     <p>In the iPhone app you can send a message under Settings → "Send feedback" (the Android app does not have this yet). This only happens when you tap "Send" yourself.</p>
