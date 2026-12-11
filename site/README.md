@@ -166,7 +166,7 @@ rm -r kube-puls
 
 ```sh
 bash site/tests/deploy_test.sh    # lokal, Fake-Server im Temp-Verzeichnis, Stubs für caddy/curl, kein SSH
-bash site/tests/caddy_validate.sh # echter caddy:2.11.9 per Docker: "Valid configuration"
+bash site/tests/caddy_validate.sh # echter caddy:2.11.9 per Docker, mit site/caddy/sicherheitskopfzeilen.caddy.example
 bash site/tests/check_test.sh     # Seitenprüfer
 shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
 ```
