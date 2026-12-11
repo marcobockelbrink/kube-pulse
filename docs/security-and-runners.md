@@ -59,8 +59,9 @@ deshalb nicht auf dem Mac laufen.
   bei push auf `main` und bei PRs
 - `.github/workflows/codeql.yml` — CodeQL (Go) bei push/PR + wöchentlich Mo 03:17 UTC
 - `.github/workflows/sonarqube.yml` — nur eigene Branches (Forks haben weder
-  lokales SonarQube noch `SONAR_TOKEN`); ohne Token wird der Scan mit Warnung
-  übersprungen statt `main` rot zu färben
+  lokales SonarQube noch `SONAR_TOKEN`); ohne Token schlägt der Job fehl, damit der Scan nicht
+  still ausfällt. Ausnahme: Dependabot-Läufe bekommen keine Actions-Secrets und
+  überspringen den Scan mit Warnung
 
 Alle Workflows: `permissions: contents: read` (CodeQL zusätzlich
 `security-events: write`), `persist-credentials: false` beim Checkout, Go-Version

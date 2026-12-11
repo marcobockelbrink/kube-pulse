@@ -17,12 +17,12 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, kube-pulse]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # volle Historie fuer SCM-Blame in SonarQube
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # Kein Actions-Cache: dieser Job läuft nur auf den Mac-Runnern, dort
@@ -36,9 +36,15 @@ jobs:
         env:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://localhost:9000' }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
           if [ -z "$SONAR_TOKEN" ]; then
-            echo "::warning title=SonarQube übersprungen::Repo-Secret SONAR_TOKEN fehlt (siehe docs/security-and-runners.md, Abschnitt 6)."
-            exit 0
+            # Dependabot-Läufe bekommen keine Actions-Secrets: dort nur warnen.
+            if [ "$ACTOR" = "dependabot[bot]" ]; then
+              echo "::warning title=SonarQube übersprungen::Dependabot-Lauf ohne SONAR_TOKEN."
+              exit 0
+            fi
+            echo "::error title=SonarQube nicht gelaufen::Repo-Secret SONAR_TOKEN fehlt (siehe docs/security-and-runners.md, Abschnitt 6)."
+            exit 1
           fi
           sonar-scanner
