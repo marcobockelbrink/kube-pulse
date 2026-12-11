@@ -45,7 +45,7 @@ final class DeviceIdentityKeychainTests: XCTestCase {
   /// mit einer Gegenstelle, die die CSR mit einer Test-CA signiert).
   private struct LocalCA: DeviceEnroller {
     let caKey = P256.Signing.PrivateKey()
-    func enroll(csr: Data, accessToken: String) async throws -> (chainDER: [Data], notAfter: Date) {
+    func enroll(csr: Data, accessToken: String, idToken: String?) async throws -> (chainDER: [Data], notAfter: Date) {
       let req = try CertificateSigningRequest(derEncoded: Array(csr))
       let name = try DistinguishedName { CommonName("test enrollment CA") }
       let notAfter = Date().addingTimeInterval(86400)
@@ -70,8 +70,8 @@ final class DeviceIdentityKeychainTests: XCTestCase {
   func testClustersOfOneIssuerShareSecureEnclaveKeyAndSignDPoP() async throws {
     let enrollment = DeviceEnrollment(keys: keys, store: store, enroller: { _ in LocalCA() })
     let signer = try await enrollment.signer(for: issuer)
-    try await enrollment.enrollDevice(config: first, accessToken: "t")
-    try await enrollment.enrollDevice(config: second, accessToken: "t")
+    try await enrollment.enrollDevice(config: first, accessToken: "t", idToken: nil)
+    try await enrollment.enrollDevice(config: second, accessToken: "t", idToken: nil)
 
     XCTAssertEqual(try keys.keys(tag: tag).count, 1, "ein Schlüssel je Issuer")
     let k1 = try privateKey(try await enrollment.identity(for: first))
@@ -97,8 +97,8 @@ final class DeviceIdentityKeychainTests: XCTestCase {
 
   func testRemovingFirstKeepsKeyRemovingLastDeletesIt() async throws {
     let enrollment = DeviceEnrollment(keys: keys, store: store, enroller: { _ in LocalCA() })
-    try await enrollment.enrollDevice(config: first, accessToken: "t")
-    try await enrollment.enrollDevice(config: second, accessToken: "t")
+    try await enrollment.enrollDevice(config: first, accessToken: "t", idToken: nil)
+    try await enrollment.enrollDevice(config: second, accessToken: "t", idToken: nil)
 
     try await enrollment.removeIdentity(for: first, lastOfIssuer: false)
     XCTAssertNotNil(try keys.key(tag: tag))
@@ -110,7 +110,7 @@ final class DeviceIdentityKeychainTests: XCTestCase {
 
   func testStaleChainNeedsReEnrollAndKeepsSharedKey() async throws {
     let enrollment = DeviceEnrollment(keys: keys, store: store, enroller: { _ in LocalCA() })
-    try await enrollment.enrollDevice(config: first, accessToken: "t")
+    try await enrollment.enrollDevice(config: first, accessToken: "t", idToken: nil)
     try keys.deleteKey(tag: tag)
     let other = try keys.createKey(tag: tag)  // anderer Schlüssel, Kette passt nicht
 
@@ -125,7 +125,7 @@ final class DeviceIdentityKeychainTests: XCTestCase {
 
   func testWipeRemovesAllAppKeychainItems() async throws {
     let enrollment = DeviceEnrollment(keys: keys, store: store, enroller: { _ in LocalCA() })
-    try await enrollment.enrollDevice(config: first, accessToken: "t")
+    try await enrollment.enrollDevice(config: first, accessToken: "t", idToken: nil)
     _ = try keys.createKey(tag: tag + ".pending")
     try await store.save(Data("x".utf8), account: "token." + issuer.absoluteString)
     try await store.save(Data("1".utf8), account: "unbound." + issuer.absoluteString)

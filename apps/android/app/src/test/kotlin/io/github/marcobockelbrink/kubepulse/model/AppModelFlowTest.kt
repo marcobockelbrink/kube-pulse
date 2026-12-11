@@ -67,6 +67,25 @@ class AppModelFlowTest {
         assertTrue(env.keys.has(LINK_ISSUER))
     }
 
+    /** Hinzufügen und Erneuern schicken das ID-Token der gerade erfolgten Anmeldung mit (Frischebeleg ohne `auth_time` im Access-Token, z. B. Zitadel). */
+    @Test
+    fun enrollSendsIdTokenOfTheFreshLogin() = runTest {
+        val env = TestEnv(this)
+        val first = idToken("alice", "s1")
+        val second = idToken("alice", "s2")
+        env.login = { _, _ -> env.tokens(access = "fresh", idToken = if (env.logins == 1) first else second) }
+        agentEnrolls(env)
+        val model = env.model()
+        runCurrent()
+        model.add(validLink())
+        val id = model.pending.value!!.id
+        model.confirmAdd()!!.join()
+
+        model.signIn(id)!!.join()
+
+        assertEquals(listOf(first, second), env.enrolledIdTokens)
+    }
+
     @Test
     fun cancelledLoginForNewIssuerLeavesNothing() = runTest {
         val env = TestEnv(this)

@@ -138,6 +138,8 @@ final class TestAgent: Sendable {
   let eventRequests = Locked<[Kubepulse_V1_ListEventsRequest]>([])
   /// Empfangene `kp-protocol`-Werte, ein Eintrag je Aufruf ("" = fehlte).
   let protocolHeaders = Locked<[String]>([])
+  /// Empfangene `id_token`-Felder der EnrollDevice-Anfragen ("" = leer).
+  let enrollIDTokens = Locked<[String]>([])
   private let serveTask: Task<Void, Never>
   private let server: GRPCServer<HTTP2ServerTransport.Posix>
   /// Beendet offen gehaltene Streams beim Stopp (statt `serve()` hart abzubrechen).
@@ -169,7 +171,8 @@ final class TestAgent: Sendable {
     let transport = HTTP2ServerTransport.Posix(address: address, transportSecurity: security)
     server = GRPCServer(transport: transport, services: [AgentService(
       script: watch, events: events, enrollCA: enrollCA, authorizations: auths, eventRequests: eventRequests,
-      protocolHeaders: protocolHeaders, enrollReject: enrollReject, shutdown: shutdown)])
+      protocolHeaders: protocolHeaders, enrollIDTokens: enrollIDTokens, enrollReject: enrollReject,
+      shutdown: shutdown)])
     let server = server
     serveTask = Task { try? await server.serve() }
     let listening = try await server.listeningAddress
@@ -234,12 +237,14 @@ private struct AgentService: RegistrableRPCService {
   let authorizations: Locked<[String]>
   let eventRequests: Locked<[Kubepulse_V1_ListEventsRequest]>
   let protocolHeaders: Locked<[String]>
+  let enrollIDTokens: Locked<[String]>
   let enrollReject: RPCError?
   let shutdown: ShutdownSignal
 
   func registerMethods<Transport: ServerTransport>(with router: inout RPCRouter<Transport>) {
     let script = script, auths = authorizations, enrollCA = enrollCA, events = events, eventRequests = eventRequests
     let shutdown = shutdown, protocolHeaders = protocolHeaders, enrollReject = enrollReject
+    let enrollIDTokens = enrollIDTokens
     router.registerHandler(
       forMethod: Kubepulse_V1_PulseService.Method.ListEvents.descriptor,
       deserializer: ProtobufDeserializer<Kubepulse_V1_ListEventsRequest>(),
@@ -297,7 +302,10 @@ private struct AgentService: RegistrableRPCService {
       return StreamingServerResponse { writer in
         if let enrollReject { throw enrollReject }
         var csrDER = Data()
-        for try await m in request.messages { csrDER = m.csrDer }
+        for try await m in request.messages {
+          csrDER = m.csrDer
+          enrollIDTokens.with { $0.append(m.idToken) }
+        }
         let csr = try CertificateSigningRequest(derEncoded: Array(csrDER))
         guard csr.publicKey.isValidSignature(csr.signature, for: csr) else {
           throw RPCError(code: .invalidArgument, message: "bad csr")
