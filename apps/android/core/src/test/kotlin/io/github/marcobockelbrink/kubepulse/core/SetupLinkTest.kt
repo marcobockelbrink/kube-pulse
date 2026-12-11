@@ -33,12 +33,13 @@ class SetupLinkTest {
             val name = c.str("name")
             val expect = c.getValue("expect").jsonObject
             val id = UUID.randomUUID()
-            val cfg = try {
+            val parsed = try {
                 SetupLink.parse(c.str("link"), id)
             } catch (e: SetupLinkException) {
                 fail("valid case '$name' rejected: ${e.message}")
                 return
             }
+            val cfg = parsed.config
             assertEquals("$name: id", id, cfg.id)
             assertEquals("$name: name", expect.str("name"), cfg.name)
             assertEquals("$name: addr", expect.str("addr"), cfg.addr)
@@ -48,15 +49,21 @@ class SetupLinkTest {
             assertEquals(
                 "$name: caSHA256",
                 expect.str("caSHA256"),
-                hex(MessageDigest.getInstance("SHA-256").digest(cfg.serverCaDer)),
+                hex(parsed.caSha256),
             )
+            // v1 bringt die CA mit, v2 nur ihren Fingerabdruck (CA wird erst beim Einrichten geholt).
+            val version = expect.str("version").toInt()
+            assertEquals("$name: CA embedded", version == 1, cfg.serverCaDer.isNotEmpty())
+            if (version == 1) {
+                assertEquals("$name: v1 fingerprint", hex(MessageDigest.getInstance("SHA-256").digest(cfg.serverCaDer)), hex(parsed.caSha256))
+            }
         }
     }
 
     @Test
     fun allInvalidCasesFailWithKeyword() {
         val invalid = cases("invalid")
-        assertEquals("expected 63 invalid cases", 63, invalid.size)
+        assertEquals("expected 72 invalid cases", 72, invalid.size)
         for (c in invalid.map { it.jsonObject }) {
             val name = c.str("name")
             try {

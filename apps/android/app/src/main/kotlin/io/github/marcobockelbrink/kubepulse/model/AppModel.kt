@@ -342,7 +342,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             return
         }
         val config = try {
-            SetupLink.parse(link.trim())
+            SetupLink.parse(link.trim()).config
         } catch (_: Exception) {
             mutableProblem.value = Problem.INVALID_LINK
             return
