@@ -422,7 +422,7 @@ final class AppModel: ObservableObject {
     }
     let config: ClusterConfig
     do {
-      config = try SetupLink.parse(link.trimmingCharacters(in: .whitespacesAndNewlines))
+      config = try SetupLink.parse(link.trimmingCharacters(in: .whitespacesAndNewlines)).config
     } catch {
       errorMessage = L10n.string("error.invalidLink")
       return
