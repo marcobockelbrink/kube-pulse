@@ -105,13 +105,16 @@ type caseFile struct {
 		Name   string `json:"name"`
 		Link   string `json:"link"`
 		Expect struct {
-			Name     string `json:"name"`
-			Addr     string `json:"addr"`
-			Enroll   string `json:"enroll"`
-			Issuer   string `json:"issuer"`
-			Client   string `json:"client"`
-			CASHA256 string `json:"caSHA256"`
-			Version  int    `json:"version"`
+			Name       string `json:"name"`
+			Person     string `json:"person"`
+			InviteID   string `json:"inviteId"`
+			InviteCode string `json:"inviteCode"` // hex
+			Addr       string `json:"addr"`
+			Enroll     string `json:"enroll"`
+			Issuer     string `json:"issuer"`
+			Client     string `json:"client"`
+			CASHA256   string `json:"caSHA256"`
+			Version    int    `json:"version"`
 		} `json:"expect"`
 	} `json:"valid"`
 	Invalid []struct {
