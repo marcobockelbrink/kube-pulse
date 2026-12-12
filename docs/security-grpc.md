@@ -36,6 +36,7 @@ Am besten mit cert-manager als Secret `kube-pulse-tls` (`tls.crt`, `tls.key`), g
   hack/issue-enrollment-ca.sh root.crt root.key ./out keycloak zitadel
   ```
   **Erneuern etwa alle 60 Tage.** Geräte-Zertifikate enden spätestens mit ihrer Zwischen-CA.
+  Das Skript erlaubt immer auch den Host `invite` (`kubepulse-invite://invite/…`), den Einladungen brauchen; `invite` ist als Issuer-Name gesperrt. Mit `--invites` startet der Agent nur, wenn seine Zwischen-CA `invite` erlaubt: Ältere Zwischen-CAs vorher mit dem Skript neu ausstellen.
 - Die Puls-API nimmt nur Ketten **Gerät → Zwischen-CA → Root** an. Zertifikate, die direkt von der Root signiert sind, werden abgelehnt.
 - **Upgrade von v0.1.0:** Geräte-Zertifikate aus v0.1.0 (direkt von der Client-CA signiert) werden **sofort** nach dem Upgrade abgelehnt. Die Geräte müssen sich per `kubepulse enroll` bzw. App neu anmelden. Eine Übergangsfrist gibt es bewusst nicht, weil eine Ausnahme für 2er-Ketten die Zwischen-CA-Pflicht aushebeln würde.
 

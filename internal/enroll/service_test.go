@@ -47,9 +47,18 @@ func (f *fakeVerifier) Issuer(n string) (auth.IssuerConfig, bool) {
 	return c, ok
 }
 
-type fakeAuthz struct{ err error }
+type fakeAuthz struct {
+	mu  sync.Mutex
+	err error
+	got []auth.TokenIdentity // identities asked about
+}
 
-func (f *fakeAuthz) Allowed(context.Context, auth.TokenIdentity) error { return f.err }
+func (f *fakeAuthz) Allowed(_ context.Context, id auth.TokenIdentity) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.got = append(f.got, id)
+	return f.err
+}
 
 type syncBuf struct {
 	mu sync.Mutex

@@ -14,7 +14,11 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"regexp"
+	"strings"
 	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/invite"
 )
 
 // Certificate parameters (see Global Constraints in the plan).
@@ -73,6 +77,56 @@ func (s *Signer) NotAfter() time.Time { return s.ca.NotAfter }
 // Everything the CSR asks for except its public key is ignored. The result
 // is [leaf, enrollment CA] in DER.
 func (s *Signer) Sign(csrDER []byte, issuer, subject string) ([][]byte, time.Time, error) {
+	return s.sign(csrDER, &url.URL{Scheme: "kubepulse", Host: issuer,
+		Path: "/" + subject, RawPath: "/" + url.PathEscape(subject)})
+}
+
+// InviteURIHost is the fixed host of invite certificates
+// (kubepulse-invite://invite/<person>/<deviceID>). The enrollment CA must
+// permit it in its URI name constraints.
+const InviteURIHost = "invite"
+
+var deviceIDRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// SignInvite validates csrDER and issues a device certificate for a redeemed
+// invitation: the single URI SAN kubepulse-invite://invite/<person>/<deviceID>,
+// built only from the validated person and the server-chosen device id.
+// Everything the CSR asks for except its public key is ignored.
+func (s *Signer) SignInvite(csrDER []byte, person, deviceID string) ([][]byte, time.Time, error) {
+	if !invite.ValidPerson(person) {
+		return nil, time.Time{}, errors.New("sign invite: invalid person")
+	}
+	if !deviceIDRE.MatchString(deviceID) {
+		return nil, time.Time{}, errors.New("sign invite: invalid device id")
+	}
+	return s.sign(csrDER, &url.URL{Scheme: "kubepulse-invite", Host: InviteURIHost, Path: "/" + person + "/" + deviceID})
+}
+
+// PermitsInvites returns an error if the URI name constraints of the
+// enrollment CA would reject invite certificates (host "invite"). A CA
+// without URI constraints passes. Matching follows RFC 5280 as Go applies it
+// to URIs: a permitted entry must equal the host (case-insensitive); entries
+// starting with "." only match subdomains.
+func (s *Signer) PermitsInvites() error {
+	for _, c := range s.ca.ExcludedURIDomains {
+		if c == "" || strings.EqualFold(c, InviteURIHost) {
+			return fmt.Errorf("enrollment CA excludes URI host %q; re-issue it with hack/issue-enrollment-ca.sh before enabling invitations", InviteURIHost)
+		}
+	}
+	if len(s.ca.PermittedURIDomains) == 0 {
+		return nil
+	}
+	for _, c := range s.ca.PermittedURIDomains {
+		if c == "" || strings.EqualFold(c, InviteURIHost) {
+			return nil
+		}
+	}
+	return fmt.Errorf("enrollment CA does not permit URI host %q (name constraints %v); re-issue it with hack/issue-enrollment-ca.sh before enabling invitations",
+		InviteURIHost, s.ca.PermittedURIDomains)
+}
+
+// sign issues a device certificate with uri as its only SAN.
+func (s *Signer) sign(csrDER []byte, uri *url.URL) ([][]byte, time.Time, error) {
 	pub, err := CSRPublicKey(csrDER)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -99,8 +153,7 @@ func (s *Signer) Sign(csrDER []byte, issuer, subject string) ([][]byte, time.Tim
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
 		IsCA:                  false,
-		URIs: []*url.URL{{Scheme: "kubepulse", Host: issuer,
-			Path: "/" + subject, RawPath: "/" + url.PathEscape(subject)}},
+		URIs:                  []*url.URL{uri},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, s.ca, pub, s.key)
 	if err != nil {

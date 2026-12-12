@@ -20,6 +20,7 @@ import (
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
+	"github.com/kubemobadmin/kube-pulse/internal/invite"
 )
 
 // Limits of the enrollment endpoint (see design).
@@ -46,18 +47,27 @@ type Service struct {
 	logger     *slog.Logger
 	now        func() time.Time
 	ratePerIP  int
+	invites    invite.Store // nil = RedeemInvitation disabled
 
 	mu         sync.Mutex
-	byIP       map[string]*window
-	byPerson   map[string]*window
-	maxTracked int       // capacity of each limiter table
-	lastPrune  time.Time // pruning runs at most once per second
+	byIP       *limiter // EnrollDevice per source IP
+	byPerson   *limiter // EnrollDevice per person
+	redeemByIP *limiter // RedeemInvitation per source IP (separate budget, same rate)
+	maxTracked int      // capacity of each limiter table
 }
 
 type window struct {
 	start time.Time
 	count int
 }
+
+// limiter is one fixed-window table; guarded by Service.mu.
+type limiter struct {
+	m         map[string]*window
+	lastPrune time.Time // pruning runs at most once per second
+}
+
+func newLimiter() *limiter { return &limiter{m: map[string]*window{}} }
 
 // NewService wires the enrollment checks. ratePerIP limits calls per source
 // IP per minute; now may be nil.
@@ -66,8 +76,11 @@ func NewService(v Verifier, a auth.Authorizer, s *Signer, logger *slog.Logger, n
 		now = time.Now
 	}
 	return &Service{verifier: v, authorizer: a, signer: s, logger: logger, now: now, ratePerIP: ratePerIP,
-		byIP: map[string]*window{}, byPerson: map[string]*window{}, maxTracked: maxTrackedClients}
+		byIP: newLimiter(), byPerson: newLimiter(), redeemByIP: newLimiter(), maxTracked: maxTrackedClients}
 }
+
+// EnableInvites turns RedeemInvitation on, backed by store.
+func (s *Service) EnableInvites(store invite.Store) { s.invites = store }
 
 // EnrollDevice checks token (fresh login, optional acr), RBAC and limits and
 // signs a device certificate for the person in the token.
@@ -190,10 +203,11 @@ func toStatus(err error) *status.Status {
 // that new clients are never locked out by a flooded table (which would turn
 // the limiter into a denial of service). Eviction can reset the counter of
 // an evicted key; the real protection is token + RBAC, the limits only damp.
-func (s *Service) allow(m map[string]*window, key string, limit int, every time.Duration) bool {
+func (s *Service) allow(l *limiter, key string, limit int, every time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
+	m := l.m
 	w, ok := m[key]
 	if ok && now.Sub(w.start) < every {
 		if w.count >= limit {
@@ -203,15 +217,16 @@ func (s *Service) allow(m map[string]*window, key string, limit int, every time.
 		return true
 	}
 	if !ok && len(m) >= s.maxTracked {
-		s.makeRoom(m, now, every)
+		s.makeRoom(l, now, every)
 	}
 	m[key] = &window{start: now, count: 1}
 	return true
 }
 
-func (s *Service) makeRoom(m map[string]*window, now time.Time, every time.Duration) {
-	if now.Sub(s.lastPrune) >= time.Second {
-		s.lastPrune = now
+func (s *Service) makeRoom(l *limiter, now time.Time, every time.Duration) {
+	m := l.m
+	if now.Sub(l.lastPrune) >= time.Second {
+		l.lastPrune = now
 		for k, w := range m {
 			if now.Sub(w.start) >= every {
 				delete(m, k)

@@ -15,12 +15,14 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 	"github.com/kubemobadmin/kube-pulse/internal/enroll"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
+	"github.com/kubemobadmin/kube-pulse/internal/invite"
 	"github.com/kubemobadmin/kube-pulse/internal/kube"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/push"
@@ -40,6 +42,8 @@ type Agent struct {
 	cs kubernetes.Interface // nil until the first successful connect
 
 	oidcClient *http.Client // HTTP client for OIDC discovery/JWKS (nil = default)
+
+	dyn dynamic.Interface // test override for the invitation client (nil = from kubeconfig/in-cluster)
 
 	reporter    *push.Reporter // nil while push is off
 	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
@@ -110,6 +114,18 @@ func (a *Agent) Run(ctx context.Context) error {
 	} else {
 		a.logger.Info("no enrollment CA configured, device enrollment listener disabled")
 	}
+	if a.cfg.Invites {
+		// Config validation already requires the enrollment CA with invites.
+		if signer == nil {
+			return fmt.Errorf("invites require the enrollment CA (enroll-ca-cert, enroll-ca-key)")
+		}
+		if err := signer.PermitsInvites(); err != nil {
+			return fmt.Errorf("invites: %w", err)
+		}
+		if a.cfg.PodNamespace == "" {
+			return fmt.Errorf("invites require the agent's namespace (POD_NAMESPACE)")
+		}
+	}
 
 	pushInfo, reporter, err := a.setupPush()
 	if err != nil {
@@ -165,6 +181,17 @@ func (a *Agent) Run(ctx context.Context) error {
 	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger, MaxConnsPerIP: a.cfg.MaxConnsPerIP}
 	if enrollLis != nil {
 		svc := enroll.NewService(verifier, authorizer, signer, a.logger, nil, a.cfg.EnrollRatePerIP)
+		if a.cfg.Invites {
+			dyn := a.dyn
+			if dyn == nil {
+				if dyn, err = kube.NewDynamicClient(a.cfg.Kubeconfig); err != nil {
+					closeListeners()
+					return fmt.Errorf("invites: %w", err)
+				}
+			}
+			svc.EnableInvites(invite.NewStore(ctx, dyn, a.cfg.PodNamespace, time.Now))
+			a.logger.Info("invitations enabled", slog.String("namespace", a.cfg.PodNamespace))
+		}
 		go func() {
 			if err := server.ServeEnroll(ctx, enrollLis, svc, reloader.ServerOnlyTLSConfig(), server.EnrollOptions{MaxConnsPerIP: a.cfg.MaxConnsPerIP, Logger: a.logger}); err != nil {
 				a.logger.Error("enrollment server stopped", slog.Any("error", err))

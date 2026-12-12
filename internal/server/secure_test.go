@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -479,6 +480,23 @@ func TestNameConstraintsRejectForeignIssuer(t *testing.T) {
 	_, err := e.client(t, &c).GetPulse(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.GetPulseRequest{})
 	if err == nil || code(err) != codes.Unavailable {
 		t.Fatalf("certificate outside the name constraints must fail the handshake, got %v", err)
+	}
+}
+
+// Verhalten: Ein Einladungs-Zertifikat der Zwischen-CA
+// (kubepulse-invite://invite/<person>/<gerät>) besteht den mTLS-Handshake, weil
+// die CA den Host "invite" erlaubt; mit einem anderen Host (hier der Person,
+// die frühere Form) scheitert schon der Handshake. Ob die Puls-API das Gerät
+// danach bedient, ist nicht Teil dieses Tests.
+func TestInviteCertHandshake(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	ok := e.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", "0123456789abcdef0123456789abcdef")...)
+	if _, err := e.client(t, &ok).GetPulse(context.Background(), &kubepulsev1.GetPulseRequest{}); code(err) == codes.Unavailable {
+		t.Fatalf("invite certificate must pass the handshake, got %v", err)
+	}
+	other := e.pki.ClientCertWithURIs(t, &url.URL{Scheme: "kubepulse-invite", Host: "anna", Path: "/0123456789abcdef0123456789abcdef"})
+	if _, err := e.client(t, &other).GetPulse(context.Background(), &kubepulsev1.GetPulseRequest{}); code(err) != codes.Unavailable {
+		t.Fatalf("invite URI with host other than invite must fail the handshake, got %v", err)
 	}
 }
 

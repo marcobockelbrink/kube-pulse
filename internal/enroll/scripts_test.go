@@ -72,3 +72,47 @@ func TestDevCertsScriptOutputAccepted(t *testing.T) {
 		t.Fatalf("signing with the root must be refused:\n%s", out)
 	}
 }
+
+// Verhalten: Eine mit hack/issue-enrollment-ca.sh ausgestellte Zwischen-CA
+// erlaubt immer auch den Host "invite": ein damit unterschriebenes
+// Einladungs-Zertifikat prüft sich gegen die Root, und PermitsInvites ist
+// zufrieden. "invite" als Issuer-Name lehnt das Skript ab.
+func TestIssueEnrollmentCAPermitsInvites(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not installed")
+	}
+	dir := filepath.Join(t.TempDir(), "certs")
+	if out, err := exec.Command("../../hack/dev-certs.sh", dir, "kc", "alice").CombinedOutput(); err != nil {
+		t.Fatalf("dev-certs.sh: %v\n%s", err, out)
+	}
+	s, err := LoadSigner(filepath.Join(dir, "enroll-ca.crt"), filepath.Join(dir, "enroll-ca.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PermitsInvites(); err != nil {
+		t.Fatalf("script CA must permit invites: %v", err)
+	}
+	chain, _, err := s.SignInvite(csrFor(t, p256(t), nil), "anna", testDeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ := x509.ParseCertificate(chain[0])
+	inter, _ := x509.ParseCertificate(chain[1])
+	rootPEM, err := os.ReadFile(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(rootPEM)
+	inters := x509.NewCertPool()
+	inters.AddCert(inter)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inters, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Fatalf("invite certificate from the script CA does not verify: %v", err)
+	}
+
+	out, err := exec.Command("../../hack/issue-enrollment-ca.sh", filepath.Join(dir, "ca.crt"), filepath.Join(dir, "client-ca.key"),
+		filepath.Join(t.TempDir(), "x"), "kc", "invite").CombinedOutput()
+	if err == nil {
+		t.Fatalf("issuer name invite must be refused:\n%s", out)
+	}
+}
