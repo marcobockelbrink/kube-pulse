@@ -5,6 +5,7 @@ import SwiftUI
 /// Verlauf (letzte Einträge), letzter Puls, angemeldet als, Gerät gültig bis.
 struct ClusterDetailView: View {
   @EnvironmentObject private var model: AppModel
+  @EnvironmentObject private var session: AppSession
   @Environment(\.dismiss) private var dismiss
   @Environment(\.isDemo) private var isDemo
   let id: UUID
@@ -59,6 +60,9 @@ struct ClusterDetailView: View {
         // In der Demo gibt es nichts zu erneuern oder zu entfernen.
         if !isDemo, needsAction(record: record, summary: s, now: now) {
           renewCard(record: record, summary: s)
+        }
+        if !isDemo, model.needsNewInvitation(id) {
+          newInvitationCard
         }
         if let note = stateNote(s) {
           Card {
@@ -263,7 +267,11 @@ struct ClusterDetailView: View {
     Card {
       VStack(spacing: 10) {
         infoRow("detail.lastPulse", s.receivedAt.map { L10n.age(since: $0, now: now) } ?? L10n.string("detail.noPulse"))
-        infoRow("detail.signedInAs", signedIn(record))
+        if case .invite(let person, _) = record.config.access {
+          infoRow("detail.access", L10n.format("cluster.viaInvite %@", person))
+        } else {
+          infoRow("detail.signedInAs", signedIn(record))
+        }
         infoRow("detail.deviceValid", deviceValid(record, now: now))
       }
     }
@@ -298,6 +306,8 @@ struct ClusterDetailView: View {
   // MARK: Zustände ohne Daten, Erneuerung
 
   private func needsAction(record: ClusterRecord, summary s: ClusterSummary, now: Date) -> Bool {
+    // Eingeladene Geräte melden sich nie an: Verlängern läuft selbst, sonst neue Einladung.
+    if record.config.isInvite { return false }
     if record.needsRenewal(now: now) { return true }
     switch s.state {
     case .loginRequired, .deviceExpired: return true
@@ -324,14 +334,40 @@ struct ClusterDetailView: View {
     }
   }
 
+  /// Zugang entzogen oder abgelaufen (Einladung): neue Einladung scannen oder entfernen.
+  private var newInvitationCard: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Button {
+        // Hinzufügen öffnet die Übersicht; die neue Einladung ersetzt diesen Cluster.
+        session.openAddRequested = true
+        dismiss()
+      } label: {
+        Label("detail.scanNewInvitation", systemImage: "qrcode.viewfinder")
+          .font(.headline)
+          .frame(maxWidth: .infinity, minHeight: 50)
+          .foregroundStyle(Theme.primaryButtonText)
+          .background(Theme.primaryButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
+      .disabled(model.busy != nil)
+      Button(role: .destructive) {
+        confirmRemove = true
+      } label: {
+        Text("detail.remove").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+      }
+      .disabled(model.busy != nil)
+    }
+  }
+
   /// Erklärung bei Zuständen ohne (frische) Daten.
   private func stateNote(_ s: ClusterSummary) -> String? {
     switch s.state {
     case .noConnection: return L10n.string("note.noConnection")
     case .notAuthorized: return L10n.string("note.notAuthorized")
+    case .deviceExpired where s.invite: return L10n.string("note.inviteExpired")
     case .loginRequired, .deviceExpired: return nil
     case .updateRequired: return L10n.string("note.updateRequired")
     case .agentTooOld: return L10n.string("note.agentTooOld")
+    case .accessRevoked: return L10n.string("note.accessRevoked")
     case .live: return s.isStale ? L10n.string("note.stale") : nil
     }
   }

@@ -38,7 +38,7 @@ struct AddClusterView: View {
             hosts(p)
             ForEach(Array(p.warnings.enumerated()), id: \.offset) { _, w in warning(w) }
             values(p)
-            steps
+            steps(invite: p.invite != nil)
             secureEnclaveNote
             if model.env.push != nil { pushChoice }
           } else {
@@ -55,9 +55,13 @@ struct AddClusterView: View {
           HStack(spacing: 8) {
             if model.busy != nil {
               ProgressView().tint(Theme.primaryButtonText)
-              Text(model.busy == .registering ? "add.registering" : "add.signingIn")
+              if p.invite != nil {
+                Text(model.addProgress == .checkingServer ? "progress.checkingServer" : "progress.redeeming")
+              } else {
+                Text(model.busy == .registering ? "add.registering" : "add.signingIn")
+              }
             } else {
-              Text("add.continue")
+              Text(p.invite != nil ? "add.inviteContinue" : "add.continue")
               Image(systemName: "arrow.right")
             }
           }
@@ -68,7 +72,8 @@ struct AddClusterView: View {
         }
         .disabled(model.busy != nil || p.conflict != nil)
         .opacity(p.conflict != nil ? 0.4 : 1)
-        .accessibilityHint(Text(L10n.format("add.continueHint %@", p.issuerHost)))
+        .accessibilityHint(Text(
+          p.invite != nil ? L10n.string("add.inviteContinueHint") : L10n.format("add.continueHint %@", p.issuerHost)))
       }
     }
     .padding(.horizontal, 20)
@@ -78,7 +83,8 @@ struct AddClusterView: View {
     .overlay {
       if let progress = model.addProgress {
         SignInProgressOverlay(
-          title: "progress.addTitle", progress: progress,
+          title: model.pendingAdd?.invite != nil ? "progress.inviteTitle" : "progress.addTitle", progress: progress,
+          invite: model.pendingAdd?.invite != nil,
           retry: { Task { await model.retryAdd() } },
           cancel: {
             model.cancelAdd()
@@ -126,8 +132,10 @@ struct AddClusterView: View {
       .frame(minHeight: 44)
       .disabled(model.busy != nil)
       Spacer()
-      if model.pendingAdd != nil {
-        Text(model.busy == .registering ? "add.step2" : "add.step1")
+      if let p = model.pendingAdd {
+        // Einladung: Schritt 2 ist das Einlösen (vorher läuft die Serverprüfung).
+        let second = p.invite != nil ? model.addProgress == .registering : model.busy == .registering
+        Text(second ? "add.step2" : "add.step1")
           .font(.footnote.weight(.semibold))
           .foregroundStyle(Theme.secondary)
       }
@@ -141,7 +149,14 @@ struct AddClusterView: View {
     VStack(alignment: .leading, spacing: 12) {
       hostLine("add.connectsTo", p.agentHost, icon: "dot.radiowaves.left.and.right")
       hostLine("add.registersAt", p.enrollHost, icon: "person.badge.key")
-      hostLine("add.signsInAt", p.issuerHost, icon: "person.crop.circle")
+      if p.invite != nil {
+        // Vor jedem Senden: als wer der Zugang entsteht (Anzeige aus dem Link).
+        Label { Text(verbatim: p.accessLine) } icon: { Image(systemName: "envelope.open") }
+          .font(.headline)
+          .foregroundStyle(Theme.text)
+      } else {
+        hostLine("add.signsInAt", p.issuerHost, icon: "person.crop.circle")
+      }
       if let c = p.conflict, case .clientIDMismatch(let issuerHost) = c {
         alertBox(L10n.format("add.conflictClient %@", issuerHost), icon: "xmark.octagon.fill",
                  fg: .white, bg: LightStyle(.red).headerBackground)
@@ -201,8 +216,12 @@ struct AddClusterView: View {
         field("add.fingerprint", p.fingerprint, mono: true)
         field("add.agentAddress", p.config.addr)
         field("add.enrollAddress", p.config.enrollAddr)
-        field("add.issuer", p.config.oidc?.issuer.absoluteString ?? "")
-        field("add.clientID", p.config.oidc?.clientID ?? "", last: true)
+        if let person = p.invitePerson {
+          field("add.invitePerson", person, last: true)
+        } else {
+          field("add.issuer", p.config.oidc?.issuer.absoluteString ?? "")
+          field("add.clientID", p.config.oidc?.clientID ?? "", last: true)
+        }
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 6)
@@ -229,10 +248,15 @@ struct AddClusterView: View {
     .accessibilityElement(children: .combine)
   }
 
-  private var steps: some View {
+  private func steps(invite: Bool) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      step(1, "add.step1Title", "add.step1Detail", active: model.busy != .registering)
-      step(2, "add.step2Title", "add.step2Detail", active: model.busy == .registering)
+      if invite {
+        step(1, "add.inviteStep1Title", "add.inviteStep1Detail", active: model.addProgress != .registering)
+        step(2, "add.inviteStep2Title", "add.inviteStep2Detail", active: model.addProgress == .registering)
+      } else {
+        step(1, "add.step1Title", "add.step1Detail", active: model.busy != .registering)
+        step(2, "add.step2Title", "add.step2Detail", active: model.busy == .registering)
+      }
     }
     .padding(.horizontal, 4)
   }

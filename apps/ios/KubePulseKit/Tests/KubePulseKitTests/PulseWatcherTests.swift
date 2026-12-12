@@ -487,4 +487,17 @@ struct PulseWatcherTests {
     // Ein gebundener Issuer liefert plötzlich ungebundene Tokens: neu anmelden (dort Fehlermeldung).
     #expect(PulseWatcher.classify(OIDCError.notSenderConstrained) == .loginRequired)
   }
+
+  /// Eingeladenes Gerät (kein Token): `revoked` ist endgültig, `access_denied` keine
+  /// Berechtigung, `unauthenticated` und `unavailable` nur „keine Verbindung“, nie Anmeldung.
+  /// OIDC-Geräte bleiben wie bisher.
+  @Test func inviteClassification() {
+    #expect(PulseWatcher.classify(RPCError(code: .permissionDenied, message: "revoked"), invite: true) == .accessRevoked)
+    #expect(PulseWatcher.classify(RPCError(code: .permissionDenied, message: "access_denied"), invite: true) == .notAuthorized)
+    #expect(PulseWatcher.classify(RPCError(code: .unauthenticated, message: "x"), invite: true) == .noConnection)
+    #expect(PulseWatcher.classify(RPCError(code: .unavailable, message: "x"), invite: true) == .noConnection)
+    #expect(PulseWatcher.classify(DeviceIdentityError.expired, invite: true) == .deviceExpired)
+    #expect(PulseWatcher.classify(RPCError(code: .permissionDenied, message: "revoked")) == .notAuthorized, "OIDC unverändert")
+    #expect(PulseWatcher.classify(RPCError(code: .unauthenticated, message: "x")) == .tokenRejected, "OIDC unverändert")
+  }
 }

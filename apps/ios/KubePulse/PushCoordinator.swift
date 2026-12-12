@@ -343,8 +343,9 @@ extension AppModel {
     let config = r.config
     do {
       let device = try await enrollment.identity(for: config)
-      guard let issuer = config.oidc?.issuer else { throw UnknownIssuer() }
-      let token = try await tokens.accessToken(issuer: issuer)
+      // Eingeladenes Gerät: kein Token (mTLS genügt), den Token-Manager nicht fragen.
+      var token = ""
+      if let issuer = config.oidc?.issuer { token = try await tokens.accessToken(issuer: issuer) }
       let a = try await push.configSource(config, device).pushConfig(accessToken: token)
       guard record(id) != nil else { return nil }
       switch a {

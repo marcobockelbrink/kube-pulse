@@ -222,6 +222,125 @@
         }
       }
     },
+    "add.inviteContinue": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einladung einlösen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeem invitation"
+          }
+        }
+      }
+    },
+    "add.inviteContinueHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüft den Server und löst die Einladung ein. Es öffnet sich kein Anmeldefenster."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checks the server and redeems the invitation. No sign-in window opens."
+          }
+        }
+      }
+    },
+    "add.invitePerson": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eingeladene Person"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invited person"
+          }
+        }
+      }
+    },
+    "add.inviteStep1Detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die App vergleicht das Zertifikat des Servers mit dem Fingerabdruck aus dem Link."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app compares the server certificate with the fingerprint from the link."
+          }
+        }
+      }
+    },
+    "add.inviteStep1Title": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server prüfen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the server"
+          }
+        }
+      }
+    },
+    "add.inviteStep2Detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das iPhone erhält ein eigenes Zertifikat. Ohne Anmeldung; die Einladung gilt nur einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The iPhone gets its own certificate. No sign-in; the invitation works only once."
+          }
+        }
+      }
+    },
+    "add.inviteStep2Title": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einladung einlösen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeem the invitation"
+          }
+        }
+      }
+    },
     "add.issuer": {
       "extractionState": "manual",
       "localizations": {
@@ -858,6 +977,23 @@
         }
       }
     },
+    "cluster.access": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zugang"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access"
+          }
+        }
+      }
+    },
     "cluster.agentVersion": {
       "extractionState": "manual",
       "localizations": {
@@ -888,6 +1024,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "unknown"
+          }
+        }
+      }
+    },
+    "cluster.certificateExpiry": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zertifikat gültig bis"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certificate valid until"
+          }
+        }
+      }
+    },
+    "cluster.deviceID": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geräte-Kennung"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device ID"
           }
         }
       }
@@ -939,6 +1109,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Remove cluster"
+          }
+        }
+      }
+    },
+    "cluster.serial": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seriennummer des Zertifikats"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certificate serial number"
+          }
+        }
+      }
+    },
+    "cluster.serialFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Damit kann dein Admin genau dieses Gerät sperren (kubepulse device revoke)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your admin can use it to block exactly this device (kubepulse device revoke)."
+          }
+        }
+      }
+    },
+    "cluster.viaInvite %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per Einladung als %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By invitation as %@"
           }
         }
       }
@@ -1075,6 +1296,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sample clusters that change over time. No account, no connection."
+          }
+        }
+      }
+    },
+    "detail.access": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zugang"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access"
           }
         }
       }
@@ -1456,6 +1694,23 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "detail.scanNewInvitation": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Einladung scannen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan new invitation"
           }
         }
       }
@@ -2820,6 +3075,125 @@
         }
       }
     },
+    "invite.accessAs %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zugang als %@ (Einladung)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access as %@ (invitation)"
+          }
+        }
+      }
+    },
+    "invite.agentTooOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Agent kann keine Einladungen einlösen (zu alt oder Einladungen ausgeschaltet). Bitte deinen Admin um Hilfe."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This agent cannot redeem invitations (too old or invitations switched off). Ask your admin for help."
+          }
+        }
+      }
+    },
+    "invite.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Einladung gilt nicht: Sie ist unbekannt, abgelaufen oder wurde schon benutzt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This invitation is not valid: it is unknown, expired or has already been used."
+          }
+        }
+      }
+    },
+    "invite.invalidAfterUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Einladung gilt nicht mehr. Sie wurde wahrscheinlich beim abgebrochenen Versuch eben schon verbraucht. Bitte deinen Admin um eine neue Einladung."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This invitation is no longer valid. It was probably used up by the interrupted attempt just now. Ask your admin for a new invitation."
+          }
+        }
+      }
+    },
+    "invite.noAccess": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Einladung ist in Ordnung, aber dein Zugang ist noch nicht freigegeben. Bitte deinen Admin, ihn freizugeben, und versuche es dann mit demselben Link noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The invitation is fine, but your access has not been granted yet. Ask your admin to grant it, then try the same link again."
+          }
+        }
+      }
+    },
+    "invite.rateLimited": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu viele Versuche. Warte ein paar Minuten und versuche es dann erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many attempts. Wait a few minutes, then try again."
+          }
+        }
+      }
+    },
+    "invite.unreachable": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent ist gerade nicht erreichbar oder kann die Einladung nicht prüfen. Versuche es gleich noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent cannot be reached or cannot check the invitation right now. Try again in a moment."
+          }
+        }
+      }
+    },
     "light.green": {
       "extractionState": "manual",
       "localizations": {
@@ -2956,6 +3330,23 @@
         }
       }
     },
+    "note.accessRevoked": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Zugang zu diesem Cluster wurde entzogen. Für einen neuen Zugang brauchst du eine neue Einladung von deinem Admin."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your access to this cluster was revoked. You need a new invitation from your admin to get access again."
+          }
+        }
+      }
+    },
     "note.agentTooOld": {
       "extractionState": "manual",
       "localizations": {
@@ -2969,6 +3360,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "The agent of this cluster is too old for this app. Ask your admin to update the kube-pulse agent."
+          }
+        }
+      }
+    },
+    "note.inviteExpired": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Gerätezertifikat ist abgelaufen, weil die App zu lange nicht geöffnet war. Für einen neuen Zugang brauchst du eine neue Einladung."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device certificate has expired because the app was not opened for too long. You need a new invitation to get access again."
           }
         }
       }
@@ -3446,6 +3854,74 @@
         }
       }
     },
+    "progress.inviteTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cluster wird per Einladung hinzugefügt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adding cluster by invitation"
+          }
+        }
+      }
+    },
+    "progress.redeem": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einladung einlösen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeem invitation"
+          }
+        }
+      }
+    },
+    "progress.redeemed": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einladung eingelöst"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invitation redeemed"
+          }
+        }
+      }
+    },
+    "progress.redeeming": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einladung wird eingelöst …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeeming invitation…"
+          }
+        }
+      }
+    },
     "progress.register": {
       "extractionState": "manual",
       "localizations": {
@@ -3527,6 +4003,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Try again"
+          }
+        }
+      }
+    },
+    "progress.serverChecked": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server geprüft"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server verified"
           }
         }
       }
@@ -4378,6 +4871,23 @@
         }
       }
     },
+    "state.accessRevoked": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zugang entzogen – neue Einladung nötig"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access revoked – new invitation needed"
+          }
+        }
+      }
+    },
     "state.agentTooOld": {
       "extractionState": "manual",
       "localizations": {
@@ -4408,6 +4918,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Device expired – sign in again"
+          }
+        }
+      }
+    },
+    "state.inviteExpired": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zertifikat abgelaufen – neue Einladung nötig"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certificate expired – new invitation needed"
           }
         }
       }

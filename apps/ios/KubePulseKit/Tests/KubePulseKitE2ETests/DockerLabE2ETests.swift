@@ -77,6 +77,7 @@ struct DockerLabE2ETests {
         case .notAuthorized: throw E2EError.watch("state notAuthorized")
         case .updateRequired(let level): throw E2EError.watch("state updateRequired(\(level))")
         case .agentTooOld: throw E2EError.watch("state agentTooOld")
+        case .accessRevoked: throw E2EError.watch("state accessRevoked")
         }
       }
       throw E2EError.watch("state stream ended")

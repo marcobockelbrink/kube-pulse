@@ -359,6 +359,19 @@ So entsteht er:
 5. Blatt mit fremdem QR-Code und Einrichtungs-QR nebeneinander scannen → der Einrichtungs-QR gewinnt.
 6. Scanner offen, App-Umschalter öffnen → Sperrbild statt Kamerabild.
 
+### Prüfliste TestFlight (Einladung)
+
+1. `kubepulse invite anna --qr` (Agent mit Einladungen) scannen → Bestätigung „Zugang als anna (Einladung)“ mit Cluster-Name, Agent- und Registrierungs-Adresse und Fingerabdruck; noch kein Netzverkehr.
+2. „Einladung einlösen“ → „Server prüfen“, „Einladung wird eingelöst“, „Fertig“; kein Anmeldefenster; Cluster in der Übersicht, wird grün.
+3. Cluster-Einstellungen → „Per Einladung als anna“, Geräte-Kennung (8 Zeichen, wie `kubepulse invite list`), „Zertifikat gültig bis“.
+4. Denselben QR noch einmal scannen → „schon eingerichtet“; auf einem zweiten Gerät → „ungültig oder schon benutzt“.
+5. Einladung mit `--no-binding` → „Zugang noch nicht freigegeben“; Bindung anlegen, denselben Link erneut → klappt.
+6. `kubepulse invite revoke anna --device <kennung>` → Cluster grau „Zugang entzogen – neue Einladung nötig“, im Detail „Neue Einladung scannen“ und „Entfernen“; neue Einladung scannen → ersetzt den alten Eintrag.
+7. Agent kurz von der Kubernetes-API trennen (oder alle Replikas neu starten) → „nicht erreichbar“, nie „Zugang entzogen“.
+8. Verlängern (Test-Agent mit kurzer Laufzeit oder Gerätezeit vorstellen, weniger als 20 Tage übrig) → App im Vordergrund: Ablauf in den Einstellungen springt um 30 Tage, Cluster bleibt grün; `invite list` zeigt das neue Ablaufdatum.
+9. OIDC-Cluster → Einstellungen zeigen die Seriennummer; `kubepulse device revoke <seriennummer>` sperrt genau dieses Gerät.
+10. Push für den eingeladenen Cluster einschalten → Mitteilungen kommen wie bei OIDC.
+
 ## Feedback
 
 Einstellungen → „Feedback senden“: Text (Pflicht, höchstens 4000 Zeichen), E-Mail für

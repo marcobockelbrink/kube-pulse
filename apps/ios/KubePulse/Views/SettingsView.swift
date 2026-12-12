@@ -34,7 +34,7 @@ struct SettingsView: View {
             NavigationLink(value: c.id) {
               VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: c.config.name)
-                Text(verbatim: c.config.oidc.map { $0.issuer.host() ?? $0.issuer.absoluteString } ?? "")
+                Text(verbatim: model.settingsInfo(c.id)?.access ?? "")
                   .font(.footnote)
                   .foregroundStyle(.secondary)
               }

@@ -142,7 +142,7 @@ func leafDER(_ identity: DeviceIdentity) -> Data? {
     #expect(try publicKey(try await e.identity(for: cfg)) == currentKey, "aktuell bleibt bis zum Wechsel")
     let pending = try #require(try await e.pendingDevice(for: cfg))
     #expect(try publicKey(pending.identity) == publicBytes(keys.all(pendingTag)[0]))
-    #expect(pending.notAfter == notAfter)
+    #expect(abs(pending.notAfter.timeIntervalSince(notAfter)) < 0.001, "gespeichert als Sekunden (Double)")
   }
 
   @Test func renewFailureKeepsCurrentAndDropsNewKey() async throws {
