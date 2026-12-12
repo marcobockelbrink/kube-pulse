@@ -71,10 +71,23 @@ class SetupLinkTest {
         }
     }
 
+    /** Der Einladungs-Code darf in keiner Zeichenkettenform auftauchen (Logs, Debug-Ausgaben). */
+    @Test
+    fun inviteToStringDoesNotContainTheCode() {
+        val c = cases("valid").map { it.jsonObject }.single { it.str("name") == "v3 basic" }
+        val inv = SetupLink.parse(c.str("link")).invite!!
+        assertEquals(32, inv.code.size)
+        val s = inv.toString()
+        assertTrue(s, !s.contains(hex(inv.code)))
+        assertTrue(s, !s.contains(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(inv.code)))
+        assertTrue(s, !s.contains(java.util.Base64.getEncoder().encodeToString(inv.code)))
+        assertTrue(s, s.contains(inv.id))
+    }
+
     @Test
     fun allInvalidCasesFailWithKeyword() {
         val invalid = cases("invalid")
-        assertEquals("expected 81 invalid cases", 81, invalid.size)
+        assertEquals("expected 96 invalid cases", 96, invalid.size)
         for (c in invalid.map { it.jsonObject }) {
             val name = c.str("name")
             try {

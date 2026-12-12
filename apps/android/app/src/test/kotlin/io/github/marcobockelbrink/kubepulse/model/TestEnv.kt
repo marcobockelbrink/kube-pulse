@@ -219,6 +219,9 @@ fun validLink(): String {
 /** Einrichtungs-Link v2 aus den gemeinsamen Testvektoren (Fingerabdruck von [linkCaDer]). */
 fun validLinkV2(): String = casesLink("v2 basic")
 
+/** Einladungs-Link v3 aus den gemeinsamen Testvektoren. */
+fun validLinkV3(): String = casesLink("v3 basic")
+
 /** Die Server-CA (DER) der gemeinsamen Testvektoren, wie sie der Agent für [validLinkV2] mitschickt. */
 fun linkCaDer(): ByteArray =
     java.util.Base64.getUrlDecoder().decode(validLink().substringAfter("&ca="))

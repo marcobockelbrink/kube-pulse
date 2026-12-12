@@ -58,6 +58,9 @@ class Invite(val person: String, val id: String, val code: ByteArray) {
         other is Invite && person == other.person && id == other.id && code.contentEquals(other.code)
 
     override fun hashCode(): Int = 31 * (31 * person.hashCode() + id.hashCode()) + code.contentHashCode()
+
+    /** Ohne den Code, damit er nicht in Logs oder Debug-Ausgaben landet. */
+    override fun toString(): String = "Invite(person=$person, id=$id, code=<redacted>)"
 }
 
 /**
@@ -148,6 +151,8 @@ object SetupLink {
         val issuer = vals["issuer"] ?: ""
         val client = vals["client"] ?: ""
         if (invite != null) validateInvite(name, addr, enroll, invite) else validate(name, addr, enroll, issuer, client, cert)
+        // Ein Fingerabdruck aus lauter Nullen ist kein Fingerabdruck (wie Go).
+        if (cert == null && caf.all { it == 0.toByte() }) throw fail("caf", "missing CA fingerprint")
 
         if (build(name, addr, enroll, issuer, client, der, caf, invite) != link) {
             throw fail("param", "link is not canonical")
