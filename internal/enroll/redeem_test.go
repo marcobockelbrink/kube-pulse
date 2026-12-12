@@ -49,6 +49,7 @@ func (f *fakeStore) Get(id string) (invite.Invitation, bool) {
 func (f *fakeStore) ByDevice(string) (invite.Invitation, bool) { return invite.Invitation{}, false }
 func (f *fakeStore) Ready(time.Time) error                     { return f.readyErr }
 func (f *fakeStore) OnDelete(func(string))                     {}
+func (f *fakeStore) OnCertChange(func(string, string))         {}
 func (f *fakeStore) UpdateStatus(_ context.Context, inv invite.Invitation) (invite.Invitation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

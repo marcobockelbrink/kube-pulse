@@ -12,8 +12,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -184,6 +186,7 @@ type readyStore struct {
 func (r *readyStore) Get(string) (invite.Invitation, bool)      { return invite.Invitation{}, false }
 func (r *readyStore) ByDevice(string) (invite.Invitation, bool) { return invite.Invitation{}, false }
 func (r *readyStore) OnDelete(func(string))                     {}
+func (r *readyStore) OnCertChange(func(string, string))         {}
 func (r *readyStore) UpdateStatus(context.Context, invite.Invitation) (invite.Invitation, error) {
 	return invite.Invitation{}, errors.New("not used")
 }
@@ -292,11 +295,16 @@ type inviteAgent struct {
 	grpcAddr   string
 	enrollAddr string
 	code       []byte
+	// clockOffset shifts the agent's clock for invite authentication and
+	// RenewDevice (20-day rule, certificate age); TLS stays on real time.
+	clockOffset *atomic.Int64
 }
 
-func startInviteAgent(t *testing.T) *inviteAgent {
+// setup, if given, runs on the fake cluster before the agent starts (fake
+// reactors must not be added while the informer runs).
+func startInviteAgent(t *testing.T, setup ...func(*dynfake.FakeDynamicClient)) *inviteAgent {
 	t.Helper()
-	ia := &inviteAgent{code: make([]byte, 32), grpcAddr: freeAddr(t), enrollAddr: freeAddr(t)}
+	ia := &inviteAgent{code: make([]byte, 32), grpcAddr: freeAddr(t), enrollAddr: freeAddr(t), clockOffset: &atomic.Int64{}}
 	_, _ = rand.Read(ia.code)
 	sum := sha256.Sum256(ia.code)
 	now := time.Now()
@@ -310,8 +318,14 @@ func startInviteAgent(t *testing.T) *inviteAgent {
 	a, sec := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: ia.grpcAddr,
 		EnrollAddr: ia.enrollAddr, EnrollRatePerIP: 30, Invites: true, PodNamespace: "kube-pulse"})
 	ia.sec = sec
+	for _, f := range setup {
+		f(ia.dyn)
+	}
 	a.dyn = ia.dyn
-	a.cfg.EnrollCACert, a.cfg.EnrollCAKey = sec.pki.WriteIntermediate(t, t.TempDir())
+	a.clock = func() time.Time { return time.Now().Add(time.Duration(ia.clockOffset.Load())) }
+	// 60 days, so that device certificates get their full 30 days.
+	caCert, caKey := sec.pki.NewIntermediate(t, now.Add(-time.Hour), now.Add(60*24*time.Hour))
+	a.cfg.EnrollCACert, a.cfg.EnrollCAKey = authtest.WriteCA(t, t.TempDir(), caCert, caKey)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
@@ -404,4 +418,153 @@ func TestAgentDeleteInvitationEndsStream(t *testing.T) {
 	if status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != "revoked" {
 		t.Fatalf("expected PermissionDenied 'revoked' after deleting the invitation, got %v", err)
 	}
+}
+
+// optimisticLocking makes the fake cluster check and bump resourceVersion
+// on status updates like the API server (dynamic/fake does neither).
+func optimisticLocking(c *dynfake.FakeDynamicClient) {
+	c.PrependReactor("update", "invitations", func(act clienttesting.Action) (bool, runtime.Object, error) {
+		ua := act.(clienttesting.UpdateAction)
+		if ua.GetSubresource() != "status" {
+			return false, nil, nil
+		}
+		in := ua.GetObject().(*unstructured.Unstructured).DeepCopy()
+		cur, err := c.Tracker().Get(invitationsGVR, ua.GetNamespace(), in.GetName())
+		if err != nil {
+			return true, nil, err
+		}
+		curU := cur.(*unstructured.Unstructured)
+		if in.GetResourceVersion() != curU.GetResourceVersion() {
+			return true, nil, apierrors.NewConflict(invitationsGVR.GroupResource(), in.GetName(), errors.New("stale resourceVersion"))
+		}
+		n, _ := strconv.Atoi(curU.GetResourceVersion())
+		in.SetResourceVersion(strconv.Itoa(n + 1))
+		if err := c.Tracker().Update(invitationsGVR, in, ua.GetNamespace()); err != nil {
+			return true, nil, err
+		}
+		return true, in, nil
+	})
+}
+
+func (ia *inviteAgent) status(t *testing.T) map[string]any {
+	t.Helper()
+	got, err := ia.dyn.Resource(invitationsGVR).Namespace("kube-pulse").Get(context.Background(), "inv-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _, _ := unstructured.NestedMap(got.Object, "status")
+	return st
+}
+
+func leafSHA256(c tls.Certificate) string {
+	sum := sha256.Sum256(c.Leaf.Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// Verhalten (Ende zu Ende im Prozess, echter Store über Fake-Cluster):
+// einlösen -> Aufruf -> nach Tag 10 verlängern -> das alte Zertifikat gilt
+// weiter -> das neue wird benutzt und übernommen -> das alte wird abgelehnt
+// (revoked), sein offener Stream endet; Einlösezeit und Geräte-Kennung
+// bleiben, wie das Einlösen sie geschrieben hat.
+func TestAgentRenewEndToEnd(t *testing.T) {
+	ia := startInviteAgent(t, optimisticLocking)
+	old := ia.redeem(t)
+	oldCl := ia.pulseClient(t, old)
+	get := func(cl kubepulsev1.PulseServiceClient) error {
+		c, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, err := cl.GetPulse(c, &kubepulsev1.GetPulseRequest{})
+		return err
+	}
+	var err error
+	if !waitFor(10*time.Second, func() bool { err = get(oldCl); return err == nil }) {
+		t.Fatalf("redeemed device does not get the pulse: %v", err)
+	}
+	redeemed := ia.status(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	oldStream, err := oldCl.WatchPulse(ctx, &kubepulsev1.WatchPulseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldStream.Recv(); err != nil {
+		t.Fatal(err)
+	}
+
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	csr, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+	rctx, rcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer rcancel()
+	if _, err := oldCl.RenewDevice(rctx, &kubepulsev1.RenewDeviceRequest{CsrDer: csr}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("renewal right after redeeming (30 days left): want FailedPrecondition, got %v", err)
+	}
+	ia.clockOffset.Store(int64(10*24*time.Hour + time.Hour))
+	resp, err := oldCl.RenewDevice(rctx, &kubepulsev1.RenewDeviceRequest{CsrDer: csr})
+	if err != nil {
+		t.Fatalf("RenewDevice: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(resp.CertificateChainDer[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed := tls.Certificate{Certificate: resp.CertificateChainDer, PrivateKey: key, Leaf: leaf}
+	st := ia.status(t)
+	if st["pendingCertSHA256"] != leafSHA256(renewed) || st["certSHA256"] != leafSHA256(old) {
+		t.Fatalf("after renewal the cluster must hold the new certificate as pending only: %v", st)
+	}
+	if err := get(oldCl); err != nil {
+		t.Fatalf("old certificate must keep working before the new one is used: %v", err)
+	}
+
+	newCl := ia.pulseClient(t, renewed)
+	// The store sees the pending fingerprint only once its watch delivers
+	// the renewal. With the clock 10 days ahead the new certificate is not
+	// "fresh", so each refusal until then is revoked and counts as a failed
+	// attempt (10 per minute lock the certificate out): at most 9 attempts,
+	// 1 s apart.
+	attempts := 0
+	if !waitForEvery(8500*time.Millisecond, time.Second, func() bool {
+		attempts++
+		err = get(newCl)
+		return err == nil
+	}) {
+		t.Fatalf("renewed certificate is not accepted after %d attempts: %v", attempts, err)
+	}
+	st = ia.status(t)
+	if st["certSHA256"] != leafSHA256(renewed) || st["pendingCertSHA256"] != nil ||
+		st["certNotAfter"] != leaf.NotAfter.UTC().Format(time.RFC3339) {
+		t.Fatalf("first use must promote the new certificate: %v", st)
+	}
+	if st["redeemedAt"] != redeemed["redeemedAt"] || st["deviceID"] != redeemed["deviceID"] {
+		t.Fatalf("renewal must not touch redeemedAt or deviceID: %v -> %v", redeemed, st)
+	}
+
+	for err == nil {
+		_, err = oldStream.Recv()
+	}
+	if status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != "revoked" {
+		t.Fatalf("old certificate's stream: want PermissionDenied 'revoked', got %v", err)
+	}
+	if !waitForEvery(10*time.Second, 200*time.Millisecond, func() bool {
+		err = get(oldCl)
+		return status.Code(err) == codes.PermissionDenied
+	}) || status.Convert(err).Message() != "revoked" {
+		t.Fatalf("old certificate after promotion: want PermissionDenied 'revoked', got %v", err)
+	}
+	if err := get(newCl); err != nil {
+		t.Fatalf("new certificate must keep working: %v", err)
+	}
+}
+
+// waitForEvery is waitFor with a chosen poll interval.
+func waitForEvery(timeout, every time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return true
+		}
+		time.Sleep(every)
+	}
+	return cond()
 }

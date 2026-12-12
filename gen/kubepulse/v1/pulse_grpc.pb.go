@@ -23,6 +23,7 @@ const (
 	PulseService_WatchPulse_FullMethodName    = "/kubepulse.v1.PulseService/WatchPulse"
 	PulseService_ListEvents_FullMethodName    = "/kubepulse.v1.PulseService/ListEvents"
 	PulseService_GetPushConfig_FullMethodName = "/kubepulse.v1.PulseService/GetPushConfig"
+	PulseService_RenewDevice_FullMethodName   = "/kubepulse.v1.PulseService/RenewDevice"
 )
 
 // PulseServiceClient is the client API for PulseService service.
@@ -43,6 +44,19 @@ type PulseServiceClient interface {
 	// notifications at the relay. FAILED_PRECONDITION if the agent has push
 	// switched off; UNIMPLEMENTED from agents older than 0.5.
 	GetPushConfig(ctx context.Context, in *GetPushConfigRequest, opts ...grpc.CallOption) (*PushConfig, error)
+	// RenewDevice issues a new certificate to an invited device (only
+	// certificates kubepulse-invite://invite/<person>/<deviceID>), for the same
+	// person and device id, from the public key of csr_der. Only with the
+	// device's current certificate and when it has less than 20 days left
+	// (else FAILED_PRECONDITION). The new certificate is pending: the first
+	// call made with it makes it the current one, and from then on the old
+	// one is refused (PERMISSION_DENIED "revoked"). Until then the old one
+	// keeps working, so a lost response locks nobody out; renewing again
+	// replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
+	// issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
+	// than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+	// current certificate's key. UNIMPLEMENTED from agents without renewal.
+	RenewDevice(ctx context.Context, in *RenewDeviceRequest, opts ...grpc.CallOption) (*RenewDeviceResponse, error)
 }
 
 type pulseServiceClient struct {
@@ -102,6 +116,16 @@ func (c *pulseServiceClient) GetPushConfig(ctx context.Context, in *GetPushConfi
 	return out, nil
 }
 
+func (c *pulseServiceClient) RenewDevice(ctx context.Context, in *RenewDeviceRequest, opts ...grpc.CallOption) (*RenewDeviceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenewDeviceResponse)
+	err := c.cc.Invoke(ctx, PulseService_RenewDevice_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PulseServiceServer is the server API for PulseService service.
 // All implementations must embed UnimplementedPulseServiceServer
 // for forward compatibility.
@@ -120,6 +144,19 @@ type PulseServiceServer interface {
 	// notifications at the relay. FAILED_PRECONDITION if the agent has push
 	// switched off; UNIMPLEMENTED from agents older than 0.5.
 	GetPushConfig(context.Context, *GetPushConfigRequest) (*PushConfig, error)
+	// RenewDevice issues a new certificate to an invited device (only
+	// certificates kubepulse-invite://invite/<person>/<deviceID>), for the same
+	// person and device id, from the public key of csr_der. Only with the
+	// device's current certificate and when it has less than 20 days left
+	// (else FAILED_PRECONDITION). The new certificate is pending: the first
+	// call made with it makes it the current one, and from then on the old
+	// one is refused (PERMISSION_DENIED "revoked"). Until then the old one
+	// keeps working, so a lost response locks nobody out; renewing again
+	// replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
+	// issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
+	// than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+	// current certificate's key. UNIMPLEMENTED from agents without renewal.
+	RenewDevice(context.Context, *RenewDeviceRequest) (*RenewDeviceResponse, error)
 	mustEmbedUnimplementedPulseServiceServer()
 }
 
@@ -141,6 +178,9 @@ func (UnimplementedPulseServiceServer) ListEvents(context.Context, *ListEventsRe
 }
 func (UnimplementedPulseServiceServer) GetPushConfig(context.Context, *GetPushConfigRequest) (*PushConfig, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetPushConfig not implemented")
+}
+func (UnimplementedPulseServiceServer) RenewDevice(context.Context, *RenewDeviceRequest) (*RenewDeviceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RenewDevice not implemented")
 }
 func (UnimplementedPulseServiceServer) mustEmbedUnimplementedPulseServiceServer() {}
 func (UnimplementedPulseServiceServer) testEmbeddedByValue()                      {}
@@ -228,6 +268,24 @@ func _PulseService_GetPushConfig_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PulseService_RenewDevice_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenewDeviceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PulseServiceServer).RenewDevice(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PulseService_RenewDevice_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PulseServiceServer).RenewDevice(ctx, req.(*RenewDeviceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PulseService_ServiceDesc is the grpc.ServiceDesc for PulseService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -246,6 +304,10 @@ var PulseService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetPushConfig",
 			Handler:    _PulseService_GetPushConfig_Handler,
+		},
+		{
+			MethodName: "RenewDevice",
+			Handler:    _PulseService_RenewDevice_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

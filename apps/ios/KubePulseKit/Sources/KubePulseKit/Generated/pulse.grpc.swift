@@ -72,12 +72,26 @@ public enum Kubepulse_V1_PulseService: Sendable {
                 type: .unary
             )
         }
+        /// Namespace for "RenewDevice" metadata.
+        public enum RenewDevice: Sendable {
+            /// Request type for "RenewDevice".
+            public typealias Input = Kubepulse_V1_RenewDeviceRequest
+            /// Response type for "RenewDevice".
+            public typealias Output = Kubepulse_V1_RenewDeviceResponse
+            /// Descriptor for "RenewDevice".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "kubepulse.v1.PulseService"),
+                method: "RenewDevice",
+                type: .unary
+            )
+        }
         /// Descriptors for all methods in the "kubepulse.v1.PulseService" service.
         public static let descriptors: [GRPCCore.MethodDescriptor] = [
             GetPulse.descriptor,
             WatchPulse.descriptor,
             ListEvents.descriptor,
-            GetPushConfig.descriptor
+            GetPushConfig.descriptor,
+            RenewDevice.descriptor
         ]
     }
 }
@@ -195,6 +209,40 @@ extension Kubepulse_V1_PulseService {
             deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_PushConfig>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_PushConfig>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "RenewDevice" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > RenewDevice issues a new certificate to an invited device (only
+        /// > certificates kubepulse-invite://invite/<person>/<deviceID>), for the same
+        /// > person and device id, from the public key of csr_der. Only with the
+        /// > device's current certificate and when it has less than 20 days left
+        /// > (else FAILED_PRECONDITION). The new certificate is pending: the first
+        /// > call made with it makes it the current one, and from then on the old
+        /// > one is refused (PERMISSION_DENIED "revoked"). Until then the old one
+        /// > keeps working, so a lost response locks nobody out; renewing again
+        /// > replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
+        /// > issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
+        /// > than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+        /// > current certificate's key. UNIMPLEMENTED from agents without renewal.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_RenewDeviceRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_RenewDeviceRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_RenewDeviceResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func renewDevice<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_RenewDeviceRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_RenewDeviceRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_RenewDeviceResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_RenewDeviceResponse>) async throws -> Result
         ) async throws -> Result where Result: Sendable
     }
 
@@ -355,6 +403,51 @@ extension Kubepulse_V1_PulseService {
                 onResponse: handleResponse
             )
         }
+
+        /// Call the "RenewDevice" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > RenewDevice issues a new certificate to an invited device (only
+        /// > certificates kubepulse-invite://invite/<person>/<deviceID>), for the same
+        /// > person and device id, from the public key of csr_der. Only with the
+        /// > device's current certificate and when it has less than 20 days left
+        /// > (else FAILED_PRECONDITION). The new certificate is pending: the first
+        /// > call made with it makes it the current one, and from then on the old
+        /// > one is refused (PERMISSION_DENIED "revoked"). Until then the old one
+        /// > keeps working, so a lost response locks nobody out; renewing again
+        /// > replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
+        /// > issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
+        /// > than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+        /// > current certificate's key. UNIMPLEMENTED from agents without renewal.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_RenewDeviceRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_RenewDeviceRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_RenewDeviceResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func renewDevice<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_RenewDeviceRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_RenewDeviceRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_RenewDeviceResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_RenewDeviceResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Kubepulse_V1_PulseService.Method.RenewDevice.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
     }
 }
 
@@ -473,6 +566,46 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_GetPushConfigRequest>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_PushConfig>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "RenewDevice" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > RenewDevice issues a new certificate to an invited device (only
+    /// > certificates kubepulse-invite://invite/<person>/<deviceID>), for the same
+    /// > person and device id, from the public key of csr_der. Only with the
+    /// > device's current certificate and when it has less than 20 days left
+    /// > (else FAILED_PRECONDITION). The new certificate is pending: the first
+    /// > call made with it makes it the current one, and from then on the old
+    /// > one is refused (PERMISSION_DENIED "revoked"). Until then the old one
+    /// > keeps working, so a lost response locks nobody out; renewing again
+    /// > replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
+    /// > issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
+    /// > than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+    /// > current certificate's key. UNIMPLEMENTED from agents without renewal.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Kubepulse_V1_RenewDeviceRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func renewDevice<Result>(
+        request: GRPCCore.ClientRequest<Kubepulse_V1_RenewDeviceRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_RenewDeviceResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.renewDevice(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_RenewDeviceRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_RenewDeviceResponse>(),
             options: options,
             onResponse: handleResponse
         )
@@ -609,6 +742,50 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
             metadata: metadata
         )
         return try await self.getPushConfig(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "RenewDevice" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > RenewDevice issues a new certificate to an invited device (only
+    /// > certificates kubepulse-invite://invite/<person>/<deviceID>), for the same
+    /// > person and device id, from the public key of csr_der. Only with the
+    /// > device's current certificate and when it has less than 20 days left
+    /// > (else FAILED_PRECONDITION). The new certificate is pending: the first
+    /// > call made with it makes it the current one, and from then on the old
+    /// > one is refused (PERMISSION_DENIED "revoked"). Until then the old one
+    /// > keeps working, so a lost response locks nobody out; renewing again
+    /// > replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
+    /// > issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
+    /// > than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+    /// > current certificate's key. UNIMPLEMENTED from agents without renewal.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func renewDevice<Result>(
+        _ message: Kubepulse_V1_RenewDeviceRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_RenewDeviceResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Kubepulse_V1_RenewDeviceRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.renewDevice(
             request: request,
             options: options,
             onResponse: handleResponse

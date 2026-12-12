@@ -50,6 +50,8 @@ type Agent struct {
 	reporter    *push.Reporter // nil while push is off
 	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
 
+	clock func() time.Time // test override for the clock of invite authentication and RenewDevice (nil = time.Now)
+
 	apiTimeout   time.Duration // per-call limit for pulse and peer lookups; 0 = max(minAPITimeout, 2/3 pulse interval)
 	peersFailing bool          // last sibling lookup failed; only touched by collect
 }
@@ -196,13 +198,18 @@ func (a *Agent) Run(ctx context.Context) error {
 	if invites != nil {
 		entries = invites
 	}
-	authn := auth.NewAuthenticator(verifier, authorizer, entries, nil)
+	authn := auth.NewAuthenticator(verifier, authorizer, entries, a.clock)
 	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger, MaxConnsPerIP: a.cfg.MaxConnsPerIP,
 		Streams: server.NewDeviceStreams()}
+	srv := server.New(a.store, a.cfg.PulseInterval, pushInfo)
 	if invites != nil {
 		// Deleting a device's entry ends its open streams on this replica at
-		// once; every replica has its own store and its own streams.
+		// once, and so does a promoted renewal for the streams of the old
+		// certificate; every replica has its own store and its own streams.
 		invites.OnDelete(sec.EndDevice)
+		invites.OnCertChange(sec.EndStaleStreams)
+		// Invited devices renew their certificate on the pulse API (mTLS).
+		srv.EnableRenew(server.Renewal{Signer: signer, Entries: invites, Logger: a.logger, Now: a.clock})
 	}
 	if enrollLis != nil {
 		svc := enroll.NewService(verifier, authorizer, signer, a.logger, nil, a.cfg.EnrollRatePerIP)
@@ -220,7 +227,6 @@ func (a *Agent) Run(ctx context.Context) error {
 		}()
 	}
 	go func() {
-		srv := server.New(a.store, a.cfg.PulseInterval, pushInfo)
 		if err := server.Serve(ctx, lis, srv, sec); err != nil {
 			a.logger.Error(a.tr.T("agent.grpc_stopped"), slog.Any("error", err))
 			serveErr <- err

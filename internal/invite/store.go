@@ -46,6 +46,13 @@ type Store interface {
 	// must not panic), and are only a fast path: a delete can be missed across
 	// restarts, so callers must still check ByDevice/Get on every request.
 	OnDelete(fn func(deviceID string))
+	// OnCertChange registers fn, called when a redeemed invitation changes so
+	// that certificates of its device that were valid may no longer be:
+	// the current certificate (certSHA256) changed, or the invitation turned
+	// unusable (malformed, not redeemed, other person or device id). fn gets
+	// the old device id and the fingerprint that is current now ("" = none).
+	// Same rules as OnDelete: asynchronous, in event order, only a fast path.
+	OnCertChange(fn func(deviceID, currentCertSHA256 string))
 }
 
 type store struct {
@@ -58,6 +65,7 @@ type store struct {
 	disconnected time.Time         // zero = connected
 	pending      map[string]string // invitation id -> device id written by UpdateStatus, until the watch shows it
 	onDelete     []func(deviceID string)
+	onCertChange []func(deviceID, currentCertSHA256 string)
 }
 
 // NewStore starts a watch over invitations in namespace. The informer stops
@@ -82,7 +90,7 @@ func NewStore(ctx context.Context, c dynamic.Interface, namespace string, now fu
 	s.inf = cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(lw, c), &unstructured.Unstructured{}, 0, cache.Indexers{deviceIndex: deviceKeys})
 	_, _ = s.inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    s.seen,
-		UpdateFunc: func(_, n any) { s.seen(n) },
+		UpdateFunc: func(o, n any) { s.seen(n); s.changed(o, n) },
 		DeleteFunc: s.deleted,
 	})
 	go s.inf.Run(ctx.Done())
@@ -161,6 +169,46 @@ func (s *store) deleted(obj any) {
 	for _, fn := range fns {
 		fn(dev)
 	}
+}
+
+// changed handles update events of redeemed invitations: if the old object
+// held a device id and the new one no longer names the same current
+// certificate for it (certSHA256 changed, or the invitation is malformed,
+// not redeemed, of another person or device id now), it reports the old
+// device id and the certificate that is current now ("" = none). A change
+// of only pendingCertSHA256 (a renewal) reports nothing.
+func (s *store) changed(oldObj, newObj any) {
+	ou, ok := oldObj.(*unstructured.Unstructured)
+	if !ok {
+		return
+	}
+	oldDev, _, _ := unstructured.NestedString(ou.Object, "status", "deviceID")
+	if oldDev == "" {
+		return
+	}
+	oldCert, _, _ := unstructured.NestedString(ou.Object, "status", "certSHA256")
+	oldPerson, _, _ := unstructured.NestedString(ou.Object, "spec", "person")
+	current := ""
+	if nu, ok := newObj.(*unstructured.Unstructured); ok {
+		if inv, err := parse(nu); err == nil && !inv.RedeemedAt.IsZero() && inv.DeviceID == oldDev && inv.Person == oldPerson {
+			current = inv.CertSHA256
+		}
+	}
+	if current != "" && current == oldCert {
+		return
+	}
+	s.mu.Lock()
+	fns := append([]func(string, string){}, s.onCertChange...)
+	s.mu.Unlock()
+	for _, fn := range fns {
+		fn(oldDev, current)
+	}
+}
+
+func (s *store) OnCertChange(fn func(deviceID, currentCertSHA256 string)) {
+	s.mu.Lock()
+	s.onCertChange = append(s.onCertChange, fn)
+	s.mu.Unlock()
 }
 
 func (s *store) OnDelete(fn func(deviceID string)) {

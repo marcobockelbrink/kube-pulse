@@ -34,6 +34,25 @@ type Identity struct {
 	Token TokenIdentity
 	// DPoPBound: the token is DPoP-bound to the client certificate's key.
 	DPoPBound bool
+	// Promoted: an invited device called with its entry's pending
+	// (renewed) certificate, which is now the entry's current one.
+	Promoted bool
+}
+
+// PromotionEvent reports one attempt to make an invited device's pending
+// certificate the current one (for the audit log).
+type PromotionEvent struct {
+	Person, DeviceID string
+	// Err is nil if the pending certificate is now the current one.
+	Err error
+}
+
+// OnPromotion sets fn, called once per promotion attempt, synchronously in
+// the call (nil: none). Set it before serving.
+func (a *Authenticator) OnPromotion(fn func(PromotionEvent)) {
+	a.mu.Lock()
+	a.onPromotion = fn
+	a.mu.Unlock()
 }
 
 // Authenticator runs all checks in order: rate limit -> device certificate ->
@@ -47,10 +66,11 @@ type Authenticator struct {
 	entries    DeviceEntries // nil: invitations off, invite certificates are refused
 	now        func() time.Time
 
-	mu        sync.Mutex
-	cache     map[string]cacheEntry // key: sha256(token)|cert fingerprint, or invite|cert fingerprint
-	failures  map[string]*failureWindowState
-	lastPrune time.Time
+	mu          sync.Mutex
+	cache       map[string]cacheEntry // key: sha256(token)|cert fingerprint, or invite|cert fingerprint
+	failures    map[string]*failureWindowState
+	lastPrune   time.Time
+	onPromotion func(PromotionEvent)
 }
 
 type cacheEntry struct {
@@ -164,11 +184,12 @@ func (a *Authenticator) AuthenticateCall(ctx context.Context, c Call, useCache b
 
 // checkInvite authenticates an invited device: no authorization header, a
 // store that is loaded and current, a redeemed entry for the device id of
-// the same person that names exactly this certificate, then RBAC for
-// invite:<person> without groups. The entry is read on every call (an
-// in-memory informer read), so a deleted entry is refused on the very next
-// call; only the RBAC answer is cached, keyed by the certificate
-// fingerprint alone.
+// the same person that names exactly this certificate (as current, or as
+// pending after a renewal), then RBAC for invite:<person> without groups.
+// A pending certificate is promoted to the current one before the call is
+// allowed (see promote). The entry is read on every call (an in-memory
+// informer read), so a deleted entry is refused on the very next call; only
+// the RBAC answer is cached, keyed by the certificate fingerprint alone.
 func (a *Authenticator) checkInvite(ctx context.Context, c Call, certID CertIdentity, fp string, useCache bool) (Identity, error) {
 	if c.AuthHeader {
 		return Identity{}, fmt.Errorf("%w: invite certificate with authorization header", ErrPermissionDenied)
@@ -180,6 +201,9 @@ func (a *Authenticator) checkInvite(ctx context.Context, c Call, certID CertIden
 		return Identity{}, fmt.Errorf("%w: invitation store: %v", ErrUnavailable, err)
 	}
 	inv, ok := a.entries.ByDevice(certID.DeviceID)
+	current := ok && subtle.ConstantTimeCompare([]byte(fp), []byte(inv.CertSHA256)) == 1
+	pending := ok && !current && inv.PendingCertSHA256 != "" &&
+		subtle.ConstantTimeCompare([]byte(fp), []byte(inv.PendingCertSHA256)) == 1
 	switch {
 	case !ok && a.now().Sub(c.Cert.NotBefore) < freshCertWindow:
 		// Just redeemed: this replica's watch may not show the entry yet.
@@ -192,34 +216,106 @@ func (a *Authenticator) checkInvite(ctx context.Context, c Call, certID CertIden
 		return Identity{}, fmt.Errorf("%w: entry not redeemed", ErrRevoked)
 	case inv.Person != certID.Person:
 		return Identity{}, fmt.Errorf("%w: entry belongs to another person", ErrRevoked)
-	case subtle.ConstantTimeCompare([]byte(fp), []byte(inv.CertSHA256)) != 1:
-		// Seam for Task 8 (RenewDevice): PendingCertSHA256 will be accepted
-		// here as well and then promoted. Until then only CertSHA256 counts.
+	case !current && !pending && a.now().Sub(c.Cert.NotBefore) < freshCertWindow:
+		// Just renewed: this replica's watch may not show the new pending
+		// fingerprint yet. Refused either way, but as an outage (not final
+		// for the app, not a failed attempt) instead of revoked.
+		return Identity{}, fmt.Errorf("%w: certificate not yet visible", ErrUnavailable)
+	case !current && !pending:
 		return Identity{}, fmt.Errorf("%w: certificate does not match entry", ErrRevoked)
 	}
 
 	id := Identity{Cert: certID}
+	if err := a.allowInvite(ctx, certID, fp, useCache && !pending); err != nil {
+		return Identity{}, err
+	}
+	if pending {
+		if err := a.promote(ctx, inv, c.Cert, fp); err != nil {
+			return Identity{}, err
+		}
+		id.Promoted = true
+	}
+	return id, nil
+}
+
+// allowInvite asks RBAC for invite:<person> (answer cached by fingerprint).
+func (a *Authenticator) allowInvite(ctx context.Context, certID CertIdentity, fp string, useCache bool) error {
 	key := inviteCacheKey(fp)
 	if useCache {
 		if _, ok := a.cached(key); ok {
-			return id, nil
+			return nil
 		}
 	}
 	if err := a.authorizer.Allowed(ctx, Principal{User: InviteUserPrefix + certID.Person}); err != nil {
 		if errors.Is(err, ErrPermissionDenied) {
-			return Identity{}, fmt.Errorf("%w: %v", ErrAccessDenied, err)
+			return fmt.Errorf("%w: %v", ErrAccessDenied, err)
 		}
-		return Identity{}, err
+		return err
 	}
-	a.store(key, id)
-	return id, nil
+	a.store(key, Identity{Cert: certID})
+	return nil
+}
+
+// promoteTimeout bounds the status write of a promotion.
+const promoteTimeout = 10 * time.Second
+
+// promote makes the presented pending certificate the entry's current one:
+// UpdateStatus with the read resourceVersion (certSHA256 = presented,
+// pendingCertSHA256 cleared, certNotAfter = presented NotAfter; everything
+// else as read), no retry. The call is allowed only once that is confirmed:
+//   - written: allowed;
+//   - conflict: the entry is read once more from the store. Shows it this
+//     certificate as current (another replica or a parallel call promoted
+//     it), allowed; still the version that was read, or still this
+//     certificate as pending (the store has not caught up, or an unrelated
+//     change raced), Unavailable; anything else (gone, other certificate),
+//     revoked;
+//   - any other write error: Unavailable.
+//
+// Each attempt reports one PromotionEvent.
+func (a *Authenticator) promote(ctx context.Context, inv invite.Invitation, cert *x509.Certificate, fp string) (err error) {
+	defer func() { a.reportPromotion(inv.Person, inv.DeviceID, err) }()
+	upd := inv
+	upd.CertSHA256, upd.PendingCertSHA256, upd.CertNotAfter = fp, "", cert.NotAfter
+	wctx, cancel := context.WithTimeout(ctx, promoteTimeout)
+	defer cancel()
+	_, werr := a.entries.UpdateStatus(wctx, upd)
+	switch {
+	case werr == nil:
+		return nil
+	case !errors.Is(werr, invite.ErrConflict):
+		return fmt.Errorf("%w: promote pending certificate: write failed", ErrUnavailable)
+	}
+	cur, ok := a.entries.ByDevice(inv.DeviceID)
+	switch {
+	case !ok || cur.Person != inv.Person:
+		return fmt.Errorf("%w: entry gone after promotion conflict", ErrRevoked)
+	case subtle.ConstantTimeCompare([]byte(fp), []byte(cur.CertSHA256)) == 1:
+		return nil // promoted concurrently
+	case cur.ResourceVersion == inv.ResourceVersion,
+		cur.PendingCertSHA256 != "" && subtle.ConstantTimeCompare([]byte(fp), []byte(cur.PendingCertSHA256)) == 1:
+		return fmt.Errorf("%w: promotion conflict, entry not current yet", ErrUnavailable)
+	default:
+		return fmt.Errorf("%w: another certificate became current", ErrRevoked)
+	}
+}
+
+func (a *Authenticator) reportPromotion(person, deviceID string, err error) {
+	a.mu.Lock()
+	fn := a.onPromotion
+	a.mu.Unlock()
+	if fn != nil {
+		fn(PromotionEvent{Person: person, DeviceID: deviceID, Err: err})
+	}
 }
 
 // freshCertWindow: a device certificate younger than this (now - NotBefore)
-// whose entry is missing gets Unavailable instead of revoked. A redemption
-// writes the entry and hands out the certificate at once, but each replica
-// sees the entry only once its watch delivers it. The signer backdates
-// NotBefore by 1 minute, so this leaves about 2 minutes for the watch.
+// whose entry is missing, or whose found entry names it neither as current
+// nor as pending, gets Unavailable instead of revoked. A redemption or
+// renewal writes the entry and hands out the certificate at once, but each
+// replica sees the write only once its watch delivers it. The signer
+// backdates NotBefore by 1 minute, so this leaves about 2 minutes for the
+// watch. It never lets a call through.
 const freshCertWindow = 3 * time.Minute
 
 // InviteUserPrefix prefixes the person of an invitation to form the RBAC
