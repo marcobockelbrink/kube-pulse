@@ -307,6 +307,10 @@ func (l *inviteLab) pulseConn(tc *tls.Config) *grpc.ClientConn {
 func (l *inviteLab) getPulse(tc *tls.Config, bearer string) (*kubepulsev1.Pulse, error) {
 	l.t.Helper()
 	conn := l.pulseConn(tc)
+	// Close at once: the retry loops call this many times, and connections left
+	// open until the end of the test run into the agent's per-IP connection limit
+	// (the port-forward then loses its connection to the pod).
+	defer func() { _ = conn.Close() }()
 	ctx, cancel := context.WithTimeout(l.ctx, 15*time.Second)
 	defer cancel()
 	if bearer != "" {
@@ -588,8 +592,12 @@ func TestInvitationEndToEnd(t *testing.T) {
 			t.Fatalf("stream still open 15s after the revoke")
 		}
 
-		err, took := l.waitDenied(dev.tls, 15*time.Second)
-		t.Logf("GetPulse refused %v after the revoke", took.Round(10*time.Millisecond))
+		// A certificate younger than about two minutes whose entry is gone gets
+		// Unavailable first (the agent cannot tell a deleted entry from one a
+		// replica has not seen yet); after that window the answer is "revoked".
+		// The call is refused the whole time.
+		err, took := l.waitDenied(dev.tls, 4*time.Minute)
+		t.Logf("GetPulse answered \"revoked\" %v after the revoke", took.Round(10*time.Millisecond))
 		wantStatus(t, "GetPulse after revoke", err, codes.PermissionDenied, "revoked")
 
 		if _, err := l.kube.RbacV1().ClusterRoleBindings().Get(l.ctx, cli.BindingName(person), metav1.GetOptions{}); err != nil {
