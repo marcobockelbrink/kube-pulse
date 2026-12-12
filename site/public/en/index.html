@@ -64,6 +64,27 @@
     </div>
   </section>
 
+  <section class="section" aria-labelledby="features">
+    <div class="wrap">
+      <h2 id="features">What Kube Puls does</h2>
+      <p class="section-lead">The state of your clusters on your phone: look, don't touch.</p>
+      <ul class="cards">
+        <li class="card"><h3>New: invitation by QR code</h3><p><strong>New in 0.5.0.</strong> No identity provider needed: <code>kubepulse invite</code> creates a one-time link or QR code. Access can be withdrawn per person or device.</p></li>
+        <li class="card"><h3>A light per cluster</h3><p>Green, yellow, red or grey, with the reason: which nodes are not ready and which pods are crashing.</p></li>
+        <li class="card"><h3>All clusters at a glance</h3><p>The worst state on top, every cluster below. For iPhone and Android.</p></li>
+        <li class="card"><h3>History of colour changes</h3><p>When a light changed, and why. In the iPhone app and in the CLI; the Android app does not have it yet.</p></li>
+        <li class="card"><h3>Notifications</h3><p>Optionally a notice when a cluster turns red or yellow or is green again. Only after you confirm; cluster names and details are visible only on your phone. The agent must have push enabled.</p></li>
+        <li class="card"><h3>Read-only</h3><p>The app cannot change anything in your cluster.</p></li>
+        <li class="card"><h3>Your identity provider</h3><p>Sign in with OpenID Connect, e.g. Keycloak or Zitadel. Kubernetes RBAC decides who sees which cluster.</p></li>
+        <li class="card"><h3>Keys in hardware</h3><p>The device key lives in the Secure Enclave (iPhone) or the Android Keystore. Every call uses mTLS.</p></li>
+        <li class="card"><h3>App lock</h3><p>Face ID or device passcode on iPhone, biometrics or screen lock on Android.</p></li>
+        <li class="card"><h3>Demo without a cluster</h3><p>Try the app with made-up data, without a cluster of your own.</p></li>
+        <li class="card"><h3>Open source</h3><p>Source code on GitHub, container image signed with cosign, installation with a Helm chart.</p></li>
+        <li class="card"><h3>CLI for admins</h3><p><code>kubepulse</code> creates setup links and invitations and shows status and history in the terminal.</p></li>
+      </ul>
+    </div>
+  </section>
+
   <section class="section section-soft" aria-labelledby="android">
     <div class="wrap">
       <h2 id="android">Android beta</h2>
@@ -115,7 +136,7 @@
   <section class="section" aria-labelledby="admins">
     <div class="wrap">
       <h2 id="admins">For admins: how it works</h2>
-      <p class="section-lead">Kube Puls needs the open-source kube-pulse agent in your cluster and an OpenID Connect identity provider.</p>
+      <p class="section-lead">Kube Puls needs the open-source kube-pulse agent in your cluster and either an OpenID Connect identity provider or, new in 0.5.0, invitations by QR code.</p>
       <ol class="steps">
         <li class="step">
           <h3>Install the agent with Helm</h3>
@@ -124,7 +145,7 @@
         </li>
         <li class="step">
           <h3>Add your identity provider</h3>
-          <p>List your OpenID Connect identity provider under <code>issuers</code> in <code>my-values.yaml</code>, as in <code>deploy/examples/issuers.yaml</code>.</p>
+          <p>List your OpenID Connect identity provider under <code>issuers</code> in <code>my-values.yaml</code>, as in <code>deploy/examples/issuers.yaml</code>. Without an identity provider: new in 0.5.0, <code>kubepulse invite</code> invites by link or QR code, see <a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md#einladungen-anmeldung-ohne-oidc" hreflang="de">Invitations (in German)</a>.</p>
         </li>
         <li class="step">
           <h3>Create a setup link, scan the QR code</h3>

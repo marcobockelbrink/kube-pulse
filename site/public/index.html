@@ -64,6 +64,27 @@
     </div>
   </section>
 
+  <section class="section" aria-labelledby="funktionen">
+    <div class="wrap">
+      <h2 id="funktionen">Das kann Kube Puls</h2>
+      <p class="section-lead">Der Zustand deiner Cluster auf dem Telefon: ansehen, nicht verändern.</p>
+      <ul class="cards">
+        <li class="card"><h3>Neu: Einladung per QR-Code</h3><p><strong>Neu in 0.5.0.</strong> Ohne Anmeldedienst: <code>kubepulse invite</code> erzeugt einen einmaligen Link oder QR-Code. Zugang lässt sich je Person oder Gerät entziehen.</p></li>
+        <li class="card"><h3>Ampel je Cluster</h3><p>Grün, Gelb, Rot oder Grau, dazu der Grund: welche Nodes nicht bereit sind und welche Pods crashen.</p></li>
+        <li class="card"><h3>Alle Cluster auf einen Blick</h3><p>Der schlimmste Zustand oben, darunter jeder Cluster. Für iPhone und Android.</p></li>
+        <li class="card"><h3>Verlauf der Farbwechsel</h3><p>Wann sich eine Ampel geändert hat, und warum. In der iPhone-App und in der CLI; die Android-App hat das noch nicht.</p></li>
+        <li class="card"><h3>Benachrichtigungen</h3><p>Auf Wunsch ein Hinweis, wenn ein Cluster auf Rot oder Gelb wechselt oder wieder grün wird. Nur nach deiner Bestätigung; Clusternamen und Details sieht nur dein Telefon. Der Agent muss Push eingeschaltet haben.</p></li>
+        <li class="card"><h3>Rein lesend</h3><p>Die App kann am Cluster nichts ändern.</p></li>
+        <li class="card"><h3>Dein Anmeldedienst</h3><p>Anmeldung über OpenID Connect, z. B. Keycloak oder Zitadel. Wer welchen Cluster sieht, regelt Kubernetes-RBAC.</p></li>
+        <li class="card"><h3>Schlüssel in der Hardware</h3><p>Der Geräteschlüssel liegt in der Secure Enclave (iPhone) bzw. im Android Keystore. Jeder Aufruf läuft über mTLS.</p></li>
+        <li class="card"><h3>App-Sperre</h3><p>Face ID oder Gerätecode auf dem iPhone, Biometrie oder Displaysperre auf Android.</p></li>
+        <li class="card"><h3>Demo ohne Cluster</h3><p>Die App mit erfundenen Daten ausprobieren, ganz ohne eigenen Cluster.</p></li>
+        <li class="card"><h3>Quelloffen</h3><p>Quellcode auf GitHub, Container-Image mit cosign signiert, Installation per Helm-Chart.</p></li>
+        <li class="card"><h3>CLI für Admins</h3><p><code>kubepulse</code> erzeugt Einrichtungs-Links und Einladungen und zeigt Status und Verlauf im Terminal.</p></li>
+      </ul>
+    </div>
+  </section>
+
   <section class="section section-soft" aria-labelledby="android">
     <div class="wrap">
       <h2 id="android">Beta für Android</h2>
@@ -115,7 +136,7 @@
   <section class="section" aria-labelledby="admins">
     <div class="wrap">
       <h2 id="admins">Für Admins: So funktioniert's</h2>
-      <p class="section-lead">Kube Puls braucht den quelloffenen kube-pulse-Agenten in deinem Cluster und einen OpenID-Connect-Anmeldedienst.</p>
+      <p class="section-lead">Kube Puls braucht den quelloffenen kube-pulse-Agenten in deinem Cluster und entweder einen OpenID-Connect-Anmeldedienst oder, neu in 0.5.0, Einladungen per QR-Code.</p>
       <ol class="steps">
         <li class="step">
           <h3>Agent per Helm installieren</h3>
@@ -124,7 +145,7 @@
         </li>
         <li class="step">
           <h3>Anmeldedienst eintragen</h3>
-          <p>In <code>my-values.yaml</code> unter <code>issuers</code> deinen OpenID-Connect-Anmeldedienst eintragen, wie in <code>deploy/examples/issuers.yaml</code>.</p>
+          <p>In <code>my-values.yaml</code> unter <code>issuers</code> deinen OpenID-Connect-Anmeldedienst eintragen, wie in <code>deploy/examples/issuers.yaml</code>. Ohne Anmeldedienst: Neu in 0.5.0 lädt <code>kubepulse invite</code> per Link oder QR-Code ein, siehe <a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md#einladungen-anmeldung-ohne-oidc">Einladungen</a>.</p>
         </li>
         <li class="step">
           <h3>Einrichtungs-Link erzeugen, QR-Code scannen</h3>
