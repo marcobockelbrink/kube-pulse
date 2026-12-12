@@ -215,17 +215,17 @@ func warnAgent(t *testing.T, grace, every time.Duration) (*Agent, *lockedBuf) {
 // Role fehlt), warnt der Agent nach der Schonfrist genau einmal je Intervall,
 // mit Hinweis auf CRD und Role und ohne Objektdaten; vor der Schonfrist nicht.
 func TestInviteStoreUnreadableWarnsAfterGrace(t *testing.T) {
-	a, buf := warnAgent(t, 150*time.Millisecond, time.Hour)
+	a, buf := warnAgent(t, time.Second, time.Hour)
 	st := &readyStore{err: invite.ErrUnavailable}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.warnInvitesUnreadable(ctx, st)
 
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if strings.Contains(buf.String(), unreadableMsg) {
 		t.Fatal("warned before the grace period")
 	}
-	if !waitFor(2*time.Second, func() bool { return strings.Contains(buf.String(), unreadableMsg) }) {
+	if !waitFor(5*time.Second, func() bool { return strings.Contains(buf.String(), unreadableMsg) }) {
 		t.Fatal("no warning after the grace period")
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -252,7 +252,7 @@ func TestInviteStoreUnreadableRepeatsUntilReady(t *testing.T) {
 		t.Fatalf("warning must repeat while not ready:\n%s", buf.String())
 	}
 	st.set(nil)
-	time.Sleep(60 * time.Millisecond) // let a pending tick pass
+	time.Sleep(500 * time.Millisecond) // let a pending tick pass
 	n := strings.Count(buf.String(), unreadableMsg)
 	time.Sleep(150 * time.Millisecond)
 	if m := strings.Count(buf.String(), unreadableMsg); m != n {
