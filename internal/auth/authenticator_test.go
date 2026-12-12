@@ -612,22 +612,56 @@ func TestInviteOldCertWithoutEntryIsRevoked(t *testing.T) {
 	}
 }
 
-// Verhalten: Ein gefundener Eintrag mit anderem Fingerabdruck oder anderer
-// Person ist auch bei frischem Zertifikat revoked.
-func TestInviteFreshCertFingerprintMismatchIsRevoked(t *testing.T) {
+// Verhalten: Ein gefundener Eintrag, der ein ganz frisches Zertifikat weder
+// als gültiges noch als ausstehendes nennt (der Watch zeigt ein gerade
+// geschriebenes Verlängern evtl. noch nicht), heißt Unavailable statt revoked
+// und zählt nicht: auch 12 solche Aufrufe sperren nicht; erscheint der
+// Fingerabdruck, geht der Aufruf durch. Nie wird so ein Aufruf zugelassen.
+// Eine andere Person bleibt auch bei frischem Zertifikat revoked.
+func TestInviteFreshCertFingerprintMismatchIsUnavailable(t *testing.T) {
 	f := newInviteFixture(t)
 	f.now = f.cert.NotBefore.Add(time.Minute)
 	inv := f.entry()
 	inv.CertSHA256 = fingerprint(f.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", testDeviceID)...).Leaf)
 	f.e.set(inv)
-	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
-		t.Fatalf("fingerprint mismatch on a fresh certificate: expected ErrRevoked, got %v", err)
+	for i := 0; i < 12; i++ {
+		_, err := f.call(true)
+		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrPermissionDenied) {
+			t.Fatalf("attempt %d, fingerprint mismatch on a fresh certificate: want only ErrUnavailable, got %v", i, err)
+		}
+	}
+	if f.z.calls() != 0 {
+		t.Error("RBAC must not be asked for a certificate the entry does not name")
+	}
+	inv = f.entry()
+	inv.PendingCertSHA256 = fingerprint(f.cert)
+	f.e.set(inv)
+	if _, err := f.call(true); err != nil {
+		t.Fatalf("once the entry names it the call must pass (no lockout): %v", err)
 	}
 	inv = f.entry()
 	inv.CertSHA256, inv.Person = fingerprint(f.cert), "bob"
 	f.e.set(inv)
 	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("person mismatch on a fresh certificate: expected ErrRevoked, got %v", err)
+	}
+}
+
+// Verhalten: Ab 3 Minuten nach NotBefore ist ein nicht genannter
+// Fingerabdruck wieder revoked und zählt (nach 10 Fehlversuchen gesperrt).
+func TestInviteOldCertFingerprintMismatchIsRevoked(t *testing.T) {
+	f := newInviteFixture(t)
+	f.now = f.cert.NotBefore.Add(freshCertWindow)
+	inv := f.entry()
+	inv.CertSHA256 = fingerprint(f.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", testDeviceID)...).Leaf)
+	f.e.set(inv)
+	for i := 0; i < 10; i++ {
+		if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
+			t.Fatalf("attempt %d at the end of the window: expected ErrRevoked, got %v", i, err)
+		}
+	}
+	if _, err := f.call(true); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("revoked attempts must count, got %v", err)
 	}
 }
 
@@ -878,14 +912,18 @@ func TestPromotionWriteFailureIsUnavailable(t *testing.T) {
 }
 
 // Verhalten: Für ein Zertifikat, das weder dem gültigen noch dem ausstehenden
-// Fingerabdruck entspricht, wird nie geschrieben; es ist revoked, auch wenn
-// es ganz frisch ist.
+// Fingerabdruck entspricht, wird nie geschrieben; frisch heißt es
+// Unavailable, danach revoked, zugelassen wird es nie.
 func TestNoPromotionForUnknownCert(t *testing.T) {
 	f := newInviteFixture(t)
 	f.renewed(t)
 	stranger := f.pki.FreshClientCertWithURIs(t, f.now.Add(-time.Minute), authtest.InviteURIs("anna", testDeviceID)...).Leaf
+	if _, err := f.callWith(stranger); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("fresh certificate matching neither field: want ErrUnavailable (not yet visible), got %v", err)
+	}
+	f.now = stranger.NotBefore.Add(freshCertWindow)
 	if _, err := f.callWith(stranger); !errors.Is(err, ErrRevoked) {
-		t.Fatalf("fresh certificate matching neither field: want ErrRevoked, got %v", err)
+		t.Fatalf("older certificate matching neither field: want ErrRevoked, got %v", err)
 	}
 	if w := f.e.writes(); len(w) != 0 {
 		t.Fatalf("no status write for an unknown certificate, got %d", len(w))

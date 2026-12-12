@@ -27,6 +27,7 @@ import (
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
+	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
 	"github.com/kubemobadmin/kube-pulse/internal/invite"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
@@ -555,8 +556,9 @@ func TestRenewWithoutBindingDenied(t *testing.T) {
 	}
 }
 
-// Verhalten: Ein zweites Verlängern ersetzt das ausstehende Zertifikat; das
-// erste ausstehende gilt danach nie (revoked), das alte weiter.
+// Verhalten: Ein zweites Verlängern (nach der 10-Minuten-Grenze) ersetzt das
+// ausstehende Zertifikat; das erste ausstehende gilt danach nie (frisch
+// Unavailable, später revoked, siehe auth), das alte weiter.
 func TestSecondRenewReplacesPending(t *testing.T) {
 	e := newSecureEnv(t, envOpts{renew: true})
 	old := e.inviteCert(t, "anna", testDevice)
@@ -564,6 +566,7 @@ func TestSecondRenewReplacesPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.clockOffset.Store(int64(renewEvery + time.Minute))
 	second, _, err := e.renew(t, old)
 	if err != nil {
 		t.Fatalf("second renewal: %v", err)
@@ -572,7 +575,9 @@ func TestSecondRenewReplacesPending(t *testing.T) {
 		t.Fatalf("entry after two renewals: %+v", got)
 	}
 	_, err = e.client(t, &first).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{})
-	wantRevoked(t, err)
+	if code(err) != codes.Unavailable { // just issued: could still be invisible to the watch
+		t.Fatalf("replaced pending certificate: want refused (Unavailable while fresh), got %v", err)
+	}
 	if _, err := e.client(t, &old).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{}); err != nil {
 		t.Fatalf("old certificate must keep working: %v", err)
 	}
@@ -749,5 +754,92 @@ func TestRenewInvalidCSR(t *testing.T) {
 	}
 	if n := e.entries.writes(); n != 0 {
 		t.Fatalf("no write for an invalid CSR, got %d", n)
+	}
+}
+
+// Verhalten: Nach einem erfolgreichen Verlängern bekommt dasselbe Gerät 10
+// Minuten lang ResourceExhausted, ohne Signatur und ohne Schreiben; danach
+// geht es wieder und ersetzt das ausstehende Zertifikat.
+func TestRenewRateLimitedPerDevice(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	old := e.inviteCert(t, "anna", testDevice)
+	if _, _, err := e.renew(t, old); err != nil {
+		t.Fatal(err)
+	}
+	signs, writes := e.signs.Load(), e.entries.writes()
+	pending := e.entries.get(testDevice).PendingCertSHA256
+	e.clockOffset.Store(int64(renewEvery - time.Second))
+	_, resp, err := e.renew(t, old)
+	if code(err) != codes.ResourceExhausted {
+		t.Fatalf("second renewal within 10 minutes: want ResourceExhausted, got %v", err)
+	}
+	wantNoCert(t, resp)
+	if e.signs.Load() != signs || e.entries.writes() != writes || e.entries.get(testDevice).PendingCertSHA256 != pending {
+		t.Fatal("a refused renewal must neither sign nor write")
+	}
+	e.clockOffset.Store(int64(renewEvery))
+	n, _, err := e.renew(t, old)
+	if err != nil {
+		t.Fatalf("after 10 minutes: want renewed, got %v", err)
+	}
+	if got := e.entries.get(testDevice).PendingCertSHA256; got != certSHA256(n) {
+		t.Fatalf("pending must be replaced, got %q", got)
+	}
+}
+
+// Verhalten: Die Grenze gilt je Geräte-Kennung: ein anderes Gerät (auch
+// derselben Person) verlängert sofort.
+func TestRenewLimitDoesNotAffectOtherDevice(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	a := e.inviteCert(t, "anna", testDevice)
+	b := e.inviteCert(t, "anna", otherDevice)
+	if _, _, err := e.renew(t, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.renew(t, b); err != nil {
+		t.Fatalf("other device must not be limited: %v", err)
+	}
+}
+
+// Verhalten: Ein gescheitertes Verlängern (Schreibfehler, Konflikt) startet
+// die Grenze nicht: der nächste Versuch geht sofort.
+func TestFailedRenewDoesNotStartLimit(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	for _, fail := range []error{errors.New("etcdserver: request timed out"), invite.ErrConflict} {
+		e.entries.setUpdErr(fail)
+		if _, _, err := e.renew(t, c); err == nil {
+			t.Fatalf("%v: renewal must fail", fail)
+		}
+	}
+	e.entries.setUpdErr(nil)
+	if _, _, err := e.renew(t, c); err != nil {
+		t.Fatalf("after failed renewals the next one must go through: %v", err)
+	}
+}
+
+// Verhalten: Ein frisches Zertifikat, das der gefundene Eintrag (noch) nicht
+// nennt, bekommt beim Öffnen eines Streams und bei der Nachprüfung
+// Unavailable (nicht revoked); das Audit nennt den Grund.
+func TestInviteFreshCertNotYetVisibleStreamUnavailable(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: 100 * time.Millisecond})
+	c := e.freshInviteCert(t, "anna", testDevice)
+	ctx, _ := longCtx(t)
+	stream := e.openInviteStream(t, c, ctx)
+	inv := e.entries.get(testDevice)
+	inv.CertSHA256 = certSHA256(e.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", testDevice)...))
+	e.entries.set(inv)
+	if err := recvUntilError(stream); code(err) != codes.Unavailable {
+		t.Fatalf("recheck: want Unavailable, got %v", err)
+	}
+	s, err := e.client(t, &c).WatchPulse(noToken(t), &kubepulsev1.WatchPulseRequest{})
+	if err == nil {
+		_, err = s.Recv()
+	}
+	if code(err) != codes.Unavailable {
+		t.Fatalf("stream open: want Unavailable, got %v", err)
+	}
+	if !strings.Contains(e.logs.String(), "certificate not yet visible") {
+		t.Errorf("audit misses the reason:\n%s", e.logs)
 	}
 }

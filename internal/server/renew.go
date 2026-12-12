@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"slices"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -27,6 +29,11 @@ const (
 	renewBefore = 20 * 24 * time.Hour
 	// renewWriteTimeout bounds the status write of a renewal.
 	renewWriteTimeout = 10 * time.Second
+	// renewEvery is the shortest time between two successful renewals of
+	// one device on one replica (the app renews at most once a day).
+	renewEvery = 10 * time.Minute
+	// maxRenewTracked bounds the table of recent renewals.
+	maxRenewTracked = 100000
 )
 
 // InviteSigner issues invite certificates (implemented by *enroll.Signer).
@@ -41,6 +48,58 @@ type Renewal struct {
 	Entries auth.DeviceEntries
 	Logger  *slog.Logger
 	Now     func() time.Time // nil: time.Now
+
+	limit *renewLimit
+}
+
+// renewLimit remembers when each device last renewed successfully on this
+// replica (in memory). Bounded: when full, expired entries are pruned, and
+// if that is not enough the older half is dropped (that only loosens the
+// limit for those devices; it never refuses anyone because of others).
+type renewLimit struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+// blocked reports whether deviceID renewed successfully less than
+// renewEvery before now.
+func (l *renewLimit) blocked(deviceID string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t, ok := l.last[deviceID]
+	return ok && now.Sub(t) < renewEvery
+}
+
+// record starts the window of deviceID (after a successful renewal only).
+func (l *renewLimit) record(deviceID string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.last[deviceID]; !ok && len(l.last) >= maxRenewTracked {
+		l.makeRoom(now)
+	}
+	l.last[deviceID] = now
+}
+
+func (l *renewLimit) makeRoom(now time.Time) {
+	for k, t := range l.last {
+		if now.Sub(t) >= renewEvery {
+			delete(l.last, k)
+		}
+	}
+	if len(l.last) < maxRenewTracked {
+		return
+	}
+	times := make([]time.Time, 0, len(l.last))
+	for _, t := range l.last {
+		times = append(times, t)
+	}
+	slices.SortFunc(times, func(a, b time.Time) int { return a.Compare(b) })
+	cutoff := times[len(times)/2]
+	for k, t := range l.last {
+		if !t.After(cutoff) {
+			delete(l.last, k)
+		}
+	}
 }
 
 // EnableRenew switches RenewDevice on (with invitations). Call it before
@@ -52,6 +111,7 @@ func (s *Server) EnableRenew(r Renewal) {
 	if r.Logger == nil {
 		r.Logger = slog.Default()
 	}
+	r.limit = &renewLimit{last: map[string]time.Time{}}
 	s.renew = &r
 }
 
@@ -63,6 +123,7 @@ var (
 	errRenewInvalidCSR = status.New(codes.InvalidArgument, "invalid certificate signing request")
 	errRenewConflict   = status.New(codes.Aborted, "renewal conflict, try again later")
 	errRenewUnavail    = status.New(codes.Unavailable, "renewal temporarily unavailable, try again later")
+	errRenewTooOften   = status.New(codes.ResourceExhausted, "renewed recently, try again later")
 )
 
 // RenewDevice issues a new certificate to an invited device in two steps.
@@ -71,7 +132,8 @@ var (
 // Here, in this order: only invite certificates; not with the pending
 // certificate (that call has just promoted it); only with less than 20 days
 // left on the presented certificate; the entry, read again, must still name
-// the presented certificate as current. Then sign for the person and device
+// the presented certificate as current; the device has not renewed
+// successfully on this replica in the last 10 minutes. Then sign for the person and device
 // id of the entry (never anything from the request but the CSR's public
 // key), write only pendingCertSHA256 (UpdateStatus with the read
 // resourceVersion, no retry) and only after that hand out the certificate.
@@ -114,6 +176,9 @@ func (s *Server) renewDevice(ctx context.Context, c caller, req *kubepulsev1.Ren
 	case subtle.ConstantTimeCompare([]byte(certFingerprint(c.cert)), []byte(inv.CertSHA256)) != 1:
 		return nil, errRenewRevoked, errors.New("revoked: certificate no longer current")
 	}
+	if r.limit.blocked(dev, r.Now()) {
+		return nil, errRenewTooOften, errors.New("renewed less than 10 minutes ago")
+	}
 	chain, notAfter, err := r.Signer.SignInvite(req.GetCsrDer(), inv.Person, inv.DeviceID)
 	if err != nil {
 		if errors.Is(err, enroll.ErrInvalidCSR) {
@@ -133,6 +198,7 @@ func (s *Server) renewDevice(ctx context.Context, c caller, req *kubepulsev1.Ren
 		}
 		return nil, errRenewUnavail, errors.New("write pending certificate: failed")
 	}
+	r.limit.record(dev, r.Now())
 	return &kubepulsev1.RenewDeviceResponse{CertificateChainDer: chain, NotAfter: timestamppb.New(notAfter)}, status.New(codes.OK, ""), nil
 }
 

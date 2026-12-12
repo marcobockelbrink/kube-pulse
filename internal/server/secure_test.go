@@ -72,6 +72,19 @@ type secureEnv struct {
 	// signer signs renewed (and test) invite certificates with a 60-day
 	// enrollment CA below the client root (renew only).
 	signer *enroll.Signer
+	// signs counts SignInvite calls made by RenewDevice.
+	signs atomic.Int64
+}
+
+// countingSigner counts the signatures RenewDevice asks for.
+type countingSigner struct {
+	s *enroll.Signer
+	n *atomic.Int64
+}
+
+func (c countingSigner) SignInvite(csr []byte, person, deviceID string) ([][]byte, time.Time, error) {
+	c.n.Add(1)
+	return c.s.SignInvite(csr, person, deviceID)
 }
 
 type envOpts struct {
@@ -147,7 +160,7 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 	if o.renew {
 		caCert, caKey := e.pki.NewIntermediate(t, time.Now().Add(-time.Hour), time.Now().Add(60*24*time.Hour))
 		e.signer = enroll.NewSigner(caCert, caKey, nil)
-		srv.EnableRenew(Renewal{Signer: e.signer, Entries: e.entries, Logger: logger,
+		srv.EnableRenew(Renewal{Signer: countingSigner{s: e.signer, n: &e.signs}, Entries: e.entries, Logger: logger,
 			Now: func() time.Time { return time.Now().Add(time.Duration(e.clockOffset.Load())) }})
 	}
 	go func() {

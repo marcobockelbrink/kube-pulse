@@ -53,7 +53,8 @@ type PulseServiceClient interface {
 	// one is refused (PERMISSION_DENIED "revoked"). Until then the old one
 	// keeps working, so a lost response locks nobody out; renewing again
 	// replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
-	// issued, try again later. UNIMPLEMENTED from agents without renewal.
+	// issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
+	// than 10 minutes ago. UNIMPLEMENTED from agents without renewal.
 	RenewDevice(ctx context.Context, in *RenewDeviceRequest, opts ...grpc.CallOption) (*RenewDeviceResponse, error)
 }
 
@@ -151,7 +152,8 @@ type PulseServiceServer interface {
 	// one is refused (PERMISSION_DENIED "revoked"). Until then the old one
 	// keeps working, so a lost response locks nobody out; renewing again
 	// replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
-	// issued, try again later. UNIMPLEMENTED from agents without renewal.
+	// issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
+	// than 10 minutes ago. UNIMPLEMENTED from agents without renewal.
 	RenewDevice(context.Context, *RenewDeviceRequest) (*RenewDeviceResponse, error)
 	mustEmbedUnimplementedPulseServiceServer()
 }

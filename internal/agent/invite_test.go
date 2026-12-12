@@ -295,7 +295,8 @@ type inviteAgent struct {
 	grpcAddr   string
 	enrollAddr string
 	code       []byte
-	// clockOffset shifts the agent's renewal clock (RenewDevice's 20-day rule).
+	// clockOffset shifts the agent's clock for invite authentication and
+	// RenewDevice (20-day rule, certificate age); TLS stays on real time.
 	clockOffset *atomic.Int64
 }
 
@@ -316,7 +317,7 @@ func startInviteAgent(t *testing.T) *inviteAgent {
 		EnrollAddr: ia.enrollAddr, EnrollRatePerIP: 30, Invites: true, PodNamespace: "kube-pulse"})
 	ia.sec = sec
 	a.dyn = ia.dyn
-	a.renewNow = func() time.Time { return time.Now().Add(time.Duration(ia.clockOffset.Load())) }
+	a.clock = func() time.Time { return time.Now().Add(time.Duration(ia.clockOffset.Load())) }
 	// 60 days, so that device certificates get their full 30 days.
 	caCert, caKey := sec.pki.NewIntermediate(t, now.Add(-time.Hour), now.Add(60*24*time.Hour))
 	a.cfg.EnrollCACert, a.cfg.EnrollCAKey = authtest.WriteCA(t, t.TempDir(), caCert, caKey)

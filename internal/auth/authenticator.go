@@ -216,9 +216,12 @@ func (a *Authenticator) checkInvite(ctx context.Context, c Call, certID CertIden
 		return Identity{}, fmt.Errorf("%w: entry not redeemed", ErrRevoked)
 	case inv.Person != certID.Person:
 		return Identity{}, fmt.Errorf("%w: entry belongs to another person", ErrRevoked)
+	case !current && !pending && a.now().Sub(c.Cert.NotBefore) < freshCertWindow:
+		// Just renewed: this replica's watch may not show the new pending
+		// fingerprint yet. Refused either way, but as an outage (not final
+		// for the app, not a failed attempt) instead of revoked.
+		return Identity{}, fmt.Errorf("%w: certificate not yet visible", ErrUnavailable)
 	case !current && !pending:
-		// Neither the current nor the pending certificate (also when it is
-		// fresh: the entry was found, so it is not a watch delay).
 		return Identity{}, fmt.Errorf("%w: certificate does not match entry", ErrRevoked)
 	}
 
@@ -307,10 +310,12 @@ func (a *Authenticator) reportPromotion(person, deviceID string, err error) {
 }
 
 // freshCertWindow: a device certificate younger than this (now - NotBefore)
-// whose entry is missing gets Unavailable instead of revoked. A redemption
-// writes the entry and hands out the certificate at once, but each replica
-// sees the entry only once its watch delivers it. The signer backdates
-// NotBefore by 1 minute, so this leaves about 2 minutes for the watch.
+// whose entry is missing, or whose found entry names it neither as current
+// nor as pending, gets Unavailable instead of revoked. A redemption or
+// renewal writes the entry and hands out the certificate at once, but each
+// replica sees the write only once its watch delivers it. The signer
+// backdates NotBefore by 1 minute, so this leaves about 2 minutes for the
+// watch. It never lets a call through.
 const freshCertWindow = 3 * time.Minute
 
 // InviteUserPrefix prefixes the person of an invitation to form the RBAC

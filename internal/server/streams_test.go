@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Verhalten: Gleichzeitiges Öffnen, Schließen und EndDevice ist sicher
@@ -60,5 +61,27 @@ func TestDeviceStreamsConcurrentOpenCloseEnd(t *testing.T) {
 	remove()
 	if ended.Load() != 1 {
 		t.Fatalf("a registered stream must be ended exactly once, got %d", ended.Load())
+	}
+}
+
+// Verhalten: Die Tabelle der letzten Verlängerungen bleibt begrenzt; volle
+// Tabelle verwirft zuerst Abgelaufene, sonst die ältere Hälfte, und sperrt
+// das gerade verlängerte Gerät weiter.
+func TestRenewLimitTableBounded(t *testing.T) {
+	l := &renewLimit{last: map[string]time.Time{}}
+	t0 := time.Unix(1_000_000, 0)
+	for i := 0; i < maxRenewTracked; i++ {
+		l.record(fmt.Sprintf("dev-%d", i), t0.Add(time.Duration(i)*time.Millisecond))
+	}
+	l.record("new", t0.Add(time.Hour)) // all others expired: pruned
+	if len(l.last) != 1 || !l.blocked("new", t0.Add(time.Hour)) {
+		t.Fatalf("expired entries must be pruned, %d left", len(l.last))
+	}
+	for i := 0; i < maxRenewTracked; i++ {
+		l.record(fmt.Sprintf("x-%d", i), t0.Add(time.Hour))
+	}
+	l.record("latest", t0.Add(time.Hour+time.Second))
+	if len(l.last) > maxRenewTracked || !l.blocked("latest", t0.Add(time.Hour+time.Second)) {
+		t.Fatalf("table must stay bounded (%d) and keep the newest", len(l.last))
 	}
 }
