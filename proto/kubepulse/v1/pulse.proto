@@ -23,6 +23,31 @@ service PulseService {
   // notifications at the relay. FAILED_PRECONDITION if the agent has push
   // switched off; UNIMPLEMENTED from agents older than 0.5.
   rpc GetPushConfig(GetPushConfigRequest) returns (PushConfig);
+
+  // RenewDevice issues a new certificate to an invited device (only
+  // certificates kubepulse-invite://invite/<person>/<deviceID>), for the same
+  // person and device id, from the public key of csr_der. Only with the
+  // device's current certificate and when it has less than 20 days left
+  // (else FAILED_PRECONDITION). The new certificate is pending: the first
+  // call made with it makes it the current one, and from then on the old
+  // one is refused (PERMISSION_DENIED "revoked"). Until then the old one
+  // keeps working, so a lost response locks nobody out; renewing again
+  // replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
+  // issued, try again later. UNIMPLEMENTED from agents without renewal.
+  rpc RenewDevice(RenewDeviceRequest) returns (RenewDeviceResponse);
+}
+
+message RenewDeviceRequest {
+  // PKCS#10 certificate signing request (DER) with a new EC P-256 key.
+  // Only its public key is used.
+  bytes csr_der = 1;
+}
+
+message RenewDeviceResponse {
+  // [device certificate, enrollment CA], DER.
+  repeated bytes certificate_chain_der = 1;
+  // Expiry of the device certificate.
+  google.protobuf.Timestamp not_after = 2;
 }
 
 message GetPushConfigRequest {}
