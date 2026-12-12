@@ -10,11 +10,15 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/url"
+	"regexp"
 	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/invite"
 )
 
 // Certificate parameters (see Global Constraints in the plan).
@@ -73,6 +77,88 @@ func (s *Signer) NotAfter() time.Time { return s.ca.NotAfter }
 // Everything the CSR asks for except its public key is ignored. The result
 // is [leaf, enrollment CA] in DER.
 func (s *Signer) Sign(csrDER []byte, issuer, subject string) ([][]byte, time.Time, error) {
+	return s.sign(csrDER, &url.URL{Scheme: "kubepulse", Host: issuer,
+		Path: "/" + subject, RawPath: "/" + url.PathEscape(subject)})
+}
+
+// InviteURIHost is the fixed host of invite certificates
+// (kubepulse-invite://invite/<person>/<deviceID>). The enrollment CA must
+// permit it in its URI name constraints.
+const InviteURIHost = "invite"
+
+var deviceIDRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// SignInvite validates csrDER and issues a device certificate for a redeemed
+// invitation: the single URI SAN kubepulse-invite://invite/<person>/<deviceID>,
+// built only from the validated person and the server-chosen device id.
+// Everything the CSR asks for except its public key is ignored.
+func (s *Signer) SignInvite(csrDER []byte, person, deviceID string) ([][]byte, time.Time, error) {
+	if !invite.ValidPerson(person) {
+		return nil, time.Time{}, errors.New("sign invite: invalid person")
+	}
+	if !deviceIDRE.MatchString(deviceID) {
+		return nil, time.Time{}, errors.New("sign invite: invalid device id")
+	}
+	return s.sign(csrDER, &url.URL{Scheme: "kubepulse-invite", Host: InviteURIHost, Path: "/" + person + "/" + deviceID})
+}
+
+// PermitsInvites returns an error if the enrollment CA would not be allowed
+// to issue invite certificates. It answers by construction: it signs a
+// throwaway probe certificate kubepulse-invite://invite/probe/<random> with
+// the CA key and verifies it with the CA as the only root (clientAuth), so
+// the result is whatever Go's verifier says about the CA's name constraints
+// (permitted and excluded subtrees alike). The probe is never handed out.
+func (s *Signer) PermitsInvites() error {
+	fail := func(reason error) error {
+		return fmt.Errorf("enrollment CA does not permit URI host %q (%v); re-issue it with hack/issue-enrollment-ca.sh before enabling invitations",
+			InviteURIHost, reason)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	id, err := newProbeID()
+	if err != nil {
+		return err
+	}
+	// Valid within the CA's own validity so that expiry never decides.
+	at := s.ca.NotBefore.Add(s.ca.NotAfter.Sub(s.ca.NotBefore) / 2)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "kube-pulse invite probe"},
+		NotBefore:    s.ca.NotBefore,
+		NotAfter:     s.ca.NotAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:         []*url.URL{{Scheme: "kubepulse-invite", Host: InviteURIHost, Path: "/probe/" + id}},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, s.ca, &key.PublicKey, s.key)
+	if err != nil {
+		return fail(err)
+	}
+	probe, err := x509.ParseCertificate(der)
+	if err != nil {
+		return fail(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(s.ca)
+	if _, err := probe.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: at,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+func newProbeID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// sign issues a device certificate with uri as its only SAN.
+func (s *Signer) sign(csrDER []byte, uri *url.URL) ([][]byte, time.Time, error) {
 	pub, err := CSRPublicKey(csrDER)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -99,8 +185,7 @@ func (s *Signer) Sign(csrDER []byte, issuer, subject string) ([][]byte, time.Tim
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
 		IsCA:                  false,
-		URIs: []*url.URL{{Scheme: "kubepulse", Host: issuer,
-			Path: "/" + subject, RawPath: "/" + url.PathEscape(subject)}},
+		URIs:                  []*url.URL{uri},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, s.ca, pub, s.key)
 	if err != nil {

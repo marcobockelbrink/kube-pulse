@@ -6,20 +6,25 @@
 #   hack/issue-enrollment-ca.sh <root.crt> <root.key> <ausgabe-verzeichnis> <issuer-name>...
 #
 # Grenzen der Zwischen-CA: 90 Tage, pathlen 0, nur clientAuth, darf nur
-# Identitäten kubepulse://<issuer-name>/... ausstellen (Name-Constraints).
+# Identitäten kubepulse://<issuer-name>/... und Einladungen
+# kubepulse-invite://invite/... ausstellen (Name-Constraints).
 # Erneuern: etwa alle 60 Tage (Geräte-Zertifikate enden spätestens mit ihr).
 set -euo pipefail
 umask 077
 
-if [ $# -lt 4 ]; then sed -n '2,11p' "$0"; exit 2; fi
+if [ $# -lt 4 ]; then sed -n '2,12p' "$0"; exit 2; fi
 root_crt=$1 root_key=$2 out=$3; shift 3
 
-constraints=""
+# "invite" ist immer dabei: Host der Einladungs-Zertifikate, als Issuer-Name gesperrt.
+constraints="permitted;URI:invite"
 for issuer in "$@"; do
   if ! [[ "$issuer" =~ ^[a-z0-9]([a-z0-9._-]{0,61}[a-z0-9])?$ ]]; then
     echo "issuer-name ungültig: $issuer (erlaubt: a-z 0-9 . _ -)" >&2; exit 2
   fi
-  constraints="${constraints:+$constraints,}permitted;URI:${issuer}"
+  if [ "$issuer" = "invite" ]; then
+    echo "issuer-name invite ist reserviert (Einladungen)" >&2; exit 2
+  fi
+  constraints="$constraints,permitted;URI:${issuer}"
 done
 
 mkdir -p "$out"

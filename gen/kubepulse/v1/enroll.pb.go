@@ -133,6 +133,142 @@ func (x *EnrollDeviceResponse) GetNotAfter() *timestamppb.Timestamp {
 	return nil
 }
 
+type RedeemInvitationRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// PKCS#10 certificate signing request (DER), EC P-256 key, max 4 KiB. Only
+	// its public key is used.
+	CsrDer []byte `protobuf:"bytes,1,opt,name=csr_der,json=csrDer,proto3" json:"csr_der,omitempty"`
+	// Name of the Invitation object (DNS label).
+	InvitationId string `protobuf:"bytes,2,opt,name=invitation_id,json=invitationId,proto3" json:"invitation_id,omitempty"`
+	// The one-time code (32 bytes).
+	Code          []byte `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedeemInvitationRequest) Reset() {
+	*x = RedeemInvitationRequest{}
+	mi := &file_proto_kubepulse_v1_enroll_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedeemInvitationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedeemInvitationRequest) ProtoMessage() {}
+
+func (x *RedeemInvitationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_kubepulse_v1_enroll_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedeemInvitationRequest.ProtoReflect.Descriptor instead.
+func (*RedeemInvitationRequest) Descriptor() ([]byte, []int) {
+	return file_proto_kubepulse_v1_enroll_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *RedeemInvitationRequest) GetCsrDer() []byte {
+	if x != nil {
+		return x.CsrDer
+	}
+	return nil
+}
+
+func (x *RedeemInvitationRequest) GetInvitationId() string {
+	if x != nil {
+		return x.InvitationId
+	}
+	return ""
+}
+
+func (x *RedeemInvitationRequest) GetCode() []byte {
+	if x != nil {
+		return x.Code
+	}
+	return nil
+}
+
+type RedeemInvitationResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// [device certificate, enrollment CA] (DER). The certificate carries the
+	// single URI SAN kubepulse-invite://invite/<person>/<device_id>.
+	CertificateChainDer [][]byte               `protobuf:"bytes,1,rep,name=certificate_chain_der,json=certificateChainDer,proto3" json:"certificate_chain_der,omitempty"`
+	NotAfter            *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
+	// Person named in the invitation.
+	Person string `protobuf:"bytes,3,opt,name=person,proto3" json:"person,omitempty"`
+	// Device id chosen by the agent (32 lowercase hex characters).
+	DeviceId      string `protobuf:"bytes,4,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedeemInvitationResponse) Reset() {
+	*x = RedeemInvitationResponse{}
+	mi := &file_proto_kubepulse_v1_enroll_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedeemInvitationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedeemInvitationResponse) ProtoMessage() {}
+
+func (x *RedeemInvitationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_kubepulse_v1_enroll_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedeemInvitationResponse.ProtoReflect.Descriptor instead.
+func (*RedeemInvitationResponse) Descriptor() ([]byte, []int) {
+	return file_proto_kubepulse_v1_enroll_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RedeemInvitationResponse) GetCertificateChainDer() [][]byte {
+	if x != nil {
+		return x.CertificateChainDer
+	}
+	return nil
+}
+
+func (x *RedeemInvitationResponse) GetNotAfter() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NotAfter
+	}
+	return nil
+}
+
+func (x *RedeemInvitationResponse) GetPerson() string {
+	if x != nil {
+		return x.Person
+	}
+	return ""
+}
+
+func (x *RedeemInvitationResponse) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
 var File_proto_kubepulse_v1_enroll_proto protoreflect.FileDescriptor
 
 const file_proto_kubepulse_v1_enroll_proto_rawDesc = "" +
@@ -143,9 +279,19 @@ const file_proto_kubepulse_v1_enroll_proto_rawDesc = "" +
 	"\bid_token\x18\x02 \x01(\tR\aidToken\"\x83\x01\n" +
 	"\x14EnrollDeviceResponse\x122\n" +
 	"\x15certificate_chain_der\x18\x01 \x03(\fR\x13certificateChainDer\x127\n" +
-	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter2f\n" +
+	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\"k\n" +
+	"\x17RedeemInvitationRequest\x12\x17\n" +
+	"\acsr_der\x18\x01 \x01(\fR\x06csrDer\x12#\n" +
+	"\rinvitation_id\x18\x02 \x01(\tR\finvitationId\x12\x12\n" +
+	"\x04code\x18\x03 \x01(\fR\x04code\"\xbc\x01\n" +
+	"\x18RedeemInvitationResponse\x122\n" +
+	"\x15certificate_chain_der\x18\x01 \x03(\fR\x13certificateChainDer\x127\n" +
+	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\x12\x16\n" +
+	"\x06person\x18\x03 \x01(\tR\x06person\x12\x1b\n" +
+	"\tdevice_id\x18\x04 \x01(\tR\bdeviceId2\xc9\x01\n" +
 	"\rEnrollService\x12U\n" +
-	"\fEnrollDevice\x12!.kubepulse.v1.EnrollDeviceRequest\x1a\".kubepulse.v1.EnrollDeviceResponseBAZ?github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1b\x06proto3"
+	"\fEnrollDevice\x12!.kubepulse.v1.EnrollDeviceRequest\x1a\".kubepulse.v1.EnrollDeviceResponse\x12a\n" +
+	"\x10RedeemInvitation\x12%.kubepulse.v1.RedeemInvitationRequest\x1a&.kubepulse.v1.RedeemInvitationResponseBAZ?github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1b\x06proto3"
 
 var (
 	file_proto_kubepulse_v1_enroll_proto_rawDescOnce sync.Once
@@ -159,21 +305,26 @@ func file_proto_kubepulse_v1_enroll_proto_rawDescGZIP() []byte {
 	return file_proto_kubepulse_v1_enroll_proto_rawDescData
 }
 
-var file_proto_kubepulse_v1_enroll_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_proto_kubepulse_v1_enroll_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_proto_kubepulse_v1_enroll_proto_goTypes = []any{
-	(*EnrollDeviceRequest)(nil),   // 0: kubepulse.v1.EnrollDeviceRequest
-	(*EnrollDeviceResponse)(nil),  // 1: kubepulse.v1.EnrollDeviceResponse
-	(*timestamppb.Timestamp)(nil), // 2: google.protobuf.Timestamp
+	(*EnrollDeviceRequest)(nil),      // 0: kubepulse.v1.EnrollDeviceRequest
+	(*EnrollDeviceResponse)(nil),     // 1: kubepulse.v1.EnrollDeviceResponse
+	(*RedeemInvitationRequest)(nil),  // 2: kubepulse.v1.RedeemInvitationRequest
+	(*RedeemInvitationResponse)(nil), // 3: kubepulse.v1.RedeemInvitationResponse
+	(*timestamppb.Timestamp)(nil),    // 4: google.protobuf.Timestamp
 }
 var file_proto_kubepulse_v1_enroll_proto_depIdxs = []int32{
-	2, // 0: kubepulse.v1.EnrollDeviceResponse.not_after:type_name -> google.protobuf.Timestamp
-	0, // 1: kubepulse.v1.EnrollService.EnrollDevice:input_type -> kubepulse.v1.EnrollDeviceRequest
-	1, // 2: kubepulse.v1.EnrollService.EnrollDevice:output_type -> kubepulse.v1.EnrollDeviceResponse
-	2, // [2:3] is the sub-list for method output_type
-	1, // [1:2] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	4, // 0: kubepulse.v1.EnrollDeviceResponse.not_after:type_name -> google.protobuf.Timestamp
+	4, // 1: kubepulse.v1.RedeemInvitationResponse.not_after:type_name -> google.protobuf.Timestamp
+	0, // 2: kubepulse.v1.EnrollService.EnrollDevice:input_type -> kubepulse.v1.EnrollDeviceRequest
+	2, // 3: kubepulse.v1.EnrollService.RedeemInvitation:input_type -> kubepulse.v1.RedeemInvitationRequest
+	1, // 4: kubepulse.v1.EnrollService.EnrollDevice:output_type -> kubepulse.v1.EnrollDeviceResponse
+	3, // 5: kubepulse.v1.EnrollService.RedeemInvitation:output_type -> kubepulse.v1.RedeemInvitationResponse
+	4, // [4:6] is the sub-list for method output_type
+	2, // [2:4] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_proto_kubepulse_v1_enroll_proto_init() }
@@ -187,7 +338,7 @@ func file_proto_kubepulse_v1_enroll_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_kubepulse_v1_enroll_proto_rawDesc), len(file_proto_kubepulse_v1_enroll_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

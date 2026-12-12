@@ -29,9 +29,21 @@ type PKI struct {
 // PermittedIssuers are the issuer names the test intermediate may issue for.
 var PermittedIssuers = []string{"kc", "zitadel", "keycloak", "dev"}
 
+// InviteURIHost is the fixed host of invite certificates; the enrollment CA
+// must permit it (like hack/issue-enrollment-ca.sh does).
+const InviteURIHost = "invite"
+
+// permittedURIHosts are the URI name constraints of the test intermediate.
+var permittedURIHosts = append(append([]string{}, PermittedIssuers...), InviteURIHost)
+
 // newIntermediate creates an enrollment CA below parent (pathlen 0,
 // clientAuth only, URI name constraints on the issuer names).
 func newIntermediate(t *testing.T, parent *ca, permitted []string) *ca {
+	t.Helper()
+	return newIntermediateEx(t, parent, permitted, nil)
+}
+
+func newIntermediateEx(t *testing.T, parent *ca, permitted, excluded []string) *ca {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tmpl := &x509.Certificate{
@@ -45,12 +57,16 @@ func newIntermediate(t *testing.T, parent *ca, permitted []string) *ca {
 		KeyUsage:              x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		PermittedURIDomains:   permitted,
+		ExcludedURIDomains:    excluded,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent.cert, &key.PublicKey, parent.key)
 	if err != nil {
 		t.Fatalf("create intermediate: %v", err)
 	}
-	cert, _ := x509.ParseCertificate(der)
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse intermediate: %v", err)
+	}
 	return &ca{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 }
 
@@ -115,7 +131,7 @@ func (c *ca) issue(t *testing.T, tmpl *x509.Certificate) (tls.Certificate, []byt
 func NewPKI(t *testing.T) *PKI {
 	t.Helper()
 	p := &PKI{serverCA: newCA(t, "test server CA"), clientCA: newCA(t, "test client root CA"), foreignCA: newCA(t, "foreign CA")}
-	p.intermediate = newIntermediate(t, p.clientCA, PermittedIssuers)
+	p.intermediate = newIntermediate(t, p.clientCA, permittedURIHosts)
 	p.serverCertPEM, p.serverKeyPEM = p.NewServerCert(t)
 	return p
 }
@@ -160,7 +176,7 @@ func (p *PKI) IntermediateCA() (*x509.Certificate, *ecdsa.PrivateKey) {
 // custom validity (for expiry tests).
 func (p *PKI) NewIntermediate(t *testing.T, notBefore, notAfter time.Time) (*x509.Certificate, *ecdsa.PrivateKey) {
 	t.Helper()
-	c := newIntermediate(t, p.clientCA, PermittedIssuers)
+	c := newIntermediate(t, p.clientCA, permittedURIHosts)
 	tmpl := *c.cert
 	tmpl.NotBefore, tmpl.NotAfter, tmpl.SerialNumber = notBefore, notAfter, nextSerial()
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, p.clientCA.cert, &c.key.PublicKey, p.clientCA.key)
@@ -169,6 +185,40 @@ func (p *PKI) NewIntermediate(t *testing.T, notBefore, notAfter time.Time) (*x50
 	}
 	cert, _ := x509.ParseCertificate(der)
 	return cert, c.key
+}
+
+// NewIntermediateWithURIConstraints issues another enrollment CA below the
+// client root that permits exactly the given URI hosts (none = no URI
+// constraint).
+func (p *PKI) NewIntermediateWithURIConstraints(t *testing.T, permitted []string) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	c := newIntermediate(t, p.clientCA, permitted)
+	return c.cert, c.key
+}
+
+// NewIntermediateWithURIExclusions is NewIntermediateWithURIConstraints with
+// excluded URI hosts as well.
+func (p *PKI) NewIntermediateWithURIExclusions(t *testing.T, permitted, excluded []string) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	c := newIntermediateEx(t, p.clientCA, permitted, excluded)
+	return c.cert, c.key
+}
+
+// WriteCA writes cert and key (PEM) as enroll-ca.crt/enroll-ca.key into dir.
+func WriteCA(t *testing.T, dir string, cert *x509.Certificate, key *ecdsa.PrivateKey) (certFile, keyFile string) {
+	t.Helper()
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile = filepath.Join(dir, "enroll-ca.crt"), filepath.Join(dir, "enroll-ca.key")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certFile, keyFile
 }
 
 // ClientCert issues a device certificate for (issuer, sub) via the
@@ -208,7 +258,7 @@ func (p *PKI) ClientCertNoEKU(t *testing.T, issuer, sub string) tls.Certificate 
 func (p *PKI) RotateClientCA(t *testing.T) {
 	t.Helper()
 	p.clientCA = newCA(t, "rotated client root CA")
-	p.intermediate = newIntermediate(t, p.clientCA, PermittedIssuers)
+	p.intermediate = newIntermediate(t, p.clientCA, permittedURIHosts)
 }
 
 // ClientCertWithURIs issues a client CA certificate with arbitrary URI SANs.
@@ -234,6 +284,11 @@ func (p *PKI) clientCert(t *testing.T, c *ca, uris ...*url.URL) tls.Certificate 
 // DeviceURIs returns the SAN kubepulse://<issuer>/<escaped sub>.
 func DeviceURIs(issuer, sub string) []*url.URL {
 	return []*url.URL{{Scheme: "kubepulse", Host: issuer, Path: "/" + sub, RawPath: "/" + url.PathEscape(sub)}}
+}
+
+// InviteURIs returns the SAN kubepulse-invite://invite/<person>/<deviceID>.
+func InviteURIs(person, deviceID string) []*url.URL {
+	return []*url.URL{{Scheme: "kubepulse-invite", Host: InviteURIHost, Path: "/" + person + "/" + deviceID}}
 }
 
 // WriteFiles writes tls.crt, tls.key and ca.crt (client CA) into dir.
