@@ -900,4 +900,51 @@ class AppModelInviteTest {
             assertNotEquals("$name: de und en gleich", g, e)
         }
     }
+
+    // Fix-Runde 1
+
+    /** Speichern scheitert: trotzdem höchstens ein Verlängern am Tag, kein Rest-Schlüssel im freien Fach. */
+    @Test
+    fun renewAttemptKeptWhenSavingFails() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = renewRig(env)
+        env.days(11)
+        env.sealer.failSeal = true
+        pulseAndWait(env, model)
+        pulseAndWait(env, model)
+        pulseAndWait(env, model)
+        assertEquals("genau ein Verlängerungsversuch", 1, env.agent.renewCount)
+        assertEquals("kein Schlüssel im freien Fach", setOf(a(id)), env.keys.inviteAliases())
+        assertTrue("${model.state(id)}", model.state(id) is ClusterState.Live)
+        model.onBackground()
+    }
+
+    /** Aktuelles `revoked`, beim Lesen des ausstehenden ein vorübergehender Keystore-Fehler: nicht „Zugang entzogen“, beim nächsten Start erneut. */
+    @Test
+    fun transientKeystoreErrorOnPendingIsNotRevoked() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = renewRig(env)
+        val oldLeaf = env.currentLeaf(id)
+        env.agent.newCertsStartUnavailable = true
+        env.days(11)
+        pulseAndWait(env, model)
+        val newLeaf = env.agent.lastIssued!!
+        assertNotNull(env.repo.pendingChain(id))
+
+        env.agent.makeAvailable(newLeaf)
+        env.keys.inviteKeyErrorOnce = java.security.ProviderException("keystore busy")
+        env.agent.revoke(oldLeaf)
+        runCurrent()
+        assertEquals(ClusterState.NoConnection, model.state(id))
+        assertFalse("nicht endgültig", model.needsNewInvitation(id))
+        assertNotNull("ausstehendes bleibt", env.repo.pendingChain(id))
+
+        model.onBackground()
+        model.onForeground()
+        runCurrent()
+        assertEquals("nächster Start: Wechsel", newLeaf, env.agent.watches.last())
+        assertTrue("${model.state(id)}", model.state(id) is ClusterState.Live)
+        model.onBackground()
+    }
+
 }

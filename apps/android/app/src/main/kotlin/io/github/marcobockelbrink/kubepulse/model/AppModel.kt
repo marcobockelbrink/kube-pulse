@@ -1020,6 +1020,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     // Watcher
 
     private fun startWatcher(record: ClusterRecord) {
+        // Eingeladen und zuletzt entzogen/abgelaufen: frischer Watcher, sonst käme dasselbe Ergebnis beim Neustart nicht
+        // erneut an (gleicher Zustand) und das ausstehende Zertifikat würde nie wieder versucht.
+        if (record.config.isInvite) {
+            val last = watchers[record.id]?.watcher?.state?.value
+            if (last == ClusterState.AccessRevoked || last == ClusterState.DeviceExpired) dropWatcher(record.id)
+        }
         val w = watcher(record) ?: return
         revokedFinal -= record.id
         w.start()
@@ -1034,6 +1040,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         dropWatcher(id)
         revokedFinal -= id
         lastPendingTry -= id
+        renewAttempts -= id
         states.update { it - id }
     }
 
@@ -1231,6 +1238,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     /** Letzter Versuch mit dem ausstehenden Zertifikat (Wanduhr). */
     private val lastPendingTry = HashMap<UUID, Instant>()
+
+    /**
+     * Letzter Verlängerungsversuch je Cluster im Speicher, gesetzt **vor** dem Speichern: „höchstens einmal am Tag“
+     * gilt auch, wenn die Ablage nicht geschrieben werden kann (sonst jeder Puls ein neuer Schlüssel und ein Aufruf).
+     */
+    private val renewAttempts = HashMap<UUID, Instant>()
 
     /** Cluster, der gerade entfernt wird (keine Wartung). */
     private var removing: UUID? = null
@@ -1556,9 +1569,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             trySwitchToPending(id)
             return
         }
-        val due = (notAfter?.let { r.copy(deviceNotAfter = it) } ?: r).inviteRenewalDue(now)
+        val lastAttempt = listOfNotNull(r.renewAttemptAt, renewAttempts[id]).maxOrNull()
+        val due = r.copy(deviceNotAfter = notAfter ?: r.deviceNotAfter, renewAttemptAt = lastAttempt).inviteRenewalDue(now)
         if (!due) return
-        // Erst den Versuch vermerken (auch wenn die Antwort verloren geht: morgen wieder).
+        // Erst den Versuch vermerken, im Speicher vor dem Schreiben (auch wenn die Antwort verloren geht oder das
+        // Speichern scheitert: morgen wieder).
+        renewAttempts[id] = now
         saveRecord(r.copy(renewAttemptAt = now))
         try {
             io { identities.renew(id) }
@@ -1597,7 +1613,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            null
+            // Nicht entscheidbar (z. B. Keystore gerade nicht bereit): nie „Zugang entzogen“, später erneut.
+            return PendingSwitch.KEPT
         } ?: return PendingSwitch.NONE
         val now = env.clock.instant()
         lastPendingTry[id] = now
@@ -1620,6 +1637,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             return PendingSwitch.KEPT
         }
         record(id)?.let { saveRecord(it.copy(deviceNotAfter = notAfter, enrolledAt = env.clock.instant(), renewAttemptAt = null)) }
+        renewAttempts -= id
         lastPendingTry -= id
         // Alte Verbindung schließen: ihr Stream endet beim Agenten mit `revoked`; der verworfene Beobachter meldet
         // keinen Zustand mehr, angezeigt wird nur der neue.

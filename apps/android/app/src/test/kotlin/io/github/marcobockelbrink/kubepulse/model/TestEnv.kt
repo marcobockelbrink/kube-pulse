@@ -142,6 +142,9 @@ class FakeKeys : IssuerKeys, InviteKeys {
     var failDeletesAfter: Int? = null
     var inviteCreates = 0
 
+    /** Ein vorübergehender Keystore-Fehler beim nächsten Lesen eines Einladungsschlüssels (kein verlorener Schlüssel). */
+    var inviteKeyErrorOnce: Exception? = null
+
     /** Alle Einladungs-Aliasse (für Prüfungen). */
     fun inviteAliases(): Set<String> = invite.keys.toSet()
 
@@ -158,6 +161,7 @@ class FakeKeys : IssuerKeys, InviteKeys {
     override fun inviteKey(alias: String): DeviceKeyMaterial {
         ThreadMarks.record("keystore inviteKey")
         calls++
+        inviteKeyErrorOnce?.let { inviteKeyErrorOnce = null; throw it }
         return material(invite[alias] ?: throw DeviceKeyMissing())
     }
 

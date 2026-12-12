@@ -2,11 +2,9 @@ package io.github.marcobockelbrink.kubepulse.model
 
 import android.content.Context
 import android.os.UserManager
-import io.github.marcobockelbrink.kubepulse.agent.AgentChannel
+import io.github.marcobockelbrink.kubepulse.agent.AgentWiring
 import io.github.marcobockelbrink.kubepulse.agent.ElapsedRealtime
 import io.github.marcobockelbrink.kubepulse.agent.Enroller
-import io.github.marcobockelbrink.kubepulse.agent.GrpcPulseSource
-import io.github.marcobockelbrink.kubepulse.agent.PushConfigFetcher
 import io.github.marcobockelbrink.kubepulse.BuildConfig
 import io.github.marcobockelbrink.kubepulse.core.push.RelayClient
 import io.github.marcobockelbrink.kubepulse.push.AndroidNotificationAccess
@@ -47,18 +45,14 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
         oidc = oidc,
         login = login,
         enroller = { config, token, idToken, key -> enroller.enroll(config, token, idToken, key) },
-        pulseSources = { config, identity ->
-            GrpcPulseSource(channels = { AgentChannel.open(config.addr, config.serverCaDer, identity) }, sendToken = !config.isInvite)
-        },
+        pulseSources = { config, identity -> AgentWiring.pulseSource(config, identity) },
         timeSource = ElapsedRealtime().timeSource,
         push = PushServices(
             enabled = BuildConfig.PUSH_ENABLED,
             // Eigener OkHttp-Client (RelayClient setzt Zeitgrenzen, keine Weiterleitungen, nur https).
             relay = RelayClientApi(RelayClient(OkHttpClient())),
             fcm = FirebaseTokens(BuildConfig.PUSH_ENABLED),
-            configs = { config, identity, accessToken ->
-                PushConfigFetcher({ AgentChannel.open(config.addr, config.serverCaDer, identity) }).fetch(accessToken)
-            },
+            configs = AgentWiring.pushConfigs(),
             notifications = AndroidNotificationAccess(context.applicationContext),
         ),
         inviteKeys = deviceKeys,
@@ -72,8 +66,10 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
  * schließen alle SharedPreferences aus). Hinzufügen schreibt **synchron** (`commit()`), damit der Vermerk vor dem
  * Senden auf dem Datenträger steht.
  */
-class PrefsInviteMarker(private val context: android.content.Context) : InviteMarker {
-    private val prefs get() = context.getSharedPreferences("kp.invite", android.content.Context.MODE_PRIVATE)
+class PrefsInviteMarker(private val openPrefs: () -> android.content.SharedPreferences) : InviteMarker {
+    constructor(context: android.content.Context) : this({ context.getSharedPreferences("kp.invite", android.content.Context.MODE_PRIVATE) })
+
+    private val prefs get() = openPrefs()
 
     private fun read(): List<String> = prefs.getString(KEY, null)?.split(',')?.filter { it.isNotEmpty() } ?: emptyList()
 
@@ -89,7 +85,7 @@ class PrefsInviteMarker(private val context: android.content.Context) : InviteMa
         synchronized(LOCK) {
             val list = read()
             if (entry !in list) return
-            prefs.edit().putString(KEY, (list - entry).joinToString(",")).commit()
+            if (!prefs.edit().putString(KEY, (list - entry).joinToString(",")).commit()) throw IOException("invite marker not saved")
         }
     }
 

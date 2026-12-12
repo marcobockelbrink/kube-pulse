@@ -241,9 +241,9 @@ class InviteGrpcTest {
         }))
         val current = identity()
 
-        GrpcPulseSource(channels = ::channel, sendToken = false).open("must-not-be-sent").toList()
+        GrpcPulseSource(config, ::channel).open("must-not-be-sent").toList()
         assertNoAuthorization(seenHeaders.last(), "WatchPulse")
-        PushConfigFetcher(::channel).fetch(null)
+        PushConfigFetcher(config, ::channel).fetch("must-not-be-sent")
         assertNoAuthorization(seenHeaders.last(), "GetPushConfig")
         enroller().renew(config, current, newKey)
         assertNoAuthorization(seenHeaders.last(), "RenewDevice")
@@ -252,7 +252,7 @@ class InviteGrpcTest {
         assertEquals(4, seenHeaders.size)
 
         // OIDC bleibt unverändert: genau ein Bearer-Token.
-        GrpcPulseSource(::channel).open("tok-1").toList()
+        GrpcPulseSource(config.copy(access = Access.Oidc(java.net.URI("https://idp.example"), "kube-pulse")), ::channel).open("tok-1").toList()
         assertEquals(listOf("Bearer tok-1"), seenHeaders.last().getAll(authKey)?.toList())
     }
 
@@ -321,8 +321,55 @@ class InviteGrpcTest {
                 override fun watchPulse(request: PulseOuterClass.WatchPulseRequest): Flow<PulseOuterClass.Pulse> =
                     flow { throw status(Status.PERMISSION_DENIED, reason) }
             })
-            val e = collectError { GrpcPulseSource(channels = ::channel, sendToken = false).open("").toList() }
+            val e = collectError { GrpcPulseSource(config, ::channel).open("").toList() }
             assertEquals(reason, (e as PulseSourceException.PermissionDenied).reason)
+        }
+    }
+
+    // ---- Verdrahtung wie in der App (Fix-Runde 1) ----
+
+    private val openInProcess = { _: String, _: ByteArray, _: ClientIdentity? -> channel() }
+
+    private fun okRenew(kp: KeyPair) = DeviceAgent(renew = {
+        PulseOuterClass.RenewDeviceResponse.newBuilder()
+            .addCertificateChainDer(ByteString.copyFrom(leafFor(kp)))
+            .addCertificateChainDer(ByteString.copyFrom(enrollCa.certificate.encoded))
+            .setNotAfter(Timestamp.newBuilder().setSeconds(notAfter.epochSecond)).build()
+    })
+
+    /** Die Verdrahtung der App entscheidet nach der Konfiguration: eingeladen nie `authorization`, OIDC unverändert. */
+    @Test
+    fun productionWiringSendsNoAuthorizationForInvites() = runBlocking {
+        val (newKp, newKey) = softwareKey()
+        serve(pulse = okRenew(newKp))
+        val id = identity()
+
+        AgentWiring.pulseSource(config, id, openInProcess).open("tok-must-not-be-sent").toList()
+        assertNoAuthorization(seenHeaders.last(), "WatchPulse")
+        AgentWiring.pushConfigs(openInProcess).fetch(config, id, "tok-must-not-be-sent")
+        assertNoAuthorization(seenHeaders.last(), "GetPushConfig")
+        Enroller(deviceChannels = { _, _ -> channel() }).probe(config, id)
+        assertNoAuthorization(seenHeaders.last(), "ListEvents")
+        Enroller(deviceChannels = { _, _ -> channel() }).renew(config, id, newKey)
+        assertNoAuthorization(seenHeaders.last(), "RenewDevice")
+
+        val oidc = config.copy(access = Access.Oidc(java.net.URI("https://idp.example"), "kube-pulse"))
+        AgentWiring.pulseSource(oidc, id, openInProcess).open("tok-1").toList()
+        assertEquals(listOf("Bearer tok-1"), seenHeaders.last().getAll(authKey)?.toList())
+        AgentWiring.pushConfigs(openInProcess).fetch(oidc, id, "tok-2")
+        assertEquals(listOf("Bearer tok-2"), seenHeaders.last().getAll(authKey)?.toList())
+    }
+
+    /** Ein leeres oder nur aus Leerzeichen bestehendes Token ergibt nie einen `authorization`-Schlüssel. */
+    @Test
+    fun blankTokenSendsNoAuthorization() = runBlocking {
+        serve(pulse = DeviceAgent())
+        val oidc = config.copy(access = Access.Oidc(java.net.URI("https://idp.example"), "kube-pulse"))
+        for (t in listOf("", "  ")) {
+            AgentWiring.pulseSource(oidc, identity(), openInProcess).open(t).toList()
+            assertNoAuthorization(seenHeaders.last(), "WatchPulse '$t'")
+            AgentWiring.pushConfigs(openInProcess).fetch(oidc, identity(), t)
+            assertNoAuthorization(seenHeaders.last(), "GetPushConfig '$t'")
         }
     }
 }

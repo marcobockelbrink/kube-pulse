@@ -16,10 +16,11 @@ internal object AgentCalls {
 
     /**
      * `kp-protocol: <Protocol.LEVEL>` und mit [accessToken] genau ein `authorization: Bearer <token>`. Ohne Token
-     * (`null`, eingeladenes Gerät) fehlt der Schlüssel `authorization` ganz.
+     * (`null`, eingeladenes Gerät) oder mit leerem bzw. nur aus Leerzeichen bestehendem fehlt der Schlüssel
+     * `authorization` ganz (nie ein `Bearer ` ohne Wert).
      */
     fun headers(accessToken: String?): Metadata = Metadata().apply {
-        if (accessToken != null) put(AUTHORIZATION, "Bearer $accessToken")
+        if (!accessToken.isNullOrBlank()) put(AUTHORIZATION, "Bearer $accessToken")
         put(PROTOCOL, Protocol.LEVEL.toString())
     }
 

@@ -102,7 +102,7 @@ class AgentGrpcTest {
     @Test
     fun watchSendsBearerTokenAndProtocolLevel() = runBlocking {
         serve(pulse = watchServer { flow { emit(greenPulse) } })
-        val pulses = GrpcPulseSource(::channel).open("tok-1").toList()
+        val pulses = GrpcPulseSource(cluster, ::channel).open("tok-1").toList()
         assertEquals(listOf(PulseStatus.GREEN), pulses.map { it.status })
         val md = seenHeaders.single()
         assertEquals(listOf("Bearer tok-1"), header(md, "authorization"))
@@ -112,7 +112,7 @@ class AgentGrpcTest {
     @Test
     fun watchMapsAppTooOldWithMinLevelFromTrailer() = runBlocking {
         serve(pulse = watchServer { throw status(Status.FAILED_PRECONDITION, "app_too_old", minAppTrailer("3")) })
-        val e = collectError { GrpcPulseSource(::channel).open("t").toList() }
+        val e = collectError { GrpcPulseSource(cluster, ::channel).open("t").toList() }
         assertTrue("got $e", e is PulseSourceException.AppTooOld)
         assertEquals(3, (e as PulseSourceException.AppTooOld).minAppLevel)
     }
@@ -122,7 +122,7 @@ class AgentGrpcTest {
         for (trailer in listOf(null, minAppTrailer("x"), minAppTrailer("-2"), minAppTrailer("0"), minAppTrailer("99999999999"))) {
             server?.shutdownNow()
             serve(pulse = watchServer { throw status(Status.FAILED_PRECONDITION, "app_too_old", trailer) })
-            val e = collectError { GrpcPulseSource(::channel).open("t").toList() }
+            val e = collectError { GrpcPulseSource(cluster, ::channel).open("t").toList() }
             assertEquals("trailer $trailer", Protocol.LEVEL + 1, (e as PulseSourceException.AppTooOld).minAppLevel)
         }
     }
@@ -141,7 +141,7 @@ class AgentGrpcTest {
         for ((err, expected) in cases) {
             server?.shutdownNow()
             serve(pulse = watchServer { throw err })
-            val e = collectError { GrpcPulseSource(::channel).open("t").toList() }
+            val e = collectError { GrpcPulseSource(cluster, ::channel).open("t").toList() }
             assertEquals("${err.status.code}", expected, e::class)
         }
     }
@@ -149,7 +149,7 @@ class AgentGrpcTest {
     @Test
     fun watchClosesItsChannelWhenTheStreamEnds() = runBlocking {
         serve(pulse = watchServer { flow { emit(greenPulse) } })
-        GrpcPulseSource(::channel).open("t").toList()
+        GrpcPulseSource(cluster, ::channel).open("t").toList()
         assertTrue(channels.single().isShutdown)
     }
 
@@ -164,7 +164,7 @@ class AgentGrpcTest {
             .setDetailKey(ByteString.copyFrom(ByteArray(32) { 2 }))
             .build()
         serve(pulse = pushServer { cfg })
-        val ok = PushConfigFetcher(::channel).fetch("tok-p")
+        val ok = PushConfigFetcher(cluster, ::channel).fetch("tok-p")
         assertEquals(
             PushAvailability.Available(PushClusterConfig("https://relay.example", "0123456789abcdef0123456789abcdef", ByteArray(32) { 1 }, ByteArray(32) { 2 })),
             ok,
@@ -174,20 +174,20 @@ class AgentGrpcTest {
 
         server?.shutdownNow()
         serve(pulse = pushServer { throw status(Status.FAILED_PRECONDITION, "push disabled") })
-        assertEquals(PushAvailability.Disabled, PushConfigFetcher(::channel).fetch("t"))
+        assertEquals(PushAvailability.Disabled, PushConfigFetcher(cluster, ::channel).fetch("t"))
 
         server?.shutdownNow()
         serve(pulse = pushServer { throw status(Status.UNIMPLEMENTED) })
-        assertEquals(PushAvailability.AgentTooOld, PushConfigFetcher(::channel).fetch("t"))
+        assertEquals(PushAvailability.AgentTooOld, PushConfigFetcher(cluster, ::channel).fetch("t"))
 
         server?.shutdownNow()
         serve(pulse = pushServer { throw status(Status.FAILED_PRECONDITION, "app_too_old", minAppTrailer("2")) })
-        val tooOld = collectError { PushConfigFetcher(::channel).fetch("t") }
+        val tooOld = collectError { PushConfigFetcher(cluster, ::channel).fetch("t") }
         assertEquals(2, (tooOld as PulseSourceException.AppTooOld).minAppLevel)
 
         server?.shutdownNow()
         serve(pulse = pushServer { throw status(Status.PERMISSION_DENIED) })
-        assertTrue(collectError { PushConfigFetcher(::channel).fetch("t") } is PulseSourceException.PermissionDenied)
+        assertTrue(collectError { PushConfigFetcher(cluster, ::channel).fetch("t") } is PulseSourceException.PermissionDenied)
     }
 
     // ---- EnrollDevice ----
@@ -337,7 +337,7 @@ class AgentGrpcTest {
     @Test
     fun pushConfigInsideContextWithDeadlineMapsErrors() {
         serve(pulse = pushServer { throw status(Status.FAILED_PRECONDITION, "push disabled") })
-        val r = withContextDeadline { PushConfigFetcher(::channel).fetch("t") }
+        val r = withContextDeadline { PushConfigFetcher(cluster, ::channel).fetch("t") }
         assertEquals(PushAvailability.Disabled, r)
     }
 
@@ -356,7 +356,7 @@ class AgentGrpcTest {
     @Test
     fun pushConfigWrapsChannelOpenErrors() = runBlocking {
         val err = IllegalArgumentException("bad address")
-        val e = collectError { PushConfigFetcher({ throw err }).fetch("t") }
+        val e = collectError { PushConfigFetcher(cluster, { throw err }).fetch("t") }
         assertEquals(PulseSourceException.Other::class, e::class)
         assertEquals(err, e.cause)
     }
