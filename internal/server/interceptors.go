@@ -90,10 +90,7 @@ func (s Security) authenticate(ctx context.Context, ci callInfo, useCache bool) 
 }
 
 // isInviteCert reports whether cert is a well-formed invite certificate.
-func isInviteCert(cert *x509.Certificate) bool {
-	id, err := auth.IdentityFromCert(cert)
-	return err == nil && id.Kind == auth.KindInvite
-}
+func isInviteCert(cert *x509.Certificate) bool { return inviteDeviceID(cert) != "" }
 
 func (s Security) unaryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	start := time.Now()
@@ -122,13 +119,6 @@ func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.St
 		s.audit(info.FullMethod, ci, auth.Identity{}, status.Code(err), auditReason(err), start)
 		return err
 	}
-	id, err := s.authenticate(ss.Context(), ci, true)
-	if err != nil {
-		st := statusFor(err)
-		s.audit(info.FullMethod, ci, id, st.Code(), err, start)
-		return st.Err()
-	}
-
 	ctx, cancel := context.WithCancel(ss.Context())
 	defer cancel()
 	// The end callback is safe to call more than once and concurrently with
@@ -136,26 +126,62 @@ func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.St
 	// overwrites them under the same lock, and cancel is idempotent. The
 	// handler result is replaced by endStatus only after the handler has
 	// returned, read under mu, so a late or repeated end never races with
-	// the audit line. watchStream itself calls end at most once and returns.
+	// the audit line. watchStream itself calls end at most once and returns;
+	// EndDevice may call it once more.
 	var mu sync.Mutex
 	var endStatus *status.Status
 	var endReason error
-	go s.watchStream(ctx, ci, id, func(st *status.Status, reason error) {
+	end := func(st *status.Status, reason error) {
 		mu.Lock()
 		endStatus, endReason = st, reason
 		mu.Unlock()
 		cancel()
-	})
+	}
+	ended := func() (*status.Status, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return endStatus, endReason
+	}
+
+	// An invited device's stream is registered BEFORE its entry is checked.
+	// The store removes a deleted entry from its index before it calls
+	// OnDelete (EndDevice). So either EndDevice runs after this
+	// registration and ends the stream, or it ran before, and then the
+	// entry was already gone when the check below reads it. A stream opened
+	// in the same instant as the delete cannot survive either way.
+	if dev := inviteDeviceID(ci.cert); dev != "" && s.Streams != nil {
+		remove := s.Streams.add(dev, func() { end(revokedStatus(), errEntryDeleted) })
+		defer remove()
+	}
+
+	id, err := s.authenticate(ctx, ci, true)
+	if st, reason := ended(); st != nil {
+		s.audit(info.FullMethod, ci, id, st.Code(), reason, start)
+		return st.Err()
+	}
+	if err != nil {
+		st := statusFor(err)
+		s.audit(info.FullMethod, ci, id, st.Code(), err, start)
+		return st.Err()
+	}
+
+	go s.watchStream(ctx, ci, id, end)
 
 	herr := handler(srv, &wrappedStream{ServerStream: ss, ctx: ctx})
-	mu.Lock()
-	st, reason := endStatus, endReason
-	mu.Unlock()
+	st, reason := ended()
 	if st != nil {
 		herr = st.Err()
 	}
 	s.audit(info.FullMethod, ci, id, status.Code(herr), reason, start)
 	return herr
+}
+
+// inviteDeviceID is the device id of a well-formed invite certificate, else "".
+func inviteDeviceID(cert *x509.Certificate) string {
+	if id, err := auth.IdentityFromCert(cert); err == nil && id.Kind == auth.KindInvite {
+		return id.DeviceID
+	}
+	return ""
 }
 
 // watchStream re-checks the caller every RecheckEvery (without cache), ends

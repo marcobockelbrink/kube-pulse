@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -370,5 +372,36 @@ func TestAgentInvitedDeviceGetsPulseWithoutToken(t *testing.T) {
 		return err == nil
 	}) {
 		t.Fatalf("invited device does not get the pulse: %v", err)
+	}
+}
+
+// Verhalten (Ende zu Ende im Prozess): Löscht jemand die Invitation im
+// Cluster, beendet der Agent den offenen Stream des Geräts sofort mit
+// PermissionDenied „revoked“ (Store → OnDelete → EndDevice), nicht erst bei
+// der Nachprüfung nach 5 Minuten.
+func TestAgentDeleteInvitationEndsStream(t *testing.T) {
+	ia := startInviteAgent(t)
+	cl := ia.pulseClient(t, ia.redeem(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stream kubepulsev1.PulseService_WatchPulseClient
+	var err error
+	if !waitFor(10*time.Second, func() bool {
+		if stream, err = cl.WatchPulse(ctx, &kubepulsev1.WatchPulseRequest{}); err != nil {
+			return false
+		}
+		_, err = stream.Recv()
+		return err == nil
+	}) {
+		t.Fatalf("invited device does not get a stream: %v", err)
+	}
+	if err := ia.dyn.Resource(invitationsGVR).Namespace("kube-pulse").Delete(context.Background(), "inv-1", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for err == nil {
+		_, err = stream.Recv()
+	}
+	if status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != "revoked" {
+		t.Fatalf("expected PermissionDenied 'revoked' after deleting the invitation, got %v", err)
 	}
 }

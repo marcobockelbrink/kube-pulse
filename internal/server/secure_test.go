@@ -133,6 +133,7 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 	e.sec = Security{
 		TLS: reloader.TLSConfig(), Auth: authn, Logger: logger,
 		RecheckEvery: o.recheck, MaxStream: o.maxStream, MinAppLevel: o.minApp,
+		Streams: NewDeviceStreams(),
 	}
 	go func() {
 		defer close(e.served)
@@ -929,4 +930,172 @@ func TestInviteAuditFields(t *testing.T) {
 	if strings.Contains(logs, testDevice) || strings.Contains(logs, certSHA256(c)) {
 		t.Errorf("audit must not contain the full device id or fingerprint:\n%s", logs)
 	}
+}
+
+// --- ending streams when an entry is deleted (Task 7) ---
+
+// openInviteStream opens WatchPulse for cert (no token) and reads the first pulse.
+func (e *secureEnv) openInviteStream(t *testing.T, cert tls.Certificate, ctx context.Context) kubepulsev1.PulseService_WatchPulseClient {
+	t.Helper()
+	stream, err := e.client(t, &cert).WatchPulse(ctx, &kubepulsev1.WatchPulseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); err != nil {
+		t.Fatalf("first pulse: %v", err)
+	}
+	return stream
+}
+
+func longCtx(t *testing.T) (context.Context, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	return ctx, cancel
+}
+
+func wantRevoked(t *testing.T, err error) {
+	t.Helper()
+	if code(err) != codes.PermissionDenied || status.Convert(err).Message() != "revoked" {
+		t.Fatalf("expected PermissionDenied 'revoked', got %v", err)
+	}
+}
+
+// receives reads n more pulses from stream.
+func receives(t *testing.T, stream kubepulsev1.PulseService_WatchPulseClient, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		if _, err := stream.Recv(); err != nil {
+			t.Fatalf("stream must stay open, pulse %d: %v", i, err)
+		}
+	}
+}
+
+// Verhalten: Wird der Eintrag gelöscht, beendet EndDevice die offenen
+// Streams des Geräts sofort (nicht erst bei der Nachprüfung) mit
+// PermissionDenied „revoked“.
+func TestStreamEndsWhenEntryDeleted(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c := e.inviteCert(t, "anna", testDevice)
+	ctx, _ := longCtx(t)
+	stream := e.openInviteStream(t, c, ctx)
+	e.entries.remove(testDevice)
+	e.sec.EndDevice(testDevice)
+	wantRevoked(t, recvUntilError(stream))
+}
+
+// Verhalten: Der Stream eines anderen Geräts (auch derselben Person) läuft weiter.
+func TestOtherDeviceStreamSurvives(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c1 := e.inviteCert(t, "anna", testDevice)
+	c2 := e.inviteCert(t, "anna", otherDevice)
+	ctx, _ := longCtx(t)
+	s1 := e.openInviteStream(t, c1, ctx)
+	s2 := e.openInviteStream(t, c2, ctx)
+	e.entries.remove(testDevice)
+	e.sec.EndDevice(testDevice)
+	wantRevoked(t, recvUntilError(s1))
+	receives(t, s2, 3)
+}
+
+// Verhalten: EndDevice ohne offene Streams tut nichts und hinterlässt nichts;
+// ein danach geöffneter Stream des (noch eingetragenen) Geräts läuft.
+func TestEndDeviceWithNoStreamsIsNoop(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c := e.inviteCert(t, "anna", testDevice)
+	e.sec.EndDevice("unknown")
+	e.sec.EndDevice(testDevice)
+	e.sec.EndDevice("")
+	if n := e.sec.Streams.devices(); n != 0 {
+		t.Fatalf("EndDevice without streams must leave no entries, got %d", n)
+	}
+	ctx, _ := longCtx(t)
+	receives(t, e.openInviteStream(t, c, ctx), 3)
+}
+
+// Verhalten: Nach dem Ende der Streams (Client bricht ab, Ablehnung beim
+// Öffnen) bleibt kein Eintrag in der Stream-Liste zurück.
+func TestStreamRegistrationCleanedUp(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c1 := e.inviteCert(t, "anna", testDevice)
+	c2 := e.inviteCert(t, "anna", otherDevice)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.openInviteStream(t, c1, ctx)
+	e.openInviteStream(t, c1, ctx)
+	e.openInviteStream(t, c2, ctx)
+	if n, d := e.sec.Streams.count(), e.sec.Streams.devices(); n != 3 || d != 2 {
+		t.Fatalf("want 3 streams of 2 devices registered, got %d of %d", n, d)
+	}
+	cancel()
+	if !waitUntil(10*time.Second, func() bool { return e.sec.Streams.count() == 0 && e.sec.Streams.devices() == 0 }) {
+		t.Fatalf("registrations left after the streams ended: %d streams, %d devices", e.sec.Streams.count(), e.sec.Streams.devices())
+	}
+
+	gone := e.inviteCert(t, "bob", "00000000000000000000000000000000")
+	e.entries.remove("00000000000000000000000000000000")
+	stream, err := e.client(t, &gone).WatchPulse(noToken(), &kubepulsev1.WatchPulseRequest{})
+	if err == nil {
+		_, err = stream.Recv()
+	}
+	wantRevoked(t, err)
+	if !waitUntil(10*time.Second, func() bool { return e.sec.Streams.devices() == 0 }) {
+		t.Fatalf("a refused stream must not stay registered: %d devices", e.sec.Streams.devices())
+	}
+}
+
+// Verhalten: OIDC-Streams werden nicht registriert und von EndDevice nicht beendet.
+func TestOIDCStreamsUnaffectedByEndDevice(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	ctx, _ := longCtx(t)
+	stream, err := e.client(t, &c).WatchPulse(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+e.token(t, "alice", time.Hour)),
+		&kubepulsev1.WatchPulseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receives(t, stream, 1)
+	if n := e.sec.Streams.count(); n != 0 {
+		t.Fatalf("OIDC streams must not be registered, got %d", n)
+	}
+	e.sec.EndDevice("")
+	e.sec.EndDevice(testDevice)
+	receives(t, stream, 3)
+}
+
+// Verhalten: Ein Stream, der im selben Augenblick geöffnet wird, in dem der
+// Eintrag gelöscht wird, überlebt nicht: Hier liest die Eintragsprüfung den
+// Eintrag noch, Löschen und EndDevice laufen danach, aber bevor der Stream
+// startet. Weil der Stream vor der Prüfung registriert wird, beendet
+// EndDevice ihn.
+func TestStreamOpenedDuringDeleteDoesNotSurvive(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c := e.inviteCert(t, "anna", testDevice)
+	var once sync.Once
+	e.entries.mu.Lock()
+	e.entries.onLookup = func() {
+		once.Do(func() {
+			e.entries.remove(testDevice)
+			e.sec.EndDevice(testDevice)
+		})
+	}
+	e.entries.mu.Unlock()
+	ctx, _ := longCtx(t)
+	stream, err := e.client(t, &c).WatchPulse(ctx, &kubepulsev1.WatchPulseRequest{})
+	if err == nil {
+		err = recvUntilError(stream)
+	}
+	wantRevoked(t, err)
+}
+
+// waitUntil polls cond until it is true or the timeout expires.
+func waitUntil(timeout time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return cond()
 }

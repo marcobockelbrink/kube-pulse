@@ -197,7 +197,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		entries = invites
 	}
 	authn := auth.NewAuthenticator(verifier, authorizer, entries, nil)
-	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger, MaxConnsPerIP: a.cfg.MaxConnsPerIP}
+	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger, MaxConnsPerIP: a.cfg.MaxConnsPerIP,
+		Streams: server.NewDeviceStreams()}
+	if invites != nil {
+		// Deleting a device's entry ends its open streams on this replica at
+		// once; every replica has its own store and its own streams.
+		invites.OnDelete(sec.EndDevice)
+	}
 	if enrollLis != nil {
 		svc := enroll.NewService(verifier, authorizer, signer, a.logger, nil, a.cfg.EnrollRatePerIP)
 		if invites != nil {
