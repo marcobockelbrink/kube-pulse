@@ -394,3 +394,18 @@ func TestVerifyReadsDPoPBinding(t *testing.T) {
 		})
 	}
 }
+
+// Verhalten: Ohne Issuer (nur Einladungen) wird jedes OIDC-Token abgelehnt,
+// ohne Panik.
+func TestVerifyWithoutIssuersRejectsEveryToken(t *testing.T) {
+	v := NewVerifier(context.Background(), nil, nil)
+	tok := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"https://a","sub":"x"}`)) + ".sig"
+	for _, raw := range []string{tok, "garbage", ""} {
+		if _, err := v.Verify(context.Background(), raw); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("token %q: want ErrUnauthenticated, got %v", raw, err)
+		}
+	}
+	if _, ok := v.Issuer("kc"); ok {
+		t.Error("no issuer expected")
+	}
+}

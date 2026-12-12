@@ -93,7 +93,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("TLS: %w", err)
 	}
-	issuers, err := auth.LoadIssuers(a.cfg.OIDCConfig)
+	issuers, err := auth.LoadIssuers(a.cfg.OIDCConfig, a.cfg.Invites)
 	if err != nil {
 		return err
 	}
