@@ -32,14 +32,21 @@ const deviceHelp = `usage:
 device revoke blocks one device certificate by its serial number: it creates
 a Revocation in the agent's namespace, and every agent replica refuses the
 certificate (PermissionDenied "revoked") as soon as its watch shows it; open
-connections end at once. It works for OIDC and invited devices. The
-revocation lapses after --valid (default 30d, the device certificate
-lifetime; at most 90d; units d, h, m).
+connections end at once. The revocation lapses after --valid (default 30d,
+the device certificate lifetime; at most 90d; units d, h, m).
+
+It blocks this one certificate, not the device or the person:
+  - An OIDC user can enroll again and get a new certificate with a valid
+    login. To keep a person out, block them at the identity provider or
+    remove their RBAC binding.
+  - An invited device is removed with kubepulse invite revoke <person>
+    --device ID (it deletes the device's entry; no serial needed). Revoking
+    only the serial of an invited device's current certificate does not stop
+    a renewal that already got its new certificate: the entry stores
+    fingerprints, not serials, so the new certificate is not covered.
 
 The serial is in the agent's audit log (field cert_serial, lowercase hex);
-upper case, a 0x prefix and colons (AB:CD) are accepted. For invited devices
-prefer kubepulse invite revoke <person> --device ID: it removes the
-device's entry, which needs no serial.
+upper case, a 0x prefix and colons (AB:CD) are accepted.
 
 Rights your kubeconfig user needs:
   revocations.kubepulse.io (namespace): create, get
@@ -60,6 +67,9 @@ func runDevice(ctx context.Context, args []string, stdout, stderr io.Writer, con
 	kubeContext := fs.String("context", "", "kubeconfig context (default: current)")
 	namespace := fs.String("namespace", defaultNamespace, "namespace of the agent")
 	pos, err := parseInterspersed(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil // usage already printed
+	}
 	if err != nil {
 		return err
 	}
@@ -99,6 +109,7 @@ func runDevice(ctx context.Context, args []string, stdout, stderr io.Writer, con
 	case err == nil:
 		fmt.Fprintf(stdout, "Zertifikat %s gesperrt bis %s (Revocation %s). Jede Replika lehnt es ab, sobald sie die Sperre sieht; offene Verbindungen enden sofort.\n",
 			serial, expires.Local().Format("2006-01-02 15:04"), name)
+		fmt.Fprint(stdout, certOnlyHint)
 		return nil
 	case !apierrors.IsAlreadyExists(err):
 		if apierrors.IsForbidden(err) {
@@ -123,6 +134,10 @@ func runDevice(ctx context.Context, args []string, stdout, stderr io.Writer, con
 	fmt.Fprintf(stdout, "Zertifikat %s ist bereits gesperrt (Revocation %s, bis %s); nichts geändert.\n", serial, name, until)
 	return nil
 }
+
+// certOnlyHint says what a revocation does not do.
+const certOnlyHint = "Hinweis: Gesperrt ist nur dieses Zertifikat, nicht das Gerät oder die Person. Ein OIDC-Nutzer kann sich mit gültiger Anmeldung neu anmelden " +
+	"(sperren beim Identity Provider oder RBAC-Bindung entfernen); ein eingeladenes Gerät entfernt kubepulse invite revoke <person> --device ID.\n"
 
 // revocationName is "rev-" plus the serial, cut to a DNS label.
 func revocationName(serial string) string {

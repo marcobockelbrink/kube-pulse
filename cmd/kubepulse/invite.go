@@ -27,7 +27,7 @@ const inviteHelp = `usage:
   kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE
                    [--valid 15m] [--no-binding] [--qr] [--kubeconfig F] [--context C] [--namespace kube-pulse]
   kubepulse invite list [--kubeconfig F] [--context C] [--namespace kube-pulse]
-  kubepulse invite revoke <person> [--device ID] [--kubeconfig F] [--context C] [--namespace kube-pulse]
+  kubepulse invite revoke <person> [--device ID | --id INVITATION] [--kubeconfig F] [--context C] [--namespace kube-pulse]
 
 invite creates an Invitation (the cluster holds only the SHA-256 of the
 code) and, unless --no-binding, the ClusterRoleBinding
@@ -37,15 +37,19 @@ validity ends (default 15m, at most 24h). The link is a secret.
 list shows open and redeemed invitations and deletes expired, never
 redeemed ones. revoke deletes all entries of the person and the binding if
 the CLI created it (label app.kubernetes.io/managed-by=kubepulse-cli);
---device ID (the 8 characters list shows are enough) deletes only that
-device's entry and keeps the binding. Open connections end at once.
+--device ID (the whole id, or a unique prefix of at least the 8
+characters list shows) or --id INVITATION (the invitation's name) deletes
+only that device's entry and keeps the binding. Open connections end at
+once.
 The CLI uses your kubeconfig only; it never contacts the agent.
 "list" and "revoke" are subcommands, not person names.
 
 Rights your kubeconfig user needs:
   invitations.kubepulse.io (namespace): create, list, delete
   clusterrolebindings (rbac.authorization.k8s.io): create, get, delete
-  clusterroles (rbac.authorization.k8s.io): get (kube-pulse-viewer)
+  clusterroles (rbac.authorization.k8s.io): get on kube-pulse-viewer, and
+    bind on kube-pulse-viewer (or holding its rules: get on pulses.kubepulse.io);
+    without bind Kubernetes refuses to create the binding
 
 flags:
 `
@@ -66,17 +70,34 @@ func runInvite(ctx context.Context, args []string, stdout, stderr io.Writer, con
 	valid := fs.Duration("valid", invite.DefaultValidity, "how long the invitation can be redeemed (at most 24h)")
 	noBinding := fs.Bool("no-binding", false, "do not create the ClusterRoleBinding (you bind invite:<person> yourself)")
 	showQR := fs.Bool("qr", false, "also print the link as QR code")
-	device := fs.String("device", "", "revoke: only this device id (or its unique prefix)")
+	device := fs.String("device", "", "revoke: only this device id (or a unique prefix of at least 8 characters)")
+	id := fs.String("id", "", "revoke: only this invitation (its name, as list shows it)")
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file (default: $KUBECONFIG or ~/.kube/config)")
 	kubeContext := fs.String("context", "", "kubeconfig context (default: current)")
 	namespace := fs.String("namespace", defaultNamespace, "namespace of the agent")
 	pos, err := parseInterspersed(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil // usage already printed
+	}
 	if err != nil {
 		return err
 	}
 	if len(pos) == 0 {
 		fs.Usage()
 		return errors.New("invite: person, list or revoke expected")
+	}
+	sub := "create"
+	if pos[0] == "list" || pos[0] == "revoke" {
+		sub = pos[0]
+	}
+	common := []string{"kubeconfig", "context", "namespace"}
+	allowed := map[string][]string{
+		"create": append(common, "name", "addr", "enroll-addr", "server-ca", "valid", "no-binding", "qr"),
+		"list":   common,
+		"revoke": append(common, "device", "id"),
+	}
+	if err := onlyFlags(fs, sub, allowed[sub]); err != nil {
+		return err
 	}
 	if *namespace == "" {
 		return errors.New("--namespace must not be empty")
@@ -106,13 +127,13 @@ func runInvite(ctx context.Context, args []string, stdout, stderr io.Writer, con
 		return nil
 	case "revoke":
 		if len(pos) != 2 {
-			return errors.New("usage: kubepulse invite revoke <person> [--device ID]")
+			return errors.New("usage: kubepulse invite revoke <person> [--device ID | --id INVITATION]")
 		}
 		c, err := clients()
 		if err != nil {
 			return err
 		}
-		res, err := c.Revoke(ctx, pos[1], *device)
+		res, err := c.Revoke(ctx, pos[1], cli.RevokeSelector{Device: *device, ID: *id})
 		if err != nil {
 			return err
 		}
@@ -121,9 +142,6 @@ func runInvite(ctx context.Context, args []string, stdout, stderr io.Writer, con
 	}
 	if len(pos) != 1 {
 		return errors.New("usage: kubepulse invite <person> [flags]")
-	}
-	if *device != "" {
-		return errors.New("--device belongs to invite revoke")
 	}
 	person := pos[0]
 	if *serverCA == "" {
@@ -194,4 +212,22 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 		pos = append(pos, rest[0])
 		args = rest[1:]
 	}
+}
+
+// onlyFlags rejects flags that were set but do not apply to the subcommand.
+func onlyFlags(fs *flag.FlagSet, sub string, allowed []string) error {
+	ok := map[string]bool{}
+	for _, f := range allowed {
+		ok[f] = true
+	}
+	var bad []string
+	fs.Visit(func(f *flag.Flag) {
+		if !ok[f.Name] {
+			bad = append(bad, "--"+f.Name)
+		}
+	})
+	if len(bad) > 0 {
+		return fmt.Errorf("%s does not apply to invite %s", strings.Join(bad, ", "), sub)
+	}
+	return nil
 }

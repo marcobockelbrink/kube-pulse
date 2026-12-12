@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -17,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
@@ -94,6 +96,10 @@ type NewInvite struct {
 // BindingName is the ClusterRoleBinding of an invited person.
 func BindingName(person string) string { return InviteBindingPrefix + person }
 
+// skewMargin keeps a corrected expiry this far inside MaxValidity, for API
+// servers whose clocks differ slightly between the two creations.
+const skewMargin = 2 * time.Second
+
 // Create creates an invitation for person valid for valid (0 < valid <= 24h).
 // Person and validity are checked before anything is sent to the cluster.
 //
@@ -101,9 +107,16 @@ func BindingName(person string) string { return InviteBindingPrefix + person }
 // and the binding ensured, then the invitation is created. The code leaves
 // this function only after both steps worked, so no step can leave a usable
 // invitation behind that the admin does not know of: if creating the
-// invitation fails, a binding created in this run is deleted again (one
-// that existed before stays); if even that delete fails, the error names
-// the binding that is left.
+// invitation fails, a binding created in this run is deleted again (with
+// its UID as precondition; one that existed before stays); if even that
+// delete fails, the error names the binding that is left.
+//
+// Clock skew: expiresAt comes from this machine's clock, the agent checks it
+// against the server's creationTimestamp (at most 24h, after creation). If
+// the created object does not fit, it is deleted and created once more with
+// expiresAt = creationTimestamp + valid (kept skewMargin inside 24h); if that
+// does not fit either, it is deleted and Create fails. The returned
+// ExpiresAt is always the stored one.
 func (c Invites) Create(ctx context.Context, person string, valid time.Duration, binding bool) (NewInvite, error) {
 	if !invite.ValidPerson(person) {
 		return NewInvite{}, fmt.Errorf("invalid person %q: must match ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ (1-40 characters)", person)
@@ -116,36 +129,89 @@ func (c Invites) Create(ctx context.Context, person string, valid time.Duration,
 		return NewInvite{}, fmt.Errorf("generate invitation code: %w", err)
 	}
 	out := NewInvite{Person: person, Code: code, Binding: BindingSkipped}
+	var bindingUID types.UID
 	if binding {
 		var err error
-		if out.Binding, err = c.ensureBinding(ctx, person); err != nil {
+		if out.Binding, bindingUID, err = c.ensureBinding(ctx, person); err != nil {
 			return NewInvite{}, err
 		}
 	}
-	// RFC 3339 in the object has whole seconds; truncate so ExpiresAt is
-	// exactly what is stored.
-	out.ExpiresAt = c.now().Add(valid).UTC().Truncate(time.Second)
 	sum := sha256.Sum256(code)
-	id, err := c.createInvitation(ctx, person, hex.EncodeToString(sum[:]), out.ExpiresAt)
+	id, expires, err := c.createFitting(ctx, person, hex.EncodeToString(sum[:]), valid)
 	if err != nil {
 		if out.Binding == BindingCreated {
-			if derr := c.Kube.RbacV1().ClusterRoleBindings().Delete(ctx, BindingName(person), metav1.DeleteOptions{}); derr != nil && !apierrors.IsNotFound(derr) {
+			pre := &metav1.Preconditions{UID: &bindingUID}
+			if derr := c.Kube.RbacV1().ClusterRoleBindings().Delete(ctx, BindingName(person), metav1.DeleteOptions{Preconditions: pre}); derr != nil && !apierrors.IsNotFound(derr) {
 				return NewInvite{}, fmt.Errorf("%w; the ClusterRoleBinding %s created just now is left (delete it by hand): %v", err, BindingName(person), derr)
 			}
 		}
 		return NewInvite{}, err
 	}
-	out.ID = id
+	out.ID, out.ExpiresAt = id, expires
 	return out, nil
 }
 
+// fits: the agent accepts expires for an object created at created.
+func fits(created, expires time.Time) bool {
+	return !created.IsZero() && expires.After(created) && expires.Sub(created) <= invite.MaxValidity
+}
+
+// createFitting creates the invitation and corrects the expiry once by the
+// server's clock if needed (see Create). It returns id and stored expiry.
+func (c Invites) createFitting(ctx context.Context, person, codeHash string, valid time.Duration) (string, time.Time, error) {
+	local := c.now()
+	expires := local.Add(valid).UTC().Truncate(time.Second) // RFC 3339 in the object: whole seconds
+	obj, err := c.createInvitation(ctx, person, codeHash, expires)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	created := obj.GetCreationTimestamp().Time
+	if fits(created, expires) {
+		return obj.GetName(), expires, nil
+	}
+	if err := c.deleteCreated(ctx, obj); err != nil {
+		return "", time.Time{}, err
+	}
+	if created.IsZero() {
+		return "", time.Time{}, errors.New("create invitation: the API server returned no creationTimestamp; nothing was kept")
+	}
+	offset := created.Sub(local).Round(time.Second)
+	expires = created.Add(valid).UTC()
+	if limit := created.Add(invite.MaxValidity - skewMargin).UTC(); expires.After(limit) {
+		expires = limit
+	}
+	if obj, err = c.createInvitation(ctx, person, codeHash, expires); err != nil {
+		return "", time.Time{}, err
+	}
+	if !fits(obj.GetCreationTimestamp().Time, expires) {
+		if err := c.deleteCreated(ctx, obj); err != nil {
+			return "", time.Time{}, err
+		}
+		return "", time.Time{}, fmt.Errorf("clock skew: this machine's clock is about %v off the API server's and the server clock moved "+
+			"between two tries; no invitation could get a valid expiry, nothing was kept (fix the clock and try again)", -offset)
+	}
+	return obj.GetName(), expires, nil
+}
+
+// deleteCreated deletes an invitation this run created and cannot use
+// (UID precondition: only that very object). Its code is never shown.
+func (c Invites) deleteCreated(ctx context.Context, obj *unstructured.Unstructured) error {
+	uid := obj.GetUID()
+	err := c.res().Delete(ctx, obj.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete unusable invitation %s (its code was never shown; delete it by hand): %w", obj.GetName(), err)
+	}
+	return nil
+}
+
 // createInvitation creates the object under a random name, retrying a few
-// times with a new name if the name is taken.
-func (c Invites) createInvitation(ctx context.Context, person, codeHash string, expires time.Time) (string, error) {
+// times with a new name if the name is taken, and returns what the API
+// server stored.
+func (c Invites) createInvitation(ctx context.Context, person, codeHash string, expires time.Time) (*unstructured.Unstructured, error) {
 	for range createAttempts {
 		id, err := c.newID()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		obj := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": InvitationsGVR.GroupVersion().String(),
@@ -157,16 +223,16 @@ func (c Invites) createInvitation(ctx context.Context, person, codeHash string, 
 				"expiresAt": expires.Format(time.RFC3339),
 			},
 		}}
-		_, err = c.res().Create(ctx, obj, metav1.CreateOptions{FieldManager: FieldManager})
+		got, err := c.res().Create(ctx, obj, metav1.CreateOptions{FieldManager: FieldManager})
 		if apierrors.IsAlreadyExists(err) {
 			continue
 		}
 		if err != nil {
-			return "", kubeErr("create invitation in namespace "+c.Namespace, err)
+			return nil, kubeErr("create invitation in namespace "+c.Namespace, err)
 		}
-		return id, nil
+		return got, nil
 	}
-	return "", fmt.Errorf("create invitation: %d random names were all taken", createAttempts)
+	return nil, fmt.Errorf("create invitation: %d random names were all taken", createAttempts)
 }
 
 // newID is "inv-" plus 10 random lowercase base32 characters (a DNS label).
@@ -196,41 +262,46 @@ func sameBinding(a, b *rbacv1.ClusterRoleBinding) bool {
 
 // ensureBinding makes sure the person's binding exists with the expected
 // content; an existing one with other content is an error, never changed.
-func (c Invites) ensureBinding(ctx context.Context, person string) (BindingResult, error) {
+func (c Invites) ensureBinding(ctx context.Context, person string) (BindingResult, types.UID, error) {
 	if _, err := c.Kube.RbacV1().ClusterRoles().Get(ctx, ViewerClusterRole, metav1.GetOptions{}); err != nil {
 		if apierrors.IsNotFound(err) {
-			return 0, fmt.Errorf("ClusterRole %s not found: invitations are not enabled in the chart (set invite.enabled=true), "+
+			return 0, "", fmt.Errorf("ClusterRole %s not found: invitations are not enabled in the chart (set invite.enabled=true), "+
 				"or bind invite:%s yourself and use --no-binding", ViewerClusterRole, person)
 		}
-		return 0, kubeErr("read ClusterRole "+ViewerClusterRole, err)
+		return 0, "", kubeErr("read ClusterRole "+ViewerClusterRole, err)
 	}
 	want := wantBinding(person)
 	crbs := c.Kube.RbacV1().ClusterRoleBindings()
-	check := func(cur *rbacv1.ClusterRoleBinding) (BindingResult, error) {
+	check := func(cur *rbacv1.ClusterRoleBinding) (BindingResult, types.UID, error) {
 		if !sameBinding(cur, want) {
-			return 0, fmt.Errorf("ClusterRoleBinding %s already exists with other roleRef or subjects; not overwritten "+
+			return 0, "", fmt.Errorf("ClusterRoleBinding %s already exists with other roleRef or subjects; not overwritten "+
 				"(remove it or use --no-binding)", want.Name)
 		}
-		return BindingExisted, nil
+		return BindingExisted, "", nil
 	}
 	cur, err := crbs.Get(ctx, want.Name, metav1.GetOptions{})
 	switch {
 	case err == nil:
 		return check(cur)
 	case !apierrors.IsNotFound(err):
-		return 0, kubeErr("read ClusterRoleBinding "+want.Name, err)
+		return 0, "", kubeErr("read ClusterRoleBinding "+want.Name, err)
 	}
-	if _, err := crbs.Create(ctx, want, metav1.CreateOptions{FieldManager: FieldManager}); err != nil {
+	created, err := crbs.Create(ctx, want, metav1.CreateOptions{FieldManager: FieldManager})
+	if err != nil {
+		if apierrors.IsForbidden(err) {
+			return 0, "", fmt.Errorf("%w (binding a ClusterRole also needs the verb bind on ClusterRole %s, or holding its rules: get on pulses.kubepulse.io)",
+				kubeErr("create ClusterRoleBinding "+want.Name, err), ViewerClusterRole)
+		}
 		if !apierrors.IsAlreadyExists(err) {
-			return 0, kubeErr("create ClusterRoleBinding "+want.Name, err)
+			return 0, "", kubeErr("create ClusterRoleBinding "+want.Name, err)
 		}
 		// created concurrently: compare what is there now
 		if cur, err = crbs.Get(ctx, want.Name, metav1.GetOptions{}); err != nil {
-			return 0, kubeErr("read ClusterRoleBinding "+want.Name, err)
+			return 0, "", kubeErr("read ClusterRoleBinding "+want.Name, err)
 		}
 		return check(cur)
 	}
-	return BindingCreated, nil
+	return BindingCreated, created.UID, nil
 }
 
 // kubeErr says plainly when RBAC forbids the admin an action.
@@ -262,8 +333,13 @@ type InviteEntry struct {
 	Field        string // StateMalformed: the field that failed to parse
 }
 
+// pruneMargin: list treats an invitation as expired only this long after
+// its expiresAt by this machine's clock, for clock skew with the agent.
+const pruneMargin = 2 * time.Minute
+
 // List lists the invitations of the namespace, sorted by person and id.
-// Invitations that are expired and never redeemed are deleted (pruned) and
+// Invitations that expired more than pruneMargin ago and were never
+// redeemed are deleted (pruned) and
 // counted instead of listed; redeemed ones are never pruned, they are the
 // device's access. A prune is conditional on the listed resourceVersion, so
 // an invitation that changed meanwhile (say, was just redeemed) stays.
@@ -288,7 +364,9 @@ func (c Invites) List(ctx context.Context) ([]InviteEntry, int, error) {
 		switch {
 		case redeemed(inv):
 			e.State = StateRedeemed
-		case now.Before(inv.ExpiresAt):
+		case now.Before(inv.ExpiresAt.Add(pruneMargin)):
+			// Inside the margin the agent, whose clock may differ from
+			// this one, may still accept it: shown as open, not pruned.
 			e.State = StateOpen
 		default:
 			rv := u.GetResourceVersion()
@@ -386,15 +464,33 @@ type RevokeResult struct {
 	Binding BindingOutcome
 }
 
-// Revoke without device deletes all invitations of person (open and
-// redeemed; malformed ones too, matched by spec.person) and the person's
-// ClusterRoleBinding if it carries the CLI label. With device it deletes
-// only the invitation whose status.deviceID equals device or, failing that,
-// is the only one starting with it, and keeps the binding; no match or an
-// ambiguous prefix is an error and deletes nothing.
-func (c Invites) Revoke(ctx context.Context, person, device string) (RevokeResult, error) {
+// RevokeSelector picks a single entry for Revoke; both empty = all of the
+// person's entries.
+type RevokeSelector struct {
+	// Device is a device id, or a unique prefix of at least minDevicePrefix
+	// characters (the part list shows).
+	Device string
+	// ID is the invitation's object name; it must belong to the person.
+	ID string
+}
+
+// minDevicePrefix is the shortest device prefix revoke accepts.
+const minDevicePrefix = shownDevice
+
+// Revoke without a selector deletes all invitations of person (open and
+// redeemed; malformed ones too, matched by spec.person) and then the
+// person's ClusterRoleBinding if it carries the CLI label. If an entry
+// cannot be deleted, it stops: the binding stays and the error names what
+// is left, so a rerun completes. With a selector it deletes only that one
+// invitation and keeps the binding; no match, an ambiguous or too short
+// prefix, or an invitation of another person is an error and deletes
+// nothing.
+func (c Invites) Revoke(ctx context.Context, person string, sel RevokeSelector) (RevokeResult, error) {
 	if !invite.ValidPerson(person) {
 		return RevokeResult{}, fmt.Errorf("invalid person %q", person)
+	}
+	if sel.Device != "" && sel.ID != "" {
+		return RevokeResult{}, errors.New("give either --device or --id, not both")
 	}
 	l, err := c.res().List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -406,28 +502,51 @@ func (c Invites) Revoke(ctx context.Context, person, device string) (RevokeResul
 			mine = append(mine, u)
 		}
 	}
+	sort.Slice(mine, func(i, j int) bool { return mine[i].GetName() < mine[j].GetName() })
 	var res RevokeResult
-	if device != "" {
-		u, err := pickDevice(mine, person, device)
+	single := sel.Device != "" || sel.ID != ""
+	if single {
+		var u unstructured.Unstructured
+		if sel.ID != "" {
+			u, err = pickID(mine, person, sel.ID)
+		} else {
+			u, err = pickDevice(mine, person, sel.Device)
+		}
 		if err != nil {
 			return RevokeResult{}, err
 		}
 		mine = []unstructured.Unstructured{u}
 		res.Device, _, _ = unstructured.NestedString(u.Object, "status", "deviceID")
 	}
-	for _, u := range mine {
+	for i, u := range mine {
 		if err := c.res().Delete(ctx, u.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return res, kubeErr("delete invitation "+u.GetName(), err)
+			var left []string
+			for _, v := range mine[i:] {
+				left = append(left, v.GetName())
+			}
+			msg := fmt.Sprintf("not yet deleted: %s", strings.Join(left, ", "))
+			if !single {
+				msg += fmt.Sprintf("; ClusterRoleBinding %s kept; run the command again", BindingName(person))
+			}
+			return res, fmt.Errorf("%w; %s", kubeErr("delete invitation "+u.GetName(), err), msg)
 		}
 		res.Deleted = append(res.Deleted, u.GetName())
 	}
-	sort.Strings(res.Deleted)
-	if device != "" {
+	if single {
 		res.Binding = BindingKept
 		return res, nil
 	}
 	res.Binding, err = c.revokeBinding(ctx, person)
 	return res, err
+}
+
+func pickID(items []unstructured.Unstructured, person, id string) (unstructured.Unstructured, error) {
+	for _, u := range items {
+		if u.GetName() == id {
+			return u, nil
+		}
+	}
+	return unstructured.Unstructured{}, fmt.Errorf("no invitation %q of %s (see kubepulse invite list); nothing deleted", id, person)
 }
 
 func pickDevice(items []unstructured.Unstructured, person, device string) (unstructured.Unstructured, error) {
@@ -444,14 +563,21 @@ func pickDevice(items []unstructured.Unstructured, person, device string) (unstr
 			prefixed = append(prefixed, u)
 		}
 	}
+	if len(device) < minDevicePrefix {
+		return unstructured.Unstructured{}, fmt.Errorf("device %q: give the whole device id or at least %d characters; nothing deleted", device, minDevicePrefix)
+	}
 	switch len(prefixed) {
 	case 1:
 		return prefixed[0], nil
 	case 0:
 		return unstructured.Unstructured{}, fmt.Errorf("no device %q of %s (see kubepulse invite list); nothing deleted", device, person)
 	default:
-		return unstructured.Unstructured{}, fmt.Errorf("device %q is ambiguous: %d devices of %s start with it; give more characters; nothing deleted",
-			device, len(prefixed), person)
+		var ids []string
+		for _, u := range prefixed {
+			ids = append(ids, u.GetName())
+		}
+		return unstructured.Unstructured{}, fmt.Errorf("device %q is ambiguous: invitations %s of %s match; give more characters or --id <invitation>; nothing deleted",
+			device, strings.Join(ids, ", "), person)
 	}
 }
 

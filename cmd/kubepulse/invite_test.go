@@ -12,12 +12,14 @@ import (
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/kubemobadmin/kube-pulse/internal/setuplink"
 )
@@ -34,11 +36,21 @@ type fakeCluster struct {
 }
 
 func newFakeCluster() *fakeCluster {
-	return &fakeCluster{
+	f := &fakeCluster{
 		dyn: dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 			map[schema.GroupVersionResource]string{invGVR: "InvitationList", revGVR: "RevocationList"}),
 		kube: fake.NewSimpleClientset(&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "kube-pulse-viewer"}}),
 	}
+	// Like the API server (its clock = cmdNow): creationTimestamp on create.
+	f.dyn.PrependReactor("create", "invitations", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		obj := a.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured).DeepCopy()
+		obj.SetCreationTimestamp(metav1.NewTime(cmdNow()))
+		if err := f.dyn.Tracker().Create(invGVR, obj, a.GetNamespace()); err != nil {
+			return true, nil, err
+		}
+		return true, obj, nil
+	})
+	return f
 }
 
 func (f *fakeCluster) connect(kubeconfig, kubeContext string) (dynamic.Interface, kubernetes.Interface, error) {
@@ -140,5 +152,95 @@ func TestInviteBadLinkInputCreatesNothing(t *testing.T) {
 		if n := len(f.dyn.Actions()) + len(f.kube.Actions()); n != 0 {
 			t.Errorf("%s: %d cluster actions, want none", name, n)
 		}
+	}
+}
+
+// Verhalten: Geht die Uhr der CLI 2 Stunden nach, druckt invite den
+// gespeicherten Ablauf (nach Serverzeit), nie einen schon vergangenen.
+func TestInvitePrintsStoredExpiry(t *testing.T) {
+	ca, _ := writeCA(t, true)
+	f := newFakeCluster()
+	var out bytes.Buffer
+	behind := func() time.Time { return cmdNow().Add(-2 * time.Hour) }
+	if err := runInvite(context.Background(), inviteArgs(ca), &out, new(bytes.Buffer), f.connect, behind); err != nil {
+		t.Fatal(err)
+	}
+	want := cmdNow().Add(15 * time.Minute).Local().Format("2006-01-02 15:04")
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("output must name the stored expiry %s:\n%s", want, out.String())
+	}
+}
+
+// Verhalten: Flags, die zu einem Unterbefehl nicht passen, werden abgelehnt,
+// bevor der Cluster gefragt wird.
+func TestInviteRejectsForeignFlags(t *testing.T) {
+	ca, _ := writeCA(t, true)
+	for name, args := range map[string][]string{
+		"list --device":   {"list", "--device", "01234567"},
+		"list --valid":    {"list", "--valid", "1h"},
+		"revoke --valid":  {"revoke", "anna", "--valid", "1h"},
+		"revoke --qr":     {"revoke", "anna", "--qr"},
+		"create --device": inviteArgs(ca, "--device", "01234567"),
+		"create --id":     inviteArgs(ca, "--id", "inv-aaaaaaaaaa"),
+	} {
+		f := newFakeCluster()
+		err := runInvite(context.Background(), args, new(bytes.Buffer), new(bytes.Buffer), f.connect, cmdNow)
+		if err == nil || !strings.Contains(err.Error(), "does not apply") {
+			t.Errorf("%s: expected an error that the flag does not apply, got %v", name, err)
+		}
+		if n := len(f.dyn.Actions()) + len(f.kube.Actions()); n != 0 {
+			t.Errorf("%s: %d cluster actions, want none", name, n)
+		}
+	}
+}
+
+// Verhalten: -h/--help zeigt die Hilfe (mit allen nötigen Rechten, auch
+// bind auf kube-pulse-viewer) und endet ohne Fehler; device -h sagt klar,
+// dass nur ein Zertifikat gesperrt wird, nicht Gerät oder Person.
+func TestHelpExitsZero(t *testing.T) {
+	for _, c := range []struct {
+		run  func([]string, *bytes.Buffer) error
+		args []string
+		want []string
+	}{
+		{func(a []string, b *bytes.Buffer) error { return runInvite(context.Background(), a, b, b, nil, cmdNow) },
+			[]string{"-h"}, []string{"bind", "kube-pulse-viewer", "create, list, delete"}},
+		{func(a []string, b *bytes.Buffer) error { return runInvite(context.Background(), a, b, b, nil, cmdNow) },
+			[]string{"list", "--help"}, []string{"usage"}},
+		{func(a []string, b *bytes.Buffer) error { return runDevice(context.Background(), a, b, b, nil, cmdNow) },
+			[]string{"revoke", "-h"}, []string{"not the device or the person", "identity provider", "invite revoke"}},
+	} {
+		var b bytes.Buffer
+		if err := c.run(c.args, &b); err != nil {
+			t.Errorf("%v: help must not be an error, got %v", c.args, err)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(b.String(), w) {
+				t.Errorf("%v: help misses %q", c.args, w)
+			}
+		}
+	}
+}
+
+// Verhalten: revoke --id <Einladung> wählt den Eintrag über seinen
+// Objektnamen.
+func TestInviteRevokeByIDFlag(t *testing.T) {
+	f := newFakeCluster()
+	for _, o := range []*unstructured.Unstructured{
+		{Object: map[string]any{"apiVersion": "kubepulse.io/v1alpha1", "kind": "Invitation",
+			"metadata": map[string]any{"name": "inv-aaaaaaaaaa", "namespace": "kube-pulse"},
+			"spec":     map[string]any{"person": "anna", "codeHash": strings.Repeat("ab", 32), "expiresAt": "2026-12-12T09:00:00Z"},
+			"status":   map[string]any{"deviceID": "0123456789abcdef0123456789abcdef", "redeemedAt": "2026-12-12T08:50:00Z"}}},
+	} {
+		if err := f.dyn.Tracker().Add(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	if err := runInvite(context.Background(), []string{"revoke", "anna", "--id", "inv-aaaaaaaaaa"}, &out, new(bytes.Buffer), f.connect, cmdNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.dyn.Resource(invGVR).Namespace("kube-pulse").Get(context.Background(), "inv-aaaaaaaaaa", metav1.GetOptions{}); err == nil {
+		t.Fatal("the invitation must be deleted")
 	}
 }

@@ -102,3 +102,17 @@ func TestDeviceRevokeRejectsTooLongValidity(t *testing.T) {
 		}
 	}
 }
+
+// Verhalten: Die Ausgabe sagt, dass nur dieses Zertifikat gesperrt ist: ein
+// OIDC-Nutzer kann sich mit gültiger Anmeldung neu anmelden.
+func TestDeviceRevokeOutputSaysCertificateOnly(t *testing.T) {
+	out, err := deviceRevoke(newFakeCluster(), "abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"nur dieses Zertifikat", "Identity Provider", "invite revoke"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output misses %q:\n%s", want, out)
+		}
+	}
+}
