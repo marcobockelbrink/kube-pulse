@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -113,7 +114,7 @@ fun SettingsScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(r.name, color = Kp.colors.text)
-                        Text(r.record.config.issuer.host ?: r.record.config.issuer.toString(), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+                        Text(accessText(LocalResources.current, r), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
                     }
                     // Kurzfassung der Push-Schalter („Rot · Gelb“, „aus“), wenn der Cluster Push kann.
                     if (pushStates[r.id] == PushState.Ready) {

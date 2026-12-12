@@ -15,43 +15,96 @@ import java.util.UUID
 class SetupLinkException(val keyword: String, val detail: String) :
     Exception("setuplink: $keyword: $detail")
 
+/**
+ * Wie die App beim Agenten zugreift (wie iOS `ClusterAccess`).
+ *
+ * - [Oidc]: Anmeldung beim Aussteller [Oidc.issuer] mit [Oidc.clientId]; Tokens je Aussteller.
+ * - [Invite]: per Einladung; mTLS mit dem eigenen Gerätezertifikat, nie ein Token, nie eine Anmeldung.
+ */
+sealed interface Access {
+    data class Oidc(val issuer: URI, val clientId: String) : Access
+
+    /**
+     * [person] stammt aus der Antwort des Agenten (der Link-Wert `as` ist nur Anzeige vor dem Einlösen);
+     * [deviceId] sind 32 Hex-Zeichen (vor dem Einlösen leer). Nie vollständig anzeigen oder protokollieren.
+     */
+    data class Invite(val person: String, val deviceId: String) : Access {
+        override fun toString(): String = "Invite(person=$person, deviceId=<redacted>)"
+    }
+}
+
 /** Ein eingerichteter Cluster, wie ihn der Einrichtungs-Link beschreibt. */
 data class ClusterConfig(
     val id: UUID,
     val name: String,
     val addr: String,
     val enrollAddr: String,
-    val issuer: URI,
-    val clientId: String,
+    val access: Access,
     val serverCaDer: ByteArray,
 ) {
+    /** OIDC-Cluster (v1/v2-Link), wie bisher. */
+    constructor(
+        id: UUID,
+        name: String,
+        addr: String,
+        enrollAddr: String,
+        issuer: URI,
+        clientId: String,
+        serverCaDer: ByteArray,
+    ) : this(id, name, addr, enrollAddr, Access.Oidc(issuer, clientId), serverCaDer)
+
+    /** OIDC-Zugang oder `null` (Einladung). */
+    val oidc: Access.Oidc? get() = access as? Access.Oidc
+
+    /** Einladungs-Zugang oder `null` (OIDC). */
+    val invite: Access.Invite? get() = access as? Access.Invite
+
+    val isInvite: Boolean get() = access is Access.Invite
+
+    /**
+     * Aussteller eines OIDC-Clusters. Ein eingeladener Cluster hat keinen: dann [IllegalStateException]
+     * (nie still mit einem Ersatzwert weiter zum Anmeldedienst). Aufrufer, die beide Arten sehen, nehmen [oidc].
+     */
+    val issuer: URI get() = oidc?.issuer ?: throw IllegalStateException("invited cluster has no issuer")
+
+    /** Client-ID eines OIDC-Clusters; wie [issuer]. */
+    val clientId: String get() = oidc?.clientId ?: throw IllegalStateException("invited cluster has no client id")
+
     override fun equals(other: Any?): Boolean =
         other is ClusterConfig && id == other.id && name == other.name && addr == other.addr &&
-            enrollAddr == other.enrollAddr && issuer == other.issuer && clientId == other.clientId &&
-            serverCaDer.contentEquals(other.serverCaDer)
+            enrollAddr == other.enrollAddr && access == other.access && serverCaDer.contentEquals(other.serverCaDer)
 
     override fun hashCode(): Int {
         var h = id.hashCode()
         h = 31 * h + name.hashCode()
         h = 31 * h + addr.hashCode()
         h = 31 * h + enrollAddr.hashCode()
-        h = 31 * h + issuer.hashCode()
-        h = 31 * h + clientId.hashCode()
+        h = 31 * h + access.hashCode()
         return 31 * h + serverCaDer.contentHashCode()
     }
+
+    override fun toString(): String = "ClusterConfig(id=$id, name=$name, addr=$addr, enroll=$enrollAddr, access=$access)"
 }
 
 /**
- * Ergebnis von [SetupLink.parse]: die Konfiguration und der SHA-256 der Server-CA. Bei v2 ist
- * `config.serverCaDer` noch leer; die App holt die CA bei der Einrichtung vom Agenten und prüft
- * sie gegen [caSha256].
+ * Ergebnis von [SetupLink.parse]: Name, Adressen und SHA-256 der Server-CA; bei v1/v2 die Konfiguration
+ * [config] (bei v2 ist `config.serverCaDer` noch leer, die App holt die CA bei der Einrichtung und prüft sie
+ * gegen [caSha256]); bei v3 nur die Einladung [invite] und **keine** Konfiguration (kein Aussteller).
  */
-class ParsedSetupLink(val config: ClusterConfig, val caSha256: ByteArray, val invite: Invite? = null)
+class ParsedSetupLink(
+    val name: String,
+    val addr: String,
+    val enrollAddr: String,
+    val config: ClusterConfig?,
+    val caSha256: ByteArray,
+    val invite: Invite? = null,
+) {
+    override fun toString(): String = "ParsedSetupLink(name=$name, addr=$addr, invite=$invite)"
+}
 
 /**
  * Einladung aus einem v3-Link: [person] nur zur Anzeige, [id] der Name des Einladungs-Objekts,
- * [code] die 32 geheimen Bytes. Bei v3 ist `config` nur ein Platzhalter (Aussteller
- * `https://invitation.invalid`, leere Client-ID): nie eine OIDC-Anmeldung damit starten.
+ * [code] die 32 geheimen Bytes (nie anzeigen oder protokollieren).
  */
 class Invite(val person: String, val id: String, val code: ByteArray) {
     override fun equals(other: Any?): Boolean =
@@ -157,12 +210,14 @@ object SetupLink {
         if (build(name, addr, enroll, issuer, client, der, caf, invite) != link) {
             throw fail("param", "link is not canonical")
         }
+        // v3: keine Konfiguration (kein Aussteller, auch kein Platzhalter); die App baut die vorläufige selbst.
+        if (invite != null) return ParsedSetupLink(name, addr, enroll, null, caf, invite)
         val issuerUri = try {
-            URI(if (invite != null) "https://invitation.invalid" else issuer)
+            URI(issuer)
         } catch (e: java.net.URISyntaxException) {
             throw fail("issuer", "not valid https URL")
         }
-        return ParsedSetupLink(ClusterConfig(id, name, addr, enroll, issuerUri, client, der), caf, invite)
+        return ParsedSetupLink(name, addr, enroll, ClusterConfig(id, name, addr, enroll, issuerUri, client, der), caf, null)
     }
 
     private fun parseInvite(vals: Map<String, String>): Invite {

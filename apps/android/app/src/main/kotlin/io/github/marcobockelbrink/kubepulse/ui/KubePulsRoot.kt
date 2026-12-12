@@ -345,6 +345,8 @@ private fun Screen(
                     onBack = pop,
                     onRenew = { model.signIn(row.id) },
                     onRemove = { model.remove(row.id) },
+                    needsNewInvitation = model.needsNewInvitation(row.id),
+                    onScanNewInvitation = onAdd,
                     refreshing = refreshing,
                     onRefresh = { onRefresh(listOf(row.id)) },
                 )

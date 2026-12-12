@@ -29,9 +29,9 @@ fun interface FcmTokens {
     suspend fun current(): String?
 }
 
-/** `GetPushConfig` beim Agenten (mTLS-Identität und Access-Token des Clusters). */
+/** `GetPushConfig` beim Agenten (mTLS-Identität und Access-Token des Clusters; eingeladen: `null`, kein Token). */
 fun interface PushConfigSource {
-    suspend fun fetch(config: ClusterConfig, identity: ClientIdentity, accessToken: String): PushAvailability
+    suspend fun fetch(config: ClusterConfig, identity: ClientIdentity, accessToken: String?): PushAvailability
 }
 
 /** Darf die App Benachrichtigungen zeigen, und darf sie (noch) fragen? */

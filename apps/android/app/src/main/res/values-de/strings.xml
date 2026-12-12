@@ -19,12 +19,14 @@
     <string name="state_unknown">Zustand unbekannt</string>
     <string name="state_update_required">App-Update nötig</string>
     <string name="state_agent_too_old">Agent zu alt</string>
+    <string name="state_access_revoked">Zugang entzogen – neue Einladung nötig</string>
 
     <string name="note_no_connection">Der Agent ist gerade nicht erreichbar. Die App versucht es weiter, solange sie offen ist.</string>
     <string name="note_not_authorized">Der Agent lehnt dein Konto ab (RBAC). Bitte deinen Admin um Lesezugriff.</string>
     <string name="note_stale">Kein frischer Puls – die Zahlen sind veraltet.</string>
     <string name="note_update_required">Der Agent dieses Clusters braucht eine neuere Version von Kube Puls. Aktualisiere die App, um den Cluster wieder zu sehen.</string>
     <string name="note_agent_too_old">Der Agent dieses Clusters ist zu alt für diese App. Bitte deinen Admin, den kube-pulse-Agenten zu aktualisieren.</string>
+    <string name="note_access_revoked">Dein Zugang zu diesem Cluster wurde entzogen. Für einen neuen Zugang brauchst du eine neue Einladung von deinem Admin.</string>
     <string name="update_open_store">Im Play Store öffnen</string>
     <string name="update_banner">Ein Cluster braucht eine neuere Version der App.</string>
 
@@ -260,4 +262,39 @@
     <string name="problem_push_too_many_devices">Für diesen Cluster sind schon zu viele Geräte für Benachrichtigungen angemeldet.</string>
     <string name="problem_ca_mismatch">Die Server-CA passt nicht zum Link.</string>
     <string name="problem_ca_not_sent">Der Agent schickt seine CA nicht mit. Bitte einen Link mit eingebetteter CA verwenden oder den Agent aktualisieren.</string>
+
+    <!-- Einladung -->
+    <string name="invite_access_as">Zugang als %1$s (Einladung)</string>
+    <string name="problem_invite_invalid">Diese Einladung gilt nicht: Sie ist unbekannt, abgelaufen oder wurde schon benutzt.</string>
+    <string name="problem_invite_used">Diese Einladung gilt nicht mehr. Sie wurde wahrscheinlich beim abgebrochenen Versuch eben schon verbraucht. Bitte deinen Admin um eine neue Einladung.</string>
+    <string name="problem_invite_no_access">Die Einladung ist in Ordnung, aber dein Zugang ist noch nicht freigegeben. Bitte deinen Admin, ihn freizugeben, und versuche es dann mit demselben Link noch einmal.</string>
+    <string name="problem_invite_unreachable">Der Agent ist gerade nicht erreichbar oder kann die Einladung nicht prüfen. Versuche es gleich noch einmal.</string>
+    <string name="problem_invite_agent_too_old">Dieser Agent kann keine Einladungen einlösen (zu alt oder Einladungen ausgeschaltet). Bitte deinen Admin um Hilfe.</string>
+    <string name="problem_invite_rate_limited">Zu viele Versuche. Warte ein paar Minuten und versuche es dann erneut.</string>
+    <string name="state_invite_expired">Zertifikat abgelaufen – neue Einladung nötig</string>
+    <string name="note_invite_expired">Das Gerätezertifikat ist abgelaufen oder sein Schlüssel ist auf diesem Gerät nicht mehr vorhanden (z. B. weil die App zu lange nicht geöffnet war). Für einen neuen Zugang brauchst du eine neue Einladung.</string>
+    <string name="detail_access">Zugang</string>
+    <string name="detail_scan_new_invitation">Neue Einladung scannen</string>
+    <string name="cluster_via_invite">Per Einladung als %1$s</string>
+    <string name="cluster_access">Zugang</string>
+    <string name="cluster_device_id">Geräte-Kennung</string>
+    <string name="cluster_certificate_expiry">Zertifikat gültig bis</string>
+    <string name="cluster_serial">Seriennummer des Zertifikats</string>
+    <string name="cluster_serial_footer">Damit kann dein Admin genau dieses Gerät sperren (kubepulse device revoke).</string>
+    <string name="add_invite_continue">Einladung einlösen</string>
+    <string name="add_invite_continue_hint">Prüft den Server und löst die Einladung ein. Es öffnet sich kein Anmeldefenster.</string>
+    <string name="add_invite_person">Eingeladene Person</string>
+    <string name="add_invite_step1_title">Server prüfen</string>
+    <string name="add_invite_step1_detail">Die App vergleicht das Zertifikat des Servers mit dem Fingerabdruck aus dem Link.</string>
+    <string name="add_invite_step2_title">Einladung einlösen</string>
+    <string name="add_invite_step2_detail">Das Gerät erhält ein eigenes Zertifikat. Ohne Anmeldung; die Einladung gilt nur einmal.</string>
+    <string name="progress_invite_title">Cluster wird per Einladung hinzugefügt</string>
+    <string name="progress_server_checked">Server geprüft</string>
+    <string name="progress_redeeming">Einladung wird eingelöst …</string>
+    <string name="progress_redeemed">Einladung eingelöst</string>
+    <string name="progress_redeem">Einladung einlösen</string>
+    <string name="invite_replaces">Ersetzt den Cluster „%1$s“ (Zugang entzogen oder abgelaufen).</string>
+    <string name="invite_replace_ca_changed">Achtung: Der Server weist sich mit einer anderen Zertifizierungsstelle aus als bisher bei diesem Cluster. Ersetze ihn nur, wenn dein Admin das angekündigt hat.</string>
+    <string name="invite_replace_confirm">„%1$s“ ersetzen</string>
+    <string name="invite_person_differs">Eingelöst als %1$s – so ist die Einladung beim Agenten eingetragen.</string>
 </resources>

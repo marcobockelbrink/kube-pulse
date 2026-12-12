@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.store
 
+import io.github.marcobockelbrink.kubepulse.core.Access
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
@@ -29,6 +30,7 @@ import java.util.UUID
  *
  * @property signedInAs Name aus dem ID-Token (ungeprüft, nur Anzeige); nie protokollieren.
  * @property push Push-Schalter; `null` = nie eingestellt (ältere Einträge) = aus.
+ * @property renewAttemptAt nur Einladung: letzter Verlängerungsversuch (lokale Uhr; höchstens einer am Tag).
  */
 data class ClusterRecord(
     val config: ClusterConfig,
@@ -36,22 +38,48 @@ data class ClusterRecord(
     val deviceNotAfter: Instant,
     val signedInAs: String?,
     val push: PushSwitches?,
+    val renewAttemptAt: Instant? = null,
 ) {
     val id: UUID get() = config.id
 
-    /** Ab Tag 20 der Kettenlaufzeit um eine neue Anmeldung bitten (wie iOS). */
-    fun needsRenewal(now: Instant): Boolean = !now.isBefore(enrolledAt.plus(RENEWAL_AFTER))
+    /** Nur OIDC: ab Tag 20 der Kettenlaufzeit um eine neue Anmeldung bitten (wie iOS). Eingeladene Geräte verlängern selbst. */
+    fun needsRenewal(now: Instant): Boolean = !config.isInvite && !now.isBefore(enrolledAt.plus(RENEWAL_AFTER))
+
+    /**
+     * Einladung: Verlängern ist fällig, wenn weniger als 20 Tage übrig sind und der letzte Versuch mindestens einen
+     * Tag zurückliegt (Betrag: auch bei zurückgestellter Uhr), wie iOS `inviteRenewalDue`.
+     */
+    fun inviteRenewalDue(now: Instant): Boolean {
+        if (!config.isInvite || !Duration.between(now, deviceNotAfter).minus(INVITE_RENEW_BEFORE).isNegative) return false
+        val last = renewAttemptAt ?: return true
+        return Duration.between(last, now).abs() >= INVITE_RENEW_EVERY
+    }
 
     override fun toString(): String = "ClusterRecord(id=$id)"
 
     companion object {
         val RENEWAL_AFTER: Duration = Duration.ofDays(20)
+
+        /** Verlängern, sobald weniger als 20 Tage übrig sind … */
+        val INVITE_RENEW_BEFORE: Duration = Duration.ofDays(20)
+
+        /** … höchstens einmal am Tag (der Agent erlaubt eine Verlängerung je 10 Minuten). */
+        val INVITE_RENEW_EVERY: Duration = Duration.ofDays(1)
     }
 }
 
-/** Gerätekette eines Clusters (`[leaf, enrollment CA]`, DER) und ihr Ablauf. */
-class StoredChain(chainDer: List<ByteArray>, val notAfter: Instant) {
+/**
+ * Gerätekette eines Clusters (`[leaf, enrollment CA]`, DER) und ihr Ablauf.
+ *
+ * @property keyAlias nur Einladung: Keystore-Alias des Schlüssels zu diesem Zertifikat (der Datensatz nennt ihn,
+ *   weil der Keystore nicht umbenennen kann; siehe `InviteIdentities`).
+ * @property receivedAt nur ausstehende Verlängerung: wann das neue Zertifikat ankam (Gnadenfrist).
+ */
+class StoredChain(chainDer: List<ByteArray>, val notAfter: Instant, val keyAlias: String? = null, val receivedAt: Instant? = null) {
     val chainDer: List<ByteArray> = chainDer.map { it.copyOf() }
+
+    fun sameCertificates(other: StoredChain): Boolean =
+        chainDer.size == other.chainDer.size && chainDer.indices.all { chainDer[it].contentEquals(other.chainDer[it]) }
 
     override fun toString(): String = "StoredChain(notAfter=$notAfter)"
 }
@@ -78,7 +106,8 @@ class StoreUnavailable(cause: Throwable? = null) : IOException("store unavailabl
 
 /**
  * Die eine verschlüsselte Ablage der App ([SecureFile] im No-Backup-Verzeichnis): Cluster-Liste,
- * Ketten, Tokens je Issuer, Zustimmungen zu ungebundenen Tokens und Push-Schlüssel.
+ * Ketten (bei Einladungen auch die ausstehende Kette einer Verlängerung), Tokens je Issuer, Zustimmungen zu
+ * ungebundenen Tokens und Push-Schlüssel.
  *
  * - [open] liest die Datei. Fehlt sie **nachweislich** ([SecureFile.presence]) und ist das Gerät entsperrt
  *   ([userUnlocked]), ist die App neu installiert: zuerst [wipeKeys] (alte Keystore-Einträge), dann eine
@@ -153,16 +182,52 @@ class ClusterRepository(
 
     fun chain(id: UUID): StoredChain? = data?.chains?.get(id)
 
+    /** Nur Einladung: ausstehende Kette einer Verlängerung (noch nicht beim Agenten benutzt). */
+    fun pendingChain(id: UUID): StoredChain? = data?.pendingChains?.get(id)
+
+    /** Ausstehende Kette speichern (nur für einen gespeicherten Cluster mit aktueller Kette). */
+    fun setPendingChain(id: UUID, chain: StoredChain) = mutate { d ->
+        check(d.records.any { it.id == id } && id in d.chains) { "no current chain" }
+        d.copy(pendingChains = d.pendingChains + (id to chain))
+    }
+
+    fun dropPendingChain(id: UUID) = mutate { d -> if (id in d.pendingChains) d.copy(pendingChains = d.pendingChains - id) else d }
+
+    /**
+     * Macht die ausstehende Kette zur aktuellen: **ein** Schreibvorgang (aktuelle Kette samt Alias ersetzt,
+     * ausstehende entfernt). Liefert die nun aktuelle Kette.
+     */
+    fun promotePending(id: UUID): StoredChain {
+        var promoted: StoredChain? = null
+        mutate { d ->
+            val p = d.pendingChains[id] ?: throw IllegalStateException("no pending chain")
+            check(d.records.any { it.id == id }) { "no cluster" }
+            val current = StoredChain(p.chainDer, p.notAfter, p.keyAlias, null)
+            promoted = current
+            d.copy(chains = d.chains + (id to current), pendingChains = d.pendingChains - id)
+        }
+        return promoted!!
+    }
+
+    /** Nur den Datensatz ersetzen (Ablauf, Versuchszeit); ohne gespeicherten Cluster geschieht nichts. */
+    fun updateRecord(record: ClusterRecord) = mutate { d ->
+        if (d.records.none { it.id == record.id }) d else d.copy(records = d.records.map { if (it.id == record.id) record else it })
+    }
+
     fun pushConfig(id: UUID): PushClusterConfig? = data?.push?.get(id)
 
-    /** Neuer oder erneuerter Cluster samt Kette (ersetzt einen Eintrag mit derselben ID). */
-    fun putCluster(record: ClusterRecord, chain: StoredChain) = mutate { d ->
-        val records = if (d.records.any { it.id == record.id }) {
-            d.records.map { if (it.id == record.id) record else it }
+    /**
+     * Neuer oder erneuerter Cluster samt Kette (ersetzt einen Eintrag mit derselben ID). [replacing]: im selben
+     * Schreibvorgang einen anderen Cluster entfernen (wie [removeCluster], z. B. eine entzogene Einladung).
+     */
+    fun putCluster(record: ClusterRecord, chain: StoredChain, replacing: UUID? = null, now: Instant = Instant.now()) = mutate { d ->
+        val base = if (replacing != null && replacing != record.id) removed(d, replacing, now) else d
+        val records = if (base.records.any { it.id == record.id }) {
+            base.records.map { if (it.id == record.id) record else it }
         } else {
-            d.records + record
+            base.records + record
         }
-        d.copy(records = records, chains = d.chains + (record.id to chain))
+        base.copy(records = records, chains = base.chains + (record.id to chain), pendingChains = base.pendingChains - record.id)
     }
 
     /** Nur die Schalter (Demo-freie Ablage ohne Push-Dienst); siehe [applyPush]. */
@@ -252,12 +317,15 @@ class ClusterRepository(
      * Hat der Cluster einen Push-Zugang, wird die Abmeldung im selben Schreibvorgang vorgemerkt – auch ohne
      * bestätigte Anmeldung (verlorene Antwort); geht offline, nachgeholt von `PushRegistrar.sync`.
      */
-    fun removeCluster(id: UUID, now: Instant = Instant.now()) = mutate { d ->
+    fun removeCluster(id: UUID, now: Instant = Instant.now()) = mutate { d -> removed(d, id, now) }
+
+    private fun removed(d: StoreData, id: UUID, now: Instant): StoreData {
         val cfg = d.push[id]
         val queue = cfg != null
-        d.copy(
+        return d.copy(
             records = d.records.filterNot { it.id == id },
             chains = d.chains - id,
+            pendingChains = d.pendingChains - id,
             push = d.push - id,
             synced = d.synced - id,
             wanted = d.wanted - id,
@@ -307,6 +375,8 @@ internal data class StoreData(
     val pushDefaults: PushSwitches? = null,
     /** Beim Hinzufügen bestätigte, noch nicht gesetzte Push-Schalter (siehe [ClusterRepository.wantedPush]). */
     val wanted: Map<UUID, PushSwitches> = emptyMap(),
+    /** Nur Einladung: ausstehende Ketten einer Verlängerung. */
+    val pendingChains: Map<UUID, StoredChain> = emptyMap(),
 ) {
     companion object {
         val EMPTY = StoreData(emptyList(), emptyMap(), emptyMap(), emptySet(), emptyMap())
@@ -320,6 +390,7 @@ internal data class StoreData(
  */
 internal object StoreCodec {
     private const val VERSION = 1L
+    private const val ACCESS_INVITE = "invite"
     private val DEVICE = Regex("[0-9a-f]{32}")
     private val b64 = Base64.getEncoder()
     private val b64d = Base64.getDecoder()
@@ -329,14 +400,8 @@ internal object StoreCodec {
     fun encode(d: StoreData): ByteArray = buildJsonObject {
         put("v", VERSION)
         put("clusters", buildJsonArray { d.records.forEach { add(record(it)) } })
-        put("chains", buildJsonObject {
-            d.chains.forEach { (id, c) ->
-                put(id.toString(), buildJsonObject {
-                    put("der", buildJsonArray { c.chainDer.forEach { add(JsonPrimitive(b64.encodeToString(it))) } })
-                    put("not_after_ms", c.notAfter.toEpochMilli())
-                })
-            }
-        })
+        put("chains", buildJsonObject { d.chains.forEach { (id, c) -> put(id.toString(), chain(c)) } })
+        if (d.pendingChains.isNotEmpty()) put("pending_chains", buildJsonObject { d.pendingChains.forEach { (id, c) -> put(id.toString(), chain(c)) } })
         put("tokens", buildJsonObject { d.tokens.forEach { (issuer, t) -> put(issuer, Json.parseToJsonElement(t.toJson())) } })
         put("unbound", buildJsonArray { d.unbound.sorted().forEach { add(JsonPrimitive(it)) } })
         put("push", buildJsonObject {
@@ -357,6 +422,13 @@ internal object StoreCodec {
         d.pushDefaults?.let { put("push_defaults", switches(it)) }
         if (d.wanted.isNotEmpty()) put("push_wanted", buildJsonObject { d.wanted.forEach { (id, w) -> put(id.toString(), switches(w)) } })
     }.toString().toByteArray(Charsets.UTF_8)
+
+    private fun chain(c: StoredChain): JsonObject = buildJsonObject {
+        put("der", buildJsonArray { c.chainDer.forEach { add(JsonPrimitive(b64.encodeToString(it))) } })
+        put("not_after_ms", c.notAfter.toEpochMilli())
+        c.keyAlias?.let { put("key_alias", it) }
+        c.receivedAt?.let { put("received_at_ms", it.toEpochMilli()) }
+    }
 
     private fun pushConfig(p: PushClusterConfig): JsonObject = buildJsonObject {
         put("relay_url", p.relayUrl)
@@ -393,18 +465,33 @@ internal object StoreCodec {
         val wanted = root.obj("push_wanted").entries.associate { (k, v) ->
             uuid(k) to switches(v as? JsonObject ?: throw Invalid("push_wanted"))
         }
-        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub, defaults, wanted)
+        val pendingChains = root.obj("pending_chains").entries.associate { (k, v) -> uuid(k) to chain(v) }
+        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub, defaults, wanted, pendingChains)
     }
 
+    /**
+     * OIDC wie bisher (`issuer`, `client`, kein `access`: ältere Builds lesen den Eintrag weiter); Einladung mit
+     * `access: "invite"`, `invite_person`, `invite_device` und ohne Aussteller.
+     */
     fun record(r: ClusterRecord): JsonObject = buildJsonObject {
         val c = r.config
         put("id", c.id.toString())
         put("name", c.name)
         put("addr", c.addr)
         put("enroll", c.enrollAddr)
-        put("issuer", c.issuer.toString())
-        put("client", c.clientId)
+        when (val a = c.access) {
+            is Access.Oidc -> {
+                put("issuer", a.issuer.toString())
+                put("client", a.clientId)
+            }
+            is Access.Invite -> {
+                put("access", ACCESS_INVITE)
+                put("invite_person", a.person)
+                put("invite_device", a.deviceId)
+            }
+        }
         put("ca", b64.encodeToString(c.serverCaDer))
+        r.renewAttemptAt?.let { put("renew_attempt_ms", it.toEpochMilli()) }
         put("enrolled_at_ms", r.enrolledAt.toEpochMilli())
         put("device_not_after_ms", r.deviceNotAfter.toEpochMilli())
         r.signedInAs?.let { put("signed_in_as", it) }
@@ -422,18 +509,13 @@ internal object StoreCodec {
 
     fun record(e: JsonElement): ClusterRecord {
         val o = e as? JsonObject ?: throw Invalid("cluster")
-        val issuer = try {
-            URI(o.str("issuer"))
-        } catch (_: URISyntaxException) {
-            throw Invalid("issuer")
-        }
+        val access = access(o)
         val config = ClusterConfig(
             id = uuid(o.str("id")),
             name = o.str("name"),
             addr = o.str("addr"),
             enrollAddr = o.str("enroll"),
-            issuer = issuer,
-            clientId = o.str("client"),
+            access = access,
             serverCaDer = bytes(o.str("ca")),
         )
         val push = (o["push"] as? JsonObject)?.let { switches(it) }
@@ -443,7 +525,28 @@ internal object StoreCodec {
             deviceNotAfter = Instant.ofEpochMilli(o.long("device_not_after_ms")),
             signedInAs = o.optStr("signed_in_as"),
             push = push,
+            renewAttemptAt = o["renew_attempt_ms"]?.let { Instant.ofEpochMilli(o.long("renew_attempt_ms")) },
         )
+    }
+
+    /** Ohne `access` (alle Einträge vor den Einladungen) OIDC; eine unbekannte Art macht die Ablage unlesbar (nie still raten). */
+    private fun access(o: JsonObject): Access = when (val kind = o["access"]?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: throw Invalid("access") }) {
+        null -> {
+            val issuer = try {
+                URI(o.str("issuer"))
+            } catch (_: URISyntaxException) {
+                throw Invalid("issuer")
+            }
+            Access.Oidc(issuer, o.str("client"))
+        }
+        ACCESS_INVITE -> {
+            if ("issuer" in o || "client" in o) throw Invalid("access")
+            val person = o.str("invite_person")
+            val device = o.str("invite_device")
+            if (person.isEmpty() || !DEVICE.matches(device)) throw Invalid("invite")
+            Access.Invite(person, device)
+        }
+        else -> throw Invalid("access $kind")
     }
 
     private fun chain(e: JsonElement): StoredChain {
@@ -451,7 +554,8 @@ internal object StoreCodec {
         val der = (o["der"] as? JsonArray ?: throw Invalid("chain")).map {
             bytes((it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: throw Invalid("chain"))
         }
-        return StoredChain(der, Instant.ofEpochMilli(o.long("not_after_ms")))
+        val received = (o["received_at_ms"] as? JsonPrimitive)?.let { Instant.ofEpochMilli(o.long("received_at_ms")) }
+        return StoredChain(der, Instant.ofEpochMilli(o.long("not_after_ms")), o.optStr("key_alias"), received)
     }
 
     private fun pushConfig(e: JsonElement): PushClusterConfig {

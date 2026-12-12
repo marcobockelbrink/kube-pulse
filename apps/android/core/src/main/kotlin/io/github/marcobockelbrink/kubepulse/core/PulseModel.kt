@@ -51,4 +51,7 @@ sealed interface ClusterState {
 
     /** Der Agent liegt unter [Protocol.MIN_AGENT_LEVEL]: Admin muss ihn aktualisieren. */
     data object AgentTooOld : ClusterState
+
+    /** Nur Einladung: der Agent hat den Zugang dieses Geräts entzogen (`revoked`); nur eine neue Einladung hilft. */
+    data object AccessRevoked : ClusterState
 }

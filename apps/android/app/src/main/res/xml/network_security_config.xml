@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ausdrücklich: kein Klartext, nur die System-Anker (keine Nutzer-CAs) für alles mit dem Standard-Vertrauen
+  (Anmeldedienst, Push-Relay, Firebase). Die Verbindungen zum Agenten prüfen ihre Server-CA selbst (PinnedTls:
+  eigener TrustManager mit genau der CA aus dem Einrichtungs-Link); daran ändert diese Datei nichts.
+  Keine debug-overrides, keine Ausnahmen je Domain.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
