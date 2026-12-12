@@ -336,6 +336,20 @@ func (s *store) UpdateStatus(ctx context.Context, inv Invitation) (Invitation, e
 	return res, nil
 }
 
+// Parse reads one Invitation object the way the store does. A malformed
+// object returns an error that names only the field (see MalformedField),
+// never its value.
+func Parse(u *unstructured.Unstructured) (Invitation, error) { return parse(u) }
+
+// MalformedField is the field named by an error from Parse ("" if none).
+func MalformedField(err error) string {
+	var fe *fieldError
+	if errors.As(err, &fe) {
+		return fe.field
+	}
+	return ""
+}
+
 // fieldError names the field that failed to parse, never its value.
 type fieldError struct{ field string }
 

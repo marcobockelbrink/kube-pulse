@@ -36,12 +36,9 @@ func runSetupLink(args []string, out io.Writer) error {
 	if *serverCA == "" {
 		return errors.New("--server-ca is required")
 	}
-	ca, err := readCA(*serverCA)
+	ca, err := loadServerCA(*serverCA)
 	if err != nil {
 		return err
-	}
-	if !ca.BasicConstraintsValid || !ca.IsCA {
-		return fmt.Errorf("setuplink: ca: %s is not a CA (BasicConstraints CA:true)", *serverCA)
 	}
 	l := setuplink.Link{
 		Name: *name, Addr: *addr, EnrollAddr: *enrollAddr, Issuer: *issuer, ClientID: *clientID,
@@ -58,12 +55,30 @@ func runSetupLink(args []string, out io.Writer) error {
 	if !*showQR {
 		return nil
 	}
+	return printQR(out, link)
+}
+
+// printQR prints link as a QR code (shared by setup-link and invite).
+func printQR(out io.Writer, link string) error {
 	code, err := qr.Encode(link, qr.L)
 	if err != nil {
 		return fmt.Errorf("qr: %w", err)
 	}
 	fmt.Fprint(out, "\n", renderQR(code), "\n")
 	return nil
+}
+
+// loadServerCA reads the PEM CA of the agent's server certificate and checks
+// that it is a CA (shared by setup-link and invite).
+func loadServerCA(path string) (*x509.Certificate, error) {
+	ca, err := readCA(path)
+	if err != nil {
+		return nil, err
+	}
+	if !ca.BasicConstraintsValid || !ca.IsCA {
+		return nil, fmt.Errorf("setuplink: ca: %s is not a CA (BasicConstraints CA:true)", path)
+	}
+	return ca, nil
 }
 
 func readCA(path string) (*x509.Certificate, error) {
