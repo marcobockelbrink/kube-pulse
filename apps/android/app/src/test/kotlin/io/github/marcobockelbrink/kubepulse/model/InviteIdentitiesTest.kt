@@ -7,6 +7,7 @@ import io.github.marcobockelbrink.kubepulse.security.DeviceKeys
 import io.github.marcobockelbrink.kubepulse.security.leafMatchesKey
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -192,11 +193,12 @@ class InviteIdentitiesTest {
             }
         }
 
-        // Absturz nach dem Anlegen des neuen Schlüssels, vor dem Speichern der ausstehenden Kette.
+        // Absturz nach dem Anlegen des neuen Schlüssels, vor dem Speichern der ausstehenden Kette; dann Neustart.
         val r = rig()
         val leaf = r.works()
         r.env.keys.createInviteKey(b(r.id))
-        assertEquals(leaf, r.works())
+        val restarted = InviteIdentities(r.env.reopen(), r.env.keys, r.agent, r.env.clock)
+        assertEquals(leaf, restarted.identity(r.id).leaf)
         assertEquals("unbenannter Rest gelöscht", setOf(a(r.id)), r.env.keys.inviteAliases())
     }
 
@@ -256,5 +258,42 @@ class InviteIdentitiesTest {
         val r = rig()
         r.env.clockOffset = java.time.Duration.ofDays(31)
         assertFalse(r.ids.chainValid(r.id))
+    }
+
+    /** Entfernen während eines laufenden Verlängerns: kein Schlüssel bleibt, und das Entfernen meldet den laufenden Vorgang. */
+    @Test
+    fun removeDuringRenewalLeavesNoKey() = runTest {
+        val r = rig()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        r.agent.renewGate = gate
+        val renewal = async { runCatching { r.ids.renew(r.id) } }
+        testScheduler.runCurrent()
+        assertEquals("neuer Schlüssel angelegt", setOf(a(r.id), b(r.id)), r.env.keys.inviteAliases())
+
+        r.env.repo.removeCluster(r.id)
+        assertFalse("Verlängern läuft noch: Vermerk nicht löschen", r.ids.remove(r.id))
+        gate.complete(Unit)
+        assertTrue(renewal.await().isFailure)
+        assertTrue("kein Rest: ${r.env.keys.inviteAliases()}", r.env.keys.inviteAliases().isEmpty())
+        assertTrue("danach nichts mehr in Arbeit", r.ids.remove(r.id))
+    }
+
+    /** Lesen zählt die Aliasse nicht bei jedem Aufruf auf: einmal je Cluster, danach nur nach ändernden Schritten. */
+    @Test
+    fun repairListsAliasesOnlyOnceForReads() = runTest {
+        val r = rig()
+        val reopened = InviteIdentities(r.env.reopen(), r.env.keys, r.agent, r.env.clock)
+        r.env.keys.aliasListings = 0
+        repeat(5) {
+            reopened.identity(r.id)
+            reopened.chainValid(r.id)
+            reopened.currentNotAfter(r.id)
+            reopened.pending(r.id)
+        }
+        assertEquals("einmal beim ersten Zugriff", 1, r.env.keys.aliasListings)
+        reopened.renew(r.id)
+        val afterRenew = r.env.keys.aliasListings
+        repeat(3) { reopened.identity(r.id) }
+        assertEquals(afterRenew, r.env.keys.aliasListings)
     }
 }

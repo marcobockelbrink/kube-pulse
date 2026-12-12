@@ -1400,7 +1400,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (old != null) {
             discardWatcher(old.id)
             fetchedPush.update { it - old.id }
-            val gone = runCatching { io { identities.remove(old.id) } }.isSuccess
+            val gone = runCatching { io { identities.remove(old.id) } }.getOrDefault(false)
             if (gone) runCatching { io { env.inviteMarker.remove(old.id.toString()) } }
             notificationTag?.let { tag -> runCatching { io { env.push?.notifications?.cancel(tag) } } }
             launchPushSync()
@@ -1431,7 +1431,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     if (active) startWatcher(target)
                     return@launch
                 }
-                if (runCatching { io { identities.remove(id) } }.isSuccess) runCatching { io { env.inviteMarker.remove(id.toString()) } }
+                // Vermerk erst löschen, wenn alle Schlüssel weg sind und kein Verlängern mehr läuft; sonst fegt der nächste Start.
+                if (runCatching { io { identities.remove(id) } }.getOrDefault(false)) runCatching { io { env.inviteMarker.remove(id.toString()) } }
                 notificationTag?.let { tag -> runCatching { io { env.push?.notifications?.cancel(tag) } } }
                 discardWatcher(id)
                 records.value = repo.records()

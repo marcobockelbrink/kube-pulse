@@ -59,6 +59,15 @@ class InviteIdentities(
     /** Aliasse, die ein laufendes Einlösen oder Verlängern gerade angelegt hat (nur unter [mutex]). */
     private val inUse = mutableSetOf<String>()
 
+    /** Entfernte Cluster: ein noch laufendes Verlängern bricht ab und löscht seinen neuen Schlüssel (nur unter [mutex]). */
+    private val removed = mutableSetOf<UUID>()
+
+    /**
+     * Cluster, deren Aliasse in dieser Instanz schon aufgeräumt sind: Lesen zählt die Aliasse dann nicht erneut auf
+     * (nur beim ersten Zugriff und nach ändernden Schritten; nur unter [mutex]).
+     */
+    private val repaired = mutableSetOf<UUID>()
+
     /**
      * Löst eine Einladung ein: neuer Schlüssel im Fach `a` des (neuen) Clusters `config.id`, `RedeemInvitation`,
      * Kette prüfen. Gespeichert wird nichts: die App speichert Kette (mit Alias) und Cluster in **einem**
@@ -94,7 +103,7 @@ class InviteIdentities(
 
     /** Aktuelle Identität (mTLS); fehlt Kette oder Schlüssel: [DeviceKeyLost]. */
     suspend fun identity(id: UUID): ClientIdentity = mutex.withLock {
-        repairLocked(id)
+        repairOnce(id)
         current(id)
     }
 
@@ -103,7 +112,7 @@ class InviteIdentities(
      * Keystore-Fehler beim Nachsehen entscheidet nicht (`true`, wie bei OIDC).
      */
     suspend fun chainValid(id: UUID): Boolean = mutex.withLock {
-        repairLocked(id)
+        repairOnce(id)
         val chain = repo.chain(id) ?: return@withLock false
         if (!chain.notAfter.isAfter(clock.instant())) return@withLock false
         val alias = chain.keyAlias ?: return@withLock false
@@ -118,13 +127,13 @@ class InviteIdentities(
 
     /** Ablauf der gespeicherten aktuellen Kette (maßgeblich für Anzeige und 20-Tage-Regel); `null` ohne Kette. */
     suspend fun currentNotAfter(id: UUID): Instant? = mutex.withLock {
-        repairLocked(id)
+        repairOnce(id)
         repo.chain(id)?.notAfter
     }
 
     /** Ausstehende Identität nach einer Verlängerung, oder `null`. Eine Kette ohne passenden Schlüssel wird verworfen. */
     suspend fun pending(id: UUID): PendingDevice? = mutex.withLock {
-        repairLocked(id)
+        repairOnce(id)
         val p = repo.pendingChain(id) ?: return@withLock null
         val alias = p.keyAlias
         val usable = alias != null && try {
@@ -163,15 +172,21 @@ class InviteIdentities(
         }
         try {
             // Legt im freien Fach neu an (ein Rest dort wird ersetzt); nie das Fach des aktuellen Zertifikats.
-            val newKey = locked { keys.createInviteKey(newAlias) }
+            val newKey = locked {
+                if (id in removed) throw DeviceKeyLost() // inzwischen entfernt
+                keys.createInviteKey(newAlias)
+            }
             val chain = api.renew(config, current, newKey)
             if (!leafMatchesKey(chain.chainDer[0], newKey.publicKey)) throw InviteException.InvalidResponse()
-            locked { repo.setPendingChain(id, StoredChain(chain.chainDer, chain.notAfter, newAlias, clock.instant())) }
+            locked {
+                if (id in removed) throw DeviceKeyLost() // während des Aufrufs entfernt: nichts speichern
+                repo.setPendingChain(id, StoredChain(chain.chainDer, chain.notAfter, newAlias, clock.instant()))
+            }
             return chain.notAfter
         } catch (e: Throwable) {
             locked {
                 if (repo.pendingChain(id)?.keyAlias != newAlias && repo.chain(id)?.keyAlias != newAlias) {
-                    runCatching { keys.deleteInviteKey(newAlias) }
+                    if (runCatching { keys.deleteInviteKey(newAlias) }.isFailure) repaired -= id
                 }
             }
             throw e
@@ -197,7 +212,7 @@ class InviteIdentities(
         }
         val old = repo.chain(id)?.keyAlias
         val promoted = repo.promotePending(id)
-        if (old != null && old != alias) runCatching { keys.deleteInviteKey(old) }
+        if (old != null && old != alias && runCatching { keys.deleteInviteKey(old) }.isFailure) repaired -= id
         promoted.notAfter
     }
 
@@ -206,15 +221,24 @@ class InviteIdentities(
         repairLocked(id)
         val p = repo.pendingChain(id) ?: return@withLock
         repo.dropPendingChain(id)
-        p.keyAlias?.takeIf { it != repo.chain(id)?.keyAlias }?.let { runCatching { keys.deleteInviteKey(it) } }
+        p.keyAlias?.takeIf { it != repo.chain(id)?.keyAlias }?.let { if (runCatching { keys.deleteInviteKey(it) }.isFailure) repaired -= id }
     }
 
     /** Probeaufruf mit einer Identität (für den Wechsel auf das ausstehende Zertifikat). */
     suspend fun probe(config: ClusterConfig, identity: ClientIdentity) = api.probe(config, identity)
 
-    /** Löscht alle Schlüssel des Clusters (nach dem Entfernen aus der Ablage). Scheitert ein Löschen, kommt der Fehler. */
-    suspend fun remove(id: UUID): Unit = mutex.withLock {
+    /**
+     * Löscht alle Schlüssel des Clusters (nach dem Entfernen aus der Ablage) und merkt ihn als entfernt: ein noch
+     * laufendes Verlängern bricht ab und löscht seinen neuen Schlüssel. Scheitert ein Löschen, kommt der Fehler.
+     * @return `false`, wenn für den Cluster noch ein Vorgang läuft (dann den Vermerk für das Fegen beim nächsten Start
+     *   stehen lassen).
+     */
+    suspend fun remove(id: UUID): Boolean = mutex.withLock {
+        removed += id
+        repaired -= id
         keys.inviteAliases(id).forEach { keys.deleteInviteKey(it) }
+        val prefix = DeviceKeys.invitePrefix(id)
+        inUse.none { it.startsWith(prefix) }
     }
 
     /**
@@ -229,17 +253,30 @@ class InviteIdentities(
     /** Schließt einen unterbrochenen Wechsel ab bzw. räumt Reste auf (idempotent, siehe Klassenbeschreibung). */
     suspend fun repair(id: UUID): Unit = mutex.withLock { repairLocked(id) }
 
-    /** Nur unter [mutex]. Bestmöglich: ein scheiterndes Aufräumen hält keinen Vorgang auf (nächstes Mal erneut). */
+    /** Nur unter [mutex]: Reparatur für lesende Zugriffe, einmal je Cluster (danach nur nach ändernden Schritten). */
+    private fun repairOnce(id: UUID) {
+        if (id !in repaired) repairLocked(id)
+    }
+
+    /**
+     * Nur unter [mutex]. Bestmöglich: ein scheiterndes Aufräumen hält keinen Vorgang auf; dann gilt der Cluster nicht
+     * als aufgeräumt und der nächste Zugriff versucht es erneut.
+     */
     private fun repairLocked(id: UUID) {
         val current = repo.chain(id) ?: return // unbekannter Cluster: nie anfassen
         if (current.keyAlias == null) return // kein eingeladener Cluster
+        var clean = true
         val pending = repo.pendingChain(id)
         if (pending != null && (pending.keyAlias == null || pending.keyAlias == current.keyAlias || pending.sameCertificates(current))) {
-            runCatching { repo.dropPendingChain(id) }
+            if (runCatching { repo.dropPendingChain(id) }.isFailure) clean = false
         }
         val named = setOfNotNull(current.keyAlias, repo.pendingChain(id)?.keyAlias)
-        val aliases = runCatching { keys.inviteAliases(id) }.getOrDefault(emptyList())
-        for (a in aliases) if (a !in named && a !in inUse) runCatching { keys.deleteInviteKey(a) }
+        val aliases = runCatching { keys.inviteAliases(id) }.getOrElse { clean = false; emptyList() }
+        for (a in aliases) {
+            if (a in named) continue
+            if (a in inUse) clean = false else if (runCatching { keys.deleteInviteKey(a) }.isFailure) clean = false
+        }
+        if (clean) repaired += id else repaired -= id
     }
 
     /** Nur unter [mutex]: aktuelle Identität. */

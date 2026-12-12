@@ -275,7 +275,7 @@
     <string name="problem_invite_agent_too_old">This agent cannot redeem invitations (too old or invitations switched off). Ask your admin for help.</string>
     <string name="problem_invite_rate_limited">Too many attempts. Wait a few minutes, then try again.</string>
     <string name="state_invite_expired">Certificate expired – new invitation needed</string>
-    <string name="note_invite_expired">The device certificate has expired because the app was not opened for too long. You need a new invitation to get access again.</string>
+    <string name="note_invite_expired">The device certificate has expired or its key is no longer on this device (for example because the app was not opened for too long). You need a new invitation to get access again.</string>
     <string name="detail_access">Access</string>
     <string name="detail_scan_new_invitation">Scan new invitation</string>
     <string name="cluster_via_invite">By invitation as %1$s</string>

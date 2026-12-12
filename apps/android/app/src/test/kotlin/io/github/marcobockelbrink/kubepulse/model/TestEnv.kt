@@ -142,6 +142,9 @@ class FakeKeys : IssuerKeys, InviteKeys {
     var failDeletesAfter: Int? = null
     var inviteCreates = 0
 
+    /** Aufzählungen der Einladungs-Aliasse (Kosten der Reparatur). */
+    var aliasListings = 0
+
     /** Ein vorübergehender Keystore-Fehler beim nächsten Lesen eines Einladungsschlüssels (kein verlorener Schlüssel). */
     var inviteKeyErrorOnce: Exception? = null
 
@@ -174,6 +177,7 @@ class FakeKeys : IssuerKeys, InviteKeys {
     override fun inviteAliases(clusterId: UUID): List<String> {
         ThreadMarks.record("keystore inviteAliases")
         calls++
+        aliasListings++
         return invite.keys.filter { it.startsWith("kp.invite.$clusterId.") }
     }
 

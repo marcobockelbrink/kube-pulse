@@ -66,6 +66,8 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
  * schließen alle SharedPreferences aus). Hinzufügen schreibt **synchron** (`commit()`), damit der Vermerk vor dem
  * Senden auf dem Datenträger steht.
  */
+// `edit { }` (KTX) verbirgt das Ergebnis von commit(); hier muss ein gescheitertes Speichern gemeldet werden.
+@android.annotation.SuppressLint("UseKtx")
 class PrefsInviteMarker(private val openPrefs: () -> android.content.SharedPreferences) : InviteMarker {
     constructor(context: android.content.Context) : this({ context.getSharedPreferences("kp.invite", android.content.Context.MODE_PRIVATE) })
 

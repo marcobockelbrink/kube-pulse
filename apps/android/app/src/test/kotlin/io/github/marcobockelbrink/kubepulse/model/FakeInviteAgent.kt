@@ -49,6 +49,9 @@ class FakeInviteAgent(private val now: () -> Instant) : InvitationApi {
     /** Einmal eine Kette für einen anderen Schlüssel zurückgeben (abgelehnte Antwort nach dem Senden). */
     var mismatchedChainOnce = false
 
+    /** Hält das nächste Verlängern im Aufruf an, bis es abgeschlossen wird. */
+    var renewGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     /** Neue Zertifikate sind zunächst auf dieser Replika nicht sichtbar (Unavailable). */
     var newCertsStartUnavailable = false
 
@@ -130,6 +133,7 @@ class FakeInviteAgent(private val now: () -> Instant) : InvitationApi {
     override suspend fun renew(config: ClusterConfig, current: ClientIdentity, newKey: DeviceKeyMaterial): EnrolledChain {
         newKey.signer.signDer(byteArrayOf(1))
         renewLeaves += current.leaf
+        renewGate?.let { renewGate = null; it.await() }
         renewQueue.removeFirstOrNull()?.let { throw it }
         deviceRejection(current.leaf)?.let { throw it }
         val chain = issue(newKey)

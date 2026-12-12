@@ -947,4 +947,10 @@ class AppModelInviteTest {
         model.onBackground()
     }
 
+    /** Die Erklärung „neue Einladung nötig“ passt auch, wenn der Schlüssel fehlt (nicht nur bei Ablauf). */
+    @Test
+    fun inviteExpiredNoteCoversLostKey() {
+        assertTrue(de.getString(R.string.note_invite_expired).contains("Schlüssel"))
+        assertTrue(en.getString(R.string.note_invite_expired).contains("key"))
+    }
 }

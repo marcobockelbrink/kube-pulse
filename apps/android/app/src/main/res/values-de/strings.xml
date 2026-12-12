@@ -272,7 +272,7 @@
     <string name="problem_invite_agent_too_old">Dieser Agent kann keine Einladungen einlösen (zu alt oder Einladungen ausgeschaltet). Bitte deinen Admin um Hilfe.</string>
     <string name="problem_invite_rate_limited">Zu viele Versuche. Warte ein paar Minuten und versuche es dann erneut.</string>
     <string name="state_invite_expired">Zertifikat abgelaufen – neue Einladung nötig</string>
-    <string name="note_invite_expired">Das Gerätezertifikat ist abgelaufen, weil die App zu lange nicht geöffnet war. Für einen neuen Zugang brauchst du eine neue Einladung.</string>
+    <string name="note_invite_expired">Das Gerätezertifikat ist abgelaufen oder sein Schlüssel ist auf diesem Gerät nicht mehr vorhanden (z. B. weil die App zu lange nicht geöffnet war). Für einen neuen Zugang brauchst du eine neue Einladung.</string>
     <string name="detail_access">Zugang</string>
     <string name="detail_scan_new_invitation">Neue Einladung scannen</string>
     <string name="cluster_via_invite">Per Einladung als %1$s</string>
