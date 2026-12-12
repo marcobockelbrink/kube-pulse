@@ -3,6 +3,9 @@ package io.github.marcobockelbrink.kubepulse.model
 import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
 import io.github.marcobockelbrink.kubepulse.agent.EnrollException
 import io.github.marcobockelbrink.kubepulse.agent.EnrolledChain
+import io.github.marcobockelbrink.kubepulse.agent.InvitationApi
+import io.github.marcobockelbrink.kubepulse.agent.InviteException
+import io.github.marcobockelbrink.kubepulse.core.Invite
 import io.github.marcobockelbrink.kubepulse.agent.ServerCaFetcher
 import io.github.marcobockelbrink.kubepulse.agent.TlsServerCaFetcher
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
@@ -20,6 +23,7 @@ import io.github.marcobockelbrink.kubepulse.core.watch.PulseSourceException
 import io.github.marcobockelbrink.kubepulse.push.NoFcmToken
 import io.github.marcobockelbrink.kubepulse.push.PushServices
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
+import io.github.marcobockelbrink.kubepulse.security.InviteKeys
 import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
 import io.github.marcobockelbrink.kubepulse.security.NoSecureHardware
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
@@ -94,6 +98,83 @@ class AppEnvironment(
     val random: Random = Random.Default,
     val push: PushServices? = null,
     val serverCaFetcher: ServerCaFetcher = TlsServerCaFetcher(),
+    /** Schlüssel eingeladener Cluster (Keystore); ohne: keine Einladungen (Fehler beim Einlösen). */
+    val inviteKeys: InviteKeys = NoInviteKeys,
+    /** Einlösen, Verlängern und Probeaufruf eingeladener Geräte (in der App `Enroller`). */
+    val invitations: InvitationApi = NoInvitations,
+    /** Vermerk „Einlösung läuft“ (synchron gespeichert); in der App `SharedPreferences`. */
+    val inviteMarker: InviteMarker = MemoryInviteMarker(),
+)
+
+/** Ohne Keystore für Einladungen (Vorschau, ältere Tests): jedes Anlegen scheitert, es gibt keine Schlüssel. */
+object NoInviteKeys : InviteKeys {
+    override fun createInviteKey(alias: String): DeviceKeyMaterial = throw NoSecureHardware()
+    override fun inviteKey(alias: String): DeviceKeyMaterial = throw io.github.marcobockelbrink.kubepulse.security.DeviceKeyMissing()
+    override fun invitePrivateKey(alias: String): java.security.PrivateKey = throw io.github.marcobockelbrink.kubepulse.security.DeviceKeyMissing()
+    override fun inviteAliases(clusterId: UUID): List<String> = emptyList()
+    override fun deleteInviteKey(alias: String) = Unit
+}
+
+/** Ohne Gegenstelle: nichts wird gesendet. */
+object NoInvitations : InvitationApi {
+    override suspend fun redeem(config: ClusterConfig, invitationId: String, code: ByteArray, key: DeviceKeyMaterial, onSent: () -> Unit) =
+        throw InviteException.NotSent()
+    override suspend fun renew(config: ClusterConfig, current: ClientIdentity, newKey: DeviceKeyMaterial): EnrolledChain = throw InviteException.NotSent()
+    override suspend fun probe(config: ClusterConfig, identity: ClientIdentity) = throw InviteException.NotSent()
+}
+
+/**
+ * Vermerk der Cluster-IDs, deren Einlösen gerade läuft (nur IDs, nichts Geheimes). [add] schreibt **synchron**
+ * (vor dem Senden; scheitert es, wird nicht eingelöst); [entries] liefert die rohen Einträge (auch unlesbare).
+ */
+interface InviteMarker {
+    fun entries(): List<String>
+
+    /** @throws IOException wenn der Vermerk nicht gespeichert werden konnte. */
+    fun add(id: UUID)
+
+    /** Entfernt den rohen Eintrag [entry] (bestmöglich). */
+    fun remove(entry: String)
+}
+
+/** Vermerk im Speicher (Tests, Vorschau). [failAdd]: Speichern scheitert. */
+class MemoryInviteMarker : InviteMarker {
+    private val list = mutableListOf<String>()
+    var failAdd = false
+
+    @Synchronized override fun entries(): List<String> = list.toList()
+
+    @Synchronized override fun add(id: UUID) {
+        if (failAdd) throw IOException("marker not saved")
+        if (id.toString() !in list) list += id.toString()
+    }
+
+    @Synchronized override fun remove(entry: String) {
+        list.remove(entry)
+    }
+
+    /** Für Tests: rohe Einträge setzen (z. B. einen kaputten). */
+    @Synchronized fun set(entries: List<String>) {
+        list.clear()
+        list += entries
+    }
+}
+
+/**
+ * Angaben der Cluster-Einstellungen (nur Anzeige; Texte in der Oberfläche).
+ *
+ * @property invitePerson Einladung: „Per Einladung als <Person>“; sonst `null`.
+ * @property issuerHost OIDC: Host des Anmeldedienstes; sonst `null`.
+ * @property deviceId nur Einladung: die ersten 8 Zeichen der Geräte-Kennung (nie vollständig).
+ * @property certificateExpiry Ablauf des gespeicherten aktuellen Gerätezertifikats.
+ * @property serial nur OIDC: Seriennummer des Gerätezertifikats wie Go `big.Int.Text(16)` (für `kubepulse device revoke`).
+ */
+data class ClusterSettingsInfo(
+    val invitePerson: String?,
+    val issuerHost: String?,
+    val deviceId: String?,
+    val certificateExpiry: java.time.Instant,
+    val serial: String?,
 )
 
 /** Push eines Clusters für die Cluster-Seite. */
@@ -127,6 +208,9 @@ sealed interface AddProgress {
     data object SigningIn : AddProgress
     data object SignedIn : AddProgress
     data object Registering : AddProgress
+
+    /** Einladung: wird beim Agenten eingelöst. */
+    data object Redeeming : AddProgress
     data object Done : AddProgress
     data class Failed(val problem: Problem) : AddProgress
 }
@@ -159,6 +243,18 @@ enum class Problem {
     CA_MISMATCH,
     /** v2-Link: Der Agent schickt seine CA nicht mit. */
     CA_NOT_SENT,
+    /** Einladung unbekannt, abgelaufen, schon benutzt oder falscher Code. */
+    INVITE_INVALID,
+    /** Wie [INVITE_INVALID] nach einem abgebrochenen Versuch: wohl schon verbraucht, neue Einladung nötig. */
+    INVITE_USED,
+    /** Einladung in Ordnung, Zugang noch nicht freigegeben (`access_denied`). */
+    INVITE_NO_ACCESS,
+    /** Agent nicht erreichbar bzw. kann die Einladung gerade nicht prüfen. */
+    INVITE_UNREACHABLE,
+    /** Agent zu alt oder Einladungen ausgeschaltet. */
+    INVITE_AGENT_TOO_OLD,
+    /** Zu viele Einlöseversuche. */
+    INVITE_RATE_LIMITED,
     UNKNOWN,
     ;
 
@@ -174,6 +270,13 @@ enum class Problem {
             is EnrollException.LoginRequired -> LOGIN
             is EnrollException.Unavailable -> NETWORK
             is EnrollException -> AGENT
+            is InviteException.Invalid -> INVITE_INVALID
+            is InviteException.AccessDenied -> INVITE_NO_ACCESS
+            is InviteException.Unavailable -> INVITE_UNREACHABLE
+            is InviteException.RateLimited -> INVITE_RATE_LIMITED
+            is InviteException.NotSupported -> INVITE_AGENT_TOO_OLD
+            is InviteException.AppTooOld -> APP_TOO_OLD
+            is InviteException -> AGENT
             is NoFcmToken -> PUSH_UNAVAILABLE
             is PushException -> when (e.error) {
                 PushError.OFFLINE -> NETWORK
@@ -198,7 +301,24 @@ class PendingCluster(
     existing: List<ClusterRecord>,
     /** SHA-256 der Server-CA aus dem Link; bei v2 ist `config.serverCaDer` noch leer. */
     val caSha256: ByteArray = MessageDigest.getInstance("SHA-256").digest(config.serverCaDer),
+    /** Nur Einladung (v3): Einladungs-ID und Code; nie anzeigen oder protokollieren. */
+    val invite: Invite? = null,
+    /** Nur Einladung: entzogener bzw. abgelaufener eingeladener Cluster am selben Agenten, den diese Einladung ersetzt. */
+    replaced: ClusterRecord? = null,
 ) {
+    /** Person aus dem Link (`as`), nur Anzeige vor dem Einlösen; maßgeblich ist danach die Antwort des Agenten. */
+    val invitePerson: String? get() = invite?.person
+
+    val replaces: UUID? = replaced?.id
+
+    /** Nur beim Ersetzen: Name des ersetzten Clusters. */
+    val replacesName: String? = replaced?.config?.name
+
+    /** Nur beim Ersetzen: die Server-CA aus dem Link (Fingerabdruck) ist nicht die bisherige des Clusters. */
+    val caChanged: Boolean = replaced?.let {
+        !MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(it.config.serverCaDer), caSha256)
+    } ?: false
+
     /** Blockiert die Übernahme: Issuer schon mit anderer Client-ID eingerichtet (Tokens gelten je Issuer). */
     sealed interface Conflict {
         data class ClientIdMismatch(val issuerHost: String) : Conflict
@@ -214,13 +334,15 @@ class PendingCluster(
     val fingerprint: String = fingerprintOfSha256(caSha256)
     val agentHost: String = host(config.addr)
     val enrollHost: String = host(config.enrollAddr)
-    val issuerHost: String = config.issuer.host ?: config.issuer.toString()
+    /** OIDC: Host des Anmeldedienstes; Einladung: leer. */
+    val issuerHost: String = config.oidc?.let { it.issuer.host ?: it.issuer.toString() } ?: ""
     val conflict: Conflict?
     val warnings: List<Warning>
 
     init {
-        val sameIssuer = existing.filter { it.config.issuer == config.issuer }
-        conflict = if (sameIssuer.any { it.config.clientId != config.clientId }) Conflict.ClientIdMismatch(issuerHost) else null
+        val oidc = config.oidc
+        val sameIssuer = if (oidc == null) emptyList() else existing.filter { it.config.oidc?.issuer == oidc.issuer }
+        conflict = if (sameIssuer.any { it.config.oidc?.clientId != oidc?.clientId }) Conflict.ClientIdMismatch(issuerHost) else null
         warnings = buildList {
             if (sameIssuer.isNotEmpty()) add(Warning.SharedLogin(issuerHost, agentHost))
             if (enrollHost != agentHost) add(Warning.EnrollHostDiffers(agentHost, enrollHost))
@@ -228,6 +350,19 @@ class PendingCluster(
     }
 
     companion object {
+        /**
+         * Einladung (v3): vorläufige Einrichtung bis zum Einlösen (ohne Aussteller, Geräte-Kennung noch leer, die
+         * Server-CA wird bei der Bestätigung geholt).
+         */
+        fun invite(link: io.github.marcobockelbrink.kubepulse.core.ParsedSetupLink, replaced: ClusterRecord?): PendingCluster {
+            val inv = requireNotNull(link.invite)
+            val config = ClusterConfig(
+                UUID.randomUUID(), link.name, link.addr, link.enrollAddr,
+                io.github.marcobockelbrink.kubepulse.core.Access.Invite(inv.person, ""), ByteArray(0),
+            )
+            return PendingCluster(config, emptyList(), link.caSha256, inv, replaced)
+        }
+
         /** Host aus `host:port` bzw. `[v6]:port`. */
         fun host(addr: String): String {
             if (addr.startsWith("[")) {

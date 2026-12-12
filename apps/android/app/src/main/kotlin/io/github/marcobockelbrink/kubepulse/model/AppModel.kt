@@ -3,6 +3,8 @@ package io.github.marcobockelbrink.kubepulse.model
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
+import io.github.marcobockelbrink.kubepulse.agent.InviteException
+import io.github.marcobockelbrink.kubepulse.core.Access
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.Light
@@ -56,7 +58,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
@@ -86,6 +93,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private val repo get() = env.repository
     private val tokenStore = AndroidTokenStore(env.repository, env.io)
     val tokens = TokenManager(tokenStore, env.oidc, env.clock)
+
+    /** Schlüssel und Ketten eingeladener Geräte (Einlösen, Verlängern, Wechsel). */
+    private val identities = InviteIdentities(env.repository, env.inviteKeys, env.invitations, env.clock)
 
     private val mutablePushDefaults = MutableStateFlow(PushSwitches.DEFAULT_NEW)
 
@@ -195,7 +205,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private var active = false
     private var ticker: Job? = null
 
-    private val opened: Job = this.scope.launch { withContext(env.io) { openStore() } }
+    private val opened: Job = this.scope.launch { if (withContext(env.io) { openStore() }) afterOpen() }
 
     private class Watching(val watcher: PulseWatcher, val collector: Job)
 
@@ -264,7 +274,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     private fun record(id: UUID): ClusterRecord? = records.value.firstOrNull { it.id == id }
 
-    private fun hasCluster(issuer: String) = records.value.any { it.config.issuer.toString() == issuer }
+    private fun hasCluster(issuer: String) = records.value.any { it.config.oidc?.issuer?.toString() == issuer }
 
     // Lebenszyklus
 
@@ -348,9 +358,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             mutableProblem.value = Problem.INVALID_LINK
             return
         }
-        // v3 (Einladung) ist in diesem Schritt noch nicht in der App-Oberfläche; nie über OIDC laufen lassen.
+        // v3: Einladung. Nie über OIDC; erst die Bestätigung mit „Zugang als <Person>“.
         if (parsed.invite != null) {
-            mutableProblem.value = Problem.INVALID_LINK
+            addInvite(parsed)
             return
         }
         val config = parsed.config ?: run {
@@ -367,13 +377,19 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     fun cancelAdd() {
         // Offene Warnung (ungebundenes Token) nur über cancelUnbound: dort wird widerrufen.
         if (mutableBusy.value != null || mutableUnbound.value != null) return
+        mutablePending.value?.let { inviteSawUnavailable -= it.id }
         mutablePending.value = null
         mutableAddProgress.value = null
+        mutableAddNotice.value = null
+        mutableReplacementAcknowledged.value = null
     }
 
     /** Fortschrittskarte schließen. */
     fun clearAddProgress() {
-        if (mutableBusy.value == null) mutableAddProgress.value = null
+        if (mutableBusy.value == null) {
+            mutableAddProgress.value = null
+            mutableAddNotice.value = null
+        }
     }
 
     /**
@@ -383,6 +399,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
      */
     fun confirmAdd(): Job? {
         val p = mutablePending.value ?: return null
+        if (p.invite != null) return confirmInvite(p)
         if (p.conflict != null || mutableBusy.value != null || mutableUnbound.value != null || !listReadable()) return null
         // Push-Wahl jetzt festhalten (Einwilligung mit „Weiter“): an = die ganze Voreinstellung; ist die ganz
         // aus, Rot (wie die Beschriftung des Schalters).
@@ -625,6 +642,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     fun signIn(id: UUID): Job? {
         if (demo.value != null) return null
         val target = record(id) ?: return null
+        // Eingeladene Geräte melden sich nie an (verlängern selbst bzw. brauchen eine neue Einladung).
+        if (target.config.isInvite) return null
         if (mutableBusy.value != null || !listReadable()) return null
         mutableBusy.value = BusyStep.SIGNING_IN
         mutableRenewProgress.value = RenewProgress(id, AddProgress.SigningIn)
@@ -659,7 +678,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 records.value = repo.records()
                 outcome = AddProgress.Done
                 // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
-                records.value.filter { it.config.issuer.toString() == issuer }.forEach { restartWatcher(it.id) }
+                records.value.filter { it.config.oidc?.issuer?.toString() == issuer }.forEach { restartWatcher(it.id) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: LoginCancelled) {
@@ -693,11 +712,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val target = record(id) ?: return null
         if (mutableBusy.value != null || !listReadable()) return null
         mutableBusy.value = BusyStep.REMOVING
+        if (target.config.isInvite) return removeInvite(target)
         return scope.launch {
             try {
                 watchers[id]?.watcher?.stop()
                 val issuer = target.config.issuer.toString()
-                val last = records.value.none { it.id != id && it.config.issuer.toString() == issuer }
+                val last = records.value.none { it.id != id && it.config.oidc?.issuer?.toString() == issuer }
                 if (last) {
                     try {
                         io { tokens.logout(issuer, env.keys.existingOrNull(issuer)) }
@@ -929,12 +949,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private suspend fun fetchPushConfig(id: UUID): PushClusterConfig? {
         val source = env.push?.configs ?: return null
         val r = record(id) ?: return null
-        val issuer = r.config.issuer.toString()
         val stored = io { repo.pushConfig(id) }
         if (stored == null) fetchedPush.update { it + (id to PushState.Loading) }
         val availability = try {
-            val token = accessToken(issuer, false)
-            io { source.fetch(r.config, identity(id, issuer), token) }
+            // Eingeladen: kein Token (GetPushConfig per mTLS mit dem Gerätezertifikat), nie den Token-Manager fragen.
+            val token = r.config.oidc?.let { accessToken(it.issuer.toString(), false) }
+            io { source.fetch(r.config, identity(r.config), token) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1001,6 +1021,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     private fun startWatcher(record: ClusterRecord) {
         val w = watcher(record) ?: return
+        revokedFinal -= record.id
         w.start()
     }
 
@@ -1010,11 +1031,18 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     }
 
     private fun discardWatcher(id: UUID) {
+        dropWatcher(id)
+        revokedFinal -= id
+        lastPendingTry -= id
+        states.update { it - id }
+    }
+
+    /** Watcher samt Beobachter weg (ein später gelieferter Zustand des alten Laufs kommt nie mehr an). */
+    private fun dropWatcher(id: UUID) {
         watchers.remove(id)?.let {
             it.watcher.stop()
             it.collector.cancel()
         }
-        states.update { it - id }
     }
 
     private fun watcher(record: ClusterRecord): PulseWatcher? {
@@ -1022,21 +1050,23 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val sources = env.pulseSources ?: return null
         val id = record.id
         val config = record.config
-        val issuer = config.issuer.toString()
+        val oidc = config.oidc
         val source = object : PulseSource {
             override suspend fun open(token: String): Flow<PulseSnapshot> =
-                io { sources.source(config, identity(id, issuer)).open(token) }.flowOn(env.io)
+                io { sources.source(config, identity(config)).open(token) }.flowOn(env.io)
         }
         val w = PulseWatcher(
             source = source,
-            tokens = { force -> accessToken(issuer, force) },
-            chainValid = { chainValid(id, issuer) },
+            // Eingeladenes Gerät: nie den Token-Manager fragen (die Verbindung sendet ohnehin keins).
+            tokens = { force -> if (oidc == null) "" else accessToken(oidc.issuer.toString(), force) },
+            chainValid = { if (oidc == null) io { identities.chainValid(id) } else chainValid(id, oidc.issuer.toString()) },
             scope = workScope, // Prüfungen, Token, TLS-Aufbau nie auf Main
             clock = env.clock,
             random = env.random,
             timeSource = env.timeSource,
+            invite = config.isInvite,
         )
-        val collector = scope.launch { w.state.collect { s -> states.update { it + (id to s) } } }
+        val collector = scope.launch { w.state.collect { s -> mirror(s, id) } }
         watchers[id] = Watching(w, collector)
         return w
     }
@@ -1050,9 +1080,13 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         io { tokens.accessToken(issuer, env.keys.existing(issuer), force) }
     }
 
-    private fun identity(id: UUID, issuer: String): ClientIdentity = mapDeviceKeyErrors {
-        val chain = repo.chain(id) ?: throw DeviceKeyLost()
-        ClientIdentity(chain.chainDer, env.keys.privateKey(issuer))
+    /** Geräte-Identität (mTLS): OIDC mit dem Schlüssel des Issuers, Einladung mit dem Schlüssel des Clusters. Nur auf IO. */
+    private suspend fun identity(config: ClusterConfig): ClientIdentity {
+        val oidc = config.oidc ?: return identities.identity(config.id)
+        return mapDeviceKeyErrors {
+            val chain = repo.chain(config.id) ?: throw DeviceKeyLost()
+            ClientIdentity(chain.chainDer, env.keys.privateKey(oidc.issuer.toString()))
+        }
     }
 
     /**
@@ -1100,7 +1134,10 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     fun retryStore(): Job = scope.launch {
         opened.join()
         if (!mutableLoadFailed.value) return@launch
-        if (withContext(env.io) { openStore() }) startRealIfForeground()
+        if (withContext(env.io) { openStore() }) {
+            afterOpen()
+            startRealIfForeground()
+        }
     }
 
     /**
@@ -1126,7 +1163,10 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             } finally {
                 mutableBusy.value = null
             }
-            if (ok) startRealIfForeground()
+            if (ok) {
+                afterOpen()
+                startRealIfForeground()
+            }
         }
     }
 
@@ -1146,11 +1186,491 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
         if (mutablePending.value?.id != config.id) {
             if (mutablePending.value != null || mutableBusy.value != null) return@launch
-            if (records.value.any { it.config.addr == config.addr && it.config.issuer == config.issuer }) return@launch
+            if (records.value.any { it.config.addr == config.addr && it.config.oidc?.issuer == config.issuer }) return@launch
             // Die Push-Wahl der Bestätigung liegt in der Ablage (confirmAdd); ohne Eintrag war sie aus.
             showPending(PendingCluster(config, records.value), push = io { repo.wantedPush(config.id) } != null)
         }
         confirmAdd()?.join()
+    }
+
+
+    // Einladung (wie iOS `AppModel`, Abschnitt Einladung)
+
+    private val mutableAddNotice = MutableStateFlow<String?>(null)
+
+    /** Nach erfolgreichem Einlösen: die Person aus der Antwort, wenn sie sich von `as` im Link unterscheidet. */
+    val addNotice: StateFlow<String?> = mutableAddNotice.asStateFlow()
+
+    private val mutableReplacementAcknowledged = MutableStateFlow<UUID?>(null)
+
+    /** Bestätigung, deren Ersetzen eines entzogenen Clusters ausdrücklich bestätigt ist. */
+    val replacementAcknowledged: StateFlow<UUID?> = mutableReplacementAcknowledged.asStateFlow()
+
+    private val mutableMaintenanceRuns = MutableStateFlow(0)
+
+    /** Abgeschlossene Wartungsläufe eingeladener Cluster (für Tests: Signal statt Pause). */
+    val inviteMaintenanceRuns: StateFlow<Int> = mutableMaintenanceRuns.asStateFlow()
+
+    /** Laufendes Aufräumen nach dem Start (für Tests); `null`, wenn nichts zu tun war oder die Liste nicht lesbar ist. */
+    var inviteSweep: Job? = null
+        private set
+
+    /** Bestätigungen, deren Einlösen nach dem Senden scheiterte (die Einladung kann verbraucht sein). */
+    private val inviteSawUnavailable = HashSet<UUID>()
+
+    /** Cluster mit laufender Wartung, laufendem Wechsel bzw. laufender Prüfung nach `revoked`. */
+    private val inviteWork = HashSet<UUID>()
+    private val switching = HashSet<UUID>()
+    private val revokeChecks = HashSet<UUID>()
+
+    /** `revoked`/abgelaufen, gemeldet während eines Wechsels; ausgewertet erst danach (nur wenn er nicht gelang). */
+    private val revokedWhileSwitching = HashMap<UUID, ClusterState>()
+
+    /** „Zugang entzogen“ bzw. „abgelaufen“ steht fest (bis zum nächsten Start des Watchers). */
+    private val revokedFinal = HashSet<UUID>()
+
+    /** Letzter Versuch mit dem ausstehenden Zertifikat (Wanduhr). */
+    private val lastPendingTry = HashMap<UUID, Instant>()
+
+    /** Cluster, der gerade entfernt wird (keine Wartung). */
+    private var removing: UUID? = null
+
+    private enum class PendingSwitch { NONE, SWITCHED, KEPT, DISCARDED }
+
+    /** Ausdrückliche Zustimmung zum Ersetzen ([PendingCluster.replaces]); `false` nimmt sie zurück. */
+    fun acknowledgeReplacement(id: UUID, on: Boolean = true) {
+        val p = mutablePending.value ?: return
+        if (p.id != id || p.replaces == null || mutableBusy.value != null) return
+        mutableReplacementAcknowledged.value = if (on) id else null
+    }
+
+    /**
+     * Eingeladener Cluster, dessen Zugang entzogen oder abgelaufen ist: nur eine neue Einladung hilft (grau mit
+     * Hinweis; „Entfernen“ und „Neue Einladung scannen“).
+     */
+    fun needsNewInvitation(id: UUID): Boolean {
+        if (record(id)?.config?.isInvite != true) return false
+        val s = states.value[id]
+        return s == ClusterState.AccessRevoked || s == ClusterState.DeviceExpired
+    }
+
+    /** Angaben für die Cluster-Einstellungen (aus dem Speicher der Ablage, ohne Keystore oder Netz). */
+    fun settingsInfo(id: UUID): ClusterSettingsInfo? {
+        val r = (demo.value?.let { clusters.value.firstOrNull { c -> c.id == id }?.record }) ?: record(id) ?: return null
+        val chain = if (demo.value == null) repo.chain(id) else null
+        val expiry = chain?.notAfter ?: r.deviceNotAfter
+        return when (val a = r.config.access) {
+            is Access.Oidc -> ClusterSettingsInfo(
+                invitePerson = null,
+                issuerHost = a.issuer.host ?: a.issuer.toString(),
+                deviceId = null,
+                certificateExpiry = expiry,
+                serial = chain?.chainDer?.firstOrNull()?.let(::serialText),
+            )
+            is Access.Invite -> ClusterSettingsInfo(a.person, null, a.deviceId.take(8), expiry, null)
+        }
+    }
+
+    /**
+     * Doppelt ist (wie bei OIDC: Adresse + Aussteller) ein schon per Einladung eingerichteter Cluster mit derselben
+     * Agent-Adresse. Eine Einladung neben einem OIDC-Cluster desselben Agenten ist erlaubt (andere Identität). Ist der
+     * eingeladene Cluster entzogen oder abgelaufen, ersetzt ihn die neue Einladung (nach Zustimmung und Einlösen).
+     */
+    private fun addInvite(parsed: io.github.marcobockelbrink.kubepulse.core.ParsedSetupLink) {
+        val same = records.value.filter { it.config.isInvite && it.config.addr == parsed.addr }
+        val replaceable = same.firstOrNull { needsNewInvitation(it.id) }
+        if (same.isNotEmpty() && (replaceable == null || same.size > 1)) {
+            mutableProblem.value = Problem.DUPLICATE
+            return
+        }
+        mutableReplacementAcknowledged.value = null
+        mutableAddNotice.value = null
+        showPending(PendingCluster.invite(parsed, replaceable))
+    }
+
+    /**
+     * Einladung bestätigt: Server über die CA aus dem Link prüfen (wie v2), einlösen, speichern. Kein Anmeldefenster,
+     * kein Token. Fehler in der Fortschrittskarte, die Bestätigung bleibt (bei `access_denied` hilft derselbe Link nach
+     * der Freigabe). Ersetzen eines entzogenen Clusters nur nach ausdrücklicher Zustimmung.
+     */
+    private fun confirmInvite(p: PendingCluster): Job? {
+        val invite = p.invite ?: return null
+        if (mutableBusy.value != null || mutableUnbound.value != null || !listReadable()) return null
+        if (p.replaces != null && mutableReplacementAcknowledged.value != p.id) return null
+        val pushChoice = if (pushInBuild && mutableAddPush.value) {
+            mutablePushDefaults.value.takeIf { it.anyOn } ?: PushSwitches.DEFAULT_NEW
+        } else {
+            null
+        }
+        mutableBusy.value = BusyStep.REGISTERING
+        mutableAddNotice.value = null
+        mutableAddProgress.value = AddProgress.CheckingServer
+        return scope.launch {
+            var config = p.config
+            try {
+                config = config.copy(serverCaDer = io { env.serverCaFetcher.fetch(config.enrollAddr, p.caSha256) })
+            } catch (e: CancellationException) {
+                mutableBusy.value = null
+                mutableAddProgress.value = null
+                throw e
+            } catch (e: ServerCaFetchException) {
+                mutableBusy.value = null
+                if (e is ServerCaFetchException.Unreachable) {
+                    mutableAddProgress.value = AddProgress.Failed(Problem.INVITE_UNREACHABLE)
+                } else {
+                    // Wie v2: der Link passt nicht zu diesem Agenten (möglicher Angriff), kein „Erneut versuchen“.
+                    mutableAddProgress.value = null
+                    mutablePending.value = null
+                    mutableProblem.value = if (e is ServerCaFetchException.Mismatch) Problem.CA_MISMATCH else Problem.CA_NOT_SENT
+                }
+                return@launch
+            } catch (e: Exception) {
+                mutableBusy.value = null
+                mutableAddProgress.value = AddProgress.Failed(Problem.of(e))
+                return@launch
+            }
+            mutableAddProgress.value = AddProgress.Redeeming
+            var outcome: AddProgress? = null
+            var sent = false
+            try {
+                io { repo.setWantedPush(config.id, pushChoice) }
+                // Vermerk vor dem Einlösen, synchron; gelöscht erst, wenn die Liste gespeichert ist. Ein Rest nach Fehler
+                // oder Absturz verschwindet beim nächsten Start (sweepInviteLeftovers).
+                io { env.inviteMarker.add(config.id) }
+                val r = io { identities.redeem(config, invite.id, invite.code) { sent = true } }
+                // Maßgeblich ist die Person aus der Antwort des Agenten, nicht `as` aus dem Link.
+                val redeemed = config.copy(access = Access.Invite(r.person, r.deviceId))
+                finishInvite(redeemed, r, p.replaces)
+                runCatching { io { env.inviteMarker.remove(config.id.toString()) } }
+                inviteSawUnavailable -= p.id
+                mutableReplacementAcknowledged.value = null
+                if (r.person != invite.person) mutableAddNotice.value = r.person
+                if (registrar != null && repo.wantedPush(redeemed.id) != null) scope.launch { applyWantedPush(redeemed.id) }
+                outcome = AddProgress.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                outcome = AddProgress.Failed(inviteProblem(e, afterUnavailable = p.id in inviteSawUnavailable))
+                if (inviteMayBeUsed(e, sent)) inviteSawUnavailable += p.id
+                forgetWantedPush(config.id)
+            } finally {
+                mutableBusy.value = null
+                outcome?.let { mutableAddProgress.value = it }
+            }
+        }
+    }
+
+    /**
+     * Speichern nach dem Einlösen: Cluster und Kette (mit dem Alias ihres Schlüssels) in **einem** Schreibvorgang,
+     * beim Ersetzen samt Entfernen des alten Clusters. Scheitert das, werden die neuen Schlüssel gelöscht.
+     */
+    private suspend fun finishInvite(config: ClusterConfig, r: RedeemedInvite, replaces: UUID?) {
+        if (!repo.isOpen) throw StoreUnavailable()
+        val record = ClusterRecord(config, env.clock.instant(), r.chain.notAfter, signedInAs = null, push = null)
+        val old = replaces?.let { record(it) }
+        // Ein beim Löschen übrig bleibender alter Schlüssel wird beim nächsten Start gefegt.
+        old?.let { o -> runCatching { io { env.inviteMarker.add(o.id) } } }
+        var notificationTag: String? = null
+        try {
+            io {
+                notificationTag = old?.let { repo.pushConfig(it.id)?.clusterId }
+                repo.putCluster(record, r.chain, replacing = old?.id, now = env.clock.instant())
+            }
+        } catch (e: Exception) {
+            runCatching { io { identities.remove(config.id) } }
+            old?.let { o -> runCatching { io { env.inviteMarker.remove(o.id.toString()) } } }
+            throw e
+        }
+        // Sofort nach dem Speichern und vor jedem weiteren Warten: die Liste im Speicher ist die gespeicherte.
+        records.value = repo.records()
+        mutablePending.value = null
+        if (old != null) {
+            discardWatcher(old.id)
+            fetchedPush.update { it - old.id }
+            val gone = runCatching { io { identities.remove(old.id) } }.isSuccess
+            if (gone) runCatching { io { env.inviteMarker.remove(old.id.toString()) } }
+            notificationTag?.let { tag -> runCatching { io { env.push?.notifications?.cancel(tag) } } }
+            launchPushSync()
+        }
+        if (active) startWatcher(record)
+    }
+
+    /** Eingeladenen Cluster entfernen: kein Abmelden beim Anmeldedienst, nur Ablage und eigene Schlüssel. */
+    private fun removeInvite(target: ClusterRecord): Job {
+        val id = target.id
+        removing = id
+        return scope.launch {
+            try {
+                watchers[id]?.watcher?.stop()
+                var notificationTag: String? = null
+                try {
+                    // Scheitert das Löschen der Schlüssel danach, räumt der nächste Start auf.
+                    io { env.inviteMarker.add(id) }
+                    io {
+                        notificationTag = repo.pushConfig(id)?.clusterId
+                        repo.removeCluster(id, env.clock.instant())
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    runCatching { io { env.inviteMarker.remove(id.toString()) } }
+                    mutableProblem.value = Problem.STORE_WRITE
+                    if (active) startWatcher(target)
+                    return@launch
+                }
+                if (runCatching { io { identities.remove(id) } }.isSuccess) runCatching { io { env.inviteMarker.remove(id.toString()) } }
+                notificationTag?.let { tag -> runCatching { io { env.push?.notifications?.cancel(tag) } } }
+                discardWatcher(id)
+                records.value = repo.records()
+                fetchedPush.update { it - id }
+                launchPushSync()
+            } finally {
+                removing = null
+                mutableBusy.value = null
+            }
+        }
+    }
+
+    /** Nach dem Lesen der Ablage: Reste unterbrochener Einlösungen fegen, Abläufe aus den gespeicherten Ketten übernehmen. */
+    private suspend fun afterOpen() {
+        sweepInviteLeftovers()
+        for (r in records.value.filter { it.config.isInvite }) refreshExpiry(r.id)
+    }
+
+    /**
+     * Vermerkte Einlösungen, deren Cluster nicht in der gelesenen Liste steht, verlieren ihre Schlüssel. Bekannte
+     * Cluster werden nie angefasst (nur der Vermerk fällt weg); ohne lesbare Liste geschieht nichts. Ein unlesbarer
+     * Eintrag fällt allein weg; scheitert das Löschen, bleibt der Eintrag für den nächsten Start.
+     */
+    private fun sweepInviteLeftovers() {
+        if (mutableLoadFailed.value || !repo.isOpen) return
+        val marker = env.inviteMarker
+        val entries = runCatching { marker.entries() }.getOrDefault(emptyList())
+        if (entries.isEmpty()) return
+        val known = records.value.map { it.id }.toSet()
+        inviteSweep = workScope.launch {
+            for (entry in entries) {
+                val id = runCatching { UUID.fromString(entry) }.getOrNull()
+                if (id == null || id.toString() != entry) {
+                    runCatching { marker.remove(entry) }
+                    continue
+                }
+                if (id !in known) {
+                    try {
+                        identities.sweep(id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        continue
+                    }
+                }
+                runCatching { marker.remove(entry) }
+            }
+        }
+    }
+
+    /**
+     * Ablauf des gespeicherten aktuellen Zertifikats in den Datensatz übernehmen (die Liste kann veraltet sein, wenn
+     * ihr Speichern nach einem Wechsel scheiterte). `null`, wenn nicht lesbar.
+     */
+    private suspend fun refreshExpiry(id: UUID): Instant? {
+        val notAfter = try {
+            io { identities.currentNotAfter(id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val r = record(id) ?: return notAfter
+        if (r.deviceNotAfter != notAfter) saveRecord(r.copy(deviceNotAfter = notAfter))
+        return notAfter
+    }
+
+    /** Datensatz speichern (bestmöglich) und die Liste im Speicher erneuern. */
+    private suspend fun saveRecord(r: ClusterRecord) {
+        try {
+            io { repo.updateRecord(r) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Nächster Versuch beim nächsten Vorgang; der Ablauf kommt ohnehin aus der Kette.
+        }
+        records.value = repo.records()
+    }
+
+    /**
+     * Zustand aus dem Watcher übernehmen; eingeladene Cluster prüfen `revoked` bzw. ein abgelaufenes Zertifikat erst
+     * gegen ein ausstehendes; ein Puls stößt ihre Wartung an.
+     */
+    private fun mirror(s: ClusterState, id: UUID) {
+        if (record(id)?.config?.isInvite == true) {
+            when (s) {
+                ClusterState.AccessRevoked, ClusterState.DeviceExpired -> {
+                    currentCertRefused(id, s)
+                    return
+                }
+                is ClusterState.Live -> {
+                    revokedFinal -= id
+                    states.update { it + (id to s) }
+                    inviteMaintenance(id)
+                    return
+                }
+                else -> Unit
+            }
+        }
+        if (id in revokedFinal) return
+        states.update { it + (id to s) }
+    }
+
+    /**
+     * Wartung eines eingeladenen Clusters bei jedem Puls (nur im Vordergrund): ein ausstehendes neues Zertifikat
+     * versuchen (höchstens je [PENDING_RETRY_INTERVAL]), sonst verlängern, wenn fällig.
+     */
+    private fun inviteMaintenance(id: UUID) {
+        if (!active || id in inviteWork || id in switching || removing == id) return
+        inviteWork += id
+        scope.launch {
+            try {
+                runInviteMaintenance(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Nächster Puls versucht es wieder.
+            } finally {
+                inviteWork -= id
+                mutableMaintenanceRuns.update { it + 1 }
+            }
+        }
+    }
+
+    private suspend fun runInviteMaintenance(id: UUID) {
+        if (record(id) == null) return
+        val now = env.clock.instant()
+        // Maßgeblich ist der Ablauf des gespeicherten Zertifikats (nicht nur die Liste).
+        val notAfter = refreshExpiry(id)
+        val r = record(id) ?: return
+        if (io { identities.pending(id) } != null) {
+            val last = lastPendingTry[id]
+            if (last != null && !now.isBefore(last) && Duration.between(last, now) < PENDING_RETRY_INTERVAL) return
+            // Verworfen (eigenes ausstehendes `revoked`): mit dem alten weiter, am nächsten Tagesslot neu verlängern.
+            trySwitchToPending(id)
+            return
+        }
+        val due = (notAfter?.let { r.copy(deviceNotAfter = it) } ?: r).inviteRenewalDue(now)
+        if (!due) return
+        // Erst den Versuch vermerken (auch wenn die Antwort verloren geht: morgen wieder).
+        saveRecord(r.copy(renewAttemptAt = now))
+        try {
+            io { identities.renew(id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return // altes Paar bleibt; nächster Versuch frühestens morgen
+        }
+        trySwitchToPending(id)
+    }
+
+    /** Ein Wechselversuch; ein `revoked` des alten während des Versuchs wird danach ausgewertet, wenn er nicht gelang. */
+    private suspend fun trySwitchToPending(id: UUID): PendingSwitch {
+        val r = record(id) ?: return PendingSwitch.KEPT
+        if (!r.config.isInvite || id in switching) return PendingSwitch.KEPT
+        switching += id
+        val result = try {
+            switchToPending(r)
+        } finally {
+            switching -= id
+        }
+        revokedWhileSwitching.remove(id)?.let { refused -> if (result != PendingSwitch.SWITCHED) currentCertRefused(id, refused) }
+        return result
+    }
+
+    /**
+     * Ein Aufruf mit dem ausstehenden Zertifikat. Gelingt er, gilt es beim Agenten: hier zum aktuellen machen (alten
+     * Schlüssel löschen), alte Verbindung schließen, neu verbinden. `Unavailable` (oder `revoked` kurz nach dem
+     * Verlängern: auf dieser Replika noch nicht sichtbar) → beim alten bleiben, später erneut. `revoked` später →
+     * ausstehendes Zertifikat und Schlüssel verwerfen.
+     */
+    private suspend fun switchToPending(r: ClusterRecord): PendingSwitch {
+        val id = r.id
+        val pending = try {
+            io { identities.pending(id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return PendingSwitch.NONE
+        val now = env.clock.instant()
+        lastPendingTry[id] = now
+        try {
+            io { identities.probe(r.config, pending.identity) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: InviteException.Revoked) {
+            if (Duration.between(pending.receivedAt, now) < PENDING_GRACE) return PendingSwitch.KEPT
+            runCatching { io { identities.dropPending(id) } }
+            return PendingSwitch.DISCARDED
+        } catch (_: Exception) {
+            return PendingSwitch.KEPT
+        }
+        val notAfter = try {
+            io { identities.promote(id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return PendingSwitch.KEPT
+        }
+        record(id)?.let { saveRecord(it.copy(deviceNotAfter = notAfter, enrolledAt = env.clock.instant(), renewAttemptAt = null)) }
+        lastPendingTry -= id
+        // Alte Verbindung schließen: ihr Stream endet beim Agenten mit `revoked`; der verworfene Beobachter meldet
+        // keinen Zustand mehr, angezeigt wird nur der neue.
+        dropWatcher(id)
+        restartWatcher(id)
+        return PendingSwitch.SWITCHED
+    }
+
+    /**
+     * Der Watcher meldet `revoked` bzw. ein abgelaufenes aktuelles Zertifikat: liegt ein ausstehendes vor, dieses
+     * einmal versuchen, bevor [final] („Zugang entzogen“ bzw. „abgelaufen – neue Einladung“) gilt.
+     */
+    private fun currentCertRefused(id: UUID, final: ClusterState) {
+        if (id in switching) {
+            revokedWhileSwitching[id] = final
+            return
+        }
+        if (id in revokeChecks) return
+        revokeChecks += id
+        states.update { it + (id to ClusterState.NoConnection) }
+        scope.launch {
+            try {
+                val r = record(id) ?: return@launch
+                if (id in switching) {
+                    revokedWhileSwitching[id] = final
+                    return@launch
+                }
+                switching += id
+                val result = try {
+                    switchToPending(r)
+                } finally {
+                    switching -= id
+                    revokedWhileSwitching -= id
+                }
+                when (result) {
+                    PendingSwitch.SWITCHED -> Unit
+                    PendingSwitch.NONE, PendingSwitch.DISCARDED -> finalRefused(id, final)
+                    // Nicht entscheidbar (z. B. nicht erreichbar): „keine Verbindung“, nächster Versuch beim nächsten
+                    // Start des Watchers (Vordergrund, Ziehen).
+                    PendingSwitch.KEPT -> states.update { it + (id to ClusterState.NoConnection) }
+                }
+            } finally {
+                revokeChecks -= id
+            }
+        }
+    }
+
+    private fun finalRefused(id: UUID, final: ClusterState) {
+        if (record(id) == null) return
+        revokedFinal += id
+        states.update { it + (id to final) }
     }
 
     override fun onCleared() {
@@ -1164,6 +1684,37 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
         /** Wie iOS `refreshTimeout`. */
         val REFRESH_TIMEOUT = 5.seconds
+
+        /** Ausstehendes Zertifikat erst nach so langer Zeit (ohne Erfolg) erneut versuchen. */
+        val PENDING_RETRY_INTERVAL: Duration = Duration.ofSeconds(60)
+
+        /** `revoked` auf dem eigenen ausstehenden Zertifikat zählt erst danach (der Agent nimmt 3 min). */
+        val PENDING_GRACE: Duration = Duration.ofMinutes(5)
+
+        /**
+         * Kann die Einladung schon verbraucht sein? Entscheidet der Stand des Versuchs: nur wenn `RedeemInvitation`
+         * gesendet wurde ([sent]), und dann bei jedem Fehler außer den eindeutigen Antworten `invite_invalid`,
+         * `access_denied` und „Agent zu alt“ (auch bei abgelehnter Kette und gescheitertem Speichern).
+         */
+        fun inviteMayBeUsed(e: Throwable, sent: Boolean): Boolean = sent && when (e) {
+            is InviteException.Invalid, is InviteException.AccessDenied, is InviteException.NotSupported,
+            is InviteException.AppTooOld, is InviteException.NotSent -> false
+            else -> true
+        }
+
+        /** Meldung zu einem gescheiterten Einlösen; `invite_invalid` nach einem abgebrochenen Versuch mit dem Hinweis auf eine neue Einladung. */
+        fun inviteProblem(e: Throwable, afterUnavailable: Boolean): Problem = when (e) {
+            is InviteException.Invalid -> if (afterUnavailable) Problem.INVITE_USED else Problem.INVITE_INVALID
+            else -> Problem.of(e)
+        }
+
+        /** Seriennummer wie Go `big.Int.Text(16)`: Kleinbuchstaben, ohne führende Nullen. */
+        fun serialText(leafDer: ByteArray): String? = try {
+            (CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(leafDer)) as X509Certificate)
+                .serialNumber.toString(16)
+        } catch (_: Exception) {
+            null
+        }
 
         /** `true` nur, wenn beide ID-Tokens eine Sitzung (`sid`) nennen und sie sich unterscheiden. */
         fun separateSessions(a: Tokens, b: Tokens?): Boolean {

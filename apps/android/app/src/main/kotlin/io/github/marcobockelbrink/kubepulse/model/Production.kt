@@ -20,6 +20,8 @@ import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import io.github.marcobockelbrink.kubepulse.store.KeystoreSealer
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
 import java.io.File
+import java.io.IOException
+import java.util.UUID
 
 /** Ort der verschlüsselten Ablage: No-Backup-Verzeichnis (nie in Backups oder Gerätewechseln). */
 fun storeFile(context: Context): File = File(context.noBackupFilesDir, "kube-puls-store.bin")
@@ -38,9 +40,10 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
         wipeKeys = DeviceKeys::wipeAppEntries,
     )
     val enroller = Enroller()
+    val deviceKeys = DeviceKeys()
     return AppEnvironment(
         repository = repository,
-        keys = DeviceKeys(),
+        keys = deviceKeys,
         oidc = oidc,
         login = login,
         enroller = { config, token, idToken, key -> enroller.enroll(config, token, idToken, key) },
@@ -58,5 +61,40 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
             },
             notifications = AndroidNotificationAccess(context.applicationContext),
         ),
+        inviteKeys = deviceKeys,
+        invitations = enroller,
+        inviteMarker = PrefsInviteMarker(context.applicationContext),
     )
+}
+
+/**
+ * Vermerk „Einlösung läuft“ in den App-Einstellungen (`kp.invite`, nur Cluster-IDs, nichts Geheimes; Sicherungen
+ * schließen alle SharedPreferences aus). Hinzufügen schreibt **synchron** (`commit()`), damit der Vermerk vor dem
+ * Senden auf dem Datenträger steht.
+ */
+class PrefsInviteMarker(private val context: android.content.Context) : InviteMarker {
+    private val prefs get() = context.getSharedPreferences("kp.invite", android.content.Context.MODE_PRIVATE)
+
+    private fun read(): List<String> = prefs.getString(KEY, null)?.split(',')?.filter { it.isNotEmpty() } ?: emptyList()
+
+    override fun entries(): List<String> = synchronized(LOCK) { read() }
+
+    override fun add(id: UUID) = synchronized(LOCK) {
+        val list = read()
+        if (id.toString() in list) return
+        if (!prefs.edit().putString(KEY, (list + id.toString()).joinToString(",")).commit()) throw IOException("invite marker not saved")
+    }
+
+    override fun remove(entry: String) {
+        synchronized(LOCK) {
+            val list = read()
+            if (entry !in list) return
+            prefs.edit().putString(KEY, (list - entry).joinToString(",")).commit()
+        }
+    }
+
+    private companion object {
+        const val KEY = "inFlight"
+        val LOCK = Any()
+    }
 }

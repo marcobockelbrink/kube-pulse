@@ -113,7 +113,7 @@ class Backoff(val initial: Duration, val maximum: Duration, jitter: Double) {
 class PulseWatcher(
     private val source: PulseSource,
     private val tokens: suspend (force: Boolean) -> String,
-    private val chainValid: () -> Boolean,
+    private val chainValid: suspend () -> Boolean,
     private val scope: CoroutineScope,
     private val clock: Clock = Clock.systemUTC(),
     private val random: Random = Random.Default,

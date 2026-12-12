@@ -403,4 +403,37 @@ class ScreensTest {
         compose.onNodeWithText("Echt").assertExists()
         compose.onNodeWithText("Kube Puls").assertDoesNotExist()
     }
+
+    /** Einladung: Bestätigung mit Person, ohne Anmeldedienst; Knopf „Einladung einlösen“. */
+    @Test
+    fun inviteConfirmationShowsPersonAndRedeemButton() {
+        val model = ui.model()
+        compose.waitForIdle()
+        model.add(io.github.marcobockelbrink.kubepulse.model.validLinkV3())
+        compose.setContent { KubePulsTheme { AddClusterScreen(model, onClose = {}, onScanQr = null, scanFailed = false) } }
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.invite_access_as, "anna")).assertExists()
+        compose.onNodeWithText(s(R.string.add_invite_continue)).assertExists()
+        compose.onNodeWithText(s(R.string.add_invite_continue_hint)).assertExists()
+        compose.onNodeWithText(s(R.string.add_signs_in_at)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.add_continue)).assertDoesNotExist()
+    }
+
+    /** Cluster-Einstellungen eines eingeladenen Clusters: Zugang, Geräte-Kennung (8 Zeichen), Ablauf; keine Seriennummer. */
+    @Test
+    fun inviteSettingsShowAccessDeviceAndExpiry() {
+        val cfg = io.github.marcobockelbrink.kubepulse.core.ClusterConfig(
+            java.util.UUID.randomUUID(), "Eingeladen", "kp.example.com:9090", "kp.example.com:9443",
+            io.github.marcobockelbrink.kubepulse.core.Access.Invite("anna", "0123456789abcdef0123456789abcdef"), byteArrayOf(1),
+        )
+        val now = Instant.now()
+        val r = ClusterRow(ClusterRecord(cfg, now, now.plus(Duration.ofDays(30)), null, null), ClusterState.NoConnection, Light.GREY)
+        val info = io.github.marcobockelbrink.kubepulse.model.ClusterSettingsInfo("anna", null, "01234567", now.plus(Duration.ofDays(30)), null)
+        compose.setContent { KubePulsTheme { ClusterSettingsScreen(r, isDemo = false, busy = false, info = info, onBack = {}, onRemove = {}) } }
+        compose.onNodeWithText(app.getString(R.string.cluster_via_invite, "anna")).assertExists()
+        compose.onNodeWithText("01234567").assertExists()
+        compose.onNodeWithText(s(R.string.cluster_certificate_expiry)).assertExists()
+        compose.onNodeWithText(s(R.string.cluster_serial)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.cluster_issuer)).assertDoesNotExist()
+    }
 }

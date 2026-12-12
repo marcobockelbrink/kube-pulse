@@ -105,6 +105,14 @@ auf. Anmeldung im Browser (Custom Tab, PKCE, `prompt=login`), danach registriert
 sich das Telefon mit eigenem Zertifikat. Link erzeugen und Warnungen:
 [docs/app-ios.md#cluster-hinzufügen-einrichtungs-link](app-ios.md#cluster-hinzufügen-einrichtungs-link).
 
+Per Einladung (Link v3 von `kubepulse invite`) wie iOS: Bestätigung „Zugang als <Person>
+(Einladung)“ ohne Netzverkehr, dann „Einladung einlösen“ (Server prüfen, einlösen), kein
+Anmeldefenster und kein Token. Das Gerät verlängert sein Zertifikat selbst im Vordergrund,
+sobald weniger als 20 Tage übrig sind. Schlüssel je Cluster in zwei Keystore-Fächern
+(`kp.invite.<id>.a|b`); welcher gilt, steht im gespeicherten Ketten-Datensatz, der Wechsel ist
+ein Schreibvorgang. Prüfschritte auf dem Gerät: [docs/app-ios.md#prüfliste-testflight-einladung](app-ios.md#prüfliste-testflight-einladung)
+(gleich, „QR-Code scannen“ statt Kamera-App).
+
 ## Sicherheitsmodell
 
 Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheitsmodell)):

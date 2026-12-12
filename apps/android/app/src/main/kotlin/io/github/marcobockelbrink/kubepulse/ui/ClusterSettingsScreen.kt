@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
+import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsInfo
 import io.github.marcobockelbrink.kubepulse.model.PushState
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 
@@ -38,6 +39,10 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
  * Unterseite eines Clusters (iOS `ClusterSettingsView`): Name, Anmeldedienst, Agent-Version, Push-Schalter
  * (Rot, Gelb, Wieder grün, Details) bzw. ein Hinweis, warum es keinen Push gibt, und Entfernen.
  *
+ * Dazu der Zugang („Per Einladung als …“ bzw. der Anmeldedienst), bei Einladungen die Geräte-Kennung (8 Zeichen),
+ * der Ablauf des Gerätezertifikats und bei OIDC dessen Seriennummer (für `kubepulse device revoke`).
+ *
+ * @param info Angaben aus [io.github.marcobockelbrink.kubepulse.model.AppModel.settingsInfo]; `null` = nur der Anmeldedienst.
  * @param push `null` = keinen Push-Abschnitt zeigen (App ohne Push-Dienst).
  * @param pushBusy die Schalter werden gerade beim Relay gesetzt.
  * @param notificationsBlocked Benachrichtigungen sind im System für die App aus (Hinweis mit Sprung dorthin).
@@ -47,6 +52,7 @@ fun ClusterSettingsScreen(
     row: ClusterRow,
     isDemo: Boolean,
     busy: Boolean,
+    info: ClusterSettingsInfo? = null,
     push: PushState? = null,
     pushBusy: Boolean = false,
     notificationsBlocked: Boolean = false,
@@ -69,9 +75,33 @@ fun ClusterSettingsScreen(
         Section(stringResource(R.string.settings_clusters)) {
             ValueRow(stringResource(R.string.cluster_name), config.name)
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
-            ValueRow(stringResource(R.string.cluster_issuer), config.issuer.host ?: config.issuer.toString())
+            val invite = config.invite
+            if (invite != null) {
+                ValueRow(stringResource(R.string.cluster_access), stringResource(R.string.cluster_via_invite, invite.person))
+                info?.deviceId?.let {
+                    HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                    ValueRow(stringResource(R.string.cluster_device_id), it)
+                }
+            } else {
+                val oidc = config.oidc
+                ValueRow(stringResource(R.string.cluster_issuer), info?.issuerHost ?: oidc?.let { it.issuer.host ?: it.issuer.toString() } ?: "")
+            }
+            info?.let {
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                val date = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
+                    .withLocale(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
+                    .format(it.certificateExpiry.atZone(java.time.ZoneId.systemDefault()))
+                ValueRow(stringResource(R.string.cluster_certificate_expiry), date)
+            }
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             ValueRow(stringResource(R.string.cluster_agent_version), version)
+        }
+        info?.serial?.let { serial ->
+            Section(stringResource(R.string.cluster_serial), footer = stringResource(R.string.cluster_serial_footer)) {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(serial, Modifier.fillMaxWidth().padding(16.dp), color = Kp.colors.text, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                }
+            }
         }
         push?.let { PushSection(it, row.push, pushBusy, notificationsBlocked, onPushChange, onRetryPush, onOpenNotificationSettings) }
         // Die Demo hat nichts zu entfernen.

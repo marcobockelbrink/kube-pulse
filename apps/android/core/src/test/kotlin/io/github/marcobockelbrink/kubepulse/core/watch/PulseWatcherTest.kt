@@ -117,7 +117,7 @@ class PulseWatcherTest {
         val watcher = PulseWatcher(
             source = source,
             tokens = tokens ?: { force -> forced += force; "tok" },
-            chainValid = chainValid,
+            chainValid = { chainValid() },
             scope = scope,
             clock = virtualClock(),
             random = FixedRandom(0.5),
