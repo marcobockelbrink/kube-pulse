@@ -136,7 +136,16 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 	}
 	username, _ := claims["preferred_username"].(string)
 	acr, _ := claims["acr"].(string)
-	atHash, _ := claims["at_hash"].(string)
+	// A present but unusable at_hash (null, no string, empty) is kept as an
+	// invalid value that never matches: it must not count as absent.
+	var atHash string
+	if raw, present := claims["at_hash"]; present {
+		if h, ok := raw.(string); ok && h != "" {
+			atHash = h
+		} else {
+			atHash = invalidAtHash
+		}
+	}
 	var authTime time.Time
 	if at, ok := claims["auth_time"].(float64); ok && at > 0 {
 		authTime = time.Unix(int64(at), 0)
@@ -155,6 +164,10 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 		Alg:          alg,
 	}, nil
 }
+
+// invalidAtHash marks a present but unusable at_hash claim. It is shorter than
+// any real at_hash (22, 32 or 43 characters), so AtHashMatches never accepts it.
+const invalidAtHash = "invalid-at-hash"
 
 // invalidJKT marks a present but unusable cnf; it never passes CheckDPoP's
 // format check, so such a token is rejected on required and optional issuers.
