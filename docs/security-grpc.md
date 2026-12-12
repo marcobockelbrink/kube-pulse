@@ -9,7 +9,7 @@ Jeder Aufruf der `PulseService`-API muss vier Prüfungen bestehen, in dieser Rei
 3. **Bindung:** Die Person im Zertifikat (`kubepulse://<issuer>/<sub>`) muss die Person im Token sein.
 4. **RBAC:** Per `SubjectAccessReview` braucht die Person `get` auf `pulses.kubepulse.io`.
 
-Klartext oder einen Modus ohne Anmeldung gibt es nicht. Ohne Zertifikat, Client-CA und Issuer-Liste startet der Agent nicht.
+Klartext oder einen Modus ohne Anmeldung gibt es nicht. Ohne Zertifikat, Client-CA und Issuer-Liste startet der Agent nicht (mit `--invites` darf die Issuer-Liste leer sein). Das gilt für OIDC-Geräte; für Geräte mit Einladung gelten andere Prüfungen, siehe [Anmeldung per Einladung](#anmeldung-per-einladung-ohne-oidc).
 
 ## Antworten an die App
 
@@ -63,7 +63,7 @@ Bei `dpop: required` funktioniert ein von Hand signiertes Geräte-Zertifikat an 
 
 *English:* With `dpop: required`, a hand-signed device certificate only works on the pulse API if the user's token is DPoP-bound to exactly that key. The CSR must therefore come from the same key the device's login is bound to (CLI: `<store>/device.key`). The `device.crt` from `hack/dev-certs.sh` (separate key) only works with `dpop: optional`.
 
-Das Skript akzeptiert nur eine Zwischen-CA. `<sub>` ist der **`sub`-Claim** der Person im IdP, nicht der Benutzername. Sofort sperren lässt sich ein Gerät nur über die Person: im IdP deaktivieren oder aus der RBAC-Gruppe nehmen. Eine Sperrliste einzelner Zertifikate gibt es bislang nicht (Seriennummern stehen im Audit-Log).
+Das Skript akzeptiert nur eine Zwischen-CA. `<sub>` ist der **`sub`-Claim** der Person im IdP, nicht der Benutzername. Sofort sperren lässt sich ein Gerät nur über die Person: im IdP deaktivieren oder aus der RBAC-Gruppe nehmen. Einzelne Zertifikate sperrt seit v0.5.0 `kubepulse device revoke <seriennummer>` (Seriennummern stehen im Audit-Log, Feld `cert_serial`); das trifft nur dieses Zertifikat, nicht die Person: Ein OIDC-Nutzer kann sich mit gültiger Anmeldung neu registrieren.
 
 **Vor dem Rollout prüfen:** Das Limit je IP (`--enroll-rate-per-ip`) ist nur wirksam, wenn der Agent die echte Client-IP sieht. Hinter einem Load Balancer ohne Client-IP-Erhalt (`externalTrafficPolicy: Cluster`) teilen sich alle Geräte ein Budget. Dann kann ein Einzelner die Anmeldung für alle blockieren. In dem Fall die Client-IP erhalten oder am Load Balancer je Client begrenzen.
 
@@ -95,7 +95,54 @@ Beim Umstieg auf `dpop: required` zählt die Reihenfolge, sonst sperrt man Gerä
 
 ### 5. RBAC
 
-Beispiel: `deploy/examples/rbac.yaml`. Der Agent darf nur lesen und `subjectaccessreviews` anlegen. App-Nutzer bekommen `kube-pulse-viewer`, z. B. über die Gruppe `keycloak:/kube-pulse-viewers` (Keycloak, voller Pfad) bzw. `zitadel:kube-pulse-viewers` (Zitadel-Projektrolle). Das gibt **keine** echten Leserechte im Cluster.
+Beispiel: `deploy/examples/rbac.yaml`. Der Agent darf nur lesen und `subjectaccessreviews` anlegen (mit Einladungen zusätzlich den Status von `invitations`, siehe unten). App-Nutzer bekommen `kube-pulse-viewer`, z. B. über die Gruppe `keycloak:/kube-pulse-viewers` (Keycloak, voller Pfad) bzw. `zitadel:kube-pulse-viewers` (Zitadel-Projektrolle). Das gibt **keine** echten Leserechte im Cluster.
+
+## Anmeldung per Einladung (ohne OIDC)
+
+Neben dem OIDC-Weg gibt es ab v0.5.0 den Weg per Einladung (`--invites`, Chart: `invite.enabled`; [ADR-005](adr/005-invitation-enrollment.md), Betrieb: [deploy.md](deploy.md#einladungen-anmeldung-ohne-oidc)). Das Gerät hat dort kein OIDC-Token; die Identität ist `invite:<person>`. Das Zertifikat entscheidet den Weg: `kubepulse://<issuer>/<sub>` ist OIDC, `kubepulse-invite://invite/<person>/<geräte-kennung>` ist Einladung. Die Enrollment-CA darf die URI nur für die konfigurierten Issuer-Namen und für den Host `invite` ausstellen; `kubepulse://invite/…` wird abgelehnt, und `invite` ist als Issuer-Name gesperrt.
+
+### Einlösen (`RedeemInvitation`, Port 9443, ohne Client-Zertifikat)
+
+Reihenfolge der Prüfungen:
+
+1. **Rate-Grenze** je TCP-Gegenstelle (eigenes Budget, gleicher Wert wie die Geräte-Anmeldung, je Replika).
+2. **Speicher bereit:** Der Watch auf die Einladungen ist geladen und nicht länger als 5 Minuten getrennt.
+3. **Einladung:** Kennung wohlgeformt, Objekt vorhanden, nicht abgelaufen, nicht eingelöst, höchstens 24 Stunden Laufzeit, gültiger Personenname.
+4. **Code** (SHA-256 verglichen, zeitkonstant). Der Agent rechnet immer, auch ohne brauchbare Einladung (gegen einen Platzhalter), damit unbekannt, unbrauchbar und falscher Code gleich viel Arbeit machen.
+5. **RBAC:** `invite:<person>` braucht `get` auf `pulses.kubepulse.io` (SubjectAccessReview, ohne Gruppen).
+6. **Signieren, dann Status schreiben, dann herausgeben:** Das Zertifikat (30 Tage) wird signiert; der Agent schreibt den Status per `Update` mit der gelesenen `resourceVersion` (`redeemedAt`, Geräte-Kennung, Fingerabdruck, Ablauf), ohne neuen Versuch bei Konflikt. Nur wenn das gelingt, geht das Zertifikat an das Telefon. Unterliegt der Agent bei zwei gleichzeitigen Einlösungen, wird sein Zertifikat verworfen. Geht die Antwort verloren, ist die Einladung verbraucht (fail-closed).
+
+Was das Telefon erfährt: jede Ablehnung wegen der Einladung (ungültige Kennung, unbekannt, abgelaufen, schon benutzt, falscher Code, verlorene Parallel-Einlösung) ist `PermissionDenied` mit dem Text `invite_invalid`, sonst nichts. Fehlende Rechte: `PermissionDenied` `access_denied`. Kubernetes-API oder Speicher nicht bereit: `Unavailable`. Zu viele Versuche: `ResourceExhausted`. Ohne `--invites` antwortet der Port `Unimplemented`. Der genaue Grund steht nur im Audit-Log (`invitation redemption`: Einladung, Person, die ersten 8 Zeichen der Geräte-Kennung, Grund; nie Code, Code-Hash oder die ganze Kennung).
+
+### Jeder Aufruf eines eingeladenen Geräts (Port 9090)
+
+In dieser Reihenfolge, ohne `authorization`-Header (ein Aufruf mit Einladungs-Zertifikat **und** Header wird abgelehnt):
+
+1. mTLS mit Kette über die Enrollment-CA, Gültigkeit je Aufruf.
+2. **Gerätesperre:** Seriennummer nicht gesperrt (vor jedem Cache).
+3. **Speicher bereit** (Watch geladen, höchstens 5 Minuten getrennt), sonst `Unavailable`.
+4. **Eintrag:** Der Eintrag des Geräts existiert (aus dem lokalen Watch, kein API-Aufruf je Aufruf), ist eingelöst, gehört zur selben Person und nennt genau dieses Zertifikat (Fingerabdruck) als gültig oder als ausstehend.
+5. **RBAC** für `invite:<person>` (Cache 60 s, nach Fingerabdruck).
+
+Fehler sieht das Gerät so: `PermissionDenied` mit `revoked` (kein Eintrag, nicht eingelöst, andere Person, anderes Zertifikat, Seriennummer gesperrt), `PermissionDenied` mit `access_denied` (RBAC verweigert), `Unavailable` (Speicher nicht bereit; auch für ein Zertifikat, das jünger als 3 Minuten ist und dessen Eintrag diese Replika noch nicht sieht, ohne Zählung als Fehlversuch), `ResourceExhausted` (mehr als 10 Fehlversuche je Zertifikat und Minute). Das Gerät erfährt nicht, **warum** ein Zertifikat nicht mehr gilt.
+
+### Verlängern (`RenewDevice`, Port 9090)
+
+Nur eingeladene Geräte, nur mit weniger als 20 Tagen Restlaufzeit, nur mit neuem Schlüssel, höchstens einmal je 10 Minuten und Gerät (je Replika) und nicht mit dem „ausstehenden“ Zertifikat. Der Agent signiert für Person und Geräte-Kennung des Eintrags (nie aus der Anfrage) und trägt den Fingerabdruck als `pendingCertSHA256` ein, bevor er das Zertifikat herausgibt. Beim ersten Aufruf mit dem neuen Zertifikat wird es das gültige, das alte gilt nicht mehr. Geht die Antwort verloren, sperrt das niemanden aus. Verlängert jemand mit einem kopierten Schlüssel, verliert das echte Gerät den Zugang; im Audit-Log steht dann `replaced_pending=true`. OIDC-Geräte verlängern nicht (sie melden sich neu an).
+
+### Entzug und Zeitverhalten
+
+- **Eintrag löschen** (`kubepulse invite revoke`): Jede Replika beendet die offenen Streams des Geräts (`PermissionDenied` `revoked`), sobald ihr Watch das Löschen zeigt, und lehnt jeden weiteren Aufruf ab. Das ist **sofort auf jeder Replika mit aktuellem Watch**. Ist ein Watch von der API getrennt, gilt der letzte Stand, **höchstens 5 Minuten**; danach antwortet die Replika `Unavailable`, nie Zugriff.
+- **Seriennummer sperren** (`kubepulse device revoke`, für alle Geräte): gleiches Verhalten über den Watch auf `revocations`. Fehlt die CRD, gelten keine Sperren (Warnung im Log, siehe [deploy.md](deploy.md#crds-bei-installation-und-upgrade)).
+- **RBAC entziehen:** wie bei OIDC bis zu 60 s (Cache), auf offenen Streams bis zu 5 Minuten (Neuprüfung).
+
+### Wer was darf (Vertrauensaussage)
+
+- **`create` auf `invitations`** im Namespace des Agenten vergibt Identitäten: Für einen Namen mit bestehender Bindung (oder einen Namen, dem jemand später eine Bindung gibt) richtet es ein weiteres Gerät ein.
+- **`update` auf `invitations/status`** gleicht dem Gewähren von Zugang (es lässt sich ein Zertifikat eintragen oder eine Einladung als eingelöst markieren). Der Chart gibt dieses Recht nur dem Agenten, und nur auf `invitations/status`; er darf weder anlegen noch löschen. Admin-Rollen sollten es nicht bekommen.
+- Wer RBAC-Bindungen für `invite:<person>` anlegen darf, bestimmt, was die Person sieht (`get` auf `pulses`, mehr nicht).
+
+*English:* Invitation path (v0.5.0, [ADR-005](adr/005-invitation-enrollment.md)): redemption on `:9443` checks, in order, the per-peer rate limit, store readiness, the invitation (well-formed id, exists, not expired, not redeemed, at most 24 h, valid person), the code (constant time, always hashed, against a dummy if nothing is usable), RBAC for `invite:<person>`, then signs, writes the status with the read `resourceVersion` (no retry on conflict) and only then hands out the certificate. The phone learns only `invite_invalid` (every invitation-caused rejection), `access_denied` (RBAC), `Unavailable` or `ResourceExhausted`; the reason is in the audit log. Each call of an invited device must carry no `authorization` header and pass: mTLS chain via the enrollment CA, serial not revoked, store ready, a redeemed entry of the same person naming exactly this certificate (current or pending), RBAC for `invite:<person>` (cached 60 s). Replies: `revoked`, `access_denied`, `Unavailable`. Renewal needs a new key, less than 20 days left, at most once per 10 minutes per device and replica, and is two-step (pending certificate promoted on first use). Deleting the entry ends the device's streams at once on every replica whose watch is current, and after 5 minutes at the latest otherwise (then the replica answers `Unavailable`, never access); RBAC removal takes up to 60 s (cache) and 5 minutes on open streams. Whoever can `create` invitations grants identities; `update` on `invitations/status` equals granting access, and the chart gives it only to the agent.
 
 ## Lokale Entwicklung
 

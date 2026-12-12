@@ -1,5 +1,8 @@
 # RBAC für kube-pulse.
 # 1) Rechte des Agenten: nur lesen + Berechtigungen anderer prüfen.
+#    (Mit Einladungen und den Gerätesperren kommt im Chart eine Role im Namespace des
+#    Agenten dazu, siehe docs/adr/005-invitation-enrollment.md: lesen auf
+#    revocations und invitations, update nur auf invitations/status.)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -43,3 +46,58 @@ subjects:
   - kind: Group
     apiGroup: rbac.authorization.k8s.io
     name: "keycloak:/kube-pulse-viewers"    # <issuer-name>:<gruppe aus dem Token> (Keycloak: voller Pfad)
+#
+# --- Einladungen (ab v0.5.0, Chart-Wert invite.enabled) ---
+#
+# 3) Eingeladene Person: legt `kubepulse invite anna` selbst an (Label
+#    app.kubernetes.io/managed-by=kubepulse-cli). Mit --no-binding entfällt das;
+#    dann diese Bindung selbst verwalten (z. B. per GitOps). Der Nutzer heißt
+#    `invite:<person>` (Personenname: a-z, 0-9, Bindestrich, 1-40 Zeichen).
+#    Die ClusterRole kube-pulse-viewer legt bei invite.enabled der Chart an
+#    (oben: dieselbe Rolle von Hand; nicht beides, sonst bricht Helm ab).
+#
+# apiVersion: rbac.authorization.k8s.io/v1
+# kind: ClusterRoleBinding
+# metadata:
+#   name: kube-pulse-invite-anna
+# roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kube-pulse-viewer}
+# subjects:
+#   - kind: User
+#     apiGroup: rbac.authorization.k8s.io
+#     name: "invite:anna"
+#
+# 4) Admin, der `kubepulse invite` und `kubepulse device revoke` nutzen darf.
+#    ACHTUNG: Wer `create` auf invitations hat, vergibt Identitäten (für einen
+#    Namen mit Bindung richtet es ein weiteres Gerät ein). Das Recht sparsam
+#    vergeben und `invitations/status` (update) nie an Menschen geben: Das Recht
+#    gleicht dem Gewähren von Zugang und gehört nur dem Agenten (macht der Chart).
+#    Namespace und Namen anpassen. `delete` auf invitations braucht auch
+#    `invite list` (räumt Abgelaufene auf) und `invite revoke`.
+#
+# apiVersion: rbac.authorization.k8s.io/v1
+# kind: Role
+# metadata:
+#   name: kube-pulse-invite-admin
+#   namespace: kube-pulse            # Namespace des Agenten
+# rules:
+#   - apiGroups: ["kubepulse.io"]
+#     resources: ["invitations"]
+#     verbs: ["create", "list", "delete"]
+#   - apiGroups: ["kubepulse.io"]
+#     resources: ["revocations"]     # kubepulse device revoke
+#     verbs: ["create", "get"]
+# ---
+# apiVersion: rbac.authorization.k8s.io/v1
+# kind: ClusterRole
+# metadata:
+#   name: kube-pulse-invite-admin
+# rules:
+#   - apiGroups: ["rbac.authorization.k8s.io"]
+#     resources: ["clusterrolebindings"]
+#     verbs: ["create", "get", "delete"]     # entfällt bei ausschließlich --no-binding
+#   - apiGroups: ["rbac.authorization.k8s.io"]
+#     resources: ["clusterroles"]
+#     resourceNames: ["kube-pulse-viewer"]
+#     verbs: ["get", "bind"]                 # bind: Kubernetes verweigert sonst die Bindung
+#
+#    Beide Rollen per RoleBinding (Namespace) bzw. ClusterRoleBinding an den Admin binden.

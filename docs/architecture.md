@@ -208,7 +208,9 @@ gültigen Token genau dieser Person.
 
 `create` auf `subjectaccessreviews` braucht der Agent, um bei jedem Aufruf die Rechte der
 Person zu prüfen ([ADR-002](adr/002-grpc-security.md)); das ändert nichts im Cluster.
-Keine Leases, keine Secrets, keine Schreibrechte auf Workloads. Nutzer brauchen nur `get`
+Keine Leases, keine Secrets, keine Schreibrechte auf Workloads. Mit eingeschalteten Einladungen
+kommt eine Role im eigenen Namespace dazu: `update` auf `invitations/status` (siehe
+[ADR-005](adr/005-invitation-enrollment.md)). Nutzer brauchen nur `get`
 auf die virtuelle Ressource `pulses` in `kubepulse.io` (`deploy/examples/rbac.yaml`); das gibt
 ihnen keine echten Leserechte im Cluster ([security-grpc.md](security-grpc.md#5-rbac)).
 
@@ -260,7 +262,9 @@ siehe [security-grpc.md](security-grpc.md#grenzen) und [deploy.md](deploy.md)).
 ### Was das System bewusst nicht tut
 
 - **Nichts schreiben:** keine Änderungen am Cluster, keine Schreibrechte außer
-  `SubjectAccessReview` ([ADR-001](adr/001-project-context.md)).
+  `SubjectAccessReview` ([ADR-001](adr/001-project-context.md)); einzige Ausnahme, nur mit
+  Einladungen: `update` auf `invitations/status` im eigenen Namespace
+  ([ADR-005](adr/005-invitation-enrollment.md)).
 - **Kein Klartext und kein Modus ohne Anmeldung**, auch nicht für Entwicklung; ohne
   Zertifikat, Client-CA und Issuer-Liste startet der Agent nicht ([ADR-002](adr/002-grpc-security.md)).
 - **Kein unauthentifizierter Health-Endpunkt:** Liveness/Readiness sind TCP-Proben auf 9090 ([deploy.md](deploy.md)).
@@ -478,7 +482,8 @@ exactly that person.
 
 The agent needs `create` on `subjectaccessreviews` to check the caller's permissions on every
 call ([ADR-002](adr/002-grpc-security.md)); it changes nothing in the cluster. No leases, no
-secrets, no write access to workloads. Users only need `get` on the virtual resource `pulses` in
+secrets, no write access to workloads. With invitations enabled, a Role in its own namespace
+adds `update` on `invitations/status` ([ADR-005](adr/005-invitation-enrollment.md)). Users only need `get` on the virtual resource `pulses` in
 `kubepulse.io` (`deploy/examples/rbac.yaml`), which grants no real read access to the cluster
 ([security-grpc.md](security-grpc.md#5-rbac)).
 
@@ -528,7 +533,8 @@ Per-IP limits only work if the agent sees the real client IP (`externalTrafficPo
 ### What the system deliberately does not do
 
 - **No writes:** no changes to the cluster, no write permissions except `SubjectAccessReview`
-  ([ADR-001](adr/001-project-context.md)).
+  ([ADR-001](adr/001-project-context.md)); the one exception, only with invitations: `update` on
+  `invitations/status` in its own namespace ([ADR-005](adr/005-invitation-enrollment.md)).
 - **No plaintext and no unauthenticated mode**, not even for development; without certificate,
   client CA and issuer list the agent does not start ([ADR-002](adr/002-grpc-security.md)).
 - **No unauthenticated health endpoint:** liveness/readiness are TCP probes on 9090 ([deploy.md](deploy.md)).

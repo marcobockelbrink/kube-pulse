@@ -27,7 +27,7 @@ Seit ADR-002 braucht jeder Aufruf ein Geräte-Zertifikat und ein OIDC-Token ders
 - Die Zwischen-CA muss etwa alle 60 Tage erneuert werden (`hack/issue-enrollment-ca.sh`).
 - Geräte-Zertifikate aus v0.1.0 werden mit dem Upgrade sofort ungültig, die Geräte melden sich neu an.
 - Fällt der Anmelde-Port aus, stoppt der ganze Agent mit Fehler, wie bei der Puls-API.
-- Später möglich: eine Sperrliste einzelner Geräte-Seriennummern. Bis dahin sperrt man über die Person (IdP bzw. RBAC).
+- Später möglich: eine Sperrliste einzelner Geräte-Seriennummern. Bis dahin sperrt man über die Person (IdP bzw. RBAC). *Ergänzt:* seit v0.5.0 gibt es `kubepulse device revoke <seriennummer>` ([ADR-005](005-invitation-enrollment.md)); es sperrt ein Zertifikat, nicht die Person.
 
 ## Ergänzung 2026-12-07: DPoP
 

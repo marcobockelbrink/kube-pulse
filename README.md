@@ -27,7 +27,7 @@ Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
 | Teil | Was es tut | Wo |
 |---|---|---|
 | **Agent** (Go) | läuft im Cluster, liest Pods und Nodes, bedient die gRPC-API (`:9090`) und die Geräte-Anmeldung (`:9443`) | `cmd/agent/`, `internal/` |
-| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link` | `cmd/kubepulse/` |
+| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link`, `invite`, `device` | `cmd/kubepulse/` |
 | **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Face-ID-Sperre | `apps/ios/` |
 | **Android-App „Kube Puls“** (Kotlin/Compose) | Ampel für mehrere Cluster, Push je Cluster, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
@@ -95,7 +95,8 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
 ### Die App
 
 Die iOS-App (`apps/ios/`, Swift/SwiftUI) zeigt auf dem iPhone eine Ampel für mehrere
-Cluster, rein lesend. Einrichtung per Link/QR-Code aus `kubepulse setup-link`; vor dem
+Cluster, rein lesend. Einrichtung per Link/QR-Code aus `kubepulse setup-link` (mit OIDC)
+oder `kubepulse invite` (ohne OIDC-Anbieter); vor dem
 Speichern zeigt sie alle Werte und den Fingerabdruck der Server-CA. Dazu ein Verlauf der
 Farbwechsel (CLI: `kubepulse events`). Bauen, Installieren und Sicherheitsmodell:
 [docs/app-ios.md](docs/app-ios.md). Native Apps statt gemeinsamer KMP-Schicht:
@@ -109,7 +110,9 @@ Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 ### Sicherheit in Kürze
 
 - **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes und
-  `create` auf `subjectaccessreviews` (Rechteprüfung). Keine Schreibrechte.
+  `create` auf `subjectaccessreviews` (Rechteprüfung). Keine Schreibrechte. Einzige Ausnahme,
+  nur mit eingeschalteten Einladungen (`invite.enabled`): `update` auf `invitations/status` im
+  eigenen Namespace ([ADR-005](docs/adr/005-invitation-enrollment.md)).
 - **Jeder Aufruf:** mTLS (TLS 1.3) mit Gerätezertifikat, OIDC-Token, Bindung
   Zertifikat ↔ Person und RBAC per SubjectAccessReview. Kein Klartext-Modus.
 - **Geräte-Anmeldung:** nur mit frischem Login (höchstens 5 Minuten alt); der Agent stellt
@@ -117,6 +120,11 @@ Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 - **DPoP (RFC 9449):** Wenn der Anmeldedienst DPoP unterstützt, sind Tokens an den
   Geräteschlüssel gebunden. Je Issuer `dpop: required` (Standard) oder `optional`, falls der
   Anmeldedienst kein DPoP kann; dann sind Tokens nicht gebunden, und die App warnt.
+- **Einladung statt OIDC (ab v0.5.0):** Ohne Anmeldedienst lädt `kubepulse invite <person>`
+  per Link oder QR-Code ein (einmalig, standardmäßig 15 Minuten gültig, höchstens 24 Stunden).
+  Das Telefon bekommt ein Gerätezertifikat für `invite:<person>`, Rechte regelt weiter RBAC;
+  Entziehen je Person oder Gerät mit `kubepulse invite revoke`, einzelne Zertifikate mit
+  `kubepulse device revoke`. Anleitung: [docs/deploy.md](docs/deploy.md#einladungen-anmeldung-ohne-oidc).
 - **App:** Geräteschlüssel in der Secure Enclave, TLS 1.3 nur mit der Server-CA des
   Clusters (Pinning), Face-ID-Sperre, keine Analyse, kein Tracking.
 - **Image:** distroless, nonroot, mit cosign signiert, SBOM angehängt.
@@ -127,7 +135,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 ### Dokumentation
 
 - [docs/architecture.md](docs/architecture.md): Architektur, Datenflüsse, Schlüssel, Grenzen
-- [docs/deploy.md](docs/deploy.md): Image, Secrets, Helm, NetworkPolicy, DPoP-Umstellung
+- [docs/deploy.md](docs/deploy.md): Image, Secrets, Helm, NetworkPolicy, DPoP-Umstellung, Einladungen
 - [docs/relay.md](docs/relay.md): Relay-Server (Feedback), Betrieb und Grenzen
 - [docs/security-grpc.md](docs/security-grpc.md): Absicherung der gRPC-API im Betrieb
 - [docs/app-ios.md](docs/app-ios.md): iOS-App bauen, installieren, Sicherheitsmodell
@@ -135,7 +143,8 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 - [docs/security-and-runners.md](docs/security-and-runners.md): GitHub-Security, CI-Runner, SonarQube
 - [docs/milestones.md](docs/milestones.md): Meilensteine
 - Entscheidungen: [ADR-001](docs/adr/001-project-context.md), [ADR-002](docs/adr/002-grpc-security.md),
-  [ADR-003](docs/adr/003-device-enrollment.md), [ADR-004](docs/adr/004-native-apps.md)
+  [ADR-003](docs/adr/003-device-enrollment.md), [ADR-004](docs/adr/004-native-apps.md),
+  [ADR-005](docs/adr/005-invitation-enrollment.md)
 
 ### Status
 
@@ -169,7 +178,7 @@ Website: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/) ·
 | Part | What it does | Where |
 |---|---|---|
 | **Agent** (Go) | runs in the cluster, reads pods and nodes, serves the gRPC API (`:9090`) and device enrollment (`:9443`) | `cmd/agent/`, `internal/` |
-| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link` | `cmd/kubepulse/` |
+| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link`, `invite`, `device` | `cmd/kubepulse/` |
 | **iOS app "Kube Puls"** (Swift/SwiftUI) | traffic light for several clusters, history, Face ID lock | `apps/ios/` |
 | **Android app "Kube Puls"** (Kotlin/Compose) | traffic light for several clusters, push per cluster, app lock; closed test on Google Play | `apps/android/` |
 | **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
@@ -240,7 +249,8 @@ Full guide with all values, signature verification and NetworkPolicy notes:
 ### The app
 
 The iOS app (`apps/ios/`, Swift/SwiftUI) shows a read-only traffic light for several
-clusters on the iPhone. Set up via link/QR code from `kubepulse setup-link`; before saving
+clusters on the iPhone. Set up via link/QR code from `kubepulse setup-link` (with OIDC)
+or `kubepulse invite` (no identity provider needed); before saving
 it shows all values and the fingerprint of the server CA. Plus a history of colour changes
 (CLI: `kubepulse events`). Build, install and security model:
 [docs/app-ios.md](docs/app-ios.md#english). Native apps instead of a shared KMP layer:
@@ -254,7 +264,9 @@ signing and security model: [docs/app-android.md](docs/app-android.md#english).
 ### Security in brief
 
 - **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes and `create`
-  `subjectaccessreviews` (permission checks). No write access.
+  `subjectaccessreviews` (permission checks). No write access. The one exception, only with
+  invitations enabled (`invite.enabled`): `update` on `invitations/status` in its own namespace
+  ([ADR-005](docs/adr/005-invitation-enrollment.md)).
 - **Every call:** mTLS (TLS 1.3) with a device certificate, OIDC token, binding
   certificate ↔ person, and RBAC via SubjectAccessReview. No plaintext mode.
 - **Device enrollment:** only with a fresh login (at most 5 minutes old); the agent issues a
@@ -262,6 +274,11 @@ signing and security model: [docs/app-android.md](docs/app-android.md#english).
 - **DPoP (RFC 9449):** if the identity provider supports DPoP, tokens are bound to the
   device key. Per issuer `dpop: required` (default) or `optional` if the identity provider
   cannot do DPoP; tokens are then unbound and the app warns.
+- **Invitation instead of OIDC (since v0.5.0):** without an identity provider,
+  `kubepulse invite <person>` invites by link or QR code (one-time, valid 15 minutes by
+  default, 24 hours at most). The phone gets a device certificate for `invite:<person>`, RBAC
+  still decides access; revoke a person or device with `kubepulse invite revoke`, a single
+  certificate with `kubepulse device revoke`. Guide: [docs/deploy.md](docs/deploy.md#einladungen-anmeldung-ohne-oidc).
 - **App:** device key in the Secure Enclave, TLS 1.3 trusting only the cluster's server CA
   (pinning), Face ID lock, no analytics, no tracking.
 - **Image:** distroless, nonroot, cosign-signed, SBOM attested.
@@ -272,7 +289,7 @@ Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-gr
 ### Documentation
 
 - [docs/architecture.md](docs/architecture.md#english): architecture, data flows, keys, limits
-- [docs/deploy.md](docs/deploy.md): image, secrets, Helm, NetworkPolicy, DPoP rollout
+- [docs/deploy.md](docs/deploy.md): image, secrets, Helm, NetworkPolicy, DPoP rollout, invitations
 - [docs/relay.md](docs/relay.md#english): relay server (feedback), operation and limits
 - [docs/security-grpc.md](docs/security-grpc.md): operating the gRPC security
 - [docs/app-ios.md](docs/app-ios.md#english): build, install and security model of the iOS app
@@ -280,7 +297,8 @@ Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-gr
 - [docs/security-and-runners.md](docs/security-and-runners.md): GitHub security, CI runners, SonarQube
 - [docs/milestones.md](docs/milestones.md): milestones
 - Decisions: [ADR-001](docs/adr/001-project-context.md), [ADR-002](docs/adr/002-grpc-security.md),
-  [ADR-003](docs/adr/003-device-enrollment.md), [ADR-004](docs/adr/004-native-apps.md)
+  [ADR-003](docs/adr/003-device-enrollment.md), [ADR-004](docs/adr/004-native-apps.md),
+  [ADR-005](docs/adr/005-invitation-enrollment.md)
 
 ### Status
 

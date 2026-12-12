@@ -1,8 +1,10 @@
 Bitte testen:
-1. Cluster per QR-Code hinzufügen (neu: „QR-Code scannen“ direkt in der App) und anmelden – kommt nach der Passwort-Eingabe sofort eine Fortschrittsanzeige?
+1. Cluster per QR-Code hinzufügen („QR-Code scannen“ direkt in der App) und anmelden – kommt nach der Passwort-Eingabe sofort eine Fortschrittsanzeige?
 2. Ampel: grün, gelb (crashender Pod), rot (Node aus), grau (kein Netz).
 3. Verlauf: Wechsel erscheinen auch, wenn die App geschlossen war.
 4. In Übersicht und Detail nach unten ziehen: grauer Cluster verbindet sich sofort neu.
 5. Face ID: erst nach 5 Minuten oder länger im Hintergrund erneut.
-6. Benachrichtigungen (neu): beim Hinzufügen oder in den Einstellungen des Clusters einschalten – kommt „<Name> ist rot“, auch bei offener App? Öffnet Antippen den Cluster? (Der Agent braucht Push eingeschaltet.)
-Voraussetzung: der kube-pulse-Agent im Cluster und Einrichtungs-Link vom Betreiber.
+6. Benachrichtigungen: beim Hinzufügen oder in den Einstellungen des Clusters einschalten – kommt „<Name> ist rot“, auch bei offener App? Öffnet Antippen den Cluster? (Der Agent braucht Push eingeschaltet.)
+7. Einladung (neu): Cluster ohne Anmeldedienst per Einladungs-Link oder -QR-Code hinzufügen – kein Anmeldefenster, „Einladung einlösen“ klappt, der Cluster wird grün. Zeigen die Cluster-Einstellungen „Per Einladung als …“ und die Geräte-Kennung? Derselbe Link ein zweites Mal: wird abgelehnt?
+8. Cluster mit Anmeldedienst (OIDC) laufen unverändert weiter; die Einstellungen zeigen jetzt die Seriennummer des Zertifikats.
+Voraussetzung: der kube-pulse-Agent im Cluster und Einrichtungs-Link vom Betreiber; für Einladungen Agent v0.5.0 mit eingeschalteten Einladungen und ein Link von „kubepulse invite“.

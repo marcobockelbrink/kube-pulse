@@ -19,6 +19,7 @@ Datum: 2026-12-05
   bedient gRPC daraus. Vorher antworteten Follower immer `Unavailable`, weil der
   Store prozesslokal ist. Nebeneffekt: Der Agent braucht keine Schreibrechte
   (keine Leases), RBAC nur `get/list/watch`.
+- **Ergänzt 2026-12-11 (Marco), [ADR-005](005-invitation-enrollment.md):** Mit eingeschalteten Einladungen (`invite.enabled`) hat der Agent ein einziges, enges Schreibrecht: `update` auf `invitations/status` im eigenen Namespace. „Nichts muss genau einmal geschehen“ gilt dann nicht mehr ausnahmslos (das Einlösen einer Einladung geschieht genau einmal, durchgesetzt über die `resourceVersion`). Ohne Einladungen bleibt der Agent rein lesend.
 - Abwägung: Jede Replika listet Pods und Nodes selbst, bei 3 Replikas also 3× die
   Last auf dem API-Server (gemildert durch einen späteren Informer-Cache). Hinter
   einem Service können aufeinanderfolgende Antworten von verschiedenen Replikas
