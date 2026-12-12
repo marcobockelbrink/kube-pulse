@@ -43,7 +43,7 @@ var invitationsGVR = schema.GroupVersionResource{Group: "kubepulse.io", Version:
 
 func newDynamic(objs ...runtime.Object) *dynfake.FakeDynamicClient {
 	return dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{invitationsGVR: "InvitationList"}, objs...)
+		map[schema.GroupVersionResource]string{invitationsGVR: "InvitationList", invite.RevocationsGVR: "RevocationList"}, objs...)
 }
 
 func runQuick(t *testing.T, a *Agent) error {

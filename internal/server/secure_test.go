@@ -1120,7 +1120,8 @@ func TestStreamRegistrationCleanedUp(t *testing.T) {
 	}
 }
 
-// Verhalten: OIDC-Streams werden nicht registriert und von EndDevice nicht beendet.
+// Verhalten: OIDC-Streams werden nur über ihre Seriennummer registriert
+// (keine Geräte-Kennung) und von EndDevice nicht beendet.
 func TestOIDCStreamsUnaffectedByEndDevice(t *testing.T) {
 	e := newSecureEnv(t, envOpts{recheck: time.Hour})
 	c := e.pki.ClientCert(t, "kc", "alice")
@@ -1131,8 +1132,8 @@ func TestOIDCStreamsUnaffectedByEndDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	receives(t, stream, 1)
-	if n := e.sec.Streams.count(); n != 0 {
-		t.Fatalf("OIDC streams must not be registered, got %d", n)
+	if n, d := e.sec.Streams.count(), e.sec.Streams.devices(); n != 1 || d != 0 {
+		t.Fatalf("OIDC stream must be registered without device id, got %d streams of %d devices", n, d)
 	}
 	e.sec.EndDevice("")
 	e.sec.EndDevice(testDevice)

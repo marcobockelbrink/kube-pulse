@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -201,6 +202,17 @@ func (a *Agent) Run(ctx context.Context) error {
 	authn := auth.NewAuthenticator(verifier, authorizer, entries, a.clock)
 	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger, MaxConnsPerIP: a.cfg.MaxConnsPerIP,
 		Streams: server.NewDeviceStreams()}
+	// Revocations of single device certificates: always on, with or
+	// without invitations (the chart always ships the CRD and the read
+	// right). A cluster upgraded with helm upgrade may lack the CRD; then
+	// the store never loads, no revocation applies and the agent warns
+	// (see auth.Authenticator.UseRevocations for why that is not fail
+	// closed, unlike a store that loaded and then lost the API).
+	if rev := a.revocations(ctx); rev != nil {
+		authn.UseRevocations(rev)
+		rev.OnRevoke(sec.EndSerial) // ends open streams of the serial at once
+		go a.warnRevocationsUnreadable(ctx, rev)
+	}
 	srv := server.New(a.store, a.cfg.PulseInterval, pushInfo)
 	if invites != nil {
 		// Deleting a device's entry ends its open streams on this replica at
@@ -252,6 +264,26 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
+// revocations starts the revocation store over the agent's namespace. It
+// returns nil, with a warning, only if no namespace is known or no client
+// can be built (the clientset from the same configuration already works,
+// so the latter is not expected outside tests).
+func (a *Agent) revocations(ctx context.Context) invite.Revocations {
+	if a.cfg.PodNamespace == "" {
+		a.logger.Warn("device revocations off: the agent's namespace (POD_NAMESPACE) is unknown")
+		return nil
+	}
+	dyn := a.dyn
+	if dyn == nil {
+		var err error
+		if dyn, err = kube.NewDynamicClient(a.cfg.Kubeconfig); err != nil {
+			a.logger.Warn("device revocations off: no Kubernetes client", slog.Any("error", err))
+			return nil
+		}
+	}
+	return invite.NewRevocations(ctx, dyn, a.cfg.PodNamespace, time.Now)
+}
+
 // Defaults for the unreadable-invitations warning.
 const (
 	inviteWarnGrace = 30 * time.Second
@@ -263,6 +295,30 @@ const (
 // period, then at most once per interval while it stays so. It carries no
 // object data. It returns when ctx is done.
 func (a *Agent) warnInvitesUnreadable(ctx context.Context, st invite.Store) {
+	a.warnWhileUnready(ctx, st.Ready, func(error) {
+		a.logger.Warn("invitations unavailable: Invitation resources cannot be read (is the Invitation CRD installed and the agent's Role present?)",
+			slog.String("namespace", a.cfg.PodNamespace))
+	})
+}
+
+// warnRevocationsUnreadable is the same warning for the revocation store.
+// Never loaded, revocations are not applied; loaded once and then stale,
+// every call is refused (see auth.Authenticator.UseRevocations).
+func (a *Agent) warnRevocationsUnreadable(ctx context.Context, st invite.Revocations) {
+	a.warnWhileUnready(ctx, st.Ready, func(err error) {
+		effect := "revoked device certificates are not blocked until it loads"
+		if !errors.Is(err, invite.ErrNotLoaded) {
+			effect = "all calls are refused as unavailable until it reconnects"
+		}
+		a.logger.Warn("device revocations unavailable: Revocation resources cannot be read (is the Revocation CRD installed and the agent's Role present?); "+effect,
+			slog.String("namespace", a.cfg.PodNamespace))
+	})
+}
+
+// warnWhileUnready calls warn when ready fails: first after a grace period,
+// then at most once per interval while it stays so. It returns when ctx is
+// done.
+func (a *Agent) warnWhileUnready(ctx context.Context, ready func(time.Time) error, warn func(error)) {
 	grace, every := a.inviteWarnGrace, a.inviteWarnEvery
 	if grace <= 0 {
 		grace = inviteWarnGrace
@@ -278,9 +334,8 @@ func (a *Agent) warnInvitesUnreadable(ctx context.Context, st invite.Store) {
 			return
 		case <-t.C:
 		}
-		if st.Ready(time.Now()) != nil {
-			a.logger.Warn("invitations unavailable: Invitation resources cannot be read (is the Invitation CRD installed and the agent's Role present?)",
-				slog.String("namespace", a.cfg.PodNamespace))
+		if err := ready(time.Now()); err != nil {
+			warn(err)
 		}
 		t.Reset(every)
 	}

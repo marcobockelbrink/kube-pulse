@@ -302,7 +302,10 @@ type link struct {
 	once       sync.Once
 }
 
-func newLink(c *fake.FakeDynamicClient) *link {
+func newLink(c *fake.FakeDynamicClient) *link { return newLinkFor(c, "invitations", gvr) }
+
+// newLinkFor is newLink for another resource of the fake.
+func newLinkFor(c *fake.FakeDynamicClient, resource string, res schema.GroupVersionResource) *link {
 	l := &link{c: c, registered: make(chan struct{})}
 	gate := func() error {
 		if l.down.Load() {
@@ -317,17 +320,17 @@ func newLink(c *fake.FakeDynamicClient) *link {
 		}
 		return nil
 	}
-	c.PrependReactor("list", "invitations", func(clienttesting.Action) (bool, runtime.Object, error) {
+	c.PrependReactor("list", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
 		if err := gate(); err != nil {
 			return true, nil, err
 		}
 		return false, nil, nil
 	})
-	c.PrependWatchReactor("invitations", func(clienttesting.Action) (bool, watch.Interface, error) {
+	c.PrependWatchReactor(resource, func(clienttesting.Action) (bool, watch.Interface, error) {
 		if err := gate(); err != nil {
 			return true, nil, err
 		}
-		w, err := c.Tracker().Watch(gvr, ns)
+		w, err := c.Tracker().Watch(res, ns)
 		if err != nil {
 			return true, nil, err
 		}

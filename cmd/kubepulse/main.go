@@ -8,9 +8,10 @@
 //	kubepulse setup-link --name N --addr H:9090 --enroll-addr H:9443 --issuer URL --server-ca FILE [--client-id ID] [--embed-ca] [--qr]
 //	kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE [--valid 15m] [--no-binding] [--qr]
 //	kubepulse invite list | invite revoke <person> [--device ID]
+//	kubepulse device revoke <serial> [--valid 30d]
 //
-// invite uses the admin's kubeconfig (--kubeconfig, --context, --namespace
-// kube-pulse) and never contacts the agent.
+// invite and device use the admin's kubeconfig (--kubeconfig, --context,
+// --namespace kube-pulse) and never contact the agent.
 //
 // Credentials are kept in ~/.config/kubepulse (0700/0600). Developer tool:
 // on phones the device key lives in the Secure Enclave / Android Keystore.
@@ -48,7 +49,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|events|setup-link|invite [flags]")
+	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|events|setup-link|invite|device [flags]")
 	os.Exit(2)
 }
 
@@ -58,6 +59,8 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return runSetupLink(args, os.Stdout)
 	case "invite":
 		return runInvite(ctx, args, os.Stdout, os.Stderr, kube.AdminClients, time.Now)
+	case "device":
+		return runDevice(ctx, args, os.Stdout, os.Stderr, kube.AdminClients, time.Now)
 	}
 	st, err := cli.DefaultStore()
 	if err != nil {

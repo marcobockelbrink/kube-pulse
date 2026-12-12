@@ -56,9 +56,9 @@ func (a *Authenticator) OnPromotion(fn func(PromotionEvent)) {
 }
 
 // Authenticator runs all checks in order: rate limit -> device certificate ->
-// token -> binding (person, then DPoP key) -> RBAC for OIDC devices, and rate
-// limit -> device certificate -> no token -> live entry -> RBAC for invited
-// devices. Positive results are cached briefly (for invited devices only
+// revocation -> token -> binding (person, then DPoP key) -> RBAC for OIDC
+// devices, and rate limit -> device certificate -> revocation -> no token ->
+// live entry -> RBAC for invited devices. Positive results are cached briefly (for invited devices only
 // the RBAC answer; the entry is read on every call).
 type Authenticator struct {
 	verifier   TokenVerifier
@@ -67,6 +67,7 @@ type Authenticator struct {
 	now        func() time.Time
 
 	mu          sync.Mutex
+	revocations Revocations           // nil: no revocation check
 	cache       map[string]cacheEntry // key: sha256(token)|cert fingerprint, or invite|cert fingerprint
 	failures    map[string]*failureWindowState
 	lastPrune   time.Time
@@ -89,6 +90,50 @@ type DeviceEntries interface {
 	Ready(now time.Time) error
 	ByDevice(deviceID string) (invite.Invitation, bool)
 	UpdateStatus(ctx context.Context, inv invite.Invitation) (invite.Invitation, error)
+}
+
+// Revocations is the agent's view of revoked device certificates
+// (implemented by invite.Revocations): Revoked gets the serial as lowercase
+// hex without leading zeros; Ready returns invite.ErrNotLoaded if the store
+// never loaded, another error if it is stale.
+type Revocations interface {
+	Revoked(serial string) bool
+	Ready(now time.Time) error
+}
+
+// UseRevocations sets the revocation store (nil: none). Set it before
+// serving. Every call then checks the serial of the presented certificate,
+// of both kinds, before any cache lookup and before the token is verified.
+//
+// The store's two outage states are treated differently on purpose:
+//   - never loaded (invite.ErrNotLoaded): no revocation is known, so none
+//     applies and the call goes on. Helm does not install CRDs on upgrade,
+//     so a cluster may lack the Revocation CRD; that must not lock every
+//     existing user out. The agent logs a warning instead.
+//   - loaded once, then disconnected for more than 5 minutes (any other
+//     Ready error): every call is Unavailable (fail closed, as for
+//     invitations): a revocation written meanwhile could be missed.
+func (a *Authenticator) UseRevocations(r Revocations) {
+	a.mu.Lock()
+	a.revocations = r
+	a.mu.Unlock()
+}
+
+// checkRevoked applies the revocation store (see UseRevocations).
+func (a *Authenticator) checkRevoked(cert *x509.Certificate) error {
+	a.mu.Lock()
+	r := a.revocations
+	a.mu.Unlock()
+	if r == nil {
+		return nil
+	}
+	if err := r.Ready(a.now()); err != nil && !errors.Is(err, invite.ErrNotLoaded) {
+		return fmt.Errorf("%w: revocation store: %v", ErrUnavailable, err)
+	}
+	if r.Revoked(cert.SerialNumber.Text(16)) {
+		return fmt.Errorf("%w: certificate serial revoked", ErrRevoked)
+	}
+	return nil
 }
 
 // Call is what a caller presented.
@@ -149,6 +194,13 @@ func (a *Authenticator) AuthenticateCall(ctx context.Context, c Call, useCache b
 	// the certificate.
 	if now := a.now(); now.After(cert.NotAfter) || now.Before(cert.NotBefore) {
 		return Identity{}, fmt.Errorf("%w: device certificate expired or not yet valid", ErrPermissionDenied)
+	}
+	// Before the cache and the token: a revoked certificate gets nothing.
+	if err := a.checkRevoked(cert); err != nil {
+		if errors.Is(err, ErrUnavailable) {
+			counted = false // an outage is not the caller's fault
+		}
+		return Identity{}, err
 	}
 	if certID.Kind == KindInvite {
 		id, err := a.checkInvite(ctx, c, certID, fp, useCache)

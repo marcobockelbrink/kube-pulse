@@ -171,17 +171,19 @@ func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.St
 		return endStatus, endReason
 	}
 
-	// An invited device's stream is registered, with the fingerprint of its
-	// certificate, BEFORE its entry is checked. The store updates its index
-	// before it calls OnDelete (EndDevice) or OnCertChange
-	// (EndStaleStreams). So either the callback runs after this
-	// registration and ends the stream, or it ran before, and then the
-	// check below already reads the new state (entry gone, or another
-	// certificate current). A stream opened in the same instant as a delete
-	// or a promotion of another certificate cannot survive either way; the
-	// stream of the certificate that became current is kept.
-	if dev := inviteDeviceID(ci.cert); dev != "" && s.Streams != nil {
-		remove := s.Streams.add(dev, certFingerprint(ci.cert), func(reason error) { end(revokedStatus(), reason) })
+	// Every stream is registered, with its certificate's fingerprint and
+	// serial (and an invited device's id), BEFORE the caller is checked.
+	// The stores update their index before they call OnDelete (EndDevice),
+	// OnCertChange (EndStaleStreams) or OnRevoke (EndSerial). So either the
+	// callback runs after this registration and ends the stream, or it ran
+	// before, and then the check below already reads the new state (entry
+	// gone, another certificate current, serial revoked). A stream opened
+	// in the same instant as a delete, a promotion of another certificate
+	// or a revocation cannot survive either way; the stream of the
+	// certificate that became current is kept.
+	if ci.cert != nil && s.Streams != nil {
+		remove := s.Streams.add(inviteDeviceID(ci.cert), certFingerprint(ci.cert), certSerial(ci.cert),
+			func(reason error) { end(revokedStatus(), reason) })
 		defer remove()
 	}
 
