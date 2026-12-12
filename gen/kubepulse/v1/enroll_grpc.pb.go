@@ -19,7 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	EnrollService_EnrollDevice_FullMethodName = "/kubepulse.v1.EnrollService/EnrollDevice"
+	EnrollService_EnrollDevice_FullMethodName     = "/kubepulse.v1.EnrollService/EnrollDevice"
+	EnrollService_RedeemInvitation_FullMethodName = "/kubepulse.v1.EnrollService/RedeemInvitation"
 )
 
 // EnrollServiceClient is the client API for EnrollService service.
@@ -34,6 +35,13 @@ const (
 // token; names or extensions requested in the CSR are ignored.
 type EnrollServiceClient interface {
 	EnrollDevice(ctx context.Context, in *EnrollDeviceRequest, opts ...grpc.CallOption) (*EnrollDeviceResponse, error)
+	// RedeemInvitation exchanges a one-time invitation code for a device
+	// certificate (no OIDC login). Only served when the agent runs with
+	// --invites (otherwise UNIMPLEMENTED). Every rejection caused by the
+	// invitation (unknown, expired, redeemed, wrong code) is PERMISSION_DENIED
+	// with message "invite_invalid"; missing RBAC is PERMISSION_DENIED with
+	// "access_denied"; an unavailable cluster API is UNAVAILABLE.
+	RedeemInvitation(ctx context.Context, in *RedeemInvitationRequest, opts ...grpc.CallOption) (*RedeemInvitationResponse, error)
 }
 
 type enrollServiceClient struct {
@@ -54,6 +62,16 @@ func (c *enrollServiceClient) EnrollDevice(ctx context.Context, in *EnrollDevice
 	return out, nil
 }
 
+func (c *enrollServiceClient) RedeemInvitation(ctx context.Context, in *RedeemInvitationRequest, opts ...grpc.CallOption) (*RedeemInvitationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RedeemInvitationResponse)
+	err := c.cc.Invoke(ctx, EnrollService_RedeemInvitation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // EnrollServiceServer is the server API for EnrollService service.
 // All implementations must embed UnimplementedEnrollServiceServer
 // for forward compatibility.
@@ -66,6 +84,13 @@ func (c *enrollServiceClient) EnrollDevice(ctx context.Context, in *EnrollDevice
 // token; names or extensions requested in the CSR are ignored.
 type EnrollServiceServer interface {
 	EnrollDevice(context.Context, *EnrollDeviceRequest) (*EnrollDeviceResponse, error)
+	// RedeemInvitation exchanges a one-time invitation code for a device
+	// certificate (no OIDC login). Only served when the agent runs with
+	// --invites (otherwise UNIMPLEMENTED). Every rejection caused by the
+	// invitation (unknown, expired, redeemed, wrong code) is PERMISSION_DENIED
+	// with message "invite_invalid"; missing RBAC is PERMISSION_DENIED with
+	// "access_denied"; an unavailable cluster API is UNAVAILABLE.
+	RedeemInvitation(context.Context, *RedeemInvitationRequest) (*RedeemInvitationResponse, error)
 	mustEmbedUnimplementedEnrollServiceServer()
 }
 
@@ -78,6 +103,9 @@ type UnimplementedEnrollServiceServer struct{}
 
 func (UnimplementedEnrollServiceServer) EnrollDevice(context.Context, *EnrollDeviceRequest) (*EnrollDeviceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EnrollDevice not implemented")
+}
+func (UnimplementedEnrollServiceServer) RedeemInvitation(context.Context, *RedeemInvitationRequest) (*RedeemInvitationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RedeemInvitation not implemented")
 }
 func (UnimplementedEnrollServiceServer) mustEmbedUnimplementedEnrollServiceServer() {}
 func (UnimplementedEnrollServiceServer) testEmbeddedByValue()                       {}
@@ -118,6 +146,24 @@ func _EnrollService_EnrollDevice_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _EnrollService_RedeemInvitation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RedeemInvitationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EnrollServiceServer).RedeemInvitation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EnrollService_RedeemInvitation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EnrollServiceServer).RedeemInvitation(ctx, req.(*RedeemInvitationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // EnrollService_ServiceDesc is the grpc.ServiceDesc for EnrollService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -128,6 +174,10 @@ var EnrollService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "EnrollDevice",
 			Handler:    _EnrollService_EnrollDevice_Handler,
+		},
+		{
+			MethodName: "RedeemInvitation",
+			Handler:    _EnrollService_RedeemInvitation_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

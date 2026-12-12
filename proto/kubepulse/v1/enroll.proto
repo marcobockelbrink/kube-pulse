@@ -14,6 +14,13 @@ option go_package = "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepul
 // token; names or extensions requested in the CSR are ignored.
 service EnrollService {
   rpc EnrollDevice(EnrollDeviceRequest) returns (EnrollDeviceResponse);
+  // RedeemInvitation exchanges a one-time invitation code for a device
+  // certificate (no OIDC login). Only served when the agent runs with
+  // --invites (otherwise UNIMPLEMENTED). Every rejection caused by the
+  // invitation (unknown, expired, redeemed, wrong code) is PERMISSION_DENIED
+  // with message "invite_invalid"; missing RBAC is PERMISSION_DENIED with
+  // "access_denied"; an unavailable cluster API is UNAVAILABLE.
+  rpc RedeemInvitation(RedeemInvitationRequest) returns (RedeemInvitationResponse);
 }
 
 message EnrollDeviceRequest {
@@ -31,4 +38,25 @@ message EnrollDeviceResponse {
   // handshake with the PulseService.
   repeated bytes certificate_chain_der = 1;
   google.protobuf.Timestamp not_after = 2;
+}
+
+message RedeemInvitationRequest {
+  // PKCS#10 certificate signing request (DER), EC P-256 key, max 4 KiB. Only
+  // its public key is used.
+  bytes csr_der = 1;
+  // Name of the Invitation object (DNS label).
+  string invitation_id = 2;
+  // The one-time code (32 bytes).
+  bytes code = 3;
+}
+
+message RedeemInvitationResponse {
+  // [device certificate, enrollment CA] (DER). The certificate carries the
+  // single URI SAN kubepulse-invite://invite/<person>/<device_id>.
+  repeated bytes certificate_chain_der = 1;
+  google.protobuf.Timestamp not_after = 2;
+  // Person named in the invitation.
+  string person = 3;
+  // Device id chosen by the agent (32 lowercase hex characters).
+  string device_id = 4;
 }
