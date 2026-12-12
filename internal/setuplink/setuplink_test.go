@@ -152,6 +152,9 @@ func TestParseAccepts(t *testing.T) {
 				l.ClientID != e.Client || hex.EncodeToString(l.CASHA256[:]) != e.CASHA256 {
 				t.Fatalf("got %+v, want %+v", l, e)
 			}
+			if l.Person != e.Person || l.InviteID != e.InviteID || hex.EncodeToString(l.InviteCode) != e.InviteCode {
+				t.Fatalf("invitation fields: got %q %q %x, want %q %q %s", l.Person, l.InviteID, l.InviteCode, e.Person, e.InviteID, e.InviteCode)
+			}
 			// v1 embeds the CA, v2 carries only its fingerprint.
 			if (e.Version == 1) != (l.ServerCA != nil) {
 				t.Fatalf("version %d: ServerCA present = %v", e.Version, l.ServerCA != nil)

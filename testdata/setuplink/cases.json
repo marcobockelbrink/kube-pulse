@@ -208,6 +208,48 @@
         "inviteCode": "1111111111111111111111111111111111111111111111111111111111111111",
         "version": 3
       }
+    },
+    {
+      "name": "v3 as 40 characters",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "expect": {
+        "name": "Prod Cluster",
+        "person": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "addr": "kp.example.com:9090",
+        "enroll": "kp.example.com:9443",
+        "caSHA256": "a0280af452c02fc21ce4e485a040a554451f1d69d6d80850d91737b2034047b5",
+        "inviteId": "inv-7k2m9x",
+        "inviteCode": "1111111111111111111111111111111111111111111111111111111111111111",
+        "version": 3
+      }
+    },
+    {
+      "name": "v3 as 1 character",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=a&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "expect": {
+        "name": "Prod Cluster",
+        "person": "a",
+        "addr": "kp.example.com:9090",
+        "enroll": "kp.example.com:9443",
+        "caSHA256": "a0280af452c02fc21ce4e485a040a554451f1d69d6d80850d91737b2034047b5",
+        "inviteId": "inv-7k2m9x",
+        "inviteCode": "1111111111111111111111111111111111111111111111111111111111111111",
+        "version": 3
+      }
+    },
+    {
+      "name": "v3 id 63 characters",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii.ERERERERERERERERERERERERERERERERERERERERERE",
+      "expect": {
+        "name": "Prod Cluster",
+        "person": "anna",
+        "addr": "kp.example.com:9090",
+        "enroll": "kp.example.com:9443",
+        "caSHA256": "a0280af452c02fc21ce4e485a040a554451f1d69d6d80850d91737b2034047b5",
+        "inviteId": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+        "inviteCode": "1111111111111111111111111111111111111111111111111111111111111111",
+        "version": 3
+      }
     }
   ],
   "invalid": [
@@ -615,6 +657,81 @@
       "name": "v4 with unknown parameter",
       "link": "kubepulse://add?v=4&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE&zzz=1",
       "error": "version"
+    },
+    {
+      "name": "v3 as 41 characters",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "as"
+    },
+    {
+      "name": "v3 as leading hyphen",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=-anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "as"
+    },
+    {
+      "name": "v3 as trailing hyphen",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna-&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "as"
+    },
+    {
+      "name": "v3 as empty",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "as"
+    },
+    {
+      "name": "v3 as missing",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "as"
+    },
+    {
+      "name": "v3 inv id 64 characters",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "inv"
+    },
+    {
+      "name": "v3 inv id leading hyphen",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=-inv.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "inv"
+    },
+    {
+      "name": "v3 inv id empty",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "inv"
+    },
+    {
+      "name": "v3 inv missing",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U",
+      "error": "inv"
+    },
+    {
+      "name": "v3 caf missing",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "caf"
+    },
+    {
+      "name": "v3 parameters out of order",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&addr=kp.example.com%3A9090&as=anna&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "param"
+    },
+    {
+      "name": "v3 duplicate as",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE&as=bob",
+      "error": "param"
+    },
+    {
+      "name": "v2 v not first",
+      "link": "kubepulse://add?name=Prod%20Cluster&v=2&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U",
+      "error": "v"
+    },
+    {
+      "name": "v2 caf all zero",
+      "link": "kubepulse://add?v=2&name=Prod%20Cluster&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&issuer=https%3A%2F%2Fidp.example.com%2Frealms%2Fops&client=kube-pulse-ios&caf=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "error": "caf"
+    },
+    {
+      "name": "v3 caf all zero",
+      "link": "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443&caf=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE",
+      "error": "caf"
     }
   ]
 }
