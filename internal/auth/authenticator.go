@@ -181,6 +181,11 @@ func (a *Authenticator) checkInvite(ctx context.Context, c Call, certID CertIden
 	}
 	inv, ok := a.entries.ByDevice(certID.DeviceID)
 	switch {
+	case !ok && a.now().Sub(c.Cert.NotBefore) < freshCertWindow:
+		// Just redeemed: this replica's watch may not show the entry yet.
+		// Refused either way, but as an outage (not final for the app, not
+		// a failed attempt) instead of revoked.
+		return Identity{}, fmt.Errorf("%w: entry not yet visible", ErrUnavailable)
 	case !ok:
 		return Identity{}, fmt.Errorf("%w: no entry for device", ErrRevoked)
 	case inv.RedeemedAt.IsZero():
@@ -209,6 +214,13 @@ func (a *Authenticator) checkInvite(ctx context.Context, c Call, certID CertIden
 	a.store(key, id)
 	return id, nil
 }
+
+// freshCertWindow: a device certificate younger than this (now - NotBefore)
+// whose entry is missing gets Unavailable instead of revoked. A redemption
+// writes the entry and hands out the certificate at once, but each replica
+// sees the entry only once its watch delivers it. The signer backdates
+// NotBefore by 1 minute, so this leaves about 2 minutes for the watch.
+const freshCertWindow = 3 * time.Minute
 
 // InviteUserPrefix prefixes the person of an invitation to form the RBAC
 // user ("invite:anna"); "invite" is a reserved issuer name, so no OIDC user

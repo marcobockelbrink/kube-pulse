@@ -781,9 +781,10 @@ func recvUntilError(stream kubepulsev1.PulseService_WatchPulseClient) error {
 	}
 }
 
-func noToken() context.Context {
+func noToken(t *testing.T) context.Context {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = cancel
+	t.Cleanup(cancel)
 	return ctx
 }
 
@@ -793,10 +794,10 @@ func TestInviteCertWithoutTokenGetsPulse(t *testing.T) {
 	e := newSecureEnv(t, envOpts{})
 	c := e.inviteCert(t, "anna", testDevice)
 	cl := e.client(t, &c)
-	if p, err := cl.GetPulse(noToken(), &kubepulsev1.GetPulseRequest{}); err != nil || p.PodsTotal != 7 {
+	if p, err := cl.GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{}); err != nil || p.PodsTotal != 7 {
 		t.Fatalf("GetPulse: %v %+v", err, p)
 	}
-	stream, err := cl.WatchPulse(noToken(), &kubepulsev1.WatchPulseRequest{})
+	stream, err := cl.WatchPulse(noToken(t), &kubepulsev1.WatchPulseRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -812,7 +813,7 @@ func TestInviteCertWithEmptyOrMultipleAuthHeadersDenied(t *testing.T) {
 	c := e.inviteCert(t, "anna", testDevice)
 	cl := e.client(t, &c)
 	for name, md := range map[string][]string{"empty": {"authorization", ""}, "multiple": {"authorization", "", "authorization", ""}} {
-		ctx := metadata.AppendToOutgoingContext(noToken(), md...)
+		ctx := metadata.AppendToOutgoingContext(noToken(t), md...)
 		if _, err := cl.GetPulse(ctx, &kubepulsev1.GetPulseRequest{}); code(err) != codes.PermissionDenied {
 			t.Errorf("%s header: expected PermissionDenied, got %v", name, err)
 		}
@@ -831,8 +832,8 @@ func TestInviteDenialsLookAlike(t *testing.T) {
 	inv.CertSHA256 = certSHA256(e.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", otherDevice)...))
 	e.entries.set(inv)
 
-	_, errMissing := e.client(t, &missing).GetPulse(noToken(), &kubepulsev1.GetPulseRequest{})
-	_, errMismatch := e.client(t, &mismatch).GetPulse(noToken(), &kubepulsev1.GetPulseRequest{})
+	_, errMissing := e.client(t, &missing).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{})
+	_, errMismatch := e.client(t, &mismatch).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{})
 	for _, err := range []error{errMissing, errMismatch} {
 		if code(err) != codes.PermissionDenied || status.Convert(err).Message() != "revoked" {
 			t.Fatalf("expected PermissionDenied 'revoked', got %v", err)
@@ -859,7 +860,7 @@ func TestInviteRBACDeniedMessage(t *testing.T) {
 	e := newSecureEnv(t, envOpts{})
 	e.allowed.Store(false)
 	c := e.inviteCert(t, "anna", testDevice)
-	_, err := e.client(t, &c).GetPulse(noToken(), &kubepulsev1.GetPulseRequest{})
+	_, err := e.client(t, &c).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{})
 	if code(err) != codes.PermissionDenied || status.Convert(err).Message() != "access_denied" {
 		t.Fatalf("expected PermissionDenied 'access_denied', got %v", err)
 	}
@@ -870,7 +871,7 @@ func TestInviteRBACDeniedMessage(t *testing.T) {
 func TestInviteStreamEndsAtRecheckWhenEntryGone(t *testing.T) {
 	e := newSecureEnv(t, envOpts{recheck: 100 * time.Millisecond})
 	c := e.inviteCert(t, "anna", testDevice)
-	stream, err := e.client(t, &c).WatchPulse(noToken(), &kubepulsev1.WatchPulseRequest{})
+	stream, err := e.client(t, &c).WatchPulse(noToken(t), &kubepulsev1.WatchPulseRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -890,7 +891,7 @@ func TestInviteStreamEndsAtRecheckWhenEntryGone(t *testing.T) {
 func TestInviteStreamStaleStoreUnavailable(t *testing.T) {
 	e := newSecureEnv(t, envOpts{recheck: 100 * time.Millisecond})
 	c := e.inviteCert(t, "anna", testDevice)
-	stream, err := e.client(t, &c).WatchPulse(noToken(), &kubepulsev1.WatchPulseRequest{})
+	stream, err := e.client(t, &c).WatchPulse(noToken(t), &kubepulsev1.WatchPulseRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -909,11 +910,11 @@ func TestInviteStreamStaleStoreUnavailable(t *testing.T) {
 func TestInviteAuditFields(t *testing.T) {
 	e := newSecureEnv(t, envOpts{})
 	c := e.inviteCert(t, "anna", testDevice)
-	if _, err := e.client(t, &c).GetPulse(noToken(), &kubepulsev1.GetPulseRequest{}); err != nil {
+	if _, err := e.client(t, &c).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	e.entries.remove(testDevice)
-	_, _ = e.client(t, &c).GetPulse(noToken(), &kubepulsev1.GetPulseRequest{})
+	_, _ = e.client(t, &c).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{})
 	logs := e.logs.String()
 	var ok, denied bool
 	for _, line := range strings.Split(logs, "\n") {
@@ -1034,7 +1035,7 @@ func TestStreamRegistrationCleanedUp(t *testing.T) {
 
 	gone := e.inviteCert(t, "bob", "00000000000000000000000000000000")
 	e.entries.remove("00000000000000000000000000000000")
-	stream, err := e.client(t, &gone).WatchPulse(noToken(), &kubepulsev1.WatchPulseRequest{})
+	stream, err := e.client(t, &gone).WatchPulse(noToken(t), &kubepulsev1.WatchPulseRequest{})
 	if err == nil {
 		_, err = stream.Recv()
 	}
@@ -1098,4 +1099,63 @@ func waitUntil(timeout time.Duration, cond func() bool) bool {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return cond()
+}
+
+// freshInviteCert is a just-issued invite certificate (NotBefore one minute
+// ago, as the signer backdates it) with a redeemed entry naming it.
+func (e *secureEnv) freshInviteCert(t *testing.T, person, device string) tls.Certificate {
+	t.Helper()
+	c := e.pki.FreshClientCertWithURIs(t, time.Now().Add(-time.Minute), authtest.InviteURIs(person, device)...)
+	e.entries.set(invite.Invitation{ID: "inv-" + device[:4], Person: person, RedeemedAt: time.Now(),
+		DeviceID: device, CertSHA256: certSHA256(c), CertNotAfter: c.Leaf.NotAfter})
+	return c
+}
+
+// Verhalten: Ein frisch eingelöstes Gerät, dessen Eintrag diese Replika noch
+// nicht sieht, bekommt beim Öffnen eines Streams Unavailable (nicht revoked);
+// das Audit nennt den eigenen Grund.
+func TestInviteFreshCertStreamOpenWithoutEntryUnavailable(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c := e.freshInviteCert(t, "anna", testDevice)
+	e.entries.remove(testDevice)
+	stream, err := e.client(t, &c).WatchPulse(noToken(t), &kubepulsev1.WatchPulseRequest{})
+	if err == nil {
+		_, err = stream.Recv()
+	}
+	if code(err) != codes.Unavailable {
+		t.Fatalf("expected Unavailable, got %v", err)
+	}
+	if !strings.Contains(e.logs.String(), "entry not yet visible") {
+		t.Errorf("audit misses the reason:\n%s", e.logs)
+	}
+}
+
+// Verhalten: Fehlt der Eintrag bei der Nachprüfung und ist das Zertifikat
+// noch frisch, endet der Stream mit Unavailable.
+func TestInviteFreshCertRecheckWithoutEntryUnavailable(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: 100 * time.Millisecond})
+	c := e.freshInviteCert(t, "anna", testDevice)
+	ctx, _ := longCtx(t)
+	stream := e.openInviteStream(t, c, ctx)
+	e.entries.remove(testDevice)
+	if err := recvUntilError(stream); code(err) != codes.Unavailable {
+		t.Fatalf("expected Unavailable at the recheck, got %v", err)
+	}
+}
+
+// Verhalten: Ein Metadaten-Schlüssel authorization-bin allein zählt nicht als
+// authorization-Header: ein Einladungs-Gerät wird weiter bedient, ein
+// OIDC-Gerät bleibt ohne Token (Unauthenticated), auch wenn dort ein
+// gültiges Bearer-Token steht.
+func TestAuthorizationBinIsNotAnAuthHeader(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	inv := e.inviteCert(t, "anna", testDevice)
+	bin := metadata.AppendToOutgoingContext(noToken(t), "authorization-bin", "Bearer "+e.token(t, "alice", time.Hour))
+	if _, err := e.client(t, &inv).GetPulse(bin, &kubepulsev1.GetPulseRequest{}); err != nil {
+		t.Fatalf("invite call with only authorization-bin must be served: %v", err)
+	}
+	oidc := e.pki.ClientCert(t, "kc", "alice")
+	if _, err := e.client(t, &oidc).GetPulse(bin, &kubepulsev1.GetPulseRequest{}); code(err) != codes.Unauthenticated {
+		t.Fatalf("OIDC call with only authorization-bin: expected Unauthenticated, got %v", err)
+	}
 }

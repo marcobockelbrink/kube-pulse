@@ -6,10 +6,16 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
 	"github.com/kubemobadmin/kube-pulse/internal/invite"
@@ -546,5 +552,130 @@ func TestOIDCPathUnchanged(t *testing.T) {
 	}
 	if e.lookups != 0 {
 		t.Error("the entry store must never be asked for OIDC devices")
+	}
+}
+
+// --- fix round 1: entry not yet visible for a just-redeemed device ---
+
+// Verhalten: Fehlt der Eintrag, ist das Zertifikat aber ganz frisch (der
+// Watch hat die Einlösung evtl. noch nicht gesehen), heißt die Antwort
+// Unavailable statt revoked und zählt nicht als Fehlversuch: auch 12 solche
+// Aufrufe sperren nicht; taucht der Eintrag auf, geht der Aufruf durch.
+func TestInviteFreshCertWithoutEntryIsUnavailable(t *testing.T) {
+	f := newInviteFixture(t)
+	inv := f.entry()
+	f.e.remove(testDeviceID)
+	f.now = f.cert.NotBefore.Add(time.Minute) // as just signed (backdated 1 min)
+	for i := 0; i < 12; i++ {
+		_, err := f.call(true)
+		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrPermissionDenied) {
+			t.Fatalf("attempt %d: expected only ErrUnavailable, got %v", i, err)
+		}
+	}
+	f.e.set(inv)
+	if _, err := f.call(true); err != nil {
+		t.Fatalf("once the entry is visible the call must pass (no lockout): %v", err)
+	}
+}
+
+// Verhalten: Ab 3 Minuten nach NotBefore ist ein fehlender Eintrag wieder
+// revoked (und zählt).
+func TestInviteOldCertWithoutEntryIsRevoked(t *testing.T) {
+	f := newInviteFixture(t)
+	f.e.remove(testDeviceID)
+	f.now = f.cert.NotBefore.Add(freshCertWindow)
+	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("expected ErrRevoked at the end of the window, got %v", err)
+	}
+}
+
+// Verhalten: Ein gefundener Eintrag mit anderem Fingerabdruck oder anderer
+// Person ist auch bei frischem Zertifikat revoked.
+func TestInviteFreshCertFingerprintMismatchIsRevoked(t *testing.T) {
+	f := newInviteFixture(t)
+	f.now = f.cert.NotBefore.Add(time.Minute)
+	inv := f.entry()
+	inv.CertSHA256 = fingerprint(f.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", testDeviceID)...).Leaf)
+	f.e.set(inv)
+	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("fingerprint mismatch on a fresh certificate: expected ErrRevoked, got %v", err)
+	}
+	inv = f.entry()
+	inv.CertSHA256, inv.Person = fingerprint(f.cert), "bob"
+	f.e.set(inv)
+	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("person mismatch on a fresh certificate: expected ErrRevoked, got %v", err)
+	}
+}
+
+// Verhalten: Ein Eintrag ohne Fingerabdruck berechtigt nicht.
+func TestInviteEntryWithEmptyFingerprintDenied(t *testing.T) {
+	f := newInviteFixture(t)
+	inv := f.entry()
+	inv.CertSHA256 = ""
+	f.e.set(inv)
+	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("expected ErrRevoked, got %v", err)
+	}
+}
+
+// Verhalten: Der Fingerabdruck wird nicht normalisiert: derselbe Wert in
+// Großbuchstaben passt nicht.
+func TestInviteEntryWithUppercaseFingerprintDenied(t *testing.T) {
+	f := newInviteFixture(t)
+	inv := f.entry()
+	inv.CertSHA256 = strings.ToUpper(inv.CertSHA256)
+	f.e.set(inv)
+	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("expected ErrRevoked, got %v", err)
+	}
+}
+
+var testInvitationsGVR = schema.GroupVersionResource{Group: "kubepulse.io", Version: "v1alpha1", Resource: "invitations"}
+
+func redeemedInvitation(name, deviceID, certSHA string) *unstructured.Unstructured {
+	now := time.Now()
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "kubepulse.io/v1alpha1", "kind": "Invitation",
+		"metadata": map[string]any{"name": name, "namespace": "kube-pulse", "resourceVersion": "1",
+			"creationTimestamp": now.Add(-2 * time.Hour).UTC().Format(time.RFC3339)},
+		"spec": map[string]any{"person": "anna", "codeHash": strings.Repeat("ab", 32),
+			"expiresAt": now.Add(-time.Hour).UTC().Format(time.RFC3339)},
+		"status": map[string]any{"redeemedAt": now.Add(-90 * time.Minute).UTC().Format(time.RFC3339),
+			"deviceID": deviceID, "certSHA256": certSHA},
+	}}
+}
+
+// realStoreAuthenticator runs the real invitation store over a fake cluster
+// holding objs and waits until it is loaded.
+func realStoreAuthenticator(t *testing.T, f *inviteFixture, objs ...runtime.Object) *Authenticator {
+	t.Helper()
+	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{testInvitationsGVR: "InvitationList"}, objs...)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	st := invite.NewStore(ctx, dyn, "kube-pulse", time.Now)
+	deadline := time.Now().Add(10 * time.Second)
+	for st.Ready(time.Now()) != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("store did not load")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return NewAuthenticator(f.v, f.z, st, nil)
+}
+
+// Verhalten (echter Store über Fake-Cluster): Beanspruchen zwei Einträge
+// dieselbe Geräte-Kennung, wird abgelehnt; mit nur einem geht es.
+func TestInviteDuplicateDeviceIDDenied(t *testing.T) {
+	f := newInviteFixture(t)
+	fp := fingerprint(f.cert)
+	one := realStoreAuthenticator(t, f, redeemedInvitation("inv-1", testDeviceID, fp))
+	if _, err := one.AuthenticateCall(context.Background(), Call{Cert: f.cert}, true); err != nil {
+		t.Fatalf("single entry: %v", err)
+	}
+	two := realStoreAuthenticator(t, f, redeemedInvitation("inv-1", testDeviceID, fp), redeemedInvitation("inv-2", testDeviceID, fp))
+	if _, err := two.AuthenticateCall(context.Background(), Call{Cert: f.cert}, true); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("two entries with the same device id: expected ErrRevoked, got %v", err)
 	}
 }
