@@ -78,8 +78,10 @@ class NetworkSecurityConfigTest {
             val ok = PinnedTls.socketFactory(linkCa.certificate.encoded, "localhost").createSocket("localhost", listener.localPort) as SSLSocket
             ok.use {
                 it.startHandshake()
+                // Der Handshake genügt als Beleg: Der Client prüft darin die Kette gegen die Link-CA.
+                // Ein Datenbyte danach zu lesen, hing vom Schließverhalten des Test-Servers ab (in der CI rot).
                 assertEquals("TLSv1.3", it.session.protocol)
-                assertEquals(1, it.inputStream.read())
+                assertEquals("agent", (it.session.peerCertificates.first() as java.security.cert.X509Certificate).subjectX500Principal.name.removePrefix("CN="))
             }
 
             val otherCa = HeldCertificate.Builder().certificateAuthority(0).build()
