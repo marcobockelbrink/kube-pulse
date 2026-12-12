@@ -28,6 +28,12 @@ func statusFor(err error) *status.Status {
 		return status.New(codes.Unauthenticated, "token not bound to device key")
 	case errors.Is(err, auth.ErrUnavailable):
 		return status.New(codes.Unavailable, "authentication temporarily unavailable, try again later")
+	// Invited devices: the two reasons the app distinguishes are the message.
+	// A missing entry and a fingerprint mismatch both read "revoked".
+	case errors.Is(err, auth.ErrRevoked):
+		return status.New(codes.PermissionDenied, "revoked")
+	case errors.Is(err, auth.ErrAccessDenied):
+		return status.New(codes.PermissionDenied, "access_denied")
 	case errors.Is(err, auth.ErrPermissionDenied):
 		return status.New(codes.PermissionDenied, "access denied")
 	default:
@@ -44,6 +50,8 @@ type callInfo struct {
 	peer string
 	cert *x509.Certificate
 	tok  string
+	// hasAuth: at least one authorization header was sent (even empty)
+	hasAuth bool
 	// multiAuth: more than one authorization header was sent
 	multiAuth bool
 }
@@ -58,6 +66,7 @@ func callInfoFrom(ctx context.Context) callInfo {
 	}
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		v := md.Get("authorization")
+		ci.hasAuth = len(v) > 0
 		ci.multiAuth = len(v) > 1
 		if len(v) == 1 {
 			// RFC 6750: the scheme name is case-insensitive
@@ -70,12 +79,20 @@ func callInfoFrom(ctx context.Context) callInfo {
 }
 
 // authenticate checks the caller; several authorization headers are
-// rejected as unauthenticated with their own audit reason.
-func (s Security) authenticate(ctx context.Context, ci callInfo) (auth.Identity, error) {
-	if ci.multiAuth {
+// rejected as unauthenticated with their own audit reason, except with an
+// invite certificate: any header at all is PermissionDenied there, decided
+// by the authenticator.
+func (s Security) authenticate(ctx context.Context, ci callInfo, useCache bool) (auth.Identity, error) {
+	if ci.multiAuth && !isInviteCert(ci.cert) {
 		return auth.Identity{}, errMultipleAuthHeaders
 	}
-	return s.Auth.Authenticate(ctx, ci.tok, ci.cert, true)
+	return s.Auth.AuthenticateCall(ctx, auth.Call{Cert: ci.cert, Token: ci.tok, AuthHeader: ci.hasAuth}, useCache)
+}
+
+// isInviteCert reports whether cert is a well-formed invite certificate.
+func isInviteCert(cert *x509.Certificate) bool {
+	id, err := auth.IdentityFromCert(cert)
+	return err == nil && id.Kind == auth.KindInvite
 }
 
 func (s Security) unaryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
@@ -86,7 +103,7 @@ func (s Security) unaryInterceptor(ctx context.Context, req any, info *grpc.Unar
 		s.audit(info.FullMethod, ci, auth.Identity{}, status.Code(err), auditReason(err), start)
 		return nil, err
 	}
-	id, err := s.authenticate(ctx, ci)
+	id, err := s.authenticate(ctx, ci, true)
 	if err != nil {
 		st := statusFor(err)
 		s.audit(info.FullMethod, ci, id, st.Code(), err, start)
@@ -105,7 +122,7 @@ func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.St
 		s.audit(info.FullMethod, ci, auth.Identity{}, status.Code(err), auditReason(err), start)
 		return err
 	}
-	id, err := s.authenticate(ss.Context(), ci)
+	id, err := s.authenticate(ss.Context(), ci, true)
 	if err != nil {
 		st := statusFor(err)
 		s.audit(info.FullMethod, ci, id, st.Code(), err, start)
@@ -170,7 +187,7 @@ func (s Security) watchStream(ctx context.Context, ci callInfo, id auth.Identity
 			end(status.New(codes.Unavailable, "stream lifetime reached, reconnect"), errors.New("max stream lifetime"))
 			return
 		}
-		nid, err := s.Auth.Authenticate(ctx, ci.tok, ci.cert, false)
+		nid, err := s.authenticate(ctx, ci, false)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -188,6 +205,9 @@ type wrappedStream struct {
 }
 
 func (w *wrappedStream) Context() context.Context { return w.ctx }
+
+// auditDevicePrefix is how much of a device id the audit log shows.
+const auditDevicePrefix = 8
 
 // audit logs one line per call. reason (server-side only, never sent to the
 // client) explains denials; it never contains tokens.
@@ -208,7 +228,12 @@ func (s Security) audit(method string, ci callInfo, id auth.Identity, code codes
 	if id.Token.Subject != "" {
 		attrs = append(attrs, slog.String("issuer", id.Token.Issuer), slog.String("sub", id.Token.Subject),
 			slog.String("username", id.Token.Username))
-	} else if cid, err := auth.IdentityFromCert(ci.cert); err == nil {
+	} else if cid, err := auth.IdentityFromCert(ci.cert); err == nil && cid.Kind == auth.KindInvite {
+		// invited device, allowed or rejected: the RBAC user and only the
+		// first characters of the device id
+		attrs = append(attrs, slog.String("user", auth.InviteUserPrefix+cid.Person),
+			slog.String("device", cid.DeviceID[:auditDevicePrefix]))
+	} else if err == nil {
 		// rejected call: name the person the device certificate belongs to
 		attrs = append(attrs, slog.String("cert_issuer", cid.Issuer), slog.String("cert_sub", cid.Subject))
 	}

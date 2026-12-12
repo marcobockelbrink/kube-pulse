@@ -179,21 +179,30 @@ func (a *Agent) Run(ctx context.Context) error {
 	go reloader.Run(ctx, 30*time.Second)
 	verifier := auth.NewVerifier(ctx, issuers, oidcClient)
 	authorizer := auth.NewSARAuthorizer(a.clientset())
-	authn := auth.NewAuthenticator(verifier, authorizer, nil)
+	// Invitations: one store per replica (its own watch), read by the pulse
+	// API on every call of an invited device and by the redemption.
+	var invites invite.Store
+	if a.cfg.Invites {
+		dyn := a.dyn
+		if dyn == nil {
+			if dyn, err = kube.NewDynamicClient(a.cfg.Kubeconfig); err != nil {
+				closeListeners()
+				return fmt.Errorf("invites: %w", err)
+			}
+		}
+		invites = invite.NewStore(ctx, dyn, a.cfg.PodNamespace, time.Now)
+	}
+	var entries auth.DeviceEntries // stays a nil interface without invites
+	if invites != nil {
+		entries = invites
+	}
+	authn := auth.NewAuthenticator(verifier, authorizer, entries, nil)
 	sec := server.Security{TLS: reloader.TLSConfig(), Auth: authn, Logger: a.logger, MaxConnsPerIP: a.cfg.MaxConnsPerIP}
 	if enrollLis != nil {
 		svc := enroll.NewService(verifier, authorizer, signer, a.logger, nil, a.cfg.EnrollRatePerIP)
-		if a.cfg.Invites {
-			dyn := a.dyn
-			if dyn == nil {
-				if dyn, err = kube.NewDynamicClient(a.cfg.Kubeconfig); err != nil {
-					closeListeners()
-					return fmt.Errorf("invites: %w", err)
-				}
-			}
-			store := invite.NewStore(ctx, dyn, a.cfg.PodNamespace, time.Now)
-			svc.EnableInvites(store)
-			go a.warnInvitesUnreadable(ctx, store)
+		if invites != nil {
+			svc.EnableInvites(invites)
+			go a.warnInvitesUnreadable(ctx, invites)
 			a.logger.Info("invitations enabled", slog.String("namespace", a.cfg.PodNamespace))
 		}
 		go func() {

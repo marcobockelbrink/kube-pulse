@@ -19,4 +19,17 @@ var (
 	// of the device presenting it. Enrollment maps it to PermissionDenied,
 	// the pulse API to Unauthenticated, both with this text.
 	ErrNotBound = errors.New("token not bound to device key")
+	// ErrRevoked: an invited device's entry is gone, not redeemed, of another
+	// person or no longer names the presented certificate. It matches
+	// ErrPermissionDenied; the client sees only "revoked".
+	ErrRevoked error = permissionDenied("revoked")
+	// ErrAccessDenied: RBAC denies an invited person. It matches
+	// ErrPermissionDenied; the client sees only "access_denied".
+	ErrAccessDenied error = permissionDenied("access_denied")
 )
+
+// permissionDenied is a more specific ErrPermissionDenied.
+type permissionDenied string
+
+func (e permissionDenied) Error() string        { return string(e) }
+func (e permissionDenied) Is(target error) bool { return target == ErrPermissionDenied }

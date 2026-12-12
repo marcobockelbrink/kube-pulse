@@ -129,7 +129,7 @@ func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceReque
 	if dpop.bound, err = auth.CheckDPoP(tok, pub); err != nil {
 		return nil, err
 	}
-	if err := s.authorizer.Allowed(ctx, tok); err != nil {
+	if err := s.authorizer.Allowed(ctx, tok.Principal()); err != nil {
 		return nil, err
 	}
 	if !s.allow(s.byPerson, tok.Issuer+":"+tok.Subject, perPersonLimit, perPersonWindow) {

@@ -277,7 +277,7 @@ func TestEnrollStoresUsableDeviceCertificate(t *testing.T) {
 
 type allowAll struct{}
 
-func (allowAll) Allowed(context.Context, auth.TokenIdentity) error { return nil }
+func (allowAll) Allowed(context.Context, auth.Principal) error { return nil }
 
 func pemCert(pki *authtest.PKI) []byte { return pki.ServerCAPEM() }
 

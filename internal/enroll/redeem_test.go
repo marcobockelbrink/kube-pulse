@@ -149,7 +149,7 @@ func TestRedeemHappyPath(t *testing.T) {
 	if !inv.RedeemedAt.Equal(f.now) || inv.DeviceID != resp.DeviceId || inv.CertSHA256 != hex.EncodeToString(sum[:]) || !inv.CertNotAfter.Equal(leaf.NotAfter) {
 		t.Errorf("status not written as expected: %+v", inv)
 	}
-	if len(f.z.got) != 1 || f.z.got[0].Issuer != "invite" || f.z.got[0].Subject != "anna" || len(f.z.got[0].Groups) != 0 {
+	if len(f.z.got) != 1 || f.z.got[0].User != "invite:anna" || len(f.z.got[0].Groups) != 0 {
 		t.Errorf("RBAC asked for %+v, want invite:anna without groups", f.z.got)
 	}
 }

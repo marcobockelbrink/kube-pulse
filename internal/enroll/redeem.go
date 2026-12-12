@@ -28,9 +28,6 @@ const (
 	codeLen = 32
 	// deviceIDLen is the length of a device id in random bytes (hex: twice).
 	deviceIDLen = 16
-	// inviteIssuer is the issuer name under which invited persons are
-	// checked in RBAC (SAR user "invite:<person>", no groups).
-	inviteIssuer = "invite"
 	// redeemWriteTimeout bounds the status write.
 	redeemWriteTimeout = 10 * time.Second
 	// auditDevicePrefix is how much of a device id the audit log shows.
@@ -132,7 +129,7 @@ func (s *Service) redeem(ctx context.Context, req *kubepulsev1.RedeemInvitationR
 		return nil, inviteRejected("wrong code")
 	}
 
-	if err := s.authorizer.Allowed(ctx, auth.TokenIdentity{Issuer: inviteIssuer, Subject: inv.Person}); err != nil {
+	if err := s.authorizer.Allowed(ctx, auth.Principal{User: auth.InviteUserPrefix + inv.Person}); err != nil {
 		return nil, err
 	}
 	deviceID, err := newDeviceID()
