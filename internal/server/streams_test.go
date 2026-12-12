@@ -24,7 +24,7 @@ func TestDeviceStreamsConcurrentOpenCloseEnd(t *testing.T) {
 			dev := fmt.Sprintf("dev-%d", w%4)
 			for i := 0; i < rounds; i++ {
 				var ends atomic.Int64
-				remove := d.add(dev, "cert", func(error) {
+				remove := d.add(dev, "cert", "1", func(error) {
 					if ends.Add(1) > 1 {
 						overEnded.Add(1)
 					}
@@ -55,7 +55,7 @@ func TestDeviceStreamsConcurrentOpenCloseEnd(t *testing.T) {
 	}
 
 	var ended atomic.Int64
-	remove := d.add("dev-x", "cert", func(error) { ended.Add(1) })
+	remove := d.add("dev-x", "cert", "2", func(error) { ended.Add(1) })
 	d.end("dev-x", errEntryDeleted)
 	d.end("dev-x", errEntryDeleted)
 	remove()

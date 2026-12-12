@@ -82,7 +82,8 @@ helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-val
 Die Replikas finden einander über die Pod-Liste im eigenen Namespace
 (Selector aus den Chart-Labels, `POD_NAMESPACE` per Downward API); dafür ist
 keine zusätzliche RBAC-Berechtigung nötig, und so meldet der Verlauf ehrlich,
-seit wann die Replikas zusammen aufzeichnen.
+seit wann die Replikas zusammen aufzeichnen. Ohne `POD_NAMESPACE` startet der
+Agent nicht: dort liest er auch die Gerätesperren (`revocations.kubepulse.io`).
 
 Die NetworkPolicy wirkt nur mit einem CNI, das sie durchsetzt (Cilium,
 Calico …), nicht mit Flannel. Vor dem Einsatz prüfen:

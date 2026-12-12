@@ -46,3 +46,26 @@ func restConfig(kubeconfig string) (*rest.Config, error) {
 	}
 	return cfg, nil
 }
+
+// AdminClients builds the clients of the kubepulse CLI from the admin's
+// kubeconfig: path (empty = the usual loading rules, $KUBECONFIG or
+// ~/.kube/config) and context (empty = the current context). Unlike the
+// agent it never falls back to an in-cluster config.
+func AdminClients(kubeconfig, kubeContext string) (dynamic.Interface, kubernetes.Interface, error) {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	rules.ExplicitPath = kubeconfig
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules,
+		&clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
+	if err != nil {
+		return nil, nil, fmt.Errorf("load kubeconfig: %w", err)
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return dyn, cs, nil
+}

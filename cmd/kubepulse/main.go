@@ -6,6 +6,12 @@
 //	kubepulse watch  --addr HOST:9090 [--server-ca FILE] [--server-name NAME]
 //	kubepulse events --addr HOST:9090 [--since RFC3339|DURATION] [--server-ca FILE] [--server-name NAME]
 //	kubepulse setup-link --name N --addr H:9090 --enroll-addr H:9443 --issuer URL --server-ca FILE [--client-id ID] [--embed-ca] [--qr]
+//	kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE [--valid 15m] [--no-binding] [--qr]
+//	kubepulse invite list | invite revoke <person> [--device ID]
+//	kubepulse device revoke <serial> [--valid 30d]
+//
+// invite and device use the admin's kubeconfig (--kubeconfig, --context,
+// --namespace kube-pulse) and never contact the agent.
 //
 // Credentials are kept in ~/.config/kubepulse (0700/0600). Developer tool:
 // on phones the device key lives in the Secure Enclave / Android Keystore.
@@ -27,6 +33,7 @@ import (
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/cli"
+	"github.com/kubemobadmin/kube-pulse/internal/kube"
 )
 
 func main() {
@@ -42,13 +49,18 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|events|setup-link [flags]")
+	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|events|setup-link|invite|device [flags]")
 	os.Exit(2)
 }
 
 func run(ctx context.Context, cmd string, args []string) error {
-	if cmd == "setup-link" {
+	switch cmd {
+	case "setup-link":
 		return runSetupLink(args, os.Stdout)
+	case "invite":
+		return runInvite(ctx, args, os.Stdout, os.Stderr, kube.AdminClients, time.Now)
+	case "device":
+		return runDevice(ctx, args, os.Stdout, os.Stderr, kube.AdminClients, time.Now)
 	}
 	st, err := cli.DefaultStore()
 	if err != nil {

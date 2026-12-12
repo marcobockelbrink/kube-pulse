@@ -98,6 +98,9 @@ func newTestAgent(t *testing.T, cs *fake.Clientset, cfg config.Config) (*Agent, 
 	if cfg.TLSCert == "" {
 		cfg.TLSCert, cfg.TLSKey, cfg.ClientCA, cfg.OIDCConfig = certFile, keyFile, caFile, oidcFile
 	}
+	if cfg.PodNamespace == "" {
+		cfg.PodNamespace = "kube-pulse" // as the chart sets it; revocations need it
+	}
 	cs.PrependReactor("create", "subjectaccessreviews", func(act k8stesting.Action) (bool, runtime.Object, error) {
 		sar := act.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
 		sar.Status.Allowed = true
@@ -109,6 +112,7 @@ func newTestAgent(t *testing.T, cs *fake.Clientset, cfg config.Config) (*Agent, 
 		tr:         tr,
 		store:      &pulse.Store{},
 		oidcClient: sec.idp.Client(),
+		dyn:        newDynamic(), // an empty cluster: revocations load at once
 	}
 	a.setClientset(cs)
 	return a, sec

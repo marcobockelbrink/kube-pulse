@@ -13,20 +13,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/cache"
 )
 
 var invitationsGVR = schema.GroupVersionResource{Group: "kubepulse.io", Version: "v1alpha1", Resource: "invitations"}
 
-const (
-	deviceIndex = "deviceID"
-	// maxDisconnect is how long the watch may be down before Ready fails.
-	maxDisconnect = 5 * time.Minute
-)
+const deviceIndex = "deviceID"
 
 // Store gives read access to invitations and optimistic status updates.
 type Store interface {
@@ -38,7 +32,8 @@ type Store interface {
 	// retrying. It returns ErrConflict if that version is stale and an error
 	// without calling the API if inv.ID or inv.ResourceVersion is empty.
 	UpdateStatus(ctx context.Context, inv Invitation) (Invitation, error)
-	// Ready returns ErrUnavailable if never loaded or disconnected > 5 min.
+	// Ready returns ErrUnavailable if disconnected > 5 min, and ErrNotLoaded
+	// (which matches ErrUnavailable) if never loaded.
 	Ready(now time.Time) error
 	// OnDelete registers fn, called with the device id of every redeemed
 	// invitation that is deleted. Callbacks registered later miss earlier
@@ -56,13 +51,11 @@ type Store interface {
 }
 
 type store struct {
-	c   dynamic.Interface
-	ns  string
-	now func() time.Time
-	inf cache.SharedIndexInformer
+	*watched
+	c  dynamic.Interface
+	ns string
 
 	mu           sync.Mutex
-	disconnected time.Time         // zero = connected
 	pending      map[string]string // invitation id -> device id written by UpdateStatus, until the watch shows it
 	onDelete     []func(deviceID string)
 	onCertChange []func(deviceID, currentCertSHA256 string)
@@ -71,23 +64,8 @@ type store struct {
 // NewStore starts a watch over invitations in namespace. The informer stops
 // when ctx is cancelled.
 func NewStore(ctx context.Context, c dynamic.Interface, namespace string, now func() time.Time) Store {
-	s := &store{c: c, ns: namespace, now: now, pending: map[string]string{}}
-	res := c.Resource(invitationsGVR).Namespace(namespace)
-	lw := &cache.ListWatch{
-		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
-			s.begin(s.now())
-			l, err := res.List(ctx, o)
-			s.end(err)
-			return l, err
-		},
-		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
-			s.begin(s.now())
-			w, err := res.Watch(ctx, o)
-			s.end(err)
-			return w, err
-		},
-	}
-	s.inf = cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(lw, c), &unstructured.Unstructured{}, 0, cache.Indexers{deviceIndex: deviceKeys})
+	s := &store{c: c, ns: namespace, pending: map[string]string{},
+		watched: newWatched(c, invitationsGVR, namespace, now, cache.Indexers{deviceIndex: deviceKeys})}
 	_, _ = s.inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    s.seen,
 		UpdateFunc: func(o, n any) { s.seen(n); s.changed(o, n) },
@@ -95,25 +73,6 @@ func NewStore(ctx context.Context, c dynamic.Interface, namespace string, now fu
 	})
 	go s.inf.Run(ctx.Done())
 	return s
-}
-
-// begin stamps the disconnect time before a list/watch call if none is set, so
-// a call that never returns still turns Unavailable; end clears it on success.
-func (s *store) begin(started time.Time) {
-	s.mu.Lock()
-	if s.disconnected.IsZero() {
-		s.disconnected = started
-	}
-	s.mu.Unlock()
-}
-
-func (s *store) end(err error) {
-	if err != nil {
-		return
-	}
-	s.mu.Lock()
-	s.disconnected = time.Time{}
-	s.mu.Unlock()
 }
 
 func deviceKeys(obj any) ([]string, error) {
@@ -274,17 +233,14 @@ func fromObj(o any) (Invitation, bool) {
 	return inv, true
 }
 
+// Ready: an absent Invitation CRD is just "never loaded" here
+// (Unavailable), unlike for revocations.
 func (s *store) Ready(now time.Time) error {
-	if !s.inf.HasSynced() {
-		return ErrUnavailable
+	err := s.ready(now)
+	if errors.Is(err, ErrAbsent) {
+		return ErrNotLoaded
 	}
-	s.mu.Lock()
-	d := s.disconnected
-	s.mu.Unlock()
-	if !d.IsZero() && now.Sub(d) > maxDisconnect {
-		return ErrUnavailable
-	}
-	return nil
+	return err
 }
 
 // UpdateStatus writes only the status subresource, sending the cached object
@@ -334,6 +290,20 @@ func (s *store) UpdateStatus(ctx context.Context, inv Invitation) (Invitation, e
 	}
 	s.remember(inv.ID, res.DeviceID)
 	return res, nil
+}
+
+// Parse reads one Invitation object the way the store does. A malformed
+// object returns an error that names only the field (see MalformedField),
+// never its value.
+func Parse(u *unstructured.Unstructured) (Invitation, error) { return parse(u) }
+
+// MalformedField is the field named by an error from Parse ("" if none).
+func MalformedField(err error) string {
+	var fe *fieldError
+	if errors.As(err, &fe) {
+		return fe.field
+	}
+	return ""
 }
 
 // fieldError names the field that failed to parse, never its value.

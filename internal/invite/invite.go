@@ -3,6 +3,7 @@ package invite
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 )
@@ -32,6 +33,14 @@ var (
 	ErrConflict = errors.New("invite: resource version conflict")
 	// ErrUnavailable means the watch was never fully loaded or is stale.
 	ErrUnavailable = errors.New("invite: store unavailable")
+	// ErrNotLoaded means the watch never completed its first full load. It
+	// matches ErrUnavailable.
+	ErrNotLoaded = fmt.Errorf("%w: never loaded", ErrUnavailable)
+	// ErrAbsent means the watch never loaded and its last two list/watch
+	// attempts were answered NotFound: the resource type does not exist
+	// (CRD not installed). It does not match ErrUnavailable. Only the revocation
+	// store reports it; the invitation store reports ErrNotLoaded instead.
+	ErrAbsent = errors.New("invite: resource type absent (CRD not installed)")
 )
 
 // ErrNotUsable matches (errors.Is) every error returned by Usable. The

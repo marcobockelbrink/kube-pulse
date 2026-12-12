@@ -43,7 +43,7 @@ var invitationsGVR = schema.GroupVersionResource{Group: "kubepulse.io", Version:
 
 func newDynamic(objs ...runtime.Object) *dynfake.FakeDynamicClient {
 	return dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{invitationsGVR: "InvitationList"}, objs...)
+		map[schema.GroupVersionResource]string{invitationsGVR: "InvitationList", invite.RevocationsGVR: "RevocationList"}, objs...)
 }
 
 func runQuick(t *testing.T, a *Agent) error {
@@ -108,6 +108,7 @@ func TestAgentInvitesRequireNamespace(t *testing.T) {
 	a, sec := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: time.Second, GRPCAddr: freeAddr(t),
 		EnrollAddr: freeAddr(t), EnrollRatePerIP: 30, Invites: true})
 	a.dyn = newDynamic()
+	a.cfg.PodNamespace = "" // newTestAgent sets the chart's default
 	a.cfg.EnrollCACert, a.cfg.EnrollCAKey = sec.pki.WriteIntermediate(t, t.TempDir())
 	if err := runQuick(t, a); err == nil || !strings.Contains(err.Error(), "POD_NAMESPACE") {
 		t.Fatalf("expected an error naming POD_NAMESPACE, got %v", err)

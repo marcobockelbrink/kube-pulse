@@ -1060,6 +1060,21 @@ func TestStreamEndsWhenEntryDeleted(t *testing.T) {
 	wantRevoked(t, recvUntilError(stream))
 }
 
+// Verhalten: EndSerial beendet auch den offenen Stream eines eingeladenen
+// Geräts, dessen Zertifikat diese Seriennummer hat (in jeder angenommenen
+// Schreibweise); ein Stream mit anderer Seriennummer läuft weiter.
+func TestEndSerialEndsInvitedDeviceStream(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c1 := e.inviteCert(t, "anna", testDevice)
+	c2 := e.inviteCert(t, "anna", otherDevice)
+	ctx, _ := longCtx(t)
+	s1 := e.openInviteStream(t, c1, ctx)
+	s2 := e.openInviteStream(t, c2, ctx)
+	e.sec.EndSerial("0x" + strings.ToUpper(c1.Leaf.SerialNumber.Text(16)))
+	wantRevoked(t, recvUntilError(s1))
+	receives(t, s2, 3)
+}
+
 // Verhalten: Der Stream eines anderen Geräts (auch derselben Person) läuft weiter.
 func TestOtherDeviceStreamSurvives(t *testing.T) {
 	e := newSecureEnv(t, envOpts{recheck: time.Hour})
@@ -1120,7 +1135,8 @@ func TestStreamRegistrationCleanedUp(t *testing.T) {
 	}
 }
 
-// Verhalten: OIDC-Streams werden nicht registriert und von EndDevice nicht beendet.
+// Verhalten: OIDC-Streams werden nur über ihre Seriennummer registriert
+// (keine Geräte-Kennung) und von EndDevice nicht beendet.
 func TestOIDCStreamsUnaffectedByEndDevice(t *testing.T) {
 	e := newSecureEnv(t, envOpts{recheck: time.Hour})
 	c := e.pki.ClientCert(t, "kc", "alice")
@@ -1131,8 +1147,8 @@ func TestOIDCStreamsUnaffectedByEndDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	receives(t, stream, 1)
-	if n := e.sec.Streams.count(); n != 0 {
-		t.Fatalf("OIDC streams must not be registered, got %d", n)
+	if n, d := e.sec.Streams.count(), e.sec.Streams.devices(); n != 1 || d != 0 {
+		t.Fatalf("OIDC stream must be registered without device id, got %d streams of %d devices", n, d)
 	}
 	e.sec.EndDevice("")
 	e.sec.EndDevice(testDevice)
