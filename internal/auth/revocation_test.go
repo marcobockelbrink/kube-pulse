@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,14 +101,18 @@ func TestRevokedInviteCertDenied(t *testing.T) {
 }
 
 // revocationStore runs the real revocation store over a fake cluster whose
-// list answers with answer (nil: block until the test ends).
-func revocationStore(t *testing.T, answer error) invite.Revocations {
+// list answers with answer (nil: block until the test ends). The counter
+// is the number of list attempts begun; attempt n+1 beginning proves that
+// attempt n completed.
+func revocationStore(t *testing.T, answer error) (invite.Revocations, *atomic.Int32) {
 	t.Helper()
 	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{invite.RevocationsGVR: "RevocationList"})
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
+	var lists atomic.Int32
 	dyn.PrependReactor("list", "revocations", func(clienttesting.Action) (bool, runtime.Object, error) {
+		lists.Add(1)
 		if answer == nil {
 			<-release
 			return true, nil, errors.New("test ended")
@@ -116,7 +121,20 @@ func revocationStore(t *testing.T, answer error) invite.Revocations {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return invite.NewRevocations(ctx, dyn, "kube-pulse", time.Now)
+	return invite.NewRevocations(ctx, dyn, "kube-pulse", time.Now), &lists
+}
+
+// waitAttempts waits (past the reflector's retry backoff) until at least
+// n list attempts have begun.
+func waitAttempts(t *testing.T, lists *atomic.Int32, n int32) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for lists.Load() < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d list attempts", lists.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func waitReady(t *testing.T, st invite.Revocations, want error) {
@@ -134,7 +152,7 @@ func waitReady(t *testing.T, st invite.Revocations, want error) {
 // etwa nach helm upgrade), sperrt das niemanden aus: OIDC- und
 // Einladungs-Geräte gehen durch (keine Sperren bekannt).
 func TestRevocationsAbsentCRDDoesNotBlock(t *testing.T) {
-	st := revocationStore(t, apierrors.NewNotFound(invite.RevocationsGVR.GroupResource(), ""))
+	st, _ := revocationStore(t, apierrors.NewNotFound(invite.RevocationsGVR.GroupResource(), ""))
 	waitReady(t, st, invite.ErrAbsent)
 
 	f := newAuthFixture(t)
@@ -171,15 +189,17 @@ func wantUnavailableUncounted(t *testing.T, st invite.Revocations) {
 // ist das kein Beleg für „keine Sperren“: jeder Aufruf ist Unavailable und
 // zählt nicht als Fehlversuch.
 func TestRevocationsForbiddenIsUnavailable(t *testing.T) {
-	st := revocationStore(t, apierrors.NewForbidden(invite.RevocationsGVR.GroupResource(), "", errors.New("no role")))
-	waitReady(t, st, invite.ErrNotLoaded)
+	st, lists := revocationStore(t, apierrors.NewForbidden(invite.RevocationsGVR.GroupResource(), "", errors.New("no role")))
+	waitAttempts(t, lists, 3) // two Forbidden answers completed
 	wantUnavailableUncounted(t, st)
 }
 
 // Verhalten: Solange das erste Listen läuft (noch keine Antwort), ist jeder
 // Aufruf Unavailable.
 func TestRevocationsFirstListBlockedIsUnavailable(t *testing.T) {
-	wantUnavailableUncounted(t, revocationStore(t, nil))
+	st, lists := revocationStore(t, nil)
+	waitAttempts(t, lists, 1) // in flight
+	wantUnavailableUncounted(t, st)
 }
 
 // Verhalten: War der Sperr-Store geladen und ist jetzt länger als 5 Minuten

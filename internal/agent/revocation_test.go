@@ -156,9 +156,11 @@ func TestRevokedSerialEndsOpenStream(t *testing.T) {
 
 // warnFor runs the revocation warning over a real store whose list answers
 // with err and returns the log once want appears.
+// The grace period outlasts the reflector's retry, so an absent CRD is
+// confirmed (two NotFound) when the warning fires, as with the default 30s.
 func warnFor(t *testing.T, err error, want string) string {
 	t.Helper()
-	a, buf := warnAgent(t, 50*time.Millisecond, time.Hour)
+	a, buf := warnAgent(t, 4*time.Second, time.Hour)
 	dyn := newDynamic()
 	dyn.PrependReactor("list", "revocations", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, err
@@ -166,7 +168,7 @@ func warnFor(t *testing.T, err error, want string) string {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.warnRevocationsUnreadable(ctx, invite.NewRevocations(ctx, dyn, "kube-pulse", time.Now))
-	if !waitFor(3*time.Second, func() bool { return strings.Contains(buf.String(), want) }) {
+	if !waitFor(8*time.Second, func() bool { return strings.Contains(buf.String(), want) }) {
 		t.Fatalf("no warning %q:\n%s", want, buf.String())
 	}
 	return buf.String()
@@ -227,6 +229,11 @@ func TestAgentServesUnavailableWhileRevocationsUnknown(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
+	// Wait until the agent has collected a pulse, so an Unavailable can
+	// only come from the revocation gate, not from "no pulse collected yet".
+	if !waitFor(5*time.Second, func() bool { _, ok := a.store.Get(); return ok }) {
+		t.Fatal("agent collected no pulse")
+	}
 	cl, cctx := sec.client(t, addr)
 	var err error
 	if !waitFor(5*time.Second, func() bool {
@@ -236,5 +243,8 @@ func TestAgentServesUnavailableWhileRevocationsUnknown(t *testing.T) {
 		return status.Code(err) == codes.Unavailable
 	}) {
 		t.Fatalf("expected Unavailable while revocations are unknown, got %v", err)
+	}
+	if msg := status.Convert(err).Message(); msg != "authentication temporarily unavailable, try again later" {
+		t.Fatalf("Unavailable must come from the authentication gate, got %q", msg)
 	}
 }

@@ -318,8 +318,9 @@ type InviteState int
 const (
 	StateOpen InviteState = iota
 	StateRedeemed
-	StateExpired   // expired and never redeemed, but could not be pruned
-	StateMalformed // the object does not parse
+	StateExpired     // expired and never redeemed, but could not be pruned
+	StateMalformed   // the object does not parse
+	StateJustExpired // expired less than pruneMargin ago: not pruned yet
 )
 
 // InviteEntry is one listed invitation (no code hash, no fingerprints).
@@ -364,10 +365,12 @@ func (c Invites) List(ctx context.Context) ([]InviteEntry, int, error) {
 		switch {
 		case redeemed(inv):
 			e.State = StateRedeemed
+		case now.Before(inv.ExpiresAt):
+			e.State = StateOpen
 		case now.Before(inv.ExpiresAt.Add(pruneMargin)):
 			// Inside the margin the agent, whose clock may differ from
-			// this one, may still accept it: shown as open, not pruned.
-			e.State = StateOpen
+			// this one, may still accept it: not pruned yet.
+			e.State = StateJustExpired
 		default:
 			rv := u.GetResourceVersion()
 			err := c.res().Delete(ctx, u.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{ResourceVersion: &rv}})
@@ -440,6 +443,8 @@ func stateText(e InviteEntry) string {
 			s += ", Zertifikat bis " + e.CertNotAfter.Local().Format(listTime)
 		}
 		return s
+	case StateJustExpired:
+		return "gerade abgelaufen " + e.ExpiresAt.Local().Format(listTime)
 	case StateExpired:
 		return "abgelaufen " + e.ExpiresAt.Local().Format(listTime)
 	default:

@@ -18,6 +18,16 @@ import (
 // maxDisconnect is how long a watch may be down before Ready fails.
 const maxDisconnect = 5 * time.Minute
 
+// absentConfirmations: an unloaded store counts as absent (CRD not
+// installed) only after this many completed list/watch attempts in a row
+// ended NotFound, and only while no attempt has been in flight longer than
+// maxAbsentAttempt. With client-go's reflector backoff (800 ms, factor 2,
+// jitter 1.0) the second NotFound arrives 0.8-1.6 s after the first.
+const (
+	absentConfirmations = 2
+	maxAbsentAttempt    = 10 * time.Second
+)
+
 // watched is an informer over one namespaced resource that tracks whether
 // its list/watch is connected, shared by the invitation and the revocation
 // store so both follow the same readiness rule (see ready).
@@ -27,7 +37,8 @@ type watched struct {
 
 	connMu       sync.Mutex
 	disconnected time.Time // zero = connected
-	lastNotFound bool      // the most recent list/watch failed with NotFound
+	notFound     int       // completed list/watch attempts in a row that ended NotFound
+	inFlight     time.Time // start of the list/watch attempt in progress; zero = none
 }
 
 // newWatched builds (does not start) the informer over gvr in namespace.
@@ -59,30 +70,42 @@ func (w *watched) begin(started time.Time) {
 	if w.disconnected.IsZero() {
 		w.disconnected = started
 	}
+	w.inFlight = started
 	w.connMu.Unlock()
 }
 
+// end records the result of an attempt: a NotFound extends the run of
+// NotFound answers, anything else (success included) resets it.
 func (w *watched) end(err error) {
 	w.connMu.Lock()
 	defer w.connMu.Unlock()
-	w.lastNotFound = apierrors.IsNotFound(err)
+	w.inFlight = time.Time{}
+	if apierrors.IsNotFound(err) {
+		w.notFound++
+	} else {
+		w.notFound = 0
+	}
 	if err == nil {
 		w.disconnected = time.Time{}
 	}
 }
 
 // ready returns, if the informer never completed its first full load,
-// ErrAbsent when its most recent list/watch was answered NotFound (the
-// resource type does not exist) and ErrNotLoaded otherwise (first call in
-// flight, Forbidden, timeout, 429, 5xx, ...); once loaded, ErrUnavailable if
-// it has been disconnected for more than 5 minutes (a relist answered
-// NotFound, say a deleted CRD, counts as disconnected), else nil.
+// ErrAbsent when the resource type does not exist (the last
+// absentConfirmations completed attempts all ended NotFound, and no attempt
+// has been in flight for longer than maxAbsentAttempt) and ErrNotLoaded
+// otherwise (first call in flight, a single NotFound, Forbidden, timeout,
+// 429, 5xx, ...); once loaded, ErrUnavailable if it has been disconnected
+// for more than 5 minutes, else nil. Deleting the CRD deletes all
+// Revocations (the watch empties the cache) and relists end NotFound, but a
+// loaded store only counts that as disconnected: synced replicas turn
+// Unavailable after 5 minutes, while a restarted one reports absent.
 func (w *watched) ready(now time.Time) error {
 	w.connMu.Lock()
-	d, absent := w.disconnected, w.lastNotFound
+	d, notFound, inFlight := w.disconnected, w.notFound, w.inFlight
 	w.connMu.Unlock()
 	if !w.inf.HasSynced() {
-		if absent {
+		if notFound >= absentConfirmations && (inFlight.IsZero() || now.Sub(inFlight) <= maxAbsentAttempt) {
 			return ErrAbsent
 		}
 		return ErrNotLoaded

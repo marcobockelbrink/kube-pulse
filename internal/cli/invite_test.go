@@ -626,15 +626,18 @@ func TestInviteWithoutCreationTimestampFails(t *testing.T) {
 }
 
 // Verhalten: list räumt eine Einladung, die vor 30 s abgelaufen ist, nicht
-// auf (Uhrabweichung) und zeigt sie wie eine offene.
+// auf (Uhrabweichung) und zeigt sie als „gerade abgelaufen“.
 func TestListKeepsRecentlyExpired(t *testing.T) {
 	e := newInviteEnv(t, true, invObj("inv-aaaaaaaaaa", "anna", tNow.Add(-30*time.Second), ""))
 	entries, pruned, err := e.c.List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pruned != 0 || len(entries) != 1 || entries[0].State != StateOpen || countActions(e.dyn, "delete") != 0 {
+	if pruned != 0 || len(entries) != 1 || entries[0].State != StateJustExpired || countActions(e.dyn, "delete") != 0 {
 		t.Fatalf("got %+v, pruned %d", entries, pruned)
+	}
+	if out := FormatInvites(entries, pruned); !strings.Contains(out, "gerade abgelaufen") || strings.Contains(out, "offen") {
+		t.Fatalf("want \"gerade abgelaufen\":\n%s", out)
 	}
 }
 
