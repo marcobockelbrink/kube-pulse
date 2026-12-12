@@ -46,11 +46,23 @@ data class ClusterConfig(
  * `config.serverCaDer` noch leer; die App holt die CA bei der Einrichtung vom Agenten und prüft
  * sie gegen [caSha256].
  */
-class ParsedSetupLink(val config: ClusterConfig, val caSha256: ByteArray)
+class ParsedSetupLink(val config: ClusterConfig, val caSha256: ByteArray, val invite: Invite? = null)
+
+/**
+ * Einladung aus einem v3-Link: [person] nur zur Anzeige, [id] der Name des Einladungs-Objekts,
+ * [code] die 32 geheimen Bytes. Bei v3 ist `config` nur ein Platzhalter (Aussteller
+ * `https://invitation.invalid`, leere Client-ID): nie eine OIDC-Anmeldung damit starten.
+ */
+class Invite(val person: String, val id: String, val code: ByteArray) {
+    override fun equals(other: Any?): Boolean =
+        other is Invite && person == other.person && id == other.id && code.contentEquals(other.code)
+
+    override fun hashCode(): Int = 31 * (31 * person.hashCode() + id.hashCode()) + code.contentHashCode()
+}
 
 /**
  * Einrichtungs-Link `kubepulse://add?...`, Format v1 (CA eingebettet, `ca=`) oder v2 (nur SHA-256
- * der CA, `caf=`). Regeln und Testfälle sind dieselben wie in
+ * der CA, `caf=`) oder v3 (Einladung: `as=`, `inv=<id>.<code>`, kein Aussteller, kein Client). Regeln und Testfälle sind dieselben wie in
  * `internal/setuplink` (Go), `SetupLink.swift` (iOS) und `testdata/setuplink/cases.json`.
  * Ein Link gilt nur, wenn er Byte für Byte dem entspricht, was der Neuaufbau aus dem
  * gelesenen Inhalt ergäbe (kanonische Form).
@@ -63,6 +75,10 @@ object SetupLink {
     private const val MAX_HOST = 253
     private val PARAM_ORDER_V1 = listOf("v", "name", "addr", "enroll", "issuer", "client", "ca")
     private val PARAM_ORDER_V2 = listOf("v", "name", "addr", "enroll", "issuer", "client", "caf")
+    private val PARAM_ORDER_V3 = listOf("v", "name", "as", "addr", "enroll", "caf", "inv")
+    private const val MAX_PERSON = 40
+    private const val CODE_BYTES = 32
+    private const val CODE_CHARS = 43
     private const val SHA256_BYTES = 32
 
     /**
@@ -72,7 +88,8 @@ object SetupLink {
     private fun known(k: String, version: String?): Boolean = when (version) {
         "1" -> k in PARAM_ORDER_V1
         "2" -> k in PARAM_ORDER_V2
-        else -> k in PARAM_ORDER_V1 || k == "caf"
+        "3" -> k in PARAM_ORDER_V3
+        else -> k in PARAM_ORDER_V1 || k == "caf" || k == "as" || k == "inv"
     }
 
     private class Fail(val msg: String) : Exception(msg)
@@ -88,15 +105,21 @@ object SetupLink {
         if ('#' in raw || '?' in raw) throw fail("param", "unexpected '#' or '?'")
 
         val vals = HashMap<String, String>()
-        for (seg in raw.split('&')) {
+        for ((i, seg) in raw.split('&').withIndex()) {
             val eq = seg.indexOf('=')
             if (eq <= 0) throw fail("param", "malformed parameter")
             val k = seg.substring(0, eq)
+            if (i == 0) {
+                // Die Version kommt zuerst und wird vor allem anderen geprüft (wie Go).
+                if (k != "v") throw fail("v", "the first parameter must be v")
+                if (seg.substring(eq + 1) !in listOf("1", "2", "3")) throw fail("version", "unsupported version")
+            }
             if (!known(k, vals["v"])) throw fail("param", "unknown parameter $k")
             if (k in vals) throw fail("param", "duplicate parameter $k")
             vals[k] = percentDecode(seg.substring(eq + 1))
                 ?: throw fail("param", "parameter $k not valid percent-encoding")
         }
+        var invite: Invite? = null
         val der: ByteArray
         val caf: ByteArray
         val cert: X509Certificate?
@@ -108,12 +131,13 @@ object SetupLink {
                 der = d
                 caf = MessageDigest.getInstance("SHA-256").digest(d)
             }
-            "2" -> {
+            "2", "3" -> {
                 val sum = base64UrlDecode(vals["caf"] ?: "")
                 if (sum == null || sum.size != SHA256_BYTES) throw fail("caf", "not $SHA256_BYTES bytes of base64url without padding")
                 cert = null
                 der = ByteArray(0)
                 caf = sum
+                if (vals["v"] == "3") invite = parseInvite(vals)
             }
             else -> throw fail("v", "unsupported version")
         }
@@ -123,23 +147,53 @@ object SetupLink {
         val enroll = vals["enroll"] ?: ""
         val issuer = vals["issuer"] ?: ""
         val client = vals["client"] ?: ""
-        validate(name, addr, enroll, issuer, client, cert)
+        if (invite != null) validateInvite(name, addr, enroll, invite) else validate(name, addr, enroll, issuer, client, cert)
 
-        if (build(name, addr, enroll, issuer, client, der, caf) != link) {
+        if (build(name, addr, enroll, issuer, client, der, caf, invite) != link) {
             throw fail("param", "link is not canonical")
         }
         val issuerUri = try {
-            URI(issuer)
+            URI(if (invite != null) "https://invitation.invalid" else issuer)
         } catch (e: java.net.URISyntaxException) {
             throw fail("issuer", "not valid https URL")
         }
-        return ParsedSetupLink(ClusterConfig(id, name, addr, enroll, issuerUri, client, der), caf)
+        return ParsedSetupLink(ClusterConfig(id, name, addr, enroll, issuerUri, client, der), caf, invite)
     }
+
+    private fun parseInvite(vals: Map<String, String>): Invite {
+        val inv = vals["inv"] ?: ""
+        val dot = inv.indexOf('.')
+        if (dot < 0) throw fail("inv", "must be <id>.<code>")
+        val code = inv.substring(dot + 1)
+        val raw = if (code.length == CODE_CHARS) base64UrlDecode(code) else null
+        if (raw == null || raw.size != CODE_BYTES) throw fail("inv", "code is not $CODE_BYTES bytes of base64url without padding")
+        return Invite(vals["as"] ?: "", inv.substring(0, dot), raw)
+    }
+
+    /** v3: Name, Adressen, Person und Einladungs-ID; kein Aussteller, kein Client, keine CA. */
+    private fun validateInvite(name: String, addr: String, enroll: String, invite: Invite) {
+        validateName(name)
+        try { validHostPort(addr) } catch (e: Fail) { throw fail("addr", e.msg) }
+        try { validHostPort(enroll) } catch (e: Fail) { throw fail("enroll", e.msg) }
+        if (!validLabel(invite.person, MAX_PERSON)) {
+            throw fail("as", "must match ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ (1-$MAX_PERSON characters)")
+        }
+        if (!validLabel(invite.id, 63)) throw fail("inv", "id must be a DNS label (a-z 0-9 -, 1-63 characters)")
+    }
+
+    /** ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ mit höchstens [max] Zeichen. */
+    private fun validLabel(s: String, max: Int): Boolean =
+        s.isNotEmpty() && s.length <= max && s.first() != '-' && s.last() != '-' &&
+            s.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
 
     // region Kanonische Form
 
-    /** v1, wenn [der] die CA enthält, sonst v2 mit dem Fingerabdruck [caf]. */
-    private fun build(name: String, addr: String, enroll: String, issuer: String, client: String, der: ByteArray, caf: ByteArray): String {
+    /** v3, wenn [invite] gesetzt ist; v1, wenn [der] die CA enthält, sonst v2 mit dem Fingerabdruck [caf]. */
+    private fun build(name: String, addr: String, enroll: String, issuer: String, client: String, der: ByteArray, caf: ByteArray, invite: Invite?): String {
+        if (invite != null) {
+            val vals3 = listOf("3", name, invite.person, addr, enroll, base64UrlEncode(caf), invite.id + "." + base64UrlEncode(invite.code))
+            return PREFIX + PARAM_ORDER_V3.zip(vals3).joinToString("&") { (k, v) -> "$k=${escape(v)}" }
+        }
         val v1 = der.isNotEmpty()
         val vals = listOf(if (v1) "1" else "2", name, addr, enroll, issuer, client, base64UrlEncode(if (v1) der else caf))
         return PREFIX + (if (v1) PARAM_ORDER_V1 else PARAM_ORDER_V2).zip(vals).joinToString("&") { (k, v) -> "$k=${escape(v)}" }
@@ -245,6 +299,14 @@ object SetupLink {
     // region Prüfungen
 
     private fun validate(name: String, addr: String, enroll: String, issuer: String, client: String, cert: X509Certificate?) {
+        validateName(name)
+        try { validHostPort(addr) } catch (e: Fail) { throw fail("addr", e.msg) }
+        try { validHostPort(enroll) } catch (e: Fail) { throw fail("enroll", e.msg) }
+        try { validIssuer(issuer) } catch (e: Fail) { throw fail("issuer", e.msg) }
+        validateClientAndCa(client, cert)
+    }
+
+    private fun validateName(name: String) {
         val cps = name.codePoints().toArray()
         if (cps.size < 1 || cps.size > MAX_NAME) throw fail("name", "must be 1-$MAX_NAME characters")
         var visible = false
@@ -256,11 +318,9 @@ object SetupLink {
             if (!Character.isSpaceChar(cp) && !Character.isWhitespace(cp)) visible = true
         }
         if (!visible) throw fail("name", "must contain a non-space character")
+    }
 
-        try { validHostPort(addr) } catch (e: Fail) { throw fail("addr", e.msg) }
-        try { validHostPort(enroll) } catch (e: Fail) { throw fail("enroll", e.msg) }
-        try { validIssuer(issuer) } catch (e: Fail) { throw fail("issuer", e.msg) }
-
+    private fun validateClientAndCa(client: String, cert: X509Certificate?) {
         val clientBytes = client.toByteArray(Charsets.UTF_8)
         if (clientBytes.size < 1 || clientBytes.size > MAX_CLIENT) throw fail("client", "must be 1-$MAX_CLIENT characters")
         for (b in clientBytes) {

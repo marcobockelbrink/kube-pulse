@@ -7,6 +7,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -44,15 +46,24 @@ class SetupLinkTest {
             assertEquals("$name: name", expect.str("name"), cfg.name)
             assertEquals("$name: addr", expect.str("addr"), cfg.addr)
             assertEquals("$name: enroll", expect.str("enroll"), cfg.enrollAddr)
-            assertEquals("$name: issuer", expect.str("issuer"), cfg.issuer.toString())
-            assertEquals("$name: client", expect.str("client"), cfg.clientId)
+            val version = expect.str("version").toInt()
+            if (version == 3) {
+                val inv = parsed.invite
+                assertNotNull("$name: invite", inv)
+                assertEquals("$name: person", expect.str("person"), inv!!.person)
+                assertEquals("$name: invite id", expect.str("inviteId"), inv.id)
+                assertEquals("$name: invite code", expect.str("inviteCode"), hex(inv.code))
+            } else {
+                assertNull("$name: no invite", parsed.invite)
+                assertEquals("$name: issuer", expect.str("issuer"), cfg.issuer.toString())
+                assertEquals("$name: client", expect.str("client"), cfg.clientId)
+            }
             assertEquals(
                 "$name: caSHA256",
                 expect.str("caSHA256"),
                 hex(parsed.caSha256),
             )
             // v1 bringt die CA mit, v2 nur ihren Fingerabdruck (CA wird erst beim Einrichten geholt).
-            val version = expect.str("version").toInt()
             assertEquals("$name: CA embedded", version == 1, cfg.serverCaDer.isNotEmpty())
             if (version == 1) {
                 assertEquals("$name: v1 fingerprint", hex(MessageDigest.getInstance("SHA-256").digest(cfg.serverCaDer)), hex(parsed.caSha256))
@@ -63,7 +74,7 @@ class SetupLinkTest {
     @Test
     fun allInvalidCasesFailWithKeyword() {
         val invalid = cases("invalid")
-        assertEquals("expected 72 invalid cases", 72, invalid.size)
+        assertEquals("expected 81 invalid cases", 81, invalid.size)
         for (c in invalid.map { it.jsonObject }) {
             val name = c.str("name")
             try {
