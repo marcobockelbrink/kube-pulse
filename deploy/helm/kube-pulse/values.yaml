@@ -39,7 +39,7 @@ invite:
 oidcCA:
   secretName: ""
 
-# Vertrauenswürdige OIDC-Issuer, Format wie deploy/examples/issuers.yaml. Pflicht.
+# Vertrauenswürdige OIDC-Issuer, Format wie deploy/examples/issuers.yaml. Pflicht, außer mit invite.enabled.
 # Je Issuer optional "dpop": required (Standard, wenn weggelassen) verlangt
 # DPoP-gebundene Tokens (cnf.jkt) passend zum Geräteschlüssel; optional nur für
 # Anmeldedienste ohne DPoP (z. B. Zitadel) – ein vorhandenes cnf wird trotzdem

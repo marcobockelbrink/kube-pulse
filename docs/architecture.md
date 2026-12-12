@@ -208,8 +208,9 @@ gültigen Token genau dieser Person.
 
 `create` auf `subjectaccessreviews` braucht der Agent, um bei jedem Aufruf die Rechte der
 Person zu prüfen ([ADR-002](adr/002-grpc-security.md)); das ändert nichts im Cluster.
-Keine Leases, keine Secrets, keine Schreibrechte auf Workloads. Mit eingeschalteten Einladungen
-kommt eine Role im eigenen Namespace dazu: `update` auf `invitations/status` (siehe
+Keine Leases, keine Secrets, keine Schreibrechte auf Workloads. Dazu kommt immer eine Role im eigenen Namespace mit `get`/`list`/`watch` auf `revocations`
+(Gerätesperren); mit eingeschalteten Einladungen zusätzlich `get`/`list`/`watch` auf `invitations`
+und `update` auf `invitations/status` (siehe
 [ADR-005](adr/005-invitation-enrollment.md)). Nutzer brauchen nur `get`
 auf die virtuelle Ressource `pulses` in `kubepulse.io` (`deploy/examples/rbac.yaml`); das gibt
 ihnen keine echten Leserechte im Cluster ([security-grpc.md](security-grpc.md#5-rbac)).
@@ -266,13 +267,15 @@ siehe [security-grpc.md](security-grpc.md#grenzen) und [deploy.md](deploy.md)).
   Einladungen: `update` auf `invitations/status` im eigenen Namespace
   ([ADR-005](adr/005-invitation-enrollment.md)).
 - **Kein Klartext und kein Modus ohne Anmeldung**, auch nicht für Entwicklung; ohne
-  Zertifikat, Client-CA und Issuer-Liste startet der Agent nicht ([ADR-002](adr/002-grpc-security.md)).
+  Zertifikat, Client-CA und Issuer-Liste startet der Agent nicht (mit `--invites` darf die Issuer-Liste
+  leer sein) ([ADR-002](adr/002-grpc-security.md)).
 - **Kein unauthentifizierter Health-Endpunkt:** Liveness/Readiness sind TCP-Proben auf 9090 ([deploy.md](deploy.md)).
 - **Keine zweite Schnittstelle** (kein REST/HTTP/Connect) ([ADR-004](adr/004-native-apps.md)).
 - **Keine Leader Election, kein clusterweiter Zustand** ([ADR-001](adr/001-project-context.md)).
 - **Kein dauerhafter Verlauf** im Agenten, nur im Speicher.
-- **Keine Sperrliste** einzelner Gerätezertifikate; gesperrt wird über die Person (IdP oder RBAC).
-  Eine Sperrliste ist als spätere Möglichkeit genannt ([ADR-003](adr/003-device-enrollment.md)).
+- **Sperre einzelner Gerätezertifikate:** `kubepulse device revoke <seriennummer>` sperrt ein
+  Zertifikat, nicht die Person ([ADR-005](adr/005-invitation-enrollment.md)). Die Person selbst sperrt
+  man über den IdP oder RBAC.
 - **In der App noch nicht:** kein Push, kein Widget, keine Aktualisierung im Hintergrund,
   keine Eingabe von Hand (nur Einrichtungs-Link), nur iPhone ([app-ios.md](app-ios.md#bekannte-grenzen)).
 - **Geplant / planned:** Android-App, nativ ([ADR-004](adr/004-native-apps.md)); Informer-Cache
@@ -482,8 +485,9 @@ exactly that person.
 
 The agent needs `create` on `subjectaccessreviews` to check the caller's permissions on every
 call ([ADR-002](adr/002-grpc-security.md)); it changes nothing in the cluster. No leases, no
-secrets, no write access to workloads. With invitations enabled, a Role in its own namespace
-adds `update` on `invitations/status` ([ADR-005](adr/005-invitation-enrollment.md)). Users only need `get` on the virtual resource `pulses` in
+secrets, no write access to workloads. A Role in its own namespace always grants `get`/`list`/`watch` on `revocations` (device blocks);
+with invitations enabled it additionally grants `get`/`list`/`watch` on `invitations` and `update`
+on `invitations/status` ([ADR-005](adr/005-invitation-enrollment.md)). Users only need `get` on the virtual resource `pulses` in
 `kubepulse.io` (`deploy/examples/rbac.yaml`), which grants no real read access to the cluster
 ([security-grpc.md](security-grpc.md#5-rbac)).
 
@@ -536,13 +540,15 @@ Per-IP limits only work if the agent sees the real client IP (`externalTrafficPo
   ([ADR-001](adr/001-project-context.md)); the one exception, only with invitations: `update` on
   `invitations/status` in its own namespace ([ADR-005](adr/005-invitation-enrollment.md)).
 - **No plaintext and no unauthenticated mode**, not even for development; without certificate,
-  client CA and issuer list the agent does not start ([ADR-002](adr/002-grpc-security.md)).
+  client CA and issuer list the agent does not start (with `--invites` the issuer list may be empty)
+  ([ADR-002](adr/002-grpc-security.md)).
 - **No unauthenticated health endpoint:** liveness/readiness are TCP probes on 9090 ([deploy.md](deploy.md)).
 - **No second API** (no REST/HTTP/Connect) ([ADR-004](adr/004-native-apps.md)).
 - **No leader election, no cluster-wide state** ([ADR-001](adr/001-project-context.md)).
 - **No persistent history** in the agent, memory only.
-- **No revocation list** for single device certificates; revoke via the person (IdP or RBAC).
-  A revocation list is mentioned as a later option ([ADR-003](adr/003-device-enrollment.md)).
+- **Block list for single device certificates:** `kubepulse device revoke <serial>` blocks one
+  certificate, not the person ([ADR-005](adr/005-invitation-enrollment.md)). To block the person,
+  use the IdP or RBAC.
 - **Not yet in the app:** no push, no widget, no background refresh, no manual entry (setup link
   only), iPhone only ([app-ios.md](app-ios.md#english)).
 - **Planned:** a native Android app ([ADR-004](adr/004-native-apps.md)); an informer cache against

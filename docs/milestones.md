@@ -28,7 +28,7 @@ Aktueller Stand: [README](../README.md).
   one-time link or QR code backed by an `Invitation` custom resource; the agent redeems it
   (one narrow write right, `update` on `invitations/status`), issues a certificate for
   `invite:<person>`, renews it in two steps and ends streams when the entry is deleted. Also:
-  single-certificate revocation (`kubepulse device revoke`), `at_hash` check at enrollment,
+  single-certificate revocation (`kubepulse device revoke`), `at_hash` check at enrollment (when the ID token carries one, and only where the ID token is used at all),
   Android network security config; iOS and Android apps (ADR-005).
 - M9+: Helm chart / Deployment-Manifest, informer cache, iOS app (see [App](app-ios.md)).
 

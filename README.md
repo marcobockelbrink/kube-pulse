@@ -112,17 +112,21 @@ Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 - **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes und
   `create` auf `subjectaccessreviews` (Rechteprüfung). Keine Schreibrechte. Einzige Ausnahme,
   nur mit eingeschalteten Einladungen (`invite.enabled`): `update` auf `invitations/status` im
-  eigenen Namespace ([ADR-005](docs/adr/005-invitation-enrollment.md)).
-- **Jeder Aufruf:** mTLS (TLS 1.3) mit Gerätezertifikat, OIDC-Token, Bindung
+  eigenen Namespace ([ADR-005](docs/adr/005-invitation-enrollment.md)). Eine Role im eigenen
+  Namespace gibt dem Agenten immer `get`/`list`/`watch` auf `revocations` (Gerätesperren), mit
+  Einladungen zusätzlich `get`/`list`/`watch` auf `invitations`.
+- **Jeder Aufruf (OIDC-Geräte):** mTLS (TLS 1.3) mit Gerätezertifikat, OIDC-Token, Bindung
   Zertifikat ↔ Person und RBAC per SubjectAccessReview. Kein Klartext-Modus.
 - **Geräte-Anmeldung:** nur mit frischem Login (höchstens 5 Minuten alt); der Agent stellt
-  ein Gerätezertifikat (30 Tage) über eine Zwischen-CA aus, die Root-CA bleibt offline.
+  ein Gerätezertifikat (höchstens 30 Tage, nie über das Ende der Zwischen-CA hinaus) über eine
+  Zwischen-CA aus, die Root-CA bleibt offline.
 - **DPoP (RFC 9449):** Wenn der Anmeldedienst DPoP unterstützt, sind Tokens an den
   Geräteschlüssel gebunden. Je Issuer `dpop: required` (Standard) oder `optional`, falls der
   Anmeldedienst kein DPoP kann; dann sind Tokens nicht gebunden, und die App warnt.
 - **Einladung statt OIDC (ab v0.5.0):** Ohne Anmeldedienst lädt `kubepulse invite <person>`
   per Link oder QR-Code ein (einmalig, standardmäßig 15 Minuten gültig, höchstens 24 Stunden).
-  Das Telefon bekommt ein Gerätezertifikat für `invite:<person>`, Rechte regelt weiter RBAC;
+  Das Telefon bekommt ein Gerätezertifikat für `invite:<person>` (ohne Token; der Agent prüft den
+  Eintrag des Geräts und RBAC bei jedem Aufruf), Rechte regelt weiter RBAC;
   Entziehen je Person oder Gerät mit `kubepulse invite revoke`, einzelne Zertifikate mit
   `kubepulse device revoke`. Anleitung: [docs/deploy.md](docs/deploy.md#einladungen-anmeldung-ohne-oidc).
 - **App:** Geräteschlüssel in der Secure Enclave, TLS 1.3 nur mit der Server-CA des
@@ -266,18 +270,20 @@ signing and security model: [docs/app-android.md](docs/app-android.md#english).
 - **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes and `create`
   `subjectaccessreviews` (permission checks). No write access. The one exception, only with
   invitations enabled (`invite.enabled`): `update` on `invitations/status` in its own namespace
-  ([ADR-005](docs/adr/005-invitation-enrollment.md)).
-- **Every call:** mTLS (TLS 1.3) with a device certificate, OIDC token, binding
+  ([ADR-005](docs/adr/005-invitation-enrollment.md)). A Role in its own namespace always grants
+  `get`/`list`/`watch` on `revocations` (device blocks), with invitations also on `invitations`.
+- **Every call (OIDC devices):** mTLS (TLS 1.3) with a device certificate, OIDC token, binding
   certificate ↔ person, and RBAC via SubjectAccessReview. No plaintext mode.
 - **Device enrollment:** only with a fresh login (at most 5 minutes old); the agent issues a
-  device certificate (30 days) through an intermediate CA, the root CA stays offline.
+  device certificate (30 days at most, never beyond the end of the intermediate CA) through an
+  intermediate CA, the root CA stays offline.
 - **DPoP (RFC 9449):** if the identity provider supports DPoP, tokens are bound to the
   device key. Per issuer `dpop: required` (default) or `optional` if the identity provider
   cannot do DPoP; tokens are then unbound and the app warns.
 - **Invitation instead of OIDC (since v0.5.0):** without an identity provider,
   `kubepulse invite <person>` invites by link or QR code (one-time, valid 15 minutes by
-  default, 24 hours at most). The phone gets a device certificate for `invite:<person>`, RBAC
-  still decides access; revoke a person or device with `kubepulse invite revoke`, a single
+  default, 24 hours at most). The phone gets a device certificate for `invite:<person>` (no token; the agent checks
+  the device's entry and RBAC on every call), RBAC still decides access; revoke a person or device with `kubepulse invite revoke`, a single
   certificate with `kubepulse device revoke`. Guide: [docs/deploy.md](docs/deploy.md#einladungen-anmeldung-ohne-oidc).
 - **App:** device key in the Secure Enclave, TLS 1.3 trusting only the cluster's server CA
   (pinning), Face ID lock, no analytics, no tracking.

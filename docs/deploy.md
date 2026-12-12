@@ -199,6 +199,8 @@ kubectl apply -f deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml \
 helm upgrade kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
 ```
 
+**Reihenfolge für eine bestehende Installation:** (1) die beiden CRD-Dateien anwenden (siehe oben), (2) die Enrollment-CA mit `hack/issue-enrollment-ca.sh` neu ausstellen, sodass sie `invite` erlaubt, und das Secret `enrollCA.secretName` aktualisieren, (3) Chart und Agent aktualisieren, (4) erst danach `invite.enabled: true` setzen und erneut `helm upgrade` ausführen. Der Agent liest die Zwischen-CA nur beim Start: Pods nach dem Austausch des Secrets neu starten (`kubectl -n kube-pulse rollout restart deployment/kube-pulse`, falls Schritt 3 sie nicht ohnehin neu startet).
+
 Was der Agent tut, wenn eine CRD fehlt:
 
 - **Revocation-CRD fehlt:** Der Agent bedient weiter (sonst sperrte das Upgrade von v0.4.0 alle aus), prüft aber keine Gerätesperren. Er warnt im Log: `device revocations not enforced: the Revocation CRD is not installed (helm upgrade does not install CRDs; apply the chart's crds/)`. Mit der CRD gelten Sperren ab dann. Jeder andere Zustand, in dem die Sperren nicht lesbar sind (Rolle fehlt, API-Fehler, Zeitüberschreitung), beantwortet alle Aufrufe mit „nicht verfügbar“.
@@ -208,7 +210,7 @@ Was der Agent tut, wenn eine CRD fehlt:
 
 - **Rate-Grenze am Anmelde-Port.** Das Einlösen hat ein eigenes Budget (gleicher Wert wie die Geräte-Anmeldung, `enrollRatePerIP`, 30 je Minute, je Replika) je **TCP-Gegenstelle**. Hinter einem Load Balancer, der die Quelladresse umschreibt (SNAT, `externalTrafficPolicy: Cluster`), sehen alle Telefone dieselbe Adresse (IPv6 je /48) und teilen ein Budget; dann meldet die App „Zu viele Versuche“. Die Client-IP erhalten, z. B. mit `service.externalTrafficPolicy: Local` (Standard im Chart für `LoadBalancer`/`NodePort`).
 - **Uhren.** Der Signierer setzt den Beginn der Gültigkeit eine Minute zurück. Geht die Uhr einer Replika mehr als eine Minute nach, lehnt sie ein frisches Zertifikat als noch nicht gültig ab. Uhren der Knoten per NTP abgleichen. Die CLI gleicht kleine Abweichungen ihrer eigenen Uhr gegen den API-Server aus und zeigt das gespeicherte Ablaufdatum.
-- **Zwei Replikas.** Jede Replika hat ihren eigenen Watch auf die Einträge. Kurz nach dem Einlösen oder Verlängern (bis etwa 3 Minuten, meist Sekunden) sieht eine andere Replika den Eintrag vielleicht noch nicht und antwortet „nicht verfügbar“; die App zeigt „nicht erreichbar“ und versucht es erneut. Eine Replika, die die API länger als 5 Minuten nicht erreicht, antwortet ebenfalls „nicht verfügbar“, nie „Zugriff“.
+- **Zwei Replikas.** Jede Replika hat ihren eigenen Watch auf die Einträge. Kurz nach dem Einlösen oder Verlängern (etwa 2 Minuten nach der Ausstellung ist das Fenster zu, meist reichen Sekunden) sieht eine andere Replika den Eintrag vielleicht noch nicht und antwortet „nicht verfügbar“; die App zeigt in der Liste „Keine Verbindung“ (Detailansicht: „Der Agent ist gerade nicht erreichbar.“) und versucht es erneut. Eine Replika, die die Verbindung zur Kubernetes-API verloren hat, antwortet spätestens 5 Minuten, nachdem sie den Verlust bemerkt hat, „nicht verfügbar“, nie „Zugriff“ (ein still hängender Watch fällt erst auf, wenn der Client ihn abbricht).
 
 ### Person einladen
 
@@ -252,7 +254,7 @@ Hinweis: Der Link ist ein Geheimnis: einmal einlösbar, nur bis 2026-12-12 14:30
 
   Ohne Bindung meldet die App beim Einlösen, die Einladung sei in Ordnung, der Zugang aber „noch nicht freigegeben“; nach dem Anlegen der Bindung klappt derselbe Link noch einmal (solange er gültig ist). Vorlage: `deploy/examples/rbac.yaml`.
 - **Wer Einladungen anlegen darf, vergibt Identitäten:** Hat der Name `anna` schon eine Bindung, reicht `create` auf `invitations` im Namespace des Agenten, um ein weiteres Gerät als `anna` einzurichten. Ebenso gleicht `update` auf `invitations/status` einem Zugang (der Chart gibt es nur dem Agenten). Beides nur Personen geben, die auch RBAC-Bindungen vergeben dürften.
-- **App-Version:** Die App muss Einladungen kennen: iOS ab Build 11 (TestFlight), Android ab der Version mit Einladungen. Ältere Apps zeigen bei einem Link mit `v=3` nur „ungültiger Link“. Der Agent muss v0.5.0 oder neuer sein und mit `invite.enabled` laufen, sonst meldet die App, der Agent könne keine Einladungen einlösen („zu alt oder Einladungen ausgeschaltet“).
+- **App-Version:** Die App muss Einladungen kennen: iOS ab Build 11 (TestFlight), Android ab der Version mit Einladungen. Ältere Apps lehnen einen Link mit `v=3` als ungültig ab („Das ist kein gültiger kube-pulse-Einrichtungs-Link.“). Der Agent muss v0.5.0 oder neuer sein und mit `invite.enabled` laufen, sonst meldet die App, der Agent könne keine Einladungen einlösen („zu alt oder Einladungen ausgeschaltet“).
 
 ### Einladungen ansehen und entziehen
 
@@ -266,7 +268,7 @@ anna    inv-k7m2xqeabc  eingelöst 2026-12-12 14:21, Gerät 3f9a1c07, Zertifikat
 ben     inv-p3d5wzhjt2  offen bis 2026-12-12 15:05
 ```
 
-`list` löscht abgelaufene, nie eingelöste Einladungen und meldet die Zahl. Eingelöste Einträge löscht es **nie**, auch nicht mit abgelaufenem Zertifikat: Sie sind der Zugangs-Nachweis des Geräts.
+`list` löscht abgelaufene, nie eingelöste Einladungen und meldet die Zahl; erst 2 Minuten nach dem Ablauf (Uhren-Toleranz), davor steht „gerade abgelaufen“. Eingelöste Einträge löscht es **nie**, auch nicht mit abgelaufenem Zertifikat: Sie sind der Zugangs-Nachweis des Geräts.
 
 ```sh
 kubepulse invite revoke anna                      # alle Geräte von anna, dazu die Bindung (nur wenn die CLI sie angelegt hat)
@@ -274,7 +276,7 @@ kubepulse invite revoke anna --device 3f9a1c07    # nur dieses Gerät (ganze Ken
 kubepulse invite revoke anna --id inv-k7m2xqeabc  # nur diese Einladung
 ```
 
-`--device` und `--id` lassen die Bindung stehen; eine Bindung ohne das Label der CLI (z. B. aus GitOps) löscht `revoke` nie und weist darauf hin. Offene Verbindungen des Geräts enden sofort (auf einer Replika mit aktuellem Watch; sonst spätestens nach 5 Minuten). Das Telefon zeigt „Zugang entzogen“ und braucht eine neue Einladung.
+`--device` und `--id` lassen die Bindung stehen; eine Bindung ohne das Label der CLI (z. B. aus GitOps) löscht `revoke` nie und weist darauf hin. Offene Streams des Geräts enden sofort und neue Aufrufe werden abgelehnt (auf einer Replika mit aktuellem Watch; sonst spätestens 5 Minuten nach dem bemerkten Verlust der API-Verbindung); ein schon laufender Einzelaufruf wird noch fertig. Das Telefon zeigt „Zugang entzogen“ und braucht eine neue Einladung.
 
 **Einzelne Zertifikate sperren** (jedes Gerät, auch OIDC):
 
@@ -282,7 +284,7 @@ kubepulse invite revoke anna --id inv-k7m2xqeabc  # nur diese Einladung
 kubepulse device revoke <seriennummer> [--valid 30d]
 ```
 
-Die Seriennummer steht im Audit-Log (Feld `cert_serial`, Hex) und (für OIDC-Geräte) in den Cluster-Einstellungen der App. Das Kommando legt ein Objekt `revocations.kubepulse.io` an, das nach `--valid` abläuft (Standard 30 Tage, höchstens 90 Tage; Einheiten `d`, `h`, `m`). **Es sperrt dieses eine Zertifikat, nicht das Gerät und nicht die Person:** Ein OIDC-Nutzer kann sich mit gültiger Anmeldung neu registrieren (dann beim Anmeldedienst sperren oder die RBAC-Bindung entfernen). Ein eingeladenes Gerät entfernt man mit `invite revoke --device`; eine Sperre der Seriennummer stoppt dort kein schon ausgestelltes, noch nicht benutztes neues Zertifikat einer Verlängerung.
+Die Seriennummer steht im Audit-Log (Feld `cert_serial`, Hex) und (für OIDC-Geräte) in den Cluster-Einstellungen der App. Das Kommando legt ein Objekt `revocations.kubepulse.io` an, das nach `--valid` abläuft (Standard 30 Tage, höchstens 90 Tage; Einheiten `d`, `h`, `m`). **Es sperrt dieses eine Zertifikat, nicht das Gerät und nicht die Person:** Ein OIDC-Nutzer kann sich mit gültiger Anmeldung neu registrieren (dann beim Anmeldedienst sperren oder die RBAC-Bindung entfernen). Ein eingeladenes Gerät entfernt man mit `invite revoke --device`; eine Sperre der Seriennummer stoppt dort kein schon ausgestelltes, noch nicht benutztes neues Zertifikat einer Verlängerung. Die Sperre läuft nach `--valid` ab, unabhängig vom Zertifikat; mit kurzer `--valid` wird ein noch gültiges Zertifikat wieder angenommen. Offene Streams des Zertifikats enden sofort, neue Aufrufe werden abgelehnt, ein schon laufender Einzelaufruf wird noch fertig.
 
 ### Rechte der Admins
 
@@ -295,7 +297,7 @@ Die Seriennummer steht im Audit-Log (Feld `cert_serial`, Hex) und (für OIDC-Ger
 
 Ohne `bind` verweigert Kubernetes das Anlegen der Bindung. Beispiel-Rollen: `deploy/examples/rbac.yaml`. Die CLI spricht nur mit dem Kubernetes-API-Server, nie mit dem Agenten.
 
-*English:* Invitations (v0.5.0) need `invite.enabled: true` and `enrollCA.secretName`; `issuers` may then be empty. Re-issue the enrollment CA with `hack/issue-enrollment-ca.sh` first (it must permit the URI host `invite`; the agent refuses `--invites` otherwise; the script needs at least one issuer name, use an unused one if you have no OIDC provider). The agent needs `POD_NAMESPACE`. **Helm does not install or update CRDs on `helm upgrade`**: apply `crds/invitations.kubepulse.io.yaml` and `crds/revocations.kubepulse.io.yaml` before upgrading the agent. Without the Revocation CRD the agent keeps serving but enforces no revocations and logs a warning; without the Invitation CRD invitations are unavailable. The redemption limit (30 per minute per replica) is keyed on the TCP peer: behind a load balancer that rewrites source addresses all phones share one bucket, so preserve client IPs (e.g. `externalTrafficPolicy: Local`). Keep replica clocks in sync (NTP). Right after a redemption or renewal a device may briefly see "unreachable" on another replica. Invite with `kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE [--valid 15m] [--no-binding] [--qr]`; the link is a one-time secret, valid 15 minutes by default and 24 hours at most; `--no-binding` skips the ClusterRoleBinding for the user `invite:<person>` (GitOps). `kubepulse invite list`, `invite revoke <person> [--device ID | --id INVITATION]` and `kubepulse device revoke <serial>` (blocks one certificate, not a person). Whoever may create `Invitation` objects (or update their status) grants identities and access. Apps before iOS build 11 show only "invalid link" for a `v=3` link. Admin rights per command: see the table above and `deploy/examples/rbac.yaml`.
+*English:* Invitations (v0.5.0) need `invite.enabled: true` and `enrollCA.secretName`; `issuers` may then be empty. Re-issue the enrollment CA with `hack/issue-enrollment-ca.sh` first (it must permit the URI host `invite`; the agent refuses `--invites` otherwise; the script needs at least one issuer name, use an unused one if you have no OIDC provider). The agent needs `POD_NAMESPACE`. **Helm does not install or update CRDs on `helm upgrade`**: apply `crds/invitations.kubepulse.io.yaml` and `crds/revocations.kubepulse.io.yaml` before upgrading the agent. Without the Revocation CRD the agent keeps serving but enforces no revocations and logs a warning; without the Invitation CRD invitations are unavailable. The redemption limit (30 per minute per replica) is keyed on the TCP peer: behind a load balancer that rewrites source addresses all phones share one bucket, so preserve client IPs (e.g. `externalTrafficPolicy: Local`). Keep replica clocks in sync (NTP). Right after a redemption or renewal a device may briefly see "No connection" on another replica. Invite with `kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE [--valid 15m] [--no-binding] [--qr]`; the link is a one-time secret, valid 15 minutes by default and 24 hours at most; `--no-binding` skips the ClusterRoleBinding for the user `invite:<person>` (GitOps). `kubepulse invite list`, `invite revoke <person> [--device ID | --id INVITATION]` and `kubepulse device revoke <serial>` (blocks one certificate, not a person). Whoever may create `Invitation` objects (or update their status) grants identities and access. Apps before iOS build 11 reject a `v=3` link as invalid ("This is not a valid kube-pulse setup link."). Admin rights per command: see the table above and `deploy/examples/rbac.yaml`.
 
 ## Updates und Renovate
 
