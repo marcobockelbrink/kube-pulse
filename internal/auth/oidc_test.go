@@ -409,3 +409,26 @@ func TestVerifyWithoutIssuersRejectsEveryToken(t *testing.T) {
 		t.Error("no issuer expected")
 	}
 }
+
+// Verhalten: Die Identität trägt den at_hash-Claim (leer, wenn er fehlt) und
+// das Algorithmus-Kürzel, mit dem die Signatur tatsächlich geprüft wurde.
+func TestTokenIdentityCarriesVerifiedAlg(t *testing.T) {
+	p := authtest.NewProvider(t)
+	v := newTestVerifier(t, map[string]*authtest.Provider{"kc": p}, "groups")
+	base := map[string]any{"sub": "u-1", "aud": "kube-pulse"}
+
+	with, err := v.Verify(context.Background(), p.IDTokenWithAtHash(t, base, "77QmUPtjPfzWtF2AnpK9RQ"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if with.Alg != "ES256" || with.AtHash != "77QmUPtjPfzWtF2AnpK9RQ" {
+		t.Errorf("want alg ES256 and the at_hash claim, got alg=%q at_hash=%q", with.Alg, with.AtHash)
+	}
+	without, err := v.Verify(context.Background(), p.Token(t, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if without.Alg != "ES256" || without.AtHash != "" {
+		t.Errorf("want alg ES256 and empty at_hash, got alg=%q at_hash=%q", without.Alg, without.AtHash)
+	}
+}

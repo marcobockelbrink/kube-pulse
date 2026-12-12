@@ -1,14 +1,17 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -63,5 +66,40 @@ func TestKeySetCapsKeys(t *testing.T) {
 	fresh := newKeySet(srv.URL, srv.Client(), time.Now)
 	if keys, err := fresh.keysFor("k0"); !errors.Is(err, errKeysUnavailable) || len(keys) != 0 {
 		t.Fatalf("65 keys must be rejected, got %d keys, err %v", len(keys), err)
+	}
+}
+
+// Verhalten: Liefert der Identitätsanbieter mehr als 64 Schlüssel, steht je
+// Abruf genau eine Warnung im Log (Issuer-Name und Anzahl, kein
+// Schlüsselmaterial); bei 64 und weniger bleibt das Log still.
+func TestKeysetWarnsAbove64Keys(t *testing.T) {
+	var n atomic.Int64
+	srv := jwksServer(t, &n)
+	var buf bytes.Buffer
+	now := time.Unix(1_000_000, 0)
+	k := newKeySet(srv.URL, srv.Client(), func() time.Time { return now })
+	k.name = "kc"
+	k.log = slog.New(slog.NewTextHandler(&buf, nil))
+
+	n.Store(64)
+	if _, err := k.keysFor("k0"); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("64 keys must not warn, got %q", buf.String())
+	}
+
+	n.Store(70)
+	now = now.Add(keysRefreshInterval)
+	_, _ = k.keysFor("k69") // unknown kid -> refresh
+	out := buf.String()
+	if c := strings.Count(out, "level=WARN"); c != 1 {
+		t.Fatalf("want exactly one warning per fetch, got %d: %q", c, out)
+	}
+	if !strings.Contains(out, "issuer=kc") || !strings.Contains(out, "count=70") {
+		t.Errorf("warning must name issuer and count, got %q", out)
+	}
+	if strings.Contains(out, "k0") || strings.Contains(out, "kty") {
+		t.Errorf("warning must not carry key material, got %q", out)
 	}
 }

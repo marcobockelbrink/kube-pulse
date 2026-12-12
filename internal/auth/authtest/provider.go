@@ -119,6 +119,21 @@ func (p *Provider) Token(t *testing.T, claims map[string]any) string {
 	return signWith(t, jose.SigningKey{Algorithm: jose.ES256, Key: p.key}, p.kid, c)
 }
 
+// IDTokenWithAtHash signs an ID token carrying the given at_hash claim
+// (verbatim; compute it from an access token or pass a foreign value). An
+// empty atHash leaves the claim out.
+func (p *Provider) IDTokenWithAtHash(t *testing.T, claims map[string]any, atHash string) string {
+	t.Helper()
+	c := map[string]any{}
+	for k, v := range claims {
+		c[k] = v
+	}
+	if atHash != "" {
+		c["at_hash"] = atHash
+	}
+	return p.Token(t, c)
+}
+
 // TokenWithKey signs claims (iss etc. as given) with an arbitrary key/alg,
 // e.g. a foreign ECDSA key or an HMAC secret.
 func (p *Provider) TokenWithKey(t *testing.T, key jose.SigningKey, claims map[string]any) string {

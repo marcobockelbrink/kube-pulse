@@ -32,6 +32,12 @@ type TokenIdentity struct {
 	// DPoPOptional is the issuer's policy (IssuerConfig.DPoP == "optional").
 	// The zero value means required (fail closed).
 	DPoPOptional bool
+	// AtHash is the at_hash claim (OIDC Core 3.1.3.6) of an ID token; "" if
+	// the token has none.
+	AtHash string
+	// Alg is the JWS algorithm the signature was verified with, taken from
+	// the verified token's own header.
+	Alg string
 }
 
 // Verifier verifies OIDC tokens of several issuers. Discovery runs lazily
@@ -90,7 +96,8 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 	// Check the signature first with our key set: go-oidc wraps key set errors
 	// with %v, which would lose the typed outage error. Only a JWKS transport
 	// failure counts as an outage; everything else is a bad token.
-	if _, err := is.keys.VerifySignature(ctx, rawToken); err != nil {
+	_, alg, err := is.keys.verify(rawToken)
+	if err != nil {
 		if errors.Is(err, errKeysUnavailable) {
 			return TokenIdentity{}, ErrUnavailable
 		}
@@ -129,6 +136,7 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 	}
 	username, _ := claims["preferred_username"].(string)
 	acr, _ := claims["acr"].(string)
+	atHash, _ := claims["at_hash"].(string)
 	var authTime time.Time
 	if at, ok := claims["auth_time"].(float64); ok && at > 0 {
 		authTime = time.Unix(int64(at), 0)
@@ -143,6 +151,8 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (TokenIdentity, 
 		ACR:          acr,
 		JKT:          jktFrom(claims),
 		DPoPOptional: is.cfg.DPoP == DPoPOptional,
+		AtHash:       atHash,
+		Alg:          alg,
 	}, nil
 }
 
@@ -194,6 +204,7 @@ func (is *issuer) get(ctx context.Context, client *http.Client, now time.Time) (
 		return nil, err
 	}
 	is.keys = newKeySet(jwks, client, is.now)
+	is.keys.name = is.cfg.Name
 	is.verifier = oidc.NewVerifier(is.cfg.URL, is.keys, &oidc.Config{
 		ClientID:             is.cfg.Audience,
 		SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},

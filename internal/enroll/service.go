@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"slices"
@@ -102,16 +103,23 @@ func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceReque
 	if !s.allow(s.byIP, ip, s.ratePerIP, perIPWindow) {
 		return nil, errRateLimited
 	}
-	tok, err := s.verifier.Verify(ctx, bearer(ctx))
+	token, multi := bearer(ctx)
+	if multi {
+		return nil, errMultipleAuth
+	}
+	tok, err := s.verifier.Verify(ctx, token)
 	if err != nil {
 		return nil, err
 	}
 	*id = tok
-	login, err := s.loginEvent(ctx, tok, req.GetIdToken())
+	login, note, err := s.loginEvent(ctx, tok, token, req.GetIdToken())
 	if err != nil {
 		return nil, err
 	}
 	if err := auth.RequireFreshLogin(login, s.now(), freshLoginMaxAge); err != nil {
+		if note != "" {
+			return nil, fmt.Errorf("%w: %s", errFreshLogin, note)
+		}
 		return nil, errFreshLogin
 	}
 	cfg, _ := s.verifier.Issuer(tok.Issuer)
@@ -146,30 +154,50 @@ func (s *Service) enroll(ctx context.Context, req *kubepulsev1.EnrollDeviceReque
 // That is the access token itself when it carries auth_time. Issuers that put
 // none into the access token (Zitadel, RFC 9068) prove the login with the ID
 // token of the same login instead: it must verify and name the same issuer and
-// subject. Without a usable ID token the access token is returned unchanged,
-// so RequireFreshLogin rejects it.
-func (s *Service) loginEvent(ctx context.Context, tok auth.TokenIdentity, idToken string) (auth.TokenIdentity, error) {
+// subject, and, if it carries at_hash, belong to this very access token
+// (accessToken is the string verified as bearer). Without a usable ID token
+// the access token is returned unchanged, so RequireFreshLogin rejects it;
+// note then says why an ID token was not used when that is worth an audit
+// reason (never token contents).
+func (s *Service) loginEvent(ctx context.Context, tok auth.TokenIdentity, accessToken, idToken string) (login auth.TokenIdentity, note string, err error) {
 	if !tok.AuthTime.IsZero() || idToken == "" {
-		return tok, nil
+		return tok, "", nil
 	}
 	idt, err := s.verifier.Verify(ctx, idToken)
 	if err != nil {
 		if errors.Is(err, auth.ErrUnavailable) {
-			return auth.TokenIdentity{}, err
+			return auth.TokenIdentity{}, "", err
 		}
-		return tok, nil
+		return tok, "", nil
 	}
 	if idt.Issuer != tok.Issuer || idt.Subject != tok.Subject {
-		return tok, nil
+		return tok, "", nil
 	}
-	return idt, nil
+	// An ID token without at_hash behaves as before (the apps send it from
+	// the same fresh login; not every issuer sets the claim).
+	if idt.AtHash != "" && !auth.AtHashMatches(idt.AtHash, accessToken, idt.Alg) {
+		return tok, noteAtHash, nil
+	}
+	return idt, "", nil
 }
+
+// noteAtHash is the audit reason for an ID token whose at_hash does not
+// belong to the access token of the call.
+const noteAtHash = "id token not bound to access token (at_hash)"
 
 var (
 	errRateLimited  = errors.New("rate limited")
 	errFreshLogin   = errors.New("fresh login required")
 	errStrongerAuth = errors.New("stronger authentication required")
+	// errMultipleAuth: several authorization headers; which one would count
+	// is ambiguous, so none is looked at. Same status as before (no token).
+	errMultipleAuth error = multipleAuthError{}
 )
+
+type multipleAuthError struct{}
+
+func (multipleAuthError) Error() string        { return "multiple authorization headers" }
+func (multipleAuthError) Is(target error) bool { return target == auth.ErrUnauthenticated }
 
 // toStatus maps errors to fixed, detail-free gRPC status messages.
 func toStatus(err error) *status.Status {
@@ -249,19 +277,24 @@ func (s *Service) makeRoom(l *limiter, now time.Time, every time.Duration) {
 	}
 }
 
-func bearer(ctx context.Context) string {
+// bearer returns the bearer token of the single authorization header; multi
+// reports more than one header (no token is taken then).
+func bearer(ctx context.Context) (token string, multi bool) {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
-		return ""
+		return "", false
 	}
 	v := md.Get("authorization")
+	if len(v) > 1 {
+		return "", true
+	}
 	if len(v) != 1 {
-		return ""
+		return "", false
 	}
 	if scheme, tok, ok := strings.Cut(v[0], " "); ok && strings.EqualFold(scheme, "Bearer") {
-		return strings.TrimSpace(tok)
+		return strings.TrimSpace(tok), false
 	}
-	return ""
+	return "", false
 }
 
 // peerIP returns the source address used for the per-IP limit and audit.
