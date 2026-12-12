@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -842,4 +843,113 @@ func TestInviteFreshCertNotYetVisibleStreamUnavailable(t *testing.T) {
 	if !strings.Contains(e.logs.String(), "certificate not yet visible") {
 		t.Errorf("audit misses the reason:\n%s", e.logs)
 	}
+}
+
+// --- fix round 1 ---
+
+// Verhalten: Eine CSR mit dem Schlüssel des vorgezeigten Zertifikats wird
+// abgelehnt (InvalidArgument, feste Meldung, eigener Audit-Grund), vor dem
+// Signieren und ohne die 10-Minuten-Grenze zu berühren.
+func TestRenewRejectsSameKey(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, c.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := e.client(t, &c).RenewDevice(noToken(t), &kubepulsev1.RenewDeviceRequest{CsrDer: csr})
+	if code(err) != codes.InvalidArgument || status.Convert(err).Message() != "renewal needs a new key" {
+		t.Fatalf("same key: want InvalidArgument 'renewal needs a new key', got %v", err)
+	}
+	wantNoCert(t, resp)
+	if e.signs.Load() != 0 || e.entries.writes() != 0 {
+		t.Fatalf("same key: no signature and no write, got %d and %d", e.signs.Load(), e.entries.writes())
+	}
+	if !strings.Contains(e.logs.String(), "reason=\"csr reuses the current key\"") {
+		t.Errorf("audit misses its own reason:\n%s", e.logs)
+	}
+	if _, _, err := e.renew(t, c); err != nil {
+		t.Fatalf("the refused call must not start the limit: %v", err)
+	}
+}
+
+// Verhalten: Die Audit-Zeile des Verlängerns sagt, ob ein ausstehendes
+// Zertifikat überschrieben wurde (replaced_pending=true/false).
+func TestRenewAuditReplacedPending(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	if _, _, err := e.renew(t, c); err != nil {
+		t.Fatal(err)
+	}
+	e.clockOffset.Store(int64(renewEvery + time.Minute))
+	if _, _, err := e.renew(t, c); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, line := range strings.Split(e.logs.String(), "\n") {
+		if strings.Contains(line, "action=renew") && strings.Contains(line, "result=OK") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 2 || !strings.Contains(lines[0], "replaced_pending=false") || !strings.Contains(lines[1], "replaced_pending=true") {
+		t.Fatalf("want replaced_pending=false then true, got:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// Verhalten: N gleichzeitige Verlängerungen desselben Geräts auf einer
+// Replika: genau ein Zertifikat (genau eine Signatur), die übrigen
+// ResourceExhausted oder Aborted, nie zwei Erfolge.
+func TestParallelRenewsOnlyOneSucceeds(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	const n = 6
+	gate := make(chan struct{})
+	e.signGate.Store(&gate)
+	type result struct {
+		ok   bool
+		code codes.Code
+	}
+	results := make(chan result, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, err := e.renew(t, c)
+			results <- result{ok: err == nil, code: code(err)}
+		}()
+	}
+	go func() { // release the signatures once all calls overlap (or time out)
+		waitUntil(2*time.Second, func() bool { return e.signs.Load() >= n })
+		close(gate)
+	}()
+	wg.Wait()
+	close(results)
+	ok := 0
+	for r := range results {
+		switch {
+		case r.ok:
+			ok++
+		case r.code != codes.ResourceExhausted && r.code != codes.Aborted:
+			t.Errorf("parallel renewal: want ResourceExhausted or Aborted, got %v", r.code)
+		}
+	}
+	if ok != 1 || e.signs.Load() != 1 {
+		t.Fatalf("want exactly one renewal and one signature, got %d renewals and %d signatures", ok, e.signs.Load())
+	}
+}
+
+// Verhalten: Ist der Eintrag beim Schreiben weg (NotFound, kein Konflikt),
+// gibt es kein Zertifikat (Unavailable).
+func TestRenewWriteNotFoundReturnsNoCertificate(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	e.entries.mu.Lock()
+	e.entries.beforeUpdate = func() { e.entries.remove(testDevice) }
+	e.entries.mu.Unlock()
+	_, resp, err := e.renew(t, c)
+	if code(err) != codes.Unavailable {
+		t.Fatalf("entry deleted during renewal: want Unavailable, got %v", err)
+	}
+	wantNoCert(t, resp)
 }

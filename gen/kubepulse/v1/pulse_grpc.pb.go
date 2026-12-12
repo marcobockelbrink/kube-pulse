@@ -54,7 +54,8 @@ type PulseServiceClient interface {
 	// keeps working, so a lost response locks nobody out; renewing again
 	// replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
 	// issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
-	// than 10 minutes ago. UNIMPLEMENTED from agents without renewal.
+	// than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+	// current certificate's key. UNIMPLEMENTED from agents without renewal.
 	RenewDevice(ctx context.Context, in *RenewDeviceRequest, opts ...grpc.CallOption) (*RenewDeviceResponse, error)
 }
 
@@ -153,7 +154,8 @@ type PulseServiceServer interface {
 	// keeps working, so a lost response locks nobody out; renewing again
 	// replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
 	// issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
-	// than 10 minutes ago. UNIMPLEMENTED from agents without renewal.
+	// than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+	// current certificate's key. UNIMPLEMENTED from agents without renewal.
 	RenewDevice(context.Context, *RenewDeviceRequest) (*RenewDeviceResponse, error)
 	mustEmbedUnimplementedPulseServiceServer()
 }

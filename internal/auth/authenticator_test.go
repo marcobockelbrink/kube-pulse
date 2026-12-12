@@ -249,7 +249,8 @@ func TestAuthenticateRecheckEnforcesDPoP(t *testing.T) {
 // fakeEntries is an in-memory DeviceEntries. UpdateStatus behaves like the
 // API server with an instant watch: a stale resourceVersion is ErrConflict,
 // otherwise the version is bumped and the entry replaced. updErr, if set, is
-// returned instead (after onUpdate ran), without writing.
+// returned instead (after onUpdate ran), without writing. A missing entry is
+// a plain error (not ErrConflict), as from the real store.
 type fakeEntries struct {
 	mu       sync.Mutex
 	ready    error
@@ -282,7 +283,10 @@ func (f *fakeEntries) UpdateStatus(_ context.Context, inv invite.Invitation) (in
 		return invite.Invitation{}, f.updErr
 	}
 	cur, ok := f.byDev[inv.DeviceID]
-	if !ok || cur.ResourceVersion != inv.ResourceVersion {
+	if !ok { // like the real store: a missing object is not a conflict
+		return invite.Invitation{}, fmt.Errorf("invite: invitation %q not found", inv.ID)
+	}
+	if cur.ResourceVersion != inv.ResourceVersion {
 		return invite.Invitation{}, invite.ErrConflict
 	}
 	inv.ResourceVersion = bumpRV(cur.ResourceVersion)
@@ -998,5 +1002,82 @@ func TestPromotionReportsAuditEvent(t *testing.T) {
 		if ev.Person != "anna" || ev.DeviceID != testDeviceID {
 			t.Errorf("event names %q/%q", ev.Person, ev.DeviceID)
 		}
+	}
+}
+
+// --- fix round 1: existing behavior, pinned ---
+
+// Verhalten: N gleichzeitige erste Aufrufe mit demselben ausstehenden
+// Zertifikat auf einer Replika: genau ein Übernahme-Schreiben gelingt, kein
+// Aufruf heißt revoked, jeder ist zugelassen oder Unavailable.
+func TestParallelFirstUsesPromoteOnce(t *testing.T) {
+	f := newInviteFixture(t)
+	n := f.renewed(t)
+	// At most maxFailures: the failure limiter counts attempts in flight per
+	// certificate (reserved up front), so more parallel calls would get
+	// ErrRateLimited regardless of promotion.
+	const calls = maxFailures
+	var wg sync.WaitGroup
+	errs := make([]error, calls)
+	start := make(chan struct{})
+	for i := 0; i < calls; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, errs[i] = f.callWith(n)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil && (!errors.Is(err, ErrUnavailable) || errors.Is(err, ErrPermissionDenied)) {
+			t.Errorf("call %d: want allowed or Unavailable, got %v", i, err)
+		}
+	}
+	// Every attempt wrote against version 1; the fake bumps once per
+	// successful write, so version 2 means exactly one promotion succeeded.
+	if got := f.entry(); got.CertSHA256 != fingerprint(n) || got.PendingCertSHA256 != "" || got.ResourceVersion != "2" {
+		t.Fatalf("exactly one promotion must have been written: %+v (%d attempts)", got, len(f.e.writes()))
+	}
+}
+
+// Verhalten: Ist der Eintrag beim Übernahme-Schreiben weg (NotFound, kein
+// Konflikt), wird der Aufruf nicht zugelassen (Unavailable).
+func TestPromotionWriteNotFoundIsUnavailable(t *testing.T) {
+	f := newInviteFixture(t)
+	n := f.renewed(t)
+	f.e.onUpdate = func(e *fakeEntries) { e.onUpdate = nil; e.remove(testDeviceID) }
+	_, err := f.callWith(n)
+	if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("entry deleted during promotion: want only ErrUnavailable, got %v", err)
+	}
+}
+
+// Verhalten: Konflikt, weil ein fremdes Schreiben die Version erhöht hat, das
+// vorgezeigte Zertifikat aber noch ausstehend ist: Unavailable, ungezählt
+// (auch 12-mal keine Sperre); ohne Konflikt wird danach übernommen.
+func TestPromotionConflictUnrelatedWriteIsUnavailable(t *testing.T) {
+	f := newInviteFixture(t)
+	n := f.renewed(t)
+	f.e.onUpdate = func(e *fakeEntries) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		inv := e.byDev[testDeviceID]
+		inv.ResourceVersion = bumpRV(inv.ResourceVersion) // e.g. the CLI touched the object
+		e.byDev[testDeviceID] = inv
+		e.updErr = invite.ErrConflict
+	}
+	for i := 0; i < 12; i++ {
+		_, err := f.callWith(n)
+		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrPermissionDenied) {
+			t.Fatalf("attempt %d: want only ErrUnavailable, got %v", i, err)
+		}
+	}
+	f.e.mu.Lock()
+	f.e.onUpdate, f.e.updErr = nil, nil
+	f.e.mu.Unlock()
+	if _, err := f.callWith(n); err != nil {
+		t.Fatalf("uncounted: the next promotion must go through, got %v", err)
 	}
 }

@@ -300,7 +300,9 @@ type inviteAgent struct {
 	clockOffset *atomic.Int64
 }
 
-func startInviteAgent(t *testing.T) *inviteAgent {
+// setup, if given, runs on the fake cluster before the agent starts (fake
+// reactors must not be added while the informer runs).
+func startInviteAgent(t *testing.T, setup ...func(*dynfake.FakeDynamicClient)) *inviteAgent {
 	t.Helper()
 	ia := &inviteAgent{code: make([]byte, 32), grpcAddr: freeAddr(t), enrollAddr: freeAddr(t), clockOffset: &atomic.Int64{}}
 	_, _ = rand.Read(ia.code)
@@ -316,6 +318,9 @@ func startInviteAgent(t *testing.T) *inviteAgent {
 	a, sec := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: ia.grpcAddr,
 		EnrollAddr: ia.enrollAddr, EnrollRatePerIP: 30, Invites: true, PodNamespace: "kube-pulse"})
 	ia.sec = sec
+	for _, f := range setup {
+		f(ia.dyn)
+	}
 	a.dyn = ia.dyn
 	a.clock = func() time.Time { return time.Now().Add(time.Duration(ia.clockOffset.Load())) }
 	// 60 days, so that device certificates get their full 30 days.
@@ -462,8 +467,7 @@ func leafSHA256(c tls.Certificate) string {
 // (revoked), sein offener Stream endet; Einlösezeit und Geräte-Kennung
 // bleiben, wie das Einlösen sie geschrieben hat.
 func TestAgentRenewEndToEnd(t *testing.T) {
-	ia := startInviteAgent(t)
-	optimisticLocking(ia.dyn)
+	ia := startInviteAgent(t, optimisticLocking)
 	old := ia.redeem(t)
 	oldCl := ia.pulseClient(t, old)
 	get := func(cl kubepulsev1.PulseServiceClient) error {
@@ -515,9 +519,17 @@ func TestAgentRenewEndToEnd(t *testing.T) {
 
 	newCl := ia.pulseClient(t, renewed)
 	// The store sees the pending fingerprint only once its watch delivers
-	// the renewal; poll gently (each refusal counts as a failed attempt).
-	if !waitForEvery(10*time.Second, 200*time.Millisecond, func() bool { err = get(newCl); return err == nil }) {
-		t.Fatalf("renewed certificate is not accepted: %v", err)
+	// the renewal. With the clock 10 days ahead the new certificate is not
+	// "fresh", so each refusal until then is revoked and counts as a failed
+	// attempt (10 per minute lock the certificate out): at most 9 attempts,
+	// 1 s apart.
+	attempts := 0
+	if !waitForEvery(8500*time.Millisecond, time.Second, func() bool {
+		attempts++
+		err = get(newCl)
+		return err == nil
+	}) {
+		t.Fatalf("renewed certificate is not accepted after %d attempts: %v", attempts, err)
 	}
 	st = ia.status(t)
 	if st["certSHA256"] != leafSHA256(renewed) || st["pendingCertSHA256"] != nil ||

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
@@ -61,8 +62,36 @@ type renewLimit struct {
 	last map[string]time.Time
 }
 
-// blocked reports whether deviceID renewed successfully less than
-// renewEvery before now.
+// reserve checks and starts the window of deviceID under one lock: false if
+// it renewed (or holds a reservation) less than renewEvery before now. On
+// success it returns undo, which puts the previous state back if the
+// renewal then fails (so only a successful renewal keeps the window).
+func (l *renewLimit) reserve(deviceID string, now time.Time) (undo func(), ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	prev, had := l.last[deviceID]
+	if had && now.Sub(prev) < renewEvery {
+		return nil, false
+	}
+	if !had && len(l.last) >= maxRenewTracked {
+		l.makeRoom(now)
+	}
+	l.last[deviceID] = now
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if cur, ok := l.last[deviceID]; !ok || !cur.Equal(now) {
+			return // pruned or replaced meanwhile
+		}
+		if had {
+			l.last[deviceID] = prev
+		} else {
+			delete(l.last, deviceID)
+		}
+	}, true
+}
+
+// blocked reports whether deviceID may not renew now (tests).
 func (l *renewLimit) blocked(deviceID string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -70,11 +99,11 @@ func (l *renewLimit) blocked(deviceID string, now time.Time) bool {
 	return ok && now.Sub(t) < renewEvery
 }
 
-// record starts the window of deviceID (after a successful renewal only).
+// record starts the window of deviceID unconditionally (tests).
 func (l *renewLimit) record(deviceID string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.last[deviceID]; !ok && len(l.last) >= maxRenewTracked {
+	if _, had := l.last[deviceID]; !had && len(l.last) >= maxRenewTracked {
 		l.makeRoom(now)
 	}
 	l.last[deviceID] = now
@@ -124,7 +153,14 @@ var (
 	errRenewConflict   = status.New(codes.Aborted, "renewal conflict, try again later")
 	errRenewUnavail    = status.New(codes.Unavailable, "renewal temporarily unavailable, try again later")
 	errRenewTooOften   = status.New(codes.ResourceExhausted, "renewed recently, try again later")
+	errRenewSameKey    = status.New(codes.InvalidArgument, "renewal needs a new key")
 )
+
+// renewResult is what the audit line of one renewal shows besides the status.
+type renewResult struct {
+	resp            *kubepulsev1.RenewDeviceResponse
+	replacedPending bool
+}
 
 // RenewDevice issues a new certificate to an invited device in two steps.
 // The interceptor has already authenticated the call (certificate, live
@@ -132,8 +168,9 @@ var (
 // Here, in this order: only invite certificates; not with the pending
 // certificate (that call has just promoted it); only with less than 20 days
 // left on the presented certificate; the entry, read again, must still name
-// the presented certificate as current; the device has not renewed
-// successfully on this replica in the last 10 minutes. Then sign for the person and device
+// the presented certificate as current; the CSR must carry a new key; the
+// device must not have renewed on this replica in the last 10 minutes
+// (checked and reserved atomically, given back if the renewal fails). Then sign for the person and device
 // id of the entry (never anything from the request but the CSR's public
 // key), write only pendingCertSHA256 (UpdateStatus with the read
 // resourceVersion, no retry) and only after that hand out the certificate.
@@ -150,62 +187,76 @@ func (s *Server) RenewDevice(ctx context.Context, req *kubepulsev1.RenewDeviceRe
 		return nil, status.Error(codes.Unimplemented, "renewal not enabled")
 	}
 	start := s.renew.Now()
-	resp, st, reason := s.renewDevice(ctx, c, req)
-	s.auditRenew(ctx, c, resp, st.Code(), reason, start)
+	res, st, reason := s.renewDevice(ctx, c, req)
+	s.auditRenew(ctx, c, res, st.Code(), reason, start)
 	if st.Code() != codes.OK {
 		return nil, st.Err()
 	}
-	return resp, nil
+	return res.resp, nil
 }
 
-func (s *Server) renewDevice(ctx context.Context, c caller, req *kubepulsev1.RenewDeviceRequest) (*kubepulsev1.RenewDeviceResponse, *status.Status, error) {
+func (s *Server) renewDevice(ctx context.Context, c caller, req *kubepulsev1.RenewDeviceRequest) (renewResult, *status.Status, error) {
 	r := s.renew
 	if c.id.Promoted {
-		return nil, errRenewNotDue, errors.New("called with the pending certificate")
+		return renewResult{}, errRenewNotDue, errors.New("called with the pending certificate")
 	}
 	if left := c.cert.NotAfter.Sub(r.Now()); left >= renewBefore {
-		return nil, errRenewNotDue, errors.New("certificate has 20 days or more left")
+		return renewResult{}, errRenewNotDue, errors.New("certificate has 20 days or more left")
 	}
 	dev := c.id.Cert.DeviceID
 	inv, ok := r.Entries.ByDevice(dev)
 	switch {
 	case !ok:
-		return nil, errRenewRevoked, errors.New("revoked: no entry for device")
+		return renewResult{}, errRenewRevoked, errors.New("revoked: no entry for device")
 	case inv.Person != c.id.Cert.Person || inv.DeviceID != dev:
-		return nil, errRenewRevoked, errors.New("revoked: entry belongs to another person")
+		return renewResult{}, errRenewRevoked, errors.New("revoked: entry belongs to another person")
 	case subtle.ConstantTimeCompare([]byte(certFingerprint(c.cert)), []byte(inv.CertSHA256)) != 1:
-		return nil, errRenewRevoked, errors.New("revoked: certificate no longer current")
+		return renewResult{}, errRenewRevoked, errors.New("revoked: certificate no longer current")
 	}
-	if r.limit.blocked(dev, r.Now()) {
-		return nil, errRenewTooOften, errors.New("renewed less than 10 minutes ago")
+	// A renewal must change the key: one that kept it would let a copied
+	// key survive the promotion.
+	pub, err := enroll.CSRPublicKey(req.GetCsrDer())
+	if err != nil {
+		return renewResult{}, errRenewInvalidCSR, err
+	}
+	if cur, ok := c.cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool }); ok && cur.Equal(pub) {
+		return renewResult{}, errRenewSameKey, errors.New("csr reuses the current key")
+	}
+	undo, ok := r.limit.reserve(dev, r.Now())
+	if !ok {
+		return renewResult{}, errRenewTooOften, errors.New("renewed less than 10 minutes ago")
 	}
 	chain, notAfter, err := r.Signer.SignInvite(req.GetCsrDer(), inv.Person, inv.DeviceID)
 	if err != nil {
+		undo()
 		if errors.Is(err, enroll.ErrInvalidCSR) {
-			return nil, errRenewInvalidCSR, err
+			return renewResult{}, errRenewInvalidCSR, err
 		}
-		return nil, errRenewUnavail, err
+		return renewResult{}, errRenewUnavail, err
 	}
 	sum := sha256.Sum256(chain[0])
 	upd := inv
 	upd.PendingCertSHA256 = hex.EncodeToString(sum[:])
 	wctx, cancel := context.WithTimeout(ctx, renewWriteTimeout)
 	defer cancel()
+	replaced := inv.PendingCertSHA256 != ""
 	if _, err := r.Entries.UpdateStatus(wctx, upd); err != nil {
 		// The signed certificate is dropped here and never returned.
+		undo()
 		if errors.Is(err, invite.ErrConflict) {
-			return nil, errRenewConflict, errors.New("write pending certificate: conflict")
+			return renewResult{replacedPending: replaced}, errRenewConflict, errors.New("write pending certificate: conflict")
 		}
-		return nil, errRenewUnavail, errors.New("write pending certificate: failed")
+		return renewResult{replacedPending: replaced}, errRenewUnavail, errors.New("write pending certificate: failed")
 	}
-	r.limit.record(dev, r.Now())
-	return &kubepulsev1.RenewDeviceResponse{CertificateChainDer: chain, NotAfter: timestamppb.New(notAfter)}, status.New(codes.OK, ""), nil
+	return renewResult{resp: &kubepulsev1.RenewDeviceResponse{CertificateChainDer: chain, NotAfter: timestamppb.New(notAfter)},
+		replacedPending: replaced}, status.New(codes.OK, ""), nil
 }
 
 // auditRenew logs one renewal: invite:<person>, the first characters of the
 // device id, outcome and reason, and serial and expiry of an issued
 // certificate; never the CSR, a fingerprint or the full device id.
-func (s *Server) auditRenew(ctx context.Context, c caller, resp *kubepulsev1.RenewDeviceResponse, code codes.Code, reason error, start time.Time) {
+func (s *Server) auditRenew(ctx context.Context, c caller, res renewResult, code codes.Code, reason error, start time.Time) {
+	resp := res.resp
 	attrs := []any{
 		slog.Bool("audit", true),
 		slog.String("action", "renew"),
@@ -216,6 +267,7 @@ func (s *Server) auditRenew(ctx context.Context, c caller, resp *kubepulsev1.Ren
 		slog.String("user", auth.InviteUserPrefix+c.id.Cert.Person),
 		slog.String("device", c.id.Cert.DeviceID[:auditDevicePrefix]),
 		slog.String("cert_serial", c.id.Cert.Serial),
+		slog.Bool("replaced_pending", res.replacedPending),
 	}
 	if resp != nil && len(resp.CertificateChainDer) > 0 {
 		if leaf, err := x509.ParseCertificate(resp.CertificateChainDer[0]); err == nil {

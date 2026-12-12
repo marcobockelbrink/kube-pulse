@@ -225,7 +225,8 @@ extension Kubepulse_V1_PulseService {
         /// > keeps working, so a lost response locks nobody out; renewing again
         /// > replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
         /// > issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
-        /// > than 10 minutes ago. UNIMPLEMENTED from agents without renewal.
+        /// > than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+        /// > current certificate's key. UNIMPLEMENTED from agents without renewal.
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Kubepulse_V1_RenewDeviceRequest` message.
@@ -417,7 +418,8 @@ extension Kubepulse_V1_PulseService {
         /// > keeps working, so a lost response locks nobody out; renewing again
         /// > replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
         /// > issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
-        /// > than 10 minutes ago. UNIMPLEMENTED from agents without renewal.
+        /// > than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+        /// > current certificate's key. UNIMPLEMENTED from agents without renewal.
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Kubepulse_V1_RenewDeviceRequest` message.
@@ -583,7 +585,8 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
     /// > keeps working, so a lost response locks nobody out; renewing again
     /// > replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
     /// > issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
-    /// > than 10 minutes ago. UNIMPLEMENTED from agents without renewal.
+    /// > than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+    /// > current certificate's key. UNIMPLEMENTED from agents without renewal.
     ///
     /// - Parameters:
     ///   - request: A request containing a single `Kubepulse_V1_RenewDeviceRequest` message.
@@ -759,7 +762,8 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
     /// > keeps working, so a lost response locks nobody out; renewing again
     /// > replaces the pending certificate. ABORTED or UNAVAILABLE: nothing was
     /// > issued, try again later. RESOURCE_EXHAUSTED: this device renewed less
-    /// > than 10 minutes ago. UNIMPLEMENTED from agents without renewal.
+    /// > than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
+    /// > current certificate's key. UNIMPLEMENTED from agents without renewal.
     ///
     /// - Parameters:
     ///   - message: request message to send.
