@@ -8,6 +8,9 @@
 //	KUBE_PULSE_E2E_ALICE_PASSWORD=... KUBE_PULSE_E2E_BOB_PASSWORD=... \
 //	go test -tags e2e ./test/e2e/
 //
+// The invitation tests (invite_test.go) need no passwords; their run is
+// described at the top of that file and in docs/security-grpc.md.
+//
 // Never point it at a shared cluster: it creates a ClusterRole/Binding.
 package e2e
 
