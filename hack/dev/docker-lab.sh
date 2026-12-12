@@ -11,6 +11,10 @@
 # ghcr.io/marcobockelbrink/kube-pulse:sha-1234567 oder …@sha256:….
 # install: KP_ISSUER_URL und KP_IDP_CIDR (z. B. https://192.168.0.189:8443/realms/kube-pulse
 # und 192.168.0.189/32) überschreiben Issuer-URL und idpCIDRs aus docker-lab-values.yaml.
+# install: KP_INVITES=1 schaltet Einladungen ein: die beiden CRDs aus dem Chart
+# (crds/) werden vor dem Helm-Upgrade per Server-Side Apply angelegt (idempotent)
+# und invite.enabled=true gesetzt. Ohne die Variable bleibt alles wie bisher
+# (auch die CRDs): der Agent kommt ohne Revocation-CRD zurecht (ErrAbsent).
 # forward --address bindet an genau eine LAN-IP (IPv4), nie an alle Schnittstellen.
 # Jeder Aufruf nutzt ausdrücklich den Kontext admin@docker-lab, nie den
 # aktiven Kontext der kubeconfig.
@@ -60,6 +64,15 @@ case "$cmd" in
       o='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
       [[ $KP_IDP_CIDR =~ ^$o\.$o\.$o\.$o/(8|9|[12][0-9]|3[0-2])$ ]] || { echo "KP_IDP_CIDR ungültig (a.b.c.d/n, Präfix 8 bis 32)" >&2; exit 2; }
       over_set+=(--set-json "networkPolicy.idpCIDRs=[\"$KP_IDP_CIDR\"]")
+    fi
+
+    if [ "${KP_INVITES:-}" = 1 ]; then
+      for crd in "$chart"/crds/*.yaml; do
+        k apply --server-side --field-manager=docker-lab-sh -f "$crd" >/dev/null
+      done
+      over_set+=(--set invite.enabled=true)
+    elif [ -n "${KP_INVITES:-}" ]; then
+      echo "KP_INVITES muss 1 sein (oder leer)" >&2; exit 2
     fi
 
     k create namespace "$ns" --dry-run=client -o yaml | k apply -f - >/dev/null
