@@ -34,12 +34,17 @@ type IssuerConfig struct {
 // SANs, RBAC user/group names and log lines.
 var validIssuerName = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,61}[a-z0-9])?$`)
 
+// reservedIssuerName belongs to the invitation login path: its RBAC users are
+// "invite:<person>", so no OIDC issuer may use it as prefix.
+const reservedIssuerName = "invite"
+
 type issuersFile struct {
 	Issuers []IssuerConfig `json:"issuers"`
 }
 
 // LoadIssuers reads and validates the issuer list from a YAML file.
-func LoadIssuers(path string) ([]IssuerConfig, error) {
+// An empty list is an error unless allowEmpty is set (invitations enabled).
+func LoadIssuers(path string, allowEmpty bool) ([]IssuerConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read OIDC issuers: %w", err)
@@ -48,13 +53,15 @@ func LoadIssuers(path string) ([]IssuerConfig, error) {
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, fmt.Errorf("parse OIDC issuers %s: %w", path, err)
 	}
-	if len(f.Issuers) == 0 {
+	if len(f.Issuers) == 0 && !allowEmpty {
 		return nil, fmt.Errorf("OIDC issuers %s: no issuer configured", path)
 	}
 	seen, seenURL := map[string]bool{}, map[string]bool{}
 	for i := range f.Issuers {
 		c := &f.Issuers[i]
 		switch {
+		case c.Name == reservedIssuerName:
+			return nil, fmt.Errorf("OIDC issuer #%d: name %q is reserved for invitations", i+1, c.Name)
 		case !validIssuerName.MatchString(c.Name):
 			return nil, fmt.Errorf("OIDC issuer #%d: name must match %s", i+1, validIssuerName)
 		case seen[c.Name]:
