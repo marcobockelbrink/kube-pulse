@@ -42,6 +42,8 @@ type Config struct {
 	EnrollCACert, EnrollCAKey string
 	// EnrollRatePerIP limits enrollment calls per source IP and minute.
 	EnrollRatePerIP int
+	// Invites switches the invitation login path on (needs the enrollment CA).
+	Invites bool
 	// OIDCCA is an optional PEM bundle to trust for the OIDC issuers (dev);
 	// empty = system CAs.
 	OIDCCA string
@@ -92,6 +94,7 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.EnrollCACert, "enroll-ca-cert", "", "intermediate enrollment CA certificate (PEM); empty = no enrollment listener")
 	fs.StringVar(&cfg.EnrollCAKey, "enroll-ca-key", "", "intermediate enrollment CA key (PEM)")
 	fs.IntVar(&cfg.EnrollRatePerIP, "enroll-rate-per-ip", 30, "enrollment calls per source IP and minute")
+	fs.BoolVar(&cfg.Invites, "invites", false, "enable the invitation login path (requires the enrollment CA)")
 	fs.StringVar(&cfg.OIDCCA, "oidc-ca", "", "PEM bundle trusted for OIDC issuers (empty = system CAs)")
 	fs.StringVar(&cfg.OIDCConfig, "oidc-config", "/etc/kube-pulse/oidc/issuers.yaml", "YAML file with the trusted OIDC issuers")
 	fs.StringVar(&cfg.PeerSelector, "peer-selector", "", "label selector of the sibling replicas in the pod namespace (empty = no sibling lookup)")
@@ -154,6 +157,9 @@ func applyEnv(cfg *Config) error {
 func validate(cfg Config) error {
 	if (cfg.EnrollCACert == "") != (cfg.EnrollCAKey == "") {
 		return fmt.Errorf("enroll-ca-cert and enroll-ca-key must be set together")
+	}
+	if cfg.Invites && cfg.EnrollCACert == "" {
+		return fmt.Errorf("invites require enroll-ca-cert and enroll-ca-key")
 	}
 	if cfg.EnrollRatePerIP <= 0 {
 		return fmt.Errorf("enroll-rate-per-ip must be positive, got %d", cfg.EnrollRatePerIP)

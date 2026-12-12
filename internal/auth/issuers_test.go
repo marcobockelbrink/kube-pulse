@@ -25,7 +25,7 @@ func TestLoadIssuersValid(t *testing.T) {
     audience: "123@kube-pulse"
     groupsClaim: "urn:zitadel:iam:org:project:roles"
 `)
-	got, err := LoadIssuers(p)
+	got, err := LoadIssuers(p, false)
 	if err != nil {
 		t.Fatalf("LoadIssuers: %v", err)
 	}
@@ -51,19 +51,19 @@ func TestLoadIssuersRejects(t *testing.T) {
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := LoadIssuers(writeFile(t, content)); err == nil {
+			if _, err := LoadIssuers(writeFile(t, content), false); err == nil {
 				t.Fatal("expected error")
 			}
 		})
 	}
-	if _, err := LoadIssuers(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+	if _, err := LoadIssuers(filepath.Join(t.TempDir(), "missing.yaml"), false); err == nil {
 		t.Fatal("expected error for missing file")
 	}
 }
 
 // The example shipped for operators must stay loadable.
 func TestExampleIssuersFileIsValid(t *testing.T) {
-	got, err := LoadIssuers("../../deploy/examples/issuers.yaml")
+	got, err := LoadIssuers("../../deploy/examples/issuers.yaml", false)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("deploy/examples/issuers.yaml: %v (%d issuers)", err, len(got))
 	}
@@ -76,7 +76,7 @@ func TestLoadIssuersDPoP(t *testing.T) {
   - {name: a, url: https://a, audience: x}
   - {name: b, url: https://b, audience: x, dpop: optional}
   - {name: c, url: https://c, audience: x, dpop: required}
-`))
+`), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,9 +85,57 @@ func TestLoadIssuersDPoP(t *testing.T) {
 	}
 	for _, bad := range []string{"maybe", "Required", "true"} {
 		t.Run(bad, func(t *testing.T) {
-			if _, err := LoadIssuers(writeFile(t, "issuers:\n  - {name: a, url: https://a, audience: x, dpop: "+bad+"}\n")); err == nil {
+			if _, err := LoadIssuers(writeFile(t, "issuers:\n  - {name: a, url: https://a, audience: x, dpop: "+bad+"}\n"), false); err == nil {
 				t.Fatalf("dpop: %s must be rejected", bad)
 			}
 		})
+	}
+}
+
+// Verhalten: "invite" ist als Issuer-Name gesperrt, denn RBAC-Nutzer der
+// Einladungen heißen "invite:<person>"; ein gleichnamiger Issuer könnte sie
+// fälschen. Die Sperre gilt mit und ohne Einladungen.
+func TestIssuerNameInviteReserved(t *testing.T) {
+	for _, allowEmpty := range []bool{false, true} {
+		got, err := LoadIssuers(writeFile(t, "issuers:\n  - {name: invite, url: https://a, audience: x}\n"), allowEmpty)
+		if err == nil {
+			t.Fatalf("allowEmpty=%v: issuer name %q must be rejected, got %+v", allowEmpty, "invite", got)
+		}
+	}
+}
+
+// Verhalten: Mit Einladungen darf die Issuer-Liste leer sein; das Chart
+// schreibt dann "issuers: null" oder "issuers: []".
+func TestLoadIssuersEmptyAllowedWithInvites(t *testing.T) {
+	for name, content := range map[string]string{"null": "issuers: null\n", "empty list": "issuers: []\n"} {
+		t.Run(name, func(t *testing.T) {
+			got, err := LoadIssuers(writeFile(t, content), true)
+			if err != nil || len(got) != 0 {
+				t.Fatalf("want no issuers and no error, got %+v err=%v", got, err)
+			}
+		})
+	}
+}
+
+// Verhalten: Ohne Einladungen bleibt eine leere Issuer-Liste ein Fehler
+// (fail-closed).
+func TestLoadIssuersEmptyRejectedWithoutInvites(t *testing.T) {
+	for name, content := range map[string]string{"null": "issuers: null\n", "empty list": "issuers: []\n"} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadIssuers(writeFile(t, content), false); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}
+
+// Verhalten: Auch mit Einladungen ist eine fehlende oder unlesbare
+// Issuer-Datei ein Fehler; nur eine leere Liste ist erlaubt.
+func TestLoadIssuersBrokenFileRejectedWithInvites(t *testing.T) {
+	if _, err := LoadIssuers(filepath.Join(t.TempDir(), "missing.yaml"), true); err == nil {
+		t.Error("missing file must be an error with allowEmpty")
+	}
+	if _, err := LoadIssuers(writeFile(t, "{{{"), true); err == nil {
+		t.Error("unparsable file must be an error with allowEmpty")
 	}
 }

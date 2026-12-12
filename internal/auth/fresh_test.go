@@ -71,7 +71,7 @@ func TestRequireACR(t *testing.T) {
 }
 
 func TestLoadIssuersEnrollAcr(t *testing.T) {
-	got, err := LoadIssuers(writeFile(t, "issuers:\n  - {name: kc, url: https://a, audience: x, enrollAcr: [mfa, gold]}\n"))
+	got, err := LoadIssuers(writeFile(t, "issuers:\n  - {name: kc, url: https://a, audience: x, enrollAcr: [mfa, gold]}\n"), false)
 	if err != nil {
 		t.Fatal(err)
 	}

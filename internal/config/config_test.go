@@ -209,3 +209,23 @@ func TestConfigRelayURLMustBeHTTPS(t *testing.T) {
 		})
 	}
 }
+
+// Verhalten: Einladungen brauchen die Enrollment-CA (wie das Chart): --invites
+// ohne --enroll-ca-cert/--enroll-ca-key verhindert den Start.
+func TestInvitesRequireEnrollCA(t *testing.T) {
+	t.Run("without CA", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t, "--invites")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "invites") {
+			t.Fatalf("want a configuration error mentioning invites, got %v", err)
+		}
+	})
+	t.Run("with CA", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t, "--invites", "--enroll-ca-cert", "/c", "--enroll-ca-key", "/k")
+		cfg, err := Load()
+		if err != nil || !cfg.Invites {
+			t.Fatalf("got %+v err=%v", cfg, err)
+		}
+	})
+}
