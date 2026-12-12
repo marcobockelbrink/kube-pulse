@@ -15,15 +15,31 @@ struct ClusterRecord: Codable, Identifiable, Sendable {
   var deviceNotAfter: Date
   /// Name aus dem ID-Token (ungeprüft, nur Anzeige); nie protokollieren.
   var signedInAs: String?
+  /// Nur Einladung: letzter Verlängerungsversuch (lokale Uhr; höchstens einer am Tag).
+  var inviteRenewAttemptAt: Date? = nil
 
   var id: UUID { config.id }
 
   /// Ab Tag 20 der Kettenlaufzeit um eine neue Anmeldung bitten.
   static let renewalAfter: TimeInterval = 20 * 86_400
 
+  /// Nur OIDC: eingeladene Geräte verlängern selbst (ohne Anmeldung).
   func needsRenewal(now: Date) -> Bool {
-    now >= enrolledAt.addingTimeInterval(Self.renewalAfter)
+    !config.isInvite && now >= enrolledAt.addingTimeInterval(Self.renewalAfter)
   }
+
+  /// Einladung: Verlängern ist fällig, wenn weniger als 20 Tage übrig sind und der letzte
+  /// Versuch mindestens einen Tag zurückliegt (auch bei zurückgestellter Uhr).
+  func inviteRenewalDue(now: Date) -> Bool {
+    guard config.isInvite, deviceNotAfter.timeIntervalSince(now) < Self.inviteRenewBefore else { return false }
+    guard let last = inviteRenewAttemptAt else { return true }
+    return abs(now.timeIntervalSince(last)) >= Self.inviteRenewEvery
+  }
+
+  /// Verlängern, sobald weniger als 20 Tage übrig sind …
+  static let inviteRenewBefore: TimeInterval = 20 * 86_400
+  /// … höchstens einmal am Tag (der Agent erlaubt eine Verlängerung je 10 Minuten).
+  static let inviteRenewEvery: TimeInterval = 86_400
 }
 
 /// Liste der Cluster (nicht geheim).
@@ -75,6 +91,20 @@ struct AppEnvironment {
   var push: PushEnvironment? = nil
   /// Holt die Server-CA für v2-Einrichtungs-Links (nur bei der Einrichtung).
   var serverCAFetcher: any ServerCAFetcher = TLSServerCAFetcher()
+  /// Einlösen, Verlängern und Probeaufruf eingeladener Geräte.
+  var invitations: @Sendable (ClusterConfig, DeviceIdentity?) -> any InvitationAPI = { AgentConnection(config: $0, device: $1) }
+}
+
+/// Angaben der Cluster-Einstellungen (nur Anzeige).
+struct ClusterSettingsInfo: Equatable {
+  /// OIDC: Host des Anmeldedienstes; Einladung: „Per Einladung als <Person>“.
+  var access: String
+  /// Nur Einladung: die ersten 8 Zeichen der Geräte-Kennung (nie vollständig).
+  var deviceID: String?
+  var certificateExpiry: Date
+  /// Nur OIDC: Seriennummer des Gerätezertifikats (für `kubepulse device revoke`);
+  /// `nil`, solange nicht geladen.
+  var serial: String?
 }
 
 /// Wartet auf Bestätigung; bis dahin ist nichts gespeichert oder kontaktiert.
@@ -103,19 +133,60 @@ struct PendingCluster: Identifiable, Sendable {
   let issuerHost: String
   let conflict: Conflict?
   let warnings: [Warning]
+  /// Nur Einladung (v3): Einladungs-ID und Code; nie anzeigen oder protokollieren.
+  let invite: ParsedSetupLink.Invite?
+  /// Nur Einladung: entzogener eingeladener Cluster am selben Agenten, den diese Einladung ersetzt.
+  let replaces: UUID?
   var id: UUID { config.id }
+
+  /// Person aus dem Link (`as`), nur Anzeige vor dem Einlösen; maßgeblich ist danach die
+  /// Antwort des Agenten.
+  var invitePerson: String? { invite?.person }
+  /// Nur beim Ersetzen: Name des entzogenen Clusters.
+  let replacesName: String?
+  /// Nur beim Ersetzen: Die Server-CA aus dem Link (Fingerabdruck) ist nicht die bisherige.
+  let caChanged: Bool
+  /// „Ersetzt den Cluster „…“ …“; leer ohne Ersetzen.
+  var replaceLine: String { replacesName.map { L10n.format("invite.replaces %@", $0) } ?? "" }
+  /// „Zugang als anna (Einladung)“; leer bei OIDC.
+  var accessLine: String { invitePerson.map { L10n.format("invite.accessAs %@", $0) } ?? "" }
+
+  /// Einladung (v3): vorläufige Einrichtung bis zum Einlösen (ohne Aussteller, Geräte-Kennung
+  /// noch leer, Server-CA wird bei der Bestätigung geholt).
+  init(invite: ParsedSetupLink.Invite, link: ParsedSetupLink, replaces old: ClusterRecord?) {
+    let config = ClusterConfig(
+      name: link.name, addr: link.addr, enrollAddr: link.enrollAddr,
+      access: .invite(person: invite.person, deviceID: ""), serverCADER: Data())
+    self.config = config
+    caSHA256 = link.caSHA256
+    fingerprint = Self.fingerprint(sha256: link.caSHA256)
+    agentHost = Self.host(config.addr)
+    enrollHost = Self.host(config.enrollAddr)
+    issuerHost = ""
+    conflict = nil
+    warnings = enrollHost != agentHost ? [.enrollHostDiffers(agentHost: agentHost, enrollHost: enrollHost)] : []
+    self.invite = invite
+    replaces = old?.id
+    replacesName = old?.config.name
+    caChanged = old.map { Data(SHA256.hash(data: $0.config.serverCADER)) != link.caSHA256 } ?? false
+  }
 
   /// - Parameter existing: bereits eingerichtete Cluster (für Konflikte und Warnungen).
   /// - Parameter caSHA256: Fingerabdruck aus dem Link; `nil` = aus `config.serverCADER` berechnen.
   init(config: ClusterConfig, existing: [ClusterRecord] = [], caSHA256: Data? = nil) {
+    invite = nil
+    replaces = nil
+    replacesName = nil
+    caChanged = false
     self.config = config
     self.caSHA256 = caSHA256 ?? Data(SHA256.hash(data: config.serverCADER))
     fingerprint = Self.fingerprint(sha256: self.caSHA256)
     agentHost = Self.host(config.addr)
     enrollHost = Self.host(config.enrollAddr)
-    issuerHost = config.issuer.host() ?? config.issuer.absoluteString
-    let sameIssuer = existing.filter { $0.config.issuer == config.issuer }
-    conflict = sameIssuer.contains { $0.config.clientID != config.clientID }
+    let oidc = config.oidc
+    issuerHost = oidc.map { $0.issuer.host() ?? $0.issuer.absoluteString } ?? ""
+    let sameIssuer = oidc.map { o in existing.filter { $0.config.oidc?.issuer == o.issuer } } ?? []
+    conflict = sameIssuer.contains { $0.config.oidc?.clientID != oidc?.clientID }
       ? .clientIDMismatch(issuerHost: issuerHost) : nil
     var w: [Warning] = []
     if !sameIssuer.isEmpty { w.append(.sharedLogin(issuerHost: issuerHost, agentHost: agentHost)) }
@@ -183,6 +254,14 @@ final class ClientIDs: @unchecked Sendable {
 }
 
 struct UnknownIssuer: Error {}
+
+/// Merker „Anfrage gesendet“ aus einem `@Sendable`-Closure.
+final class SentFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var on = false
+  var value: Bool { lock.withLock { on } }
+  func set() { lock.withLock { on = true } }
+}
 
 /// Die Cluster-Liste ließ sich beim Start nicht lesen: Ändern ist gesperrt,
 /// sonst überschriebe das Speichern die echte Liste.
@@ -301,6 +380,30 @@ final class AppModel: ObservableObject {
   var refreshTimeout: Duration = .seconds(5)
   /// Entfernte Cluster, deren Liste nicht gespeichert wurde: Verlauf nicht löschen.
   private var keepHistory: Set<UUID> = []
+  /// Seriennummern der Gerätezertifikate (OIDC) für die Einstellungen, nach `loadSettingsDetails`.
+  @Published private(set) var deviceSerials: [UUID: String] = [:]
+  /// Einladung: Bestätigungen, bei denen ein Einlöseversuch „nicht erreichbar“ ergab
+  /// (danach kann die Einladung schon verbraucht sein).
+  private var inviteSawUnavailable: Set<UUID> = []
+  /// Einladung: laufende Wartung (Verlängern/Wechsel) je Cluster.
+  private var inviteWork: Set<UUID> = []
+  /// Einladung: letzter Versuch mit dem ausstehenden Zertifikat (lokale Uhr).
+  private var lastPendingTry: [UUID: Date] = [:]
+  /// Einladung: laufende Prüfung nach `revoked` mit dem alten Zertifikat.
+  private var revokeChecks: Set<UUID> = []
+  /// Einladung: „Zugang entzogen“ steht fest, bis der Watcher neu startet.
+  private var revokedFinal: Set<UUID> = []
+  /// Einladung: Wechsel auf das ausstehende Zertifikat läuft. Ein `revoked` des alten
+  /// Streams ist dabei erwartet (der Agent beendet ihn beim ersten Aufruf mit dem neuen).
+  private var switching: Set<UUID> = []
+  /// Einladung: während eines Wechsels gemeldetes `revoked` (nach dem Wechsel auswerten,
+  /// falls er nicht gelingt).
+  private var revokedWhileSwitching: [UUID: ClusterState] = [:]
+  /// Ausstehendes Zertifikat erst nach so langer Zeit (ohne Erfolg) erneut versuchen.
+  static let pendingRetryInterval: TimeInterval = 60
+  /// `revoked` auf dem eigenen ausstehenden Zertifikat zählt erst danach (vorher ist es auf
+  /// dieser Replika des Agenten vielleicht nur noch nicht sichtbar; der Agent nimmt 3 min).
+  static let pendingGrace: TimeInterval = 5 * 60
   /// Agent-Verlauf höchstens so oft je Cluster abrufen (nur im Vordergrund).
   static let eventFetchInterval: TimeInterval = 60
   /// Überlappung beim Abruf ab dem jüngsten gespeicherten Agent-Wechsel (wie
@@ -309,7 +412,8 @@ final class AppModel: ObservableObject {
 
   init(environment env: AppEnvironment) {
     self.env = env
-    enrollment = DeviceEnrollment(keys: env.keys, store: env.secrets, now: env.now, enroller: env.enroller)
+    enrollment = DeviceEnrollment(
+      keys: env.keys, store: env.secrets, now: env.now, enroller: env.enroller, invitations: env.invitations)
     let ids = clientIDs
     let factory = env.oidcClient
     let keys = env.keys
@@ -332,7 +436,28 @@ final class AppModel: ObservableObject {
     }
     loadClusters()
     sweepRemovedClusters()
+    sweepInviteLeftovers()
     loadPushState()
+    Task { [weak self] in await self?.syncCertificateExpiry() }
+  }
+
+  /// Ablauf je Cluster aus dem gespeicherten Gerätezertifikat übernehmen (die Liste kann
+  /// veraltet sein, wenn ihr Speichern nach einem Wechsel scheiterte).
+  func syncCertificateExpiry() async {
+    for c in clusters { _ = await refreshExpiry(c.id) }
+  }
+
+  /// Liest den Ablauf des aktuellen Zertifikats aus der Keychain und übernimmt ihn in den
+  /// Datensatz (gespeichert, wenn er sich geändert hat). `nil`, wenn nicht lesbar.
+  @discardableResult
+  private func refreshExpiry(_ id: UUID) async -> Date? {
+    guard let r = record(id), let notAfter = try? await enrollment.currentNotAfter(for: r.config) ?? nil
+    else { return nil }
+    if let i = clusters.firstIndex(where: { $0.id == id }), clusters[i].deviceNotAfter != notAfter {
+      clusters[i].deviceNotAfter = notAfter
+      if !loadFailed { try? saveClusters(clusters) }
+    }
+    return notAfter
   }
 
   /// Liest die Cluster-Liste; scheitert das, bleibt `loadFailed` gesetzt.
@@ -345,7 +470,7 @@ final class AppModel: ObservableObject {
       errorMessage = L10n.string("error.loadClusters")
       return
     }
-    for c in clusters { clientIDs.set(c.config.clientID, for: c.config.issuer) }
+    for c in clusters { if let o = c.config.oidc { clientIDs.set(o.clientID, for: o.issuer) } }
   }
 
   /// Erneuter Leseversuch nach gescheitertem Start; `true`, wenn er jetzt gelang.
@@ -393,7 +518,9 @@ final class AppModel: ObservableObject {
     clusters.contains { if case .updateRequired = state(of: $0.id) { true } else { false } }
   }
 
-  func summary(of id: UUID, now: Date) -> ClusterSummary { ClusterSummary(state: state(of: id), now: now) }
+  func summary(of id: UUID, now: Date) -> ClusterSummary {
+    ClusterSummary(state: state(of: id), now: now, invite: record(id)?.config.isInvite ?? false)
+  }
 
   /// Cluster, schlimmster zuerst (dann nach Name).
   func rows(now: Date) -> [ClusterRecord] {
@@ -405,6 +532,38 @@ final class AppModel: ObservableObject {
   }
 
   func record(_ id: UUID) -> ClusterRecord? { clusters.first { $0.id == id } }
+
+  /// Eingeladener Cluster, dessen Zugang entzogen oder abgelaufen ist: nur eine neue
+  /// Einladung hilft (grau mit Hinweis; „Entfernen“ und „Neue Einladung scannen“).
+  func needsNewInvitation(_ id: UUID) -> Bool {
+    guard record(id)?.config.isInvite == true else { return false }
+    switch state(of: id) {
+    case .accessRevoked, .deviceExpired: return true
+    default: return false
+    }
+  }
+
+  /// Angaben für die Cluster-Einstellungen.
+  func settingsInfo(_ id: UUID) -> ClusterSettingsInfo? {
+    guard let r = record(id) else { return nil }
+    switch r.config.access {
+    case .oidc(let issuer, _):
+      return ClusterSettingsInfo(
+        access: issuer.host() ?? issuer.absoluteString, deviceID: nil, certificateExpiry: r.deviceNotAfter,
+        serial: deviceSerials[id])
+    case .invite(let person, let deviceID):
+      return ClusterSettingsInfo(
+        access: L10n.format("cluster.viaInvite %@", person), deviceID: String(deviceID.prefix(8)),
+        certificateExpiry: r.deviceNotAfter, serial: nil)
+    }
+  }
+
+  /// Lädt, was die Einstellungen aus der Keychain brauchen (Seriennummer bei OIDC).
+  func loadSettingsDetails(_ id: UUID) async {
+    guard let r = record(id), !r.config.isInvite else { return }
+    guard let serial = try? await enrollment.certificateSerial(for: r.config), record(id) != nil else { return }
+    deviceSerials[id] = serial
+  }
 
   /// Client-ID, mit der Tokens dieses Issuers erneuert und widerrufen werden.
   func clientID(for issuer: URL) -> String? { clientIDs.get(issuer) }
@@ -437,13 +596,16 @@ final class AppModel: ObservableObject {
       errorMessage = L10n.string("error.invalidLink")
       return
     }
-    // v3 (Einladung) ist in diesem Schritt noch nicht in der App-Oberfläche; nie über OIDC laufen lassen.
-    guard parsed.invite == nil else {
+    // v3: Einladung. Nie über OIDC; erst die Bestätigung mit „Zugang als <Person>“.
+    if let invite = parsed.invite {
+      addInvite(invite, parsed)
+      return
+    }
+    guard let config = parsed.config, let oidc = config.oidc else {
       errorMessage = L10n.string("error.invalidLink")
       return
     }
-    let config = parsed.config
-    if clusters.contains(where: { $0.config.addr == config.addr && $0.config.issuer == config.issuer }) {
+    if clusters.contains(where: { $0.config.addr == config.addr && $0.config.oidc?.issuer == oidc.issuer }) {
       errorMessage = L10n.format("error.duplicate %@", config.addr)
       return
     }
@@ -452,17 +614,37 @@ final class AppModel: ObservableObject {
     showSettings = false
   }
 
+  /// Doppelt ist (wie bei OIDC: Adresse + Aussteller) ein schon per Einladung eingerichteter
+  /// Cluster mit derselben Agent-Adresse. Eine Einladung neben einem OIDC-Cluster desselben
+  /// Agenten ist erlaubt (andere Identität). Ist der eingeladene Cluster entzogen oder
+  /// abgelaufen, ersetzt ihn die neue Einladung (nach erfolgreichem Einlösen).
+  private func addInvite(_ invite: ParsedSetupLink.Invite, _ link: ParsedSetupLink) {
+    let same = clusters.filter { $0.config.isInvite && $0.config.addr == link.addr }
+    let replaceable = same.first { needsNewInvitation($0.id) }
+    if !same.isEmpty && (replaceable == nil || same.count > 1) {
+      errorMessage = L10n.format("error.duplicate %@", link.addr)
+      return
+    }
+    replacementAcknowledged = nil
+    pendingAdd = PendingCluster(invite: invite, link: link, replaces: replaceable)
+    showSettings = false
+  }
+
   func cancelAdd() {
     // Offene Warnung (ungebundenes Token) nur über cancelUnbound: dort wird widerrufen.
     guard busy == nil, unboundPrompt == nil else { return }
+    if let id = pendingAdd?.id { inviteSawUnavailable.remove(id) }
     pendingAdd = nil
     addProgress = nil
+    addNotice = nil
+    replacementAcknowledged = nil
   }
 
   /// Fortschrittskarte schließen (nach „Fertig“ oder vor einem neuen Versuch).
   func clearAddProgress() {
     guard busy == nil else { return }
     addProgress = nil
+    addNotice = nil
   }
 
   /// Nach Bestätigung der angezeigten Bestätigung `id`: frische Anmeldung, Gerät
@@ -470,12 +652,16 @@ final class AppModel: ObservableObject {
   /// Liefert der Anmeldedienst beim ersten Cluster seines Issuers ein
   /// ungebundenes Token, wartet die Übernahme auf `confirmUnbound`/`cancelUnbound`.
   func confirmAdd(_ id: UUID, push: Bool = false) async {
+    if let pending = pendingAdd, pending.id == id, let invite = pending.invite {
+      await confirmInvite(pending, invite, push: push)
+      return
+    }
     guard let pending = pendingAdd, pending.id == id, pending.conflict == nil, busy == nil, unboundPrompt == nil,
-      clusterListReadable()
+      let (issuer, clientID) = pending.config.oidc, clusterListReadable()
     else { return }
     pushOnAdd = push
     var config = pending.config
-    let newIssuer = !hasCluster(of: config.issuer)
+    let newIssuer = !hasCluster(of: issuer)
     busy = .signingIn
     // v2-Link: erst die Server-CA holen und prüfen, vor jeder Anmeldung.
     if config.serverCADER.isEmpty {
@@ -510,8 +696,8 @@ final class AppModel: ObservableObject {
     do {
       try wipeIfNeeded()
       // Schlüssel des Issuers vor der Anmeldung (bindet Code und Tokens daran).
-      let signer = try await DebugTiming.measure("dpop.key") { try await enrollment.signer(for: config.issuer) }
-      let login = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
+      let signer = try await DebugTiming.measure("dpop.key") { try await enrollment.signer(for: issuer) }
+      let login = try await env.login.login(issuer: issuer, clientID: clientID, signer: signer)
       t = login
       addProgress = .signedIn
       if try await needsUnboundConsent(login, config: config, newIssuer: newIssuer) {
@@ -540,6 +726,326 @@ final class AppModel: ObservableObject {
     }
   }
 
+  // MARK: Einladung
+
+  /// Einladung bestätigt: Server über die CA aus dem Link prüfen (wie v2), einlösen,
+  /// speichern. Kein Anmeldefenster, kein Token. Fehler in der Fortschrittskarte, die
+  /// Bestätigung bleibt (bei `access_denied` hilft derselbe Link nach der Freigabe).
+  private func confirmInvite(_ pending: PendingCluster, _ invite: ParsedSetupLink.Invite, push: Bool) async {
+    guard busy == nil, unboundPrompt == nil, clusterListReadable() else { return }
+    // Ersetzen eines entzogenen Clusters nur nach ausdrücklicher Zustimmung.
+    guard pending.replaces == nil || replacementAcknowledged == pending.id else { return }
+    pushOnAdd = push
+    addNotice = nil
+    var config = pending.config
+    busy = .registering
+    addProgress = .checkingServer
+    do {
+      config.serverCADER = try await env.serverCAFetcher.fetchCA(
+        enrollAddr: config.enrollAddr, expectedSHA256: pending.caSHA256)
+    } catch {
+      busy = nil
+      switch error {
+      case .unreachable:
+        addProgress = .failed(L10n.string("invite.unreachable"))
+      case .mismatch, .notSent:
+        // Wie v2: der Link passt nicht zu diesem Agenten (möglicher Angriff), kein „Erneut versuchen“.
+        addProgress = nil
+        pendingAdd = nil
+        errorMessage = L10n.string(error == .mismatch ? "error.caMismatch" : "error.caNotSent")
+      }
+      return
+    }
+    addProgress = .registering
+    var outcome: AddProgress?
+    defer {
+      busy = nil
+      if let outcome { addProgress = outcome }
+    }
+    let sent = SentFlag()
+    do {
+      try wipeIfNeeded()
+      // Vermerk vor dem Einlösen; gelöscht erst, wenn die Liste gespeichert ist. Ein Rest nach
+      // Fehler oder Absturz verschwindet beim nächsten Start (`sweepInviteLeftovers`).
+      markInviteInFlight(config.id)
+      let r = try await enrollment.redeemInvitation(
+        config: config, invitationID: invite.id, code: invite.code, onSent: { sent.set() })
+      // Maßgeblich ist die Person aus der Antwort des Agenten, nicht `as` aus dem Link.
+      config.access = .invite(person: r.person, deviceID: r.deviceID)
+      try await finishInvite(config, notAfter: r.notAfter, replaces: pending.replaces)
+      clearInviteInFlight(config.id)
+      inviteSawUnavailable.remove(pending.id)
+      replacementAcknowledged = nil
+      if r.person != invite.person { addNotice = L10n.format("invite.personDiffers %@", r.person) }
+      await pushAfterAdd(config.id)
+      outcome = .done
+    } catch {
+      outcome = .failed(Self.inviteMessage(error, afterUnavailable: inviteSawUnavailable.contains(pending.id)))
+      if Self.inviteMayBeUsed(error, sent: sent.value) { inviteSawUnavailable.insert(pending.id) }
+    }
+  }
+
+  /// Kann die Einladung schon verbraucht sein? Entscheidet der Stand des Versuchs: nur wenn
+  /// `RedeemInvitation` gesendet wurde (`sent`), und dann bei jedem Fehler außer den
+  /// eindeutigen Antworten `invite_invalid`, `access_denied` und „Agent zu alt“ – auch bei
+  /// abgelehnter Kette und gescheitertem Speichern von Kette, Schlüssel oder Liste. Fehler des
+  /// Verbindungsaufbaus vor dem ersten Byte (Adresse, CA, TLS-Version) zählen nicht.
+  static func inviteMayBeUsed(_ error: any Error, sent: Bool) -> Bool {
+    guard sent else { return false }
+    switch error {
+    case InviteError.invalid, InviteError.accessDenied, InviteError.notSupported, AgentConnectionError.appTooOld,
+      AgentConnectionError.invalidAddress, AgentConnectionError.invalidCA, AgentConnectionError.tlsVersionTooLow:
+      return false
+    default: return true
+    }
+  }
+
+  /// Meldung zu einem gescheiterten Einlösen. `invite_invalid` ist immer dieselbe Meldung;
+  /// nach einem „nicht erreichbar“ derselben Bestätigung mit dem Hinweis auf eine neue Einladung
+  /// (die Einladung kann beim abgebrochenen Versuch schon verbraucht worden sein).
+  static func inviteMessage(_ error: any Error, afterUnavailable: Bool) -> String {
+    switch error {
+    case InviteError.invalid: L10n.string(afterUnavailable ? "invite.invalidAfterUnavailable" : "invite.invalid")
+    case InviteError.accessDenied: L10n.string("invite.noAccess")
+    case InviteError.unavailable: L10n.string("invite.unreachable")
+    case InviteError.rateLimited: L10n.string("invite.rateLimited")
+    case InviteError.notSupported: L10n.string("invite.agentTooOld")
+    default: UserMessage.text(for: error)
+    }
+  }
+
+  /// Speichern nach dem Einlösen; scheitert das, wird die Identität wieder gelöscht. Ersetzt
+  /// die Einladung einen entzogenen Cluster, wird dieser erst danach entfernt.
+  private func finishInvite(_ config: ClusterConfig, notAfter: Date, replaces: UUID?) async throws {
+    guard !loadFailed else { throw ClusterListUnavailable() }
+    let record = ClusterRecord(config: config, enrolledAt: env.now(), deviceNotAfter: notAfter, signedInAs: nil)
+    let old = replaces.flatMap { self.record($0) }
+    let remaining = clusters.filter { $0.id != old?.id }
+    do {
+      try saveClusters(remaining + [record])
+    } catch {
+      try? await enrollment.removeIdentity(for: config, lastOfIssuer: false)
+      throw error
+    }
+    // Sofort nach dem Speichern und vor jedem `await`: sonst könnte das Speichern aus der Wartung
+    // eines anderen Clusters (`saveClusters(clusters)`) die alte Liste zurückschreiben. Ein
+    // deterministischer Test bräuchte einen Haken mitten in dieser Funktion; die Reihenfolge
+    // ist deshalb hier festgehalten statt getestet.
+    clusters = remaining + [record]
+    if let old {
+      await stopWatcher(old.id)
+      try? await enrollment.removeIdentity(for: old.config, lastOfIssuer: false)
+      discardWatcher(old.id)
+      states[old.id] = nil
+      lastFetch[old.id] = nil
+      await forgetPush(old.id)
+      removeEvents(of: old.id)
+    }
+    pendingAdd = nil
+    recordEvents([.clusterAdded, .deviceEnrolled], for: config.id)
+    if active { startWatcher(record) }
+  }
+
+  /// Wartung eines eingeladenen Clusters bei jedem Puls (nur im Vordergrund): ein
+  /// ausstehendes neues Zertifikat versuchen (höchstens je `pendingRetryInterval`), sonst
+  /// verlängern, wenn fällig (`inviteRenewalDue`).
+  private func inviteMaintenance(_ id: UUID) {
+    guard active, record(id)?.config.isInvite == true, !inviteWork.contains(id), !isChanging(id) else { return }
+    inviteWork.insert(id)
+    Task { [weak self] in
+      await self?.runInviteMaintenance(id)
+      self?.inviteWork.remove(id)
+    }
+  }
+
+  /// Abgeschlossene Wartungsläufe eingeladener Cluster (für Tests: Signal statt Pause).
+  private(set) var inviteMaintenanceRuns = 0
+  /// Läuft gerade eine Wartung (für Tests).
+  var inviteMaintenanceBusy: Bool { !inviteWork.isEmpty }
+  /// Kurzer Hinweis nach erfolgreichem Hinzufügen (z. B. andere Person als im Link).
+  @Published private(set) var addNotice: String?
+  /// Bestätigung, deren Ersetzen eines entzogenen Clusters ausdrücklich bestätigt ist.
+  @Published private(set) var replacementAcknowledged: UUID?
+
+  /// Ausdrückliche Zustimmung zum Ersetzen (`PendingCluster.replaces`); `false` nimmt sie zurück.
+  func acknowledgeReplacement(_ id: UUID, _ on: Bool = true) {
+    guard pendingAdd?.id == id, pendingAdd?.replaces != nil else { return }
+    replacementAcknowledged = on ? id : nil
+  }
+
+  static let inviteInFlightKey = "invite.inFlight"
+  /// Laufendes Aufräumen nach dem Start (für Tests); `nil`, wenn nichts zu tun war.
+  private(set) var inviteSweep: Task<Void, Never>?
+
+  /// Vermerk vor dem Einlösen: stürzt die App ab, bevor die Liste gespeichert ist, räumt der
+  /// nächste Start Schlüssel und Kette dieses Clusters weg (`sweepInviteLeftovers`).
+  func markInviteInFlight(_ id: UUID) {
+    var ids = env.defaults.stringArray(forKey: Self.inviteInFlightKey) ?? []
+    if !ids.contains(id.uuidString) { ids.append(id.uuidString) }
+    env.defaults.set(ids, forKey: Self.inviteInFlightKey)
+  }
+
+  private func clearInviteInFlight(_ id: UUID) {
+    let ids = (env.defaults.stringArray(forKey: Self.inviteInFlightKey) ?? []).filter { $0 != id.uuidString }
+    env.defaults.set(ids, forKey: Self.inviteInFlightKey)
+  }
+
+  /// Beim Start: vermerkte Einlösungen, deren Cluster nicht in der Liste steht, verlieren
+  /// Schlüssel und Kette. Bekannte Cluster werden nie angefasst (nur der Vermerk fällt weg);
+  /// ohne lesbare Liste geschieht nichts. Ein unlesbarer Eintrag fällt allein weg; scheitert
+  /// das Löschen, bleibt der Eintrag für den nächsten Start.
+  private func sweepInviteLeftovers() {
+    guard !loadFailed else { return }
+    let entries = env.defaults.stringArray(forKey: Self.inviteInFlightKey) ?? []
+    guard !entries.isEmpty else { return }
+    let ids = entries.compactMap(UUID.init(uuidString:))
+    env.defaults.set(ids.map(\.uuidString), forKey: Self.inviteInFlightKey)
+    let known = Set(clusters.map(\.id))
+    let enrollment = enrollment
+    inviteSweep = Task { [weak self] in
+      for id in ids {
+        if !known.contains(id) {
+          let leftover = ClusterConfig(
+            id: id, name: "", addr: "", enrollAddr: "", access: .invite(person: "", deviceID: ""), serverCADER: Data())
+          do { try await enrollment.removeIdentity(for: leftover, lastOfIssuer: false) } catch { continue }
+        }
+        self?.clearInviteInFlight(id)
+      }
+    }
+  }
+
+  private func runInviteMaintenance(_ id: UUID) async {
+    defer { inviteMaintenanceRuns += 1 }
+    guard record(id) != nil else { return }
+    let now = env.now()
+    // Maßgeblich ist der Ablauf des gespeicherten Zertifikats (nicht nur die Liste).
+    await refreshExpiry(id)
+    guard let r = record(id) else { return }
+    if (try? await enrollment.pendingDevice(for: r.config)) != nil {
+      if let last = lastPendingTry[id], now >= last, now.timeIntervalSince(last) < Self.pendingRetryInterval { return }
+      // Verworfen (eigenes ausstehendes `revoked`): mit dem alten weiter, morgen neu verlängern.
+      _ = await trySwitchToPending(id)
+      return
+    }
+    guard r.inviteRenewalDue(now: now), let i = clusters.firstIndex(where: { $0.id == id }) else { return }
+    // Erst den Versuch vermerken (auch wenn die Antwort verloren geht: morgen wieder).
+    clusters[i].inviteRenewAttemptAt = now
+    try? saveClusters(clusters)
+    do {
+      _ = try await enrollment.renewInvite(config: r.config)
+    } catch {
+      return  // alter Schlüssel und altes Zertifikat bleiben; nächster Versuch frühestens morgen
+    }
+    _ = await trySwitchToPending(id)
+  }
+
+  /// Ergebnis eines Wechselversuchs: kein ausstehendes; gewechselt; beim alten geblieben
+  /// (später erneut); ausstehendes verworfen (`revoked` nach der Gnadenfrist).
+  enum PendingSwitch: Equatable { case none, switched, kept, discarded }
+
+  /// Ein Aufruf mit dem ausstehenden Zertifikat. Gelingt er, gilt es beim Agenten: hier zum
+  /// aktuellen machen (alten Schlüssel löschen), alte Verbindung schließen, neu verbinden.
+  /// `unavailable` (oder `revoked` kurz nach dem Verlängern: auf dieser Replika noch nicht
+  /// sichtbar) → beim alten bleiben, später erneut. `revoked` später → ausstehendes Zertifikat
+  /// und Schlüssel verwerfen, mit dem alten weiter (der Agent entscheidet über den Zugang).
+  private func trySwitchToPending(_ id: UUID) async -> PendingSwitch {
+    guard let r = record(id), r.config.isInvite, !switching.contains(id) else { return .kept }
+    switching.insert(id)
+    let result = await switchToPending(r)
+    switching.remove(id)
+    // Hat das alte Zertifikat während des Versuchs `revoked` gemeldet und ist der Wechsel nicht
+    // gelungen, jetzt auswerten (sonst stünde der gestoppte Watcher still).
+    if let refused = revokedWhileSwitching.removeValue(forKey: id), result != .switched {
+      currentCertRefused(id, final: refused)
+    }
+    return result
+  }
+
+  private func switchToPending(_ r: ClusterRecord) async -> PendingSwitch {
+    let id = r.id, config = r.config
+    guard let pending = try? await enrollment.pendingDevice(for: config) else { return .none }
+    lastPendingTry[id] = env.now()
+    do {
+      try await enrollment.probe(config: config, identity: pending.identity)
+    } catch InviteError.revoked {
+      guard env.now().timeIntervalSince(pending.receivedAt) >= Self.pendingGrace else { return .kept }
+      try? await enrollment.dropPending(config: config)
+      return .discarded
+    } catch {
+      return .kept
+    }
+    let notAfter: Date
+    do { notAfter = try await enrollment.promotePending(config: config) } catch { return .kept }
+    guard let i = clusters.firstIndex(where: { $0.id == id }) else { return .switched }
+    clusters[i].deviceNotAfter = notAfter
+    clusters[i].enrolledAt = env.now()
+    clusters[i].inviteRenewAttemptAt = nil
+    try? saveClusters(clusters)
+    lastPendingTry[id] = nil
+    recordEvents([.deviceRenewed], for: id)
+    // Alte Verbindung schließen: ihr Stream endet beim Agenten mit `revoked`; der gestoppte
+    // Lauf meldet keinen Zustand mehr, angezeigt wird nur der neue.
+    await stopWatcher(id)
+    restartWatcher(id)
+    return .switched
+  }
+
+  /// Der Watcher meldet `revoked` (bzw. ein abgelaufenes aktuelles Zertifikat): liegt ein
+  /// ausstehendes vor, dieses einmal versuchen, bevor `final` („Zugang entzogen“ bzw.
+  /// „abgelaufen – neue Einladung“) gilt.
+  private func currentCertRefused(_ id: UUID, final: ClusterState) {
+    if switching.contains(id) {
+      revokedWhileSwitching[id] = final
+      return
+    }
+    guard !revokeChecks.contains(id) else { return }
+    revokeChecks.insert(id)
+    states[id] = .noConnection
+    Task { [weak self] in
+      guard let self else { return }
+      guard let r = self.record(id), !self.switching.contains(id) else {
+        // Inzwischen läuft ein Wechsel: der wertet die Ablehnung danach aus.
+        if self.record(id) != nil { self.revokedWhileSwitching[id] = final }
+        self.revokeChecks.remove(id)
+        return
+      }
+      self.switching.insert(id)
+      let result = await self.switchToPending(r)
+      self.switching.remove(id)
+      self.revokedWhileSwitching[id] = nil
+      self.revokeChecks.remove(id)
+      switch result {
+      case .switched: break
+      case .none, .discarded: await self.finalRefused(id, final)
+      // Nicht entscheidbar (z. B. nicht erreichbar): „nicht erreichbar“, nächster Versuch beim
+      // nächsten Start des Watchers (Vordergrund, Ziehen).
+      case .kept: self.states[id] = .noConnection
+      }
+    }
+  }
+
+  /// „Zugang entzogen“ bzw. „abgelaufen“ steht fest (bis zum nächsten Start des Watchers).
+  private func finalRefused(_ id: UUID, _ final: ClusterState) async {
+    guard record(id) != nil else { return }
+    revokedFinal.insert(id)
+    states[id] = final
+  }
+
+  /// Zustand aus dem Watcher übernehmen; eingeladene Cluster prüfen `revoked` erst gegen ein
+  /// ausstehendes Zertifikat.
+  private func mirror(_ s: ClusterState, id: UUID) {
+    if record(id)?.config.isInvite == true {
+      switch s {
+      case .accessRevoked, .deviceExpired:
+        currentCertRefused(id, final: s)
+        return
+      default: break
+      }
+    }
+    if revokedFinal.contains(id) { return }
+    states[id] = s
+  }
+
   /// Zustimmung zur Warnung: Dieser Issuer darf ungebundene Tokens liefern.
   func confirmUnbound(_ id: UUID) async {
     guard let prompt = unboundPrompt, prompt.id == id, let held = heldLogin, busy == nil, clusterListReadable()
@@ -553,9 +1059,10 @@ final class AppModel: ObservableObject {
       busy = nil
       if let outcome { addProgress = outcome }
     }
-    let newIssuer = !hasCluster(of: held.config.issuer)
+    guard let issuer = held.config.oidc?.issuer else { return }
+    let newIssuer = !hasCluster(of: issuer)
     do {
-      try await tokens.allowUnbound(issuer: held.config.issuer)
+      try await tokens.allowUnbound(issuer: issuer)
       try await finishAdd(held.config, held.tokens, newIssuer: newIssuer)
       await pushAfterAdd(held.config.id)
       outcome = .done
@@ -577,7 +1084,7 @@ final class AppModel: ObservableObject {
     pendingAdd = nil
     busy = .removing
     defer { busy = nil }
-    if hasCluster(of: held.config.issuer) {
+    if let issuer = held.config.oidc?.issuer, hasCluster(of: issuer) {
       await revoke(held.tokens, config: held.config)
     } else {
       await abandonIssuer(held.config, tokens: held.tokens)
@@ -589,6 +1096,7 @@ final class AppModel: ObservableObject {
   /// Refresh-Token danach widerrufen (`revokeReplaced`).
   private func finishAdd(_ config: ClusterConfig, _ t: Tokens, newIssuer: Bool) async throws {
     guard !loadFailed else { throw ClusterListUnavailable() }
+    guard let (issuer, clientID) = config.oidc else { throw UnknownIssuer() }
     busy = .registering
     addProgress = .registering
     let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken, idToken: t.idToken)
@@ -597,7 +1105,7 @@ final class AppModel: ObservableObject {
     var replaced: Tokens?
     do {
       try await DebugTiming.measure("save") {
-        replaced = try await tokens.store(t, issuer: config.issuer)
+        replaced = try await tokens.store(t, issuer: issuer)
         try saveClusters(clusters + [record])
       }
     } catch {
@@ -607,7 +1115,7 @@ final class AppModel: ObservableObject {
       throw error  // ein neuer Issuer wird vom Aufrufer ganz aufgegeben
     }
     // Erst nach Registrierung und gespeicherten Tokens gilt die Client-ID.
-    clientIDs.set(config.clientID, for: config.issuer)
+    clientIDs.set(clientID, for: issuer)
     clusters.append(record)
     pendingAdd = nil
     recordEvents([.clusterAdded, .deviceEnrolled], for: config.id)
@@ -621,7 +1129,8 @@ final class AppModel: ObservableObject {
   /// `discardFreshLogin`): nie Herabstufen, auch nicht per Rückfrage.
   private func needsUnboundConsent(_ t: Tokens, config: ClusterConfig, newIssuer: Bool) async throws -> Bool {
     if t.isBound { return false }
-    if try await tokens.allowsUnbound(issuer: config.issuer) { return false }
+    guard let issuer = config.oidc?.issuer else { throw UnknownIssuer() }
+    if try await tokens.allowsUnbound(issuer: issuer) { return false }
     if newIssuer { return true }
     throw OIDCError.notSenderConstrained
   }
@@ -633,8 +1142,9 @@ final class AppModel: ObservableObject {
   /// geteilten Browser-Sitzung (SSO) teilen alte und neue Anmeldung oft eine.
   /// Ungebundene Tokens eines gebundenen Issuers werden immer widerrufen.
   private func discardFreshLogin(_ t: Tokens, config: ClusterConfig) async {
+    guard let issuer = config.oidc?.issuer else { return }
     let kept: Tokens?
-    do { kept = try await tokens.storedTokens(issuer: config.issuer) } catch { return }
+    do { kept = try await tokens.storedTokens(issuer: issuer) } catch { return }
     if let kept, kept.refreshToken == t.refreshToken { return }  // schon übernommen
     guard !t.isBound || kept == nil || Self.separateSessions(t, kept) else { return }
     await revoke(t, config: config)
@@ -657,25 +1167,25 @@ final class AppModel: ObservableObject {
 
   /// Widerruft das Refresh-Token einer nicht übernommenen Anmeldung (best effort).
   private func revoke(_ t: Tokens, config: ClusterConfig) async {
-    guard let refresh = t.refreshToken else { return }
-    let signer = try? DeviceEnrollment.existingSigner(for: config.issuer, keys: env.keys)
-    _ = try? await env.oidcClient(config.issuer, config.clientID)
+    guard let refresh = t.refreshToken, let (issuer, clientID) = config.oidc else { return }
+    let signer = try? DeviceEnrollment.existingSigner(for: issuer, keys: env.keys)
+    _ = try? await env.oidcClient(issuer, clientID)
       .with(dpop: signer, allowUnbound: true).revoke(refresh)
   }
 
   /// Gescheiterte erste Einrichtung eines Issuers: Token widerrufen, Sitzung,
   /// Zustimmung, Kette und Schlüssel des Issuers löschen (nichts bleibt zurück).
   private func abandonIssuer(_ config: ClusterConfig, tokens t: Tokens?) async {
-    guard !hasCluster(of: config.issuer) else { return }
+    guard let (issuer, clientID) = config.oidc, !hasCluster(of: issuer) else { return }
     if let t { await revoke(t, config: config) }
     // Nur für einen evtl. schon gespeicherten Stand; danach ist der Issuer wieder unbekannt.
-    clientIDs.set(config.clientID, for: config.issuer)
-    _ = try? await tokens.logout(issuer: config.issuer)
-    clientIDs.remove(config.issuer)
+    clientIDs.set(clientID, for: issuer)
+    _ = try? await tokens.logout(issuer: issuer)
+    clientIDs.remove(issuer)
     try? await enrollment.removeIdentity(for: config, lastOfIssuer: true)
   }
 
-  private func hasCluster(of issuer: URL) -> Bool { clusters.contains { $0.config.issuer == issuer } }
+  private func hasCluster(of issuer: URL) -> Bool { clusters.contains { $0.config.oidc?.issuer == issuer } }
 
   /// Neuer Versuch nach `.failed` mit derselben Bestätigung.
   func retryAdd() async {
@@ -688,7 +1198,8 @@ final class AppModel: ObservableObject {
   /// Frische Anmeldung beim Issuer des gewählten Clusters und neue Registrierung
   /// **nur** dieses Clusters (keine anderen ungefragt, auch nicht bei gleichem Issuer).
   func renew(_ id: UUID) async {
-    guard let target = record(id), busy == nil, clusterListReadable() else { return }
+    guard let target = record(id), busy == nil, let (issuer, clientID) = target.config.oidc, clusterListReadable()
+    else { return }
     let config = target.config
     busy = .signingIn
     renewProgress = RenewProgress(id: id, step: .signingIn)
@@ -704,8 +1215,8 @@ final class AppModel: ObservableObject {
     var fresh: Tokens?
     var replaced: (old: Tokens, new: Tokens)?
     do {
-      let signer = try await DebugTiming.measure("dpop.key") { try await enrollment.signer(for: config.issuer) }
-      let t = try await env.login.login(issuer: config.issuer, clientID: config.clientID, signer: signer)
+      let signer = try await DebugTiming.measure("dpop.key") { try await enrollment.signer(for: issuer) }
+      let t = try await env.login.login(issuer: issuer, clientID: clientID, signer: signer)
       fresh = t
       renewProgress = RenewProgress(id: id, step: .signedIn)
       _ = try await needsUnboundConsent(t, config: config, newIssuer: false)
@@ -714,10 +1225,10 @@ final class AppModel: ObservableObject {
       await stopWatcher(id)
       let notAfter = try await enrollment.enrollDevice(config: config, accessToken: t.accessToken, idToken: t.idToken)
       try await DebugTiming.measure("save") {
-        let old = try await tokens.store(t, issuer: config.issuer)
+        let old = try await tokens.store(t, issuer: issuer)
         fresh = nil
         if let old { replaced = (old, t) }
-        clientIDs.set(config.clientID, for: config.issuer)
+        clientIDs.set(clientID, for: issuer)
         if let i = clusters.firstIndex(where: { $0.id == id }) {
           clusters[i].enrolledAt = env.now()
           clusters[i].deviceNotAfter = notAfter
@@ -726,9 +1237,10 @@ final class AppModel: ObservableObject {
         try saveClusters(clusters)
       }
       outcome = .done
+      deviceSerials[id] = nil
       recordEvents([.deviceRenewed], for: id)
       // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
-      for c in clusters where c.config.issuer == config.issuer { restartWatcher(c.id) }
+      for c in clusters where c.config.oidc?.issuer == issuer { restartWatcher(c.id) }
     } catch is LoginCancelled {
       renewProgress = nil
       restartWatcher(id)
@@ -760,9 +1272,9 @@ final class AppModel: ObservableObject {
       removing = nil
     }
     await stopWatcher(id)
-    let issuer = target.config.issuer
-    let last = !clusters.contains { $0.id != id && $0.config.issuer == issuer }
-    if last {
+    let issuer = target.config.oidc?.issuer
+    let last = issuer.map { i in !clusters.contains { $0.id != id && $0.config.oidc?.issuer == i } } ?? false
+    if last, let issuer {
       do {
         _ = try await tokens.logout(issuer: issuer)
       } catch {
@@ -778,12 +1290,13 @@ final class AppModel: ObservableObject {
       if active { startWatcher(target) }
       return
     }
-    if last { clientIDs.remove(issuer) }
+    if last, let issuer { clientIDs.remove(issuer) }
     discardWatcher(id)
     let remaining = clusters.filter { $0.id != id }
     clusters = remaining
     states[id] = nil
     lastFetch[id] = nil
+    deviceSerials[id] = nil
     await forgetPush(id)
     do {
       try saveClusters(remaining)
@@ -806,6 +1319,7 @@ final class AppModel: ObservableObject {
     active = true
     // Start vor dem ersten Entsperren: Liste jetzt erneut lesen.
     let reloaded = reloadClustersIfNeeded()
+    if reloaded { sweepInviteLeftovers() }
     // Verlauf ggf. erst jetzt lesbar: ausstehendes Löschen nachholen.
     sweepRemovedClusters()
     guard resumed else {
@@ -863,6 +1377,7 @@ final class AppModel: ObservableObject {
     guard watcher(for: record) != nil else { return }
     watcherStarts += 1
     let id = record.id
+    revokedFinal.remove(id)
     endTracking(id)
     let gen = trackerGen[id, default: 0]
     enqueueWatcherOp(id) { [weak self] w in
@@ -901,6 +1416,8 @@ final class AppModel: ObservableObject {
 
   private func discardWatcher(_ id: UUID) {
     endTracking(id)
+    revokedFinal.remove(id)
+    lastPendingTry[id] = nil
     trackerGen[id] = nil
     subscriptions[id]?.cancel()
     subscriptions[id] = nil
@@ -917,13 +1434,18 @@ final class AppModel: ObservableObject {
         let device = try await enrollment.identity(for: config)
         return source(config, device)
       },
-      accessToken: { force in try await tokens.accessToken(issuer: config.issuer, forceRefresh: force) })
+      // Eingeladenes Gerät: nie den Token-Manager fragen (die Verbindung sendet ohnehin keins).
+      accessToken: { force in
+        guard let issuer = config.oidc?.issuer else { return "" }
+        return try await tokens.accessToken(issuer: issuer, forceRefresh: force)
+      },
+      invite: config.isInvite)
     watchers[record.id] = w
     let id = record.id
     subscriptions[id] = Task { [weak self] in
       for await s in await w.states() {
         guard let self else { return }
-        self.states[id] = s
+        self.mirror(s, id: id)
       }
     }
     return w
@@ -1044,6 +1566,7 @@ final class AppModel: ObservableObject {
     case .live:
       if !wasLive { recordRestored(id) }
       fetchAgentHistoryIfDue(id)
+      inviteMaintenance(id)
     case .noConnection:
       if wasLive { recordEvents([.connectionLost], for: id) }
     case .loginRequired:
@@ -1052,7 +1575,7 @@ final class AppModel: ObservableObject {
       recordEvents([.notAuthorized], for: id)
     case .deviceExpired:
       break  // zeigt die Ansicht mit Erneuern-Hinweis; keine eigene Art im Verlauf
-    case .updateRequired, .agentTooOld:
+    case .updateRequired, .agentTooOld, .accessRevoked:
       break  // Hinweis in der Ansicht; keine eigene Art im Verlauf (wie Android)
     }
   }
@@ -1101,7 +1624,7 @@ final class AppModel: ObservableObject {
       let since = newest.map { $0.addingTimeInterval(-Self.eventFetchOverlap) }
       guard
         let device = try? await enrollment.identity(for: config),
-        let token = try? await tokens.accessToken(issuer: config.issuer),
+        let token = await Self.callToken(config, tokens: tokens),
         let history = try? await source(config, device).listEvents(since: since, accessToken: token),
         let self, self.record(id) != nil
       else { return }
@@ -1114,6 +1637,13 @@ final class AppModel: ObservableObject {
       if full { self.fullFetched.insert(id) }  // erst nach erfolgreichem Zusammenführen
     }
     fetchTasks[id] = (task, full)
+  }
+
+  /// Token für einen Aufruf: bei OIDC vom Token-Manager (oder `nil`), bei einer Einladung
+  /// leer, ohne den Token-Manager zu fragen (der Aufruf sendet keins).
+  static func callToken(_ config: ClusterConfig, tokens: TokenManager) async -> String? {
+    guard let issuer = config.oidc?.issuer else { return "" }
+    return try? await tokens.accessToken(issuer: issuer)
   }
 
   // MARK: Aktualisieren (Ziehen)
@@ -1197,9 +1727,12 @@ struct ClusterSummary {
   let pulse: Kubepulse_V1_Pulse?
   let receivedAt: Date?
   let isStale: Bool
+  /// Eingeladener Cluster (ein abgelaufenes Gerät braucht dann eine neue Einladung).
+  let invite: Bool
 
-  init(state: ClusterState, now: Date) {
+  init(state: ClusterState, now: Date, invite: Bool = false) {
     self.state = state
+    self.invite = invite
     light = KubePulseKitLight.of(state, now: now)
     if case .live(let p, let at) = state {
       pulse = p
@@ -1239,10 +1772,12 @@ struct ClusterSummary {
     switch state {
     case .noConnection: return L10n.string("state.noConnection", language: language)
     case .loginRequired: return L10n.string("state.loginRequired", language: language)
-    case .deviceExpired: return L10n.string("state.deviceExpired", language: language)
+    case .deviceExpired:
+      return L10n.string(invite ? "state.inviteExpired" : "state.deviceExpired", language: language)
     case .notAuthorized: return L10n.string("state.notAuthorized", language: language)
     case .updateRequired: return L10n.string("state.updateRequired", language: language)
     case .agentTooOld: return L10n.string("state.agentTooOld", language: language)
+    case .accessRevoked: return L10n.string("state.accessRevoked", language: language)
     case .live(let p, _):
       if isStale { return L10n.string("state.stale", language: language) }
       switch light {

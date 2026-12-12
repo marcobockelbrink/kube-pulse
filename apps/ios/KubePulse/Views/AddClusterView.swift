@@ -36,9 +36,10 @@ struct AddClusterView: View {
         VStack(alignment: .leading, spacing: 18) {
           if let p = model.pendingAdd {
             hosts(p)
+            if p.replacesName != nil { replacement(p) }
             ForEach(Array(p.warnings.enumerated()), id: \.offset) { _, w in warning(w) }
             values(p)
-            steps
+            steps(invite: p.invite != nil)
             secureEnclaveNote
             if model.env.push != nil { pushChoice }
           } else {
@@ -55,9 +56,13 @@ struct AddClusterView: View {
           HStack(spacing: 8) {
             if model.busy != nil {
               ProgressView().tint(Theme.primaryButtonText)
-              Text(model.busy == .registering ? "add.registering" : "add.signingIn")
+              if p.invite != nil {
+                Text(model.addProgress == .checkingServer ? "progress.checkingServer" : "progress.redeeming")
+              } else {
+                Text(model.busy == .registering ? "add.registering" : "add.signingIn")
+              }
             } else {
-              Text("add.continue")
+              Text(p.invite != nil ? "add.inviteContinue" : "add.continue")
               Image(systemName: "arrow.right")
             }
           }
@@ -66,9 +71,10 @@ struct AddClusterView: View {
           .foregroundStyle(Theme.primaryButtonText)
           .background(Theme.primaryButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .disabled(model.busy != nil || p.conflict != nil)
-        .opacity(p.conflict != nil ? 0.4 : 1)
-        .accessibilityHint(Text(L10n.format("add.continueHint %@", p.config.issuer.host() ?? "")))
+        .disabled(model.busy != nil || p.conflict != nil || !replaceOK(p))
+        .opacity(p.conflict != nil || !replaceOK(p) ? 0.4 : 1)
+        .accessibilityHint(Text(
+          p.invite != nil ? L10n.string("add.inviteContinueHint") : L10n.format("add.continueHint %@", p.issuerHost)))
       }
     }
     .padding(.horizontal, 20)
@@ -77,20 +83,36 @@ struct AddClusterView: View {
     .background(Theme.background.ignoresSafeArea())
     .overlay {
       if let progress = model.addProgress {
+        VStack(spacing: 12) {
         SignInProgressOverlay(
-          title: "progress.addTitle", progress: progress,
+          title: model.pendingAdd?.invite != nil ? "progress.inviteTitle" : "progress.addTitle", progress: progress,
+          invite: model.pendingAdd?.invite != nil,
           retry: { Task { await model.retryAdd() } },
           cancel: {
             model.cancelAdd()
             dismiss()
           })
+          .overlay(alignment: .bottom) {
+            // Andere Person als im Link: kurz nennen, als wer der Zugang entstand.
+            if progress == .done, let notice = model.addNotice {
+              Text(verbatim: notice)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.infoText)
+                .padding(14)
+                .background(Theme.infoBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 20)
+                .padding(.bottom, 40)
+            }
+          }
+        }
       }
     }
     .animation(.easeInOut(duration: 0.2), value: model.addProgress)
     // „Fertig“ kurz stehen lassen, dann schließen.
     .task(id: model.addProgress) {
       guard model.addProgress == .done else { return }
-      try? await Task.sleep(for: .milliseconds(1200))
+      // Mit Hinweis länger stehen lassen, damit er sich lesen lässt.
+      try? await Task.sleep(for: .milliseconds(model.addNotice == nil ? 1200 : 4000))
       guard !Task.isCancelled, model.addProgress == .done else { return }
       model.clearAddProgress()
       dismiss()
@@ -126,8 +148,10 @@ struct AddClusterView: View {
       .frame(minHeight: 44)
       .disabled(model.busy != nil)
       Spacer()
-      if model.pendingAdd != nil {
-        Text(model.busy == .registering ? "add.step2" : "add.step1")
+      if let p = model.pendingAdd {
+        // Einladung: Schritt 2 ist das Einlösen (vorher läuft die Serverprüfung).
+        let second = p.invite != nil ? model.addProgress == .registering : model.busy == .registering
+        Text(second ? "add.step2" : "add.step1")
           .font(.footnote.weight(.semibold))
           .foregroundStyle(Theme.secondary)
       }
@@ -141,7 +165,14 @@ struct AddClusterView: View {
     VStack(alignment: .leading, spacing: 12) {
       hostLine("add.connectsTo", p.agentHost, icon: "dot.radiowaves.left.and.right")
       hostLine("add.registersAt", p.enrollHost, icon: "person.badge.key")
-      hostLine("add.signsInAt", p.issuerHost, icon: "person.crop.circle")
+      if p.invite != nil {
+        // Vor jedem Senden: als wer der Zugang entsteht (Anzeige aus dem Link).
+        Label { Text(verbatim: p.accessLine) } icon: { Image(systemName: "envelope.open") }
+          .font(.headline)
+          .foregroundStyle(Theme.text)
+      } else {
+        hostLine("add.signsInAt", p.issuerHost, icon: "person.crop.circle")
+      }
       if let c = p.conflict, case .clientIDMismatch(let issuerHost) = c {
         alertBox(L10n.format("add.conflictClient %@", issuerHost), icon: "xmark.octagon.fill",
                  fg: .white, bg: LightStyle(.red).headerBackground)
@@ -150,6 +181,31 @@ struct AddClusterView: View {
     .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+  }
+
+  /// Ersetzen nur mit ausdrücklicher Zustimmung.
+  private func replaceOK(_ p: PendingCluster) -> Bool {
+    p.replaces == nil || model.replacementAcknowledged == p.id
+  }
+
+  /// Ersetzt einen entzogenen Cluster: Hinweis, ggf. Warnung zur anderen Server-CA, Zustimmung.
+  private func replacement(_ p: PendingCluster) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      alertBox(p.replaceLine, icon: "arrow.triangle.2.circlepath", fg: Theme.warningText, bg: Theme.warningBackground)
+      if p.caChanged {
+        alertBox(L10n.string("invite.replaceCAChanged"), icon: "xmark.octagon.fill",
+                 fg: .white, bg: LightStyle(.red).headerBackground)
+      }
+      Toggle(isOn: Binding(
+        get: { model.replacementAcknowledged == p.id },
+        set: { model.acknowledgeReplacement(p.id, $0) })) {
+        Text(verbatim: L10n.format("invite.replaceConfirm %@", p.replacesName ?? ""))
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(Theme.text)
+      }
+      .padding(16)
+      .background(Theme.control, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
   }
 
   private func hostLine(_ label: LocalizedStringKey, _ host: String, icon: String) -> some View {
@@ -201,8 +257,12 @@ struct AddClusterView: View {
         field("add.fingerprint", p.fingerprint, mono: true)
         field("add.agentAddress", p.config.addr)
         field("add.enrollAddress", p.config.enrollAddr)
-        field("add.issuer", p.config.issuer.absoluteString)
-        field("add.clientID", p.config.clientID, last: true)
+        if let person = p.invitePerson {
+          field("add.invitePerson", person, last: true)
+        } else {
+          field("add.issuer", p.config.oidc?.issuer.absoluteString ?? "")
+          field("add.clientID", p.config.oidc?.clientID ?? "", last: true)
+        }
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 6)
@@ -229,10 +289,15 @@ struct AddClusterView: View {
     .accessibilityElement(children: .combine)
   }
 
-  private var steps: some View {
+  private func steps(invite: Bool) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      step(1, "add.step1Title", "add.step1Detail", active: model.busy != .registering)
-      step(2, "add.step2Title", "add.step2Detail", active: model.busy == .registering)
+      if invite {
+        step(1, "add.inviteStep1Title", "add.inviteStep1Detail", active: model.addProgress != .registering)
+        step(2, "add.inviteStep2Title", "add.inviteStep2Detail", active: model.addProgress == .registering)
+      } else {
+        step(1, "add.step1Title", "add.step1Detail", active: model.busy != .registering)
+        step(2, "add.step2Title", "add.step2Detail", active: model.busy == .registering)
+      }
     }
     .padding(.horizontal, 4)
   }

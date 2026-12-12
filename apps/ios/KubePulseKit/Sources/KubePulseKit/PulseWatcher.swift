@@ -51,6 +51,11 @@ public struct Backoff: Sendable, Equatable {
 ///   Client-Zertifikats im TLS-Handshake bleibt `.noConnection`.
 /// - `.loginRequired`, `.notAuthorized` und `.deviceExpired` beenden die
 ///   Versuche bis zum nächsten `start()`.
+/// - Eingeladenes Gerät (`invite: true`, kein Token): `permissionDenied` mit
+///   `revoked` → `.accessRevoked` (endgültig, beendet die Versuche), mit
+///   `access_denied` → `.notAuthorized`; `unauthenticated` wird nie zu
+///   `.loginRequired`, sondern bleibt `.noConnection` mit Backoff (es gibt kein
+///   Token zu erneuern); `unavailable` ist wie immer `.noConnection`.
 /// - Streams aus `states()` überdauern `stop()`/`start()` und enden erst mit
 ///   dem Watcher. Die Schleife hält den Watcher nur schwach: wird er
 ///   freigegeben, endet sie.
@@ -64,6 +69,7 @@ public actor PulseWatcher {
   private let stallTimeout: @Sendable (Int32) -> Duration
   private let sleep: @Sendable (Duration) async throws -> Void
   private let uptime: @Sendable () -> Duration
+  private let invite: Bool
   private var task: Task<Void, Never>?
   private var generation = 0
   private var subscribers: [UUID: AsyncStream<ClusterState>.Continuation] = [:]
@@ -85,9 +91,11 @@ public actor PulseWatcher {
     backoff: Backoff = .standard,
     stallTimeout: @escaping @Sendable (Int32) -> Duration = PulseWatcher.defaultStallTimeout,
     sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-    uptime: @escaping @Sendable () -> Duration = PulseWatcher.monotonicUptime
+    uptime: @escaping @Sendable () -> Duration = PulseWatcher.monotonicUptime,
+    invite: Bool = false
   ) {
     self.uptime = uptime
+    self.invite = invite
     self.sleep = sleep
     self.connect = connect
     self.accessToken = accessToken
@@ -114,7 +122,7 @@ public actor PulseWatcher {
     generation += 1
     let deps = Loop(
       watcher: Weak(self), gen: generation, connect: connect, accessToken: accessToken,
-      backoff: backoff, stallTimeout: stallTimeout, sleep: sleep, uptime: uptime)
+      backoff: backoff, stallTimeout: stallTimeout, sleep: sleep, uptime: uptime, invite: invite)
     task = Task { await deps.run() }
   }
 
@@ -138,7 +146,7 @@ public actor PulseWatcher {
     // Gleiche Nicht-live-Zustände nicht wiederholen (Neuversuche ohne Änderung).
     switch (state, new) {
     case (.noConnection, .noConnection), (.loginRequired, .loginRequired), (.deviceExpired, .deviceExpired),
-      (.notAuthorized, .notAuthorized), (.agentTooOld, .agentTooOld):
+      (.notAuthorized, .notAuthorized), (.agentTooOld, .agentTooOld), (.accessRevoked, .accessRevoked):
       return
     case (.updateRequired(let a), .updateRequired(let b)) where a == b:
       return
@@ -167,7 +175,7 @@ public actor PulseWatcher {
   static let maxForcedRefreshes = 2
 
   enum Classified: Equatable {
-    case noConnection, loginRequired, deviceExpired, tokenRejected, notAuthorized, agentTooOld
+    case noConnection, loginRequired, deviceExpired, tokenRejected, notAuthorized, agentTooOld, accessRevoked
     case updateRequired(Int32)
   }
 
@@ -182,7 +190,8 @@ public actor PulseWatcher {
     return nil
   }
 
-  static func classify(_ error: any Error) -> Classified {
+  static func classify(_ error: any Error, invite: Bool = false) -> Classified {
+    if invite { return classifyInvite(error) }
     switch error {
     case OIDCError.loginRequired, OIDCError.invalidGrant, OIDCError.notSenderConstrained: return .loginRequired
     case is DeviceIdentityError: return .deviceExpired
@@ -195,6 +204,29 @@ public actor PulseWatcher {
       switch e.code {
       case .unauthenticated: return .tokenRejected
       case .permissionDenied: return .notAuthorized
+      default: return .noConnection
+      }
+    default: return .noConnection
+    }
+  }
+}
+
+extension PulseWatcher {
+  /// Eingeladenes Gerät: kein Token, also nie Anmeldung oder Token-Erneuerung.
+  static func classifyInvite(_ error: any Error) -> Classified {
+    switch error {
+    case is DeviceIdentityError: return .deviceExpired
+    case PulseWatcherError.incompatible(.updateRequired(let level)): return .updateRequired(level)
+    case PulseWatcherError.incompatible: return .agentTooOld
+    case InviteError.revoked: return .accessRevoked
+    case InviteError.accessDenied: return .notAuthorized
+    case let e as RPCError:
+      if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { return .updateRequired(level) }
+      switch (e.code, e.message) {
+      case (.permissionDenied, "revoked"): return .accessRevoked
+      // `access_denied` und andere Ablehnungen (z. B. ein Fehler der App): keine Berechtigung,
+      // nicht endgültig (neuer Versuch beim nächsten start()).
+      case (.permissionDenied, _): return .notAuthorized
       default: return .noConnection
       }
     default: return .noConnection
@@ -221,6 +253,7 @@ private struct Loop: Sendable {
   let stallTimeout: @Sendable (Int32) -> Duration
   let sleep: @Sendable (Duration) async throws -> Void
   let uptime: @Sendable () -> Duration
+  let invite: Bool
 
   /// Zustand setzen; `false`, wenn der Watcher weg oder der Lauf veraltet ist.
   private func update(_ state: ClusterState) async -> Bool {
@@ -252,7 +285,7 @@ private struct Loop: Sendable {
         let pulses = await lastPulse.count
         let stable = await lastPulse.firstAt.map { uptime() - $0 >= PulseWatcher.stableDuration } ?? false
         if stable { forcedAttempts = 0 }
-        switch PulseWatcher.classify(error) {
+        switch PulseWatcher.classify(error, invite: invite) {
         case .loginRequired:
           _ = await update(.loginRequired)
           return
@@ -268,6 +301,9 @@ private struct Loop: Sendable {
           return
         case .agentTooOld:
           _ = await update(.agentTooOld)
+          return
+        case .accessRevoked:
+          _ = await update(.accessRevoked)
           return
         case .tokenRejected:
           if (forced && pulses == 0) || forcedAttempts >= PulseWatcher.maxForcedRefreshes {

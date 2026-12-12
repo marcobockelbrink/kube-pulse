@@ -7,6 +7,8 @@ import SwiftUI
 struct SignInProgressCard: View {
   let title: LocalizedStringKey
   let progress: AddProgress
+  /// Einladung: „Server prüfen“ → „Einladung einlösen“ statt Anmelden und Registrieren.
+  var invite = false
   var retry: () -> Void
   var cancel: () -> Void
 
@@ -22,9 +24,14 @@ struct SignInProgressCard: View {
         failure(message)
       } else {
         VStack(alignment: .leading, spacing: 14) {
-          row(signInState, active: progress == .checkingServer ? "progress.checkingServer" : "progress.signingIn",
-              done: "progress.signedIn", pending: "progress.signingIn")
-          row(registerState, active: "progress.registering", done: "progress.registered", pending: "progress.register")
+          if invite {
+            row(signInState, active: "progress.checkingServer", done: "progress.serverChecked", pending: "progress.checkingServer")
+            row(registerState, active: "progress.redeeming", done: "progress.redeemed", pending: "progress.redeem")
+          } else {
+            row(signInState, active: progress == .checkingServer ? "progress.checkingServer" : "progress.signingIn",
+                done: "progress.signedIn", pending: "progress.signingIn")
+            row(registerState, active: "progress.registering", done: "progress.registered", pending: "progress.register")
+          }
           row(progress == .done ? .done : .pending, active: "progress.done", done: "progress.done", pending: "progress.done")
         }
       }
@@ -131,7 +138,7 @@ struct SignInProgressCard: View {
     case .checkingServer: text = L10n.string("progress.checkingServer")
     case .signingIn: text = L10n.string("progress.signingIn")
     case .signedIn: text = L10n.string("progress.signedIn")
-    case .registering: text = L10n.string("progress.registering")
+    case .registering: text = L10n.string(invite ? "progress.redeeming" : "progress.registering")
     case .done: text = L10n.string("progress.done")
     case .failed(let m): text = L10n.string("progress.failedTitle") + ". " + m
     }
@@ -146,6 +153,7 @@ struct SignInProgressCard: View {
 struct SignInProgressOverlay: View {
   let title: LocalizedStringKey
   let progress: AddProgress
+  var invite = false
   var retry: () -> Void
   var cancel: () -> Void
 
@@ -154,7 +162,7 @@ struct SignInProgressOverlay: View {
       Color.black.opacity(0.45).ignoresSafeArea()
         .accessibilityHidden(true)
       ScrollView {
-        SignInProgressCard(title: title, progress: progress, retry: retry, cancel: cancel)
+        SignInProgressCard(title: title, progress: progress, invite: invite, retry: retry, cancel: cancel)
           .padding(.horizontal, 20)
           .frame(maxWidth: 520)
           .frame(maxWidth: .infinity)

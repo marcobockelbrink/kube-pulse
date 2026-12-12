@@ -3,6 +3,7 @@ import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 import GRPCProtobuf
+import NIOSSL
 import Security
 import SwiftASN1
 import SwiftProtobuf
@@ -140,6 +141,17 @@ final class TestAgent: Sendable {
   let protocolHeaders = Locked<[String]>([])
   /// Empfangene `id_token`-Felder der EnrollDevice-Anfragen ("" = leer).
   let enrollIDTokens = Locked<[String]>([])
+  /// Anzahl der `authorization`-Werte je Aufruf (0 = Schlüssel fehlt ganz), alle Methoden.
+  let authorizationCounts = Locked<[Int]>([])
+  /// Aufgerufene Methoden in Reihenfolge (z. B. "WatchPulse", "RenewDevice").
+  let methods = Locked<[String]>([])
+  /// Empfangene RedeemInvitation-Anfragen.
+  let redeemRequests = Locked<[Kubepulse_V1_RedeemInvitationRequest]>([])
+  /// Öffentliche Schlüssel der CSRs aus RenewDevice (DER des SubjectPublicKeyInfo).
+  let renewCSRKeys = Locked<[Certificate.PublicKey]>([])
+  /// Blattzertifikate (DER), die Clients im mTLS-Handshake vorgelegt haben
+  /// (nur mit `recordClientCerts`).
+  let clientCerts = Locked<[Data]>([])
   private let serveTask: Task<Void, Never>
   private let server: GRPCServer<HTTP2ServerTransport.Posix>
   /// Beendet offen gehaltene Streams beim Stopp (statt `serve()` hart abzubrechen).
@@ -155,7 +167,10 @@ final class TestAgent: Sendable {
     watch: WatchScript = .sendThenHold([]),
     events: Kubepulse_V1_ListEventsResponse = .init(),
     enrollReject: RPCError? = nil,
-    pushConfig: Result<Kubepulse_V1_PushConfig, RPCError> = .failure(RPCError(code: .unimplemented, message: "unimplemented"))
+    pushConfig: Result<Kubepulse_V1_PushConfig, RPCError> = .failure(RPCError(code: .unimplemented, message: "unimplemented")),
+    redeemReject: RPCError? = nil,
+    renewReject: RPCError? = nil,
+    recordClientCerts: Bool = false
   ) async throws {
     let auths = authorizations
     // sendCA: Server-CA hinter dem Leaf (wie `tls.crt` für v2-Einrichtungs-Links).
@@ -164,9 +179,17 @@ final class TestAgent: Sendable {
     let key: TLSConfig.PrivateKeySource = .bytes(Array(serverCert.keyPEM.utf8), format: .pem)
     let security: HTTP2ServerTransport.Posix.TransportSecurity
     if requireClientCert {
+      let seen = clientCerts
       security = .mTLS(certificateChain: chain, privateKey: key) {
         $0.trustRoots = .certificates([.bytes(Array(enrollCA.der), format: .der)])
         $0.clientCertificateVerification = .noHostnameVerification
+        if recordClientCerts {
+          // Nur Tests: vorgelegtes Blatt merken und annehmen (ohne Kettenprüfung).
+          $0.customVerificationCallback = { certs, promise in
+            if let leaf = certs.first, let der = try? leaf.toDERBytes() { seen.with { $0.append(Data(der)) } }
+            promise.succeed(.certificateVerified(VerificationMetadata(nil)))
+          }
+        }
       }
     } else {
       security = .tls(certificateChain: chain, privateKey: key)
@@ -177,7 +200,8 @@ final class TestAgent: Sendable {
     server = GRPCServer(transport: transport, services: [AgentService(
       script: watch, events: events, enrollCA: enrollCA, authorizations: auths, eventRequests: eventRequests,
       protocolHeaders: protocolHeaders, enrollIDTokens: enrollIDTokens, enrollReject: enrollReject,
-      pushConfig: pushConfig, shutdown: shutdown)])
+      pushConfig: pushConfig, shutdown: shutdown, authorizationCounts: authorizationCounts, methods: methods,
+      redeemRequests: redeemRequests, redeemReject: redeemReject, renewCSRKeys: renewCSRKeys, renewReject: renewReject)])
     let server = server
     serveTask = Task { try? await server.serve() }
     let listening = try await server.listeningAddress
@@ -246,16 +270,77 @@ private struct AgentService: RegistrableRPCService {
   let enrollReject: RPCError?
   let pushConfig: Result<Kubepulse_V1_PushConfig, RPCError>
   let shutdown: ShutdownSignal
+  let authorizationCounts: Locked<[Int]>
+  let methods: Locked<[String]>
+  let redeemRequests: Locked<[Kubepulse_V1_RedeemInvitationRequest]>
+  let redeemReject: RPCError?
+  let renewCSRKeys: Locked<[Certificate.PublicKey]>
+  let renewReject: RPCError?
+
+  /// Zählt die `authorization`-Werte und merkt sich die Methode (für alle Aufrufe).
+  private static func note(_ metadata: Metadata, _ method: String, _ counts: Locked<[Int]>, _ methods: Locked<[String]>) {
+    counts.with { $0.append(Array(metadata[stringValues: "authorization"]).count) }
+    methods.with { $0.append(method) }
+  }
 
   func registerMethods<Transport: ServerTransport>(with router: inout RPCRouter<Transport>) {
     let script = script, auths = authorizations, enrollCA = enrollCA, events = events, eventRequests = eventRequests
     let shutdown = shutdown, protocolHeaders = protocolHeaders, enrollReject = enrollReject, pushConfig = pushConfig
-    let enrollIDTokens = enrollIDTokens
+    let enrollIDTokens = enrollIDTokens, counts = authorizationCounts, methods = methods
+    let redeemRequests = redeemRequests, redeemReject = redeemReject, renewCSRKeys = renewCSRKeys, renewReject = renewReject
+    router.registerHandler(
+      forMethod: Kubepulse_V1_EnrollService.Method.RedeemInvitation.descriptor,
+      deserializer: ProtobufDeserializer<Kubepulse_V1_RedeemInvitationRequest>(),
+      serializer: ProtobufSerializer<Kubepulse_V1_RedeemInvitationResponse>()
+    ) { request, _ in
+      Self.note(request.metadata, "RedeemInvitation", counts, methods)
+      protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
+      return StreamingServerResponse { writer in
+        var req = Kubepulse_V1_RedeemInvitationRequest()
+        for try await m in request.messages { req = m }
+        redeemRequests.with { $0.append(req) }
+        if let redeemReject { throw redeemReject }
+        let csr = try CertificateSigningRequest(derEncoded: Array(req.csrDer))
+        guard csr.publicKey.isValidSignature(csr.signature, for: csr) else {
+          throw RPCError(code: .invalidArgument, message: "bad csr")
+        }
+        let notAfter = Date(timeIntervalSince1970: 1_900_000_000)
+        var resp = Kubepulse_V1_RedeemInvitationResponse()
+        resp.certificateChainDer = [try enrollCA.issueClient(publicKey: csr.publicKey, notAfter: notAfter), enrollCA.der]
+        resp.notAfter = Google_Protobuf_Timestamp(date: notAfter)
+        resp.person = "anna"
+        resp.deviceID = testInviteDeviceID
+        try await writer.write(resp)
+        return [:]
+      }
+    }
+    router.registerHandler(
+      forMethod: Kubepulse_V1_PulseService.Method.RenewDevice.descriptor,
+      deserializer: ProtobufDeserializer<Kubepulse_V1_RenewDeviceRequest>(),
+      serializer: ProtobufSerializer<Kubepulse_V1_RenewDeviceResponse>()
+    ) { request, _ in
+      Self.note(request.metadata, "RenewDevice", counts, methods)
+      protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
+      return StreamingServerResponse { writer in
+        var csrDER = Data()
+        for try await m in request.messages { csrDER = m.csrDer }
+        let csr = try CertificateSigningRequest(derEncoded: Array(csrDER))
+        renewCSRKeys.with { $0.append(csr.publicKey) }
+        if let renewReject { throw renewReject }
+        let notAfter = Date(timeIntervalSince1970: 1_950_000_000)
+        var resp = Kubepulse_V1_RenewDeviceResponse()
+        resp.certificateChainDer = [try enrollCA.issueClient(publicKey: csr.publicKey, notAfter: notAfter), enrollCA.der]
+        resp.notAfter = Google_Protobuf_Timestamp(date: notAfter)
+        try await writer.write(resp)
+        return [:]
+      }
+    }
     router.registerHandler(
       forMethod: Kubepulse_V1_PulseService.Method.GetPushConfig.descriptor,
       deserializer: ProtobufDeserializer<Kubepulse_V1_GetPushConfigRequest>(),
       serializer: ProtobufSerializer<Kubepulse_V1_PushConfig>()
     ) { request, _ in
+      Self.note(request.metadata, "GetPushConfig", counts, methods)
       let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
       auths.with { $0.append(auth) }
       protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
@@ -270,6 +355,7 @@ private struct AgentService: RegistrableRPCService {
       deserializer: ProtobufDeserializer<Kubepulse_V1_ListEventsRequest>(),
       serializer: ProtobufSerializer<Kubepulse_V1_ListEventsResponse>()
     ) { request, _ in
+      Self.note(request.metadata, "ListEvents", counts, methods)
       let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
       auths.with { $0.append(auth) }
       protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
@@ -284,6 +370,7 @@ private struct AgentService: RegistrableRPCService {
       deserializer: ProtobufDeserializer<Kubepulse_V1_WatchPulseRequest>(),
       serializer: ProtobufSerializer<Kubepulse_V1_Pulse>()
     ) { request, _ in
+      Self.note(request.metadata, "WatchPulse", counts, methods)
       let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
       auths.with { $0.append(auth) }
       protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
@@ -316,6 +403,7 @@ private struct AgentService: RegistrableRPCService {
       deserializer: ProtobufDeserializer<Kubepulse_V1_EnrollDeviceRequest>(),
       serializer: ProtobufSerializer<Kubepulse_V1_EnrollDeviceResponse>()
     ) { request, _ in
+      Self.note(request.metadata, "EnrollDevice", counts, methods)
       let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
       auths.with { $0.append(auth) }
       protocolHeaders.with { $0.append(request.metadata[stringValues: "kp-protocol"].first(where: { _ in true }) ?? "") }
@@ -360,6 +448,16 @@ func testConfig(addr: String, enrollAddr: String? = nil, serverCA: TestCA) -> Cl
     name: "test", addr: addr, enrollAddr: enrollAddr ?? addr,
     issuer: URL(string: "https://idp.example.test/realms/kube-pulse")!, clientID: "kube-pulse-app",
     serverCADER: serverCA.der)
+}
+
+/// Geräte-Kennung, die der Test-Agent beim Einlösen vergibt.
+let testInviteDeviceID = "0123456789abcdef0123456789abcdef"
+
+/// Eingeladener Cluster für den Test-Agenten (kein Aussteller, kein Token).
+func testInviteConfig(addr: String, enrollAddr: String? = nil, serverCA: TestCA) -> ClusterConfig {
+  ClusterConfig(
+    name: "invited", addr: addr, enrollAddr: enrollAddr ?? addr,
+    access: .invite(person: "anna", deviceID: testInviteDeviceID), serverCADER: serverCA.der)
 }
 
 let loopbackV4: [UInt8] = [127, 0, 0, 1]

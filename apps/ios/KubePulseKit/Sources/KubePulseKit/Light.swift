@@ -20,6 +20,9 @@ public enum ClusterState: Sendable {
   case updateRequired(minAppLevel: Int32)
   /// Der Agent ist älter als die App mindestens braucht.
   case agentTooOld
+  /// Nur eingeladene Geräte: Zugang entzogen (Eintrag gelöscht oder Zertifikat gesperrt);
+  /// endgültig bis zu einer neuen Einladung.
+  case accessRevoked
 }
 
 /// Obergrenze für das vom Agenten gemeldete Intervall; schützt davor, dass ein
@@ -49,7 +52,7 @@ public func light(of state: ClusterState, now: Date) -> Light {
     case .red: return .red
     default: return .grey
     }
-  case .noConnection, .loginRequired, .deviceExpired, .notAuthorized, .updateRequired, .agentTooOld:
+  case .noConnection, .loginRequired, .deviceExpired, .notAuthorized, .updateRequired, .agentTooOld, .accessRevoked:
     return .grey
   }
 }

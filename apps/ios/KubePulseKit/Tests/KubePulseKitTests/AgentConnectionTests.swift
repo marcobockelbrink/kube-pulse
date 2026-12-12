@@ -298,6 +298,149 @@ struct AgentConnectionTests {
     #expect(agent.authorizations.with { $0 }.isEmpty)
   }
 
+  // MARK: Einladung
+
+  /// Einlösen am Anmelde-Port: TLS ohne Client-Zertifikat, kein `authorization`-Metadatum,
+  /// Einladungs-ID und Code gehen mit; Person und Geräte-Kennung kommen vom Agenten.
+  @Test func redeemSendsNoToken() async throws {
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      requireClientCert: false)
+    defer { Task { await agent.stop() } }
+    let key = try ephemeralSoftwareKey()
+    let conn = AgentConnection(
+      config: testInviteConfig(addr: "127.0.0.1:1", enrollAddr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      identity: nil)
+    let code = Data(repeating: 0x11, count: 32)
+
+    let res = try await conn.redeem(csr: try CSR.make(key: key), invitationID: "inv-7k2m9x", code: code)
+
+    #expect(res.person == "anna")
+    #expect(res.deviceID == testInviteDeviceID)
+    #expect(res.chainDER.count == 2)
+    #expect(res.notAfter == Date(timeIntervalSince1970: 1_900_000_000))
+    let leaf = try Certificate(derEncoded: Array(res.chainDER[0]))
+    #expect(leaf.publicKey == (try Certificate.PrivateKey(key).publicKey))
+    #expect(agent.methods.with { $0 } == ["RedeemInvitation"])
+    #expect(agent.authorizationCounts.with { $0 } == [0], "kein authorization-Schlüssel, auch kein leerer")
+    #expect(agent.protocolHeaders.with { $0 } == ["\(ProtocolLevel.app)"])
+    let req = try #require(agent.redeemRequests.with { $0 }.first)
+    #expect(req.invitationID == "inv-7k2m9x")
+    #expect(req.code == code)
+  }
+
+  /// Jede Ablehnung des Einlösens wird zu einem getypten Fehler des Kits.
+  @Test(arguments: [
+    (RPCError.Code.permissionDenied, "invite_invalid", InviteError.invalid),
+    (.permissionDenied, "access_denied", .accessDenied),
+    (.permissionDenied, "authorization header", .rejected),
+    (.unavailable, "invitation store not ready", .unavailable),
+    (.resourceExhausted, "too many attempts", .rateLimited),
+    (.unimplemented, "unknown method", .notSupported),
+  ])
+  func redeemMapsErrors(code: RPCError.Code, message: String, expected: InviteError) async throws {
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      requireClientCert: false, redeemReject: RPCError(code: code, message: message))
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testInviteConfig(addr: "127.0.0.1:1", enrollAddr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      identity: nil)
+    await #expect(throws: expected) {
+      _ = try await conn.redeem(
+        csr: try CSR.make(key: try ephemeralSoftwareKey()), invitationID: "inv-1", code: Data(count: 32))
+    }
+  }
+
+  @Test func redeemMapsAppTooOld() async throws {
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      requireClientCert: false,
+      redeemReject: RPCError(code: .failedPrecondition, message: "app_too_old", metadata: ["kp-min-app-level": "3"]))
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testInviteConfig(addr: "127.0.0.1:1", enrollAddr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      identity: nil)
+    await #expect(throws: AgentConnectionError.appTooOld(minAppLevel: 3)) {
+      _ = try await conn.redeem(
+        csr: try CSR.make(key: try ephemeralSoftwareKey()), invitationID: "inv-1", code: Data(count: 32))
+    }
+  }
+
+  /// Ein eingeladenes Gerät ruft jede Puls-Methode ohne `authorization` auf und fragt
+  /// nie nach einem Token (mTLS mit dem Gerätezertifikat genügt).
+  @Test func inviteCallsCarryNoAuthorization() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      watch: .sendThenHold([pulse(.green)]))
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testInviteConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+    let asked = Locked(0)
+
+    for try await p in conn.watch(accessToken: { asked.with { $0 += 1 }; return "must-not-be-sent" }) {
+      #expect(p.status == .green)
+      break
+    }
+    _ = try await conn.listEvents(since: nil, accessToken: "must-not-be-sent")
+    _ = try await conn.pushConfig(accessToken: "must-not-be-sent")
+    _ = try await conn.renew(csr: try CSR.make(key: try ephemeralSoftwareKey()))
+    try await conn.probe()
+
+    #expect(Set(agent.methods.with { $0 }) == ["WatchPulse", "ListEvents", "GetPushConfig", "RenewDevice"])
+    #expect(agent.authorizationCounts.with { $0 }.count == agent.methods.with { $0 }.count)
+    #expect(agent.authorizationCounts.with { $0 }.allSatisfy { $0 == 0 }, "\(agent.authorizationCounts.with { $0 })")
+    #expect(agent.protocolHeaders.with { $0 }.allSatisfy { $0 == "\(ProtocolLevel.app)" })
+    #expect(asked.with { $0 } == 0, "kein Token angefragt")
+  }
+
+  /// Verlängern läuft über mTLS mit dem aktuellen Gerätezertifikat (ohne Token) und
+  /// liefert die neue Kette für den Schlüssel der CSR.
+  @Test func renewUsesCurrentCertificate() async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      recordClientCerts: true)
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testInviteConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+    let newKey = try ephemeralSoftwareKey()
+
+    let res = try await conn.renew(csr: try CSR.make(key: newKey))
+
+    #expect(agent.clientCerts.with { $0 } == [device.chain[0]], "vorgelegt: das aktuelle Zertifikat")
+    #expect(agent.methods.with { $0 } == ["RenewDevice"])
+    #expect(agent.authorizationCounts.with { $0 } == [0])
+    #expect(res.notAfter == Date(timeIntervalSince1970: 1_950_000_000))
+    let leaf = try Certificate(derEncoded: Array(res.chainDER[0]))
+    #expect(leaf.publicKey == (try Certificate.PrivateKey(newKey).publicKey))
+  }
+
+  /// Ablehnungen des Verlängerns und der Aufrufe eines eingeladenen Geräts, getypt.
+  @Test(arguments: [
+    (RPCError.Code.failedPrecondition, "too early", InviteError.tooEarly),
+    (.resourceExhausted, "renewed recently", .rateLimited),
+    (.aborted, "conflict", .unavailable),
+    (.unavailable, "store not ready", .unavailable),
+    (.permissionDenied, "revoked", .revoked),
+    (.permissionDenied, "access_denied", .accessDenied),
+    (.unimplemented, "unknown", .notSupported),
+  ])
+  func renewMapsErrors(code: RPCError.Code, message: String, expected: InviteError) async throws {
+    let device = try testDevice(enrollCA: enrollCA)
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      renewReject: RPCError(code: code, message: message))
+    defer { Task { await agent.stop() } }
+    let conn = AgentConnection(
+      config: testInviteConfig(addr: "127.0.0.1:\(agent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+    await #expect(throws: expected) { _ = try await conn.renew(csr: try CSR.make(key: try ephemeralSoftwareKey())) }
+  }
+
   @Test(arguments: [
     ("agent.example.com:443", "agent.example.com", 443),
     ("127.0.0.1:9090", "127.0.0.1", 9090),

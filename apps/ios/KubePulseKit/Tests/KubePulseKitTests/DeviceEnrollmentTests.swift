@@ -35,16 +35,32 @@ final class FakeKeys: DeviceKeyProvider, @unchecked Sendable {
     let pub = publicBytes(keep)
     locked { store[tag] = store[tag]?.filter { publicBytes($0) == pub } }
   }
+  /// `true`: das nächste `promoteKey` bricht nach dem Umbenennen ab (App beendet), bevor der
+  /// alte Schlüssel gelöscht ist – danach liegen zwei Schlüssel unter dem Ziel-Tag.
+  var cutAfterRename = false
+
+  /// Wie `KeyAttributes.promoteKey`: genau ein neuer Schlüssel (keiner → `.keyNotFound`,
+  /// mehrere → `.keyExists`), erst umbenennen, dann die alten löschen.
   func promoteKey(from pendingTag: String, to tag: String) throws {
     record("promoteKey(\(pendingTag) -> \(tag))")
     if let hook = locked({ onPromote }) { locked { onPromote = nil }; try hook() }
     try locked {
-      guard let p = store[pendingTag], p.count == 1 else { throw SecureStorageError.keyNotFound }
-      store[tag] = p
+      guard let p = store[pendingTag], !p.isEmpty else { throw SecureStorageError.keyNotFound }
+      guard p.count == 1 else { throw SecureStorageError.keyExists }
+      let old = store[tag] ?? []
+      store[tag] = old + p  // umbenennen
       store[pendingTag] = nil
+      if cutAfterRename {
+        cutAfterRename = false
+        throw SimulatedCrash()
+      }
+      store[tag] = p  // alte löschen
     }
   }
 }
+
+/// Abbruch mitten in einem Vorgang (App beendet).
+struct SimulatedCrash: Error {}
 
 func publicBytes(_ key: SecKey) -> Data? {
   SecKeyCopyPublicKey(key).flatMap { SecKeyCopyExternalRepresentation($0, nil) } as Data?
@@ -98,7 +114,7 @@ struct FakeEnroller: DeviceEnroller {
     storage = LoggingStorage(keys: keys)
   }
 
-  var tag: String { DeviceEnrollment.keyTag(issuer: config.issuer) }
+  var tag: String { DeviceEnrollment.keyTag(issuer: config.oidc!.issuer) }
   var account: String { DeviceEnrollment.chainAccount(config.id) }
 
   func enrollment(_ enroller: FakeEnroller) -> DeviceEnrollment {
@@ -138,30 +154,30 @@ struct FakeEnroller: DeviceEnroller {
 
   @Test func otherIssuerGetsItsOwnKey() async throws {
     var other = sibling
-    other.issuer = URL(string: "https://idp.example.test/realms/other")!
+    other.access = .oidc(issuer: URL(string: "https://idp.example.test/realms/other")!, clientID: "kube-pulse-app")
     let e = enrollment(FakeEnroller(ca: ca, keys: keys))
     try await e.enrollDevice(config: config, accessToken: "t", idToken: nil)
     try await e.enrollDevice(config: other, accessToken: "t", idToken: nil)
-    let otherTag = DeviceEnrollment.keyTag(issuer: other.issuer)
+    let otherTag = DeviceEnrollment.keyTag(issuer: other.oidc!.issuer)
     #expect(otherTag != tag)
     #expect(publicBytes(keys.all(tag)[0]) != publicBytes(keys.all(otherTag)[0]))
   }
 
   @Test func signerCreatesKeyBeforeLoginAndEnrollmentReusesIt() async throws {
     let e = enrollment(FakeEnroller(ca: ca, keys: keys))
-    let s1 = try await e.signer(for: config.issuer)
-    let s2 = try await e.signer(for: config.issuer)
+    let s1 = try await e.signer(for: config.oidc!.issuer)
+    let s2 = try await e.signer(for: config.oidc!.issuer)
     #expect(s1.jkt == s2.jkt)
     try await e.enrollDevice(config: config, accessToken: "t", idToken: nil)
     #expect(keys.log.filter { $0.hasPrefix("createKey") }.count == 1)
     let leafKey = try key(of: try await e.identity(for: config))
     #expect(try DPoPSigner(key: leafKey).jkt == s1.jkt, "Zertifikat und DPoP: derselbe Schlüssel")
-    #expect(try DeviceEnrollment.existingSigner(for: config.issuer, keys: keys).jkt == s1.jkt)
+    #expect(try DeviceEnrollment.existingSigner(for: config.oidc!.issuer, keys: keys).jkt == s1.jkt)
   }
 
   @Test func existingSignerNeverCreates() throws {
     #expect(throws: DeviceIdentityError.reEnrollNeeded) {
-      try DeviceEnrollment.existingSigner(for: config.issuer, keys: keys)
+      try DeviceEnrollment.existingSigner(for: config.oidc!.issuer, keys: keys)
     }
     #expect(keys.all(tag).isEmpty)
   }
