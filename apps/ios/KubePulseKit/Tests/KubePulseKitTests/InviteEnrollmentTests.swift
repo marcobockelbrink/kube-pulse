@@ -182,3 +182,62 @@ func leafDER(_ identity: DeviceIdentity) -> Data? {
     #expect(await storage.items.isEmpty)
   }
 }
+
+/// Unterbrochener Wechsel (App beendet mitten in `promotePending`): jeder Zwischenstand der
+/// Keychain hinterlässt eine funktionierende Identität, auch nach gescheitertem oder
+/// gelungenem Verlängern danach.
+@Suite struct InterruptedPromotionTests {
+  enum Cut: CaseIterable { case afterChainSave, afterKeyRename }
+  enum Then: CaseIterable { case load, renewFails, renewSucceeds }
+
+  @Test(arguments: Cut.allCases, Then.allCases)
+  func interruptedPromotionKeepsWorkingIdentity(cut: Cut, then: Then) async throws {
+    let ca = try TestCA(name: "test enrollment CA")
+    let keys = FakeKeys()
+    let storage = LoggingStorage(keys: keys)
+    let invitations = FakeInvitations(ca: ca)
+    let e = DeviceEnrollment(
+      keys: keys, store: storage, enroller: { _ in FakeEnroller(ca: ca, keys: keys) },
+      invitations: { _, identity in invitations.api(identity) })
+    var cfg = ClusterConfig(
+      name: "Lab", addr: "kp.example.com:9090", enrollAddr: "kp.example.com:9443",
+      access: .invite(person: "anna", deviceID: ""), serverCADER: Data([1]))
+    let r = try await e.redeemInvitation(config: cfg, invitationID: "inv-1", code: Data(count: 32))
+    cfg.access = .invite(person: r.person, deviceID: r.deviceID)
+    _ = try await e.renewInvite(config: cfg)
+    let newKey = publicBytes(keys.all(DeviceEnrollment.invitePendingKeyTag(cfg.id))[0])
+
+    // Zwischenstand herstellen, wie ihn `promotePending` hinterließe.
+    let pendingChain = try #require(await storage.items[DeviceEnrollment.pendingChainAccount(cfg.id)])
+    try await storage.save(pendingChain, account: DeviceEnrollment.chainAccount(cfg.id))
+    if cut == .afterKeyRename {
+      try keys.promoteKey(from: DeviceEnrollment.invitePendingKeyTag(cfg.id), to: DeviceEnrollment.inviteKeyTag(cfg.id))
+    }
+
+    func workingKey() async throws -> Data? {
+      let id = try await e.identity(for: cfg)
+      var key: SecKey?
+      #expect(SecIdentityCopyPrivateKey(id.identity, &key) == errSecSuccess)
+      return publicBytes(try #require(key))
+    }
+
+    switch then {
+    case .load:
+      #expect(try await workingKey() == newKey)
+      #expect(try await e.pendingDevice(for: cfg) == nil, "Wechsel abgeschlossen, nichts mehr ausstehend")
+    case .renewFails:
+      invitations.renewError = InviteError.unavailable
+      await #expect(throws: InviteError.unavailable) { _ = try await e.renewInvite(config: cfg) }
+      #expect(try await workingKey() == newKey, "der Schlüssel des aktuellen Zertifikats bleibt")
+    case .renewSucceeds:
+      _ = try await e.renewInvite(config: cfg)
+      #expect(try await workingKey() == newKey, "bis zum nächsten Wechsel das aktuelle")
+      #expect(try await e.pendingDevice(for: cfg) != nil)
+      _ = try await e.promotePending(config: cfg)
+      #expect(try await workingKey() != newKey)
+    }
+    // Der Schlüssel des aktuellen Zertifikats liegt am Ende unter dem aktuellen Tag.
+    let current = try await workingKey()
+    #expect(keys.all(DeviceEnrollment.inviteKeyTag(cfg.id)).map(publicBytes).contains(current))
+  }
+}

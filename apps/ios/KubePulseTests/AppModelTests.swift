@@ -1805,6 +1805,8 @@ final class FakeInviteAgent: @unchecked Sendable {
   private(set) var watchLeaves: [Data?] = []
   private(set) var closedLeaves: [Data] = []
   private(set) var issued: [Data] = []
+  private(set) var issuedNotAfter: [Date] = []
+  var lastIssuedNotAfter: Date? { locked { issuedNotAfter.last } }
 
   init(now: (@Sendable () -> Date)? = nil) { if let now { self.now = now } }
 
@@ -1861,6 +1863,7 @@ final class FakeInviteAgent: @unchecked Sendable {
     let der = try derBytes(leaf)
     locked {
       issued.append(der)
+      issuedNotAfter.append(notAfter)
       if newCertsStartUnavailable { unavailableLeaves.insert(der) }
     }
     return [der, try derBytes(ca)]
@@ -2337,6 +2340,102 @@ extension AppModelTests {
     XCTAssertTrue(revoked, "\(model.state(of: id))")
     XCTAssertTrue(model.needsNewInvitation(id))
     XCTAssertFalse(keys.has(DeviceEnrollment.invitePendingKeyTag(id)), "ausstehendes verworfen")
+  }
+
+  /// Sendet einen Puls und wartet, bis die Wartung dazu fertig ist (positives Signal statt Pause).
+  private func pulseAndWait(_ model: AppModel, _ agent: FakeInviteAgent) async -> Bool {
+    let before = model.inviteMaintenanceRuns
+    agent.pulseAll()
+    return await until { model.inviteMaintenanceRuns > before }
+  }
+
+  /// Das eigene ausstehende Zertifikat wird später `revoked`, das alte gilt weiter: ausstehendes
+  /// verwerfen, mit dem alten weiterarbeiten (kein „Zugang entzogen“), morgen neu verlängern.
+  func testOwnPendingRevokedLaterIsDiscardedAndOldKeptWorking() async throws {
+    let (clock, agent, model, id) = try await renewRig()
+    let oldLeaf = try await currentLeaf(model, id)
+    agent.newCertsStartUnavailable = true
+    clock.advance(11 * 86400)
+    let renewed = await pulseAndWait(model, agent)
+    XCTAssertTrue(renewed)
+    XCTAssertEqual(agent.probes.count, 1)
+    let newLeaf = try XCTUnwrap(agent.lastIssued)
+    let watchesBefore = agent.watches.count
+
+    clock.advance(10 * 60)
+    agent.makeAvailable(newLeaf)
+    agent.revoke(newLeaf)
+    let tried = await pulseAndWait(model, agent)
+    XCTAssertTrue(tried)
+    XCTAssertEqual(agent.probes.count, 2)
+    XCTAssertFalse(keys.has(DeviceEnrollment.invitePendingKeyTag(id)), "ausstehendes Zertifikat und Schlüssel verworfen")
+    let leaf = try await currentLeaf(model, id)
+    XCTAssertEqual(leaf, oldLeaf, "weiter mit dem alten")
+    guard case .live = model.state(of: id) else { return XCTFail("\(model.state(of: id))") }
+    XCTAssertFalse(model.needsNewInvitation(id))
+    XCTAssertEqual(agent.watches.count, watchesBefore, "laufender Stream nicht beendet")
+
+    clock.advance(86400)
+    agent.newCertsStartUnavailable = false
+    let again = await pulseAndWait(model, agent)
+    XCTAssertTrue(again)
+    XCTAssertEqual(agent.renewCount, 2, "am nächsten Tag erneut verlängert")
+  }
+
+  /// Das aktuelle Zertifikat ist abgelaufen, ein ausstehendes liegt vor: erst dieses einmal
+  /// versuchen, bevor eine neue Einladung nötig ist.
+  func testExpiredCurrentCertTriesPendingOnce() async throws {
+    let (clock, agent, model, id) = try await renewRig()
+    agent.newCertsStartUnavailable = true
+    clock.advance(11 * 86400)
+    let renewed = await pulseAndWait(model, agent)
+    XCTAssertTrue(renewed)
+    let newLeaf = try XCTUnwrap(agent.lastIssued)
+    let probesBefore = agent.probes.count
+
+    model.sceneEnteredBackground()
+    clock.advance(20 * 86400)  // altes abgelaufen (30 Tage), neues gilt noch
+    agent.makeAvailable(newLeaf)
+    // Das neue hat dann < 20 Tage: das fällige Verlängern danach scheitert hier (kein weiterer Probeaufruf).
+    agent.failRenew(InviteError.unavailable)
+    model.sceneBecameActive()
+    let switched = await until { agent.watches.last == newLeaf }
+    XCTAssertTrue(switched, "\(model.state(of: id))")
+    XCTAssertEqual(agent.probes.count - probesBefore, 1)
+    let live = await until { if case .live = model.state(of: id) { true } else { false } }
+    XCTAssertTrue(live)
+    XCTAssertFalse(model.needsNewInvitation(id))
+  }
+
+  /// Anzeige und 20-Tage-Regel nehmen den Ablauf aus dem gespeicherten Zertifikat, nicht aus
+  /// der (beim Speichern gescheiterten) Cluster-Liste.
+  func testExpiryComesFromStoredCertificate() async throws {
+    let (clock, agent, model, id) = try await renewRig()
+    let oldNotAfter = try XCTUnwrap(model.record(id)?.deviceNotAfter)
+    clusterStore.failSave = true
+    clock.advance(11 * 86400)
+    agent.pulseAll()
+    let newLeaf = await until { agent.probes.count == 1 && agent.watches.count >= 2 }
+    XCTAssertTrue(newLeaf)
+    XCTAssertEqual(clusterStore.saved.first?.deviceNotAfter, oldNotAfter, "Liste blieb alt (Speichern scheiterte)")
+    model.sceneEnteredBackground()
+
+    // Neustart der App mit der alten Liste.
+    clusterStore.failSave = false
+    let restarted = makeModel(now: { clock.now }, invitations: agent)
+    let expected = try XCTUnwrap(agent.lastIssuedNotAfter)
+    // Gespeichert als Sekunden (Double): auf die Millisekunde genau vergleichen.
+    let synced = await until {
+      restarted.settingsInfo(id).map { abs($0.certificateExpiry.timeIntervalSince(expected)) < 0.001 } ?? false
+    }
+    XCTAssertTrue(synced, "\(String(describing: restarted.settingsInfo(id)))")
+    restarted.sceneBecameActive()
+    let live = await until { if case .live = restarted.state(of: id) { true } else { false } }
+    XCTAssertTrue(live)
+    clock.advance(86400)
+    let ran = await pulseAndWait(restarted, agent)
+    XCTAssertTrue(ran)
+    XCTAssertEqual(agent.renewCount, 1, "kein sinnloses Verlängern am nächsten Tag")
   }
 
   func testRenewRateLimitedWaits() async throws {

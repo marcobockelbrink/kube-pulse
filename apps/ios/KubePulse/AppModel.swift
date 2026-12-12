@@ -380,7 +380,7 @@ final class AppModel: ObservableObject {
   private var switching: Set<UUID> = []
   /// Einladung: während eines Wechsels gemeldetes `revoked` (nach dem Wechsel auswerten,
   /// falls er nicht gelingt).
-  private var revokedWhileSwitching: Set<UUID> = []
+  private var revokedWhileSwitching: [UUID: ClusterState] = [:]
   /// Ausstehendes Zertifikat erst nach so langer Zeit (ohne Erfolg) erneut versuchen.
   static let pendingRetryInterval: TimeInterval = 60
   /// `revoked` auf dem eigenen ausstehenden Zertifikat zählt erst danach (vorher ist es auf
@@ -419,6 +419,26 @@ final class AppModel: ObservableObject {
     loadClusters()
     sweepRemovedClusters()
     loadPushState()
+    Task { [weak self] in await self?.syncCertificateExpiry() }
+  }
+
+  /// Ablauf je Cluster aus dem gespeicherten Gerätezertifikat übernehmen (die Liste kann
+  /// veraltet sein, wenn ihr Speichern nach einem Wechsel scheiterte).
+  func syncCertificateExpiry() async {
+    for c in clusters { _ = await refreshExpiry(c.id) }
+  }
+
+  /// Liest den Ablauf des aktuellen Zertifikats aus der Keychain und übernimmt ihn in den
+  /// Datensatz (gespeichert, wenn er sich geändert hat). `nil`, wenn nicht lesbar.
+  @discardableResult
+  private func refreshExpiry(_ id: UUID) async -> Date? {
+    guard let r = record(id), let notAfter = try? await enrollment.currentNotAfter(for: r.config) ?? nil
+    else { return nil }
+    if let i = clusters.firstIndex(where: { $0.id == id }), clusters[i].deviceNotAfter != notAfter {
+      clusters[i].deviceNotAfter = notAfter
+      if !loadFailed { try? saveClusters(clusters) }
+    }
+    return notAfter
   }
 
   /// Liest die Cluster-Liste; scheitert das, bleibt `loadFailed` gesetzt.
@@ -786,12 +806,20 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// Abgeschlossene Wartungsläufe eingeladener Cluster (für Tests: Signal statt Pause).
+  private(set) var inviteMaintenanceRuns = 0
+
   private func runInviteMaintenance(_ id: UUID) async {
-    guard let r = record(id) else { return }
+    defer { inviteMaintenanceRuns += 1 }
+    guard record(id) != nil else { return }
     let now = env.now()
+    // Maßgeblich ist der Ablauf des gespeicherten Zertifikats (nicht nur die Liste).
+    await refreshExpiry(id)
+    guard let r = record(id) else { return }
     if (try? await enrollment.pendingDevice(for: r.config)) != nil {
       if let last = lastPendingTry[id], now >= last, now.timeIntervalSince(last) < Self.pendingRetryInterval { return }
-      if await trySwitchToPending(id) == .revoked { await finalRevoked(id, stop: true) }
+      // Verworfen (eigenes ausstehendes `revoked`): mit dem alten weiter, morgen neu verlängern.
+      _ = await trySwitchToPending(id)
       return
     }
     guard r.inviteRenewalDue(now: now), let i = clusters.firstIndex(where: { $0.id == id }) else { return }
@@ -803,15 +831,18 @@ final class AppModel: ObservableObject {
     } catch {
       return  // alter Schlüssel und altes Zertifikat bleiben; nächster Versuch frühestens morgen
     }
-    if await trySwitchToPending(id) == .revoked { await finalRevoked(id, stop: true) }
+    _ = await trySwitchToPending(id)
   }
 
-  enum PendingSwitch: Equatable { case none, switched, kept, revoked }
+  /// Ergebnis eines Wechselversuchs: kein ausstehendes; gewechselt; beim alten geblieben
+  /// (später erneut); ausstehendes verworfen (`revoked` nach der Gnadenfrist).
+  enum PendingSwitch: Equatable { case none, switched, kept, discarded }
 
   /// Ein Aufruf mit dem ausstehenden Zertifikat. Gelingt er, gilt es beim Agenten: hier zum
   /// aktuellen machen (alten Schlüssel löschen), alte Verbindung schließen, neu verbinden.
   /// `unavailable` (oder `revoked` kurz nach dem Verlängern: auf dieser Replika noch nicht
-  /// sichtbar) → beim alten bleiben, später erneut. `revoked` später → verwerfen.
+  /// sichtbar) → beim alten bleiben, später erneut. `revoked` später → ausstehendes Zertifikat
+  /// und Schlüssel verwerfen, mit dem alten weiter (der Agent entscheidet über den Zugang).
   private func trySwitchToPending(_ id: UUID) async -> PendingSwitch {
     guard let r = record(id), r.config.isInvite, !switching.contains(id) else { return .kept }
     switching.insert(id)
@@ -819,8 +850,8 @@ final class AppModel: ObservableObject {
     switching.remove(id)
     // Hat das alte Zertifikat während des Versuchs `revoked` gemeldet und ist der Wechsel nicht
     // gelungen, jetzt auswerten (sonst stünde der gestoppte Watcher still).
-    if revokedWhileSwitching.remove(id) != nil, result != .switched, result != .revoked {
-      currentCertRevoked(id)
+    if let refused = revokedWhileSwitching.removeValue(forKey: id), result != .switched {
+      currentCertRefused(id, final: refused)
     }
     return result
   }
@@ -834,7 +865,7 @@ final class AppModel: ObservableObject {
     } catch InviteError.revoked {
       guard env.now().timeIntervalSince(pending.receivedAt) >= Self.pendingGrace else { return .kept }
       try? await enrollment.dropPending(config: config)
-      return .revoked
+      return .discarded
     } catch {
       return .kept
     }
@@ -854,11 +885,12 @@ final class AppModel: ObservableObject {
     return .switched
   }
 
-  /// Der Watcher meldet `revoked` mit dem aktuellen Zertifikat: liegt ein ausstehendes vor,
-  /// dieses einmal versuchen, bevor „Zugang entzogen“ gilt.
-  private func currentCertRevoked(_ id: UUID) {
+  /// Der Watcher meldet `revoked` (bzw. ein abgelaufenes aktuelles Zertifikat): liegt ein
+  /// ausstehendes vor, dieses einmal versuchen, bevor `final` („Zugang entzogen“ bzw.
+  /// „abgelaufen – neue Einladung“) gilt.
+  private func currentCertRefused(_ id: UUID, final: ClusterState) {
     if switching.contains(id) {
-      revokedWhileSwitching.insert(id)
+      revokedWhileSwitching[id] = final
       return
     }
     guard !revokeChecks.contains(id) else { return }
@@ -867,19 +899,19 @@ final class AppModel: ObservableObject {
     Task { [weak self] in
       guard let self else { return }
       guard let r = self.record(id), !self.switching.contains(id) else {
-        // Inzwischen läuft ein Wechsel: der wertet das `revoked` danach aus.
-        if self.record(id) != nil { self.revokedWhileSwitching.insert(id) }
+        // Inzwischen läuft ein Wechsel: der wertet die Ablehnung danach aus.
+        if self.record(id) != nil { self.revokedWhileSwitching[id] = final }
         self.revokeChecks.remove(id)
         return
       }
       self.switching.insert(id)
       let result = await self.switchToPending(r)
       self.switching.remove(id)
-      self.revokedWhileSwitching.remove(id)
+      self.revokedWhileSwitching[id] = nil
       self.revokeChecks.remove(id)
       switch result {
       case .switched: break
-      case .none, .revoked: await self.finalRevoked(id, stop: false)
+      case .none, .discarded: await self.finalRefused(id, final)
       // Nicht entscheidbar (z. B. nicht erreichbar): „nicht erreichbar“, nächster Versuch beim
       // nächsten Start des Watchers (Vordergrund, Ziehen).
       case .kept: self.states[id] = .noConnection
@@ -887,20 +919,23 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// „Zugang entzogen“ steht fest (bis zum nächsten Start des Watchers).
-  private func finalRevoked(_ id: UUID, stop: Bool) async {
+  /// „Zugang entzogen“ bzw. „abgelaufen“ steht fest (bis zum nächsten Start des Watchers).
+  private func finalRefused(_ id: UUID, _ final: ClusterState) async {
     guard record(id) != nil else { return }
     revokedFinal.insert(id)
-    if stop { await stopWatcher(id) }
-    states[id] = .accessRevoked
+    states[id] = final
   }
 
   /// Zustand aus dem Watcher übernehmen; eingeladene Cluster prüfen `revoked` erst gegen ein
   /// ausstehendes Zertifikat.
   private func mirror(_ s: ClusterState, id: UUID) {
-    if case .accessRevoked = s, record(id)?.config.isInvite == true {
-      currentCertRevoked(id)
-      return
+    if record(id)?.config.isInvite == true {
+      switch s {
+      case .accessRevoked, .deviceExpired:
+        currentCertRefused(id, final: s)
+        return
+      default: break
+      }
     }
     if revokedFinal.contains(id) { return }
     states[id] = s

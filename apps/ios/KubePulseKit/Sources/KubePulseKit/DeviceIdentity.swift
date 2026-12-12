@@ -281,10 +281,12 @@ public actor DeviceEnrollment {
     let keys = keys, store = store, now = now, invitations = invitations
     let pendingTag = Self.invitePendingKeyTag(config.id), pendingAccount = Self.pendingChainAccount(config.id)
     return try await serialized(Self.lane(config)) {
+      try await Self.repairInvite(config, keys: keys, store: store)
       let current = try await Self.loadIdentity(config, keys: keys, store: store, now: now)
-      // Eine ältere ausstehende Verlängerung wird ersetzt (der Agent ersetzt sie ebenso).
+      // Eine ältere ausstehende Verlängerung wird ersetzt (der Agent ersetzt sie ebenso);
+      // nie der Schlüssel des aktuellen Zertifikats (`repairInvite` hat ihn schon umbenannt).
       try await store.delete(account: pendingAccount)
-      try keys.deleteKey(tag: pendingTag)
+      try Self.deletePendingKey(config, current: current, keys: keys)
       let key = try keys.createKey(tag: pendingTag)
       do {
         let r = try await invitations(config, current).renew(csr: try CSR.make(key: key))
@@ -294,9 +296,39 @@ public actor DeviceEnrollment {
         return r.notAfter
       } catch {
         try? await store.delete(account: pendingAccount)
-        try? keys.deleteKey(tag: pendingTag)
+        try? Self.deletePendingKey(config, current: current, keys: keys)
         throw error
       }
+    }
+  }
+
+  /// Löscht den Schlüssel unter dem ausstehenden Tag – außer er gehört zum aktuellen Zertifikat.
+  private static func deletePendingKey(_ config: ClusterConfig, current: DeviceIdentity, keys: any DeviceKeyProvider) throws {
+    let tag = invitePendingKeyTag(config.id)
+    var leaf: SecCertificate?
+    guard SecIdentityCopyCertificate(current.identity, &leaf) == errSecSuccess, let leaf,
+      let leafKey = DeviceIdentity.publicKeyBytes(of: leaf)
+    else { throw DeviceIdentityError.invalidChain }
+    // Schutz zusätzlich zu `repairInvite`: der Schlüssel des aktuellen Zertifikats bleibt.
+    if try keys.keys(tag: tag).contains(where: { DeviceIdentity.publicKeyBytes(of: $0) == leafKey }) { return }
+    try keys.deleteKey(tag: tag)
+  }
+
+  /// Schließt einen unterbrochenen Wechsel ab (idempotent): Gehört ein Schlüssel unter dem
+  /// ausstehenden Tag zum aktuellen Zertifikat, wird er zum aktuellen umbenannt (der alte
+  /// gelöscht); eine ausstehende Kette, die schon die aktuelle ist, wird danach gelöscht.
+  private static func repairInvite(_ config: ClusterConfig, keys: any DeviceKeyProvider, store: any TokenStorage) async throws {
+    guard let data = try await store.load(account: chainAccount(config.id)), let current = try? StoredChain.decode(data)
+    else { return }
+    let pendingTag = invitePendingKeyTag(config.id), currentTag = inviteKeyTag(config.id)
+    if try matchingKey(current, tags: [pendingTag], keys: keys) != nil {
+      // Zwischen „Kette gespeichert“ und „Schlüssel umbenannt“ unterbrochen.
+      try keys.promoteKey(from: pendingTag, to: currentTag)
+    }
+    if let p = try await store.load(account: pendingChainAccount(config.id)), let pending = try? StoredChain.decode(p),
+      pending.chainDER == current.chainDER
+    {
+      try await store.delete(account: pendingChainAccount(config.id))
     }
   }
 
@@ -313,14 +345,9 @@ public actor DeviceEnrollment {
   private static func loadPending(
     _ config: ClusterConfig, keys: any DeviceKeyProvider, store: any TokenStorage
   ) async throws -> PendingDevice? {
+    try await repairInvite(config, keys: keys, store: store)
     guard let data = try await store.load(account: pendingChainAccount(config.id)) else { return nil }
     let pending = try StoredChain.decode(data)
-    if let cur = try await store.load(account: chainAccount(config.id)), let c = try? StoredChain.decode(cur),
-      c.chainDER == pending.chainDER
-    {
-      try await store.delete(account: pendingChainAccount(config.id))
-      return nil
-    }
     guard let key = try matchingKey(pending, tags: [invitePendingKeyTag(config.id)], keys: keys) else {
       // Kette ohne Schlüssel: nicht nutzbar, aufräumen.
       try await store.delete(account: pendingChainAccount(config.id))
@@ -340,6 +367,7 @@ public actor DeviceEnrollment {
     guard config.isInvite else { throw DeviceIdentityError.notEnrolled }
     let keys = keys, store = store
     return try await serialized(Self.lane(config)) {
+      try await Self.repairInvite(config, keys: keys, store: store)
       guard let data = try await store.load(account: Self.pendingChainAccount(config.id)) else {
         throw DeviceIdentityError.notEnrolled
       }
@@ -360,6 +388,9 @@ public actor DeviceEnrollment {
     guard config.isInvite else { return }
     let keys = keys, store = store
     try await serialized(Self.lane(config)) {
+      // Erst einen unterbrochenen Wechsel abschließen: dann liegt unter dem ausstehenden Tag
+      // nie der Schlüssel des aktuellen Zertifikats.
+      try await Self.repairInvite(config, keys: keys, store: store)
       try await store.delete(account: Self.pendingChainAccount(config.id))
       try keys.deleteKey(tag: Self.invitePendingKeyTag(config.id))
     }
@@ -397,7 +428,19 @@ public actor DeviceEnrollment {
   public func identity(for config: ClusterConfig) async throws -> DeviceIdentity {
     let keys = keys, store = store, now = now
     return try await serialized(Self.lane(config)) {
-      try await Self.loadIdentity(config, keys: keys, store: store, now: now)
+      if config.isInvite { try await Self.repairInvite(config, keys: keys, store: store) }
+      return try await Self.loadIdentity(config, keys: keys, store: store, now: now)
+    }
+  }
+
+  /// Ablauf des aktuell gespeicherten Gerätezertifikats (maßgeblich für Anzeige und
+  /// 20-Tage-Regel), `nil` ohne Kette.
+  public func currentNotAfter(for config: ClusterConfig) async throws -> Date? {
+    let keys = keys, store = store
+    return try await serialized(Self.lane(config)) {
+      if config.isInvite { try await Self.repairInvite(config, keys: keys, store: store) }
+      guard let data = try await store.load(account: Self.chainAccount(config.id)) else { return nil }
+      return try StoredChain.decode(data).notAfter
     }
   }
 
