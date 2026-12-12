@@ -244,9 +244,9 @@ func (s *Server) renewDevice(ctx context.Context, c caller, req *kubepulsev1.Ren
 		// The signed certificate is dropped here and never returned.
 		undo()
 		if errors.Is(err, invite.ErrConflict) {
-			return renewResult{replacedPending: replaced}, errRenewConflict, errors.New("write pending certificate: conflict")
+			return renewResult{}, errRenewConflict, errors.New("write pending certificate: conflict")
 		}
-		return renewResult{replacedPending: replaced}, errRenewUnavail, errors.New("write pending certificate: failed")
+		return renewResult{}, errRenewUnavail, errors.New("write pending certificate: failed")
 	}
 	return renewResult{resp: &kubepulsev1.RenewDeviceResponse{CertificateChainDer: chain, NotAfter: timestamppb.New(notAfter)},
 		replacedPending: replaced}, status.New(codes.OK, ""), nil
