@@ -31,8 +31,9 @@ const deviceHelp = `usage:
 
 device revoke blocks one device certificate by its serial number: it creates
 a Revocation in the agent's namespace, and every agent replica refuses the
-certificate (PermissionDenied "revoked") as soon as its watch shows it; open
-connections end at once. The revocation lapses after --valid (default 30d,
+certificate (PermissionDenied "revoked") as soon as its watch shows it: open
+streams of the certificate end at once and new calls are refused; a unary call
+that is already running finishes. The revocation lapses after --valid (default 30d,
 the device certificate lifetime; at most 90d; units d, h, m).
 
 It blocks this one certificate, not the device or the person:
@@ -107,7 +108,7 @@ func runDevice(ctx context.Context, args []string, stdout, stderr io.Writer, con
 	_, err = res.Create(ctx, obj, metav1.CreateOptions{FieldManager: cli.FieldManager})
 	switch {
 	case err == nil:
-		fmt.Fprintf(stdout, "Zertifikat %s gesperrt bis %s (Revocation %s). Jede Replika lehnt es ab, sobald sie die Sperre sieht; offene Verbindungen enden sofort.\n",
+		fmt.Fprintf(stdout, "Zertifikat %s gesperrt bis %s (Revocation %s). Jede Replika lehnt es ab, sobald sie die Sperre sieht; offene Streams enden sofort, neue Aufrufe werden abgelehnt.\n",
 			serial, expires.Local().Format("2006-01-02 15:04"), name)
 		fmt.Fprint(stdout, certOnlyHint)
 		return nil
