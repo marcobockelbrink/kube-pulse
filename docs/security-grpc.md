@@ -153,6 +153,17 @@ Dev-Keycloak mit Test-Realm: `hack/dev/keycloak/README.md`. Ende-zu-Ende-Test ge
 KUBE_PULSE_E2E_KUBECONFIG=… KUBE_PULSE_E2E_CERTS=~/kube-pulse-dev \
 KUBE_PULSE_E2E_ALICE_PASSWORD=… KUBE_PULSE_E2E_BOB_PASSWORD=… go test -tags e2e ./test/e2e/
 ```
+Einladungen (Anmeldung ohne OIDC) gegen den auf docker-lab ausgerollten Agenten, ohne Passwörter (`test/e2e/invite_test.go`):
+```sh
+hack/dev-certs.sh <certs-dir>    # Zertifikate aus der Zeit vor v0.5.0 neu erzeugen: die Zwischen-CA muss "invite" erlauben
+KP_INVITES=1 hack/dev/docker-lab.sh install <kubeconfig> <certs-dir> <image-ref>   # CRDs + invite.enabled=true
+hack/dev/docker-lab.sh forward <kubeconfig>                                        # eigenes Terminal, läuft weiter
+KUBE_PULSE_E2E_KUBECONFIG=<kubeconfig> KUBE_PULSE_E2E_CERTS=<certs-dir> \
+KUBE_PULSE_E2E_PULSE_ADDR=127.0.0.1:19090 KUBE_PULSE_E2E_ENROLL_ADDR=127.0.0.1:19443 \
+go test -tags e2e -run 'TestInvitationEndToEnd|TestSerialRevocationEndToEnd' -v ./test/e2e/
+```
+Die Tests schreiben nur in den Kontext `admin@docker-lab`, nutzen je Lauf eine neue Person `e2e-<zufall>` und räumen Einladungen, Bindung und Sperren selbst auf. Der Port-Forward erreicht nur eine der Agent-Replikas.
+
 CLI:
 ```sh
 kubepulse login  --issuer https://host.docker.internal:8443/realms/kube-pulse --oidc-ca ~/kube-pulse-dev/server-ca.crt
