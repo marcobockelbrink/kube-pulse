@@ -625,3 +625,205 @@ func TestPushDigHintUsesRelayHost(t *testing.T) {
 		t.Errorf("dig hint must use the relayURL host; err=%v stderr=%s", err, stderr)
 	}
 }
+
+// ---- Einladungen: CRDs, Rechte und Schalter ----
+
+func inviteValues() map[string]any {
+	v := minimalValues()
+	v["enrollCA"] = map[string]any{"secretName": "kp-enroll"}
+	v["invite"] = map[string]any{"enabled": true}
+	return v
+}
+
+// namespacedRules sammelt die Regeln aller Roles im Release-Namespace als
+// Menge "gruppe/ressource:verb".
+func namespacedRules(objs []runtime.Object) map[string]bool {
+	set := map[string]bool{}
+	for _, r := range find[*rbacv1.Role](objs) {
+		if r.Namespace != "kube-pulse" {
+			continue
+		}
+		for _, rule := range r.Rules {
+			for _, g := range rule.APIGroups {
+				for _, res := range rule.Resources {
+					for _, verb := range rule.Verbs {
+						set[g+"/"+res+":"+verb] = true
+					}
+				}
+			}
+		}
+	}
+	return set
+}
+
+func keysWithResourcePrefix(set map[string]bool, prefix string) []string {
+	var res []string
+	for k := range set {
+		if strings.HasPrefix(strings.SplitN(k, "/", 2)[1], prefix) {
+			res = append(res, k)
+		}
+	}
+	slices.Sort(res)
+	return res
+}
+
+// Verhalten: Ohne invite.enabled bekommt der Agent keinerlei Recht auf
+// Einladungen, weder in einer Role noch in einer ClusterRole.
+func TestInviteDisabledRendersNoInviteRole(t *testing.T) {
+	objs := render(t, minimalValues())
+	if got := keysWithResourcePrefix(namespacedRules(objs), "invitations"); len(got) != 0 {
+		t.Errorf("invite off: no role may grant rights on invitations, got %v", got)
+	}
+	for _, cr := range find[*rbacv1.ClusterRole](objs) {
+		for _, rule := range cr.Rules {
+			if slices.Contains(rule.Resources, "invitations") || slices.Contains(rule.Resources, "invitations/status") {
+				t.Errorf("invite off: clusterrole %s grants invitations: %+v", cr.Name, rule)
+			}
+		}
+	}
+}
+
+// Verhalten: Mit invite.enabled darf der Agent im Release-Namespace
+// Einladungen lesen und nur deren Status schreiben (update) - nichts sonst.
+func TestInviteEnabledRole(t *testing.T) {
+	objs := render(t, inviteValues())
+	got := keysWithResourcePrefix(namespacedRules(objs), "invitations")
+	want := []string{
+		"kubepulse.io/invitations/status:update", // sorted: "/" < ":"
+		"kubepulse.io/invitations:get",
+		"kubepulse.io/invitations:list",
+		"kubepulse.io/invitations:watch",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("invitation rights = %v, want exactly %v", got, want)
+	}
+	for _, cr := range find[*rbacv1.ClusterRole](objs) {
+		for _, rule := range cr.Rules {
+			if slices.Contains(rule.Resources, "invitations") || slices.Contains(rule.Resources, "invitations/status") {
+				t.Errorf("invitations must be granted by a namespaced Role, not clusterrole %s", cr.Name)
+			}
+		}
+	}
+	sa := one[*corev1.ServiceAccount](t, objs)
+	bound := slices.ContainsFunc(find[*rbacv1.RoleBinding](objs), func(rb *rbacv1.RoleBinding) bool {
+		return rb.Namespace == "kube-pulse" && rb.RoleRef.Kind == "Role" &&
+			len(rb.Subjects) == 1 && rb.Subjects[0].Kind == "ServiceAccount" &&
+			rb.Subjects[0].Name == sa.Name && rb.Subjects[0].Namespace == "kube-pulse"
+	})
+	if !bound {
+		t.Errorf("a RoleBinding must bind the invitation role to service account %s only", sa.Name)
+	}
+}
+
+// Verhalten: Einladungen brauchen die Anmelde-CA; invite.enabled ohne
+// enrollCA.secretName bricht das Rendern mit Hinweis darauf ab.
+func TestInviteRequiresEnrollCA(t *testing.T) {
+	v := inviteValues()
+	delete(v, "enrollCA")
+	_, stderr, err := template(t, v)
+	if err == nil || !strings.Contains(stderr, "enrollCA.secretName") {
+		t.Errorf("invite.enabled without enrollCA must fail naming enrollCA.secretName; err=%v stderr=%s", err, stderr)
+	}
+}
+
+// Verhalten: Eine leere Issuer-Liste ist nur mit Einladungen erlaubt; ohne
+// Einladungen bleibt sie ein Fehler, der issuers nennt.
+func TestNoIssuersAllowedOnlyWithInvite(t *testing.T) {
+	t.Run("with invite", func(t *testing.T) {
+		v := inviteValues()
+		delete(v, "issuers")
+		if _, stderr, err := template(t, v); err != nil {
+			t.Errorf("invite.enabled without issuers must render: %v\n%s", err, stderr)
+		}
+	})
+	t.Run("without invite", func(t *testing.T) {
+		v := minimalValues()
+		delete(v, "issuers")
+		if _, stderr, err := template(t, v); err == nil || !strings.Contains(stderr, "issuers") {
+			t.Errorf("no issuers and no invite must fail naming issuers; err=%v stderr=%s", err, stderr)
+		}
+	})
+}
+
+// Verhalten: Das Leserecht auf Widerrufe gehört immer zum Chart, auch ohne
+// invite.enabled; schreiben darf der Agent sie nie.
+func TestRevocationReadAlwaysPresent(t *testing.T) {
+	got := keysWithResourcePrefix(namespacedRules(render(t, minimalValues())), "revocations")
+	want := []string{
+		"kubepulse.io/revocations:get",
+		"kubepulse.io/revocations:list",
+		"kubepulse.io/revocations:watch",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("revocation rights = %v, want exactly %v", got, want)
+	}
+}
+
+// Verhalten: Mit invite.enabled gibt es die ClusterRole kube-pulse-viewer,
+// die genau "get" auf pulses der Gruppe kubepulse.io erlaubt.
+func TestViewerClusterRole(t *testing.T) {
+	var viewer *rbacv1.ClusterRole
+	for _, cr := range find[*rbacv1.ClusterRole](render(t, inviteValues())) {
+		if cr.Name == "kube-pulse-viewer" {
+			viewer = cr
+		}
+	}
+	if viewer == nil {
+		t.Fatal("clusterrole kube-pulse-viewer missing")
+	}
+	want := []rbacv1.PolicyRule{{APIGroups: []string{"kubepulse.io"}, Resources: []string{"pulses"}, Verbs: []string{"get"}}}
+	if len(viewer.Rules) != 1 || !slices.Equal(viewer.Rules[0].APIGroups, want[0].APIGroups) ||
+		!slices.Equal(viewer.Rules[0].Resources, want[0].Resources) || !slices.Equal(viewer.Rules[0].Verbs, want[0].Verbs) ||
+		len(viewer.Rules[0].ResourceNames) != 0 {
+		t.Errorf("viewer rules = %+v, want %+v", viewer.Rules, want)
+	}
+}
+
+func digMap(m map[string]any, path ...string) map[string]any {
+	for _, p := range path {
+		next, _ := m[p].(map[string]any)
+		if next == nil {
+			return nil
+		}
+		m = next
+	}
+	return m
+}
+
+// Verhalten: Beide CRDs liegen unter crds/, gehören zur Gruppe kubepulse.io,
+// sind namespaced; Einladungen haben eine Status-Subresource und prüfen den
+// Personennamen per Regex.
+func TestCRDsDeclareGroupScopeAndValidation(t *testing.T) {
+	const personRegex = `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`
+	for _, plural := range []string{"invitations", "revocations"} {
+		raw, err := os.ReadFile(filepath.Join(chartDir, "crds", plural+".kubepulse.io.yaml"))
+		if err != nil {
+			t.Errorf("%s: %v", plural, err)
+			continue
+		}
+		var crd map[string]any
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			t.Errorf("%s: %v", plural, err)
+			continue
+		}
+		spec := digMap(crd, "spec")
+		if spec["group"] != "kubepulse.io" || spec["scope"] != "Namespaced" || digMap(spec, "names")["plural"] != plural {
+			t.Errorf("%s: want group kubepulse.io, scope Namespaced, plural %s; got %v/%v", plural, plural, spec["group"], spec["scope"])
+		}
+		if plural != "invitations" {
+			continue
+		}
+		versions, _ := spec["versions"].([]any)
+		if len(versions) == 0 {
+			t.Fatal("invitations: no versions")
+		}
+		ver, _ := versions[0].(map[string]any)
+		if digMap(ver, "subresources")["status"] == nil {
+			t.Error("invitations: status subresource missing")
+		}
+		person := digMap(ver, "schema", "openAPIV3Schema", "properties", "spec", "properties", "person")
+		if person["pattern"] != personRegex {
+			t.Errorf("invitations: spec.person pattern = %v, want %s", person["pattern"], personRegex)
+		}
+	}
+}
