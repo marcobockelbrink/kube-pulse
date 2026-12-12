@@ -1128,7 +1128,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
         if (!active || mutableBusy.value != null) return@launch
         val targets = (ids ?: records.value.map { it.id }).filter { record(it) != null && states.value[it] !is ClusterState.Live }
-        targets.forEach { id -> watchers[id]?.watcher?.start() }
+        // Wie der Vordergrund: über startWatcher (eingeladen im Endzustand: frischer Watcher, ausstehendes erneut versucht).
+        targets.forEach { id -> record(id)?.let { startWatcher(it) } }
         if (targets.isEmpty()) return@launch
         withTimeoutOrNull(REFRESH_TIMEOUT) {
             states.first { s -> targets.all { s[it] is ClusterState.Live || record(it) == null } }
@@ -1381,8 +1382,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (!repo.isOpen) throw StoreUnavailable()
         val record = ClusterRecord(config, env.clock.instant(), r.chain.notAfter, signedInAs = null, push = null)
         val old = replaces?.let { record(it) }
-        // Ein beim Löschen übrig bleibender alter Schlüssel wird beim nächsten Start gefegt.
-        old?.let { o -> runCatching { io { env.inviteMarker.add(o.id) } } }
+        // Ein beim Löschen übrig bleibender alter Schlüssel wird beim nächsten Start gefegt (nur mit Vermerk).
+        val oldMarked = old?.let { o -> runCatching { io { env.inviteMarker.add(o.id) } }.isSuccess } ?: true
         var notificationTag: String? = null
         try {
             io {
@@ -1401,7 +1402,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             discardWatcher(old.id)
             fetchedPush.update { it - old.id }
             val gone = runCatching { io { identities.remove(old.id) } }.getOrDefault(false)
-            if (gone) runCatching { io { env.inviteMarker.remove(old.id.toString()) } }
+            if (gone) {
+                runCatching { io { env.inviteMarker.remove(old.id.toString()) } }
+            } else if (!oldMarked) {
+                // Weder gelöscht noch vermerkt: nicht still bleiben (wie beim Entfernen).
+                mutableProblem.value = Problem.STORE_WRITE
+            }
             notificationTag?.let { tag -> runCatching { io { env.push?.notifications?.cancel(tag) } } }
             launchPushSync()
         }

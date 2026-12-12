@@ -142,10 +142,13 @@ class MemoryInviteMarker : InviteMarker {
     private val list = mutableListOf<String>()
     var failAdd = false
 
+    /** Nur für diese IDs scheitert das Speichern. */
+    var failAddFor: Set<UUID> = emptySet()
+
     @Synchronized override fun entries(): List<String> = list.toList()
 
     @Synchronized override fun add(id: UUID) {
-        if (failAdd) throw IOException("marker not saved")
+        if (failAdd || id in failAddFor) throw IOException("marker not saved")
         if (id.toString() !in list) list += id.toString()
     }
 

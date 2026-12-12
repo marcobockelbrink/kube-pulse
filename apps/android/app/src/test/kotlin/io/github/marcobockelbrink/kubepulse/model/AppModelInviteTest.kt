@@ -953,4 +953,54 @@ class AppModelInviteTest {
         assertTrue(de.getString(R.string.note_invite_expired).contains("Schlüssel"))
         assertTrue(en.getString(R.string.note_invite_expired).contains("key"))
     }
+
+    // Fix-Runde 2
+
+    /** Wie der Vordergrund: Ziehen zum Aktualisieren versucht nach einem vorübergehenden Fehler das ausstehende Zertifikat erneut. */
+    @Test
+    fun pullToRefreshRetriesPendingCertificate() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = renewRig(env)
+        val oldLeaf = env.currentLeaf(id)
+        env.agent.newCertsStartUnavailable = true
+        env.days(11)
+        pulseAndWait(env, model)
+        val newLeaf = env.agent.lastIssued!!
+        env.agent.makeAvailable(newLeaf)
+        env.keys.inviteKeyErrorOnce = java.security.ProviderException("keystore busy")
+        env.agent.revoke(oldLeaf)
+        runCurrent()
+        assertEquals(ClusterState.NoConnection, model.state(id))
+
+        model.refresh(listOf(id)).join()
+        runCurrent()
+        assertEquals("ausstehendes versucht und übernommen", newLeaf, env.currentLeaf(id))
+        assertEquals(newLeaf, env.agent.watches.last())
+        assertTrue("${model.state(id)}", model.state(id) is ClusterState.Live)
+        model.onBackground()
+    }
+
+    /** Ersetzen: lässt sich der Vermerk für den alten Cluster nicht schreiben und scheitert das Löschen seiner Schlüssel, gibt es einen Hinweis. */
+    @Test
+    fun replacementReportsUnsweepableOldKeys() = runTest {
+        val env = TestEnv(this)
+        val model = env.model()
+        runCurrent()
+        val id = addInvited(env, model, name = "Eingeladen")
+        model.onForeground()
+        runCurrent()
+        env.agent.revoke(env.currentLeaf(id))
+        runCurrent()
+        env.caFetch = { _, _ -> linkCaDer() }
+        model.add(inviteLink(name = "Neu"))
+        val p = model.pending.value!!
+        model.acknowledgeReplacement(p.id)
+        model.setAddPush(false)
+        env.marker.failAddFor = setOf(id) // Vermerk für den alten Cluster lässt sich nicht schreiben
+        env.keys.failDeletesAfter = 0 // und das Löschen seiner Schlüssel scheitert
+        model.confirmAdd()!!.join()
+        assertEquals(AddProgress.Done, model.addProgress.value)
+        assertEquals("nicht still: Rest ließe sich nie mehr fegen", Problem.STORE_WRITE, model.problem.value)
+        model.onBackground()
+    }
 }

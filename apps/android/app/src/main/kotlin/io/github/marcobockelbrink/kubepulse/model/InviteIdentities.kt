@@ -78,6 +78,7 @@ class InviteIdentities(
         val alias = DeviceKeys.inviteAlias(config.id, 'a')
         val key = mutex.withLock {
             check(repo.chain(config.id) == null) { "cluster already has a device certificate" }
+            removed -= config.id // eine früher entfernte, nie gespeicherte ID
             // Rest eines abgebrochenen Versuchs (Schlüssel ohne Datensatz): ersetzen.
             keys.inviteAliases(config.id).forEach { keys.deleteInviteKey(it) }
             inUse += alias
@@ -144,6 +145,7 @@ class InviteIdentities(
         }
         if (!usable) {
             repo.dropPendingChain(id)
+            repairLocked(id) // verwaisten Schlüssel sofort löschen
             return@withLock null
         }
         PendingDevice(ClientIdentity(p.chainDer, keys.invitePrivateKey(alias!!)), p.notAfter, p.receivedAt ?: Instant.EPOCH)

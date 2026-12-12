@@ -296,4 +296,61 @@ class InviteIdentitiesTest {
         repeat(3) { reopened.identity(r.id) }
         assertEquals(afterRenew, r.env.keys.aliasListings)
     }
+
+    // Fix-Runde 2
+
+    /** Entfernen während des Aufrufs, Datensatz noch da: das Verlängern speichert nichts und lässt keinen Schlüssel. */
+    @Test
+    fun removeDuringRenewalCallStoresNothing() = runTest {
+        val r = rig()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        r.agent.renewGate = gate
+        val renewal = async { runCatching { r.ids.renew(r.id) } }
+        testScheduler.runCurrent()
+        assertFalse(r.ids.remove(r.id))
+        gate.complete(Unit)
+        assertTrue(renewal.await().isFailure)
+        assertNull("keine ausstehende Kette gespeichert", r.env.repo.pendingChain(r.id))
+        assertTrue("kein Schlüssel: ${r.env.keys.inviteAliases()}", r.env.keys.inviteAliases().isEmpty())
+    }
+
+    /** Schon entfernt (Löschen der Schlüssel scheiterte), Datensatz noch da: kein neuer Schlüssel, kein `RenewDevice`. */
+    @Test
+    fun renewAfterRemovalStartsNothing() = runTest {
+        val r = rig()
+        r.env.keys.failDelete = true
+        assertTrue(runCatching { r.ids.remove(r.id) }.isFailure)
+        r.env.keys.failDelete = false
+        val creates = r.env.keys.inviteCreates
+        assertTrue(runCatching { r.ids.renew(r.id) }.isFailure)
+        assertEquals("kein neuer Schlüssel", creates, r.env.keys.inviteCreates)
+        assertEquals("kein Aufruf", 0, r.agent.renewCount)
+        assertEquals(setOf(a(r.id)), r.env.keys.inviteAliases())
+    }
+
+    /** Eine ausstehende Kette, deren Schlüssel nicht passt, wird verworfen und der Schlüssel sofort gelöscht. */
+    @Test
+    fun mismatchedPendingKeyIsRemovedAtOnce() = runTest {
+        val r = rig()
+        r.ids.renew(r.id)
+        r.env.keys.createInviteKey(b(r.id)) // anderer Schlüssel unter dem Alias der ausstehenden Kette
+        assertNull(r.ids.pending(r.id))
+        assertNull(r.env.repo.pendingChain(r.id))
+        assertEquals("verwaister Schlüssel weg", setOf(a(r.id)), r.env.keys.inviteAliases())
+    }
+
+    /** Eine früher entfernte ID (nie gespeichert) blockiert ein späteres Einlösen unter derselben ID nicht. */
+    @Test
+    fun redeemClearsStaleRemoval() = runTest {
+        val env = TestEnv(this)
+        check(env.repo.open())
+        val agent = FakeInviteAgent { env.clock.instant() }
+        val ids = InviteIdentities(env.repo, env.keys, agent, env.clock)
+        val cfg = inviteConfig()
+        ids.remove(cfg.id)
+        val red = ids.redeem(cfg, "inv-1", ByteArray(32)) {}
+        env.repo.putCluster(ClusterRecord(cfg.copy(access = Access.Invite(red.person, red.deviceId)), env.clock.instant(), red.chain.notAfter, null, null), red.chain)
+        ids.renew(cfg.id)
+        assertNotNull(ids.pending(cfg.id))
+    }
 }
