@@ -45,6 +45,8 @@ type Agent struct {
 
 	dyn dynamic.Interface // test override for the invitation client (nil = from kubeconfig/in-cluster)
 
+	inviteWarnGrace, inviteWarnEvery time.Duration // unreadable-invitations warning; 0 = defaults
+
 	reporter    *push.Reporter // nil while push is off
 	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
 
@@ -189,7 +191,9 @@ func (a *Agent) Run(ctx context.Context) error {
 					return fmt.Errorf("invites: %w", err)
 				}
 			}
-			svc.EnableInvites(invite.NewStore(ctx, dyn, a.cfg.PodNamespace, time.Now))
+			store := invite.NewStore(ctx, dyn, a.cfg.PodNamespace, time.Now)
+			svc.EnableInvites(store)
+			go a.warnInvitesUnreadable(ctx, store)
 			a.logger.Info("invitations enabled", slog.String("namespace", a.cfg.PodNamespace))
 		}
 		go func() {
@@ -224,6 +228,40 @@ func (a *Agent) Run(ctx context.Context) error {
 	default:
 		a.logger.Info(a.tr.T("agent.shutdown"))
 		return nil
+	}
+}
+
+// Defaults for the unreadable-invitations warning.
+const (
+	inviteWarnGrace = 30 * time.Second
+	inviteWarnEvery = 5 * time.Minute
+)
+
+// warnInvitesUnreadable logs a warning when the invitation store is not
+// ready (never loaded, or disconnected too long): first after a grace
+// period, then at most once per interval while it stays so. It carries no
+// object data. It returns when ctx is done.
+func (a *Agent) warnInvitesUnreadable(ctx context.Context, st invite.Store) {
+	grace, every := a.inviteWarnGrace, a.inviteWarnEvery
+	if grace <= 0 {
+		grace = inviteWarnGrace
+	}
+	if every <= 0 {
+		every = inviteWarnEvery
+	}
+	t := time.NewTimer(grace)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if st.Ready(time.Now()) != nil {
+			a.logger.Warn("invitations unavailable: Invitation resources cannot be read (is the Invitation CRD installed and the agent's Role present?)",
+				slog.String("namespace", a.cfg.PodNamespace))
+		}
+		t.Reset(every)
 	}
 }
 

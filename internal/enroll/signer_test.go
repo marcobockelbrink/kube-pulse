@@ -8,9 +8,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -321,31 +324,71 @@ func TestSignInviteRejectsBadCSR(t *testing.T) {
 	}
 }
 
-// Verhalten: PermitsInvites lässt eine Enrollment-CA zu, die keine
-// URI-Constraints hat oder den Host "invite" erlaubt; eine CA, deren
-// URI-Constraints "invite" nicht erlauben, ergibt einen Fehler, der
-// Enrollment-CA und invite nennt.
+// Verhalten: PermitsInvites sagt genau das, was Go beim Prüfen eines echten
+// Einladungs-Zertifikats sagt: ok bei CA ohne URI-Constraints oder mit
+// erlaubtem "invite", Fehler (mit Enrollment-CA und "invite" im Text), wenn
+// "invite" nicht erlaubt oder ausgeschlossen ist – auch über "".
 func TestSignerPermitsInvites(t *testing.T) {
 	pki := authtest.NewPKI(t)
 	for name, tc := range map[string]struct {
-		permitted []string
-		ok        bool
+		permitted, excluded []string
+		ok                  bool
 	}{
-		"issuers and invite": {[]string{"kc", "invite"}, true},
-		"no URI constraints": {nil, true},
-		"issuers only":       {[]string{"kc", "zitadel"}, false},
-		"subdomain form":     {[]string{".invite"}, false},
-		"invite prefix":      {[]string{"invite2"}, false},
+		"permitted exact":        {[]string{"kc", "invite"}, nil, true},
+		"no URI constraints":     {nil, nil, true},
+		"not permitted":          {[]string{"kc", "zitadel"}, nil, false},
+		"subdomain form":         {[]string{".invite"}, nil, false},
+		"invite prefix":          {[]string{"invite2"}, nil, false},
+		"excluded invite":        {nil, []string{"invite"}, false},
+		"permitted and excluded": {[]string{"invite"}, []string{"invite"}, false},
+		"excluded empty":         {nil, []string{""}, false},
+		"permitted empty":        {[]string{""}, nil, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			cert, key := pki.NewIntermediateWithURIConstraints(t, tc.permitted)
-			err := NewSigner(cert, key, nil).PermitsInvites()
+			cert, key := pki.NewIntermediateWithURIExclusions(t, tc.permitted, tc.excluded)
+			s := NewSigner(cert, key, nil)
+			err := s.PermitsInvites()
 			if tc.ok && err != nil {
 				t.Fatalf("expected ok, got %v", err)
 			}
 			if !tc.ok && (err == nil || !strings.Contains(err.Error(), "enrollment CA") || !strings.Contains(err.Error(), `"invite"`)) {
 				t.Fatalf("expected an error naming the enrollment CA and \"invite\", got %v", err)
 			}
+			// by construction: same answer as verifying a real invite certificate
+			chain, _, serr := s.SignInvite(csrFor(t, p256(t), nil), "anna", testDeviceID)
+			if serr != nil {
+				t.Fatal(serr)
+			}
+			leaf, inter := parseChain(t, chain)
+			verr := verifyClientChain(t, pki, leaf, inter, time.Now())
+			if (verr == nil) != (err == nil) {
+				t.Fatalf("PermitsInvites=%v but verifying a real invite certificate gives %v", err, verr)
+			}
 		})
+	}
+}
+
+// Verhalten: Eine CA mit der URI-Constraint "." kann Go gar nicht lesen; der
+// Agent lädt sie nicht als Signer (startet also auch nicht mit Einladungen).
+func TestLoadSignerRejectsDotURIConstraint(t *testing.T) {
+	key := p256(t)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "dot CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
+		MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign, ExcludedURIDomains: []string{"."}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, _ := x509.MarshalECPrivateKey(key)
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSigner(certFile, keyFile); err == nil {
+		t.Fatal("a CA with URI constraint \".\" must not load")
 	}
 }

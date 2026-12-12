@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
@@ -112,7 +113,7 @@ func TestIssueEnrollmentCAPermitsInvites(t *testing.T) {
 
 	out, err := exec.Command("../../hack/issue-enrollment-ca.sh", filepath.Join(dir, "ca.crt"), filepath.Join(dir, "client-ca.key"),
 		filepath.Join(t.TempDir(), "x"), "kc", "invite").CombinedOutput()
-	if err == nil {
-		t.Fatalf("issuer name invite must be refused:\n%s", out)
+	if err == nil || !strings.Contains(string(out), "invite") || !strings.Contains(string(out), "reserviert") {
+		t.Fatalf("issuer name invite must be refused as reserved, got %v:\n%s", err, out)
 	}
 }

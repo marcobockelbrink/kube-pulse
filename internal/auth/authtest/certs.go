@@ -40,6 +40,11 @@ var permittedURIHosts = append(append([]string{}, PermittedIssuers...), InviteUR
 // clientAuth only, URI name constraints on the issuer names).
 func newIntermediate(t *testing.T, parent *ca, permitted []string) *ca {
 	t.Helper()
+	return newIntermediateEx(t, parent, permitted, nil)
+}
+
+func newIntermediateEx(t *testing.T, parent *ca, permitted, excluded []string) *ca {
+	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tmpl := &x509.Certificate{
 		SerialNumber:          nextSerial(),
@@ -52,12 +57,16 @@ func newIntermediate(t *testing.T, parent *ca, permitted []string) *ca {
 		KeyUsage:              x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		PermittedURIDomains:   permitted,
+		ExcludedURIDomains:    excluded,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent.cert, &key.PublicKey, parent.key)
 	if err != nil {
 		t.Fatalf("create intermediate: %v", err)
 	}
-	cert, _ := x509.ParseCertificate(der)
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse intermediate: %v", err)
+	}
 	return &ca{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 }
 
@@ -184,6 +193,14 @@ func (p *PKI) NewIntermediate(t *testing.T, notBefore, notAfter time.Time) (*x50
 func (p *PKI) NewIntermediateWithURIConstraints(t *testing.T, permitted []string) (*x509.Certificate, *ecdsa.PrivateKey) {
 	t.Helper()
 	c := newIntermediate(t, p.clientCA, permitted)
+	return c.cert, c.key
+}
+
+// NewIntermediateWithURIExclusions is NewIntermediateWithURIConstraints with
+// excluded URI hosts as well.
+func (p *PKI) NewIntermediateWithURIExclusions(t *testing.T, permitted, excluded []string) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	c := newIntermediateEx(t, p.clientCA, permitted, excluded)
 	return c.cert, c.key
 }
 

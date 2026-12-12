@@ -228,6 +228,35 @@ func TestRedeemExpired(t *testing.T) {
 	}
 }
 
+// Verhalten: Zu lange Gültigkeit, ungültiger Personenname und fehlende
+// Erstellungszeit lehnt der Agent selbst ab (nicht nur CRD/CLI): für das
+// Telefon invite_invalid, im Audit der genaue Grund; kein Status.
+func TestRedeemRejectsUnusableInvitations(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(*invite.Invitation)
+		reason string
+	}{
+		"too long validity": {func(i *invite.Invitation) { i.ExpiresAt = i.CreatedAt.Add(invite.MaxValidity + time.Minute) }, "validity exceeds maximum"},
+		"invalid person":    {func(i *invite.Invitation) { i.Person = "Anna/../root" }, "invalid person"},
+		"no creation time":  {func(i *invite.Invitation) { i.CreatedAt = time.Time{} }, "no creation time"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRedeem(t)
+			inv := f.inv()
+			tc.mutate(&inv)
+			f.store.invs[invID] = inv
+			resp, err := f.redeem(t)
+			requireInviteInvalid(t, resp, err)
+			if f.store.updates != 0 || len(f.z.got) != 0 {
+				t.Error("unusable invitation must not reach RBAC or the status write")
+			}
+			if logs := f.logs.String(); !strings.Contains(logs, `reason="invite: invitation not usable: `+tc.reason+`"`) {
+				t.Errorf("audit misses reason %q:\n%s", tc.reason, logs)
+			}
+		})
+	}
+}
+
 // Verhalten: Eine Einladung lässt sich genau einmal einlösen.
 func TestRedeemTwice(t *testing.T) {
 	f := newRedeem(t)
@@ -274,6 +303,10 @@ func TestRedeemStoreUnavailable(t *testing.T) {
 		}
 		if f.store.updates != 0 {
 			t.Error("no write while unavailable")
+		}
+		if logs := f.logs.String(); !strings.Contains(logs, `reason="invite: store unavailable"`) ||
+			strings.Contains(logs, "unavailable: invite: store unavailable") {
+			t.Errorf("audit reason must name the store outage exactly once:\n%s", logs)
 		}
 	})
 	t.Run("rbac", func(t *testing.T) {
@@ -500,7 +533,11 @@ func TestRedeemConcurrentOnlyOneWins(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Both services must have read the invitation before either writes, so
+	// that the loser deterministically takes the conflict path.
+	barrier := newBarrier(2)
 	var svcs []*Service
+	var logs []*syncBuf
 	for i := 0; i < 2; i++ {
 		st := invite.NewStore(ctx, client, "kube-pulse", time.Now)
 		deadline := time.Now().Add(5 * time.Second)
@@ -512,8 +549,9 @@ func TestRedeemConcurrentOnlyOneWins(t *testing.T) {
 		}
 		f := newSvc(t)
 		f.now = base.now
-		f.svc.EnableInvites(st)
+		f.svc.EnableInvites(&barrierStore{Store: st, b: barrier})
 		svcs = append(svcs, f.svc)
+		logs = append(logs, f.logs)
 	}
 
 	type result struct {
@@ -551,4 +589,41 @@ func TestRedeemConcurrentOnlyOneWins(t *testing.T) {
 	if wins != 1 || invalid != 1 {
 		t.Fatalf("want exactly one success and one invite_invalid, got %d / %d", wins, invalid)
 	}
+	if all := logs[0].String() + logs[1].String(); !strings.Contains(all, "conflict: redeemed concurrently") {
+		t.Fatalf("the loser must have hit the write conflict:\n%s", all)
+	}
+}
+
+// barrier releases all n waiters once n have arrived (or after a timeout, so
+// a broken test fails instead of hanging).
+type barrier struct {
+	wg   sync.WaitGroup
+	done chan struct{}
+}
+
+func newBarrier(n int) *barrier {
+	b := &barrier{done: make(chan struct{})}
+	b.wg.Add(n)
+	go func() { b.wg.Wait(); close(b.done) }()
+	return b
+}
+
+func (b *barrier) arrive() {
+	b.wg.Done()
+	select {
+	case <-b.done:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// barrierStore holds UpdateStatus until every replica has reached it (and so
+// has already read the invitation).
+type barrierStore struct {
+	invite.Store
+	b *barrier
+}
+
+func (s *barrierStore) UpdateStatus(ctx context.Context, inv invite.Invitation) (invite.Invitation, error) {
+	s.b.arrive()
+	return s.Store.UpdateStatus(ctx, inv)
 }

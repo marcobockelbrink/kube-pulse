@@ -206,3 +206,25 @@ func TestBindRejectsInviteCert(t *testing.T) {
 		})
 	}
 }
+
+// Verhalten: Ein kubepulse://-Zertifikat mit Port im Host wird abgelehnt
+// (auch nicht als Issuer "kc:443" gelesen), ebenso eines mit Nutzerangabe.
+func TestIdentityFromCertRejectsOIDCPortAndUserinfo(t *testing.T) {
+	pki := authtest.NewPKI(t)
+	for name, raw := range map[string]string{
+		"port":        "kubepulse://kc:443/anna",
+		"invite port": "kubepulse://invite:443/anna",
+		"empty port":  "kubepulse://kc:/anna",
+		"userinfo":    "kubepulse://x@kc/anna",
+	} {
+		t.Run(name, func(t *testing.T) {
+			u, err := url.Parse(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id, err := IdentityFromCert(pki.ClientCertWithURIs(t, u).Leaf); !errors.Is(err, ErrPermissionDenied) {
+				t.Fatalf("expected ErrPermissionDenied, got %+v %v", id, err)
+			}
+		})
+	}
+}

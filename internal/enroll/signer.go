@@ -10,12 +10,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/url"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/kubemobadmin/kube-pulse/internal/invite"
@@ -102,27 +102,59 @@ func (s *Signer) SignInvite(csrDER []byte, person, deviceID string) ([][]byte, t
 	return s.sign(csrDER, &url.URL{Scheme: "kubepulse-invite", Host: InviteURIHost, Path: "/" + person + "/" + deviceID})
 }
 
-// PermitsInvites returns an error if the URI name constraints of the
-// enrollment CA would reject invite certificates (host "invite"). A CA
-// without URI constraints passes. Matching follows RFC 5280 as Go applies it
-// to URIs: a permitted entry must equal the host (case-insensitive); entries
-// starting with "." only match subdomains.
+// PermitsInvites returns an error if the enrollment CA would not be allowed
+// to issue invite certificates. It answers by construction: it signs a
+// throwaway probe certificate kubepulse-invite://invite/probe/<random> with
+// the CA key and verifies it with the CA as the only root (clientAuth), so
+// the result is whatever Go's verifier says about the CA's name constraints
+// (permitted and excluded subtrees alike). The probe is never handed out.
 func (s *Signer) PermitsInvites() error {
-	for _, c := range s.ca.ExcludedURIDomains {
-		if c == "" || strings.EqualFold(c, InviteURIHost) {
-			return fmt.Errorf("enrollment CA excludes URI host %q; re-issue it with hack/issue-enrollment-ca.sh before enabling invitations", InviteURIHost)
-		}
+	fail := func(reason error) error {
+		return fmt.Errorf("enrollment CA does not permit URI host %q (%v); re-issue it with hack/issue-enrollment-ca.sh before enabling invitations",
+			InviteURIHost, reason)
 	}
-	if len(s.ca.PermittedURIDomains) == 0 {
-		return nil
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
 	}
-	for _, c := range s.ca.PermittedURIDomains {
-		if c == "" || strings.EqualFold(c, InviteURIHost) {
-			return nil
-		}
+	id, err := newProbeID()
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("enrollment CA does not permit URI host %q (name constraints %v); re-issue it with hack/issue-enrollment-ca.sh before enabling invitations",
-		InviteURIHost, s.ca.PermittedURIDomains)
+	// Valid within the CA's own validity so that expiry never decides.
+	at := s.ca.NotBefore.Add(s.ca.NotAfter.Sub(s.ca.NotBefore) / 2)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "kube-pulse invite probe"},
+		NotBefore:    s.ca.NotBefore,
+		NotAfter:     s.ca.NotAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:         []*url.URL{{Scheme: "kubepulse-invite", Host: InviteURIHost, Path: "/probe/" + id}},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, s.ca, &key.PublicKey, s.key)
+	if err != nil {
+		return fail(err)
+	}
+	probe, err := x509.ParseCertificate(der)
+	if err != nil {
+		return fail(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(s.ca)
+	if _, err := probe.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: at,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+func newProbeID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // sign issues a device certificate with uri as its only SAN.

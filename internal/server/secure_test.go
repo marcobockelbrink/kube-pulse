@@ -500,6 +500,26 @@ func TestInviteCertHandshake(t *testing.T) {
 	}
 }
 
+// Verhalten: Ein Einladungs-Zertifikat bekommt an der Puls-API
+// PermissionDenied, auch mit einem sonst gültigen, an den Geräteschlüssel
+// gebundenen OIDC-Token (Bind nimmt nur OIDC-Zertifikate), unär wie im Stream.
+func TestInviteCertWithOIDCTokenDenied(t *testing.T) {
+	e := newSecureEnv(t, envOpts{})
+	c := e.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", "0123456789abcdef0123456789abcdef")...)
+	tok := e.boundToken(t, "anna", c)
+	cl := e.client(t, &c)
+	if _, err := cl.GetPulse(withToken(tok), &kubepulsev1.GetPulseRequest{}); code(err) != codes.PermissionDenied {
+		t.Fatalf("GetPulse: expected PermissionDenied, got %v", err)
+	}
+	stream, err := cl.WatchPulse(withToken(tok), &kubepulsev1.WatchPulseRequest{})
+	if err == nil {
+		_, err = stream.Recv()
+	}
+	if code(err) != codes.PermissionDenied {
+		t.Fatalf("WatchPulse: expected PermissionDenied, got %v", err)
+	}
+}
+
 // Verhalten: Für die Puls-API selbst reicht ein Token mit altem auth_time
 // (z. B. per Refresh erneuert); die Frische gilt nur fürs Geräte-Anmelden.
 func TestPulseAcceptsOldAuthTime(t *testing.T) {

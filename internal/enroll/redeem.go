@@ -92,6 +92,9 @@ func (s *Service) redeem(ctx context.Context, req *kubepulsev1.RedeemInvitationR
 	}
 	now := s.now()
 	if err := s.invites.Ready(now); err != nil {
+		if errors.Is(err, invite.ErrUnavailable) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%w: %v", invite.ErrUnavailable, err)
 	}
 

@@ -77,10 +77,12 @@ func IdentityFromCert(cert *x509.Certificate) (CertIdentity, error) {
 			return CertIdentity{}, ErrPermissionDenied // more than one identity
 		}
 		sub := strings.TrimPrefix(u.Path, "/") // url.URL.Path is already unescaped
-		if u.Host == "" || sub == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		// A port (even an empty one, "kc:") is never part of an issuer name.
+		if u.Host == "" || u.Port() != "" || strings.Contains(u.Host, ":") || sub == "" || u.User != nil ||
+			u.RawQuery != "" || u.Fragment != "" {
 			return CertIdentity{}, ErrPermissionDenied
 		}
-		if strings.EqualFold(u.Host, inviteHost) {
+		if strings.EqualFold(u.Hostname(), inviteHost) {
 			return CertIdentity{}, fmt.Errorf("%w: issuer name %q is reserved", ErrPermissionDenied, inviteHost)
 		}
 		found = &CertIdentity{Kind: KindOIDC, Issuer: u.Host, Subject: sub, Serial: cert.SerialNumber.Text(16)}
