@@ -12,8 +12,11 @@ import io.github.marcobockelbrink.kubepulse.model.Problem
 import java.time.Duration
 import java.time.Instant
 
-/** Aufbereiteter Zustand eines Clusters für Übersicht und Detail (wie iOS `ClusterSummary`). */
-class ClusterSummary(val state: ClusterState, now: Instant) {
+/**
+ * Aufbereiteter Zustand eines Clusters für Übersicht und Detail (wie iOS `ClusterSummary`). [invite]: eingeladenes
+ * Gerät (ein abgelaufenes Zertifikat heißt dann „neue Einladung nötig“ statt „Gerät neu anmelden“).
+ */
+class ClusterSummary(val state: ClusterState, now: Instant, val invite: Boolean = false) {
     val light: Light = light(state, now)
     val pulse: PulseSnapshot? = (state as? ClusterState.Live)?.pulse
     val receivedAt: Instant? = (state as? ClusterState.Live)?.receivedAt
@@ -28,10 +31,11 @@ class ClusterSummary(val state: ClusterState, now: Instant) {
     fun reason(res: Resources): String = when (state) {
         ClusterState.NoConnection -> res.getString(R.string.state_no_connection)
         ClusterState.LoginRequired -> res.getString(R.string.state_login_required)
-        ClusterState.DeviceExpired -> res.getString(R.string.state_device_expired)
+        ClusterState.DeviceExpired -> res.getString(if (invite) R.string.state_invite_expired else R.string.state_device_expired)
         ClusterState.NotAuthorized -> res.getString(R.string.state_not_authorized)
         is ClusterState.UpdateRequired -> res.getString(R.string.state_update_required)
         ClusterState.AgentTooOld -> res.getString(R.string.state_agent_too_old)
+        ClusterState.AccessRevoked -> res.getString(R.string.state_access_revoked)
         is ClusterState.Live -> {
             val p = state.pulse
             if (isStale) {
@@ -58,12 +62,20 @@ class ClusterSummary(val state: ClusterState, now: Instant) {
         ClusterState.NotAuthorized -> res.getString(R.string.note_not_authorized)
         is ClusterState.UpdateRequired -> res.getString(R.string.note_update_required)
         ClusterState.AgentTooOld -> res.getString(R.string.note_agent_too_old)
-        ClusterState.LoginRequired, ClusterState.DeviceExpired -> null
+        ClusterState.AccessRevoked -> res.getString(R.string.note_access_revoked)
+        ClusterState.DeviceExpired -> if (invite) res.getString(R.string.note_invite_expired) else null
+        ClusterState.LoginRequired -> null
         is ClusterState.Live -> if (isStale) res.getString(R.string.note_stale) else null
     }
 }
 
-fun ClusterRow.summary(now: Instant) = ClusterSummary(state, now)
+fun ClusterRow.summary(now: Instant) = ClusterSummary(state, now, record.config.isInvite)
+
+/** Zugang eines Clusters für Listen und Einstellungen: Host des Anmeldedienstes bzw. „Per Einladung als …“. */
+fun accessText(res: Resources, row: ClusterRow): String = when (val a = row.record.config.access) {
+    is io.github.marcobockelbrink.kubepulse.core.Access.Oidc -> a.issuer.host ?: a.issuer.toString()
+    is io.github.marcobockelbrink.kubepulse.core.Access.Invite -> res.getString(R.string.cluster_via_invite, a.person)
+}
 
 fun lightName(res: Resources, light: Light): String = res.getString(
     when (light) {
@@ -122,6 +134,12 @@ fun problemText(res: Resources, p: Problem): String = res.getString(
         Problem.PUSH_TOO_MANY_DEVICES -> R.string.problem_push_too_many_devices
         Problem.CA_MISMATCH -> R.string.problem_ca_mismatch
         Problem.CA_NOT_SENT -> R.string.problem_ca_not_sent
+        Problem.INVITE_INVALID -> R.string.problem_invite_invalid
+        Problem.INVITE_USED -> R.string.problem_invite_used
+        Problem.INVITE_NO_ACCESS -> R.string.problem_invite_no_access
+        Problem.INVITE_UNREACHABLE -> R.string.problem_invite_unreachable
+        Problem.INVITE_AGENT_TOO_OLD -> R.string.problem_invite_agent_too_old
+        Problem.INVITE_RATE_LIMITED -> R.string.problem_invite_rate_limited
         Problem.UNKNOWN -> R.string.problem_unknown
     },
 )

@@ -40,6 +40,16 @@ import java.util.UUID
 import kotlin.coroutines.resume
 
 /**
+ * Einrichtungs-Link aus den Startdaten, oder `null`. Ein Start aus der Liste der letzten Apps
+ * (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`) bringt den alten Intent wieder mit, bei einer Einladung samt Einmal-Code:
+ * der zählt nie (für alle Link-Versionen).
+ */
+internal fun setupLinkToHandle(data: String?, flags: Int): String? {
+    if (flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    return data?.takeIf { it.startsWith("kubepulse:", ignoreCase = true) }
+}
+
+/**
  * Einzige sichtbare Activity: Oberfläche, Einrichtungs-Links (`kubepulse://add?…`), QR-Scanner (Google Code
  * Scanner, ohne Kamera-Berechtigung) und die Abfrage der App-Sperre (BiometricPrompt mit Displaysperre).
  */
@@ -123,11 +133,15 @@ class MainActivity : FragmentActivity() {
         openCluster = runCatching { UUID.fromString(raw) }.getOrNull()
     }
 
-    /** Nur Einrichtungs-Links; den OIDC-Rücksprung nimmt die RedirectActivity an. */
+    /**
+     * Nur Einrichtungs-Links; den OIDC-Rücksprung nimmt die RedirectActivity an. Danach verliert der gehaltene Intent
+     * die Daten, damit ein Neuaufbau der Activity den Link (bei Einladungen mit Einmal-Code) nicht erneut liefert.
+     */
     private fun handleLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (!data.scheme.equals("kubepulse", ignoreCase = true)) return
-        val link = data.toString()
+        if (intent == null) return
+        val link = setupLinkToHandle(intent.data?.toString(), intent.flags)
+        if (intent.data != null) setIntent(Intent(intent).setData(null))
+        link ?: return
         lifecycleScope.launch { graph.model.filterNotNull().first().add(link) }
     }
 

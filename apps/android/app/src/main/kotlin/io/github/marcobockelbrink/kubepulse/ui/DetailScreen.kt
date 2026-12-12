@@ -77,6 +77,9 @@ fun ClusterDetail(
     onRemove: () -> Unit,
     refreshing: Boolean = false,
     onRefresh: () -> Unit = {},
+    /** Eingeladener Cluster mit entzogenem oder abgelaufenem Zugang: nur eine neue Einladung hilft. */
+    needsNewInvitation: Boolean = false,
+    onScanNewInvitation: () -> Unit = {},
 ) {
     val res = LocalResources.current
     val s = row.summary(now)
@@ -92,11 +95,16 @@ fun ClusterDetail(
         ) {
             BackButton(onBack)
             Header(res, row, s)
-            if (!isDemo && (row.record.needsRenewal(now) || s.state == ClusterState.LoginRequired || s.state == ClusterState.DeviceExpired)) {
+            val invite = row.record.config.isInvite
+            // Eingeladen: nie anmelden (verlängert selbst); entzogen oder abgelaufen → neue Einladung scannen.
+            if (!isDemo && !invite && (row.record.needsRenewal(now) || s.state == ClusterState.LoginRequired || s.state == ClusterState.DeviceExpired)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     RenewalBanner()
                     PrimaryButton(stringResource(R.string.detail_renew), onRenew, enabled = !busy)
                 }
+            }
+            if (!isDemo && invite && needsNewInvitation) {
+                PrimaryButton(stringResource(R.string.detail_scan_new_invitation), onScanNewInvitation, enabled = !busy)
             }
             s.note(res)?.let { note ->
                 KpCard {
@@ -322,8 +330,14 @@ private fun MoreRow(text: String) {
 @Composable
 private fun Info(res: Resources, row: ClusterRow, s: ClusterSummary, now: Instant) {
     val record = row.record
-    val host = record.config.issuer.host ?: record.config.issuer.toString()
-    val signedIn = record.signedInAs?.let { "$it · $host" } ?: host
+    val invite = record.config.invite
+    val accessLabel = if (invite != null) R.string.detail_access else R.string.detail_signed_in_as
+    val signedIn = if (invite != null) {
+        res.getString(R.string.cluster_via_invite, invite.person)
+    } else {
+        val host = record.config.oidc?.let { it.issuer.host ?: it.issuer.toString() } ?: ""
+        record.signedInAs?.let { "$it · $host" } ?: host
+    }
     val valid = if (!record.deviceNotAfter.isAfter(now)) {
         res.getString(R.string.detail_device_expired)
     } else {
@@ -335,7 +349,7 @@ private fun Info(res: Resources, row: ClusterRow, s: ClusterSummary, now: Instan
     KpCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             InfoRow(stringResource(R.string.detail_last_pulse), s.receivedAt?.let { age(res, it, now) } ?: stringResource(R.string.detail_no_pulse))
-            InfoRow(stringResource(R.string.detail_signed_in_as), signedIn)
+            InfoRow(stringResource(accessLabel), signedIn)
             InfoRow(stringResource(R.string.detail_device_valid), valid)
         }
     }

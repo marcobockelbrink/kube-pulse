@@ -41,11 +41,9 @@ class SetupLinkTest {
                 fail("valid case '$name' rejected: ${e.message}")
                 return
             }
-            val cfg = parsed.config
-            assertEquals("$name: id", id, cfg.id)
-            assertEquals("$name: name", expect.str("name"), cfg.name)
-            assertEquals("$name: addr", expect.str("addr"), cfg.addr)
-            assertEquals("$name: enroll", expect.str("enroll"), cfg.enrollAddr)
+            assertEquals("$name: name", expect.str("name"), parsed.name)
+            assertEquals("$name: addr", expect.str("addr"), parsed.addr)
+            assertEquals("$name: enroll", expect.str("enroll"), parsed.enrollAddr)
             val version = expect.str("version").toInt()
             if (version == 3) {
                 val inv = parsed.invite
@@ -53,22 +51,54 @@ class SetupLinkTest {
                 assertEquals("$name: person", expect.str("person"), inv!!.person)
                 assertEquals("$name: invite id", expect.str("inviteId"), inv.id)
                 assertEquals("$name: invite code", expect.str("inviteCode"), hex(inv.code))
+                // Kein Aussteller, kein Client, auch kein Platzhalter: nie über OIDC.
+                assertNull("$name: no OIDC config", parsed.config)
             } else {
                 assertNull("$name: no invite", parsed.invite)
-                assertEquals("$name: issuer", expect.str("issuer"), cfg.issuer.toString())
-                assertEquals("$name: client", expect.str("client"), cfg.clientId)
+                val cfg = parsed.config
+                assertNotNull("$name: config", cfg)
+                assertEquals("$name: id", id, cfg!!.id)
+                assertEquals("$name: config name", expect.str("name"), cfg.name)
+                assertEquals("$name: config addr", expect.str("addr"), cfg.addr)
+                assertEquals("$name: config enroll", expect.str("enroll"), cfg.enrollAddr)
+                assertEquals("$name: issuer", expect.str("issuer"), cfg.oidc!!.issuer.toString())
+                assertEquals("$name: client", expect.str("client"), cfg.oidc!!.clientId)
+                // v1 bringt die CA mit, v2 nur ihren Fingerabdruck (CA wird erst beim Einrichten geholt).
+                assertEquals("$name: CA embedded", version == 1, cfg.serverCaDer.isNotEmpty())
+                if (version == 1) {
+                    assertEquals("$name: v1 fingerprint", hex(MessageDigest.getInstance("SHA-256").digest(cfg.serverCaDer)), hex(parsed.caSha256))
+                }
             }
             assertEquals(
                 "$name: caSHA256",
                 expect.str("caSHA256"),
                 hex(parsed.caSha256),
             )
-            // v1 bringt die CA mit, v2 nur ihren Fingerabdruck (CA wird erst beim Einrichten geholt).
-            assertEquals("$name: CA embedded", version == 1, cfg.serverCaDer.isNotEmpty())
-            if (version == 1) {
-                assertEquals("$name: v1 fingerprint", hex(MessageDigest.getInstance("SHA-256").digest(cfg.serverCaDer)), hex(parsed.caSha256))
-            }
         }
+    }
+
+    /** v3 trägt keinen Aussteller (auch keinen Platzhalter) und keine Client-ID; die Beschreibung nennt den Code nicht. */
+    @Test
+    fun v3LinkHasNoOidcConfig() {
+        val c = cases("valid").map { it.jsonObject }.single { it.str("name") == "v3 basic" }
+        val parsed = SetupLink.parse(c.str("link"))
+        assertNull("keine Konfiguration", parsed.config)
+        assertNotNull(parsed.invite)
+        val text = parsed.toString()
+        assertTrue(text, !text.contains("invitation.invalid"))
+        assertTrue(text, !text.contains(hex(parsed.invite!!.code)))
+        assertTrue(text, !text.contains(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(parsed.invite!!.code)))
+    }
+
+    /** Ein eingeladener Cluster hat weder Aussteller noch Client-ID: der Zugriff darauf scheitert laut. */
+    @Test
+    fun inviteConfigHasNoIssuer() {
+        val cfg = ClusterConfig(UUID.randomUUID(), "n", "a.example:1", "a.example:2", Access.Invite("anna", "0123456789abcdef0123456789abcdef"), ByteArray(0))
+        assertNull(cfg.oidc)
+        assertTrue(cfg.isInvite)
+        assertTrue(runCatching { cfg.issuer }.exceptionOrNull() is IllegalStateException)
+        assertTrue(runCatching { cfg.clientId }.exceptionOrNull() is IllegalStateException)
+        assertTrue("Geräte-Kennung nicht im Text", !cfg.toString().contains("0123456789abcdef"))
     }
 
     /** Der Einladungs-Code darf in keiner Zeichenkettenform auftauchen (Logs, Debug-Ausgaben). */

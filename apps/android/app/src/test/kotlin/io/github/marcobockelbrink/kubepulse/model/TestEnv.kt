@@ -18,6 +18,7 @@ import io.github.marcobockelbrink.kubepulse.push.PushServices
 import io.github.marcobockelbrink.kubepulse.push.RelayApi
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.security.DeviceKeyMissing
+import io.github.marcobockelbrink.kubepulse.security.InviteKeys
 import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
@@ -105,8 +106,12 @@ class SoftSealer : Sealer {
     var seals = 0
     var opens = 0
 
+    /** Schreiben scheitert (z. B. Speicher voll); die Datei bleibt, wie sie war. */
+    var failSeal = false
+
     override fun seal(plain: ByteArray): ByteArray {
         ThreadMarks.record("store write")
+        if (failSeal) throw java.io.IOException("disk full")
         seals++
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv)) }
@@ -122,11 +127,70 @@ class SoftSealer : Sealer {
     }
 }
 
-/** Geräteschlüssel in Software; zählt jeden Zugriff. [existingError] simuliert einen kaputten Keystore. */
-class FakeKeys : IssuerKeys {
+/**
+ * Geräteschlüssel in Software; zählt jeden Zugriff. [existingError] simuliert einen kaputten Keystore. Einladungen:
+ * Schlüssel je Alias; [failCreate] lässt das Anlegen scheitern, [failDelete] das Löschen (z. B. Absturz davor),
+ * [failDeletesAfter] erst nach so vielen gelungenen Löschungen.
+ */
+class FakeKeys : IssuerKeys, InviteKeys {
     private val keys = HashMap<String, KeyPair>()
+    private val invite = LinkedHashMap<String, KeyPair>()
     var calls = 0
     var existingError: Exception? = null
+    var failCreate = false
+    var failDelete = false
+    var failDeletesAfter: Int? = null
+    var inviteCreates = 0
+
+    /** Aufzählungen der Einladungs-Aliasse (Kosten der Reparatur). */
+    var aliasListings = 0
+
+    /** Ein vorübergehender Keystore-Fehler beim nächsten Lesen eines Einladungsschlüssels (kein verlorener Schlüssel). */
+    var inviteKeyErrorOnce: Exception? = null
+
+    /** Alle Einladungs-Aliasse (für Prüfungen). */
+    fun inviteAliases(): Set<String> = invite.keys.toSet()
+
+    fun invitePublic(alias: String): java.security.PublicKey? = invite[alias]?.public
+
+    override fun createInviteKey(alias: String): DeviceKeyMaterial {
+        ThreadMarks.record("keystore createInviteKey")
+        calls++
+        if (failCreate) throw java.security.ProviderException("keystore busy")
+        inviteCreates++
+        return material(newKeyPair().also { invite[alias] = it })
+    }
+
+    override fun inviteKey(alias: String): DeviceKeyMaterial {
+        ThreadMarks.record("keystore inviteKey")
+        calls++
+        inviteKeyErrorOnce?.let { inviteKeyErrorOnce = null; throw it }
+        return material(invite[alias] ?: throw DeviceKeyMissing())
+    }
+
+    override fun invitePrivateKey(alias: String): PrivateKey {
+        ThreadMarks.record("keystore invitePrivateKey")
+        calls++
+        return invite[alias]?.private ?: throw DeviceKeyMissing()
+    }
+
+    override fun inviteAliases(clusterId: UUID): List<String> {
+        ThreadMarks.record("keystore inviteAliases")
+        calls++
+        aliasListings++
+        return invite.keys.filter { it.startsWith("kp.invite.$clusterId.") }
+    }
+
+    override fun deleteInviteKey(alias: String) {
+        ThreadMarks.record("keystore deleteInviteKey")
+        calls++
+        if (failDelete) throw java.security.KeyStoreException("delete failed")
+        failDeletesAfter?.let { n ->
+            if (n <= 0) throw java.security.KeyStoreException("delete failed")
+            failDeletesAfter = n - 1
+        }
+        invite.remove(alias)
+    }
 
     private fun material(kp: KeyPair) = DeviceKeyMaterial(kp.public as ECPublicKey) { data ->
         ThreadMarks.record("sign")
@@ -326,6 +390,9 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     /** Wie oft das FCM-Token geholt wurde (Kontakt zu Google) bzw. `GetPushConfig` gefragt wurde. */
     var fcmCalls = 0
     var pushConfigCalls = 0
+
+    /** Access-Token je `GetPushConfig` (eingeladen: `null`). */
+    val pushTokens = mutableListOf<String?>()
     var logins = 0
     /** Abruf der Server-CA (v2-Links); Standard: Agent nicht erreichbar. */
     var caFetch: suspend (String, ByteArray) -> ByteArray = { _, _ -> throw ServerCaFetchException.Unreachable(null) }
@@ -336,11 +403,14 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     val enrolledIdTokens = mutableListOf<String?>()
     var sourceOpens = 0
 
+    /** Sprung der Wanduhr ohne virtuelle Zeit (Tage vorspulen, ohne dass Watcher-Fristen ablaufen). */
+    var clockOffset: Duration = Duration.ZERO
+
     val clock: Clock = object : Clock() {
         private val start = Instant.ofEpochSecond(1_800_000_000)
         override fun getZone() = ZoneOffset.UTC
         override fun withZone(zone: java.time.ZoneId?) = this
-        override fun instant(): Instant = start.plusMillis(test.testScheduler.currentTime)
+        override fun instant(): Instant = start.plusMillis(test.testScheduler.currentTime).plus(clockOffset)
     }
 
     val oidc = OidcClient(
@@ -357,14 +427,18 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
         clock,
     )
 
+    /** Agent für eingeladene Geräte (Einlösen, Verlängern, Puls je Zertifikat). */
+    val agent = FakeInviteAgent { clock.instant() }
+    val marker = MemoryInviteMarker()
+
     val env = AppEnvironment(
         repository = repo,
         keys = keys,
         oidc = oidc,
         login = { config, key -> logins++; login(config, key) },
         enroller = { config, _, idToken, key -> enrolls++; enrolledIdTokens += idToken; enroll(config, key) },
-        pulseSources = { _: ClusterConfig, _: ClientIdentity ->
-            object : PulseSource {
+        pulseSources = { config: ClusterConfig, identity: ClientIdentity ->
+            if (config.isInvite) agent.source(identity) else object : PulseSource {
                 override suspend fun open(token: String): Flow<PulseSnapshot> {
                     sourceOpens++
                     return flow { awaitCancellation() }
@@ -379,10 +453,13 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
             enabled = true,
             relay = relay,
             fcm = { fcmCalls++; fcmToken },
-            configs = { config, _, _ -> pushConfigCalls++; pushAvailability(config) },
+            configs = { config, _, token -> pushConfigCalls++; pushTokens += token; pushAvailability(config) },
             notifications = notifications,
         ),
         serverCaFetcher = { addr, sha -> caFetches += addr; caFetch(addr, sha) },
+        inviteKeys = keys,
+        invitations = agent,
+        inviteMarker = marker,
     )
 
     fun model() = AppModel(env, main?.let { test.backgroundScope + it } ?: test.backgroundScope)
@@ -424,4 +501,16 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
         keys.calls = 0
         return record
     }
+}
+
+/** Einladungs-Link v3 wie `kubepulse invite` (kanonisch), Fingerabdruck der Server-CA [ca]. */
+fun inviteLink(name: String = "Prod Cluster", person: String = "anna", host: String = "kp.example.com", ca: ByteArray = linkCaDer()): String {
+    fun esc(s: String) = s.toByteArray().joinToString("") { b ->
+        val c = b.toInt() and 0xFF
+        if (c in 0x41..0x5A || c in 0x61..0x7A || c in 0x30..0x39 || c == '-'.code || c == '_'.code || c == '.'.code || c == '~'.code) c.toChar().toString() else "%%%02X".format(c)
+    }
+    val b64 = java.util.Base64.getUrlEncoder().withoutPadding()
+    val caf = b64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(ca))
+    return "kubepulse://add?v=3&name=${esc(name)}&as=$person&addr=${esc("$host:9090")}&enroll=${esc("$host:9443")}" +
+        "&caf=$caf&inv=inv-7k2m9x.${b64.encodeToString(ByteArray(32) { 0x11 })}"
 }

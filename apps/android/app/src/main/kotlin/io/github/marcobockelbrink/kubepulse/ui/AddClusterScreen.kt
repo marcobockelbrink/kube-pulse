@@ -33,7 +33,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,7 +73,12 @@ fun AddClusterScreen(model: AppModel, onClose: () -> Unit, onScanQr: (() -> Unit
     val unbound by model.unboundPrompt.collectAsStateWithLifecycle()
     val addPush by model.addPush.collectAsStateWithLifecycle()
     val isDemo by model.isDemo.collectAsStateWithLifecycle()
+    val acknowledged by model.replacementAcknowledged.collectAsStateWithLifecycle()
+    val notice by model.addNotice.collectAsStateWithLifecycle()
     val k = Kp.colors
+    // Bleibt nach dem Einlösen stehen (die Bestätigung ist dann schon weg), damit die Fortschrittskarte passt.
+    var inviteFlow by remember { mutableStateOf(false) }
+    LaunchedEffect(pending) { pending?.let { inviteFlow = it.invite != null } }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -95,7 +102,17 @@ fun AddClusterScreen(model: AppModel, onClose: () -> Unit, onScanQr: (() -> Unit
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 val p = pending
-                if (p != null) {
+                if (p != null && p.invite != null) {
+                    Hosts(p)
+                    p.warnings.forEach { Warning(it) }
+                    Replacement(p, acknowledged == p.id, enabled = busy == null) { model.acknowledgeReplacement(p.id, it) }
+                    InviteValues(p)
+                    InviteSteps(redeeming = busy != null)
+                    if (model.pushInBuild && !isDemo) {
+                        PushChoice(on = addPush, enabled = busy == null) { model.setAddPush(it) }
+                    }
+                    NoticeBox(stringResource(R.string.add_secure_key), k.infoBackground, k.infoText, icon = Icons.Filled.Lock)
+                } else if (p != null) {
                     Hosts(p)
                     p.warnings.forEach { Warning(it) }
                     Values(p)
@@ -108,7 +125,20 @@ fun AddClusterScreen(model: AppModel, onClose: () -> Unit, onScanQr: (() -> Unit
                     HowTo(model, onScanQr, scanFailed)
                 }
             }
-            pending?.let { p ->
+            pending?.takeIf { it.invite != null }?.let { p ->
+                PrimaryButton(
+                    text = stringResource(if (busy != null) R.string.progress_redeeming else R.string.add_invite_continue),
+                    onClick = { model.confirmAdd() },
+                    enabled = busy == null && (p.replaces == null || acknowledged == p.id),
+                    leading = if (busy != null) {
+                        { CircularProgressIndicator(Modifier.size(18.dp), color = k.primaryButtonText, strokeWidth = 2.dp) }
+                    } else {
+                        null
+                    },
+                )
+                Text(stringResource(R.string.add_invite_continue_hint), style = MaterialTheme.typography.bodySmall, color = k.secondary)
+            }
+            pending?.takeIf { it.invite == null }?.let { p ->
                 PrimaryButton(
                     text = stringResource(
                         when (busy) {
@@ -129,8 +159,10 @@ fun AddClusterScreen(model: AppModel, onClose: () -> Unit, onScanQr: (() -> Unit
         }
         progress?.let { pr ->
             SignInProgressOverlay(
-                title = stringResource(R.string.progress_add_title),
+                title = stringResource(if (inviteFlow) R.string.progress_invite_title else R.string.progress_add_title),
                 progress = pr,
+                invite = inviteFlow,
+                notice = notice?.let { stringResource(R.string.invite_person_differs, it) },
                 retry = { model.retryAdd() },
                 cancel = {
                     model.cancelAdd()
@@ -140,7 +172,8 @@ fun AddClusterScreen(model: AppModel, onClose: () -> Unit, onScanQr: (() -> Unit
             // „Fertig“ kurz stehen lassen, dann schließen.
             LaunchedEffect(pr) {
                 if (pr == AddProgress.Done) {
-                    delay(1200)
+                    // Mit Hinweis (andere Person als im Link) länger stehen lassen.
+                    delay(if (model.addNotice.value != null) 4000 else 1200)
                     model.clearAddProgress()
                     onClose()
                 }
@@ -175,7 +208,11 @@ private fun Hosts(p: PendingCluster) {
     ) {
         HostLine(stringResource(R.string.add_connects_to), p.agentHost)
         HostLine(stringResource(R.string.add_registers_at), p.enrollHost)
-        HostLine(stringResource(R.string.add_signs_in_at), p.issuerHost)
+        if (p.invite != null) {
+            HostLine(stringResource(R.string.add_invite_person), stringResource(R.string.invite_access_as, p.invitePerson ?: ""))
+        } else {
+            HostLine(stringResource(R.string.add_signs_in_at), p.issuerHost)
+        }
         (p.conflict as? PendingCluster.Conflict.ClientIdMismatch)?.let {
             NoticeBox(stringResource(R.string.add_conflict_client, it.issuerHost), Color(0xFFB91C1C), Color.White, icon = Icons.Filled.Close)
         }
@@ -217,6 +254,51 @@ private fun Values(p: PendingCluster) {
                 Field(stringResource(R.string.add_client_id), p.config.clientId, last = true)
             }
         }
+    }
+}
+
+/** Werte einer Einladung: kein Anmeldedienst, keine Client-ID; Person nur zur Anzeige. */
+@Composable
+private fun InviteValues(p: PendingCluster) {
+    val k = Kp.colors
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = k.warningText, modifier = Modifier.size(16.dp))
+            Text(stringResource(R.string.add_check_values), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = k.warningText)
+        }
+        SelectionContainer {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(k.card).padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Field(stringResource(R.string.add_name), p.config.name)
+                Field(stringResource(R.string.add_invite_person), p.invitePerson ?: "")
+                Field(stringResource(R.string.add_fingerprint), p.fingerprint, mono = true)
+                Field(stringResource(R.string.add_agent_address), p.config.addr)
+                Field(stringResource(R.string.add_enroll_address), p.config.enrollAddr, last = true)
+            }
+        }
+    }
+}
+
+/** Ersetzen eines entzogenen bzw. abgelaufenen eingeladenen Clusters: Hinweis, ggf. CA-Warnung, ausdrückliche Zustimmung. */
+@Composable
+private fun Replacement(p: PendingCluster, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val name = p.replacesName ?: return
+    val k = Kp.colors
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        NoticeBox(stringResource(R.string.invite_replaces, name), k.warningBackground, k.warningText, icon = Icons.Filled.Warning)
+        if (p.caChanged) {
+            NoticeBox(stringResource(R.string.invite_replace_ca_changed), Color(0xFFB91C1C), Color.White, icon = Icons.Filled.Warning)
+        }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(k.card)) {
+            SwitchRow(stringResource(R.string.invite_replace_confirm, name), on, enabled, onChange)
+        }
+    }
+}
+
+@Composable
+private fun InviteSteps(redeeming: Boolean) {
+    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Step(1, stringResource(R.string.add_invite_step1_title), stringResource(R.string.add_invite_step1_detail), active = !redeeming)
+        Step(2, stringResource(R.string.add_invite_step2_title), stringResource(R.string.add_invite_step2_detail), active = redeeming)
     }
 }
 
@@ -327,7 +409,14 @@ private fun HowToLine(icon: Int, text: String) {
  * Schrittwechsel an (Live-Region).
  */
 @Composable
-fun SignInProgressOverlay(title: String, progress: AddProgress, retry: () -> Unit, cancel: () -> Unit) {
+fun SignInProgressOverlay(
+    title: String,
+    progress: AddProgress,
+    retry: () -> Unit,
+    cancel: () -> Unit,
+    invite: Boolean = false,
+    notice: String? = null,
+) {
     val k = Kp.colors
     val res = LocalResources.current
     Box(
@@ -360,6 +449,20 @@ fun SignInProgressOverlay(title: String, progress: AddProgress, retry: () -> Uni
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     PrimaryButton(stringResource(R.string.progress_retry), retry, Modifier.weight(1f))
                     SecondaryButton(stringResource(R.string.progress_cancel), cancel, Modifier.weight(1f))
+                }
+            } else if (invite) {
+                // Einladung: Server prüfen → Einladung einlösen → Fertig (kein Anmelden).
+                val check = if (progress == AddProgress.CheckingServer) StepState.ACTIVE else StepState.DONE
+                val redeem = when (progress) {
+                    AddProgress.CheckingServer -> StepState.PENDING
+                    AddProgress.Done -> StepState.DONE
+                    else -> StepState.ACTIVE
+                }
+                ProgressRow(check, R.string.progress_checking_server, R.string.progress_server_checked, R.string.progress_checking_server)
+                ProgressRow(redeem, R.string.progress_redeeming, R.string.progress_redeemed, R.string.progress_redeem)
+                ProgressRow(if (progress == AddProgress.Done) StepState.DONE else StepState.PENDING, R.string.progress_done, R.string.progress_done, R.string.progress_done)
+                if (progress == AddProgress.Done && notice != null) {
+                    Text(notice, style = MaterialTheme.typography.bodyMedium, color = k.text)
                 }
             } else {
                 val checking = progress == AddProgress.CheckingServer

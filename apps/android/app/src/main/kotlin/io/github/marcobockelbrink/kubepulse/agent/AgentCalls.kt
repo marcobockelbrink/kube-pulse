@@ -14,9 +14,13 @@ internal object AgentCalls {
     private const val APP_TOO_OLD = "app_too_old"
     private const val MAX_LEVEL = 1_000_000
 
-    /** Genau ein `authorization: Bearer <token>` und `kp-protocol: <Protocol.LEVEL>`. */
-    fun headers(accessToken: String): Metadata = Metadata().apply {
-        put(AUTHORIZATION, "Bearer $accessToken")
+    /**
+     * `kp-protocol: <Protocol.LEVEL>` und mit [accessToken] genau ein `authorization: Bearer <token>`. Ohne Token
+     * (`null`, eingeladenes Gerät) oder mit leerem bzw. nur aus Leerzeichen bestehendem fehlt der Schlüssel
+     * `authorization` ganz (nie ein `Bearer ` ohne Wert).
+     */
+    fun headers(accessToken: String?): Metadata = Metadata().apply {
+        if (!accessToken.isNullOrBlank()) put(AUTHORIZATION, "Bearer $accessToken")
         put(PROTOCOL, Protocol.LEVEL.toString())
     }
 
@@ -38,7 +42,7 @@ internal object AgentCalls {
         appTooOld(e)?.let { return PulseSourceException.AppTooOld(it) }
         return when (Status.fromThrowable(e).code) {
             Status.Code.UNAUTHENTICATED -> PulseSourceException.Unauthenticated()
-            Status.Code.PERMISSION_DENIED -> PulseSourceException.PermissionDenied()
+            Status.Code.PERMISSION_DENIED -> PulseSourceException.PermissionDenied(Status.fromThrowable(e).description)
             else -> PulseSourceException.Other(e)
         }
     }

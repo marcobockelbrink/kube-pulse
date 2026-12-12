@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.agent
 
+import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.grpc.ManagedChannel
 import io.grpc.Status
@@ -23,17 +24,20 @@ sealed interface PushAvailability {
 }
 
 /**
- * `GetPushConfig` über einen Kanal aus [channels] (mTLS wie der Puls), mit `authorization` und
+ * `GetPushConfig` über einen Kanal aus [channels] (mTLS wie der Puls), mit `authorization` (ohne Token,
+ * eingeladenes Gerät: ohne den Schlüssel) und
  * `kp-protocol`, Frist [timeout] (Systemuhr von gRPC, pausiert im Tiefschlaf; für diesen Aufruf hingenommen).
  * Alle übrigen Fehler kommen als `PulseSourceException`, auch beim Öffnen des Kanals und `AppTooOld` bei
  * `FAILED_PRECONDITION` `app_too_old`.
  */
 class PushConfigFetcher(
+    /** Nur bei OIDC geht ein Token mit; eingeladen fehlt `authorization` ganz, egal was übergeben wird. */
+    private val config: ClusterConfig,
     private val channels: () -> ManagedChannel,
     private val timeout: Duration = 15.seconds,
 ) {
-    suspend fun fetch(accessToken: String): PushAvailability {
-        val headers = AgentCalls.headers(accessToken)
+    suspend fun fetch(accessToken: String?): PushAvailability {
+        val headers = AgentCalls.headers(if (config.oidc != null) accessToken else null)
         var channel: ManagedChannel? = null
         val cfg = try {
             channel = channels()

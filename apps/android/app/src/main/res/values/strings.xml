@@ -21,12 +21,14 @@
     <string name="state_unknown">Unknown state</string>
     <string name="state_update_required">App update needed</string>
     <string name="state_agent_too_old">Agent too old</string>
+    <string name="state_access_revoked">Access revoked – new invitation needed</string>
 
     <string name="note_no_connection">The agent cannot be reached right now. The app keeps trying while it is open.</string>
     <string name="note_not_authorized">The agent rejects your account (RBAC). Ask your admin for read access.</string>
     <string name="note_stale">No fresh pulse – the numbers are out of date.</string>
     <string name="note_update_required">The agent of this cluster needs a newer version of Kube Puls. Update the app to see this cluster again.</string>
     <string name="note_agent_too_old">The agent of this cluster is too old for this app. Ask your admin to update the kube-pulse agent.</string>
+    <string name="note_access_revoked">Your access to this cluster was revoked. You need a new invitation from your admin to get access again.</string>
     <string name="update_open_store">Open Play Store</string>
     <string name="update_banner">A cluster needs a newer version of the app.</string>
 
@@ -263,4 +265,39 @@
     <string name="problem_push_too_many_devices">Too many devices are already signed up for notifications from this cluster.</string>
     <string name="problem_ca_mismatch">The server CA does not match the link.</string>
     <string name="problem_ca_not_sent">The agent does not send its CA. Use a link with an embedded CA or update the agent.</string>
+
+    <!-- Einladung -->
+    <string name="invite_access_as">Access as %1$s (invitation)</string>
+    <string name="problem_invite_invalid">This invitation is not valid: it is unknown, expired or has already been used.</string>
+    <string name="problem_invite_used">This invitation is no longer valid. It was probably used up by the interrupted attempt just now. Ask your admin for a new invitation.</string>
+    <string name="problem_invite_no_access">The invitation is fine, but your access has not been granted yet. Ask your admin to grant it, then try the same link again.</string>
+    <string name="problem_invite_unreachable">The agent cannot be reached or cannot check the invitation right now. Try again in a moment.</string>
+    <string name="problem_invite_agent_too_old">This agent cannot redeem invitations (too old or invitations switched off). Ask your admin for help.</string>
+    <string name="problem_invite_rate_limited">Too many attempts. Wait a few minutes, then try again.</string>
+    <string name="state_invite_expired">Certificate expired – new invitation needed</string>
+    <string name="note_invite_expired">The device certificate has expired or its key is no longer on this device (for example because the app was not opened for too long). You need a new invitation to get access again.</string>
+    <string name="detail_access">Access</string>
+    <string name="detail_scan_new_invitation">Scan new invitation</string>
+    <string name="cluster_via_invite">By invitation as %1$s</string>
+    <string name="cluster_access">Access</string>
+    <string name="cluster_device_id">Device ID</string>
+    <string name="cluster_certificate_expiry">Certificate valid until</string>
+    <string name="cluster_serial">Certificate serial number</string>
+    <string name="cluster_serial_footer">Your admin can use it to block exactly this device (kubepulse device revoke).</string>
+    <string name="add_invite_continue">Redeem invitation</string>
+    <string name="add_invite_continue_hint">Checks the server and redeems the invitation. No sign-in window opens.</string>
+    <string name="add_invite_person">Invited person</string>
+    <string name="add_invite_step1_title">Check the server</string>
+    <string name="add_invite_step1_detail">The app compares the server certificate with the fingerprint from the link.</string>
+    <string name="add_invite_step2_title">Redeem the invitation</string>
+    <string name="add_invite_step2_detail">The device gets its own certificate. No sign-in; the invitation works only once.</string>
+    <string name="progress_invite_title">Adding cluster by invitation</string>
+    <string name="progress_server_checked">Server verified</string>
+    <string name="progress_redeeming">Redeeming invitation…</string>
+    <string name="progress_redeemed">Invitation redeemed</string>
+    <string name="progress_redeem">Redeem invitation</string>
+    <string name="invite_replaces">Replaces the cluster “%1$s” (access revoked or expired).</string>
+    <string name="invite_replace_ca_changed">Warning: the server identifies itself with a different certificate authority than this cluster used before. Only replace it if your admin announced this.</string>
+    <string name="invite_replace_confirm">Replace “%1$s”</string>
+    <string name="invite_person_differs">Redeemed as %1$s – that is the name in the agent\'s invitation.</string>
 </resources>
