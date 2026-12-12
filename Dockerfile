@@ -1,7 +1,7 @@
 # kube-pulse-Agent: statisches Go-Binary auf distroless (nonroot, ohne Shell).
 # Basis-Images per Digest gepinnt; Dependabot (docker) hält sie aktuell.
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
