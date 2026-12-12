@@ -23,7 +23,8 @@ sealed interface PushAvailability {
 }
 
 /**
- * `GetPushConfig` über einen Kanal aus [channels] (mTLS wie der Puls), mit `authorization` und
+ * `GetPushConfig` über einen Kanal aus [channels] (mTLS wie der Puls), mit `authorization` (ohne Token,
+ * eingeladenes Gerät: ohne den Schlüssel) und
  * `kp-protocol`, Frist [timeout] (Systemuhr von gRPC, pausiert im Tiefschlaf; für diesen Aufruf hingenommen).
  * Alle übrigen Fehler kommen als `PulseSourceException`, auch beim Öffnen des Kanals und `AppTooOld` bei
  * `FAILED_PRECONDITION` `app_too_old`.
@@ -32,7 +33,7 @@ class PushConfigFetcher(
     private val channels: () -> ManagedChannel,
     private val timeout: Duration = 15.seconds,
 ) {
-    suspend fun fetch(accessToken: String): PushAvailability {
+    suspend fun fetch(accessToken: String?): PushAvailability {
         val headers = AgentCalls.headers(accessToken)
         var channel: ManagedChannel? = null
         val cfg = try {

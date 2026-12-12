@@ -32,6 +32,7 @@ class ClusterSummary(val state: ClusterState, now: Instant) {
         ClusterState.NotAuthorized -> res.getString(R.string.state_not_authorized)
         is ClusterState.UpdateRequired -> res.getString(R.string.state_update_required)
         ClusterState.AgentTooOld -> res.getString(R.string.state_agent_too_old)
+        ClusterState.AccessRevoked -> res.getString(R.string.state_access_revoked)
         is ClusterState.Live -> {
             val p = state.pulse
             if (isStale) {
@@ -58,6 +59,7 @@ class ClusterSummary(val state: ClusterState, now: Instant) {
         ClusterState.NotAuthorized -> res.getString(R.string.note_not_authorized)
         is ClusterState.UpdateRequired -> res.getString(R.string.note_update_required)
         ClusterState.AgentTooOld -> res.getString(R.string.note_agent_too_old)
+        ClusterState.AccessRevoked -> res.getString(R.string.note_access_revoked)
         ClusterState.LoginRequired, ClusterState.DeviceExpired -> null
         is ClusterState.Live -> if (isStale) res.getString(R.string.note_stale) else null
     }

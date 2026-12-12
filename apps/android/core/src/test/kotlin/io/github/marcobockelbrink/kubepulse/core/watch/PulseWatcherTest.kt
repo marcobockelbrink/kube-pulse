@@ -641,4 +641,48 @@ class PulseWatcherTest {
         )
         assertEquals(PulseWatcher.Outcome.NoConnection, PulseWatcher.classify(OidcException.HttpStatus(503)))
     }
+
+    /** Eingeladenes Gerät: `revoked` endgültig, `access_denied` nur „keine Berechtigung“, nie Anmeldung. OIDC bleibt unverändert. */
+    @Test
+    fun inviteClassification() {
+        val stop = { s: ClusterState -> PulseWatcher.Outcome.Stop(s) }
+        assertEquals(stop(ClusterState.AccessRevoked), PulseWatcher.classifyInvite(PulseSourceException.PermissionDenied("revoked")))
+        assertEquals(stop(ClusterState.NotAuthorized), PulseWatcher.classifyInvite(PulseSourceException.PermissionDenied("access_denied")))
+        assertEquals(stop(ClusterState.NotAuthorized), PulseWatcher.classifyInvite(PulseSourceException.PermissionDenied("Revoked")))
+        assertEquals(stop(ClusterState.NotAuthorized), PulseWatcher.classifyInvite(PulseSourceException.PermissionDenied(null)))
+        // Kein Token: nie „Anmeldung nötig“, keine erzwungene Erneuerung, sondern Neuversuch.
+        assertEquals(PulseWatcher.Outcome.NoConnection, PulseWatcher.classifyInvite(PulseSourceException.Unauthenticated()))
+        assertEquals(PulseWatcher.Outcome.NoConnection, PulseWatcher.classifyInvite(OidcException.InvalidGrant()))
+        assertEquals(PulseWatcher.Outcome.NoConnection, PulseWatcher.classifyInvite(PulseSourceException.Other()))
+        assertEquals(stop(ClusterState.DeviceExpired), PulseWatcher.classifyInvite(DeviceKeyLost()))
+        assertEquals(stop(ClusterState.UpdateRequired(4)), PulseWatcher.classifyInvite(PulseSourceException.AppTooOld(4)))
+        // OIDC: wie bisher (auch eine „revoked“-Meldung ist dort nur „keine Berechtigung“).
+        assertEquals(stop(ClusterState.NotAuthorized), PulseWatcher.classify(PulseSourceException.PermissionDenied("revoked")))
+        assertEquals(PulseWatcher.Outcome.TokenRejected, PulseWatcher.classify(PulseSourceException.Unauthenticated()))
+    }
+
+    /** Eingeladenes Gerät, `UNAUTHENTICATED`: Neuversuch mit Backoff, nie ein erzwungenes Token, nie „Anmeldung nötig“. */
+    @Test
+    fun inviteUnauthenticatedRetriesWithoutForcedToken() = runTest {
+        val src = source(ScriptedSource.Script(reject = PulseSourceException.Unauthenticated()))
+        val forced = mutableListOf<Boolean>()
+        val watcher = PulseWatcher(
+            source = src,
+            tokens = { force -> forced += force; "" },
+            chainValid = { true },
+            scope = backgroundScope,
+            clock = virtualClock(),
+            random = FixedRandom(0.5),
+            timeSource = testScheduler.timeSource,
+            backoff = Backoff(1.seconds, 30.seconds, 0.0),
+            invite = true,
+        )
+        watcher.start()
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertTrue("Neuversuche: ${src.tokens.size}", src.tokens.size >= 3)
+        assertTrue("nie erzwungen: $forced", forced.none { it })
+        assertEquals(ClusterState.NoConnection, watcher.state.value)
+        watcher.stop()
+    }
 }

@@ -18,6 +18,7 @@ import io.github.marcobockelbrink.kubepulse.push.PushServices
 import io.github.marcobockelbrink.kubepulse.push.RelayApi
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.security.DeviceKeyMissing
+import io.github.marcobockelbrink.kubepulse.security.InviteKeys
 import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
 import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
@@ -105,8 +106,12 @@ class SoftSealer : Sealer {
     var seals = 0
     var opens = 0
 
+    /** Schreiben scheitert (z. B. Speicher voll); die Datei bleibt, wie sie war. */
+    var failSeal = false
+
     override fun seal(plain: ByteArray): ByteArray {
         ThreadMarks.record("store write")
+        if (failSeal) throw java.io.IOException("disk full")
         seals++
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv)) }
@@ -122,11 +127,62 @@ class SoftSealer : Sealer {
     }
 }
 
-/** Geräteschlüssel in Software; zählt jeden Zugriff. [existingError] simuliert einen kaputten Keystore. */
-class FakeKeys : IssuerKeys {
+/**
+ * Geräteschlüssel in Software; zählt jeden Zugriff. [existingError] simuliert einen kaputten Keystore. Einladungen:
+ * Schlüssel je Alias; [failCreate] lässt das Anlegen scheitern, [failDelete] das Löschen (z. B. Absturz davor),
+ * [failDeletesAfter] erst nach so vielen gelungenen Löschungen.
+ */
+class FakeKeys : IssuerKeys, InviteKeys {
     private val keys = HashMap<String, KeyPair>()
+    private val invite = LinkedHashMap<String, KeyPair>()
     var calls = 0
     var existingError: Exception? = null
+    var failCreate = false
+    var failDelete = false
+    var failDeletesAfter: Int? = null
+    var inviteCreates = 0
+
+    /** Alle Einladungs-Aliasse (für Prüfungen). */
+    fun inviteAliases(): Set<String> = invite.keys.toSet()
+
+    fun invitePublic(alias: String): java.security.PublicKey? = invite[alias]?.public
+
+    override fun createInviteKey(alias: String): DeviceKeyMaterial {
+        ThreadMarks.record("keystore createInviteKey")
+        calls++
+        if (failCreate) throw java.security.ProviderException("keystore busy")
+        inviteCreates++
+        return material(newKeyPair().also { invite[alias] = it })
+    }
+
+    override fun inviteKey(alias: String): DeviceKeyMaterial {
+        ThreadMarks.record("keystore inviteKey")
+        calls++
+        return material(invite[alias] ?: throw DeviceKeyMissing())
+    }
+
+    override fun invitePrivateKey(alias: String): PrivateKey {
+        ThreadMarks.record("keystore invitePrivateKey")
+        calls++
+        return invite[alias]?.private ?: throw DeviceKeyMissing()
+    }
+
+    override fun inviteAliases(clusterId: UUID): List<String> {
+        ThreadMarks.record("keystore inviteAliases")
+        calls++
+        return invite.keys.filter { it.startsWith("kp.invite.$clusterId.") }
+    }
+
+    override fun deleteInviteKey(alias: String) {
+        ThreadMarks.record("keystore deleteInviteKey")
+        calls++
+        if (failDelete) throw java.security.KeyStoreException("delete failed")
+        failDeletesAfter?.let { n ->
+            if (n <= 0) throw java.security.KeyStoreException("delete failed")
+            failDeletesAfter = n - 1
+        }
+        invite.remove(alias)
+    }
 
     private fun material(kp: KeyPair) = DeviceKeyMaterial(kp.public as ECPublicKey) { data ->
         ThreadMarks.record("sign")
@@ -336,11 +392,14 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     val enrolledIdTokens = mutableListOf<String?>()
     var sourceOpens = 0
 
+    /** Sprung der Wanduhr ohne virtuelle Zeit (Tage vorspulen, ohne dass Watcher-Fristen ablaufen). */
+    var clockOffset: Duration = Duration.ZERO
+
     val clock: Clock = object : Clock() {
         private val start = Instant.ofEpochSecond(1_800_000_000)
         override fun getZone() = ZoneOffset.UTC
         override fun withZone(zone: java.time.ZoneId?) = this
-        override fun instant(): Instant = start.plusMillis(test.testScheduler.currentTime)
+        override fun instant(): Instant = start.plusMillis(test.testScheduler.currentTime).plus(clockOffset)
     }
 
     val oidc = OidcClient(

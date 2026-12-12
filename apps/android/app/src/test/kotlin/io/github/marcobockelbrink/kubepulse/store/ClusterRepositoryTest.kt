@@ -108,6 +108,97 @@ class ClusterRepositoryTest {
         assertTrue(ClusterRepository(SecureFile(file, sealer)) { wipes++ }.open())
         assertEquals("Datei vorhanden: nichts löschen", 1, wipes)
     }
+
+    /** So schreibt die Ablage heute (vor den Einladungen) einen OIDC-Cluster samt Kette: muss weiter lesbar sein. */
+    private val currentOidcStore = """
+        {"v":1,"clusters":[{"id":"0b6c8c5e-4a8f-4a39-9c39-2b8f0b8d1e11","name":"Prod",
+        "addr":"kp.example.org:9090","enroll":"kp.example.org:9443",
+        "issuer":"https://login.example.org/realms/kube-pulse","client":"kube-pulse","ca":"AQID",
+        "enrolled_at_ms":1800000000000,"device_not_after_ms":1802592000000,"signed_in_as":"alice",
+        "push":{"red":true,"yellow":false,"green":false,"details":false}}],
+        "chains":{"0b6c8c5e-4a8f-4a39-9c39-2b8f0b8d1e11":{"der":["CQk=","CAg="],"not_after_ms":1802592000000}},
+        "tokens":{},"unbound":[],"push":{},"push_synced":{},"push_unsubscribe":[]}
+    """.trimIndent()
+
+    @Test
+    fun storedOidcConfigStillDecodes() = runTest {
+        val env = TestEnv(this)
+        env.file.writeBytes(env.sealer.seal(currentOidcStore.toByteArray()))
+        assertTrue(env.repo.open())
+        val id = java.util.UUID.fromString("0b6c8c5e-4a8f-4a39-9c39-2b8f0b8d1e11")
+        val r = env.repo.record(id)!!
+        assertEquals(
+            io.github.marcobockelbrink.kubepulse.core.Access.Oidc(java.net.URI("https://login.example.org/realms/kube-pulse"), "kube-pulse"),
+            r.config.access,
+        )
+        assertEquals("kp.example.org:9443", r.config.enrollAddr)
+        assertTrue(r.config.serverCaDer.contentEquals(byteArrayOf(1, 2, 3)))
+        assertEquals(java.time.Instant.ofEpochMilli(1802592000000), r.deviceNotAfter)
+        assertNull(r.renewAttemptAt)
+        val chain = env.repo.chain(id)!!
+        assertEquals(listOf(listOf<Byte>(9, 9), listOf<Byte>(8, 8)), chain.chainDer.map { it.toList() })
+        assertNull("OIDC: kein Alias", chain.keyAlias)
+        assertNull(env.repo.pendingChain(id))
+
+        // Wieder gespeichert, bleibt das OIDC-Format gleich (ältere Builds lesen es weiter).
+        env.repo.setPush(id, io.github.marcobockelbrink.kubepulse.core.push.PushSwitches(red = false, yellow = true, green = false, details = false))
+        val json = String(env.sealer.open(env.file.readBytes()))
+        assertTrue(json, json.contains("\"issuer\":\"https://login.example.org/realms/kube-pulse\""))
+        assertTrue(json, json.contains("\"client\":\"kube-pulse\""))
+        assertFalse(json, json.contains("\"access\""))
+        assertFalse(json, json.contains("pending_chains"))
+    }
+
+    @Test
+    fun inviteConfigRoundTrips() = runTest {
+        val env = TestEnv(this)
+        check(env.repo.open())
+        val id = java.util.UUID.randomUUID()
+        val config = io.github.marcobockelbrink.kubepulse.core.ClusterConfig(
+            id, "Eingeladen", "kp.example.com:9090", "kp.example.com:9443",
+            io.github.marcobockelbrink.kubepulse.core.Access.Invite("anna-k", "0123456789abcdef0123456789abcdef"), byteArrayOf(4, 5),
+        )
+        val now = env.clock.instant()
+        val record = ClusterRecord(config, now, now.plusSeconds(86_400), null, null, renewAttemptAt = now.minusSeconds(5))
+        env.repo.putCluster(record, StoredChain(listOf(byteArrayOf(1), byteArrayOf(2)), now.plusSeconds(86_400), "kp.invite.$id.a"))
+        env.repo.setPendingChain(id, StoredChain(listOf(byteArrayOf(3), byteArrayOf(2)), now.plusSeconds(2 * 86_400), "kp.invite.$id.b", now))
+
+        val again = env.reopen()
+        assertEquals(record, again.record(id))
+        assertEquals(config.access, again.record(id)!!.config.access)
+        assertNull("eingeladen: kein Aussteller", again.record(id)!!.config.oidc)
+        val chain = again.chain(id)!!
+        assertEquals("kp.invite.$id.a", chain.keyAlias)
+        assertNull(chain.receivedAt)
+        val pending = again.pendingChain(id)!!
+        assertEquals("kp.invite.$id.b", pending.keyAlias)
+        assertEquals(now, pending.receivedAt)
+        assertEquals(listOf<Byte>(3), pending.chainDer[0].toList())
+
+        // Wechsel: ein Schreibvorgang, danach nur noch die neue Kette.
+        val writes = env.sealer.seals
+        again.promotePending(id)
+        assertEquals("ein Schreibvorgang", writes + 1, env.sealer.seals)
+        val after = env.reopen()
+        assertEquals("kp.invite.$id.b", after.chain(id)!!.keyAlias)
+        assertNull(after.pendingChain(id))
+        after.removeCluster(id)
+        assertNull(env.reopen().pendingChain(id))
+    }
+
+    /** Eine unbekannte künftige Zugangsart stürzt nicht ab: die Ablage gilt als nicht lesbar (nichts wird überschrieben). */
+    @Test
+    fun unknownAccessKindDoesNotCrash() = runTest {
+        val env = TestEnv(this)
+        val future = currentOidcStore.replace("\"client\":\"kube-pulse\",", "\"client\":\"kube-pulse\",\"access\":\"passkey\",")
+        val sealed = env.sealer.seal(future.toByteArray())
+        env.file.writeBytes(sealed)
+        assertFalse(env.repo.open())
+        assertEquals(StoreStatus.UNAVAILABLE, env.repo.status)
+        assertTrue("nicht überschrieben", env.file.readBytes().contentEquals(sealed))
+        assertEquals(0, env.wipes)
+    }
+
 }
 
 private object TestEnvTokens {

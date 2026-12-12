@@ -39,8 +39,11 @@ sealed class PulseSourceException(message: String, cause: Throwable? = null) : E
     /** Token fehlt, ist abgelaufen oder nicht gebunden: einmal erzwungen erneuern. */
     class Unauthenticated : PulseSourceException("agent: unauthenticated")
 
-    /** RBAC oder Identität passt nicht: nicht berechtigt, keine Neuversuche. */
-    class PermissionDenied : PulseSourceException("agent: permission denied")
+    /**
+     * RBAC oder Identität passt nicht: nicht berechtigt, keine Neuversuche. [reason] ist die Meldung des
+     * Agenten (z. B. `revoked`, `access_denied`), genau verglichen; nie anzeigen.
+     */
+    class PermissionDenied(val reason: String? = null) : PulseSourceException("agent: permission denied")
 
     /** Der Agent lehnt diese App als zu alt ab (`FAILED_PRECONDITION` `app_too_old`, Metadatum `min_app_level`). */
     class AppTooOld(val minAppLevel: Int) : PulseSourceException("agent: app too old")
@@ -118,6 +121,8 @@ class PulseWatcher(
     private val backoff: Backoff = Backoff.STANDARD,
     private val appLevel: Int = Protocol.LEVEL,
     private val minAgentLevel: Int = Protocol.MIN_AGENT_LEVEL,
+    /** Eingeladenes Gerät: kein Token, also nie Anmeldung oder Token-Erneuerung (siehe [classifyInvite]). */
+    private val invite: Boolean = false,
 ) {
     private val mutableState = MutableStateFlow<ClusterState>(ClusterState.NoConnection)
 
@@ -176,7 +181,7 @@ class PulseWatcher(
                 val pulses = last.count
                 val stable = last.firstAt?.let { it.elapsedNow() >= STABLE_DURATION } ?: false
                 if (stable) forcedAttempts = 0
-                when (val outcome = classify(e, appLevel)) {
+                when (val outcome = if (invite) classifyInvite(e, appLevel) else classify(e, appLevel)) {
                     is Outcome.Stop -> {
                         update(outcome.state, gen)
                         return
@@ -310,5 +315,25 @@ class PulseWatcher(
                 }
             else -> Outcome.NoConnection
         }
+
+        /**
+         * Eingeladenes Gerät (wie iOS `classifyInvite`): `PERMISSION_DENIED` `revoked` → [ClusterState.AccessRevoked]
+         * (endgültig bis zum nächsten Start); `access_denied` und andere Ablehnungen → [ClusterState.NotAuthorized]
+         * (nicht endgültig); `UNAUTHENTICATED` wird nie [ClusterState.LoginRequired], sondern bleibt „keine
+         * Verbindung“ mit Backoff (es gibt kein Token); Kette ungültig → [ClusterState.DeviceExpired].
+         */
+        internal fun classifyInvite(error: Throwable, appLevel: Int = Protocol.LEVEL): Outcome = when (error) {
+            is Incompatible -> Outcome.Stop(error.state)
+            is PulseSourceException.AppTooOld ->
+                Outcome.Stop(ClusterState.UpdateRequired(maxOf(error.minAppLevel, appLevel + 1)))
+            is ChainInvalid, is DeviceKeyLost -> Outcome.Stop(ClusterState.DeviceExpired)
+            is PulseSourceException.PermissionDenied ->
+                Outcome.Stop(if (error.reason == REVOKED) ClusterState.AccessRevoked else ClusterState.NotAuthorized)
+            // Unauthenticated, Netz, Dienst, alles andere: kein Token zu erneuern, also Neuversuch mit Backoff.
+            else -> Outcome.NoConnection
+        }
+
+        /** Meldung des Agenten für ein entzogenes Gerät (genau verglichen). */
+        const val REVOKED = "revoked"
     }
 }

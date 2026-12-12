@@ -12,11 +12,12 @@ import kubepulse.v1.PulseServiceGrpcKt
 /**
  * `WatchPulse` über einen neuen Kanal je Versuch ([channels], z. B. [AgentChannel.open] mit mTLS), ohne
  * Frist, `waitForReady` aus. Der Kanal entsteht erst beim Sammeln und wird danach immer geschlossen.
- * gRPC-Fehler kommen als `PulseSourceException`.
+ * gRPC-Fehler kommen als `PulseSourceException`. [sendToken] `false` (eingeladenes Gerät): kein
+ * `authorization`, das übergebene Token wird nicht verwendet.
  */
-class GrpcPulseSource(private val channels: () -> ManagedChannel) : PulseSource {
+class GrpcPulseSource(private val channels: () -> ManagedChannel, private val sendToken: Boolean = true) : PulseSource {
     override suspend fun open(token: String): Flow<PulseSnapshot> {
-        val headers = AgentCalls.headers(token)
+        val headers = AgentCalls.headers(if (sendToken) token else null)
         return flow {
             val channel = channels()
             try {

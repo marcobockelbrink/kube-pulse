@@ -19,6 +19,7 @@ import java.security.ProviderException
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.util.UUID
 
 /** Für den Issuer liegt kein Geräteschlüssel im Keystore (gelöscht, nach Neuinstallation geleert). */
 class DeviceKeyMissing : GeneralSecurityException("no device key for issuer")
@@ -42,6 +43,28 @@ interface IssuerKeys {
     fun delete(issuer: String)
 }
 
+/**
+ * Geräteschlüssel eingeladener Cluster (in Tests ersetzbar): je Cluster höchstens zwei Aliasse
+ * ([DeviceKeys.inviteAlias], Fächer `a`/`b`), weil der Android Keystore einen Alias nicht umbenennen kann. Welcher
+ * Alias zu welchem Zertifikat gehört, steht im gespeicherten Ketten-Datensatz (siehe `InviteIdentities`).
+ */
+interface InviteKeys {
+    /** Neuer Schlüssel unter [alias] (ein vorhandener Eintrag unter diesem Alias wird vorher gelöscht). */
+    fun createInviteKey(alias: String): DeviceKeyMaterial
+
+    /** Vorhandener Schlüssel; @throws DeviceKeyMissing wenn es keinen gibt. */
+    fun inviteKey(alias: String): DeviceKeyMaterial
+
+    /** Privater Teil (mTLS); @throws DeviceKeyMissing wenn es keinen gibt. */
+    fun invitePrivateKey(alias: String): PrivateKey
+
+    /** Alle Aliasse des Clusters [clusterId] (Präfix [DeviceKeys.invitePrefix]). */
+    fun inviteAliases(clusterId: UUID): List<String>
+
+    /** Löscht den Schlüssel unter [alias]; fehlt er, ist das kein Fehler. */
+    fun deleteInviteKey(alias: String)
+}
+
 /** Das Gerät kann keinen P-256-Schlüssel in StrongBox oder TEE halten; einen Software-Schlüssel gibt es nicht. */
 class NoSecureHardware : Exception("no StrongBox or TEE for EC P-256")
 
@@ -61,7 +84,7 @@ class NoSecureHardware : Exception("no StrongBox or TEE for EC P-256")
 class DeviceKeys internal constructor(
     private val requireSecureHardware: Boolean,
     private val generateKey: (alias: String, strongBox: Boolean) -> Unit,
-) : IssuerKeys {
+) : IssuerKeys, InviteKeys {
     constructor(requireSecureHardware: Boolean = true) : this(requireSecureHardware, ::generateKeystoreKey)
 
     private val keyStore: KeyStore by lazy { KeyStore.getInstance(PROVIDER).apply { load(null) } }
@@ -103,6 +126,34 @@ class DeviceKeys internal constructor(
 
     /** Löscht den Schlüssel für [issuer] (z. B. bei Neuinstallation oder ungültigem Schlüssel). */
     override fun delete(issuer: String) = synchronized(LOCK) { keyStore.deleteEntry(alias(issuer)) }
+
+    // Einladung: gleiche Schutzstufe wie der Schlüssel je Issuer (StrongBox, sonst TEE; nie exportierbar;
+    // nie ein Software-Schlüssel), nur ein eigener Alias je Cluster und Fach.
+
+    override fun createInviteKey(alias: String): DeviceKeyMaterial = synchronized(LOCK) {
+        require(alias.startsWith(INVITE_PREFIX)) { "not an invitation key alias" }
+        if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+        generate(alias)
+        material(alias)
+    }
+
+    override fun inviteKey(alias: String): DeviceKeyMaterial = synchronized(LOCK) {
+        if (!keyStore.containsAlias(alias)) throw DeviceKeyMissing()
+        material(alias)
+    }
+
+    override fun invitePrivateKey(alias: String): PrivateKey = synchronized(LOCK) {
+        keyStore.getKey(alias, null) as? PrivateKey ?: throw DeviceKeyMissing()
+    }
+
+    override fun inviteAliases(clusterId: UUID): List<String> = synchronized(LOCK) {
+        val prefix = invitePrefix(clusterId)
+        keyStore.aliases().toList().filter { it.startsWith(prefix) }
+    }
+
+    override fun deleteInviteKey(alias: String) = synchronized(LOCK) {
+        if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+    }
 
     /**
      * Erst StrongBox, sonst TEE. StrongBox scheitert je nach Hersteller nicht nur mit
@@ -147,7 +198,7 @@ class DeviceKeys internal constructor(
     companion object {
         private const val PROVIDER = "AndroidKeyStore"
 
-        /** Präfix aller Keystore-Einträge der App (Geräteschlüssel `kp.key.*`, Ablage-Schlüssel `kp.store`). */
+        /** Präfix aller Keystore-Einträge der App (Geräteschlüssel `kp.key.*` und `kp.invite.*`, Ablage-Schlüssel `kp.store`). */
         const val APP_ALIAS_PREFIX = "kp."
 
         /**
@@ -161,6 +212,17 @@ class DeviceKeys internal constructor(
 
         /** Prozessweit: zwei Instanzen dürfen nie gleichzeitig denselben Alias anlegen (sonst überschreibt der zweite Schlüssel den ersten). */
         private val LOCK = Any()
+
+        private const val INVITE_PREFIX = "kp.invite."
+
+        /** `kp.invite.<clusterUUID>.` (Präfix aller Schlüssel eines eingeladenen Clusters). */
+        fun invitePrefix(clusterId: UUID): String = "$INVITE_PREFIX$clusterId."
+
+        /** `kp.invite.<clusterUUID>.<slot>`, [slot] `a` oder `b`. */
+        fun inviteAlias(clusterId: UUID, slot: Char): String {
+            require(slot == 'a' || slot == 'b') { "slot must be a or b" }
+            return invitePrefix(clusterId) + slot
+        }
 
         /** `kp.key.<32 hex>` = erste 16 Byte von SHA-256(issuer, UTF-8). */
         fun alias(issuer: String): String {

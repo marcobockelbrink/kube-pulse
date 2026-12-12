@@ -353,8 +353,11 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             mutableProblem.value = Problem.INVALID_LINK
             return
         }
-        val config = parsed.config
-        if (records.value.any { it.config.addr == config.addr && it.config.issuer == config.issuer }) {
+        val config = parsed.config ?: run {
+            mutableProblem.value = Problem.INVALID_LINK
+            return
+        }
+        if (records.value.any { it.config.addr == config.addr && it.config.oidc?.issuer == config.issuer }) {
             mutableProblem.value = Problem.DUPLICATE
             return
         }

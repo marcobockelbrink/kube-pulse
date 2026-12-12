@@ -45,7 +45,7 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
         login = login,
         enroller = { config, token, idToken, key -> enroller.enroll(config, token, idToken, key) },
         pulseSources = { config, identity ->
-            GrpcPulseSource { AgentChannel.open(config.addr, config.serverCaDer, identity) }
+            GrpcPulseSource(channels = { AgentChannel.open(config.addr, config.serverCaDer, identity) }, sendToken = !config.isInvite)
         },
         timeSource = ElapsedRealtime().timeSource,
         push = PushServices(

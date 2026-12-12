@@ -21,12 +21,14 @@
     <string name="state_unknown">Unknown state</string>
     <string name="state_update_required">App update needed</string>
     <string name="state_agent_too_old">Agent too old</string>
+    <string name="state_access_revoked">Access revoked – new invitation needed</string>
 
     <string name="note_no_connection">The agent cannot be reached right now. The app keeps trying while it is open.</string>
     <string name="note_not_authorized">The agent rejects your account (RBAC). Ask your admin for read access.</string>
     <string name="note_stale">No fresh pulse – the numbers are out of date.</string>
     <string name="note_update_required">The agent of this cluster needs a newer version of Kube Puls. Update the app to see this cluster again.</string>
     <string name="note_agent_too_old">The agent of this cluster is too old for this app. Ask your admin to update the kube-pulse agent.</string>
+    <string name="note_access_revoked">Your access to this cluster was revoked. You need a new invitation from your admin to get access again.</string>
     <string name="update_open_store">Open Play Store</string>
     <string name="update_banner">A cluster needs a newer version of the app.</string>
 

@@ -19,12 +19,14 @@
     <string name="state_unknown">Zustand unbekannt</string>
     <string name="state_update_required">App-Update nötig</string>
     <string name="state_agent_too_old">Agent zu alt</string>
+    <string name="state_access_revoked">Zugang entzogen – neue Einladung nötig</string>
 
     <string name="note_no_connection">Der Agent ist gerade nicht erreichbar. Die App versucht es weiter, solange sie offen ist.</string>
     <string name="note_not_authorized">Der Agent lehnt dein Konto ab (RBAC). Bitte deinen Admin um Lesezugriff.</string>
     <string name="note_stale">Kein frischer Puls – die Zahlen sind veraltet.</string>
     <string name="note_update_required">Der Agent dieses Clusters braucht eine neuere Version von Kube Puls. Aktualisiere die App, um den Cluster wieder zu sehen.</string>
     <string name="note_agent_too_old">Der Agent dieses Clusters ist zu alt für diese App. Bitte deinen Admin, den kube-pulse-Agenten zu aktualisieren.</string>
+    <string name="note_access_revoked">Dein Zugang zu diesem Cluster wurde entzogen. Für einen neuen Zugang brauchst du eine neue Einladung von deinem Admin.</string>
     <string name="update_open_store">Im Play Store öffnen</string>
     <string name="update_banner">Ein Cluster braucht eine neuere Version der App.</string>
 
