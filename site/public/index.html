@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kube Puls – Kubernetes-Ampel, nur lesend</title>
-<meta name="description" content="Grün, Gelb oder Rot: Sieh auf einen Blick, ob deine Kubernetes-Cluster gesund sind – rein lesend, mit Gerätebindung in der Secure Enclave.">
+<meta name="description" content="Grün, Gelb oder Rot: Sieh auf einen Blick, ob deine Kubernetes-Cluster gesund sind – rein lesend, mit Geräteschlüssel in der Hardware.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#326ce5">
 <link rel="canonical" href="https://kube-puls.bockelbrink.net/">
@@ -69,18 +69,42 @@
       <h2 id="funktionen">Das kann Kube Puls</h2>
       <p class="section-lead">Der Zustand deiner Cluster auf dem Telefon: ansehen, nicht verändern.</p>
       <ul class="cards">
-        <li class="card"><h3>Neu: Einladung per QR-Code</h3><p><strong>Neu in 0.5.0.</strong> Ohne Anmeldedienst: <code>kubepulse invite</code> erzeugt einen einmaligen Link oder QR-Code. Zugang lässt sich je Person oder Gerät entziehen.</p></li>
         <li class="card"><h3>Ampel je Cluster</h3><p>Grün, Gelb, Rot oder Grau, dazu der Grund: welche Nodes nicht bereit sind und welche Pods crashen.</p></li>
         <li class="card"><h3>Alle Cluster auf einen Blick</h3><p>Der schlimmste Zustand oben, darunter jeder Cluster. Für iPhone und Android.</p></li>
+        <li class="card"><h3>Einladung per QR-Code</h3><p>Ohne Anmeldedienst: <code>kubepulse invite</code> erzeugt einen einmaligen Link oder QR-Code. Zugang lässt sich je Person oder Gerät entziehen.</p></li>
+        <li class="card"><h3>Benachrichtigungen</h3><p>Auf Wunsch ein Hinweis, wenn ein Cluster auf Rot oder Gelb wechselt oder wieder grün wird. Nur nach deiner Bestätigung; der Agent muss Push eingeschaltet haben.</p></li>
         <li class="card"><h3>Verlauf der Farbwechsel</h3><p>Wann sich eine Ampel geändert hat, und warum. In der iPhone-App und in der CLI; die Android-App hat das noch nicht.</p></li>
-        <li class="card"><h3>Benachrichtigungen</h3><p>Auf Wunsch ein Hinweis, wenn ein Cluster auf Rot oder Gelb wechselt oder wieder grün wird. Nur nach deiner Bestätigung; Clusternamen und Details sieht nur dein Telefon. Der Agent muss Push eingeschaltet haben.</p></li>
-        <li class="card"><h3>Rein lesend</h3><p>Die App kann am Cluster nichts ändern.</p></li>
-        <li class="card"><h3>Dein Anmeldedienst</h3><p>Anmeldung über OpenID Connect, z. B. Keycloak oder Zitadel. Wer welchen Cluster sieht, regelt Kubernetes-RBAC.</p></li>
-        <li class="card"><h3>Schlüssel in der Hardware</h3><p>Der Geräteschlüssel liegt in der Secure Enclave (iPhone) bzw. im Android Keystore. Jeder Aufruf läuft über mTLS.</p></li>
-        <li class="card"><h3>App-Sperre</h3><p>Face ID oder Gerätecode auf dem iPhone, Biometrie oder Displaysperre auf Android.</p></li>
         <li class="card"><h3>Demo ohne Cluster</h3><p>Die App mit erfundenen Daten ausprobieren, ganz ohne eigenen Cluster.</p></li>
-        <li class="card"><h3>Quelloffen</h3><p>Quellcode auf GitHub, Container-Image mit cosign signiert, Installation per Helm-Chart.</p></li>
         <li class="card"><h3>CLI für Admins</h3><p><code>kubepulse</code> erzeugt Einrichtungs-Links und Einladungen und zeigt Status und Verlauf im Terminal.</p></li>
+        <li class="card"><h3>Quelloffen</h3><p>Quellcode auf GitHub, Container-Image mit cosign signiert, Installation per Helm-Chart.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section section-soft" aria-labelledby="sicherheit">
+    <div class="wrap">
+      <h2 id="sicherheit">Sicherheit zuerst</h2>
+      <p class="section-lead">Gilt für iPhone und Android.</p>
+      <ul class="cards">
+        <li class="card"><h3>Rein lesend</h3><p>Die App kann am Cluster nichts ändern.</p></li>
+        <li class="card"><h3>Schlüssel in der Hardware</h3><p>Der Geräteschlüssel liegt in der Secure Enclave (iPhone) bzw. im Android Keystore und verlässt das Gerät nie.</p></li>
+        <li class="card"><h3>mTLS und Pinning</h3><p>Jede Abfrage des Cluster-Zustands läuft über mTLS (TLS 1.3) und vertraut nur dem Zertifikat deines Clusters.</p></li>
+        <li class="card"><h3>Dein Anmeldedienst</h3><p>OpenID Connect, z. B. Keycloak oder Zitadel. Wer welchen Cluster sieht, regelt Kubernetes-RBAC. Login-Tokens werden an den Geräteschlüssel gebunden (DPoP), wenn dein Anmeldedienst das unterstützt; sonst warnt die App vorher deutlich.</p></li>
+        <li class="card"><h3>App-Sperre</h3><p>Face ID oder Gerätecode auf dem iPhone, Biometrie oder Displaysperre auf Android.</p></li>
+        <li class="card"><h3>Kein Tracking</h3><p>Keine Werbung, kein Tracking, keine Analyse. Bei Benachrichtigungen sehen Push-Server, Apple und Google keine Clusternamen und Details.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="ampel">
+    <div class="wrap">
+      <h2 id="ampel">Grün, Gelb, Rot – und Grau</h2>
+      <p class="section-lead">Eine Ampel für alle Cluster. Kube Puls zeigt nie Grün, wenn es den Cluster nicht wirklich gesehen hat.</p>
+      <ul class="lights">
+        <li class="light light-green"><h3>Grün</h3><p>Alle Nodes bereit, keine crashenden Pods.</p></li>
+        <li class="light light-yellow"><h3>Gelb</h3><p>Mindestens ein Pod crasht. Mit Name, Namespace und Neustarts.</p></li>
+        <li class="light light-red"><h3>Rot</h3><p>Mindestens ein Node ist nicht bereit. Mit Name und Grund.</p></li>
+        <li class="light light-grey"><h3>Grau</h3><p>Keine frischen Daten.</p></li>
       </ul>
     </div>
   </section>
@@ -103,33 +127,6 @@
           </figure>
         </li>
       </ol>
-    </div>
-  </section>
-
-  <section class="section" aria-labelledby="ampel">
-    <div class="wrap">
-      <h2 id="ampel">Grün, Gelb, Rot – und Grau</h2>
-      <p class="section-lead">Eine Ampel für alle Cluster. Kube Puls zeigt nie Grün, wenn es den Cluster nicht wirklich gesehen hat.</p>
-      <ul class="lights">
-        <li class="light light-green"><h3>Grün</h3><p>Alle Nodes bereit, keine crashenden Pods.</p></li>
-        <li class="light light-yellow"><h3>Gelb</h3><p>Mindestens ein Pod crasht – mit Namen, Namespace und Zahl der Neustarts.</p></li>
-        <li class="light light-red"><h3>Rot</h3><p>Mindestens ein Node ist nicht bereit – mit Name und Grund.</p></li>
-        <li class="light light-grey"><h3>Grau</h3><p>Keine frischen Daten.</p></li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="section section-soft" aria-labelledby="sicherheit">
-    <div class="wrap">
-      <h2 id="sicherheit">Sicherheit zuerst</h2>
-      <ul class="cards">
-        <li class="card"><h3>Rein lesend</h3><p>Die App kann am Cluster nichts ändern.</p></li>
-        <li class="card"><h3>Secure Enclave</h3><p>Der Geräteschlüssel liegt in der Secure Enclave deines iPhones und verlässt es nie.</p></li>
-        <li class="card"><h3>mTLS und Pinning</h3><p>Live-Verbindungen zum Cluster nutzen mTLS (TLS 1.3) und vertrauen nur dem Zertifikat deines Clusters.</p></li>
-        <li class="card"><h3>Eigener Anmeldedienst, DPoP</h3><p>Anmeldung über deinen eigenen Anmeldedienst (OpenID Connect, z. B. Keycloak). Login-Tokens werden an den Geräteschlüssel gebunden (DPoP), wenn dein Anmeldedienst das unterstützt; sonst warnt die App vorher deutlich.</p></li>
-        <li class="card"><h3>Face ID</h3><p>Face ID schützt die Anzeige.</p></li>
-        <li class="card"><h3>Kein Tracking</h3><p>Keine Werbung, kein Tracking, keine Analyse. Daten bleiben auf deinem iPhone und gehen nur an deinen eigenen Cluster und deinen Anmeldedienst.</p></li>
-      </ul>
     </div>
   </section>
 
@@ -158,6 +155,64 @@
         </li>
       </ol>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md">Ausführliche Anleitung</a></p>
+    </div>
+  </section>
+
+  <section class="section section-soft" aria-labelledby="neu">
+    <div class="wrap">
+      <h2 id="neu">Was ist neu</h2>
+      <p class="section-lead">Die wichtigsten Neuerungen je Release.</p>
+      <div class="releases">
+        <details class="release" open>
+          <summary><span class="release-version">0.5.0</span> <span class="release-title">Einladung per QR-Code, Android-App</span> <time class="release-date" datetime="2026-12-12">12.12.2026</time></summary>
+          <ul class="release-list">
+            <li>Cluster per Einladung hinzufügen, ohne Anmeldedienst: Link oder QR-Code, einmal gültig.</li>
+            <li>Zugang je Person oder Gerät entziehen; offene Verbindungen enden sofort.</li>
+            <li>Einzelne Geräte per Seriennummer sperren.</li>
+            <li>Android-App im geschlossenen Test, mit Benachrichtigungen.</li>
+            <li>iPhone: Einrichtungs-QR-Code in der App scannen, Benachrichtigungen.</li>
+            <li>Einrichtungs-Link zeigt den Fingerabdruck des Server-Zertifikats.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v0.5.0">Alle Details zu 0.5.0 auf GitHub</a></p>
+        </details>
+        <details class="release">
+          <summary><span class="release-version">0.4.0</span> <span class="release-title">Push-Relay, Demo, Einstellungen</span> <time class="release-date" datetime="2026-12-10">10.12.2026</time></summary>
+          <ul class="release-list">
+            <li>Eigener Relay für Benachrichtigungen; Details sind Ende-zu-Ende verschlüsselt.</li>
+            <li>Demo mit drei Beispiel-Clustern, ohne eigenen Cluster.</li>
+            <li>Einstellungen mit einer Seite je Cluster, Feedback aus der App.</li>
+            <li>Die App sagt Bescheid, wenn sie für den Agenten zu alt ist.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v0.4.0">Alle Details zu 0.4.0 auf GitHub</a></p>
+        </details>
+        <details class="release">
+          <summary><span class="release-version">0.3.0</span> <span class="release-title">Ampel, Verlauf, iPhone-App</span> <time class="release-date" datetime="2026-12-09">09.12.2026</time></summary>
+          <ul class="release-list">
+            <li>Ampel aus Nodes und Pods, mit Grund.</li>
+            <li>Verlauf der Farbwechsel der letzten 7 Tage.</li>
+            <li>iPhone-App als TestFlight-Beta, mit App-Sperre.</li>
+            <li>Einrichtungs-Link für die App; Login-Tokens an den Geräteschlüssel gebunden (DPoP).</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v0.3.0">Alle Details zu 0.3.0 auf GitHub</a></p>
+        </details>
+        <details class="release">
+          <summary><span class="release-version">0.2.0</span> <span class="release-title">Geräte-Anmeldung, Helm-Chart</span> <time class="release-date" datetime="2026-12-07">07.12.2026</time></summary>
+          <ul class="release-list">
+            <li>Geräte melden sich nach dem Login selbst an und bekommen ein Zertifikat.</li>
+            <li>CLI <code>kubepulse</code>.</li>
+            <li>Signiertes Container-Image und Helm-Chart mit gehärtetem Pod.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v0.2.0">Alle Details zu 0.2.0 auf GitHub</a></p>
+        </details>
+        <details class="release">
+          <summary><span class="release-version">0.1.0</span> <span class="release-title">Der abgesicherte Agent</span> <time class="release-date" datetime="2026-12-06">06.12.2026</time></summary>
+          <ul class="release-list">
+            <li>Agent sammelt den Zustand von Nodes und Pods, nur lesend.</li>
+            <li>Jeder Aufruf: mTLS, Login-Token, Bindung an die Person, Kubernetes-RBAC.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v0.1.0">Alle Details zu 0.1.0 auf GitHub</a></p>
+        </details>
+      </div>
     </div>
   </section>
 </main>

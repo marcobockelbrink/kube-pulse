@@ -262,7 +262,7 @@ h3 {
 /* ---- Sections ---- */
 
 .section {
-  padding-block: 3.5rem;
+  padding-block: 2.75rem;
 }
 
 .section-soft {
@@ -302,20 +302,21 @@ h3 {
   padding: 0;
 }
 
+/* Phone: 2 x 2, dot next to the name. From 600px: dot beside name and text. */
 .lights {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
-  margin-top: 1.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-top: 1.5rem;
 }
 
 .light {
   display: grid;
   grid-template-columns: auto 1fr;
-  column-gap: 0.9rem;
-  align-items: start;
+  column-gap: 0.6rem;
+  align-items: center;
   align-content: start;
-  padding: 1rem 1.1rem;
+  padding: 0.85rem 0.9rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--card);
@@ -323,10 +324,8 @@ h3 {
 
 .light::before {
   content: "";
-  grid-row: span 2;
-  width: 1.5rem;
-  height: 1.5rem;
-  margin-top: 0.05rem;
+  width: 1.1rem;
+  height: 1.1rem;
   border-radius: 50%;
   background: var(--dot);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12), 0 0 0 4px var(--halo);
@@ -353,28 +352,41 @@ h3 {
 }
 
 .light p {
+  grid-column: 1 / -1;
   color: var(--muted);
+  font-size: 0.95rem;
 }
 
-/* ---- 4. Security ---- */
+/* ---- 4. Features and security ---- */
 
+/* Phone: one panel with a row per point. From 600px: separate cards in a grid. */
 .cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
-  margin-top: 1.75rem;
-}
-
-.card {
-  padding: 1.1rem 1.2rem 1.2rem;
+  margin-top: 1.5rem;
   border: 1px solid var(--line);
   border-top: 4px solid var(--blue);
   border-radius: var(--radius);
   background: var(--card);
+  overflow: hidden;
 }
 
-.card p {
+.card {
+  padding: 0.8rem 1rem 0.9rem;
+}
+
+.card + .card {
+  border-top: 1px solid var(--line);
+}
+
+.section .card h3 {
+  font-size: 1.0625rem;
+}
+
+.section .card p {
+  margin-top: 0.2rem;
   color: var(--muted);
+  font-size: 0.95rem;
 }
 
 /* ---- 5. Admins ---- */
@@ -452,7 +464,65 @@ code {
   content: " →";
 }
 
-/* ---- 6. Footer ---- */
+/* ---- 6. Releases ---- */
+
+.releases {
+  max-width: 52rem;
+  margin-top: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.release + .release {
+  border-top: 1px solid var(--line);
+}
+
+/* Hanging indent: a wrapped title lines up after the marker. */
+.release summary {
+  padding: 0.85rem 1rem 0.85rem 2.1rem;
+  text-indent: -1.1rem;
+  cursor: pointer;
+}
+
+.release summary:focus-visible {
+  outline-offset: -3px;
+}
+
+.release-version {
+  font-weight: 800;
+}
+
+.release-title {
+  font-weight: 600;
+}
+
+.release-date {
+  display: block;
+  text-indent: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.release-list {
+  margin: 0;
+  padding: 0 1rem 0 2.1rem;
+  font-size: 0.95rem;
+}
+
+.release-list li + li {
+  margin-top: 0.3rem;
+}
+
+.section .release-more {
+  margin: 0.75rem 0 0;
+  padding: 0 1rem 1rem 2.1rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+/* ---- 7. Footer ---- */
 
 .site-footer {
   padding-block: 2rem 2.5rem;
@@ -537,12 +607,64 @@ code {
     padding-inline: 24px;
   }
 
+  .section {
+    padding-block: 3.5rem;
+  }
+
   .lights {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-top: 1.75rem;
+  }
+
+  .light {
+    column-gap: 0.9rem;
+    align-items: start;
+    padding: 1rem 1.1rem;
+  }
+
+  .light::before {
+    grid-row: span 2;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-top: 0.05rem;
+  }
+
+  .light p {
+    grid-column: auto;
+    font-size: inherit;
   }
 
   .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-top: 1.75rem;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    overflow: visible;
+  }
+
+  .card,
+  .card + .card {
+    padding: 1.1rem 1.2rem 1.2rem;
+    border: 1px solid var(--line);
+    border-top: 4px solid var(--blue);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+
+  .section .card h3 {
+    font-size: 1.125rem;
+  }
+
+  .section .card p {
+    margin-top: 0.4rem;
+    font-size: inherit;
+  }
+
+  .release-date {
+    display: inline;
+    margin-left: 0.5rem;
   }
 }
 
