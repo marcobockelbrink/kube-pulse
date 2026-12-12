@@ -31,13 +31,13 @@ const (
 // Store gives read access to invitations and optimistic status updates.
 type Store interface {
 	Get(id string) (Invitation, bool)
+	// ByDevice returns the redeemed invitation holding deviceID; it fails closed
+	// (not found) if several invitations claim the same device id.
 	ByDevice(deviceID string) (Invitation, bool)
 	// UpdateStatus writes only the status, with inv.ResourceVersion, never
 	// retrying. It returns ErrConflict if that version is stale and an error
 	// without calling the API if inv.ID or inv.ResourceVersion is empty.
 	UpdateStatus(ctx context.Context, inv Invitation) (Invitation, error)
-	// ByDevice returns the redeemed invitation holding deviceID; it fails closed
-	// (not found) if several invitations claim the same device id.
 	// Ready returns ErrUnavailable if never loaded or disconnected > 5 min.
 	Ready(now time.Time) error
 	// OnDelete registers fn, called with the device id of every redeemed
