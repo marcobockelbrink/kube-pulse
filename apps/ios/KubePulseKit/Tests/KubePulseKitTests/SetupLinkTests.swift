@@ -4,7 +4,11 @@ import Testing
 @testable import KubePulseKit
 
 private struct Cases: Decodable {
-  struct Expect: Decodable { let name, addr, enroll, issuer, client, caSHA256: String; let version: Int }
+  struct Expect: Decodable {
+    let name, addr, enroll, caSHA256: String
+    let issuer, client, person, inviteId, inviteCode: String?  // issuer/client fehlen bei v3; person, inviteId, inviteCode nur bei v3
+    let version: Int
+  }
   struct Valid: Decodable { let name: String; let link: String; let expect: Expect }
   struct Invalid: Decodable { let name: String; let link: String; let error: String }
   let valid: [Valid]
@@ -37,12 +41,20 @@ private func loadCases() throws -> Cases {
       #expect(cfg.name == c.expect.name, "\(c.name)")
       #expect(cfg.addr == c.expect.addr, "\(c.name)")
       #expect(cfg.enrollAddr == c.expect.enroll, "\(c.name)")
-      #expect(cfg.issuer.absoluteString == c.expect.issuer, "\(c.name)")
-      #expect(cfg.clientID == c.expect.client, "\(c.name)")
+      if c.expect.version == 3 {
+        let inv = try #require(parsed.invite, "\(c.name)")
+        #expect(inv.person == c.expect.person, "\(c.name)")
+        #expect(inv.id == c.expect.inviteId, "\(c.name)")
+        #expect(inv.code.map { String(format: "%02x", $0) }.joined() == c.expect.inviteCode, "\(c.name)")
+      } else {
+        #expect(parsed.invite == nil, "\(c.name)")
+        #expect(cfg.issuer.absoluteString == c.expect.issuer, "\(c.name)")
+        #expect(cfg.clientID == c.expect.client, "\(c.name)")
+      }
       let sha = parsed.caSHA256.map { String(format: "%02x", $0) }.joined()
       #expect(sha == c.expect.caSHA256, "\(c.name)")
-      // v1 bringt die CA mit, v2 nur ihren Fingerabdruck (CA wird erst beim Einrichten geholt).
-      #expect(cfg.serverCADER.isEmpty == (c.expect.version == 2), "\(c.name)")
+      // v1 bringt die CA mit, v2 und v3 nur ihren Fingerabdruck (CA wird erst beim Einrichten geholt).
+      #expect(cfg.serverCADER.isEmpty == (c.expect.version != 1), "\(c.name)")
     }
   }
 

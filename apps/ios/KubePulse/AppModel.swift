@@ -437,6 +437,11 @@ final class AppModel: ObservableObject {
       errorMessage = L10n.string("error.invalidLink")
       return
     }
+    // v3 (Einladung) ist in diesem Schritt noch nicht in der App-Oberfläche; nie über OIDC laufen lassen.
+    guard parsed.invite == nil else {
+      errorMessage = L10n.string("error.invalidLink")
+      return
+    }
     let config = parsed.config
     if clusters.contains(where: { $0.config.addr == config.addr && $0.config.issuer == config.issuer }) {
       errorMessage = L10n.format("error.duplicate %@", config.addr)

@@ -3,7 +3,7 @@ import Foundation
 import X509
 
 /// Fehler beim Lesen eines Einrichtungs-Links; `keyword` ist eines von
-/// v, name, addr, enroll, issuer, client, ca, caf, param, length (wie in Go).
+/// v, version, name, as, addr, enroll, issuer, client, ca, caf, inv, param, length (wie in Go).
 public struct SetupLinkError: Error, Equatable, CustomStringConvertible, Sendable {
   public let keyword: String
   public let detail: String
@@ -13,13 +13,26 @@ public struct SetupLinkError: Error, Equatable, CustomStringConvertible, Sendabl
 /// Ergebnis von `SetupLink.parse`: die Konfiguration und der SHA-256 der Server-CA.
 /// Bei v2 ist `config.serverCADER` noch leer; die App holt die CA bei der Einrichtung
 /// vom Agenten und prüft sie gegen `caSHA256`.
+///
+/// Bei v3 (Einladung) ist `invite` gesetzt und `config` nur ein Platzhalter: `issuer` ist
+/// `https://invitation.invalid`, `clientID` leer. Aufrufer müssen v3 getrennt behandeln
+/// und dürfen mit dieser Konfiguration nie eine OIDC-Anmeldung starten.
 public struct ParsedSetupLink: Sendable {
   public let config: ClusterConfig
   public let caSHA256: Data
+  /// Nur v3: die eingeladene Person (nur Anzeige), die Einladungs-ID und der 32-Byte-Code.
+  public let invite: (person: String, id: String, code: Data)?
+
+  public init(config: ClusterConfig, caSHA256: Data, invite: (person: String, id: String, code: Data)? = nil) {
+    self.config = config
+    self.caSHA256 = caSHA256
+    self.invite = invite
+  }
 }
 
 /// Einrichtungs-Link `kubepulse://add?...`, Format v1 (CA eingebettet, `ca=`) oder
-/// v2 (nur SHA-256 der CA, `caf=`). Regeln und Testfälle sind
+/// v2 (nur SHA-256 der CA, `caf=`) oder v3 (Einladung: `as=`, `inv=<id>.<code>`, kein
+/// Aussteller, kein Client, `caf=`). Regeln und Testfälle sind
 /// dieselben wie in `internal/setuplink` (Go) und `testdata/setuplink/cases.json`.
 /// Ein Link gilt nur, wenn er Byte für Byte dem entspricht, was Build erzeugen würde.
 public enum SetupLink {
@@ -29,9 +42,16 @@ public enum SetupLink {
   static let maxClient = 128
   static let paramOrderV1 = ["v", "name", "addr", "enroll", "issuer", "client", "ca"]
   static let paramOrderV2 = ["v", "name", "addr", "enroll", "issuer", "client", "caf"]
+  static let paramOrderV3 = ["v", "name", "as", "addr", "enroll", "caf", "inv"]
+  static let maxPerson = 40
+  static let codeBytes = 32
 
   private struct Fields {
     var name = "", addr = "", enroll = "", issuer = "", client = ""
+    /// v3: Person, Einladungs-ID und Code.
+    var person = "", inviteID = ""
+    var inviteCode = Data()
+    var isInvite = false
     /// v1: die CA; v2: leer.
     var caDER = Data()
     /// v2: der Fingerabdruck aus dem Link; v1: leer (wird aus caDER berechnet).
@@ -44,7 +64,8 @@ public enum SetupLink {
     switch version {
     case "1": paramOrderV1.contains(k)
     case "2": paramOrderV2.contains(k)
-    default: paramOrderV1.contains(k) || k == "caf"
+    case "3": paramOrderV3.contains(k)
+    default: paramOrderV1.contains(k) || k == "caf" || k == "as" || k == "inv"
     }
   }
 
@@ -64,11 +85,17 @@ public enum SetupLink {
     if raw.contains(UInt8(ascii: "#")) || raw.contains(UInt8(ascii: "?")) { throw fail("param", "unexpected '#' or '?'") }
 
     var vals: [String: String] = [:]
-    for seg in raw.split(separator: UInt8(ascii: "&"), omittingEmptySubsequences: false) {
+    for (i, seg) in raw.split(separator: UInt8(ascii: "&"), omittingEmptySubsequences: false).enumerated() {
       guard let eq = seg.firstIndex(of: UInt8(ascii: "=")), eq > seg.startIndex else {
         throw fail("param", "malformed parameter")
       }
       let k = String(decoding: seg[seg.startIndex..<eq], as: UTF8.self)
+      if i == 0 {
+        // Die Version kommt zuerst und wird vor allem anderen geprüft (wie Go).
+        guard k == "v" else { throw fail("v", "the first parameter must be v") }
+        let v = String(decoding: seg[seg.index(after: eq)...], as: UTF8.self)
+        guard ["1", "2", "3"].contains(v) else { throw fail("version", "unsupported version") }
+      }
       guard known(k, version: vals["v"]) else { throw fail("param", "unknown parameter \(k)") }
       if vals[k] != nil { throw fail("param", "duplicate parameter \(k)") }
       guard let dec = percentDecode(Array(seg[seg.index(after: eq)...])) else {
@@ -86,30 +113,48 @@ public enum SetupLink {
       }
       do { cert = try Certificate(derEncoded: Array(der)) } catch { throw fail("ca", "not an X.509 certificate") }
       f.caDER = Data(der)
-    case "2":
+    case "2", "3":
       guard let sum = base64URLDecode(vals["caf"] ?? ""), sum.count == SHA256.byteCount else {
         throw fail("caf", "not \(SHA256.byteCount) bytes of base64url without padding")
       }
       cert = nil
       f.caf = Data(sum)
+      if vals["v"] == "3" {
+        f.isInvite = true
+        f.person = vals["as"] ?? ""
+        let inv = vals["inv"] ?? ""
+        guard let dot = inv.firstIndex(of: ".") else { throw fail("inv", "must be <id>.<code>") }
+        f.inviteID = String(inv[..<dot])
+        let code = String(inv[inv.index(after: dot)...])
+        guard code.utf8.count == 43, let raw = base64URLDecode(code), raw.count == codeBytes else {
+          throw fail("inv", "code is not \(codeBytes) bytes of base64url without padding")
+        }
+        f.inviteCode = Data(raw)
+      }
     default:
       throw fail("v", "unsupported version")
     }
-    try validate(f, cert: cert)
+    if f.isInvite { try validateInvite(f) } else { try validate(f, cert: cert) }
     // Byteweise vergleichen: String == nutzt kanonische Äquivalenz (U+212A == "K").
     guard Array(build(f).utf8) == bytes else { throw fail("param", "link is not canonical") }
     // Nach validate() sollte das nie scheitern; falls Foundation den Aussteller dennoch
     // ablehnt, ist das ein Fehler des Ausstellers.
-    guard let issuerURL = URL(string: f.issuer) else { throw fail("issuer", "not a valid https URL") }
+    guard let issuerURL = URL(string: f.isInvite ? "https://invitation.invalid" : f.issuer) else { throw fail("issuer", "not a valid https URL") }
     let config = ClusterConfig(name: f.name, addr: f.addr, enrollAddr: f.enroll, issuer: issuerURL,
                                clientID: f.client, serverCADER: f.caDER)
     let caSHA256 = cert == nil ? f.caf : Data(SHA256.hash(data: f.caDER))
-    return ParsedSetupLink(config: config, caSHA256: caSHA256)
+    return ParsedSetupLink(config: config, caSHA256: caSHA256,
+                           invite: f.isInvite ? (person: f.person, id: f.inviteID, code: f.inviteCode) : nil)
   }
 
   // MARK: Canonical form
 
   private static func build(_ f: Fields) -> String {
+    if f.isInvite {
+      let vals = ["3", f.name, f.person, f.addr, f.enroll, base64URLEncode(f.caf),
+                  f.inviteID + "." + base64URLEncode(f.inviteCode)]
+      return prefix + zip(paramOrderV3, vals).map { "\($0)=\(escape($1))" }.joined(separator: "&")
+    }
     let v1 = !f.caDER.isEmpty
     let vals = [v1 ? "1" : "2", f.name, f.addr, f.enroll, f.issuer, f.client,
                 base64URLEncode(v1 ? f.caDER : f.caf)]
@@ -208,8 +253,26 @@ public enum SetupLink {
 
   private static func fail(_ kw: String, _ detail: String) -> SetupLinkError { SetupLinkError(keyword: kw, detail: detail) }
 
-  private static func validate(_ f: Fields, cert: Certificate?) throws {
-    let scalars = Array(f.name.unicodeScalars)
+  /// v3: Name, Adressen, Person und Einladungs-ID; kein Aussteller, kein Client, keine CA.
+  private static func validateInvite(_ f: Fields) throws {
+    try validateName(f.name)
+    do { try validHostPort(f.addr) } catch let e as HostError { throw fail("addr", e.msg) }
+    do { try validHostPort(f.enroll) } catch let e as HostError { throw fail("enroll", e.msg) }
+    if !validLabel(f.person, max: maxPerson) {
+      throw fail("as", "must match ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ (1-\(maxPerson) characters)")
+    }
+    if !validLabel(f.inviteID, max: 63) { throw fail("inv", "id must be a DNS label (a-z 0-9 -, 1-63 characters)") }
+  }
+
+  /// ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ mit höchstens `max` Zeichen.
+  private static func validLabel(_ s: String, max: Int) -> Bool {
+    let u = Array(s.utf8)
+    if u.isEmpty || u.count > max || u.first == UInt8(ascii: "-") || u.last == UInt8(ascii: "-") { return false }
+    return u.allSatisfy { ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == UInt8(ascii: "-") }
+  }
+
+  private static func validateName(_ name: String) throws {
+    let scalars = Array(name.unicodeScalars)
     if scalars.count < 1 || scalars.count > maxName { throw fail("name", "must be 1-\(maxName) characters") }
     var visible = false
     for s in scalars {
@@ -221,7 +284,10 @@ public enum SetupLink {
       if !s.properties.isWhitespace { visible = true }
     }
     if !visible { throw fail("name", "must contain a non-space character") }
+  }
 
+  private static func validate(_ f: Fields, cert: Certificate?) throws {
+    try validateName(f.name)
     do { try validHostPort(f.addr) } catch let e as HostError { throw fail("addr", e.msg) }
     do { try validHostPort(f.enroll) } catch let e as HostError { throw fail("enroll", e.msg) }
     do { try validIssuer(f.issuer) } catch let e as HostError { throw fail("issuer", e.msg) }
