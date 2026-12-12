@@ -36,6 +36,7 @@ struct AddClusterView: View {
         VStack(alignment: .leading, spacing: 18) {
           if let p = model.pendingAdd {
             hosts(p)
+            if p.replacesName != nil { replacement(p) }
             ForEach(Array(p.warnings.enumerated()), id: \.offset) { _, w in warning(w) }
             values(p)
             steps(invite: p.invite != nil)
@@ -70,8 +71,8 @@ struct AddClusterView: View {
           .foregroundStyle(Theme.primaryButtonText)
           .background(Theme.primaryButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .disabled(model.busy != nil || p.conflict != nil)
-        .opacity(p.conflict != nil ? 0.4 : 1)
+        .disabled(model.busy != nil || p.conflict != nil || !replaceOK(p))
+        .opacity(p.conflict != nil || !replaceOK(p) ? 0.4 : 1)
         .accessibilityHint(Text(
           p.invite != nil ? L10n.string("add.inviteContinueHint") : L10n.format("add.continueHint %@", p.issuerHost)))
       }
@@ -82,6 +83,7 @@ struct AddClusterView: View {
     .background(Theme.background.ignoresSafeArea())
     .overlay {
       if let progress = model.addProgress {
+        VStack(spacing: 12) {
         SignInProgressOverlay(
           title: model.pendingAdd?.invite != nil ? "progress.inviteTitle" : "progress.addTitle", progress: progress,
           invite: model.pendingAdd?.invite != nil,
@@ -90,13 +92,27 @@ struct AddClusterView: View {
             model.cancelAdd()
             dismiss()
           })
+          .overlay(alignment: .bottom) {
+            // Andere Person als im Link: kurz nennen, als wer der Zugang entstand.
+            if progress == .done, let notice = model.addNotice {
+              Text(verbatim: notice)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.infoText)
+                .padding(14)
+                .background(Theme.infoBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 20)
+                .padding(.bottom, 40)
+            }
+          }
+        }
       }
     }
     .animation(.easeInOut(duration: 0.2), value: model.addProgress)
     // „Fertig“ kurz stehen lassen, dann schließen.
     .task(id: model.addProgress) {
       guard model.addProgress == .done else { return }
-      try? await Task.sleep(for: .milliseconds(1200))
+      // Mit Hinweis länger stehen lassen, damit er sich lesen lässt.
+      try? await Task.sleep(for: .milliseconds(model.addNotice == nil ? 1200 : 4000))
       guard !Task.isCancelled, model.addProgress == .done else { return }
       model.clearAddProgress()
       dismiss()
@@ -165,6 +181,31 @@ struct AddClusterView: View {
     .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+  }
+
+  /// Ersetzen nur mit ausdrücklicher Zustimmung.
+  private func replaceOK(_ p: PendingCluster) -> Bool {
+    p.replaces == nil || model.replacementAcknowledged == p.id
+  }
+
+  /// Ersetzt einen entzogenen Cluster: Hinweis, ggf. Warnung zur anderen Server-CA, Zustimmung.
+  private func replacement(_ p: PendingCluster) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      alertBox(p.replaceLine, icon: "arrow.triangle.2.circlepath", fg: Theme.warningText, bg: Theme.warningBackground)
+      if p.caChanged {
+        alertBox(L10n.string("invite.replaceCAChanged"), icon: "xmark.octagon.fill",
+                 fg: .white, bg: LightStyle(.red).headerBackground)
+      }
+      Toggle(isOn: Binding(
+        get: { model.replacementAcknowledged == p.id },
+        set: { model.acknowledgeReplacement(p.id, $0) })) {
+        Text(verbatim: L10n.format("invite.replaceConfirm %@", p.replacesName ?? ""))
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(Theme.text)
+      }
+      .padding(16)
+      .background(Theme.control, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
   }
 
   private func hostLine(_ label: LocalizedStringKey, _ host: String, icon: String) -> some View {

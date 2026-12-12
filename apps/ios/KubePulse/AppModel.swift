@@ -142,12 +142,18 @@ struct PendingCluster: Identifiable, Sendable {
   /// Person aus dem Link (`as`), nur Anzeige vor dem Einlösen; maßgeblich ist danach die
   /// Antwort des Agenten.
   var invitePerson: String? { invite?.person }
+  /// Nur beim Ersetzen: Name des entzogenen Clusters.
+  let replacesName: String?
+  /// Nur beim Ersetzen: Die Server-CA aus dem Link (Fingerabdruck) ist nicht die bisherige.
+  let caChanged: Bool
+  /// „Ersetzt den Cluster „…“ …“; leer ohne Ersetzen.
+  var replaceLine: String { replacesName.map { L10n.format("invite.replaces %@", $0) } ?? "" }
   /// „Zugang als anna (Einladung)“; leer bei OIDC.
   var accessLine: String { invitePerson.map { L10n.format("invite.accessAs %@", $0) } ?? "" }
 
   /// Einladung (v3): vorläufige Einrichtung bis zum Einlösen (ohne Aussteller, Geräte-Kennung
   /// noch leer, Server-CA wird bei der Bestätigung geholt).
-  init(invite: ParsedSetupLink.Invite, link: ParsedSetupLink, replaces: UUID?) {
+  init(invite: ParsedSetupLink.Invite, link: ParsedSetupLink, replaces old: ClusterRecord?) {
     let config = ClusterConfig(
       name: link.name, addr: link.addr, enrollAddr: link.enrollAddr,
       access: .invite(person: invite.person, deviceID: ""), serverCADER: Data())
@@ -160,7 +166,9 @@ struct PendingCluster: Identifiable, Sendable {
     conflict = nil
     warnings = enrollHost != agentHost ? [.enrollHostDiffers(agentHost: agentHost, enrollHost: enrollHost)] : []
     self.invite = invite
-    self.replaces = replaces
+    replaces = old?.id
+    replacesName = old?.config.name
+    caChanged = old.map { Data(SHA256.hash(data: $0.config.serverCADER)) != link.caSHA256 } ?? false
   }
 
   /// - Parameter existing: bereits eingerichtete Cluster (für Konflikte und Warnungen).
@@ -168,6 +176,8 @@ struct PendingCluster: Identifiable, Sendable {
   init(config: ClusterConfig, existing: [ClusterRecord] = [], caSHA256: Data? = nil) {
     invite = nil
     replaces = nil
+    replacesName = nil
+    caChanged = false
     self.config = config
     self.caSHA256 = caSHA256 ?? Data(SHA256.hash(data: config.serverCADER))
     fingerprint = Self.fingerprint(sha256: self.caSHA256)
@@ -418,6 +428,7 @@ final class AppModel: ObservableObject {
     }
     loadClusters()
     sweepRemovedClusters()
+    sweepInviteLeftovers()
     loadPushState()
     Task { [weak self] in await self?.syncCertificateExpiry() }
   }
@@ -606,7 +617,8 @@ final class AppModel: ObservableObject {
       errorMessage = L10n.format("error.duplicate %@", link.addr)
       return
     }
-    pendingAdd = PendingCluster(invite: invite, link: link, replaces: replaceable?.id)
+    replacementAcknowledged = nil
+    pendingAdd = PendingCluster(invite: invite, link: link, replaces: replaceable)
     showSettings = false
   }
 
@@ -616,12 +628,15 @@ final class AppModel: ObservableObject {
     if let id = pendingAdd?.id { inviteSawUnavailable.remove(id) }
     pendingAdd = nil
     addProgress = nil
+    addNotice = nil
+    replacementAcknowledged = nil
   }
 
   /// Fortschrittskarte schließen (nach „Fertig“ oder vor einem neuen Versuch).
   func clearAddProgress() {
     guard busy == nil else { return }
     addProgress = nil
+    addNotice = nil
   }
 
   /// Nach Bestätigung der angezeigten Bestätigung `id`: frische Anmeldung, Gerät
@@ -710,7 +725,10 @@ final class AppModel: ObservableObject {
   /// Bestätigung bleibt (bei `access_denied` hilft derselbe Link nach der Freigabe).
   private func confirmInvite(_ pending: PendingCluster, _ invite: ParsedSetupLink.Invite, push: Bool) async {
     guard busy == nil, unboundPrompt == nil, clusterListReadable() else { return }
+    // Ersetzen eines entzogenen Clusters nur nach ausdrücklicher Zustimmung.
+    guard pending.replaces == nil || replacementAcknowledged == pending.id else { return }
     pushOnAdd = push
+    addNotice = nil
     var config = pending.config
     busy = .registering
     addProgress = .checkingServer
@@ -738,16 +756,34 @@ final class AppModel: ObservableObject {
     }
     do {
       try wipeIfNeeded()
+      markInviteInFlight(config.id)
       let r = try await enrollment.redeemInvitation(config: config, invitationID: invite.id, code: invite.code)
-      // Maßgeblich ist die Person aus der Antwort (im Zertifikat), nicht `as` aus dem Link.
+      // Maßgeblich ist die Person aus der Antwort des Agenten, nicht `as` aus dem Link.
       config.access = .invite(person: r.person, deviceID: r.deviceID)
       try await finishInvite(config, notAfter: r.notAfter, replaces: pending.replaces)
+      clearInviteInFlight(config.id)
       inviteSawUnavailable.remove(pending.id)
+      replacementAcknowledged = nil
+      if r.person != invite.person { addNotice = L10n.format("invite.personDiffers %@", r.person) }
       await pushAfterAdd(config.id)
       outcome = .done
     } catch {
+      clearInviteInFlight(config.id)  // Einlösen bzw. Speichern hat selbst aufgeräumt
       outcome = .failed(Self.inviteMessage(error, afterUnavailable: inviteSawUnavailable.contains(pending.id)))
-      if case InviteError.unavailable = error { inviteSawUnavailable.insert(pending.id) }
+      if Self.inviteMayBeUsed(error) { inviteSawUnavailable.insert(pending.id) }
+    }
+  }
+
+  /// Kann die Einladung bei diesem Fehler schon verbraucht sein? Ja bei allem nach dem Senden
+  /// außer den eindeutigen Antworten `invite_invalid`, `access_denied` und „Agent zu alt“
+  /// (Unimplemented bzw. `app_too_old`). Nein bei Fehlern, bevor etwas gesendet wurde
+  /// (Schlüssel/CSR, Adresse, CA, TLS-Version).
+  static func inviteMayBeUsed(_ error: any Error) -> Bool {
+    switch error {
+    case InviteError.invalid, InviteError.accessDenied, InviteError.notSupported: return false
+    case AgentConnectionError.invalidResponse: return true
+    case is AgentConnectionError, is SecureStorageError, is DeviceIdentityError, is ClusterListUnavailable: return false
+    default: return true
     }
   }
 
@@ -808,6 +844,59 @@ final class AppModel: ObservableObject {
 
   /// Abgeschlossene Wartungsläufe eingeladener Cluster (für Tests: Signal statt Pause).
   private(set) var inviteMaintenanceRuns = 0
+  /// Läuft gerade eine Wartung (für Tests).
+  var inviteMaintenanceBusy: Bool { !inviteWork.isEmpty }
+  /// Kurzer Hinweis nach erfolgreichem Hinzufügen (z. B. andere Person als im Link).
+  @Published private(set) var addNotice: String?
+  /// Bestätigung, deren Ersetzen eines entzogenen Clusters ausdrücklich bestätigt ist.
+  @Published private(set) var replacementAcknowledged: UUID?
+
+  /// Ausdrückliche Zustimmung zum Ersetzen (`PendingCluster.replaces`); `false` nimmt sie zurück.
+  func acknowledgeReplacement(_ id: UUID, _ on: Bool = true) {
+    guard pendingAdd?.id == id, pendingAdd?.replaces != nil else { return }
+    replacementAcknowledged = on ? id : nil
+  }
+
+  static let inviteInFlightKey = "invite.inFlight"
+
+  /// Vermerk vor dem Einlösen: stürzt die App ab, bevor die Liste gespeichert ist, räumt der
+  /// nächste Start Schlüssel und Kette dieses Clusters weg (`sweepInviteLeftovers`).
+  func markInviteInFlight(_ id: UUID) {
+    var ids = env.defaults.stringArray(forKey: Self.inviteInFlightKey) ?? []
+    if !ids.contains(id.uuidString) { ids.append(id.uuidString) }
+    env.defaults.set(ids, forKey: Self.inviteInFlightKey)
+  }
+
+  private func clearInviteInFlight(_ id: UUID) {
+    let ids = (env.defaults.stringArray(forKey: Self.inviteInFlightKey) ?? []).filter { $0 != id.uuidString }
+    env.defaults.set(ids, forKey: Self.inviteInFlightKey)
+  }
+
+  /// Beim Start: vermerkte Einlösungen, deren Cluster nicht in der Liste steht, verlieren
+  /// Schlüssel und Kette. Bekannte Cluster werden nie angefasst; ohne lesbare Liste nichts.
+  private func sweepInviteLeftovers() {
+    guard !loadFailed else { return }
+    let known = Set(clusters.map(\.id))
+    for raw in env.defaults.stringArray(forKey: Self.inviteInFlightKey) ?? [] {
+      guard let id = UUID(uuidString: raw) else {
+        env.defaults.set([], forKey: Self.inviteInFlightKey)
+        continue
+      }
+      if known.contains(id) {
+        clearInviteInFlight(id)
+        continue
+      }
+      let leftover = ClusterConfig(
+        id: id, name: "", addr: "", enrollAddr: "", access: .invite(person: "", deviceID: ""), serverCADER: Data())
+      let enrollment = enrollment
+      Task { [weak self] in
+        do {
+          try await enrollment.removeIdentity(for: leftover, lastOfIssuer: false)
+          self?.clearInviteInFlight(id)
+        } catch {}  // z. B. gesperrt: beim nächsten Start erneut
+      }
+    }
+  }
 
   private func runInviteMaintenance(_ id: UUID) async {
     defer { inviteMaintenanceRuns += 1 }

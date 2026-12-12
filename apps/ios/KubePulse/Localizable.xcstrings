@@ -3160,6 +3160,23 @@
         }
       }
     },
+    "invite.personDiffers %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eingelöst als %@ – so ist die Einladung beim Agenten eingetragen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeemed as %@ – that is the name in the agent's invitation."
+          }
+        }
+      }
+    },
     "invite.rateLimited": {
       "extractionState": "manual",
       "localizations": {
@@ -3173,6 +3190,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Too many attempts. Wait a few minutes, then try again."
+          }
+        }
+      }
+    },
+    "invite.replaceCAChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Achtung: Der Server weist sich mit einer anderen Zertifizierungsstelle aus als bisher bei diesem Cluster. Ersetze ihn nur, wenn dein Admin das angekündigt hat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warning: the server identifies itself with a different certificate authority than this cluster used before. Only replace it if your admin announced this."
+          }
+        }
+      }
+    },
+    "invite.replaceConfirm %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ ersetzen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace “%@”"
+          }
+        }
+      }
+    },
+    "invite.replaces %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ersetzt den Cluster „%@“ (Zugang entzogen oder abgelaufen)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replaces the cluster “%@” (access revoked or expired)."
           }
         }
       }

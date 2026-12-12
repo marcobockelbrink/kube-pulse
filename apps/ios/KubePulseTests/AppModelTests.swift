@@ -1972,11 +1972,13 @@ extension AppModelTests {
 
   /// Fügt einen Cluster per Einladung hinzu (Server-CA wie im Link) und liefert seine ID.
   private func addInvited(
-    _ model: AppModel, ca: Data, name: String = "Prod Cluster", host: String = "kp.example.com", push: Bool = false
+    _ model: AppModel, ca: Data, name: String = "Prod Cluster", host: String = "kp.example.com", push: Bool = false,
+    acknowledgeReplacement: Bool = false
   ) async throws -> UUID {
     caFetcher.queue(.success(ca))
     model.add(link: inviteLink(name: name, host: host, ca: ca))
     let pending = try XCTUnwrap(model.pendingAdd, model.errorMessage ?? "")
+    if acknowledgeReplacement { model.acknowledgeReplacement(pending.id) }
     await model.confirmAdd(pending.id, push: push)
     XCTAssertEqual(model.addProgress, .done)
     return try XCTUnwrap(model.clusters.first { $0.config.name == name }?.id)
@@ -2187,24 +2189,22 @@ extension AppModelTests {
     return (clock, agent, model, id)
   }
 
-  private func settle() async { try? await Task.sleep(for: .milliseconds(150)) }
-
   func testRenewStartsBelow20DaysOncePerDay() async throws {
     let (clock, agent, model, _) = try await renewRig()
     defer { withExtendedLifetime(model) {} }  // Modell (und Watcher) leben bis zum Ende
     agent.failRenew(InviteError.unavailable, InviteError.unavailable, InviteError.unavailable)
-    agent.pulseAll()
-    await settle()
+    let ran = await pulseAndWait(model, agent)
+    XCTAssertTrue(ran)
     XCTAssertEqual(agent.renewCount, 0, "mehr als 20 Tage übrig")
 
     clock.advance(11 * 86400)  // 19 Tage übrig
-    agent.pulseAll()
-    let first = await until { agent.renewCount == 1 }
+    let first = await pulseAndWait(model, agent)
     XCTAssertTrue(first)
-    agent.pulseAll()
+    XCTAssertEqual(agent.renewCount, 1)
+    let again = await pulseAndWait(model, agent)
     clock.advance(3600)
-    agent.pulseAll()
-    await settle()
+    let later = await pulseAndWait(model, agent)
+    XCTAssertTrue(again && later)
     XCTAssertEqual(agent.renewCount, 1, "höchstens einmal am Tag")
 
     clock.advance(86400)
@@ -2223,7 +2223,9 @@ extension AppModelTests {
     agent.pulseAll()
     let tried = await until { agent.renewCount == 1 }
     XCTAssertTrue(tried)
-    await settle()
+    // Erst weiter, wenn die laufende Wartung (Verlängern + Probeaufruf) fertig ist.
+    let idle0 = await until { !model.inviteMaintenanceBusy }
+    XCTAssertTrue(idle0)
     XCTAssertEqual(agent.renewLeaves, [oldLeaf], "mit dem aktuellen Zertifikat")
     XCTAssertEqual(pub(try keys.keys(tag: DeviceEnrollment.inviteKeyTag(id)).first), oldKey, "alter Schlüssel bleibt")
     XCTAssertFalse(keys.has(DeviceEnrollment.invitePendingKeyTag(id)), "neuer Schlüssel verworfen")
@@ -2266,7 +2268,9 @@ extension AppModelTests {
     agent.pulseAll()
     let probed = await until { agent.renewCount == 1 && !agent.probes.isEmpty }
     XCTAssertTrue(probed)
-    await settle()
+    // Erst weiter, wenn die laufende Wartung (Verlängern + Probeaufruf) fertig ist.
+    let idle0 = await until { !model.inviteMaintenanceBusy }
+    XCTAssertTrue(idle0)
     let newLeaf = try XCTUnwrap(agent.lastIssued)
     XCTAssertEqual(agent.probes, [newLeaf])
     let leaf3 = try await currentLeaf(model, id)
@@ -2274,8 +2278,8 @@ extension AppModelTests {
     XCTAssertTrue(keys.has(DeviceEnrollment.invitePendingKeyTag(id)), "neues bleibt ausstehend")
     XCTAssertTrue(keys.has(DeviceEnrollment.inviteKeyTag(id)), "altes bleibt")
     guard case .live = model.state(of: id) else { return XCTFail("\(model.state(of: id))") }
-    agent.pulseAll()
-    await settle()
+    let ran = await pulseAndWait(model, agent)
+    XCTAssertTrue(ran)
     XCTAssertEqual(agent.probes.count, 1, "nicht bei jedem Puls erneut")
 
     // Später sichtbar: beim nächsten fälligen Versuch wird gewechselt.
@@ -2299,7 +2303,9 @@ extension AppModelTests {
     agent.pulseAll()
     let probed = await until { agent.renewCount == 1 && !agent.probes.isEmpty }
     XCTAssertTrue(probed)
-    await settle()
+    // Erst weiter, wenn die laufende Wartung (Verlängern + Probeaufruf) fertig ist.
+    let idle0 = await until { !model.inviteMaintenanceBusy }
+    XCTAssertTrue(idle0)
     let newLeaf = try XCTUnwrap(agent.lastIssued)
     let leaf5 = try await currentLeaf(model, id)
     XCTAssertEqual(leaf5, oldLeaf)
@@ -2327,7 +2333,9 @@ extension AppModelTests {
     agent.pulseAll()
     let probed = await until { agent.renewCount == 1 && !agent.probes.isEmpty }
     XCTAssertTrue(probed)
-    await settle()
+    // Erst weiter, wenn die laufende Wartung (Verlängern + Probeaufruf) fertig ist.
+    let idle0 = await until { !model.inviteMaintenanceBusy }
+    XCTAssertTrue(idle0)
     let newLeaf = try XCTUnwrap(agent.lastIssued)
 
     clock.advance(10 * 60)  // das ausstehende ist älter als ein paar Minuten
@@ -2446,9 +2454,11 @@ extension AppModelTests {
     agent.pulseAll()
     let first = await until { agent.renewCount == 1 }
     XCTAssertTrue(first)
+    let idle = await until { !model.inviteMaintenanceBusy }
+    XCTAssertTrue(idle)
     clock.advance(15 * 60)
-    agent.pulseAll()
-    await settle()
+    let ran = await pulseAndWait(model, agent)
+    XCTAssertTrue(ran)
     XCTAssertEqual(agent.renewCount, 1, "nicht vor dem nächsten Tag")
     clock.advance(86400)
     agent.pulseAll()
@@ -2522,11 +2532,115 @@ extension AppModelTests {
     model.errorMessage = nil
 
     model.setState(.accessRevoked, for: id)
-    let newID = try await addInvited(model, ca: ca, name: "Neu")
+    let newID = try await addInvited(model, ca: ca, name: "Neu", acknowledgeReplacement: true)
     XCTAssertNil(model.record(id), "entzogener Cluster ersetzt")
     XCTAssertNotNil(model.record(newID))
     XCTAssertEqual(model.clusters.count, 2)
     XCTAssertFalse(keys.has(DeviceEnrollment.inviteKeyTag(id)), "alter Schlüssel gelöscht")
+  }
+
+  /// Nach dem Senden zählt jeder andere Fehler als die drei eindeutigen wie „nicht erreichbar“:
+  /// ein folgendes `invite_invalid` bekommt den Hinweis auf eine neue Einladung.
+  func testRedeemErrorAfterSendThenInvalidAsksForNewInvitation() async throws {
+    let kinds: [any Error] = [
+      AgentConnectionError.invalidResponse, InviteError.rejected, RPCError(code: .internalError, message: "boom"),
+    ]
+    for first in kinds {
+      let agent = FakeInviteAgent()
+      agent.failRedeem(first, InviteError.invalid)
+      let model = makeModel(invitations: agent)
+      caFetcher.queue(.success(try serverCADER()), .success(try serverCADER()))
+      model.add(link: inviteLink(ca: try serverCADER()))
+      await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+      await model.retryAdd()
+      XCTAssertEqual(model.addProgress, .failed(L10n.string("invite.invalidAfterUnavailable")), "\(first)")
+      model.cancelAdd()
+    }
+    // Eindeutige Antworten (die Einladung wurde nicht verbraucht) zählen nicht.
+    let agent = FakeInviteAgent()
+    agent.failRedeem(InviteError.accessDenied, InviteError.invalid)
+    let model = makeModel(invitations: agent)
+    caFetcher.queue(.success(try serverCADER()), .success(try serverCADER()))
+    model.add(link: inviteLink(ca: try serverCADER()))
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    await model.retryAdd()
+    XCTAssertEqual(model.addProgress, .failed(L10n.string("invite.invalid")))
+  }
+
+  /// Ersetzen eines entzogenen Clusters: die Bestätigung nennt ihn, warnt bei anderer
+  /// Server-CA und verlangt ausdrückliche Zustimmung; ohne sie wird nichts eingelöst.
+  func testReplacementNeedsExplicitConfirmationAndWarnsOnChangedCA() async throws {
+    let agent = FakeInviteAgent()
+    let model = makeModel(invitations: agent)
+    let oldCA = try serverCADER()
+    let id = try await addInvited(model, ca: oldCA, name: "Eingeladen")
+    model.setState(.accessRevoked, for: id)
+
+    // Gleiche CA: Hinweis auf das Ersetzen, keine CA-Warnung.
+    model.add(link: inviteLink(name: "Neu", ca: oldCA))
+    var p = try XCTUnwrap(model.pendingAdd, model.errorMessage ?? "")
+    XCTAssertEqual(p.replacesName, "Eingeladen")
+    XCTAssertEqual(p.replaceLine, L10n.format("invite.replaces %@", "Eingeladen"))
+    XCTAssertFalse(p.caChanged)
+    model.cancelAdd()
+
+    // Andere CA: deutliche Warnung; ohne Zustimmung wird nichts eingelöst.
+    let newCA = try serverCADER()
+    caFetcher.queue(.success(newCA))
+    model.add(link: inviteLink(name: "Neu", ca: newCA))
+    p = try XCTUnwrap(model.pendingAdd)
+    XCTAssertTrue(p.caChanged)
+    let redeemsBefore = agent.redeemCount
+    await model.confirmAdd(p.id)
+    XCTAssertEqual(agent.redeemCount, redeemsBefore, "ohne ausdrückliche Zustimmung nichts eingelöst")
+    XCTAssertNotNil(model.record(id))
+    XCTAssertNil(model.addProgress)
+
+    model.acknowledgeReplacement(p.id)
+    await model.confirmAdd(p.id)
+    XCTAssertEqual(model.addProgress, .done)
+    XCTAssertNil(model.record(id), "ersetzt")
+    XCTAssertEqual(model.clusters.map(\.config.name), ["Neu"])
+  }
+
+  func testServerPersonDiffersShowsNotice() async throws {
+    let agent = FakeInviteAgent()
+    agent.person = "anna-k"
+    let model = makeModel(invitations: agent)
+    _ = try await addInvited(model, ca: try serverCADER())
+    XCTAssertEqual(model.addNotice, L10n.format("invite.personDiffers %@", "anna-k"))
+    XCTAssertTrue(L10n.format("invite.personDiffers %@", "anna-k", language: "de").contains("anna-k"))
+
+    let same = FakeInviteAgent()
+    let model2 = makeModel(invitations: same)
+    _ = try await addInvited(model2, ca: try serverCADER(), name: "Zwei", host: "two.example.com")
+    XCTAssertNil(model2.addNotice, "gleiche Person: kein Hinweis")
+  }
+
+  /// Absturz zwischen Einlösen und Speichern der Liste: beim nächsten Start werden Schlüssel
+  /// und Kette des unbekannten Clusters gelöscht, bekannte bleiben.
+  func testLeftoverAfterCrashBetweenRedeemAndSaveIsRemovedOnStart() async throws {
+    let agent = FakeInviteAgent()
+    let model = makeModel(invitations: agent)
+    let known = try await addInvited(model, ca: try serverCADER())
+    // Nachbilden: Einlösen gelang (Vermerk gesetzt), die Liste wurde nie gespeichert.
+    let orphan = ClusterConfig(
+      name: "Weg", addr: "gone.example.com:9090", enrollAddr: "gone.example.com:9443",
+      access: .invite(person: "anna", deviceID: ""), serverCADER: try serverCADER())
+    model.markInviteInFlight(orphan.id)
+    _ = try await model.enrollment.redeemInvitation(config: orphan, invitationID: "inv-x", code: Data(count: 32))
+    XCTAssertTrue(keys.has(DeviceEnrollment.inviteKeyTag(orphan.id)))
+    let chainBefore = await secrets.items[DeviceEnrollment.chainAccount(orphan.id)]
+    XCTAssertNotNil(chainBefore)
+
+    let restarted = makeModel(invitations: agent)
+    let swept = await until { !self.keys.has(DeviceEnrollment.inviteKeyTag(orphan.id)) }
+    XCTAssertTrue(swept)
+    let items = await secrets.items
+    XCTAssertNil(items[DeviceEnrollment.chainAccount(orphan.id)])
+    XCTAssertTrue(keys.has(DeviceEnrollment.inviteKeyTag(known)), "bekannter Cluster bleibt")
+    XCTAssertNotNil(items[DeviceEnrollment.chainAccount(known)])
+    XCTAssertNotNil(restarted.record(known))
   }
 
   static let inviteKeys = [
@@ -2537,6 +2651,7 @@ extension AppModelTests {
     "cluster.serial", "cluster.serialFooter", "add.inviteContinue", "add.inviteContinueHint", "add.invitePerson",
     "add.inviteStep1Title", "add.inviteStep1Detail", "add.inviteStep2Title", "add.inviteStep2Detail",
     "progress.serverChecked", "progress.redeeming", "progress.redeemed", "progress.redeem", "progress.inviteTitle",
+    "invite.replaces %@", "invite.replaceCAChanged", "invite.replaceConfirm %@", "invite.personDiffers %@",
   ]
 
   func testInviteStringsExistInBothLanguages() {
