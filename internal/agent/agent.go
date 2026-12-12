@@ -88,7 +88,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	)
 
 	// Security material is mandatory: without server certificate, client CA
-	// and OIDC issuers the agent refuses to start (no plaintext mode).
+	// and OIDC issuers the agent refuses to start (no plaintext mode). Only
+	// with invitations enabled may the issuer list be empty.
 	reloader, err := server.NewCertReloader(a.cfg.TLSCert, a.cfg.TLSKey, a.cfg.ClientCA, a.logger)
 	if err != nil {
 		return fmt.Errorf("TLS: %w", err)
