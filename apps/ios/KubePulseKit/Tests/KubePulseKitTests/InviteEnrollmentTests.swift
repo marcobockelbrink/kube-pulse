@@ -187,7 +187,7 @@ func leafDER(_ identity: DeviceIdentity) -> Data? {
 /// Keychain hinterlässt eine funktionierende Identität, auch nach gescheitertem oder
 /// gelungenem Verlängern danach.
 @Suite struct InterruptedPromotionTests {
-  enum Cut: CaseIterable { case afterChainSave, afterKeyRename }
+  enum Cut: CaseIterable { case afterChainSave, afterKeyRename, afterRenameBeforeOldDelete }
   enum Then: CaseIterable { case load, renewFails, renewSucceeds }
 
   @Test(arguments: Cut.allCases, Then.allCases)
@@ -208,10 +208,18 @@ func leafDER(_ identity: DeviceIdentity) -> Data? {
     let newKey = publicBytes(keys.all(DeviceEnrollment.invitePendingKeyTag(cfg.id))[0])
 
     // Zwischenstand herstellen, wie ihn `promotePending` hinterließe.
-    let pendingChain = try #require(await storage.items[DeviceEnrollment.pendingChainAccount(cfg.id)])
-    try await storage.save(pendingChain, account: DeviceEnrollment.chainAccount(cfg.id))
-    if cut == .afterKeyRename {
-      try keys.promoteKey(from: DeviceEnrollment.invitePendingKeyTag(cfg.id), to: DeviceEnrollment.inviteKeyTag(cfg.id))
+    switch cut {
+    case .afterChainSave, .afterKeyRename:
+      let pendingChain = try #require(await storage.items[DeviceEnrollment.pendingChainAccount(cfg.id)])
+      try await storage.save(pendingChain, account: DeviceEnrollment.chainAccount(cfg.id))
+      if cut == .afterKeyRename {
+        try keys.promoteKey(from: DeviceEnrollment.invitePendingKeyTag(cfg.id), to: DeviceEnrollment.inviteKeyTag(cfg.id))
+      }
+    case .afterRenameBeforeOldDelete:
+      // Echter Wechsel, abgebrochen zwischen Umbenennen und Löschen des alten Schlüssels.
+      keys.cutAfterRename = true
+      await #expect(throws: SimulatedCrash.self) { _ = try await e.promotePending(config: cfg) }
+      #expect(keys.all(DeviceEnrollment.inviteKeyTag(cfg.id)).count == 2, "zwei Schlüssel unter dem aktuellen Tag")
     }
 
     func workingKey() async throws -> Data? {
@@ -236,8 +244,8 @@ func leafDER(_ identity: DeviceIdentity) -> Data? {
       _ = try await e.promotePending(config: cfg)
       #expect(try await workingKey() != newKey)
     }
-    // Der Schlüssel des aktuellen Zertifikats liegt am Ende unter dem aktuellen Tag.
+    // Der Schlüssel des aktuellen Zertifikats liegt am Ende unter dem aktuellen Tag, allein.
     let current = try await workingKey()
-    #expect(keys.all(DeviceEnrollment.inviteKeyTag(cfg.id)).map(publicBytes).contains(current))
+    #expect(keys.all(DeviceEnrollment.inviteKeyTag(cfg.id)).map(publicBytes) == [current])
   }
 }

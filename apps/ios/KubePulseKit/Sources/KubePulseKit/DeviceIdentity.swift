@@ -250,7 +250,11 @@ public actor DeviceEnrollment {
   /// Anmelde-Port, Kette prüfen und speichern. `config` ist die vorläufige Einrichtung
   /// (Adressen und Server-CA; die Zugangsart wird nicht gelesen). Scheitert ein Schritt,
   /// bleibt nichts zurück (auch kein Schlüssel).
-  public func redeemInvitation(config: ClusterConfig, invitationID: String, code: Data) async throws -> InviteRedemption {
+  /// - Parameter onSent: läuft unmittelbar bevor `RedeemInvitation` gesendet wird (danach kann
+  ///   die Einladung verbraucht sein, egal welcher Fehler folgt).
+  public func redeemInvitation(
+    config: ClusterConfig, invitationID: String, code: Data, onSent: @escaping @Sendable () -> Void = {}
+  ) async throws -> InviteRedemption {
     let keys = keys, store = store, invitations = invitations
     let tag = Self.inviteKeyTag(config.id)
     return try await serialized("invite." + config.id.uuidString) {
@@ -258,7 +262,9 @@ public actor DeviceEnrollment {
       try keys.deleteKey(tag: tag)
       let key = try keys.createKey(tag: tag)
       do {
-        let r = try await invitations(config, nil).redeem(csr: try CSR.make(key: key), invitationID: invitationID, code: code)
+        let csr = try CSR.make(key: key)
+        onSent()
+        let r = try await invitations(config, nil).redeem(csr: csr, invitationID: invitationID, code: code)
         _ = try DeviceIdentity(key: key, chainDER: r.chainDER)  // Kette passt zum Schlüssel
         try await store.save(try StoredChain(chainDER: r.chainDER, notAfter: r.notAfter).encoded(),
                              account: Self.chainAccount(config.id))
@@ -324,6 +330,11 @@ public actor DeviceEnrollment {
     if try matchingKey(current, tags: [pendingTag], keys: keys) != nil {
       // Zwischen „Kette gespeichert“ und „Schlüssel umbenannt“ unterbrochen.
       try keys.promoteKey(from: pendingTag, to: currentTag)
+    }
+    // Zwischen „umbenannt“ und „alten gelöscht“ unterbrochen: zwei Schlüssel unter dem
+    // aktuellen Tag. Nur den behalten, der zum aktuellen Zertifikat passt.
+    if try keys.keys(tag: currentTag).count > 1, let keep = try matchingKey(current, tags: [currentTag], keys: keys) {
+      try keys.deleteKeys(tag: currentTag, keeping: keep)
     }
     if let p = try await store.load(account: pendingChainAccount(config.id)), let pending = try? StoredChain.decode(p),
       pending.chainDER == current.chainDER

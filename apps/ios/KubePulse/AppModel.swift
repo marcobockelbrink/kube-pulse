@@ -255,6 +255,14 @@ final class ClientIDs: @unchecked Sendable {
 
 struct UnknownIssuer: Error {}
 
+/// Merker „Anfrage gesendet“ aus einem `@Sendable`-Closure.
+final class SentFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var on = false
+  var value: Bool { lock.withLock { on } }
+  func set() { lock.withLock { on = true } }
+}
+
 /// Die Cluster-Liste ließ sich beim Start nicht lesen: Ändern ist gesperrt,
 /// sonst überschriebe das Speichern die echte Liste.
 struct ClusterListUnavailable: Error {}
@@ -754,10 +762,14 @@ final class AppModel: ObservableObject {
       busy = nil
       if let outcome { addProgress = outcome }
     }
+    let sent = SentFlag()
     do {
       try wipeIfNeeded()
+      // Vermerk vor dem Einlösen; gelöscht erst, wenn die Liste gespeichert ist. Ein Rest nach
+      // Fehler oder Absturz verschwindet beim nächsten Start (`sweepInviteLeftovers`).
       markInviteInFlight(config.id)
-      let r = try await enrollment.redeemInvitation(config: config, invitationID: invite.id, code: invite.code)
+      let r = try await enrollment.redeemInvitation(
+        config: config, invitationID: invite.id, code: invite.code, onSent: { sent.set() })
       // Maßgeblich ist die Person aus der Antwort des Agenten, nicht `as` aus dem Link.
       config.access = .invite(person: r.person, deviceID: r.deviceID)
       try await finishInvite(config, notAfter: r.notAfter, replaces: pending.replaces)
@@ -768,21 +780,22 @@ final class AppModel: ObservableObject {
       await pushAfterAdd(config.id)
       outcome = .done
     } catch {
-      clearInviteInFlight(config.id)  // Einlösen bzw. Speichern hat selbst aufgeräumt
       outcome = .failed(Self.inviteMessage(error, afterUnavailable: inviteSawUnavailable.contains(pending.id)))
-      if Self.inviteMayBeUsed(error) { inviteSawUnavailable.insert(pending.id) }
+      if Self.inviteMayBeUsed(error, sent: sent.value) { inviteSawUnavailable.insert(pending.id) }
     }
   }
 
-  /// Kann die Einladung bei diesem Fehler schon verbraucht sein? Ja bei allem nach dem Senden
-  /// außer den eindeutigen Antworten `invite_invalid`, `access_denied` und „Agent zu alt“
-  /// (Unimplemented bzw. `app_too_old`). Nein bei Fehlern, bevor etwas gesendet wurde
-  /// (Schlüssel/CSR, Adresse, CA, TLS-Version).
-  static func inviteMayBeUsed(_ error: any Error) -> Bool {
+  /// Kann die Einladung schon verbraucht sein? Entscheidet der Stand des Versuchs: nur wenn
+  /// `RedeemInvitation` gesendet wurde (`sent`), und dann bei jedem Fehler außer den
+  /// eindeutigen Antworten `invite_invalid`, `access_denied` und „Agent zu alt“ – auch bei
+  /// abgelehnter Kette und gescheitertem Speichern von Kette, Schlüssel oder Liste. Fehler des
+  /// Verbindungsaufbaus vor dem ersten Byte (Adresse, CA, TLS-Version) zählen nicht.
+  static func inviteMayBeUsed(_ error: any Error, sent: Bool) -> Bool {
+    guard sent else { return false }
     switch error {
-    case InviteError.invalid, InviteError.accessDenied, InviteError.notSupported: return false
-    case AgentConnectionError.invalidResponse: return true
-    case is AgentConnectionError, is SecureStorageError, is DeviceIdentityError, is ClusterListUnavailable: return false
+    case InviteError.invalid, InviteError.accessDenied, InviteError.notSupported, AgentConnectionError.appTooOld,
+      AgentConnectionError.invalidAddress, AgentConnectionError.invalidCA, AgentConnectionError.tlsVersionTooLow:
+      return false
     default: return true
     }
   }
@@ -809,22 +822,25 @@ final class AppModel: ObservableObject {
     let old = replaces.flatMap { self.record($0) }
     let remaining = clusters.filter { $0.id != old?.id }
     do {
-      try await DebugTiming.measure("save") { try saveClusters(remaining + [record]) }
+      try saveClusters(remaining + [record])
     } catch {
       try? await enrollment.removeIdentity(for: config, lastOfIssuer: false)
       throw error
     }
+    // Sofort nach dem Speichern und vor jedem `await`: sonst könnte das Speichern aus der Wartung
+    // eines anderen Clusters (`saveClusters(clusters)`) die alte Liste zurückschreiben. Ein
+    // deterministischer Test bräuchte einen Haken mitten in dieser Funktion; die Reihenfolge
+    // ist deshalb hier festgehalten statt getestet.
+    clusters = remaining + [record]
     if let old {
       await stopWatcher(old.id)
       try? await enrollment.removeIdentity(for: old.config, lastOfIssuer: false)
       discardWatcher(old.id)
       states[old.id] = nil
       lastFetch[old.id] = nil
-      clusters = clusters.filter { $0.id != old.id }
       await forgetPush(old.id)
       removeEvents(of: old.id)
     }
-    clusters.append(record)
     pendingAdd = nil
     recordEvents([.clusterAdded, .deviceEnrolled], for: config.id)
     if active { startWatcher(record) }
@@ -858,6 +874,8 @@ final class AppModel: ObservableObject {
   }
 
   static let inviteInFlightKey = "invite.inFlight"
+  /// Laufendes Aufräumen nach dem Start (für Tests); `nil`, wenn nichts zu tun war.
+  private(set) var inviteSweep: Task<Void, Never>?
 
   /// Vermerk vor dem Einlösen: stürzt die App ab, bevor die Liste gespeichert ist, räumt der
   /// nächste Start Schlüssel und Kette dieses Clusters weg (`sweepInviteLeftovers`).
@@ -873,27 +891,25 @@ final class AppModel: ObservableObject {
   }
 
   /// Beim Start: vermerkte Einlösungen, deren Cluster nicht in der Liste steht, verlieren
-  /// Schlüssel und Kette. Bekannte Cluster werden nie angefasst; ohne lesbare Liste nichts.
+  /// Schlüssel und Kette. Bekannte Cluster werden nie angefasst (nur der Vermerk fällt weg);
+  /// ohne lesbare Liste geschieht nichts. Ein unlesbarer Eintrag fällt allein weg; scheitert
+  /// das Löschen, bleibt der Eintrag für den nächsten Start.
   private func sweepInviteLeftovers() {
     guard !loadFailed else { return }
+    let entries = env.defaults.stringArray(forKey: Self.inviteInFlightKey) ?? []
+    guard !entries.isEmpty else { return }
+    let ids = entries.compactMap(UUID.init(uuidString:))
+    env.defaults.set(ids.map(\.uuidString), forKey: Self.inviteInFlightKey)
     let known = Set(clusters.map(\.id))
-    for raw in env.defaults.stringArray(forKey: Self.inviteInFlightKey) ?? [] {
-      guard let id = UUID(uuidString: raw) else {
-        env.defaults.set([], forKey: Self.inviteInFlightKey)
-        continue
-      }
-      if known.contains(id) {
-        clearInviteInFlight(id)
-        continue
-      }
-      let leftover = ClusterConfig(
-        id: id, name: "", addr: "", enrollAddr: "", access: .invite(person: "", deviceID: ""), serverCADER: Data())
-      let enrollment = enrollment
-      Task { [weak self] in
-        do {
-          try await enrollment.removeIdentity(for: leftover, lastOfIssuer: false)
-          self?.clearInviteInFlight(id)
-        } catch {}  // z. B. gesperrt: beim nächsten Start erneut
+    let enrollment = enrollment
+    inviteSweep = Task { [weak self] in
+      for id in ids {
+        if !known.contains(id) {
+          let leftover = ClusterConfig(
+            id: id, name: "", addr: "", enrollAddr: "", access: .invite(person: "", deviceID: ""), serverCADER: Data())
+          do { try await enrollment.removeIdentity(for: leftover, lastOfIssuer: false) } catch { continue }
+        }
+        self?.clearInviteInFlight(id)
       }
     }
   }
@@ -1303,6 +1319,7 @@ final class AppModel: ObservableObject {
     active = true
     // Start vor dem ersten Entsperren: Liste jetzt erneut lesen.
     let reloaded = reloadClustersIfNeeded()
+    if reloaded { sweepInviteLeftovers() }
     // Verlauf ggf. erst jetzt lesbar: ausstehendes Löschen nachholen.
     sweepRemovedClusters()
     guard resumed else {

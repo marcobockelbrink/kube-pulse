@@ -28,7 +28,16 @@ final class MemoryKeys: DeviceKeyProvider, @unchecked Sendable {
   /// Tags mit mindestens einem Schlüssel, die mit `prefix` beginnen.
   func keysWithPrefix(_ prefix: String) -> [String] { locked { store.filter { $0.key.hasPrefix(prefix) && !$0.value.isEmpty }.map(\.key) } }
 
+  private var createFails = false
+  private var deleteFails = false
+  private var deletesBeforeFailing: Int?
+  /// `true`: Anlegen scheitert (z. B. Secure Enclave nicht verfügbar).
+  var failCreate: Bool { get { locked { createFails } } set { locked { createFails = newValue } } }
+  /// `true`: Löschen scheitert (z. B. Gerät gesperrt).
+  var failDelete: Bool { get { locked { deleteFails } } set { locked { deleteFails = newValue } } }
+
   func createKey(tag: String) throws -> SecKey {
+    if failCreate { throw SecureStorageError.secureEnclaveUnavailable }
     let attrs: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits as String: 256]
     var err: Unmanaged<CFError>?
     guard let k = SecKeyCreateRandomKey(attrs as CFDictionary, &err) else { throw SecureStorageError.csrFailed }
@@ -41,7 +50,19 @@ final class MemoryKeys: DeviceKeyProvider, @unchecked Sendable {
   }
   func key(tag: String) throws -> SecKey? { locked { store[tag]?.first } }
   func keys(tag: String) throws -> [SecKey] { locked { store[tag] ?? [] } }
-  func deleteKey(tag: String) throws { locked { deletedTags.append(tag); store[tag] = nil } }
+  /// Die nächsten `n` Löschungen gelingen, danach scheitern alle (bis `failDelete = false`).
+  func failDeletes(after n: Int) { locked { deletesBeforeFailing = n; deleteFails = false } }
+
+  func deleteKey(tag: String) throws {
+    try locked {
+      if let n = deletesBeforeFailing {
+        if n == 0 { deleteFails = true; deletesBeforeFailing = nil } else { deletesBeforeFailing = n - 1 }
+      }
+      if deleteFails { throw SecureStorageError.locked }
+      deletedTags.append(tag)
+      store[tag] = nil
+    }
+  }
   func deleteKeys(tag: String, keeping keep: SecKey) throws {}
   func promoteKey(from pendingTag: String, to tag: String) throws {
     try locked {
@@ -1798,6 +1819,8 @@ final class FakeInviteAgent: @unchecked Sendable {
   private var unauthLeaves: Set<Data> = []
   /// Neu ausgestellte Zertifikate sind zunächst „nicht sichtbar“ (andere Replika).
   var newCertsStartUnavailable = false
+  /// Nächstes Einlösen liefert eine Kette für einen fremden Schlüssel (App lehnt sie ab).
+  var mismatchedChainOnce = false
   private var open: [(leaf: Data, c: AsyncThrowingStream<Kubepulse_V1_Pulse, any Error>.Continuation)] = []
   private(set) var redeemRequests: [(id: String, code: Data)] = []
   private(set) var renewLeaves: [Data?] = []
@@ -1888,6 +1911,13 @@ final class FakeInviteAgent: @unchecked Sendable {
       }
       if let e { throw e }
       let notAfter = agent.now().addingTimeInterval(30 * 86400)
+      var csr = csr
+      if agent.locked({ () -> Bool in defer { agent.mismatchedChainOnce = false }; return agent.mismatchedChainOnce }) {
+        let other = try SecKeyCreateRandomKey(
+          [kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits as String: 256] as CFDictionary,
+          nil).map { try CSR.make(key: $0) }
+        csr = try XCTUnwrap(other)
+      }
       return InviteRedemption(
         chainDER: try agent.issue(csr, notAfter: notAfter), notAfter: notAfter, person: agent.person,
         deviceID: agent.deviceID)
@@ -2565,6 +2595,120 @@ extension AppModelTests {
     await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
     await model.retryAdd()
     XCTAssertEqual(model.addProgress, .failed(L10n.string("invite.invalid")))
+  }
+
+  /// Ein Einlöseversuch mit `first`, dann `invite_invalid` beim erneuten Versuch: die Meldung.
+  private func messageAfter(_ setup: (FakeInviteAgent) -> Void, keysFail: Bool = false) async throws -> AddProgress? {
+    let agent = FakeInviteAgent()
+    setup(agent)
+    let model = makeModel(invitations: agent)
+    caFetcher.queue(.success(try serverCADER()), .success(try serverCADER()))
+    model.add(link: inviteLink(ca: try serverCADER()))
+    keys.failCreate = keysFail
+    await model.confirmAdd(try XCTUnwrap(model.pendingAdd).id)
+    keys.failCreate = false
+    agent.failRedeem(InviteError.invalid)
+    await model.retryAdd()
+    defer { model.cancelAdd() }
+    return model.addProgress
+  }
+
+  /// Der Hinweis hängt am Stand des Versuchs: alles nach dem Senden von `RedeemInvitation`
+  /// zählt (auch eine abgelehnte Kette), alles davor nicht.
+  func testRedeemHintDecidedByStage() async throws {
+    let hint = AddProgress.failed(L10n.string("invite.invalidAfterUnavailable"))
+    let plain = AddProgress.failed(L10n.string("invite.invalid"))
+    let rejectedChain = try await messageAfter { $0.mismatchedChainOnce = true }
+    XCTAssertEqual(rejectedChain, hint, "zurückgegebene Kette abgelehnt: gesendet")
+    let rateLimited = try await messageAfter { $0.failRedeem(InviteError.rateLimited) }
+    XCTAssertEqual(rateLimited, hint)
+    let timeout = try await messageAfter { $0.failRedeem(RPCError(code: .deadlineExceeded, message: "timeout")) }
+    XCTAssertEqual(timeout, hint)
+    let keyFailed = try await messageAfter({ _ in }, keysFail: true)
+    XCTAssertEqual(keyFailed, plain, "Schlüssel ließ sich nicht anlegen: nichts gesendet")
+  }
+
+  /// Startet die App neu und wartet, bis das Aufräumen fertig ist.
+  private func restart(_ agent: FakeInviteAgent) async -> AppModel {
+    let m = makeModel(invitations: agent)
+    await m.inviteSweep?.value
+    return m
+  }
+
+  private var inFlight: [String] { defaults.stringArray(forKey: AppModel.inviteInFlightKey) ?? [] }
+
+  func testLeftoverSweepSkippedWhenListUnreadable() async throws {
+    let agent = FakeInviteAgent()
+    let model = makeModel(invitations: agent)
+    let orphan = ClusterConfig(
+      name: "Weg", addr: "gone.example.com:9090", enrollAddr: "gone.example.com:9443",
+      access: .invite(person: "anna", deviceID: ""), serverCADER: try serverCADER())
+    model.markInviteInFlight(orphan.id)
+    _ = try await model.enrollment.redeemInvitation(config: orphan, invitationID: "inv-x", code: Data(count: 32))
+    clusterStore.failLoad = true
+    let restarted = await restart(agent)
+    XCTAssertNil(restarted.inviteSweep, "ohne lesbare Liste kein Aufräumen")
+    XCTAssertTrue(keys.has(DeviceEnrollment.inviteKeyTag(orphan.id)))
+    let items = await secrets.items
+    XCTAssertNotNil(items[DeviceEnrollment.chainAccount(orphan.id)])
+    XCTAssertEqual(inFlight, [orphan.id.uuidString], "Vermerk bleibt")
+  }
+
+  /// App beendet nach dem Speichern der Liste, vor dem Löschen des Vermerks.
+  func testKnownClusterInMarkerKeepsKeys() async throws {
+    let agent = FakeInviteAgent()
+    let model = makeModel(invitations: agent)
+    let id = try await addInvited(model, ca: try serverCADER())
+    XCTAssertEqual(inFlight, [], "nach dem Speichern gelöscht")
+    model.markInviteInFlight(id)
+    let restarted = await restart(agent)
+    XCTAssertTrue(keys.has(DeviceEnrollment.inviteKeyTag(id)))
+    let items = await secrets.items
+    XCTAssertNotNil(items[DeviceEnrollment.chainAccount(id)])
+    XCTAssertNotNil(restarted.record(id))
+    XCTAssertEqual(inFlight, [])
+  }
+
+  /// Einlösen scheitert und das eigene Aufräumen auch: der Vermerk bleibt, der nächste
+  /// Start räumt auf. Ein kaputter Eintrag fällt allein weg.
+  func testFailedRedeemWithFailingCleanupIsSweptNextStart() async throws {
+    let agent = FakeInviteAgent()
+    agent.mismatchedChainOnce = true  // Kette passt nicht: nach dem Senden, Aufräumen nötig
+    let model = makeModel(invitations: agent)
+    caFetcher.queue(.success(try serverCADER()))
+    model.add(link: inviteLink(ca: try serverCADER()))
+    let pending = try XCTUnwrap(model.pendingAdd)
+    keys.failDeletes(after: 1)  // Rest-Löschen vor dem Anlegen gelingt, das Aufräumen danach nicht
+    await model.confirmAdd(pending.id)
+    keys.failDelete = false
+    XCTAssertTrue(keys.has(DeviceEnrollment.inviteKeyTag(pending.id)), "Rest geblieben")
+    XCTAssertEqual(inFlight, [pending.id.uuidString], "Vermerk bleibt nach einem Fehler")
+    model.cancelAdd()
+
+    defaults.set(["kaputt", pending.id.uuidString], forKey: AppModel.inviteInFlightKey)
+    keys.failDelete = true  // erster Start: Löschen scheitert noch
+    _ = await restart(agent)
+    XCTAssertEqual(inFlight, [pending.id.uuidString], "kaputter Eintrag weg, der andere bleibt")
+    keys.failDelete = false
+    _ = await restart(agent)
+    XCTAssertFalse(keys.has(DeviceEnrollment.inviteKeyTag(pending.id)))
+    XCTAssertEqual(inFlight, [])
+  }
+
+  /// Erneuter Versuch derselben Bestätigung nutzt dieselbe ID; Erfolg löscht den Vermerk.
+  func testRetryReusesInFlightIDAndSuccessClearsIt() async throws {
+    let agent = FakeInviteAgent()
+    agent.failRedeem(InviteError.unavailable)
+    let model = makeModel(invitations: agent)
+    caFetcher.queue(.success(try serverCADER()), .success(try serverCADER()))
+    model.add(link: inviteLink(ca: try serverCADER()))
+    let pending = try XCTUnwrap(model.pendingAdd)
+    await model.confirmAdd(pending.id)
+    XCTAssertEqual(inFlight, [pending.id.uuidString])
+    await model.retryAdd()
+    XCTAssertEqual(model.addProgress, .done)
+    XCTAssertEqual(model.clusters.map(\.id), [pending.id])
+    XCTAssertEqual(inFlight, [])
   }
 
   /// Ersetzen eines entzogenen Clusters: die Bestätigung nennt ihn, warnt bei anderer

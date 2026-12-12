@@ -35,16 +35,32 @@ final class FakeKeys: DeviceKeyProvider, @unchecked Sendable {
     let pub = publicBytes(keep)
     locked { store[tag] = store[tag]?.filter { publicBytes($0) == pub } }
   }
+  /// `true`: das nächste `promoteKey` bricht nach dem Umbenennen ab (App beendet), bevor der
+  /// alte Schlüssel gelöscht ist – danach liegen zwei Schlüssel unter dem Ziel-Tag.
+  var cutAfterRename = false
+
+  /// Wie `KeyAttributes.promoteKey`: genau ein neuer Schlüssel (keiner → `.keyNotFound`,
+  /// mehrere → `.keyExists`), erst umbenennen, dann die alten löschen.
   func promoteKey(from pendingTag: String, to tag: String) throws {
     record("promoteKey(\(pendingTag) -> \(tag))")
     if let hook = locked({ onPromote }) { locked { onPromote = nil }; try hook() }
     try locked {
-      guard let p = store[pendingTag], p.count == 1 else { throw SecureStorageError.keyNotFound }
-      store[tag] = p
+      guard let p = store[pendingTag], !p.isEmpty else { throw SecureStorageError.keyNotFound }
+      guard p.count == 1 else { throw SecureStorageError.keyExists }
+      let old = store[tag] ?? []
+      store[tag] = old + p  // umbenennen
       store[pendingTag] = nil
+      if cutAfterRename {
+        cutAfterRename = false
+        throw SimulatedCrash()
+      }
+      store[tag] = p  // alte löschen
     }
   }
 }
+
+/// Abbruch mitten in einem Vorgang (App beendet).
+struct SimulatedCrash: Error {}
 
 func publicBytes(_ key: SecKey) -> Data? {
   SecKeyCopyPublicKey(key).flatMap { SecKeyCopyExternalRepresentation($0, nil) } as Data?
