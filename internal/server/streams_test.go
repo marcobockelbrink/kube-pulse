@@ -23,13 +23,13 @@ func TestDeviceStreamsConcurrentOpenCloseEnd(t *testing.T) {
 			dev := fmt.Sprintf("dev-%d", w%4)
 			for i := 0; i < rounds; i++ {
 				var ends atomic.Int64
-				remove := d.add(dev, func() {
+				remove := d.add(dev, "cert", func(error) {
 					if ends.Add(1) > 1 {
 						overEnded.Add(1)
 					}
 				})
 				if i%3 == 0 {
-					d.end(dev)
+					d.end(dev, errEntryDeleted)
 				}
 				remove()
 				remove() // twice is fine
@@ -41,7 +41,7 @@ func TestDeviceStreamsConcurrentOpenCloseEnd(t *testing.T) {
 		go func(e int) {
 			defer wg.Done()
 			for i := 0; i < rounds; i++ {
-				d.end(fmt.Sprintf("dev-%d", e))
+				d.end(fmt.Sprintf("dev-%d", e), errEntryDeleted)
 			}
 		}(e)
 	}
@@ -54,9 +54,9 @@ func TestDeviceStreamsConcurrentOpenCloseEnd(t *testing.T) {
 	}
 
 	var ended atomic.Int64
-	remove := d.add("dev-x", func() { ended.Add(1) })
-	d.end("dev-x")
-	d.end("dev-x")
+	remove := d.add("dev-x", "cert", func(error) { ended.Add(1) })
+	d.end("dev-x", errEntryDeleted)
+	d.end("dev-x", errEntryDeleted)
 	remove()
 	if ended.Load() != 1 {
 		t.Fatalf("a registered stream must be ended exactly once, got %d", ended.Load())

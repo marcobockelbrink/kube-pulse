@@ -246,12 +246,18 @@ func TestAuthenticateRecheckEnforcesDPoP(t *testing.T) {
 
 // --- invited devices (certificate + live entry, no token) ---
 
-// fakeEntries is an in-memory DeviceEntries.
+// fakeEntries is an in-memory DeviceEntries. UpdateStatus behaves like the
+// API server with an instant watch: a stale resourceVersion is ErrConflict,
+// otherwise the version is bumped and the entry replaced. updErr, if set, is
+// returned instead (after onUpdate ran), without writing.
 type fakeEntries struct {
-	mu      sync.Mutex
-	ready   error
-	byDev   map[string]invite.Invitation
-	lookups int
+	mu       sync.Mutex
+	ready    error
+	byDev    map[string]invite.Invitation
+	lookups  int
+	updates  []invite.Invitation // every UpdateStatus call, written or not
+	updErr   error
+	onUpdate func(f *fakeEntries) // runs before the write decision, without f.mu held
 }
 
 func (f *fakeEntries) Ready(time.Time) error { f.mu.Lock(); defer f.mu.Unlock(); return f.ready }
@@ -262,8 +268,37 @@ func (f *fakeEntries) ByDevice(id string) (invite.Invitation, bool) {
 	inv, ok := f.byDev[id]
 	return inv, ok
 }
-func (f *fakeEntries) UpdateStatus(context.Context, invite.Invitation) (invite.Invitation, error) {
-	return invite.Invitation{}, errors.New("not used")
+func (f *fakeEntries) UpdateStatus(_ context.Context, inv invite.Invitation) (invite.Invitation, error) {
+	f.mu.Lock()
+	f.updates = append(f.updates, inv)
+	hook := f.onUpdate
+	f.mu.Unlock()
+	if hook != nil {
+		hook(f)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updErr != nil {
+		return invite.Invitation{}, f.updErr
+	}
+	cur, ok := f.byDev[inv.DeviceID]
+	if !ok || cur.ResourceVersion != inv.ResourceVersion {
+		return invite.Invitation{}, invite.ErrConflict
+	}
+	inv.ResourceVersion = bumpRV(cur.ResourceVersion)
+	f.byDev[inv.DeviceID] = inv
+	return inv, nil
+}
+func (f *fakeEntries) writes() []invite.Invitation {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]invite.Invitation(nil), f.updates...)
+}
+
+func bumpRV(rv string) string {
+	var n int
+	_, _ = fmt.Sscan(rv, &n)
+	return fmt.Sprint(n + 1)
 }
 func (f *fakeEntries) set(inv invite.Invitation) {
 	f.mu.Lock()
@@ -309,7 +344,7 @@ func newInviteFixture(t *testing.T) *inviteFixture {
 	f := &inviteFixture{v: &countingVerifier{}, z: &recordingAuthorizer{}, now: time.Now(), pki: authtest.NewPKI(t),
 		e: &fakeEntries{byDev: map[string]invite.Invitation{}}}
 	f.cert = f.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", testDeviceID)...).Leaf
-	f.e.set(invite.Invitation{ID: "inv-1", Person: "anna", RedeemedAt: f.now.Add(-time.Hour), DeviceID: testDeviceID,
+	f.e.set(invite.Invitation{ID: "inv-1", ResourceVersion: "1", Person: "anna", RedeemedAt: f.now.Add(-time.Hour), DeviceID: testDeviceID,
 		CertSHA256: fingerprint(f.cert), CertNotAfter: f.cert.NotAfter})
 	f.a = NewAuthenticator(f.v, f.z, f.e, func() time.Time { return f.now })
 	return f
@@ -384,18 +419,6 @@ func TestInviteFingerprintMismatchDenied(t *testing.T) {
 	f := newInviteFixture(t)
 	inv := f.entry()
 	inv.CertSHA256 = fingerprint(f.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", testDeviceID)...).Leaf)
-	f.e.set(inv)
-	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
-		t.Fatalf("expected ErrRevoked, got %v", err)
-	}
-}
-
-// Verhalten (bis Task 8): Ein nur als ausstehend eingetragenes Zertifikat
-// wird noch nicht angenommen.
-func TestInvitePendingFingerprintNotAcceptedYet(t *testing.T) {
-	f := newInviteFixture(t)
-	inv := f.entry()
-	inv.PendingCertSHA256, inv.CertSHA256 = inv.CertSHA256, fingerprint(f.pki.ClientCert(t, "kc", "x").Leaf)
 	f.e.set(inv)
 	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("expected ErrRevoked, got %v", err)
@@ -677,5 +700,265 @@ func TestInviteDuplicateDeviceIDDenied(t *testing.T) {
 	two := realStoreAuthenticator(t, f, redeemedInvitation("inv-1", testDeviceID, fp), redeemedInvitation("inv-2", testDeviceID, fp))
 	if _, err := two.AuthenticateCall(context.Background(), Call{Cert: f.cert}, true); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("two entries with the same device id: expected ErrRevoked, got %v", err)
+	}
+}
+
+// --- renewal in two steps (Task 8): accepting and promoting the pending certificate ---
+
+// renewed issues a second certificate for the fixture's device (the
+// renewed one) and records it as pending in the entry; it returns it.
+func (f *inviteFixture) renewed(t *testing.T) *x509.Certificate {
+	t.Helper()
+	n := f.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", testDeviceID)...).Leaf
+	inv := f.entry()
+	inv.PendingCertSHA256 = fingerprint(n)
+	f.e.set(inv)
+	return n
+}
+
+func (f *inviteFixture) callWith(c *x509.Certificate) (Identity, error) {
+	return f.a.AuthenticateCall(context.Background(), Call{Cert: c}, true)
+}
+
+// Verhalten: Der erste Aufruf mit dem ausstehenden Zertifikat macht es zum
+// gültigen, bevor er durchgeht: genau ein Status-Schreiben mit der gelesenen
+// Version, certSHA256 = neu, pending leer, certNotAfter = Ablauf des neuen
+// Zertifikats; Geräte-Kennung und Einlösezeit bleiben.
+func TestRenewPendingPromotedOnFirstUse(t *testing.T) {
+	f := newInviteFixture(t)
+	before := f.entry()
+	n := f.renewed(t)
+	id, err := f.callWith(n)
+	if err != nil {
+		t.Fatalf("first call with the pending certificate: %v", err)
+	}
+	if !id.Promoted || id.Cert.DeviceID != testDeviceID {
+		t.Errorf("identity must say the call promoted the pending certificate: %+v", id)
+	}
+	w := f.e.writes()
+	if len(w) != 1 {
+		t.Fatalf("want exactly one status write, got %d", len(w))
+	}
+	got := w[0]
+	if got.CertSHA256 != fingerprint(n) || got.PendingCertSHA256 != "" || !got.CertNotAfter.Equal(n.NotAfter) {
+		t.Errorf("promotion wrote %+v", got)
+	}
+	if got.ResourceVersion != before.ResourceVersion || got.DeviceID != before.DeviceID ||
+		!got.RedeemedAt.Equal(before.RedeemedAt) || got.Person != before.Person || got.ID != before.ID {
+		t.Errorf("promotion must keep id, version read, device id, person and redeemedAt: %+v", got)
+	}
+	if _, err := f.callWith(n); err != nil || len(f.e.writes()) != 1 {
+		t.Fatalf("later calls with the now current certificate pass without writing: err=%v writes=%d", err, len(f.e.writes()))
+	}
+}
+
+// Verhalten: Nach der Übernahme gilt das alte Zertifikat nicht mehr (revoked).
+func TestOldCertRejectedAfterPromotion(t *testing.T) {
+	f := newInviteFixture(t)
+	n := f.renewed(t)
+	if _, err := f.callWith(n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.call(true); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("old certificate after promotion: expected ErrRevoked, got %v", err)
+	}
+}
+
+// Verhalten: Solange das ausstehende Zertifikat nicht benutzt wurde, gilt das
+// alte weiter (verlorene Antwort sperrt niemanden aus).
+func TestOldCertStillValidBeforePromotion(t *testing.T) {
+	f := newInviteFixture(t)
+	f.renewed(t)
+	for i := 0; i < 3; i++ {
+		if id, err := f.call(true); err != nil || id.Promoted {
+			t.Fatalf("call %d with the current certificate while one is pending: id=%+v err=%v", i, id, err)
+		}
+	}
+}
+
+// Verhalten: Ein ausstehendes Zertifikat, das nie benutzt wird, verdrängt das
+// gültige nie: kein Schreiben, der Eintrag bleibt, wie er ist.
+func TestPendingNeverUsedKeepsCurrent(t *testing.T) {
+	f := newInviteFixture(t)
+	f.renewed(t)
+	want := f.entry()
+	for i := 0; i < 5; i++ {
+		if _, err := f.call(i%2 == 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := f.e.writes(); len(w) != 0 {
+		t.Fatalf("calls with the current certificate must never write, got %d writes", len(w))
+	}
+	if got := f.entry(); got != want {
+		t.Errorf("entry changed: %+v -> %+v", want, got)
+	}
+}
+
+// Verhalten: Konflikt beim Übernehmen: Der Eintrag wird einmal neu gelesen.
+// Hat eine andere Replika dasselbe ausstehende Zertifikat übernommen, geht
+// der Aufruf durch; hat sie ein anderes eingetragen, heißt es revoked; zeigt
+// der Store noch den alten Stand, heißt es Unavailable (ungezählt), nie
+// erlaubt.
+func TestPromotionConflictReReads(t *testing.T) {
+	type result struct {
+		allowed bool
+		err     error
+	}
+	run := func(t *testing.T, meanwhile func(f *inviteFixture, n *x509.Certificate)) result {
+		f := newInviteFixture(t)
+		n := f.renewed(t)
+		f.e.onUpdate = func(e *fakeEntries) {
+			e.mu.Lock()
+			e.updErr = invite.ErrConflict
+			e.onUpdate = nil
+			e.mu.Unlock()
+			meanwhile(f, n)
+		}
+		_, err := f.callWith(n)
+		return result{allowed: err == nil, err: err}
+	}
+	t.Run("same pending promoted elsewhere", func(t *testing.T) {
+		r := run(t, func(f *inviteFixture, n *x509.Certificate) {
+			inv := f.entry()
+			inv.CertSHA256, inv.PendingCertSHA256, inv.ResourceVersion = fingerprint(n), "", "2"
+			f.e.set(inv)
+		})
+		if !r.allowed {
+			t.Fatalf("promoted by another replica: want allowed, got %v", r.err)
+		}
+	})
+	t.Run("other certificate promoted elsewhere", func(t *testing.T) {
+		r := run(t, func(f *inviteFixture, _ *x509.Certificate) {
+			inv := f.entry()
+			inv.CertSHA256 = fingerprint(f.pki.ClientCertWithURIs(t, authtest.InviteURIs("anna", testDeviceID)...).Leaf)
+			inv.PendingCertSHA256, inv.ResourceVersion = "", "2"
+			f.e.set(inv)
+		})
+		if !errors.Is(r.err, ErrRevoked) {
+			t.Fatalf("another certificate promoted: want ErrRevoked, got %v", r.err)
+		}
+	})
+	t.Run("store not caught up", func(t *testing.T) {
+		r := run(t, func(*inviteFixture, *x509.Certificate) {})
+		if !errors.Is(r.err, ErrUnavailable) || errors.Is(r.err, ErrPermissionDenied) {
+			t.Fatalf("store still shows the old version: want only ErrUnavailable, got %v", r.err)
+		}
+	})
+	t.Run("entry deleted meanwhile", func(t *testing.T) {
+		r := run(t, func(f *inviteFixture, _ *x509.Certificate) { f.e.remove(testDeviceID) })
+		if !errors.Is(r.err, ErrRevoked) {
+			t.Fatalf("entry gone after the conflict: want ErrRevoked, got %v", r.err)
+		}
+	})
+}
+
+// Verhalten: Schlägt das Schreiben aus einem anderen Grund fehl, wird der
+// Aufruf nicht zugelassen (Unavailable, ungezählt); das alte Zertifikat gilt
+// weiter, ein späterer Versuch übernimmt.
+func TestPromotionWriteFailureIsUnavailable(t *testing.T) {
+	f := newInviteFixture(t)
+	n := f.renewed(t)
+	f.e.updErr = errors.New("connection refused")
+	for i := 0; i < 12; i++ {
+		_, err := f.callWith(n)
+		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrPermissionDenied) {
+			t.Fatalf("attempt %d: want only ErrUnavailable, got %v", i, err)
+		}
+	}
+	if _, err := f.call(true); err != nil {
+		t.Fatalf("old certificate must keep working while promotion fails: %v", err)
+	}
+	f.e.mu.Lock()
+	f.e.updErr = nil
+	f.e.mu.Unlock()
+	if _, err := f.callWith(n); err != nil {
+		t.Fatalf("an outage must not count as failed attempts; later promotion: %v", err)
+	}
+}
+
+// Verhalten: Für ein Zertifikat, das weder dem gültigen noch dem ausstehenden
+// Fingerabdruck entspricht, wird nie geschrieben; es ist revoked, auch wenn
+// es ganz frisch ist.
+func TestNoPromotionForUnknownCert(t *testing.T) {
+	f := newInviteFixture(t)
+	f.renewed(t)
+	stranger := f.pki.FreshClientCertWithURIs(t, f.now.Add(-time.Minute), authtest.InviteURIs("anna", testDeviceID)...).Leaf
+	if _, err := f.callWith(stranger); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("fresh certificate matching neither field: want ErrRevoked, got %v", err)
+	}
+	if w := f.e.writes(); len(w) != 0 {
+		t.Fatalf("no status write for an unknown certificate, got %d", len(w))
+	}
+}
+
+// Verhalten: Ist das gültige Zertifikat schon abgelaufen, wird das
+// ausstehende trotzdem übernommen (es zählt dessen eigene Gültigkeit).
+func TestPromotionAfterCurrentExpired(t *testing.T) {
+	f := newInviteFixture(t)
+	n := f.pki.ClientCertWithURIsValidity(t, f.now.Add(-time.Minute), f.cert.NotAfter.Add(30*24*time.Hour),
+		authtest.InviteURIs("anna", testDeviceID)...).Leaf
+	inv := f.entry()
+	inv.PendingCertSHA256 = fingerprint(n)
+	f.e.set(inv)
+	f.now = f.cert.NotAfter.Add(time.Minute)
+	if !f.now.Before(n.NotAfter) {
+		t.Fatal("test setup: the pending certificate must still be valid")
+	}
+	if _, err := f.call(true); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("expired current certificate must be refused, got %v", err)
+	}
+	if _, err := f.callWith(n); err != nil {
+		t.Fatalf("pending certificate after the current one expired: %v", err)
+	}
+	if got := f.entry(); got.CertSHA256 != fingerprint(n) || got.PendingCertSHA256 != "" {
+		t.Errorf("not promoted: %+v", got)
+	}
+}
+
+// Verhalten: Fehlen der Person die Rechte, wird das ausstehende Zertifikat
+// nicht übernommen (access_denied, kein Schreiben).
+func TestPromotionNeedsRBAC(t *testing.T) {
+	f := newInviteFixture(t)
+	n := f.renewed(t)
+	f.z.err = fmt.Errorf("%w: RBAC does not allow", ErrPermissionDenied)
+	if _, err := f.callWith(n); !errors.Is(err, ErrAccessDenied) {
+		t.Fatalf("want ErrAccessDenied, got %v", err)
+	}
+	if w := f.e.writes(); len(w) != 0 {
+		t.Fatalf("no promotion without RBAC, got %d writes", len(w))
+	}
+}
+
+// Verhalten: Jede Übernahme meldet sich genau einmal beim Audit-Empfänger:
+// Person, Geräte-Kennung und Ergebnis, erfolgreich wie gescheitert.
+func TestPromotionReportsAuditEvent(t *testing.T) {
+	f := newInviteFixture(t)
+	var mu sync.Mutex
+	var got []PromotionEvent
+	f.a.OnPromotion(func(ev PromotionEvent) { mu.Lock(); got = append(got, ev); mu.Unlock() })
+	n := f.renewed(t)
+	f.e.updErr = errors.New("boom")
+	_, _ = f.callWith(n)
+	f.e.mu.Lock()
+	f.e.updErr = nil
+	f.e.mu.Unlock()
+	if _, err := f.callWith(n); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.callWith(n) // already current: no promotion, no event
+	_, _ = f.call(true)  // old certificate: refused, no promotion, no event
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("want 2 promotion events (failed, done), got %+v", got)
+	}
+	if got[0].Err == nil || !errors.Is(got[0].Err, ErrUnavailable) || got[1].Err != nil {
+		t.Errorf("outcomes: %+v", got)
+	}
+	for _, ev := range got {
+		if ev.Person != "anna" || ev.DeviceID != testDeviceID {
+			t.Errorf("event names %q/%q", ev.Person, ev.DeviceID)
+		}
 	}
 }

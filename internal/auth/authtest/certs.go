@@ -281,6 +281,21 @@ func (p *PKI) FreshClientCertWithURIs(t *testing.T, notBefore time.Time, uris ..
 	return pair
 }
 
+// ClientCertWithURIsValidity is ClientCertWithURIs valid from notBefore to
+// notAfter.
+func (p *PKI) ClientCertWithURIsValidity(t *testing.T, notBefore, notAfter time.Time, uris ...*url.URL) tls.Certificate {
+	t.Helper()
+	pair, _, _ := p.intermediate.issue(t, &x509.Certificate{
+		Subject:     pkix.Name{CommonName: "device"},
+		URIs:        uris,
+		NotBefore:   notBefore,
+		NotAfter:    notAfter,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	})
+	pair.Certificate = append(pair.Certificate, p.intermediate.cert.Raw)
+	return pair
+}
+
 // clientCert issues a leaf from c; if c is an intermediate, the chain
 // includes it so that servers trusting only the root can verify it.
 func (p *PKI) clientCert(t *testing.T, c *ca, uris ...*url.URL) tls.Certificate {

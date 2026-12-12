@@ -3,7 +3,16 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
 	"net"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +26,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
+	"github.com/kubemobadmin/kube-pulse/internal/auth"
+	"github.com/kubemobadmin/kube-pulse/internal/invite"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/version"
@@ -377,5 +388,366 @@ func TestGetPushConfigNeverLeaksReportKey(t *testing.T) {
 		if bytes.Contains(wire, secret) {
 			t.Errorf("response contains the %s bytes", name)
 		}
+	}
+}
+
+// --- RenewDevice (Task 8) ---
+
+const day = 24 * time.Hour
+
+// newCSR returns a CSR (DER) over a new P-256 key built from tmpl.
+func newCSR(t *testing.T, tmpl *x509.CertificateRequest) ([]byte, *ecdsa.PrivateKey) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := x509.CreateCertificateRequest(rand.Reader, tmpl, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return csr, key
+}
+
+// renew calls RenewDevice with cert and a fresh key; on success it returns
+// the new certificate together with its key.
+func (e *secureEnv) renew(t *testing.T, cert tls.Certificate) (tls.Certificate, *kubepulsev1.RenewDeviceResponse, error) {
+	t.Helper()
+	csr, key := newCSR(t, &x509.CertificateRequest{})
+	resp, err := e.client(t, &cert).RenewDevice(noToken(t), &kubepulsev1.RenewDeviceRequest{CsrDer: csr})
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	leaf, perr := x509.ParseCertificate(resp.GetCertificateChainDer()[0])
+	if perr != nil {
+		t.Fatalf("renewed certificate does not parse: %v", perr)
+	}
+	return tls.Certificate{Certificate: resp.GetCertificateChainDer(), PrivateKey: key, Leaf: leaf}, resp, nil
+}
+
+// signedInviteCert issues an invite certificate with the real signer (30
+// days, NotBefore one minute ago) and records a redeemed entry naming it.
+func (e *secureEnv) signedInviteCert(t *testing.T, person, device string) tls.Certificate {
+	t.Helper()
+	csr, key := newCSR(t, &x509.CertificateRequest{})
+	chain, _, err := e.signer.SignInvite(csr, person, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ := x509.ParseCertificate(chain[0])
+	c := tls.Certificate{Certificate: chain, PrivateKey: key, Leaf: leaf}
+	e.entries.set(invite.Invitation{ID: "inv-" + device[:4], ResourceVersion: "1", Person: person, RedeemedAt: time.Now().Add(-time.Hour),
+		DeviceID: device, CertSHA256: certSHA256(c), CertNotAfter: leaf.NotAfter})
+	return c
+}
+
+func wantNoCert(t *testing.T, resp *kubepulsev1.RenewDeviceResponse) {
+	t.Helper()
+	if resp != nil && len(resp.GetCertificateChainDer()) > 0 {
+		t.Fatal("no certificate may be handed out")
+	}
+}
+
+// Verhalten: Verlängern stellt ein Zertifikat für dieselbe Person und
+// dieselbe Geräte-Kennung aus (genau eine URI, clientAuth), trägt es nur als
+// ausstehend ein und lässt gültigen Fingerabdruck, Einlösezeit und
+// Geräte-Kennung unangetastet.
+func TestRenewKeepsDeviceID(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	old := e.inviteCert(t, "anna", testDevice)
+	before := e.entries.get(testDevice)
+	n, resp, err := e.renew(t, old)
+	if err != nil {
+		t.Fatalf("RenewDevice: %v", err)
+	}
+	id, err := auth.IdentityFromCert(n.Leaf)
+	if err != nil || id.Kind != auth.KindInvite || id.Person != "anna" || id.DeviceID != testDevice || len(n.Leaf.URIs) != 1 {
+		t.Fatalf("renewed identity %+v (%v), URIs %v", id, err, n.Leaf.URIs)
+	}
+	if !resp.GetNotAfter().AsTime().Equal(n.Leaf.NotAfter) || len(resp.GetCertificateChainDer()) != 2 {
+		t.Errorf("response not_after %v vs leaf %v, chain length %d", resp.GetNotAfter().AsTime(), n.Leaf.NotAfter, len(resp.GetCertificateChainDer()))
+	}
+	got := e.entries.get(testDevice)
+	if got.PendingCertSHA256 != certSHA256(n) {
+		t.Errorf("pending = %q, want the renewed certificate", got.PendingCertSHA256)
+	}
+	if got.CertSHA256 != before.CertSHA256 || got.DeviceID != before.DeviceID || !got.RedeemedAt.Equal(before.RedeemedAt) ||
+		!got.CertNotAfter.Equal(before.CertNotAfter) || got.Person != before.Person {
+		t.Errorf("renewal may write only pendingCertSHA256: %+v -> %+v", before, got)
+	}
+}
+
+// Verhalten: Aus der CSR zählt nur der öffentliche Schlüssel; Namen, URIs
+// und DNS-Namen darin werden nicht übernommen.
+func TestRenewIgnoresCSRNames(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	old := e.inviteCert(t, "anna", testDevice)
+	evil, _ := url.Parse("kubepulse-invite://invite/bob/" + otherDevice)
+	csr, key := newCSR(t, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "admin"}, DNSNames: []string{"evil.example"},
+		URIs: []*url.URL{evil}})
+	resp, err := e.client(t, &old).RenewDevice(noToken(t), &kubepulsev1.RenewDeviceRequest{CsrDer: csr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ := x509.ParseCertificate(resp.GetCertificateChainDer()[0])
+	if leaf.Subject.CommonName == "admin" || len(leaf.DNSNames) != 0 || len(leaf.URIs) != 1 ||
+		leaf.URIs[0].String() != "kubepulse-invite://invite/anna/"+testDevice {
+		t.Fatalf("CSR names leaked into the certificate: CN=%q DNS=%v URIs=%v", leaf.Subject.CommonName, leaf.DNSNames, leaf.URIs)
+	}
+	if !leaf.PublicKey.(*ecdsa.PublicKey).Equal(&key.PublicKey) {
+		t.Error("the certificate must carry the CSR's public key")
+	}
+}
+
+// Verhalten: Hat das Zertifikat noch 20 Tage oder mehr, wird nicht
+// verlängert (FailedPrecondition, kein Schreiben); ab weniger als 20 Tagen
+// schon. Es zählt die Uhr des Agenten.
+func TestRenewTooEarly(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.signedInviteCert(t, "anna", testDevice) // 30 days
+	_, resp, err := e.renew(t, c)
+	if code(err) != codes.FailedPrecondition {
+		t.Fatalf("30 days left: want FailedPrecondition, got %v", err)
+	}
+	wantNoCert(t, resp)
+	e.clockOffset.Store(int64(9 * day))
+	if _, _, err := e.renew(t, c); code(err) != codes.FailedPrecondition {
+		t.Fatalf("21 days left: want FailedPrecondition, got %v", err)
+	}
+	if n := e.entries.writes(); n != 0 {
+		t.Fatalf("no write when renewing too early, got %d", n)
+	}
+	e.clockOffset.Store(int64(11 * day))
+	if _, _, err := e.renew(t, c); err != nil {
+		t.Fatalf("19 days left: want renewed, got %v", err)
+	}
+}
+
+// Verhalten: Ein OIDC-Gerät verlängert hier nicht (FailedPrecondition),
+// auch mit gültigem Token; nichts wird geschrieben oder ausgestellt.
+func TestRenewOIDCDeviceRejected(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	csr, _ := newCSR(t, &x509.CertificateRequest{})
+	resp, err := e.client(t, &c).RenewDevice(withToken(e.token(t, "alice", time.Hour)), &kubepulsev1.RenewDeviceRequest{CsrDer: csr})
+	if code(err) != codes.FailedPrecondition {
+		t.Fatalf("OIDC device: want FailedPrecondition, got %v", err)
+	}
+	wantNoCert(t, resp)
+	if n := e.entries.writes(); n != 0 {
+		t.Fatalf("no write for an OIDC device, got %d", n)
+	}
+}
+
+// Verhalten: Ohne RBAC-Bindung für invite:<person> wird nicht verlängert
+// (PermissionDenied „access_denied“).
+func TestRenewWithoutBindingDenied(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	e.allowed.Store(false)
+	_, resp, err := e.renew(t, c)
+	if code(err) != codes.PermissionDenied || status.Convert(err).Message() != "access_denied" {
+		t.Fatalf("want PermissionDenied 'access_denied', got %v", err)
+	}
+	wantNoCert(t, resp)
+	if n := e.entries.writes(); n != 0 {
+		t.Fatalf("no write without RBAC, got %d", n)
+	}
+}
+
+// Verhalten: Ein zweites Verlängern ersetzt das ausstehende Zertifikat; das
+// erste ausstehende gilt danach nie (revoked), das alte weiter.
+func TestSecondRenewReplacesPending(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	old := e.inviteCert(t, "anna", testDevice)
+	first, _, err := e.renew(t, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := e.renew(t, old)
+	if err != nil {
+		t.Fatalf("second renewal: %v", err)
+	}
+	if got := e.entries.get(testDevice); got.PendingCertSHA256 != certSHA256(second) || got.CertSHA256 != certSHA256(old) {
+		t.Fatalf("entry after two renewals: %+v", got)
+	}
+	_, err = e.client(t, &first).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{})
+	wantRevoked(t, err)
+	if _, err := e.client(t, &old).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{}); err != nil {
+		t.Fatalf("old certificate must keep working: %v", err)
+	}
+}
+
+// Verhalten: Ein Aufruf mit dem ausstehenden Zertifikat verlängert nicht: er
+// übernimmt es (danach ist es das gültige), stellt aber nichts aus
+// (FailedPrecondition), auch wenn die 20-Tage-Regel es erlauben würde.
+func TestRenewWithPendingCertDoesNotRenew(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	old := e.inviteCert(t, "anna", testDevice)
+	n, _, err := e.renew(t, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.clockOffset.Store(int64(11 * day)) // n now has 19 days left
+	_, resp, err := e.renew(t, n)
+	if code(err) != codes.FailedPrecondition {
+		t.Fatalf("renewal with the pending certificate: want FailedPrecondition, got %v", err)
+	}
+	wantNoCert(t, resp)
+	if got := e.entries.get(testDevice); got.CertSHA256 != certSHA256(n) || got.PendingCertSHA256 != "" {
+		t.Fatalf("the call must have promoted the pending certificate and nothing else: %+v", got)
+	}
+	if _, _, err := e.renew(t, n); err != nil {
+		t.Fatalf("a later call with the now current certificate may renew: %v", err)
+	}
+}
+
+// Verhalten: Schlägt das Schreiben fehl, gibt es kein Zertifikat
+// (Unavailable); der Eintrag bleibt unverändert.
+func TestRenewWriteFailureReturnsNoCertificate(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	before := e.entries.get(testDevice)
+	e.entries.setUpdErr(errors.New("etcdserver: request timed out"))
+	_, resp, err := e.renew(t, c)
+	if code(err) != codes.Unavailable {
+		t.Fatalf("want Unavailable, got %v", err)
+	}
+	wantNoCert(t, resp)
+	if got := e.entries.get(testDevice); got != before {
+		t.Errorf("entry changed: %+v", got)
+	}
+}
+
+// Verhalten: Bei einem Versionskonflikt gibt es kein Zertifikat (Aborted,
+// die App versucht es später), kein zweiter Schreibversuch.
+func TestRenewConflictReturnsNoCertificate(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	e.entries.setUpdErr(invite.ErrConflict)
+	_, resp, err := e.renew(t, c)
+	if code(err) != codes.Aborted {
+		t.Fatalf("want Aborted, got %v", err)
+	}
+	wantNoCert(t, resp)
+	if n := e.entries.writes(); n != 1 {
+		t.Fatalf("exactly one write attempt, no retry; got %d", n)
+	}
+}
+
+// Verhalten: Ist der Eintrag gelöscht, wird nicht verlängert: die Anmeldung
+// scheitert vorher (revoked; ein ganz frisches Zertifikat bekommt
+// Unavailable, aber auch kein neues).
+func TestRenewAfterEntryDeletedDenied(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	e.entries.remove(testDevice)
+	_, resp, err := e.renew(t, c)
+	wantRevoked(t, err)
+	wantNoCert(t, resp)
+
+	fresh := e.signedInviteCert(t, "anna", otherDevice)
+	e.entries.remove(otherDevice)
+	e.clockOffset.Store(int64(11 * day))
+	_, resp, err = e.renew(t, fresh)
+	if code(err) != codes.Unavailable {
+		t.Fatalf("fresh certificate without entry: want Unavailable, got %v", err)
+	}
+	wantNoCert(t, resp)
+	if n := e.entries.writes(); n != 0 {
+		t.Fatalf("no write without entry, got %d", n)
+	}
+}
+
+// Verhalten: Ein Stream des alten Zertifikats endet, sobald der Store die
+// Übernahme meldet (revoked); ein Stream des neuen läuft weiter.
+func TestOldCertStreamEndsAfterPromotion(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true, recheck: time.Hour})
+	old := e.inviteCert(t, "anna", testDevice)
+	ctx, _ := longCtx(t)
+	oldStream := e.openInviteStream(t, old, ctx)
+	n, _, err := e.renew(t, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newStream := e.openInviteStream(t, n, ctx) // promotes
+	e.sec.EndStaleStreams(testDevice, certSHA256(n))
+	wantRevoked(t, recvUntilError(oldStream))
+	receives(t, newStream, 3)
+}
+
+// Verhalten: Die Meldung „gültiges Zertifikat ist jetzt X“ beendet nur
+// Streams anderer Zertifikate; der Stream mit X überlebt, auch wenn die
+// Meldung mehrfach kommt. Ohne gültiges Zertifikat ("") enden alle.
+func TestNewCertStreamSurvivesPromotion(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true, recheck: time.Hour})
+	old := e.inviteCert(t, "anna", testDevice)
+	n, _, err := e.renew(t, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, _ := longCtx(t)
+	s := e.openInviteStream(t, n, ctx)
+	e.sec.EndStaleStreams(testDevice, certSHA256(n))
+	e.sec.EndStaleStreams(testDevice, certSHA256(n))
+	receives(t, s, 3)
+	if c := e.sec.Streams.count(); c != 1 {
+		t.Fatalf("the surviving stream must stay registered, got %d", c)
+	}
+	e.sec.EndStaleStreams(testDevice, "")
+	wantRevoked(t, recvUntilError(s))
+}
+
+// Verhalten: Verlängern und Übernehmen schreiben je eine Audit-Zeile mit
+// user=invite:<person>, den ersten 8 Zeichen der Kennung, der Aktion und dem
+// Ergebnis; nie die ganze Kennung, nie Fingerabdrücke, nie die CSR.
+func TestRenewAuditLines(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	old := e.inviteCert(t, "anna", testDevice)
+	n, _, err := e.renew(t, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.client(t, &n).GetPulse(noToken(t), &kubepulsev1.GetPulseRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	e.clockOffset.Store(int64(-20 * day))
+	_, _, _ = e.renew(t, n) // too early: a refused renewal line
+	logs := e.logs.String()
+	count := func(action, result string) int {
+		k := 0
+		for _, line := range strings.Split(logs, "\n") {
+			if strings.Contains(line, "audit=true") && strings.Contains(line, "action="+action) &&
+				strings.Contains(line, "user=invite:anna") && strings.Contains(line, "device="+testDevice[:8]) &&
+				strings.Contains(line, "result="+result) {
+				k++
+			}
+		}
+		return k
+	}
+	if count("renew", "OK") != 1 || count("promote", "OK") != 1 || count("renew", "FailedPrecondition") != 1 {
+		t.Errorf("want one renew OK, one promote OK and one refused renew line:\n%s", logs)
+	}
+	for _, secret := range []string{testDevice, certSHA256(old), certSHA256(n)} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("audit leaks %q:\n%s", secret, logs)
+		}
+	}
+}
+
+// Verhalten: Eine kaputte oder leere CSR ergibt InvalidArgument mit fester
+// Meldung, kein Schreiben, kein Zertifikat.
+func TestRenewInvalidCSR(t *testing.T) {
+	e := newSecureEnv(t, envOpts{renew: true})
+	c := e.inviteCert(t, "anna", testDevice)
+	for name, csr := range map[string][]byte{"empty": nil, "garbage": []byte("not a csr")} {
+		resp, err := e.client(t, &c).RenewDevice(noToken(t), &kubepulsev1.RenewDeviceRequest{CsrDer: csr})
+		if code(err) != codes.InvalidArgument || status.Convert(err).Message() != "invalid certificate signing request" {
+			t.Fatalf("%s CSR: want InvalidArgument with the fixed message, got %v", name, err)
+		}
+		wantNoCert(t, resp)
+	}
+	if n := e.entries.writes(); n != 0 {
+		t.Fatalf("no write for an invalid CSR, got %d", n)
 	}
 }

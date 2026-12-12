@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"strings"
@@ -106,9 +108,35 @@ func (s Security) unaryInterceptor(ctx context.Context, req any, info *grpc.Unar
 		s.audit(info.FullMethod, ci, id, st.Code(), err, start)
 		return nil, st.Err()
 	}
-	resp, herr := handler(ctx, req)
+	resp, herr := handler(withCaller(ctx, caller{id: id, cert: ci.cert}), req)
 	s.audit(info.FullMethod, ci, id, status.Code(herr), nil, start)
 	return resp, herr
+}
+
+// caller is the authenticated identity of a unary call and the certificate
+// it presented, for handlers that act on the device itself (RenewDevice).
+type caller struct {
+	id   auth.Identity
+	cert *x509.Certificate
+}
+
+type callerKey struct{}
+
+func withCaller(ctx context.Context, c caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// callerFrom returns the caller the interceptor authenticated; false if the
+// handler runs without it (it must then refuse).
+func callerFrom(ctx context.Context) (caller, bool) {
+	c, ok := ctx.Value(callerKey{}).(caller)
+	return c, ok && c.cert != nil
+}
+
+// certFingerprint is the hex SHA-256 of the certificate (as in the entry).
+func certFingerprint(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.Raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
@@ -127,7 +155,7 @@ func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.St
 	// handler result is replaced by endStatus only after the handler has
 	// returned, read under mu, so a late or repeated end never races with
 	// the audit line. watchStream itself calls end at most once and returns;
-	// EndDevice may call it once more.
+	// EndDevice or EndStaleStreams may call it once more.
 	var mu sync.Mutex
 	var endStatus *status.Status
 	var endReason error
@@ -143,14 +171,17 @@ func (s Security) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.St
 		return endStatus, endReason
 	}
 
-	// An invited device's stream is registered BEFORE its entry is checked.
-	// The store removes a deleted entry from its index before it calls
-	// OnDelete (EndDevice). So either EndDevice runs after this
+	// An invited device's stream is registered, with the fingerprint of its
+	// certificate, BEFORE its entry is checked. The store updates its index
+	// before it calls OnDelete (EndDevice) or OnCertChange
+	// (EndStaleStreams). So either the callback runs after this
 	// registration and ends the stream, or it ran before, and then the
-	// entry was already gone when the check below reads it. A stream opened
-	// in the same instant as the delete cannot survive either way.
+	// check below already reads the new state (entry gone, or another
+	// certificate current). A stream opened in the same instant as a delete
+	// or a promotion of another certificate cannot survive either way; the
+	// stream of the certificate that became current is kept.
 	if dev := inviteDeviceID(ci.cert); dev != "" && s.Streams != nil {
-		remove := s.Streams.add(dev, func() { end(revokedStatus(), errEntryDeleted) })
+		remove := s.Streams.add(dev, certFingerprint(ci.cert), func(reason error) { end(revokedStatus(), reason) })
 		defer remove()
 	}
 

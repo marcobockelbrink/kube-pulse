@@ -7,12 +7,12 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +32,7 @@ import (
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
+	"github.com/kubemobadmin/kube-pulse/internal/enroll"
 	"github.com/kubemobadmin/kube-pulse/internal/invite"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 )
@@ -66,6 +67,11 @@ type secureEnv struct {
 	entries *deviceEntries
 	// sec is the Security the server runs with (for EndDevice).
 	sec Security
+	// clockOffset shifts the renewal clock (RenewDevice's 20-day rule).
+	clockOffset atomic.Int64
+	// signer signs renewed (and test) invite certificates with a 60-day
+	// enrollment CA below the client root (renew only).
+	signer *enroll.Signer
 }
 
 type envOpts struct {
@@ -77,6 +83,8 @@ type envOpts struct {
 	push *PushInfo
 	// minApp is Security.MinAppLevel; 0 = the default version.MinAppLevel.
 	minApp int
+	// renew enables RenewDevice with a signer over the test PKI.
+	renew bool
 }
 
 func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
@@ -135,9 +143,16 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 		RecheckEvery: o.recheck, MaxStream: o.maxStream, MinAppLevel: o.minApp,
 		Streams: NewDeviceStreams(),
 	}
+	srv := New(store, 50*time.Millisecond, o.push)
+	if o.renew {
+		caCert, caKey := e.pki.NewIntermediate(t, time.Now().Add(-time.Hour), time.Now().Add(60*24*time.Hour))
+		e.signer = enroll.NewSigner(caCert, caKey, nil)
+		srv.EnableRenew(Renewal{Signer: e.signer, Entries: e.entries, Logger: logger,
+			Now: func() time.Time { return time.Now().Add(time.Duration(e.clockOffset.Load())) }})
+	}
 	go func() {
 		defer close(e.served)
-		_ = Serve(ctx, lis, New(store, 50*time.Millisecond, o.push), e.sec)
+		_ = Serve(ctx, lis, srv, e.sec)
 	}()
 	return e
 }
@@ -728,11 +743,15 @@ const (
 
 // deviceEntries is an in-memory auth.DeviceEntries. onLookup, if set, runs
 // inside ByDevice after the answer was read (to interleave a delete).
+// UpdateStatus behaves like the API server with an instant watch (stale
+// resourceVersion: ErrConflict; else bump and replace) unless updErr is set.
 type deviceEntries struct {
 	mu       sync.Mutex
 	ready    error
 	byDev    map[string]invite.Invitation
 	onLookup func()
+	updErr   error
+	updates  []invite.Invitation
 }
 
 func (d *deviceEntries) Ready(time.Time) error { d.mu.Lock(); defer d.mu.Unlock(); return d.ready }
@@ -746,11 +765,31 @@ func (d *deviceEntries) ByDevice(id string) (invite.Invitation, bool) {
 	}
 	return inv, ok
 }
-func (d *deviceEntries) UpdateStatus(context.Context, invite.Invitation) (invite.Invitation, error) {
-	return invite.Invitation{}, errors.New("not used")
+func (d *deviceEntries) UpdateStatus(_ context.Context, inv invite.Invitation) (invite.Invitation, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.updates = append(d.updates, inv)
+	if d.updErr != nil {
+		return invite.Invitation{}, d.updErr
+	}
+	cur, ok := d.byDev[inv.DeviceID]
+	if !ok || cur.ResourceVersion != inv.ResourceVersion {
+		return invite.Invitation{}, invite.ErrConflict
+	}
+	n, _ := strconv.Atoi(cur.ResourceVersion)
+	inv.ResourceVersion = strconv.Itoa(n + 1)
+	d.byDev[inv.DeviceID] = inv
+	return inv, nil
 }
-func (d *deviceEntries) setReady(err error) { d.mu.Lock(); d.ready = err; d.mu.Unlock() }
-func (d *deviceEntries) remove(id string)   { d.mu.Lock(); delete(d.byDev, id); d.mu.Unlock() }
+func (d *deviceEntries) get(id string) invite.Invitation {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.byDev[id]
+}
+func (d *deviceEntries) writes() int         { d.mu.Lock(); defer d.mu.Unlock(); return len(d.updates) }
+func (d *deviceEntries) setUpdErr(err error) { d.mu.Lock(); d.updErr = err; d.mu.Unlock() }
+func (d *deviceEntries) setReady(err error)  { d.mu.Lock(); d.ready = err; d.mu.Unlock() }
+func (d *deviceEntries) remove(id string)    { d.mu.Lock(); delete(d.byDev, id); d.mu.Unlock() }
 func (d *deviceEntries) set(inv invite.Invitation) {
 	d.mu.Lock()
 	d.byDev[inv.DeviceID] = inv
@@ -767,7 +806,7 @@ func certSHA256(c tls.Certificate) string {
 func (e *secureEnv) inviteCert(t *testing.T, person, device string) tls.Certificate {
 	t.Helper()
 	c := e.pki.ClientCertWithURIs(t, authtest.InviteURIs(person, device)...)
-	e.entries.set(invite.Invitation{ID: "inv-" + device[:4], Person: person, RedeemedAt: time.Now().Add(-time.Hour),
+	e.entries.set(invite.Invitation{ID: "inv-" + device[:4], ResourceVersion: "1", Person: person, RedeemedAt: time.Now().Add(-time.Hour),
 		DeviceID: device, CertSHA256: certSHA256(c), CertNotAfter: c.Leaf.NotAfter})
 	return c
 }

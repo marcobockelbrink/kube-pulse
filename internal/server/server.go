@@ -31,6 +31,7 @@ type Server struct {
 	store    *pulse.Store
 	interval time.Duration
 	push     *PushInfo
+	renew    *Renewal // nil: RenewDevice answers Unimplemented (invitations off)
 }
 
 // PushInfo is the push setup of the agent. The report key stays in Keys for
@@ -200,6 +201,7 @@ func Serve(ctx context.Context, lis net.Listener, srv *Server, sec Security) err
 		}),
 	)
 	kubepulsev1.RegisterPulseServiceServer(grpcServer, srv)
+	sec.Auth.OnPromotion(sec.auditPromotion)
 
 	go func() {
 		<-ctx.Done()

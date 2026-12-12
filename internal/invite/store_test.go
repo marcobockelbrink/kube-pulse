@@ -625,3 +625,116 @@ func TestUpdateStatusRejectsMissingIdentityWithoutAPICall(t *testing.T) {
 		}
 	}
 }
+
+// --- certificate changes (Task 8: renewal) ---
+
+type certChange struct{ device, current string }
+
+func recvChange(t *testing.T, ch <-chan certChange, what string) certChange {
+	t.Helper()
+	select {
+	case c := <-ch:
+		return c
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no OnCertChange callback: %s", what)
+		return certChange{}
+	}
+}
+
+// noChange asserts that no callback arrived for the earlier events: it
+// creates and deletes a redeemed marker and waits for its OnDelete, which
+// the store delivers after all earlier events (one handler, in order).
+func noChange(t *testing.T, c *fake.FakeDynamicClient, s Store, ch <-chan certChange, what string) {
+	t.Helper()
+	deleted := make(chan string, 4)
+	s.OnDelete(func(dev string) { deleted <- dev })
+	marker := newObj("marker", "1", withStatus("dev-marker"))
+	if _, err := c.Resource(gvr).Namespace(ns).Create(context.Background(), marker, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitGet(t, s, "marker")
+	if err := c.Resource(gvr).Namespace(ns).Delete(context.Background(), "marker", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for dev := recvDevice(t, deleted, "marker delete"); dev != "dev-marker"; dev = recvDevice(t, deleted, "marker delete") {
+	}
+	select {
+	case got := <-ch:
+		t.Fatalf("%s: unexpected OnCertChange %+v", what, got)
+	default:
+	}
+}
+
+func updateStatusField(t *testing.T, s Store, id string, change func(*Invitation)) {
+	t.Helper()
+	inv := waitGet(t, s, id)
+	change(&inv)
+	if _, err := s.UpdateStatus(context.Background(), inv); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+}
+
+// Verhalten: Wird das gültige Zertifikat eines Geräts ausgetauscht (die
+// Übernahme nach dem Verlängern), meldet der Store Geräte-Kennung und den
+// neuen gültigen Fingerabdruck.
+func TestOnCertChangeReportsNewCurrent(t *testing.T) {
+	c := newClient(newObj("done", "2", withStatus("dev-9")))
+	optimisticLocking(c)
+	s := startStore(t, c, &fakeClock{t: t0})
+	got := make(chan certChange, 4)
+	s.OnCertChange(func(dev, cur string) { got <- certChange{dev, cur} })
+	updateStatusField(t, s, "done", func(inv *Invitation) { inv.CertSHA256, inv.PendingCertSHA256 = "bb", "" })
+	if ch := recvChange(t, got, "promotion"); ch != (certChange{"dev-9", "bb"}) {
+		t.Errorf("OnCertChange = %+v, want dev-9/bb", ch)
+	}
+}
+
+// Verhalten: Ändert sich nur das ausstehende Zertifikat (Verlängern), meldet
+// der Store nichts: das gültige gilt weiter.
+func TestOnCertChangeIgnoresPendingOnly(t *testing.T) {
+	c := newClient(newObj("done", "2", withStatus("dev-9")))
+	optimisticLocking(c)
+	s := startStore(t, c, &fakeClock{t: t0})
+	got := make(chan certChange, 4)
+	s.OnCertChange(func(dev, cur string) { got <- certChange{dev, cur} })
+	updateStatusField(t, s, "done", func(inv *Invitation) { inv.PendingCertSHA256 = "cc" })
+	eventually(t, "pending to be visible", func() bool { inv, _ := s.Get("done"); return inv.PendingCertSHA256 == "cc" })
+	noChange(t, c, s, got, "pending only")
+}
+
+// Verhalten: Wird der Eintrag unbrauchbar (fehlerhaft, nicht mehr eingelöst,
+// andere Person, andere Geräte-Kennung), meldet der Store das alte Gerät ohne
+// gültigen Fingerabdruck: alle seine Streams enden.
+func TestOnCertChangeUnusableReportsNoCurrent(t *testing.T) {
+	for name, mutate := range map[string]func(o *unstructured.Unstructured){
+		"malformed": func(o *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(o.Object, int64(5), "status", "certSHA256")
+		},
+		"unredeemed": func(o *unstructured.Unstructured) { unstructured.RemoveNestedField(o.Object, "status", "redeemedAt") },
+		"person":     func(o *unstructured.Unstructured) { _ = unstructured.SetNestedField(o.Object, "bob", "spec", "person") },
+		"device id": func(o *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(o.Object, "dev-other", "status", "deviceID")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newClient(newObj("done", "2", withStatus("dev-9")))
+			s := startStore(t, c, &fakeClock{t: t0})
+			got := make(chan certChange, 4)
+			s.OnCertChange(func(dev, cur string) { got <- certChange{dev, cur} })
+			waitGet(t, s, "done")
+			obj, err := c.Tracker().Get(gvr, ns, "done")
+			if err != nil {
+				t.Fatal(err)
+			}
+			u := obj.(*unstructured.Unstructured).DeepCopy()
+			mutate(u)
+			u.SetResourceVersion("3")
+			if err := c.Tracker().Update(gvr, u, ns); err != nil {
+				t.Fatal(err)
+			}
+			if ch := recvChange(t, got, name); ch != (certChange{"dev-9", ""}) {
+				t.Errorf("OnCertChange = %+v, want dev-9 without current", ch)
+			}
+		})
+	}
+}
