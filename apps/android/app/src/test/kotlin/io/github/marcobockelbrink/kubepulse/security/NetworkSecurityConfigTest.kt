@@ -66,6 +66,10 @@ class NetworkSecurityConfigTest {
                         s.startHandshake()
                         s.outputStream.write(1)
                         s.outputStream.flush()
+                        // Erst schließen, wenn der Client fertig ist: ein sofortiges Schließen kann das
+                        // Byte auf langsamen Rechnern verwerfen, bevor der Client es gelesen hat.
+                        s.soTimeout = 5_000
+                        runCatching { s.inputStream.read() }
                     }
                 }
             }
