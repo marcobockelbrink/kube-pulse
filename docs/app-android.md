@@ -113,6 +113,27 @@ sobald weniger als 20 Tage übrig sind. Schlüssel je Cluster in zwei Keystore-F
 ein Schreibvorgang. Prüfschritte auf dem Gerät: [docs/app-ios.md#prüfliste-testflight-einladung](app-ios.md#prüfliste-testflight-einladung)
 (gleich, „QR-Code scannen“ statt Kamera-App).
 
+Nach dem Einlösen zeigen die Cluster-Einstellungen „Per Einladung als <Person>“, die
+Geräte-Kennung (die ersten 8 Zeichen wie in `kubepulse invite list`) und das Ablaufdatum des
+Zertifikats; bei OIDC-Clustern steht dort die Seriennummer des Zertifikats (für
+`kubepulse device revoke`). Die Verlängerung läuft nur, solange die App offen ist: Ein Gerät,
+das 30 Tage nicht geöffnet wurde, braucht eine neue Einladung („Zertifikat abgelaufen – neue
+Einladung nötig“). Meldungen und was zu tun ist:
+
+- „Diese Einladung gilt nicht: Sie ist unbekannt, abgelaufen oder wurde schon benutzt.“ Beim
+  Admin eine neue Einladung holen. Ein Link, der schon bei einem Versuch mit
+  Verbindungsabbruch verbraucht wurde, wird ebenso ersetzt.
+- „… dein Zugang ist noch nicht freigegeben.“ Der Admin muss die Rechte vergeben; danach
+  denselben Link noch einmal öffnen.
+- „Zugang entzogen – neue Einladung nötig“: Der Admin hat das Gerät entfernt. „Neue Einladung
+  scannen“ ersetzt den alten Eintrag.
+- „Keine Verbindung“ in der Liste (Detailansicht: „Der Agent ist gerade nicht erreichbar. Die App
+  versucht es weiter, solange sie offen ist.“) ist kein Entzug: Agent oder Kubernetes-API sind gerade nicht zu
+  erreichen, kurz nach dem Einlösen oder Verlängern auch einen Moment lang bei zwei Replikas.
+  Die App versucht es weiter.
+- „Dieser Agent kann keine Einladungen einlösen (zu alt oder Einladungen ausgeschaltet).“
+  Beim Admin nachfragen (Agent v0.5.0 mit `invite.enabled`).
+
 ## Sicherheitsmodell
 
 Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheitsmodell)):
@@ -124,6 +145,10 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   mTLS-Client-Schlüssel.
 - **Verbindung:** gRPC über TLS 1.3, Vertrauen nur in die Server-CA aus dem
   Einrichtungs-Link, Hostname-Prüfung, Client-Zertifikat aus dem Keystore.
+- **Network Security Config** (`res/xml/network_security_config.xml`): kein Klartext, für
+  alles mit Standard-Vertrauen (Anmeldedienst, Push-Relay, Firebase) nur die System-Anker, keine
+  Nutzer-CAs. Die Verbindung zum Agenten prüft ihre Server-CA selbst (eigener TrustManager mit
+  genau der CA aus dem Link); daran ändert die Datei nichts.
 - **Ablage:** Cluster-Liste, Tokens, Zertifikatsketten und Push-Schlüssel in einer
   Datei, verschlüsselt mit einem AES-GCM-Schlüssel aus dem Keystore, im
   No-Backup-Verzeichnis; `allowBackup=false`, Datenextraktion ausgeschlossen.
@@ -239,12 +264,37 @@ Closed test on Google Play: join the Google group
 [kube-puls-tester](https://groups.google.com/g/kube-puls-tester) and install via the
 invite link. Development: `adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk`.
 
+### Add a cluster by invitation
+
+Open the v3 link from `kubepulse invite` or scan its QR code: the app shows "Access as
+<person> (invitation)" without any network traffic, then "Redeem invitation" checks the server
+and redeems the one-time code; there is no sign-in window and no token. The cluster settings
+show "By invitation as <person>", the device id (first 8 characters, as in `kubepulse invite
+list`) and the certificate expiry (OIDC clusters show the certificate serial instead). The
+certificate renews itself while the app is open; a device not opened for 30 days needs a new
+invitation. "Access revoked – new invitation needed" means the admin removed the device;
+"No connection" (detail view: "The agent cannot be reached right now. The app keeps trying while
+it is open.") is not a revocation, the app keeps trying. Messages (same strings as iOS):
+
+| Message | Meaning |
+|---|---|
+| "This invitation is not valid: it is unknown, expired or has already been used." | wrong link, too late or already redeemed: get a new invitation |
+| "This invitation is no longer valid. It was probably used up by the interrupted attempt just now. Ask your admin for a new invitation." | the connection broke while redeeming |
+| "The invitation is fine, but your access has not been granted yet. Ask your admin to grant it, then try the same link again." | no rights granted yet |
+| "The agent cannot be reached or cannot check the invitation right now. Try again in a moment." | agent or Kubernetes API unreachable; no revocation |
+| "Access revoked – new invitation needed" | the admin removed the device |
+| "This agent cannot redeem invitations (too old or invitations switched off). Ask your admin for help." | agent before v0.5.0 or without `invite.enabled` |
+| "Too many attempts. Wait a few minutes, then try again." | rate limit |
+
+Operator side: [deploy.md](deploy.md#einladungen-anmeldung-ohne-oidc).
+
 ### Security model
 
 As strict as iOS: one P-256 key per identity provider in the Android Keystore
 (StrongBox if present, otherwise TEE; never exportable, never a software key), used
 for DPoP, the CSR and the mTLS client certificate; gRPC over TLS 1.3 trusting only
-the setup link's server CA; cluster list, tokens, chains and push keys in a file
+the setup link's server CA; an explicit network security config without cleartext and
+with system trust anchors only for everything else (the pinned server CA path is unaffected); cluster list, tokens, chains and push keys in a file
 encrypted with a Keystore AES-GCM key in the no-backup directory, backups disabled;
 app lock with biometrics or the screen lock; only the `INTERNET` and
 `POST_NOTIFICATIONS` permissions plus the normal ones from biometrics and FCM,

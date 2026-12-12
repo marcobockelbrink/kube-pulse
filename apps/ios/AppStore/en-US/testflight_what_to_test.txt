@@ -1,8 +1,10 @@
 Please test:
-1. Add a cluster via QR code (new: "Scan QR code" right in the app) and sign in – do you see progress right after entering your password?
+1. Add a cluster via QR code ("Scan QR code" right in the app) and sign in – do you see progress right after entering your password?
 2. Traffic light: green, yellow (crashing pod), red (node down), grey (no network).
 3. History: changes also appear when the app was closed.
 4. Pull down in overview and detail: a grey cluster reconnects immediately.
 5. Face ID: asked again only after 5 minutes or more in the background.
-6. Notifications (new): turn them on when adding or in the cluster's settings – do you get "<name> is red", also with the app open? Does tapping open the cluster? (The agent needs push enabled.)
-Requires the kube-pulse agent in your cluster and a setup link from its operator.
+6. Notifications: turn them on when adding or in the cluster's settings – do you get "<name> is red", also with the app open? Does tapping open the cluster? (The agent needs push enabled.)
+7. Invitation (new): add a cluster without an identity provider via an invitation link or QR code – no sign-in window, "Redeem invitation" works, the cluster turns green. Do the cluster settings show "By invitation as …" and the device id? The same link a second time: is it rejected?
+8. Clusters with an identity provider (OIDC) keep working as before; the settings now show the certificate serial.
+Requires the kube-pulse agent in your cluster and a setup link from its operator; for invitations, agent v0.5.0 with invitations enabled and a link from "kubepulse invite".

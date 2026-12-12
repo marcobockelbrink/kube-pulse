@@ -2,7 +2,8 @@
 
 Die App zeigt auf dem iPhone auf einen Blick, ob alle eingerichteten Cluster grün
 sind. Sie ist rein lesendes Monitoring: Sie ändert nie etwas am Cluster, und der
-Agent hat nur Leserechte (ADR-001). Code: [`apps/ios/`](../apps/ios/),
+Agent hat nur Leserechte (ADR-001; einzige Ausnahme mit Einladungen: sein Recht auf den
+Status der Einladungen, [ADR-005](adr/005-invitation-enrollment.md)). Code: [`apps/ios/`](../apps/ios/),
 Entscheidung für native Apps: [ADR-004](adr/004-native-apps.md).
 
 English version below: [English](#english).
@@ -142,6 +143,42 @@ Sie **blockiert**, wenn derselbe Anmeldedienst schon mit einer anderen Client-ID
 eingerichtet ist (Tokens gelten je Anmeldedienst). Ein Cluster mit derselben
 Adresse und demselben Issuer wird nicht doppelt angelegt. Eine Eingabe von Hand
 gibt es nicht, weil nur der Link die Server-CA sicher mitbringt.
+
+## Cluster hinzufügen: Einladung
+
+Hat der Cluster keinen Anmeldedienst, lädt der Betreiber mit `kubepulse invite <person>` ein
+(Anleitung: [deploy.md](deploy.md#einladungen-anmeldung-ohne-oidc)). Link oder QR-Code
+(`kubepulse://add?v=3&…`) öffnen oder scannen wie beim Einrichtungs-Link. **Der Link ist ein
+Einmal-Geheimnis** und standardmäßig 15 Minuten gültig; wer ihn zuerst einlöst, ist die
+eingeladene Person. Er braucht eine App mit Einladungen (ab Build 11); ältere Builds melden bei
+einem solchen Link nur „Das ist kein gültiger kube-pulse-Einrichtungs-Link.“.
+
+Ablauf: Bestätigung „Zugang als anna (Einladung)“ mit Cluster-Name, Adressen und Fingerabdruck
+der Server-CA (noch kein Netzverkehr) → „Einladung einlösen“ → „Server prüfen“, „Einladung wird
+eingelöst“, „Fertig“. Es gibt **kein Anmeldefenster und kein Token**; das iPhone bekommt ein
+eigenes Zertifikat (Schlüssel im Secure Enclave). Dieselbe Einladung gilt nur einmal.
+
+Die Cluster-Einstellungen zeigen danach „Per Einladung als anna“, die **Geräte-Kennung** (die
+ersten 8 Zeichen, wie in `kubepulse invite list`) und „Zertifikat gültig bis“. Bei OIDC-Clustern
+steht dort stattdessen die **Seriennummer des Zertifikats**; damit sperrt der Admin genau dieses
+Gerät (`kubepulse device revoke`).
+
+**Verlängern:** Das Zertifikat gilt höchstens 30 Tage (nie über das Ende der Enrollment-CA hinaus). Solange die App im Vordergrund geöffnet wird,
+verlängert sie sich selbst, sobald weniger als 20 Tage übrig sind (höchstens einmal am Tag). Ein
+Gerät, das 30 Tage lang nicht geöffnet wurde, zeigt „Zertifikat abgelaufen – neue Einladung
+nötig“ und braucht eine neue Einladung.
+
+Meldungen und was zu tun ist:
+
+| Meldung | Bedeutung | Was tun |
+|---|---|---|
+| „Diese Einladung gilt nicht: Sie ist unbekannt, abgelaufen oder wurde schon benutzt.“ | Link falsch, zu spät oder schon eingelöst | neue Einladung beim Admin holen |
+| „Diese Einladung gilt nicht mehr. Sie wurde wahrscheinlich beim abgebrochenen Versuch eben schon verbraucht.“ | Verbindung brach beim Einlösen ab | neue Einladung |
+| „… dein Zugang ist noch nicht freigegeben.“ | Einladung gültig, aber keine Rechte vergeben | Admin bitten, die Rechte zu vergeben; derselbe Link noch einmal |
+| Beim Einlösen: „Der Agent ist gerade nicht erreichbar oder kann die Einladung nicht prüfen. Versuche es gleich noch einmal.“; später in der Liste „Keine Verbindung“, in der Detailansicht „Der Agent ist gerade nicht erreichbar. Die App versucht es weiter, solange sie offen ist.“ | Agent oder Kubernetes-API nicht erreichbar; kurz nach dem Einlösen oder Verlängern auch einen Moment lang bei mehreren Replikas | kurz warten, die App versucht es weiter; kein Entzug |
+| „Zugang entzogen – neue Einladung nötig“ | Admin hat das Gerät entfernt | „Neue Einladung scannen“ ersetzt den alten Eintrag |
+| „Dieser Agent kann keine Einladungen einlösen (zu alt oder Einladungen ausgeschaltet).“ | Agent vor v0.5.0 oder ohne `invite.enabled` | Admin fragen |
+| „Zu viele Versuche. Warte ein paar Minuten …“ | Rate-Grenze am Anmelde-Port | warten |
 
 ## Sicherheitsmodell
 
@@ -371,6 +408,7 @@ So entsteht er:
 8. Verlängern (Test-Agent mit kurzer Laufzeit oder Gerätezeit vorstellen, weniger als 20 Tage übrig) → App im Vordergrund: Ablauf in den Einstellungen springt um 30 Tage, Cluster bleibt grün; `invite list` zeigt das neue Ablaufdatum.
 9. OIDC-Cluster → Einstellungen zeigen die Seriennummer; `kubepulse device revoke <seriennummer>` sperrt genau dieses Gerät.
 10. Push für den eingeladenen Cluster einschalten → Mitteilungen kommen wie bei OIDC.
+11. Gerät länger als die Zertifikatslaufzeit nicht öffnen (Test-Agent mit kurzer Laufzeit oder Gerätezeit vorstellen) → „Zertifikat abgelaufen – neue Einladung nötig“, „Neue Einladung scannen“ ersetzt den Eintrag.
 
 ## Feedback
 
@@ -532,6 +570,39 @@ It **blocks** if the same identity provider is already configured with a
 different client ID (tokens are per identity provider). A cluster with the same
 address and issuer is not added twice. There is no manual entry, because only
 the link brings the server CA safely.
+
+### Add a cluster: invitation
+
+If the cluster has no identity provider, the operator invites you with `kubepulse invite
+<person>` ([deploy.md](deploy.md#einladungen-anmeldung-ohne-oidc)). Open or scan the link or QR
+code (`kubepulse://add?v=3&…`). **The link is a one-time secret**, valid 15 minutes by default;
+whoever redeems it first is the invited person. It needs an app with invitations (build 11 and
+later); older builds reject it with "This is not a valid kube-pulse setup link."
+
+Flow: confirmation "Access as anna (invitation)" with cluster name, addresses and the server CA
+fingerprint (no network traffic yet) → "Redeem invitation" → "Check server", redeeming, "Done".
+There is no sign-in window and no token; the iPhone gets its own certificate (key in the Secure
+Enclave). An invitation works once.
+
+Cluster settings then show "By invitation as anna", the **device id** (first 8 characters, as in
+`kubepulse invite list`) and the certificate expiry; OIDC clusters show the **certificate
+serial** instead, with which an admin can block exactly that device (`kubepulse device revoke`).
+The certificate lasts 30 days at most (never beyond the end of the enrollment CA) and renews itself while the app is opened (less than 20 days left,
+at most once a day); a device not opened for 30 days shows "Certificate expired – new
+invitation needed". "Access revoked – new invitation needed" means the admin removed the device
+("Scan new invitation" replaces the entry); "No connection" (detail view: "The agent cannot be reached right now. The app keeps trying while it
+is open.") is not a revocation (the agent or the Kubernetes API cannot be reached, also briefly
+right after redeeming or renewing with several replicas) and the app keeps trying.
+
+| Message | Meaning | What to do |
+|---|---|---|
+| "This invitation is not valid: it is unknown, expired or has already been used." | wrong link, too late or already redeemed | get a new invitation from the admin |
+| "This invitation is no longer valid. It was probably used up by the interrupted attempt just now. Ask your admin for a new invitation." | the connection broke while redeeming | new invitation |
+| "The invitation is fine, but your access has not been granted yet. Ask your admin to grant it, then try the same link again." | valid invitation, no rights granted | ask the admin to grant them; open the same link again |
+| "The agent cannot be reached or cannot check the invitation right now. Try again in a moment." | while redeeming: agent or Kubernetes API unreachable (also briefly on another replica) | wait; no revocation |
+| "Access revoked – new invitation needed" | the admin removed the device | "Scan new invitation" replaces the entry |
+| "This agent cannot redeem invitations (too old or invitations switched off). Ask your admin for help." | agent before v0.5.0 or without `invite.enabled` | ask the admin |
+| "Too many attempts. Wait a few minutes, then try again." | rate limit on the enrollment port | wait |
 
 ### Security model
 

@@ -13,8 +13,8 @@ Der Chart legt **keine Schlüssel** an. Vorher anlegen (Namen frei wählbar):
 | `oidcCA.secretName` | Key `ca.crt`, private CA der OIDC-Issuer | nein |
 | `push.secretName` | Key `push_key` (64 Hex-Zeichen), nur mit `push.enabled` | nein (siehe „Push“) |
 
-Außerdem Pflicht: `issuers` (wie `deploy/examples/issuers.yaml`) und, solange
-`networkPolicy.enabled`, `networkPolicy.apiServerCIDRs`.
+Außerdem Pflicht: `issuers` (wie `deploy/examples/issuers.yaml`; mit `invite.enabled` darf die
+Liste leer sein) und, solange `networkPolicy.enabled`, `networkPolicy.apiServerCIDRs`.
 
 Je Issuer gilt `dpop: required` (Standard; Tokens müssen DPoP-gebunden sein,
 Keycloak ≥ 26.4). Für Zitadel oder älteres Keycloak `dpop: optional`. `dpop: ""`
@@ -23,13 +23,35 @@ lehnt der Chart ab. Umstellung: Abschnitt „DPoP-gebundene Tokens“ in
 
 Ablauf, Signaturprüfung und alle Werte: [docs/deploy.md](../../../docs/deploy.md).
 
+## Einladungen (`invite.enabled`)
+
+Standard `false`. Eingeschaltet können Personen per Link oder QR-Code ohne OIDC-Anbieter eingeladen
+werden (`kubepulse invite`); `issuers` darf dann leer sein. Braucht `enrollCA.secretName` (sonst
+bricht der Chart ab) und eine Zwischen-CA, die den URI-Host `invite` erlaubt: ältere vorher mit
+`hack/issue-enrollment-ca.sh` neu ausstellen, sonst startet der Agent nicht. Der Chart legt dann
+folgende Rechte an:
+
+- eine Role im Release-Namespace für den Agenten: `get`/`list`/`watch` auf `invitations` und
+  **`update` auf `invitations/status`**. Nur der Agent bekommt dieses Recht (es gleicht dem
+  Gewähren von Zugang); kein `create`, kein `delete`. Das ist die einzige Ausnahme von „der Agent
+  liest nur“ ([ADR-005](../../../docs/adr/005-invitation-enrollment.md));
+- die ClusterRole `kube-pulse-viewer` (`get` auf `pulses`; eine von Hand angelegte gleichnamige
+  Rolle vorher löschen oder für Helm übernehmen).
+
+Die Role gibt dem Agenten außerdem immer `get`/`list`/`watch` auf `revocations` (Gerätesperren,
+unabhängig von `invite.enabled`). Der Agent startet nur mit `POD_NAMESPACE` (setzt der Chart).
+Betrieb, Rate-Grenze hinter Load Balancern, Uhren: [docs/deploy.md](../../../docs/deploy.md#einladungen-anmeldung-ohne-oidc).
+
 ## CRDs
 
 Der Chart bringt zwei CRDs mit (`crds/invitations.kubepulse.io.yaml` und
 `crds/revocations.kubepulse.io.yaml`). Helm installiert sie nur bei der
 **Erstinstallation**; bei `helm upgrade` eines bestehenden Release legt Helm sie
-nicht an und aktualisiert sie nicht. Vor dem Einschalten von `invite.enabled`
-beide Dateien von Hand anwenden: `kubectl apply -f crds/invitations.kubepulse.io.yaml -f crds/revocations.kubepulse.io.yaml`.
+nicht an und aktualisiert sie nicht (auch spätere Änderungen an den Dateien nicht). Beide
+Dateien **vor** dem Upgrade des Agenten von Hand anwenden, auch ohne `invite.enabled`:
+`kubectl apply -f crds/invitations.kubepulse.io.yaml -f crds/revocations.kubepulse.io.yaml`.
+Fehlt die Revocation-CRD, prüft der Agent keine Gerätesperren und warnt im Log; fehlt die
+Invitation-CRD, sind Einladungen „nicht verfügbar“ (siehe docs/deploy.md).
 
 ## Push
 
