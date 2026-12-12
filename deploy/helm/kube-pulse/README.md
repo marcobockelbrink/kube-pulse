@@ -23,6 +23,14 @@ lehnt der Chart ab. Umstellung: Abschnitt „DPoP-gebundene Tokens“ in
 
 Ablauf, Signaturprüfung und alle Werte: [docs/deploy.md](../../../docs/deploy.md).
 
+## CRDs
+
+Der Chart bringt zwei CRDs mit (`crds/invitations.kubepulse.io.yaml` und
+`crds/revocations.kubepulse.io.yaml`). Helm installiert sie nur bei der
+**Erstinstallation**; bei `helm upgrade` eines bestehenden Release legt Helm sie
+nicht an und aktualisiert sie nicht. Vor dem Einschalten von `invite.enabled`
+beide Dateien von Hand anwenden: `kubectl apply -f crds/invitations.kubepulse.io.yaml -f crds/revocations.kubepulse.io.yaml`.
+
 ## Push
 
 Optional meldet der Agent Status-Wechsel an das Relay. Gesendet werden die

@@ -28,6 +28,12 @@ clientCA:
 enrollCA:
   secretName: ""
 
+# Einladungen (Anmeldung ohne OIDC): Standard aus. Braucht enrollCA.secretName;
+# die Issuer-Liste darf dann leer sein. Der Agent bekommt Rechte auf
+# Invitation-Objekte im Release-Namespace (lesen, nur den Status schreiben).
+invite:
+  enabled: false
+
 # Zusätzliche CA für die OIDC-Issuer (Secret mit Key ca.crt), nur für
 # private CAs/Dev. Leer = System-CAs.
 oidcCA:
