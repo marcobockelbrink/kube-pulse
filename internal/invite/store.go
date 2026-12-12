@@ -32,10 +32,19 @@ const (
 type Store interface {
 	Get(id string) (Invitation, bool)
 	ByDevice(deviceID string) (Invitation, bool)
-	// UpdateStatus returns ErrConflict if inv.ResourceVersion is stale.
+	// UpdateStatus writes only the status, with inv.ResourceVersion, never
+	// retrying. It returns ErrConflict if that version is stale and an error
+	// without calling the API if inv.ID or inv.ResourceVersion is empty.
 	UpdateStatus(ctx context.Context, inv Invitation) (Invitation, error)
+	// ByDevice returns the redeemed invitation holding deviceID; it fails closed
+	// (not found) if several invitations claim the same device id.
 	// Ready returns ErrUnavailable if never loaded or disconnected > 5 min.
 	Ready(now time.Time) error
+	// OnDelete registers fn, called with the device id of every redeemed
+	// invitation that is deleted. Callbacks registered later miss earlier
+	// deletes, run asynchronously on the store's goroutine (keep them fast; they
+	// must not panic), and are only a fast path: a delete can be missed across
+	// restarts, so callers must still check ByDevice/Get on every request.
 	OnDelete(fn func(deviceID string))
 }
 
@@ -46,50 +55,57 @@ type store struct {
 	inf cache.SharedIndexInformer
 
 	mu           sync.Mutex
-	disconnected time.Time // zero = connected
+	disconnected time.Time         // zero = connected
+	pending      map[string]string // invitation id -> device id written by UpdateStatus, until the watch shows it
 	onDelete     []func(deviceID string)
 }
 
 // NewStore starts a watch over invitations in namespace. The informer stops
 // when ctx is cancelled.
 func NewStore(ctx context.Context, c dynamic.Interface, namespace string, now func() time.Time) Store {
-	s := &store{c: c, ns: namespace, now: now}
+	s := &store{c: c, ns: namespace, now: now, pending: map[string]string{}}
 	res := c.Resource(invitationsGVR).Namespace(namespace)
 	lw := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
-			t := s.now()
+			s.begin(s.now())
 			l, err := res.List(ctx, o)
-			s.track(t, err)
+			s.end(err)
 			return l, err
 		},
 		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
-			t := s.now()
+			s.begin(s.now())
 			w, err := res.Watch(ctx, o)
-			s.track(t, err)
+			s.end(err)
 			return w, err
 		},
 	}
 	s.inf = cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(lw, c), &unstructured.Unstructured{}, 0, cache.Indexers{deviceIndex: deviceKeys})
 	_, _ = s.inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    s.checkWellFormed,
-		UpdateFunc: func(_, n any) { s.checkWellFormed(n) },
+		AddFunc:    s.seen,
+		UpdateFunc: func(_, n any) { s.seen(n) },
 		DeleteFunc: s.deleted,
 	})
 	go s.inf.Run(ctx.Done())
 	return s
 }
 
-// track records a failing list/watch (stamped with the time the call began, so
-// the clock reading precedes any observable failure) and clears it on success.
-func (s *store) track(started time.Time, err error) {
+// begin stamps the disconnect time before a list/watch call if none is set, so
+// a call that never returns still turns Unavailable; end clears it on success.
+func (s *store) begin(started time.Time) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch {
-	case err == nil:
-		s.disconnected = time.Time{}
-	case s.disconnected.IsZero():
+	if s.disconnected.IsZero() {
 		s.disconnected = started
 	}
+	s.mu.Unlock()
+}
+
+func (s *store) end(err error) {
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.disconnected = time.Time{}
+	s.mu.Unlock()
 }
 
 func deviceKeys(obj any) ([]string, error) {
@@ -103,10 +119,17 @@ func deviceKeys(obj any) ([]string, error) {
 	return nil, nil
 }
 
-func (s *store) checkWellFormed(obj any) {
+// seen handles add/update events: forget a remembered device once the watch
+// shows it, and log malformed objects (name and field only).
+func (s *store) seen(obj any) {
 	u, ok := obj.(*unstructured.Unstructured)
 	if !ok {
 		return
+	}
+	if dev, _, _ := unstructured.NestedString(u.Object, "status", "deviceID"); dev != "" {
+		s.mu.Lock()
+		delete(s.pending, u.GetName())
+		s.mu.Unlock()
 	}
 	if _, err := parse(u); err != nil {
 		var fe *fieldError
@@ -125,12 +148,16 @@ func (s *store) deleted(obj any) {
 		return
 	}
 	dev, _, _ := unstructured.NestedString(u.Object, "status", "deviceID")
+	s.mu.Lock()
+	if remembered := s.pending[u.GetName()]; dev == "" {
+		dev = remembered // redeemed and deleted inside one watch gap
+	}
+	delete(s.pending, u.GetName())
+	fns := append([]func(string){}, s.onDelete...)
+	s.mu.Unlock()
 	if dev == "" {
 		return
 	}
-	s.mu.Lock()
-	fns := append([]func(string){}, s.onDelete...)
-	s.mu.Unlock()
 	for _, fn := range fns {
 		fn(dev)
 	}
@@ -155,15 +182,36 @@ func (s *store) ByDevice(deviceID string) (Invitation, bool) {
 		return Invitation{}, false
 	}
 	objs, err := s.inf.GetIndexer().ByIndex(deviceIndex, deviceID)
-	if err != nil {
+	if err != nil || len(objs) != 1 { // several holders: fail closed
 		return Invitation{}, false
 	}
-	for _, o := range objs {
-		if inv, ok := fromObj(o); ok {
-			return inv, true
+	inv, ok := fromObj(objs[0])
+	if !ok || inv.RedeemedAt.IsZero() {
+		return Invitation{}, false
+	}
+	return inv, true
+}
+
+func (s *store) pendingLen() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending)
+}
+
+func (s *store) remember(id, deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	if cur, exists, err := s.inf.GetStore().GetByKey(s.ns + "/" + id); err == nil && exists {
+		if u, isU := cur.(*unstructured.Unstructured); isU {
+			if dev, _, _ := unstructured.NestedString(u.Object, "status", "deviceID"); dev != "" {
+				return // the watch already shows it
+			}
 		}
 	}
-	return Invitation{}, false
+	s.mu.Lock()
+	s.pending[id] = deviceID
+	s.mu.Unlock()
 }
 
 func fromObj(o any) (Invitation, bool) {
@@ -194,6 +242,9 @@ func (s *store) Ready(now time.Time) error {
 // UpdateStatus writes only the status subresource, sending the cached object
 // with inv.ResourceVersion and the new status. No retry on conflict.
 func (s *store) UpdateStatus(ctx context.Context, inv Invitation) (Invitation, error) {
+	if inv.ID == "" || inv.ResourceVersion == "" {
+		return Invitation{}, errors.New("invite: update status needs id and resourceVersion")
+	}
 	cur, exists, err := s.inf.GetStore().GetByKey(s.ns + "/" + inv.ID)
 	if err != nil {
 		return Invitation{}, err
@@ -233,6 +284,7 @@ func (s *store) UpdateStatus(ctx context.Context, inv Invitation) (Invitation, e
 	if err != nil {
 		return Invitation{}, fmt.Errorf("invite: update status: %w", err)
 	}
+	s.remember(inv.ID, res.DeviceID)
 	return res, nil
 }
 
@@ -270,9 +322,15 @@ func parse(u *unstructured.Unstructured) (Invitation, error) {
 	if inv.CertNotAfter, err = optTime(u, "status", "certNotAfter"); err != nil {
 		return inv, err
 	}
-	inv.DeviceID, _, _ = unstructured.NestedString(u.Object, "status", "deviceID")
-	inv.CertSHA256, _, _ = unstructured.NestedString(u.Object, "status", "certSHA256")
-	inv.PendingCertSHA256, _, _ = unstructured.NestedString(u.Object, "status", "pendingCertSHA256")
+	for k, dst := range map[string]*string{
+		"deviceID": &inv.DeviceID, "certSHA256": &inv.CertSHA256, "pendingCertSHA256": &inv.PendingCertSHA256,
+	} {
+		v, _, err := optString(u, "status", k)
+		if err != nil {
+			return inv, err
+		}
+		*dst = v
+	}
 	return inv, nil
 }
 
@@ -298,9 +356,32 @@ func reqTime(u *unstructured.Unstructured, path ...string) (time.Time, error) {
 	return t, nil
 }
 
-func optTime(u *unstructured.Unstructured, path ...string) (time.Time, error) {
-	if _, ok, _ := unstructured.NestedString(u.Object, path...); !ok {
-		return time.Time{}, nil
+// optString reads an optional string; a present non-string value is malformed.
+func optString(u *unstructured.Unstructured, path ...string) (string, bool, error) {
+	v, found, err := unstructured.NestedFieldNoCopy(u.Object, path...)
+	field := &fieldError{fmt.Sprint(path[0], ".", path[len(path)-1])}
+	if err != nil {
+		return "", false, field
 	}
-	return reqTime(u, path...)
+	if !found {
+		return "", false, nil
+	}
+	str, ok := v.(string)
+	if !ok {
+		return "", true, field
+	}
+	return str, true, nil
+}
+
+// optTime reads an optional RFC 3339 time; present but unparsable is malformed.
+func optTime(u *unstructured.Unstructured, path ...string) (time.Time, error) {
+	v, found, err := optString(u, path...)
+	if err != nil || !found {
+		return time.Time{}, err
+	}
+	t, perr := time.Parse(time.RFC3339, v)
+	if perr != nil {
+		return time.Time{}, &fieldError{fmt.Sprint(path[0], ".", path[len(path)-1])}
+	}
+	return t, nil
 }

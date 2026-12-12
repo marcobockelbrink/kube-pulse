@@ -47,10 +47,11 @@ func (e reasonErr) Error() string { return "invite: invitation not usable: " + s
 func (e reasonErr) Is(target error) bool { return target == ErrNotUsable }
 
 const (
-	ErrInvalidPerson reasonErr = "invalid person"
-	ErrExpired       reasonErr = "expired"
-	ErrRedeemed      reasonErr = "already redeemed"
-	ErrTooLong       reasonErr = "validity exceeds maximum"
+	ErrInvalidPerson  reasonErr = "invalid person"
+	ErrExpired        reasonErr = "expired"
+	ErrRedeemed       reasonErr = "already redeemed"
+	ErrTooLong        reasonErr = "validity exceeds maximum"
+	ErrNoCreationTime reasonErr = "no creation time"
 )
 
 var personRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
@@ -63,8 +64,10 @@ func Usable(inv Invitation, now time.Time) error {
 	switch {
 	case !ValidPerson(inv.Person):
 		return ErrInvalidPerson
-	case !inv.RedeemedAt.IsZero():
+	case !inv.RedeemedAt.IsZero() || inv.DeviceID != "" || inv.CertSHA256 != "":
 		return ErrRedeemed
+	case inv.CreatedAt.IsZero():
+		return ErrNoCreationTime
 	case inv.ExpiresAt.Sub(inv.CreatedAt) > MaxValidity:
 		return ErrTooLong
 	case !now.Before(inv.ExpiresAt):

@@ -1,6 +1,7 @@
 package invite
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -60,33 +61,61 @@ func TestUsableAccepts24hExactly(t *testing.T) {
 }
 
 func TestUsableRejectsExpired(t *testing.T) {
-	if err := Usable(open(), t0.Add(DefaultValidity+time.Second)); err == nil {
-		t.Error("expired invitation accepted")
+	assertReason(t, Usable(open(), t0.Add(DefaultValidity+time.Second)), ErrExpired)
+}
+
+func TestUsableRejectsAtExactExpiry(t *testing.T) {
+	assertReason(t, Usable(open(), t0.Add(DefaultValidity)), ErrExpired)
+}
+
+func TestUsableRejectsZeroCreatedAt(t *testing.T) {
+	inv := open()
+	inv.CreatedAt = time.Time{}
+	assertReason(t, Usable(inv, t0.Add(time.Minute)), ErrNoCreationTime)
+}
+
+func TestUsableRejectsDeviceWithoutRedeemedAt(t *testing.T) {
+	for name, f := range map[string]func(*Invitation){
+		"deviceID":   func(i *Invitation) { i.DeviceID = "dev-1" },
+		"certSHA256": func(i *Invitation) { i.CertSHA256 = "aa" },
+	} {
+		inv := open()
+		f(&inv)
+		if err := Usable(inv, t0.Add(time.Minute)); !errors.Is(err, ErrRedeemed) {
+			t.Errorf("%s set, RedeemedAt zero: err = %v, want ErrRedeemed", name, err)
+		}
+	}
+}
+
+// assertReason checks the specific reason and the uniform ErrNotUsable.
+func assertReason(t *testing.T, err, want error) {
+	t.Helper()
+	if !errors.Is(err, want) {
+		t.Errorf("err = %v, want reason %v", err, want)
+	}
+	if !errors.Is(err, ErrNotUsable) {
+		t.Errorf("err = %v does not match ErrNotUsable", err)
 	}
 }
 
 func TestUsableRejectsRedeemed(t *testing.T) {
 	inv := open()
 	inv.RedeemedAt = t0.Add(time.Minute)
-	if err := Usable(inv, t0.Add(2*time.Minute)); err == nil {
-		t.Error("redeemed invitation accepted")
-	}
+	assertReason(t, Usable(inv, t0.Add(2*time.Minute)), ErrRedeemed)
 }
 
 func TestUsableRejectsLongerThan24h(t *testing.T) {
 	inv := open()
 	inv.ExpiresAt = inv.CreatedAt.Add(MaxValidity + time.Second)
-	if err := Usable(inv, t0.Add(time.Minute)); err == nil {
-		t.Error("invitation valid for more than 24h accepted")
-	}
+	assertReason(t, Usable(inv, t0.Add(time.Minute)), ErrTooLong)
 }
 
 func TestUsableRejectsInvalidPerson(t *testing.T) {
 	for _, p := range []string{"", "Anna", "a:b", "-a", strings.Repeat("a", 41)} {
 		inv := open()
 		inv.Person = p
-		if err := Usable(inv, t0.Add(time.Minute)); err == nil {
-			t.Errorf("person %q accepted", p)
+		if err := Usable(inv, t0.Add(time.Minute)); !errors.Is(err, ErrInvalidPerson) || !errors.Is(err, ErrNotUsable) {
+			t.Errorf("person %q: err = %v, want ErrInvalidPerson", p, err)
 		}
 	}
 }
