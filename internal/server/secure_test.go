@@ -1060,6 +1060,21 @@ func TestStreamEndsWhenEntryDeleted(t *testing.T) {
 	wantRevoked(t, recvUntilError(stream))
 }
 
+// Verhalten: EndSerial beendet auch den offenen Stream eines eingeladenen
+// Geräts, dessen Zertifikat diese Seriennummer hat (in jeder angenommenen
+// Schreibweise); ein Stream mit anderer Seriennummer läuft weiter.
+func TestEndSerialEndsInvitedDeviceStream(t *testing.T) {
+	e := newSecureEnv(t, envOpts{recheck: time.Hour})
+	c1 := e.inviteCert(t, "anna", testDevice)
+	c2 := e.inviteCert(t, "anna", otherDevice)
+	ctx, _ := longCtx(t)
+	s1 := e.openInviteStream(t, c1, ctx)
+	s2 := e.openInviteStream(t, c2, ctx)
+	e.sec.EndSerial("0x" + strings.ToUpper(c1.Leaf.SerialNumber.Text(16)))
+	wantRevoked(t, recvUntilError(s1))
+	receives(t, s2, 3)
+}
+
 // Verhalten: Der Stream eines anderen Geräts (auch derselben Person) läuft weiter.
 func TestOtherDeviceStreamSurvives(t *testing.T) {
 	e := newSecureEnv(t, envOpts{recheck: time.Hour})

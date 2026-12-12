@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -26,6 +27,7 @@ type watched struct {
 
 	connMu       sync.Mutex
 	disconnected time.Time // zero = connected
+	lastNotFound bool      // the most recent list/watch failed with NotFound
 }
 
 // newWatched builds (does not start) the informer over gvr in namespace.
@@ -61,24 +63,30 @@ func (w *watched) begin(started time.Time) {
 }
 
 func (w *watched) end(err error) {
-	if err != nil {
-		return
-	}
 	w.connMu.Lock()
-	w.disconnected = time.Time{}
-	w.connMu.Unlock()
+	defer w.connMu.Unlock()
+	w.lastNotFound = apierrors.IsNotFound(err)
+	if err == nil {
+		w.disconnected = time.Time{}
+	}
 }
 
-// ready returns ErrNotLoaded if the informer never completed its first full
-// load, ErrUnavailable if it has been disconnected for more than 5 minutes,
-// else nil.
+// ready returns, if the informer never completed its first full load,
+// ErrAbsent when its most recent list/watch was answered NotFound (the
+// resource type does not exist) and ErrNotLoaded otherwise (first call in
+// flight, Forbidden, timeout, 429, 5xx, ...); once loaded, ErrUnavailable if
+// it has been disconnected for more than 5 minutes (a relist answered
+// NotFound, say a deleted CRD, counts as disconnected), else nil.
 func (w *watched) ready(now time.Time) error {
+	w.connMu.Lock()
+	d, absent := w.disconnected, w.lastNotFound
+	w.connMu.Unlock()
 	if !w.inf.HasSynced() {
+		if absent {
+			return ErrAbsent
+		}
 		return ErrNotLoaded
 	}
-	w.connMu.Lock()
-	d := w.disconnected
-	w.connMu.Unlock()
 	if !d.IsZero() && now.Sub(d) > maxDisconnect {
 		return ErrUnavailable
 	}

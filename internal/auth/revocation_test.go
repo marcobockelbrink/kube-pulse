@@ -99,32 +99,87 @@ func TestRevokedInviteCertDenied(t *testing.T) {
 	}
 }
 
-// Verhalten: Ist der Sperr-Store nie geladen (CRD fehlt nach helm upgrade,
-// Role fehlt), sperrt das niemanden aus: OIDC- und Einladungs-Geräte gehen
-// durch (keine Sperren bekannt). Echter Store über einen Cluster ohne CRD.
-func TestRevocationsNeverSyncedDoesNotBlock(t *testing.T) {
+// revocationStore runs the real revocation store over a fake cluster whose
+// list answers with answer (nil: block until the test ends).
+func revocationStore(t *testing.T, answer error) invite.Revocations {
+	t.Helper()
 	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{invite.RevocationsGVR: "RevocationList"})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
 	dyn.PrependReactor("list", "revocations", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewNotFound(invite.RevocationsGVR.GroupResource(), "")
+		if answer == nil {
+			<-release
+			return true, nil, errors.New("test ended")
+		}
+		return true, nil, answer
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	st := invite.NewRevocations(ctx, dyn, "kube-pulse", time.Now)
-	if err := st.Ready(time.Now().Add(time.Hour)); !errors.Is(err, invite.ErrNotLoaded) {
-		t.Fatalf("store must report never loaded, got %v", err)
+	return invite.NewRevocations(ctx, dyn, "kube-pulse", time.Now)
+}
+
+func waitReady(t *testing.T, st invite.Revocations, want error) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !errors.Is(st.Ready(time.Now()), want) {
+		if time.Now().After(deadline) {
+			t.Fatalf("store never reported %v, last %v", want, st.Ready(time.Now()))
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// Verhalten: Fehlt die Revocation-CRD nachweislich (Listen liefert NotFound,
+// etwa nach helm upgrade), sperrt das niemanden aus: OIDC- und
+// Einladungs-Geräte gehen durch (keine Sperren bekannt).
+func TestRevocationsAbsentCRDDoesNotBlock(t *testing.T) {
+	st := revocationStore(t, apierrors.NewNotFound(invite.RevocationsGVR.GroupResource(), ""))
+	waitReady(t, st, invite.ErrAbsent)
 
 	f := newAuthFixture(t)
 	f.a.UseRevocations(st)
 	if _, err := f.a.Authenticate(context.Background(), "tok", f.cert, false); err != nil {
-		t.Fatalf("OIDC device must not be blocked by an unloaded revocation store: %v", err)
+		t.Fatalf("OIDC device must not be blocked when the CRD is absent: %v", err)
 	}
 	fi := newInviteFixture(t)
 	fi.a.UseRevocations(st)
 	if _, err := fi.call(false); err != nil {
-		t.Fatalf("invited device must not be blocked by an unloaded revocation store: %v", err)
+		t.Fatalf("invited device must not be blocked when the CRD is absent: %v", err)
 	}
+}
+
+// wantUnavailableUncounted checks that every call is Unavailable and that
+// none counts as a failed attempt.
+func wantUnavailableUncounted(t *testing.T, st invite.Revocations) {
+	t.Helper()
+	f := newAuthFixture(t)
+	f.a.UseRevocations(st)
+	for i := 0; i < maxFailures+2; i++ {
+		if _, err := f.a.Authenticate(context.Background(), "tok", f.cert, true); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("OIDC attempt %d: expected ErrUnavailable, got %v", i, err)
+		}
+	}
+	fi := newInviteFixture(t)
+	fi.a.UseRevocations(st)
+	if _, err := fi.call(true); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("invite: expected ErrUnavailable, got %v", err)
+	}
+}
+
+// Verhalten: Darf der Agent Revocations nicht lesen (Forbidden: Role fehlt),
+// ist das kein Beleg für „keine Sperren“: jeder Aufruf ist Unavailable und
+// zählt nicht als Fehlversuch.
+func TestRevocationsForbiddenIsUnavailable(t *testing.T) {
+	st := revocationStore(t, apierrors.NewForbidden(invite.RevocationsGVR.GroupResource(), "", errors.New("no role")))
+	waitReady(t, st, invite.ErrNotLoaded)
+	wantUnavailableUncounted(t, st)
+}
+
+// Verhalten: Solange das erste Listen läuft (noch keine Antwort), ist jeder
+// Aufruf Unavailable.
+func TestRevocationsFirstListBlockedIsUnavailable(t *testing.T) {
+	wantUnavailableUncounted(t, revocationStore(t, nil))
 }
 
 // Verhalten: War der Sperr-Store geladen und ist jetzt länger als 5 Minuten

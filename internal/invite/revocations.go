@@ -27,10 +27,11 @@ type Revocations interface {
 	// expiresAt is still ahead (injected clock). serial is normalised (see
 	// NormalizeSerial); a malformed serial is never revoked.
 	Revoked(serial string) bool
-	// Ready follows the invitation store's rule: ErrNotLoaded (matches
-	// ErrUnavailable) if never fully loaded, ErrUnavailable if disconnected
-	// for more than 5 minutes. The authenticator treats the two differently
-	// (see auth.Authenticator.UseRevocations).
+	// Ready: ErrAbsent if never loaded because the Revocation CRD does not
+	// exist (last list/watch answered NotFound), ErrNotLoaded (matches
+	// ErrUnavailable) if never loaded for any other reason, ErrUnavailable
+	// if loaded once and disconnected for more than 5 minutes, else nil.
+	// See auth.Authenticator.UseRevocations for what each means.
 	Ready(now time.Time) error
 	// OnRevoke registers fn, called with the normalised serial of every
 	// Revocation that is added or updated and not expired at that moment.

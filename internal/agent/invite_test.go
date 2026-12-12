@@ -108,6 +108,7 @@ func TestAgentInvitesRequireNamespace(t *testing.T) {
 	a, sec := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: time.Second, GRPCAddr: freeAddr(t),
 		EnrollAddr: freeAddr(t), EnrollRatePerIP: 30, Invites: true})
 	a.dyn = newDynamic()
+	a.cfg.PodNamespace = "" // newTestAgent sets the chart's default
 	a.cfg.EnrollCACert, a.cfg.EnrollCAKey = sec.pki.WriteIntermediate(t, t.TempDir())
 	if err := runQuick(t, a); err == nil || !strings.Contains(err.Error(), "POD_NAMESPACE") {
 		t.Fatalf("expected an error naming POD_NAMESPACE, got %v", err)

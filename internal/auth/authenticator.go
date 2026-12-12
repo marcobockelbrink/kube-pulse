@@ -94,8 +94,8 @@ type DeviceEntries interface {
 
 // Revocations is the agent's view of revoked device certificates
 // (implemented by invite.Revocations): Revoked gets the serial as lowercase
-// hex without leading zeros; Ready returns invite.ErrNotLoaded if the store
-// never loaded, another error if it is stale.
+// hex without leading zeros; Ready returns invite.ErrAbsent if the
+// Revocation CRD does not exist, another error if the store is not usable.
 type Revocations interface {
 	Revoked(serial string) bool
 	Ready(now time.Time) error
@@ -105,14 +105,17 @@ type Revocations interface {
 // serving. Every call then checks the serial of the presented certificate,
 // of both kinds, before any cache lookup and before the token is verified.
 //
-// The store's two outage states are treated differently on purpose:
-//   - never loaded (invite.ErrNotLoaded): no revocation is known, so none
-//     applies and the call goes on. Helm does not install CRDs on upgrade,
-//     so a cluster may lack the Revocation CRD; that must not lock every
-//     existing user out. The agent logs a warning instead.
-//   - loaded once, then disconnected for more than 5 minutes (any other
-//     Ready error): every call is Unavailable (fail closed, as for
-//     invitations): a revocation written meanwhile could be missed.
+// Only one outage state lets calls through:
+//   - CRD positively absent (invite.ErrAbsent: never loaded, and the last
+//     list/watch was answered NotFound): there can be no revocation, so none
+//     applies. Helm does not install CRDs on upgrade, so a cluster may lack
+//     the Revocation CRD; that must not lock every existing user out. The
+//     agent warns that revocations are not enforced.
+//   - anything else is fail closed, Unavailable and not counted: never
+//     loaded for another reason (first list in flight, Forbidden, timeout,
+//     429, 5xx), or loaded once and disconnected for more than 5 minutes
+//     (also when a relist finds the CRD deleted): a revocation could exist
+//     that this replica does not know.
 func (a *Authenticator) UseRevocations(r Revocations) {
 	a.mu.Lock()
 	a.revocations = r
@@ -127,7 +130,7 @@ func (a *Authenticator) checkRevoked(cert *x509.Certificate) error {
 	if r == nil {
 		return nil
 	}
-	if err := r.Ready(a.now()); err != nil && !errors.Is(err, invite.ErrNotLoaded) {
+	if err := r.Ready(a.now()); err != nil && !errors.Is(err, invite.ErrAbsent) {
 		return fmt.Errorf("%w: revocation store: %v", ErrUnavailable, err)
 	}
 	if r.Revoked(cert.SerialNumber.Text(16)) {

@@ -48,6 +48,8 @@ type Agent struct {
 
 	inviteWarnGrace, inviteWarnEvery time.Duration // unreadable-invitations warning; 0 = defaults
 
+	revocationsWait time.Duration // bound of the startup wait for the first revocation list; 0 = default
+
 	reporter    *push.Reporter // nil while push is off
 	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
 
@@ -119,6 +121,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	} else {
 		a.logger.Info("no enrollment CA configured, device enrollment listener disabled")
 	}
+	// Revocations of single device certificates are always on and live in
+	// the agent's namespace; the chart always sets POD_NAMESPACE.
+	if a.cfg.PodNamespace == "" {
+		return fmt.Errorf("device revocations require the agent's namespace (POD_NAMESPACE)")
+	}
 	if a.cfg.Invites {
 		// Config validation already requires the enrollment CA with invites.
 		if signer == nil {
@@ -126,9 +133,6 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		if err := signer.PermitsInvites(); err != nil {
 			return fmt.Errorf("invites: %w", err)
-		}
-		if a.cfg.PodNamespace == "" {
-			return fmt.Errorf("invites require the agent's namespace (POD_NAMESPACE)")
 		}
 	}
 
@@ -204,15 +208,18 @@ func (a *Agent) Run(ctx context.Context) error {
 		Streams: server.NewDeviceStreams()}
 	// Revocations of single device certificates: always on, with or
 	// without invitations (the chart always ships the CRD and the read
-	// right). A cluster upgraded with helm upgrade may lack the CRD; then
-	// the store never loads, no revocation applies and the agent warns
-	// (see auth.Authenticator.UseRevocations for why that is not fail
-	// closed, unlike a store that loaded and then lost the API).
-	if rev := a.revocations(ctx); rev != nil {
-		authn.UseRevocations(rev)
-		rev.OnRevoke(sec.EndSerial) // ends open streams of the serial at once
-		go a.warnRevocationsUnreadable(ctx, rev)
+	// right). Only a positively absent CRD (helm upgrade does not install
+	// CRDs) lets calls through unchecked; every other unknown state is
+	// Unavailable (see auth.Authenticator.UseRevocations).
+	rev, err := a.revocations(ctx)
+	if err != nil {
+		closeListeners()
+		return err
 	}
+	authn.UseRevocations(rev)
+	rev.OnRevoke(sec.EndSerial) // ends open streams of the serial at once
+	go a.warnRevocationsUnreadable(ctx, rev)
+	a.awaitRevocations(ctx, rev)
 	srv := server.New(a.store, a.cfg.PulseInterval, pushInfo)
 	if invites != nil {
 		// Deleting a device's entry ends its open streams on this replica at
@@ -264,24 +271,49 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
-// revocations starts the revocation store over the agent's namespace. It
-// returns nil, with a warning, only if no namespace is known or no client
-// can be built (the clientset from the same configuration already works,
-// so the latter is not expected outside tests).
-func (a *Agent) revocations(ctx context.Context) invite.Revocations {
-	if a.cfg.PodNamespace == "" {
-		a.logger.Warn("device revocations off: the agent's namespace (POD_NAMESPACE) is unknown")
-		return nil
-	}
+// revocations starts the revocation store over the agent's namespace.
+func (a *Agent) revocations(ctx context.Context) (invite.Revocations, error) {
 	dyn := a.dyn
 	if dyn == nil {
 		var err error
 		if dyn, err = kube.NewDynamicClient(a.cfg.Kubeconfig); err != nil {
-			a.logger.Warn("device revocations off: no Kubernetes client", slog.Any("error", err))
-			return nil
+			return nil, fmt.Errorf("device revocations: %w", err)
 		}
 	}
-	return invite.NewRevocations(ctx, dyn, a.cfg.PodNamespace, time.Now)
+	return invite.NewRevocations(ctx, dyn, a.cfg.PodNamespace, time.Now), nil
+}
+
+// defaultRevocationsWait bounds the startup wait for the first revocation
+// list, so a slow or failing API does not keep the agent from serving.
+const defaultRevocationsWait = 5 * time.Second
+
+// awaitRevocations waits until the revocation store's first list has an
+// answer (loaded, or the CRD is absent), at most revocationsWait, so calls
+// right after start are not refused needlessly. After the bound the agent
+// serves anyway and answers Unavailable until the store is known.
+func (a *Agent) awaitRevocations(ctx context.Context, rev invite.Revocations) {
+	wait := a.revocationsWait
+	if wait <= 0 {
+		wait = defaultRevocationsWait
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if err := rev.Ready(time.Now()); err == nil || errors.Is(err, invite.ErrAbsent) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			a.logger.Warn("serving before device revocations are known; calls are refused as unavailable until they load",
+				slog.String("namespace", a.cfg.PodNamespace))
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // Defaults for the unreadable-invitations warning.
@@ -301,17 +333,20 @@ func (a *Agent) warnInvitesUnreadable(ctx context.Context, st invite.Store) {
 	})
 }
 
-// warnRevocationsUnreadable is the same warning for the revocation store.
-// Never loaded, revocations are not applied; loaded once and then stale,
-// every call is refused (see auth.Authenticator.UseRevocations).
+// warnRevocationsUnreadable is the same warning for the revocation store,
+// with its own text for each state: CRD absent (not enforced), never loaded
+// otherwise or stale (every call refused).
 func (a *Agent) warnRevocationsUnreadable(ctx context.Context, st invite.Revocations) {
 	a.warnWhileUnready(ctx, st.Ready, func(err error) {
-		effect := "revoked device certificates are not blocked until it loads"
-		if !errors.Is(err, invite.ErrNotLoaded) {
-			effect = "all calls are refused as unavailable until it reconnects"
+		ns := slog.String("namespace", a.cfg.PodNamespace)
+		switch {
+		case errors.Is(err, invite.ErrAbsent):
+			a.logger.Warn("device revocations not enforced: the Revocation CRD is not installed (helm upgrade does not install CRDs; apply the chart's crds/); revocations apply once it is", ns)
+		case errors.Is(err, invite.ErrNotLoaded):
+			a.logger.Warn("device revocations unavailable: Revocation resources cannot be read (is the agent's Role present?); all calls are refused as unavailable until they load", ns)
+		default:
+			a.logger.Warn("device revocations unavailable: lost the Kubernetes API for more than 5 minutes; all calls are refused as unavailable until it reconnects", ns)
 		}
-		a.logger.Warn("device revocations unavailable: Revocation resources cannot be read (is the Revocation CRD installed and the agent's Role present?); "+effect,
-			slog.String("namespace", a.cfg.PodNamespace))
 	})
 }
 

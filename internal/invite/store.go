@@ -233,7 +233,15 @@ func fromObj(o any) (Invitation, bool) {
 	return inv, true
 }
 
-func (s *store) Ready(now time.Time) error { return s.ready(now) }
+// Ready: an absent Invitation CRD is just "never loaded" here
+// (Unavailable), unlike for revocations.
+func (s *store) Ready(now time.Time) error {
+	err := s.ready(now)
+	if errors.Is(err, ErrAbsent) {
+		return ErrNotLoaded
+	}
+	return err
+}
 
 // UpdateStatus writes only the status subresource, sending the cached object
 // with inv.ResourceVersion and the new status. No retry on conflict.

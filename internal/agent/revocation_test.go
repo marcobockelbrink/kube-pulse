@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/tls"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -153,25 +154,87 @@ func TestRevokedSerialEndsOpenStream(t *testing.T) {
 	}
 }
 
-// Verhalten: Lassen sich Revocations nicht lesen (CRD fehlt nach helm
-// upgrade), warnt der Agent nach der Schonfrist, mit Hinweis auf CRD und
-// Role und darauf, dass Sperren bis dahin nicht greifen.
-func TestRevocationsUnreadableWarns(t *testing.T) {
+// warnFor runs the revocation warning over a real store whose list answers
+// with err and returns the log once want appears.
+func warnFor(t *testing.T, err error, want string) string {
+	t.Helper()
 	a, buf := warnAgent(t, 50*time.Millisecond, time.Hour)
 	dyn := newDynamic()
 	dyn.PrependReactor("list", "revocations", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewNotFound(invite.RevocationsGVR.GroupResource(), "")
+		return true, nil, err
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.warnRevocationsUnreadable(ctx, invite.NewRevocations(ctx, dyn, "kube-pulse", time.Now))
-	const msg = "device revocations unavailable"
-	if !waitFor(3*time.Second, func() bool { return strings.Contains(buf.String(), msg) }) {
-		t.Fatal("no warning although revocations cannot be listed")
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(buf.String(), want) }) {
+		t.Fatalf("no warning %q:\n%s", want, buf.String())
 	}
-	for _, want := range []string{"Revocation CRD", "Role", "not blocked", "namespace=kube-pulse"} {
-		if !strings.Contains(buf.String(), want) {
-			t.Errorf("warning misses %q:\n%s", want, buf.String())
+	return buf.String()
+}
+
+// Verhalten: Fehlt die Revocation-CRD (nach helm upgrade), warnt der Agent
+// nach der Schonfrist eigens: Sperren greifen erst, wenn die CRD installiert
+// ist.
+func TestRevocationsUnreadableWarns(t *testing.T) {
+	logs := warnFor(t, apierrors.NewNotFound(invite.RevocationsGVR.GroupResource(), ""), "device revocations not enforced")
+	for _, want := range []string{"Revocation CRD is not installed", "level=WARN", "namespace=kube-pulse"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("warning misses %q:\n%s", want, logs)
 		}
+	}
+}
+
+// Verhalten: Darf der Agent Revocations nicht lesen (Forbidden), lautet die
+// Warnung anders: Role prüfen, alle Aufrufe sind bis dahin nicht verfügbar.
+func TestRevocationsForbiddenWarns(t *testing.T) {
+	logs := warnFor(t, apierrors.NewForbidden(invite.RevocationsGVR.GroupResource(), "", errors.New("no role")), "device revocations unavailable")
+	for _, want := range []string{"Role", "refused as unavailable"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("warning misses %q:\n%s", want, logs)
+		}
+	}
+	if strings.Contains(logs, "not enforced") {
+		t.Errorf("Forbidden must not read as an absent CRD:\n%s", logs)
+	}
+}
+
+// Verhalten: Ohne den eigenen Namespace (POD_NAMESPACE) startet der Agent
+// nicht: ohne ihn gäbe es keine Gerätesperren.
+func TestAgentWithoutNamespaceRefusesToStart(t *testing.T) {
+	a, _ := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: time.Second, GRPCAddr: freeAddr(t)})
+	a.cfg.PodNamespace = ""
+	if err := runQuick(t, a); err == nil || !strings.Contains(err.Error(), "POD_NAMESPACE") || !strings.Contains(err.Error(), "revocation") {
+		t.Fatalf("expected a startup error naming POD_NAMESPACE and revocations, got %v", err)
+	}
+}
+
+// Verhalten: Hängt das erste Listen der Revocations, wartet der Agent nur
+// begrenzt, bedient dann und antwortet Unavailable, bis die Sperren bekannt
+// sind.
+func TestAgentServesUnavailableWhileRevocationsUnknown(t *testing.T) {
+	dyn := newDynamic()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	dyn.PrependReactor("list", "revocations", func(clienttesting.Action) (bool, runtime.Object, error) {
+		<-release
+		return true, nil, errors.New("test ended")
+	})
+	addr := freeAddr(t)
+	a, sec := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: addr})
+	a.dyn = dyn
+	a.revocationsWait = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	cl, cctx := sec.client(t, addr)
+	var err error
+	if !waitFor(5*time.Second, func() bool {
+		c, cancel := context.WithTimeout(cctx, time.Second)
+		defer cancel()
+		_, err = cl.GetPulse(c, &kubepulsev1.GetPulseRequest{})
+		return status.Code(err) == codes.Unavailable
+	}) {
+		t.Fatalf("expected Unavailable while revocations are unknown, got %v", err)
 	}
 }

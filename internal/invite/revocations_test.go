@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -152,20 +154,23 @@ func TestRevocationsReadyNotLoadedBeforeSync(t *testing.T) {
 }
 
 // Verhalten: Eine neue, gültige Sperre meldet OnRevoke mit der normalisierten
-// Seriennummer; abgelaufene und fehlerhafte melden nichts.
+// Seriennummer; abgelaufene und fehlerhafte melden nichts. Die Ereignisse
+// kommen in Reihenfolge: zwischen den beiden gültigen Sperren (die zweite ist
+// das positive Signal, dass alles davor verarbeitet ist) darf nichts kommen.
 func TestOnRevokeReportsSerial(t *testing.T) {
 	c := newRevClient()
 	l := newLinkFor(c, "revocations", RevocationsGVR)
 	clk := &fakeClock{t: t0}
 	r := syncedRevocations(t, c, clk)
 	l.waitRegistered(t)
-	got := make(chan string, 4)
+	got := make(chan string, 8)
 	r.OnRevoke(func(s string) { got <- s })
 	exp := t0.Add(time.Hour).Format(time.RFC3339)
 	for _, o := range []*unstructured.Unstructured{
+		revObj("rev-new", "00AB", exp),
 		revObj("rev-old", "11", t0.Add(-time.Hour).Format(time.RFC3339)),
 		revObj("rev-bad", "xx", exp),
-		revObj("rev-new", "00AB", exp),
+		revObj("rev-last", "CD", exp),
 	} {
 		if err := c.Tracker().Add(o); err != nil {
 			t.Fatal(err)
@@ -174,10 +179,8 @@ func TestOnRevokeReportsSerial(t *testing.T) {
 	if s := recvDevice(t, got, "OnRevoke"); s != "ab" {
 		t.Fatalf("OnRevoke(%q), want ab", s)
 	}
-	select {
-	case s := <-got:
-		t.Fatalf("unexpected OnRevoke(%q)", s)
-	case <-time.After(50 * time.Millisecond):
+	if s := recvDevice(t, got, "OnRevoke"); s != "cd" {
+		t.Fatalf("OnRevoke(%q) between the valid revocations, want cd next", s)
 	}
 }
 
@@ -192,3 +195,89 @@ func (l *lockedLog) Write(p []byte) (int, error) {
 	return l.b.Write(p)
 }
 func (l *lockedLog) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+func listAnswer(c *fake.FakeDynamicClient, resource string, err error) {
+	c.PrependReactor("list", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, err
+	})
+}
+
+// Verhalten: Antwortet das Listen mit NotFound (Ressourcentyp fehlt, CRD
+// nicht installiert), meldet Ready ErrAbsent, und das passt nicht zu
+// ErrUnavailable.
+func TestRevocationsReadyAbsentOnNotFound(t *testing.T) {
+	c := newRevClient()
+	listAnswer(c, "revocations", apierrors.NewNotFound(RevocationsGVR.GroupResource(), ""))
+	clk := &fakeClock{t: t0}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	r := NewRevocations(ctx, c, ns, clk.Now)
+	eventually(t, "ErrAbsent", func() bool { return errors.Is(r.Ready(clk.Now()), ErrAbsent) })
+	if err := r.Ready(clk.Now()); errors.Is(err, ErrUnavailable) {
+		t.Fatalf("ErrAbsent must not match ErrUnavailable: %v", err)
+	}
+}
+
+// Verhalten: Jeder andere Fehler beim ersten Laden (hier Forbidden: Role
+// fehlt) ist nicht „fehlt“, sondern ErrNotLoaded.
+func TestRevocationsReadyForbiddenIsNotLoaded(t *testing.T) {
+	c := newRevClient()
+	var lists atomic.Int32
+	c.PrependReactor("list", "revocations", func(clienttesting.Action) (bool, runtime.Object, error) {
+		lists.Add(1)
+		return true, nil, apierrors.NewForbidden(RevocationsGVR.GroupResource(), "", errors.New("no role"))
+	})
+	clk := &fakeClock{t: t0}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	r := NewRevocations(ctx, c, ns, clk.Now)
+	eventually(t, "a failed list", func() bool { return lists.Load() > 0 })
+	if err := r.Ready(clk.Now()); !errors.Is(err, ErrNotLoaded) || errors.Is(err, ErrAbsent) {
+		t.Fatalf("Ready after Forbidden = %v, want ErrNotLoaded", err)
+	}
+}
+
+// Verhalten: War der Store geladen und verschwindet danach die CRD (Relist
+// liefert NotFound), gilt die Regel für getrennte Stores: bis 5 Minuten
+// bleiben die bekannten Sperren in Kraft, danach Unavailable – nie ErrAbsent.
+func TestRevocationsSyncedThenNotFoundIsStale(t *testing.T) {
+	c := newRevClient(revObj("rev-1", "ab", t0.Add(time.Hour).Format(time.RFC3339)))
+	l := newLinkFor(c, "revocations", RevocationsGVR)
+	var gone atomic.Bool
+	c.PrependReactor("list", "revocations", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if gone.Load() {
+			return true, nil, apierrors.NewNotFound(RevocationsGVR.GroupResource(), "")
+		}
+		return false, nil, nil
+	})
+	clk := &fakeClock{t: t0}
+	r := syncedRevocations(t, c, clk)
+	l.waitRegistered(t)
+	gone.Store(true)
+	l.stopWatch()
+	eventually(t, "disconnect to be recorded", func() bool { return r.Ready(clk.Now().Add(6*time.Minute)) != nil })
+	if err := r.Ready(clk.Now()); err != nil || !r.Revoked("ab") {
+		t.Fatalf("within 5 minutes the known revocations stay: Ready=%v", err)
+	}
+	clk.Advance(5*time.Minute + time.Second)
+	if err := r.Ready(clk.Now()); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrAbsent) {
+		t.Fatalf("Ready after 5m with CRD gone = %v, want ErrUnavailable", err)
+	}
+}
+
+// Verhalten: Der Einladungs-Store bleibt wie er war: fehlt seine CRD, ist er
+// nie geladen und meldet ErrUnavailable (nie ErrAbsent).
+func TestInviteStoreAbsentCRDStaysUnavailable(t *testing.T) {
+	c := newClient()
+	var lists atomic.Int32
+	c.PrependReactor("list", "invitations", func(clienttesting.Action) (bool, runtime.Object, error) {
+		lists.Add(1)
+		return true, nil, apierrors.NewNotFound(gvr.GroupResource(), "")
+	})
+	clk := &fakeClock{t: t0}
+	s := startStore(t, c, clk)
+	eventually(t, "a failed list", func() bool { return lists.Load() > 0 })
+	if err := s.Ready(clk.Now()); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrAbsent) {
+		t.Fatalf("invitation store without CRD: Ready = %v, want ErrUnavailable", err)
+	}
+}
