@@ -105,13 +105,16 @@ type caseFile struct {
 		Name   string `json:"name"`
 		Link   string `json:"link"`
 		Expect struct {
-			Name     string `json:"name"`
-			Addr     string `json:"addr"`
-			Enroll   string `json:"enroll"`
-			Issuer   string `json:"issuer"`
-			Client   string `json:"client"`
-			CASHA256 string `json:"caSHA256"`
-			Version  int    `json:"version"`
+			Name       string `json:"name"`
+			Person     string `json:"person"`
+			InviteID   string `json:"inviteId"`
+			InviteCode string `json:"inviteCode"` // hex
+			Addr       string `json:"addr"`
+			Enroll     string `json:"enroll"`
+			Issuer     string `json:"issuer"`
+			Client     string `json:"client"`
+			CASHA256   string `json:"caSHA256"`
+			Version    int    `json:"version"`
 		} `json:"expect"`
 	} `json:"valid"`
 	Invalid []struct {
@@ -148,6 +151,9 @@ func TestParseAccepts(t *testing.T) {
 			if l.Name != e.Name || l.Addr != e.Addr || l.EnrollAddr != e.Enroll || l.Issuer != e.Issuer ||
 				l.ClientID != e.Client || hex.EncodeToString(l.CASHA256[:]) != e.CASHA256 {
 				t.Fatalf("got %+v, want %+v", l, e)
+			}
+			if l.Person != e.Person || l.InviteID != e.InviteID || hex.EncodeToString(l.InviteCode) != e.InviteCode {
+				t.Fatalf("invitation fields: got %q %q %x, want %q %q %s", l.Person, l.InviteID, l.InviteCode, e.Person, e.InviteID, e.InviteCode)
 			}
 			// v1 embeds the CA, v2 carries only its fingerprint.
 			if (e.Version == 1) != (l.ServerCA != nil) {

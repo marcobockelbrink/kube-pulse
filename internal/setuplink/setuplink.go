@@ -12,6 +12,17 @@
 //
 //	kubepulse://add?v=2&name=<pct>&addr=<host:port>&enroll=<host:port>&issuer=<https-URL>&client=<id>&caf=<base64url(SHA-256)>
 //
+// Format v3 is the invitation link. It has no issuer and no client; "as" is the
+// invited person (display only), "inv" is <id>.<code>, where id is the
+// Invitation's Kubernetes object name (a DNS label) and code is the unpadded
+// base64url of exactly 32 bytes:
+//
+//	kubepulse://add?v=3&name=<pct>&as=<person>&addr=<host:port>&enroll=<host:port>&caf=<base64url(SHA-256)>&inv=<id>.<code>
+//
+// The person matches ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ (1-40 characters).
+// The version is checked before any other parameter: v must be the first
+// parameter, and an unsupported version fails with keyword version.
+//
 // Canonical form: a link is accepted only if it is byte-for-byte what Build
 // would produce for its decoded content. So: parameters in the order above;
 // each value UTF-8, with every byte outside A-Z a-z 0-9 - _ . ~ written as
@@ -20,7 +31,7 @@
 // rejected with keyword param; ports have no leading zeros). ca is the unpadded base64url of exactly one DER
 // certificate with nothing after it; caf is the unpadded base64url of exactly 32 bytes.
 // Errors read "setuplink: <keyword>: <detail>" where keyword is one of
-// v, name, addr, enroll, issuer, client, ca, caf, param, length.
+// v, version, name, as, addr, enroll, issuer, client, ca, caf, inv, param, length.
 package setuplink
 
 import (
@@ -42,10 +53,14 @@ const (
 	action     = "add"
 	versionCA  = "1" // CA embedded
 	versionFP  = "2" // CA fingerprint only
+	versionInv = "3" // invitation, CA fingerprint only
 	maxLink    = 4096
 	maxName    = 64
 	maxClient  = 128
 	maxHostLen = 253
+	maxPerson  = 40
+	codeBytes  = 32
+	codeChars  = 43 // unpadded base64url of codeBytes
 )
 
 // Link is the decoded content of a setup link.
@@ -57,11 +72,15 @@ type Link struct {
 	ClientID   string            // OIDC client ID
 	ServerCA   *x509.Certificate // v1 only; nil for v2
 	CASHA256   [32]byte          // SHA-256 of the server CA (DER)
+	Person     string            // v3 only: invited person
+	InviteID   string            // v3 only: invitation ID
+	InviteCode []byte            // v3 only: 32-byte invitation code
 }
 
 var (
 	paramOrderV1 = []string{"v", "name", "addr", "enroll", "issuer", "client", "ca"}
 	paramOrderV2 = []string{"v", "name", "addr", "enroll", "issuer", "client", "caf"}
+	paramOrderV3 = []string{"v", "name", "as", "addr", "enroll", "caf", "inv"}
 )
 
 func fail(kw, format string, a ...any) error {
@@ -69,7 +88,8 @@ func fail(kw, format string, a ...any) error {
 }
 
 // Build validates l and returns its link with deterministic parameter order:
-// v1 with the CA if l.ServerCA is set, otherwise v2 with l.CASHA256.
+// v3 if any invitation field is set, otherwise v1 with the CA if l.ServerCA is
+// set, otherwise v2 with l.CASHA256.
 func Build(l Link) (string, error) {
 	if err := validate(l); err != nil {
 		return "", err
@@ -79,7 +99,13 @@ func Build(l Link) (string, error) {
 		"issuer": l.Issuer, "client": l.ClientID,
 	}
 	order := paramOrderV2
-	if l.ServerCA != nil {
+	if isInvitation(l) {
+		order = paramOrderV3
+		vals["v"] = versionInv
+		vals["as"] = l.Person
+		vals["caf"] = base64.RawURLEncoding.EncodeToString(l.CASHA256[:])
+		vals["inv"] = l.InviteID + "." + base64.RawURLEncoding.EncodeToString(l.InviteCode)
+	} else if l.ServerCA != nil {
 		order = paramOrderV1
 		vals["v"] = versionCA
 		vals["ca"] = base64.RawURLEncoding.EncodeToString(l.ServerCA.Raw)
@@ -96,6 +122,10 @@ func Build(l Link) (string, error) {
 		return "", fail("length", "link is %d bytes, limit %d", len(s), maxLink)
 	}
 	return s, nil
+}
+
+func isInvitation(l Link) bool {
+	return l.Person != "" || l.InviteID != "" || len(l.InviteCode) > 0
 }
 
 // escape percent-encodes with %20 for spaces (never "+").
@@ -120,10 +150,20 @@ func Parse(s string) (Link, error) {
 		return Link{}, fail("param", "unexpected '#' or '?'")
 	}
 	vals := map[string]string{}
-	for _, seg := range strings.Split(raw, "&") {
+	for i, seg := range strings.Split(raw, "&") {
 		k, v, ok := strings.Cut(seg, "=")
 		if !ok || k == "" {
 			return Link{}, fail("param", "malformed parameter %q", seg)
+		}
+		if i == 0 {
+			// The version comes first and is checked before anything else, so a
+			// future version with new parameters is reported as such.
+			if k != "v" {
+				return Link{}, fail("v", "the first parameter must be v")
+			}
+			if v != versionCA && v != versionFP && v != versionInv {
+				return Link{}, fail("version", "unsupported version %q", v)
+			}
 		}
 		if !knownParam(k, vals["v"]) {
 			return Link{}, fail("param", "unknown parameter %q", k)
@@ -139,6 +179,22 @@ func Parse(s string) (Link, error) {
 	}
 	l := Link{Name: vals["name"], Addr: vals["addr"], EnrollAddr: vals["enroll"], Issuer: vals["issuer"], ClientID: vals["client"]}
 	switch vals["v"] {
+	case versionInv:
+		sum, err := base64.RawURLEncoding.DecodeString(vals["caf"])
+		if err != nil || len(sum) != sha256.Size {
+			return Link{}, fail("caf", "not %d bytes of base64url without padding", sha256.Size)
+		}
+		copy(l.CASHA256[:], sum)
+		l.Person = vals["as"]
+		id, code, ok := strings.Cut(vals["inv"], ".")
+		if !ok {
+			return Link{}, fail("inv", "must be <id>.<code>")
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(code)
+		if err != nil || len(code) != codeChars || len(raw) != codeBytes {
+			return Link{}, fail("inv", "code is not %d bytes of base64url without padding", codeBytes)
+		}
+		l.InviteID, l.InviteCode = id, raw
 	case versionCA:
 		der, err := base64.RawURLEncoding.DecodeString(vals["ca"])
 		if err != nil || len(der) == 0 {
@@ -170,8 +226,10 @@ func Parse(s string) (Link, error) {
 // be known yet (v comes first in canonical links); then any parameter of
 // either version passes here and the canonical check rejects the mix.
 func knownParam(k, version string) bool {
-	order := append(append([]string{}, paramOrderV1...), "caf")
+	order := append(append([]string{}, paramOrderV1...), "caf", "as", "inv")
 	switch version {
+	case versionInv:
+		order = paramOrderV3
 	case versionCA:
 		order = paramOrderV1
 	case versionFP:
@@ -186,6 +244,62 @@ func knownParam(k, version string) bool {
 }
 
 func validate(l Link) error {
+	if isInvitation(l) {
+		return validateInvitation(l)
+	}
+	if err := validateCommon(l); err != nil {
+		return err
+	}
+	return validateOIDC(l)
+}
+
+// validateInvitation checks a v3 link: no issuer, client or embedded CA.
+func validateInvitation(l Link) error {
+	if l.Issuer != "" || l.ClientID != "" || l.ServerCA != nil {
+		return fail("param", "an invitation link has no issuer, client or CA")
+	}
+	if err := validateCommon(l); err != nil {
+		return err
+	}
+	if !validPerson(l.Person) {
+		return fail("as", "must match ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ (1-%d characters)", maxPerson)
+	}
+	if !validDNSLabel(l.InviteID) {
+		return fail("inv", "id must be a DNS label (a-z 0-9 -, 1-63 characters)")
+	}
+	if len(l.InviteCode) != codeBytes {
+		return fail("inv", "code must be %d bytes", codeBytes)
+	}
+	if l.CASHA256 == ([sha256.Size]byte{}) {
+		return fail("caf", "missing CA fingerprint")
+	}
+	return nil
+}
+
+func validPerson(s string) bool {
+	return len(s) <= maxPerson && validLabel(s)
+}
+
+func validDNSLabel(s string) bool {
+	return len(s) <= 63 && validLabel(s)
+}
+
+// validLabel matches ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ (length is the caller's).
+func validLabel(s string) bool {
+	if s == "" || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// validateCommon checks the fields every version carries.
+func validateCommon(l Link) error {
 	if !utf8.ValidString(l.Name) {
 		return fail("name", "must be valid UTF-8")
 	}
@@ -210,6 +324,11 @@ func validate(l Link) error {
 	if err := validHostPort(l.EnrollAddr); err != nil {
 		return fail("enroll", "%v", err)
 	}
+	return nil
+}
+
+// validateOIDC checks issuer, client and CA of v1 and v2 links.
+func validateOIDC(l Link) error {
 	if err := validIssuer(l.Issuer); err != nil {
 		return fail("issuer", "%v", err)
 	}

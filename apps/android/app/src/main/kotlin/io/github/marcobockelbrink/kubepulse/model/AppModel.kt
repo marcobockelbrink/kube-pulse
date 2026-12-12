@@ -348,6 +348,11 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             mutableProblem.value = Problem.INVALID_LINK
             return
         }
+        // v3 (Einladung) ist in diesem Schritt noch nicht in der App-Oberfläche; nie über OIDC laufen lassen.
+        if (parsed.invite != null) {
+            mutableProblem.value = Problem.INVALID_LINK
+            return
+        }
         val config = parsed.config
         if (records.value.any { it.config.addr == config.addr && it.config.issuer == config.issuer }) {
             mutableProblem.value = Problem.DUPLICATE

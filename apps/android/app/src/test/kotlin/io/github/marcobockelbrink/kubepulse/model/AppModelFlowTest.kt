@@ -179,6 +179,22 @@ class AppModelFlowTest {
         assertEquals(0, env.logins)
     }
 
+    /** Ein v3-Link (Einladung) gehört noch nicht in den Anmeldeweg: abgelehnt wie ein ungültiger Link. */
+    @Test
+    fun invitationLinkIsRejectedAsInvalidWithoutLogin() = runTest {
+        val env = TestEnv(this)
+        val model = env.model()
+        runCurrent()
+        model.add(validLinkV3())
+        runCurrent()
+
+        assertEquals(Problem.INVALID_LINK, model.problem.value)
+        assertNull(model.pending.value)
+        assertTrue(model.clusters.value.isEmpty())
+        assertEquals(0, env.logins)
+        assertTrue(env.caFetches.isEmpty())
+    }
+
     /** v1-Links bringen die CA mit: kein Abruf. */
     @Test
     fun v1LinkNeverFetches() = runTest {
