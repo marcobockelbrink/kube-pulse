@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -31,6 +32,8 @@ type keySet struct {
 	url    string
 	client *http.Client
 	now    func() time.Time
+	name   string       // issuer name for log lines
+	log    *slog.Logger // nil = slog.Default()
 
 	mu          sync.Mutex
 	refreshed   *sync.Cond // signalled when a refresh finishes (guarded by mu)
@@ -46,28 +49,36 @@ func newKeySet(url string, client *http.Client, now func() time.Time) *keySet {
 
 // VerifySignature implements oidc.KeySet.
 func (k *keySet) VerifySignature(_ context.Context, raw string) ([]byte, error) {
+	payload, _, err := k.verify(raw)
+	return payload, err
+}
+
+// verify checks the signature and also returns the JWS algorithm of the
+// verified signature (from the token's own header, read only after the
+// signature verified with a key of the set).
+func (k *keySet) verify(raw string) ([]byte, string, error) {
 	jws, err := jose.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256})
 	if err != nil {
-		return nil, fmt.Errorf("malformed jwt: %w", err)
+		return nil, "", fmt.Errorf("malformed jwt: %w", err)
 	}
 	if len(jws.Signatures) != 1 {
-		return nil, errors.New("expected exactly one signature")
+		return nil, "", errors.New("expected exactly one signature")
 	}
 	kid := jws.Signatures[0].Header.KeyID
 
 	keys, err := k.keysFor(kid)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	for _, key := range keys {
 		if kid != "" && key.KeyID != kid {
 			continue
 		}
 		if payload, err := jws.Verify(key.Key); err == nil {
-			return payload, nil
+			return payload, jws.Signatures[0].Header.Algorithm, nil
 		}
 	}
-	return nil, errors.New("signature not valid for any known key")
+	return nil, "", errors.New("signature not valid for any known key")
 }
 
 // keysFor returns the cached keys, refreshing them (rate limited) if the kid
@@ -159,7 +170,16 @@ func (k *keySet) fetch() ([]jose.JSONWebKey, error) {
 		}
 	}
 	if len(keys) > maxKeys {
+		k.logger().Warn("JWKS has more signing keys than allowed, key set rejected",
+			slog.String("issuer", k.name), slog.Int("count", len(keys)), slog.Int("max", maxKeys))
 		return nil, fmt.Errorf("%w: %d signing keys, at most %d allowed", errKeysUnavailable, len(keys), maxKeys)
 	}
 	return keys, nil
+}
+
+func (k *keySet) logger() *slog.Logger {
+	if k.log != nil {
+		return k.log
+	}
+	return slog.Default()
 }

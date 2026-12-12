@@ -373,3 +373,79 @@ func TestEnrollAccessTokenAuthTimeWins(t *testing.T) {
 		t.Fatalf("stale access token must stay stale, got %v", err)
 	}
 }
+
+// at_hash des Access-Tokens "tok" für ES256 (SHA-256, linke Hälfte, base64url),
+// mit openssl berechnet.
+const atHashOfTok = "GnZ0607njffhrEOak8P6jg"
+
+// Verhalten: Ein ID-Token derselben Person mit frischem auth_time, dessen
+// at_hash zu einem ANDEREN Access-Token gehört, zählt nicht als Login-Beleg:
+// die Anmeldung wird wie bei einem fremden ID-Token abgewiesen (frischer Login
+// nötig), mit eigenem Grund im Audit.
+func TestLoginEventRejectsForeignIDToken(t *testing.T) {
+	f := newSvc(t)
+	f.v.id.AuthTime = time.Time{}
+	f.v.byToken = map[string]auth.TokenIdentity{"id": {Issuer: "kc", Subject: "alice", AuthTime: f.now.Add(-time.Minute), AtHash: "77QmUPtjPfzWtF2AnpK9RQ", Alg: "ES256"}}
+	_, err := f.svc.EnrollDevice(callCtx("tok", "192.0.2.1"),
+		&kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, f.key, nil), IdToken: "id"})
+	if status.Code(err) != codes.Unauthenticated || !strings.Contains(status.Convert(err).Message(), "fresh login required") {
+		t.Fatalf("foreign at_hash must end in 'fresh login required', got %v", err)
+	}
+	if !strings.Contains(f.logs.String(), "id token not bound to access token (at_hash)") {
+		t.Errorf("audit must name the at_hash reason, got %q", f.logs.String())
+	}
+}
+
+// Verhalten: Ohne at_hash im ID-Token bleibt alles wie bisher.
+func TestLoginEventWithoutAtHashUnchanged(t *testing.T) {
+	f := newSvc(t)
+	f.v.id.AuthTime = time.Time{}
+	f.v.byToken = map[string]auth.TokenIdentity{"id": {Issuer: "kc", Subject: "alice", AuthTime: f.now.Add(-time.Minute), Alg: "ES256"}}
+	if _, err := f.svc.EnrollDevice(callCtx("tok", "192.0.2.1"),
+		&kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, f.key, nil), IdToken: "id"}); err != nil {
+		t.Fatalf("ID token without at_hash must still be accepted: %v", err)
+	}
+	if strings.Contains(f.logs.String(), "at_hash") {
+		t.Errorf("no at_hash reason expected, got %q", f.logs.String())
+	}
+}
+
+// Verhalten: Passt der at_hash zum Bearer-Access-Token, gilt das ID-Token.
+func TestLoginEventWithMatchingAtHashAccepted(t *testing.T) {
+	f := newSvc(t)
+	f.v.id.AuthTime = time.Time{}
+	f.v.byToken = map[string]auth.TokenIdentity{"id": {Issuer: "kc", Subject: "alice", AuthTime: f.now.Add(-time.Minute), AtHash: atHashOfTok, Alg: "ES256"}}
+	if _, err := f.svc.EnrollDevice(callCtx("tok", "192.0.2.1"),
+		&kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, f.key, nil), IdToken: "id"}); err != nil {
+		t.Fatalf("matching at_hash must be accepted: %v", err)
+	}
+}
+
+// Verhalten: Hat das Access-Token selbst auth_time, wird das ID-Token gar
+// nicht angesehen; ein fremder at_hash ändert nichts (Abkürzung bleibt).
+func TestLoginEventAtHashIgnoredWhenAccessTokenHasAuthTime(t *testing.T) {
+	f := newSvc(t) // access token has a fresh auth_time
+	f.v.byToken = map[string]auth.TokenIdentity{"id": {Issuer: "kc", Subject: "alice", AuthTime: f.now.Add(-time.Minute), AtHash: "77QmUPtjPfzWtF2AnpK9RQ", Alg: "ES256"}}
+	if _, err := f.svc.EnrollDevice(callCtx("tok", "192.0.2.1"),
+		&kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, f.key, nil), IdToken: "id"}); err != nil {
+		t.Fatalf("access token auth_time shortcut must stay: %v", err)
+	}
+	if strings.Contains(f.logs.String(), "at_hash") {
+		t.Errorf("no at_hash reason expected, got %q", f.logs.String())
+	}
+}
+
+// Verhalten: Mehrere authorization-Header am Anmeldeport werden wie bisher
+// mit Unauthenticated abgewiesen, der Audit-Grund nennt jetzt die Ursache.
+func TestEnrollAuditReasonMultipleAuthorization(t *testing.T) {
+	f := newSvc(t)
+	ctx := metadata.NewIncomingContext(callCtx("", "192.0.2.1"),
+		metadata.Pairs("authorization", "Bearer tok", "authorization", "Bearer tok"))
+	_, err := f.svc.EnrollDevice(ctx, &kubepulsev1.EnrollDeviceRequest{CsrDer: csrFor(t, f.key, nil)})
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated, got %v", err)
+	}
+	if !strings.Contains(f.logs.String(), `reason="multiple authorization headers"`) {
+		t.Errorf("audit must say 'multiple authorization headers', got %q", f.logs.String())
+	}
+}
