@@ -1,4 +1,4 @@
-{{- if .Values.invite.enabled }}
+{{- if (.Values.invite).enabled }}
 # Für Einladungs-Nutzer: den Puls lesen (get), sonst nichts.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

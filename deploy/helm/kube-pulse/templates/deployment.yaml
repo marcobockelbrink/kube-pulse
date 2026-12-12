@@ -52,7 +52,7 @@ spec:
             - --max-conns-per-ip={{ .Values.maxConnsPerIP }}
             - --peer-selector={{ include "kube-pulse.peerSelector" . }}
             {{- include "kube-pulse.requireInvite" . }}
-            {{- if .Values.invite.enabled }}
+            {{- if (.Values.invite).enabled }}
             - --invites
             {{- end }}
             {{- if .Values.enrollCA.secretName }}

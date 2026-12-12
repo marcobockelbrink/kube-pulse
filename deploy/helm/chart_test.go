@@ -705,8 +705,14 @@ func TestInviteEnabledRole(t *testing.T) {
 		}
 	}
 	sa := one[*corev1.ServiceAccount](t, objs)
+	var roleNames []string
+	for _, r := range find[*rbacv1.Role](objs) {
+		if r.Namespace == "kube-pulse" {
+			roleNames = append(roleNames, r.Name)
+		}
+	}
 	bound := slices.ContainsFunc(find[*rbacv1.RoleBinding](objs), func(rb *rbacv1.RoleBinding) bool {
-		return rb.Namespace == "kube-pulse" && rb.RoleRef.Kind == "Role" &&
+		return rb.Namespace == "kube-pulse" && rb.RoleRef.Kind == "Role" && slices.Contains(roleNames, rb.RoleRef.Name) &&
 			len(rb.Subjects) == 1 && rb.Subjects[0].Kind == "ServiceAccount" &&
 			rb.Subjects[0].Name == sa.Name && rb.Subjects[0].Namespace == "kube-pulse"
 	})
@@ -790,6 +796,16 @@ func digMap(m map[string]any, path ...string) map[string]any {
 	return m
 }
 
+func firstVersion(t *testing.T, spec map[string]any, plural string) map[string]any {
+	t.Helper()
+	versions, _ := spec["versions"].([]any)
+	if len(versions) == 0 {
+		t.Fatalf("%s: no versions", plural)
+	}
+	ver, _ := versions[0].(map[string]any)
+	return ver
+}
+
 // Verhalten: Beide CRDs liegen unter crds/, gehören zur Gruppe kubepulse.io,
 // sind namespaced; Einladungen haben eine Status-Subresource und prüfen den
 // Personennamen per Regex.
@@ -810,20 +826,63 @@ func TestCRDsDeclareGroupScopeAndValidation(t *testing.T) {
 		if spec["group"] != "kubepulse.io" || spec["scope"] != "Namespaced" || digMap(spec, "names")["plural"] != plural {
 			t.Errorf("%s: want group kubepulse.io, scope Namespaced, plural %s; got %v/%v", plural, plural, spec["group"], spec["scope"])
 		}
+		if plural == "revocations" {
+			ver := firstVersion(t, spec, plural)
+			props := digMap(ver, "schema", "openAPIV3Schema", "properties", "spec")
+			if got := digMap(props, "properties", "serial")["pattern"]; got != "^[0-9a-f]+$" {
+				t.Errorf("revocations: spec.serial pattern = %v, want ^[0-9a-f]+$", got)
+			}
+			if req, _ := props["required"].([]any); !slices.Equal(req, []any{"serial", "expiresAt"}) {
+				t.Errorf("revocations: spec.required = %v, want [serial expiresAt]", req)
+			}
+		}
 		if plural != "invitations" {
 			continue
 		}
-		versions, _ := spec["versions"].([]any)
-		if len(versions) == 0 {
-			t.Fatal("invitations: no versions")
-		}
-		ver, _ := versions[0].(map[string]any)
+		ver := firstVersion(t, spec, plural)
 		if digMap(ver, "subresources")["status"] == nil {
 			t.Error("invitations: status subresource missing")
 		}
 		person := digMap(ver, "schema", "openAPIV3Schema", "properties", "spec", "properties", "person")
+		if got := digMap(ver, "schema", "openAPIV3Schema", "properties", "spec", "properties", "codeHash")["pattern"]; got != "^[0-9a-f]{64}$" {
+			t.Errorf("invitations: spec.codeHash pattern = %v, want ^[0-9a-f]{64}$", got)
+		}
 		if person["pattern"] != personRegex {
 			t.Errorf("invitations: spec.person pattern = %v, want %s", person["pattern"], personRegex)
 		}
+	}
+}
+
+// Verhalten: Mit invite.enabled startet der Agent mit --invites, ohne nicht.
+func TestInvitesFlagFollowsSwitch(t *testing.T) {
+	on := agentContainer(t, one[*appsv1.Deployment](t, render(t, inviteValues())))
+	if !slices.Contains(on.Args, "--invites") {
+		t.Errorf("invite on: --invites missing: %v", on.Args)
+	}
+	off := agentContainer(t, one[*appsv1.Deployment](t, render(t, minimalValues())))
+	if slices.Contains(off.Args, "--invites") {
+		t.Errorf("invite off: --invites must be absent: %v", off.Args)
+	}
+}
+
+// Verhalten: Ohne invite.enabled gibt es keine ClusterRole kube-pulse-viewer.
+func TestViewerClusterRoleAbsentWithoutInvite(t *testing.T) {
+	for _, cr := range find[*rbacv1.ClusterRole](render(t, minimalValues())) {
+		if cr.Name == "kube-pulse-viewer" {
+			t.Error("invite off: clusterrole kube-pulse-viewer must not be rendered")
+		}
+	}
+}
+
+// Verhalten: `invite: null` in den Werten (z. B. im Betreiber-Overlay) verhält
+// sich wie ausgeschaltet und bricht das Rendern nicht ab.
+func TestInviteNullRendersLikeOff(t *testing.T) {
+	v := with(minimalValues(), "invite", nil)
+	objs := render(t, v)
+	if c := agentContainer(t, one[*appsv1.Deployment](t, objs)); slices.Contains(c.Args, "--invites") {
+		t.Errorf("invite null: --invites must be absent: %v", c.Args)
+	}
+	if got := keysWithResourcePrefix(namespacedRules(objs), "invitations"); len(got) != 0 {
+		t.Errorf("invite null: no invitation rights expected, got %v", got)
 	}
 }

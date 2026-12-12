@@ -11,7 +11,7 @@ rules:
   - apiGroups: ["kubepulse.io"]
     resources: ["revocations"]
     verbs: ["get", "list", "watch"]
-{{- if .Values.invite.enabled }}
+{{- if (.Values.invite).enabled }}
   - apiGroups: ["kubepulse.io"]
     resources: ["invitations"]
     verbs: ["get", "list", "watch"]
