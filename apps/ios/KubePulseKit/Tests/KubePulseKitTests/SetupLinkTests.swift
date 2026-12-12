@@ -53,25 +53,74 @@ private func loadCases() throws -> Cases {
   @Test func validCasesAccepted() throws {
     for c in try loadCases().valid {
       let parsed = try SetupLink.parse(c.link)
-      let cfg = parsed.config
-      #expect(cfg.name == c.expect.name, "\(c.name)")
-      #expect(cfg.addr == c.expect.addr, "\(c.name)")
-      #expect(cfg.enrollAddr == c.expect.enroll, "\(c.name)")
+      #expect(parsed.name == c.expect.name, "\(c.name)")
+      #expect(parsed.addr == c.expect.addr, "\(c.name)")
+      #expect(parsed.enrollAddr == c.expect.enroll, "\(c.name)")
       if c.expect.version == 3 {
         let inv = try #require(parsed.invite, "\(c.name)")
         #expect(inv.person == c.expect.person, "\(c.name)")
         #expect(inv.id == c.expect.inviteId, "\(c.name)")
         #expect(inv.code.map { String(format: "%02x", $0) }.joined() == c.expect.inviteCode, "\(c.name)")
+        #expect(parsed.config == nil, "\(c.name): v3 hat keine OIDC-Konfiguration")
       } else {
         #expect(parsed.invite == nil, "\(c.name)")
-        #expect(cfg.issuer.absoluteString == c.expect.issuer, "\(c.name)")
-        #expect(cfg.clientID == c.expect.client, "\(c.name)")
+        let cfg = try #require(parsed.config, "\(c.name)")
+        #expect(cfg.name == c.expect.name && cfg.addr == c.expect.addr && cfg.enrollAddr == c.expect.enroll, "\(c.name)")
+        #expect(cfg.oidc?.issuer.absoluteString == c.expect.issuer, "\(c.name)")
+        #expect(cfg.oidc?.clientID == c.expect.client, "\(c.name)")
+        #expect(cfg.serverCADER == parsed.serverCADER, "\(c.name)")
       }
       let sha = parsed.caSHA256.map { String(format: "%02x", $0) }.joined()
       #expect(sha == c.expect.caSHA256, "\(c.name)")
       // v1 bringt die CA mit, v2 und v3 nur ihren Fingerabdruck (CA wird erst beim Einrichten geholt).
-      #expect(cfg.serverCADER.isEmpty == (c.expect.version != 1), "\(c.name)")
+      #expect(parsed.serverCADER.isEmpty == (c.expect.version != 1), "\(c.name)")
     }
+  }
+
+  /// v3 (Einladung) liefert nur die Einladung und die Adressen: keine OIDC-Konfiguration,
+  /// kein Platzhalter-Aussteller, nirgends.
+  @Test func v3LinkHasNoOidcConfig() throws {
+    for c in try loadCases().valid where c.expect.version == 3 {
+      let parsed = try SetupLink.parse(c.link)
+      #expect(parsed.config == nil, "\(c.name)")
+      #expect(parsed.oidc == nil, "\(c.name)")
+      #expect(parsed.invite != nil, "\(c.name)")
+      for s in [String(describing: parsed), String(reflecting: parsed)] {
+        #expect(!s.contains("invitation.invalid") && !s.contains("issuer"), "\(c.name): \(s)")
+      }
+    }
+  }
+
+  /// Gespeicherte Cluster-Liste bis Build 10 (Format vor der Einladung): liest sich als OIDC-Cluster.
+  @Test func storedOidcConfigStillDecodes() throws {
+    let stored = #"""
+      {"id":"6F1E0C55-8E0B-4D52-9C1A-2B7F5B0E9A11","name":"Produktion","addr":"pulse.example.org:9090",
+       "enrollAddr":"pulse.example.org:9443","issuer":"https:\/\/login.example.org\/realms\/a",
+       "clientID":"kube-pulse","serverCADER":"AQID"}
+      """#
+    let cfg = try JSONDecoder().decode(ClusterConfig.self, from: Data(stored.utf8))
+    #expect(cfg.id == UUID(uuidString: "6F1E0C55-8E0B-4D52-9C1A-2B7F5B0E9A11"))
+    #expect(cfg.name == "Produktion")
+    #expect(cfg.addr == "pulse.example.org:9090")
+    #expect(cfg.enrollAddr == "pulse.example.org:9443")
+    #expect(cfg.access == .oidc(issuer: URL(string: "https://login.example.org/realms/a")!, clientID: "kube-pulse"))
+    #expect(cfg.serverCADER == Data([1, 2, 3]))
+    // Und zurück im selben Format (ältere Builds lesen OIDC-Einträge weiter).
+    let back = try JSONSerialization.jsonObject(with: JSONEncoder().encode(cfg)) as? [String: Any]
+    #expect(Set(back?.keys.map { $0 } ?? []) == ["id", "name", "addr", "enrollAddr", "issuer", "clientID", "serverCADER"])
+  }
+
+  @Test func inviteConfigRoundTrips() throws {
+    let cfg = ClusterConfig(
+      name: "Lab", addr: "kp.example.com:9090", enrollAddr: "kp.example.com:9443",
+      access: .invite(person: "anna", deviceID: "0123456789abcdef0123456789abcdef"), serverCADER: Data([9, 8]))
+    let data = try JSONEncoder().encode(cfg)
+    let back = try JSONDecoder().decode(ClusterConfig.self, from: data)
+    #expect(back.id == cfg.id && back.name == cfg.name && back.addr == cfg.addr && back.enrollAddr == cfg.enrollAddr)
+    #expect(back.access == .invite(person: "anna", deviceID: "0123456789abcdef0123456789abcdef"))
+    #expect(back.serverCADER == cfg.serverCADER)
+    #expect(back.oidc == nil)
+    #expect(!String(decoding: data, as: UTF8.self).contains("issuer"), "kein Aussteller im gespeicherten Eintrag")
   }
 
   @Test func invalidCasesRejectedWithKeyword() throws {
@@ -89,13 +138,14 @@ private func loadCases() throws -> Cases {
 
   @Test func urlOverloadParsesValid() throws {
     let c = try #require(try loadCases().valid.first)
-    let cfg = try SetupLink.parse(try #require(URL(string: c.link))).config
+    let url = try #require(URL(string: c.link))
+    let cfg = try #require(try SetupLink.parse(url).config)
     #expect(cfg.name == c.expect.name)
   }
 
   @Test func configRoundTripsThroughCodable() throws {
     let c = try #require(try loadCases().valid.first)
-    let cfg = try SetupLink.parse(c.link).config
+    let cfg = try #require(try SetupLink.parse(c.link).config)
     let back = try JSONDecoder().decode(ClusterConfig.self, from: JSONEncoder().encode(cfg))
     #expect(back.id == cfg.id)
     #expect(back.serverCADER == cfg.serverCADER)

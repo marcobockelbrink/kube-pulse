@@ -283,7 +283,7 @@ struct ClusterDetailView: View {
   }
 
   private func signedIn(_ record: ClusterRecord) -> String {
-    let host = record.config.issuer.host() ?? record.config.issuer.absoluteString
+    let host = record.config.oidc.map { $0.issuer.host() ?? $0.issuer.absoluteString } ?? ""
     guard let name = record.signedInAs else { return host }
     return "\(name) · \(host)"
   }

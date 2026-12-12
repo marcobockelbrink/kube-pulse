@@ -17,7 +17,7 @@ struct ClusterSettingsView: View {
           Section {
             LabeledContent("cluster.name") { Text(verbatim: record.config.name) }
             LabeledContent("cluster.issuer") {
-              Text(verbatim: record.config.issuer.host() ?? record.config.issuer.absoluteString)
+              Text(verbatim: record.config.oidc.map { $0.issuer.host() ?? $0.issuer.absoluteString } ?? "")
             }
             LabeledContent("cluster.agentVersion") {
               Text(verbatim: AgentVersionText.display(

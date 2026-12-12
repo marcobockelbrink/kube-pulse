@@ -541,8 +541,7 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(pending.config.name, "Produktion")
     XCTAssertEqual(pending.config.addr, "pulse.example.org:9090")
     XCTAssertEqual(pending.config.enrollAddr, "pulse.example.org:9443")
-    XCTAssertEqual(pending.config.issuer.absoluteString, issuerA)
-    XCTAssertEqual(pending.config.clientID, "kube-pulse")
+    XCTAssertEqual(pending.config.access, .oidc(issuer: URL(string: issuerA)!, clientID: "kube-pulse"))
     let hex = SHA256.hash(data: ca).map { String(format: "%02X", $0) }.joined()
     XCTAssertEqual(pending.fingerprint.filter { $0.isHexDigit }, hex)
 

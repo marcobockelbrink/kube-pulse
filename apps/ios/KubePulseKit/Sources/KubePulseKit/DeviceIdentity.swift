@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
+import X509
 
 /// Fehler rund um die Geräte-Identität. Die App zeigt bei `.reEnrollNeeded`
 /// und `.expired` „Gerät neu anmelden“ (Zustand `.deviceExpired`).
@@ -52,11 +53,14 @@ public struct DeviceIdentity: @unchecked Sendable {
   }
 }
 
-/// Gespeicherte Kette eines Clusters (Konto `chain.<clusterID>`); nicht geheim,
+/// Gespeicherte Kette eines Clusters (Konto `chain.<clusterID>`, bei einer
+/// ausstehenden Verlängerung zusätzlich `chain.<clusterID>.pending`); nicht geheim,
 /// liegt aber mit in der Keychain.
 struct StoredChain: Codable, Equatable {
   var chainDER: [Data]
   var notAfter: Date
+  /// Lokaler Empfangszeitpunkt (nur ausstehende Ketten; fehlt in älteren Einträgen).
+  var receivedAt: Date? = nil
 
   func encoded() throws -> Data {
     let e = JSONEncoder()
@@ -74,6 +78,15 @@ struct StoredChain: Codable, Equatable {
   }
 }
 
+/// Ausstehende Identität eines eingeladenen Geräts nach dem Verlängern: gilt beim
+/// Agenten erst nach dem ersten erfolgreichen Aufruf damit.
+public struct PendingDevice: Sendable {
+  public let identity: DeviceIdentity
+  public let notAfter: Date
+  /// Lokaler Empfang der Antwort auf `RenewDevice`.
+  public let receivedAt: Date
+}
+
 /// Gegenstelle für die Geräteanmeldung (in der App `AgentConnection`).
 /// `idToken` stammt aus derselben Anmeldung wie `accessToken` (oder nil).
 public protocol DeviceEnroller: Sendable {
@@ -82,7 +95,7 @@ public protocol DeviceEnroller: Sendable {
 
 /// Anmelden des Geräts und Laden der Identität je Cluster.
 ///
-/// **Ein Schlüssel je Anmeldedienst** (Issuer) unter `key.<issuerID>`: Alle
+/// **OIDC: ein Schlüssel je Anmeldedienst** (Issuer) unter `key.<issuerID>`: Alle
 /// Cluster desselben Issuers nutzen denselben Secure-Enclave-Schlüssel – für
 /// die DPoP-Bindung der Tokens und für ihr jeweils eigenes Gerätezertifikat.
 /// Die Kette liegt je Cluster im Konto `chain.<clusterID>`.
@@ -95,36 +108,47 @@ public protocol DeviceEnroller: Sendable {
 /// - Gelöscht wird er nur mit dem letzten Cluster des Issuers
 ///   (`removeIdentity(for:lastOfIssuer: true)`).
 ///
-/// Alle Vorgänge laufen je Issuer strikt nacheinander (auch über `await`
-/// hinweg). Die App muss dafür **eine** Instanz für alle Aufrufer teilen
-/// (Watcher und Anmelde-Ablauf). Die Funktionen `pending`/`promoteKey` des
-/// Schlüssel-Anbieters nutzt dieser Ablauf nicht mehr.
+/// **Einladung: ein Schlüssel je Cluster** unter `key.invite.<clusterID>`, Kette in
+/// `chain.<clusterID>`. Beim Verlängern entsteht ein neuer Schlüssel unter
+/// `key.invite.<clusterID>.pending` mit der Kette in `chain.<clusterID>.pending`;
+/// beide werden erst mit `promotePending` zum aktuellen (der alte Schlüssel wird
+/// dabei gelöscht). Alle Schlüssel kommen vom selben `DeviceKeyProvider` (Secure
+/// Enclave, „nach dem ersten Entsperren, nur dieses Gerät“) und fallen unter
+/// `KeychainWipe` (`key.*`).
+///
+/// Alle Vorgänge laufen je Issuer bzw. je eingeladenem Cluster strikt nacheinander
+/// (auch über `await` hinweg). Die App muss dafür **eine** Instanz für alle Aufrufer
+/// teilen (Watcher und Anmelde-Ablauf).
 public actor DeviceEnrollment {
   private let keys: any DeviceKeyProvider
   private let store: any TokenStorage
   private let now: @Sendable () -> Date
   private let enroller: @Sendable (ClusterConfig) -> any DeviceEnroller
+  private let invitations: @Sendable (ClusterConfig, DeviceIdentity?) -> any InvitationAPI
 
   public init(
     keys: any DeviceKeyProvider, store: any TokenStorage,
     now: @escaping @Sendable () -> Date = { Date() },
-    enroller: @escaping @Sendable (ClusterConfig) -> any DeviceEnroller = { AgentConnection(config: $0, identity: nil) }
+    enroller: @escaping @Sendable (ClusterConfig) -> any DeviceEnroller = { AgentConnection(config: $0, identity: nil) },
+    invitations: @escaping @Sendable (ClusterConfig, DeviceIdentity?) -> any InvitationAPI = {
+      AgentConnection(config: $0, device: $1)
+    }
   ) {
     self.keys = keys
     self.store = store
     self.now = now
     self.enroller = enroller
+    self.invitations = invitations
   }
 
-  /// Letzter eingereihter Vorgang je Issuer.
+  /// Letzter eingereihter Vorgang je Issuer bzw. eingeladenem Cluster.
   private var tails: [String: Task<Void, Never>] = [:]
 
-  /// Führt `op` aus, nachdem alle vorher für denselben Issuer eingereihten
+  /// Führt `op` aus, nachdem alle vorher unter demselben Schlüssel eingereihten
   /// Vorgänge fertig sind. Abbruch des Aufrufers bricht `op` ab.
   private func serialized<T: Sendable>(
-    _ issuer: URL, _ op: @escaping @Sendable () async throws -> T
+    _ id: String, _ op: @escaping @Sendable () async throws -> T
   ) async throws -> T {
-    let id = Self.issuerID(issuer)
     let previous = tails[id]
     let task = Task {
       await previous?.value
@@ -138,6 +162,20 @@ public actor DeviceEnrollment {
     }
   }
 
+  private func serialized<T: Sendable>(
+    issuer: URL, _ op: @escaping @Sendable () async throws -> T
+  ) async throws -> T {
+    try await serialized(Self.issuerID(issuer), op)
+  }
+
+  /// Reihe eines Clusters: je Issuer (OIDC) bzw. je Cluster (Einladung).
+  private static func lane(_ config: ClusterConfig) -> String {
+    switch config.access {
+    case .oidc(let issuer, _): issuerID(issuer)
+    case .invite: "invite." + config.id.uuidString
+    }
+  }
+
   /// Stabile Kurzform des Issuers: erste 16 Byte von SHA-256 über die
   /// Issuer-URL genau wie in der Einrichtung, hex (32 Zeichen).
   public static func issuerID(_ issuer: URL) -> String {
@@ -146,12 +184,18 @@ public actor DeviceEnrollment {
 
   public static func keyTag(issuer: URL) -> String { "key.\(issuerID(issuer))" }
   public static func chainAccount(_ clusterID: UUID) -> String { "chain.\(clusterID.uuidString)" }
+  /// Schlüssel eines eingeladenen Clusters.
+  public static func inviteKeyTag(_ clusterID: UUID) -> String { "key.invite.\(clusterID.uuidString)" }
+  /// Neuer Schlüssel einer laufenden Verlängerung (bis zum Wechsel).
+  public static func invitePendingKeyTag(_ clusterID: UUID) -> String { inviteKeyTag(clusterID) + ".pending" }
+  /// Kette einer laufenden Verlängerung (bis zum Wechsel).
+  public static func pendingChainAccount(_ clusterID: UUID) -> String { chainAccount(clusterID) + ".pending" }
 
   /// DPoP-Signierer mit dem Schlüssel des Issuers; legt den Schlüssel an,
   /// falls es noch keinen gibt (vor der ersten Anmeldung: `dpop_jkt`).
   public func signer(for issuer: URL) async throws -> DPoPSigner {
     let keys = keys
-    return try await serialized(issuer) { try DPoPSigner(key: try Self.issuerKey(issuer, keys: keys)) }
+    return try await serialized(issuer: issuer) { try DPoPSigner(key: try Self.issuerKey(issuer, keys: keys)) }
   }
 
   /// Signierer mit dem vorhandenen Schlüssel des Issuers, ohne anzulegen
@@ -175,16 +219,17 @@ public actor DeviceEnrollment {
     }
   }
 
-  /// Meldet das Gerät beim Cluster an: Schlüssel des Issuers (vorhanden oder
-  /// neu), CSR, Enroll, Kette prüfen und speichern. Scheitert ein Schritt,
+  /// Meldet das Gerät beim Cluster an (nur OIDC): Schlüssel des Issuers (vorhanden
+  /// oder neu), CSR, Enroll, Kette prüfen und speichern. Scheitert ein Schritt,
   /// bleiben Schlüssel und bisherige Kette unberührt.
   /// - Returns: Ablaufdatum des Gerätezertifikats.
   @discardableResult
   public func enrollDevice(config: ClusterConfig, accessToken: String, idToken: String?) async throws -> Date {
+    guard let issuer = config.oidc?.issuer else { throw DeviceIdentityError.notEnrolled }
     let keys = keys, store = store, enroller = enroller
-    return try await serialized(config.issuer) {
+    return try await serialized(issuer: issuer) {
       let (key, csr) = try await DebugTiming.measure("enroll.keyCSR") {
-        let key = try Self.issuerKey(config.issuer, keys: keys)
+        let key = try Self.issuerKey(issuer, keys: keys)
         return (key, try CSR.make(key: key))
       }
       let result = try await DebugTiming.measure("enroll.rpc") {
@@ -199,25 +244,178 @@ public actor DeviceEnrollment {
     }
   }
 
-  /// Entfernt die Geräte-Identität des Clusters: die Kette, und ist es der
-  /// letzte Cluster seines Issuers, auch den Schlüssel des Issuers. Fehlende
-  /// Einträge sind kein Fehler.
-  public func removeIdentity(for config: ClusterConfig, lastOfIssuer: Bool) async throws {
-    let keys = keys, store = store
-    try await serialized(config.issuer) {
-      try await store.delete(account: Self.chainAccount(config.id))
-      if lastOfIssuer { try keys.deleteKey(tag: Self.keyTag(issuer: config.issuer)) }
+  // MARK: Einladung
+
+  /// Löst eine Einladung ein: neuer Schlüssel des Clusters (`config.id`), CSR, Aufruf am
+  /// Anmelde-Port, Kette prüfen und speichern. `config` ist die vorläufige Einrichtung
+  /// (Adressen und Server-CA; die Zugangsart wird nicht gelesen). Scheitert ein Schritt,
+  /// bleibt nichts zurück (auch kein Schlüssel).
+  public func redeemInvitation(config: ClusterConfig, invitationID: String, code: Data) async throws -> InviteRedemption {
+    let keys = keys, store = store, invitations = invitations
+    let tag = Self.inviteKeyTag(config.id)
+    return try await serialized("invite." + config.id.uuidString) {
+      // Rest eines abgebrochenen Versuchs (Schlüssel ohne Kette): ersetzen.
+      try keys.deleteKey(tag: tag)
+      let key = try keys.createKey(tag: tag)
+      do {
+        let r = try await invitations(config, nil).redeem(csr: try CSR.make(key: key), invitationID: invitationID, code: code)
+        _ = try DeviceIdentity(key: key, chainDER: r.chainDER)  // Kette passt zum Schlüssel
+        try await store.save(try StoredChain(chainDER: r.chainDER, notAfter: r.notAfter).encoded(),
+                             account: Self.chainAccount(config.id))
+        return r
+      } catch {
+        try? keys.deleteKey(tag: tag)
+        try? await store.delete(account: Self.chainAccount(config.id))
+        throw error
+      }
     }
   }
 
-  /// Identität für den Cluster: Kette laden und den Schlüssel des Issuers
-  /// nehmen, wenn sein öffentlicher Schlüssel zum Blattzertifikat passt.
-  /// Sonst `.reEnrollNeeded` (veraltete Kette); gelöscht wird nichts.
+  /// Verlängert das Zertifikat eines eingeladenen Clusters: **neuer** Schlüssel unter dem
+  /// ausstehenden Tag, `RenewDevice` mit dem aktuellen Zertifikat, neue Kette als
+  /// ausstehend speichern. Aktueller Schlüssel und aktuelle Kette bleiben unberührt; scheitert
+  /// etwas, wird der neue Schlüssel wieder gelöscht.
+  /// - Returns: Ablauf des neuen (ausstehenden) Zertifikats.
+  public func renewInvite(config: ClusterConfig) async throws -> Date {
+    guard config.isInvite else { throw DeviceIdentityError.notEnrolled }
+    let keys = keys, store = store, now = now, invitations = invitations
+    let pendingTag = Self.invitePendingKeyTag(config.id), pendingAccount = Self.pendingChainAccount(config.id)
+    return try await serialized(Self.lane(config)) {
+      let current = try await Self.loadIdentity(config, keys: keys, store: store, now: now)
+      // Eine ältere ausstehende Verlängerung wird ersetzt (der Agent ersetzt sie ebenso).
+      try await store.delete(account: pendingAccount)
+      try keys.deleteKey(tag: pendingTag)
+      let key = try keys.createKey(tag: pendingTag)
+      do {
+        let r = try await invitations(config, current).renew(csr: try CSR.make(key: key))
+        _ = try DeviceIdentity(key: key, chainDER: r.chainDER)
+        let stored = StoredChain(chainDER: r.chainDER, notAfter: r.notAfter, receivedAt: now())
+        try await store.save(try stored.encoded(), account: pendingAccount)
+        return r.notAfter
+      } catch {
+        try? await store.delete(account: pendingAccount)
+        try? keys.deleteKey(tag: pendingTag)
+        throw error
+      }
+    }
+  }
+
+  /// Ausstehende Identität nach einer Verlängerung, oder `nil`. Eine ausstehende Kette,
+  /// die schon die aktuelle ist (Absturz mitten in `promotePending`), wird aufgeräumt.
+  public func pendingDevice(for config: ClusterConfig) async throws -> PendingDevice? {
+    guard config.isInvite else { return nil }
+    let keys = keys, store = store
+    return try await serialized(Self.lane(config)) {
+      try await Self.loadPending(config, keys: keys, store: store)
+    }
+  }
+
+  private static func loadPending(
+    _ config: ClusterConfig, keys: any DeviceKeyProvider, store: any TokenStorage
+  ) async throws -> PendingDevice? {
+    guard let data = try await store.load(account: pendingChainAccount(config.id)) else { return nil }
+    let pending = try StoredChain.decode(data)
+    if let cur = try await store.load(account: chainAccount(config.id)), let c = try? StoredChain.decode(cur),
+      c.chainDER == pending.chainDER
+    {
+      try await store.delete(account: pendingChainAccount(config.id))
+      return nil
+    }
+    guard let key = try matchingKey(pending, tags: [invitePendingKeyTag(config.id)], keys: keys) else {
+      // Kette ohne Schlüssel: nicht nutzbar, aufräumen.
+      try await store.delete(account: pendingChainAccount(config.id))
+      return nil
+    }
+    return PendingDevice(
+      identity: try DeviceIdentity(key: key, chainDER: pending.chainDER), notAfter: pending.notAfter,
+      receivedAt: pending.receivedAt ?? .distantPast)
+  }
+
+  /// Macht die ausstehende Identität zur aktuellen, nachdem ein Aufruf damit gelungen ist:
+  /// Kette übernehmen, Schlüssel umbenennen (der alte wird gelöscht), ausstehende Kette
+  /// löschen. Jede Unterbrechung lässt eine ladbare Identität zurück (`loadIdentity`
+  /// sucht den passenden Schlüssel unter beiden Tags).
+  /// - Returns: Ablauf des nun aktuellen Zertifikats.
+  public func promotePending(config: ClusterConfig) async throws -> Date {
+    guard config.isInvite else { throw DeviceIdentityError.notEnrolled }
+    let keys = keys, store = store
+    return try await serialized(Self.lane(config)) {
+      guard let data = try await store.load(account: Self.pendingChainAccount(config.id)) else {
+        throw DeviceIdentityError.notEnrolled
+      }
+      let pending = try StoredChain.decode(data)
+      guard try Self.matchingKey(pending, tags: [Self.invitePendingKeyTag(config.id)], keys: keys) != nil else {
+        throw DeviceIdentityError.reEnrollNeeded
+      }
+      try await store.save(try StoredChain(chainDER: pending.chainDER, notAfter: pending.notAfter).encoded(),
+                           account: Self.chainAccount(config.id))
+      try keys.promoteKey(from: Self.invitePendingKeyTag(config.id), to: Self.inviteKeyTag(config.id))
+      try await store.delete(account: Self.pendingChainAccount(config.id))
+      return pending.notAfter
+    }
+  }
+
+  /// Verwirft eine ausstehende Verlängerung (Schlüssel und Kette).
+  public func dropPending(config: ClusterConfig) async throws {
+    guard config.isInvite else { return }
+    let keys = keys, store = store
+    try await serialized(Self.lane(config)) {
+      try await store.delete(account: Self.pendingChainAccount(config.id))
+      try keys.deleteKey(tag: Self.invitePendingKeyTag(config.id))
+    }
+  }
+
+  /// Probeaufruf mit einer Identität (für den Wechsel auf das ausstehende Zertifikat).
+  public func probe(config: ClusterConfig, identity: DeviceIdentity) async throws {
+    try await invitations(config, identity).probe()
+  }
+
+  // MARK: Entfernen und Laden
+
+  /// Entfernt die Geräte-Identität des Clusters: die Kette, bei OIDC und dem letzten
+  /// Cluster seines Issuers auch den Schlüssel des Issuers, bei einer Einladung immer
+  /// den eigenen Schlüssel und eine ausstehende Verlängerung. Fehlende Einträge sind
+  /// kein Fehler.
+  public func removeIdentity(for config: ClusterConfig, lastOfIssuer: Bool) async throws {
+    let keys = keys, store = store
+    try await serialized(Self.lane(config)) {
+      try await store.delete(account: Self.chainAccount(config.id))
+      switch config.access {
+      case .oidc(let issuer, _):
+        if lastOfIssuer { try keys.deleteKey(tag: Self.keyTag(issuer: issuer)) }
+      case .invite:
+        try await store.delete(account: Self.pendingChainAccount(config.id))
+        try keys.deleteKey(tag: Self.invitePendingKeyTag(config.id))
+        try keys.deleteKey(tag: Self.inviteKeyTag(config.id))
+      }
+    }
+  }
+
+  /// Identität für den Cluster: Kette laden und den Schlüssel nehmen, dessen
+  /// öffentlicher Schlüssel zum Blattzertifikat passt (OIDC: Schlüssel des Issuers;
+  /// Einladung: Schlüssel des Clusters). Sonst `.reEnrollNeeded`; gelöscht wird nichts.
   public func identity(for config: ClusterConfig) async throws -> DeviceIdentity {
     let keys = keys, store = store, now = now
-    return try await serialized(config.issuer) {
+    return try await serialized(Self.lane(config)) {
       try await Self.loadIdentity(config, keys: keys, store: store, now: now)
     }
+  }
+
+  /// Seriennummer des aktuellen Gerätezertifikats wie beim Agenten (`big.Int.Text(16)`:
+  /// Kleinbuchstaben, ohne führende Nullen), für `kubepulse device revoke`. `nil` ohne Kette.
+  public func certificateSerial(for config: ClusterConfig) async throws -> String? {
+    let store = store
+    return try await serialized(Self.lane(config)) {
+      guard let data = try await store.load(account: Self.chainAccount(config.id)) else { return nil }
+      return try? Self.serialText(StoredChain.decode(data).chainDER[0])
+    }
+  }
+
+  static func serialText(_ leafDER: Data) throws -> String {
+    let cert = try Certificate(derEncoded: Array(leafDER))
+    let hex = cert.serialNumber.bytes.map { String(format: "%02x", $0) }.joined()
+    let trimmed = hex.drop { $0 == "0" }
+    return trimmed.isEmpty ? "0" : String(trimmed)
   }
 
   private static func loadIdentity(
@@ -228,13 +426,29 @@ public actor DeviceEnrollment {
     }
     let chain = try StoredChain.decode(data)
     guard chain.notAfter > now() else { throw DeviceIdentityError.expired }
-    guard let leaf = SecCertificateCreateWithData(nil, chain.chainDER[0] as CFData),
-      let leafKey = DeviceIdentity.publicKeyBytes(of: leaf)
-    else { throw DeviceIdentityError.invalidChain }
-    let candidates = try keys.keys(tag: Self.keyTag(issuer: config.issuer))
-    guard let match = candidates.first(where: { DeviceIdentity.publicKeyBytes(of: $0) == leafKey }) else {
+    let tags: [String]
+    switch config.access {
+    case .oidc(let issuer, _): tags = [keyTag(issuer: issuer)]
+    // Nach einem Absturz mitten im Wechsel kann der passende Schlüssel noch unter dem
+    // ausstehenden Tag liegen.
+    case .invite: tags = [inviteKeyTag(config.id), invitePendingKeyTag(config.id)]
+    }
+    guard let match = try matchingKey(chain, tags: tags, keys: keys) else {
       throw DeviceIdentityError.reEnrollNeeded
     }
     return try DeviceIdentity(key: match, chainDER: chain.chainDER)
+  }
+
+  /// Schlüssel unter einem der Tags, dessen öffentlicher Schlüssel zum Blatt passt.
+  private static func matchingKey(_ chain: StoredChain, tags: [String], keys: any DeviceKeyProvider) throws -> SecKey? {
+    guard let leaf = SecCertificateCreateWithData(nil, chain.chainDER[0] as CFData),
+      let leafKey = DeviceIdentity.publicKeyBytes(of: leaf)
+    else { throw DeviceIdentityError.invalidChain }
+    for tag in tags {
+      if let match = try keys.keys(tag: tag).first(where: { DeviceIdentity.publicKeyBytes(of: $0) == leafKey }) {
+        return match
+      }
+    }
+    return nil
   }
 }

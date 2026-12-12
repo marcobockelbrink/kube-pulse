@@ -10,16 +10,20 @@ public struct SetupLinkError: Error, Equatable, CustomStringConvertible, Sendabl
   public var description: String { "setuplink: \(keyword): \(detail)" }
 }
 
-/// Ergebnis von `SetupLink.parse`: die Konfiguration und der SHA-256 der Server-CA.
-/// Bei v2 ist `config.serverCADER` noch leer; die App holt die CA bei der Einrichtung
+/// Ergebnis von `SetupLink.parse`: Name, Adressen, der SHA-256 der Server-CA und
+/// entweder die OIDC-Konfiguration (v1, v2) oder die Einladung (v3), nie beides.
+/// Bei v2 und v3 ist `serverCADER` noch leer; die App holt die CA bei der Einrichtung
 /// vom Agenten und prüft sie gegen `caSHA256`.
-///
-/// Bei v3 (Einladung) ist `invite` gesetzt und `config` nur ein Platzhalter: `issuer` ist
-/// `https://invitation.invalid`, `clientID` leer. Aufrufer müssen v3 getrennt behandeln
-/// und dürfen mit dieser Konfiguration nie eine OIDC-Anmeldung starten.
-public struct ParsedSetupLink: Sendable {
-  public let config: ClusterConfig
+public struct ParsedSetupLink: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+  public let name: String
+  public let addr: String
+  public let enrollAddr: String
+  /// Nur v1: die eingebettete Server-CA (DER); sonst leer.
+  public let serverCADER: Data
   public let caSHA256: Data
+  /// v1/v2: fertige OIDC-Konfiguration (mit eigener `id`); v3: `nil`. Eine Einladung
+  /// hat keinen Aussteller: der Cluster entsteht erst nach dem Einlösen.
+  public let config: ClusterConfig?
   /// Nur v3: die eingeladene Person (nur Anzeige), die Einladungs-ID und der 32-Byte-Code.
   public let invite: Invite?
 
@@ -33,9 +37,35 @@ public struct ParsedSetupLink: Sendable {
     public var debugDescription: String { description }
   }
 
-  public init(config: ClusterConfig, caSHA256: Data, invite: Invite? = nil) {
-    self.config = config
+  /// Aussteller und Client-ID (v1, v2); `nil` bei einer Einladung.
+  public var oidc: (issuer: URL, clientID: String)? { config?.oidc }
+
+  /// Ohne CA-Bytes und ohne Code (Logs, Debug-Ausgaben).
+  public var description: String {
+    "ParsedSetupLink(name: \(name), addr: \(addr), enroll: \(enrollAddr), "
+      + (invite.map { "\($0)" } ?? "oidc") + ")"
+  }
+  public var debugDescription: String { description }
+
+  /// OIDC-Link (v1, v2).
+  public init(config: ClusterConfig, caSHA256: Data) {
+    name = config.name
+    addr = config.addr
+    enrollAddr = config.enrollAddr
+    serverCADER = config.serverCADER
     self.caSHA256 = caSHA256
+    self.config = config
+    invite = nil
+  }
+
+  /// Einladungs-Link (v3).
+  public init(name: String, addr: String, enrollAddr: String, caSHA256: Data, invite: Invite) {
+    self.name = name
+    self.addr = addr
+    self.enrollAddr = enrollAddr
+    serverCADER = Data()
+    self.caSHA256 = caSHA256
+    config = nil
     self.invite = invite
   }
 }
@@ -149,14 +179,18 @@ public enum SetupLink {
     if cert == nil && f.caf.allSatisfy({ $0 == 0 }) { throw fail("caf", "missing CA fingerprint") }
     // Byteweise vergleichen: String == nutzt kanonische Äquivalenz (U+212A == "K").
     guard Array(build(f).utf8) == bytes else { throw fail("param", "link is not canonical") }
+    let caSHA256 = cert == nil ? f.caf : Data(SHA256.hash(data: f.caDER))
+    if f.isInvite {
+      return ParsedSetupLink(
+        name: f.name, addr: f.addr, enrollAddr: f.enroll, caSHA256: caSHA256,
+        invite: .init(person: f.person, id: f.inviteID, code: f.inviteCode))
+    }
     // Nach validate() sollte das nie scheitern; falls Foundation den Aussteller dennoch
     // ablehnt, ist das ein Fehler des Ausstellers.
-    guard let issuerURL = URL(string: f.isInvite ? "https://invitation.invalid" : f.issuer) else { throw fail("issuer", "not a valid https URL") }
+    guard let issuerURL = URL(string: f.issuer) else { throw fail("issuer", "not a valid https URL") }
     let config = ClusterConfig(name: f.name, addr: f.addr, enrollAddr: f.enroll, issuer: issuerURL,
                                clientID: f.client, serverCADER: f.caDER)
-    let caSHA256 = cert == nil ? f.caf : Data(SHA256.hash(data: f.caDER))
-    return ParsedSetupLink(config: config, caSHA256: caSHA256,
-                           invite: f.isInvite ? .init(person: f.person, id: f.inviteID, code: f.inviteCode) : nil)
+    return ParsedSetupLink(config: config, caSHA256: caSHA256)
   }
 
   // MARK: Canonical form

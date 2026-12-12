@@ -343,7 +343,8 @@ extension AppModel {
     let config = r.config
     do {
       let device = try await enrollment.identity(for: config)
-      let token = try await tokens.accessToken(issuer: config.issuer)
+      guard let issuer = config.oidc?.issuer else { throw UnknownIssuer() }
+      let token = try await tokens.accessToken(issuer: issuer)
       let a = try await push.configSource(config, device).pushConfig(accessToken: token)
       guard record(id) != nil else { return nil }
       switch a {

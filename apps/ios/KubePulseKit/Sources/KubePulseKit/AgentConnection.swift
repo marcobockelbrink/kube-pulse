@@ -23,6 +23,93 @@ public enum AgentConnectionError: Error, Equatable, Sendable {
   case appTooOld(minAppLevel: Int32)
 }
 
+/// Ablehnungen rund um die Einladung (Einlösen, Verlängern, Aufrufe eines
+/// eingeladenen Geräts), getypt nach dem, was die App daraus macht. Enthält nie
+/// Code, Schlüssel oder Geräte-Kennung.
+public enum InviteError: Error, Equatable, Sendable {
+  /// Einladung unbekannt, abgelaufen, schon benutzt oder falscher Code (für das Telefon
+  /// nicht unterscheidbar; `invite_invalid`).
+  case invalid
+  /// Einladung bzw. Gerät in Ordnung, aber die Person hat keine Berechtigung (`access_denied`);
+  /// nicht endgültig: nach Freigabe durch den Admin denselben Link erneut versuchen.
+  case accessDenied
+  /// Eintrag des Geräts gelöscht/geändert oder Zertifikat gesperrt (`revoked`): endgültig bis
+  /// zu einer neuen Einladung.
+  case revoked
+  /// Der Agent kann gerade nicht prüfen oder schreiben (UNAVAILABLE, ABORTED, Zeitlimit).
+  /// Nach dem Einlösen kann die Einladung trotzdem schon verbraucht sein.
+  case unavailable
+  /// Zu viele Versuche (RESOURCE_EXHAUSTED); später erneut.
+  case rateLimited
+  /// Agent zu alt oder Einladungen nicht eingeschaltet (UNIMPLEMENTED).
+  case notSupported
+  /// Verlängern zu früh oder kein eingeladenes Gerät (FAILED_PRECONDITION).
+  case tooEarly
+  /// Andere Ablehnung (z. B. Fehler der App wie ein mitgesendeter Header).
+  case rejected
+
+  /// Einlösen am Anmelde-Port.
+  static func redeem(_ e: RPCError) -> (any Error)? {
+    switch e.code {
+    case .permissionDenied:
+      switch e.message {
+      case "invite_invalid": return InviteError.invalid
+      case "access_denied": return InviteError.accessDenied
+      default: return InviteError.rejected
+      }
+    case .unavailable, .deadlineExceeded, .aborted: return InviteError.unavailable
+    case .resourceExhausted: return InviteError.rateLimited
+    case .unimplemented: return InviteError.notSupported
+    default: return nil
+    }
+  }
+
+  /// Aufrufe eines eingeladenen Geräts am Puls-Port (RenewDevice, Probeaufruf).
+  static func device(_ e: RPCError) -> (any Error)? {
+    switch e.code {
+    case .permissionDenied:
+      switch e.message {
+      case "revoked": return InviteError.revoked
+      case "access_denied": return InviteError.accessDenied
+      default: return InviteError.rejected
+      }
+    case .failedPrecondition: return InviteError.tooEarly
+    case .unavailable, .deadlineExceeded, .aborted: return InviteError.unavailable
+    case .resourceExhausted: return InviteError.rateLimited
+    case .unimplemented: return InviteError.notSupported
+    case .unauthenticated, .invalidArgument: return InviteError.rejected
+    default: return nil
+    }
+  }
+}
+
+/// Antwort auf `RedeemInvitation`. Maßgeblich ist die Person aus der Antwort, nicht die
+/// aus dem Link.
+public struct InviteRedemption: Sendable {
+  public var chainDER: [Data]
+  public var notAfter: Date
+  public var person: String
+  /// 32 Hex-Zeichen; nie vollständig anzeigen oder protokollieren.
+  public var deviceID: String
+
+  public init(chainDER: [Data], notAfter: Date, person: String, deviceID: String) {
+    self.chainDER = chainDER
+    self.notAfter = notAfter
+    self.person = person
+    self.deviceID = deviceID
+  }
+}
+
+/// Gegenstelle für eingeladene Geräte (in der App `AgentConnection`, in Tests ersetzbar).
+public protocol InvitationAPI: Sendable {
+  /// Einlösen am Anmelde-Port (ohne Client-Zertifikat, ohne Token).
+  func redeem(csr: Data, invitationID: String, code: Data) async throws -> InviteRedemption
+  /// Verlängern mit dem aktuellen Gerätezertifikat (mTLS, ohne Token).
+  func renew(csr: Data) async throws -> (chainDER: [Data], notAfter: Date)
+  /// Ein kurzer Aufruf mit dem Gerätezertifikat (macht ein ausstehendes Zertifikat zum gültigen).
+  func probe() async throws
+}
+
 /// Host und Port aus `host:port` bzw. `[IPv6]:port` (Klammern entfernt).
 /// Die Einrichtung (SetupLink) hat die Adresse schon streng geprüft.
 struct AgentEndpoint: Equatable, Sendable {
@@ -112,9 +199,10 @@ public protocol EventHistorySource: Sendable {
 /// Sicherheit: Vertrauensanker ist **nur** `config.serverCADER` (keine
 /// System-CAs, kein Abschalten der Prüfung); Hostnamen-Prüfung gegen den Host
 /// aus `addr` bzw. `enrollAddr`; TLS 1.3 Pflicht; das Token geht je Aufruf als
-/// `authorization: Bearer …` mit. Mit `identity` meldet sich das Gerät per
-/// Client-Zertifikat an (mTLS, PulseService); ohne nur TLS (EnrollService).
-public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource, DeviceEnroller, Sendable {
+/// `authorization: Bearer …` mit – außer bei eingeladenen Clustern (`.invite`): dort
+/// trägt kein Aufruf `authorization`, das Gerätezertifikat genügt. Mit `identity` meldet
+/// sich das Gerät per Client-Zertifikat an (mTLS, PulseService); ohne nur TLS (EnrollService).
+public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource, DeviceEnroller, InvitationAPI, Sendable {
   public let config: ClusterConfig
   private let identity: DeviceIdentity?
 
@@ -166,6 +254,82 @@ public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource
     return (response.certificateChainDer, response.notAfter.date)
   }
 
+  /// Löst eine Einladung ein (Anmelde-Port `enrollAddr`, TLS mit der Server-CA, ohne
+  /// Client-Zertifikat und **ohne** `authorization`). Ablehnungen als `InviteError`.
+  public func redeem(csr: Data, invitationID: String, code: Data) async throws -> InviteRedemption {
+    let transport = try Self.makeTransport(
+      endpoint: try AgentEndpoint(config.enrollAddr), serverCA: config.serverCADER, identity: nil)
+    var request = Kubepulse_V1_RedeemInvitationRequest()
+    request.csrDer = csr
+    request.invitationID = invitationID
+    request.code = code
+    var options = CallOptions.defaults
+    options.waitForReady = false
+    options.timeout = Self.enrollTimeout
+    let r: Kubepulse_V1_RedeemInvitationResponse
+    do {
+      r = try await withGRPCClient(transport: transport) { client in
+        try await Kubepulse_V1_EnrollService.Client(wrapping: client).redeemInvitation(
+          request, metadata: Self.metadata(token: nil), options: options)
+      }
+    } catch let e as RPCError {
+      if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { throw AgentConnectionError.appTooOld(minAppLevel: level) }
+      throw InviteError.redeem(e) ?? e
+    }
+    guard !r.certificateChainDer.isEmpty, r.hasNotAfter, Self.validPerson(r.person), Self.validDeviceID(r.deviceID) else {
+      throw AgentConnectionError.invalidResponse
+    }
+    return InviteRedemption(chainDER: r.certificateChainDer, notAfter: r.notAfter.date, person: r.person, deviceID: r.deviceID)
+  }
+
+  /// Verlängert das Zertifikat eines eingeladenen Geräts: mTLS mit dem **aktuellen**
+  /// Zertifikat (`device`), CSR mit einem neuen Schlüssel, ohne Token.
+  public func renew(csr: Data) async throws -> (chainDER: [Data], notAfter: Date) {
+    let transport = try Self.makeTransport(
+      endpoint: try AgentEndpoint(config.addr), serverCA: config.serverCADER, identity: identity)
+    var request = Kubepulse_V1_RenewDeviceRequest()
+    request.csrDer = csr
+    var options = CallOptions.defaults
+    options.waitForReady = false
+    options.timeout = Self.enrollTimeout
+    let r: Kubepulse_V1_RenewDeviceResponse
+    do {
+      r = try await withGRPCClient(transport: transport) { client in
+        try await Kubepulse_V1_PulseService.Client(wrapping: client).renewDevice(
+          request, metadata: callMetadata(token: nil), options: options)
+      }
+    } catch let e as RPCError {
+      if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { throw AgentConnectionError.appTooOld(minAppLevel: level) }
+      throw InviteError.device(e) ?? e
+    }
+    guard !r.certificateChainDer.isEmpty, r.hasNotAfter else { throw AgentConnectionError.invalidResponse }
+    return (r.certificateChainDer, r.notAfter.date)
+  }
+
+  /// Kurzer Aufruf mit dem Gerätezertifikat (`ListEvents` ab jetzt): beim ersten Aufruf mit
+  /// einem ausstehenden Zertifikat macht der Agent es zum gültigen.
+  public func probe() async throws {
+    do {
+      _ = try await listEvents(since: Date(), accessToken: "")
+    } catch let e as RPCError {
+      if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { throw AgentConnectionError.appTooOld(minAppLevel: level) }
+      throw InviteError.device(e) ?? e
+    }
+  }
+
+  /// Person wie im Link (`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`).
+  static func validPerson(_ s: String) -> Bool {
+    let u = Array(s.utf8)
+    guard !u.isEmpty, u.count <= 40, u.first != UInt8(ascii: "-"), u.last != UInt8(ascii: "-") else { return false }
+    return u.allSatisfy { ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == UInt8(ascii: "-") }
+  }
+
+  /// 32 Hex-Zeichen in Kleinbuchstaben.
+  static func validDeviceID(_ s: String) -> Bool {
+    let u = Array(s.utf8)
+    return u.count == 32 && u.allSatisfy { ($0 >= 0x61 && $0 <= 0x66) || ($0 >= 0x30 && $0 <= 0x39) }
+  }
+
   /// Holt Relay-Adresse, Cluster-ID und Schlüssel für Push (unärer Aufruf wie
   /// `listEvents`). Push im Chart aus → `.disabled`, alter Agent ohne die RPC →
   /// `.agentTooOld`; `app_too_old` wie beim Enrollment.
@@ -178,7 +342,7 @@ public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource
     do {
       let p = try await withGRPCClient(transport: transport) { client in
         try await Kubepulse_V1_PulseService.Client(wrapping: client).getPushConfig(
-          Kubepulse_V1_GetPushConfigRequest(), metadata: Self.bearer(accessToken), options: options)
+          Kubepulse_V1_GetPushConfigRequest(), metadata: callMetadata(token: accessToken), options: options)
       }
       return .available(try PushClusterConfig(p))
     } catch let e as RPCError {
@@ -204,7 +368,7 @@ public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource
     options.timeout = Self.listEventsTimeout
     let response = try await withGRPCClient(transport: transport) { client in
       try await Kubepulse_V1_PulseService.Client(wrapping: client).listEvents(
-        request, metadata: Self.bearer(accessToken), options: options)
+        request, metadata: callMetadata(token: accessToken), options: options)
     }
     return AgentHistory(
       events: Array(response.events.prefix(Self.maxEvents)),
@@ -224,14 +388,15 @@ public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource
     let config = config, identity = identity
     let task = Task {
       do {
-        let token = try await accessToken()
+        // Eingeladenes Gerät: nie nach einem Token fragen.
+        let token: String? = config.isInvite ? nil : try await accessToken()
         let transport = try Self.makeTransport(
           endpoint: try AgentEndpoint(config.addr), serverCA: config.serverCADER, identity: identity)
         var options = CallOptions.defaults
         options.waitForReady = false
         try await withGRPCClient(transport: transport) { client in
           try await Kubepulse_V1_PulseService.Client(wrapping: client).watchPulse(
-            Kubepulse_V1_WatchPulseRequest(), metadata: Self.bearer(token), options: options
+            Kubepulse_V1_WatchPulseRequest(), metadata: Self.metadata(token: token), options: options
           ) { response in
             for try await pulse in response.messages { continuation.yield(pulse) }
           }
@@ -248,6 +413,19 @@ public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource
   /// Token und Protokollstufe; jeder Aufruf an den Agenten trägt beides.
   static func bearer(_ token: String) -> Metadata {
     ["authorization": "Bearer \(token)", ProtocolLevel.metadataKey: "\(ProtocolLevel.app)"]
+  }
+
+  /// Mit Token wie `bearer`; ohne (`nil`) nur die Protokollstufe und **kein**
+  /// `authorization`-Schlüssel (der Agent lehnt bei Einladungs-Zertifikaten jeden ab, auch leer).
+  static func metadata(token: String?) -> Metadata {
+    if let token { return bearer(token) }
+    return [ProtocolLevel.metadataKey: "\(ProtocolLevel.app)"]
+  }
+
+  /// Metadaten eines Puls-Aufrufs: bei einem eingeladenen Cluster nie ein Token, egal was
+  /// der Aufrufer übergibt.
+  func callMetadata(token: String?) -> Metadata {
+    Self.metadata(token: config.isInvite ? nil : token)
   }
 
   /// Transport mit festem Vertrauensanker (nur Server-CA), voller Prüfung

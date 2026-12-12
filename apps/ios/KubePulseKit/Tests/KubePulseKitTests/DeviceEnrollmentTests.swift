@@ -98,7 +98,7 @@ struct FakeEnroller: DeviceEnroller {
     storage = LoggingStorage(keys: keys)
   }
 
-  var tag: String { DeviceEnrollment.keyTag(issuer: config.issuer) }
+  var tag: String { DeviceEnrollment.keyTag(issuer: config.oidc!.issuer) }
   var account: String { DeviceEnrollment.chainAccount(config.id) }
 
   func enrollment(_ enroller: FakeEnroller) -> DeviceEnrollment {
@@ -138,30 +138,30 @@ struct FakeEnroller: DeviceEnroller {
 
   @Test func otherIssuerGetsItsOwnKey() async throws {
     var other = sibling
-    other.issuer = URL(string: "https://idp.example.test/realms/other")!
+    other.access = .oidc(issuer: URL(string: "https://idp.example.test/realms/other")!, clientID: "kube-pulse-app")
     let e = enrollment(FakeEnroller(ca: ca, keys: keys))
     try await e.enrollDevice(config: config, accessToken: "t", idToken: nil)
     try await e.enrollDevice(config: other, accessToken: "t", idToken: nil)
-    let otherTag = DeviceEnrollment.keyTag(issuer: other.issuer)
+    let otherTag = DeviceEnrollment.keyTag(issuer: other.oidc!.issuer)
     #expect(otherTag != tag)
     #expect(publicBytes(keys.all(tag)[0]) != publicBytes(keys.all(otherTag)[0]))
   }
 
   @Test func signerCreatesKeyBeforeLoginAndEnrollmentReusesIt() async throws {
     let e = enrollment(FakeEnroller(ca: ca, keys: keys))
-    let s1 = try await e.signer(for: config.issuer)
-    let s2 = try await e.signer(for: config.issuer)
+    let s1 = try await e.signer(for: config.oidc!.issuer)
+    let s2 = try await e.signer(for: config.oidc!.issuer)
     #expect(s1.jkt == s2.jkt)
     try await e.enrollDevice(config: config, accessToken: "t", idToken: nil)
     #expect(keys.log.filter { $0.hasPrefix("createKey") }.count == 1)
     let leafKey = try key(of: try await e.identity(for: config))
     #expect(try DPoPSigner(key: leafKey).jkt == s1.jkt, "Zertifikat und DPoP: derselbe Schlüssel")
-    #expect(try DeviceEnrollment.existingSigner(for: config.issuer, keys: keys).jkt == s1.jkt)
+    #expect(try DeviceEnrollment.existingSigner(for: config.oidc!.issuer, keys: keys).jkt == s1.jkt)
   }
 
   @Test func existingSignerNeverCreates() throws {
     #expect(throws: DeviceIdentityError.reEnrollNeeded) {
-      try DeviceEnrollment.existingSigner(for: config.issuer, keys: keys)
+      try DeviceEnrollment.existingSigner(for: config.oidc!.issuer, keys: keys)
     }
     #expect(keys.all(tag).isEmpty)
   }

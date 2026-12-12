@@ -1,0 +1,184 @@
+import Foundation
+import Security
+import Testing
+import X509
+@testable import KubePulseKit
+
+/// Gegenstelle für Einladungen (Einlösen, Verlängern, Probeaufruf) mit der Test-CA.
+final class FakeInvitations: @unchecked Sendable {
+  private let lock = NSLock()
+  let ca: TestCA
+  var redeemError: (any Error)?
+  var renewError: (any Error)?
+  var probeError: (any Error)?
+  private(set) var csrKeys: [Certificate.PublicKey] = []
+  /// Blatt (DER) der Identität, mit der ein Aufruf kam (nil = ohne Client-Zertifikat).
+  private(set) var callers: [(method: String, leaf: Data?)] = []
+
+  init(ca: TestCA) { self.ca = ca }
+
+  func api(_ identity: DeviceIdentity?) -> any InvitationAPI { API(fake: self, leaf: identity.flatMap(leafDER)) }
+
+  fileprivate func note(_ method: String, _ leaf: Data?, csr: Data?) throws {
+    try lock.withLock {
+      callers.append((method, leaf))
+      if let csr { csrKeys.append(try CertificateSigningRequest(derEncoded: Array(csr)).publicKey) }
+    }
+  }
+
+  fileprivate func chain(for csr: Data, notAfter: Date) throws -> [Data] {
+    let req = try CertificateSigningRequest(derEncoded: Array(csr))
+    return [try ca.issueClient(publicKey: req.publicKey, notAfter: notAfter), ca.der]
+  }
+
+  private struct API: InvitationAPI {
+    let fake: FakeInvitations
+    let leaf: Data?
+    func redeem(csr: Data, invitationID: String, code: Data) async throws -> InviteRedemption {
+      try fake.note("redeem", leaf, csr: csr)
+      if let e = fake.redeemError { throw e }
+      let notAfter = Date().addingTimeInterval(30 * 86400)
+      return InviteRedemption(
+        chainDER: try fake.chain(for: csr, notAfter: notAfter), notAfter: notAfter, person: "anna",
+        deviceID: "0123456789abcdef0123456789abcdef")
+    }
+    func renew(csr: Data) async throws -> (chainDER: [Data], notAfter: Date) {
+      try fake.note("renew", leaf, csr: csr)
+      if let e = fake.renewError { throw e }
+      let notAfter = Date().addingTimeInterval(60 * 86400)
+      return (try fake.chain(for: csr, notAfter: notAfter), notAfter)
+    }
+    func probe() async throws {
+      try fake.note("probe", leaf, csr: nil)
+      if let e = fake.probeError { throw e }
+    }
+  }
+}
+
+func leafDER(_ identity: DeviceIdentity) -> Data? {
+  var cert: SecCertificate?
+  guard SecIdentityCopyCertificate(identity.identity, &cert) == errSecSuccess, let cert else { return nil }
+  return SecCertificateCopyData(cert) as Data
+}
+
+/// Ablage der Einladungs-Identität: je Cluster ein eigener Schlüssel im selben
+/// Schlüssel-Anbieter wie bei OIDC, beim Verlängern ein zweiter (ausstehender).
+@Suite struct InviteEnrollmentTests {
+  let ca: TestCA
+  let keys = FakeKeys()
+  let storage: LoggingStorage
+  let invitations: FakeInvitations
+  let provisional: ClusterConfig
+
+  init() throws {
+    ca = try TestCA(name: "test enrollment CA")
+    storage = LoggingStorage(keys: keys)
+    invitations = FakeInvitations(ca: ca)
+    provisional = ClusterConfig(
+      name: "Lab", addr: "kp.example.com:9090", enrollAddr: "kp.example.com:9443",
+      access: .invite(person: "anna", deviceID: ""), serverCADER: Data([1]))
+  }
+
+  private func enrollment() -> DeviceEnrollment {
+    let inv = invitations
+    return DeviceEnrollment(
+      keys: keys, store: storage, enroller: { _ in FakeEnroller(ca: ca, keys: keys) },
+      invitations: { _, identity in inv.api(identity) })
+  }
+
+  private func redeemed(_ e: DeviceEnrollment) async throws -> ClusterConfig {
+    let r = try await e.redeemInvitation(config: provisional, invitationID: "inv-1", code: Data(count: 32))
+    var cfg = provisional
+    cfg.access = .invite(person: r.person, deviceID: r.deviceID)
+    return cfg
+  }
+
+  private func publicKey(_ id: DeviceIdentity) throws -> Data? {
+    var key: SecKey?
+    #expect(SecIdentityCopyPrivateKey(id.identity, &key) == errSecSuccess)
+    return publicBytes(try #require(key))
+  }
+
+  @Test func redeemStoresIdentityOfTheCluster() async throws {
+    let e = enrollment()
+    let cfg = try await redeemed(e)
+    let tag = DeviceEnrollment.inviteKeyTag(provisional.id)
+    #expect(keys.all(tag).count == 1)
+    #expect(tag.hasPrefix("key."), "KeychainWipe löscht nur key.*")
+    #expect(invitations.callers.map(\.method) == ["redeem"])
+    #expect(invitations.callers.first?.leaf == nil, "Einlösen ohne Client-Zertifikat")
+    let id = try await e.identity(for: cfg)
+    #expect(try publicKey(id) == publicBytes(keys.all(tag)[0]))
+  }
+
+  @Test func redeemFailureLeavesNothing() async throws {
+    invitations.redeemError = InviteError.invalid
+    let e = enrollment()
+    await #expect(throws: InviteError.invalid) {
+      _ = try await e.redeemInvitation(config: provisional, invitationID: "inv-1", code: Data(count: 32))
+    }
+    #expect(keys.all(DeviceEnrollment.inviteKeyTag(provisional.id)).isEmpty)
+    #expect(await storage.items.isEmpty)
+  }
+
+  /// Verlängern: neuer Schlüssel (nie der aktuelle) unter dem ausstehenden Tag, Aufruf mit
+  /// dem aktuellen Zertifikat; der aktuelle Schlüssel und die aktuelle Kette bleiben.
+  @Test func renewGeneratesNewKey() async throws {
+    let e = enrollment()
+    let cfg = try await redeemed(e)
+    let current = try await e.identity(for: cfg)
+    let currentKey = try publicKey(current)
+
+    let notAfter = try await e.renewInvite(config: cfg)
+
+    let renew = try #require(invitations.callers.last)
+    #expect(renew.method == "renew")
+    #expect(renew.leaf == leafDER(current), "mit dem aktuellen Zertifikat")
+    let csrKey = try #require(invitations.csrKeys.last)
+    let pendingTag = DeviceEnrollment.invitePendingKeyTag(cfg.id)
+    #expect(keys.all(pendingTag).count == 1)
+    #expect(csrKey == (try Certificate.PrivateKey(keys.all(pendingTag)[0]).publicKey))
+    #expect(publicBytes(keys.all(pendingTag)[0]) != currentKey, "neuer Schlüssel")
+    #expect(try publicKey(try await e.identity(for: cfg)) == currentKey, "aktuell bleibt bis zum Wechsel")
+    let pending = try #require(try await e.pendingDevice(for: cfg))
+    #expect(try publicKey(pending.identity) == publicBytes(keys.all(pendingTag)[0]))
+    #expect(pending.notAfter == notAfter)
+  }
+
+  @Test func renewFailureKeepsCurrentAndDropsNewKey() async throws {
+    let e = enrollment()
+    let cfg = try await redeemed(e)
+    let before = try publicKey(try await e.identity(for: cfg))
+    invitations.renewError = InviteError.unavailable
+    await #expect(throws: InviteError.unavailable) { _ = try await e.renewInvite(config: cfg) }
+    #expect(keys.all(DeviceEnrollment.invitePendingKeyTag(cfg.id)).isEmpty)
+    #expect(try await e.pendingDevice(for: cfg) == nil)
+    #expect(try publicKey(try await e.identity(for: cfg)) == before)
+  }
+
+  @Test func promotePendingReplacesCurrent() async throws {
+    let e = enrollment()
+    let cfg = try await redeemed(e)
+    let old = try publicKey(try await e.identity(for: cfg))
+    _ = try await e.renewInvite(config: cfg)
+    let new = try publicKey(try #require(try await e.pendingDevice(for: cfg)).identity)
+
+    _ = try await e.promotePending(config: cfg)
+
+    #expect(try publicKey(try await e.identity(for: cfg)) == new)
+    #expect(new != old)
+    #expect(try await e.pendingDevice(for: cfg) == nil)
+    #expect(keys.all(DeviceEnrollment.invitePendingKeyTag(cfg.id)).isEmpty)
+    #expect(keys.all(DeviceEnrollment.inviteKeyTag(cfg.id)).map(publicBytes) == [new], "alter Schlüssel gelöscht")
+  }
+
+  @Test func removeInviteIdentityDeletesBothKeysAndChains() async throws {
+    let e = enrollment()
+    let cfg = try await redeemed(e)
+    _ = try await e.renewInvite(config: cfg)
+    try await e.removeIdentity(for: cfg, lastOfIssuer: false)
+    #expect(keys.all(DeviceEnrollment.inviteKeyTag(cfg.id)).isEmpty)
+    #expect(keys.all(DeviceEnrollment.invitePendingKeyTag(cfg.id)).isEmpty)
+    #expect(await storage.items.isEmpty)
+  }
+}

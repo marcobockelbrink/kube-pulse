@@ -37,9 +37,9 @@ struct DockerLabE2ETests {
     let enrollment = DeviceEnrollment(keys: keys, store: store)
 
     // Schlüssel des Issuers vor der Anmeldung (bindet Code und Tokens daran).
-    let signer = try await enrollment.signer(for: config.issuer)
+    let signer = try await enrollment.signer(for: config.oidc!.issuer)
     let oidc = OIDCClient(
-      issuer: config.issuer, clientID: config.clientID, session: trust.oidcSession(), dpop: signer)
+      issuer: config.oidc!.issuer, clientID: config.oidc!.clientID, session: trust.oidcSession(), dpop: signer)
     let tokens = try await formLogin(
       client: oidc, browser: trust.browserSession(), user: "alice", password: env.alicePassword)
     #expect(tokens.isBound, "Keycloak must issue a DPoP-bound token (token_type DPoP)")
@@ -62,10 +62,10 @@ struct DockerLabE2ETests {
 
     // Wie die App: TokenManager + PulseWatcher bis `.live`.
     let tokenManager = TokenManager(storage: store, signer: { _ in signer }, client: { _ in oidc })
-    try await tokenManager.store(tokens, issuer: config.issuer)
+    try await tokenManager.store(tokens, issuer: config.oidc!.issuer)
     let watcher = PulseWatcher(
       connect: { AgentConnection(config: config, device: try await enrollment.identity(for: config)) },
-      accessToken: { force in try await tokenManager.accessToken(issuer: config.issuer, forceRefresh: force) })
+      accessToken: { force in try await tokenManager.accessToken(issuer: config.oidc!.issuer, forceRefresh: force) })
     await watcher.start()
     let live = try await within(.seconds(60), "watcher .live") {
       for await state in await watcher.states() {
@@ -96,9 +96,9 @@ struct DockerLabE2ETests {
     let config = env.cluster()
     let enrollment = DeviceEnrollment(keys: EphemeralKeys(), store: MemoryStorage())
 
-    let signer = try await enrollment.signer(for: config.issuer)
+    let signer = try await enrollment.signer(for: config.oidc!.issuer)
     let oidc = OIDCClient(
-      issuer: config.issuer, clientID: config.clientID, session: trust.oidcSession(), dpop: signer)
+      issuer: config.oidc!.issuer, clientID: config.oidc!.clientID, session: trust.oidcSession(), dpop: signer)
     let tokens = try await formLogin(
       client: oidc, browser: trust.browserSession(), user: "bob", password: env.bobPassword)
     #expect(tokens.isBound)

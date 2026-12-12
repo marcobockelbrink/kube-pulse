@@ -68,7 +68,7 @@ struct AddClusterView: View {
         }
         .disabled(model.busy != nil || p.conflict != nil)
         .opacity(p.conflict != nil ? 0.4 : 1)
-        .accessibilityHint(Text(L10n.format("add.continueHint %@", p.config.issuer.host() ?? "")))
+        .accessibilityHint(Text(L10n.format("add.continueHint %@", p.issuerHost)))
       }
     }
     .padding(.horizontal, 20)
@@ -201,8 +201,8 @@ struct AddClusterView: View {
         field("add.fingerprint", p.fingerprint, mono: true)
         field("add.agentAddress", p.config.addr)
         field("add.enrollAddress", p.config.enrollAddr)
-        field("add.issuer", p.config.issuer.absoluteString)
-        field("add.clientID", p.config.clientID, last: true)
+        field("add.issuer", p.config.oidc?.issuer.absoluteString ?? "")
+        field("add.clientID", p.config.oidc?.clientID ?? "", last: true)
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 6)
