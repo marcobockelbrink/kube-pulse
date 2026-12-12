@@ -963,7 +963,17 @@ final class AppModel: ObservableObject {
 
   private func switchToPending(_ r: ClusterRecord) async -> PendingSwitch {
     let id = r.id, config = r.config
-    guard let pending = try? await enrollment.pendingDevice(for: config) else { return .none }
+    let pending: PendingDevice
+    do {
+      // Nur „sicher keins“ (nil) bzw. eine kaputte Kette ist endgültig; ein vorübergehender
+      // Keychain-/Secure-Enclave-Fehler lässt den Cluster „nicht verbunden“ (später erneut).
+      guard let p = try await enrollment.pendingDevice(for: config) else { return .none }
+      pending = p
+    } catch is DeviceIdentityError {
+      return .none
+    } catch {
+      return .kept
+    }
     lastPendingTry[id] = env.now()
     do {
       try await enrollment.probe(config: config, identity: pending.identity)
@@ -1014,6 +1024,7 @@ final class AppModel: ObservableObject {
       self.switching.remove(id)
       self.revokedWhileSwitching[id] = nil
       self.revokeChecks.remove(id)
+      defer { self.refusalChecks += 1 }
       switch result {
       case .switched: break
       case .none, .discarded: await self.finalRefused(id, final)
@@ -1023,6 +1034,13 @@ final class AppModel: ObservableObject {
       }
     }
   }
+
+  /// Abgeschlossene Prüfungen nach einer Ablehnung des aktuellen Zertifikats (für Tests).
+  private(set) var refusalChecks = 0
+  /// Eingeladene Cluster, deren Watcher in einem Endzustand steht (entzogen/abgelaufen). Der
+  /// Watcher meldet denselben Endzustand nicht zweimal; der nächste Start (Vordergrund, Ziehen)
+  /// nimmt deshalb einen frischen, damit das ausstehende Zertifikat erneut versucht wird.
+  private var watcherFinal: Set<UUID> = []
 
   /// „Zugang entzogen“ bzw. „abgelaufen“ steht fest (bis zum nächsten Start des Watchers).
   private func finalRefused(_ id: UUID, _ final: ClusterState) async {
@@ -1037,6 +1055,7 @@ final class AppModel: ObservableObject {
     if record(id)?.config.isInvite == true {
       switch s {
       case .accessRevoked, .deviceExpired:
+        watcherFinal.insert(id)
         currentCertRefused(id, final: s)
         return
       default: break
@@ -1374,6 +1393,12 @@ final class AppModel: ObservableObject {
   /// Verlauf. Der Beobachter abonniert in der Warteschlange vor `start()`: so
   /// sieht er nie den Stopp eines früheren Laufs (z. B. Hintergrund).
   private func startWatcher(_ record: ClusterRecord) {
+    // Eingeladener Cluster im Endzustand: frischer Watcher, damit die erneute Ablehnung wieder
+    // ankommt und das ausstehende Zertifikat versucht wird (je Start einmal, keine Schleife).
+    if record.config.isInvite, watcherFinal.remove(record.id) != nil, let old = watchers[record.id] {
+      Task { await old.stop() }
+      discardWatcher(record.id)
+    }
     guard watcher(for: record) != nil else { return }
     watcherStarts += 1
     let id = record.id
@@ -1416,6 +1441,7 @@ final class AppModel: ObservableObject {
 
   private func discardWatcher(_ id: UUID) {
     endTracking(id)
+    watcherFinal.remove(id)
     revokedFinal.remove(id)
     lastPendingTry[id] = nil
     trackerGen[id] = nil

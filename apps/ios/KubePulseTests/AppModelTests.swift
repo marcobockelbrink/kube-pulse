@@ -49,7 +49,15 @@ final class MemoryKeys: DeviceKeyProvider, @unchecked Sendable {
     return k
   }
   func key(tag: String) throws -> SecKey? { locked { store[tag]?.first } }
-  func keys(tag: String) throws -> [SecKey] { locked { store[tag] ?? [] } }
+  private var keysFailOnce: Set<String> = []
+  /// Das nächste `keys(tag:)` für diesen Tag scheitert vorübergehend (z. B. Gerät gesperrt).
+  func failNextKeys(tag: String) { locked { _ = keysFailOnce.insert(tag) } }
+  func keys(tag: String) throws -> [SecKey] {
+    try locked {
+      if keysFailOnce.remove(tag) != nil { throw SecureStorageError.locked }
+      return store[tag] ?? []
+    }
+  }
   /// Die nächsten `n` Löschungen gelingen, danach scheitern alle (bis `failDelete = false`).
   func failDeletes(after n: Int) { locked { deletesBeforeFailing = n; deleteFails = false } }
 
@@ -1819,6 +1827,8 @@ final class FakeInviteAgent: @unchecked Sendable {
   private var unauthLeaves: Set<Data> = []
   /// Neu ausgestellte Zertifikate sind zunächst „nicht sichtbar“ (andere Replika).
   var newCertsStartUnavailable = false
+  /// Läuft einmal, wenn ein Watch-Aufruf abgelehnt wird (danach gelöscht).
+  var onRefusedOnce: (@Sendable () -> Void)?
   /// Nächstes Einlösen liefert eine Kette für einen fremden Schlüssel (App lehnt sie ab).
   var mismatchedChainOnce = false
   private var open: [(leaf: Data, c: AsyncThrowingStream<Kubepulse_V1_Pulse, any Error>.Continuation)] = []
@@ -1949,6 +1959,8 @@ final class FakeInviteAgent: @unchecked Sendable {
       let (stream, c) = AsyncThrowingStream.makeStream(of: Kubepulse_V1_Pulse.self)
       agent.locked { agent.watchLeaves.append(leaf) }
       if let r = agent.rejection(leaf) {
+        let hook = agent.locked { () -> (@Sendable () -> Void)? in defer { agent.onRefusedOnce = nil }; return agent.onRefusedOnce }
+        hook?()
         c.finish(throwing: r)
         return stream
       }
@@ -2785,6 +2797,84 @@ extension AppModelTests {
     XCTAssertTrue(keys.has(DeviceEnrollment.inviteKeyTag(known)), "bekannter Cluster bleibt")
     XCTAssertNotNil(items[DeviceEnrollment.chainAccount(known)])
     XCTAssertNotNil(restarted.record(known))
+  }
+
+  // MARK: Ausstehendes Zertifikat nach einem Endzustand (Folgefehler aus Android)
+
+  /// Wie `renewRig`, plus ein ausstehendes Zertifikat, das jetzt gilt; das alte ist `revoked`.
+  /// Der nächste Watch-Aufruf mit dem alten scheitert, danach ist die Keychain einmal
+  /// vorübergehend nicht lesbar (ausstehender Schlüssel).
+  private func pendingAfterRevokedRig() async throws -> (FakeInviteAgent, AppModel, UUID, Data) {
+    let (clock, agent, model, id) = try await renewRig()
+    let oldLeaf = try await currentLeaf(model, id)
+    agent.newCertsStartUnavailable = true
+    clock.advance(11 * 86400)
+    let renewed = await pulseAndWait(model, agent)
+    XCTAssertTrue(renewed)
+    let newLeaf = try XCTUnwrap(agent.lastIssued)
+    XCTAssertTrue(keys.has(DeviceEnrollment.invitePendingKeyTag(id)))
+    agent.makeAvailable(newLeaf)
+    agent.revoke(oldLeaf)
+    let keys = keys!, tag = DeviceEnrollment.invitePendingKeyTag(id)
+    agent.onRefusedOnce = { keys.failNextKeys(tag: tag) }
+    let checks = model.refusalChecks
+    model.sceneEnteredBackground()
+    model.sceneBecameActive()
+    let checked = await until { model.refusalChecks > checks }
+    XCTAssertTrue(checked)
+    return (agent, model, id, newLeaf)
+  }
+
+  func testTransientKeystoreErrorOnPendingIsNotRevoked() async throws {
+    let (_, model, id, _) = try await pendingAfterRevokedRig()
+    guard case .noConnection = model.state(of: id) else { return XCTFail("\(model.state(of: id))") }
+    XCTAssertFalse(model.needsNewInvitation(id))
+    XCTAssertTrue(keys.has(DeviceEnrollment.invitePendingKeyTag(id)), "ausstehendes bleibt")
+  }
+
+  func testForegroundRetriesPendingAfterFinalState() async throws {
+    let (agent, model, id, newLeaf) = try await pendingAfterRevokedRig()
+    model.sceneEnteredBackground()
+    model.sceneBecameActive()
+    let switched = await until { agent.watches.last == newLeaf }
+    XCTAssertTrue(switched, "\(model.state(of: id))")
+    let live = await until { if case .live = model.state(of: id) { true } else { false } }
+    XCTAssertTrue(live)
+    let leaf = try await currentLeaf(model, id)
+    XCTAssertEqual(leaf, newLeaf, "befördert")
+  }
+
+  func testPullToRefreshRetriesPendingAfterFinalState() async throws {
+    let (agent, model, id, newLeaf) = try await pendingAfterRevokedRig()
+    await model.refresh([id])
+    let switched = await until { agent.watches.last == newLeaf }
+    XCTAssertTrue(switched, "\(model.state(of: id))")
+    let live = await until { if case .live = model.state(of: id) { true } else { false } }
+    XCTAssertTrue(live)
+    let leaf = try await currentLeaf(model, id)
+    XCTAssertEqual(leaf, newLeaf)
+  }
+
+  /// Ohne ausstehendes Zertifikat bleibt ein entzogener Cluster nach dem Vordergrund entzogen,
+  /// mit genau einem weiteren Verbindungsversuch (keine Schleife).
+  func testRevokedWithoutPendingStaysRevokedAfterForeground() async throws {
+    let agent = FakeInviteAgent()
+    let model = makeModel(invitations: agent)
+    let id = try await addInvited(model, ca: try serverCADER())
+    agent.revoke(try await currentLeaf(model, id))
+    model.sceneBecameActive()
+    let revoked = await until { if case .accessRevoked = model.state(of: id) { true } else { false } }
+    XCTAssertTrue(revoked)
+    let connects = agent.watches.count
+    let checks = model.refusalChecks
+    model.sceneEnteredBackground()
+    model.sceneBecameActive()
+    let again = await until {
+      if model.refusalChecks > checks, case .accessRevoked = model.state(of: id) { true } else { false }
+    }
+    XCTAssertTrue(again, "\(model.state(of: id))")
+    XCTAssertEqual(agent.watches.count, connects + 1, "genau ein weiterer Verbindungsversuch")
+    XCTAssertTrue(model.needsNewInvitation(id))
   }
 
   static let inviteKeys = [
