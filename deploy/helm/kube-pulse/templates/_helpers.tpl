@@ -35,8 +35,8 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
 {{- define "kube-pulse.issuersYAML" -}}
-{{- if not .Values.issuers -}}
-{{- fail "issuers: at least one trusted OIDC issuer is required" -}}
+{{- if and (not .Values.issuers) (not (.Values.invite).enabled) -}}
+{{- fail "issuers: at least one trusted OIDC issuer is required (or set invite.enabled)" -}}
 {{- end -}}
 {{- range .Values.issuers -}}
 {{- if and (hasKey . "dpop") (not (has .dpop (list "required" "optional"))) -}}
@@ -44,4 +44,11 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 {{- end -}}
 {{- dict "issuers" .Values.issuers | toYaml -}}
+{{- end -}}
+
+{{/* Invitations need the enrollment CA: fail early with a hint. */}}
+{{- define "kube-pulse.requireInvite" -}}
+{{- if and (.Values.invite).enabled (not .Values.enrollCA.secretName) -}}
+{{- fail "invite.enabled needs enrollCA.secretName (the enrollment CA signs the device certificates)" -}}
+{{- end -}}
 {{- end -}}
