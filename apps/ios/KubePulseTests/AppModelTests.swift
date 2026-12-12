@@ -584,6 +584,21 @@ final class AppModelTests: XCTestCase {
     XCTAssertNotNil(model.errorMessage)
   }
 
+  /// Ein v3-Link (Einladung) gehört noch nicht in den Anmeldeweg: abgelehnt wie ein ungültiger
+  /// Link, ohne Bestätigung, Speichern oder Anmeldung.
+  func testInvitationLinkIsRejectedAsInvalidWithoutLogin() throws {
+    let model = makeModel()
+    let link = "kubepulse://add?v=3&name=Prod%20Cluster&as=anna&addr=kp.example.com%3A9090&enroll=kp.example.com%3A9443"
+      + "&caf=oCgK9FLAL8Ic5OSFoEClVEUfHWnW2AhQ2Rc3sgNAR7U&inv=inv-7k2m9x.ERERERERERERERERERERERERERERERERERERERERERE"
+    XCTAssertNotNil(try? SetupLink.parse(link).invite, "Testlink muss ein gültiger v3-Link sein")
+    model.add(from: URL(string: link)!)
+    XCTAssertNil(model.pendingAdd)
+    XCTAssertEqual(model.errorMessage, L10n.string("error.invalidLink"))
+    XCTAssertTrue(model.clusters.isEmpty)
+    XCTAssertEqual(clusterStore.saves, 0)
+    XCTAssertTrue(login.calls.isEmpty)
+  }
+
   func testRemoveDeletesKeyChainAndTokensOnlyWithLastClusterOfIssuer() async throws {
     let model = makeModel()
     let a1 = try await addCluster(model, name: "Produktion", issuer: issuerA)

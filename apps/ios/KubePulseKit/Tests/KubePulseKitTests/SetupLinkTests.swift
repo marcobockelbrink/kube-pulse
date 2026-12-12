@@ -30,8 +30,24 @@ private func loadCases() throws -> Cases {
 @Suite struct SetupLinkTests {
   @Test func casesFileHasContent() throws {
     let c = try loadCases()
-    #expect(c.valid.count >= 10)
-    #expect(c.invalid.count >= 50)
+    #expect(c.valid.count == 19)
+    #expect(c.invalid.count == 96)
+  }
+
+  /// Der Einladungs-Code darf in keiner Zeichenkettenform auftauchen (Logs, Debug-Ausgaben).
+  @Test func inviteStringFormsDoNotContainTheCode() throws {
+    let c = try #require(try loadCases().valid.first(where: { $0.name == "v3 basic" }))
+    let parsed = try SetupLink.parse(c.link)
+    let inv = try #require(parsed.invite)
+    #expect(inv.code.count == 32)
+    let hex = inv.code.map { String(format: "%02x", $0) }.joined()
+    let b64 = inv.code.base64EncodedString()
+    let b64url = b64.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+    for s in ["\(inv)", String(describing: inv), String(reflecting: inv), "\(parsed)", String(describing: parsed.invite as Any)] {
+      #expect(!s.contains(hex) && !s.contains(b64) && !s.contains(b64url), "\(s)")
+      #expect(s.contains(inv.id), "\(s)")
+    }
   }
 
   @Test func validCasesAccepted() throws {

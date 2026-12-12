@@ -21,9 +21,19 @@ public struct ParsedSetupLink: Sendable {
   public let config: ClusterConfig
   public let caSHA256: Data
   /// Nur v3: die eingeladene Person (nur Anzeige), die Einladungs-ID und der 32-Byte-Code.
-  public let invite: (person: String, id: String, code: Data)?
+  public let invite: Invite?
 
-  public init(config: ClusterConfig, caSHA256: Data, invite: (person: String, id: String, code: Data)? = nil) {
+  /// Die Einladung aus einem v3-Link. `description` und `debugDescription` lassen den Code aus,
+  /// damit er nicht in Logs oder Debug-Ausgaben landet.
+  public struct Invite: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let person: String
+    public let id: String
+    public let code: Data
+    public var description: String { "Invite(person: \(person), id: \(id), code: <redacted>)" }
+    public var debugDescription: String { description }
+  }
+
+  public init(config: ClusterConfig, caSHA256: Data, invite: Invite? = nil) {
     self.config = config
     self.caSHA256 = caSHA256
     self.invite = invite
@@ -135,6 +145,8 @@ public enum SetupLink {
       throw fail("v", "unsupported version")
     }
     if f.isInvite { try validateInvite(f) } else { try validate(f, cert: cert) }
+    // Ein Fingerabdruck aus lauter Nullen ist kein Fingerabdruck (wie Go).
+    if cert == nil && f.caf.allSatisfy({ $0 == 0 }) { throw fail("caf", "missing CA fingerprint") }
     // Byteweise vergleichen: String == nutzt kanonische Äquivalenz (U+212A == "K").
     guard Array(build(f).utf8) == bytes else { throw fail("param", "link is not canonical") }
     // Nach validate() sollte das nie scheitern; falls Foundation den Aussteller dennoch
@@ -144,7 +156,7 @@ public enum SetupLink {
                                clientID: f.client, serverCADER: f.caDER)
     let caSHA256 = cert == nil ? f.caf : Data(SHA256.hash(data: f.caDER))
     return ParsedSetupLink(config: config, caSHA256: caSHA256,
-                           invite: f.isInvite ? (person: f.person, id: f.inviteID, code: f.inviteCode) : nil)
+                           invite: f.isInvite ? .init(person: f.person, id: f.inviteID, code: f.inviteCode) : nil)
   }
 
   // MARK: Canonical form
