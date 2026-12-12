@@ -54,14 +54,14 @@ func TestSARAgainstRealCluster(t *testing.T) {
 	})
 
 	a := NewSARAuthorizer(cs)
-	if err := a.Allowed(ctx, TokenIdentity{Issuer: "kc", Subject: "u-1", Groups: []string{"it-viewers"}}); err != nil {
+	if err := a.Allowed(ctx, TokenIdentity{Issuer: "kc", Subject: "u-1", Groups: []string{"it-viewers"}}.Principal()); err != nil {
 		t.Fatalf("member of kc:it-viewers must be allowed: %v", err)
 	}
-	if err := a.Allowed(ctx, TokenIdentity{Issuer: "kc", Subject: "u-2", Groups: []string{"other"}}); !errors.Is(err, ErrPermissionDenied) {
+	if err := a.Allowed(ctx, TokenIdentity{Issuer: "kc", Subject: "u-2", Groups: []string{"other"}}.Principal()); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("non-member must be denied, got %v", err)
 	}
 	// same group name from another issuer must not match (prefix separates IdPs)
-	if err := a.Allowed(ctx, TokenIdentity{Issuer: "zitadel", Subject: "u-1", Groups: []string{"it-viewers"}}); !errors.Is(err, ErrPermissionDenied) {
+	if err := a.Allowed(ctx, TokenIdentity{Issuer: "zitadel", Subject: "u-1", Groups: []string{"it-viewers"}}.Principal()); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("group of another issuer must be denied, got %v", err)
 	}
 }

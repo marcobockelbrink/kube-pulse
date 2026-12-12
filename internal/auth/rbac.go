@@ -10,11 +10,28 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// Authorizer decides whether an identity may read the pulse.
+// Principal is the user and groups asked about in RBAC: from an OIDC token
+// (TokenIdentity.Principal) or "invite:<person>" without groups.
+type Principal struct {
+	User   string
+	Groups []string
+}
+
+// Principal is the RBAC principal of an OIDC identity: user and groups
+// prefixed with the issuer name ("kc:u-1", "kc:viewers").
+func (t TokenIdentity) Principal() Principal {
+	groups := make([]string, 0, len(t.Groups))
+	for _, g := range t.Groups {
+		groups = append(groups, t.Issuer+":"+g)
+	}
+	return Principal{User: t.Issuer + ":" + t.Subject, Groups: groups}
+}
+
+// Authorizer decides whether a principal may read the pulse.
 type Authorizer interface {
 	// Allowed returns nil if access is granted, ErrPermissionDenied if RBAC
 	// denies it and ErrUnavailable if the Kubernetes API cannot be asked.
-	Allowed(ctx context.Context, id TokenIdentity) error
+	Allowed(ctx context.Context, p Principal) error
 }
 
 // RBAC attributes checked for every caller. kubepulse.io/pulses is a virtual
@@ -28,17 +45,15 @@ const (
 
 type sarAuthorizer struct{ cs kubernetes.Interface }
 
-// NewSARAuthorizer asks the cluster RBAC via SubjectAccessReview.
-// User and groups are prefixed with the issuer name ("kc:u-1").
+// NewSARAuthorizer asks the cluster RBAC via SubjectAccessReview for the
+// principal's user and groups.
 func NewSARAuthorizer(cs kubernetes.Interface) Authorizer { return &sarAuthorizer{cs: cs} }
 
-func (a *sarAuthorizer) Allowed(ctx context.Context, id TokenIdentity) error {
-	groups := make([]string, 0, len(id.Groups))
-	for _, g := range id.Groups {
-		groups = append(groups, id.Issuer+":"+g)
-	}
+func (a *sarAuthorizer) Allowed(ctx context.Context, p Principal) error {
+	// a copy, never nil: the SAR is the same as before Principal existed
+	groups := append(make([]string, 0, len(p.Groups)), p.Groups...)
 	sar := &authzv1.SubjectAccessReview{Spec: authzv1.SubjectAccessReviewSpec{
-		User:   id.Issuer + ":" + id.Subject,
+		User:   p.User,
 		Groups: groups,
 		ResourceAttributes: &authzv1.ResourceAttributes{
 			Group: rbacGroup, Resource: rbacResource, Verb: rbacVerb,

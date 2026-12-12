@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -279,5 +281,127 @@ func TestInviteStoreWithoutCRDWarns(t *testing.T) {
 	go a.warnInvitesUnreadable(ctx, invite.NewStore(ctx, dyn, "kube-pulse", time.Now))
 	if !waitFor(3*time.Second, func() bool { return strings.Contains(buf.String(), unreadableMsg) }) {
 		t.Fatal("no warning although invitations cannot be listed")
+	}
+}
+
+// inviteAgent is a running agent with --invites and one open invitation
+// "inv-1" for anna in the fake cluster.
+type inviteAgent struct {
+	sec        *testSecurity
+	dyn        *dynfake.FakeDynamicClient
+	grpcAddr   string
+	enrollAddr string
+	code       []byte
+}
+
+func startInviteAgent(t *testing.T) *inviteAgent {
+	t.Helper()
+	ia := &inviteAgent{code: make([]byte, 32), grpcAddr: freeAddr(t), enrollAddr: freeAddr(t)}
+	_, _ = rand.Read(ia.code)
+	sum := sha256.Sum256(ia.code)
+	now := time.Now()
+	ia.dyn = newDynamic(&unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "kubepulse.io/v1alpha1", "kind": "Invitation",
+		"metadata": map[string]any{"name": "inv-1", "namespace": "kube-pulse", "resourceVersion": "1",
+			"creationTimestamp": now.Add(-time.Minute).UTC().Format(time.RFC3339)},
+		"spec": map[string]any{"person": "anna", "codeHash": hex.EncodeToString(sum[:]),
+			"expiresAt": now.Add(14 * time.Minute).UTC().Format(time.RFC3339)},
+	}})
+	a, sec := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: ia.grpcAddr,
+		EnrollAddr: ia.enrollAddr, EnrollRatePerIP: 30, Invites: true, PodNamespace: "kube-pulse"})
+	ia.sec = sec
+	a.dyn = ia.dyn
+	a.cfg.EnrollCACert, a.cfg.EnrollCAKey = sec.pki.WriteIntermediate(t, t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return ia
+}
+
+// redeem redeems inv-1 and returns the device certificate (with key).
+func (ia *inviteAgent) redeem(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	csr, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+	econn, err := grpc.NewClient(ia.enrollAddr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: ia.sec.pki.ServerCAPool(), ServerName: "localhost", MinVersion: tls.VersionTLS13})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = econn.Close() }()
+	var resp *kubepulsev1.RedeemInvitationResponse
+	if !waitFor(5*time.Second, func() bool {
+		c, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		resp, err = kubepulsev1.NewEnrollServiceClient(econn).RedeemInvitation(c,
+			&kubepulsev1.RedeemInvitationRequest{CsrDer: csr, InvitationId: "inv-1", Code: ia.code})
+		return err == nil
+	}) {
+		t.Fatalf("redeem: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(resp.CertificateChainDer[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: resp.CertificateChainDer, PrivateKey: key, Leaf: leaf}
+}
+
+// pulseClient dials the pulse API with cert and no token.
+func (ia *inviteAgent) pulseClient(t *testing.T, cert tls.Certificate) kubepulsev1.PulseServiceClient {
+	t.Helper()
+	conn, err := grpc.NewClient(ia.grpcAddr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: ia.sec.pki.ServerCAPool(), ServerName: "localhost", Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return kubepulsev1.NewPulseServiceClient(conn)
+}
+
+// Verhalten (Ende zu Ende im Prozess): Ein Telefon, das eine Einladung
+// eingelöst hat, bekommt mit dem Einladungs-Zertifikat ohne Token den Puls.
+func TestAgentInvitedDeviceGetsPulseWithoutToken(t *testing.T) {
+	ia := startInviteAgent(t)
+	cl := ia.pulseClient(t, ia.redeem(t))
+	var err error
+	if !waitFor(5*time.Second, func() bool {
+		c, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, err = cl.GetPulse(c, &kubepulsev1.GetPulseRequest{})
+		return err == nil
+	}) {
+		t.Fatalf("invited device does not get the pulse: %v", err)
+	}
+}
+
+// Verhalten (Ende zu Ende im Prozess): Löscht jemand die Invitation im
+// Cluster, beendet der Agent den offenen Stream des Geräts sofort mit
+// PermissionDenied „revoked“ (Store → OnDelete → EndDevice), nicht erst bei
+// der Nachprüfung nach 5 Minuten.
+func TestAgentDeleteInvitationEndsStream(t *testing.T) {
+	ia := startInviteAgent(t)
+	cl := ia.pulseClient(t, ia.redeem(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stream kubepulsev1.PulseService_WatchPulseClient
+	var err error
+	if !waitFor(10*time.Second, func() bool {
+		if stream, err = cl.WatchPulse(ctx, &kubepulsev1.WatchPulseRequest{}); err != nil {
+			return false
+		}
+		_, err = stream.Recv()
+		return err == nil
+	}) {
+		t.Fatalf("invited device does not get a stream: %v", err)
+	}
+	if err := ia.dyn.Resource(invitationsGVR).Namespace("kube-pulse").Delete(context.Background(), "inv-1", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for err == nil {
+		_, err = stream.Recv()
+	}
+	if status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != "revoked" {
+		t.Fatalf("expected PermissionDenied 'revoked' after deleting the invitation, got %v", err)
 	}
 }

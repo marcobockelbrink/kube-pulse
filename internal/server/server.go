@@ -146,6 +146,9 @@ type Security struct {
 	MaxStream     time.Duration       // max stream lifetime (default 1 h)
 	MaxConnsPerIP int                 // concurrent connections per source IP (default 64)
 	MinAppLevel   int                 // lowest app protocol level served (default version.MinAppLevel)
+	// Streams tracks open streams of invited devices for EndDevice; nil =
+	// not tracked (they still end at the next recheck).
+	Streams *DeviceStreams
 }
 
 // Limits of the gRPC server (see design doc).
