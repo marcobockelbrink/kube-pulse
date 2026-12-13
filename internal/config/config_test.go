@@ -17,7 +17,7 @@ func withArgs(t *testing.T, args ...string) {
 	t.Cleanup(func() { os.Args = old })
 }
 
-var allEnv = []string{"KUBE_PULSE_LOG_LEVEL", "KUBE_PULSE_INTERVAL", "KUBECONFIG", "KUBE_PULSE_GRPC_ADDR",
+var allEnv = []string{"KUBE_PULSE_HIDE_IMAGES", "KUBE_PULSE_NODE_METRICS", "KUBE_PULSE_LOG_LEVEL", "KUBE_PULSE_INTERVAL", "KUBECONFIG", "KUBE_PULSE_GRPC_ADDR",
 	"KUBE_PULSE_LANG", "KUBE_PULSE_TLS_CERT", "KUBE_PULSE_TLS_KEY", "KUBE_PULSE_CLIENT_CA",
 	"KUBE_PULSE_OIDC_CONFIG", "KUBE_PULSE_MAX_CONNS_PER_IP", "KUBE_PULSE_ENROLL_ADDR", "KUBE_PULSE_ENROLL_CA_CERT",
 	"KUBE_PULSE_ENROLL_CA_KEY", "KUBE_PULSE_ENROLL_RATE_PER_IP", "KUBE_PULSE_OIDC_CA",
@@ -37,7 +37,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{LogLevel: "info", PulseInterval: 30 * time.Second, GRPCAddr: ":9090", Lang: "en",
+	want := Config{LogLevel: "info", PulseInterval: 30 * time.Second, GRPCAddr: ":9090", Lang: "en", NodeMetrics: true,
 		TLSCert: "/etc/kube-pulse/tls/tls.crt", TLSKey: "/etc/kube-pulse/tls/tls.key",
 		ClientCA: "/etc/kube-pulse/client-ca/ca.crt", OIDCConfig: "/etc/kube-pulse/oidc/issuers.yaml", MaxConnsPerIP: 64,
 		EnrollAddr: ":9443", EnrollRatePerIP: 30}
@@ -50,12 +50,13 @@ func TestLoadFlags(t *testing.T) {
 	clearEnv(t)
 	withArgs(t, "--log-level", "debug", "--pulse-interval", "5s", "--kubeconfig", "/k", "--grpc-addr", "127.0.0.1:1",
 		"--lang", "de", "--tls-cert", "/c", "--tls-key", "/k2", "--client-ca", "/ca", "--oidc-config", "/o", "--max-conns-per-ip", "3",
-		"--enroll-addr", ":1", "--enroll-ca-cert", "/ec", "--enroll-ca-key", "/ek", "--enroll-rate-per-ip", "5", "--oidc-ca", "/oca")
+		"--enroll-addr", ":1", "--enroll-ca-cert", "/ec", "--enroll-ca-key", "/ek", "--enroll-rate-per-ip", "5", "--oidc-ca", "/oca",
+		"--hide-images", "--node-metrics=false")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{LogLevel: "debug", PulseInterval: 5 * time.Second, Kubeconfig: "/k", GRPCAddr: "127.0.0.1:1", Lang: "de",
+	want := Config{LogLevel: "debug", PulseInterval: 5 * time.Second, Kubeconfig: "/k", GRPCAddr: "127.0.0.1:1", Lang: "de", HideImages: true,
 		TLSCert: "/c", TLSKey: "/k2", ClientCA: "/ca", OIDCConfig: "/o", MaxConnsPerIP: 3,
 		EnrollAddr: ":1", EnrollCACert: "/ec", EnrollCAKey: "/ek", EnrollRatePerIP: 5, OIDCCA: "/oca"}
 	if cfg != want {
@@ -79,7 +80,7 @@ func TestLoadEnvOverridesFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{LogLevel: "warn", PulseInterval: 7 * time.Second, Kubeconfig: "/env-k", GRPCAddr: ":1", Lang: "de",
+	want := Config{LogLevel: "warn", PulseInterval: 7 * time.Second, Kubeconfig: "/env-k", GRPCAddr: ":1", Lang: "de", NodeMetrics: true,
 		TLSCert: "/env-c", TLSKey: "/env-key", ClientCA: "/env-ca", OIDCConfig: "/env-o", MaxConnsPerIP: 9,
 		EnrollAddr: ":2", EnrollCACert: "/env-ec", EnrollCAKey: "/env-ek", EnrollRatePerIP: 7, OIDCCA: "/env-oca"}
 	if cfg != want {
@@ -228,4 +229,18 @@ func TestInvitesRequireEnrollCA(t *testing.T) {
 			t.Fatalf("got %+v err=%v", cfg, err)
 		}
 	})
+}
+
+func TestHideImagesFromEnv(t *testing.T) {
+	clearEnv(t)
+	withArgs(t)
+	t.Setenv("KUBE_PULSE_HIDE_IMAGES", "true")
+	cfg, err := Load()
+	if err != nil || !cfg.HideImages {
+		t.Errorf("HideImages = %v, err %v", cfg.HideImages, err)
+	}
+	t.Setenv("KUBE_PULSE_HIDE_IMAGES", "ja")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "KUBE_PULSE_HIDE_IMAGES") {
+		t.Errorf("want an error naming the variable, got %v", err)
+	}
 }

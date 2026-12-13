@@ -30,7 +30,8 @@ final class MemoryEventLogStore: EventLogStore, Sendable {
 
 private func event(
   _ id: String, at time: Date, from: Kubepulse_V1_Status, to: Kubepulse_V1_Status,
-  nodes: [String] = [], pods: [(String, String, Int32)] = [], crashing: Int32? = nil
+  nodes: [String] = [], pods: [(String, String, Int32)] = [], crashing: Int32? = nil,
+  stuck: [(String, String, String)] = [], stuckTotal: Int32? = nil
 ) -> Kubepulse_V1_PulseEvent {
   var e = Kubepulse_V1_PulseEvent()
   e.id = id
@@ -46,6 +47,14 @@ private func event(
     return c
   }
   e.podsCrashing = crashing ?? Int32(pods.count)
+  e.stuckPods = stuck.map {
+    var p = Kubepulse_V1_StuckPod()
+    p.namespace = $0.0
+    p.name = $0.1
+    p.reason = $0.2
+    return p
+  }
+  e.podsStuck = stuckTotal ?? Int32(stuck.count)
   return e
 }
 
@@ -135,12 +144,141 @@ private func event(
   }
 
   @Test func mergedReasonsAreCappedAndStable() {
-    let kept = (0..<30).map { "ns/a\($0) (1×)" }
-    let other = (0..<30).map { "ns/b\($0) (1×)" }
+    let kept = (0..<40).map { "ns/a\($0) (1×)" }
+    let other = (0..<40).map { "ns/b\($0) (1×)" }
     let once = EventLog.mergedReasons(kept, other)
     #expect(once.count == EventLog.maxMergedReasons + 1)
     #expect(once.last == "+20")
     #expect(EventLog.mergedReasons(once, other) == once)
+  }
+
+  /// Eine Meldung nennt bis zu 20 Nodes, 20 crashende und 20 hängende Pods: nichts davon fällt weg.
+  @Test func oneFullEventIsNeverCut() {
+    let full = (0..<20).map { "node-\($0)" } + (0..<20).map { "ns/c\($0) (1×)" }
+      + (0..<20).map { "ns/s\($0) [Unschedulable]" }
+    #expect(EventLog.mergedReasons(full, []) == full)
+  }
+
+  /// Erneutes Zusammenführen mit derselben Meldung ändert nichts mehr, auch an
+  /// der Obergrenze und mit Nodes (sonst schriebe jeder Abruf den Verlauf neu).
+  @Test func mergingTheSameReasonsAgainChangesNothing() {
+    let nodes = (0..<20).map { "node-\($0)" }
+    let crashing = (0..<20).map { "ns/c\($0) (1×)" }
+    let stuck = (0..<20).map { "ns/s\($0) [Unschedulable]" }
+    let keptLists: [[String]] = [
+      ["node-a"] + crashing + stuck.dropLast(),  // 40 Namen (alte Obergrenze)
+      nodes + crashing + stuck,  // genau an der Obergrenze
+      nodes + crashing + stuck + ["+5"],
+      nodes + crashing + stuck + (0..<30).map { "ns/x\($0) (2×)" } + ["node-z", "+3"],  // darüber
+    ]
+    let others: [[String]] = [
+      ["node-b"],
+      ["node-b", "ns/new (2×)", "ns/late [ErrImagePull]", "+7"],
+      ["node-z", "ns/x29 (9×)", "ns/c0 [ContainerCreating]"],
+      (0..<25).map { "node-n\($0)" } + (0..<25).map { "ns/n\($0) (1×)" } + (0..<25).map { "ns/m\($0) [X]" },
+    ]
+    for kept in keptLists {
+      for other in others {
+        let once = EventLog.mergedReasons(kept, other)
+        #expect(once.count <= EventLog.maxMergedReasons + 1)
+        var current = once
+        for _ in 0..<3 {
+          current = EventLog.mergedReasons(current, other)
+          #expect(current == once, "kept \(kept.count), other \(other.count)")
+        }
+      }
+    }
+  }
+
+  @Test func refetchingAReplicaAtTheCapDoesNotWriteAgain() async throws {
+    let store = MemoryEventLogStore()
+    let log = makeLog(store)
+    let t = clock.now.addingTimeInterval(-600)
+    let pods = (0..<20).map { ("ns", "c\($0)", Int32(1)) }
+    let stuck = (0..<19).map { ("ns", "s\($0)", "Unschedulable") }
+    // Die frühere Meldung bleibt (1 Node + 20 crashende + 19 hängende = 40 Namen);
+    // die andere Replika nennt zusätzlich node-b und kommt bei jedem Abruf wieder.
+    let kept = event("bbbb", at: t, from: .green, to: .red, nodes: ["node-a"], pods: pods, stuck: stuck)
+    let other = event("aaaa", at: t.addingTimeInterval(7), from: .green, to: .red, nodes: ["node-b"], pods: pods)
+    try await log.merge(agent: [other], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [kept], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [other], clusterID: a, recordingSince: nil)
+    let saves = store.saves.with { $0 }
+    let reasons = await log.entries(cluster: a).first?.reasons
+    for _ in 0..<3 { try await log.merge(agent: [other], clusterID: a, recordingSince: nil) }
+    #expect(store.saves.with { $0 } == saves)
+    #expect(await log.entries(cluster: a).first?.reasons == reasons)
+    #expect(reasons?.contains("node-b") == true)
+    #expect(reasons?.contains { $0.hasPrefix("+") } == false)
+  }
+
+  /// Ein Node, dessen Name wie `name [Grund]` aussieht, ist kein Pod: Pods enthalten immer `/`.
+  @Test func nodeNameWithBracketsIsNotAStuckPod() {
+    #expect(EventLog.mergedReasons(["a", "+3"], ["a [b]"]) == ["a", "a [b]", "+3"])
+    #expect(EventLog.mergedReasons(["a", "+3"], ["a (2×)"]) == ["a", "a (2×)", "+3"])
+    #expect(EventLog.stuckParts("a [b]") == nil)
+    #expect(EventLog.stuckParts("a [b/c]") == nil)
+    #expect(EventLog.reasonName("a [b]") == "a [b]")
+    #expect(EventLog.reasonName("a (2×)") == "a (2×)")
+  }
+
+  // MARK: Säubern
+
+  @Test func cleanCapsScalarsSoCombiningMarksCannotGrowTheText() {
+    let stacked = "a" + String(repeating: "\u{0301}", count: 100_000)
+    let out = EventLog.clean(stacked, max: 64)
+    #expect(out.unicodeScalars.count == 64)
+    #expect(out.utf8.count <= 4 * 64)
+  }
+
+  @Test func cleanDropsZeroWidthAndOtherFormatCharacters() {
+    #expect(EventLog.clean("pay\u{200B}me\u{200C}n\u{200D}t\u{2060}s\u{FEFF}\u{061C}\u{00AD}") == "payments")
+    // Tag-Zeichen (U+E00xx) sind unsichtbar und könnten Text verstecken.
+    #expect(EventLog.clean("web\u{E0061}\u{E0062}\u{E007F}") == "web")
+    #expect(EventLog.clean("a\u{E000}b\u{1B}c\u{202E}d") == "abcd")
+  }
+
+  @Test func cleanCollapsesUnicodeWhitespaceAndTrims() {
+    #expect(EventLog.clean("\u{00A0} kube\u{00A0}\u{2003} system \u{2003}") == "kube system")
+    #expect(EventLog.clean("a\u{3000}\u{2009}b") == "a b")
+    // Steuerzeichen (auch Zeilenumbruch und Tabulator) entfallen ersatzlos, wie bisher.
+    #expect(EventLog.clean("a\n\tb\u{2028}c") == "abc")
+    // Die Länge zählt nach dem Zusammenfassen; am Ende steht nie ein Leerzeichen.
+    #expect(EventLog.clean("ab   cd", max: 3) == "ab")
+    #expect(EventLog.clean("ab   cd", max: 4) == "ab c")
+  }
+
+  @Test func cleanCanLeaveNothing() {
+    #expect(EventLog.clean("\u{200B}\u{00A0}\u{E0041}\u{2003}") == "")
+    #expect(EventLog.cleanName("\u{200B}\u{00A0}\u{E0041}\u{2003}") == "–")
+    #expect(EventLog.cleanName(" web ") == "web")
+  }
+
+  /// Zählt, wie viele Skalare `clean` wirklich liest.
+  private final class Reads: @unchecked Sendable { var count = 0 }
+  private struct Endless: Sequence, IteratorProtocol {
+    let reads: Reads
+    let scalar: Unicode.Scalar
+    var remaining = 50_000_000
+    mutating func next() -> Unicode.Scalar? {
+      guard remaining > 0 else { return nil }
+      remaining -= 1
+      reads.count += 1
+      return scalar
+    }
+  }
+
+  @Test func cleanStopsReadingAtTheLimit() {
+    // Sichtbare Zeichen: nach 64 ist Schluss.
+    let visible = Reads()
+    #expect(EventLog.clean(scalars: Endless(reads: visible, scalar: "x"), max: 64).unicodeScalars.count == 64)
+    #expect(visible.count == 64)
+    // Nur Zeichen, die entfallen (Nullbreite, Leerraum): trotzdem nie die ganze Eingabe.
+    for dropped: Unicode.Scalar in ["\u{200B}", "\u{00A0}", "\u{1B}"] {
+      let reads = Reads()
+      #expect(EventLog.clean(scalars: Endless(reads: reads, scalar: dropped), max: 64) == "")
+      #expect(reads.count == 64 * EventLog.cleanScanFactor)
+    }
   }
 
   @Test func flapWithDifferentPodsStaysThreeEntries() async throws {
@@ -624,6 +762,68 @@ private func event(
     #expect(entry.from == .green)
     #expect(entry.to == .red)
     #expect(entry.reasons == ["node-1", "no[2Jde-2", "kube-system/dns (4×)", "+6"])
+  }
+
+  // MARK: Hängende Pods
+
+  @Test func stuckPodsBecomeReasonsWithOneSharedRemainder() async throws {
+    let log = makeLog()
+    let e = event(
+      "aaaa", at: clock.now, from: .green, to: .yellow,
+      pods: [("ns", "web", 4)], crashing: 3,
+      stuck: [("shop", "cart-0", "ImagePullBackOff"), ("mon", "loki-0", "Unschedulable")], stuckTotal: 5)
+    try await log.merge(agent: [e], clusterID: a, recordingSince: nil)
+    // Zwei ungenannte crashende und drei ungenannte hängende Pods: ein Zähler.
+    #expect(await log.entries(cluster: a).first?.reasons == [
+      "ns/web (4×)", "shop/cart-0 [ImagePullBackOff]", "mon/loki-0 [Unschedulable]", "+5",
+    ])
+  }
+
+  @Test func yellowFromAStuckPodAloneHasAReason() async throws {
+    let log = makeLog()
+    let e = event("aaaa", at: clock.now, from: .green, to: .yellow, stuck: [("mon", "loki-0", "Unschedulable")])
+    try await log.merge(agent: [e], clusterID: a, recordingSince: nil)
+    #expect(await log.entries(cluster: a).first?.reasons == ["mon/loki-0 [Unschedulable]"])
+  }
+
+  @Test func stuckReasonIsStrippedAndCannotBreakTheFormat() async throws {
+    let log = makeLog()
+    let long = String(repeating: "x", count: 300)
+    let e = event(
+      "aaaa", at: clock.now, from: .green, to: .yellow,
+      stuck: [("n\u{1B}s", "p [od]", "Err [Image]\u{202E}Pull\n"), ("ns", "q", long), ("ns", "r", "")])
+    try await log.merge(agent: [e], clusterID: a, recordingSince: nil)
+    let reasons = try #require(await log.entries(cluster: a).first?.reasons)
+    #expect(reasons == [
+      "ns/p [od] [Err ImagePull]", "ns/q [\(String(repeating: "x", count: EventLog.maxReasonLength))]", "ns/r []",
+    ])
+    #expect(reasons.map(EventLog.reasonName) == ["ns/p [od]", "ns/q", "ns/r"])
+    #expect(EventLog.stuckParts(reasons[0])?.reason == "Err ImagePull")
+    #expect(EventLog.stuckParts("ns/web (4×)") == nil)
+    #expect(EventLog.stuckParts("worker-4") == nil)
+  }
+
+  @Test func sameStuckPodFromTwoReplicasIsOneName() async throws {
+    let log = makeLog()
+    let t = clock.now.addingTimeInterval(-600)
+    // Replikas messen versetzt: dieselbe Ursache heißt mal ErrImagePull, mal ImagePullBackOff.
+    let replicaA = event(
+      "aaaa", at: t.addingTimeInterval(5), from: .green, to: .yellow,
+      stuck: [("shop", "cart-0", "ErrImagePull"), ("mon", "loki-0", "Unschedulable")], stuckTotal: 4)
+    let replicaB = event(
+      "bbbb", at: t, from: .green, to: .yellow, stuck: [("shop", "cart-0", "ImagePullBackOff")], stuckTotal: 4)
+    try await log.merge(agent: [replicaA], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [replicaB], clusterID: a, recordingSince: nil)
+    let entries = await log.entries(cluster: a)
+    #expect(entries.map(\.id) == ["bbbb"])
+    // Der frühere Eintrag bleibt mit seinem Grund; der neu genannte Pod zählt zu den drei ungenannten.
+    #expect(entries.first?.reasons == ["shop/cart-0 [ImagePullBackOff]", "mon/loki-0 [Unschedulable]", "+2"])
+  }
+
+  @Test func podCrashingForOneReplicaAndStuckForTheOtherIsOneName() {
+    #expect(EventLog.mergedReasons(["ns/web (3×)"], ["ns/web [ContainerCreating]"]) == ["ns/web (3×)"])
+    #expect(EventLog.mergedReasons(["ns/web [ContainerCreating]", "+1"], ["ns/web (3×)", "ns/api (1×)"])
+      == ["ns/web [ContainerCreating]", "ns/api (1×)"])
   }
 
   @Test func invalidAgentEventsAreSkipped() async throws {

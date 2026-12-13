@@ -61,8 +61,22 @@ push:
   secretName: ""
   relayURL: https://api.kube-puls.bockelbrink.net
 
+# CPU- und RAM-Verbrauch je Node für die Tachos in der App. Der Agent liest
+# dafür die Messwerte des Metrics-Servers (zusätzliches Leserecht: list auf
+# nodes in metrics.k8s.io). false = kein Recht, die App zeigt nur die
+# Reservierung. Ohne Metrics-Server im Cluster bleibt der Verbrauch ebenfalls leer.
+metrics:
+  enabled: true
+
 logLevel: info
 pulseInterval: 30s
+# Angaben zu Pods mit Problemen (stürzt ab / startet nicht). Grund, Exit-Code
+# und Container-Name gehen immer mit; Umgebungsvariablen, Befehle, Labels und
+# Logs nie.
+podDetails:
+  # Image-Namen verraten Software-Versionen und Registry-Adressen.
+  # false = der Agent schickt sie nicht an die Apps.
+  images: true
 lang: en
 # Gleichzeitige gRPC-Verbindungen je Quell-IP (IPv6 /64)
 maxConnsPerIP: 64

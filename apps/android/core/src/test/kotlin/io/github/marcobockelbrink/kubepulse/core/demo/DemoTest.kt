@@ -2,8 +2,15 @@ package io.github.marcobockelbrink.kubepulse.core.demo
 
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.Share
+import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.cpuShare
 import io.github.marcobockelbrink.kubepulse.core.light
+import io.github.marcobockelbrink.kubepulse.core.memoryShare
+import io.github.marcobockelbrink.kubepulse.core.podShare
 import io.github.marcobockelbrink.kubepulse.core.watch.virtualClock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -93,11 +100,109 @@ class DemoTest {
         }
         for (n in 0 until 20) assertEquals(now.minusSeconds(60L * (22 - n)), pods[n].since)
         assertEquals(now.minusSeconds(4), staging.receivedAt)
+        // Angaben zum Absturz: der erste Pod wurde wegen Speicher beendet, die übrigen mit Exit 1.
+        assertEquals(listOf("OOMKilled", 137, "api"), listOf(pods[0].reason, pods[0].exitCode, pods[0].container))
+        assertEquals("registry.example.org/payments/api:3.8.2", pods[0].image)
+        for (n in 1 until 20) {
+            assertEquals(listOf("Error", 1, "exporter"), listOf(pods[n].reason, pods[n].exitCode, pods[n].container))
+            assertEquals("registry.example.org/monitoring/metrics-exporter:1.9.0", pods[n].image)
+        }
+        // Hängende Pods, der am längsten hängende zuerst; die Zahl passt zur Liste.
+        assertEquals(
+            listOf(
+                StuckPod("monitoring", "loki-0", "Unschedulable", "", "", now.minusSeconds(60L * 25)),
+                StuckPod(
+                    "payments", "checkout-6c5d8f7b9-h4tzn", "ImagePullBackOff", "checkout",
+                    "registry.example.org/payments/checkout:2.4.1", now.minusSeconds(60L * 11),
+                ),
+            ),
+            staging.pulse.stuckPods,
+        )
+        assertEquals(2, staging.pulse.podsStuck)
+        // Ein Hinweis an einem Node, der bereit ist (ändert die Ampel nicht).
+        assertEquals(listOf(NodeNotice("worker-2", memoryPressure = true)), staging.pulse.nodeNotices)
+        assertEquals(1, staging.pulse.nodesNoticed)
+        for (p in listOf(prod.pulse, lab.pulse)) {
+            assertEquals(emptyList<StuckPod>(), p.stuckPods)
+            assertEquals(0, p.podsStuck)
+            assertEquals(emptyList<NodeNotice>(), p.nodeNotices)
+        }
 
         assertEquals(PulseStatus.GREEN, lab.pulse.status)
         assertEquals(4 to 4, lab.pulse.nodesReady to lab.pulse.nodesTotal)
         assertEquals(96, lab.pulse.podsRunning)
         assertEquals(now.minusSeconds(8), lab.receivedAt)
+    }
+
+    /** Nach „Staging → grün“ ist nichts mehr übrig: keine hängenden Pods, kein Hinweis. */
+    @Test
+    fun stagingGreenHasNoProblems() {
+        val p = DemoScenario.stagingGreen()
+        assertEquals(0 to 0, p.podsCrashing to p.podsStuck)
+        assertTrue(p.crashingPods.isEmpty() && p.stuckPods.isEmpty() && p.nodeNotices.isEmpty())
+    }
+
+    /** Die drei Tachos eines Pulses: CPU, RAM, Pods. */
+    private fun shares(p: PulseSnapshot): List<Share> = p.resources!!.let { listOf(it.cpuShare(), it.memoryShare(), it.podShare()) }
+
+    /**
+     * Auslastung in der Demo: jeder Cluster hat Zahlen für jeden Node, die Summe der Nodes ist der Cluster,
+     * und sie bleiben, wenn ein Cluster die Farbe wechselt.
+     */
+    @Test
+    fun everyDemoClusterHasResources() {
+        val (prod, staging, lab) = DemoScenario.initial(now).map { live(it).pulse }
+        for (p in listOf(prod, staging, lab, DemoScenario.productionGreen(), DemoScenario.stagingGreen(), DemoScenario.labGreen())) {
+            val r = p.resources
+            assertTrue("Auslastung fehlt", r != null)
+            r!!
+            val nodes = p.nodeResources
+            assertEquals(p.nodesTotal, nodes.size)
+            assertEquals(nodes.size, nodes.map { it.name }.toSet().size)
+            assertEquals(r.cpuCapacityMilli, nodes.sumOf { it.resources.cpuCapacityMilli })
+            assertEquals(r.cpuRequestedMilli, nodes.sumOf { it.resources.cpuRequestedMilli })
+            assertEquals(r.memoryCapacityBytes, nodes.sumOf { it.resources.memoryCapacityBytes })
+            assertEquals(r.memoryRequestedBytes, nodes.sumOf { it.resources.memoryRequestedBytes })
+            assertEquals(r.pods, nodes.sumOf { it.resources.pods })
+            assertEquals(r.podsCapacity, nodes.sumOf { it.resources.podsCapacity })
+            assertEquals(p.podsRunning, r.pods)
+            // Der am stärksten ausgelastete Node zuerst (höchster Anteil aus Verbrauch und Reservierung).
+            val loads = nodes.map { n -> listOf(n.resources.cpuShare(), n.resources.memoryShare()).maxOf { maxOf(it.percent!!, it.requestedPercent!!) } }
+            assertEquals(loads.sortedDescending(), loads)
+        }
+    }
+
+    /** Staging misst den Verbrauch; worker-2 (Hinweis „Speicher knapp“) steht vorn und ist beim Speicher über 90 %. */
+    @Test
+    fun stagingShowsUsageWithOneLoadedNode() {
+        val staging = DemoScenario.stagingYellow(now)
+        assertEquals(listOf(Share(47, true, 65), Share(72, true, 73), Share(64, true)), shares(staging))
+        val first = staging.nodeResources.first()
+        assertEquals("worker-2", first.name)
+        assertEquals(Share(65, true, 80), first.resources.cpuShare())
+        assertEquals(Share(91, true, 85), first.resources.memoryShare())
+        assertEquals(Light.RED, first.resources.memoryShare().light)
+        assertEquals(staging.resources to staging.nodeResources, DemoScenario.stagingGreen().let { it.resources to it.nodeResources })
+    }
+
+    /** Produktion: solange worker-4 nicht bereit ist, gibt es von ihm keine Messwerte; danach wieder von allen. */
+    @Test
+    fun productionMeasuresAllNodesButTheOneNotReady() {
+        val red = DemoScenario.productionRed(now)
+        val green = DemoScenario.productionGreen()
+        assertEquals(listOf(Share(43, true, 62), Share(52, true, 67), Share(74, true)), shares(red))
+        assertEquals(listOf(Share(49, true, 62), Share(60, true, 67), Share(74, true)), shares(green))
+        val unmeasured = red.nodeResources.filter { !it.resources.cpuShare().measured || !it.resources.memoryShare().measured }
+        assertEquals(listOf("worker-4"), unmeasured.map { it.name })
+        assertTrue(green.nodeResources.all { it.resources.cpuShare().measured && it.resources.memoryShare().measured })
+    }
+
+    /** docker-lab hat keinen Metrics-Server: die Tachos zeigen die Reservierung. */
+    @Test
+    fun labHasNoMetrics() {
+        val lab = DemoScenario.labGreen()
+        assertEquals(listOf(Share(50, false, 50), Share(48, false, 48), Share(22, true)), shares(lab))
+        assertTrue(lab.nodeResources.none { it.resources.cpuShare().measured || it.resources.memoryShare().measured })
     }
 
     // MARK: Treiber

@@ -2,6 +2,7 @@ package io.github.marcobockelbrink.kubepulse.ui
 
 import android.content.res.Resources
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,18 +30,25 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -48,22 +56,29 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
-import io.github.marcobockelbrink.kubepulse.core.CrashingPod
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
+import io.github.marcobockelbrink.kubepulse.core.ProblemGroup
+import io.github.marcobockelbrink.kubepulse.core.ProblemPod
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /**
  * Detail eines Clusters (iOS `ClusterDetailView`): Farbe und Zahlen, Erklärung ohne Daten (inkl. App- bzw.
- * Agent-Update), nicht bereite Nodes, crashende Pods, letzter Puls, angemeldet als, Gerät gültig bis.
- * In der Demo gibt es nichts zu erneuern oder zu entfernen.
+ * Agent-Update), Auslastung als Tachos ([LoadGauges]), nicht bereite Nodes und Hinweise an Nodes,
+ * abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), letzter Puls, angemeldet
+ * als, Gerät gültig bis.
+ * In der Demo gibt es nichts zu erneuern oder zu entfernen. [timeStyle] legt fest, wie Uhrzeiten geschrieben
+ * werden; ohne Angabe gilt, was das Gerät sagt ([rememberTimeStyle]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,8 +95,10 @@ fun ClusterDetail(
     /** Eingeladener Cluster mit entzogenem oder abgelaufenem Zugang: nur eine neue Einladung hilft. */
     needsNewInvitation: Boolean = false,
     onScanNewInvitation: () -> Unit = {},
+    timeStyle: TimeStyle? = null,
 ) {
     val res = LocalResources.current
+    val time = timeStyle ?: rememberTimeStyle()
     val s = row.summary(now)
     var confirmRemove by remember { mutableStateOf(false) }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
@@ -119,8 +136,10 @@ fun ClusterDetail(
                 PrimaryButton(stringResource(R.string.update_open_store), { openPlayStore(context) })
             }
             if (s.pulse != null) {
+                LoadGauges(res, s.pulse, s.isStale)
                 Nodes(res, s, now)
-                Pods(res, s, now)
+                Pods(res, s, localDate(now, time.zone), time)
+                NodeLoad(res, s.pulse, s.isStale)
             }
             Info(res, row, s, now)
             if (!isDemo) {
@@ -144,6 +163,24 @@ fun ClusterDetail(
             onRemove()
         }, onDismiss = { confirmRemove = false })
     }
+}
+
+/**
+ * Wie das Gerät Uhrzeiten schreibt. Die Seite wird jede Sekunde neu gezeichnet; gelesen wird die Einstellung
+ * nur, wenn sich etwas ändern kann: neue Konfiguration (Sprache), Rückkehr in die App (12-/24-Stunden-Format
+ * wird in den Systemeinstellungen umgestellt) oder eine andere Zeitzone.
+ */
+@Composable
+private fun rememberTimeStyle(): TimeStyle {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumes++
+        onPauseOrDispose {}
+    }
+    val zone = ZoneId.systemDefault()
+    return remember(context, configuration, resumes, zone) { TimeStyle.of(context, zone) }
 }
 
 /** Bestätigung vor dem Entfernen (Detail und Cluster-Einstellungen). */
@@ -190,7 +227,10 @@ private fun Header(res: Resources, row: ClusterRow, s: ClusterSummary) {
             Row(Modifier.alpha(if (s.isStale) 0.55f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tile("${p.nodesReady}/${p.nodesTotal}", stringResource(R.string.detail_nodes_ready), style)
                 Tile("${p.podsRunning}", stringResource(R.string.detail_pods_running), style)
-                Tile("${p.podsCrashing}", stringResource(R.string.detail_pods_crashing), style, if (p.podsCrashing > 0) style.headerSecondary else null)
+                // Mit hängenden Pods zählt die dritte Kachel alle Pods mit Problemen; sonst wie bisher die crashenden.
+                val problems = p.problemCount
+                val label = if (p.stuckCount > 0) R.string.detail_pods_problems else R.string.detail_pods_crashing
+                Tile("$problems", stringResource(label), style, if (problems > 0) style.headerSecondary else null)
             }
         }
     }
@@ -227,6 +267,17 @@ private fun Nodes(res: Resources, s: ClusterSummary, now: Instant) {
                 if (s.hiddenNotReadyNodes > 0) MoreRow(res.getString(R.string.detail_more_nodes, s.hiddenNotReadyNodes))
             }
         }
+        // Hinweise (Druck, gesperrt) ändern die Ampel nicht und stehen deshalb für sich.
+        val notices = s.pulse?.nodeNotices.orEmpty()
+        if (notices.isNotEmpty() || s.hiddenNodeNotices > 0) {
+            Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+                notices.forEachIndexed { i, n ->
+                    NoticeRow(res, n)
+                    if (i < notices.size - 1 || s.hiddenNodeNotices > 0) HorizontalDivider(color = Kp.colors.separator)
+                }
+                if (s.hiddenNodeNotices > 0) MoreRow(res.getString(R.string.detail_more_nodes, s.hiddenNodeNotices))
+            }
+        }
     }
 }
 
@@ -240,7 +291,7 @@ private fun NodeRow(res: Resources, n: NotReadyNode, now: Instant) {
     ) {
         Dot(red)
         Column(Modifier.weight(1f)) {
-            Text(n.name, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(shownName(n.name), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (n.reason.isNotEmpty()) Text(n.reason, style = MaterialTheme.typography.labelSmall, color = Kp.colors.secondary, maxLines = 1)
         }
         val since = n.since
@@ -252,30 +303,140 @@ private fun NodeRow(res: Resources, n: NotReadyNode, now: Instant) {
     }
 }
 
+/** Node mit Hinweis: Name, darunter „Speicher knapp, gesperrt“. */
 @Composable
-private fun Pods(res: Resources, s: ClusterSummary, now: Instant) {
+private fun NoticeRow(res: Resources, n: NodeNotice) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Dot(lightStyle(Light.YELLOW).dot)
+        Column(Modifier.weight(1f)) {
+            Text(shownName(n.name), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val texts = noticeTexts(res, n)
+            if (texts.isNotEmpty()) Text(texts.joinToString(NOTICE_SEPARATOR), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+        }
+    }
+}
+
+/**
+ * Abstürzende und hängende Pods je Namespace. Ohne hängende Pods (ältere Agenten) heißt der Abschnitt
+ * weiter „Crashende Pods“.
+ */
+@Composable
+private fun Pods(res: Resources, s: ClusterSummary, today: LocalDate?, time: TimeStyle) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionTitle(stringResource(R.string.detail_crashing_pods))
-        val pods = s.pulse?.crashingPods.orEmpty()
-        if (pods.isEmpty() && s.hiddenCrashingPods == 0) {
+        SectionTitle(stringResource(if (s.hasStuckPods) R.string.detail_problem_pods else R.string.detail_crashing_pods))
+        // Derselbe Puls ergibt dieselben Gruppen: nicht jede Sekunde neu sortieren.
+        val pulse = s.pulse
+        val groups = remember(pulse) { pulse?.problemGroups().orEmpty() }
+        if (groups.isEmpty() && s.hiddenProblemPods == 0) {
             OkRow(stringResource(R.string.detail_no_crashing_pods))
         } else {
-            pods.forEach { PodCard(res, it, now) }
-            if (s.hiddenCrashingPods > 0) {
+            groups.forEach { g -> key(g.namespace) { NamespaceCard(res, g, today, time) } }
+            if (s.hiddenProblemPods > 0) {
                 Box(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
-                    MoreRow(res.getString(R.string.detail_more_crashing, s.hiddenCrashingPods))
+                    MoreRow(res.getString(R.string.detail_more_crashing, s.hiddenProblemPods))
                 }
             }
         }
     }
 }
 
+/** Ein Namespace: Kopf mit Name und Anzahl, darunter je Pod eine Zeile. */
 @Composable
-private fun PodCard(res: Resources, pod: CrashingPod, now: Instant) {
-    KpCard(Modifier.semantics(mergeDescendants = true) {}) {
+private fun NamespaceCard(res: Resources, group: ProblemGroup, today: LocalDate?, time: TimeStyle) {
+    Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+        val namespace = shownName(group.namespace)
+        val spoken = res.getQuantityString(R.plurals.detail_namespace_problems, group.pods.size, namespace, group.pods.size)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)
+                .clearAndSetSemantics {
+                    heading()
+                    contentDescription = spoken
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(namespace, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${group.pods.size}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Kp.colors.secondary)
+        }
+        group.pods.forEach { pod ->
+            HorizontalDivider(color = Kp.colors.separator)
+            key(pod is ProblemPod.Stuck, pod.name) { ProblemRow(res, pod, today, time) }
+        }
+    }
+}
+
+/** Texte einer Pod-Zeile: Art, zweite Zeile, und was erst nach dem Antippen erscheint. */
+internal class ProblemTexts(val kind: String, val line: String, val more: List<String>)
+
+private const val SEPARATOR = " · "
+
+internal fun problemTexts(res: Resources, pod: ProblemPod, now: Instant, time: TimeStyle): ProblemTexts =
+    problemTexts(res, pod, localDate(now, time.zone), time)
+
+/** Die Texte hängen von der Uhrzeit nur über den heutigen Kalendertag [today] ab („seit 12:31“ oder mit Datum). */
+internal fun problemTexts(res: Resources, pod: ProblemPod, today: LocalDate?, time: TimeStyle): ProblemTexts {
+    fun since(at: Instant?) = at?.let { sinceText(res, it, today, time) }
+    fun container(name: String) = name.takeIf { it.isNotEmpty() }?.let { res.getString(R.string.detail_container, it) }
+    fun image(name: String) = name.takeIf { it.isNotEmpty() }?.let { res.getString(R.string.detail_image, it) }
+    fun lines(vararg parts: List<String?>) = parts.map { it.filterNotNull().joinToString(SEPARATOR) }.filter { it.isNotEmpty() }
+    return when (pod) {
+        is ProblemPod.Crashing -> pod.pod.let { p ->
+            ProblemTexts(
+                kind = res.getString(R.string.detail_pod_crashing),
+                line = listOfNotNull(
+                    p.reason.takeIf { it.isNotEmpty() },
+                    p.exitCode?.let { res.getString(R.string.detail_exit_code, it) },
+                    res.getQuantityString(R.plurals.detail_restarts, p.restarts, p.restarts),
+                ).joinToString(SEPARATOR),
+                more = lines(listOf(container(p.container), since(p.since)), listOf(image(p.image))),
+            )
+        }
+        is ProblemPod.Stuck -> pod.pod.let { p ->
+            ProblemTexts(
+                kind = res.getString(R.string.detail_pod_stuck),
+                line = listOfNotNull(stuckReason(res, p.reason).takeIf { it.isNotEmpty() }, since(p.since)).joinToString(SEPARATOR),
+                more = lines(listOf(container(p.container)), listOf(image(p.image))),
+            )
+        }
+    }
+}
+
+/**
+ * Ein Pod mit Problem: Name und Art („stürzt ab“ / „hängt“), darunter Grund und Zahlen. Antippen zeigt
+ * Container und Image; ohne solche Angaben ist die Zeile nicht antippbar. Aufgeklappt bleibt sie auch nach
+ * dem Drehen des Geräts.
+ */
+@Composable
+private fun ProblemRow(res: Resources, pod: ProblemPod, today: LocalDate?, time: TimeStyle) {
+    // Die Seite wird jede Sekunde neu gezeichnet; formatiert wird nur, wenn sich Pod, Tag, Sprache oder Zeitformat ändern.
+    val texts = remember(res, pod, today, time) { problemTexts(res, pod, today, time) }
+    // Der Platz der Zeile ist durch key(Namespace) und key(Art, Name) bestimmt; daran hängt auch der gesicherte Zustand.
+    var expanded by rememberSaveable(pod.namespace, pod.name, pod is ProblemPod.Stuck) { mutableStateOf(false) }
+    val toggle = if (texts.more.isEmpty()) {
+        Modifier
+    } else {
+        Modifier.clickable(
+            role = Role.Button,
+            onClickLabel = stringResource(if (expanded) R.string.detail_hide_details else R.string.detail_show_details),
+        ) { expanded = !expanded }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(toggle)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                pod.name,
+                shownName(pod.name),
                 Modifier.weight(1f),
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
@@ -283,22 +444,12 @@ private fun PodCard(res: Resources, pod: CrashingPod, now: Instant) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val restarts = res.getQuantityString(R.plurals.detail_restarts, pod.restarts, pod.restarts)
-            Text(
-                "${pod.restarts}×",
-                Modifier
-                    .semantics { contentDescription = restarts }
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Kp.colors.warningBackground)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = Kp.colors.warningText,
-            )
+            Text(texts.kind, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = Kp.colors.warningText)
         }
-        Spacer(Modifier.size(6.dp))
-        val parts = mutableListOf(pod.namespace, res.getString(R.string.detail_pod_crashing))
-        pod.since?.let { parts += res.getString(R.string.detail_since, duration(res, it, now)) }
-        Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1)
+        if (texts.line.isNotEmpty()) Text(texts.line, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+        if (expanded) {
+            texts.more.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary) }
+        }
     }
 }
 

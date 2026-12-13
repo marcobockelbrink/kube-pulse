@@ -13,9 +13,49 @@ English version below: [English](#english).
 - **Übersicht:** ein großer Kreis mit dem schlimmsten Zustand über alle Cluster,
   darunter je Cluster eine Zeile (Farbe, Kurztext, Alter des letzten Pulses),
   schlimmste zuerst. Tippen öffnet das Detail.
-- **Detail:** Zahlen (Nodes bereit, Pods), Liste der nicht bereiten Nodes und
-  crashenden Pods (je höchstens 20, dazu die volle Anzahl), letzter Puls,
-  angemeldet als, Gerät gültig bis.
+- **Detail:** Zahlen (Nodes bereit, Pods), Liste der nicht bereiten Nodes,
+  Hinweise zu Nodes (Speicher knapp, Platte knapp, Prozesse knapp, gesperrt –
+  ändern die Farbe nie) und die Pods mit Problemen nach Namespace (meiste
+  Probleme zuerst; je Art höchstens 20, der Rest als „+N weitere“), letzter
+  Puls, angemeldet als, Gerät gültig bis. Je Pod: Name, „stürzt ab“ oder
+  „hängt“, darunter Grund, Exit-Code und Neustarts (z. B. „OOMKilled · Exit 137
+  · 4 Neustarts“) bzw. warum er nicht startet und seit wann (z. B. „Image nicht
+  ladbar · seit 12:24“). Antippen zeigt, was der Agent darüber hinaus sendet:
+  Container, „seit …“ und Image (der Betreiber kann Images ausblenden).
+  Agenten ohne diese Felder: nur Neustarts und Zeit, keine hängenden Pods,
+  keine Hinweise.
+- **Dem Agenten wird nicht blind getraut.** Alles, was er sendet, wird vor der
+  Anzeige gesäubert (`EventLog.clean`): Steuerzeichen (auch Zeilenumbruch und
+  Tabulator), Formatzeichen (Bidi-Overrides, Zeichen ohne Breite, weiches
+  Trennzeichen, Tag-Zeichen), privat genutzte und nicht vergebene Zeichen
+  entfallen; Leerraum (auch geschütztes Leerzeichen, Geviert) wird je Folge zu
+  einem Leerzeichen und entfällt am Rand. Namen und Images sind auf 253, Gründe
+  auf 64 Unicode-Zeichen (Skalare, nicht Grapheme) begrenzt; gelesen wird
+  höchstens das Vierfache davon. Bleibt von einem Namespace, Pod- oder
+  Node-Namen nichts übrig, steht „–“ da. Zahlen: Es gilt der größere Wert aus
+  Zähler und Länge der Liste, nie negativ, höchstens 1 000 000 je Zähler (auch
+  in der Summe der Übersicht). Gelb ohne bekannten Grund zeigt nur die Farbe,
+  nie „0 Pods crashen“. Ein Node-Hinweis ohne eine der vier bekannten Angaben
+  (künftige Art) wird weder gezeigt noch mitgezählt. Das alles wird einmal je
+  Puls berechnet (`PulseDetails` in `AppModel.swift`), nicht bei jedem
+  Zeichnen.
+- **Auslastung** (im Detail, direkt unter den Zahlen): drei Tachos für CPU, RAM
+  und Pods. CPU und RAM zeigen den Verbrauch in Prozent der Kapazität
+  („genutzt“), darunter „reserviert N %“ (was der Scheduler vergeben hat).
+  Meldet der Cluster keinen Verbrauch (kein Metrics-Server oder im Agenten
+  abgeschaltet), zeigt der Tacho die Reservierung („reserviert“, „keine
+  Messwerte“). Pods: belegte Pod-Plätze („belegt“, „212 / 550“). Ohne Kapazität
+  „–“ und „keine Angabe“. Bei großer Schrift bricht die Zeile unter dem Tacho
+  um; bei den Bedienungshilfen-Größen stehen die drei Tachos untereinander, der
+  Text rechts daneben. Unter den Pods mit Problemen folgt **Auslastung je
+  Node**: je Node ein Balken für CPU und RAM, die am stärksten ausgelasteten
+  zuerst, höchstens 20 („Die 20 am stärksten ausgelasteten von 37 Nodes“).
+  Farbe nur nach der gezeigten Zahl: unter 80 % grün, ab 80 % gelb, ab 90 % rot,
+  ohne Zahl grau; die Zahl steht immer dabei. Die Auslastung ändert die Ampel
+  nie. Absolute Werte („3,4 von 8 Kernen“, „12,4 von 32 GiB“) nennt nur
+  VoiceOver. Veraltete Daten sind gedimmt. Agenten ohne diese Felder: beide
+  Abschnitte fehlen. Rechnen und Prüfen der Zahlen: `KubePulseKit/Load.swift`,
+  Texte: `Support/ResourceText.swift`, Ansicht: `Views/ResourceViews.swift`.
 - **Einstellungen** (Zahnrad): Sicherheit (App-Sperre); Cluster mit Unterseite
   (Name, Anmeldedienst, Agent-Version, Entfernen); Über (nur lesend,
   Datenschutz, Impressum, Quellcode auf GitHub – Links auf Deutsch oder
@@ -31,7 +71,7 @@ Die Farbe rechnet der **Agent** (eine Regel für App und CLI):
 | Farbe | Bedingung |
 |---|---|
 | **Rot** | mindestens ein Node nicht bereit (`nodes_ready < nodes_total`) oder der Cluster hat keine Nodes |
-| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff` oder ist aktuell mit Exit-Code ungleich 0 beendet und wurde mindestens einmal neu gestartet; nur Pods in Running/Pending mit `restartPolicy` ungleich `Never`) |
+| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff` oder ist aktuell mit Exit-Code ungleich 0 beendet und wurde mindestens einmal neu gestartet; nur Pods in Running/Pending mit `restartPolicy` ungleich `Never`) – oder wenn ein Pod seit fünf Minuten nicht startet (passt auf keinen Node, oder ein Container wartet mit `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` oder – nur solange der Pod noch nie lief – `ContainerCreating`; Pods in Löschung, fertige Pods und Pods mit Scheduling Gates zählen nicht) |
 | **Grün** | sonst |
 
 Alte beendete Pods (Failed/Succeeded) zählen nicht.
@@ -313,7 +353,9 @@ aktivieren; Intervalle auch in Instruments
 Der Verlauf zeigt, wann welcher Cluster die Farbe gewechselt hat und was sonst
 passiert ist:
 
-- **Farbwechsel des Agenten** mit den Gründen (nicht bereite Nodes, crashende Pods).
+- **Farbwechsel des Agenten** mit den Gründen (nicht bereite Nodes, crashende Pods
+  als `namespace/pod (N×)`, hängende Pods als `namespace/pod (Grund)`, z. B.
+  „shop/cart-0 (Image nicht ladbar)“).
 - **App-Ereignisse:** Cluster hinzugefügt/entfernt, Gerät registriert/erneuert,
   Anmeldung nötig, keine Berechtigung, Verbindung verloren/wiederhergestellt
   (Wechsel des Zustands, nicht jeder Wiederholungsversuch).
@@ -330,8 +372,12 @@ So entsteht er:
   gestartet), vermerkt die App „Lücke im Agent-Verlauf (Agent neu gestartet)“;
   Wechsel dazwischen fehlen, „Agent-Verlauf seit“ rückt auf den Neustart vor.
 - Die **App** führt die Antworten mehrerer Replikas inhaltlich zusammen
-  (gleicher Cluster, gleiche Farben und Gründe, höchstens 120 s Abstand). Über
-  Farbwechsel hinweg wird nicht zusammengelegt.
+  (gleicher Cluster, gleiche Farben, höchstens 120 s Abstand). Der frühere
+  Eintrag bleibt und nennt zusätzlich, was nur die andere Replika sah:
+  höchstens 60 Namen (so viele nennt eine Meldung: 20 Nodes, 20 crashende, 20
+  hängende Pods), weitere Pods als „+N“. Dieselbe Antwort noch einmal ändert
+  nichts mehr (es wird nicht erneut gespeichert). Als Pod gilt nur, was ein `/`
+  enthält (`namespace/pod`). Über Farbwechsel hinweg wird nicht zusammengelegt.
 - Gespeichert wird nur auf diesem iPhone: je Cluster höchstens 200 Agent-Wechsel
   und 100 App-Ereignisse, 7 Tage, vom Backup ausgenommen. Beim Entfernen eines
   Clusters wird sein Verlauf gelöscht bis auf den Eintrag „Cluster entfernt“
@@ -449,8 +495,47 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
 - **Overview:** a large circle with the worst state across all clusters, below
   it one row per cluster (colour, short text, age of the last pulse), worst
   first. Tap for details.
-- **Detail:** numbers (nodes ready, pods), the not-ready nodes and crashing pods
-  (at most 20 each, plus the full count), last pulse, signed in as, device valid until.
+- **Detail:** numbers (nodes ready, pods), the not-ready nodes, node notices
+  (memory pressure, disk pressure, PID pressure, cordoned – they never change
+  the colour) and the pods with problems grouped by namespace (most problems
+  first; at most 20 per kind, the rest as "+N more"), last pulse, signed in as,
+  device valid until. Per pod: name, "crashing" or "stuck", below it reason,
+  exit code and restarts (e.g. "OOMKilled · Exit 137 · 4 restarts") or why it
+  does not start and since when (e.g. "image cannot be pulled · since 12:24").
+  Tapping a row shows what else the agent sends: container, "since …" and
+  image (the operator can hide images). Agents without these fields: restarts
+  and time only, no stuck pods, no notices.
+- **The agent is not trusted blindly.** Everything it sends is cleaned before
+  it is shown (`EventLog.clean`): control characters (line breaks and tabs
+  included), format characters (bidi overrides, zero-width characters, soft
+  hyphen, tag characters), private-use and unassigned characters are dropped;
+  whitespace (also no-break space, em space) collapses to one space per run and
+  is trimmed. Names and images are limited to 253, reasons to 64 Unicode
+  scalars (not graphemes); at most four times that is read. If nothing is left
+  of a namespace, pod or node name, "–" is shown. Numbers: the larger of the
+  counter and the length of the list counts, never negative, at most 1,000,000
+  per counter (also in the overview's sum). Yellow without a known reason shows
+  only the colour, never "0 pods crashing". A node notice with none of the four
+  known flags (a future kind) is neither shown nor counted. All of this is
+  derived once per pulse (`PulseDetails` in `AppModel.swift`), not on every
+  redraw.
+- **Resource usage** (in the detail, directly below the numbers): three gauges
+  for CPU, RAM and pods. CPU and RAM show the usage in percent of capacity
+  ("used"), below it "requested N%" (what the scheduler has reserved). If the
+  cluster reports no usage (no metrics server, or switched off in the agent),
+  the gauge shows the requested share ("requested", "no metrics"). Pods: pod
+  slots in use ("used", "212 / 550"). Without capacity "–" and "no data". With
+  large text the line below a gauge wraps; at accessibility sizes the three
+  gauges are stacked, with the text to the right. Below
+  the pods with problems follows **Usage per node**: one bar each for CPU and
+  RAM per node, most loaded first, at most 20 ("The 20 most loaded of 37
+  nodes"). Colour by the shown number only: below 80% green, from 80% yellow,
+  from 90% red, grey without a number; the number is always shown. Resource
+  usage never changes the traffic light. Absolute values ("3.4 of 8 cores",
+  "12.4 of 32 GiB") are spoken by VoiceOver only. Stale data is dimmed. Agents
+  without these fields: both sections are missing. Numbers and validation:
+  `KubePulseKit/Load.swift`, text: `Support/ResourceText.swift`, view:
+  `Views/ResourceViews.swift`.
 - **Settings** (gear): security (app lock); clusters with a page each (name,
   sign-in service, agent version, remove); about (read-only, privacy, legal
   notice, source code on GitHub – links in German or English by device
@@ -465,7 +550,7 @@ The **agent** computes the colour (one rule for app and CLI):
 | Colour | Condition |
 |---|---|
 | **Red** | at least one node not ready (`nodes_ready < nodes_total`), or the cluster has no nodes |
-| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff` or currently terminated with a non-zero exit code after at least one restart; only pods in Running/Pending whose `restartPolicy` is not `Never`) |
+| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff` or currently terminated with a non-zero exit code after at least one restart; only pods in Running/Pending whose `restartPolicy` is not `Never`) – or if a pod has not been able to start for five minutes (it fits on no node, or a container waits with `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` or – only while the pod has never run – `ContainerCreating`; pods being deleted, finished pods and pods with scheduling gates do not count) |
 | **Green** | otherwise |
 
 Old terminated pods (Failed/Succeeded) do not count.
@@ -730,7 +815,9 @@ in Instruments (os_signpost). Release builds contain no logger
 
 The history shows when each cluster changed colour and what else happened:
 
-- **Agent colour changes** with the reasons (not-ready nodes, crashing pods).
+- **Agent colour changes** with the reasons (not-ready nodes, crashing pods as
+  `namespace/pod (N×)`, stuck pods as `namespace/pod (reason)`, e.g.
+  "shop/cart-0 (image cannot be pulled)").
 - **App events:** cluster added/removed, device enrolled/renewed, login
   required, not authorized, connection lost/restored (state changes, not every retry).
 
@@ -746,7 +833,11 @@ How it is built:
   app adds "Gap in agent history (agent restarted)"; changes in between are
   missing, and "agent history since" moves forward to the restart.
 - The **app** merges the replicas' answers by content (same cluster, same
-  colours and reasons, at most 120 s apart). It never merges across flaps.
+  colours, at most 120 s apart). The earlier entry stays and also names what
+  only the other replica saw: at most 60 names (what one event names: 20 nodes,
+  20 crashing, 20 stuck pods), further pods as "+N". Merging the same answer
+  again changes nothing (nothing is written again). Only names containing `/`
+  (`namespace/pod`) count as pods. It never merges across flaps.
 - Stored only on this iPhone: per cluster at most 200 agent changes and 100 app
   events, 7 days, excluded from backup. When a cluster is removed its history is
   deleted except the "Cluster entfernt" (cluster removed) entry, which has no

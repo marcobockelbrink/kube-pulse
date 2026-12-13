@@ -2,9 +2,15 @@ package io.github.marcobockelbrink.kubepulse.agent
 
 import com.google.protobuf.Timestamp
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.ResourceUse
+import io.github.marcobockelbrink.kubepulse.core.ShownTime
+import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.push.PushText
 import kubepulse.v1.PulseOuterClass
 import java.time.Instant
 
@@ -12,29 +18,102 @@ import java.time.Instant
  * `kubepulse.v1.Pulse` → [PulseSnapshot]. Der Zeitstempel des Agenten wird nicht übernommen (Frische
  * zählt ab der lokalen Empfangszeit). Unbekannte Status-Werte (neuerer Agent) werden UNSPECIFIED, also
  * Grau, nie Grün. Fehlende Protokollstufen bleiben 0 (= Stufe 1).
+ *
+ * Alles vom Agenten ist fremd: Zeichenketten werden gesäubert und gekürzt ([PushText.sanitise]), Listen
+ * auf [MAX_ENTRIES] begrenzt, Anzahlen auf 0 bis [MAX_COUNT], negative Zahlen der Auslastung verworfen,
+ * Zeiten außerhalb von [ShownTime] gelten als unbekannt. Felder, die ein älterer Agent nicht sendet,
+ * bleiben leer bzw. `null`.
  */
 object PulseMapper {
-    fun toSnapshot(p: PulseOuterClass.Pulse): PulseSnapshot = PulseSnapshot(
+    /** So viele Einträge listet der Agent höchstens je Liste; mehr übernimmt die App nicht. */
+    const val MAX_ENTRIES = 20
+
+    /** Längster Name in Kubernetes (DNS-Subdomain). */
+    private const val MAX_NAME = 253
+    private const val MAX_REASON = 64
+    private const val MAX_IMAGE = 253
+    private const val MAX_VERSION = 64
+
+    /** Größte Anzahl (Pods, Nodes, Neustarts), die die App übernimmt: Summen daraus laufen nie über. */
+    const val MAX_COUNT = 1_000_000
+
+    private const val MAX_NANOS = 999_999_999
+
+    fun toSnapshot(p: PulseOuterClass.Pulse): PulseSnapshot {
+        // Hinweis ohne bekanntes Merkmal (neuere Art von Hinweis): keine Zeile nur mit dem Namen.
+        val listed = p.nodeNoticesList.take(MAX_ENTRIES)
+        val notices = listed
+            .filter { it.memoryPressure || it.diskPressure || it.pidPressure || it.unschedulable }
+            .map { NodeNotice(name(it.name), it.memoryPressure, it.diskPressure, it.pidPressure, it.unschedulable) }
+        // … und er zählt nicht mit, sonst stünde „+1 weitere“ für einen Node, den die App nie zeigt.
+        val noticed = maxOf(notices.size, count(p.nodesNoticed) - (listed.size - notices.size))
+        return snapshot(p, notices, noticed)
+    }
+
+    private fun snapshot(p: PulseOuterClass.Pulse, notices: List<NodeNotice>, noticed: Int): PulseSnapshot = PulseSnapshot(
         status = status(p.status),
         intervalSeconds = p.intervalSeconds,
-        podsTotal = p.podsTotal,
-        podsRunning = p.podsRunning,
-        podsPending = p.podsPending,
-        podsFailed = p.podsFailed,
-        podsSucceeded = p.podsSucceeded,
-        podsUnknown = p.podsUnknown,
-        nodesTotal = p.nodesTotal,
-        nodesReady = p.nodesReady,
-        notReadyNodes = p.notReadyNodesList.map {
-            NotReadyNode(it.name, if (it.hasSince()) instant(it.since) else null, it.reason)
+        podsTotal = count(p.podsTotal),
+        podsRunning = count(p.podsRunning),
+        podsPending = count(p.podsPending),
+        podsFailed = count(p.podsFailed),
+        podsSucceeded = count(p.podsSucceeded),
+        podsUnknown = count(p.podsUnknown),
+        nodesTotal = count(p.nodesTotal),
+        nodesReady = count(p.nodesReady),
+        notReadyNodes = p.notReadyNodesList.take(MAX_ENTRIES).map {
+            NotReadyNode(name(it.name), if (it.hasSince()) instant(it.since) else null, reason(it.reason))
         },
-        crashingPods = p.crashingPodsList.map {
-            CrashingPod(it.namespace, it.name, it.restarts, if (it.hasSince()) instant(it.since) else null)
+        crashingPods = p.crashingPodsList.take(MAX_ENTRIES).map {
+            CrashingPod(
+                namespace = name(it.namespace),
+                name = name(it.name),
+                restarts = count(it.restarts),
+                since = if (it.hasSince()) instant(it.since) else null,
+                reason = reason(it.reason),
+                exitCode = if (it.hasExitCode()) it.exitCode else null,
+                container = name(it.container),
+                image = image(it.image),
+            )
         },
-        podsCrashing = p.podsCrashing,
-        agentVersion = p.agentVersion,
+        podsCrashing = count(p.podsCrashing),
+        stuckPods = p.stuckPodsList.take(MAX_ENTRIES).map {
+            StuckPod(
+                namespace = name(it.namespace),
+                name = name(it.name),
+                reason = reason(it.reason),
+                container = name(it.container),
+                image = image(it.image),
+                since = if (it.hasSince()) instant(it.since) else null,
+            )
+        },
+        podsStuck = count(p.podsStuck),
+        nodeNotices = notices,
+        nodesNoticed = noticed,
+        resources = if (p.hasResources()) resources(p.resources) else null,
+        nodeResources = p.nodeResourcesList.take(MAX_ENTRIES).map { NodeResourceUse(name(it.name), resources(it.resources)) },
+        agentVersion = PushText.sanitise(p.agentVersion, MAX_VERSION),
         protocolLevel = p.protocolLevel,
         minAppLevel = p.minAppLevel,
+    )
+
+    private fun name(s: String) = PushText.sanitise(s, MAX_NAME)
+    private fun reason(s: String) = PushText.sanitise(s, MAX_REASON)
+    private fun image(s: String) = PushText.sanitise(s, MAX_IMAGE)
+
+    /** Anzahl vom Agenten: nie negativ, nie mehr als [MAX_COUNT]. */
+    private fun count(n: Int) = n.coerceIn(0, MAX_COUNT)
+
+    /** Negative Zahlen (kaputter Agent): Kapazität und Reservierung 0 (= unbekannt), Verbrauch unbekannt. */
+    private fun resources(r: PulseOuterClass.Resources) = ResourceUse(
+        cpuCapacityMilli = maxOf(0L, r.cpuCapacityMilli),
+        cpuRequestedMilli = maxOf(0L, r.cpuRequestedMilli),
+        cpuUsedMilli = if (r.hasCpuUsedMilli()) r.cpuUsedMilli.takeIf { it >= 0 } else null,
+        memoryCapacityBytes = maxOf(0L, r.memoryCapacityBytes),
+        memoryRequestedBytes = maxOf(0L, r.memoryRequestedBytes),
+        memoryUsedBytes = if (r.hasMemoryUsedBytes()) r.memoryUsedBytes.takeIf { it >= 0 } else null,
+        pods = count(r.pods),
+        podsCapacity = count(r.podsCapacity),
     )
 
     private fun status(s: PulseOuterClass.Status?): PulseStatus = when (s) {
@@ -44,10 +123,11 @@ object PulseMapper {
         else -> PulseStatus.UNSPECIFIED // STATUS_UNSPECIFIED, UNRECOGNIZED
     }
 
-    /** Zeitstempel außerhalb des Instant-Bereichs (kaputter Agent) gelten als unbekannt. */
-    internal fun instant(t: Timestamp): Instant? = try {
-        Instant.ofEpochSecond(t.seconds, t.nanos.toLong())
-    } catch (_: Exception) {
-        null
-    }
+    /**
+     * Zeit vom Agenten; `null` (unbekannt) außerhalb von [ShownTime], also auch für die 0 eines nicht
+     * gesetzten Felds und für Werte, die zwar in ein [Instant] passen, aber in keinen Kalender.
+     * Nanosekunden außerhalb ihres Bereichs verschieben die Zeit nicht.
+     */
+    internal fun instant(t: Timestamp): Instant? =
+        if (ShownTime.isShown(t.seconds)) Instant.ofEpochSecond(t.seconds, t.nanos.coerceIn(0, MAX_NANOS).toLong()) else null
 }

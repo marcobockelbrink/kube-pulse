@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,6 +39,8 @@ type Agent struct {
 	logger *slog.Logger
 	tr     *i18n.Translator
 	store  *pulse.Store
+
+	usageFailed atomic.Bool // last state of the node metrics, see logUsage
 
 	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
 	cs kubernetes.Interface // nil until the first successful connect
@@ -460,15 +463,34 @@ func (a *Agent) apiContext(ctx context.Context) (context.Context, context.Cancel
 	return context.WithTimeout(ctx, d)
 }
 
+// logUsage reports a change in the availability of node metrics once, not on
+// every round: a cluster without a metrics server is a normal state.
+func (a *Agent) logUsage(err error) {
+	failed := err != nil
+	if a.usageFailed.Swap(failed) == failed {
+		return
+	}
+	if failed {
+		a.logger.Warn(a.tr.T("agent.node_metrics_unavailable"), slog.Any("error", err))
+		return
+	}
+	a.logger.Info(a.tr.T("agent.node_metrics_available"))
+}
+
 // collect performs one collection round and stores the result.
 func (a *Agent) collect(ctx context.Context) {
 	cctx, cancel := a.apiContext(ctx)
-	p, err := pulse.Collect(cctx, a.clientset())
+	opts := pulse.Options{HideImages: a.cfg.HideImages}
+	if a.cfg.NodeMetrics {
+		opts.NodeUsage = pulse.MetricsAPIUsage(a.clientset())
+	}
+	p, err := pulse.CollectWith(cctx, a.clientset(), opts)
 	cancel()
 	if err != nil {
 		a.logger.Warn(a.tr.T("agent.pulse_failed"), slog.Any("error", err))
 		return
 	}
+	a.logUsage(p.UsageError)
 	a.store.Set(p)
 	if a.reporter != nil {
 		a.reporter.Observe(p)

@@ -4,11 +4,17 @@ import com.google.protobuf.Timestamp
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
+import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.ResourceUse
+import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import io.github.marcobockelbrink.kubepulse.core.light
 import kubepulse.v1.PulseOuterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.Instant
@@ -101,5 +107,314 @@ class PulseMapperTest {
         val s = PulseMapper.toSnapshot(pulse)
         assertNull(s.notReadyNodes[0].since)
         assertNull(s.crashingPods[0].since)
+    }
+
+    private fun pulseWithSince(seconds: Long): PulseSnapshot {
+        val t = Timestamp.newBuilder().setSeconds(seconds).build()
+        return PulseMapper.toSnapshot(
+            PulseOuterClass.Pulse.newBuilder()
+                .addNotReadyNodes(PulseOuterClass.NotReadyNode.newBuilder().setName("n").setSince(t))
+                .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("a").setName("b").setSince(t))
+                .addStuckPods(PulseOuterClass.StuckPod.newBuilder().setNamespace("a").setName("c").setSince(t))
+                .build(),
+        )
+    }
+
+    private fun sinces(s: PulseSnapshot) = listOf(s.notReadyNodes[0].since, s.crashingPods[0].since, s.stuckPods[0].since)
+
+    /**
+     * Zeiten, die kein Kalender zeigen kann (10^16 Sekunden passen in ein Instant, aber nicht in Millisekunden),
+     * und die 0 eines nicht gesetzten Felds gelten als unbekannt: Die App zeigt dann keine Zeit, statt abzustürzen.
+     */
+    @Test
+    fun absurdTimestampsAreUnknown() {
+        for (seconds in listOf(10_000_000_000_000_000L, -10_000_000_000_000_000L, 0L, -1L, Long.MIN_VALUE)) {
+            assertEquals("seconds=$seconds", listOf<Instant?>(null, null, null), sinces(pulseWithSince(seconds)))
+        }
+        // Grenzen des Fensters: ab 1970-01-01T00:00:01Z bis Ende des Jahres 9999.
+        val last = Instant.parse("9999-12-31T23:59:59Z")
+        assertEquals(List(3) { Instant.ofEpochSecond(1) }, sinces(pulseWithSince(1)))
+        assertEquals(List(3) { last }, sinces(pulseWithSince(last.epochSecond)))
+        assertEquals(listOf<Instant?>(null, null, null), sinces(pulseWithSince(last.epochSecond + 1)))
+    }
+
+    /** Nanosekunden außerhalb von 0 bis 999 999 999 (kaputter Agent) verschieben die Zeit nicht. */
+    @Test
+    fun oddNanosDoNotMoveTheTime() {
+        val odd = Timestamp.newBuilder().setSeconds(podSince.epochSecond).setNanos(Int.MIN_VALUE).build()
+        assertEquals(podSince, PulseMapper.instant(odd))
+        assertEquals(podSince.plusNanos(999_999_999), PulseMapper.instant(odd.toBuilder().setNanos(Int.MAX_VALUE).build()))
+    }
+
+    /** Jede Zahl vom Agenten liegt zwischen 0 und einer Million: nichts kann beim Addieren überlaufen. */
+    @Test
+    fun countsAreClamped() {
+        val max = Int.MAX_VALUE
+        val res = PulseOuterClass.Resources.newBuilder().setPods(max).setPodsCapacity(max)
+        val huge = PulseMapper.toSnapshot(
+            PulseOuterClass.Pulse.newBuilder()
+                .setPodsTotal(max).setPodsRunning(max).setPodsPending(max).setPodsFailed(max).setPodsSucceeded(max).setPodsUnknown(max)
+                .setNodesTotal(max).setNodesReady(max).setPodsCrashing(max).setPodsStuck(max).setNodesNoticed(max)
+                .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("a").setName("b").setRestarts(max))
+                .setResources(res)
+                .addNodeResources(PulseOuterClass.NodeResources.newBuilder().setName("n").setResources(res))
+                .build(),
+        )
+        val million = 1_000_000
+        assertEquals(
+            List(15) { million },
+            listOf(
+                huge.podsTotal, huge.podsRunning, huge.podsPending, huge.podsFailed, huge.podsSucceeded, huge.podsUnknown,
+                huge.nodesTotal, huge.nodesReady, huge.podsCrashing, huge.podsStuck, huge.nodesNoticed,
+                huge.crashingPods[0].restarts, huge.resources!!.pods, huge.resources!!.podsCapacity, huge.nodeResources[0].resources.pods,
+            ),
+        )
+        assertEquals(2 * million, huge.problemCount)
+
+        val min = Int.MIN_VALUE
+        val negative = PulseMapper.toSnapshot(
+            PulseOuterClass.Pulse.newBuilder()
+                .setPodsTotal(min).setPodsRunning(-1).setPodsPending(min).setPodsFailed(min).setPodsSucceeded(min).setPodsUnknown(min)
+                .setNodesTotal(min).setNodesReady(-7).setPodsCrashing(min).setPodsStuck(-3).setNodesNoticed(min)
+                .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("a").setName("b").setRestarts(min))
+                .build(),
+        )
+        assertEquals(
+            List(12) { 0 },
+            listOf(
+                negative.podsTotal, negative.podsRunning, negative.podsPending, negative.podsFailed, negative.podsSucceeded,
+                negative.podsUnknown, negative.nodesTotal, negative.nodesReady, negative.podsCrashing, negative.podsStuck,
+                negative.nodesNoticed, negative.crashingPods[0].restarts,
+            ),
+        )
+    }
+
+    /** Die Version des Agenten steht in den Cluster-Einstellungen: gesäubert und höchstens 64 Zeichen. */
+    @Test
+    fun agentVersionIsSanitisedAndCapped() {
+        assertEquals("0.6.0 evil", PulseMapper.toSnapshot(fullPulse().setAgentVersion("0.6.0\n\u202Eevil\u200B").build()).agentVersion)
+        assertEquals("v".repeat(64), PulseMapper.toSnapshot(fullPulse().setAgentVersion("v".repeat(5000)).build()).agentVersion)
+        assertEquals("", PulseMapper.toSnapshot(fullPulse().setAgentVersion("\u200B\u00A0").build()).agentVersion)
+    }
+
+    private val stuckSince = Instant.parse("2026-12-10T08:50:00Z")
+
+    /** Angaben zum Absturz; Exit-Code 0 ist ein echter Wert, ein fehlender bleibt unbekannt. */
+    @Test
+    fun mapsCrashDetails() {
+        val pulse = PulseOuterClass.Pulse.newBuilder()
+            .addCrashingPods(
+                PulseOuterClass.CrashingPod.newBuilder().setNamespace("owncloud").setName("appregistry").setRestarts(4).setSince(ts(podSince))
+                    .setReason("OOMKilled").setExitCode(137).setContainer("registry").setImage("registry.example.org/app:1.2"),
+            )
+            .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("a").setName("zero").setReason("Completed").setExitCode(0))
+            .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("a").setName("waiting").setReason("CrashLoopBackOff"))
+            .build()
+        val pods = PulseMapper.toSnapshot(pulse).crashingPods
+        assertEquals(CrashingPod("owncloud", "appregistry", 4, podSince, "OOMKilled", 137, "registry", "registry.example.org/app:1.2"), pods[0])
+        assertEquals(0, pods[1].exitCode)
+        assertNull(pods[2].exitCode)
+    }
+
+    @Test
+    fun mapsStuckPodsAndNodeNotices() {
+        val pulse = PulseOuterClass.Pulse.newBuilder()
+            .addStuckPods(
+                PulseOuterClass.StuckPod.newBuilder().setNamespace("owncloud").setName("collaboration").setReason("ImagePullBackOff")
+                    .setContainer("collab").setImage("registry.example.org/collab:9").setSince(ts(stuckSince)),
+            )
+            .addStuckPods(PulseOuterClass.StuckPod.newBuilder().setNamespace("monitoring").setName("loki-0").setReason("Unschedulable"))
+            .setPodsStuck(7)
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("worker-1").setMemoryPressure(true).setUnschedulable(true))
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("worker-2").setDiskPressure(true).setPidPressure(true))
+            .setNodesNoticed(3)
+            .build()
+        val s = PulseMapper.toSnapshot(pulse)
+        assertEquals(
+            listOf(
+                StuckPod("owncloud", "collaboration", "ImagePullBackOff", "collab", "registry.example.org/collab:9", stuckSince),
+                StuckPod("monitoring", "loki-0", "Unschedulable", "", "", null),
+            ),
+            s.stuckPods,
+        )
+        assertEquals(7, s.podsStuck)
+        assertEquals(
+            listOf(
+                NodeNotice("worker-1", memoryPressure = true, unschedulable = true),
+                NodeNotice("worker-2", diskPressure = true, pidPressure = true),
+            ),
+            s.nodeNotices,
+        )
+        assertEquals(3, s.nodesNoticed)
+    }
+
+    /** Hinweis ohne ein bekanntes Merkmal (neuere Art von Hinweis): keine Zeile nur mit dem Namen. */
+    @Test
+    fun nodeNoticeWithoutAnyFlagIsSkipped() {
+        val pulse = PulseOuterClass.Pulse.newBuilder()
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("worker-1"))
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("worker-2").setPidPressure(true))
+            .setNodesNoticed(2)
+            .build()
+        val s = PulseMapper.toSnapshot(pulse)
+        assertEquals(listOf(NodeNotice("worker-2", pidPressure = true)), s.nodeNotices)
+        // … und er zählt auch nicht mit: sonst stünde „+1 weitere“ für einen Node, den die App nie zeigt.
+        assertEquals(1, s.nodesNoticed)
+    }
+
+    /** Nur ein Hinweis unbekannter Art: gar keine Karte, auch kein „+1 weitere“. */
+    @Test
+    fun onlyFlaglessNoticeLeavesNothingToShow() {
+        val pulse = PulseOuterClass.Pulse.newBuilder()
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("worker-1"))
+            .setNodesNoticed(1)
+            .build()
+        val s = PulseMapper.toSnapshot(pulse)
+        assertEquals(emptyList<NodeNotice>(), s.nodeNotices)
+        assertEquals(0, s.nodesNoticed)
+    }
+
+    /** Die Zahl fällt nie unter die gezeigten Hinweise, auch wenn der Agent zu wenig meldet. */
+    @Test
+    fun noticedCountNeverDropsBelowTheShownNotices() {
+        val pulse = PulseOuterClass.Pulse.newBuilder()
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("worker-1"))
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("worker-2").setPidPressure(true))
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("worker-3").setDiskPressure(true))
+            .setNodesNoticed(1)
+            .build()
+        val s = PulseMapper.toSnapshot(pulse)
+        assertEquals(2, s.nodeNotices.size)
+        assertEquals(2, s.nodesNoticed)
+        // Über die Liste hinaus gezählte Nodes bleiben: 3 gelistet (1 unbekannt), 7 gemeldet → 6.
+        assertEquals(6, PulseMapper.toSnapshot(pulse.toBuilder().setNodesNoticed(7).build()).nodesNoticed)
+    }
+
+    /** Älterer Agent: keine hängenden Pods, keine Hinweise, keine Angaben zum Absturz. */
+    @Test
+    fun oldAgentSendsNoProblemDetails() {
+        val s = PulseMapper.toSnapshot(fullPulse().build())
+        assertEquals(emptyList<StuckPod>(), s.stuckPods)
+        assertEquals(0, s.podsStuck)
+        assertEquals(emptyList<NodeNotice>(), s.nodeNotices)
+        assertEquals(0, s.nodesNoticed)
+        for (pod in s.crashingPods) {
+            assertEquals(listOf("", null, "", ""), listOf(pod.reason, pod.exitCode, pod.container, pod.image))
+        }
+    }
+
+    /** Alles vom Agenten ist fremd: Steuer- und Bidi-Zeichen werden Leerzeichen, überlange Texte gekürzt. */
+    @Test
+    fun untrustedStringsAreSanitisedAndCapped() {
+        val evil = "a\nb\u202Ec\u0007d"
+        val long = "x".repeat(1000)
+        val pulse = PulseOuterClass.Pulse.newBuilder()
+            .addNotReadyNodes(PulseOuterClass.NotReadyNode.newBuilder().setName(evil).setReason(long))
+            .addCrashingPods(
+                PulseOuterClass.CrashingPod.newBuilder().setNamespace(evil).setName(long).setReason(evil).setContainer(evil).setImage(long),
+            )
+            .addStuckPods(PulseOuterClass.StuckPod.newBuilder().setNamespace(long).setName(evil).setReason(long).setContainer(long).setImage(evil))
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName(evil).setDiskPressure(true))
+            .addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName(long).setDiskPressure(true))
+            .build()
+        val s = PulseMapper.toSnapshot(pulse)
+        val crash = s.crashingPods.single()
+        val stuck = s.stuckPods.single()
+        val node = s.notReadyNodes.single()
+        val shown = listOf(
+            node.name, node.reason,
+            crash.namespace, crash.name, crash.reason, crash.container, crash.image,
+            stuck.namespace, stuck.name, stuck.reason, stuck.container, stuck.image,
+        ) + s.nodeNotices.map { it.name }
+        for (text in shown) {
+            assertFalse(text, text.any { it == '\n' || it == '\u202E' || it == '\u0007' })
+            assertEquals(text, true, text.length <= 253)
+        }
+        assertEquals("a b c d", crash.namespace)
+        assertEquals("a b c d", stuck.image)
+        assertEquals("a b c d", s.nodeNotices[0].name)
+        assertEquals("x".repeat(253), crash.name)
+        assertEquals("x".repeat(64), stuck.reason)
+        assertEquals("x".repeat(253), crash.image)
+    }
+
+    /** Der Agent listet höchstens 20 Einträge; mehr übernimmt die App auch von einem kaputten Agenten nicht. */
+    @Test
+    fun listsAreCappedAtTwenty() {
+        val b = PulseOuterClass.Pulse.newBuilder()
+        repeat(500) { n ->
+            b.addNotReadyNodes(PulseOuterClass.NotReadyNode.newBuilder().setName("node-$n"))
+            b.addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("a").setName("crash-$n"))
+            b.addStuckPods(PulseOuterClass.StuckPod.newBuilder().setNamespace("a").setName("stuck-$n"))
+            b.addNodeNotices(PulseOuterClass.NodeNotice.newBuilder().setName("notice-$n").setDiskPressure(true))
+        }
+        val s = PulseMapper.toSnapshot(b.setPodsCrashing(500).setPodsStuck(500).setNodesNoticed(500).build())
+        assertEquals(listOf(20, 20, 20, 20), listOf(s.notReadyNodes.size, s.crashingPods.size, s.stuckPods.size, s.nodeNotices.size))
+        assertEquals("erste Einträge bleiben", "stuck-0" to "stuck-19", s.stuckPods.first().name to s.stuckPods.last().name)
+        assertEquals(listOf(500, 500, 500), listOf(s.podsCrashing, s.podsStuck, s.nodesNoticed))
+    }
+
+    private fun resources(): PulseOuterClass.Resources.Builder = PulseOuterClass.Resources.newBuilder()
+        .setCpuCapacityMilli(24_000).setCpuRequestedMilli(15_600).setCpuUsedMilli(11_200)
+        .setMemoryCapacityBytes(96_000_000_000).setMemoryRequestedBytes(70_000_000_000).setMemoryUsedBytes(68_000_000_000)
+        .setPods(212).setPodsCapacity(330)
+
+    /** Auslastung des Clusters und je Node, in der Reihenfolge des Agenten. */
+    @Test
+    fun mapsResources() {
+        val node = PulseOuterClass.Resources.newBuilder().setCpuCapacityMilli(8_000).setCpuRequestedMilli(6_400).setCpuUsedMilli(5_200)
+            .setMemoryCapacityBytes(32_000).setMemoryRequestedBytes(27_000).setMemoryUsedBytes(29_000).setPods(84).setPodsCapacity(110)
+        val pulse = fullPulse()
+            .setResources(resources())
+            .addNodeResources(PulseOuterClass.NodeResources.newBuilder().setName("worker-2").setResources(node))
+            .addNodeResources(PulseOuterClass.NodeResources.newBuilder().setName("worker-1").setResources(node.clearCpuUsedMilli().clearMemoryUsedBytes()))
+            .build()
+        val s = PulseMapper.toSnapshot(pulse)
+        assertEquals(ResourceUse(24_000, 15_600, 11_200, 96_000_000_000, 70_000_000_000, 68_000_000_000, 212, 330), s.resources)
+        assertEquals(
+            listOf(
+                NodeResourceUse("worker-2", ResourceUse(8_000, 6_400, 5_200, 32_000, 27_000, 29_000, 84, 110)),
+                NodeResourceUse("worker-1", ResourceUse(8_000, 6_400, null, 32_000, 27_000, null, 84, 110)),
+            ),
+            s.nodeResources,
+        )
+    }
+
+    /** Ohne Metrics-Server fehlt der Verbrauch: unbekannt, nicht 0. Ein gemeldeter Verbrauch von 0 bleibt 0. */
+    @Test
+    fun missingUsageIsUnknownNotZero() {
+        val none = PulseMapper.toSnapshot(fullPulse().setResources(resources().clearCpuUsedMilli().clearMemoryUsedBytes()).build()).resources!!
+        assertEquals(listOf(null, null), listOf(none.cpuUsedMilli, none.memoryUsedBytes))
+        val zero = PulseMapper.toSnapshot(fullPulse().setResources(resources().setCpuUsedMilli(0).setMemoryUsedBytes(0)).build()).resources!!
+        assertEquals(listOf(0L, 0L), listOf(zero.cpuUsedMilli, zero.memoryUsedBytes))
+    }
+
+    /** Älterer Agent: keine Auslastung, also auch kein Abschnitt in der App. */
+    @Test
+    fun oldAgentSendsNoResources() {
+        val s = PulseMapper.toSnapshot(fullPulse().build())
+        assertNull(s.resources)
+        assertEquals(emptyList<NodeResourceUse>(), s.nodeResources)
+    }
+
+    /** Fremde Zahlen und Namen: Negatives ist unbekannt bzw. 0, Namen werden gesäubert, die Liste endet bei 20. */
+    @Test
+    fun untrustedResourcesAreTamed() {
+        val odd = PulseOuterClass.Resources.newBuilder()
+            .setCpuCapacityMilli(-8_000).setCpuRequestedMilli(-1).setCpuUsedMilli(-5)
+            .setMemoryCapacityBytes(-1).setMemoryRequestedBytes(-2).setMemoryUsedBytes(-3)
+            .setPods(-4).setPodsCapacity(-110)
+        val b = fullPulse().setResources(odd)
+        b.addNodeResources(PulseOuterClass.NodeResources.newBuilder().setName("a\nb\u202Ec\u0007d").setResources(odd))
+        b.addNodeResources(PulseOuterClass.NodeResources.newBuilder().setName("x".repeat(1000)))
+        repeat(500) { n -> b.addNodeResources(PulseOuterClass.NodeResources.newBuilder().setName("node-$n")) }
+        val s = PulseMapper.toSnapshot(b.build())
+
+        assertEquals(ResourceUse(0, 0, null, 0, 0, null, 0, 0), s.resources)
+        assertEquals(20, s.nodeResources.size)
+        assertEquals(NodeResourceUse("a b c d", ResourceUse()), s.nodeResources[0])
+        // Ein Node ohne Angaben bleibt in der Liste, mit leeren Zahlen.
+        assertEquals(NodeResourceUse("x".repeat(253), ResourceUse()), s.nodeResources[1])
+        assertEquals("node-17", s.nodeResources.last().name)
     }
 }

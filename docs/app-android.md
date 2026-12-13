@@ -14,8 +14,50 @@ English version below: [English](#english).
 
 - **Übersicht:** großer Kreis mit dem schlimmsten Zustand über alle Cluster,
   darunter je Cluster eine Zeile; Tippen öffnet das Detail.
-- **Detail:** Nodes und Pods mit Status, nicht bereite Nodes und crashende Pods,
-  letzter Puls, angemeldet als, Gerät gültig bis, „Neu anmelden“, „Cluster entfernen“.
+- **Detail:** Nodes und Pods mit Status, nicht bereite Nodes, Hinweise an Nodes
+  („Speicher knapp“, „Platte knapp“, „Prozesse knapp“, „gesperrt“; mehrere an
+  einem Node mit Komma getrennt: „Speicher knapp, Platte knapp“; sie ändern die
+  Ampel nicht), Pods mit Problemen je Namespace (der Namespace mit den meisten
+  zuerst): „stürzt ab“ mit Grund, Exit-Code und Neustarts, „hängt“ mit Grund in
+  Alltagssprache und Uhrzeit („seit 12:31“, an einem anderen Tag mit Datum:
+  „seit 12. Dez., 12:31“, in einem anderen Jahr mit Jahr: „seit 12. Dez. 2025,
+  12:31“; Zeitzone und 12-/24-Stunden-Format des Geräts). Eine Zeit in der
+  Zukunft (Uhr des Agenten geht vor) steht da wie jede andere. Ohne
+  Grund steht nur „hängt“ da. Antippen einer Zeile zeigt Container und Image, bei
+  abstürzenden Pods auch die Zeit des letzten Absturzes; aufgeklappte Zeilen
+  bleiben beim Drehen des Geräts aufgeklappt. Kommen beide Arten vor,
+  nennt der Grund unter dem Namen und in der Übersicht beide: „25 Pods crashen,
+  2 Pods hängen“; die Kachel im Kopf zählt sie zusammen („mit Problemen“). Sendet
+  ein Agent eine Liste, aber eine kleinere Zahl, zählt die App die gelisteten
+  Pods. Ein Node-Hinweis, dessen Art die App nicht kennt, wird nicht gezeigt
+  und nicht mitgezählt.
+  Darunter letzter Puls, angemeldet als, Gerät gültig bis, „Neu anmelden“,
+  „Cluster entfernen“. Bei Agenten, die diese Angaben noch nicht senden, stehen
+  nur Name und Neustarts da.
+- **Auslastung** (im Detail, über den Problemlisten): drei Tachos für den ganzen
+  Cluster – CPU, RAM, Pods. Die große Zahl ist der Verbrauch in Prozent der
+  Kapazität („genutzt“), darunter „reserviert N %“; bei Pods die belegten Plätze
+  („belegt“, darunter z. B. „212 / 550“). Meldet der Cluster keinen Verbrauch
+  (kein Metrics-Server oder im Agenten abgeschaltet), zeigt der Tacho die
+  Reservierung mit „reserviert“ und „keine Messwerte“. Unter 80 % grün, ab 80 %
+  gelb, ab 90 % rot; die Zahl steht immer dabei. Ohne Kapazität steht „–“. Unter
+  den Problemlisten folgt „Auslastung je Node“: je Node ein Balken für CPU und
+  RAM (höchstens 20 Nodes, der am stärksten ausgelastete zuerst; hat der Cluster
+  mehr, steht z. B. „Die 20 am stärksten ausgelasteten von 37 Nodes“ darunter).
+  TalkBack liest jeden Tacho und jede Node-Zeile als eine Ansage, beim Tacho mit
+  den absoluten Werten („4,2 von 8 Kernen“, „12,4 von 32 GiB“). Die Auslastung
+  ändert die Ampel nie; bei älteren Agenten fehlt der Abschnitt. Bei großer
+  Schrift wächst die Zahl im Tacho nur so weit, wie sie in den Bogen passt
+  (höchstens ein Fünftel der Tachobreite); die Zeilen darunter brechen um.
+- **Fremde Daten:** Alles, was der Agent sendet, gilt als fremd. Namen, Gründe,
+  Images und die Agent-Version werden gesäubert: Steuer- und Formatzeichen
+  (Bidi, Zeichen ohne Breite, Tag-Zeichen), halbe Surrogatpaare, private und
+  nicht vergebene Codepoints werden zu einem Leerzeichen, Leerraum jeder Art
+  wird zusammengezogen, die Länge ist begrenzt (Namen 253, Gründe 64, Images
+  255, Version 64 Zeichen). Bleibt von einem Namen nichts übrig, steht „–“ da.
+  Anzahlen (Pods, Nodes, Neustarts) übernimmt die App nur zwischen 0 und
+  1 000 000, Listen bis 20 Einträge. Zeiten vor 1970-01-01T00:00:01Z oder nach
+  dem Jahr 9999 gelten als unbekannt; die Zeile steht dann ohne „seit …“ da.
 - **Einstellungen** (Zahnrad): App-Sperre; Cluster mit Unterseite (Name,
   Anmeldedienst, Agent-Version, Benachrichtigungs-Schalter, Entfernen);
   Voreinstellung für neue Cluster; Demo; Über (nur lesend, Datenschutz,
@@ -222,7 +264,40 @@ Traffic-light rules, setup link and security model follow the iOS app
 ### What the app shows
 
 Overview with the worst state across all clusters and one row per cluster; detail
-with nodes and pods; settings with app lock, per-cluster page (name, identity
+with nodes and pods: nodes that are not ready, node notices ("memory pressure",
+"disk pressure", "PID pressure", "cordoned"; several on one node are joined with
+a comma; they never change the light) and
+problem pods grouped by namespace ("crashing" with reason, exit code and restarts,
+"stuck" with a plain-language reason and the clock time – "since 12:31 PM", with
+the date on another day: "since Dec 12, 12:31 PM", and with the year in another
+year: "since Dec 12, 2025, 12:31 PM", in the device's time zone and
+12/24-hour format; a time in the future (agent clock ahead) is shown like any
+other; without a reason just "stuck"; tapping a row shows container
+and image, for crashing pods also the time of the last crash, and expanded rows
+stay expanded when the device is rotated; when both kinds
+occur, the reason line and the overview name both: "25 pods crashing, 2 pods
+stuck", and the header tile shows the sum "with problems"; if an agent sends a
+list but a smaller number, the app counts the listed pods; a node notice of a kind
+the app does not know is neither shown nor counted; agents that do not send these details yet
+show name and restarts only);
+resource usage: three gauges for the whole cluster (CPU, RAM, pods) above the
+problem lists – the big number is the usage in percent of capacity ("used") with
+"requested N%" below, for pods the slots in use ("212 / 550"); without a metrics
+server the gauge shows the requested share with "requested" and "no metrics";
+green below 80%, yellow from 80%, red from 90%, the number is always shown, "–"
+without capacity – and below the problem lists "Usage per node" with a CPU and a
+RAM bar per node (at most 20 nodes, most loaded first, e.g. "The 20 most loaded of
+37 nodes" if there are more); TalkBack reads each gauge and each node row as one
+announcement; usage never changes the light, and agents that do not send it yet
+show no such section; at large font sizes the number in a gauge grows only as far
+as it fits inside the arc;
+everything the agent sends is untrusted: names, reasons, images and the agent
+version are cleaned (control and format characters, lone surrogates, private-use
+and unassigned code points become a space, whitespace is collapsed, lengths are
+capped) and an empty name is shown as "–"; counts are accepted between 0 and
+1,000,000; times before 1970-01-01T00:00:01Z or after the year 9999 count as
+unknown and the row shows no "since …";
+settings with app lock, per-cluster page (name, identity
 provider, agent version, notification switches, remove), defaults for new clusters,
 demo and about links. Notifications per cluster: red, yellow, green again, include
 details. Demo without a cluster: "Try the demo" on the welcome screen, three sample

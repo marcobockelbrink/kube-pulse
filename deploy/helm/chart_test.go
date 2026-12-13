@@ -167,6 +167,7 @@ func TestRBACExactlyReadAndSAR(t *testing.T) {
 	cr := one[*rbacv1.ClusterRole](t, objs)
 	want := []rbacv1.PolicyRule{
 		{APIGroups: []string{""}, Resources: []string{"pods", "nodes"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{"metrics.k8s.io"}, Resources: []string{"nodes"}, Verbs: []string{"list"}},
 		{APIGroups: []string{"authorization.k8s.io"}, Resources: []string{"subjectaccessreviews"}, Verbs: []string{"create"}},
 	}
 	if len(cr.Rules) != len(want) {
@@ -884,5 +885,47 @@ func TestInviteNullRendersLikeOff(t *testing.T) {
 	}
 	if got := keysWithResourcePrefix(namespacedRules(objs), "invitations"); len(got) != 0 {
 		t.Errorf("invite null: no invitation rights expected, got %v", got)
+	}
+}
+
+// Verhalten: Mit metrics.enabled=false bekommt der Agent kein Recht auf die
+// Messwerte und liest sie nicht. Ein unklarer Wert bricht den Render ab,
+// statt das Recht stillschweigend zu vergeben.
+func TestNodeMetricsSwitch(t *testing.T) {
+	off := render(t, with(minimalValues(), "metrics", map[string]any{"enabled": false}))
+	for _, r := range one[*rbacv1.ClusterRole](t, off).Rules {
+		if slices.Contains(r.APIGroups, "metrics.k8s.io") {
+			t.Errorf("metrics rule must be absent: %+v", r)
+		}
+	}
+	if args := agentContainer(t, one[*appsv1.Deployment](t, off)).Args; !slices.Contains(args, "--node-metrics=false") {
+		t.Errorf("args must switch node metrics off: %v", args)
+	}
+	on := render(t, minimalValues())
+	if args := agentContainer(t, one[*appsv1.Deployment](t, on)).Args; hasArgPrefix(args, "--node-metrics") {
+		t.Errorf("default must not pass the flag: %v", args)
+	}
+	for name, v := range map[string]any{"scalar false": false, "string": map[string]any{"enabled": "false"}} {
+		if _, _, err := template(t, with(minimalValues(), "metrics", v)); err == nil {
+			t.Errorf("%s: render must fail", name)
+		}
+	}
+}
+
+// Verhalten: podDetails.images=false lässt die Image-Namen weg; ein unklarer
+// Wert bricht den Render ab, statt die Namen stillschweigend zu schicken.
+func TestHideImagesSwitch(t *testing.T) {
+	off := render(t, with(minimalValues(), "podDetails", map[string]any{"images": false}))
+	if args := agentContainer(t, one[*appsv1.Deployment](t, off)).Args; !slices.Contains(args, "--hide-images") {
+		t.Errorf("args must hide images: %v", args)
+	}
+	on := render(t, minimalValues())
+	if args := agentContainer(t, one[*appsv1.Deployment](t, on)).Args; slices.Contains(args, "--hide-images") {
+		t.Errorf("default must show images: %v", args)
+	}
+	for name, v := range map[string]any{"scalar false": false, "string": map[string]any{"images": "false"}} {
+		if _, _, err := template(t, with(minimalValues(), "podDetails", v)); err == nil {
+			t.Errorf("%s: render must fail", name)
+		}
 	}
 }

@@ -663,13 +663,13 @@ final class AppModelTests: XCTestCase {
     }
     let summary = ClusterSummary(state: .live(p, receivedAt: Date()), now: Date())
     XCTAssertEqual(summary.crashingPods.count, 20)
-    XCTAssertEqual(summary.hiddenCrashingPods, 5)
+    XCTAssertEqual(summary.hiddenProblemPods, 5)
     XCTAssertEqual(L10n.format("detail.moreCrashing %lld", 5, language: "de"), "+5 weitere")
     XCTAssertEqual(L10n.format("detail.moreCrashing %lld", 5, language: "en"), "+5 more")
 
     var full = p
     full.podsCrashing = 20
-    XCTAssertEqual(ClusterSummary(state: .live(full, receivedAt: Date()), now: Date()).hiddenCrashingPods, 0)
+    XCTAssertEqual(ClusterSummary(state: .live(full, receivedAt: Date()), now: Date()).hiddenProblemPods, 0)
   }
 
   func testRenewalHintFromDay20OfChainValidity() {
@@ -1638,25 +1638,6 @@ final class AppModelTests: XCTestCase {
     await model.renew(a)
     XCTAssertEqual(steps.map { $0?.step }, [nil, .signingIn, .signedIn, .registering, .done])
     XCTAssertTrue(steps.dropFirst().allSatisfy { $0?.id == a })
-  }
-
-  // MARK: Crashende Pods
-
-  /// Neutraler Text statt fest „CrashLoopBackOff“ (der Agent zählt auch mit
-  /// Fehler beendete Container).
-  func testCrashingPodLineIsNeutral() {
-    var pod = Kubepulse_V1_CrashingPod()
-    pod.namespace = "payments"
-    pod.name = "api-7f9c4d8b6-x2kqp"
-    pod.restarts = 14
-    let now = Date()
-    pod.since = .init(date: now.addingTimeInterval(-22 * 60))
-    // Die Zahl der Neustarts steht schon im Abzeichen daneben, nicht doppelt.
-    XCTAssertEqual(ClusterSummary.podLine(pod, now: now, language: "de"), "payments · crasht · seit 22 min")
-    XCTAssertEqual(ClusterSummary.podLine(pod, now: now, language: "en"), "payments · crashing · for 22 min")
-    var noSince = pod
-    noSince.clearSince()
-    XCTAssertEqual(ClusterSummary.podLine(noSince, now: now, language: "en"), "payments · crashing")
   }
 
   // MARK: Ziehen zum Aktualisieren

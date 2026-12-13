@@ -43,6 +43,19 @@ spec:
           args:
             - --log-level={{ .Values.logLevel }}
             - --pulse-interval={{ .Values.pulseInterval }}
+            {{- if and (not (kindIs "invalid" .Values.podDetails)) (not (kindIs "map" .Values.podDetails)) }}
+            {{- fail "podDetails muss ein Block sein, z. B. podDetails: {images: false}" }}
+            {{- end }}
+            {{- $images := dig "images" true (.Values.podDetails | default dict) }}
+            {{- if not (kindIs "bool" $images) }}
+            {{- fail "podDetails.images muss true oder false sein (ohne Anführungszeichen)" }}
+            {{- end }}
+            {{- if not $images }}
+            - --hide-images
+            {{- end }}
+            {{- if not (include "kube-pulse.nodeMetrics" .) }}
+            - --node-metrics=false
+            {{- end }}
             - --lang={{ .Values.lang }}
             - --grpc-addr=:9090
             - --tls-cert=/etc/kube-pulse/tls/tls.crt

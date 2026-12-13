@@ -11,8 +11,8 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** Entschlüsselte Kurzfassung einer Statusmeldung. */
-data class PushDetails(val nodesNotReady: Int, val podsCrashing: Int, val names: List<String>)
+/** Entschlüsselte Kurzfassung einer Statusmeldung. [podsStuck] fehlt bei älteren Agenten (dann 0). */
+data class PushDetails(val nodesNotReady: Int, val podsCrashing: Int, val names: List<String>, val podsStuck: Int = 0)
 
 /**
  * Öffnet das Detailfeld wie `pushproto.OpenDetails` (Go): Base64(Nonce(12) ‖ Ciphertext ‖ Tag),
@@ -64,6 +64,6 @@ object DetailCipher {
         val names = (o["names"] as? JsonArray).orEmpty()
             .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
             .take(MAX_NAMES)
-        return PushDetails(count("nodes_not_ready"), count("pods_crashing"), names)
+        return PushDetails(count("nodes_not_ready"), count("pods_crashing"), names, count("pods_stuck"))
     }
 }

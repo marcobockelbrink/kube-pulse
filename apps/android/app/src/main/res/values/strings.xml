@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Texte wie iOS (Localizable.xcstrings), angepasst an Android: Gerät statt iPhone, Displaysperre statt Face ID. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">Kube Puls</string>
 
     <!-- Navigation -->
@@ -41,6 +41,10 @@
     <plurals name="reason_pods_crashing">
         <item quantity="one">%d pod crashing</item>
         <item quantity="other">%d pods crashing</item>
+    </plurals>
+    <plurals name="reason_pods_stuck">
+        <item quantity="one">%d pod stuck</item>
+        <item quantity="other">%d pods stuck</item>
     </plurals>
 
     <!-- Zeit -->
@@ -97,13 +101,61 @@
     <string name="detail_pod_crashing">crashing</string>
     <string name="detail_not_ready">not ready</string>
     <string name="detail_not_ready_for">not ready · %s</string>
-    <string name="detail_since">for %s</string>
+    <string name="detail_since">since %s</string>
     <string name="detail_more_nodes">+%d more</string>
     <string name="detail_more_crashing">+%d more</string>
+    <string name="detail_problem_pods">Pods with problems</string>
+    <string name="detail_pods_problems">with problems</string>
+    <string name="detail_pod_stuck">stuck</string>
+    <string name="detail_exit_code">Exit %d</string>
+    <string name="detail_container">Container: %s</string>
+    <string name="detail_image">Image: %s</string>
+    <string name="detail_show_details">show details</string>
+    <string name="detail_hide_details">hide details</string>
+    <plurals name="detail_namespace_problems">
+        <item quantity="one">%1$s, %2$d pod with problems</item>
+        <item quantity="other">%1$s, %2$d pods with problems</item>
+    </plurals>
+    <string name="stuck_unschedulable">fits on no node</string>
+    <string name="stuck_image">image cannot be pulled</string>
+    <string name="stuck_config">configuration error</string>
+    <string name="stuck_container_start">container does not start</string>
+    <string name="stuck_container_creating">container is not being created (e.g. missing volume)</string>
+    <string name="notice_memory">memory pressure</string>
+    <string name="notice_disk">disk pressure</string>
+    <string name="notice_pid">PID pressure</string>
+    <string name="notice_cordoned">cordoned</string>
     <plurals name="detail_restarts">
         <item quantity="one">%d restart</item>
         <item quantity="other">%d restarts</item>
     </plurals>
+    <!-- Resource usage (detail) -->
+    <string name="resources_title">Resource usage</string>
+    <string name="resources_per_node">Usage per node</string>
+    <string name="resources_cpu">CPU</string>
+    <string name="resources_memory">RAM</string>
+    <string name="resources_pods">Pods</string>
+    <string name="resources_percent">%d%%</string>
+    <string name="resources_unknown">–</string>
+    <string name="resources_used">used</string>
+    <string name="resources_pods_used">used</string>
+    <string name="resources_requested">requested</string>
+    <string name="resources_requested_percent">requested %s</string>
+    <string name="resources_no_metrics">no metrics</string>
+    <string name="resources_no_data">no data</string>
+    <string name="resources_pods_count">%1$d / %2$d</string>
+    <string name="resources_pods_of">%1$d of %2$d</string>
+    <plurals name="resources_cores">
+        <item quantity="one">%1$s of %2$s core</item>
+        <item quantity="other">%1$s of %2$s cores</item>
+    </plurals>
+    <string name="resources_amount">%1$s of %2$s %3$s</string>
+    <!-- "percent" reads the same for every number in en and de ("1 percent", "1 Prozent"): no plural needed. -->
+    <string name="resources_spoken_used" tools:ignore="PluralsCandidate">%d percent used</string>
+    <string name="resources_spoken_pods_used" tools:ignore="PluralsCandidate">%d percent used</string>
+    <string name="resources_spoken_requested" tools:ignore="PluralsCandidate">%d percent requested</string>
+    <!-- Only shown when the cluster has more nodes than listed, so "nodes" is always plural. -->
+    <string name="resources_nodes_listed" tools:ignore="PluralsCandidate">The %1$d most loaded of %2$d nodes</string>
     <string name="detail_last_pulse">Last pulse</string>
     <string name="detail_no_pulse">none yet</string>
     <string name="detail_signed_in_as">Signed in as</string>

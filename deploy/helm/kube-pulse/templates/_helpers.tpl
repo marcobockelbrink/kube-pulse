@@ -52,3 +52,18 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- fail "invite.enabled needs enrollCA.secretName (the enrollment CA signs the device certificates)" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+"true", wenn der Agent die Messwerte der Nodes lesen soll (metrics.enabled,
+Standard true); sonst leer. Nur true oder false sind erlaubt.
+*/}}
+{{- define "kube-pulse.nodeMetrics" -}}
+{{- if and (not (kindIs "invalid" .Values.metrics)) (not (kindIs "map" .Values.metrics)) -}}
+{{- fail "metrics muss ein Block sein, z. B. metrics: {enabled: false}" -}}
+{{- end -}}
+{{- $enabled := dig "enabled" true (.Values.metrics | default dict) -}}
+{{- if not (kindIs "bool" $enabled) -}}
+{{- fail "metrics.enabled muss true oder false sein (ohne Anführungszeichen)" -}}
+{{- end -}}
+{{- if $enabled -}}true{{- end -}}
+{{- end -}}

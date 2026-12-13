@@ -27,6 +27,8 @@ type Event struct {
 	NotReadyNodes []NotReadyNode
 	CrashingPods  []CrashingPod
 	PodsCrashing  int
+	StuckPods     []StuckPod
+	PodsStuck     int
 }
 
 // newEvent builds the event for a change to p's status and copies the
@@ -39,6 +41,16 @@ func newEvent(from Status, p Pulse) Event {
 		NotReadyNodes: append([]NotReadyNode(nil), p.NotReadyNodes...),
 		CrashingPods:  append([]CrashingPod(nil), p.CrashingPods...),
 		PodsCrashing:  p.PodsCrashing,
+		StuckPods:     append([]StuckPod(nil), p.StuckPods...),
+		PodsStuck:     p.PodsStuck,
+	}
+	// The history names what was wrong; container and image stay in the
+	// pulse only, so 200 entries remain small.
+	for i := range e.CrashingPods {
+		e.CrashingPods[i].Container, e.CrashingPods[i].Image = "", ""
+	}
+	for i := range e.StuckPods {
+		e.StuckPods[i].Container, e.StuckPods[i].Image = "", ""
 	}
 	e.ID = eventID(e)
 	return e
@@ -47,6 +59,7 @@ func newEvent(from Status, p Pulse) Event {
 func (e Event) clone() Event {
 	e.NotReadyNodes = append([]NotReadyNode(nil), e.NotReadyNodes...)
 	e.CrashingPods = append([]CrashingPod(nil), e.CrashingPods...)
+	e.StuckPods = append([]StuckPod(nil), e.StuckPods...)
 	return e
 }
 
@@ -70,6 +83,14 @@ func eventID(e Event) string {
 		writeString(h, c.Name)
 		writeInt(h, int64(c.Restarts))
 		writeTime(h, c.Since)
+	}
+	writeInt(h, int64(e.PodsStuck))
+	writeInt(h, int64(len(e.StuckPods)))
+	for _, s := range e.StuckPods {
+		writeString(h, s.Namespace)
+		writeString(h, s.Name)
+		writeString(h, s.Reason)
+		writeTime(h, s.Since)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:eventIDLen]
 }

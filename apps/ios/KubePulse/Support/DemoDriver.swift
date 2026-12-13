@@ -47,10 +47,13 @@ import KubePulseKit
       model.updateEventLog { log in try? await log.record(.connectionRestored, clusterID: lab) }
     case .stagingYellow:
       model.setState(.live(DemoScenario.stagingYellow(now: t), receivedAt: t), for: staging)
-      // Gründe wie im Verlauf: die zwei schlimmsten Pods, Rest als „+N“.
+      // Gründe wie im Verlauf beim Start: die schlimmsten Pods, Rest als „+N“.
       logColorChange(staging, from: .green, to: .yellow, at: t) { e in
-        e.crashingPods = Array(DemoScenario.crashingPods(now: t).prefix(2))
-        e.podsCrashing = DemoScenario.stagingCrashing
+        let reasons = DemoScenario.stagingYellowEvent(now: t)
+        e.crashingPods = reasons.crashingPods
+        e.podsCrashing = reasons.podsCrashing
+        e.stuckPods = reasons.stuckPods
+        e.podsStuck = reasons.podsStuck
       }
     case .productionRed:
       model.setState(.live(DemoScenario.productionRed(now: t), receivedAt: t), for: prod)

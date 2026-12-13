@@ -103,6 +103,8 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 			NotReadyNodes: notReadyNodesToProto(e.NotReadyNodes),
 			CrashingPods:  crashingPodsToProto(e.CrashingPods),
 			PodsCrashing:  int32(e.PodsCrashing),
+			StuckPods:     stuckPodsToProto(e.StuckPods),
+			PodsStuck:     int32(e.PodsStuck),
 		})
 	}
 	return out, nil
@@ -157,8 +159,10 @@ const (
 	maxRecvMsgSize = 4 << 10
 	// maxSendMsgSize caps responses explicitly instead of relying on the
 	// gRPC server default (math.MaxInt32). The largest legitimate
-	// response, ListEvents, is about 3.5 MB in the worst case (200 events
-	// x (20 nodes + 20 pods) x 253-byte names); 8 MiB leaves ample room.
+	// response, ListEvents, is about 5 MB in the worst case (200 events
+	// x (20 nodes + 20 crashing + 20 stuck pods) with 253-byte names and no
+	// container or image); TestFullHistoryStaysBelowSendLimit keeps it below
+	// three quarters of 8 MiB.
 	maxSendMsgSize       = 8 << 20
 	enrollMaxSendMsgSize = 64 << 10 // certificate chain: a few KiB
 	maxHeaderListSize    = 16 << 10 // tokens are a few KiB; 16 KiB is ample
@@ -241,6 +245,18 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 		AgentVersion:    version.Version,
 		ProtocolLevel:   version.ProtocolLevel,
 		MinAppLevel:     version.MinAppLevel,
+		PodsStuck:       int32(p.PodsStuck),
+		NodesNoticed:    int32(p.NodesNoticed),
+	}
+	out.Resources = resourcesToProto(p.Resources)
+	for _, n := range p.NodeResources {
+		out.NodeResources = append(out.NodeResources, &kubepulsev1.NodeResources{Name: n.Name, Resources: resourcesToProto(n.Resources)})
+	}
+	out.StuckPods = stuckPodsToProto(p.StuckPods)
+	for _, n := range p.NodeNotices {
+		out.NodeNotices = append(out.NodeNotices, &kubepulsev1.NodeNotice{
+			Name: n.Name, MemoryPressure: n.MemoryPressure, DiskPressure: n.DiskPressure,
+			PidPressure: n.PIDPressure, Unschedulable: n.Unschedulable})
 	}
 	out.NotReadyNodes = notReadyNodesToProto(p.NotReadyNodes)
 	out.CrashingPods = crashingPodsToProto(p.CrashingPods)
@@ -258,8 +274,37 @@ func notReadyNodesToProto(nodes []pulse.NotReadyNode) []*kubepulsev1.NotReadyNod
 func crashingPodsToProto(pods []pulse.CrashingPod) []*kubepulsev1.CrashingPod {
 	var out []*kubepulsev1.CrashingPod
 	for _, c := range pods {
-		out = append(out, &kubepulsev1.CrashingPod{
-			Namespace: c.Namespace, Name: c.Name, Restarts: int32(c.Restarts), Since: optTime(c.Since)})
+		pod := &kubepulsev1.CrashingPod{
+			Namespace: c.Namespace, Name: c.Name, Restarts: int32(c.Restarts), Since: optTime(c.Since),
+			Reason: c.Reason, Container: c.Container, Image: c.Image}
+		if c.HasExitCode {
+			code := int32(c.ExitCode)
+			pod.ExitCode = &code
+		}
+		out = append(out, pod)
+	}
+	return out
+}
+
+func resourcesToProto(r pulse.Resources) *kubepulsev1.Resources {
+	out := &kubepulsev1.Resources{
+		CpuCapacityMilli: r.CPUCapacityMilli, CpuRequestedMilli: r.CPURequestedMilli,
+		MemoryCapacityBytes: r.MemoryCapacity, MemoryRequestedBytes: r.MemoryRequested,
+		Pods: int32(r.Pods), PodsCapacity: int32(r.PodsCapacity),
+	}
+	if r.HasUsage {
+		cpu, mem := r.CPUUsedMilli, r.MemoryUsed
+		out.CpuUsedMilli, out.MemoryUsedBytes = &cpu, &mem
+	}
+	return out
+}
+
+func stuckPodsToProto(pods []pulse.StuckPod) []*kubepulsev1.StuckPod {
+	var out []*kubepulsev1.StuckPod
+	for _, s := range pods {
+		out = append(out, &kubepulsev1.StuckPod{
+			Namespace: s.Namespace, Name: s.Name, Reason: s.Reason,
+			Container: s.Container, Image: s.Image, Since: optTime(s.Since)})
 	}
 	return out
 }

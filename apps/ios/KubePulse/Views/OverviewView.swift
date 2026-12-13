@@ -175,18 +175,15 @@ struct OverviewView: View {
 
   private func subline(rows: [ClusterRecord], now: Date) -> String {
     if rows.isEmpty { return L10n.string("overview.noClustersHint") }
-    var ready = 0, crashing = 0, others = 0
-    for r in rows {
-      let s = model.summary(of: r.id, now: now)
-      if let p = s.pulse, !s.isStale {
-        ready += Int(p.nodesReady)
-        crashing += Int(p.podsCrashing)
-      }
+    var ready = 0, others = 0
+    let summaries = rows.map { model.summary(of: $0.id, now: now) }
+    for s in summaries {
+      if let p = s.pulse, !s.isStale { ready += Int(p.nodesReady) }
       if s.light != .green { others += 1 }
     }
     var parts = [L10n.format("overview.clusters %lld", rows.count)]
     parts.append(L10n.format("overview.nodesReady %lld", ready))
-    parts.append(crashing == 0 ? L10n.string("overview.noCrashes") : L10n.format("reason.podsCrashing %lld", crashing))
+    parts.append(ClusterSummary.overviewPods(summaries))
     if others > 1 { parts.append(L10n.format("overview.notGreen %lld", others)) }
     return parts.joined(separator: " · ")
   }

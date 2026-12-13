@@ -37,6 +37,140 @@ final class DemoTests: XCTestCase {
     XCTAssertFalse(model.events.isEmpty)
   }
 
+  /// Staging zeigt alles Neue: Einzelheiten zu crashenden Pods, hängende Pods, einen Node-Hinweis.
+  func testStagingShowsProblemDetailsStuckPodsAndANodeNotice() throws {
+    let model = DemoScenario.makeModel()
+    let s = model.summary(of: try id(model, "Staging"), now: Date())
+    let pods = s.problemGroups.flatMap(\.pods)
+    let api = try XCTUnwrap(pods.first { $0.name == "api-7f9c4d8b6-x2kqp" })
+    XCTAssertEqual(api.reason, "OOMKilled")
+    XCTAssertEqual(api.exitCode, 137)
+    XCTAssertFalse(api.container.isEmpty)
+    XCTAssertFalse(api.image.isEmpty)
+    let stuck = pods.filter { $0.kind == .stuck }
+    XCTAssertEqual(stuck.count, Int(DemoScenario.stagingStuck))
+    XCTAssertTrue(stuck.contains { $0.reason == "Unschedulable" })
+    XCTAssertTrue(stuck.allSatisfy { $0.since != nil })
+    XCTAssertEqual(s.hiddenProblemPods, 5)
+    XCTAssertEqual(s.reason(language: "de"), "25 Pods crashen, 2 Pods hängen")
+    XCTAssertEqual(s.nodeNotices.map { ProblemText.notice($0, language: "de") }, ["Speicher knapp"])
+    XCTAssertEqual(s.nodeNotices.map(\.name), ["worker-2"])
+    XCTAssertEqual(s.nodeResources.map(\.name), ["worker-2", "worker-1", "worker-3"])
+    XCTAssertEqual(s.light, .yellow)
+    // Hinweise ändern die Farbe nie: auch nach dem Wechsel auf Grün bleibt der Hinweis.
+    let driver = DemoDriver(model: model)
+    driver.step()
+    let green = model.summary(of: try id(model, "Staging"), now: Date())
+    XCTAssertEqual(green.light, .green)
+    XCTAssertTrue(green.problemGroups.isEmpty)
+    XCTAssertEqual(green.nodeNotices.count, 1)
+  }
+
+  /// Säubern und Gruppieren laufen einmal je Puls, nicht bei jedem Zeichnen
+  /// (das Detail zeichnet jede Sekunde neu).
+  func testViewDataIsDerivedOncePerPulse() throws {
+    let model = DemoScenario.makeModel()
+    let staging = try id(model, "Staging")
+    let now = Date()
+    let first = try XCTUnwrap(model.summary(of: staging, now: now).details)
+    XCTAssertTrue(model.summary(of: staging, now: now.addingTimeInterval(1)).details === first)
+    // Derselbe Puls mit neuer Empfangszeit und ein neuer Zustand eines anderen Clusters: nichts neu.
+    guard case .live(let pulse, _) = model.state(of: staging) else { return XCTFail("Staging nicht live") }
+    model.setState(.live(pulse, receivedAt: now.addingTimeInterval(2)), for: staging)
+    model.setState(.noConnection, for: try id(model, "docker-lab"))
+    XCTAssertTrue(model.summary(of: staging, now: now.addingTimeInterval(2)).details === first)
+    XCTAssertNil(model.summary(of: try id(model, "docker-lab"), now: now).details)
+    // Ein anderer Puls: einmal neu aufbereitet, mit dessen Daten.
+    var changed = pulse
+    changed.stuckPods = []
+    changed.podsStuck = 0
+    model.setState(.live(changed, receivedAt: now.addingTimeInterval(3)), for: staging)
+    let second = try XCTUnwrap(model.summary(of: staging, now: now.addingTimeInterval(3)).details)
+    XCTAssertFalse(second === first)
+    XCTAssertEqual(second.podsStuck, 0)
+    XCTAssertTrue(model.summary(of: staging, now: now.addingTimeInterval(4)).details === second)
+  }
+
+  /// Jeder Cluster zeigt in jedem Zustand des Drehbuchs seine Auslastung: der
+  /// Cluster ist die Summe seiner Nodes.
+  func testEveryDemoPulseCarriesResourcesThatAddUp() throws {
+    let now = Date()
+    let pulses: [(String, Kubepulse_V1_Pulse)] = [
+      ("Produktion rot", DemoScenario.productionRed(now: now)), ("Produktion grün", DemoScenario.productionGreen()),
+      ("Staging gelb", DemoScenario.stagingYellow(now: now)), ("Staging grün", DemoScenario.stagingGreen()),
+      ("docker-lab", DemoScenario.labGreen()),
+    ]
+    for (name, pulse) in pulses {
+      let s = ClusterSummary(state: .live(pulse, receivedAt: now), now: now)
+      let total = try XCTUnwrap(s.resources, name)
+      let nodes = s.nodeResources.map(\.resources)
+      XCTAssertEqual(nodes.count, Int(pulse.nodesTotal), name)
+      XCTAssertNil(s.nodesListedNote(language: "de"), name)
+      XCTAssertEqual(total.cpuCapacityMilli, nodes.map(\.cpuCapacityMilli).reduce(0, +), name)
+      XCTAssertEqual(total.cpuRequestedMilli, nodes.map(\.cpuRequestedMilli).reduce(0, +), name)
+      XCTAssertEqual(total.memoryCapacityBytes, nodes.map(\.memoryCapacityBytes).reduce(0, +), name)
+      XCTAssertEqual(total.memoryRequestedBytes, nodes.map(\.memoryRequestedBytes).reduce(0, +), name)
+      XCTAssertEqual(total.pods, nodes.map(\.pods).reduce(0, +), name)
+      XCTAssertEqual(total.podsCapacity, nodes.map(\.podsCapacity).reduce(0, +), name)
+      XCTAssertEqual(total.pods, Int(pulse.podsRunning), name)
+      // Verbrauch nur von den Nodes, die ihn melden (wie der Agent); ohne einen einzigen keiner.
+      let cpuUsed = nodes.compactMap(\.cpuUsedMilli), memoryUsed = nodes.compactMap(\.memoryUsedBytes)
+      XCTAssertEqual(total.cpuUsedMilli, cpuUsed.isEmpty ? nil : cpuUsed.reduce(0, +), name)
+      XCTAssertEqual(total.memoryUsedBytes, memoryUsed.isEmpty ? nil : memoryUsed.reduce(0, +), name)
+      // Erfundene Zahlen bleiben glaubwürdig: nichts über 100 %.
+      for r in nodes + [total] {
+        for share in [r.cpuShare, r.memoryShare, r.podShare] {
+          XCTAssertLessThanOrEqual(try XCTUnwrap(share.percent, name), 100, name)
+        }
+        XCTAssertLessThanOrEqual(try XCTUnwrap(r.cpuShare.requestedPercent, name), 100, name)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(r.memoryShare.requestedPercent, name), 100, name)
+      }
+    }
+  }
+
+  /// Staging mit Messwerten, der Node mit dem Hinweis beim Speicher über 90 %;
+  /// docker-lab ohne Messwerte (nur Reservierungen).
+  func testStagingShowsUsageAndTheLabOnlyRequests() throws {
+    let model = DemoScenario.makeModel()
+    let staging = model.summary(of: try id(model, "Staging"), now: Date())
+    let total = try XCTUnwrap(staging.resources)
+    XCTAssertTrue(total.cpuShare.measured)
+    XCTAssertTrue(total.memoryShare.measured)
+    XCTAssertEqual(ResourceText.cpuGauge(total, language: "de").kind, "genutzt")
+    let noticed = try XCTUnwrap(staging.nodeNotices.first?.name)
+    let node = try XCTUnwrap(staging.nodeResources.first { $0.name == noticed })
+    XCTAssertEqual(node.name, "worker-2")
+    XCTAssertGreaterThan(try XCTUnwrap(node.resources.memoryShare.percent), 90)
+    XCTAssertEqual(node.resources.memoryShare.light, .red)
+    // Die Auslastung ändert die Ampel nie.
+    XCTAssertEqual(staging.light, .yellow)
+
+    let lab = model.summary(of: try id(model, "docker-lab"), now: Date())
+    let labTotal = try XCTUnwrap(lab.resources)
+    XCTAssertFalse(labTotal.cpuShare.measured)
+    XCTAssertEqual(ResourceText.cpuGauge(labTotal, language: "de").kind, "reserviert")
+    XCTAssertEqual(ResourceText.memoryGauge(labTotal, language: "de").note, "keine Messwerte")
+    XCTAssertTrue(lab.nodeResources.allSatisfy { !$0.resources.memoryShare.measured })
+    XCTAssertEqual(lab.light, .green)
+  }
+
+  /// Der Verlauf beim Start und der Eintrag, den das Drehbuch für „Staging gelb“ schreibt, nennen dieselben Gründe.
+  func testStagingYellowHistoryMatchesTheScript() async throws {
+    let model = DemoScenario.makeModel()
+    await model.flushEventLog()
+    let staging = try id(model, "Staging")
+    let initial = try XCTUnwrap(model.events.first { $0.clusterID == staging && $0.to == .yellow })
+    XCTAssertTrue(initial.reasons.contains { EventLog.stuckParts($0) != nil }, "\(initial.reasons)")
+    let driver = DemoDriver(model: model)
+    // Bis einschließlich „Staging gelb“ (fünfter Schritt).
+    for _ in 0..<5 {
+      driver.step()
+      await model.flushEventLog()
+    }
+    let logged = try XCTUnwrap(model.events.first { $0.clusterID == staging && $0.to == .yellow && $0.id != initial.id })
+    XCTAssertEqual(logged.reasons, initial.reasons)
+  }
+
   // MARK: Treiber
 
   private func lights(_ model: AppModel, now: Date = Date()) -> [String: Light] {
