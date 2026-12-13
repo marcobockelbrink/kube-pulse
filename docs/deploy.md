@@ -357,6 +357,36 @@ helm upgrade kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
 - **Was den Cluster verlässt:** Cluster-Kennung, Status und verschlüsselte Details, dazu technische Angaben (Replika, Zeit, beim ersten Kontakt zwei abgeleitete Schlüssel); vollständig in [architecture.md → Push](architecture.md#push). Clusternamen und Klartext-Details sehen weder Relay noch Apple oder Google.
 - **Ausschalten:** `push.enabled: false` und `helm upgrade`. Der Agent baut dann keine Verbindung zum Relay mehr auf, und die NetworkPolicy gibt keinen Ausgang dorthin frei. Schon angemeldete Telefone bleiben beim Relay eingetragen, bekommen aber nichts mehr.
 
+## Pod-Details und Auslastung (ab v0.6.0)
+
+Ab v0.6.0 zeigt die App zu Pods mit Problemen Grund, Exit-Code, Container und Image, meldet
+Pods, die seit fünf Minuten nicht starten, und zeigt die Auslastung von CPU, RAM und Pod-Plätzen
+je Node und für den Cluster. Was der Agent dafür liest und schickt, steht in
+[architecture.md](architecture.md#ampel).
+
+| Wert | Standard | Wirkung |
+|---|---|---|
+| `metrics.enabled` | `true` | Der Agent liest den aktuellen Verbrauch je Node vom Metrics-Server. Dafür bekommt seine ClusterRole `list` auf `nodes` in `metrics.k8s.io`. `false` nimmt das Recht weg; die App zeigt dann nur die Reservierung. |
+| `podDetails.images` | `true` | Image-Namen der Pods mit Problemen gehen an die App. `false` lässt sie weg (sie verraten Versionen und Registry-Adressen). |
+
+- **Beim Upgrade:** Mit dem Chart 0.6.0 bekommt der Agent das Leserecht auf die Messwerte von selbst.
+  Wer das nicht will, setzt vor dem Upgrade `metrics.enabled: false`.
+- **Ohne Metrics-Server** fehlt nur der Verbrauch. Der Agent meldet das einmal im Log
+  („Messwerte der Nodes nicht lesbar“) und einmal, wenn sie wieder da sind.
+- **Keine neue Netzwerkfreigabe:** Die Messwerte kommen über den API-Server.
+- **Beide Schalter** nehmen nur `true` oder `false` ohne Anführungszeichen; alles andere bricht
+  `helm upgrade` mit einer Meldung ab, statt das Recht oder die Namen stillschweigend zu lassen.
+- **Neue Ampel-Regel:** Ein Pod, der seit fünf Minuten nicht startet, macht den Cluster gelb und
+  löst wie ein abstürzender Pod eine Benachrichtigung aus. Ältere Apps zeigen dafür keinen Grund an.
+
+*English:* Since v0.6.0 the app shows reason, exit code, container and image of problem pods,
+reports pods that have not been able to start for five minutes, and shows CPU, memory and pod-slot
+usage per node and for the cluster. `metrics.enabled` (default `true`) grants the agent `list` on
+`nodes` in `metrics.k8s.io` to read current usage; `false` removes the permission and the app shows
+requests only. `podDetails.images` (default `true`) controls whether image names are sent. Both
+switches accept real booleans only. No new network access is needed. Older apps show no reason for a
+yellow caused by a stuck pod.
+
 ## Updates und Renovate
 
 Agent und App entwickeln sich getrennt. Damit ein Cluster-Admin nicht raten muss, ob beide
