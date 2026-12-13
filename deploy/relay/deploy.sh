@@ -265,8 +265,10 @@ hosts_unchanged() {
 live_state() {
   local out
   out="$(remote "
-    img=\$(docker inspect $CONTAINER --format '{{.Config.Image}}' 2>/dev/null || echo NONE)
-    run=\$(docker inspect $CONTAINER --format '{{.State.Running}}' 2>/dev/null || echo false)
+    img=\$(docker inspect $CONTAINER --format '{{.Config.Image}}' 2>/dev/null | tr -d '[:space:]') || true
+    run=\$(docker inspect $CONTAINER --format '{{.State.Running}}' 2>/dev/null | tr -d '[:space:]') || true
+    [ -n \"\$img\" ] || img=NONE
+    [ \"\$run\" = true ] || run=false
     att=no; docker network inspect $KP_RELAY_NETWORK --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null | tr ' ' '\n' | grep -qx '$KP_CONTAINER' && att=yes
     net=NONE; docker network inspect $KP_RELAY_NETWORK >/dev/null 2>&1 && net=OURS
     if [ \$net = NONE ]; then
@@ -372,7 +374,7 @@ describe_plan() { # $1 = live state line
     TAKEN) die "the subnet KP_RELAY_SUBNET is used by another Docker network; choose a free one" ;;
     NONE) say "network: would be created" ;;
     OURS) say "network: exists" ;;
-    *) die "unexpected network state" ;;
+    *) die "unexpected live state: $(printf '%s' "$1" | tr -cd '[:alnum:] @:./_-' | cut -c1-200)" ;;
   esac
   if [ "$img" = NONE ]; then say "relay container: would be created ($IMAGE)"
   elif [ "$img" = "$IMAGE" ] && [ "$run" = true ]; then say "relay container: running with the wanted image"
