@@ -30,5 +30,10 @@ Aktueller Stand: [README](../README.md).
   `invite:<person>`, renews it in two steps and ends streams when the entry is deleted. Also:
   single-certificate revocation (`kubepulse device revoke`), `at_hash` check at enrollment (when the ID token carries one, and only where the ID token is used at all),
   Android network security config; iOS and Android apps (ADR-005).
+- **v0.6.0 — more to see:** crashing pods carry reason, exit code, container and image; pods
+  that have not been able to start for five minutes count as stuck and turn the light yellow;
+  node notices (memory, disk, PID pressure, cordoned); CPU, memory and pod slots per node and
+  for the cluster (requests always, usage with a metrics server; one new read permission, `list`
+  on `nodes.metrics.k8s.io`). Both apps show problem pods grouped by namespace and three gauges.
 - M9+: Helm chart / Deployment-Manifest, informer cache, iOS app (see [App](app-ios.md)).
 

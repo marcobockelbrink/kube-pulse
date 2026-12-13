@@ -164,6 +164,18 @@
       <p class="section-lead">The main changes in each release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">0.6.0</span> <span class="release-title">See more: pod details and resource usage</span> <time class="release-date" datetime="2026-12-14">14 Dec 2026</time></summary>
+          <ul class="release-list">
+            <li>Crashing pods with reason, exit code, container and image.</li>
+            <li>Pods that have not been able to start for five minutes turn the light yellow.</li>
+            <li>Pods with problems grouped by namespace.</li>
+            <li>Three gauges per cluster: CPU, memory and pod slots, plus usage per node.</li>
+            <li>Node notices: memory, disk or PID pressure, node cordoned.</li>
+            <li>Still read-only: one new read permission for metrics, can be switched off.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v0.6.0">All details on 0.6.0 on GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">0.5.0</span> <span class="release-title">Invitation by QR code, Android app</span> <time class="release-date" datetime="2026-12-12">12 Dec 2026</time></summary>
           <ul class="release-list">
             <li>Add a cluster by invitation, without an identity provider: a link or QR code, valid once.</li>
