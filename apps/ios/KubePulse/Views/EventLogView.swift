@@ -2,7 +2,7 @@ import KubePulseKit
 import SwiftUI
 
 /// Texte des Verlaufs in der Sprache der Anzeige. Das Log speichert Gründe
-/// sprachneutral (Node-Name, `ns/pod (N×)`, `+N`); die Wörter kommen erst hier dazu.
+/// sprachneutral (Node-Name, `ns/pod (N×)`, `ns/pod [Grund]`, `+N`); die Wörter kommen erst hier dazu.
 enum EventText {
   static func title(_ e: LogEntry, language: String? = nil) -> String {
     switch e.kind {
@@ -38,10 +38,16 @@ enum EventText {
                        language: language)
   }
 
-  /// Ein Grund: `+N` → „+N weitere“, `ns/pod (N×)` unverändert, sonst Node → „… nicht bereit“.
+  /// Ein Grund: `+N` → „+N weitere“, `ns/pod (N×)` unverändert, `ns/pod [Grund]`
+  /// (Pod startet nicht) → „ns/pod (Image nicht ladbar)“, sonst Node → „… nicht bereit“.
   static func reason(_ raw: String, language: String? = nil) -> String {
     if raw.hasPrefix("+"), let n = Int(raw.dropFirst()) {
       return L10n.format("detail.moreCrashing %lld", n, language: language)
+    }
+    if raw.contains("/"), let stuck = EventLog.stuckParts(raw) {
+      let why = stuck.reason.isEmpty
+        ? ProblemText.kind(.stuck, language: language) : ProblemText.stuckReason(stuck.reason, language: language)
+      return "\(stuck.name) (\(why))"
     }
     if raw.contains("/") { return raw }
     return L10n.format("reason.nodeNotReady %@", raw, language: language)

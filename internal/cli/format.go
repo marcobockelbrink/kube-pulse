@@ -16,6 +16,9 @@ func FormatPulse(p *kubepulsev1.Pulse) string {
 	fmt.Fprintf(&b, "%s  Pods: %d (running %d, pending %d, failed %d, succeeded %d, unknown %d)  Nodes: %d/%d ready  status=%s",
 		p.GetTimestamp().AsTime().Local().Format(time.TimeOnly), p.GetPodsTotal(), p.GetPodsRunning(), p.GetPodsPending(),
 		p.GetPodsFailed(), p.GetPodsSucceeded(), p.GetPodsUnknown(), p.GetNodesReady(), p.GetNodesTotal(), statusName(p.GetStatus()))
+	if r := p.GetResources(); r != nil {
+		b.WriteString("\n  " + formatResources(r))
+	}
 	for _, n := range p.GetNotReadyNodes() {
 		fmt.Fprintf(&b, "\n  node %s not ready", clean(n.GetName()))
 		if clean(n.GetReason()) != "" {
@@ -24,11 +27,79 @@ func FormatPulse(p *kubepulsev1.Pulse) string {
 	}
 	for _, c := range p.GetCrashingPods() {
 		fmt.Fprintf(&b, "\n  %s/%s (%d×)", clean(c.GetNamespace()), clean(c.GetName()), c.GetRestarts())
+		var d []string
+		if r := clean(c.GetReason()); r != "" {
+			d = append(d, r)
+		}
+		if c.ExitCode != nil {
+			d = append(d, fmt.Sprintf("exit %d", c.GetExitCode()))
+		}
+		d = appendContainer(d, c.GetContainer(), c.GetImage())
+		if len(d) > 0 {
+			b.WriteString(": " + strings.Join(d, ", "))
+		}
 	}
 	if more := int(p.GetPodsCrashing()) - len(p.GetCrashingPods()); more > 0 {
 		fmt.Fprintf(&b, "\n  … and %d more crashing pods", more)
 	}
+	for _, s := range p.GetStuckPods() {
+		d := appendContainer([]string{clean(s.GetReason())}, s.GetContainer(), s.GetImage())
+		fmt.Fprintf(&b, "\n  %s/%s stuck: %s", clean(s.GetNamespace()), clean(s.GetName()), strings.Join(d, ", "))
+	}
+	if more := int(p.GetPodsStuck()) - len(p.GetStuckPods()); more > 0 {
+		fmt.Fprintf(&b, "\n  … and %d more stuck pods", more)
+	}
+	for _, n := range p.GetNodeNotices() {
+		var d []string
+		if n.GetMemoryPressure() {
+			d = append(d, "memory pressure")
+		}
+		if n.GetDiskPressure() {
+			d = append(d, "disk pressure")
+		}
+		if n.GetPidPressure() {
+			d = append(d, "PID pressure")
+		}
+		if n.GetUnschedulable() {
+			d = append(d, "cordoned")
+		}
+		fmt.Fprintf(&b, "\n  node %s: %s", clean(n.GetName()), strings.Join(d, ", "))
+	}
+	if more := int(p.GetNodesNoticed()) - len(p.GetNodeNotices()); more > 0 {
+		fmt.Fprintf(&b, "\n  … and %d more nodes with notices", more)
+	}
 	return b.String()
+}
+
+// formatResources renders CPU, memory and pod slots as shares of the capacity.
+func formatResources(r *kubepulsev1.Resources) string {
+	share := func(part, whole int64) string {
+		if whole <= 0 {
+			return "?"
+		}
+		return fmt.Sprintf("%d%%", (part*100+whole/2)/whole)
+	}
+	one := func(name string, used *int64, requested, capacity int64) string {
+		if used == nil {
+			return fmt.Sprintf("%s: %s requested", name, share(requested, capacity))
+		}
+		return fmt.Sprintf("%s: %s used, %s requested", name, share(*used, capacity), share(requested, capacity))
+	}
+	return fmt.Sprintf("%s  %s  pods: %d/%d",
+		one("cpu", r.CpuUsedMilli, r.GetCpuRequestedMilli(), r.GetCpuCapacityMilli()),
+		one("memory", r.MemoryUsedBytes, r.GetMemoryRequestedBytes(), r.GetMemoryCapacityBytes()),
+		r.GetPods(), r.GetPodsCapacity())
+}
+
+// appendContainer adds the container and image of a problem pod, if known.
+func appendContainer(d []string, container, image string) []string {
+	if c := clean(container); c != "" {
+		d = append(d, "container "+c)
+	}
+	if i := clean(image); i != "" {
+		d = append(d, "image "+i)
+	}
+	return d
 }
 
 func statusName(s kubepulsev1.Status) string {
@@ -90,6 +161,12 @@ func eventReasons(e *kubepulsev1.PulseEvent) string {
 	}
 	if more := int(e.GetPodsCrashing()) - len(e.GetCrashingPods()); more > 0 {
 		parts = append(parts, fmt.Sprintf("+%d weitere", more))
+	}
+	for _, s := range e.GetStuckPods() {
+		parts = append(parts, fmt.Sprintf("%s/%s (hängt)", clean(s.GetNamespace()), clean(s.GetName())))
+	}
+	if more := int(e.GetPodsStuck()) - len(e.GetStuckPods()); more > 0 {
+		parts = append(parts, fmt.Sprintf("+%d weitere hängend", more))
 	}
 	return strings.Join(parts, ", ")
 }

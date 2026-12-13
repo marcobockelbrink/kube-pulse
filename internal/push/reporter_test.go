@@ -394,3 +394,18 @@ type syncBuf struct {
 
 func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// Verhalten: Hängende Pods stehen mit Namen in den verschlüsselten Details.
+func TestDetailsNameStuckPods(t *testing.T) {
+	d := details(pulse.Pulse{
+		Status:    pulse.StatusYellow,
+		StuckPods: []pulse.StuckPod{{Namespace: "mon", Name: "loki-0"}},
+		PodsStuck: 1,
+	})
+	if d.PodsStuck != 1 {
+		t.Errorf("PodsStuck = %d", d.PodsStuck)
+	}
+	if len(d.Names) != 1 || d.Names[0] != "mon/loki-0" {
+		t.Errorf("names: %v", d.Names)
+	}
+}

@@ -131,26 +131,33 @@ private fun sentence(res: Resources, light: Light, rows: List<ClusterRow>, now: 
 
 private fun subline(res: Resources, rows: List<ClusterRow>, now: Instant): String {
     if (rows.isEmpty()) return res.getString(R.string.overview_no_clusters_hint)
-    var ready = 0
-    var crashing = 0
+    // Über alle Cluster in Long gerechnet: riesige Zahlen eines kaputten Agenten laufen nicht über.
+    var ready = 0L
+    var crashing = 0L
+    var stuck = 0L
     var others = 0
     for (r in rows) {
         val s = r.summary(now)
         val p = s.pulse
         if (p != null && !s.isStale) {
             ready += p.nodesReady
-            crashing += p.podsCrashing
+            crashing += p.crashingCount
+            stuck += p.stuckCount
         }
         if (s.light != Light.GREEN) others++
     }
+    val nodes = shownCount(ready)
     val parts = mutableListOf(
         res.getQuantityString(R.plurals.overview_clusters, rows.size, rows.size),
-        res.getQuantityString(R.plurals.overview_nodes_ready, ready, ready),
-        if (crashing == 0) res.getString(R.string.overview_no_crashes) else res.getQuantityString(R.plurals.reason_pods_crashing, crashing, crashing),
+        res.getQuantityString(R.plurals.overview_nodes_ready, nodes, nodes),
+        podProblems(res, shownCount(crashing), shownCount(stuck)) ?: res.getString(R.string.overview_no_crashes),
     )
     if (others > 1) parts += res.getString(R.string.overview_not_green, others)
     return parts.joinToString(" · ")
 }
+
+/** Eine Summe als Anzahl für die Anzeige: nie negativ, nie mehr als [Int.MAX_VALUE]. */
+private fun shownCount(sum: Long): Int = sum.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 
 /** Eine Cluster-Zeile: Punkt, Name, „6/6 Nodes · vor 5 s“ bzw. Grund ohne Daten. */
 @Composable

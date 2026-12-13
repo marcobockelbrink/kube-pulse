@@ -28,7 +28,7 @@ flowchart LR
   CLI -- "gRPC, mTLS + Token" --> Pulse
   Pulse --- Store
   Agent -- "Discovery, JWKS" --> IdP
-  Agent -- "list pods, nodes<br/>create SubjectAccessReview" --> K8s
+  Agent -- "list pods, nodes, node metrics<br/>create SubjectAccessReview" --> K8s
 ```
 
 ---
@@ -55,11 +55,31 @@ Code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004
 Die Farbe rechnet der Agent, eine Regel für App und CLI (`internal/pulse/pulse.go`):
 
 - **Rot:** Der Cluster hat keine Nodes, oder mindestens ein Node ist nicht bereit.
-- **Gelb:** sonst, wenn mindestens ein Pod crasht (Definition in [app-ios.md](app-ios.md#ampel-regeln)).
+- **Gelb:** sonst, wenn mindestens ein Pod crasht oder seit fünf Minuten nicht startet
+  (Definition in [app-ios.md](app-ios.md#ampel-regeln)).
 - **Grün:** sonst.
 
-Je Puls werden höchstens 20 nicht bereite Nodes und 20 crashende Pods namentlich
-mitgeschickt, dazu die volle Anzahl (`MaxListed` in `internal/pulse/pulse.go`).
+Je Puls werden höchstens 20 nicht bereite Nodes, 20 crashende Pods, 20 hängende Pods und
+20 Node-Hinweise namentlich mitgeschickt, dazu die volle Anzahl (`MaxListed` in
+`internal/pulse/pulse.go`).
+
+**Angaben je Problem-Pod.** Zu einem crashenden Pod nennt der Agent Grund (z. B.
+`OOMKilled`), Exit-Code, Container und Image des ersten crashenden Containers, zu einem
+hängenden Pod den Grund (`Unschedulable` oder den Wartegrund des Containers, z. B.
+`ImagePullBackOff`), Container, Image und seit wann. Mehr verlässt den Cluster nicht:
+keine Umgebungsvariablen, Befehle, Labels, Annotationen oder Logs, und nie die freie
+„Termination Message“ eines Containers, in die Anwendungen gern Geheimnisse schreiben.
+Image-Namen lassen sich abschalten (`podDetails.images: false` im Chart, `--hide-images`,
+`KUBE_PULSE_HIDE_IMAGES`). Der Verlauf nennt nur Namen und Grund.
+
+**Node-Hinweise.** Nodes mit Speicher-, Platten- oder PID-Druck und gesperrte Nodes
+(cordoned) stehen als Hinweis im Puls. Sie ändern die Farbe nicht.
+
+**Fünf-Minuten-Frist.** Sie zählt ab dem spätesten Zeitpunkt aus Anlegen, Einplanen, Ende
+der Init-Phase und letztem Ende des betroffenen Containers. Ein langer Init-Container macht
+einen Pod also nicht hängend. Dauert ein Image-Download oder das Einhängen eines Volumes
+länger als fünf Minuten, wird die Ampel gelb, bis der Container läuft.
+
 Die App ergänzt **Grau** für „keine frischen Daten“: Ein Puls gilt als veraltet, wenn
 er vor mehr als 2 × Intervall + 10 s empfangen wurde (`apps/ios/KubePulseKit/Sources/KubePulseKit/Light.swift`).
 Ohne frische Daten zeigt die App nie Grün.
@@ -204,7 +224,18 @@ gültigen Token genau dieser Person.
 | API-Gruppe | Ressourcen | Verben |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
+| `metrics.k8s.io` | `nodes` | `list` (nur mit `metrics.enabled`, Standard an) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
+
+Das Recht auf `metrics.k8s.io` liefert nur Zahlen: den aktuellen CPU- und RAM-Verbrauch je
+Node vom Metrics-Server, abgefragt über den API-Server (keine zusätzliche Netzwerkfreigabe).
+Daraus und aus den Anforderungen der Pods rechnet der Agent je Node und für den ganzen
+Cluster Kapazität, Reservierung, Verbrauch und belegte Pod-Plätze (`internal/pulse/resources.go`,
+`metrics.go`); im Puls stehen höchstens 20 Nodes, die am stärksten ausgelasteten zuerst. Fehlt
+der Metrics-Server oder das Recht, fehlt nur der Verbrauch; der Agent meldet das einmal im Log.
+Für den ganzen Cluster nennt der Agent den Verbrauch nur, wenn alle bereiten Nodes Messwerte liefern.
+Damit verlassen auch die Namen gesunder Nodes den Cluster (bisher nur die von Nodes mit Problemen).
+Die Werte ändern die Ampel nicht.
 
 `create` auf `subjectaccessreviews` braucht der Agent, um bei jedem Aufruf die Rechte der
 Person zu prüfen ([ADR-002](adr/002-grpc-security.md)); das ändert nichts im Cluster.
@@ -241,7 +272,7 @@ passieren darf, und braucht so keine Leases. Standard sind 2 Replikas mit PDB
 | Was | Wert | Beleg |
 |---|---|---|
 | Eingehende Nachricht | 4 KiB | `internal/server/server.go` `maxRecvMsgSize` |
-| Antwort Puls-Port | 8 MiB (größte legitime Antwort `ListEvents`, ca. 3,5 MB im schlimmsten Fall) | `maxSendMsgSize` |
+| Antwort Puls-Port | 8 MiB (größte legitime Antwort `ListEvents`, ca. 5 MB im schlimmsten Fall; der Verlauf trägt deshalb weder Container noch Image) | `maxSendMsgSize` |
 | Antwort Enroll-Port | 64 KiB | `enrollMaxSendMsgSize` |
 | Header | 16 KiB | `maxHeaderListSize` |
 | Verbindungen (je Port) | 1024 gesamt, 64 je Quell-IP bzw. IPv6-/64 (`--max-conns-per-ip`) | `maxConnections`, `internal/server/limit.go` |
@@ -337,11 +368,29 @@ code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004
 The agent computes the colour, one rule for app and CLI (`internal/pulse/pulse.go`):
 
 - **Red:** the cluster has no nodes, or at least one node is not ready.
-- **Yellow:** otherwise, if at least one pod is crashing (definition in [app-ios.md](app-ios.md#english)).
+- **Yellow:** otherwise, if at least one pod is crashing or has not been able to start for
+  five minutes (definition in [app-ios.md](app-ios.md#english)).
 - **Green:** otherwise.
 
-Each pulse names at most 20 not-ready nodes and 20 crashing pods, plus the full counts
-(`MaxListed` in `internal/pulse/pulse.go`). The app adds **grey** for "no fresh data": a pulse
+Each pulse names at most 20 not-ready nodes, 20 crashing pods, 20 stuck pods and 20 node
+notices, plus the full counts (`MaxListed` in `internal/pulse/pulse.go`).
+
+**Details per problem pod.** For a crashing pod the agent names reason (e.g. `OOMKilled`),
+exit code, container and image of the first crashing container; for a stuck pod the reason
+(`Unschedulable` or the container's waiting reason, e.g. `ImagePullBackOff`), container,
+image and since when. Nothing else leaves the cluster: no environment variables, commands,
+labels, annotations or logs, and never a container's free-text termination message, where
+applications tend to write secrets. Image names can be switched off (`podDetails.images:
+false` in the chart, `--hide-images`, `KUBE_PULSE_HIDE_IMAGES`). The history carries names and
+reason only.
+
+**Node notices.** Nodes under memory, disk or PID pressure and cordoned nodes are listed as
+notices. They never change the colour.
+
+**Five-minute grace.** It counts from the latest of creation, scheduling, the end of the init
+phase and the last termination of the affected container, so a long init container never
+makes a pod stuck. An image pull or volume attach that takes longer than five minutes turns
+the light yellow until the container runs. The app adds **grey** for "no fresh data": a pulse
 is stale when it was received more than 2 × interval + 10 s ago
 (`apps/ios/KubePulseKit/Sources/KubePulseKit/Light.swift`). Without fresh data the app never shows green.
 
@@ -481,7 +530,17 @@ exactly that person.
 | API group | Resources | Verbs |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
+| `metrics.k8s.io` | `nodes` | `list` (only with `metrics.enabled`, on by default) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
+
+The permission on `metrics.k8s.io` yields numbers only: the current CPU and memory usage per
+node from the metrics server, requested through the API server (no additional network access).
+From this and from the pods' requests the agent computes capacity, requests, usage and used pod
+slots per node and for the whole cluster (`internal/pulse/resources.go`, `metrics.go`); a pulse
+carries at most 20 nodes, most loaded first. Without a metrics server or without the permission
+only the usage is missing; the agent logs that once. The agent reports cluster-wide usage only when every ready node delivers metrics. The names of
+healthy nodes now leave the cluster too (before, only those of nodes with problems). The figures
+never change the light.
 
 The agent needs `create` on `subjectaccessreviews` to check the caller's permissions on every
 call ([ADR-002](adr/002-grpc-security.md)); it changes nothing in the cluster. No leases, no
@@ -515,7 +574,7 @@ Trade-offs:
 | What | Value | Source |
 |---|---|---|
 | Incoming message | 4 KiB | `internal/server/server.go` `maxRecvMsgSize` |
-| Response, pulse port | 8 MiB (largest legitimate response `ListEvents`, about 3.5 MB worst case) | `maxSendMsgSize` |
+| Response, pulse port | 8 MiB (largest legitimate response `ListEvents`, about 5 MB worst case; the history therefore carries neither container nor image) | `maxSendMsgSize` |
 | Response, enroll port | 64 KiB | `enrollMaxSendMsgSize` |
 | Headers | 16 KiB | `maxHeaderListSize` |
 | Connections (each port) | 1024 in total, 64 per source IP or IPv6 /64 (`--max-conns-per-ip`) | `maxConnections`, `internal/server/limit.go` |

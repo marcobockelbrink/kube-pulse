@@ -103,6 +103,45 @@ message Pulse {
   int32 protocol_level = 16;
   // Lowest app protocol level the agent still supports; apps below it must update.
   int32 min_app_level = 17;
+  // Pods that have not been able to start for five minutes. At most 20
+  // entries, longest stuck first. They turn the light yellow like crashing
+  // pods. Empty from agents older than this field.
+  repeated StuckPod stuck_pods = 18;
+  // Full number of stuck pods, also above the list limit.
+  int32 pods_stuck = 19;
+  // Nodes that work but need attention. At most 20 entries, by name. They
+  // never change the light.
+  repeated NodeNotice node_notices = 20;
+  // Full number of nodes with a notice, also above the list limit.
+  int32 nodes_noticed = 21;
+  // CPU, memory and pod slots of the whole cluster. Unset from agents older
+  // than this field. Never changes the light.
+  Resources resources = 22;
+  // The same per node: at most 20 entries, most loaded first.
+  repeated NodeResources node_resources = 23;
+}
+
+// Resources are capacity, requests and usage. Capacity is what pods may use
+// (allocatable). Requests are what the scheduler has reserved for pods that
+// are not finished.
+message Resources {
+  // CPU in thousandths of a core.
+  int64 cpu_capacity_milli = 1;
+  int64 cpu_requested_milli = 2;
+  // Current usage from the metrics API; unset if the cluster reports none
+  // (no metrics server, or the operator switched it off).
+  optional int64 cpu_used_milli = 3;
+  int64 memory_capacity_bytes = 4;
+  int64 memory_requested_bytes = 5;
+  optional int64 memory_used_bytes = 6;
+  // Pods that hold their requests, and how many pods fit.
+  int32 pods = 7;
+  int32 pods_capacity = 8;
+}
+
+message NodeResources {
+  string name = 1;
+  Resources resources = 2;
 }
 
 enum Status {
@@ -129,6 +168,45 @@ message CrashingPod {
   int32 restarts = 3;
   // Time of the most recent crash (last termination), if known.
   google.protobuf.Timestamp since = 4;
+  // Details of the first crashing container (init containers first). Empty
+  // from agents older than these fields.
+  // Termination reason from Kubernetes, e.g. "OOMKilled" or "Error". Never
+  // the free-text termination message.
+  string reason = 5;
+  // Exit code of the last termination; unset if the container never terminated.
+  optional int32 exit_code = 6;
+  string container = 7;
+  // Container image; empty if the operator hides images.
+  string image = 8;
+}
+
+// StuckPod is a pod that has not been able to start for five minutes. Pods
+// being deleted, finished pods and pods held by scheduling gates do not count.
+message StuckPod {
+  string namespace = 1;
+  string name = 2;
+  // "Unschedulable" (fits on no node) or the waiting reason of the first
+  // container that does not start: ImagePullBackOff, ErrImagePull,
+  // ErrImageNeverPull, InvalidImageName, CreateContainerConfigError,
+  // CreateContainerError, RunContainerError, ContainerCreating. Clients must
+  // show unknown values as they are.
+  string reason = 3;
+  // Empty for "Unschedulable".
+  string container = 4;
+  // Container image; empty for "Unschedulable" or if the operator hides images.
+  string image = 5;
+  // Since when the pod has been failing to start.
+  google.protobuf.Timestamp since = 6;
+}
+
+// NodeNotice is a node with a pressure condition or one that is cordoned.
+message NodeNotice {
+  string name = 1;
+  bool memory_pressure = 2;
+  bool disk_pressure = 3;
+  bool pid_pressure = 4;
+  // Cordoned: no new pods are scheduled on it.
+  bool unschedulable = 5;
 }
 
 message ListEventsRequest {
@@ -165,4 +243,6 @@ message PulseEvent {
   repeated NotReadyNode not_ready_nodes = 5;
   repeated CrashingPod crashing_pods = 6;
   int32 pods_crashing = 7;
+  repeated StuckPod stuck_pods = 8;
+  int32 pods_stuck = 9;
 }

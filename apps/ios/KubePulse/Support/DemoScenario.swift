@@ -10,7 +10,9 @@ import KubePulseKit
   static let defaultsSuite = "KPDemo"
 
   /// Drei Cluster im Startzustand des Drehbuchs: Produktion rot (worker-4),
-  /// Staging gelb (crashende Pods), docker-lab grün; dazu ein Verlauf.
+  /// Staging gelb (crashende und hängende Pods, ein Node-Hinweis), docker-lab
+  /// grün; dazu ein Verlauf. Jeder Cluster zeigt seine Auslastung: Produktion
+  /// und Staging mit Messwerten, docker-lab ohne (kein Metrics-Server).
   /// App-Sperre aus.
   static func makeModel(now: Date = Date()) -> AppModel {
     let records = records(now: now)
@@ -73,14 +75,27 @@ import KubePulseKit
     return node
   }
 
-  /// Crashende Pods in Staging (payments/api zuerst, die meisten Neustarts).
+  /// Crashende Pods in Staging (payments/api zuerst, die meisten Neustarts),
+  /// mit Ursache, Exit-Code, Container und Image wie von einem aktuellen
+  /// Agenten. `payments` hat die meisten Probleme und steht im Detail oben.
   static func crashingPods(now: Date) -> [Kubepulse_V1_CrashingPod] {
-    (0..<20).map { n in
+    // Namespace, Pod-Name ohne Nummer, Container, Anzahl.
+    let apps: [(String, String, String, Int)] = [
+      ("payments", "checkout-6d5f8c7b9", "checkout", 6), ("monitoring", "metrics-exporter-5b7d9", "exporter", 5),
+      ("shop", "cart-58c9d7f6b", "cart", 4), ("search", "indexer-7b6c5d4f8", "indexer", 4),
+    ]
+    let others = apps.flatMap { app in Array(repeating: app, count: app.3) }
+    return (0..<20).map { n in
+      let app = n == 0 ? ("payments", "api-7f9c4d8b6-x2kqp", "api", 1) : others[n - 1]
       var p = Kubepulse_V1_CrashingPod()
-      p.namespace = n == 0 ? "payments" : "monitoring"
-      p.name = n == 0 ? "api-7f9c4d8b6-x2kqp" : "metrics-exporter-5b7d9-\(n)"
+      p.namespace = app.0
+      p.name = n == 0 ? app.1 : "\(app.1)-\(n)"
       p.restarts = Int32(max(1, 14 - n))
       p.since = .init(date: now.addingTimeInterval(Double(-60 * (22 - n))))
+      p.reason = n == 0 ? "OOMKilled" : "Error"
+      p.exitCode = n == 0 ? 137 : 1
+      p.container = app.2
+      p.image = "registry.example.org/\(app.0)/\(app.2):2.8.1"
       return p
     }
   }
@@ -88,24 +103,168 @@ import KubePulseKit
   /// Gesamtzahl crashender Pods in Staging (über die 20 gelisteten hinaus).
   static let stagingCrashing: Int32 = 25
 
-  static func productionRed(now: Date) -> Kubepulse_V1_Pulse {
-    var p = pulse(.red, ready: 5, total: 6, running: 487)
-    p.notReadyNodes = [worker4(since: now.addingTimeInterval(-180))]
+  /// Pods in Staging, die nicht starten: ein Image, das sich nicht laden
+  /// lässt (am längsten, deshalb zuerst), und ein Pod, der auf keinen Node passt.
+  static func stuckPods(now: Date) -> [Kubepulse_V1_StuckPod] {
+    var pull = Kubepulse_V1_StuckPod()
+    pull.namespace = "payments"
+    pull.name = "worker-6c8d5f7b9-hq4zt"
+    pull.reason = "ImagePullBackOff"
+    pull.container = "worker"
+    pull.image = "registry.example.org/payments/worker:2.9.0"
+    pull.since = .init(date: now.addingTimeInterval(-34 * 60))
+    var pending = Kubepulse_V1_StuckPod()
+    pending.namespace = "monitoring"
+    pending.name = "loki-0"
+    pending.reason = "Unschedulable"
+    pending.since = .init(date: now.addingTimeInterval(-18 * 60))
+    return [pull, pending]
+  }
+
+  /// Gesamtzahl hängender Pods in Staging (alle gelistet).
+  static let stagingStuck: Int32 = 2
+
+  /// Hinweis zu einem Node in Staging; ändert die Farbe nicht (bleibt auch bei Grün).
+  static func stagingNotices() -> [Kubepulse_V1_NodeNotice] {
+    var n = Kubepulse_V1_NodeNotice()
+    n.name = "worker-2"
+    n.memoryPressure = true
+    return [n]
+  }
+
+  /// Gründe im Verlauf für „Staging gelb“ (wie `DemoDriver`): die zwei
+  /// schlimmsten crashenden Pods, der am längsten hängende, Rest als Zähler.
+  static func stagingYellowEvent(now: Date) -> Kubepulse_V1_PulseEvent {
+    var e = Kubepulse_V1_PulseEvent()
+    e.crashingPods = Array(crashingPods(now: now).prefix(2))
+    e.podsCrashing = stagingCrashing
+    e.stuckPods = Array(stuckPods(now: now).prefix(1))
+    e.podsStuck = stagingStuck
+    return e
+  }
+
+  // MARK: Auslastung
+
+  private static let gib: Int64 = 1024 * 1024 * 1024
+  /// Pod-Plätze je Node (Vorgabe des Kubelet).
+  private static let podsPerNode: Int32 = 110
+
+  /// Größe der Nodes eines Clusters: Kerne und Speicher in GiB.
+  private struct NodeSize {
+    let cores: Int64
+    let memoryGib: Int64
+  }
+
+  private static let productionSize = NodeSize(cores: 16, memoryGib: 64)
+  private static let stagingSize = NodeSize(cores: 8, memoryGib: 32)
+  private static let labSize = NodeSize(cores: 4, memoryGib: 16)
+
+  /// Ein Node: reserviert und genutzt in Tausendstel Kernen bzw. GiB; ohne `cpuUsed` gibt es keine Messwerte.
+  private static func node(
+    _ size: NodeSize, _ name: String, pods: Int32, cpu: Int64, memory: Double, cpuUsed: Int64? = nil,
+    memoryUsed: Double? = nil
+  ) -> Kubepulse_V1_NodeResources {
+    var n = Kubepulse_V1_NodeResources()
+    n.name = name
+    n.resources.cpuCapacityMilli = size.cores * 1000
+    n.resources.cpuRequestedMilli = cpu
+    if let cpuUsed { n.resources.cpuUsedMilli = cpuUsed }
+    n.resources.memoryCapacityBytes = size.memoryGib * gib
+    n.resources.memoryRequestedBytes = Int64(memory * Double(gib))
+    if let memoryUsed { n.resources.memoryUsedBytes = Int64(memoryUsed * Double(gib)) }
+    n.resources.pods = pods
+    n.resources.podsCapacity = podsPerNode
+    return n
+  }
+
+  /// Der Cluster ist die Summe seiner Nodes; Verbrauch nur von denen, die ihn melden (wie der Agent).
+  private static func withLoad(_ pulse: Kubepulse_V1_Pulse, _ nodes: [Kubepulse_V1_NodeResources]) -> Kubepulse_V1_Pulse {
+    var p = pulse
+    var total = Kubepulse_V1_Resources()
+    for r in nodes.map(\.resources) {
+      total.cpuCapacityMilli += r.cpuCapacityMilli
+      total.cpuRequestedMilli += r.cpuRequestedMilli
+      if r.hasCpuUsedMilli { total.cpuUsedMilli += r.cpuUsedMilli }
+      total.memoryCapacityBytes += r.memoryCapacityBytes
+      total.memoryRequestedBytes += r.memoryRequestedBytes
+      if r.hasMemoryUsedBytes { total.memoryUsedBytes += r.memoryUsedBytes }
+      total.pods += r.pods
+      total.podsCapacity += r.podsCapacity
+    }
+    p.resources = total
+    p.nodeResources = nodes
     return p
   }
 
-  static func productionGreen() -> Kubepulse_V1_Pulse { pulse(.green, ready: 6, total: 6, running: 487) }
+  /// Nodes der Produktion, der am stärksten ausgelastete zuerst. Solange
+  /// `worker-4` nicht bereit ist, meldet er keinen Verbrauch.
+  private static func productionNodes(worker4Measured: Bool) -> [Kubepulse_V1_NodeResources] {
+    let s = productionSize
+    return [
+      node(s, "worker-1", pods: 92, cpu: 11_200, memory: 49.6, cpuUsed: 9_900, memoryUsed: 44.2),
+      node(s, "worker-5", pods: 88, cpu: 10_800, memory: 47.4, cpuUsed: 9_100, memoryUsed: 45.0),
+      node(s, "worker-2", pods: 85, cpu: 10_400, memory: 44.8, cpuUsed: 8_300, memoryUsed: 40.1),
+      node(s, "worker-3", pods: 81, cpu: 9_600, memory: 42.2, cpuUsed: 7_400, memoryUsed: 37.6),
+      node(s, "worker-6", pods: 76, cpu: 9_000, memory: 39.0, cpuUsed: 6_800, memoryUsed: 33.9),
+      worker4Measured
+        ? node(s, "worker-4", pods: 65, cpu: 8_200, memory: 35.2, cpuUsed: 5_600, memoryUsed: 30.4)
+        : node(s, "worker-4", pods: 65, cpu: 8_200, memory: 35.2),
+    ]
+  }
+
+  /// Nodes in Staging (Namen wie in den anderen Clustern und in der Android-App):
+  /// `worker-2`, der Node mit dem Hinweis „Speicher knapp“, ist beim Speicher über 90 %.
+  private static func stagingNodes() -> [Kubepulse_V1_NodeResources] {
+    let s = stagingSize
+    return [
+      node(s, "worker-2", pods: 84, cpu: 6_400, memory: 27.2, cpuUsed: 5_200, memoryUsed: 29.1),
+      node(s, "worker-1", pods: 71, cpu: 5_200, memory: 24.0, cpuUsed: 3_900, memoryUsed: 22.4),
+      node(s, "worker-3", pods: 57, cpu: 4_000, memory: 18.8, cpuUsed: 2_100, memoryUsed: 17.3),
+    ]
+  }
+
+  /// Nodes im docker-lab: ohne Metrics-Server, also nur Reservierungen.
+  private static func labNodes() -> [Kubepulse_V1_NodeResources] {
+    let s = labSize
+    return [
+      node(s, "worker-1", pods: 29, cpu: 2_600, memory: 9.6),
+      node(s, "worker-2", pods: 26, cpu: 2_200, memory: 8.0),
+      node(s, "worker-3", pods: 22, cpu: 1_800, memory: 7.2),
+      node(s, "worker-4", pods: 19, cpu: 1_400, memory: 5.8),
+    ]
+  }
+
+  // MARK: Zustände
+
+  static func productionRed(now: Date) -> Kubepulse_V1_Pulse {
+    var p = pulse(.red, ready: 5, total: 6, running: 487)
+    p.notReadyNodes = [worker4(since: now.addingTimeInterval(-180))]
+    return withLoad(p, productionNodes(worker4Measured: false))
+  }
+
+  static func productionGreen() -> Kubepulse_V1_Pulse {
+    withLoad(pulse(.green, ready: 6, total: 6, running: 487), productionNodes(worker4Measured: true))
+  }
 
   static func stagingYellow(now: Date) -> Kubepulse_V1_Pulse {
     var p = pulse(.yellow, ready: 3, total: 3, running: 212)
     p.podsCrashing = stagingCrashing
     p.crashingPods = crashingPods(now: now)
-    return p
+    p.podsStuck = stagingStuck
+    p.stuckPods = stuckPods(now: now)
+    p.nodeNotices = stagingNotices()
+    p.nodesNoticed = Int32(p.nodeNotices.count)
+    return withLoad(p, stagingNodes())
   }
 
-  static func stagingGreen() -> Kubepulse_V1_Pulse { pulse(.green, ready: 3, total: 3, running: 212) }
+  static func stagingGreen() -> Kubepulse_V1_Pulse {
+    var p = pulse(.green, ready: 3, total: 3, running: 212)
+    p.nodeNotices = stagingNotices()
+    p.nodesNoticed = Int32(p.nodeNotices.count)
+    return withLoad(p, stagingNodes())
+  }
 
-  static func labGreen() -> Kubepulse_V1_Pulse { pulse(.green, ready: 4, total: 4, running: 96) }
+  static func labGreen() -> Kubepulse_V1_Pulse { withLoad(pulse(.green, ready: 4, total: 4, running: 96), labNodes()) }
 
   /// Erfundener Verlauf (heute, gestern, vor drei Tagen) für die drei Cluster.
   static func events(_ records: [ClusterRecord], now: Date) -> [LogEntry] {
@@ -115,7 +274,7 @@ import KubePulseKit
     return [
       LogEntry(id: "d1", clusterID: prod, time: ago(180), kind: .colorChange, from: .green, to: .red, reasons: ["worker-4"]),
       LogEntry(id: "d2", clusterID: staging, time: ago(22 * 60), kind: .colorChange, from: .green, to: .yellow,
-               reasons: ["payments/api-7f9c4d8b6-x2kqp (14×)", "monitoring/metrics-exporter-5b7d9-1 (13×)", "+23"]),
+               reasons: EventLog.reasons(of: stagingYellowEvent(now: now))),
       LogEntry(id: "a1", clusterID: lab, time: ago(40 * 60), kind: .connectionRestored),
       LogEntry(id: "a2", clusterID: lab, time: ago(52 * 60), kind: .connectionLost),
       LogEntry(id: "g1", clusterID: prod, time: ago(20 * 3600), kind: .historyGap),

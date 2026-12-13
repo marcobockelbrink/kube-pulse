@@ -11,6 +11,11 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "nodes"]
     verbs: ["get", "list", "watch"]
+  # Aktueller Verbrauch (CPU, RAM) je Node vom Metrics-Server; nur Zahlen.
+  # Weglassen, wenn der Agent mit --node-metrics=false läuft.
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["list"]
   - apiGroups: ["authorization.k8s.io"]
     resources: ["subjectaccessreviews"]
     verbs: ["create"]

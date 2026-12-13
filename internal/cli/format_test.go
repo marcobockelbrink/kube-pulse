@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"google.golang.org/protobuf/proto"
 	"strings"
 	"testing"
 	"time"
@@ -23,16 +24,34 @@ func TestFormatPulse(t *testing.T) {
 		},
 		CrashingPods: []*kubepulsev1.CrashingPod{
 			{Namespace: "prod", Name: "api-0", Restarts: 14},
+			{Namespace: "prod", Name: "api-1", Restarts: 2, Reason: "OOMKilled", ExitCode: proto.Int32(137), Container: "api", Image: "r/api:1\x1b[0m"},
 		},
-		PodsCrashing: 3,
+		PodsCrashing: 4,
+		StuckPods: []*kubepulsev1.StuckPod{
+			{Namespace: "mon", Name: "loki-0", Reason: "ImagePullBackOff", Container: "loki", Image: "r/loki:9"},
+			{Namespace: "mon", Name: "big-0", Reason: "Unschedulable"},
+		},
+		PodsStuck: 5,
+		NodeNotices: []*kubepulsev1.NodeNotice{
+			{Name: "n3", MemoryPressure: true, DiskPressure: true},
+			{Name: "n4", Unschedulable: true, PidPressure: true},
+		},
+		NodesNoticed: 3,
 	}
 	out := FormatPulse(p)
 	for _, want := range []string{
 		"status=yellow",
 		"\n  node n1 not ready (KubeletNotReady)",
 		"\n  node n2 not ready\n",
-		"\n  prod/api-0 (14×)",
+		"\n  prod/api-0 (14×)\n",
+		"\n  prod/api-1 (2×): OOMKilled, exit 137, container api, image r/api:1[0m\n",
 		"\n  … and 2 more crashing pods",
+		"\n  mon/loki-0 stuck: ImagePullBackOff, container loki, image r/loki:9\n",
+		"\n  mon/big-0 stuck: Unschedulable\n",
+		"\n  … and 3 more stuck pods",
+		"\n  node n3: memory pressure, disk pressure\n",
+		"\n  node n4: PID pressure, cordoned\n",
+		"\n  … and 1 more nodes with notices",
 	} {
 		if !strings.Contains(out+"\n", want) {
 			t.Errorf("output missing %q:\n%s", want, out)
@@ -88,5 +107,35 @@ func TestFormatEvents(t *testing.T) {
 	}
 	if got := FormatEvents(&kubepulsev1.ListEventsResponse{RecordingSince: at(1, 0, 0)}); !strings.Contains(got, "Keine Wechsel") {
 		t.Errorf("empty history: %q", got)
+	}
+}
+
+// Verhalten: Hängende Pods stehen im Verlauf als Grund für Gelb.
+func TestEventReasonsListStuckPods(t *testing.T) {
+	got := eventReasons(&kubepulsev1.PulseEvent{
+		StuckPods: []*kubepulsev1.StuckPod{{Namespace: "mon", Name: "loki-0", Reason: "ImagePullBackOff"}},
+		PodsStuck: 3,
+	})
+	if want := "mon/loki-0 (hängt), +2 weitere hängend"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Verhalten: Die Zusammenfassung nennt Verbrauch und Reservierung in Prozent;
+// ohne Messwerte nur die Reservierung, ohne Kapazität ein Fragezeichen.
+func TestFormatResources(t *testing.T) {
+	used := func(v int64) *int64 { return &v }
+	for want, r := range map[string]*kubepulsev1.Resources{
+		"cpu: 42% used, 63% requested  memory: 71% used, 80% requested  pods: 212/550": {
+			CpuCapacityMilli: 10000, CpuRequestedMilli: 6300, CpuUsedMilli: used(4200),
+			MemoryCapacityBytes: 1000, MemoryRequestedBytes: 800, MemoryUsedBytes: used(705), Pods: 212, PodsCapacity: 550},
+		"cpu: 50% requested  memory: ? requested  pods: 0/0": {CpuCapacityMilli: 2000, CpuRequestedMilli: 1000},
+	} {
+		if got := formatResources(r); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	if out := FormatPulse(&kubepulsev1.Pulse{}); strings.Contains(out, "cpu:") {
+		t.Errorf("an old agent sends no resources, so no line: %s", out)
 	}
 }

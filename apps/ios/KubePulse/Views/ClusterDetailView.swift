@@ -1,15 +1,20 @@
 import KubePulseKit
 import SwiftUI
 
-/// Detail eines Clusters: Farbe, Zahlen, nicht bereite Nodes, crashende Pods,
-/// Verlauf (letzte Einträge), letzter Puls, angemeldet als, Gerät gültig bis.
+/// Detail eines Clusters: Farbe, Zahlen, Auslastung als Tachos (`LoadGauges`),
+/// nicht bereite Nodes und Node-Hinweise, Pods mit Problemen (crashend,
+/// hängend) nach Namespace, Auslastung je Node (`NodeLoad`), Verlauf (letzte
+/// Einträge), letzter Puls, angemeldet als, Gerät gültig bis.
 struct ClusterDetailView: View {
   @EnvironmentObject private var model: AppModel
   @EnvironmentObject private var session: AppSession
   @Environment(\.dismiss) private var dismiss
   @Environment(\.isDemo) private var isDemo
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let id: UUID
   @State private var confirmRemove = false
+  /// Aufgeklappte Pod-Zeilen (`namespace/name/art`).
+  @State private var expandedPods: Set<String> = []
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -75,8 +80,17 @@ struct ClusterDetailView: View {
           StoreButton()
         }
         if s.pulse != nil {
+          // Ältere Agenten melden keine Auslastung: dann gibt es beide Abschnitte nicht.
+          if let resources = s.resources {
+            LoadGauges(resources: resources, isStale: s.isStale)
+          }
           nodes(s, now: now)
           pods(s, now: now)
+          // Unter den Problemen, damit bis zu 20 Zeilen sie nicht nach unten schieben.
+          let nodeResources = s.nodeResources
+          if !nodeResources.isEmpty {
+            NodeLoad(nodes: nodeResources, note: s.nodesListedNote(), isStale: s.isStale)
+          }
         }
         ClusterHistorySection(id: id)
         info(record: record, summary: s, now: now)
@@ -116,7 +130,7 @@ struct ClusterDetailView: View {
             .font(.system(size: 28, weight: .bold))
             .foregroundStyle(style.headerText)
             .lineLimit(2)
-          Text(verbatim: "\(L10n.string(s.light.nameKey)) · \(s.reason())")
+          Text(verbatim: s.statusLine())
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(style.headerSecondary)
         }
@@ -125,8 +139,9 @@ struct ClusterDetailView: View {
         HStack(spacing: 8) {
           tile("\(p.nodesReady)/\(p.nodesTotal)", "detail.nodesReady", style: style)
           tile("\(p.podsRunning)", "detail.podsRunning", style: style)
-          tile("\(p.podsCrashing)", "detail.podsCrashing", style: style,
-               highlight: p.podsCrashing > 0 ? style.headerSecondary : nil)
+          let pods = s.podsTile
+          tile("\(pods.value)", LocalizedStringKey(pods.labelKey), style: style,
+               highlight: pods.value > 0 ? style.headerSecondary : nil)
         }
         .opacity(s.isStale ? 0.55 : 1)
       }
@@ -141,12 +156,15 @@ struct ClusterDetailView: View {
       Text(verbatim: value)
         .font(.title3.weight(.bold))
         .foregroundStyle(highlight ?? style.headerText)
+      // Eine Zeile („mit Problemen“ bräche sonst um); bei sehr großer Schrift zwei.
       Text(label)
         .font(.caption)
         .foregroundStyle(style.headerText.opacity(0.85))
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+        .minimumScaleFactor(0.8)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 12)
+    .padding(.horizontal, 10)
     .padding(.vertical, 10)
     .background(style.tileBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
@@ -165,13 +183,15 @@ struct ClusterDetailView: View {
             HStack(spacing: 12) {
               Dot(color: LightStyle(.red).dot)
               VStack(alignment: .leading, spacing: 2) {
+                // Name und Grund sind schon gesäubert (`PulseDetails`).
+                let reason = n.reason
                 Text(verbatim: n.name)
                   .font(.system(.subheadline, design: .monospaced).weight(.medium))
                   .foregroundStyle(Theme.text)
                   .lineLimit(1)
                   .truncationMode(.middle)
-                if !n.reason.isEmpty {
-                  Text(verbatim: n.reason).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                if !reason.isEmpty {
+                  Text(verbatim: reason).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
                 }
               }
               Spacer(minLength: 8)
@@ -191,6 +211,43 @@ struct ClusterDetailView: View {
         }
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
       }
+      nodeNotices(s)
+    }
+  }
+
+  /// Nodes, die arbeiten, aber Aufmerksamkeit brauchen (Druck, gesperrt). Ändern die Farbe nie.
+  @ViewBuilder
+  private func nodeNotices(_ s: ClusterSummary) -> some View {
+    // Nur Hinweise mit bekannter Angabe (`PulseDetails`): der Text ist nie leer.
+    let notices = s.nodeNotices.map { (name: $0.name, text: ProblemText.notice($0)) }
+    if s.showsNodeNotices {
+      VStack(spacing: 0) {
+        ForEach(Array(notices.enumerated()), id: \.offset) { i, n in
+          HStack(spacing: 12) {
+            Dot(color: LightStyle(.grey).dot)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(verbatim: n.name)
+                .font(.system(.subheadline, design: .monospaced).weight(.medium))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+              Text(verbatim: n.text).font(.caption).foregroundStyle(Theme.secondary)
+            }
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 14)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(Text(verbatim: "\(n.name), \(L10n.string("detail.nodeNotice")): \(n.text)"))
+          if i < notices.count - 1 || s.hiddenNodeNotices > 0 {
+            Divider().overlay(Theme.separator)
+          }
+        }
+        if s.hiddenNodeNotices > 0 {
+          moreRow(L10n.format("detail.moreNodes %lld", s.hiddenNodeNotices))
+        }
+      }
+      .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
   }
 
@@ -199,43 +256,112 @@ struct ClusterDetailView: View {
     return L10n.format("detail.notReadyFor %@", L10n.duration(since: n.since.date, now: now))
   }
 
+  /// Crashende und hängende Pods, nach Namespace gruppiert (meiste Probleme zuerst).
   @ViewBuilder
   private func pods(_ s: ClusterSummary, now: Date) -> some View {
+    let groups = s.problemGroups
     VStack(alignment: .leading, spacing: 10) {
-      SectionTitle("detail.crashingPods")
-      if s.crashingPods.isEmpty && s.hiddenCrashingPods == 0 {
+      SectionTitle(LocalizedStringKey(s.podsSectionKey))
+      if groups.isEmpty && s.hiddenProblemPods == 0 {
         okRow("detail.noCrashingPods")
       } else {
-        ForEach(Array(s.crashingPods.enumerated()), id: \.offset) { _, pod in
-          Card {
-            VStack(alignment: .leading, spacing: 6) {
-              HStack(spacing: 8) {
-                Text(verbatim: pod.name)
-                  .font(.system(.subheadline, design: .monospaced).weight(.medium))
-                  .foregroundStyle(Theme.text)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-                Spacer(minLength: 8)
-                Text(verbatim: "\(pod.restarts)×")
-                  .font(.caption.weight(.semibold))
-                  .foregroundStyle(Theme.warningText)
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 3)
-                  .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 8))
-                  .accessibilityLabel(Text(L10n.format("detail.restarts %lld", Int(pod.restarts))))
-              }
-              Text(verbatim: ClusterSummary.podLine(pod, now: now))
-                .font(.footnote)
-                .foregroundStyle(Theme.secondary)
+        ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+          VStack(spacing: 0) {
+            HStack(spacing: 8) {
+              Text(verbatim: group.namespace)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.text)
                 .lineLimit(1)
+                .truncationMode(.middle)
+              Spacer(minLength: 8)
+              Text(verbatim: "\(group.pods.count)")
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Theme.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim:
+              "\(group.namespace), \(L10n.format("detail.problemsInNamespace %lld", group.pods.count))"))
+            .accessibilityAddTraits(.isHeader)
+            ForEach(Array(group.pods.enumerated()), id: \.offset) { _, pod in
+              Divider().overlay(Theme.separator)
+              podRow(pod, now: now)
             }
           }
+          .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        if s.hiddenCrashingPods > 0 {
-          moreRow(L10n.format("detail.moreCrashing %lld", s.hiddenCrashingPods))
+        if s.hiddenProblemPods > 0 {
+          moreRow(L10n.format("detail.moreCrashing %lld", s.hiddenProblemPods))
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
       }
+    }
+  }
+
+  /// Zeile eines Pods: Name, Art, darunter Grund und Zahlen. Antippen zeigt,
+  /// was der Agent darüber hinaus liefert (Container, „seit …“, Image).
+  @ViewBuilder
+  private func podRow(_ pod: ProblemPod, now: Date) -> some View {
+    let key = "\(pod.namespace)/\(pod.name)/\(pod.kind)"
+    let details = ProblemText.details(pod, now: now)
+    let open = !details.isEmpty && expandedPods.contains(key)
+    let line = ProblemText.line(pod, now: now)
+    let row = VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Text(verbatim: pod.name)
+          .font(.system(.subheadline, design: .monospaced).weight(.medium))
+          .foregroundStyle(Theme.text)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Spacer(minLength: 8)
+        Text(verbatim: ProblemText.kind(pod.kind))
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(Theme.warningText)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 3)
+          .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 8))
+        if !details.isEmpty {
+          Image(systemName: "chevron.down")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.secondary.opacity(0.6))
+            .rotationEffect(.degrees(open ? 180 : 0))
+        }
+      }
+      if !line.isEmpty {
+        Text(verbatim: line).font(.footnote).foregroundStyle(Theme.secondary)
+      }
+      if open {
+        ForEach(Array(details.enumerated()), id: \.offset) { _, detail in
+          Text(verbatim: detail)
+            .font(.footnote)
+            .foregroundStyle(Theme.secondary)
+            .lineLimit(3)
+            .truncationMode(.middle)
+        }
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
+    let spoken = ProblemText.spoken(pod, expanded: open, now: now)
+    if details.isEmpty {
+      row
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: spoken))
+    } else {
+      Button {
+        withAnimation(.easeInOut(duration: 0.2)) {
+          if open { expandedPods.remove(key) } else { expandedPods.insert(key) }
+        }
+      } label: {
+        row
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(Text(verbatim: spoken))
+      .accessibilityValue(Text(open ? "detail.podExpanded" : "detail.podCollapsed"))
+      .accessibilityHint(Text("detail.podHint"))
     }
   }
 

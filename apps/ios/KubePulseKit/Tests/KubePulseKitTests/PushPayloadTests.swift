@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import KubePulseKit
@@ -45,6 +46,41 @@ func hexData(_ s: String) -> Data {
     #expect(DetailCipher.openOrNil(key: Data(repeating: 1, count: 32), clusterID: v.details.cluster_id, blob: v.details.blob) == nil, "falscher Schlüssel")
     #expect(DetailCipher.openOrNil(key: Data(repeating: 1, count: 16), clusterID: v.details.cluster_id, blob: v.details.blob) == nil, "Schlüssellänge")
     #expect(DetailCipher.openOrNil(key: key, clusterID: v.details.cluster_id, blob: nil) == nil)
+  }
+
+  /// Verschlüsselt wie `pushproto.SealDetails` (nur für Tests).
+  private func seal(_ json: String, key: Data, clusterID: String) throws -> String {
+    let box = try AES.GCM.seal(Data(json.utf8), using: SymmetricKey(data: key), authenticating: Data(clusterID.utf8))
+    return try #require(box.combined).base64EncodedString()
+  }
+
+  @Test func detailsCarryStuckPods() throws {
+    let cid = "66bd7e29306bc0837bebbf2b330fbb46"
+    let key = Data(repeating: 7, count: 32)
+    let blob = try seal(#"{"nodes_not_ready":0,"pods_crashing":1,"pods_stuck":2,"names":["shop/cart-0"]}"#, key: key, clusterID: cid)
+    #expect(try DetailCipher.open(key: key, clusterID: cid, blob: blob)
+      == PushDetails(nodesNotReady: 0, podsCrashing: 1, podsStuck: 2, names: ["shop/cart-0"]))
+    // Älterer Agent ohne das Feld, oder Unsinn darin: 0.
+    let old = try seal(#"{"nodes_not_ready":1,"pods_crashing":0,"names":[]}"#, key: key, clusterID: cid)
+    #expect(try DetailCipher.open(key: key, clusterID: cid, blob: old).podsStuck == 0)
+    for bad in ["-3", "true", "\"2\"", "null"] {
+      let b = try seal("{\"pods_stuck\":\(bad)}", key: key, clusterID: cid)
+      #expect(try DetailCipher.open(key: key, clusterID: cid, blob: b).podsStuck == 0, "\(bad)")
+    }
+  }
+
+  @Test func textNamesStuckPods() {
+    let cid = "66bd7e29306bc0837bebbf2b330fbb46"
+    let yellow = PushNotice(clusterID: cid, status: .yellow, details: nil)
+    func body(_ d: PushDetails, _ language: String) -> String {
+      PushText.render(yellow, name: "Staging", details: d, language: language).body
+    }
+    let one = PushDetails(nodesNotReady: 0, podsCrashing: 0, podsStuck: 1, names: ["mon/loki-0"])
+    #expect(body(one, "de") == "1 Pod hängt: mon/loki-0")
+    #expect(body(one, "en") == "1 pod stuck: mon/loki-0")
+    let mixed = PushDetails(nodesNotReady: 0, podsCrashing: 1, podsStuck: 2, names: [])
+    #expect(body(mixed, "de") == "1 Pod im Crash-Loop, 2 Pods hängen")
+    #expect(body(mixed, "en") == "1 pod crash-looping, 2 pods stuck")
   }
 
   @Test func noticeParsing() {

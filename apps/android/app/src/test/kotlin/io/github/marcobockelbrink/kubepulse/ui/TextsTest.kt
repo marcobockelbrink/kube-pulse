@@ -2,15 +2,29 @@ package io.github.marcobockelbrink.kubepulse.ui
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
+import io.github.marcobockelbrink.kubepulse.core.ProblemPod
+import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.ResourceUse
+import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 class TextsTest {
-    private val res = ApplicationProvider.getApplicationContext<Application>().resources
+    private val res get() = ApplicationProvider.getApplicationContext<Application>().resources
     private val now = Instant.parse("2026-12-10T12:00:00Z")
 
     /** Frischer Puls: nicht „vor 0 s“, sondern „gerade eben“; ab 5 s die Sekunden. */
@@ -19,5 +33,395 @@ class TextsTest {
         assertEquals("just now", age(res, now, now))
         assertEquals("just now", age(res, now.minusSeconds(4), now))
         assertEquals("5 s ago", age(res, now.minusSeconds(5), now))
+    }
+
+    private val stuckReasons = listOf(
+        "Unschedulable", "ImagePullBackOff", "ErrImagePull", "ErrImageNeverPull", "InvalidImageName",
+        "CreateContainerConfigError", "CreateContainerError", "RunContainerError", "ContainerCreating",
+    )
+
+    /** Gründe hängender Pods in Alltagssprache; was die App nicht kennt, zeigt sie, wie es kommt. */
+    @Test
+    fun stuckReasonsAreLocalised() {
+        assertEquals(
+            listOf(
+                "fits on no node", "image cannot be pulled", "image cannot be pulled", "image cannot be pulled", "image cannot be pulled",
+                "configuration error", "container does not start", "container does not start",
+                "container is not being created (e.g. missing volume)",
+            ),
+            stuckReasons.map { stuckReason(res, it) },
+        )
+        assertEquals("PodInitializing", stuckReason(res, "PodInitializing"))
+        assertEquals("", stuckReason(res, ""))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun stuckReasonsInGerman() {
+        assertEquals(
+            listOf(
+                "passt auf keinen Node", "Image nicht ladbar", "Image nicht ladbar", "Image nicht ladbar", "Image nicht ladbar",
+                "Konfiguration fehlerhaft", "Container startet nicht", "Container startet nicht",
+                "Container wird nicht erstellt (z. B. Volume fehlt)",
+            ),
+            stuckReasons.map { stuckReason(res, it) },
+        )
+        assertEquals("PodInitializing", stuckReason(res, "PodInitializing"))
+    }
+
+    @Test
+    fun nodeNoticesAreNamed() {
+        val all = NodeNotice("worker-1", memoryPressure = true, diskPressure = true, pidPressure = true, unschedulable = true)
+        assertEquals(listOf("memory pressure", "disk pressure", "PID pressure", "cordoned"), noticeTexts(res, all))
+        assertEquals(listOf("cordoned"), noticeTexts(res, NodeNotice("worker-2", unschedulable = true)))
+        assertEquals(emptyList<String>(), noticeTexts(res, NodeNotice("worker-3")))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun nodeNoticesInGerman() {
+        val all = NodeNotice("worker-1", memoryPressure = true, diskPressure = true, pidPressure = true, unschedulable = true)
+        assertEquals(listOf("Speicher knapp", "Platte knapp", "Prozesse knapp", "gesperrt"), noticeTexts(res, all))
+    }
+
+    private fun yellowReason(crashing: Int, stuck: Int): String {
+        val pulse = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15, podsCrashing = crashing, podsStuck = stuck)
+        return ClusterSummary(ClusterState.Live(pulse, now), now).reason(res)
+    }
+
+    /** Gelb nur wegen hängender Pods hat einen Grund; ohne hängende Pods (älterer Agent) bleibt der Text wie bisher. */
+    @Test
+    fun yellowReasonCountsStuckPods() {
+        assertEquals("3 pods crashing", yellowReason(crashing = 3, stuck = 0))
+        assertEquals("1 pod stuck", yellowReason(crashing = 0, stuck = 1))
+        assertEquals("2 pods stuck", yellowReason(crashing = 0, stuck = 2))
+        // Beides: erst die crashenden, dann die hängenden (wie iOS).
+        assertEquals("3 pods crashing, 1 pod stuck", yellowReason(crashing = 3, stuck = 1))
+        assertEquals("25 pods crashing, 2 pods stuck", yellowReason(crashing = 25, stuck = 2))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun yellowReasonInGerman() {
+        assertEquals("3 Pods crashen", yellowReason(crashing = 3, stuck = 0))
+        assertEquals("1 Pod hängt", yellowReason(crashing = 0, stuck = 1))
+        assertEquals("2 Pods hängen", yellowReason(crashing = 0, stuck = 2))
+        assertEquals("3 Pods crashen, 1 Pod hängt", yellowReason(crashing = 3, stuck = 1))
+        assertEquals("25 Pods crashen, 2 Pods hängen", yellowReason(crashing = 25, stuck = 2))
+    }
+
+    private val stuckPod = StuckPod("a", "b", "Unschedulable", "", "", null)
+    private val crashingPod = CrashingPod("a", "c", 3, null)
+
+    /** Zahl kleiner als die Liste (widersprüchliche Daten vom Agenten): es zählt die größere von beiden. */
+    @Test
+    fun countsAreNeverSmallerThanTheLists() {
+        fun reason(pulse: PulseSnapshot) = ClusterSummary(ClusterState.Live(pulse, now), now).reason(res)
+        val yellow = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15)
+        // Nie „0 pods crashing“, solange eine Liste gezeigt wird.
+        assertEquals("2 pods stuck", reason(yellow.copy(stuckPods = listOf(stuckPod, stuckPod.copy(name = "d")))))
+        assertEquals("1 pod crashing", reason(yellow.copy(crashingPods = listOf(crashingPod))))
+        assertEquals(
+            "1 pod crashing, 1 pod stuck",
+            reason(yellow.copy(crashingPods = listOf(crashingPod), podsCrashing = -4, stuckPods = listOf(stuckPod))),
+        )
+        // Die größere Zahl des Agenten bleibt.
+        assertEquals("7 pods stuck", reason(yellow.copy(stuckPods = listOf(stuckPod), podsStuck = 7)))
+    }
+
+    private val berlin = ZoneId.of("Europe/Berlin")
+
+    /** 12:31 Uhr in Berlin am 12.12.2026. */
+    private val at = Instant.parse("2026-12-12T11:31:00Z")
+
+    /** Schmale und geschützte Leerzeichen der Zeitformate (vor „PM“) als normale Leerzeichen. */
+    private fun plain(text: String) = text.replace('\u202F', ' ').replace('\u00A0', ' ')
+
+    private fun since(at: Instant, now: Instant, locale: Locale, use24Hour: Boolean, zone: ZoneId = berlin) =
+        plain(sinceText(res, at, now, TimeStyle(locale, zone, use24Hour))!!)
+
+    /** „seit“ nennt die Uhrzeit, nicht die Dauer; an einem anderen Tag als heute mit Datum. */
+    @Test
+    fun sinceShowsTheClockTime() {
+        val sameDay = Instant.parse("2026-12-12T13:00:00Z")
+        val nextDay = Instant.parse("2026-12-13T08:00:00Z")
+        assertEquals("since 12:31 PM", since(at, sameDay, Locale.US, use24Hour = false))
+        assertEquals("since Dec 12, 12:31 PM", since(at, nextDay, Locale.US, use24Hour = false))
+        // 24-Stunden-Einstellung des Geräts gilt auch im Englischen.
+        assertEquals("since 12:31", since(at, sameDay, Locale.US, use24Hour = true))
+        assertEquals("since Dec 12, 12:31", since(at, nextDay, Locale.US, use24Hour = true))
+    }
+
+    /** „Heute“ richtet sich nach der Zeitzone: 23:30 Uhr in Berlin ist in New York noch derselbe Tag wie 12:31 Uhr. */
+    @Test
+    fun sinceUsesTheGivenZone() {
+        val lateBerlin = Instant.parse("2026-12-12T23:30:00Z") // Berlin: 13.12., 00:30
+        assertEquals("since Dec 12, 12:31", since(at, lateBerlin, Locale.US, use24Hour = true))
+        assertEquals("since 06:31", since(at, lateBerlin, Locale.US, use24Hour = true, zone = ZoneId.of("America/New_York")))
+        assertEquals("since 11:31", since(at, lateBerlin, Locale.US, use24Hour = true, zone = ZoneOffset.UTC))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun sinceInGerman() {
+        val sameDay = Instant.parse("2026-12-12T13:00:00Z")
+        val nextDay = Instant.parse("2026-12-13T08:00:00Z")
+        assertEquals("seit 12:31", since(at, sameDay, Locale.GERMANY, use24Hour = true))
+        assertEquals("seit 12. Dez., 12:31", since(at, nextDay, Locale.GERMANY, use24Hour = true))
+    }
+
+    /** In einem anderen Jahr als heute steht das Jahr dabei; sonst wäre „12. Dez.“ vom Vorjahr nicht zu erkennen. */
+    @Test
+    fun sinceNamesTheYearWhenItDiffers() {
+        val lastYear = Instant.parse("2025-12-12T11:31:00Z")
+        val now = Instant.parse("2026-12-12T13:00:00Z")
+        assertEquals("since Dec 12, 2025, 12:31 PM", since(lastYear, now, Locale.US, use24Hour = false))
+        assertEquals("since Dec 12, 2025, 12:31", since(lastYear, now, Locale.US, use24Hour = true))
+        // Silvester: gestern, aber im alten Jahr.
+        val newYear = Instant.parse("2027-01-01T08:00:00Z")
+        assertEquals("since Dec 12, 2026, 12:31", since(at, newYear, Locale.US, use24Hour = true))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun sinceNamesTheYearInGerman() {
+        val lastYear = Instant.parse("2025-12-12T11:31:00Z")
+        assertEquals("seit 12. Dez. 2025, 12:31", since(lastYear, Instant.parse("2026-12-12T13:00:00Z"), Locale.GERMANY, use24Hour = true))
+    }
+
+    /** Uhr des Agenten geht vor: eine Zeit in der Zukunft steht da wie jede andere, nichts stürzt ab. */
+    @Test
+    fun sinceInTheFutureIsShownLikeAnyOtherTime() {
+        val now = Instant.parse("2026-12-12T09:00:00Z")
+        assertEquals("since 12:31", since(at, now, Locale.US, use24Hour = true))
+        assertEquals("since Dec 13, 12:31", since(at.plusSeconds(86_400), now, Locale.US, use24Hour = true))
+        assertEquals("since Dec 12, 2027, 12:31", since(Instant.parse("2027-12-12T11:31:00Z"), now, Locale.US, use24Hour = true))
+        assertEquals("since Dec 31, 9999, 23:59", since(Instant.parse("9999-12-31T23:59:59Z"), now, Locale.US, use24Hour = true, zone = ZoneOffset.UTC))
+    }
+
+    /** Zeiten, die kein Kalender zeigen kann, ergeben keinen Text – und nie einen Absturz. */
+    @Test
+    fun sinceNeverThrows() {
+        val anyStyle = TimeStyle(Locale.US, berlin, use24Hour = true)
+        for (zone in listOf(berlin, ZoneOffset.UTC, ZoneOffset.MAX, ZoneOffset.MIN)) {
+            val zoned = anyStyle.copy(zone = zone)
+            for (odd in listOf(Instant.MAX, Instant.MIN, Instant.ofEpochSecond(10_000_000_000_000_000L), Instant.ofEpochSecond(-10_000_000_000_000_000L), Instant.EPOCH)) {
+                assertNull("$odd in $zone", sinceText(res, odd, now, zoned))
+            }
+            // Auch ein unsinniges „jetzt“ wirft nicht; die Zeit steht dann mit vollem Datum da.
+            for (oddNow in listOf(Instant.MAX, Instant.MIN)) {
+                val text = sinceText(res, at, oddNow, zoned)!!
+                assertEquals(text, true, text.startsWith("since Dec 1") && text.contains(", 2026, "))
+            }
+        }
+        val pod = ProblemPod.Stuck(stuckPod.copy(since = Instant.MAX))
+        assertEquals("fits on no node", problemTexts(res, pod, now, anyStyle).line)
+    }
+
+    /**
+     * Zeitzonen, die nur ein Abstand sind („UTC+02:00“): Uhrzeit und „heute“ rechnen mit demselben Abstand.
+     * 23:31 Uhr UTC ist dort schon 01:31 Uhr am nächsten Tag.
+     */
+    @Test
+    fun sinceUsesOffsetStyleZones() {
+        val plusTwo = ZoneId.of("UTC+02:00")
+        val late = Instant.parse("2026-12-12T23:31:00Z")
+        assertEquals("since 13:31", since(at, Instant.parse("2026-12-12T13:00:00Z"), Locale.US, use24Hour = true, zone = plusTwo))
+        assertEquals("since 01:31", since(late, late.plusSeconds(600), Locale.US, use24Hour = true, zone = plusTwo))
+        assertEquals("since Dec 13, 01:31", since(late, Instant.parse("2026-12-14T08:00:00Z"), Locale.US, use24Hour = true, zone = plusTwo))
+        for (id in listOf("GMT-03:30", "UT+01:00", "+05:45")) {
+            val zone = ZoneId.of(id)
+            val expected = java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(at.atZone(zone))
+            assertEquals(id, "since $expected", since(at, at.plusSeconds(60), Locale.US, use24Hour = true, zone = zone))
+        }
+    }
+
+    /** Leere Namen (nach dem Säubern bleibt nichts übrig) stehen als „–“ da, auch in der Ansage. */
+    @Test
+    fun emptyNamesAreShownAsDash() {
+        assertEquals("–", shownName(""))
+        assertEquals("web", shownName("web"))
+        assertEquals("–: CPU no data, RAM no data", nodeLoadSpoken(res, NodeResourceUse("", ResourceUse())))
+    }
+
+    /** Die Zahl im Tacho wächst mit der Schriftgröße des Geräts, aber nie über das hinaus, was in den Bogen passt. */
+    @Test
+    fun gaugeValueFitsTheArc() {
+        // Normale Schrift: 18 dp wie bisher, auf schmalen wie auf breiten Tachos.
+        assertEquals(18f, gaugeValueSizeDp(widthDp = 90f, fontScale = 1f), 0.01f)
+        assertEquals(18f, gaugeValueSizeDp(widthDp = 132f, fontScale = 1f), 0.01f)
+        // Große Schrift: so groß, wie der Bogen erlaubt (ein Fünftel der Breite), nicht 36 dp.
+        assertEquals(18f, gaugeValueSizeDp(widthDp = 90f, fontScale = 2f), 0.01f)
+        assertEquals(26.4f, gaugeValueSizeDp(widthDp = 132f, fontScale = 2f), 0.01f)
+        assertEquals(23.4f, gaugeValueSizeDp(widthDp = 132f, fontScale = 1.3f), 0.01f)
+        // Sehr schmal: lieber kleiner als abgeschnitten.
+        assertEquals(15f, gaugeValueSizeDp(widthDp = 75f, fontScale = 1f), 0.01f)
+    }
+
+    private val style = TimeStyle(Locale.US, berlin, use24Hour = true)
+
+    /** Hängender Pod ohne Grund: nur „stuck“, keine zweite Zeile; mit Zeit nur die Zeit, ohne Trenner davor. */
+    @Test
+    fun stuckPodWithoutReasonHasNoDanglingSeparator() {
+        val bare = problemTexts(res, ProblemPod.Stuck(stuckPod.copy(reason = "")), now, style)
+        assertEquals("stuck" to "", bare.kind to bare.line)
+        assertEquals(emptyList<String>(), bare.more)
+        val timed = problemTexts(res, ProblemPod.Stuck(stuckPod.copy(reason = "", since = at)), at.plusSeconds(600), style)
+        assertEquals("since 12:31", timed.line)
+        val full = problemTexts(res, ProblemPod.Stuck(stuckPod.copy(since = at)), at.plusSeconds(600), style)
+        assertEquals("fits on no node · since 12:31", full.line)
+    }
+
+    /** Abstürzender Pod: die Zeit des letzten Absturzes steht nach dem Antippen beim Container. */
+    @Test
+    fun crashTimeIsAClockTime() {
+        val pod = ProblemPod.Crashing(crashingPod.copy(since = at, container = "web"))
+        assertEquals(listOf("Container: web · since 12:31"), problemTexts(res, pod, at.plusSeconds(600), style).more)
+    }
+
+    /** Listen sind begrenzt: was der Agent nur gezählt hat, steht als „+N weitere“ da. */
+    @Test
+    fun hiddenCountsCoverStuckPodsAndNotices() {
+        val pulse = PulseSnapshot(
+            status = PulseStatus.YELLOW,
+            intervalSeconds = 15,
+            podsCrashing = 5,
+            podsStuck = 4,
+            stuckPods = listOf(stuckPod),
+            nodeNotices = listOf(NodeNotice("worker-1", diskPressure = true)),
+            nodesNoticed = 3,
+        )
+        val s = ClusterSummary(ClusterState.Live(pulse, now), now)
+        assertEquals(5 + 3, s.hiddenProblemPods)
+        assertEquals(2, s.hiddenNodeNotices)
+        // Zahl kleiner als die Liste (kaputter Agent): nie negativ.
+        val odd = ClusterSummary(ClusterState.Live(pulse.copy(podsStuck = 0, podsCrashing = 0, nodesNoticed = 0), now), now)
+        assertEquals(0 to 0, odd.hiddenProblemPods to odd.hiddenNodeNotices)
+    }
+
+    /** Riesige Zahlen (kaputter Agent): „+N weitere“ bleibt stehen, statt durch einen Überlauf zu verschwinden. */
+    @Test
+    fun hiddenCountsNeverOverflow() {
+        val pulse = PulseSnapshot(
+            status = PulseStatus.YELLOW,
+            intervalSeconds = 15,
+            podsCrashing = Int.MAX_VALUE,
+            podsStuck = Int.MAX_VALUE,
+            stuckPods = listOf(stuckPod),
+            crashingPods = listOf(crashingPod),
+            nodesNoticed = Int.MAX_VALUE,
+        )
+        val s = ClusterSummary(ClusterState.Live(pulse, now), now)
+        assertEquals(Int.MAX_VALUE, s.hiddenProblemPods)
+        assertEquals(Int.MAX_VALUE, s.hiddenNodeNotices)
+        assertEquals("2147483647 pods crashing, 2147483647 pods stuck", s.reason(res))
+    }
+
+    private val gib = 1024L * 1024 * 1024
+
+    /** Mit Messwerten: 42 % genutzt, 63 % reserviert. */
+    private val measured = ResourceUse(
+        cpuCapacityMilli = 8_000, cpuRequestedMilli = 5_040, cpuUsedMilli = 3_360,
+        memoryCapacityBytes = 32 * gib, memoryRequestedBytes = 26 * gib, memoryUsedBytes = 29 * gib,
+        pods = 212, podsCapacity = 550,
+    )
+
+    /** Ohne Messwerte (kein Metrics-Server). */
+    private val unmeasured = measured.copy(cpuRequestedMilli = 6_800, cpuUsedMilli = null, memoryUsedBytes = null)
+
+    @Test
+    fun percentAndAmounts() {
+        assertEquals(listOf("42%", "0%", "130%", "–"), listOf(42, 0, 130, null).map { percentText(res, it) })
+        assertEquals("4.2 of 8 cores", coresText(res, 4_200, 8_000))
+        assertEquals("0.5 of 1 core", coresText(res, 500, 1_000))
+        assertEquals("11.3 of 23.6 cores", coresText(res, 11_250, 23_640))
+        assertEquals("12.4 of 32 GiB", memoryText(res, (12.4 * gib).toLong(), 32 * gib))
+        assertEquals("256 of 512 MiB", memoryText(res, gib / 4, gib / 2))
+        // Schiefe Daten: Negatives zählt als 0.
+        assertEquals("0 of 8 cores", coresText(res, -5, 8_000))
+        assertEquals("0 of 32 GiB", memoryText(res, -5, 32 * gib))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun percentAndAmountsInGerman() {
+        assertEquals(listOf("42\u00A0%", "–"), listOf(42, null).map { percentText(res, it) })
+        assertEquals("4,2 von 8 Kernen", coresText(res, 4_200, 8_000))
+        assertEquals("0,5 von 1 Kern", coresText(res, 500, 1_000))
+        assertEquals("12,4 von 32 GiB", memoryText(res, (12.4 * gib).toLong(), 32 * gib))
+    }
+
+    /** Tacho mit Messwerten: die große Zahl ist der Verbrauch, klein darunter die Reservierung. */
+    @Test
+    fun gaugesShowUsageAndRequests() {
+        assertEquals(
+            GaugeTexts("CPU", "42%", "used", "requested 63%", "CPU: 42 percent used, 63 percent requested, 3.4 of 8 cores"),
+            cpuGauge(res, measured),
+        )
+        assertEquals(
+            GaugeTexts("RAM", "91%", "used", "requested 81%", "RAM: 91 percent used, 81 percent requested, 29 of 32 GiB"),
+            memoryGauge(res, measured),
+        )
+        assertEquals(GaugeTexts("Pods", "39%", "used", "212 / 550", "Pods: 39 percent used, 212 of 550"), podsGauge(res, measured))
+    }
+
+    /** Ohne Messwerte zeigt der Tacho die Reservierung und sagt, dass Messwerte fehlen. */
+    @Test
+    fun gaugesWithoutMetricsShowRequests() {
+        assertEquals(
+            GaugeTexts("CPU", "85%", "requested", "no metrics", "CPU: 85 percent requested, 6.8 of 8 cores, no metrics"),
+            cpuGauge(res, unmeasured),
+        )
+        assertEquals(
+            GaugeTexts("RAM", "81%", "requested", "no metrics", "RAM: 81 percent requested, 26 of 32 GiB, no metrics"),
+            memoryGauge(res, unmeasured),
+        )
+    }
+
+    /** Ohne Kapazität: „–“ statt einer Zahl. */
+    @Test
+    fun gaugesWithoutCapacityShowDash() {
+        val empty = ResourceUse(cpuUsedMilli = 500, pods = 7)
+        assertEquals(GaugeTexts("CPU", "–", "", "no data", "CPU: no data"), cpuGauge(res, empty))
+        assertEquals(GaugeTexts("RAM", "–", "", "no data", "RAM: no data"), memoryGauge(res, empty))
+        assertEquals(GaugeTexts("Pods", "–", "", "no data", "Pods: no data"), podsGauge(res, empty))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun gaugesInGerman() {
+        assertEquals(
+            GaugeTexts("CPU", "42\u00A0%", "genutzt", "reserviert 63\u00A0%", "CPU: 42 Prozent genutzt, 63 Prozent reserviert, 3,4 von 8 Kernen"),
+            cpuGauge(res, measured),
+        )
+        assertEquals(
+            GaugeTexts("CPU", "85\u00A0%", "reserviert", "keine Messwerte", "CPU: 85 Prozent reserviert, 6,8 von 8 Kernen, keine Messwerte"),
+            cpuGauge(res, unmeasured),
+        )
+        assertEquals(GaugeTexts("Pods", "39\u00A0%", "belegt", "212 / 550", "Pods: 39 Prozent belegt, 212 von 550"), podsGauge(res, measured))
+        assertEquals(GaugeTexts("RAM", "–", "", "keine Angabe", "RAM: keine Angabe"), memoryGauge(res, ResourceUse()))
+    }
+
+    /** Eine Node-Zeile ist für TalkBack eine Ansage; sie sagt, ob Verbrauch oder Reservierung gemeint ist. */
+    @Test
+    fun nodeRowsAreSpoken() {
+        assertEquals("worker-2: CPU 42 percent used, RAM 91 percent used", nodeLoadSpoken(res, NodeResourceUse("worker-2", measured)))
+        assertEquals("worker-1: CPU 85 percent requested, RAM 81 percent requested", nodeLoadSpoken(res, NodeResourceUse("worker-1", unmeasured)))
+        assertEquals("worker-3: CPU no data, RAM no data", nodeLoadSpoken(res, NodeResourceUse("worker-3", ResourceUse())))
+    }
+
+    /** Der Agent listet höchstens 20 Nodes; hat der Cluster mehr, steht das da. */
+    @Test
+    fun moreNodesThanListedIsSaid() {
+        assertEquals("The 20 most loaded of 37 nodes", nodesListedNote(res, listed = 20, total = 37))
+        assertNull(nodesListedNote(res, listed = 3, total = 3))
+        assertNull(nodesListedNote(res, listed = 3, total = 0))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun moreNodesThanListedInGerman() {
+        assertEquals("Die 20 am stärksten ausgelasteten von 37 Nodes", nodesListedNote(res, listed = 20, total = 37))
+        assertEquals("worker-2: CPU 42 Prozent genutzt, RAM 91 Prozent genutzt", nodeLoadSpoken(res, NodeResourceUse("worker-2", measured)))
     }
 }

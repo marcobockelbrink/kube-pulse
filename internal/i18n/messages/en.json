@@ -2,6 +2,8 @@
   "agent.starting": "kube-pulse agent starting",
   "agent.connected": "connected to kubernetes API",
   "agent.pulse_collected": "pulse collected",
+  "agent.node_metrics_unavailable": "node metrics not readable, apps show requests only (metrics server present? read access to nodes.metrics.k8s.io?)",
+  "agent.node_metrics_available": "node metrics readable again",
   "agent.pulse_failed": "pulse collection failed, will retry next tick",
   "agent.peers_failed": "sibling replica lookup failed, history coverage falls back to this replica",
   "agent.client_missing": "cannot build kubernetes client, skipping tick",

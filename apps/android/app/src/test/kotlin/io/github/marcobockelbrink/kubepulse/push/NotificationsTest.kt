@@ -96,7 +96,10 @@ class NotificationsTest {
         assertEquals(cid, content.tag)
         assertEquals(record.id, content.cluster)
 
-        // Mit fremdem Schlüssel verschlüsselt: Name ja, Details nein.
+        // Hängende Pods (neuerer Agent) stehen mit im Text.
+        val stuck = seal(cfg.detailKey, cid, """{"nodes_not_ready":1,"pods_crashing":0,"pods_stuck":2,"names":["loki-0"]}""")
+        assertEquals("1 Node nicht bereit, 2 Pods hängen: loki-0", PushNotifications.content(mapOf("cid" to cid, "st" to "red", "d" to stuck), repo, Locale.GERMAN)!!.text)
+
         val forged = mapOf("cid" to cid, "st" to "red", "d" to seal(ByteArray(32) { 3 }, cid, """{"nodes_not_ready":9}"""))
         PushNotifications.content(forged, repo, Locale.GERMAN)!!.let {
             assertEquals("Produktion ist rot", it.title)

@@ -211,6 +211,8 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"pods_succeeded": 6, "pods_unknown": 7, "nodes_total": 8, "nodes_ready": 9,
 		"status": 10, "not_ready_nodes": 11, "crashing_pods": 12, "pods_crashing": 13, "interval_seconds": 14, "agent_version": 15,
 		"protocol_level": 16, "min_app_level": 17,
+		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
+		"resources": 22, "node_resources": 23,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {
@@ -327,9 +329,15 @@ func TestEventProtoFieldNumbersStable(t *testing.T) {
 		&kubepulsev1.ListEventsRequest{}:  {"since": 1},
 		&kubepulsev1.ListEventsResponse{}: {"events": 1, "recording_since": 2, "covered_since": 3, "truncated_before": 4},
 		&kubepulsev1.PulseEvent{}: {"id": 1, "time": 2, "from": 3, "to": 4, "not_ready_nodes": 5,
-			"crashing_pods": 6, "pods_crashing": 7},
+			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9},
 		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3},
-		&kubepulsev1.CrashingPod{}:  {"namespace": 1, "name": 2, "restarts": 3, "since": 4},
+		&kubepulsev1.CrashingPod{}: {"namespace": 1, "name": 2, "restarts": 3, "since": 4,
+			"reason": 5, "exit_code": 6, "container": 7, "image": 8},
+		&kubepulsev1.Resources{}: {"cpu_capacity_milli": 1, "cpu_requested_milli": 2, "cpu_used_milli": 3,
+			"memory_capacity_bytes": 4, "memory_requested_bytes": 5, "memory_used_bytes": 6, "pods": 7, "pods_capacity": 8},
+		&kubepulsev1.NodeResources{}: {"name": 1, "resources": 2},
+		&kubepulsev1.StuckPod{}:      {"namespace": 1, "name": 2, "reason": 3, "container": 4, "image": 5, "since": 6},
+		&kubepulsev1.NodeNotice{}:    {"name": 1, "memory_pressure": 2, "disk_pressure": 3, "pid_pressure": 4, "unschedulable": 5},
 	} {
 		fields := msg.ProtoReflect().Descriptor().Fields()
 		if fields.Len() != len(want) {

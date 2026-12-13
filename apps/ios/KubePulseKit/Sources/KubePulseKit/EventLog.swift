@@ -39,8 +39,9 @@ public struct LogEntry: Codable, Sendable, Identifiable, Equatable {
   public var from: Light?
   public var to: Light?
   /// Gründe, sprachneutral: Node-Name (nicht bereit), `namespace/pod (N×)`
-  /// (crashend, enthält immer `/`), `+N` (weitere crashende Pods). Steuer- und
-  /// Formatzeichen entfernt.
+  /// (crashend, enthält immer `/`), `namespace/pod [Grund]` (startet nicht,
+  /// Grund wie vom Agenten, z. B. `ImagePullBackOff`), `+N` (weitere crashende
+  /// oder hängende Pods). Steuer- und Formatzeichen entfernt.
   public var reasons: [String]
   /// Nur bei `.agentHistoryStart`: letztes erfolgreiches Zusammenführen
   /// (Geräteuhr, ohne andere Änderung höchstens alle 10 min gespeichert).
@@ -86,10 +87,18 @@ public actor EventLog {
   /// Obergrenzen gegen übergroße Agent-Daten (der Agent kappt schon; doppelt hält besser).
   static let maxAgentIDLength = 64
   static let maxReasonItems = 20
-  /// Obergrenze für Namen in einem zusammengeführten Eintrag (Nodes + Pods einer Meldung).
-  static let maxMergedReasons = 2 * maxReasonItems
+  /// Obergrenze für Namen in einem zusammengeführten Eintrag. Eine Meldung nennt
+  /// höchstens 20 Nodes, 20 crashende und 20 hängende Pods und wird so nie gekappt.
+  static let maxMergedReasons = 3 * maxReasonItems
   static let maxRemainder = 999_999_999
-  static let maxFieldLength = 253
+  public static let maxFieldLength = 253
+  /// Obergrenze für Gründe (`OOMKilled`, `ImagePullBackOff` …).
+  public static let maxReasonLength = 64
+  /// `clean` liest höchstens so viele Zeichen je erlaubtem Zeichen (ein Agent
+  /// kappt selbst; wer Megabytes schickt, bekommt sie nicht durchsucht).
+  static let cleanScanFactor = 4
+  /// Anzeige für einen Namen, von dem nach dem Säubern nichts übrig ist.
+  public static let emptyName = "–"
   /// Gleicher Farbwechsel innerhalb dieses Abstands, ohne Wechsel dazwischen = derselbe
   /// Wechsel, von mehreren Replikas gesehen (jede hasht ihre eigene Pulszeit).
   static let replicaWindow: TimeInterval = 120
@@ -245,21 +254,29 @@ public actor EventLog {
 
   /// Gründe zweier Meldungen desselben Wechsels: erst die behaltenen, dann die,
   /// die nur die andere Replika nennt (Vergleich ohne Zähler). Höchstens
-  /// `maxMergedReasons` Namen; der Rest steht als `+N` am Ende.
+  /// `maxMergedReasons` Namen; ungenannte Pods stehen als `+N` am Ende.
+  ///
+  /// Fixpunkt für jede Eingabe: Das Ergebnis noch einmal mit derselben anderen
+  /// Meldung zusammengeführt ergibt dasselbe (sonst schriebe jeder Abruf den
+  /// Verlauf neu). Deshalb werden Namen, die nicht mehr passen, nicht addiert:
+  /// `+N` ist mindestens die Zahl der Pods, die keinen Platz fanden.
   static func mergedReasons(_ kept: [String], _ other: [String]) -> [String] {
     let a = split(kept), b = split(other)
-    var names = a.names
-    var seen = Set(a.names.map(reasonName))
-    var addedPods = 0
+    var names = Array(a.names.prefix(maxMergedReasons))
+    // Es gilt die Zählung des behaltenen Eintrags (plus dessen Pods über der Obergrenze).
+    var more = min(a.more + a.names.dropFirst(maxMergedReasons).filter(isPod).count, maxRemainder)
+    var seen = Set(names.map(reasonName))
+    var skippedPods = 0
     for r in b.names where seen.insert(reasonName(r)).inserted {
-      names.append(r)
-      if isPod(r) { addedPods += 1 }
+      if names.count < maxMergedReasons {
+        names.append(r)
+        // Neu genannte Pods zählen zu den bisher ungenannten ("+N" schrumpft, nie unter 0).
+        if isPod(r), more > 0 { more -= 1 }
+      } else if isPod(r) {
+        skippedPods += 1
+      }
     }
-    // Es gilt die Zählung des behaltenen Eintrags; neu genannte Pods zählen zu
-    // dessen bisher ungenannten ("+N" schrumpft, wird aber nie negativ).
-    let cut = max(names.count - maxMergedReasons, 0)
-    names = Array(names.prefix(maxMergedReasons))
-    let more = max(a.more - addedPods, 0) + cut
+    more = max(more, skippedPods)
     return more > 0 ? names + ["+\(more)"] : names
   }
 
@@ -282,15 +299,32 @@ public actor EventLog {
     return Int(digits)
   }
 
-  private static func isPod(_ r: String) -> Bool { r.hasSuffix("×)") }
+  /// Name aus `ns/pod (N×)`; `nil` für alles andere. Pods enthalten immer `/`
+  /// (`namespace/pod`), Node-Namen nie: ein Node `a (2×)` bleibt ein Node.
+  private static func crashingName(_ r: String) -> String? {
+    guard r.hasSuffix("×)"), let open = r.range(of: " (", options: .backwards) else { return nil }
+    let name = r[..<open.lowerBound]
+    return name.contains("/") ? String(name) : nil
+  }
 
-  /// Grund ohne Zähler: `ns/pod (N×)` → `ns/pod`. Replikas, die Sekunden
-  /// versetzt messen, sehen sonst andere Restart-Zahlen.
+  private static func isPod(_ r: String) -> Bool { crashingName(r) != nil || stuckParts(r) != nil }
+
+  /// Zerlegt `ns/pod [Grund]` (Pod startet nicht); `nil` für alles andere, auch
+  /// für einen Node, der `a [b]` heißt (ohne `/` im Namen ist es kein Pod).
+  /// Der Grund enthält nie eckige Klammern (`reasons(of:)` entfernt sie), das
+  /// letzte ` [` trennt deshalb immer den Namen ab.
+  public static func stuckParts(_ r: String) -> (name: String, reason: String)? {
+    guard r.hasSuffix("]"), !r.hasSuffix("×)"), let open = r.range(of: " [", options: .backwards) else { return nil }
+    let name = r[..<open.lowerBound]
+    guard name.contains("/") else { return nil }
+    return (String(name), String(r[open.upperBound...].dropLast()))
+  }
+
+  /// Grund ohne Zähler und ohne Ursache: `ns/pod (N×)` und `ns/pod [Grund]` →
+  /// `ns/pod`. Replikas, die Sekunden versetzt messen, sehen sonst andere
+  /// Restart-Zahlen oder Wartegründe (`ErrImagePull` / `ImagePullBackOff`).
   static func reasonName(_ r: String) -> String {
-    if isPod(r), let open = r.range(of: " (", options: .backwards) {
-      return String(r[..<open.lowerBound])
-    }
-    return r
+    crashingName(r) ?? stuckParts(r)?.name ?? r
   }
 
   /// Zeit des jüngsten gespeicherten Agent-Farbwechsels des Clusters (für
@@ -385,7 +419,7 @@ public actor EventLog {
   }
 
   /// Gründe wie in der CLI (`kubepulse events`), aber sprachneutral.
-  static func reasons(of event: Kubepulse_V1_PulseEvent) -> [String] {
+  public static func reasons(of event: Kubepulse_V1_PulseEvent) -> [String] {
     var out: [String] = []
     for node in event.notReadyNodes.prefix(maxReasonItems) {
       let name = clean(node.name)
@@ -396,24 +430,74 @@ public actor EventLog {
     for pod in pods {
       out.append("\(clean(pod.namespace))/\(clean(pod.name)) (\(max(pod.restarts, 0))×)")
     }
-    let more = Int(event.podsCrashing) - pods.count
+    let stuck = event.stuckPods.prefix(maxReasonItems)
+    for pod in stuck {
+      // Ohne eckige Klammern im Grund, damit `stuckParts` den Namen sicher abtrennt.
+      // Erst kappen, dann filtern: nie den ganzen (beliebig langen) Text durchlaufen.
+      let reason = clean(pod.reason, max: maxReasonLength).filter { $0 != "[" && $0 != "]" }
+      out.append("\(clean(pod.namespace))/\(clean(pod.name)) [\(reason)]")
+    }
+    // Ein Zähler für alle ungenannten Pods, crashend wie hängend.
+    let more = max(Int(event.podsCrashing) - pods.count, 0) + max(Int(event.podsStuck) - stuck.count, 0)
     if more > 0 { out.append("+\(more)") }
     return out
   }
 
-  /// Entfernt Steuer-, Format- und Trennzeichen (z. B. ESC, Zeilenumbrüche,
-  /// Bidi-Overrides) und kappt die Länge.
-  static func clean(_ s: String) -> String {
-    var scalars = String.UnicodeScalarView()
-    for scalar in s.unicodeScalars {
+  /// Säubert, was vom Agenten kommt und angezeigt wird:
+  ///
+  /// - Steuerzeichen (z. B. ESC, Zeilenumbruch, Tabulator), Zeilen- und
+  ///   Absatztrenner, Formatzeichen (Kategorie Cf: Bidi-Overrides, Nullbreite
+  ///   U+200B/C/D, U+2060, U+FEFF, U+061C, weiches Trennzeichen, Tag-Zeichen
+  ///   U+E00xx), privat genutzte, Surrogate und nicht vergebene Zeichen entfallen
+  ///   ersatzlos (`a\nb` wird `ab`).
+  /// - Übriger Unicode-Leerraum (Leerzeichen, geschütztes Leerzeichen, Geviert …)
+  ///   wird je Folge zu einem Leerzeichen; am Anfang und Ende entfällt er.
+  /// - Höchstens `maxLength` Unicode-Skalare (nicht Grapheme: ein Buchstabe mit
+  ///   100 000 kombinierenden Zeichen wäre sonst ein „Zeichen“).
+  /// - Gelesen werden höchstens `cleanScanFactor` × `maxLength` Skalare, auch
+  ///   wenn die Eingabe viel länger ist.
+  public static func clean(_ s: String, max maxLength: Int = maxFieldLength) -> String {
+    clean(scalars: s.unicodeScalars, max: maxLength)
+  }
+
+  /// Wie `clean(_:max:)`, über beliebige Skalar-Folgen (Tests zählen, wie weit gelesen wird).
+  static func clean(scalars input: some Sequence<Unicode.Scalar>, max maxLength: Int) -> String {
+    var out = String.UnicodeScalarView()
+    var count = 0
+    var scanned = 0
+    var pendingSpace = false
+    let scanLimit = maxLength * cleanScanFactor
+    guard maxLength > 0 else { return "" }
+    for scalar in input {
+      scanned += 1
       switch scalar.properties.generalCategory {
       case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
-        continue
+        break
       default:
-        scalars.append(scalar)
+        if scalar.properties.isWhitespace {
+          // Leerraum am Anfang entfällt; sonst erst schreiben, wenn noch etwas folgt.
+          pendingSpace = count > 0
+        } else {
+          // Leerzeichen und Zeichen passen nur zusammen hinein (nie ein Leerzeichen am Ende).
+          if pendingSpace {
+            if count + 2 > maxLength { return String(out) }
+            out.append(" ")
+            count += 1
+            pendingSpace = false
+          }
+          out.append(scalar)
+          count += 1
+        }
       }
+      if count >= maxLength || scanned >= scanLimit { break }
     }
-    return String(String(scalars).prefix(maxFieldLength))
+    return String(out)
+  }
+
+  /// Gesäuberter Name für die Anzeige; „–“, wenn nichts übrig bleibt.
+  public static func cleanName(_ s: String) -> String {
+    let name = clean(s)
+    return name.isEmpty ? emptyName : name
   }
 
   private static func light(of status: Kubepulse_V1_Status) -> Light? {

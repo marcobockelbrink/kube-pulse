@@ -40,6 +40,10 @@
         <item quantity="one">%d Pod crasht</item>
         <item quantity="other">%d Pods crashen</item>
     </plurals>
+    <plurals name="reason_pods_stuck">
+        <item quantity="one">%d Pod hängt</item>
+        <item quantity="other">%d Pods hängen</item>
+    </plurals>
 
     <!-- Zeit -->
     <string name="age_just_now">gerade eben</string>
@@ -92,16 +96,62 @@
     <string name="detail_nodes_ready">Nodes bereit</string>
     <string name="detail_pods_running">Pods laufen</string>
     <string name="detail_pods_crashing">crashen</string>
-    <string name="detail_pod_crashing">crasht</string>
+    <string name="detail_pod_crashing">stürzt ab</string>
     <string name="detail_not_ready">nicht bereit</string>
     <string name="detail_not_ready_for">nicht bereit · %s</string>
     <string name="detail_since">seit %s</string>
     <string name="detail_more_nodes">+%d weitere</string>
     <string name="detail_more_crashing">+%d weitere</string>
+    <string name="detail_problem_pods">Pods mit Problemen</string>
+    <string name="detail_pods_problems">mit Problemen</string>
+    <string name="detail_pod_stuck">hängt</string>
+    <string name="detail_exit_code">Exit %d</string>
+    <string name="detail_container">Container: %s</string>
+    <string name="detail_image">Image: %s</string>
+    <string name="detail_show_details">Details anzeigen</string>
+    <string name="detail_hide_details">Details ausblenden</string>
+    <plurals name="detail_namespace_problems">
+        <item quantity="one">%1$s, %2$d Pod mit Problemen</item>
+        <item quantity="other">%1$s, %2$d Pods mit Problemen</item>
+    </plurals>
+    <string name="stuck_unschedulable">passt auf keinen Node</string>
+    <string name="stuck_image">Image nicht ladbar</string>
+    <string name="stuck_config">Konfiguration fehlerhaft</string>
+    <string name="stuck_container_start">Container startet nicht</string>
+    <string name="stuck_container_creating">Container wird nicht erstellt (z. B. Volume fehlt)</string>
+    <string name="notice_memory">Speicher knapp</string>
+    <string name="notice_disk">Platte knapp</string>
+    <string name="notice_pid">Prozesse knapp</string>
+    <string name="notice_cordoned">gesperrt</string>
     <plurals name="detail_restarts">
         <item quantity="one">%d Neustart</item>
         <item quantity="other">%d Neustarts</item>
     </plurals>
+    <!-- Auslastung (Detail) -->
+    <string name="resources_title">Auslastung</string>
+    <string name="resources_per_node">Auslastung je Node</string>
+    <string name="resources_cpu">CPU</string>
+    <string name="resources_memory">RAM</string>
+    <string name="resources_pods">Pods</string>
+    <string name="resources_percent">%d\u00A0%%</string>
+    <string name="resources_unknown">–</string>
+    <string name="resources_used">genutzt</string>
+    <string name="resources_pods_used">belegt</string>
+    <string name="resources_requested">reserviert</string>
+    <string name="resources_requested_percent">reserviert %s</string>
+    <string name="resources_no_metrics">keine Messwerte</string>
+    <string name="resources_no_data">keine Angabe</string>
+    <string name="resources_pods_count">%1$d / %2$d</string>
+    <string name="resources_pods_of">%1$d von %2$d</string>
+    <plurals name="resources_cores">
+        <item quantity="one">%1$s von %2$s Kern</item>
+        <item quantity="other">%1$s von %2$s Kernen</item>
+    </plurals>
+    <string name="resources_amount">%1$s von %2$s %3$s</string>
+    <string name="resources_spoken_used">%d Prozent genutzt</string>
+    <string name="resources_spoken_pods_used">%d Prozent belegt</string>
+    <string name="resources_spoken_requested">%d Prozent reserviert</string>
+    <string name="resources_nodes_listed">Die %1$d am stärksten ausgelasteten von %2$d Nodes</string>
     <string name="detail_last_pulse">Letzter Puls</string>
     <string name="detail_no_pulse">noch keiner</string>
     <string name="detail_signed_in_as">Angemeldet als</string>

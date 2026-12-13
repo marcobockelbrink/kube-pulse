@@ -19,6 +19,11 @@ type Config struct {
 	LogLevel string
 	// PulseInterval is the interval between pulse collection rounds.
 	PulseInterval time.Duration
+	// HideImages leaves container images out of the pulse.
+	HideImages bool
+	// NodeMetrics reads the current CPU and memory usage per node from the
+	// metrics API (needs list on nodes.metrics.k8s.io).
+	NodeMetrics bool
 	// Kubeconfig is the path to a kubeconfig file; empty means in-cluster config.
 	Kubeconfig string
 	// GRPCAddr is the listen address of the Protobuf/gRPC API.
@@ -83,6 +88,8 @@ func parseFlags(args []string) (Config, error) {
 	fs := flag.NewFlagSet("kube-pulse", flag.ContinueOnError)
 	fs.StringVar(&cfg.LogLevel, "log-level", "info", "minimum log level (debug, info, warn, error)")
 	fs.DurationVar(&cfg.PulseInterval, "pulse-interval", 30*time.Second, "interval between pulse collection rounds")
+	fs.BoolVar(&cfg.HideImages, "hide-images", false, "leave container images of problem pods out of the pulse")
+	fs.BoolVar(&cfg.NodeMetrics, "node-metrics", true, "read CPU and memory usage per node from the metrics API")
 	fs.StringVar(&cfg.Kubeconfig, "kubeconfig", "", "path to kubeconfig file (empty = in-cluster config)")
 	fs.StringVar(&cfg.GRPCAddr, "grpc-addr", ":9090", "listen address of the gRPC PulseService API")
 	fs.StringVar(&cfg.Lang, "lang", "en", "message language (en, de)")
@@ -129,6 +136,20 @@ func applyEnv(cfg *Config) error {
 		if v := os.Getenv(env); v != "" {
 			*dst = v
 		}
+	}
+	if v := os.Getenv("KUBE_PULSE_HIDE_IMAGES"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("KUBE_PULSE_HIDE_IMAGES: %w", err)
+		}
+		cfg.HideImages = b
+	}
+	if v := os.Getenv("KUBE_PULSE_NODE_METRICS"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("KUBE_PULSE_NODE_METRICS: %w", err)
+		}
+		cfg.NodeMetrics = b
 	}
 	if v := os.Getenv("KUBE_PULSE_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)

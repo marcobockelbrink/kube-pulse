@@ -263,7 +263,8 @@ func errorClass(err error) string {
 }
 
 func details(p pulse.Pulse) pushproto.Details {
-	d := pushproto.Details{NodesNotReady: len(p.NotReadyNodes), PodsCrashing: max(p.PodsCrashing, len(p.CrashingPods))}
+	d := pushproto.Details{NodesNotReady: len(p.NotReadyNodes), PodsCrashing: max(p.PodsCrashing, len(p.CrashingPods)),
+		PodsStuck: max(p.PodsStuck, len(p.StuckPods))}
 	if p.NodesTotal > p.NodesReady {
 		d.NodesNotReady = max(d.NodesNotReady, p.NodesTotal-p.NodesReady)
 	}
@@ -272,6 +273,9 @@ func details(p pulse.Pulse) pushproto.Details {
 	}
 	for _, c := range p.CrashingPods {
 		d.Names = append(d.Names, c.Namespace+"/"+c.Name)
+	}
+	for _, s := range p.StuckPods {
+		d.Names = append(d.Names, s.Namespace+"/"+s.Name)
 	}
 	if len(d.Names) > maxNames {
 		d.Names = d.Names[:maxNames]

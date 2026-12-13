@@ -10,8 +10,8 @@
 **rein lesend**. Ein kleiner Agent im Cluster sammelt den „Puls“ (Pods, Nodes) und rechnet
 die Farbe. Die iOS-App **Kube Puls** und die CLI `kubepulse` zeigen sie an.
 
-- **Grün:** alle Nodes bereit, kein Pod crasht.
-- **Gelb:** mindestens ein Pod crasht.
+- **Grün:** alle Nodes bereit, kein Pod crasht oder hängt.
+- **Gelb:** mindestens ein Pod crasht oder startet seit fünf Minuten nicht.
 - **Rot:** mindestens ein Node ist nicht bereit, oder der Cluster hat keine Nodes.
 - **Grau** (nur App): keine frischen Daten. Die App zeigt nie Grün, ohne den Cluster
   wirklich gesehen zu haben.
@@ -109,7 +109,8 @@ Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 
 ### Sicherheit in Kürze
 
-- **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes und
+- **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes, `list`
+  auf die Messwerte der Nodes (`metrics.k8s.io`, abschaltbar mit `metrics.enabled: false`) und
   `create` auf `subjectaccessreviews` (Rechteprüfung). Keine Schreibrechte. Einzige Ausnahme,
   nur mit eingeschalteten Einladungen (`invite.enabled`): `update` auf `invitations/status` im
   eigenen Namespace ([ADR-005](docs/adr/005-invitation-enrollment.md)). Eine Role im eigenen
@@ -166,8 +167,8 @@ Liste aller Meilensteine: [docs/milestones.md](docs/milestones.md).
 cluster, **strictly read-only**. A small agent in the cluster collects the "pulse" (pods,
 nodes) and computes the colour. The iOS app **Kube Puls** and the CLI `kubepulse` display it.
 
-- **Green:** all nodes ready, no crashing pods.
-- **Yellow:** at least one pod is crashing.
+- **Green:** all nodes ready, no pod crashing or stuck.
+- **Yellow:** at least one pod is crashing or has not been able to start for five minutes.
 - **Red:** at least one node is not ready, or the cluster has no nodes.
 - **Grey** (app only): no fresh data. The app never shows green unless it actually saw the cluster.
 
@@ -267,7 +268,8 @@ signing and security model: [docs/app-android.md](docs/app-android.md#english).
 
 ### Security in brief
 
-- **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes and `create`
+- **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes, `list` the node
+  metrics (`metrics.k8s.io`, can be switched off with `metrics.enabled: false`) and `create`
   `subjectaccessreviews` (permission checks). No write access. The one exception, only with
   invitations enabled (`invite.enabled`): `update` on `invitations/status` in its own namespace
   ([ADR-005](docs/adr/005-invitation-enrollment.md)). A Role in its own namespace always grants
@@ -340,6 +342,8 @@ Configuration (env overrides flags):
 |-------------------|-----------------------|---------|--------------------------------------|
 | `--log-level`     | `KUBE_PULSE_LOG_LEVEL`| `info`  | debug, info, warn, error             |
 | `--pulse-interval`| `KUBE_PULSE_INTERVAL` | `30s`   | interval between pulse rounds        |
+| `--hide-images`   | `KUBE_PULSE_HIDE_IMAGES` | `false` | leave container images of problem pods out of the pulse |
+| `--node-metrics`  | `KUBE_PULSE_NODE_METRICS` | `true` | read CPU and memory usage per node from the metrics API |
 | `--kubeconfig`    | `KUBECONFIG`          | (empty) | kubeconfig path; empty = in-cluster  |
 | `--grpc-addr`     | `KUBE_PULSE_GRPC_ADDR`| `:9090` | listen address of the gRPC API       |
 | `--lang`          | `KUBE_PULSE_LANG`     | `en`    | message language (en, de)            |

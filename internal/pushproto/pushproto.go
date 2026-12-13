@@ -122,9 +122,11 @@ func Verify(key []byte, method, path, tsHeader, sigHeader string, body []byte, n
 
 // Details ist der verschlüsselte Zusatz einer Statusmeldung.
 type Details struct {
-	NodesNotReady int      `json:"nodes_not_ready"`
-	PodsCrashing  int      `json:"pods_crashing"`
-	Names         []string `json:"names"`
+	NodesNotReady int `json:"nodes_not_ready"`
+	PodsCrashing  int `json:"pods_crashing"`
+	// Hängende Pods; fehlt bei 0, damit ältere Meldungen unverändert bleiben.
+	PodsStuck int      `json:"pods_stuck,omitempty"`
+	Names     []string `json:"names"`
 }
 
 // SealDetails verschlüsselt d mit AES-256-GCM (AAD = cluster_id) und liefert

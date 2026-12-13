@@ -274,7 +274,12 @@ private func overallLight(_ states: [ClusterState], now: Date) -> Light { overal
 @MainActor
 final class AppModel: ObservableObject {
   @Published private(set) var clusters: [ClusterRecord] = []
-  @Published private(set) var states: [UUID: ClusterState] = [:]
+  @Published private(set) var states: [UUID: ClusterState] = [:] {
+    didSet { deriveDetails() }
+  }
+  /// Aufbereitete Anzeige-Daten je Cluster mit Puls: einmal je Puls berechnet
+  /// (nicht bei jedem Zeichnen), verworfen, sobald sich der Puls ändert.
+  private var details: [UUID: PulseDetails] = [:]
   @Published private(set) var pendingAdd: PendingCluster?
   /// Der Anmeldedienst hat bei der ersten Anmeldung ein ungebundenes Token
   /// geliefert: deutliche Warnung, erst nach Zustimmung weiter.
@@ -519,7 +524,19 @@ final class AppModel: ObservableObject {
   }
 
   func summary(of id: UUID, now: Date) -> ClusterSummary {
-    ClusterSummary(state: state(of: id), now: now, invite: record(id)?.config.isInvite ?? false)
+    ClusterSummary(
+      state: state(of: id), now: now, invite: record(id)?.config.isInvite ?? false, details: details[id])
+  }
+
+  /// Hält `details` passend zu `states`: derselbe Puls (auch mit neuer
+  /// Empfangszeit) behält seine Daten, ein anderer wird einmal aufbereitet.
+  private func deriveDetails() {
+    var next: [UUID: PulseDetails] = [:]
+    for (id, state) in states {
+      guard case .live(let pulse, _) = state else { continue }
+      if let known = details[id], known.pulse == pulse { next[id] = known } else { next[id] = PulseDetails(pulse) }
+    }
+    details = next
   }
 
   /// Cluster, schlimmster zuerst (dann nach Name).
@@ -1755,8 +1772,12 @@ struct ClusterSummary {
   let isStale: Bool
   /// Eingeladener Cluster (ein abgelaufenes Gerät braucht dann eine neue Einladung).
   let invite: Bool
+  /// Gesäuberte, gekappte Daten des Pulses; `nil` ohne Puls.
+  let details: PulseDetails?
 
-  init(state: ClusterState, now: Date, invite: Bool = false) {
+  /// `details`: die zum Puls schon aufbereiteten Daten (`AppModel` hält sie je
+  /// Puls vor); ohne Angabe werden sie hier berechnet.
+  init(state: ClusterState, now: Date, invite: Bool = false, details: PulseDetails? = nil) {
     self.state = state
     self.invite = invite
     light = KubePulseKitLight.of(state, now: now)
@@ -1764,33 +1785,79 @@ struct ClusterSummary {
       pulse = p
       receivedAt = at
       isStale = KubePulseKitLight.stale(p, at, now)
+      self.details = details ?? PulseDetails(p)
     } else {
       pulse = nil
       receivedAt = nil
       isStale = false
+      self.details = nil
     }
   }
 
-  var notReadyNodes: [Kubepulse_V1_NotReadyNode] { pulse?.notReadyNodes ?? [] }
+  /// Nicht bereite Nodes, Name und Grund gesäubert, höchstens 20.
+  var notReadyNodes: [Kubepulse_V1_NotReadyNode] { details?.notReadyNodes ?? [] }
+  /// Wie vom Agenten gesendet (ungesäubert); für die Anzeige `problemGroups`.
   var crashingPods: [Kubepulse_V1_CrashingPod] { pulse?.crashingPods ?? [] }
-  /// Crashende Pods, die der Agent nicht mehr aufgelistet hat (Liste höchstens 20).
-  var hiddenCrashingPods: Int { max(0, Int(pulse?.podsCrashing ?? 0) - crashingPods.count) }
-  var hiddenNotReadyNodes: Int {
-    guard let p = pulse else { return 0 }
-    return max(0, Int(p.nodesTotal - p.nodesReady) - notReadyNodes.count)
+  var hiddenNotReadyNodes: Int { details?.hiddenNotReadyNodes ?? 0 }
+
+  /// Pods, die nicht starten („hängen“); leer bei Agenten ohne das Feld. Ungesäubert wie `crashingPods`.
+  var stuckPods: [Kubepulse_V1_StuckPod] { pulse?.stuckPods ?? [] }
+  /// Mit den Listen abgeglichen (`PulseDetails.count`): nie negativ, nie kleiner als die Liste.
+  private var podsCrashing: Int { details?.podsCrashing ?? 0 }
+  private var podsStuck: Int { details?.podsStuck ?? 0 }
+
+  /// Crashende und hängende Pods nach Namespace, gesäubert (höchstens 20 je Art).
+  var problemGroups: [ProblemGroup] { details?.problemGroups ?? [] }
+  /// Pods mit Problemen, die nicht in `problemGroups` stehen („+N weitere“).
+  var hiddenProblemPods: Int { details?.hiddenProblemPods ?? 0 }
+
+  /// Nodes, die arbeiten, aber Aufmerksamkeit brauchen (Druck, gesperrt); Namen
+  /// gesäubert, höchstens 20. Hinweise ohne bekannte Angabe (künftige Arten)
+  /// fehlen. Ändern die Farbe nie. Leer bei älteren Agenten.
+  var nodeNotices: [Kubepulse_V1_NodeNotice] { details?.nodeNotices ?? [] }
+  var hiddenNodeNotices: Int { details?.hiddenNodeNotices ?? 0 }
+  /// Ob es die Karte mit den Hinweisen gibt.
+  var showsNodeNotices: Bool { !nodeNotices.isEmpty || hiddenNodeNotices > 0 }
+
+  /// Auslastung des Clusters; `nil` bei älteren Agenten (dann gibt es keine Tachos).
+  /// Ändert die Farbe nie.
+  var resources: ResourceUse? { details?.resources }
+  /// Auslastung je Node in der Reihenfolge des Agenten, Namen gesäubert, höchstens 20.
+  var nodeResources: [NodeResourceUse] { details?.nodeResources ?? [] }
+  /// „Die 20 am stärksten ausgelasteten von 37 Nodes“; `nil`, wenn alle Nodes gelistet sind.
+  func nodesListedNote(language: String? = nil) -> String? {
+    let listed = nodeResources.count
+    guard listed > 0 else { return nil }
+    return ResourceText.nodesListed(listed, of: Int(pulse?.nodesTotal ?? 0), language: language)
   }
 
-  /// Zeile unter dem Pod-Namen.
-  /// Neutral („crasht“): der Agent zählt CrashLoopBackOff und mit Fehler
-  /// beendete Container, die Ursache steht nicht im Puls.
-  static func podLine(_ pod: Kubepulse_V1_CrashingPod, now: Date, language: String? = nil) -> String {
-    var parts = [pod.namespace, L10n.string("detail.podCrashing", language: language)]
-    if pod.hasSince {
-      parts.append(L10n.format(
-        "detail.since %@", L10n.duration(since: pod.since.date, now: now, language: language), language: language))
+  /// Überschrift des Pod-Abschnitts: ohne hängende Pods (auch ältere Agenten) wie bisher.
+  var podsSectionKey: String { podsStuck > 0 ? "detail.problemPods" : "detail.crashingPods" }
+
+  /// Dritte Kachel im Kopf: ohne hängende Pods die crashenden wie bisher, sonst beide zusammen.
+  var podsTile: (value: Int, labelKey: String) {
+    podsStuck > 0 ? (podsCrashing + podsStuck, "detail.podsWithProblems") : (podsCrashing, "detail.podsCrashing")
+  }
+
+  /// Pod-Teil der Zeile unter der großen Ampel über alle Cluster: „2 Pods
+  /// crashen, 1 Pod hängt“ oder „keine Crashes“. Veraltete Daten zählen nicht.
+  /// Je Cluster höchstens `PulseDetails.maxCount`, die Summe läuft nie über.
+  static func overviewPods(_ summaries: [ClusterSummary], language: String? = nil) -> String {
+    var crashing = 0, stuck = 0
+    for s in summaries where !s.isStale {
+      crashing += s.podsCrashing
+      stuck += s.podsStuck
     }
-    // Neustarts stehen im Abzeichen daneben.
-    return parts.joined(separator: " · ")
+    return ProblemText.pods(crashing: crashing, stuck: stuck, language: language)
+      ?? L10n.string("overview.noCrashes", language: language)
+  }
+
+  /// Zeile unter dem Namen im Detail: „Gelb · 3 Pods crashen“. Nennt der Grund
+  /// nur die Farbe (Gelb ohne bekannten Grund), steht sie einmal da.
+  func statusLine(language: String? = nil) -> String {
+    let name = L10n.string(light.nameKey, language: language)
+    let reason = reason(language: language)
+    return reason == name ? name : "\(name) · \(reason)"
   }
 
   /// Kurzer Grund („1 Node nicht bereit“, „Keine Verbindung“ …).
@@ -1809,15 +1876,79 @@ struct ClusterSummary {
       switch light {
       case .red:
         if p.nodesTotal <= 0 { return L10n.string("reason.noNodes", language: language) }
-        return L10n.format("reason.nodesNotReady %lld", Int(max(1, p.nodesTotal - p.nodesReady)), language: language)
+        // Als Int gerechnet: Int32-Grenzwerte vom Agenten dürfen nicht überlaufen.
+        let notReady = min(max(1, Int(p.nodesTotal) - Int(p.nodesReady)), PulseDetails.maxCount)
+        return L10n.format("reason.nodesNotReady %lld", notReady, language: language)
       case .yellow:
-        return L10n.format("reason.podsCrashing %lld", Int(p.podsCrashing), language: language)
+        // Auch gelb nur wegen hängender Pods hat einen Grund. Ohne jeden bekannten
+        // Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“.
+        return ProblemText.pods(crashing: podsCrashing, stuck: podsStuck, language: language)
+          ?? L10n.string(light.nameKey, language: language)
       case .green:
         return L10n.format("reason.nodesReady %lld %lld", Int(p.nodesReady), Int(p.nodesTotal), language: language)
       case .grey:
         return L10n.string("state.unknown", language: language)
       }
     }
+  }
+}
+
+/// Was das Detail aus einem Puls zeigt, gesäubert und gekappt. Alles hier
+/// stammt von einem Agenten, dem die App nicht blind traut; es wird einmal je
+/// Puls berechnet (`AppModel.deriveDetails`), nicht bei jedem Zeichnen.
+final class PulseDetails: Sendable {
+  /// Größte gezeigte Zahl je Zähler (auch Summen über Cluster bleiben so klein).
+  static let maxCount = 1_000_000
+
+  /// Der Puls, aus dem die Daten stammen (zum Vergleich mit dem nächsten).
+  let pulse: Kubepulse_V1_Pulse
+  let notReadyNodes: [Kubepulse_V1_NotReadyNode]
+  let hiddenNotReadyNodes: Int
+  let podsCrashing: Int
+  let podsStuck: Int
+  let problemGroups: [ProblemGroup]
+  let hiddenProblemPods: Int
+  let nodeNotices: [Kubepulse_V1_NodeNotice]
+  let hiddenNodeNotices: Int
+  let resources: ResourceUse?
+  let nodeResources: [NodeResourceUse]
+
+  init(_ p: Kubepulse_V1_Pulse) {
+    pulse = p
+    notReadyNodes = p.notReadyNodes.prefix(ProblemPods.maxListed).map {
+      var n = $0
+      n.name = EventLog.cleanName(n.name)
+      n.reason = EventLog.clean(n.reason, max: EventLog.maxReasonLength)
+      return n
+    }
+    let notReady = Self.count(Int(p.nodesTotal) - Int(p.nodesReady), listed: p.notReadyNodes.count)
+    hiddenNotReadyNodes = notReady - notReadyNodes.count
+
+    podsCrashing = Self.count(Int(p.podsCrashing), listed: p.crashingPods.count)
+    podsStuck = Self.count(Int(p.podsStuck), listed: p.stuckPods.count)
+    problemGroups = ProblemPods.groups(crashing: p.crashingPods, stuck: p.stuckPods)
+    hiddenProblemPods =
+      podsCrashing - min(p.crashingPods.count, ProblemPods.maxListed)
+      + podsStuck - min(p.stuckPods.count, ProblemPods.maxListed)
+
+    // Erst kappen, dann aussortieren: ein Hinweis ohne bekannte Angabe (künftige
+    // Art) steht nicht da und zählt auch nicht zu „+N weitere“.
+    let listed = p.nodeNotices.prefix(ProblemPods.maxListed)
+    nodeNotices = listed.filter { $0.memoryPressure || $0.diskPressure || $0.pidPressure || $0.unschedulable }.map {
+      var n = $0
+      n.name = EventLog.cleanName(n.name)
+      return n
+    }
+    hiddenNodeNotices = min(max(0, Int(p.nodesNoticed) - listed.count), Self.maxCount)
+
+    resources = p.hasResources ? ResourceUse(p.resources) : nil
+    nodeResources = Load.nodes(p.nodeResources)
+  }
+
+  /// Zähler des Agenten, mit der Liste abgeglichen (wie Android): mindestens so
+  /// viele, wie gelistet sind, nie negativ, höchstens `maxCount`.
+  static func count(_ counter: Int, listed: Int) -> Int {
+    min(max(counter, listed, 0), maxCount)
   }
 }
 

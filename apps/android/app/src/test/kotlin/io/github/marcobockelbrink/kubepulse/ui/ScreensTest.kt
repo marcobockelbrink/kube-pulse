@@ -5,6 +5,10 @@ import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -13,7 +17,15 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
+import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.ResourceUse
+import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.model.AppLock
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.LockReason
@@ -127,8 +139,446 @@ class ScreensTest {
         // Staging ist gelb: crashende Pods mit Namespace
         compose.onNodeWithText("Staging").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(s(R.string.detail_crashing_pods)).assertExists()
+        compose.onNodeWithText(s(R.string.detail_problem_pods)).assertExists()
         compose.onNodeWithText("api-7f9c4d8b6-x2kqp").assertExists()
+        // … mit Angaben zum Absturz, hängenden Pods und einem Hinweis am Node
+        compose.onNodeWithText("OOMKilled · Exit 137 · 14 restarts").assertExists()
+        compose.onNodeWithText("loki-0").assertExists()
+        // Uhrzeit statt Dauer (die Demo-Uhr läuft mit der echten Zeit, deshalb nur der Anfang)
+        compose.onNodeWithText("fits on no node · since ", substring = true).assertExists()
+        compose.onNodeWithText("checkout-6c5d8f7b9-h4tzn").assertExists()
+        compose.onNodeWithText("worker-2").assertExists()
+        compose.onNodeWithText("memory pressure").assertExists()
+        // 25 + 2 Pods mit Problemen, davon 20 + 2 gelistet
+        compose.onNodeWithText("+5 more").assertExists()
+    }
+
+    private val problemNow: Instant = Instant.now()
+
+    /** Wie im Entwurf: owncloud mit drei Pods (zwei stürzen ab, einer hängt), monitoring mit einem hängenden. */
+    private fun problemPulse() = PulseSnapshot(
+        status = PulseStatus.YELLOW,
+        intervalSeconds = 15,
+        podsTotal = 40,
+        podsRunning = 36,
+        nodesTotal = 6,
+        nodesReady = 6,
+        crashingPods = listOf(
+            CrashingPod(
+                "owncloud", "appregistry-7d65-vghjm", 4, problemNow.minusSeconds(180),
+                reason = "OOMKilled", exitCode = 137, container = "registry", image = "registry.example.org/appregistry:1.4",
+            ),
+            CrashingPod("owncloud", "authmachine-84ff-qcpqs", 1, null, reason = "Completed", exitCode = 0),
+        ),
+        podsCrashing = 2,
+        stuckPods = listOf(
+            StuckPod("monitoring", "loki-0", "Unschedulable", "", "", problemNow.minusSeconds(60 * 20)),
+            StuckPod("owncloud", "collaboration-6fd4-mb7x", "ImagePullBackOff", "collab", "registry.example.org/collab:9", problemNow.minusSeconds(60 * 7)),
+        ),
+        podsStuck = 2,
+    )
+
+    /** „since 12:31 PM“ für einen Zeitpunkt [secondsAgo] vor [problemNow], so wie das Gerät Zeiten schreibt. */
+    private fun since(secondsAgo: Long) = sinceText(app.resources, problemNow.minusSeconds(secondsAgo), problemNow, TimeStyle.of(app))!!
+
+    /** [time] legt Sprache, Zeitzone und 12-/24-Stunden-Format fest; ohne gilt, was das Gerät sagt. */
+    private fun showDetail(pulse: PulseSnapshot, now: Instant = problemNow, time: TimeStyle? = null) {
+        val r = row(ClusterState.Live(pulse, now))
+        compose.setContent {
+            KubePulsTheme { ClusterDetail(r, now, isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {}, timeStyle = time) }
+        }
+        compose.waitForIdle()
+    }
+
+    /** Samstag, 12.12.2026, 13:00 Uhr in Berlin. */
+    private val fixedNow: Instant = Instant.parse("2026-12-12T12:00:00Z")
+    private val berlin24 = TimeStyle(java.util.Locale.US, java.time.ZoneId.of("Europe/Berlin"), use24Hour = true)
+
+    /** Zeiten stehen so da, wie sie hier stehen: heute nur die Uhrzeit, sonst mit Datum, in einem anderen Jahr mit Jahr. */
+    @Test
+    fun detailShowsSinceAsClockTime() {
+        val pulse = problemPulse().copy(
+            crashingPods = listOf(
+                CrashingPod("owncloud", "appregistry-7d65-vghjm", 4, Instant.parse("2026-12-11T22:05:00Z"), container = "registry"),
+            ),
+            stuckPods = listOf(
+                StuckPod("monitoring", "loki-0", "Unschedulable", "", "", Instant.parse("2026-12-12T11:31:00Z")),
+                StuckPod("owncloud", "collaboration-6fd4-mb7x", "ImagePullBackOff", "", "", Instant.parse("2025-12-12T11:31:00Z")),
+                // Uhr des Agenten geht vor: steht da wie jede andere Zeit.
+                StuckPod("owncloud", "future-1", "ContainerCreating", "", "", Instant.parse("2026-12-12T17:45:00Z")),
+                // Unsinnige Zeit: keine Zeit, kein Absturz.
+                StuckPod("owncloud", "broken-1", "CreateContainerError", "", "", Instant.MAX),
+            ),
+        )
+        showDetail(pulse, now = fixedNow, time = berlin24)
+
+        compose.onNodeWithText("fits on no node · since 12:31").assertExists()
+        compose.onNodeWithText("image cannot be pulled · since Dec 12, 2025, 12:31").assertExists()
+        compose.onNodeWithText("container is not being created (e.g. missing volume) · since 18:45").assertExists()
+        compose.onNodeWithText("container does not start").assertExists()
+        compose.onNodeWithText("appregistry-7d65-vghjm").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Container: registry · since Dec 11, 23:05").assertExists()
+    }
+
+    /** Die Liste bleibt stehen, während die Zeit läuft; wechselt der Tag, bekommen die Zeiten ihr Datum. */
+    @Test
+    fun detailAddsTheDateWhenTheDayChanges() {
+        val pulse = problemPulse().copy(
+            crashingPods = emptyList(),
+            stuckPods = listOf(StuckPod("monitoring", "loki-0", "Unschedulable", "", "", Instant.parse("2026-12-12T11:31:00Z"))),
+        )
+        var now by mutableStateOf(fixedNow)
+        val r = row(ClusterState.Live(pulse, fixedNow))
+        compose.setContent {
+            KubePulsTheme { ClusterDetail(r, now, isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {}, timeStyle = berlin24) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("fits on no node · since 12:31").assertExists()
+
+        now = fixedNow.plusSeconds(1)
+        compose.waitForIdle()
+        compose.onNodeWithText("fits on no node · since 12:31").assertExists()
+
+        now = Instant.parse("2026-12-12T23:00:01Z") // Berlin: 13.12., 00:00:01
+        compose.waitForIdle()
+        compose.onNodeWithText("fits on no node · since Dec 12, 12:31").assertExists()
+
+        now = Instant.parse("2027-01-01T08:00:00Z")
+        compose.waitForIdle()
+        compose.onNodeWithText("fits on no node · since Dec 12, 2026, 12:31").assertExists()
+    }
+
+    /** Riesige Zahlen (kaputter Agent): Kachel, Grund und „+N weitere“ zeigen große Zahlen, nie negative oder nichts. */
+    @Test
+    fun detailSurvivesHugeCounts() {
+        showDetail(problemPulse().copy(podsCrashing = Int.MAX_VALUE, podsStuck = Int.MAX_VALUE))
+        compose.onNodeWithText("2147483647").assertExists()
+        compose.onNodeWithText("-2").assertDoesNotExist()
+        compose.onNodeWithText("+2147483647 more").assertExists()
+        compose.onNodeWithText("Yellow · 2147483647 pods crashing, 2147483647 pods stuck").assertExists()
+    }
+
+    /** Übersicht über mehrere Cluster mit riesigen Zahlen: die Summe läuft nicht über, es bleibt bei Problemen. */
+    @Test
+    fun overviewSurvivesHugeCounts() {
+        val huge = row(ClusterState.Live(problemPulse().copy(podsCrashing = Int.MAX_VALUE, podsStuck = Int.MAX_VALUE, nodesReady = Int.MAX_VALUE), problemNow))
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    listOf(huge, huge), Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("2 clusters · 2147483647 nodes ready · 2147483647 pods crashing, 2147483647 pods stuck · 2 not green").assertExists()
+        compose.onNodeWithText(s(R.string.overview_no_crashes), substring = true).assertDoesNotExist()
+    }
+
+    /** Namen, von denen nach dem Säubern nichts übrig ist: „–“ statt einer leeren Zeile, auch in der Ansage. */
+    @Test
+    fun detailShowsDashForEmptyNames() {
+        showDetail(
+            problemPulse().copy(
+                nodesTotal = 6,
+                nodesReady = 5,
+                notReadyNodes = listOf(NotReadyNode("", null, "KubeletNotReady")),
+                crashingPods = listOf(CrashingPod("", "", 2, null)),
+                stuckPods = emptyList(),
+                nodeNotices = listOf(NodeNotice("", diskPressure = true)),
+                nodesNoticed = 1,
+                resources = ResourceUse(pods = 7),
+                nodeResources = listOf(NodeResourceUse("", ResourceUse())),
+            ),
+        )
+        compose.onNodeWithContentDescription("–, 1 pod with problems").assertExists()
+        // Node nicht bereit, Node mit Hinweis, Pod-Zeile.
+        assertEquals(3, compose.onAllNodesWithText("–").fetchSemanticsNodes().size)
+        compose.onNodeWithContentDescription("–: CPU no data, RAM no data").assertExists()
+    }
+
+    /** Aufgeklappte Zeilen bleiben aufgeklappt, wenn das Gerät gedreht wird. */
+    @Test
+    fun expandedRowsSurviveRotation() {
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        val r = row(ClusterState.Live(problemPulse(), fixedNow))
+        restoration.setContent {
+            KubePulsTheme { ClusterDetail(r, fixedNow, isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {}, timeStyle = berlin24) }
+        }
+        compose.onNodeWithText("appregistry-7d65-vghjm").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Image: registry.example.org/appregistry:1.4").assertExists()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithText("Image: registry.example.org/appregistry:1.4").assertExists()
+        // Die anderen Zeilen bleiben zu.
+        compose.onNodeWithText("Image: registry.example.org/collab:9").assertDoesNotExist()
+    }
+
+    @Test
+    fun detailGroupsProblemPodsByNamespace() {
+        showDetail(problemPulse())
+
+        compose.onNodeWithText(s(R.string.detail_problem_pods)).assertExists()
+        // Gruppen mit Anzahl, auch für TalkBack als eine Ansage
+        compose.onNodeWithContentDescription("owncloud, 3 pods with problems").assertExists()
+        compose.onNodeWithContentDescription("monitoring, 1 pod with problems").assertExists()
+
+        // Abstürzend: Grund · Exit-Code · Neustarts; Exit-Code 0 wird gezeigt
+        compose.onNodeWithText("appregistry-7d65-vghjm").assertExists()
+        compose.onNodeWithText("OOMKilled · Exit 137 · 4 restarts").assertExists()
+        compose.onNodeWithText("Completed · Exit 0 · 1 restart").assertExists()
+        assertEquals(2, compose.onAllNodesWithText(s(R.string.detail_pod_crashing)).fetchSemanticsNodes().size)
+
+        // Hängend: Grund in Alltagssprache · seit
+        assertEquals(2, compose.onAllNodesWithText(s(R.string.detail_pod_stuck)).fetchSemanticsNodes().size)
+        compose.onNodeWithText("image cannot be pulled · ${since(60 * 7)}").assertExists()
+        compose.onNodeWithText("fits on no node · ${since(60 * 20)}").assertExists()
+
+        // Die dritte Kachel zählt alle Pods mit Problemen.
+        compose.onNodeWithText("4").assertExists()
+        compose.onNodeWithText(s(R.string.detail_pods_problems)).assertExists()
+        compose.onNodeWithText("Yellow · 2 pods crashing, 2 pods stuck").assertExists()
+    }
+
+    /** Zahlen kleiner als die Listen (widersprüchliche Daten): Kachel und Grund zählen die gelisteten Pods. */
+    @Test
+    fun detailCountsListedPodsWhenTheNumbersAreMissing() {
+        showDetail(problemPulse().copy(podsCrashing = 0, podsStuck = 0))
+        compose.onNodeWithText(s(R.string.detail_problem_pods)).assertExists()
+        compose.onNodeWithText("4").assertExists()
+        compose.onNodeWithText(s(R.string.detail_pods_problems)).assertExists()
+        compose.onNodeWithText("Yellow · 2 pods crashing, 2 pods stuck").assertExists()
+        compose.onNodeWithText("more", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun tappingProblemPodShowsContainerAndImage() {
+        showDetail(problemPulse())
+
+        compose.onNodeWithText("Container: registry · ${since(180)}").assertDoesNotExist()
+        compose.onNodeWithText("appregistry-7d65-vghjm").performScrollTo().assertHasClickAction().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Container: registry · ${since(180)}").assertExists()
+        compose.onNodeWithText("Image: registry.example.org/appregistry:1.4").assertExists()
+        // Nur die angetippte Zeile klappt auf.
+        compose.onNodeWithText("Container: collab").assertDoesNotExist()
+
+        compose.onNodeWithText("collaboration-6fd4-mb7x").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Container: collab").assertExists()
+        compose.onNodeWithText("Image: registry.example.org/collab:9").assertExists()
+
+        // Noch einmal tippen klappt wieder zu.
+        compose.onNodeWithText("appregistry-7d65-vghjm").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Container: registry · ${since(180)}").assertDoesNotExist()
+
+        // Ohne Container, Image und Zeit gibt es nichts aufzuklappen.
+        compose.onNodeWithText("authmachine-84ff-qcpqs").assertHasNoClickAction()
+        compose.onNodeWithText("loki-0").assertHasNoClickAction()
+    }
+
+    /** Mehr Pods als gelistet: eine Zeile „+N weitere“ für abstürzende und hängende zusammen. */
+    @Test
+    fun detailCountsProblemPodsBeyondTheLists() {
+        showDetail(problemPulse().copy(podsCrashing = 5, podsStuck = 30))
+        compose.onNodeWithText("+31 more").assertExists()
+        compose.onNodeWithText("Yellow · 5 pods crashing, 30 pods stuck").assertExists()
+    }
+
+    @Test
+    fun detailShowsNodeNotices() {
+        showDetail(
+            problemPulse().copy(
+                nodeNotices = listOf(
+                    NodeNotice("worker-1", memoryPressure = true, unschedulable = true),
+                    NodeNotice("worker-2", diskPressure = true, pidPressure = true),
+                ),
+                nodesNoticed = 5,
+            ),
+        )
+        // Hinweise ändern nichts daran, dass alle Nodes bereit sind.
+        compose.onNodeWithText(s(R.string.detail_all_nodes_ready)).assertExists()
+        compose.onNodeWithText("worker-1").assertExists()
+        // Mehrere Hinweise mit Komma getrennt, wie auf dem iPhone.
+        compose.onNodeWithText("memory pressure, cordoned").assertExists()
+        compose.onNodeWithText("disk pressure, PID pressure").assertExists()
+        compose.onNodeWithText("+3 more").assertExists()
+    }
+
+    /** Älterer Agent: keine Angaben zum Absturz, keine hängenden Pods, keine Hinweise – nichts davon erscheint. */
+    @Test
+    fun detailForOldAgentShowsNoNewDetails() {
+        val old = PulseSnapshot(
+            status = PulseStatus.YELLOW,
+            intervalSeconds = 15,
+            podsRunning = 10,
+            nodesTotal = 3,
+            nodesReady = 3,
+            crashingPods = listOf(CrashingPod("shop", "web-7d9f", 12, problemNow.minusSeconds(240)), CrashingPod("shop", "job-1", 1, null)),
+            podsCrashing = 2,
+        )
+        showDetail(old)
+
+        compose.onNodeWithText(s(R.string.detail_crashing_pods)).assertExists()
+        compose.onNodeWithText(s(R.string.detail_problem_pods)).assertDoesNotExist()
+        compose.onNodeWithText("Yellow · 2 pods crashing").assertExists()
+        // „crashing“ steht in der Kachel und in beiden Pod-Zeilen (im Englischen dasselbe Wort).
+        assertEquals(3, compose.onAllNodesWithText(s(R.string.detail_pods_crashing)).fetchSemanticsNodes().size)
+        compose.onNodeWithText(s(R.string.detail_pods_problems)).assertDoesNotExist()
+        compose.onNodeWithText("12 restarts").assertExists()
+        compose.onNodeWithText("1 restart").assertExists()
+        compose.onNodeWithText("Exit", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.detail_pod_stuck)).assertDoesNotExist()
+        compose.onNodeWithText("Container", substring = true).assertDoesNotExist()
+        // Die Zeit des letzten Absturzes steht weiter da, nach dem Antippen.
+        compose.onNodeWithText("web-7d9f").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(since(240)).assertExists()
+        compose.onNodeWithText("Image", substring = true).assertDoesNotExist()
+    }
+
+    /** Grüner Cluster: wie bisher „No crashing pods“. */
+    @Test
+    fun detailWithoutProblemsStaysAsBefore() {
+        showDetail(PulseSnapshot(status = PulseStatus.GREEN, intervalSeconds = 15, podsRunning = 10, nodesTotal = 3, nodesReady = 3))
+        compose.onNodeWithText(s(R.string.detail_crashing_pods)).assertExists()
+        compose.onNodeWithText(s(R.string.detail_no_crashing_pods)).assertExists()
+        compose.onNodeWithText(s(R.string.detail_all_nodes_ready)).assertExists()
+    }
+
+    private val gib = 1024L * 1024 * 1024
+
+    private fun nodeUse(cpuUsed: Long?, memoryUsed: Long?) = ResourceUse(
+        cpuCapacityMilli = 8_000, cpuRequestedMilli = 6_400, cpuUsedMilli = cpuUsed,
+        memoryCapacityBytes = 32 * gib, memoryRequestedBytes = 24 * gib, memoryUsedBytes = memoryUsed,
+        pods = 84, podsCapacity = 110,
+    )
+
+    /** Sechs Nodes, der Agent listet hier nur zwei: einer misst den Verbrauch, einer nicht. */
+    private fun loadPulse() = problemPulse().copy(
+        resources = ResourceUse(
+            cpuCapacityMilli = 48_000, cpuRequestedMilli = 30_240, cpuUsedMilli = 20_160,
+            memoryCapacityBytes = 192 * gib, memoryRequestedBytes = 156 * gib, memoryUsedBytes = 174 * gib,
+            pods = 212, podsCapacity = 550,
+        ),
+        nodeResources = listOf(
+            NodeResourceUse("node-1", nodeUse(cpuUsed = 3_840, memoryUsed = 28 * gib)),
+            NodeResourceUse("node-2", nodeUse(cpuUsed = null, memoryUsed = null)),
+        ),
+    )
+
+    /** Drei Tachos für den Cluster und je Node eine Zeile; jeder Tacho und jede Zeile ist eine Ansage. */
+    @Test
+    fun detailShowsGaugesAndNodeLoad() {
+        showDetail(loadPulse())
+
+        compose.onNodeWithText(s(R.string.resources_title)).assertExists()
+        compose.onNodeWithContentDescription("CPU: 42 percent used, 63 percent requested, 20.2 of 48 cores").assertExists()
+        compose.onNodeWithContentDescription("RAM: 91 percent used, 81 percent requested, 174 of 192 GiB").assertExists()
+        compose.onNodeWithContentDescription("Pods: 39 percent used, 212 of 550").assertExists()
+
+        compose.onNodeWithText(s(R.string.resources_per_node)).assertExists()
+        compose.onNodeWithContentDescription("node-1: CPU 48 percent used, RAM 88 percent used").assertExists()
+        compose.onNodeWithContentDescription("node-2: CPU 80 percent requested, RAM 75 percent requested").assertExists()
+        compose.onNodeWithText("The 2 most loaded of 6 nodes").assertExists()
+        // Die Tachos stehen über den Problemlisten, die Node-Liste (bis zu 20 Zeilen) darunter: Probleme bleiben oben.
+        fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        val tops = listOf(R.string.resources_title, R.string.detail_nodes, R.string.detail_problem_pods, R.string.resources_per_node).map { top(s(it)) }
+        assertEquals(tops.sorted(), tops)
+    }
+
+    /** Ohne Metrics-Server zeigen die Tachos die Reservierung und sagen es. */
+    @Test
+    fun detailWithoutMetricsShowsRequests() {
+        val pulse = loadPulse()
+        showDetail(pulse.copy(resources = pulse.resources!!.copy(cpuUsedMilli = null, memoryUsedBytes = null), nodeResources = emptyList()))
+
+        compose.onNodeWithContentDescription("CPU: 63 percent requested, 30.2 of 48 cores, no metrics").assertExists()
+        compose.onNodeWithContentDescription("RAM: 81 percent requested, 156 of 192 GiB, no metrics").assertExists()
+        // Ohne Angaben je Node gibt es keine Node-Liste.
+        compose.onNodeWithText(s(R.string.resources_per_node)).assertDoesNotExist()
+    }
+
+    /** Alle Nodes gelistet: kein Hinweis auf weitere. Ohne Kapazität steht „no data“ statt einer Zahl. */
+    @Test
+    fun detailWithAllNodesListedAndUnknownCapacity() {
+        val pulse = loadPulse()
+        showDetail(pulse.copy(nodesTotal = 2, nodesReady = 2, resources = ResourceUse(pods = 7)))
+
+        compose.onNodeWithContentDescription("CPU: no data").assertExists()
+        compose.onNodeWithContentDescription("Pods: no data").assertExists()
+        compose.onNodeWithText("most loaded", substring = true).assertDoesNotExist()
+    }
+
+    /** Älterer Agent: keine Auslastung, also kein Abschnitt und keine Tachos. */
+    @Test
+    fun detailForOldAgentShowsNoGauges() {
+        showDetail(problemPulse())
+
+        compose.onNodeWithText(s(R.string.resources_title)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.resources_per_node)).assertDoesNotExist()
+        assertEquals(0, compose.onAllNodes(hasContentDescription("CPU", substring = true)).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodes(hasContentDescription("RAM", substring = true)).fetchSemanticsNodes().size)
+    }
+
+    /** Demo: Staging misst den Verbrauch, worker-2 ist beim Speicher voll; docker-lab hat keine Messwerte. */
+    @Test
+    fun demoShowsLoad() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Staging").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("CPU: 47 percent used, 65 percent requested, 11.2 of 24 cores").assertExists()
+        compose.onNodeWithContentDescription("worker-2: CPU 65 percent used, RAM 91 percent used").assertExists()
+        compose.onNodeWithContentDescription(s(R.string.nav_back)).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("docker-lab").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("CPU: 50 percent requested, 8 of 16 cores, no metrics").assertExists()
+    }
+
+    /** Übersicht: gelb nur wegen hängender Pods zeigt nie „no crashes“. */
+    @Test
+    fun overviewCountsStuckPods() {
+        val stuckOnly = row(ClusterState.Live(problemPulse().copy(crashingPods = emptyList(), podsCrashing = 0), problemNow))
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    listOf(stuckOnly), Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Produktion: 2 pods stuck").assertExists()
+        compose.onNodeWithText("1 cluster · 6 nodes ready · 2 pods stuck").assertExists()
+        compose.onNodeWithText(s(R.string.overview_no_crashes), substring = true).assertDoesNotExist()
+    }
+
+    /** Übersicht mit beiden Arten: „N pods crashing, M pods stuck“, auch wenn der Agent nur Listen ohne Zahl sendet. */
+    @Test
+    fun overviewNamesCrashingAndStuckPods() {
+        val both = row(ClusterState.Live(problemPulse().copy(podsStuck = 0), problemNow))
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    listOf(both), Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Produktion: 2 pods crashing, 2 pods stuck").assertExists()
+        compose.onNodeWithText("1 cluster · 6 nodes ready · 2 pods crashing, 2 pods stuck").assertExists()
     }
 
     private fun row(state: ClusterState): ClusterRow {

@@ -28,7 +28,41 @@ const (
 	maxNameLen = 253
 	// maxReasonLen caps free-text reasons coming from the cluster.
 	maxReasonLen = 64
+	// StuckAfter is how long a pod may fail to start before it counts as
+	// stuck: a normal rollout must not turn the light yellow.
+	StuckAfter = 5 * time.Minute
 )
+
+// ReasonUnschedulable is the reason of a stuck pod that fits on no node; all
+// other reasons are container waiting reasons (see stuckWaiting).
+const ReasonUnschedulable = "Unschedulable"
+
+// stuckWaiting lists the container waiting reasons that mean "does not
+// start". ContainerCreating only counts for a pod that never started (a
+// missing volume shows up as nothing else).
+var stuckWaiting = map[string]bool{
+	"ImagePullBackOff":           true,
+	"ErrImagePull":               true,
+	"ErrImageNeverPull":          true,
+	"InvalidImageName":           true,
+	"CreateContainerConfigError": true,
+	"CreateContainerError":       true,
+	"RunContainerError":          true,
+	"ContainerCreating":          true,
+}
+
+// Options tune a collection round.
+type Options struct {
+	// HideImages leaves container images out of the pulse.
+	HideImages bool
+	// Now replaces time.Now (tests).
+	Now func() time.Time
+	// NodeUsage reads the current usage per node name from the metrics API;
+	// nil leaves the usage out.
+	NodeUsage func(context.Context) (map[string]NodeUsage, error)
+	// UsageTimeout bounds NodeUsage (default DefaultUsageTimeout).
+	UsageTimeout time.Duration
+}
 
 // NotReadyNode is a node whose Ready condition is not True.
 type NotReadyNode struct {
@@ -43,6 +77,35 @@ type CrashingPod struct {
 	Name      string
 	Restarts  int
 	Since     time.Time
+	// Details of the first crashing container (init containers first).
+	// Reason is the termination reason (e.g. OOMKilled, Error), never the
+	// free-text termination message: applications write secrets there.
+	Reason      string
+	ExitCode    int
+	HasExitCode bool
+	Container   string
+	Image       string
+}
+
+// StuckPod is a pod that has not been able to start for StuckAfter: it fits
+// on no node, or a container waits with one of the stuckWaiting reasons.
+type StuckPod struct {
+	Namespace string
+	Name      string
+	Reason    string
+	Container string
+	Image     string
+	Since     time.Time
+}
+
+// NodeNotice is a node that works but needs attention. It never changes the
+// traffic light.
+type NodeNotice struct {
+	Name           string
+	MemoryPressure bool
+	DiskPressure   bool
+	PIDPressure    bool
+	Unschedulable  bool
 }
 
 // Pulse is one collection round of cluster state.
@@ -63,6 +126,20 @@ type Pulse struct {
 	NotReadyNodes []NotReadyNode
 	CrashingPods  []CrashingPod
 	PodsCrashing  int
+	// At most MaxListed entries, longest stuck first; PodsStuck is the full number.
+	StuckPods []StuckPod
+	PodsStuck int
+	// At most MaxListed entries by name; NodesNoticed is the full number.
+	NodeNotices  []NodeNotice
+	NodesNoticed int
+
+	// Resources of the whole cluster and of at most MaxListed nodes, most
+	// loaded first.
+	Resources     Resources
+	NodeResources []NodeResources
+	// UsageError is why the usage is missing although Options.NodeUsage was
+	// set. It is for the agent's log and is never sent.
+	UsageError error
 }
 
 // truncate drops non-printable runes (ESC, other control characters,
@@ -115,11 +192,18 @@ func crashLooping(pod *corev1.Pod) (CrashingPod, bool) {
 		}
 		if !found {
 			found = true
+			last := cs.LastTerminationState.Terminated
 			if terminated {
-				c.Since = term.FinishedAt.Time
-			} else if t := cs.LastTerminationState.Terminated; t != nil {
-				c.Since = t.FinishedAt.Time
+				last = term
 			}
+			if last != nil {
+				c.Since = last.FinishedAt.Time
+				c.Reason = truncate(last.Reason, maxReasonLen)
+				c.ExitCode = int(last.ExitCode)
+				c.HasExitCode = true
+			}
+			c.Container = truncate(cs.Name, maxNameLen)
+			c.Image = truncate(cs.Image, maxNameLen)
 		}
 		if int(cs.RestartCount) > c.Restarts {
 			c.Restarts = int(cs.RestartCount)
@@ -133,8 +217,115 @@ func crashLooping(pod *corev1.Pod) (CrashingPod, bool) {
 	return c, true
 }
 
+// stuck reports whether a pod has failed to start for StuckAfter. Pods being
+// deleted, finished pods and pods held back on purpose (scheduling gates) do
+// not count. Waiting states carry no timestamp, so Since is the latest of:
+// creation, scheduling, the end of the init phase (for a regular container)
+// and the last termination of that container. A long-running init container
+// therefore never makes the pod stuck the moment it finishes.
+func stuck(pod *corev1.Pod, now time.Time) (StuckPod, bool) {
+	if pod.DeletionTimestamp != nil {
+		return StuckPod{}, false
+	}
+	if pod.Status.Phase != corev1.PodPending && pod.Status.Phase != corev1.PodRunning {
+		return StuckPod{}, false
+	}
+	s := StuckPod{Since: pod.CreationTimestamp.Time}
+	found := false
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type != corev1.PodScheduled {
+			continue
+		}
+		if cond.LastTransitionTime.After(s.Since) {
+			s.Since = cond.LastTransitionTime.Time
+		}
+		if cond.Status == corev1.ConditionFalse && cond.Reason == corev1.PodReasonUnschedulable {
+			s.Reason = ReasonUnschedulable
+			found = true
+		}
+	}
+	if !found {
+		// End of the init phase: the Initialized condition and the last init
+		// container to finish, whichever is later.
+		initDone := time.Time{}
+		for _, cond := range pod.Status.Conditions {
+			if cond.Type == corev1.PodInitialized && cond.Status == corev1.ConditionTrue {
+				initDone = cond.LastTransitionTime.Time
+			}
+		}
+		for _, cs := range pod.Status.InitContainerStatuses {
+			if t := cs.State.Terminated; t != nil && t.FinishedAt.After(initDone) {
+				initDone = t.FinishedAt.Time
+			}
+		}
+		inits := len(pod.Status.InitContainerStatuses)
+		statuses := append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...)
+		for i, cs := range statuses {
+			w := cs.State.Waiting
+			if w == nil || !stuckWaiting[w.Reason] {
+				continue
+			}
+			if w.Reason == "ContainerCreating" && pod.Status.Phase != corev1.PodPending {
+				continue
+			}
+			if i >= inits && initDone.After(s.Since) {
+				s.Since = initDone
+			}
+			if t := cs.LastTerminationState.Terminated; t != nil && t.FinishedAt.After(s.Since) {
+				s.Since = t.FinishedAt.Time
+			}
+			s.Reason = w.Reason
+			s.Container = truncate(cs.Name, maxNameLen)
+			s.Image = truncate(cs.Image, maxNameLen)
+			found = true
+			break
+		}
+	}
+	if !found || now.Sub(s.Since) < StuckAfter {
+		return StuckPod{}, false
+	}
+	s.Namespace = truncate(pod.Namespace, maxNameLen)
+	s.Name = truncate(pod.Name, maxNameLen)
+	return s, true
+}
+
+// notice reports what needs attention on a node (see NodeNotice).
+func notice(node *corev1.Node) (NodeNotice, bool) {
+	n := NodeNotice{Unschedulable: node.Spec.Unschedulable}
+	for _, c := range node.Status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch c.Type {
+		case corev1.NodeMemoryPressure:
+			n.MemoryPressure = true
+		case corev1.NodeDiskPressure:
+			n.DiskPressure = true
+		case corev1.NodePIDPressure:
+			n.PIDPressure = true
+		}
+	}
+	if n == (NodeNotice{}) {
+		return NodeNotice{}, false
+	}
+	n.Name = truncate(node.Name, maxNameLen)
+	return n, true
+}
+
 // Collect lists pods and nodes across all namespaces and summarizes them.
 func Collect(ctx context.Context, cs kubernetes.Interface) (Pulse, error) {
+	return CollectWith(ctx, cs, Options{})
+}
+
+// CollectWith is Collect with options.
+func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pulse, error) {
+	now := time.Now
+	if opts.Now != nil {
+		now = opts.Now
+	}
+	// Buffered and bounded by its own timeout: if a list below fails, the
+	// reader finishes on its own and its result is dropped.
+	usage := startUsage(ctx, opts)
 	pods, err := cs.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return Pulse{}, err
@@ -144,7 +335,7 @@ func Collect(ctx context.Context, cs kubernetes.Interface) (Pulse, error) {
 		return Pulse{}, err
 	}
 
-	p := Pulse{Timestamp: time.Now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items)}
+	p := Pulse{Timestamp: now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items)}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		switch pod.Status.Phase {
@@ -161,10 +352,24 @@ func Collect(ctx context.Context, cs kubernetes.Interface) (Pulse, error) {
 		}
 		if c, ok := crashLooping(pod); ok {
 			p.PodsCrashing++
+			if opts.HideImages {
+				c.Image = ""
+			}
 			p.CrashingPods = append(p.CrashingPods, c)
+		} else if s, ok := stuck(pod, p.Timestamp); ok {
+			p.PodsStuck++
+			if opts.HideImages {
+				s.Image = ""
+			}
+			p.StuckPods = append(p.StuckPods, s)
 		}
 	}
-	for _, node := range nodes.Items {
+	for i := range nodes.Items {
+		node := nodes.Items[i]
+		if n, ok := notice(&node); ok {
+			p.NodesNoticed++
+			p.NodeNotices = append(p.NodeNotices, n)
+		}
 		ready := false
 		var cond corev1.NodeCondition
 		for _, c := range node.Status.Conditions {
@@ -185,6 +390,8 @@ func Collect(ctx context.Context, cs kubernetes.Interface) (Pulse, error) {
 		})
 	}
 
+	collectResources(&p, pods.Items, nodes.Items, usage)
+
 	sort.SliceStable(p.CrashingPods, func(i, j int) bool {
 		a, b := p.CrashingPods[i], p.CrashingPods[j]
 		if a.Restarts != b.Restarts {
@@ -198,6 +405,23 @@ func Collect(ctx context.Context, cs kubernetes.Interface) (Pulse, error) {
 	if len(p.CrashingPods) > MaxListed {
 		p.CrashingPods = p.CrashingPods[:MaxListed]
 	}
+	sort.SliceStable(p.StuckPods, func(i, j int) bool {
+		a, b := p.StuckPods[i], p.StuckPods[j]
+		if !a.Since.Equal(b.Since) {
+			return a.Since.Before(b.Since)
+		}
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		return a.Name < b.Name
+	})
+	if len(p.StuckPods) > MaxListed {
+		p.StuckPods = p.StuckPods[:MaxListed]
+	}
+	sort.SliceStable(p.NodeNotices, func(i, j int) bool { return p.NodeNotices[i].Name < p.NodeNotices[j].Name })
+	if len(p.NodeNotices) > MaxListed {
+		p.NodeNotices = p.NodeNotices[:MaxListed]
+	}
 	sort.SliceStable(p.NotReadyNodes, func(i, j int) bool { return p.NotReadyNodes[i].Name < p.NotReadyNodes[j].Name })
 	if len(p.NotReadyNodes) > MaxListed {
 		p.NotReadyNodes = p.NotReadyNodes[:MaxListed]
@@ -206,7 +430,7 @@ func Collect(ctx context.Context, cs kubernetes.Interface) (Pulse, error) {
 	switch {
 	case p.NodesTotal == 0 || p.NodesReady < p.NodesTotal:
 		p.Status = StatusRed
-	case p.PodsCrashing > 0:
+	case p.PodsCrashing > 0 || p.PodsStuck > 0:
 		p.Status = StatusYellow
 	default:
 		p.Status = StatusGreen

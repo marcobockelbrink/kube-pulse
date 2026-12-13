@@ -3,9 +3,13 @@ package io.github.marcobockelbrink.kubepulse.core.demo
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.ResourceUse
+import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
@@ -26,8 +30,9 @@ data class DemoCluster(
  */
 object DemoScenario {
     /**
-     * Drei Cluster im Startzustand des Drehbuchs: Produktion rot (worker-4), Staging gelb (crashende
-     * Pods), docker-lab grün.
+     * Drei Cluster im Startzustand des Drehbuchs: Produktion rot (worker-4), Staging gelb (abstürzende
+     * und hängende Pods, ein Node mit Hinweis), docker-lab grün. Jeder Cluster zeigt seine Auslastung:
+     * Produktion und Staging mit Messwerten, docker-lab ohne (kein Metrics-Server).
      */
     fun initial(now: Instant): List<DemoCluster> {
         val states = listOf(
@@ -82,21 +87,141 @@ object DemoScenario {
             name = if (n == 0) "api-7f9c4d8b6-x2kqp" else "metrics-exporter-5b7d9-$n",
             restarts = maxOf(1, 14 - n),
             since = now.minusSeconds(60L * (22 - n)),
+            reason = if (n == 0) "OOMKilled" else "Error",
+            exitCode = if (n == 0) OOM_EXIT_CODE else 1,
+            container = if (n == 0) "api" else "exporter",
+            image = if (n == 0) "registry.example.org/payments/api:3.8.2" else "registry.example.org/monitoring/metrics-exporter:1.9.0",
         )
     }
+
+    /** Exit-Code eines wegen Speicher beendeten Containers (128 + SIGKILL). */
+    private const val OOM_EXIT_CODE = 137
+
+    /** Hängende Pods in Staging: einer passt auf keinen Node, bei einem lässt sich das Image nicht laden. */
+    internal fun stuckPods(now: Instant): List<StuckPod> = listOf(
+        StuckPod("monitoring", "loki-0", "Unschedulable", container = "", image = "", since = now.minusSeconds(60L * 25)),
+        StuckPod(
+            namespace = "payments",
+            name = "checkout-6c5d8f7b9-h4tzn",
+            reason = "ImagePullBackOff",
+            container = "checkout",
+            image = "registry.example.org/payments/checkout:2.4.1",
+            since = now.minusSeconds(60L * 11),
+        ),
+    )
+
+    /** Hinweis an einem bereiten Node in Staging (ändert die Ampel nicht). */
+    internal fun nodeNotices(): List<NodeNotice> = listOf(NodeNotice("worker-2", memoryPressure = true))
 
     /** Gesamtzahl crashender Pods in Staging (über die 20 gelisteten hinaus). */
     internal const val STAGING_CRASHING = 25
 
+    private const val GIB = 1024L * 1024 * 1024
+
+    /** Pod-Plätze je Node (Vorgabe des Kubelet). */
+    private const val PODS_PER_NODE = 110
+
+    /** Größe der Nodes eines Clusters: Kerne und Speicher in GiB. */
+    private class NodeSize(val cores: Int, val memoryGib: Int)
+
+    private val productionSize = NodeSize(cores = 16, memoryGib = 64)
+    private val stagingSize = NodeSize(cores = 8, memoryGib = 32)
+    private val labSize = NodeSize(cores = 4, memoryGib = 16)
+
+    /** Ein Node: reserviert und genutzt in Tausendstel Kernen bzw. GiB; ohne [cpuUsed] gibt es keine Messwerte. */
+    private fun node(size: NodeSize, name: String, pods: Int, cpu: Long, memory: Double, cpuUsed: Long? = null, memoryUsed: Double? = null) =
+        NodeResourceUse(
+            name,
+            ResourceUse(
+                cpuCapacityMilli = size.cores * 1000L,
+                cpuRequestedMilli = cpu,
+                cpuUsedMilli = cpuUsed,
+                memoryCapacityBytes = size.memoryGib * GIB,
+                memoryRequestedBytes = (memory * GIB).toLong(),
+                memoryUsedBytes = memoryUsed?.let { (it * GIB).toLong() },
+                pods = pods,
+                podsCapacity = PODS_PER_NODE,
+            ),
+        )
+
+    /** Der Cluster ist die Summe seiner Nodes; Verbrauch nur von denen, die ihn melden (wie der Agent). */
+    private fun PulseSnapshot.withLoad(nodes: List<NodeResourceUse>): PulseSnapshot {
+        val all = nodes.map { it.resources }
+        return copy(
+            resources = ResourceUse(
+                cpuCapacityMilli = all.sumOf { it.cpuCapacityMilli },
+                cpuRequestedMilli = all.sumOf { it.cpuRequestedMilli },
+                cpuUsedMilli = all.mapNotNull { it.cpuUsedMilli }.takeIf { it.isNotEmpty() }?.sum(),
+                memoryCapacityBytes = all.sumOf { it.memoryCapacityBytes },
+                memoryRequestedBytes = all.sumOf { it.memoryRequestedBytes },
+                memoryUsedBytes = all.mapNotNull { it.memoryUsedBytes }.takeIf { it.isNotEmpty() }?.sum(),
+                pods = all.sumOf { it.pods },
+                podsCapacity = all.sumOf { it.podsCapacity },
+            ),
+            nodeResources = nodes,
+        )
+    }
+
+    /**
+     * Nodes der Produktion, der am stärksten ausgelastete zuerst. Solange `worker-4` nicht bereit ist,
+     * meldet er keinen Verbrauch ([worker4Measured] = false).
+     */
+    private fun productionNodes(worker4Measured: Boolean): List<NodeResourceUse> = productionSize.let { s ->
+        listOf(
+            node(s, "worker-1", pods = 92, cpu = 11_200, memory = 49.6, cpuUsed = 9_900, memoryUsed = 44.2),
+            node(s, "worker-5", pods = 88, cpu = 10_800, memory = 47.4, cpuUsed = 9_100, memoryUsed = 45.0),
+            node(s, "worker-2", pods = 85, cpu = 10_400, memory = 44.8, cpuUsed = 8_300, memoryUsed = 40.1),
+            node(s, "worker-3", pods = 81, cpu = 9_600, memory = 42.2, cpuUsed = 7_400, memoryUsed = 37.6),
+            node(s, "worker-6", pods = 76, cpu = 9_000, memory = 39.0, cpuUsed = 6_800, memoryUsed = 33.9),
+            if (worker4Measured) {
+                node(s, "worker-4", pods = 65, cpu = 8_200, memory = 35.2, cpuUsed = 5_600, memoryUsed = 30.4)
+            } else {
+                node(s, "worker-4", pods = 65, cpu = 8_200, memory = 35.2)
+            },
+        )
+    }
+
+    /** Nodes in Staging: `worker-2` (Hinweis „Speicher knapp“) ist beim Speicher über 90 %. */
+    private fun stagingNodes(): List<NodeResourceUse> = stagingSize.let { s ->
+        listOf(
+            node(s, "worker-2", pods = 84, cpu = 6_400, memory = 27.2, cpuUsed = 5_200, memoryUsed = 29.1),
+            node(s, "worker-1", pods = 71, cpu = 5_200, memory = 24.0, cpuUsed = 3_900, memoryUsed = 22.4),
+            node(s, "worker-3", pods = 57, cpu = 4_000, memory = 18.8, cpuUsed = 2_100, memoryUsed = 17.3),
+        )
+    }
+
+    /** Nodes im docker-lab: ohne Metrics-Server, also nur Reservierungen. */
+    private fun labNodes(): List<NodeResourceUse> = labSize.let { s ->
+        listOf(
+            node(s, "worker-1", pods = 29, cpu = 2_600, memory = 9.6),
+            node(s, "worker-2", pods = 26, cpu = 2_200, memory = 8.0),
+            node(s, "worker-3", pods = 22, cpu = 1_800, memory = 7.2),
+            node(s, "worker-4", pods = 19, cpu = 1_400, memory = 5.8),
+        )
+    }
+
     internal fun productionRed(now: Instant) =
-        pulse(PulseStatus.RED, ready = 5, total = 6, running = 487).copy(notReadyNodes = listOf(worker4(now.minusSeconds(180))))
+        pulse(PulseStatus.RED, ready = 5, total = 6, running = 487)
+            .copy(notReadyNodes = listOf(worker4(now.minusSeconds(180))))
+            .withLoad(productionNodes(worker4Measured = false))
 
-    internal fun productionGreen() = pulse(PulseStatus.GREEN, ready = 6, total = 6, running = 487)
+    internal fun productionGreen() =
+        pulse(PulseStatus.GREEN, ready = 6, total = 6, running = 487).withLoad(productionNodes(worker4Measured = true))
 
-    internal fun stagingYellow(now: Instant) = pulse(PulseStatus.YELLOW, ready = 3, total = 3, running = 212)
-        .copy(podsCrashing = STAGING_CRASHING, crashingPods = crashingPods(now))
+    internal fun stagingYellow(now: Instant): PulseSnapshot {
+        val stuck = stuckPods(now)
+        val notices = nodeNotices()
+        return pulse(PulseStatus.YELLOW, ready = 3, total = 3, running = 212).copy(
+            podsCrashing = STAGING_CRASHING,
+            crashingPods = crashingPods(now),
+            stuckPods = stuck,
+            podsStuck = stuck.size,
+            nodeNotices = notices,
+            nodesNoticed = notices.size,
+        ).withLoad(stagingNodes())
+    }
 
-    internal fun stagingGreen() = pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212)
+    internal fun stagingGreen() = pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212).withLoad(stagingNodes())
 
-    internal fun labGreen() = pulse(PulseStatus.GREEN, ready = 4, total = 4, running = 96)
+    internal fun labGreen() = pulse(PulseStatus.GREEN, ready = 4, total = 4, running = 96).withLoad(labNodes())
 }

@@ -98,6 +98,43 @@ class PushBlocksTest {
         )
     }
 
+    /** Wie `pushproto.SealDetails` (Go): Base64(Nonce ‖ Ciphertext ‖ Tag), AAD = cluster_id. */
+    private fun seal(key: ByteArray, clusterId: String, json: String): String {
+        val nonce = ByteArray(12) { 7 }
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, nonce))
+        c.updateAAD(clusterId.toByteArray())
+        return java.util.Base64.getEncoder().encodeToString(nonce + c.doFinal(json.toByteArray()))
+    }
+
+    /** `pods_stuck` ist optional: fehlt es (älterer Agent), zählt es als 0; unbrauchbare Werte ebenso. */
+    @Test
+    fun detailReadsOptionalPodsStuck() {
+        val key = ByteArray(32) { 5 }
+        fun open(json: String) = DetailCipher.open(key, cid, seal(key, cid, json))
+        assertEquals(
+            PushDetails(0, 1, listOf("loki-0"), podsStuck = 2),
+            open("""{"nodes_not_ready":0,"pods_crashing":1,"pods_stuck":2,"names":["loki-0"]}"""),
+        )
+        assertEquals(0, open("""{"nodes_not_ready":1,"pods_crashing":2,"names":[]}""").podsStuck)
+        assertEquals(0, open("""{"pods_stuck":-3}""").podsStuck)
+        assertEquals(0, open("""{"pods_stuck":"4"}""").podsStuck)
+    }
+
+    @Test
+    fun textNamesStuckPods() {
+        val n = PushNotice(cid, PushStatus.YELLOW, null)
+        fun body(d: PushDetails, l: Locale) = PushText.render(n, "Staging", d, l).second
+        assertEquals("1 Pod hängt", body(PushDetails(0, 0, emptyList(), podsStuck = 1), de))
+        assertEquals("2 Pods hängen: loki-0", body(PushDetails(0, 0, listOf("loki-0"), podsStuck = 2), de))
+        assertEquals("1 pod stuck", body(PushDetails(0, 0, emptyList(), podsStuck = 1), en))
+        assertEquals("2 pods stuck", body(PushDetails(0, 0, emptyList(), podsStuck = 2), en))
+        assertEquals(
+            "1 Node nicht bereit, 2 Pods im Crash-Loop, 3 Pods hängen: web-7d9f",
+            body(PushDetails(1, 2, listOf("web-7d9f"), podsStuck = 3), de),
+        )
+    }
+
     @Test
     fun textIgnoresBrokenDetails() {
         val v = vectors()

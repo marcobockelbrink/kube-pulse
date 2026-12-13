@@ -265,11 +265,128 @@ public nonisolated struct Kubepulse_V1_Pulse: @unchecked Sendable {
     set {_uniqueStorage()._minAppLevel = newValue}
   }
 
+  /// Pods that have not been able to start for five minutes. At most 20
+  /// entries, longest stuck first. They turn the light yellow like crashing
+  /// pods. Empty from agents older than this field.
+  public var stuckPods: [Kubepulse_V1_StuckPod] {
+    get {_storage._stuckPods}
+    set {_uniqueStorage()._stuckPods = newValue}
+  }
+
+  /// Full number of stuck pods, also above the list limit.
+  public var podsStuck: Int32 {
+    get {_storage._podsStuck}
+    set {_uniqueStorage()._podsStuck = newValue}
+  }
+
+  /// Nodes that work but need attention. At most 20 entries, by name. They
+  /// never change the light.
+  public var nodeNotices: [Kubepulse_V1_NodeNotice] {
+    get {_storage._nodeNotices}
+    set {_uniqueStorage()._nodeNotices = newValue}
+  }
+
+  /// Full number of nodes with a notice, also above the list limit.
+  public var nodesNoticed: Int32 {
+    get {_storage._nodesNoticed}
+    set {_uniqueStorage()._nodesNoticed = newValue}
+  }
+
+  /// CPU, memory and pod slots of the whole cluster. Unset from agents older
+  /// than this field. Never changes the light.
+  public var resources: Kubepulse_V1_Resources {
+    get {_storage._resources ?? Kubepulse_V1_Resources()}
+    set {_uniqueStorage()._resources = newValue}
+  }
+  /// Returns true if `resources` has been explicitly set.
+  public var hasResources: Bool {_storage._resources != nil}
+  /// Clears the value of `resources`. Subsequent reads from it will return its default value.
+  public mutating func clearResources() {_uniqueStorage()._resources = nil}
+
+  /// The same per node: at most 20 entries, most loaded first.
+  public var nodeResources: [Kubepulse_V1_NodeResources] {
+    get {_storage._nodeResources}
+    set {_uniqueStorage()._nodeResources = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// Resources are capacity, requests and usage. Capacity is what pods may use
+/// (allocatable). Requests are what the scheduler has reserved for pods that
+/// are not finished.
+public nonisolated struct Kubepulse_V1_Resources: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// CPU in thousandths of a core.
+  public var cpuCapacityMilli: Int64 = 0
+
+  public var cpuRequestedMilli: Int64 = 0
+
+  /// Current usage from the metrics API; unset if the cluster reports none
+  /// (no metrics server, or the operator switched it off).
+  public var cpuUsedMilli: Int64 {
+    get {_cpuUsedMilli ?? 0}
+    set {_cpuUsedMilli = newValue}
+  }
+  /// Returns true if `cpuUsedMilli` has been explicitly set.
+  public var hasCpuUsedMilli: Bool {self._cpuUsedMilli != nil}
+  /// Clears the value of `cpuUsedMilli`. Subsequent reads from it will return its default value.
+  public mutating func clearCpuUsedMilli() {self._cpuUsedMilli = nil}
+
+  public var memoryCapacityBytes: Int64 = 0
+
+  public var memoryRequestedBytes: Int64 = 0
+
+  public var memoryUsedBytes: Int64 {
+    get {_memoryUsedBytes ?? 0}
+    set {_memoryUsedBytes = newValue}
+  }
+  /// Returns true if `memoryUsedBytes` has been explicitly set.
+  public var hasMemoryUsedBytes: Bool {self._memoryUsedBytes != nil}
+  /// Clears the value of `memoryUsedBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearMemoryUsedBytes() {self._memoryUsedBytes = nil}
+
+  /// Pods that hold their requests, and how many pods fit.
+  public var pods: Int32 = 0
+
+  public var podsCapacity: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _cpuUsedMilli: Int64? = nil
+  fileprivate var _memoryUsedBytes: Int64? = nil
+}
+
+public nonisolated struct Kubepulse_V1_NodeResources: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var name: String = String()
+
+  public var resources: Kubepulse_V1_Resources {
+    get {_resources ?? Kubepulse_V1_Resources()}
+    set {_resources = newValue}
+  }
+  /// Returns true if `resources` has been explicitly set.
+  public var hasResources: Bool {self._resources != nil}
+  /// Clears the value of `resources`. Subsequent reads from it will return its default value.
+  public mutating func clearResources() {self._resources = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _resources: Kubepulse_V1_Resources? = nil
 }
 
 /// NotReadyNode is a node without Ready=True.
@@ -323,11 +440,96 @@ public nonisolated struct Kubepulse_V1_CrashingPod: Sendable {
   /// Clears the value of `since`. Subsequent reads from it will return its default value.
   public mutating func clearSince() {self._since = nil}
 
+  /// Details of the first crashing container (init containers first). Empty
+  /// from agents older than these fields.
+  /// Termination reason from Kubernetes, e.g. "OOMKilled" or "Error". Never
+  /// the free-text termination message.
+  public var reason: String = String()
+
+  /// Exit code of the last termination; unset if the container never terminated.
+  public var exitCode: Int32 {
+    get {_exitCode ?? 0}
+    set {_exitCode = newValue}
+  }
+  /// Returns true if `exitCode` has been explicitly set.
+  public var hasExitCode: Bool {self._exitCode != nil}
+  /// Clears the value of `exitCode`. Subsequent reads from it will return its default value.
+  public mutating func clearExitCode() {self._exitCode = nil}
+
+  public var container: String = String()
+
+  /// Container image; empty if the operator hides images.
+  public var image: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _since: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _exitCode: Int32? = nil
+}
+
+/// StuckPod is a pod that has not been able to start for five minutes. Pods
+/// being deleted, finished pods and pods held by scheduling gates do not count.
+public nonisolated struct Kubepulse_V1_StuckPod: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var namespace: String = String()
+
+  public var name: String = String()
+
+  /// "Unschedulable" (fits on no node) or the waiting reason of the first
+  /// container that does not start: ImagePullBackOff, ErrImagePull,
+  /// ErrImageNeverPull, InvalidImageName, CreateContainerConfigError,
+  /// CreateContainerError, RunContainerError, ContainerCreating. Clients must
+  /// show unknown values as they are.
+  public var reason: String = String()
+
+  /// Empty for "Unschedulable".
+  public var container: String = String()
+
+  /// Container image; empty for "Unschedulable" or if the operator hides images.
+  public var image: String = String()
+
+  /// Since when the pod has been failing to start.
+  public var since: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_since ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_since = newValue}
+  }
+  /// Returns true if `since` has been explicitly set.
+  public var hasSince: Bool {self._since != nil}
+  /// Clears the value of `since`. Subsequent reads from it will return its default value.
+  public mutating func clearSince() {self._since = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _since: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// NodeNotice is a node with a pressure condition or one that is cordoned.
+public nonisolated struct Kubepulse_V1_NodeNotice: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var name: String = String()
+
+  public var memoryPressure: Bool = false
+
+  public var diskPressure: Bool = false
+
+  public var pidPressure: Bool = false
+
+  /// Cordoned: no new pods are scheduled on it.
+  public var unschedulable: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 public nonisolated struct Kubepulse_V1_ListEventsRequest: Sendable {
@@ -434,6 +636,10 @@ public nonisolated struct Kubepulse_V1_PulseEvent: Sendable {
   public var crashingPods: [Kubepulse_V1_CrashingPod] = []
 
   public var podsCrashing: Int32 = 0
+
+  public var stuckPods: [Kubepulse_V1_StuckPod] = []
+
+  public var podsStuck: Int32 = 0
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -623,7 +829,7 @@ nonisolated extension Kubepulse_V1_WatchPulseRequest: SwiftProtobuf.Message, Swi
 
 nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pulse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0")
 
   fileprivate class _StorageClass {
     var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
@@ -643,6 +849,12 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
     var _agentVersion: String = String()
     var _protocolLevel: Int32 = 0
     var _minAppLevel: Int32 = 0
+    var _stuckPods: [Kubepulse_V1_StuckPod] = []
+    var _podsStuck: Int32 = 0
+    var _nodeNotices: [Kubepulse_V1_NodeNotice] = []
+    var _nodesNoticed: Int32 = 0
+    var _resources: Kubepulse_V1_Resources? = nil
+    var _nodeResources: [Kubepulse_V1_NodeResources] = []
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -670,6 +882,12 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       _agentVersion = source._agentVersion
       _protocolLevel = source._protocolLevel
       _minAppLevel = source._minAppLevel
+      _stuckPods = source._stuckPods
+      _podsStuck = source._podsStuck
+      _nodeNotices = source._nodeNotices
+      _nodesNoticed = source._nodesNoticed
+      _resources = source._resources
+      _nodeResources = source._nodeResources
     }
   }
 
@@ -705,6 +923,12 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         case 15: try { try decoder.decodeSingularStringField(value: &_storage._agentVersion) }()
         case 16: try { try decoder.decodeSingularInt32Field(value: &_storage._protocolLevel) }()
         case 17: try { try decoder.decodeSingularInt32Field(value: &_storage._minAppLevel) }()
+        case 18: try { try decoder.decodeRepeatedMessageField(value: &_storage._stuckPods) }()
+        case 19: try { try decoder.decodeSingularInt32Field(value: &_storage._podsStuck) }()
+        case 20: try { try decoder.decodeRepeatedMessageField(value: &_storage._nodeNotices) }()
+        case 21: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesNoticed) }()
+        case 22: try { try decoder.decodeSingularMessageField(value: &_storage._resources) }()
+        case 23: try { try decoder.decodeRepeatedMessageField(value: &_storage._nodeResources) }()
         default: break
         }
       }
@@ -768,6 +992,24 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       if _storage._minAppLevel != 0 {
         try visitor.visitSingularInt32Field(value: _storage._minAppLevel, fieldNumber: 17)
       }
+      if !_storage._stuckPods.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._stuckPods, fieldNumber: 18)
+      }
+      if _storage._podsStuck != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._podsStuck, fieldNumber: 19)
+      }
+      if !_storage._nodeNotices.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._nodeNotices, fieldNumber: 20)
+      }
+      if _storage._nodesNoticed != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._nodesNoticed, fieldNumber: 21)
+      }
+      try { if let v = _storage._resources {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 22)
+      } }()
+      if !_storage._nodeResources.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._nodeResources, fieldNumber: 23)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -794,10 +1036,124 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         if _storage._agentVersion != rhs_storage._agentVersion {return false}
         if _storage._protocolLevel != rhs_storage._protocolLevel {return false}
         if _storage._minAppLevel != rhs_storage._minAppLevel {return false}
+        if _storage._stuckPods != rhs_storage._stuckPods {return false}
+        if _storage._podsStuck != rhs_storage._podsStuck {return false}
+        if _storage._nodeNotices != rhs_storage._nodeNotices {return false}
+        if _storage._nodesNoticed != rhs_storage._nodesNoticed {return false}
+        if _storage._resources != rhs_storage._resources {return false}
+        if _storage._nodeResources != rhs_storage._nodeResources {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_Resources: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Resources"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}cpu_capacity_milli\0\u{3}cpu_requested_milli\0\u{3}cpu_used_milli\0\u{3}memory_capacity_bytes\0\u{3}memory_requested_bytes\0\u{3}memory_used_bytes\0\u{1}pods\0\u{3}pods_capacity\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self.cpuCapacityMilli) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.cpuRequestedMilli) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._cpuUsedMilli) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self.memoryCapacityBytes) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self.memoryRequestedBytes) }()
+      case 6: try { try decoder.decodeSingularInt64Field(value: &self._memoryUsedBytes) }()
+      case 7: try { try decoder.decodeSingularInt32Field(value: &self.pods) }()
+      case 8: try { try decoder.decodeSingularInt32Field(value: &self.podsCapacity) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.cpuCapacityMilli != 0 {
+      try visitor.visitSingularInt64Field(value: self.cpuCapacityMilli, fieldNumber: 1)
+    }
+    if self.cpuRequestedMilli != 0 {
+      try visitor.visitSingularInt64Field(value: self.cpuRequestedMilli, fieldNumber: 2)
+    }
+    try { if let v = self._cpuUsedMilli {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    if self.memoryCapacityBytes != 0 {
+      try visitor.visitSingularInt64Field(value: self.memoryCapacityBytes, fieldNumber: 4)
+    }
+    if self.memoryRequestedBytes != 0 {
+      try visitor.visitSingularInt64Field(value: self.memoryRequestedBytes, fieldNumber: 5)
+    }
+    try { if let v = self._memoryUsedBytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 6)
+    } }()
+    if self.pods != 0 {
+      try visitor.visitSingularInt32Field(value: self.pods, fieldNumber: 7)
+    }
+    if self.podsCapacity != 0 {
+      try visitor.visitSingularInt32Field(value: self.podsCapacity, fieldNumber: 8)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_Resources, rhs: Kubepulse_V1_Resources) -> Bool {
+    if lhs.cpuCapacityMilli != rhs.cpuCapacityMilli {return false}
+    if lhs.cpuRequestedMilli != rhs.cpuRequestedMilli {return false}
+    if lhs._cpuUsedMilli != rhs._cpuUsedMilli {return false}
+    if lhs.memoryCapacityBytes != rhs.memoryCapacityBytes {return false}
+    if lhs.memoryRequestedBytes != rhs.memoryRequestedBytes {return false}
+    if lhs._memoryUsedBytes != rhs._memoryUsedBytes {return false}
+    if lhs.pods != rhs.pods {return false}
+    if lhs.podsCapacity != rhs.podsCapacity {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_NodeResources: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".NodeResources"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}resources\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._resources) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    try { if let v = self._resources {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_NodeResources, rhs: Kubepulse_V1_NodeResources) -> Bool {
+    if lhs.name != rhs.name {return false}
+    if lhs._resources != rhs._resources {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -849,7 +1205,7 @@ nonisolated extension Kubepulse_V1_NotReadyNode: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Kubepulse_V1_CrashingPod: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".CrashingPod"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}namespace\0\u{1}name\0\u{1}restarts\0\u{1}since\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}namespace\0\u{1}name\0\u{1}restarts\0\u{1}since\0\u{1}reason\0\u{3}exit_code\0\u{1}container\0\u{1}image\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -861,6 +1217,10 @@ nonisolated extension Kubepulse_V1_CrashingPod: SwiftProtobuf.Message, SwiftProt
       case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
       case 3: try { try decoder.decodeSingularInt32Field(value: &self.restarts) }()
       case 4: try { try decoder.decodeSingularMessageField(value: &self._since) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      case 6: try { try decoder.decodeSingularInt32Field(value: &self._exitCode) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.container) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.image) }()
       default: break
       }
     }
@@ -883,6 +1243,18 @@ nonisolated extension Kubepulse_V1_CrashingPod: SwiftProtobuf.Message, SwiftProt
     try { if let v = self._since {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
     } }()
+    if !self.reason.isEmpty {
+      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 5)
+    }
+    try { if let v = self._exitCode {
+      try visitor.visitSingularInt32Field(value: v, fieldNumber: 6)
+    } }()
+    if !self.container.isEmpty {
+      try visitor.visitSingularStringField(value: self.container, fieldNumber: 7)
+    }
+    if !self.image.isEmpty {
+      try visitor.visitSingularStringField(value: self.image, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -891,6 +1263,119 @@ nonisolated extension Kubepulse_V1_CrashingPod: SwiftProtobuf.Message, SwiftProt
     if lhs.name != rhs.name {return false}
     if lhs.restarts != rhs.restarts {return false}
     if lhs._since != rhs._since {return false}
+    if lhs.reason != rhs.reason {return false}
+    if lhs._exitCode != rhs._exitCode {return false}
+    if lhs.container != rhs.container {return false}
+    if lhs.image != rhs.image {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_StuckPod: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".StuckPod"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}namespace\0\u{1}name\0\u{1}reason\0\u{1}container\0\u{1}image\0\u{1}since\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.namespace) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.container) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.image) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._since) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.namespace.isEmpty {
+      try visitor.visitSingularStringField(value: self.namespace, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.reason.isEmpty {
+      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 3)
+    }
+    if !self.container.isEmpty {
+      try visitor.visitSingularStringField(value: self.container, fieldNumber: 4)
+    }
+    if !self.image.isEmpty {
+      try visitor.visitSingularStringField(value: self.image, fieldNumber: 5)
+    }
+    try { if let v = self._since {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_StuckPod, rhs: Kubepulse_V1_StuckPod) -> Bool {
+    if lhs.namespace != rhs.namespace {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.reason != rhs.reason {return false}
+    if lhs.container != rhs.container {return false}
+    if lhs.image != rhs.image {return false}
+    if lhs._since != rhs._since {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_NodeNotice: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".NodeNotice"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{3}memory_pressure\0\u{3}disk_pressure\0\u{3}pid_pressure\0\u{1}unschedulable\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.memoryPressure) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.diskPressure) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.pidPressure) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.unschedulable) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    if self.memoryPressure != false {
+      try visitor.visitSingularBoolField(value: self.memoryPressure, fieldNumber: 2)
+    }
+    if self.diskPressure != false {
+      try visitor.visitSingularBoolField(value: self.diskPressure, fieldNumber: 3)
+    }
+    if self.pidPressure != false {
+      try visitor.visitSingularBoolField(value: self.pidPressure, fieldNumber: 4)
+    }
+    if self.unschedulable != false {
+      try visitor.visitSingularBoolField(value: self.unschedulable, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_NodeNotice, rhs: Kubepulse_V1_NodeNotice) -> Bool {
+    if lhs.name != rhs.name {return false}
+    if lhs.memoryPressure != rhs.memoryPressure {return false}
+    if lhs.diskPressure != rhs.diskPressure {return false}
+    if lhs.pidPressure != rhs.pidPressure {return false}
+    if lhs.unschedulable != rhs.unschedulable {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -981,7 +1466,7 @@ nonisolated extension Kubepulse_V1_ListEventsResponse: SwiftProtobuf.Message, Sw
 
 nonisolated extension Kubepulse_V1_PulseEvent: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PulseEvent"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}time\0\u{1}from\0\u{1}to\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}time\0\u{1}from\0\u{1}to\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}stuck_pods\0\u{3}pods_stuck\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -996,6 +1481,8 @@ nonisolated extension Kubepulse_V1_PulseEvent: SwiftProtobuf.Message, SwiftProto
       case 5: try { try decoder.decodeRepeatedMessageField(value: &self.notReadyNodes) }()
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.crashingPods) }()
       case 7: try { try decoder.decodeSingularInt32Field(value: &self.podsCrashing) }()
+      case 8: try { try decoder.decodeRepeatedMessageField(value: &self.stuckPods) }()
+      case 9: try { try decoder.decodeSingularInt32Field(value: &self.podsStuck) }()
       default: break
       }
     }
@@ -1027,6 +1514,12 @@ nonisolated extension Kubepulse_V1_PulseEvent: SwiftProtobuf.Message, SwiftProto
     if self.podsCrashing != 0 {
       try visitor.visitSingularInt32Field(value: self.podsCrashing, fieldNumber: 7)
     }
+    if !self.stuckPods.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.stuckPods, fieldNumber: 8)
+    }
+    if self.podsStuck != 0 {
+      try visitor.visitSingularInt32Field(value: self.podsStuck, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1038,6 +1531,8 @@ nonisolated extension Kubepulse_V1_PulseEvent: SwiftProtobuf.Message, SwiftProto
     if lhs.notReadyNodes != rhs.notReadyNodes {return false}
     if lhs.crashingPods != rhs.crashingPods {return false}
     if lhs.podsCrashing != rhs.podsCrashing {return false}
+    if lhs.stuckPods != rhs.stuckPods {return false}
+    if lhs.podsStuck != rhs.podsStuck {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -1,16 +1,34 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import android.content.Context
 import android.content.res.Resources
+import android.icu.text.DateFormat
+import android.icu.util.TimeZone
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.ResourceUse
+import io.github.marcobockelbrink.kubepulse.core.Share
+import io.github.marcobockelbrink.kubepulse.core.ShownTime
+import io.github.marcobockelbrink.kubepulse.core.cpuShare
 import io.github.marcobockelbrink.kubepulse.core.isStale
 import io.github.marcobockelbrink.kubepulse.core.light
+import io.github.marcobockelbrink.kubepulse.core.memoryShare
+import io.github.marcobockelbrink.kubepulse.core.podShare
+import io.github.marcobockelbrink.kubepulse.core.saturatedSum
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.Problem
+import java.math.RoundingMode
+import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Date
+import java.util.Locale
 
 /**
  * Aufbereiteter Zustand eines Clusters für Übersicht und Detail (wie iOS `ClusterSummary`). [invite]: eingeladenes
@@ -22,8 +40,17 @@ class ClusterSummary(val state: ClusterState, now: Instant, val invite: Boolean 
     val receivedAt: Instant? = (state as? ClusterState.Live)?.receivedAt
     val isStale: Boolean = (state as? ClusterState.Live)?.let { isStale(it.receivedAt, it.pulse.intervalSeconds, now) } ?: false
 
-    /** Crashende Pods bzw. nicht bereite Nodes, die der Agent nicht mehr aufgelistet hat (Listen sind begrenzt). */
-    val hiddenCrashingPods: Int get() = maxOf(0, (pulse?.podsCrashing ?: 0) - (pulse?.crashingPods?.size ?: 0))
+    /**
+     * Crashende und hängende Pods, nicht bereite Nodes und Nodes mit Hinweis, die der Agent nicht mehr
+     * aufgelistet hat (Listen sind begrenzt). Die Summe läuft auch bei riesigen Zahlen nicht über.
+     */
+    val hiddenCrashingPods: Int get() = pulse?.let { it.crashingCount - it.crashingPods.size } ?: 0
+    val hiddenStuckPods: Int get() = pulse?.let { it.stuckCount - it.stuckPods.size } ?: 0
+    val hiddenProblemPods: Int get() = saturatedSum(hiddenCrashingPods, hiddenStuckPods)
+    val hiddenNodeNotices: Int get() = maxOf(0, (pulse?.nodesNoticed ?: 0) - (pulse?.nodeNotices?.size ?: 0))
+
+    /** Hängende Pods gemeldet (nur neuere Agenten): das Detail spricht dann von „Pods mit Problemen“. */
+    val hasStuckPods: Boolean get() = (pulse?.stuckCount ?: 0) > 0
     val hiddenNotReadyNodes: Int
         get() = pulse?.let { maxOf(0, it.nodesTotal - it.nodesReady - it.notReadyNodes.size) } ?: 0
 
@@ -48,7 +75,9 @@ class ClusterSummary(val state: ClusterState, now: Instant, val invite: Boolean 
                         val n = maxOf(1, p.nodesTotal - p.nodesReady)
                         res.getQuantityString(R.plurals.reason_nodes_not_ready, n, n)
                     }
-                    Light.YELLOW -> res.getQuantityString(R.plurals.reason_pods_crashing, p.podsCrashing, p.podsCrashing)
+                    // Gelb ohne Zahlen (unbekannter Grund eines neueren Agenten) bleibt bei „0 Pods crashen“ wie bisher.
+                    Light.YELLOW -> podProblems(res, p.crashingCount, p.stuckCount)
+                        ?: res.getQuantityString(R.plurals.reason_pods_crashing, 0, 0)
                     Light.GREEN -> res.getString(R.string.reason_nodes_ready, p.nodesReady, p.nodesTotal)
                     Light.GREY -> res.getString(R.string.state_unknown)
                 }
@@ -68,6 +97,155 @@ class ClusterSummary(val state: ClusterState, now: Instant, val invite: Boolean 
         is ClusterState.Live -> if (isStale) res.getString(R.string.note_stale) else null
     }
 }
+
+/**
+ * „3 Pods crashen“, „2 Pods hängen“ oder, wenn beides vorkommt, „3 Pods crashen, 2 Pods hängen“ (wie iOS
+ * `ProblemText.pods`); `null` ohne Probleme. Ohne hängende Pods (ältere Agenten) der Text wie bisher.
+ */
+fun podProblems(res: Resources, crashing: Int, stuck: Int): String? = listOfNotNull(
+    crashing.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_pods_crashing, it, it) },
+    stuck.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_pods_stuck, it, it) },
+).takeIf { it.isNotEmpty() }?.joinToString(", ")
+
+/** Grund eines hängenden Pods in Alltagssprache; unbekannte Werte bleiben, wie der Agent sie sendet. */
+fun stuckReason(res: Resources, reason: String): String = when (reason) {
+    "Unschedulable" -> res.getString(R.string.stuck_unschedulable)
+    "ImagePullBackOff", "ErrImagePull", "ErrImageNeverPull", "InvalidImageName" -> res.getString(R.string.stuck_image)
+    "CreateContainerConfigError" -> res.getString(R.string.stuck_config)
+    "CreateContainerError", "RunContainerError" -> res.getString(R.string.stuck_container_start)
+    "ContainerCreating" -> res.getString(R.string.stuck_container_creating)
+    else -> reason
+}
+
+/** Was statt eines leeren Namens dasteht. */
+private const val NO_NAME = "–"
+
+/**
+ * Name eines Namespace, Pods oder Nodes für Anzeige und Ansage: „–“, wenn nach dem Säubern nichts übrig ist
+ * (der Agent hat nur unsichtbare Zeichen gesendet). So bleibt keine Zeile ohne Beschriftung.
+ */
+fun shownName(name: String): String = name.ifEmpty { NO_NAME }
+
+/** Trenner zwischen mehreren Hinweisen an einem Node („Speicher knapp, Platte knapp“, wie iOS). */
+const val NOTICE_SEPARATOR = ", "
+
+/** Hinweise an einem Node („Speicher knapp“, „gesperrt“ …), in fester Reihenfolge. */
+fun noticeTexts(res: Resources, n: NodeNotice): List<String> = listOfNotNull(
+    R.string.notice_memory.takeIf { n.memoryPressure },
+    R.string.notice_disk.takeIf { n.diskPressure },
+    R.string.notice_pid.takeIf { n.pidPressure },
+    R.string.notice_cordoned.takeIf { n.unschedulable },
+).map(res::getString)
+
+/** „42 %“; ohne Zahl (Kapazität unbekannt) „–“. */
+fun percentText(res: Resources, percent: Int?): String =
+    if (percent == null) res.getString(R.string.resources_unknown) else res.getString(R.string.resources_percent, percent)
+
+private const val MILLI = 1000.0
+private const val MIB = 1024L * 1024
+private const val GIB = 1024L * MIB
+
+/** Zahl mit höchstens einer Nachkommastelle in der Sprache der App („4,2“, „8“). */
+private fun amount(res: Resources, value: Double): String =
+    NumberFormat.getNumberInstance(res.configuration.locales[0]).apply {
+        maximumFractionDigits = 1
+        isGroupingUsed = false
+        roundingMode = RoundingMode.HALF_UP
+    }.format(maxOf(0.0, value))
+
+/** „4,2 von 8 Kernen“ aus Tausendstel Kernen. */
+fun coresText(res: Resources, milli: Long, capacityMilli: Long): String {
+    val capacity = amount(res, capacityMilli / MILLI)
+    // „von 1 Kern“, sonst „Kernen“ (auch bei 0,5 oder 1,5).
+    val quantity = if (capacityMilli == MILLI.toLong()) 1 else 2
+    return res.getQuantityString(R.plurals.resources_cores, quantity, amount(res, milli / MILLI), capacity)
+}
+
+/** „12,4 von 32 GiB“; unter 1 GiB Kapazität in MiB. */
+fun memoryText(res: Resources, bytes: Long, capacityBytes: Long): String {
+    val (unit, name) = if (capacityBytes >= GIB) GIB to "GiB" else MIB to "MiB"
+    return res.getString(R.string.resources_amount, amount(res, bytes.toDouble() / unit), amount(res, capacityBytes.toDouble() / unit), name)
+}
+
+/**
+ * Texte eines Tachos: [title] („CPU“), die große Zahl [value], darunter [kind] (was die Zahl zeigt:
+ * „genutzt“, „belegt“ oder „reserviert“) und klein [note] („reserviert 63 %“, „keine Messwerte“,
+ * „212 / 550“). [spoken] ist die eine Ansage für TalkBack, mit den absoluten Werten.
+ */
+data class GaugeTexts(val title: String, val value: String, val kind: String, val note: String, val spoken: String)
+
+private const val SPOKEN_SEPARATOR = ", "
+
+/** Tacho ohne Kapazität: „–“ und „keine Angabe“. */
+private fun unknownGauge(res: Resources, title: String): GaugeTexts {
+    val noData = res.getString(R.string.resources_no_data)
+    return GaugeTexts(title, percentText(res, null), kind = "", note = noData, spoken = "$title: $noData")
+}
+
+/** Tacho für CPU oder Speicher; [absolute] macht aus einem Wert „4,2 von 8 Kernen“. */
+private fun usageGauge(res: Resources, title: String, share: Share, used: Long?, requested: Long, absolute: (Long) -> String): GaugeTexts {
+    val percent = share.percent ?: return unknownGauge(res, title)
+    val spokenRequested = share.requestedPercent?.let { res.getString(R.string.resources_spoken_requested, it) }
+    return if (used != null) {
+        GaugeTexts(
+            title = title,
+            value = percentText(res, percent),
+            kind = res.getString(R.string.resources_used),
+            note = res.getString(R.string.resources_requested_percent, percentText(res, share.requestedPercent)),
+            spoken = "$title: " +
+                listOfNotNull(res.getString(R.string.resources_spoken_used, percent), spokenRequested, absolute(used)).joinToString(SPOKEN_SEPARATOR),
+        )
+    } else {
+        val noMetrics = res.getString(R.string.resources_no_metrics)
+        GaugeTexts(
+            title = title,
+            value = percentText(res, percent),
+            kind = res.getString(R.string.resources_requested),
+            note = noMetrics,
+            spoken = "$title: " + listOfNotNull(spokenRequested, absolute(requested), noMetrics).joinToString(SPOKEN_SEPARATOR),
+        )
+    }
+}
+
+fun cpuGauge(res: Resources, r: ResourceUse): GaugeTexts =
+    usageGauge(res, res.getString(R.string.resources_cpu), r.cpuShare(), r.cpuUsedMilli, r.cpuRequestedMilli) {
+        coresText(res, it, r.cpuCapacityMilli)
+    }
+
+fun memoryGauge(res: Resources, r: ResourceUse): GaugeTexts =
+    usageGauge(res, res.getString(R.string.resources_memory), r.memoryShare(), r.memoryUsedBytes, r.memoryRequestedBytes) {
+        memoryText(res, it, r.memoryCapacityBytes)
+    }
+
+fun podsGauge(res: Resources, r: ResourceUse): GaugeTexts {
+    val title = res.getString(R.string.resources_pods)
+    val percent = r.podShare().percent ?: return unknownGauge(res, title)
+    return GaugeTexts(
+        title = title,
+        value = percentText(res, percent),
+        kind = res.getString(R.string.resources_pods_used),
+        note = res.getString(R.string.resources_pods_count, r.pods, r.podsCapacity),
+        spoken = "$title: " + res.getString(R.string.resources_spoken_pods_used, percent) + SPOKEN_SEPARATOR +
+            res.getString(R.string.resources_pods_of, r.pods, r.podsCapacity),
+    )
+}
+
+/** „65 Prozent genutzt“, „80 Prozent reserviert“ oder „keine Angabe“. */
+private fun spokenShare(res: Resources, share: Share): String {
+    val percent = share.percent ?: return res.getString(R.string.resources_no_data)
+    return res.getString(if (share.measured) R.string.resources_spoken_used else R.string.resources_spoken_requested, percent)
+}
+
+/** Ansage einer Node-Zeile: „worker-2: CPU 65 Prozent genutzt, RAM 91 Prozent genutzt“. */
+fun nodeLoadSpoken(res: Resources, n: NodeResourceUse): String {
+    val cpu = "${res.getString(R.string.resources_cpu)} ${spokenShare(res, n.resources.cpuShare())}"
+    val memory = "${res.getString(R.string.resources_memory)} ${spokenShare(res, n.resources.memoryShare())}"
+    return "${shownName(n.name)}: $cpu$SPOKEN_SEPARATOR$memory"
+}
+
+/** „Die 20 am stärksten ausgelasteten von 37 Nodes“; `null`, wenn alle Nodes gelistet sind. */
+fun nodesListedNote(res: Resources, listed: Int, total: Int): String? =
+    if (total > listed) res.getString(R.string.resources_nodes_listed, listed, total) else null
 
 fun ClusterRow.summary(now: Instant) = ClusterSummary(state, now, record.config.isInvite)
 
@@ -100,6 +278,64 @@ fun age(res: Resources, since: Instant, now: Instant): String {
         else -> (s / 86_400).toInt().let { res.getQuantityString(R.plurals.age_days, it, it) }
     }
 }
+
+/** Wie Uhrzeiten geschrieben werden: Sprache, Zeitzone und die 12-/24-Stunden-Einstellung des Geräts. */
+data class TimeStyle(val locale: Locale, val zone: ZoneId, val use24Hour: Boolean) {
+    companion object {
+        fun of(context: Context, zone: ZoneId = ZoneId.systemDefault()) = TimeStyle(
+            locale = context.resources.configuration.locales[0],
+            zone = zone,
+            use24Hour = android.text.format.DateFormat.is24HourFormat(context),
+        )
+    }
+}
+
+/** Größe der Zahl im Tacho bei normaler Schrift, in dp. */
+private const val GAUGE_VALUE_DP = 18f
+
+/** Anteil der Tachobreite, den die Schrift der Zahl höchstens hoch sein darf, damit „100 %“ in den Bogen passt. */
+private const val GAUGE_VALUE_PER_WIDTH = 0.2f
+
+/**
+ * Schriftgröße der Zahl im Tacho in dp: 18 dp mal der Schriftgröße des Geräts, aber höchstens ein Fünftel
+ * der Tachobreite. Die Zahl steht in einem Halbkreis; mehr passt nicht hinein, ohne abgeschnitten zu werden
+ * (bei 90 dp Breite sind das 18 dp, bei 132 dp gut 26 dp).
+ */
+fun gaugeValueSizeDp(widthDp: Float, fontScale: Float): Float =
+    minOf(GAUGE_VALUE_DP * fontScale, GAUGE_VALUE_PER_WIDTH * widthDp)
+
+/** Kalendertag von [at] in [zone]; `null` für Zeiten, die die App nicht anzeigt ([ShownTime]). */
+fun localDate(at: Instant, zone: ZoneId): LocalDate? = if (ShownTime.isShown(at)) at.atZone(zone).toLocalDate() else null
+
+/**
+ * „seit 12:31“; an einem anderen Tag als [now] mit Datum („seit 12. Dez., 12:31“), in einem anderen Jahr
+ * mit Jahr („seit 12. Dez. 2025, 12:31“). Wie iOS `ProblemText.since`. Eine Zeit in der Zukunft (Uhr des
+ * Agenten geht vor) steht da wie jede andere. `null` für Zeiten, die die App nicht anzeigt ([ShownTime]);
+ * die Funktion wirft für kein [Instant].
+ */
+fun sinceText(res: Resources, at: Instant, now: Instant, style: TimeStyle): String? =
+    sinceText(res, at, localDate(now, style.zone), style)
+
+/** Wie oben, mit dem heutigen Kalendertag [today] statt der Uhrzeit: nur von ihm hängt der Text ab. */
+fun sinceText(res: Resources, at: Instant, today: LocalDate?, style: TimeStyle): String? {
+    val zoned = if (ShownTime.isShown(at)) at.atZone(style.zone) else return null
+    val day = zoned.toLocalDate()
+    val time = if (style.use24Hour) "Hm" else "hm"
+    val skeleton = when {
+        day == today -> time
+        day.year == today?.year -> "MMMd$time"
+        else -> "yMMMd$time"
+    }
+    val format = DateFormat.getInstanceForSkeleton(skeleton, style.locale)
+    // Die Ortszeit rechnet dieselbe Zone aus wie den Tagesvergleich; ICU schreibt sie nur noch hin (in GMT,
+    // um den Abstand verschoben). ICU kennt nicht jede Zonen-ID (z. B. „UTC+02:00“) und schriebe sonst still
+    // in GMT. Das Muster nennt keine Zone.
+    format.timeZone = TimeZone.GMT_ZONE
+    val localMillis = at.toEpochMilli() + zoned.offset.totalSeconds * MILLIS_PER_SECOND
+    return res.getString(R.string.detail_since, format.format(Date(localMillis)))
+}
+
+private const val MILLIS_PER_SECOND = 1000L
 
 /** „3 min“, „2 h“ … (Dauer ohne „vor“). */
 fun duration(res: Resources, since: Instant, now: Instant): String {

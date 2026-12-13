@@ -1,4 +1,4 @@
-# Nur lesen (Puls) und SubjectAccessReview (Rechteprüfung der Nutzer). Sonst nichts.
+# Nur lesen (Puls, Messwerte der Nodes) und SubjectAccessReview (Rechteprüfung der Nutzer). Sonst nichts.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -9,6 +9,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "nodes"]
     verbs: ["get", "list", "watch"]
+  {{- if include "kube-pulse.nodeMetrics" . }}
+  # Aktueller Verbrauch (CPU, RAM) je Node vom Metrics-Server; nur Zahlen.
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["list"]
+  {{- end }}
   - apiGroups: ["authorization.k8s.io"]
     resources: ["subjectaccessreviews"]
     verbs: ["create"]
