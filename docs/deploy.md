@@ -299,6 +299,64 @@ Ohne `bind` verweigert Kubernetes das Anlegen der Bindung. Beispiel-Rollen: `dep
 
 *English:* Invitations (v0.5.0) need `invite.enabled: true` and `enrollCA.secretName`; `issuers` may then be empty. Re-issue the enrollment CA with `hack/issue-enrollment-ca.sh` first (it must permit the URI host `invite`; the agent refuses `--invites` otherwise; the script needs at least one issuer name, use an unused one if you have no OIDC provider). The agent needs `POD_NAMESPACE`. **Helm does not install or update CRDs on `helm upgrade`**: apply `crds/invitations.kubepulse.io.yaml` and `crds/revocations.kubepulse.io.yaml` before upgrading the agent. Without the Revocation CRD the agent keeps serving but enforces no revocations and logs a warning; without the Invitation CRD invitations are unavailable. The redemption limit (30 per minute per replica) is keyed on the TCP peer: behind a load balancer that rewrites source addresses all phones share one bucket, so preserve client IPs (e.g. `externalTrafficPolicy: Local`). Keep replica clocks in sync (NTP). Right after a redemption or renewal a device may briefly see "No connection" on another replica. Invite with `kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE [--valid 15m] [--no-binding] [--qr]`; the link is a one-time secret, valid 15 minutes by default and 24 hours at most; `--no-binding` skips the ClusterRoleBinding for the user `invite:<person>` (GitOps). `kubepulse invite list`, `invite revoke <person> [--device ID | --id INVITATION]` and `kubepulse device revoke <serial>` (blocks one certificate, not a person). Whoever may create `Invitation` objects (or update their status) grants identities and access. Apps before iOS build 11 reject a `v=3` link as invalid ("This is not a valid kube-pulse setup link."). Admin rights per command: see the table above and `deploy/examples/rbac.yaml`.
 
+## Push-Benachrichtigungen
+
+Push ist im Chart aus (`push.enabled: false`). Eingeschaltet meldet der Agent jeden Wechsel der Ampel an das Relay; das Relay gibt ihn über Apple (APNs) bzw. Google (FCM) an die Telefone weiter. Der Auslöser sitzt deshalb im Cluster: Nur der Agent bemerkt einen Wechsel, während die App geschlossen ist. Ablauf und Datenschutz: [architecture.md → Push](architecture.md#push), Relay: [relay.md](relay.md).
+
+**Wer schaltet ein?** Der Betreiber des Clusters, nicht die App. Die App liest nur; zum Einschalten gehören ein Secret, eine geänderte Agent-Konfiguration und eine ausgehende Verbindung ins Internet. Die Schalter in der App (Rot, Gelb, Wieder grün) legen nur fest, welche Wechsel eine Person sehen will, und wirken erst, wenn Push am Agenten läuft.
+
+### Einschalten
+
+Am einfachsten mit dem Skript. Es prüft, ob das Relay antwortet, legt das Secret an (falls es fehlt; der Schlüssel wird nie angezeigt) und gibt die Zeilen für die Values-Datei aus. `helm upgrade` führt es nicht aus:
+
+```sh
+hack/enable-push.sh --context my-admin-context        # optional: --kubeconfig, --namespace, --secret, --relay-url (nur https://<host>; anderer Port: von Hand mit networkPolicy.relayPort)
+```
+
+Von Hand sind es dieselben drei Schritte:
+
+```sh
+# 1. Push-Schlüssel (64 Hex-Zeichen) als Secret, einmal je Cluster.
+#    Über stdin, damit der Schlüssel nicht in der Prozessliste steht.
+openssl rand -hex 32 | tr -d '\n' | kubectl -n kube-pulse create secret generic kube-pulse-push \
+  --from-file=push_key=/dev/stdin
+```
+
+```yaml
+# 2. my-values.yaml
+push:
+  enabled: true
+  secretName: kube-pulse-push
+  relayURL: https://api.kube-puls.bockelbrink.net   # Standard; eigenes Relay: dessen Adresse
+networkPolicy:
+  relayCIDRs: ["203.0.113.20/32"]                    # dig +short <Host von push.relayURL>
+```
+
+```sh
+# 3. ausrollen
+helm upgrade kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
+```
+
+| Value | Default | Bedeutung |
+|---|---|---|
+| `push.enabled` | `false` | Agent meldet Status-Wechsel an das Relay |
+| `push.secretName` | – (Pflicht, wenn an) | Secret mit Key `push_key` |
+| `push.relayURL` | `https://api.kube-puls.bockelbrink.net` | Adresse des Relays |
+| `networkPolicy.relayCIDRs` / `relayPort` | leer / `443` | Adressen des Relays; Pflicht, wenn Push und NetworkPolicy an sind (sonst bricht der Chart-Render ab) |
+
+### Prüfen
+
+- **Agent-Log:** `kubectl -n kube-pulse logs -l app.kubernetes.io/name=kube-pulse --tail=-1 | grep -i "push relay"` (ohne `--tail=-1` zeigt kubectl mit Label-Auswahl nur die letzten 10 Zeilen je Pod, und die Warnung steht nur einmal je Störung im Log). `push relay not reachable, reports are retried` ohne spätere Zeile `push relay reachable again` heißt: Der Agent erreicht das Relay nicht (`error_class=timeout`: meist die NetworkPolicy oder eine Firewall; `error_class=network` oder `request`: das Relay selbst, mit `curl https://<relay>/healthz` prüfen; `status_code=…`: das Relay lehnt ab). Der Agent versucht es weiter (Pause 5 Sekunden bis 5 Minuten). **Keine Zeile beweist nichts:** Der Agent loggt nicht, dass Push läuft; so sieht das Log auch aus, wenn Push aus ist.
+- **App:** Der sichere Test. Auf der Seite des Clusters holt die App die Push-Einstellung vom Agenten (`GetPushConfig`); beim Hinzufügen eines Clusters nur, wenn in der App ein Schalter für neue Cluster an ist. Läuft Push, lassen sich dort die Schalter setzen. Ist Push am Agenten aus, zeigt die App „Push ist beim Agenten dieses Clusters ausgeschaltet. Zum Einschalten im Helm-Chart push.enabled=true und push.secretName setzen.“, und im Audit-Log des Agenten steht für `method=/kubepulse.v1.PulseService/GetPushConfig` das Ergebnis `result=FailedPrecondition`.
+- **Mitteilungen** müssen auf dem Telefon für die App erlaubt sein.
+
+### Betrieb
+
+- **Schlüssel behalten.** Aus `push_key` leitet der Agent die Cluster-Kennung und die Schlüssel für das Relay ab. Ein neuer Schlüssel ist für das Relay ein neuer Cluster: Alle Telefone müssen sich neu für Push anmelden. Das Secret deshalb mitsichern und nicht ohne Grund ersetzen.
+- **Adresse des Relays.** Ändert sich die Adresse hinter `push.relayURL`, muss `networkPolicy.relayCIDRs` nachgezogen werden; sonst meldet der Agent `push relay not reachable` mit `error_class=timeout`.
+- **Was den Cluster verlässt:** Cluster-Kennung, Status und verschlüsselte Details, dazu technische Angaben (Replika, Zeit, beim ersten Kontakt zwei abgeleitete Schlüssel); vollständig in [architecture.md → Push](architecture.md#push). Clusternamen und Klartext-Details sehen weder Relay noch Apple oder Google.
+- **Ausschalten:** `push.enabled: false` und `helm upgrade`. Der Agent baut dann keine Verbindung zum Relay mehr auf, und die NetworkPolicy gibt keinen Ausgang dorthin frei. Schon angemeldete Telefone bleiben beim Relay eingetragen, bekommen aber nichts mehr.
+
 ## Updates und Renovate
 
 Agent und App entwickeln sich getrennt. Damit ein Cluster-Admin nicht raten muss, ob beide
