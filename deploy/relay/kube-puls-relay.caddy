@@ -1,0 +1,25 @@
+# Kube Puls relay (push + feedback). Imported by the shared Caddyfile via
+# `import sites/*.caddy`. Deployed by deploy/relay/deploy.sh; edit here, never
+# on the server. No `log` directive on purpose: the privacy page promises no
+# access logs. Only the public paths are passed on, unchanged and without a
+# prefix: the push signature covers the path, a rewritten path gives
+# 401 bad_signature. The security headers come from the relay itself.
+api.kube-puls.bockelbrink.net {
+	@feedback path /v1/feedback /healthz
+	handle @feedback {
+		request_body {
+			max_size 8MiB
+		}
+		reverse_proxy kube-puls-relay:8080
+	}
+	@push path /v1/subscriptions/* /v1/clusters/*
+	handle @push {
+		request_body {
+			max_size 4KiB
+		}
+		reverse_proxy kube-puls-relay:8080
+	}
+	handle {
+		respond 404
+	}
+}

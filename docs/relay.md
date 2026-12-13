@@ -219,6 +219,42 @@ Abschneiden, kein Umschreiben): Die Unterschrift deckt den kodierten Pfad ab, ei
 Pfad ergibt `401 bad_signature`. Durchzureichen sind `/v1/feedback`, `/healthz`,
 `/v1/subscriptions/*` und `/v1/clusters/*`.
 
+**Ausrollen hinter einem geteilten Caddy:** [`deploy/relay/deploy.sh`](../deploy/relay/deploy.sh)
+rollt den Relay auf einen Server aus, dessen Caddy auch andere Seiten bedient (so läuft
+`api.kube-puls.bockelbrink.net`). Ziel und Schlüssel-Pfade stehen in der lokalen, nicht
+eingecheckten Datei `deploy/relay/deploy.env` (Vorlage: `deploy.env.example`).
+
+```bash
+deploy/relay/deploy.sh             # Probelauf: zeigt, was passieren würde, ändert nichts
+deploy/relay/deploy.sh --apply     # ausrollen (fragt nach)
+deploy/relay/deploy.sh --check     # Zustand prüfen: Container, Netz, Caddy-Block, /healthz, Push
+```
+
+Das Skript legt ein eigenes Verzeichnis an (`compose.yaml`, `data/`, `secrets/`), kopiert den
+APNs- und den FCM-Schlüssel über ssh dorthin (Besitzer 65532, `0400`, nie angezeigt), startet
+den Container ohne veröffentlichten Port in einem eigenen Docker-Netz, hängt den Caddy per
+`docker network connect` an dieses Netz und schreibt nur die eigene Datei
+`sites/kube-puls-relay.caddy`; danach `caddy validate` und `caddy reload`, kein Neustart. Vor
+und nach dem Reload vergleicht es die Antworten aller anderen Seiten und nimmt den Block bei
+einer Abweichung zurück. **Grenze:** Die Anbindung des Caddy an das Relay-Netz geht verloren,
+wenn der Caddy-Container neu erzeugt wird; `--check` meldet das, `--apply` stellt sie wieder
+her. Dauerhaft wird sie, wenn das Netz in der Compose-Datei des Caddy steht.
+
+- **Schlüssel tauschen:** neue Datei in `deploy.env` eintragen und `--apply` ausführen. Das
+  Skript erkennt den geänderten Schlüssel und erzeugt den Container neu (ein laufender
+  Container behält sonst die alte Datei und den Schlüssel im Speicher).
+- **Exit-Codes:** `0` in Ordnung; `1` abgebrochen (nichts geändert oder zurückgenommen); `3`
+  Relay antwortet nach dem Ausrollen nicht wie erwartet oder Push ist aus, die anderen Seiten
+  sind unverändert, die Konfiguration bleibt; `4` Rücknahme unvollständig.
+- **Von Hand zurücknehmen** (bei `3` oder `4`): auf dem Server `sites/kube-puls-relay.caddy`
+  löschen (oder die Sicherung `kube-puls-relay.caddy.vor-<stamp>` zurückkopieren), dann
+  `docker exec <caddy> caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` und
+  `… caddy reload …`. Danach, wenn der Relay ganz weg soll: `docker network disconnect
+  <relay-netz> <caddy>` und im Relay-Verzeichnis `docker compose down`. `data/` enthält die
+  Push-Anmeldungen und das Feedback und bleibt dabei erhalten.
+- `--render` zeigt Compose-Datei und Caddy-Block ohne Kontakt zum Server; `--yes` überspringt
+  die Rückfrage bei `--apply`.
+
 Feedback lesen (das Image hat keine Shell, der Befehl läuft direkt):
 
 ```bash
