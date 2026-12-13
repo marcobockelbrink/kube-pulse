@@ -86,8 +86,11 @@ public actor EventLog {
   /// Obergrenzen gegen übergroße Agent-Daten (der Agent kappt schon; doppelt hält besser).
   static let maxAgentIDLength = 64
   static let maxReasonItems = 20
+  /// Obergrenze für Namen in einem zusammengeführten Eintrag (Nodes + Pods einer Meldung).
+  static let maxMergedReasons = 2 * maxReasonItems
+  static let maxRemainder = 999_999_999
   static let maxFieldLength = 253
-  /// Gleicher Farbwechsel mit gleichen Gründen innerhalb dieses Abstands = derselbe
+  /// Gleicher Farbwechsel innerhalb dieses Abstands, ohne Wechsel dazwischen = derselbe
   /// Wechsel, von mehreren Replikas gesehen (jede hasht ihre eigene Pulszeit).
   static let replicaWindow: TimeInterval = 120
   /// Agent-Zeiten weiter als das in der Zukunft werden verworfen (Uhrenabweichung).
@@ -142,8 +145,9 @@ public actor EventLog {
   /// Führt die Antwort einer Agent-Replika ein (höchstens 200 Ereignisse).
   ///
   /// - Farbwechsel ohne Duplikate: gleiche ID, oder gleicher Cluster, gleiches
-  ///   `from`/`to`, gleiche Gründe und höchstens 120 s Abstand (dieselbe
-  ///   Änderung, von zwei Replikas gesehen) – der frühere Eintrag bleibt.
+  ///   `from`/`to`, höchstens 120 s Abstand und kein Wechsel dazwischen
+  ///   (dieselbe Änderung, von zwei Replikas gesehen) – der frühere Eintrag
+  ///   bleibt und nennt zusätzlich die Gründe, die nur die andere Replika sah.
   /// - Start-Einträge des Agenten (`from` unbekannt) werden nicht übernommen.
   /// - Ungültige IDs, fehlende Zeit oder Zeit > 5 min in der Zukunft: verworfen.
   /// - `recordingSince` setzt die Marke „Verlauf vollständig ab“; es bleibt die
@@ -180,7 +184,11 @@ public actor EventLog {
     for entry in incoming {
       if all.contains(where: { $0.clusterID == clusterID && $0.id == entry.id }) { continue }
       if let i = all.firstIndex(where: { Self.sameChange($0, entry, in: all) }) {
-        if entry.time < all[i].time { all[i] = entry }
+        // Die frühere Meldung bleibt; Gründe, die nur die andere Replika sah, kommen dazu.
+        var kept = entry.time < all[i].time ? entry : all[i]
+        let other = entry.time < all[i].time ? all[i] : entry
+        kept.reasons = Self.mergedReasons(kept.reasons, other.reasons)
+        all[i] = kept
         continue
       }
       all.append(entry)
@@ -221,13 +229,13 @@ public actor EventLog {
   }
 
   /// Derselbe Farbwechsel, von verschiedenen Replikas gemeldet: gleiche Farben,
-  /// gleiche Gründe ohne Zähler, höchstens 120 s Abstand und kein anderer
-  /// Farbwechsel des Clusters dazwischen (sonst ist es ein Flattern).
+  /// höchstens 120 s Abstand und kein anderer Farbwechsel des Clusters
+  /// dazwischen (sonst ist es ein Flattern). Die Gründe dürfen abweichen:
+  /// Replikas messen Sekunden versetzt und sehen andere Pods abstürzen.
   static func sameChange(_ x: LogEntry, _ y: LogEntry, in all: [LogEntry]) -> Bool {
     guard x.kind == .colorChange, y.kind == .colorChange, x.clusterID == y.clusterID,
       x.from == y.from, x.to == y.to,
-      abs(x.time.timeIntervalSince(y.time)) <= replicaWindow,
-      reasonKey(x.reasons) == reasonKey(y.reasons)
+      abs(x.time.timeIntervalSince(y.time)) <= replicaWindow
     else { return false }
     let lo = min(x.time, y.time), hi = max(x.time, y.time)
     return !all.contains { e in
@@ -235,17 +243,54 @@ public actor EventLog {
     }
   }
 
-  /// Gründe ohne Zähler und sortiert: `ns/pod (N×)` → `ns/pod`, `+N` entfällt.
-  /// Replikas, die Sekunden versetzt messen, sehen sonst andere Restart-Zahlen
-  /// oder liefern die Pods in anderer Reihenfolge.
-  static func reasonKey(_ reasons: [String]) -> [String] {
-    reasons.compactMap { r in
-      if r.hasPrefix("+") { return nil }
-      if r.hasSuffix("×)"), let open = r.range(of: " (", options: .backwards) {
-        return String(r[..<open.lowerBound])
-      }
-      return r
-    }.sorted()
+  /// Gründe zweier Meldungen desselben Wechsels: erst die behaltenen, dann die,
+  /// die nur die andere Replika nennt (Vergleich ohne Zähler). Höchstens
+  /// `maxMergedReasons` Namen; der Rest steht als `+N` am Ende.
+  static func mergedReasons(_ kept: [String], _ other: [String]) -> [String] {
+    let a = split(kept), b = split(other)
+    var names = a.names
+    var seen = Set(a.names.map(reasonName))
+    var addedPods = 0
+    for r in b.names where seen.insert(reasonName(r)).inserted {
+      names.append(r)
+      if isPod(r) { addedPods += 1 }
+    }
+    // Es gilt die Zählung des behaltenen Eintrags; neu genannte Pods zählen zu
+    // dessen bisher ungenannten ("+N" schrumpft, wird aber nie negativ).
+    let cut = max(names.count - maxMergedReasons, 0)
+    names = Array(names.prefix(maxMergedReasons))
+    let more = max(a.more - addedPods, 0) + cut
+    return more > 0 ? names + ["+\(more)"] : names
+  }
+
+  /// Trennt Namen vom Rest-Zähler `+N`. Der Zähler ist begrenzt: die Gründe
+  /// kommen von einem Agenten, dem die App nicht blind traut.
+  private static func split(_ reasons: [String]) -> (names: [String], more: Int) {
+    var names: [String] = [], more = 0
+    for r in reasons {
+      if let n = remainder(r) { more = min(more + n, maxRemainder) } else { names.append(r) }
+    }
+    return (names, more)
+  }
+
+  /// `+N` mit höchstens neun Ziffern, sonst `nil`.
+  private static func remainder(_ r: String) -> Int? {
+    let digits = r.dropFirst()
+    guard r.hasPrefix("+"), (1...9).contains(digits.count),
+      digits.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) })
+    else { return nil }
+    return Int(digits)
+  }
+
+  private static func isPod(_ r: String) -> Bool { r.hasSuffix("×)") }
+
+  /// Grund ohne Zähler: `ns/pod (N×)` → `ns/pod`. Replikas, die Sekunden
+  /// versetzt messen, sehen sonst andere Restart-Zahlen.
+  static func reasonName(_ r: String) -> String {
+    if isPod(r), let open = r.range(of: " (", options: .backwards) {
+      return String(r[..<open.lowerBound])
+    }
+    return r
   }
 
   /// Zeit des jüngsten gespeicherten Agent-Farbwechsels des Clusters (für
@@ -344,7 +389,8 @@ public actor EventLog {
     var out: [String] = []
     for node in event.notReadyNodes.prefix(maxReasonItems) {
       let name = clean(node.name)
-      if !name.isEmpty { out.append(name) }
+      // "+…" ist dem Rest-Zähler vorbehalten (und kein gültiger Node-Name).
+      if !name.isEmpty, !name.hasPrefix("+") { out.append(name) }
     }
     let pods = event.crashingPods.prefix(maxReasonItems)
     for pod in pods {

@@ -83,6 +83,76 @@ private func event(
     #expect(entries.map(\.time) == [t])
   }
 
+  @Test func sameChangeWithDifferentPodsPerReplicaIsOneEntryNamingAllPods() async throws {
+    let log = makeLog()
+    let t = clock.now.addingTimeInterval(-600)
+    // Zwei Replikas messen Sekunden versetzt, während Pods gerade abstürzen:
+    // jede sieht eine andere Auswahl.
+    let replicaA = event("aaaa", at: t.addingTimeInterval(7), from: .green, to: .yellow, pods: [("ns", "web", 1), ("ns", "auth", 1)])
+    let replicaB = event("bbbb", at: t, from: .green, to: .yellow, pods: [("ns", "web", 1), ("ns", "api", 1)])
+    try await log.merge(agent: [replicaA], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [replicaB], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [replicaA], clusterID: a, recordingSince: nil)
+    let entries = await log.entries(cluster: a)
+    #expect(entries.map(\.id) == ["bbbb"])
+    #expect(entries.map(\.time) == [t])
+    #expect(Set(entries.first?.reasons ?? []) == ["ns/web (1×)", "ns/api (1×)", "ns/auth (1×)"])
+  }
+
+  @Test func mergingAgainAfterReplicasWereJoinedDoesNotWrite() async throws {
+    let store = MemoryEventLogStore()
+    let log = makeLog(store)
+    let t = clock.now.addingTimeInterval(-600)
+    let replicaA = event("aaaa", at: t.addingTimeInterval(7), from: .green, to: .yellow, pods: [("ns", "auth", 1)])
+    let replicaB = event("bbbb", at: t, from: .green, to: .yellow, pods: [("ns", "api", 1)])
+    try await log.merge(agent: [replicaA], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [replicaB], clusterID: a, recordingSince: nil)
+    let saves = store.saves.with { $0 }
+    try await log.merge(agent: [replicaA], clusterID: a, recordingSince: nil)
+    try await log.merge(agent: [replicaB], clusterID: a, recordingSince: nil)
+    #expect(store.saves.with { $0 } == saves)
+  }
+
+  @Test func nodeNamesThatLookLikeARemainderNeitherCrashNorCount() async throws {
+    let log = makeLog()
+    let t = clock.now.addingTimeInterval(-600)
+    // Ein Agent ist nicht vertrauenswürdig: "+N" ist dem Rest-Zähler vorbehalten.
+    let hostile = ["+9223372036854775807", "+9223372036854775807", "+-9223372036854775808"]
+    let first = event("aaaa", at: t, from: .green, to: .red, nodes: hostile + ["node-1"])
+    let second = event("bbbb", at: t.addingTimeInterval(5), from: .green, to: .red, nodes: ["node-2"])
+    try await log.merge(agent: [first, second], clusterID: a, recordingSince: nil)
+    #expect(await log.entries(cluster: a).map(\.reasons) == [["node-1", "node-2"]])
+  }
+
+  @Test func nodeSeenOnlyByTheOtherReplicaLeavesThePodRemainderAlone() async throws {
+    let log = makeLog()
+    let t = clock.now.addingTimeInterval(-600)
+    let kept = event("aaaa", at: t, from: .green, to: .red, pods: [("ns", "web", 1)], crashing: 6)
+    let other = event("bbbb", at: t.addingTimeInterval(5), from: .green, to: .red, nodes: ["node-1"], pods: [("ns", "web", 2), ("ns", "api", 1)], crashing: 6)
+    try await log.merge(agent: [kept, other], clusterID: a, recordingSince: nil)
+    // Der neu genannte Pod zählt zu den fünf ungenannten, der Node nicht.
+    #expect(await log.entries(cluster: a).map(\.reasons) == [["ns/web (1×)", "node-1", "ns/api (1×)", "+4"]])
+  }
+
+  @Test func mergedReasonsAreCappedAndStable() {
+    let kept = (0..<30).map { "ns/a\($0) (1×)" }
+    let other = (0..<30).map { "ns/b\($0) (1×)" }
+    let once = EventLog.mergedReasons(kept, other)
+    #expect(once.count == EventLog.maxMergedReasons + 1)
+    #expect(once.last == "+20")
+    #expect(EventLog.mergedReasons(once, other) == once)
+  }
+
+  @Test func flapWithDifferentPodsStaysThreeEntries() async throws {
+    let log = makeLog()
+    let t = clock.now.addingTimeInterval(-600)
+    let up = event("aaaa", at: t, from: .green, to: .yellow, pods: [("ns", "web", 3)])
+    let down = event("bbbb", at: t.addingTimeInterval(30), from: .yellow, to: .green)
+    let upAgain = event("cccc", at: t.addingTimeInterval(60), from: .green, to: .yellow, pods: [("ns", "api", 1)])
+    try await log.merge(agent: [upAgain, up, down], clusterID: a, recordingSince: nil)
+    #expect(await log.entries(cluster: a).map(\.id) == ["cccc", "bbbb", "aaaa"])
+  }
+
   @Test func flapsWithinTheReplicaWindowAreNotMerged() async throws {
     let t = clock.now.addingTimeInterval(-600)
     let up = event("aaaa", at: t, from: .green, to: .yellow, pods: [("ns", "web", 3)])
