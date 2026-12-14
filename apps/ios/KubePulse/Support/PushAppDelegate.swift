@@ -53,21 +53,44 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     // Ohne Token bleibt die Wahl gespeichert; der nächste Vordergrund fragt erneut (höchstens 3 Versuche).
   }
 
+  // Beide Rückrufe bewusst in der Variante mit `completionHandler`, nicht `async`:
+  // Bei `nonisolated … async` quittiert Swift auf einem Hintergrundthread, und UIKit
+  // bricht dann beim Antippen mit einer Assertion ab (Absturz in Build 13).
+
   nonisolated func userNotificationCenter(
-    _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
-    Self.foregroundOptions
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    nonisolated(unsafe) let done = completionHandler
+    Self.onMain { done(Self.foregroundOptions) }
   }
 
   nonisolated func userNotificationCenter(
-    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-  ) async {
-    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let tapped = response.actionIdentifier == UNNotificationDefaultActionIdentifier
     // Nur die Kennung weitergeben (Sendable), nicht das ganze userInfo.
-    let cid = response.notification.request.content.userInfo["cid"] as? String
-    await MainActor.run {
-      let info: [AnyHashable: Any] = cid.map { ["cid": $0] } ?? [:]
-      if let session { session.openFromPush(userInfo: info) } else { pendingTap = info }
+    let cid = tapped ? response.notification.request.content.userInfo["cid"] as? String : nil
+    nonisolated(unsafe) let done = completionHandler
+    Self.onMain { [self] in
+      if tapped { opened(cid: cid) }
+      done()
+    }
+  }
+
+  /// Angetippt: Cluster öffnen; steht die Sitzung noch nicht (Start durch das Antippen), bis `attach` merken.
+  func opened(cid: String?) {
+    let info: [AnyHashable: Any] = cid.map { ["cid": $0] } ?? [:]
+    if let session { session.openFromPush(userInfo: info) } else { pendingTap = info }
+  }
+
+  /// Auf dem Hauptthread ausführen: sofort, wenn wir dort schon sind, sonst eingereiht.
+  nonisolated private static func onMain(_ body: @escaping @MainActor () -> Void) {
+    if Thread.isMainThread {
+      MainActor.assumeIsolated(body)
+    } else {
+      DispatchQueue.main.async { MainActor.assumeIsolated(body) }
     }
   }
 }
