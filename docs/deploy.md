@@ -309,15 +309,26 @@ proxyProtocol:
   trustedCIDRs: ["10.244.0.0/16"]   # nur die Netze des Proxys, z. B. das Pod-Netz
 ```
 
-Am Proxy muss das Senden dazu eingeschaltet sein, bei Traefik am Service der Route:
+Am Proxy muss das Senden dazu eingeschaltet sein. Bei Traefik ab v3.5.2 über einen `ServersTransportTCP` im Namespace des Agenten, auf den der Service der Route verweist:
 
 ```yaml
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransportTCP
+metadata:
+  name: kube-pulse-proxy
+  namespace: kube-pulse
+spec:
+  proxyProtocol:
+    version: 2
+---
+# in der IngressRouteTCP, je Route:
 services:
   - name: kube-pulse
     port: 9090
-    proxyProtocol:
-      version: 2
+    serversTransport: kube-pulse-proxy
 ```
+
+Ältere Traefik-Versionen setzen es direkt am Service der Route (`proxyProtocol: {version: 2}`, seit v3.5.2 abgekündigt). Der Agent nimmt Version 1 und 2 an; welche Form der Proxy nutzt, ist ihm gleich. TLS-Passthrough bleibt an der Route (`tls.passthrough: true`), der `ServersTransportTCP` bekommt keinen `tls`-Block.
 
 Was gilt:
 
@@ -329,7 +340,7 @@ Was gilt:
 
 Wer in der Liste steht, kann eine beliebige Client-Adresse nennen: Er kann damit das Audit-Log täuschen, die Grenzen je Adresse umgehen oder das Budget einer fremden Adresse aufbrauchen. Deshalb das engste Netz eintragen, das den Proxy abdeckt, und eingehend per NetworkPolicy nur den Proxy zulassen (`networkPolicy.ingressFrom`). Steht das ganze Pod-Netz in der Liste, ist diese Policy die eigentliche Grenze, und bei vielen CNIs (Cilium, Flannel, Calico mit IPIP) liegen auch die Adressen der Knoten darin: Was über einen Knoten hereinkommt (hostNetwork-Pods, ein NodePort oder ein Load Balancer mit `externalTrafficPolicy: Cluster`), gilt dann ebenfalls als vertraut. Den Agenten deshalb nicht zusätzlich über NodePort oder Load Balancer veröffentlichen. Der Agent startet nicht mit einem Eintrag, der kein Netz in CIDR-Form ist, und nicht mit `0.0.0.0/0` oder `::/0`.
 
-*English:* Behind a reverse proxy that passes TLS through, set `proxyProtocol.trustedCIDRs` to the proxy's networks and make the proxy send the PROXY protocol (Traefik: `proxyProtocol: {version: 2}` on the route's service). Connections from those networks must then start with a PROXY line, and the client address named there counts for the limits per address and the audit log; all other senders are treated as before. Switch both sides together. Only list the proxy's networks: a listed sender can name any client address.
+*English:* Behind a reverse proxy that passes TLS through, set `proxyProtocol.trustedCIDRs` to the proxy's networks and make the proxy send the PROXY protocol (Traefik from v3.5.2: a `ServersTransportTCP` with `proxyProtocol: {version: 2}`, referenced by `serversTransport` on the route's service; older versions: `proxyProtocol` on the service itself). Connections from those networks must then start with a PROXY line, and the client address named there counts for the limits per address and the audit log; all other senders are treated as before. Switch both sides together. Only list the proxy's networks: a listed sender can name any client address.
 
 ## Push-Benachrichtigungen
 

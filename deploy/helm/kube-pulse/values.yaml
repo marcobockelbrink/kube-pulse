@@ -89,8 +89,8 @@ enrollRatePerIP: 30
 # steht der Proxy. Mit dieser Liste liest der Agent von genau diesen Absendern
 # zuerst die PROXY-Protokoll-Zeile (v1 oder v2) und nimmt die dort genannte
 # Client-Adresse. Der Proxy muss die Zeile dann senden (Traefik:
-# proxyProtocol am Service der Route), sonst lehnt der Agent seine
-# Verbindungen ab. Leer = aus, es wird nie eine Zeile gelesen.
+# ServersTransportTCP mit proxyProtocol, siehe docs/deploy.md), sonst lehnt
+# der Agent seine Verbindungen ab. Leer = aus, es wird nie eine Zeile gelesen.
 # Das engste Netz eintragen, das den Proxy abdeckt: Wer hier steht, kann eine
 # beliebige Client-Adresse nennen. Steht das ganze Pod-Netz hier, eingehend per
 # NetworkPolicy nur den Proxy zulassen und den Agenten nicht zusätzlich über
