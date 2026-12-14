@@ -1,1 +1,1 @@
-Grün, Gelb oder Rot: alle Kubernetes-Cluster auf einen Blick – mit Problem-Pods, Auslastung und Push bei Rot. Rein lesend, ohne Tracking.
+Neu: Tachos für CPU, RAM und Pod-Plätze, dazu Details zu jedem Pod mit Problemen. Noch kein Cluster? Probier den Demo-Modus aus.

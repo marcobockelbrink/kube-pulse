@@ -1,1 +1,1 @@
-Kubernetes on your iPhone
+Kubernetes status at a glance

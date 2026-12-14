@@ -1,1 +1,1 @@
-Green, yellow or red: all your Kubernetes clusters at a glance – with problem pods, resource gauges and alerts when it turns red. Read-only, no tracking.
+New: gauges for CPU, memory and pod capacity, plus details for every failing pod. No cluster yet? Try the built-in demo mode.

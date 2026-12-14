@@ -1,38 +1,34 @@
-Is everything running? Kube Puls answers that in a second: one traffic light for all your Kubernetes clusters, right on your iPhone. Strictly read-only – it looks, it never touches.
+Is your cluster OK? Kube Puls answers that in a second: from the couch, on the train, in the middle of an on-call shift. One traffic light for all your Kubernetes clusters, read-only, with no third-party cloud in between.
 
 AT A GLANCE
-• Green: all nodes ready, no pods in trouble.
-• Yellow: at least one pod is crashing or hasn't started for five minutes.
-• Red: at least one node is not ready.
-• Grey: no fresh data. Kube Puls never shows green unless it has really seen the cluster.
-The worst state sits on top, every cluster below it.
+• Green: all nodes ready, no failing pods.
+• Yellow: a pod is crash-looping or hasn't started for five minutes.
+• Red: a node is not ready.
+• Grey: no fresh data. Kube Puls never shows green unless it has actually seen your cluster.
 
-WHAT'S WRONG, NOT JUST THAT SOMETHING IS
-• Problem pods grouped by namespace, with reason, exit code and restarts. Tap one to see container and image.
-• Stuck pods that haven't started for minutes, instead of losing them in the noise.
-• Nodes with name and reason when one goes down, plus a notice when memory or disk run low.
+WHEN IT ISN'T GREEN
+• Failing pods grouped by namespace, with reason, exit code and restart count. Tap one to see its container and image.
+• Three gauges per cluster: CPU, memory and pod capacity, plus usage per node.
+• Notices when a node runs low on memory, disk or process IDs, or is cordoned.
+• The history shows when the light changed and why, even while the app was closed.
 
-RESOURCES IN THREE GAUGES
-CPU, memory and pod slots per cluster, and the load of every node. Spot the squeeze before it hurts.
+NOTIFICATIONS WHEN IT MATTERS
+Choose per cluster whether to be told when it turns red or yellow, or green again. Cluster names and details are end-to-end encrypted; neither Apple nor the push service can read them.
 
-TOLD WHEN IT'S ON FIRE
-If you like, your iPhone tells you when a cluster turns red or yellow and when it's green again – per cluster. The push service and Apple never see cluster names or details; your iPhone puts them together.
+SAFE BECAUSE IT'S READ-ONLY
+• The app cannot change anything in your cluster. No kubeconfig on your phone, no admin access in your pocket.
+• The device key lives in the Secure Enclave and never leaves your iPhone.
+• Every connection uses mTLS (TLS 1.3) and trusts only your cluster's certificate.
+• Sign in with your own OpenID Connect provider such as Keycloak or Zitadel, with tokens bound to your device (DPoP). Or skip the identity provider and use a one-time invite.
+• Kubernetes RBAC decides who sees which cluster.
+• Face ID or your passcode protects the screen.
+• No ads, no tracking, no analytics, no account with us.
 
-HISTORY
-What happened while you weren't looking? The history shows every colour change with its reason, including those that happened while the app was closed.
+MANY CLUSTERS, SET UP FAST
+Production, staging, homelab: add clusters with a QR code or link. Before you confirm, the app shows the addresses and the fingerprint of the server certificate.
 
-SET UP IN A MINUTE
-Your admin sends you a setup link or QR code. Before adding it you see the address and the server certificate's fingerprint. Sign in with your own identity provider (OpenID Connect, e.g. Keycloak or Zitadel) – or without one, using a one-time invite that can be revoked per person.
+TRY IT FIRST
+No cluster set up yet? Demo mode shows the app with three made-up clusters.
 
-TRY IT WITHOUT A CLUSTER
-Demo mode shows three made-up clusters whose state keeps changing. No account, no server.
-
-SECURITY FIRST
-• Read-only: the app cannot change anything in your cluster. Kubernetes RBAC decides who sees which cluster.
-• The device key lives in your iPhone's Secure Enclave and never leaves it. Login tokens are bound to it (DPoP) when your identity provider supports it.
-• Every connection to the cluster uses mTLS (TLS 1.3) and trusts only your cluster's certificate.
-• Face ID or your passcode protect the view.
-• No ads, no tracking, no analytics. Your data only goes to your own cluster and your identity provider.
-
-REQUIREMENTS
-Kube Puls needs the open-source kube-pulse agent in your cluster (Helm chart, cosign-signed image). Guide and source code: github.com/marcobockelbrink/kube-pulse
+HOW IT WORKS
+Kube Puls talks to the open-source kube-pulse agent, which you install in your cluster with a Helm chart. The container image is signed with cosign. Docs and source: github.com/marcobockelbrink/kube-pulse

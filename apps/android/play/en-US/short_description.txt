@@ -1,1 +1,1 @@
-Kubernetes traffic light for all clusters: problem pods, gauges, red alerts.
+A traffic light for your Kubernetes clusters: read-only, pod details, alerts.

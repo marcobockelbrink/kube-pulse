@@ -1,1 +1,1 @@
-kubernetes,k8s,cluster,monitoring,ampel,status,pods,nodes,devops,sre,helm,oidc,keycloak,zitadel
+k8s,monitoring,ampel,pods,nodes,devops,sre,bereitschaft,helm,alarm,status,überwachung,self-hosted
