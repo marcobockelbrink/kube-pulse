@@ -117,7 +117,7 @@ class OidcClientTest {
         assertEquals("code", q["response_type"])
         assertEquals(CLIENT_ID, q["client_id"])
         assertEquals(redirect, q["redirect_uri"])
-        assertEquals("openid offline_access", q["scope"])
+        assertEquals("openid profile offline_access", q["scope"])
         assertEquals("S256", q["code_challenge_method"])
         val challenge = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(pkce.verifier.toByteArray()))

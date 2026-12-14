@@ -249,6 +249,15 @@ Meldungen und was zu tun ist:
   abgeschaltete Prüfung), prüft den Hostnamen gegen die Adresse und bricht ab,
   wenn nicht TLS 1.3 ausgehandelt wurde – bevor ein Token hinausgeht. Die
   Puls-API nutzt mTLS mit dem Gerätezertifikat, die Registrierung Server-TLS.
+- **Name für „Angemeldet als“:** Die App fordert `profile` an und zeigt aus
+  dem ID-Token `preferred_username`, sonst `email`, sonst `name` (nur Anzeige,
+  ungeprüft). Die App gibt den Namen nicht weiter. Das ID-Token geht bei der
+  Geräte-Anmeldung an den Agenten (nur zur Prüfung der Anmeldung, nicht
+  gespeichert). Ins Audit-Log schreibt der Agent `preferred_username` aus dem
+  Access-Token, bei jedem Aufruf und nie für Entscheidungen; ob der Name dort
+  steht, hängt vom Anmeldedienst ab. Liefert der Anmeldedienst keinen Namen
+  im ID-Token, zeigt die App nur den Anmeldedienst. Der Name erscheint nach
+  der nächsten Anmeldung.
 - **Sitzung bis 30 Tage:** Die App fordert `offline_access` an. Das
   Erneuerungs-Token rotiert bei jeder Nutzung und endet nach höchstens 30 Tagen
   (ohne Nutzung früher, im Dev-Realm 14 Tage). Tokens gelten je Anmeldedienst.
@@ -290,6 +299,13 @@ Meldungen und was zu tun ist:
 optionaler Scope, „Require DPoP bound tokens“; im Realm Refresh-Token-Rotation
 („Revoke Refresh Token“, keine Wiederverwendung), Offline-Sitzung 14 Tage ohne
 Nutzung, höchstens 30 Tage. Vorlage: `hack/dev/keycloak/kube-pulse-realm.json`.
+
+**Scopes:** Die Apps fordern `openid profile offline_access` an (bis 0.6.0 ohne
+`profile`). Der Client muss alle drei erlauben; bei Keycloak ist `profile` ein
+Standard-Scope des Clients, bei Zitadel liefert erst „User Info inside ID
+Token“ den Namen ins ID-Token. Lehnt der Anmeldedienst einen Scope ab, meldet
+die App nur „Der Anmeldedienst hat die Anmeldung abgelehnt.“: dann zuerst die
+erlaubten Scopes des Clients prüfen.
 
 **Zitadel:** Native App mit PKCE, Redirect-URI wie oben, Refresh-Token
 einschalten und die Laufzeiten des Erneuerungs-Tokens passend setzen (z. B. 14
@@ -716,6 +732,15 @@ right after redeeming or renewing with several replicas) and the app keeps tryin
   disabled), checks the host name against the address and aborts unless TLS 1.3
   was negotiated – before any token is sent. The pulse API uses mTLS with the
   device certificate, enrollment uses server TLS.
+- **Name for "Signed in as":** the app requests `profile` and shows
+  `preferred_username`, else `email`, else `name` from the ID token (display
+  only, unverified). The app does not pass the name on. The ID token goes to
+  the agent at device enrollment (only to check the sign-in, not stored). The
+  agent writes `preferred_username` from the access token to its audit log, on
+  every call and never for decisions; whether the name is in there depends on
+  the identity provider. If the identity provider puts no name into the ID
+  token, the app shows only the provider. The name appears after the next
+  sign-in.
 - **Sessions of up to 30 days:** the app requests `offline_access`. The refresh
   token rotates on every use and ends after 30 days at most (earlier when unused,
   14 days in the dev realm). Tokens are per identity provider. From day 20 of the
@@ -757,6 +782,13 @@ right after redeeming or renewing with several replicas) and the app keeps tryin
 optional scope, "Require DPoP bound tokens"; in the realm, refresh token rotation
 ("Revoke Refresh Token", no reuse), offline session 14 days idle, 30 days at most.
 Template: `hack/dev/keycloak/kube-pulse-realm.json`.
+
+**Scopes:** the apps request `openid profile offline_access` (up to 0.6.0
+without `profile`). The client must allow all three; in Keycloak `profile` is a
+default client scope, in Zitadel only "User Info inside ID Token" puts the name
+into the ID token. If the identity provider rejects a scope, the app only says
+"The sign-in service rejected the sign-in.": check the client's allowed
+scopes first.
 
 **Zitadel:** native app with PKCE, redirect URI as above, enable refresh tokens
 and set the refresh token lifetimes accordingly (e.g. 14 days idle, 30 days at

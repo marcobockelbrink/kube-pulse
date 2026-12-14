@@ -144,7 +144,9 @@ scannen („QR-Code scannen“ nutzt den Code-Scanner der Google-Play-Dienste, o
 Kamera-Berechtigung) oder den Link einfügen. Die App zeigt alle Werte und den
 SHA-256-Fingerabdruck der Server-CA; erst „Weiter zur Anmeldung“ nimmt Kontakt
 auf. Anmeldung im Browser (Custom Tab, PKCE, `prompt=login`), danach registriert
-sich das Telefon mit eigenem Zertifikat. Link erzeugen und Warnungen:
+sich das Telefon mit eigenem Zertifikat. Die App fordert die Scopes `openid profile
+offline_access` an; `profile` liefert den Namen für „Angemeldet als“ (wie iOS;
+der Client muss alle drei erlauben, siehe [app-ios.md](app-ios.md) unter „Scopes“). Link erzeugen und Warnungen:
 [docs/app-ios.md#cluster-hinzufügen-einrichtungs-link](app-ios.md#cluster-hinzufügen-einrichtungs-link).
 
 Per Einladung (Link v3 von `kubepulse invite`) wie iOS: Bestätigung „Zugang als <Person>
