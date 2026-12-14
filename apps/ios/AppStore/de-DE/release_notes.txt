@@ -1,1 +1,1 @@
-Erste Version: Ampel für mehrere Kubernetes-Cluster, Verlauf der Farbwechsel, Einrichtung per QR-Code, Geräteschlüssel in der Secure Enclave, Face ID.
+Kube Puls 1.0: Ampel für alle Cluster, Pods mit Problemen und hängende Pods, Auslastung in drei Tachos, Push bei Rot und Gelb, Verlauf, Einladung per QR-Code und Demo-Modus.

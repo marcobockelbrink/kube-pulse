@@ -1,1 +1,1 @@
-First release: traffic light for multiple Kubernetes clusters, history of colour changes, setup by QR code, device key in the Secure Enclave, Face ID.
+Kube Puls 1.0: a traffic light for all clusters, problem and stuck pods, three resource gauges, alerts on red and yellow, history, QR invites and demo mode.
