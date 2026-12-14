@@ -63,6 +63,9 @@ spec:
             - --client-ca=/etc/kube-pulse/client-ca/ca.crt
             - --oidc-config=/etc/kube-pulse/oidc/issuers.yaml
             - --max-conns-per-ip={{ .Values.maxConnsPerIP }}
+            {{- with (.Values.proxyProtocol).trustedCIDRs }}
+            - {{ printf "--proxy-protocol-from=%s" (join "," .) | quote }}
+            {{- end }}
             - --peer-selector={{ include "kube-pulse.peerSelector" . }}
             {{- include "kube-pulse.requireInvite" . }}
             {{- if (.Values.invite).enabled }}

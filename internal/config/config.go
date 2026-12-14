@@ -4,6 +4,7 @@ package config
 import (
 	"flag"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -65,6 +66,19 @@ type Config struct {
 	PushKeyFile string
 	// RelayURL is the https:// base URL of the push relay.
 	RelayURL string
+
+	// ProxyProtocolFrom lists the networks of the reverse proxies in front of
+	// the agent. Their connections must start with a PROXY protocol line, and
+	// the client address named there counts for limits and the audit log.
+	// Empty = off: no PROXY line is ever read. Comma-separated CIDRs, checked
+	// by Load; ProxyNetworks returns them parsed.
+	ProxyProtocolFrom string
+}
+
+// ProxyNetworks returns ProxyProtocolFrom as networks (nil = off).
+func (c Config) ProxyNetworks() []netip.Prefix {
+	nets, _ := parseProxyProtocolFrom(c.ProxyProtocolFrom)
+	return nets
 }
 
 // Load parses flags and environment variables into a Config.
@@ -107,6 +121,7 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.PeerSelector, "peer-selector", "", "label selector of the sibling replicas in the pod namespace (empty = no sibling lookup)")
 	fs.StringVar(&cfg.PushKeyFile, "push-key-file", "", "file with the push key (64 hex characters); empty = push off")
 	fs.StringVar(&cfg.RelayURL, "relay-url", "", "https:// base URL of the push relay; empty = push off")
+	fs.StringVar(&cfg.ProxyProtocolFrom, "proxy-protocol-from", "", "comma-separated networks (CIDR) of the reverse proxies in front of the agent; their connections must start with a PROXY protocol line naming the client; empty = off")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -116,22 +131,23 @@ func parseFlags(args []string) (Config, error) {
 // applyEnv overrides cfg with non-empty environment variables.
 func applyEnv(cfg *Config) error {
 	for env, dst := range map[string]*string{
-		"KUBE_PULSE_LOG_LEVEL":      &cfg.LogLevel,
-		"KUBECONFIG":                &cfg.Kubeconfig,
-		"KUBE_PULSE_GRPC_ADDR":      &cfg.GRPCAddr,
-		"KUBE_PULSE_LANG":           &cfg.Lang,
-		"KUBE_PULSE_TLS_CERT":       &cfg.TLSCert,
-		"KUBE_PULSE_TLS_KEY":        &cfg.TLSKey,
-		"KUBE_PULSE_CLIENT_CA":      &cfg.ClientCA,
-		"KUBE_PULSE_OIDC_CONFIG":    &cfg.OIDCConfig,
-		"KUBE_PULSE_ENROLL_ADDR":    &cfg.EnrollAddr,
-		"KUBE_PULSE_ENROLL_CA_CERT": &cfg.EnrollCACert,
-		"KUBE_PULSE_ENROLL_CA_KEY":  &cfg.EnrollCAKey,
-		"KUBE_PULSE_OIDC_CA":        &cfg.OIDCCA,
-		"KUBE_PULSE_PEER_SELECTOR":  &cfg.PeerSelector,
-		"POD_NAMESPACE":             &cfg.PodNamespace,
-		"KUBE_PULSE_PUSH_KEY_FILE":  &cfg.PushKeyFile,
-		"KUBE_PULSE_RELAY_URL":      &cfg.RelayURL,
+		"KUBE_PULSE_LOG_LEVEL":           &cfg.LogLevel,
+		"KUBECONFIG":                     &cfg.Kubeconfig,
+		"KUBE_PULSE_GRPC_ADDR":           &cfg.GRPCAddr,
+		"KUBE_PULSE_LANG":                &cfg.Lang,
+		"KUBE_PULSE_TLS_CERT":            &cfg.TLSCert,
+		"KUBE_PULSE_TLS_KEY":             &cfg.TLSKey,
+		"KUBE_PULSE_CLIENT_CA":           &cfg.ClientCA,
+		"KUBE_PULSE_OIDC_CONFIG":         &cfg.OIDCConfig,
+		"KUBE_PULSE_ENROLL_ADDR":         &cfg.EnrollAddr,
+		"KUBE_PULSE_ENROLL_CA_CERT":      &cfg.EnrollCACert,
+		"KUBE_PULSE_ENROLL_CA_KEY":       &cfg.EnrollCAKey,
+		"KUBE_PULSE_OIDC_CA":             &cfg.OIDCCA,
+		"KUBE_PULSE_PEER_SELECTOR":       &cfg.PeerSelector,
+		"POD_NAMESPACE":                  &cfg.PodNamespace,
+		"KUBE_PULSE_PUSH_KEY_FILE":       &cfg.PushKeyFile,
+		"KUBE_PULSE_RELAY_URL":           &cfg.RelayURL,
+		"KUBE_PULSE_PROXY_PROTOCOL_FROM": &cfg.ProxyProtocolFrom,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v
@@ -175,7 +191,38 @@ func applyEnv(cfg *Config) error {
 	return nil
 }
 
+// parseProxyProtocolFrom reads the list of trusted proxy networks. A trusted
+// sender may name any client address, so the list has to be exact: networks
+// only, in canonical form, and never one that covers every address.
+func parseProxyProtocolFrom(v string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(v) == "" {
+		return nil, nil
+	}
+	var out []netip.Prefix
+	for _, item := range strings.Split(v, ",") {
+		item = strings.TrimSpace(item)
+		p, err := netip.ParsePrefix(item)
+		if err != nil {
+			return nil, fmt.Errorf("proxy-protocol-from: %q is not a network in CIDR form (e.g. 10.244.0.0/16)", item)
+		}
+		if p.Addr().Is4In6() {
+			return nil, fmt.Errorf("proxy-protocol-from: %q is an IPv4 network in IPv6 form, write it as IPv4", item)
+		}
+		if p != p.Masked() {
+			return nil, fmt.Errorf("proxy-protocol-from: %q has host bits set, did you mean %s?", item, p.Masked())
+		}
+		if p.Bits() == 0 {
+			return nil, fmt.Errorf("proxy-protocol-from: %q trusts every sender, so anyone could name a client address", item)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
 func validate(cfg Config) error {
+	if _, err := parseProxyProtocolFrom(cfg.ProxyProtocolFrom); err != nil {
+		return err
+	}
 	if (cfg.EnrollCACert == "") != (cfg.EnrollCAKey == "") {
 		return fmt.Errorf("enroll-ca-cert and enroll-ca-key must be set together")
 	}

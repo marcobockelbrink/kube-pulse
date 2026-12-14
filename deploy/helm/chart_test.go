@@ -929,3 +929,20 @@ func TestHideImagesSwitch(t *testing.T) {
 		}
 	}
 }
+
+// Verhalten: Ohne proxyProtocol.trustedCIDRs liest der Agent nie eine
+// PROXY-Zeile (kein Argument); mit der Liste bekommt er genau diese Netze.
+func TestProxyProtocolOffByDefault(t *testing.T) {
+	c := agentContainer(t, one[*appsv1.Deployment](t, render(t, minimalValues())))
+	if hasArgPrefix(c.Args, "--proxy-protocol-from") {
+		t.Errorf("PROXY protocol must be off by default: %v", c.Args)
+	}
+}
+
+func TestProxyProtocolTrustedCIDRs(t *testing.T) {
+	v := with(minimalValues(), "proxyProtocol", map[string]any{"trustedCIDRs": []any{"10.244.0.0/16", "fd00:10::/48"}})
+	c := agentContainer(t, one[*appsv1.Deployment](t, render(t, v)))
+	if !slices.Contains(c.Args, "--proxy-protocol-from=10.244.0.0/16,fd00:10::/48") {
+		t.Errorf("want --proxy-protocol-from with both networks, got %v", c.Args)
+	}
+}
