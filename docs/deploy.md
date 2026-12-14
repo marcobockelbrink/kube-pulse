@@ -334,7 +334,7 @@ Was gilt:
 
 - **Absender aus der Liste:** Die PROXY-Zeile ist Pflicht. Fehlt sie, ist sie kaputt, kommt sie nicht binnen 5 s oder nennt sie keine Client-Adresse, schließt der Agent die Verbindung. Beides also gemeinsam einschalten: erst die Liste setzen und danach den Proxy umstellen heißt, dass dazwischen keine Verbindung durchkommt (und umgekehrt).
 - **Jeder andere Absender:** Es wird keine Zeile gelesen, es zählt seine echte Adresse.
-- **Prüfungen des Kubelets:** funktionieren in beiden Fällen weiter. Sie sind TCP-Prüfungen und brauchen nur den Verbindungsaufbau; steht der Knoten in der Liste, schließt der Agent die Verbindung danach.
+- **Prüfungen des Kubelets:** funktionieren in beiden Fällen weiter. Sie sind TCP-Prüfungen und brauchen nur den Verbindungsaufbau. Steht der Knoten in der Liste, schließt der Agent die Verbindung danach still: Eine Verbindung, die ohne ein Byte wieder endet, gilt nicht als Ablehnung und steht nicht im Log.
 - **Im Log:** Lehnt der Agent Verbindungen eines Absenders aus der Liste ab, schreibt er höchstens einmal je Minute `connection from a trusted proxy refused` mit Grund und Anzahl. Steht das im Log, sendet der Proxy die Zeile nicht.
 - **Leer (Standard):** aus, es wird nie eine Zeile gelesen.
 

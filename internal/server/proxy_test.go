@@ -519,3 +519,43 @@ func TestProxyRefusalIsLoggedOncePerInterval(t *testing.T) {
 		t.Fatalf("warning must give the reason: %s", got)
 	}
 }
+
+// Die TCP-Prüfungen des Kubelets (und eines Load Balancers) bauen nur eine
+// Verbindung auf und schließen sie ohne ein Byte. Kommen sie aus einem
+// vertrauten Netz, ist das keine Ablehnung: keine Zeile im Log, sonst stünde
+// dort dauernd eine Warnung und verdeckte einen Proxy, der die Zeile nicht sendet.
+func TestProxyProbeWithoutDataIsNotLogged(t *testing.T) {
+	sink := &logSink{}
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis := newProxyListener(inner, loopback, 30*time.Second, slog.New(slog.NewTextHandler(sink, nil)))
+	t.Cleanup(func() { _ = lis.Close() })
+	out := make(chan accepted, 4)
+	go func() {
+		for {
+			c, err := lis.Accept()
+			out <- accepted{c, err}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	for range 3 {
+		c, err := net.Dial("tcp", lis.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Close()
+	}
+	// Eine echte Verbindung danach: Bis sie ankommt, sind die Prüfungen verarbeitet.
+	dial(t, lis, v1Line(phone))
+	if h := host(t, next(t, out).RemoteAddr()); h != phone {
+		t.Fatalf("RemoteAddr = %s", h)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := sink.all(); got != "" {
+		t.Fatalf("a probe that sends nothing must not be logged, got: %s", got)
+	}
+}

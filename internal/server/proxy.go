@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bufio"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -146,16 +148,24 @@ func (l *proxyListener) readLine(c net.Conn) {
 		case <-read:
 		}
 	}()
-	// The library sets (and clears) the read deadline itself; one set on c
-	// beforehand would be overwritten by its 10 s default.
-	pc := proxyproto.NewConn(c, proxyproto.WithPolicy(proxyproto.REQUIRE), proxyproto.SetReadHeaderTimeout(l.timeout))
-	h := pc.ProxyHeader() // blocks until the line is read or reading failed
+	_ = c.SetReadDeadline(time.Now().Add(l.timeout))
+	br := bufio.NewReader(c)
+	// A TCP probe (kubelet, load balancer) connects and closes without a
+	// byte. From a trusted network that is no refusal: close quietly, or the
+	// warning would be permanent and hide a proxy that sends no line.
+	if _, err := br.Peek(1); errors.Is(err, io.EOF) {
+		close(read)
+		_ = c.Close()
+		return
+	}
+	h, err := proxyproto.Read(br)
 	close(read)
-	if h == nil {
+	if err != nil {
 		l.reject(c, "no valid PROXY line in time")
 		return
 	}
-	if _, _, ok := h.TCPAddrs(); !ok || !h.Command.IsProxy() {
+	src, _, ok := h.TCPAddrs()
+	if !ok || !h.Command.IsProxy() {
 		l.reject(c, "PROXY line names no TCP client")
 		return
 	}
@@ -163,8 +173,20 @@ func (l *proxyListener) readLine(c net.Conn) {
 		_ = c.Close()
 		return
 	}
-	l.hand(pc)
+	l.hand(&proxiedConn{Conn: c, r: br, remote: src})
 }
+
+// proxiedConn is a connection whose PROXY line has been read: what was read
+// past the line is still in r, and the client named in the line is the remote
+// address.
+type proxiedConn struct {
+	net.Conn
+	r      *bufio.Reader
+	remote net.Addr
+}
+
+func (c *proxiedConn) Read(b []byte) (int, error) { return c.r.Read(b) }
+func (c *proxiedConn) RemoteAddr() net.Addr       { return c.remote }
 
 // reject closes a connection of a trusted sender and says so, at most once
 // per proxyRejectLogEvery: without a line in the log, a proxy that does not
