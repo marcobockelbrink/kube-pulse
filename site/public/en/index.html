@@ -53,12 +53,12 @@
         <div class="phone"><img src="../assets/screens/overview-en.png" alt="Overview: the traffic light status of all clusters at a glance" width="600" height="1304"></div>
         <figcaption>Overview</figcaption>
       </figure>
-      <figure class="shot shot-detail">
-        <div class="phone"><img src="../assets/screens/detail-en.png" alt="Cluster detail: nodes and crashing pods of one cluster" width="600" height="1304" loading="lazy"></div>
+      <figure class="shot">
+        <div class="phone"><img src="../assets/screens/detail-en.png" alt="Cluster detail: gauges for CPU, memory and pods, a notice about one node and problem pods by namespace" width="600" height="1304"></div>
         <figcaption>Detail</figcaption>
       </figure>
-      <figure class="shot">
-        <div class="phone"><img src="../assets/screens/log-en.png" alt="History: colour changes with their reason, sign-ins and lost connections" width="600" height="1304"></div>
+      <figure class="shot shot-wide">
+        <div class="phone"><img src="../assets/screens/log-en.png" alt="History: colour changes with their reason, sign-ins and lost connections" width="600" height="1304" loading="lazy"></div>
         <figcaption>History</figcaption>
       </figure>
     </div>
@@ -69,8 +69,9 @@
       <h2 id="features">What Kube Puls does</h2>
       <p class="section-lead">The state of your clusters on your phone: look, don't touch.</p>
       <ul class="cards">
-        <li class="card"><h3>A light per cluster</h3><p>Green, yellow, red or grey, with the reason: which nodes are not ready and which pods are crashing.</p></li>
-        <li class="card"><h3>All clusters at a glance</h3><p>The worst state on top, every cluster below. For iPhone and Android.</p></li>
+        <li class="card"><h3>A light per cluster</h3><p>Green, yellow, red or grey. The worst state on top, every cluster below. For iPhone and Android.</p></li>
+        <li class="card"><h3>Problem pods</h3><p>Which pods are crashing or not starting, grouped by namespace. With reason, exit code and restarts; a tap shows container and image.</p></li>
+        <li class="card"><h3>Load</h3><p>Three gauges per cluster: CPU, memory and pod slots. Plus the load per node and a notice when memory or disk run short.</p></li>
         <li class="card"><h3>Invitation by QR code</h3><p>No identity provider needed: <code>kubepulse invite</code> creates a one-time link or QR code. Access can be withdrawn per person or device.</p></li>
         <li class="card"><h3>Notifications</h3><p>Optionally a notice when a cluster turns red or yellow or is green again. Only after you confirm; the agent must have push enabled.</p></li>
         <li class="card"><h3>History of colour changes</h3><p>When a light changed, and why. In the iPhone app and in the CLI; the Android app does not have it yet.</p></li>
@@ -101,8 +102,8 @@
       <h2 id="lights">Green, yellow, red – and grey</h2>
       <p class="section-lead">One traffic light for all your clusters. Kube Puls never shows green unless it actually saw the cluster.</p>
       <ul class="lights">
-        <li class="light light-green"><h3>Green</h3><p>All nodes ready, no crashing pods.</p></li>
-        <li class="light light-yellow"><h3>Yellow</h3><p>At least one pod is crashing. With name, namespace and restarts.</p></li>
+        <li class="light light-green"><h3>Green</h3><p>All nodes ready, no problem pods.</p></li>
+        <li class="light light-yellow"><h3>Yellow</h3><p>At least one pod is crashing or has not started for five minutes. With name, namespace and reason.</p></li>
         <li class="light light-red"><h3>Red</h3><p>At least one node is not ready. With name and reason.</p></li>
         <li class="light light-grey"><h3>Grey</h3><p>No fresh data.</p></li>
       </ul>
