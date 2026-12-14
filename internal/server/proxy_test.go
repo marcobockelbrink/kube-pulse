@@ -383,9 +383,28 @@ func TestProxyIPv6ClientAddress(t *testing.T) {
 // Warten mehr Verbindungen auf ihre Zeile als erlaubt, wird die nächste sofort
 // geschlossen; vollständige Verbindungen kommen danach wieder durch.
 func TestProxyPendingLinesAreBounded(t *testing.T) {
-	lis, out := listen(t, loopback, 30*time.Second)
+	// Mit einer kleinen Grenze: 256 Verbindungen auf einen Schlag überlaufen
+	// auf manchen Systemen die Warteschlange des Kernels, das prüfte nicht den Agenten.
+	const bound = 4
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis := newProxyListener(inner, loopback, 30*time.Second, nil)
+	lis.(*proxyListener).pending = make(chan struct{}, bound)
+	t.Cleanup(func() { _ = lis.Close() })
+	out := make(chan accepted, 16)
+	go func() {
+		for {
+			c, err := lis.Accept()
+			out <- accepted{c, err}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	var silent []net.Conn
-	for range maxPendingProxyHeaders {
+	for range bound {
 		silent = append(silent, dial(t, lis, nil))
 	}
 	// Bis alle Plätze belegt sind, kann einen Moment dauern: die überzählige
