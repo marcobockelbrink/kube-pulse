@@ -3,7 +3,6 @@ package server
 import (
 	"bufio"
 	"errors"
-	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -114,6 +113,7 @@ func (l *proxyListener) loop() {
 				case <-time.After(backoff):
 					continue
 				case <-l.done:
+					return
 				}
 			}
 			l.failed <- err
@@ -153,10 +153,15 @@ func (l *proxyListener) readLine(c net.Conn) {
 	// A TCP probe (kubelet, load balancer) connects and closes without a
 	// byte. From a trusted network that is no refusal: close quietly, or the
 	// warning would be permanent and hide a proxy that sends no line.
-	if _, err := br.Peek(1); errors.Is(err, io.EOF) {
-		close(read)
-		_ = c.Close()
-		return
+	// The same for one that ends with a reset; only running into the deadline
+	// without a byte is a refusal.
+	if _, err := br.Peek(1); err != nil {
+		var ne net.Error
+		if !(errors.As(err, &ne) && ne.Timeout()) {
+			close(read)
+			_ = c.Close()
+			return
+		}
 	}
 	h, err := proxyproto.Read(br)
 	close(read)

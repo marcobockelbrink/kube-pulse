@@ -561,10 +561,14 @@ func TestProxyProbeWithoutDataIsNotLogged(t *testing.T) {
 			}
 		}
 	}()
-	for range 3 {
+	for i := range 4 {
 		c, err := net.Dial("tcp", lis.Addr().String())
 		if err != nil {
 			t.Fatal(err)
+		}
+		if i%2 == 1 {
+			// Manche Prüfungen enden mit einem Reset statt mit einem sauberen Ende.
+			_ = c.(*net.TCPConn).SetLinger(0)
 		}
 		_ = c.Close()
 	}
