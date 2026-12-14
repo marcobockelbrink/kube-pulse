@@ -35,5 +35,10 @@ Aktueller Stand: [README](../README.md).
   node notices (memory, disk, PID pressure, cordoned); CPU, memory and pod slots per node and
   for the cluster (requests always, usage with a metrics server; one new read permission, `list`
   on `nodes.metrics.k8s.io`). Both apps show problem pods grouped by namespace and three gauges.
+- **v0.7.0 — behind a reverse proxy:** the agent reads the client address from the PROXY
+  protocol (v1 and v2, both ports) for connections from a list of trusted proxy networks
+  (`--proxy-protocol-from`, chart `proxyProtocol.trustedCIDRs`, off by default), so the limits
+  per address and the audit log see the phone and not the proxy. Apps: "signed in as" shows the
+  name (scope `profile`); iOS no longer crashes when a notification is tapped.
 - M9+: Helm chart / Deployment-Manifest, informer cache, iOS app (see [App](app-ios.md)).
 
