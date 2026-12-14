@@ -53,12 +53,12 @@
         <div class="phone"><img src="assets/screens/overview-de.png" alt="Übersicht: Ampel-Status aller Cluster auf einen Blick" width="600" height="1304"></div>
         <figcaption>Übersicht</figcaption>
       </figure>
-      <figure class="shot shot-detail">
-        <div class="phone"><img src="assets/screens/detail-de.png" alt="Cluster-Detail: Nodes und crashende Pods eines Clusters" width="600" height="1304" loading="lazy"></div>
+      <figure class="shot">
+        <div class="phone"><img src="assets/screens/detail-de.png" alt="Cluster-Detail: Tachos für CPU, RAM und Pods, ein Hinweis zu einem Node und Pods mit Problemen nach Namespace" width="600" height="1304"></div>
         <figcaption>Detail</figcaption>
       </figure>
-      <figure class="shot">
-        <div class="phone"><img src="assets/screens/log-de.png" alt="Verlauf: Farbwechsel mit Grund, Anmeldungen und Verbindungsabbrüche" width="600" height="1304"></div>
+      <figure class="shot shot-wide">
+        <div class="phone"><img src="assets/screens/log-de.png" alt="Verlauf: Farbwechsel mit Grund, Anmeldungen und Verbindungsabbrüche" width="600" height="1304" loading="lazy"></div>
         <figcaption>Verlauf</figcaption>
       </figure>
     </div>
@@ -69,8 +69,9 @@
       <h2 id="funktionen">Das kann Kube Puls</h2>
       <p class="section-lead">Der Zustand deiner Cluster auf dem Telefon: ansehen, nicht verändern.</p>
       <ul class="cards">
-        <li class="card"><h3>Ampel je Cluster</h3><p>Grün, Gelb, Rot oder Grau, dazu der Grund: welche Nodes nicht bereit sind und welche Pods crashen.</p></li>
-        <li class="card"><h3>Alle Cluster auf einen Blick</h3><p>Der schlimmste Zustand oben, darunter jeder Cluster. Für iPhone und Android.</p></li>
+        <li class="card"><h3>Ampel je Cluster</h3><p>Grün, Gelb, Rot oder Grau. Der schlimmste Zustand steht oben, darunter jeder Cluster. Für iPhone und Android.</p></li>
+        <li class="card"><h3>Pods mit Problemen</h3><p>Welche Pods crashen oder nicht starten, nach Namespace gruppiert. Mit Grund, Exit-Code und Neustarts; ein Tipp zeigt Container und Image.</p></li>
+        <li class="card"><h3>Auslastung</h3><p>Drei Tachos je Cluster: CPU, RAM und Pod-Plätze. Dazu die Auslastung je Node und ein Hinweis, wenn Speicher oder Platte knapp werden.</p></li>
         <li class="card"><h3>Einladung per QR-Code</h3><p>Ohne Anmeldedienst: <code>kubepulse invite</code> erzeugt einen einmaligen Link oder QR-Code. Zugang lässt sich je Person oder Gerät entziehen.</p></li>
         <li class="card"><h3>Benachrichtigungen</h3><p>Auf Wunsch ein Hinweis, wenn ein Cluster auf Rot oder Gelb wechselt oder wieder grün wird. Nur nach deiner Bestätigung; der Agent muss Push eingeschaltet haben.</p></li>
         <li class="card"><h3>Verlauf der Farbwechsel</h3><p>Wann sich eine Ampel geändert hat, und warum. In der iPhone-App und in der CLI; die Android-App hat das noch nicht.</p></li>
@@ -101,8 +102,8 @@
       <h2 id="ampel">Grün, Gelb, Rot – und Grau</h2>
       <p class="section-lead">Eine Ampel für alle Cluster. Kube Puls zeigt nie Grün, wenn es den Cluster nicht wirklich gesehen hat.</p>
       <ul class="lights">
-        <li class="light light-green"><h3>Grün</h3><p>Alle Nodes bereit, keine crashenden Pods.</p></li>
-        <li class="light light-yellow"><h3>Gelb</h3><p>Mindestens ein Pod crasht. Mit Name, Namespace und Neustarts.</p></li>
+        <li class="light light-green"><h3>Grün</h3><p>Alle Nodes bereit, keine Pods mit Problemen.</p></li>
+        <li class="light light-yellow"><h3>Gelb</h3><p>Mindestens ein Pod crasht oder startet seit fünf Minuten nicht. Mit Name, Namespace und Grund.</p></li>
         <li class="light light-red"><h3>Rot</h3><p>Mindestens ein Node ist nicht bereit. Mit Name und Grund.</p></li>
         <li class="light light-grey"><h3>Grau</h3><p>Keine frischen Daten.</p></li>
       </ul>
