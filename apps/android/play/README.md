@@ -8,7 +8,7 @@ Hochgeladen wird per Play Developer API, nie automatisch aus CI; Zugänge liegen
 | `de-DE/`, `en-US/` | `title.txt` (≤ 30 Zeichen), `short_description.txt` (≤ 80), `full_description.txt` (≤ 4000) | Store-Eintrag |
 | `graphics/icon-512.png` | App-Symbol 512 × 512 | Store-Eintrag → Grafiken |
 | `graphics/feature-1024x500.png` | Vorstellungsgrafik 1024 × 500 | Store-Eintrag → Grafiken |
-| `screenshots/de-DE/` | Telefon-Screenshots 1080 × 1920, Demo-Modus, hell | Store-Eintrag → Telefon |
+| `screenshots/de-DE/`, `screenshots/en-US/` | Telefon-Screenshots 1080 × 1920 je Sprache, Demo-Modus, hell (Emulator, `wm size 1080x1920`, Start-Extras `kp.demo`/`kp.screen`) | Store-Eintrag → Telefon |
 | `data_safety.md` | Antworten „Datensicherheit“ (passend zur Datenschutzseite) | Richtlinien → Datensicherheit |
 | `review_notes.txt` | Hinweise für Googles Prüfung: Demo-Modus („Demo ansehen“), Berechtigungen | App-Zugriff → Anleitung |
 
