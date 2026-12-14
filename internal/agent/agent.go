@@ -157,6 +157,15 @@ func (a *Agent) Run(ctx context.Context) error {
 			return fmt.Errorf("enroll listen on %s: %w", a.cfg.EnrollAddr, err)
 		}
 	}
+	// Behind a reverse proxy: take the client address from its PROXY line
+	// (both ports), before the limits per address and the audit log see it.
+	if nets := a.cfg.ProxyNetworks(); len(nets) > 0 {
+		lis = server.ProxyListener(lis, nets, a.logger)
+		if enrollLis != nil {
+			enrollLis = server.ProxyListener(enrollLis, nets, a.logger)
+		}
+		a.logger.Info("PROXY protocol required from trusted senders", slog.String("networks", a.cfg.ProxyProtocolFrom))
+	}
 	closeListeners := func() {
 		_ = lis.Close()
 		if enrollLis != nil {

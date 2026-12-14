@@ -355,6 +355,7 @@ Configuration (env overrides flags):
 | `--enroll-addr`   | `KUBE_PULSE_ENROLL_ADDR` | `:9443` | device enrollment API (server TLS only) |
 | `--enroll-ca-cert`/`--enroll-ca-key` | `KUBE_PULSE_ENROLL_CA_CERT`/`_KEY` | (empty) | intermediate enrollment CA; empty = no enrollment listener |
 | `--enroll-rate-per-ip` | `KUBE_PULSE_ENROLL_RATE_PER_IP` | `30` | enrollment calls per IP and minute |
+| `--proxy-protocol-from` | `KUBE_PULSE_PROXY_PROTOCOL_FROM` | (empty) | networks (CIDR, comma-separated) of the reverse proxies in front of the agent: their connections must start with a PROXY protocol line (v1 or v2), and the client address named there counts for the limits and the audit log; empty = off |
 | `--push-key-file`/`--relay-url` | `KUBE_PULSE_PUSH_KEY_FILE`/`KUBE_PULSE_RELAY_URL` | (empty) | push notifications: file with the push key and `https://` URL of the relay; both or neither, empty = push off |
 | `--oidc-ca`       | `KUBE_PULSE_OIDC_CA`  | (empty) | PEM bundle for the OIDC issuers (dev); empty = system CAs |
 

@@ -74,6 +74,7 @@ helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-val
 | `issuers` | – (Pflicht, außer mit `invite.enabled`) | wie `deploy/examples/issuers.yaml` |
 | `maxConnsPerIP` | `64` | Verbindungen je Quell-IP |
 | `enrollRatePerIP` | `30` | Anmeldungen je IP und Minute, **je Replika** |
+| `proxyProtocol.trustedCIDRs` | `[]` | Netze des Reverse-Proxys vor dem Agenten, siehe [Hinter einem Reverse-Proxy](#hinter-einem-reverse-proxy-proxy-protokoll) |
 | `service.type` | `ClusterIP` | bei `LoadBalancer`/`NodePort` gilt `externalTrafficPolicy` (Default `Local`, sonst sehen die Limits je IP nur die Knoten-IP) |
 | `networkPolicy.enabled` | `true` | Default-Deny, eingehend 9090/9443 |
 | `networkPolicy.apiServerCIDRs` | – (Pflicht, wenn an) | `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` |
@@ -298,6 +299,48 @@ Die Seriennummer steht im Audit-Log (Feld `cert_serial`, Hex) und (für OIDC-Ger
 Ohne `bind` verweigert Kubernetes das Anlegen der Bindung. Beispiel-Rollen: `deploy/examples/rbac.yaml`. Die CLI spricht nur mit dem Kubernetes-API-Server, nie mit dem Agenten.
 
 *English:* Invitations (v0.5.0) need `invite.enabled: true` and `enrollCA.secretName`; `issuers` may then be empty. Re-issue the enrollment CA with `hack/issue-enrollment-ca.sh` first (it must permit the URI host `invite`; the agent refuses `--invites` otherwise; the script needs at least one issuer name, use an unused one if you have no OIDC provider). The agent needs `POD_NAMESPACE`. **Helm does not install or update CRDs on `helm upgrade`**: apply `crds/invitations.kubepulse.io.yaml` and `crds/revocations.kubepulse.io.yaml` before upgrading the agent. Without the Revocation CRD the agent keeps serving but enforces no revocations and logs a warning; without the Invitation CRD invitations are unavailable. The redemption limit (30 per minute per replica) is keyed on the TCP peer: behind a load balancer that rewrites source addresses all phones share one bucket, so preserve client IPs (e.g. `externalTrafficPolicy: Local`). Keep replica clocks in sync (NTP). Right after a redemption or renewal a device may briefly see "No connection" on another replica. Invite with `kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE [--valid 15m] [--no-binding] [--qr]`; the link is a one-time secret, valid 15 minutes by default and 24 hours at most; `--no-binding` skips the ClusterRoleBinding for the user `invite:<person>` (GitOps). `kubepulse invite list`, `invite revoke <person> [--device ID | --id INVITATION]` and `kubepulse device revoke <serial>` (blocks one certificate, not a person). Whoever may create `Invitation` objects (or update their status) grants identities and access. Apps before iOS build 11 reject a `v=3` link as invalid ("This is not a valid kube-pulse setup link."). Admin rights per command: see the table above and `deploy/examples/rbac.yaml`.
+
+## Hinter einem Reverse-Proxy (PROXY-Protokoll)
+
+Reicht ein Reverse-Proxy die TLS-Verbindung nur durch (z. B. Traefik mit `IngressRouteTCP` und `tls.passthrough`), sieht der Agent als Absender nur den Proxy. Dann gelten `maxConnsPerIP` und `enrollRatePerIP` für alle Geräte gemeinsam, und im Audit-Log steht die Adresse des Proxys. Ab v0.7.0 kann der Agent die echte Adresse aus dem PROXY-Protokoll lesen (v1 und v2, beide Ports):
+
+```yaml
+proxyProtocol:
+  trustedCIDRs: ["10.244.0.0/16"]   # nur die Netze des Proxys, z. B. das Pod-Netz
+```
+
+Am Proxy muss das Senden dazu eingeschaltet sein. Bei Traefik ab v3.5.2 über einen `ServersTransportTCP` im Namespace des Agenten, auf den der Service der Route verweist:
+
+```yaml
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransportTCP
+metadata:
+  name: kube-pulse-proxy
+  namespace: kube-pulse
+spec:
+  proxyProtocol:
+    version: 2
+---
+# in der IngressRouteTCP, je Route:
+services:
+  - name: kube-pulse
+    port: 9090
+    serversTransport: kube-pulse-proxy
+```
+
+Ältere Traefik-Versionen setzen es direkt am Service der Route (`proxyProtocol: {version: 2}`, seit v3.5.2 abgekündigt). Der Agent nimmt Version 1 und 2 an; welche Form der Proxy nutzt, ist ihm gleich. TLS-Passthrough bleibt an der Route (`tls.passthrough: true`), der `ServersTransportTCP` bekommt keinen `tls`-Block.
+
+Was gilt:
+
+- **Absender aus der Liste:** Die PROXY-Zeile ist Pflicht. Fehlt sie, ist sie kaputt, kommt sie nicht binnen 5 s oder nennt sie keine Client-Adresse, schließt der Agent die Verbindung. Beides also gemeinsam einschalten: erst die Liste setzen und danach den Proxy umstellen heißt, dass dazwischen keine Verbindung durchkommt (und umgekehrt).
+- **Jeder andere Absender:** Es wird keine Zeile gelesen, es zählt seine echte Adresse.
+- **Prüfungen des Kubelets:** funktionieren in beiden Fällen weiter. Sie sind TCP-Prüfungen und brauchen nur den Verbindungsaufbau. Steht der Knoten in der Liste, schließt der Agent die Verbindung danach still: Eine Verbindung, die ohne ein Byte wieder endet, gilt nicht als Ablehnung und steht nicht im Log.
+- **Im Log:** Lehnt der Agent Verbindungen eines Absenders aus der Liste ab, schreibt er höchstens einmal je Minute `connection from a trusted proxy refused` mit Grund und Anzahl. Steht das im Log, sendet der Proxy die Zeile nicht.
+- **Leer (Standard):** aus, es wird nie eine Zeile gelesen.
+
+Wer in der Liste steht, kann eine beliebige Client-Adresse nennen: Er kann damit das Audit-Log täuschen, die Grenzen je Adresse umgehen oder das Budget einer fremden Adresse aufbrauchen. Deshalb das engste Netz eintragen, das den Proxy abdeckt, und eingehend per NetworkPolicy nur den Proxy zulassen (`networkPolicy.ingressFrom`). Steht das ganze Pod-Netz in der Liste, ist diese Policy die eigentliche Grenze, und bei vielen CNIs (Cilium, Flannel, Calico mit IPIP) liegen auch die Adressen der Knoten darin: Was über einen Knoten hereinkommt (hostNetwork-Pods, ein NodePort oder ein Load Balancer mit `externalTrafficPolicy: Cluster`), gilt dann ebenfalls als vertraut. Den Agenten deshalb nicht zusätzlich über NodePort oder Load Balancer veröffentlichen. Der Agent startet nicht mit einem Eintrag, der kein Netz in CIDR-Form ist, und nicht mit `0.0.0.0/0` oder `::/0`.
+
+*English:* Behind a reverse proxy that passes TLS through, set `proxyProtocol.trustedCIDRs` to the proxy's networks and make the proxy send the PROXY protocol (Traefik from v3.5.2: a `ServersTransportTCP` with `proxyProtocol: {version: 2}`, referenced by `serversTransport` on the route's service; older versions: `proxyProtocol` on the service itself). Connections from those networks must then start with a PROXY line, and the client address named there counts for the limits per address and the audit log; all other senders are treated as before. Switch both sides together. Only list the proxy's networks: a listed sender can name any client address.
 
 ## Push-Benachrichtigungen
 

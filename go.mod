@@ -1,12 +1,13 @@
 module github.com/kubemobadmin/kube-pulse
 
-go 1.26.0
+go 1.26.9
 
 toolchain go1.27.5
 
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.9
+	github.com/pires/go-proxyproto v0.16.0
 	golang.org/x/oauth2 v0.38.0
 	google.golang.org/grpc v1.85.1
 	google.golang.org/protobuf v1.36.12

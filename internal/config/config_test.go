@@ -21,7 +21,8 @@ var allEnv = []string{"KUBE_PULSE_HIDE_IMAGES", "KUBE_PULSE_NODE_METRICS", "KUBE
 	"KUBE_PULSE_LANG", "KUBE_PULSE_TLS_CERT", "KUBE_PULSE_TLS_KEY", "KUBE_PULSE_CLIENT_CA",
 	"KUBE_PULSE_OIDC_CONFIG", "KUBE_PULSE_MAX_CONNS_PER_IP", "KUBE_PULSE_ENROLL_ADDR", "KUBE_PULSE_ENROLL_CA_CERT",
 	"KUBE_PULSE_ENROLL_CA_KEY", "KUBE_PULSE_ENROLL_RATE_PER_IP", "KUBE_PULSE_OIDC_CA",
-	"KUBE_PULSE_PEER_SELECTOR", "POD_NAMESPACE", "KUBE_PULSE_PUSH_KEY_FILE", "KUBE_PULSE_RELAY_URL"}
+	"KUBE_PULSE_PEER_SELECTOR", "POD_NAMESPACE", "KUBE_PULSE_PUSH_KEY_FILE", "KUBE_PULSE_RELAY_URL",
+	"KUBE_PULSE_PROXY_PROTOCOL_FROM"}
 
 func clearEnv(t *testing.T) {
 	t.Helper()
@@ -242,5 +243,66 @@ func TestHideImagesFromEnv(t *testing.T) {
 	t.Setenv("KUBE_PULSE_HIDE_IMAGES", "ja")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "KUBE_PULSE_HIDE_IMAGES") {
 		t.Errorf("want an error naming the variable, got %v", err)
+	}
+}
+
+// Verhalten: Die vertrauten Absender des PROXY-Protokolls kommen als Liste von
+// Netzen; ohne Angabe ist es aus. Die Umgebungsvariable geht vor.
+func TestProxyProtocolFrom(t *testing.T) {
+	t.Run("off by default", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t)
+		cfg, err := Load()
+		if err != nil || len(cfg.ProxyNetworks()) != 0 {
+			t.Fatalf("got %v err=%v", cfg.ProxyNetworks(), err)
+		}
+	})
+	t.Run("flag", func(t *testing.T) {
+		clearEnv(t)
+		withArgs(t, "--proxy-protocol-from", "10.244.0.0/16, fd00:10::/48")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, p := range cfg.ProxyNetworks() {
+			got = append(got, p.String())
+		}
+		if strings.Join(got, " ") != "10.244.0.0/16 fd00:10::/48" {
+			t.Fatalf("got %v", got)
+		}
+	})
+	t.Run("env wins", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("KUBE_PULSE_PROXY_PROTOCOL_FROM", "192.168.7.0/24")
+		withArgs(t, "--proxy-protocol-from", "10.244.0.0/16")
+		cfg, err := Load()
+		if err != nil || len(cfg.ProxyNetworks()) != 1 || cfg.ProxyNetworks()[0].String() != "192.168.7.0/24" {
+			t.Fatalf("got %v err=%v", cfg.ProxyNetworks(), err)
+		}
+	})
+}
+
+// Verhalten: Ein vertrauter Absender darf eine beliebige Client-Adresse nennen.
+// Deshalb startet der Agent nicht mit einer Angabe, die kein Netz ist, und nicht
+// mit einem Netz, das alle Adressen umfasst.
+func TestProxyProtocolFromRejectsUnsafeValues(t *testing.T) {
+	for name, v := range map[string]string{
+		"not a network":   "traefik",
+		"address only":    "10.244.0.7",
+		"everyone v4":     "0.0.0.0/0",
+		"everyone v6":     "::/0",
+		"one bad of two":  "10.244.0.0/16,nope",
+		"host bits set":   "10.244.0.7/16",
+		"empty list item": "10.244.0.0/16,,10.245.0.0/16",
+		"v4 in v6 form":   "::ffff:10.244.0.0/112",
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearEnv(t)
+			withArgs(t, "--proxy-protocol-from", v)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "proxy-protocol-from") {
+				t.Fatalf("want a configuration error naming proxy-protocol-from, got %v", err)
+			}
+		})
 	}
 }
