@@ -20,11 +20,11 @@ trap 'rm -rf "$TMP"' EXIT
 headline() { # <sprache> <szene>
   case "$1:$2" in
     de:01-overview)  echo "Grün, Gelb oder Rot – auf einen Blick" ;;
-    de:02-detail)    echo "Crashende Pods mit Namen und Neustarts" ;;
+    de:02-detail)    echo "Problem-Pods mit Grund, Exit-Code und Neustarts" ;;
     de:03-history)   echo "Was ist passiert, während du nicht hingeschaut hast?" ;;
     de:04-all-green) echo "Alle Nodes bereit, keine crashenden Pods" ;;
     en:01-overview)  echo "Green, yellow or red – at a glance" ;;
-    en:02-detail)    echo "Crashing pods with name and restart count" ;;
+    en:02-detail)    echo "Problem pods with reason, exit code and restarts" ;;
     en:03-history)   echo "What happened while you weren’t looking?" ;;
     en:04-all-green) echo "All nodes ready, no crashing pods" ;;
     *) echo "FEHLER: keine Überschrift für $1:$2" >&2; return 1 ;;
