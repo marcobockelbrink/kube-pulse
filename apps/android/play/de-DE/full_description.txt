@@ -1,37 +1,35 @@
-Läuft alles? Kube Puls beantwortet die Frage in einer Sekunde: eine Ampel für alle deine Kubernetes-Cluster, direkt auf deinem Android-Telefon. Rein lesend – die App sieht hin, fasst aber nichts an.
+Läuft dein Cluster? Kube Puls beantwortet die Frage in einer Sekunde: vom Sofa, aus dem Zug, mitten in der Bereitschaft. Eine Ampel für alle deine Kubernetes-Cluster, rein lesend und ohne fremde Cloud dazwischen.
 
 AUF EINEN BLICK
 • Grün: alle Nodes bereit, keine Pods mit Problemen.
-• Gelb: mindestens ein Pod crasht oder startet seit fünf Minuten nicht.
-• Rot: mindestens ein Node ist nicht bereit.
+• Gelb: ein Pod crasht oder startet seit fünf Minuten nicht.
+• Rot: ein Node ist nicht bereit.
 • Grau: keine frischen Daten. Kube Puls zeigt nie Grün, wenn es den Cluster nicht wirklich gesehen hat.
-Der schlimmste Zustand steht oben, darunter jeder Cluster einzeln.
 
-WAS LOS IST, NICHT NUR DASS
-• Pods mit Problemen, nach Namespace gruppiert: mit Grund, Exit-Code und Neustarts. Ein Tipp zeigt Container und Image.
-• Hängende Pods, die seit Minuten nicht starten, statt sie im Rauschen zu verlieren.
-• Nodes mit Name und Grund, wenn einer ausfällt, und ein Hinweis, wenn Speicher oder Platte knapp werden.
+WENN ES NICHT GRÜN IST
+• Pods mit Problemen nach Namespace gruppiert, mit Grund, Exit-Code und Neustarts. Ein Tipp zeigt Container und Image.
+• Drei Tachos je Cluster: CPU, RAM und Pod-Plätze, dazu die Auslastung je Node.
+• Hinweise, wenn auf einem Node Speicher, Platte oder Prozesse knapp werden oder er gesperrt ist.
 
-AUSLASTUNG IN DREI TACHOS
-CPU, RAM und Pod-Plätze je Cluster, dazu die Auslastung je Node. So siehst du früh, wo es eng wird.
+MITTEILUNGEN, WENN ES DRAUF ANKOMMT
+Lass dich je Cluster benachrichtigen, wenn er rot oder gelb wird oder wieder grün. Clusternamen und Details sind Ende-zu-Ende verschlüsselt; Google und der Push-Dienst sehen sie nicht.
 
-BESCHEID, WENN ES BRENNT
-Auf Wunsch meldet sich dein Telefon, wenn ein Cluster auf Rot oder Gelb wechselt und wenn er wieder grün ist – je Cluster einstellbar. Push-Dienst und Google sehen keine Clusternamen und Details; die setzt erst dein Telefon zusammen.
-
-IN EINER MINUTE EINGERICHTET
-Dein Admin schickt dir einen Einrichtungs-Link oder QR-Code. Vor dem Übernehmen siehst du Adresse und Fingerabdruck des Server-Zertifikats. Angemeldet wird über euren Anmeldedienst (OpenID Connect, z. B. Keycloak oder Zitadel) – oder ganz ohne, per einmaliger Einladung, die sich je Person wieder entziehen lässt.
-
-AUSPROBIEREN OHNE CLUSTER
-Der Demo-Modus zeigt drei erfundene Cluster, deren Zustand sich laufend ändert. Kein Konto, kein Server.
-
-SICHERHEIT ZUERST
-• Rein lesend: Die App kann am Cluster nichts ändern. Wer welchen Cluster sieht, regelt Kubernetes-RBAC.
-• Der Geräteschlüssel liegt im hardwaregestützten Android Keystore (StrongBox, wenn vorhanden) und lässt sich nicht exportieren. Login-Tokens werden daran gebunden (DPoP), wenn dein Anmeldedienst das kann.
-• Jede Verbindung zum Cluster läuft über mTLS (TLS 1.3) und vertraut nur dem Zertifikat deines Clusters.
+SICHER, WEIL NUR LESEND
+• Die App kann am Cluster nichts ändern. Keine kubeconfig auf dem Telefon, kein Admin-Zugang in der Hosentasche.
+• Der Geräteschlüssel liegt im hardwaregestützten Android Keystore (StrongBox, wenn vorhanden) und verlässt dein Telefon nie.
+• Jede Verbindung läuft über mTLS (TLS 1.3) und vertraut nur dem Zertifikat deines Clusters.
+• Anmeldung über deinen eigenen OpenID-Connect-Dienst wie Keycloak oder Zitadel, mit an das Gerät gebundenen Tokens (DPoP). Oder ganz ohne Anmeldedienst per einmaliger Einladung.
+• Wer welchen Cluster sieht, regelt Kubernetes-RBAC.
 • Biometrie oder Displaysperre schützen die Anzeige.
-• Keine Werbung, kein Tracking, keine Analyse. Cluster-Liste und Schlüssel bleiben verschlüsselt auf dem Telefon und landen nicht in Backups. Deine Daten gehen nur an deinen eigenen Cluster und deinen Anmeldedienst.
+• Keine Werbung, kein Tracking, keine Analyse, kein Konto bei uns.
 
-VORAUSSETZUNG
-Kube Puls braucht den quelloffenen kube-pulse-Agenten in deinem Cluster (Helm-Chart, Image mit cosign signiert). Anleitung und Quellcode: github.com/marcobockelbrink/kube-pulse
+MEHRERE CLUSTER, SCHNELL EINGERICHTET
+Produktion, Staging, Homelab: Cluster per QR-Code oder Link hinzufügen. Vorher zeigt die App Adressen und den Fingerabdruck des Server-Zertifikats.
+
+ERST MAL AUSPROBIEREN
+Noch kein Cluster eingerichtet? Der Demo-Modus zeigt die App mit drei erfundenen Clustern.
+
+SO FUNKTIONIERT ES
+Kube Puls spricht mit dem quelloffenen kube-pulse-Agenten, den du per Helm-Chart in deinen Cluster installierst. Das Container-Image ist mit cosign signiert. Anleitung und Quellcode: github.com/marcobockelbrink/kube-pulse
 
 Datenschutz: https://kube-puls.bockelbrink.net/datenschutz/

@@ -1,1 +1,1 @@
-Kubernetes-Ampel fürs iPhone
+Kubernetes-Cluster im Blick
