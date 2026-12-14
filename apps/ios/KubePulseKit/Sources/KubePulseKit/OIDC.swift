@@ -91,7 +91,7 @@ public struct Tokens: Codable, Equatable, Sendable, CustomStringConvertible, Cus
 /// außer `allowUnbound` (ausdrückliche Zustimmung je Issuer).
 public struct OIDCClient: Sendable {
   public static let defaultRedirectURI = URL(string: "io.github.marcobockelbrink.kubepulse:/oauth/callback")!
-  static let scope = "openid offline_access"
+  static let scope = "openid profile offline_access"
 
   public let issuer: URL
   public let clientID: String

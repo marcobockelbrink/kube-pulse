@@ -93,7 +93,7 @@ private func keycloakStub(
     #expect(q["response_type"] == "code")
     #expect(q["client_id"] == "kube-pulse")
     #expect(q["redirect_uri"] == "io.github.marcobockelbrink.kubepulse:/oauth/callback")
-    #expect(q["scope"] == "openid offline_access")
+    #expect(q["scope"] == "openid profile offline_access")
     #expect(q["code_challenge_method"] == "S256")
     #expect(q["code_challenge"] == b64url(Data(SHA256.hash(data: Data(req.verifier.utf8)))))
     #expect(q["state"] == req.state)

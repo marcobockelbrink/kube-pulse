@@ -13,6 +13,7 @@ type realmClient struct {
 	DirectAccessGrantsEnabled bool              `json:"directAccessGrantsEnabled"`
 	RedirectURIs              []string          `json:"redirectUris"`
 	OptionalClientScopes      []string          `json:"optionalClientScopes"`
+	DefaultClientScopes       []string          `json:"defaultClientScopes"`
 	Attributes                map[string]string `json:"attributes"`
 }
 
@@ -57,7 +58,7 @@ func TestRealmForApp(t *testing.T) {
 	}
 
 	// Imported users get no default roles. Without the realm role
-	// offline_access Keycloak refuses the app's "openid offline_access"
+	// offline_access Keycloak refuses the app's "openid profile offline_access"
 	// request at the token endpoint (not_allowed).
 	for _, name := range []string{"alice", "bob"} {
 		u := slices.IndexFunc(realm.Users, func(u realmUser) bool {
@@ -95,6 +96,10 @@ func TestRealmForApp(t *testing.T) {
 	}
 	if !slices.Contains(c.OptionalClientScopes, "offline_access") {
 		t.Errorf("optionalClientScopes %v lacks offline_access", c.OptionalClientScopes)
+	}
+	// The apps request `profile` for the name shown as "signed in as".
+	if !slices.Contains(c.DefaultClientScopes, "profile") && !slices.Contains(c.OptionalClientScopes, "profile") {
+		t.Errorf("client scopes lack profile (default %v, optional %v)", c.DefaultClientScopes, c.OptionalClientScopes)
 	}
 	if c.Attributes["pkce.code.challenge.method"] != "S256" {
 		t.Errorf("PKCE S256 must stay required, attributes %v", c.Attributes)

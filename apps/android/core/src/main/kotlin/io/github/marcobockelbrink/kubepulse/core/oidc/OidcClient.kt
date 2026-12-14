@@ -365,7 +365,7 @@ class OidcClient internal constructor(
     companion object {
         /** Wie iOS; muss beim Anmeldedienst registriert sein (ein Schrägstrich, kein Host). */
         const val REDIRECT_URI = "io.github.marcobockelbrink.kubepulse:/oauth/callback"
-        const val SCOPE = "openid offline_access"
+        const val SCOPE = "openid profile offline_access"
         private const val MAX_LIFETIME_SECONDS = 86_400.0
         private val FORM = "application/x-www-form-urlencoded".toMediaType()
 
