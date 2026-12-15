@@ -12,6 +12,8 @@ import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
+import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
+import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.push.NotificationAccess
 import io.github.marcobockelbrink.kubepulse.push.PushServices
@@ -315,12 +317,37 @@ class FakeRelay : RelayApi {
     val devices = mutableListOf<String>()
     var failure: PushError? = null
 
+    /** Älterer Relay: kennt „Nicht erreichbar“ nicht (die Anmeldung gilt ohne den Schalter). */
+    var oldRelay = false
+
+    /** Antwort auf die Abfrage des Stands; [stateFailure] lässt sie scheitern. */
+    var state = ClusterRelayState(null, Instant.EPOCH, null)
+    var stateFailure: PushError? = null
+
+    /** Aufrufe zu Schlafzeit und Stand: "PUT sleep <cluster>", "DELETE sleep <cluster>", "GET state <cluster>". */
+    val sleepCalls = mutableListOf<String>()
+
     private fun result(): Result<Unit> = failure?.let { Result.failure(PushException(it)) } ?: Result.success(Unit)
 
-    override suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Unit> {
+    override suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Boolean> {
         ThreadMarks.record("network")
         devices += deviceId
-        return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }
+        return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }.map { !oldRelay }
+    }
+
+    override suspend fun putSleep(cfg: PushClusterConfig, deviceId: String, schedule: SleepSchedule): Result<Unit> {
+        sleepCalls += "PUT sleep ${cfg.clusterId}"
+        return result().onSuccess { state = state.copy(sleep = schedule) }
+    }
+
+    override suspend fun deleteSleep(cfg: PushClusterConfig, deviceId: String): Result<Unit> {
+        sleepCalls += "DELETE sleep ${cfg.clusterId}"
+        return result().onSuccess { state = state.copy(sleep = null) }
+    }
+
+    override suspend fun state(cfg: PushClusterConfig, deviceId: String): Result<ClusterRelayState> {
+        sleepCalls += "GET state ${cfg.clusterId}"
+        return stateFailure?.let { Result.failure(PushException(it)) } ?: Result.success(state)
     }
 
     override suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit> {

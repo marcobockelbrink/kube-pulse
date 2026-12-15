@@ -43,10 +43,14 @@ class DemoTest {
     @Test
     fun scenarioHasThreeLiveClusters() {
         val clusters = DemoScenario.initial(now)
-        assertEquals(listOf("Produktion", "Staging", "docker-lab"), clusters.map { it.config.name })
-        assertTrue(clusters.all { it.state is ClusterState.Live })
+        assertEquals(listOf("Produktion", "Staging", "docker-lab", "Testumgebung"), clusters.map { it.config.name })
+        assertTrue(clusters.take(3).all { it.state is ClusterState.Live && it.sleepsUntil == null })
+        // Der vierte schläft laut Schlafzeit bis zum nächsten Morgen und hat keine Daten.
+        val sleeping = clusters[3]
+        assertEquals(ClusterState.NoConnection, sleeping.state)
+        assertTrue(sleeping.sleepsUntil!!.isAfter(now) && !sleeping.sleepsUntil!!.isAfter(now.plusSeconds(86_400)))
         assertEquals(
-            mapOf("Produktion" to Light.RED, "Staging" to Light.YELLOW, "docker-lab" to Light.GREEN),
+            mapOf("Produktion" to Light.RED, "Staging" to Light.YELLOW, "docker-lab" to Light.GREEN, "Testumgebung" to Light.GREY),
             lights(clusters, now),
         )
     }
@@ -65,12 +69,12 @@ class DemoTest {
             assertEquals(c.enrolledAt.plus(Duration.ofDays(30)), c.deviceNotAfter)
         }
         assertEquals("feste IDs je Cluster", clusters.map { it.config.id }, DemoScenario.initial(now.plusSeconds(99)).map { it.config.id })
-        assertEquals(3, clusters.map { it.config.id }.toSet().size)
+        assertEquals(4, clusters.map { it.config.id }.toSet().size)
     }
 
     @Test
     fun scenarioStartStates() {
-        val (prod, staging, lab) = DemoScenario.initial(now).map(::live)
+        val (prod, staging, lab) = DemoScenario.initial(now).take(3).map(::live)
         for (p in listOf(prod, staging, lab).map { it.pulse }) {
             assertEquals(15, p.intervalSeconds)
             assertEquals("0.4.0", p.agentVersion)
@@ -151,7 +155,7 @@ class DemoTest {
      */
     @Test
     fun everyDemoClusterHasResources() {
-        val (prod, staging, lab) = DemoScenario.initial(now).map { live(it).pulse }
+        val (prod, staging, lab) = DemoScenario.initial(now).take(3).map { live(it).pulse }
         for (p in listOf(prod, staging, lab, DemoScenario.productionGreen(), DemoScenario.stagingGreen(), DemoScenario.labGreen())) {
             val r = p.resources
             assertTrue("Auslastung fehlt", r != null)
@@ -264,7 +268,7 @@ class DemoTest {
         val d = driver(clock)
         advanceTimeBy(600.seconds)
         d.refreshTimestamps()
-        for (c in d.clusters.value) assertEquals(c.config.name, clock.instant(), live(c).receivedAt)
+        for (c in d.clusters.value.take(3)) assertEquals(c.config.name, clock.instant(), live(c).receivedAt)
     }
 
     @Test
@@ -275,7 +279,7 @@ class DemoTest {
         d.start()
         assertTrue(d.isRunning)
         runCurrent()
-        assertTrue("Start frischt auf", d.clusters.value.all { live(it).receivedAt == now })
+        assertTrue("Start frischt auf", d.clusters.value.take(3).all { live(it).receivedAt == now })
 
         advanceTimeBy(74_999.milliseconds)
         runCurrent()

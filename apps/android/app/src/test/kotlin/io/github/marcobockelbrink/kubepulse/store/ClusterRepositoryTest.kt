@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.store
 
+import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.SoftSealer
 import io.github.marcobockelbrink.kubepulse.model.TestEnv
@@ -205,4 +206,56 @@ private object TestEnvTokens {
     val sample = io.github.marcobockelbrink.kubepulse.core.oidc.Tokens(
         "a", "r", null, java.time.Instant.EPOCH, true, "kube-pulse",
     )
+}
+
+/** Ablage: Schalter „Nicht erreichbar“, Stand beim Relay, Bestand der vorigen App-Version. */
+class StoreSilenceTest {
+    private val now = java.time.Instant.parse("2026-12-09T10:00:00Z")
+    private val config = io.github.marcobockelbrink.kubepulse.model.testConfig("Produktion")
+    private fun data(push: PushSwitches) = StoreData(
+        records = listOf(ClusterRecord(config, now, now.plusSeconds(86_400), "alice", push)),
+        chains = emptyMap(), tokens = emptyMap(), unbound = emptySet(), push = emptyMap(),
+        synced = mapOf(config.id to "tag"),
+    )
+
+    /** Macht aus einer neuen Ablage eine der vorigen Version: ohne das Feld und ohne den Vermerk. */
+    private fun asPreviousVersion(bytes: ByteArray): ByteArray {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as kotlinx.serialization.json.JsonObject
+        val clusters = (root.getValue("clusters") as kotlinx.serialization.json.JsonArray).map { c ->
+            val o = c as kotlinx.serialization.json.JsonObject
+            kotlinx.serialization.json.JsonObject(o + ("push" to kotlinx.serialization.json.JsonObject((o.getValue("push") as kotlinx.serialization.json.JsonObject) - "unreachable")))
+        }
+        return kotlinx.serialization.json.JsonObject(root - "push_unreachable" + ("clusters" to kotlinx.serialization.json.JsonArray(clusters)))
+            .toString().toByteArray(Charsets.UTF_8)
+    }
+
+    @org.junit.Test
+    fun storeOfThePreviousVersionStillLoadsAndSubscribesAgain() {
+        val old = asPreviousVersion(StoreCodec.encode(data(PushSwitches(true, false, false, false))))
+        val d = StoreCodec.decode(old)
+        org.junit.Assert.assertEquals(PushSwitches(true, false, false, false, unreachable = true), d.records.single().push)
+        org.junit.Assert.assertTrue("Anmeldung gilt als offen: einmal neu anmelden", d.synced.isEmpty())
+        // Danach ist die Umstellung vermerkt.
+        val again = StoreCodec.decode(StoreCodec.encode(d.copy(synced = mapOf(config.id to "tag"))))
+        org.junit.Assert.assertEquals(mapOf(config.id to "tag"), again.synced)
+    }
+
+    @org.junit.Test
+    fun switchedOffClusterOfThePreviousVersionStaysOff() {
+        val d = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(PushSwitches(false, false, false, false)))))
+        org.junit.Assert.assertFalse(d.records.single().push!!.anyOn)
+    }
+
+    @org.junit.Test
+    fun relayStateAndNoSilenceRoundTrip() {
+        val state = io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState(
+            io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule.weekendsOnly("Europe/Berlin"), now, now.plusSeconds(60),
+        )
+        val d = data(PushSwitches(true, false, false, false, unreachable = false))
+            .copy(noSilence = setOf(config.id), relayStates = mapOf(config.id to state))
+        val back = StoreCodec.decode(StoreCodec.encode(d))
+        org.junit.Assert.assertEquals(setOf(config.id), back.noSilence)
+        org.junit.Assert.assertEquals(mapOf(config.id to state), back.relayStates)
+        org.junit.Assert.assertFalse(back.records.single().push!!.unreachable)
+    }
 }

@@ -1,5 +1,7 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
+import androidx.compose.ui.test.assertIsSelected
 import android.app.Application
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
@@ -624,7 +626,7 @@ class ScreensTest {
             compose.onNodeWithText(s(R.string.push_yellow)).performScrollTo().performClick()
             compose.waitForIdle()
 
-            val expected = PushSwitches(red = true, yellow = true, green = false, details = false)
+            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true)
             assertEquals(expected, model.pushDefaults.value)
             val reread = ClusterRepository(SecureFile(env.file, env.sealer)) {}
             assertTrue(reread.open())
@@ -673,6 +675,94 @@ class ScreensTest {
         } finally {
             env.close()
         }
+    }
+
+    /** „Schlafzeiten“ gibt es nur, wenn die App für den Cluster mit dem Relay spricht. */
+    @Test
+    fun sleepSectionOnlyWhenTheRelayIsUsed() {
+        var r by mutableStateOf(row(ClusterState.NoConnection))
+        compose.setContent {
+            KubePulsTheme { ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onBack = {}, onRemove = {}) }
+        }
+        compose.onNodeWithText(s(R.string.sleep_title)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.push_unreachable)).assertExists()
+
+        r = r.copy(sleepAvailable = true)
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.sleep_title)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.sleep_never)).performScrollTo().assertIsSelected()
+
+        // Älterer Relay: weder der Schalter noch die Schlafzeiten.
+        r = r.copy(sleepAvailable = false, silenceSupported = false)
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.sleep_title)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.push_unreachable)).assertDoesNotExist()
+    }
+
+    @Test
+    fun pickingATemplateSavesItWithThePhonesTimeZone() {
+        val changes = mutableListOf<SleepSchedule?>()
+        var r by mutableStateOf(row(ClusterState.NoConnection).copy(sleepAvailable = true))
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onSleepChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.sleep_weekends)).performScrollTo().performClick()
+        compose.waitForIdle()
+        val zone = java.time.ZoneId.systemDefault().id
+        assertEquals(listOf<SleepSchedule?>(SleepSchedule.weekendsOnly(zone)), changes)
+
+        // Gespeichert: die Vorlage ist gewählt, die Zeitzone steht da; „Nie“ löscht die Schlafzeit.
+        r = r.copy(sleep = SleepSchedule.weekendsOnly("Europe/Berlin"))
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.sleep_weekends)).performScrollTo().assertIsSelected()
+        compose.onNodeWithText(app.getString(R.string.sleep_zone, "Europe/Berlin")).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.sleep_never)).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(null, changes.last())
+
+        // Eigene Zeiten: Einschlaf- und Weckzeit und der Wochenend-Schalter erscheinen.
+        r = r.copy(sleep = SleepSchedule.custom("22:30", "06:15", allWeekend = false, tz = "Europe/Berlin"))
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.sleep_sleep_at)).performScrollTo().assertExists()
+        compose.onNodeWithText("22:30").assertExists()
+        compose.onNodeWithText(s(R.string.sleep_all_weekend)).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(SleepSchedule.custom("22:30", "06:15", allWeekend = true, tz = zone), changes.last())
+    }
+
+    /** Eine auf einem anderen Gerät gesetzte Schlafzeit wird nie stillschweigend überschrieben. */
+    @Test
+    fun foreignScheduleIsOnlyReplacedAfterConfirmation() {
+        val changes = mutableListOf<SleepSchedule?>()
+        val foreign = SleepSchedule(
+            "UTC",
+            listOf(
+                io.github.marcobockelbrink.kubepulse.core.push.SleepWindow(io.github.marcobockelbrink.kubepulse.core.push.WeekTime(1, "20:00"), io.github.marcobockelbrink.kubepulse.core.push.WeekTime(2, "07:00")),
+                io.github.marcobockelbrink.kubepulse.core.push.SleepWindow(io.github.marcobockelbrink.kubepulse.core.push.WeekTime(3, "21:00"), io.github.marcobockelbrink.kubepulse.core.push.WeekTime(4, "05:00")),
+            ),
+        )
+        val r = row(ClusterState.NoConnection).copy(sleepAvailable = true, sleep = foreign)
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onSleepChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.sleep_foreign)).performScrollTo().assertIsSelected()
+        compose.onNodeWithText(s(R.string.sleep_never)).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertTrue("erst nach der Rückfrage", changes.isEmpty())
+        compose.onNodeWithText(s(R.string.sleep_replace_title)).assertExists()
+        compose.onNodeWithText(s(R.string.sleep_replace_cancel)).performClick()
+        compose.waitForIdle()
+        assertTrue(changes.isEmpty())
+
+        compose.onNodeWithText(s(R.string.sleep_never)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.sleep_replace_confirm)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf<SleepSchedule?>(null), changes)
     }
 
     @Test

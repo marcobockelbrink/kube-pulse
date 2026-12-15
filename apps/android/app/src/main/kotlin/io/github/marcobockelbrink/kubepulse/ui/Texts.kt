@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo
 import android.content.Context
 import android.content.res.Resources
 import android.icu.text.DateFormat
@@ -34,8 +35,19 @@ import java.util.Locale
  * Aufbereiteter Zustand eines Clusters für Übersicht und Detail (wie iOS `ClusterSummary`). [invite]: eingeladenes
  * Gerät (ein abgelaufenes Zertifikat heißt dann „neue Einladung nötig“ statt „Gerät neu anmelden“).
  */
-class ClusterSummary(val state: ClusterState, now: Instant, val invite: Boolean = false) {
+class ClusterSummary(
+    val state: ClusterState,
+    private val now: Instant,
+    val invite: Boolean = false,
+    silence: SilenceInfo? = null,
+) {
     val light: Light = light(state, now)
+
+    /** Ohne Verbindung: was der Relay über den Cluster weiß (schläft, abgemeldet …); sonst `null`. */
+    val silence: SilenceInfo? = silence.takeIf { state == ClusterState.NoConnection }
+
+    /** Der Cluster schläft laut Schlafzeit: ruhige Farbe statt Grau. */
+    val isSleeping: Boolean get() = silence is SilenceInfo.Sleeping
     val pulse: PulseSnapshot? = (state as? ClusterState.Live)?.pulse
     val receivedAt: Instant? = (state as? ClusterState.Live)?.receivedAt
     val isStale: Boolean = (state as? ClusterState.Live)?.let { isStale(it.receivedAt, it.pulse.intervalSeconds, now) } ?: false
@@ -56,7 +68,7 @@ class ClusterSummary(val state: ClusterState, now: Instant, val invite: Boolean 
 
     /** Kurzer Grund („1 Node nicht bereit“, „Keine Verbindung“ …). */
     fun reason(res: Resources): String = when (state) {
-        ClusterState.NoConnection -> res.getString(R.string.state_no_connection)
+        ClusterState.NoConnection -> silence?.let { silenceLine(res, it, now) } ?: res.getString(R.string.state_no_connection)
         ClusterState.LoginRequired -> res.getString(R.string.state_login_required)
         ClusterState.DeviceExpired -> res.getString(if (invite) R.string.state_invite_expired else R.string.state_device_expired)
         ClusterState.NotAuthorized -> res.getString(R.string.state_not_authorized)
@@ -87,7 +99,7 @@ class ClusterSummary(val state: ClusterState, now: Instant, val invite: Boolean 
 
     /** Erklärung bei Zuständen ohne (frische) Daten; `null`, wenn es keine braucht. */
     fun note(res: Resources): String? = when (state) {
-        ClusterState.NoConnection -> res.getString(R.string.note_no_connection)
+        ClusterState.NoConnection -> res.getString(if (isSleeping) R.string.note_sleeping else R.string.note_no_connection)
         ClusterState.NotAuthorized -> res.getString(R.string.note_not_authorized)
         is ClusterState.UpdateRequired -> res.getString(R.string.note_update_required)
         ClusterState.AgentTooOld -> res.getString(R.string.note_agent_too_old)
@@ -247,7 +259,23 @@ fun nodeLoadSpoken(res: Resources, n: NodeResourceUse): String {
 fun nodesListedNote(res: Resources, listed: Int, total: Int): String? =
     if (total > listed) res.getString(R.string.resources_nodes_listed, listed, total) else null
 
-fun ClusterRow.summary(now: Instant) = ClusterSummary(state, now, record.config.isInvite)
+fun ClusterRow.summary(now: Instant) = ClusterSummary(state, now, record.config.isInvite, silence)
+
+/** Zeile für einen Cluster ohne Verbindung: „schläft bis Mo 07:00“, „abgemeldet seit 14:32“ … */
+fun silenceLine(res: Resources, info: SilenceInfo, now: Instant, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String = when (info) {
+    is SilenceInfo.Sleeping -> res.getString(R.string.silence_sleeping, silenceTime(res, info.until, now, zone))
+    is SilenceInfo.SignedOff -> res.getString(R.string.silence_signed_off, silenceTime(res, info.since, now, zone))
+    is SilenceInfo.Unreachable -> res.getString(R.string.silence_unreachable, silenceTime(res, info.since, now, zone))
+    is SilenceInfo.Overslept -> res.getString(R.string.silence_overslept, silenceTime(res, info.since, now, zone))
+}
+
+/** „07:00“, an einem anderen Tag als heute „Mo 07:00“ (Uhrzeit des Telefons, 24 Stunden). */
+fun silenceTime(res: Resources, at: Instant, now: Instant, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+    val t = at.atZone(zone)
+    val clock = "%02d:%02d".format(t.hour, t.minute)
+    if (t.toLocalDate() == now.atZone(zone).toLocalDate()) return clock
+    return "${res.getStringArray(R.array.days_short)[t.dayOfWeek.value - 1]} $clock"
+}
 
 /** Zugang eines Clusters für Listen und Einstellungen: Host des Anmeldedienstes bzw. „Per Einladung als …“. */
 fun accessText(res: Resources, row: ClusterRow): String = when (val a = row.record.config.access) {

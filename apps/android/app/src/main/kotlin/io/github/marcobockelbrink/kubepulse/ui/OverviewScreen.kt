@@ -144,7 +144,7 @@ private fun subline(res: Resources, rows: List<ClusterRow>, now: Instant): Strin
             crashing += p.crashingCount
             stuck += p.stuckCount
         }
-        if (s.light != Light.GREEN) others++
+        if (s.light != Light.GREEN && !s.isSleeping) others++
     }
     val nodes = shownCount(ready)
     val parts = mutableListOf(
@@ -176,7 +176,7 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, onClick: ()
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Dot(lightStyle(s.light).dot)
+        Dot(lightStyle(s).dot)
         Text(r.name, fontWeight = FontWeight.SemiBold, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(detail, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary.copy(alpha = 0.6f))

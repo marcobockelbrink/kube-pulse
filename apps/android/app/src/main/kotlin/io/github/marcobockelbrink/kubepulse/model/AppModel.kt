@@ -17,7 +17,10 @@ import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
 import io.github.marcobockelbrink.kubepulse.core.oidc.TokenManager
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
 import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
+import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo
+import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
@@ -159,7 +162,10 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         .stateIn(this.scope, SharingStarted.Eagerly, emptyList())
 
     /** Gesamtampel der angezeigten Cluster; ohne Cluster grau. */
-    val overall: StateFlow<Light> = clusters.map { rows -> rows.maxOfOrNull { it.light } ?: Light.GREY }
+    val overall: StateFlow<Light> = clusters.map { rows ->
+        // Wer planmäßig schläft, zählt nicht mit (sonst wäre die Ampel jedes Wochenende grau); schlafen alle, bleibt Grau.
+        rows.filterNot { it.isSleeping }.ifEmpty { rows }.maxOfOrNull { it.light } ?: Light.GREY
+    }
         .stateIn(this.scope, SharingStarted.Eagerly, Light.GREY)
 
     // Push
@@ -213,23 +219,41 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val push = MutableStateFlow<Map<UUID, PushSwitches>>(emptyMap())
 
         fun rows(): Flow<List<ClusterRow>> = combine(driver.clusters, push, ticks) { list, switches, _ ->
+            val now = env.clock.instant()
             sortRows(
                 list.map { c ->
-                    ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: mutablePushDefaults.value) to c.state
+                    val record = ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: mutablePushDefaults.value)
+                    // Der schlafende Beispiel-Cluster: bis zum nächsten Morgen um 07:00 (die Demo spricht mit keinem Relay).
+                    val silence = c.sleepsUntil?.takeIf { c.state == ClusterState.NoConnection }?.let { SilenceInfo.Sleeping(it) }
+                    ClusterRow(record, c.state, light(c.state, now), silence = silence)
                 },
             )
         }
     }
 
-    private fun realRows(): Flow<List<ClusterRow>> = combine(records, states, ticks) { list, s, _ ->
-        sortRows(list.map { it to (s[it.id] ?: ClusterState.NoConnection) })
+    private fun realRows(): Flow<List<ClusterRow>> = combine(records, states, ticks, relayStates) { list, s, _, relay ->
+        val now = env.clock.instant()
+        sortRows(
+            list.map { r ->
+                val state = s[r.id] ?: ClusterState.NoConnection
+                val active = registrar?.relayActive(r.id) == true && env.push?.enabled == true
+                ClusterRow(
+                    r, state, light(state, now),
+                    // Nur ohne Verbindung; jeder andere Grund (Anmeldung nötig …) bleibt stehen.
+                    silence = if (active && state == ClusterState.NoConnection) SilenceInfo.of(relay[r.id], now) else null,
+                    sleep = if (active) relay[r.id]?.sleep else null,
+                    sleepAvailable = active,
+                    silenceSupported = !repo.noSilence(r.id),
+                )
+            },
+        )
     }
 
-    private fun sortRows(items: List<Pair<ClusterRecord, ClusterState>>): List<ClusterRow> {
-        val now = env.clock.instant()
-        return items.map { (r, s) -> ClusterRow(r, s, light(s, now)) }
-            .sortedWith(compareByDescending<ClusterRow> { it.light }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-    }
+    /** Schlimmster zuerst; schlafende Cluster stehen hinter den grünen. */
+    private fun sortRows(items: List<ClusterRow>): List<ClusterRow> =
+        items.sortedWith(
+            compareByDescending<ClusterRow> { if (it.isSleeping) -1 else it.light.ordinal }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+        )
 
     /** Ampel neu berechnen (Veraltung hängt an der Zeit); im Vordergrund jede Sekunde von selbst. */
     fun tick() = ticks.update { it + 1 }
@@ -253,6 +277,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (ok) {
             records.value = repo.records()
             mutablePushDefaults.value = repo.pushDefaults()
+            relayStates.value = repo.relayStates()
         }
         return ok
     }
@@ -306,6 +331,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         active = true
         records.value.forEach { startWatcher(it) }
         launchPushSync() // Offenes beim Relay nachholen (Abmeldungen, neues Token)
+        records.value.forEach { refreshRelayState(it.id) } // schläft ein Cluster, hat er sich abgemeldet?
         // Beim Hinzufügen gewählter Push, der noch nicht gesetzt ist (z. B. Agent war nicht erreichbar).
         records.value.filter { repo.wantedPush(it.id) != null }.forEach { r -> scope.launch { applyWantedPush(r.id) } }
     }
@@ -763,6 +789,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 discardWatcher(id)
                 records.value = repo.records()
                 fetchedPush.update { it - id }
+                relayStates.update { it - id }
+                relayReadAt -= id
                 launchPushSync() // Abmeldung beim Relay; offline: beim nächsten Vordergrund
             } finally {
                 mutableBusy.value = null
@@ -804,7 +832,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             try {
                 io { repo.setWantedPush(id, null) } // eine offene Wahl vom Hinzufügen ist damit überholt
                 val before = record(id)?.push ?: ClusterRow.PUSH_OFF
-                val turningOn = (switches.red && !before.red) || (switches.yellow && !before.yellow) || (switches.green && !before.green)
+                val turningOn = (switches.red && !before.red) || (switches.yellow && !before.yellow) ||
+                    (switches.green && !before.green) || (switches.unreachable && !before.unreachable)
                 if (turningOn && !ensureNotifications()) {
                     mutableProblem.value = Problem.NOTIFICATIONS_OFF
                     return@launch
@@ -815,6 +844,61 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 }
                 io { reg.apply(id, cfg, switches) }.onFailure { mutableProblem.value = Problem.of(it) }
                 records.value = repo.records()
+                relayStates.value = repo.relayStates()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableProblem.value = if (e is IOException && e !is PushException) Problem.STORE_WRITE else Problem.of(e)
+            } finally {
+                mutablePushBusy.update { it - id }
+            }
+        }
+    }
+
+    // Schlafzeit, Abmeldung und Stille: was die App beim Relay über einen Cluster liest und setzt
+
+    /** Zuletzt gelesener Stand je Cluster beim Relay (auch vorgehalten in der Ablage). */
+    private val relayStates = MutableStateFlow<Map<UUID, ClusterRelayState>>(emptyMap())
+    private val relayReadAt = HashMap<UUID, java.time.Instant>()
+
+    /**
+     * Stand eines Clusters beim Relay lesen (Schlafzeit, letzte Meldung, Abmeldung). Fehler bleiben still:
+     * Dann gilt der letzte bekannte Stand. [force]: aus Anlass (Verbindung verloren, Cluster-Seite), sonst
+     * höchstens einmal je [RELAY_STATE_INTERVAL]; nie öfter als einmal je Sekunde (jede Unterschrift gilt beim
+     * Relay einmal). Ohne Schalter fragt die App nicht.
+     */
+    fun refreshRelayState(id: UUID, force: Boolean = false): Job? {
+        val reg = registrar ?: return null
+        if (env.push?.enabled != true || demo.value != null || !repo.isOpen || !reg.relayActive(id)) return null
+        val now = env.clock.instant()
+        relayReadAt[id]?.let { last ->
+            val since = Duration.between(last, now)
+            if (!since.isNegative && since < (if (force) Duration.ofSeconds(1) else RELAY_STATE_INTERVAL)) return null
+        }
+        relayReadAt[id] = now
+        return scope.launch {
+            try {
+                if (io { reg.readState(id) } != null) relayStates.value = repo.relayStates()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Der vorgehaltene Stand gilt weiter.
+            }
+        }
+    }
+
+    /**
+     * Schlafzeit des Clusters setzen ([schedule] `null`: keine). Scheitert es, bleibt die bisherige, und der
+     * Grund steht in [problem].
+     */
+    fun setSleep(id: UUID, schedule: SleepSchedule?): Job? {
+        val reg = registrar ?: return null
+        if (env.push?.enabled != true || demo.value != null || id in mutablePushBusy.value || !reg.relayActive(id)) return null
+        mutablePushBusy.update { it + id }
+        return scope.launch {
+            try {
+                io { reg.setSleep(id, schedule) }.onFailure { mutableProblem.value = Problem.of(it) }
+                relayStates.value = repo.relayStates()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1009,6 +1093,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         workScope.launch {
             try {
                 reg.sync(token)
+                records.value = repo.records() // ein älterer Relay nimmt „Nicht erreichbar“ nicht an
+                relayStates.value = repo.relayStates()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1539,7 +1625,10 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             }
         }
         if (id in revokedFinal) return
+        // Verbindung verloren: beim Relay nachfragen, ob der Cluster schläft oder sich abgemeldet hat.
+        val before = states.value[id]
         states.update { it + (id to s) }
+        if (s == ClusterState.NoConnection && before != null && before != ClusterState.NoConnection) refreshRelayState(id, force = true)
     }
 
     /**
@@ -1704,6 +1793,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     }
 
     internal companion object {
+        /** Ohne Anlass fragt die App den Stand eines Clusters beim Relay höchstens so oft ab. */
+        val RELAY_STATE_INTERVAL: Duration = Duration.ofSeconds(60)
+
         /** So oft wird eine offene Push-Wahl ohne FCM-Token (keine Play-Dienste) versucht, dann verworfen. */
         const val MAX_FCM_ATTEMPTS = 3
 

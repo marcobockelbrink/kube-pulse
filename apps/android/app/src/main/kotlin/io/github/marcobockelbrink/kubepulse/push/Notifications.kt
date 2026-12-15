@@ -65,7 +65,7 @@ object PushNotifications {
         }
         if (record != null && !wanted(record.push, notice.status)) return null // Schalter dafür ist aus
         val cfg = record?.let { repo?.pushConfig(it.id) }
-        val details = if (cfg != null && record.push?.details == true && notice.status != PushStatus.UNKNOWN) {
+        val details = if (cfg != null && record.push?.details == true && notice.status != PushStatus.UNKNOWN && !notice.status.isSilence) {
             DetailCipher.openOrNull(cfg.detailKey, notice.clusterId, notice.details)
         } else {
             null
@@ -81,6 +81,7 @@ object PushNotifications {
             PushStatus.RED -> s.red
             PushStatus.YELLOW -> s.yellow
             PushStatus.GREEN -> s.green
+            PushStatus.UNREACHABLE, PushStatus.NOT_AWAKE, PushStatus.REACHABLE -> s.unreachable
             PushStatus.UNKNOWN -> s.anyOn
         }
     }

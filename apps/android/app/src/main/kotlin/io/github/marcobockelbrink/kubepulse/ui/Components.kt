@@ -74,13 +74,16 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 
 /** Symbol der Ampel: Icon oder „?“ für grau. */
 @Composable
-fun LightSymbol(light: Light, color: Color, size: Int) {
-    val style = lightStyle(light)
+fun LightSymbol(light: Light, color: Color, size: Int) = LightSymbol(lightStyle(light), color, size)
+
+/** Symbol einer Darstellung: Icon oder Zeichen („?“ für grau, Mond für schlafend). */
+@Composable
+fun LightSymbol(style: LightStyle, color: Color, size: Int) {
     val icon = style.symbol
     if (icon != null) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(size.dp))
     } else {
-        Text("?", color = color, fontSize = (size * 0.95f).sp, fontWeight = FontWeight.Bold)
+        Text(style.symbolText, color = color, fontSize = (size * 0.95f).sp, fontWeight = FontWeight.Bold)
     }
 }
 

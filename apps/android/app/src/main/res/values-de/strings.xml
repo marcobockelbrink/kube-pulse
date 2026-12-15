@@ -347,4 +347,37 @@
     <string name="invite_replace_ca_changed">Achtung: Der Server weist sich mit einer anderen Zertifizierungsstelle aus als bisher bei diesem Cluster. Ersetze ihn nur, wenn dein Admin das angekündigt hat.</string>
     <string name="invite_replace_confirm">„%1$s“ ersetzen</string>
     <string name="invite_person_differs">Eingelöst als %1$s – so ist die Einladung beim Agenten eingetragen.</string>
+
+    <!-- Schlafzeit, Abmeldung und Stille -->
+    <string name="push_unreachable">Nicht erreichbar</string>
+    <string name="push_unreachable_footer">„Nicht erreichbar“ meldet, wenn sich der Cluster 20 Minuten nicht meldet oder nach der Schlafzeit nicht aufwacht.</string>
+    <string name="silence_sleeping">schläft bis %1$s</string>
+    <string name="silence_signed_off">abgemeldet seit %1$s</string>
+    <string name="silence_unreachable">nicht erreichbar seit %1$s</string>
+    <string name="silence_overslept">sollte seit %1$s wach sein</string>
+    <string name="note_sleeping">Der Cluster schläft laut Schlafzeit. Sobald er aufwacht und sich meldet, steht hier wieder sein Zustand.</string>
+    <string name="sleep_title">Schlafzeiten</string>
+    <string name="sleep_never">Nie</string>
+    <string name="sleep_evenings">Abends und am Wochenende</string>
+    <string name="sleep_weekends">Nur Wochenende</string>
+    <string name="sleep_custom">Eigene Zeiten</string>
+    <string name="sleep_foreign">Eigene Zeiten (auf einem anderen Gerät gesetzt)</string>
+    <string name="sleep_sleep_at">Schläft ein um</string>
+    <string name="sleep_wake_at">Wacht auf um</string>
+    <string name="sleep_all_weekend">Am Wochenende durchgehend</string>
+    <string name="sleep_zone">Zeitzone: %1$s</string>
+    <string name="sleep_footer">In der Schlafzeit kommt keine Mitteilung „Nicht erreichbar“. Die Schlafzeiten gelten für alle Geräte dieses Clusters.</string>
+    <string name="sleep_replace_title">Schlafzeiten ersetzen?</string>
+    <string name="sleep_replace_message">Die Schlafzeiten wurden auf einem anderen Gerät gesetzt und lassen sich hier nicht bearbeiten. Mit der Auswahl ersetzt du sie.</string>
+    <string name="sleep_replace_confirm">Ersetzen</string>
+    <string name="sleep_replace_cancel">Abbrechen</string>
+    <string-array name="days_short">
+        <item>Mo</item>
+        <item>Di</item>
+        <item>Mi</item>
+        <item>Do</item>
+        <item>Fr</item>
+        <item>Sa</item>
+        <item>So</item>
+    </string-array>
 </resources>

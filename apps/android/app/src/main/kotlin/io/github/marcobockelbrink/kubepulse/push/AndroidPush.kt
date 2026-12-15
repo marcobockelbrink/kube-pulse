@@ -9,6 +9,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.RelayClient
+import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -21,6 +22,13 @@ class RelayClientApi(private val client: RelayClient) : RelayApi {
         client.subscribe(cfg, deviceId, fcmToken, switches)
 
     override suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String) = client.unsubscribe(cfg, deviceId)
+
+    override suspend fun putSleep(cfg: PushClusterConfig, deviceId: String, schedule: SleepSchedule) =
+        client.putSleep(cfg, deviceId, schedule)
+
+    override suspend fun deleteSleep(cfg: PushClusterConfig, deviceId: String) = client.deleteSleep(cfg, deviceId)
+
+    override suspend fun state(cfg: PushClusterConfig, deviceId: String) = client.state(cfg, deviceId)
 }
 
 /**
