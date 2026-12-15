@@ -138,8 +138,8 @@ Die Logik ohne Oberfläche liegt im Swift-Package `apps/ios/KubePulseKit`
 3. Beim ersten Mal auf dem iPhone den Entwicklermodus einschalten und dem
    Entwicklerzertifikat vertrauen (Einstellungen, Allgemein, VPN & Geräteverwaltung).
 
-Die CI baut und testet nur für den Simulator, ohne Signatur. Verteilt wird per
-Xcode (später TestFlight), nicht über den App Store.
+Die CI baut und testet nur für den Simulator, ohne Signatur. Verteilt wird über
+den [App Store](https://apps.apple.com/app/kube-puls/id6844105474); neue Stände gehen vorab an TestFlight.
 
 ## Cluster hinzufügen: Einrichtungs-Link
 
@@ -512,7 +512,6 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
 - Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
   und neu hinzufügen.
 - Nur iPhone (kein iPad-/Mac-Layout), keine Android-App (später nativ, ADR-004).
-- Verteilung per Xcode, nicht über den App Store.
 
 ## English
 
@@ -644,8 +643,8 @@ The logic without UI lives in the Swift package `apps/ios/KubePulseKit`
 3. The first time, enable Developer Mode on the iPhone and trust the developer
    certificate (Settings, General, VPN & Device Management).
 
-CI only builds and tests for the simulator, unsigned. Distribution is via Xcode
-(later TestFlight), not the App Store.
+CI only builds and tests for the simulator, unsigned. Distribution is via the
+[App Store](https://apps.apple.com/app/kube-puls/id6844105474); new builds go to TestFlight first.
 
 ### Add a cluster: setup link
 
@@ -948,4 +947,3 @@ identity, no tracking.
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.
 - iPhone only (no iPad/Mac layout), no Android app yet (native later, ADR-004).
-- Distribution via Xcode, not the App Store.

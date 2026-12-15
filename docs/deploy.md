@@ -400,6 +400,33 @@ helm upgrade kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
 - **Was den Cluster verlässt:** Cluster-Kennung, Status und verschlüsselte Details, dazu technische Angaben (Replika, Zeit, beim ersten Kontakt zwei abgeleitete Schlüssel); vollständig in [architecture.md → Push](architecture.md#push). Clusternamen und Klartext-Details sehen weder Relay noch Apple oder Google.
 - **Ausschalten:** `push.enabled: false` und `helm upgrade`. Der Agent baut dann keine Verbindung zum Relay mehr auf, und die NetworkPolicy gibt keinen Ausgang dorthin frei. Schon angemeldete Telefone bleiben beim Relay eingetragen, bekommen aber nichts mehr.
 
+## Schlafende und nicht erreichbare Cluster (ab v0.8.0)
+
+Ab v0.8.0 meldet sich der Agent beim Herunterfahren beim Push-Relay ab, und der Relay bemerkt
+Cluster, die sich 20 Minuten nicht melden. Die Apps bekommen dafür den Schalter „Nicht
+erreichbar“ und Schlafzeiten je Cluster. Verhalten und Einstellungen des Relays stehen in
+[relay.md](relay.md).
+
+- **Reihenfolge beim Upgrade: erst der Relay, dann Agenten und Apps.** Ein älterer Relay lehnt
+  den neuen Schalter ab; die Apps melden sich dann ohne ihn an und blenden Schalter und
+  Schlafzeiten für diesen Cluster aus.
+- **Agent an einem älteren Relay:** arbeitet wie bisher, seine Abmeldung bleibt ohne Wirkung.
+- **Am Agenten ist nichts einzustellen:** keine neuen Chart-Werte, keine neuen Rechte, keine
+  neue Netzwerkfreigabe. Voraussetzung ist wie bisher `push.enabled: true`.
+- **Eigener Relay:** `RELAY_PUBLIC_URL` setzen und nach dem Start im Log die Zeile
+  `selfcheck: relay reaches its own public address` prüfen ([relay.md](relay.md)).
+- **Schlafmodus des Clusters (z. B. Gardener-Hibernation):** Die Schlafzeiten stellt man in der
+  App ein; der Agent liest den Zeitplan des Clusters nicht aus.
+
+*English:* Since v0.8.0 the agent signs off from the push relay on shutdown, and the relay notices
+clusters that have not reported for 20 minutes; the apps add the switch "Unreachable" and sleep
+times per cluster. Upgrade the relay first, then agents and apps: an older relay rejects the new
+switch, and the apps then hide it and the sleep times for that cluster. Nothing to configure on the
+agent (no new chart values, permissions or network access; `push.enabled: true` as before). When you
+run your own relay, set `RELAY_PUBLIC_URL` and check the log for
+`selfcheck: relay reaches its own public address`. Sleep times are set in the app; the agent does
+not read the cluster's hibernation schedule. Details: [relay.md](relay.md).
+
 ## Pod-Details und Auslastung (ab v0.6.0)
 
 Ab v0.6.0 zeigt die App zu Pods mit Problemen Grund, Exit-Code, Container und Image, meldet
