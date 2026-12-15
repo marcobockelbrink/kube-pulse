@@ -34,6 +34,8 @@ type vectors struct {
 	Details detailsVector `json:"details"`
 
 	Sleep sleepVector `json:"sleep"`
+	// SleepDST: Fensterränder in der übersprungenen und in der doppelten Stunde.
+	SleepDST sleepVector `json:"sleep_dst"`
 }
 
 // sleepVector: eine Schlafzeit und Zeitpunkte mit dem erwarteten Ergebnis von
@@ -57,11 +59,22 @@ var sleepVectorTimes = []string{
 	"2027-03-29 07:00", "2027-10-31 02:30", "2027-11-01 06:59", "2027-11-01 07:00",
 }
 
-func buildSleepVector(t *testing.T) sleepVector {
+// sleepDSTVectorTimes sind UTC-Zeiten rund um die Umstellungen am 28.03.2027
+// (01:00Z) und 31.10.2027 (01:00Z).
+var sleepDSTVectorTimes = []string{
+	"2027-03-28T00:59:00Z", "2027-03-28T01:00:00Z", "2027-03-28T01:29:00Z", "2027-03-28T01:30:00Z",
+	"2027-04-04T00:45:00Z", "2027-10-31T00:14:00Z", "2027-10-31T00:15:00Z", "2027-10-31T00:29:00Z",
+	"2027-10-31T00:30:00Z", "2027-10-31T01:45:00Z", "2027-10-31T02:29:00Z", "2027-10-31T02:30:00Z",
+}
+
+func buildSleepVector(t *testing.T, schedule SleepSchedule, times []string) sleepVector {
 	t.Helper()
-	v := sleepVector{Schedule: nightsAndWeekends()}
-	for _, s := range sleepVectorTimes {
-		at := berlin(t, s)
+	v := sleepVector{Schedule: schedule}
+	for _, s := range times {
+		at, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			at = berlin(t, s)
+		}
 		c := sleepCase{At: at.UTC().Format(time.RFC3339)}
 		asleep, until := v.Schedule.Asleep(at)
 		if c.Asleep = asleep; asleep {
@@ -141,7 +154,8 @@ func buildVectors(t *testing.T) vectors {
 			Nonce:     hex.EncodeToString(nonce[:]),
 			Blob:      blob,
 		},
-		Sleep: buildSleepVector(t),
+		Sleep:    buildSleepVector(t, nightsAndWeekends(), sleepVectorTimes),
+		SleepDST: buildSleepVector(t, dstEdges(), sleepDSTVectorTimes),
 	}
 }
 

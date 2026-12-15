@@ -1,7 +1,10 @@
 package notify
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -166,9 +169,70 @@ func TestSignOffOfOneReplicaKeepsCluster(t *testing.T) {
 	if !e.signOff("r2") {
 		t.Fatal("last replica signed off, cluster still counts as alive")
 	}
-	if !e.n.SignOff("ffffffffffffffffffffffffffffffff", "r1") {
-		t.Fatal("unknown cluster: sign-off must count as the last")
+}
+
+// Kurz nach dem Start kennt der Notifier noch nicht alle Replikas: Die
+// Abmeldung eines unbekannten Clusters gilt dann nicht als die letzte. Sonst
+// stünde ein laufender Cluster als abgemeldet da, nur weil sich eine von zwei
+// Replikas vor dem ersten Herzschlag der anderen abmeldet.
+func TestSignOffOfUnknownClusterAfterStart(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	const other = "ffffffffffffffffffffffffffffffff"
+	if e.n.SignOff(other, "r1") {
+		t.Fatal("right after the start an unknown cluster must not count as signed off")
 	}
+	e.clock.Add(19 * time.Minute)
+	if e.n.SignOff(other, "r1") {
+		t.Fatal("19 min after the start: still too early")
+	}
+	e.clock.Add(time.Minute)
+	if !e.n.SignOff(other, "r1") {
+		t.Fatal("20 min after the start every living replica has reported: sign-off counts")
+	}
+}
+
+// failingMarks ist ein Store, dessen MarkNotified scheitern kann (volle Platte).
+type failingMarks struct {
+	*store.Store
+	fail bool
+}
+
+func (f *failingMarks) MarkNotified(ctx context.Context, clusterID, deviceID, status string, at time.Time) error {
+	if f.fail {
+		return errors.New("disk full")
+	}
+	return f.Store.MarkNotified(ctx, clusterID, deviceID, status, at)
+}
+
+// Lässt sich die Mitteilung nicht vermerken, geht sie trotzdem nur einmal raus;
+// der Vermerk wird nachgeholt, sobald die Datenbank wieder schreibt.
+func TestMarkFailureDoesNotRepeatNotice(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	st := &failingMarks{Store: e.st, fail: true}
+	e.n = New(Config{Store: st, Sender: e.fake, Now: e.clock.Now,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	e.live("r1", "green")
+	e.advance(21 * time.Minute)
+	for i := 0; i < 40; i++ {
+		e.advance(15 * time.Second)
+	}
+	e.wantStatuses("unreachable")
+	if s := e.sub("d1"); s.LastNotified == "unreachable" {
+		t.Fatalf("mark should have failed: %+v", s)
+	}
+	st.fail = false
+	e.advance(15 * time.Second)
+	e.wantStatuses("unreachable")
+	if s := e.sub("d1"); s.LastNotified != "unreachable" {
+		t.Fatalf("mark not caught up: %+v", s)
+	}
+	// Neuer Ausfall nach der Rückkehr: wieder genau eine Mitteilung.
+	e.live("r1", "green")
+	e.advance(5 * time.Minute)
+	e.wantStatuses("unreachable", "reachable")
+	e.live("r1", "green")
+	e.advance(21 * time.Minute)
+	e.wantStatuses("unreachable", "reachable", "unreachable")
 }
 
 // Eine Replika, deren letzte Meldung älter ist als das Fenster, zählt nicht mehr.

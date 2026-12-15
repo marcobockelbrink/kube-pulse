@@ -20,15 +20,18 @@ const massMin = 3
 const maxHoldWindows = 2
 
 // SignOff entfernt eine Replika, deren Agent sich abgemeldet hat. last meldet,
-// dass danach keine lebende Replika des Clusters mehr bekannt ist (auch bei
-// unbekanntem Cluster): Erst dann gilt der Cluster als abgemeldet.
+// dass danach keine lebende Replika des Clusters mehr bekannt ist: Erst dann
+// gilt der Cluster als abgemeldet. Bei einem unbekannten Cluster gilt das erst
+// ein Replika-Fenster nach dem Start: Vorher haben sich noch nicht alle
+// lebenden Replikas gemeldet, und ein laufender Cluster stünde sonst als
+// abgemeldet da.
 func (n *Notifier) SignOff(clusterID, replicaID string) (last bool) {
 	now := n.cfg.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	c := n.clusters[clusterID]
 	if c == nil {
-		return true
+		return !now.Before(n.startQuiet)
 	}
 	delete(c.replicas, replicaID)
 	if !n.refresh(clusterID, c, now) {
@@ -100,6 +103,16 @@ func (n *Notifier) silence(ctx context.Context) {
 	if err != nil {
 		n.cfg.Log.Warn("notify: list silent clusters failed", "err", err)
 		return
+	}
+	// Offene Vermerke nur für Cluster behalten, die noch still sind.
+	stillSilent := make(map[string]bool, len(silentClusters))
+	for _, c := range silentClusters {
+		stillSilent[c.ID] = true
+	}
+	for k, u := range n.unmarked {
+		if !stillSilent[u.clusterID] {
+			delete(n.unmarked, k)
+		}
 	}
 	var due []notice
 	for _, c := range silentClusters {
@@ -199,9 +212,25 @@ func (n *Notifier) notify(ctx context.Context, d notice, now time.Time) {
 		if !sub.Unreachable || silent(sub.LastNotified) {
 			continue
 		}
+		key := d.c.ID + "/" + sub.DeviceID
+		if u, open := n.unmarked[key]; open {
+			// Schon verschickt, nur der Vermerk fehlt noch: nachholen, nie
+			// noch einmal senden.
+			if err := n.cfg.Store.MarkNotified(ctx, d.c.ID, sub.DeviceID, u.status, now); err == nil {
+				delete(n.unmarked, key)
+			}
+			continue
+		}
 		if n.alive(d.c.ID, now) {
 			return
 		}
-		n.push(ctx, log, sub, deliver.Message{ClusterID: d.c.ID, Status: d.reason}, d.reason, now)
+		if _, marked := n.push(ctx, log, sub, deliver.Message{ClusterID: d.c.ID, Status: d.reason}, d.reason, now); !marked {
+			n.unmarked[key] = unmarked{d.c.ID, d.reason}
+		}
 	}
 }
+
+// unmarked ist eine Mitteilung, die raus ist, deren Vermerk im Store aber
+// scheiterte. Die Stille-Prüfung arbeitet aus dem Store und würde sie sonst
+// bei jedem Tick erneut verschicken.
+type unmarked struct{ clusterID, status string }

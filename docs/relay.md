@@ -85,7 +85,9 @@ Clusternamen und kann die Details nicht lesen.
   `status: bye`, ohne `details` und `keys` (ein Versuch, höchstens 5 s). Sie zählt nicht als
   Meldung. Der Cluster gilt erst als abgemeldet, wenn sich die letzte dem Relay bekannte
   Replika abgemeldet hat; jede Statusmeldung hebt die Abmeldung auf. Ein Rollout (neue Pods
-  melden, alte melden sich ab) bleibt so unauffällig.
+  melden, alte melden sich ab) bleibt so unauffällig. In den ersten 20 Minuten nach einem
+  Start des Relays zählt die Abmeldung eines Clusters, von dem er seither keine Meldung hat,
+  noch nicht.
 - **Nicht erreichbar:** Meldet sich ein Cluster 20 Minuten nicht (ab der letzten Meldung oder
   der Abmeldung), bekommen Geräte mit dem Schalter `unreachable` einmal die Mitteilung
   `unreachable`. Meldet er danach grün, folgt `reachable`; meldet er rot oder gelb, nur die
@@ -98,7 +100,10 @@ Clusternamen und kann die Details nicht lesen.
   20 Minuten erst in ihr ablaufen. Hat sich der Cluster 20 Minuten nach der Weckzeit nicht
   gemeldet, kommt `not_awake` (nicht zusätzlich zu einem früheren `unreachable`). Eine
   Schlafzeit unterdrückt nie Rot, Gelb oder Grün. Der Relay rechnet mit eingebetteten
-  Zeitzonen-Daten, Sommerzeit eingeschlossen.
+  Zeitzonen-Daten, Sommerzeit eingeschlossen: Die Uhrzeit bleibt Ortszeit. Gibt es eine Uhrzeit
+  am Tag der Umstellung nicht, rückt sie um die Länge der Lücke vor (02:30 wird 03:30); gibt es
+  sie zweimal, gilt das erste Vorkommen. Die gemeinsamen Testvektoren
+  (`testdata/push/vectors.json`, `sleep` und `sleep_dst`) legen das für Relay und Apps fest.
 - **Schonfrist und Massenschutz:** In den ersten 20 Minuten nach seinem Start verschickt der
   Relay keine dieser Mitteilungen; die Agenten melden in dieser Zeit ihren Stand neu.
   Verstummen innerhalb von 20 Minuten mindestens drei Cluster und mehr, als noch melden, hält
@@ -107,9 +112,12 @@ Clusternamen und kann die Details nicht lesen.
   Relay selbst nicht erreichbar. Abgemeldete und schlafende Cluster zählen nicht mit. Endet der
   Zustand, gilt noch einmal die Schonfrist. Zurückgehalten wird eine Mitteilung höchstens 40
   Minuten über ihre Fälligkeit hinaus, damit niemand mit eigenen, gemeinsam verstummten
-  Clustern fremde Mitteilungen unterdrücken kann. Weil die Agenten versetzt melden, werden die
-  Cluster nacheinander fällig; der Schutz greift erst, wenn die Bedingung erfüllt ist, und
-  einzelne frühe Mitteilungen können vorher rausgehen.
+  Clustern fremde Mitteilungen unterdrücken kann. **Grenze des Schutzes:**
+  Die Agenten melden versetzt, darum werden die Cluster bei einem Ausfall auf der Seite des
+  Relays nacheinander fällig. Der Schutz greift erst, wenn die Bedingung erfüllt ist; bis dahin
+  kann etwa die Hälfte der Cluster eine Mitteilung bekommen (gefolgt von `reachable`, sobald
+  sie wieder melden). Wer das ausschließen will, überwacht die Erreichbarkeit des Relays von
+  außen.
 - Body je Anfrage ≤ 4 KB, `Content-Type: application/json`, genau ein Objekt ohne unbekannte
   Felder; `cluster_id` und `device_id` je 32 Hex-Zeichen (klein).
 
@@ -391,7 +399,8 @@ cannot read the details.
   `status: bye`, without `details` and `keys` (one attempt, at most 5 s). It does not count as
   a report. The cluster only counts as signed off once the last replica known to the relay has
   signed off; any status report lifts the sign-off. A rollout (new pods report, old ones sign
-  off) therefore goes unnoticed.
+  off) therefore goes unnoticed. During the first 20 minutes after a relay start, the sign-off
+  of a cluster it has not heard from since does not count yet.
 - **Unreachable:** when a cluster has not reported for 20 minutes (since its last report or
   its sign-off), devices with the `unreachable` switch get one `unreachable` notification. If
   it then reports green, `reachable` follows; if it reports red or yellow, only the usual
@@ -404,7 +413,10 @@ cannot read the details.
   the 20 minutes only run out inside it. If the cluster has not reported 20 minutes after the
   wake time, `not_awake` is sent (not on top of an earlier `unreachable`). A sleep schedule
   never suppresses red, yellow or green. The relay uses embedded time zone data, daylight
-  saving time included.
+  saving time included: times stay local times. A time that does not exist on the day of the
+  change moves forward by the length of the gap (02:30 becomes 03:30); a time that exists
+  twice means its first occurrence. The shared test vectors (`testdata/push/vectors.json`,
+  `sleep` and `sleep_dst`) pin this for relay and apps.
 - **Grace period and mass guard:** during the first 20 minutes after its start the relay sends
   none of these notifications; the agents report their state anew in that time. When at least
   three clusters fall silent within 20 minutes and they outnumber those still reporting, the
@@ -413,9 +425,11 @@ cannot read the details.
   the likelier culprit. Signed-off and sleeping clusters do not count. When the state ends, the
   grace period applies once more. A notification is held for at most 40 minutes past its due
   time, so nobody can suppress other clusters' notifications with own clusters that fall
-  silent together. Because agents report at staggered times, clusters become due one after
-  another; the guard only acts once the condition holds, and single early notifications can go
-  out before that.
+  silent together. **Limit of the guard:** agents
+  report at staggered times, so in a relay-side outage clusters become due one after another.
+  The guard only acts once the condition holds; until then about half of the clusters can get
+  a notification (followed by `reachable` once they report again). Operators who want to rule
+  that out monitor the relay's reachability from outside.
 - Body ≤ 4 KB per request, `Content-Type: application/json`, exactly one object without
   unknown fields; `cluster_id` and `device_id` 32 lowercase hex characters each.
 

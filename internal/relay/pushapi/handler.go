@@ -552,7 +552,7 @@ func (h *Handler) changeSleep(w http.ResponseWriter, r *http.Request, stage stri
 func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 	c, _, _, aerr := h.deviceRequest(w, r)
 	if aerr != nil {
-		h.fail(w, *aerr, "state", r.PathValue("cluster"))
+		h.fail(w, *aerr, "state", "")
 		return
 	}
 	if ok, wait := h.reads.allow(c.ID, h.Now()); !ok {

@@ -17,6 +17,14 @@ func nightsAndWeekends() SleepSchedule {
 	return s
 }
 
+// dstEdges hat Fensterränder in der Stunde der Zeitumstellung.
+func dstEdges() SleepSchedule {
+	return SleepSchedule{TZ: "Europe/Berlin", Windows: []SleepWindow{
+		{From: WeekTime{7, "02:30"}, To: WeekTime{7, "03:30"}},
+		{From: WeekTime{6, "20:00"}, To: WeekTime{7, "02:15"}},
+	}}
+}
+
 func berlin(t *testing.T, s string) time.Time {
 	t.Helper()
 	loc, err := time.LoadLocation("Europe/Berlin")
@@ -100,6 +108,42 @@ func TestDSTFallBack(t *testing.T) {
 	if !ok || got.UTC().Format(time.RFC3339) != "2027-11-01T06:00:00Z" {
 		t.Fatalf("PrevWake = %s, %v", got.UTC(), ok)
 	}
+}
+
+// Fenster, dessen Ränder in der doppelten Stunde liegen (So 31.10.2027, 02:00
+// bis 03:00 gibt es zweimal): Es gilt das erste Vorkommen, wie bei java.time.
+func TestDSTRepeatedHourTakesFirstOccurrence(t *testing.T) {
+	utc := func(s string) time.Time {
+		at, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	s := dstEdges()
+	// So 02:30 (erstes Mal, Sommerzeit) = 00:30Z; So 03:30 Winterzeit = 02:30Z.
+	wantAsleep(t, s, utc("2027-10-31T00:29:00Z"), false, time.Time{})
+	wantAsleep(t, s, utc("2027-10-31T00:30:00Z"), true, utc("2027-10-31T02:30:00Z"))
+	wantAsleep(t, s, utc("2027-10-31T01:45:00Z"), true, utc("2027-10-31T02:30:00Z"))
+	wantAsleep(t, s, utc("2027-10-31T02:30:00Z"), false, time.Time{})
+	// Sa 20:00 bis So 02:15: endet beim ersten 02:15 (00:15Z).
+	wantAsleep(t, s, utc("2027-10-31T00:14:00Z"), true, utc("2027-10-31T00:15:00Z"))
+	wantAsleep(t, s, utc("2027-10-31T00:15:00Z"), false, time.Time{})
+}
+
+// Fenster in der übersprungenen Stunde (So 28.03.2027, 02:00 bis 03:00 gibt es
+// nicht): Die Uhrzeit rückt um die Länge der Lücke vor, wie bei java.time und
+// Foundation. 02:30 bis 03:30 fällt damit an diesem einen Tag weg.
+func TestDSTSkippedHourShiftsForward(t *testing.T) {
+	s := dstEdges()
+	// Sa 20:00 bis So 02:15 endet um 03:15 Sommerzeit (02:15 gibt es nicht).
+	wantAsleep(t, s, berlin(t, "2027-03-28 01:59"), true, berlin(t, "2027-03-28 03:15"))
+	wantAsleep(t, s, berlin(t, "2027-03-28 03:14"), true, berlin(t, "2027-03-28 03:15"))
+	for _, at := range []string{"2027-03-28 03:15", "2027-03-28 03:29", "2027-03-28 03:30", "2027-03-28 03:45"} {
+		wantAsleep(t, s, berlin(t, at), false, time.Time{})
+	}
+	// Eine Woche später ist das Fenster wieder da.
+	wantAsleep(t, s, berlin(t, "2027-04-04 02:45"), true, berlin(t, "2027-04-04 03:30"))
 }
 
 func TestEmptyScheduleNeverAsleep(t *testing.T) {
@@ -196,21 +240,23 @@ func TestSubscriptionUnreachableOptional(t *testing.T) {
 
 func TestSleepMatchesVectors(t *testing.T) {
 	v := loadVectors(t)
-	if len(v.Sleep.Cases) < 8 {
-		t.Fatalf("nur %d Schlafzeit-Fälle in den Vektoren", len(v.Sleep.Cases))
-	}
-	for _, c := range v.Sleep.Cases {
-		at, err := time.Parse(time.RFC3339, c.At)
-		if err != nil {
-			t.Fatal(err)
+	for name, sv := range map[string]sleepVector{"sleep": v.Sleep, "sleep_dst": v.SleepDST} {
+		if len(sv.Cases) < 8 {
+			t.Fatalf("%s: nur %d Fälle in den Vektoren", name, len(sv.Cases))
 		}
-		asleep, until := v.Sleep.Schedule.Asleep(at)
-		gotUntil := ""
-		if asleep {
-			gotUntil = until.UTC().Format(time.RFC3339)
-		}
-		if asleep != c.Asleep || gotUntil != c.Until {
-			t.Errorf("%s: asleep %v bis %q, want %v bis %q", c.At, asleep, gotUntil, c.Asleep, c.Until)
+		for _, c := range sv.Cases {
+			at, err := time.Parse(time.RFC3339, c.At)
+			if err != nil {
+				t.Fatal(err)
+			}
+			asleep, until := sv.Schedule.Asleep(at)
+			gotUntil := ""
+			if asleep {
+				gotUntil = until.UTC().Format(time.RFC3339)
+			}
+			if asleep != c.Asleep || gotUntil != c.Until {
+				t.Errorf("%s %s: asleep %v bis %q, want %v bis %q", name, c.At, asleep, gotUntil, c.Asleep, c.Until)
+			}
 		}
 	}
 }

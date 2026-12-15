@@ -128,6 +128,32 @@ func (s SleepSchedule) Validate() error {
 
 type span struct{ from, to time.Time }
 
+// wallTime ist der Zeitpunkt mit dieser Ortszeit. Zwei Sonderfälle der
+// Zeitumstellung, für Relay und Apps gleich festgelegt:
+//   - Gibt es die Uhrzeit nicht (übersprungene Stunde), rückt sie um die Länge
+//     der Lücke vor (02:30 wird 03:30). So rechnet time.Date ohnehin.
+//   - Gibt es sie zweimal (doppelte Stunde), gilt das erste Vorkommen.
+//     time.Date legt sich da nicht fest, darum hier ausdrücklich.
+func wallTime(year int, month time.Month, day, hour, minute int, loc *time.Location) time.Time {
+	t := time.Date(year, month, day, hour, minute, 0, 0, loc)
+	start, _ := t.ZoneBounds()
+	if start.IsZero() {
+		return t
+	}
+	_, offset := t.Zone()
+	_, before := start.Add(-time.Second).Zone()
+	if before <= offset {
+		return t
+	}
+	// t liegt nach einer Rückstellung der Uhr: Dieselbe Ortszeit gab es
+	// vielleicht schon vor der Umstellung.
+	early := t.Add(-time.Duration(before-offset) * time.Second)
+	if early.Before(start) && early.Hour() == t.Hour() && early.Minute() == t.Minute() && early.Day() == t.Day() {
+		return early
+	}
+	return t
+}
+
 // spans liefert die Schlafenszeiten rund um t (zwei Wochen zurück, eine vor),
 // aufsteigend; überlappende und anstoßende Fenster sind zusammengefasst.
 // Beginn und Ende entstehen je Woche aus der Ortszeit, damit die Uhrzeit über
@@ -143,7 +169,7 @@ func (s SleepSchedule) spans(t time.Time) []span {
 	monday := lt.Day() - (int(lt.Weekday())+6)%7
 	at := func(week int, w WeekTime, extraDays int) time.Time {
 		h, m, _ := w.clock()
-		return time.Date(lt.Year(), lt.Month(), monday+7*week+w.Day-1+extraDays, h, m, 0, 0, loc)
+		return wallTime(lt.Year(), lt.Month(), monday+7*week+w.Day-1+extraDays, h, m, loc)
 	}
 	var all []span
 	for _, w := range s.Windows {

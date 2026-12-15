@@ -85,10 +85,13 @@ type Notifier struct {
 
 	evalMu sync.Mutex // eine Auswertung zur Zeit; schützt auch die Felder darunter
 
-	startQuiet time.Time // Schonfrist nach dem Start: bis dahin keine Mitteilung über stille Cluster
+	startQuiet time.Time // Schonfrist nach dem Start (unveränderlich): bis dahin keine Mitteilung über stille Cluster
 	quietUntil time.Time // Schonfrist nach dem Ende des Massenschutzes
 	held       bool      // Massenschutz hat beim letzten Tick gehalten
 	massLog    time.Time // letzte Error-Zeile des Massenschutzes
+	// unmarked: verschickte Mitteilungen über stille Cluster ohne Vermerk im
+	// Store, Schlüssel cluster_id/device_id.
+	unmarked map[string]unmarked
 }
 
 // New legt einen Notifier an.
@@ -109,7 +112,7 @@ func New(cfg Config) *Notifier {
 		cfg.Log = slog.Default()
 	}
 	return &Notifier{cfg: cfg, wake: make(chan struct{}, 1), clusters: map[string]*cluster{},
-		startQuiet: cfg.Now().Add(cfg.ReplicaWindow)}
+		startQuiet: cfg.Now().Add(cfg.ReplicaWindow), unmarked: map[string]unmarked{}}
 }
 
 func rank(status string) int {
@@ -263,7 +266,7 @@ func (n *Notifier) evaluateCluster(ctx context.Context, j job, now time.Time) bo
 		if sub.Details && msg == j.eff {
 			details = j.details
 		}
-		if n.push(ctx, log, sub, deliver.Message{ClusterID: j.id, Status: msg, Details: details}, j.eff, now) {
+		if retry, _ := n.push(ctx, log, sub, deliver.Message{ClusterID: j.id, Status: msg, Details: details}, j.eff, now); retry {
 			pending = true
 		}
 	}
@@ -272,15 +275,16 @@ func (n *Notifier) evaluateCluster(ctx context.Context, j job, now time.Time) bo
 
 // push schickt m an das Gerät, sofern dessen Sperrzeit vorbei ist, und
 // vermerkt record als gemeldeten Stand. retry = später noch einmal versuchen
-// (Sperrzeit läuft, Dienst vorübergehend nicht erreichbar).
-func (n *Notifier) push(ctx context.Context, log *slog.Logger, sub store.Subscription, m deliver.Message, record string, now time.Time) (retry bool) {
+// (Sperrzeit läuft, Dienst vorübergehend nicht erreichbar). marked = false
+// heißt: verschickt (oder endgültig abgelehnt), aber der Vermerk scheiterte.
+func (n *Notifier) push(ctx context.Context, log *slog.Logger, sub store.Subscription, m deliver.Message, record string, now time.Time) (retry, marked bool) {
 	if !sub.LastPushAt.IsZero() && now.Before(sub.LastPushAt.Add(n.cfg.Cooldown)) {
-		return true
+		return true, true
 	}
 	err := n.cfg.Sender.Send(ctx, sub.Platform, sub.Token, m)
 	switch {
 	case err == nil:
-		n.mark(ctx, log, m.ClusterID, sub.DeviceID, record, now)
+		return false, n.mark(ctx, log, m.ClusterID, sub.DeviceID, record, now)
 	case errors.Is(err, deliver.ErrBadToken):
 		log.Info("notify: device token invalid, subscription removed")
 		if err := n.cfg.Store.DeleteByToken(ctx, sub.Token); err != nil {
@@ -289,17 +293,17 @@ func (n *Notifier) push(ctx context.Context, log *slog.Logger, sub store.Subscri
 	case errors.Is(err, deliver.ErrRejected):
 		// Dauerhaft abgelehnt: vermerken, damit nicht jeder Tick erneut sendet.
 		log.Warn("notify: push rejected", "err", err)
-		n.mark(ctx, log, m.ClusterID, sub.DeviceID, record, now)
+		return false, n.mark(ctx, log, m.ClusterID, sub.DeviceID, record, now)
 	case errors.Is(err, deliver.ErrConfig):
 		// Einrichtung falsch: nicht als zugestellt vermerken, Betreiber
 		// per Error-Zeile (höchstens einmal je Minute) aufmerksam machen.
 		n.logConfigError(log, err, now)
-		return true
+		return true, true
 	default: // ErrUnavailable und Unbekanntes (z. B. ctx beendet): später erneut
 		log.Warn("notify: push unavailable, will retry", "err", err)
-		return true
+		return true, true
 	}
-	return false
+	return false, true
 }
 
 // logConfigError meldet einen Einrichtungsfehler (APNs oder FCM) als Error, höchstens
@@ -316,10 +320,12 @@ func (n *Notifier) logConfigError(log *slog.Logger, err error, now time.Time) {
 	}
 }
 
-func (n *Notifier) mark(ctx context.Context, log *slog.Logger, clusterID, deviceID, status string, now time.Time) {
+func (n *Notifier) mark(ctx context.Context, log *slog.Logger, clusterID, deviceID, status string, now time.Time) (ok bool) {
 	if err := n.cfg.Store.MarkNotified(ctx, clusterID, deviceID, status, now); err != nil {
 		log.Warn("notify: mark notified failed", "err", err)
+		return false
 	}
+	return true
 }
 
 // decide: due = dem Gerät ist ein neuer Status zu melden; want = per Push
