@@ -1,1 +1,1 @@
-Kube Pulse 1.0: a traffic light for all clusters, problem and stuck pods, three resource gauges, alerts on red and yellow, history, QR invites and demo mode.
+The app is now called Kube Pulse. New in 1.1: a notification when a cluster has not reported for 20 minutes, sleep times per cluster and "sleeps until …" instead of a bare connection error.
