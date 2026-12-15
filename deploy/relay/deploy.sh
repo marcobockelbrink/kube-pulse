@@ -176,6 +176,8 @@ services:
       RELAY_APNS_TEAM_ID: "$KP_APNS_TEAM_ID"
       RELAY_APNS_TOPIC: $APNS_TOPIC
       RELAY_FCM_CREDENTIALS_FILE: /run/secrets/fcm_key
+      # Self-check: while the relay cannot reach its own public address it holds "unreachable" notices.
+      RELAY_PUBLIC_URL: "https://$RELAY_HOST"
     secrets: [apns_key, fcm_key]
     volumes:
       - ./data:/data

@@ -228,3 +228,16 @@ func fcmCredentials(t *testing.T) string {
 	}
 	return p
 }
+
+func TestBadPublicURLRefusesStart(t *testing.T) {
+	clearPushEnv(t)
+	t.Setenv("RELAY_PUBLIC_URL", "relay.geheim.example")
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"serve", "--data", t.TempDir(), "--listen", "127.0.0.1:0"}, &out, &errb); rc != 1 {
+		t.Fatalf("rc=%d stderr=%s", rc, errb.String())
+	}
+	s := errb.String()
+	if !strings.HasPrefix(s, "kube-pulse-relay:") || !strings.Contains(s, "public URL") || strings.Contains(s, "geheim") {
+		t.Fatalf("stderr %q", s)
+	}
+}

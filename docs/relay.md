@@ -64,7 +64,7 @@ Clusternamen und kann die Details nicht lesen.
   Gesamtgrenze (200 000) erreicht, verdrängt eine neue Anfrage den ältesten abgeschlossenen
   Eintrag, statt abgewiesen zu werden. An- und Abmeldungen und Änderungen der Schlafzeit sind zusammen auf 120 je Cluster und Stunde
   begrenzt (`429` mit `Retry-After`; gezählt erst nach geprüfter Unterschrift). Das Lesen des
-  Stands ändert nichts und hat darum keinen Wiederholungsschutz, aber ein eigenes Kontingent. Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
+  Stands hat ein eigenes Kontingent; auch dort gilt jede Unterschrift einmal (`409 replayed`, ohne das Kontingent zu belasten), eine App fragt also höchstens einmal je Sekunde und Gerät. Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
   Anfrage, zu große Header), sind schlichte `400`/`431` ohne Problem-Dokument.
 - **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
   der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
@@ -116,8 +116,25 @@ Clusternamen und kann die Details nicht lesen.
   Die Agenten melden versetzt, darum werden die Cluster bei einem Ausfall auf der Seite des
   Relays nacheinander fällig. Der Schutz greift erst, wenn die Bedingung erfüllt ist; bis dahin
   kann etwa die Hälfte der Cluster eine Mitteilung bekommen (gefolgt von `reachable`, sobald
-  sie wieder melden). Wer das ausschließen will, überwacht die Erreichbarkeit des Relays von
-  außen.
+  sie wieder melden). Die Selbstprüfung schließt diese Lücke.
+- **Selbstprüfung (`RELAY_PUBLIC_URL`):** Ist die öffentliche Adresse des Relays eingestellt,
+  ruft er alle 30 Sekunden sein eigenes `/healthz` über diese Adresse auf, also über DNS, TLS
+  und den Reverse-Proxy wie ein Agent. Scheitert das zweimal in Folge, verschickt er keine
+  Mitteilungen über stille Cluster mehr (Error-Zeile „selfcheck: relay cannot reach its own
+  public address, unreachable notices are held“, wiederholt alle 10 Minuten), bis die Adresse
+  wieder antwortet und weitere 10 Minuten vergangen sind; so lange brauchen die Agenten
+  höchstens, um sich zurückzumelden. Danach gehen die liegen gebliebenen Mitteilungen der
+  Cluster raus, die weiter still sind. Jede Prüfung baut eine neue Verbindung auf. Rot, Gelb
+  und Grün gehen weiter raus. Die Prüfung erkennt
+  die eigene Antwort an einem Zufallswert (`KP-Probe` hin, `KP-Probe-Reply` als HMAC zurück):
+  Zeigt die Adresse nach einem Umzug auf einen anderen Relay, gilt sie als nicht erreicht, und
+  der alte Relay verschickt keine falschen Mitteilungen. **Grenzen:** Eine Prüfung, die seit
+  dem Start nie gelang, wird nicht beachtet (Error-Zeile mit `RELAY_PUBLIC_URL`), denn eine
+  falsch eingestellte Adresse soll keinen Ausfall verschweigen. Die Prüfung läuft vom Relay
+  aus; sie beweist nicht, dass jeder Agent den Relay erreicht, und ein Ausfall, bei dem der
+  Relay seine eigene Adresse intern noch erreicht (etwa über den lokalen Proxy bei einer
+  Störung der Zuleitung, solange der Name noch auflösbar ist), bleibt unentdeckt. Dort hilft
+  weiter der Massenschutz.
 - Body je Anfrage ≤ 4 KB, `Content-Type: application/json`, genau ein Objekt ohne unbekannte
   Felder; `cluster_id` und `device_id` je 32 Hex-Zeichen (klein).
 
@@ -227,6 +244,7 @@ cosign verify ghcr.io/marcobockelbrink/kube-pulse-relay:<version> \
 | – | `RELAY_APNS_TEAM_ID` | Team ID (Apple Developer) |
 | – | `RELAY_APNS_TOPIC` | Bundle-ID der App, `io.github.marcobockelbrink.kubepulse` |
 | – | `RELAY_FCM_CREDENTIALS_FILE` | Pfad zum JSON-Schlüssel des Google-Dienstkontos (Android-Push) im Container |
+| `--public-url` | `RELAY_PUBLIC_URL` | leer (keine Selbstprüfung); sonst die öffentliche Adresse, `https://<relay-host>` ohne Pfad |
 
 **Push einschalten:** Für iPhones alle vier `RELAY_APNS_*` setzen, für Android
 `RELAY_FCM_CREDENTIALS_FILE`; jedes für sich oder beides. Fehlt beides, läuft der Relay ohne Push
@@ -377,7 +395,8 @@ cannot read the details.
   request evicts the oldest completed entry instead of being rejected. Subscribe,
   unsubscribe and sleep schedule changes share a limit of 120 per cluster and hour (`429` with
   `Retry-After`; counted only after the signature verified). Reading the state changes nothing
-  and is therefore not replay-protected, but has its own quota. Errors produced by the Go
+  has its own quota; there, too, each signature counts once (`409 replayed`, without using up
+  the quota), so an app asks at most once per second and device. Errors produced by the Go
   HTTP server itself before relay code runs (malformed request, oversized headers) are plain
   `400`/`431` without a problem document.
 - **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the
@@ -428,8 +447,24 @@ cannot read the details.
   silent together. **Limit of the guard:** agents
   report at staggered times, so in a relay-side outage clusters become due one after another.
   The guard only acts once the condition holds; until then about half of the clusters can get
-  a notification (followed by `reachable` once they report again). Operators who want to rule
-  that out monitor the relay's reachability from outside.
+  a notification (followed by `reachable` once they report again). The self-check closes
+  that gap.
+- **Self-check (`RELAY_PUBLIC_URL`):** with the relay's public address configured, it calls
+  its own `/healthz` through that address every 30 seconds, i.e. through DNS, TLS and the
+  reverse proxy like an agent. After two failures in a row it stops sending notifications
+  about silent clusters (error line "selfcheck: relay cannot reach its own public address,
+  unreachable notices are held", repeated every 10 minutes) until the address answers again
+  and another 10 minutes have passed; that is the longest an agent takes to report back.
+  After that the held notifications of clusters that are still silent go out. Every check
+  opens a new connection. Red, yellow and green keep going out. The check recognises its own answer by a random value
+  (`KP-Probe` out, `KP-Probe-Reply` back as an HMAC): when the address points to another
+  relay after a move, it counts as not reached and the old relay sends no false
+  notifications. **Limits:** a check that has never succeeded since start is ignored (error
+  line naming `RELAY_PUBLIC_URL`), because a misconfigured address must not hide an outage.
+  The check runs from the relay; it does not prove that every agent reaches the relay, and an
+  outage in which the relay still reaches its own address internally (say through the local
+  proxy during an uplink failure, as long as the name still resolves) goes unnoticed. The
+  mass guard remains the fallback there.
 - Body ≤ 4 KB per request, `Content-Type: application/json`, exactly one object without
   unknown fields; `cluster_id` and `device_id` 32 lowercase hex characters each.
 
@@ -532,6 +567,7 @@ signed with cosign like the agent image).
 | – | `RELAY_APNS_TEAM_ID` | team ID (Apple Developer) |
 | – | `RELAY_APNS_TOPIC` | the app's bundle ID, `io.github.marcobockelbrink.kubepulse` |
 | – | `RELAY_FCM_CREDENTIALS_FILE` | path of the Google service-account JSON key (Android push) inside the container |
+| `--public-url` | `RELAY_PUBLIC_URL` | empty (no self-check); otherwise the public address, `https://<relay-host>` without a path |
 
 **Enabling push:** for iPhones set all four `RELAY_APNS_*`, for Android set
 `RELAY_FCM_CREDENTIALS_FILE`; either or both. With neither the relay runs without push (one

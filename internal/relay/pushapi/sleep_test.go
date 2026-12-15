@@ -259,6 +259,7 @@ func TestGetState(t *testing.T) {
 		st.Sleep == nil || st.Sleep.TZ != "UTC" || len(st.Sleep.Windows) != 5 {
 		t.Fatalf("state = %s", w.Body.String())
 	}
+	e.clock.Add(time.Second) // jede Unterschrift gilt einmal
 	if m := e.state(k, cid); len(m) != 3 {
 		t.Fatalf("state has other fields: %v", m)
 	}
@@ -277,16 +278,48 @@ func TestGetStateNeedsSubscribeKey(t *testing.T) {
 	wantErr(t, e.do(req{method: "GET", path: statePath(unknown, device), key: k.Subscribe[:]}), 404, "unknown_cluster")
 }
 
-// Zwei Geräte fragen in derselben Sekunde, und eines fragt gleich noch einmal:
-// alle bekommen eine Antwort (die Route ändert nichts, daher kein Wiederholungsschutz).
+// Zwei Geräte fragen in derselben Sekunde: beide bekommen eine Antwort (die
+// Unterschrift deckt die Geräte-ID im Pfad ab).
 func TestGetStateTwoDevicesSameSecond(t *testing.T) {
 	e := newEnv(t)
 	k, cid := e.register(1, "")
-	for _, dev := range []string{device, device2, device} {
+	for _, dev := range []string{device, device2} {
 		if w := e.do(req{method: "GET", path: statePath(cid, dev), key: k.Subscribe[:]}); w.Code != 200 {
 			t.Fatalf("%s: %d %s", dev, w.Code, w.Body.String())
 		}
 	}
+}
+
+// Eine mitgeschnittene Lese-Anfrage wirkt nur einmal. Wer sie wiederholt,
+// verbraucht nichts vom Lese-Kontingent des Clusters.
+func TestGetStateReplayRejected(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	r := req{method: "GET", path: statePath(cid, device), key: k.Subscribe[:]}
+	if w := e.do(r); w.Code != 200 {
+		t.Fatalf("first read: %d %s", w.Code, w.Body.String())
+	}
+	for i := 0; i < stateReadsPerHour+5; i++ {
+		wantErr(t, e.do(r), 409, "replayed")
+	}
+	e.clock.Add(time.Second)
+	if w := e.do(r); w.Code != 200 {
+		t.Fatalf("read after replays: %d %s (replays used up the quota)", w.Code, w.Body.String())
+	}
+}
+
+// Viele Lese-Anfragen füllen nicht die Tabelle, die Meldungen und Anmeldungen
+// vor Wiederholung schützt: Der Agent kann weiter melden.
+func TestStateReadsDoNotBlockReports(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	for i := 0; i < 300; i++ {
+		e.clock.Add(time.Second)
+		if w := e.do(req{method: "GET", path: statePath(cid, device), key: k.Subscribe[:]}); w.Code != 200 {
+			t.Fatalf("read %d: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	e.report(k, cid, replica, "green")
 }
 
 func TestGetStateRateLimited(t *testing.T) {
@@ -294,10 +327,12 @@ func TestGetStateRateLimited(t *testing.T) {
 	k, cid := e.register(1, "")
 	r := req{method: "GET", path: statePath(cid, device), key: k.Subscribe[:]}
 	for i := 0; i < stateReadsPerHour; i++ {
+		e.clock.Add(time.Second)
 		if w := e.do(r); w.Code != 200 {
 			t.Fatalf("read %d: %d", i, w.Code)
 		}
 	}
+	e.clock.Add(time.Second)
 	w := e.do(r)
 	wantErr(t, w, 429, "rate_limited")
 	if w.Header().Get("Retry-After") == "" {

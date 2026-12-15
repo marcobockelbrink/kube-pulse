@@ -12,10 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/selfcheck"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
 
@@ -261,5 +264,88 @@ func TestPushRoutesWiredWithOnlyFCM(t *testing.T) {
 	srv.Handler.ServeHTTP(w, r)
 	if w.Code != 404 || !strings.Contains(w.Body.String(), `"error":"unknown_cluster"`) {
 		t.Fatalf("push routes not wired with FCM only: code=%d body=%q", w.Code, w.Body.String())
+	}
+}
+
+type lockedBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *lockedBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *lockedBuf) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// Mit öffentlicher Adresse prüft der Relay sich über diese Adresse selbst: Die
+// Prüfung kommt über /healthz an und wird als eigene erkannt.
+func TestSelfCheckReachesRelayThroughPublicURL(t *testing.T) {
+	var handler atomic.Value
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h, ok := handler.Load().(http.Handler); ok {
+			h.ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "starting", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(ts.Close)
+	var logs lockedBuf
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), PublicURL: ts.URL, selfCheckInterval: 20 * time.Millisecond,
+		Senders: deliver.Router{"ios": &deliver.Fake{}}, Log: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeFn)
+	handler.Store(srv.Handler)
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logs.String(), "relay reaches its own public address") {
+		if time.Now().After(deadline) {
+			t.Fatalf("self-check never succeeded:\n%s", logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if strings.Contains(logs.String(), ts.URL) {
+		t.Fatalf("log names the address:\n%s", logs.String())
+	}
+}
+
+// Ohne öffentliche Adresse gibt /healthz auf eine Prüfung keinen Beleg.
+func TestHealthzWithoutPublicURLDoesNotAnswerProbes(t *testing.T) {
+	srv, _ := newTest(t)
+	r := httptest.NewRequest("GET", "/healthz", nil)
+	r.Header.Set("KP-Probe", strings.Repeat("a", 32))
+	w := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(w, r)
+	if w.Code != 200 || w.Header().Get("KP-Probe-Reply") != "" {
+		t.Fatalf("code=%d reply=%q", w.Code, w.Header().Get("KP-Probe-Reply"))
+	}
+}
+
+func TestNewRejectsBadPublicURL(t *testing.T) {
+	_, _, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), PublicURL: "relay.geheim.example",
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err == nil {
+		t.Fatal("accepted a public URL without scheme")
+	}
+	if strings.Contains(err.Error(), "geheim") {
+		t.Fatalf("error names the value: %v", err)
+	}
+}
+
+// Die Selbstprüfung muss beim Notifier ankommen: Ohne diese Verdrahtung liefe
+// sie nur fürs Log und hielte keine Mitteilung zurück.
+func TestNotifierIsToldWhenTheRelayIsBlind(t *testing.T) {
+	self, err := selfcheck.New(selfcheck.Config{URL: "https://relay.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if c := notifierConfig(cfg, nil, time.Now, self); c.Blind == nil {
+		t.Fatal("notifier does not ask the self-check")
+	}
+	if c := notifierConfig(cfg, nil, time.Now, nil); c.Blind != nil {
+		t.Fatal("notifier asks a self-check that does not exist")
 	}
 }

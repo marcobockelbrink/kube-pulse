@@ -47,6 +47,9 @@ const (
 	// Abfragen des Stands je Cluster; eigenes Kontingent, damit Lesen das
 	// Anmelden nicht aussperrt (50 Geräte, je alle paar Minuten).
 	stateReadsPerHour = 1200
+	// Größe der Tabelle gesehener Lese-Unterschriften. Ist sie voll, fällt
+	// der älteste Eintrag heraus (dessen Anfrage ließe sich dann wiederholen).
+	readReplayEntries = 50000
 	reportWindow      = time.Hour
 	// Abstand der Sammel-Logzeile für abgewiesene Meldungen.
 	dropLogEvery = time.Minute
@@ -95,15 +98,18 @@ type Handler struct {
 	// MaxReplayPerCluster ist die Quote eines Clusters darin (0 = Standard).
 	MaxReplayPerCluster int
 
-	once     sync.Once
-	muxOnce  sync.Once
-	mux      *http.ServeMux
-	replay   *replayGuard
-	subsRate *hourly // An- und Abmeldungen, Schlafzeit je Cluster
-	reads    *hourly // Abfragen des Stands je Cluster
-	reports  *hourly
-	drops    dropCounter
-	rejects  rejectLog
+	once    sync.Once
+	muxOnce sync.Once
+	mux     *http.ServeMux
+	replay  *replayGuard
+	// readReplay: wie replay, für die Abfragen des Stands. Eigene Tabelle,
+	// damit viele Abfragen nie die Quote für Meldungen und Anmeldungen füllen.
+	readReplay *replayGuard
+	subsRate   *hourly // An- und Abmeldungen, Schlafzeit je Cluster
+	reads      *hourly // Abfragen des Stands je Cluster
+	reports    *hourly
+	drops      dropCounter
+	rejects    rejectLog
 
 	fullMu  sync.Mutex
 	fullLog time.Time // letzte Error-Zeile „cluster limit reached“
@@ -135,6 +141,8 @@ func (h *Handler) init() {
 		h.subsRate = newHourly(subscriptionsPerHour, reportWindow, h.MaxClusters)
 		h.reads = newHourly(stateReadsPerHour, reportWindow, h.MaxClusters)
 		h.replay = newReplayGuard(h.MaxReplayEntries, h.MaxReplayPerCluster)
+		// Quote je Cluster = Lese-Kontingent: Die Stundengrenze greift zuerst.
+		h.readReplay = newReplayGuard(readReplayEntries, stateReadsPerHour)
 	})
 }
 
@@ -547,14 +555,21 @@ func (h *Handler) changeSleep(w http.ResponseWriter, r *http.Request, stage stri
 }
 
 // state liefert Schlafzeit, letzte Meldung und Abmeldung des Clusters, sonst
-// nichts. Die Route ändert nichts und hat darum keinen Wiederholungsschutz;
-// Unterschrift und Zeitfenster gelten wie überall. Kein Log bei Erfolg.
+// nichts. Jede Unterschrift gilt einmal: Eine wiederholte Anfrage bekommt
+// 409 replayed und verbraucht nichts vom Lese-Kontingent. Kein Log bei Erfolg.
 func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 	c, _, _, aerr := h.deviceRequest(w, r)
 	if aerr != nil {
 		h.fail(w, *aerr, "state", "")
 		return
 	}
+	key, aerr := h.claimIn(h.readReplay, r, c.ID)
+	if aerr != nil {
+		h.fail(w, *aerr, "state", c.ID)
+		return
+	}
+	done := false
+	defer func() { h.readReplay.finish(c.ID, key, done) }()
 	if ok, wait := h.reads.allow(c.ID, h.Now()); !ok {
 		e := errRate
 		e.retry = wait
@@ -569,6 +584,7 @@ func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 	if c.Sleep != "" && json.Unmarshal([]byte(c.Sleep), &s) == nil && s.Validate() == nil {
 		out.Sleep = &s
 	}
+	done = true
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -649,8 +665,12 @@ func (h *Handler) dailyRate() *apiError {
 // schon gewirkt: 409 replayed. Läuft sie noch, oder ist die Quote des
 // Clusters (bzw. die Tabelle) voll: 503 busy mit Retry-After.
 func (h *Handler) claim(r *http.Request, cluster string) (string, *apiError) {
+	return h.claimIn(h.replay, r, cluster)
+}
+
+func (h *Handler) claimIn(g *replayGuard, r *http.Request, cluster string) (string, *apiError) {
 	key := cluster + ":" + strings.ToLower(r.Header.Get(pushproto.HeaderSignature))
-	switch h.replay.claim(cluster, key, h.Now()) {
+	switch g.claim(cluster, key, h.Now()) {
 	case claimSeen:
 		return "", &errReplayed
 	case claimPending:

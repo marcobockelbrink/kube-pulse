@@ -58,6 +58,10 @@ type Config struct {
 	Now                                 func() time.Time
 	ReplicaWindow, GreenDelay, Cooldown time.Duration
 	Log                                 *slog.Logger
+	// Blind meldet, dass der Relay sich selbst nicht erreicht (selfcheck):
+	// Dann sagt die Stille der Cluster nichts, und Mitteilungen darüber
+	// bleiben liegen. nil = nie.
+	Blind func(now time.Time) bool
 }
 
 type replica struct {
@@ -90,8 +94,10 @@ type Notifier struct {
 	held       bool      // Massenschutz hat beim letzten Tick gehalten
 	massLog    time.Time // letzte Error-Zeile des Massenschutzes
 	// unmarked: verschickte Mitteilungen über stille Cluster ohne Vermerk im
-	// Store, Schlüssel cluster_id/device_id.
-	unmarked map[string]unmarked
+	// Store, Schlüssel cluster_id/device_id. Eigenes Schloss, weil die
+	// Mitteilungen mehrerer Cluster zugleich rausgehen.
+	unmarkedMu sync.Mutex
+	unmarked   map[string]unmarked
 }
 
 // New legt einen Notifier an.
@@ -321,7 +327,9 @@ func (n *Notifier) logConfigError(log *slog.Logger, err error, now time.Time) {
 }
 
 func (n *Notifier) mark(ctx context.Context, log *slog.Logger, clusterID, deviceID, status string, now time.Time) (ok bool) {
-	if err := n.cfg.Store.MarkNotified(ctx, clusterID, deviceID, status, now); err != nil {
+	// Auch wenn der Relay gerade herunterfährt: Die Mitteilung ist raus, ohne
+	// Vermerk käme sie nach dem Neustart noch einmal.
+	if err := n.cfg.Store.MarkNotified(context.WithoutCancel(ctx), clusterID, deviceID, status, now); err != nil {
 		log.Warn("notify: mark notified failed", "err", err)
 		return false
 	}

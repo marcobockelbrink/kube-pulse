@@ -1,11 +1,12 @@
 // Package cli ist die Befehlszeile des Relays:
 //
-//	relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs]
+//	relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs] [--public-url URL]
 //	relay feedback list [--data DIR]
 //	relay feedback show <nr> [--data DIR] [--out DIR]
 //	relay feedback delete <nr> [--data DIR]
 //
-// Umgebung: RELAY_LISTEN, RELAY_DATA, RELAY_TRUSTED_PROXIES; für Push
+// Umgebung: RELAY_LISTEN, RELAY_DATA, RELAY_TRUSTED_PROXIES, RELAY_PUBLIC_URL
+// (öffentliche Adresse für die Selbstprüfung, siehe selfcheck); für Push
 // RELAY_APNS_KEY_FILE, RELAY_APNS_KEY_ID, RELAY_APNS_TEAM_ID,
 // RELAY_APNS_TOPIC (alle vier oder keine) und RELAY_FCM_CREDENTIALS_FILE
 // (Dienstkonto-JSON für Android). Ohne beides antworten die Push-Endpunkte
@@ -40,7 +41,7 @@ import (
 const prefix = "kube-pulse-relay: "
 
 const usage = `usage:
-  relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs]
+  relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs] [--public-url URL]
   relay feedback list [--data DIR]
   relay feedback show <nr> [--data DIR] [--out DIR]
   relay feedback delete <nr> [--data DIR]
@@ -92,6 +93,7 @@ func serve(args []string, stderr io.Writer) int {
 	listen := fs.String("listen", env("RELAY_LISTEN", ":8080"), "listen address")
 	data := fs.String("data", env("RELAY_DATA", "/data"), "data directory (must exist, writable)")
 	proxies := fs.String("trusted-proxies", env("RELAY_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted")
+	publicURL := fs.String("public-url", env("RELAY_PUBLIC_URL", ""), "public address of this relay (https://host); enables the self-check")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -104,7 +106,7 @@ func serve(args []string, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	cfg := server.Config{Listen: *listen, DataDir: *data, TrustedProxies: trusted, Log: log}
+	cfg := server.Config{Listen: *listen, DataDir: *data, TrustedProxies: trusted, Log: log, PublicURL: strings.TrimSpace(*publicURL)}
 	cfg.Senders = senders
 	srv, closeFn, err := server.New(cfg)
 	if err != nil {

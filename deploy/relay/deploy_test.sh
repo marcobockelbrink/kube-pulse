@@ -37,6 +37,7 @@ if grep -qE '^[[:space:]]*ports:' <<<"$out"; then bad "no published port"; else 
 grep -q 'read_only: true' <<<"$out" && grep -q 'cap_drop: \[ALL\]' <<<"$out" && grep -q 'no-new-privileges:true' <<<"$out" && ok "hardening options" || bad "hardening options"
 grep -q 'RELAY_TRUSTED_PROXIES: "10.99.0.0/24"' <<<"$out" && grep -q 'subnet: 10.99.0.0/24' <<<"$out" && ok "trusted proxies = relay subnet" || bad "trusted proxies = relay subnet"
 grep -q 'RELAY_APNS_KEY_ID: "ABCDE12345"' <<<"$out" && grep -q 'RELAY_FCM_CREDENTIALS_FILE: /run/secrets/fcm_key' <<<"$out" && ok "APNs and FCM configured" || bad "APNs and FCM configured"
+grep -q 'RELAY_PUBLIC_URL: "https://[a-z0-9.-]*"$' <<<"$out" && ok "self-check points at the public address" || bad "self-check points at the public address"
 # Behaviour: the keys are mounted as files; their content never appears in the compose file.
 if grep -q "$tmp" <<<"$out"; then bad "no local path in output"; else ok "no local path in output"; fi
 grep -q 'reverse_proxy kube-puls-relay:8080' <<<"$out" && ok "block proxies to the relay container" || bad "block proxies to the relay container"

@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
@@ -18,6 +19,11 @@ const massMin = 3
 // eigene Cluster anmeldet und gemeinsam verstummen lässt, kann fremde
 // Mitteilungen so nur verzögern, nicht unterdrücken.
 const maxHoldWindows = 2
+
+// noticeWorkers: So viele Cluster bekommen ihre Mitteilung gleichzeitig. Die
+// Auswertung von Rot und Gelb wartet auf diese Runde; hängt der Push-Dienst,
+// dauert sie so eine Zeitgrenze statt einer je Cluster.
+const noticeWorkers = 8
 
 // SignOff entfernt eine Replika, deren Agent sich abgemeldet hat. last meldet,
 // dass danach keine lebende Replika des Clusters mehr bekannt ist: Erst dann
@@ -109,10 +115,17 @@ func (n *Notifier) silence(ctx context.Context) {
 	for _, c := range silentClusters {
 		stillSilent[c.ID] = true
 	}
+	n.unmarkedMu.Lock()
 	for k, u := range n.unmarked {
 		if !stillSilent[u.clusterID] {
 			delete(n.unmarked, k)
 		}
+	}
+	n.unmarkedMu.Unlock()
+	if n.cfg.Blind != nil && n.cfg.Blind(now) {
+		// Der Relay erreicht sich selbst nicht: Die Agenten vermutlich auch
+		// nicht. Die Error-Zeile dazu schreibt die Selbstprüfung.
+		return
 	}
 	var due []notice
 	for _, c := range silentClusters {
@@ -141,15 +154,25 @@ func (n *Notifier) silence(ctx context.Context) {
 		n.quietUntil = now.Add(window)
 	}
 	quiet := now.Before(n.quietUntil)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	slots := make(chan struct{}, noticeWorkers)
 	for _, d := range due {
-		if ctx.Err() != nil {
-			return
-		}
 		hold := quiet || held && (d.reason == pushproto.PushNotAwake || inGroup(d.c, from))
 		if hold && now.Before(d.dueAt.Add(maxHoldWindows*window)) {
 			continue
 		}
-		n.notify(ctx, d, now)
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			n.notify(ctx, d, now)
+		}()
 	}
 }
 
@@ -200,7 +223,8 @@ func (n *Notifier) massSilence(ctx context.Context, due []notice, now time.Time)
 
 // notify schickt die Mitteilung an jedes Gerät mit dem Schalter, das noch
 // keine bekommen hat. Sperrzeit und Fehler wie bei den Status-Mitteilungen;
-// was offen bleibt, holt der nächste Tick nach.
+// was offen bleibt, holt der nächste Tick nach. Läuft für mehrere Cluster
+// zugleich, je Cluster aber nur einmal.
 func (n *Notifier) notify(ctx context.Context, d notice, now time.Time) {
 	log := n.cfg.Log.With("cluster", short(d.c.ID))
 	subs, err := n.cfg.Store.ListSubscriptions(ctx, d.c.ID)
@@ -213,11 +237,16 @@ func (n *Notifier) notify(ctx context.Context, d notice, now time.Time) {
 			continue
 		}
 		key := d.c.ID + "/" + sub.DeviceID
-		if u, open := n.unmarked[key]; open {
+		n.unmarkedMu.Lock()
+		u, open := n.unmarked[key]
+		n.unmarkedMu.Unlock()
+		if open {
 			// Schon verschickt, nur der Vermerk fehlt noch: nachholen, nie
 			// noch einmal senden.
 			if err := n.cfg.Store.MarkNotified(ctx, d.c.ID, sub.DeviceID, u.status, now); err == nil {
+				n.unmarkedMu.Lock()
 				delete(n.unmarked, key)
+				n.unmarkedMu.Unlock()
 			}
 			continue
 		}
@@ -225,7 +254,9 @@ func (n *Notifier) notify(ctx context.Context, d notice, now time.Time) {
 			return
 		}
 		if _, marked := n.push(ctx, log, sub, deliver.Message{ClusterID: d.c.ID, Status: d.reason}, d.reason, now); !marked {
+			n.unmarkedMu.Lock()
 			n.unmarked[key] = unmarked{d.c.ID, d.reason}
+			n.unmarkedMu.Unlock()
 		}
 	}
 }
