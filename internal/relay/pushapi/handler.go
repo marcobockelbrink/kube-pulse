@@ -3,11 +3,14 @@
 //	PUT    /v1/subscriptions/{cluster}/{device}   (Schlüssel subscribe_key)
 //	DELETE /v1/subscriptions/{cluster}/{device}   (Schlüssel subscribe_key)
 //	POST   /v1/clusters/{cluster}/status          (Schlüssel report_key)
+//	PUT    /v1/clusters/{cluster}/sleep/{device}  (Schlüssel subscribe_key)
+//	DELETE /v1/clusters/{cluster}/sleep/{device}  (Schlüssel subscribe_key)
+//	GET    /v1/clusters/{cluster}/state/{device}  (Schlüssel subscribe_key)
 //
 // Jede Anfrage ist mit pushproto unterschrieben (Methode, Pfad, Zeitstempel,
 // Body). Grenzen werden erst nach gültiger Unterschrift gezählt, damit Fremde
 // kein Kontingent eines Clusters verbrauchen können. Logs enthalten nie Token,
-// Schlüssel, Unterschriften, Bodys, Details oder Geräte-IDs; die cluster_id
+// Schlüssel, Unterschriften, Bodys, Details, Schlafzeiten oder Geräte-IDs; die cluster_id
 // höchstens mit den ersten 8 Zeichen.
 package pushapi
 
@@ -40,8 +43,11 @@ const (
 	maxBody = 4 << 10
 	// Statusmeldungen je Cluster in einer rollierenden Stunde.
 	reportsPerHour       = 60
-	subscriptionsPerHour = 120 // An- und Abmeldungen je Cluster
-	reportWindow         = time.Hour
+	subscriptionsPerHour = 120 // An- und Abmeldungen und Änderungen der Schlafzeit je Cluster
+	// Abfragen des Stands je Cluster; eigenes Kontingent, damit Lesen das
+	// Anmelden nicht aussperrt (50 Geräte, je alle paar Minuten).
+	stateReadsPerHour = 1200
+	reportWindow      = time.Hour
 	// Abstand der Sammel-Logzeile für abgewiesene Meldungen.
 	dropLogEvery = time.Minute
 	// Abstand der Sammelzeile für abgewiesene Anfragen und der Error-Zeile
@@ -57,11 +63,16 @@ const (
 	routePut    = "PUT /v1/subscriptions/{cluster}/{device}"
 	routeDelete = "DELETE /v1/subscriptions/{cluster}/{device}"
 	routeStatus = "POST /v1/clusters/{cluster}/status"
+	routeSleep  = "PUT /v1/clusters/{cluster}/sleep/{device}"
+	routeWake   = "DELETE /v1/clusters/{cluster}/sleep/{device}"
+	routeState  = "GET /v1/clusters/{cluster}/state/{device}"
 )
 
 // Notifier ist der Teil von notify.Notifier, den die Endpunkte brauchen.
 type Notifier interface {
 	Report(clusterID, replica, status, details string)
+	// SignOff meldet eine Replika ab; true, wenn keine lebende mehr bekannt ist.
+	SignOff(clusterID, replica string) bool
 	Wake(clusterID string)
 }
 
@@ -88,7 +99,8 @@ type Handler struct {
 	muxOnce  sync.Once
 	mux      *http.ServeMux
 	replay   *replayGuard
-	subsRate *hourly // An- und Abmeldungen je Cluster
+	subsRate *hourly // An- und Abmeldungen, Schlafzeit je Cluster
+	reads    *hourly // Abfragen des Stands je Cluster
 	reports  *hourly
 	drops    dropCounter
 	rejects  rejectLog
@@ -121,20 +133,24 @@ func (h *Handler) init() {
 	h.once.Do(func() {
 		h.reports = newHourly(reportsPerHour, reportWindow, h.MaxClusters)
 		h.subsRate = newHourly(subscriptionsPerHour, reportWindow, h.MaxClusters)
+		h.reads = newHourly(stateReadsPerHour, reportWindow, h.MaxClusters)
 		h.replay = newReplayGuard(h.MaxReplayEntries, h.MaxReplayPerCluster)
 	})
 }
 
 // Routes sind die Muster, die Register einhängt (für den Abgleich mit der
 // OpenAPI-Beschreibung).
-var Routes = []string{routePut, routeDelete, routeStatus}
+var Routes = []string{routePut, routeDelete, routeStatus, routeSleep, routeWake, routeState}
 
-// Register hängt die drei Routen in mux ein.
+// Register hängt die Routen in mux ein.
 func (h *Handler) Register(mux *http.ServeMux) {
 	h.init()
 	mux.HandleFunc(routePut, h.subscribe)
 	mux.HandleFunc(routeDelete, h.unsubscribe)
 	mux.HandleFunc(routeStatus, h.status)
+	mux.HandleFunc(routeSleep, h.putSleep)
+	mux.HandleFunc(routeWake, h.deleteSleep)
+	mux.HandleFunc(routeState, h.state)
 }
 
 // ServeHTTP bedient die Routen über einen eigenen Mux (Tests, Einbettung
@@ -156,7 +172,7 @@ func Unavailable(mux *http.ServeMux) {
 	f := func(w http.ResponseWriter, _ *http.Request) {
 		httpx.Problem(w, errUnavailable.status, errUnavailable.code, 0)
 	}
-	for _, p := range []string{routePut, routeDelete, routeStatus} {
+	for _, p := range Routes {
 		mux.HandleFunc(p, f)
 	}
 }
@@ -222,26 +238,35 @@ func (h *Handler) verify(key []byte, r *http.Request, body []byte) bool {
 // subscriptionRequest liest Pfad und Body und prüft die Unterschrift mit dem
 // subscribe_key des Clusters.
 func (h *Handler) subscriptionRequest(w http.ResponseWriter, r *http.Request) (cluster, device string, body []byte, aerr *apiError) {
-	cluster, device = r.PathValue("cluster"), r.PathValue("device")
-	if !isHex(cluster, 32) || !isHex(device, 32) {
-		return "", "", nil, &errField
-	}
-	body, aerr = readBody(w, r)
+	c, device, body, aerr := h.deviceRequest(w, r)
 	if aerr != nil {
 		return "", "", nil, aerr
 	}
+	return c.ID, device, body, nil
+}
+
+// deviceRequest ist subscriptionRequest mit dem gespeicherten Cluster.
+func (h *Handler) deviceRequest(w http.ResponseWriter, r *http.Request) (c store.Cluster, device string, body []byte, aerr *apiError) {
+	cluster, device := r.PathValue("cluster"), r.PathValue("device")
+	if !isHex(cluster, 32) || !isHex(device, 32) {
+		return store.Cluster{}, "", nil, &errField
+	}
+	body, aerr = readBody(w, r)
+	if aerr != nil {
+		return store.Cluster{}, "", nil, aerr
+	}
 	c, err := h.Store.GetCluster(r.Context(), cluster)
 	if errors.Is(err, store.ErrNotFound) {
-		return "", "", nil, &errUnknown
+		return store.Cluster{}, "", nil, &errUnknown
 	}
 	if err != nil {
 		h.Log.Error("push: get cluster failed", "err", err)
-		return "", "", nil, &errInternal
+		return store.Cluster{}, "", nil, &errInternal
 	}
 	if !h.verify(c.SubscribeKey, r, body) {
-		return "", "", nil, &errSignature
+		return store.Cluster{}, "", nil, &errSignature
 	}
-	return cluster, device, body, nil
+	return c, device, body, nil
 }
 
 func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
@@ -278,7 +303,7 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	err := h.Store.PutSubscription(r.Context(), store.Subscription{
 		ClusterID: cluster, DeviceID: device, Platform: s.Platform, Token: s.Token,
-		Red: s.Red, Yellow: s.Yellow, Green: s.Green, Details: s.Details,
+		Red: s.Red, Yellow: s.Yellow, Green: s.Green, Details: s.Details, Unreachable: s.Unreachable,
 	}, h.MaxDevices)
 	switch {
 	case errors.Is(err, store.ErrFull):
@@ -353,6 +378,11 @@ func (h *Handler) unsubscribe(w http.ResponseWriter, r *http.Request) {
 func validReport(rep *pushproto.StatusReport) bool {
 	switch rep.Status {
 	case "green", "yellow", "red":
+	case pushproto.StatusBye:
+		// Die Abmeldung trägt weder Details noch Schlüssel.
+		if rep.Details != "" || rep.Keys != nil {
+			return false
+		}
 	default:
 		return false
 	}
@@ -437,6 +467,20 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		httpx.Problem(w, e.status, e.code, e.retry)
 		return
 	}
+	if rep.Status == pushproto.StatusBye {
+		// Abmeldung: keine Meldung (die letzte Meldung bleibt stehen). Der
+		// Cluster gilt erst als abgemeldet, wenn keine Replika mehr lebt.
+		if h.Notifier.SignOff(cluster, rep.Replica) {
+			if err := h.Store.SetSignedOff(ctx, cluster, now); err != nil {
+				h.Log.Error("push: store sign-off failed", "cluster", short(cluster), "err", err)
+				h.fail(w, errInternal, "status", cluster)
+				return
+			}
+		}
+		done = true
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
 	if err := h.Store.TouchCluster(ctx, cluster, now); err != nil {
 		h.Log.Error("push: touch cluster failed", "cluster", short(cluster), "err", err)
 		h.fail(w, errInternal, "status", cluster)
@@ -445,6 +489,87 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	done = true
 	h.Notifier.Report(cluster, rep.Replica, rep.Status, rep.Details)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// putSleep speichert die Schlafzeit des Clusters. Sie gilt für alle Geräte;
+// jedes Gerät mit dem subscribe_key darf sie ändern.
+func (h *Handler) putSleep(w http.ResponseWriter, r *http.Request) {
+	h.changeSleep(w, r, "sleep", func(body []byte) (string, bool) {
+		var s pushproto.SleepSchedule
+		if !jsonContent(r) || !decodeStrict(body, &s) || s.Validate() != nil {
+			return "", false
+		}
+		b, err := json.Marshal(s)
+		return string(b), err == nil
+	}, "push: sleep schedule stored")
+}
+
+// deleteSleep entfernt die Schlafzeit; fehlt sie, ist das kein Fehler.
+func (h *Handler) deleteSleep(w http.ResponseWriter, r *http.Request) {
+	h.changeSleep(w, r, "wake", func([]byte) (string, bool) { return "", true }, "push: sleep schedule removed")
+}
+
+func (h *Handler) changeSleep(w http.ResponseWriter, r *http.Request, stage string, parse func(body []byte) (string, bool), logLine string) {
+	cluster, _, body, aerr := h.subscriptionRequest(w, r)
+	if aerr != nil {
+		h.fail(w, *aerr, stage, cluster)
+		return
+	}
+	key, aerr := h.claim(r, cluster)
+	if aerr != nil {
+		h.fail(w, *aerr, stage, cluster)
+		return
+	}
+	done := false
+	defer func() { h.replay.finish(cluster, key, done) }()
+	if aerr := h.subscriptionRate(cluster); aerr != nil {
+		h.fail(w, *aerr, stage, cluster)
+		return
+	}
+	sleep, ok := parse(body)
+	if !ok {
+		h.fail(w, errField, stage, cluster)
+		return
+	}
+	switch err := h.Store.SetSleep(r.Context(), cluster, sleep); {
+	case errors.Is(err, store.ErrNotFound): // gerade aufgeräumt
+		h.fail(w, errUnknown, stage, cluster)
+		return
+	case err != nil:
+		h.Log.Error("push: store sleep schedule failed", "cluster", short(cluster), "err", err)
+		h.fail(w, errInternal, stage, cluster)
+		return
+	}
+	h.Notifier.Wake(cluster)
+	done = true
+	h.Log.Info(logLine, "cluster", short(cluster))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// state liefert Schlafzeit, letzte Meldung und Abmeldung des Clusters, sonst
+// nichts. Die Route ändert nichts und hat darum keinen Wiederholungsschutz;
+// Unterschrift und Zeitfenster gelten wie überall. Kein Log bei Erfolg.
+func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
+	c, _, _, aerr := h.deviceRequest(w, r)
+	if aerr != nil {
+		h.fail(w, *aerr, "state", "")
+		return
+	}
+	if ok, wait := h.reads.allow(c.ID, h.Now()); !ok {
+		e := errRate
+		e.retry = wait
+		h.fail(w, e, "state", c.ID)
+		return
+	}
+	out := pushproto.ClusterState{LastReport: c.LastReport.UTC().Format(time.RFC3339)}
+	if !c.SignedOff.IsZero() {
+		out.SignedOff = c.SignedOff.UTC().Format(time.RFC3339)
+	}
+	var s pushproto.SleepSchedule
+	if c.Sleep != "" && json.Unmarshal([]byte(c.Sleep), &s) == nil && s.Validate() == nil {
+		out.Sleep = &s
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // firstContact legt einen unbekannten Cluster an, wenn die mitgeschickten

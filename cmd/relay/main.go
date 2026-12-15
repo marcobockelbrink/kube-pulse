@@ -4,6 +4,9 @@ package main
 
 import (
 	"os"
+	// Zeitzonen-Daten fest eingebaut: Die Schlafzeiten der Cluster rechnen
+	// mit IANA-Zeitzonen, unabhängig davon, was das Abbild mitbringt.
+	_ "time/tzdata"
 
 	"github.com/kubemobadmin/kube-pulse/internal/relay/cli"
 )

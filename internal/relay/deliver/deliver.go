@@ -30,7 +30,7 @@ var (
 // details. The cluster name never leaves the phone.
 type Message struct {
 	ClusterID string
-	Status    string // green, yellow or red
+	Status    string // green, yellow, red; unreachable, not_awake, reachable (never with details)
 	Details   string // Base64 AES-GCM blob, empty if not requested
 }
 

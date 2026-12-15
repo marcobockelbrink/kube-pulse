@@ -6,6 +6,10 @@
 // gepusht wurde (ein still vermerkter Stand zählt nicht). Je Gerät höchstens ein Push je Cooldown; ein verpasster
 // Wechsel wird danach mit dem dann gültigen Stand nachgereicht.
 //
+// Meldet sich ein Cluster länger als das Replika-Fenster nicht, bekommen Geräte
+// mit dem Schalter „Nicht erreichbar“ eine Mitteilung (silence.go); diese
+// Prüfung arbeitet aus dem Store und übersteht so einen Neustart.
+//
 // Der Replika-Stand liegt nur im Speicher; zuletzt gemeldeter Status und
 // Push-Zeit je Gerät liegen im Store, damit ein Neustart nicht doppelt pusht.
 package notify
@@ -17,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
@@ -40,6 +45,9 @@ type SubscriptionStore interface {
 	MarkNotified(ctx context.Context, clusterID, deviceID, status string, at time.Time) error
 	SetLastNotified(ctx context.Context, clusterID, deviceID, status string) error
 	DeleteByToken(ctx context.Context, token string) error
+	SilentClusters(ctx context.Context, before time.Time) ([]store.Cluster, error)
+	ClustersReportedBetween(ctx context.Context, from, to time.Time) ([]store.Cluster, error)
+	CountReporting(ctx context.Context, since time.Time) (int, error)
 }
 
 // Config: Nullwerte bekommen die Vorgaben (20 min, 2 min, 5 min, time.Now,
@@ -75,7 +83,15 @@ type Notifier struct {
 	clusters  map[string]*cluster
 	configLog time.Time // letzte Error-Zeile zu einem Einrichtungsfehler
 
-	evalMu sync.Mutex // eine Auswertung zur Zeit
+	evalMu sync.Mutex // eine Auswertung zur Zeit; schützt auch die Felder darunter
+
+	startQuiet time.Time // Schonfrist nach dem Start (unveränderlich): bis dahin keine Mitteilung über stille Cluster
+	quietUntil time.Time // Schonfrist nach dem Ende des Massenschutzes
+	held       bool      // Massenschutz hat beim letzten Tick gehalten
+	massLog    time.Time // letzte Error-Zeile des Massenschutzes
+	// unmarked: verschickte Mitteilungen über stille Cluster ohne Vermerk im
+	// Store, Schlüssel cluster_id/device_id.
+	unmarked map[string]unmarked
 }
 
 // New legt einen Notifier an.
@@ -95,7 +111,8 @@ func New(cfg Config) *Notifier {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Notifier{cfg: cfg, wake: make(chan struct{}, 1), clusters: map[string]*cluster{}}
+	return &Notifier{cfg: cfg, wake: make(chan struct{}, 1), clusters: map[string]*cluster{},
+		startQuiet: cfg.Now().Add(cfg.ReplicaWindow), unmarked: map[string]unmarked{}}
 }
 
 func rank(status string) int {
@@ -180,8 +197,11 @@ type job struct {
 }
 
 // Tick wertet alle Cluster mit neuer Meldung, Statuswechsel oder offener
-// Arbeit aus.
-func (n *Notifier) Tick(ctx context.Context) { n.evaluate(ctx, false) }
+// Arbeit aus und prüft danach, welche Cluster sich nicht mehr melden.
+func (n *Notifier) Tick(ctx context.Context) {
+	n.evaluate(ctx, false)
+	n.silence(ctx)
+}
 
 func (n *Notifier) evaluate(ctx context.Context, onlyDirty bool) {
 	n.evalMu.Lock()
@@ -232,7 +252,7 @@ func (n *Notifier) evaluateCluster(ctx context.Context, j job, now time.Time) bo
 		return true
 	}
 	for _, sub := range subs {
-		due, want := decide(j.eff, greenReady, sub)
+		due, want, msg := decide(j.eff, greenReady, sub)
 		if !due {
 			continue
 		}
@@ -242,38 +262,48 @@ func (n *Notifier) evaluateCluster(ctx context.Context, j job, now time.Time) bo
 			}
 			continue
 		}
-		if !sub.LastPushAt.IsZero() && now.Before(sub.LastPushAt.Add(n.cfg.Cooldown)) {
-			pending = true
-			continue
-		}
 		details := ""
-		if sub.Details {
+		if sub.Details && msg == j.eff {
 			details = j.details
 		}
-		err := n.cfg.Sender.Send(ctx, sub.Platform, sub.Token, deliver.Message{ClusterID: j.id, Status: j.eff, Details: details})
-		switch {
-		case err == nil:
-			n.mark(ctx, log, j.id, sub.DeviceID, j.eff, now)
-		case errors.Is(err, deliver.ErrBadToken):
-			log.Info("notify: device token invalid, subscription removed")
-			if err := n.cfg.Store.DeleteByToken(ctx, sub.Token); err != nil {
-				log.Warn("notify: delete subscription failed", "err", err)
-			}
-		case errors.Is(err, deliver.ErrRejected):
-			// Dauerhaft abgelehnt: vermerken, damit nicht jeder Tick erneut sendet.
-			log.Warn("notify: push rejected", "err", err)
-			n.mark(ctx, log, j.id, sub.DeviceID, j.eff, now)
-		case errors.Is(err, deliver.ErrConfig):
-			// Einrichtung falsch: nicht als zugestellt vermerken, Betreiber
-			// per Error-Zeile (höchstens einmal je Minute) aufmerksam machen.
-			n.logConfigError(log, err, now)
-			pending = true
-		default: // ErrUnavailable und Unbekanntes (z. B. ctx beendet): später erneut
-			log.Warn("notify: push unavailable, will retry", "err", err)
+		if retry, _ := n.push(ctx, log, sub, deliver.Message{ClusterID: j.id, Status: msg, Details: details}, j.eff, now); retry {
 			pending = true
 		}
 	}
 	return pending
+}
+
+// push schickt m an das Gerät, sofern dessen Sperrzeit vorbei ist, und
+// vermerkt record als gemeldeten Stand. retry = später noch einmal versuchen
+// (Sperrzeit läuft, Dienst vorübergehend nicht erreichbar). marked = false
+// heißt: verschickt (oder endgültig abgelehnt), aber der Vermerk scheiterte.
+func (n *Notifier) push(ctx context.Context, log *slog.Logger, sub store.Subscription, m deliver.Message, record string, now time.Time) (retry, marked bool) {
+	if !sub.LastPushAt.IsZero() && now.Before(sub.LastPushAt.Add(n.cfg.Cooldown)) {
+		return true, true
+	}
+	err := n.cfg.Sender.Send(ctx, sub.Platform, sub.Token, m)
+	switch {
+	case err == nil:
+		return false, n.mark(ctx, log, m.ClusterID, sub.DeviceID, record, now)
+	case errors.Is(err, deliver.ErrBadToken):
+		log.Info("notify: device token invalid, subscription removed")
+		if err := n.cfg.Store.DeleteByToken(ctx, sub.Token); err != nil {
+			log.Warn("notify: delete subscription failed", "err", err)
+		}
+	case errors.Is(err, deliver.ErrRejected):
+		// Dauerhaft abgelehnt: vermerken, damit nicht jeder Tick erneut sendet.
+		log.Warn("notify: push rejected", "err", err)
+		return false, n.mark(ctx, log, m.ClusterID, sub.DeviceID, record, now)
+	case errors.Is(err, deliver.ErrConfig):
+		// Einrichtung falsch: nicht als zugestellt vermerken, Betreiber
+		// per Error-Zeile (höchstens einmal je Minute) aufmerksam machen.
+		n.logConfigError(log, err, now)
+		return true, true
+	default: // ErrUnavailable und Unbekanntes (z. B. ctx beendet): später erneut
+		log.Warn("notify: push unavailable, will retry", "err", err)
+		return true, true
+	}
+	return false, true
 }
 
 // logConfigError meldet einen Einrichtungsfehler (APNs oder FCM) als Error, höchstens
@@ -290,29 +320,41 @@ func (n *Notifier) logConfigError(log *slog.Logger, err error, now time.Time) {
 	}
 }
 
-func (n *Notifier) mark(ctx context.Context, log *slog.Logger, clusterID, deviceID, status string, now time.Time) {
+func (n *Notifier) mark(ctx context.Context, log *slog.Logger, clusterID, deviceID, status string, now time.Time) (ok bool) {
 	if err := n.cfg.Store.MarkNotified(ctx, clusterID, deviceID, status, now); err != nil {
 		log.Warn("notify: mark notified failed", "err", err)
+		return false
 	}
+	return true
 }
 
 // decide: due = dem Gerät ist ein neuer Status zu melden; want = per Push
-// (sonst nur still vermerken). LastNotified umfasst auch still vermerkte
-// Stände, LastPushed nur gepushte.
-func decide(eff string, greenReady bool, sub store.Subscription) (due, want bool) {
+// (sonst nur still vermerken); msg = Status der Mitteilung. LastNotified
+// umfasst auch still vermerkte Stände, LastPushed nur gepushte.
+func decide(eff string, greenReady bool, sub store.Subscription) (due, want bool, msg string) {
 	last := sub.LastNotified
 	switch eff {
 	case Red:
-		return last != Red, sub.Red
+		return last != Red, sub.Red, Red
 	case Yellow:
-		return last != Yellow, sub.Yellow
+		return last != Yellow, sub.Yellow, Yellow
 	case Green:
+		if silent(last) {
+			// Der Cluster war als nicht erreichbar gemeldet und ist wieder da:
+			// „wieder erreichbar“ statt Grün, vermerkt wird Grün.
+			return greenReady, sub.Unreachable && silent(sub.LastPushed), pushproto.PushReachable
+		}
 		// Grün nur, wenn Rot oder Gelb vorher tatsächlich gepusht wurde;
 		// sonst still vermerken.
 		pushed := sub.LastPushed == Red || sub.LastPushed == Yellow
-		return greenReady && (last == Red || last == Yellow), sub.Green && pushed
+		return greenReady && (last == Red || last == Yellow), sub.Green && pushed, Green
 	}
-	return false, false
+	return false, false, ""
+}
+
+// silent: Status einer Mitteilung über einen Cluster, der sich nicht meldet.
+func silent(status string) bool {
+	return status == pushproto.PushUnreachable || status == pushproto.PushNotAwake
 }
 
 // Run wertet nach jeder Meldung die betroffenen Cluster aus und ruft alle

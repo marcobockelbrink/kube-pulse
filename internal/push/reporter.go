@@ -2,7 +2,8 @@
 //
 // The reporter never holds up the pulse: Observe only stores the newest pulse
 // and wakes the reporter goroutine. Failures back off (doubling) and, once the
-// relay is back, only the newest state is sent.
+// relay is back, only the newest state is sent. On shutdown the reporter signs
+// off once, so the relay knows the silence that follows is intended.
 package push
 
 import (
@@ -34,6 +35,9 @@ const (
 	DefaultMinBackoff = 5 * time.Second
 	DefaultMaxBackoff = 5 * time.Minute
 
+	// DefaultSignOffTimeout bounds the single sign-off attempt on shutdown.
+	DefaultSignOffTimeout = 5 * time.Second
+
 	requestTimeout = 10 * time.Second
 	maxResponse    = 4 << 10 // response bytes read at most
 	maxNames       = 3
@@ -51,7 +55,9 @@ type ReporterConfig struct {
 	Now    func() time.Time
 
 	Heartbeat, MinBackoff, MaxBackoff time.Duration
-	Log                               *slog.Logger
+	// SignOffTimeout is how long Run waits for the sign-off after ctx ended.
+	SignOffTimeout time.Duration
+	Log            *slog.Logger
 }
 
 // Reporter sends status reports to the relay.
@@ -85,6 +91,9 @@ func NewReporter(cfg ReporterConfig) *Reporter {
 	}
 	if cfg.MaxBackoff < cfg.MinBackoff {
 		cfg.MaxBackoff = max(DefaultMaxBackoff, cfg.MinBackoff)
+	}
+	if cfg.SignOffTimeout <= 0 {
+		cfg.SignOffTimeout = DefaultSignOffTimeout
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -131,8 +140,15 @@ func statusString(s pulse.Status) string {
 	return ""
 }
 
-// Run reports until ctx is cancelled.
+// Run reports until ctx is cancelled, then signs off once if the relay has
+// acknowledged at least one report, and returns after that attempt.
 func (r *Reporter) Run(ctx context.Context) {
+	acked := false
+	defer func() {
+		if acked && ctx.Err() != nil {
+			r.signOff()
+		}
+	}()
 	hb := time.NewTimer(r.cfg.Heartbeat)
 	defer hb.Stop()
 	var retry *time.Timer
@@ -191,6 +207,7 @@ func (r *Reporter) Run(ctx context.Context) {
 			continue
 		}
 		r.noteSuccess()
+		acked = true
 		sent, dirty, backoff = status, false, r.cfg.MinBackoff
 		if !hb.Stop() {
 			select {
@@ -281,6 +298,19 @@ func details(p pulse.Pulse) pushproto.Details {
 		d.Names = d.Names[:maxNames]
 	}
 	return d
+}
+
+// signOff tells the relay that this replica shuts down: one attempt, bounded
+// by SignOffTimeout, without details or keys. A failure is neither retried
+// nor logged; an older relay simply rejects the unknown status.
+func (r *Reporter) signOff() {
+	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.SignOffTimeout)
+	defer cancel()
+	_ = r.post(ctx, pushproto.StatusReport{
+		Replica: r.cfg.Replica,
+		Status:  pushproto.StatusBye,
+		Time:    r.cfg.Now().UTC().Format(time.RFC3339),
+	})
 }
 
 // send reports one state; on 404 unknown_cluster it repeats once with keys.

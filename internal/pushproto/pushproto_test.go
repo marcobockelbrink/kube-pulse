@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +32,57 @@ type vectors struct {
 	SubscriptionSignature signatureVector `json:"subscription_signature"`
 
 	Details detailsVector `json:"details"`
+
+	Sleep sleepVector `json:"sleep"`
+	// SleepDST: Fensterränder in der übersprungenen und in der doppelten Stunde.
+	SleepDST sleepVector `json:"sleep_dst"`
+}
+
+// sleepVector: eine Schlafzeit und Zeitpunkte mit dem erwarteten Ergebnis von
+// Asleep, damit die Apps gleich rechnen. Zeiten in RFC 3339 (UTC).
+type sleepVector struct {
+	Schedule SleepSchedule `json:"schedule"`
+	Cases    []sleepCase   `json:"cases"`
+}
+
+type sleepCase struct {
+	At     string `json:"at"`
+	Asleep bool   `json:"asleep"`
+	Until  string `json:"until,omitempty"`
+}
+
+// sleepVectorTimes sind Ortszeiten in Europe/Berlin: Werktag, Nacht, Grenzen,
+// Wochenende und beide Sommerzeit-Umstellungen 2027.
+var sleepVectorTimes = []string{
+	"2026-12-15 12:00", "2026-12-15 20:00", "2026-12-15 23:00", "2026-12-16 06:59",
+	"2026-12-16 07:00", "2026-12-19 12:00", "2027-03-28 03:30", "2027-03-29 06:59",
+	"2027-03-29 07:00", "2027-10-31 02:30", "2027-11-01 06:59", "2027-11-01 07:00",
+}
+
+// sleepDSTVectorTimes sind UTC-Zeiten rund um die Umstellungen am 28.03.2027
+// (01:00Z) und 31.10.2027 (01:00Z).
+var sleepDSTVectorTimes = []string{
+	"2027-03-28T00:59:00Z", "2027-03-28T01:00:00Z", "2027-03-28T01:29:00Z", "2027-03-28T01:30:00Z",
+	"2027-04-04T00:45:00Z", "2027-10-31T00:14:00Z", "2027-10-31T00:15:00Z", "2027-10-31T00:29:00Z",
+	"2027-10-31T00:30:00Z", "2027-10-31T01:45:00Z", "2027-10-31T02:29:00Z", "2027-10-31T02:30:00Z",
+}
+
+func buildSleepVector(t *testing.T, schedule SleepSchedule, times []string) sleepVector {
+	t.Helper()
+	v := sleepVector{Schedule: schedule}
+	for _, s := range times {
+		at, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			at = berlin(t, s)
+		}
+		c := sleepCase{At: at.UTC().Format(time.RFC3339)}
+		asleep, until := v.Schedule.Asleep(at)
+		if c.Asleep = asleep; asleep {
+			c.Until = until.UTC().Format(time.RFC3339)
+		}
+		v.Cases = append(v.Cases, c)
+	}
+	return v
 }
 
 type signatureVector struct {
@@ -102,6 +154,8 @@ func buildVectors(t *testing.T) vectors {
 			Nonce:     hex.EncodeToString(nonce[:]),
 			Blob:      blob,
 		},
+		Sleep:    buildSleepVector(t, nightsAndWeekends(), sleepVectorTimes),
+		SleepDST: buildSleepVector(t, dstEdges(), sleepDSTVectorTimes),
 	}
 }
 
@@ -155,7 +209,7 @@ func TestDeriveMatchesVectors(t *testing.T) {
 
 func TestVectorsAreUpToDate(t *testing.T) {
 	want := buildVectors(t)
-	if got := loadVectors(t); got != want {
+	if got := loadVectors(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("vectors.json veraltet, mit -update neu schreiben:\n got %+v\nwant %+v", got, want)
 	}
 }

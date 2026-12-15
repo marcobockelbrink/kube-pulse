@@ -224,7 +224,7 @@ func OpenDetails(detailKey [32]byte, clusterID, blob string) (Details, error) {
 // StatusReport ist der Body von POST /v1/clusters/{cluster_id}/status.
 type StatusReport struct {
 	Replica string      `json:"replica"` // 16 Hex: erste 8 Byte SHA-256 des Pod-Namens
-	Status  string      `json:"status"`  // green | yellow | red
+	Status  string      `json:"status"`  // green | yellow | red | bye (Abmeldung, ohne details und keys)
 	Time    string      `json:"time"`    // RFC 3339
 	Details string      `json:"details,omitempty"`
 	Keys    *ReportKeys `json:"keys,omitempty"` // nur beim Erstkontakt
@@ -245,4 +245,7 @@ type Subscription struct {
 	Yellow      bool   `json:"yellow"`
 	Green       bool   `json:"green"`
 	Details     bool   `json:"details"`
+	// Mitteilungen „nicht erreichbar“, „nicht aufgewacht“, „wieder erreichbar“.
+	// Fehlt das Feld (ältere App), gilt aus.
+	Unreachable bool `json:"unreachable,omitempty"`
 }

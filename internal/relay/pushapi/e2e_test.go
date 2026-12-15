@@ -159,3 +159,61 @@ func TestEndToEndAgentToPush(t *testing.T) {
 		t.Fatalf("details = %+v", d)
 	}
 }
+
+// Verhalten (Ende zu Ende): Der echte Reporter meldet sich beim Beenden beim
+// echten Relay-Handler ab; der Cluster gilt danach als abgemeldet, die letzte
+// Meldung bleibt stehen.
+func TestEndToEndAgentSignsOff(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(filepath.Join(t.TempDir(), "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	n := notify.New(notify.Config{Store: st, Sender: &deliver.Fake{}, Now: clock, Log: log})
+	h := &pushapi.Handler{
+		Store: st, Notifier: n, Now: clock, Log: log,
+		NewPerIP:    ratelimit.NewDaily(10, 1000, clock),
+		MaxClusters: 100, MaxDevices: 50,
+	}
+	rec := &recorder{ch: make(chan int, 8)}
+	srv := httptest.NewTLSServer(rec.wrap(h))
+	t.Cleanup(srv.Close)
+
+	var pk [32]byte
+	for i := range pk {
+		pk[i] = byte(i + 7)
+	}
+	keys := pushproto.Derive(pk)
+	cid := pushproto.ClusterID(keys.Report, keys.Subscribe)
+	rep := push.NewReporter(push.ReporterConfig{
+		RelayURL: srv.URL, ClusterID: cid, Keys: keys, Replica: push.Replica("pod-0"),
+		Client: srv.Client(), Now: clock, Heartbeat: time.Hour, Log: log,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { rep.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	rep.Observe(pulse.Pulse{Status: pulse.StatusGreen})
+	for _, want := range []int{http.StatusNotFound, http.StatusOK} { // Erstkontakt
+		if c := rec.next(t); c != want {
+			t.Fatalf("report: %d, want %d", c, want)
+		}
+	}
+	rep.Observe(pulse.Pulse{Status: pulse.StatusYellow}) // kommt an: die erste Meldung ist bestätigt
+	if c := rec.next(t); c != http.StatusOK {
+		t.Fatalf("second report: %d", c)
+	}
+	cancel()
+	if c := rec.next(t); c != http.StatusOK {
+		t.Fatalf("sign-off: %d, want 200", c)
+	}
+	<-done
+	c, err := st.GetCluster(context.Background(), cid)
+	if err != nil || !c.SignedOff.Equal(now) || !c.LastReport.Equal(now) {
+		t.Fatalf("cluster = %+v, %v; want signed off", c, err)
+	}
+}

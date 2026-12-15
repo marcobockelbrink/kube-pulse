@@ -20,7 +20,10 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `POST /v1/feedback` | Feedback (multipart): `text`, `email` (optional), `app_version`, `os_version`, `install_id`, bis zu 3 × `image` |
 | `PUT /v1/subscriptions/{cluster_id}/{device_id}` | Push-Anmeldung eines iPhones (JSON, unterschrieben mit `subscribe_key`) |
 | `DELETE /v1/subscriptions/{cluster_id}/{device_id}` | Abmeldung (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
-| `POST /v1/clusters/{cluster_id}/status` | Statusmeldung des Agents (JSON, unterschrieben mit `report_key`) |
+| `POST /v1/clusters/{cluster_id}/status` | Statusmeldung des Agents, beim Beenden seine Abmeldung (JSON, unterschrieben mit `report_key`) |
+| `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit des Clusters setzen (JSON, unterschrieben mit `subscribe_key`) |
+| `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit entfernen (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
+| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung und Abmeldung lesen (unterschrieben mit `subscribe_key`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
 Alles andere antwortet `404 not_found`. Die maschinenlesbare Beschreibung steht in
@@ -59,8 +62,9 @@ Clusternamen und kann die Details nicht lesen.
   Jeder Cluster hat eine eigene Quote (200 gemerkte Anfragen); wer sie überschreitet, bekommt
   `503 busy` statt ungeschützter Ausführung – andere Cluster bleiben unberührt. Ist die
   Gesamtgrenze (200 000) erreicht, verdrängt eine neue Anfrage den ältesten abgeschlossenen
-  Eintrag, statt abgewiesen zu werden. An- und Abmeldungen sind auf 120 je Cluster und Stunde
-  begrenzt (`429` mit `Retry-After`; gezählt erst nach geprüfter Unterschrift). Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
+  Eintrag, statt abgewiesen zu werden. An- und Abmeldungen und Änderungen der Schlafzeit sind zusammen auf 120 je Cluster und Stunde
+  begrenzt (`429` mit `Retry-After`; gezählt erst nach geprüfter Unterschrift). Das Lesen des
+  Stands ändert nichts und hat darum keinen Wiederholungsschutz, aber ein eigenes Kontingent. Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
   Anfrage, zu große Header), sind schlichte `400`/`431` ohne Problem-Dokument.
 - **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
   der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
@@ -77,6 +81,43 @@ Clusternamen und kann die Details nicht lesen.
   ein still vermerkter Stand (Schalter aus) zählt nicht.
 - **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
   `details` (optional, Base64, ≤ 2048 Zeichen).
+- **Abmeldung:** Beim Beenden (SIGTERM) schickt der Agent ab v0.8.0 einmal eine Meldung mit
+  `status: bye`, ohne `details` und `keys` (ein Versuch, höchstens 5 s). Sie zählt nicht als
+  Meldung. Der Cluster gilt erst als abgemeldet, wenn sich die letzte dem Relay bekannte
+  Replika abgemeldet hat; jede Statusmeldung hebt die Abmeldung auf. Ein Rollout (neue Pods
+  melden, alte melden sich ab) bleibt so unauffällig. In den ersten 20 Minuten nach einem
+  Start des Relays zählt die Abmeldung eines Clusters, von dem er seither keine Meldung hat,
+  noch nicht.
+- **Nicht erreichbar:** Meldet sich ein Cluster 20 Minuten nicht (ab der letzten Meldung oder
+  der Abmeldung), bekommen Geräte mit dem Schalter `unreachable` einmal die Mitteilung
+  `unreachable`. Meldet er danach grün, folgt `reachable`; meldet er rot oder gelb, nur die
+  übliche Mitteilung. Der Schalter ist optional und ohne Angabe aus, ältere Apps bekommen diese
+  Mitteilungen also nie. Die Prüfung arbeitet aus der Datenbank und übersteht einen Neustart.
+- **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
+  Sonntag, `time` `HH:MM`; Beginn eingeschlossen, Ende nicht; über Mitternacht und über das
+  Wochenende erlaubt). Sie gehört zum Cluster und gilt für alle Geräte; jedes Gerät mit dem
+  `subscribe_key` darf sie ändern. In der Schlafzeit gibt es kein `unreachable`, auch wenn die
+  20 Minuten erst in ihr ablaufen. Hat sich der Cluster 20 Minuten nach der Weckzeit nicht
+  gemeldet, kommt `not_awake` (nicht zusätzlich zu einem früheren `unreachable`). Eine
+  Schlafzeit unterdrückt nie Rot, Gelb oder Grün. Der Relay rechnet mit eingebetteten
+  Zeitzonen-Daten, Sommerzeit eingeschlossen: Die Uhrzeit bleibt Ortszeit. Gibt es eine Uhrzeit
+  am Tag der Umstellung nicht, rückt sie um die Länge der Lücke vor (02:30 wird 03:30); gibt es
+  sie zweimal, gilt das erste Vorkommen. Die gemeinsamen Testvektoren
+  (`testdata/push/vectors.json`, `sleep` und `sleep_dst`) legen das für Relay und Apps fest.
+- **Schonfrist und Massenschutz:** In den ersten 20 Minuten nach seinem Start verschickt der
+  Relay keine dieser Mitteilungen; die Agenten melden in dieser Zeit ihren Stand neu.
+  Verstummen innerhalb von 20 Minuten mindestens drei Cluster und mehr, als noch melden, hält
+  der Relay ihre Mitteilungen zurück und loggt höchstens einmal je Minute die Error-Zeile
+  „notify: many clusters went silent together, unreachable notices are held“: Dann ist eher der
+  Relay selbst nicht erreichbar. Abgemeldete und schlafende Cluster zählen nicht mit. Endet der
+  Zustand, gilt noch einmal die Schonfrist. Zurückgehalten wird eine Mitteilung höchstens 40
+  Minuten über ihre Fälligkeit hinaus, damit niemand mit eigenen, gemeinsam verstummten
+  Clustern fremde Mitteilungen unterdrücken kann. **Grenze des Schutzes:**
+  Die Agenten melden versetzt, darum werden die Cluster bei einem Ausfall auf der Seite des
+  Relays nacheinander fällig. Der Schutz greift erst, wenn die Bedingung erfüllt ist; bis dahin
+  kann etwa die Hälfte der Cluster eine Mitteilung bekommen (gefolgt von `reachable`, sobald
+  sie wieder melden). Wer das ausschließen will, überwacht die Erreichbarkeit des Relays von
+  außen.
 - Body je Anfrage ≤ 4 KB, `Content-Type: application/json`, genau ein Objekt ohne unbekannte
   Felder; `cluster_id` und `device_id` je 32 Hex-Zeichen (klein).
 
@@ -96,7 +137,9 @@ Clusternamen und kann die Details nicht lesen.
 
 | Grenze | Wert |
 |---|---|
-| Statusmeldungen je Cluster | 60 je rollierende Stunde (Überschuss gezählt, Sammel-Log höchstens einmal je Minute) |
+| Statusmeldungen und Abmeldungen je Cluster | 60 je rollierende Stunde (Überschuss gezählt, Sammel-Log höchstens einmal je Minute) |
+| An- und Abmeldungen, Schlafzeit setzen/entfernen je Cluster | zusammen 120 je rollierende Stunde |
+| Stand lesen je Cluster | 1200 je rollierende Stunde |
 | Neue Cluster je IP-Adresse (IPv6: je /56) | 10 je Tag |
 | Cluster insgesamt | 100 000 |
 | Geräte je Cluster | 50 |
@@ -125,12 +168,12 @@ nicht verbrauchen.
   einmal je Minute eine Error-Zeile, ohne Token.
 
 - Gespeichert je Cluster: `cluster_id`, `report_key`, `subscribe_key`, Zeit der letzten
-  Meldung. Je Gerät: `device_id`, Push-Token, Schalter, zuletzt gemeldeter und zuletzt
+  Meldung, Zeit der Abmeldung, Schlafzeit. Je Gerät: `device_id`, Push-Token, Schalter, zuletzt gemeldeter und zuletzt
   gepushter Status, Zeit des letzten Pushes. Der Replika-Stand liegt nur im Speicher.
 - Aufräumen: Cluster samt Anmeldungen nach 90 Tagen ohne Meldung (täglicher Lauf); Tokens, die
   Apple als ungültig meldet (`400 BadDeviceToken`, `410`), sofort.
-- Logs enthalten nie Token, Schlüssel, Unterschriften, Bodys, Details oder Geräte-IDs; die
-  `cluster_id` höchstens mit den ersten 8 Zeichen.
+- Logs enthalten nie Token, Schlüssel, Unterschriften, Bodys, Details, Schlafzeiten oder
+  Geräte-IDs; die `cluster_id` höchstens mit den ersten 8 Zeichen.
 
 ### Prüfungen beim Feedback
 
@@ -291,7 +334,10 @@ app@bockelbrink.net" and keeps the input.
 | `POST /v1/feedback` | Feedback (multipart): `text`, `email` (optional), `app_version`, `os_version`, `install_id`, up to 3 × `image` |
 | `PUT /v1/subscriptions/{cluster_id}/{device_id}` | Push subscription of an iPhone (JSON, signed with `subscribe_key`) |
 | `DELETE /v1/subscriptions/{cluster_id}/{device_id}` | Unsubscribe (signed with `subscribe_key`; `200` even if already gone) |
-| `POST /v1/clusters/{cluster_id}/status` | Status report from the agent (JSON, signed with `report_key`) |
+| `POST /v1/clusters/{cluster_id}/status` | Status report from the agent, on shutdown its sign-off (JSON, signed with `report_key`) |
+| `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Set the cluster's sleep schedule (JSON, signed with `subscribe_key`) |
+| `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Remove the sleep schedule (signed with `subscribe_key`; `200` even if already gone) |
+| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report and sign-off (signed with `subscribe_key`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
 Everything else returns `404 not_found`. The machine-readable description is
@@ -328,9 +374,10 @@ cannot read the details.
   same one gets `503 busy` with `Retry-After: 1`. Each cluster has its own quota (200
   remembered requests); a cluster that exceeds it gets `503 busy` instead of unprotected
   execution – other clusters are unaffected. When the overall limit (200,000) is reached, a new
-  request evicts the oldest completed entry instead of being rejected. Subscribe and
-  unsubscribe are limited to 120 per cluster and hour (`429` with `Retry-After`; counted only
-  after the signature verified). Errors produced by the Go
+  request evicts the oldest completed entry instead of being rejected. Subscribe,
+  unsubscribe and sleep schedule changes share a limit of 120 per cluster and hour (`429` with
+  `Retry-After`; counted only after the signature verified). Reading the state changes nothing
+  and is therefore not replay-protected, but has its own quota. Errors produced by the Go
   HTTP server itself before relay code runs (malformed request, oversized headers) are plain
   `400`/`431` without a problem document.
 - **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the
@@ -348,6 +395,41 @@ cannot read the details.
   silently recorded state (switch off) does not count.
 - **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
   `details` (optional, base64, ≤ 2048 characters).
+- **Sign-off:** on shutdown (SIGTERM) the agent, from v0.8.0, sends one report with
+  `status: bye`, without `details` and `keys` (one attempt, at most 5 s). It does not count as
+  a report. The cluster only counts as signed off once the last replica known to the relay has
+  signed off; any status report lifts the sign-off. A rollout (new pods report, old ones sign
+  off) therefore goes unnoticed. During the first 20 minutes after a relay start, the sign-off
+  of a cluster it has not heard from since does not count yet.
+- **Unreachable:** when a cluster has not reported for 20 minutes (since its last report or
+  its sign-off), devices with the `unreachable` switch get one `unreachable` notification. If
+  it then reports green, `reachable` follows; if it reports red or yellow, only the usual
+  notification. The switch is optional and off when absent, so older apps never get these
+  notifications. The check works from the database and survives a restart.
+- **Sleep schedule:** time zone (IANA name) and 1 to 14 weekly windows (`day` 1 = Monday to
+  7 = Sunday, `time` `HH:MM`; start inclusive, end exclusive; may cross midnight and the
+  weekend). It belongs to the cluster and applies to all devices; any device holding the
+  `subscribe_key` may change it. During the sleep schedule there is no `unreachable`, even if
+  the 20 minutes only run out inside it. If the cluster has not reported 20 minutes after the
+  wake time, `not_awake` is sent (not on top of an earlier `unreachable`). A sleep schedule
+  never suppresses red, yellow or green. The relay uses embedded time zone data, daylight
+  saving time included: times stay local times. A time that does not exist on the day of the
+  change moves forward by the length of the gap (02:30 becomes 03:30); a time that exists
+  twice means its first occurrence. The shared test vectors (`testdata/push/vectors.json`,
+  `sleep` and `sleep_dst`) pin this for relay and apps.
+- **Grace period and mass guard:** during the first 20 minutes after its start the relay sends
+  none of these notifications; the agents report their state anew in that time. When at least
+  three clusters fall silent within 20 minutes and they outnumber those still reporting, the
+  relay holds their notifications and logs, at most once a minute, the error line "notify:
+  many clusters went silent together, unreachable notices are held": the relay itself is then
+  the likelier culprit. Signed-off and sleeping clusters do not count. When the state ends, the
+  grace period applies once more. A notification is held for at most 40 minutes past its due
+  time, so nobody can suppress other clusters' notifications with own clusters that fall
+  silent together. **Limit of the guard:** agents
+  report at staggered times, so in a relay-side outage clusters become due one after another.
+  The guard only acts once the condition holds; until then about half of the clusters can get
+  a notification (followed by `reachable` once they report again). Operators who want to rule
+  that out monitor the relay's reachability from outside.
 - Body ≤ 4 KB per request, `Content-Type: application/json`, exactly one object without
   unknown fields; `cluster_id` and `device_id` 32 lowercase hex characters each.
 
@@ -367,7 +449,9 @@ cannot read the details.
 
 | Limit | Value |
 |---|---|
-| Status reports per cluster | 60 per rolling hour (excess counted, summary log at most once a minute) |
+| Status reports and sign-offs per cluster | 60 per rolling hour (excess counted, summary log at most once a minute) |
+| Subscribe, unsubscribe, set/remove sleep schedule per cluster | 120 per rolling hour in total |
+| State reads per cluster | 1200 per rolling hour |
 | New clusters per IP address (IPv6: per /56) | 10 per day |
 | Clusters in total | 100,000 |
 | Devices per cluster | 50 |
@@ -393,13 +477,14 @@ Limits only count after a valid signature, so strangers cannot use up a cluster'
   endpoint) do not consume an alert: the relay keeps retrying and logs an error line at
   most once a minute, without the token.
 
-- Stored per cluster: `cluster_id`, `report_key`, `subscribe_key`, time of the last report.
+- Stored per cluster: `cluster_id`, `report_key`, `subscribe_key`, time of the last report,
+  time of the sign-off, sleep schedule.
   Per device: `device_id`, push token, switches, last reported and last pushed status, time
   of the last push. Replica state is kept in memory only.
 - Cleanup: clusters and their subscriptions after 90 days without a report (daily run);
   tokens Apple reports as invalid (`400 BadDeviceToken`, `410`) immediately.
-- Logs never contain tokens, keys, signatures, bodies, details or device IDs; the
-  `cluster_id` at most with its first 8 characters.
+- Logs never contain tokens, keys, signatures, bodies, details, sleep schedules or device
+  IDs; the `cluster_id` at most with its first 8 characters.
 
 ### Feedback checks
 
