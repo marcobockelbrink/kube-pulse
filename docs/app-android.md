@@ -208,6 +208,21 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
 
 ## Push
 
+- **Nicht erreichbar und Schlafzeiten:** Der Schalter „Nicht erreichbar“ (ab Werk an) gilt für die
+  Mitteilungen `unreachable`, `not_awake` und `reachable` des Relays (ohne Details). Solange für
+  einen Cluster ein Schalter an ist, liest die App dessen Stand beim Relay (Schlafzeit, letzte
+  Meldung, Abmeldung): im Vordergrund höchstens einmal je Minute, sofort beim Verlust der
+  Verbindung und beim Öffnen der Cluster-Seite. Die letzte Antwort hält sie vor. Ein Cluster ohne
+  Verbindung zeigt damit „schläft bis Mo 07:00“, „abgemeldet seit 14:32“, „nicht erreichbar seit
+  14:32“ oder „sollte seit 07:00 wach sein“ statt „Keine Verbindung“; ein schlafender Cluster hat
+  eine eigene ruhige Farbe, steht hinter den grünen und zählt nicht in die große Ampel. Die
+  Schlafzeiten (Vorlagen „Nie“, „Abends und am Wochenende“, „Nur Wochenende“, „Eigene Zeiten“)
+  stehen auf der Cluster-Seite unter den Mitteilungen, gelten für alle Geräte und werden mit der
+  Zeitzone des Telefons gespeichert. Die Rechnung liegt in `SleepSchedule` (`:core`) und ist über
+  `testdata/push/vectors.json` mit Relay und iOS abgeglichen. Ein älterer Relay, der das neue
+  Feld der Anmeldung ablehnt, bekommt die Anmeldung ohne das Feld; Schalter und Schlafzeiten
+  fehlen dann für diesen Cluster. Nach dem Update meldet sich jeder Cluster mit einem Schalter an
+  einmal neu an, jetzt mit „Nicht erreichbar“.
 - Zustellung über Firebase Cloud Messaging (nur `firebase-messaging`; Analytics
   und Werbe-ID per Manifest aus). Push nur nach Bestätigung: beim Hinzufügen
   mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus
@@ -380,6 +395,20 @@ tokens, keys or cluster names.
 
 ### Push
 
+- **Unreachable and sleep times:** the switch "Unreachable" (on by default) covers the relay's
+  notifications `unreachable`, `not_awake` and `reachable` (no details). While a switch is on for
+  a cluster the app reads that cluster's state from the relay (sleep schedule, last report,
+  sign-off): at most once a minute in the foreground, at once when the connection is lost and
+  when the cluster page opens. It keeps the last answer. A cluster without a connection then
+  shows "sleeps until Mon 07:00", "signed off since 14:32", "unreachable since 14:32" or "should
+  be awake since 07:00" instead of "No connection"; a sleeping cluster has a calm colour of its
+  own, sorts behind the green ones and does not count towards the big light. Sleep times
+  (templates "Never", "Evenings and weekends", "Weekends only", "Custom") sit on the cluster
+  page below the notifications, apply to all devices and are saved with the phone's time zone.
+  The calculation lives in `SleepSchedule` (`:core`) and is checked against relay and iOS through
+  `testdata/push/vectors.json`. An older relay that rejects the new subscription field gets the
+  subscription without it; switch and sleep times are then missing for that cluster. After the
+  update every cluster with a switch on subscribes once more, now with "Unreachable".
 Delivery via Firebase Cloud Messaging (messaging only, analytics and advertising
 ID off). Push only after the user confirms it: on the add screen with the switch
 "Notify me when the cluster turns red" (preset from the default; on = the whole

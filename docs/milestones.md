@@ -40,13 +40,15 @@ Aktueller Stand: [README](../README.md).
   (`--proxy-protocol-from`, chart `proxyProtocol.trustedCIDRs`, off by default), so the limits
   per address and the audit log see the phone and not the proxy. Apps: "signed in as" shows the
   name (scope `profile`); iOS no longer crashes when a notification is tapped.
-- **v0.8.0 — sleeping and unreachable clusters (relay and agent; apps follow):** the agent
+- **v0.8.0 — sleeping and unreachable clusters (relay, agent and both apps):** the agent
   signs off from the push relay on shutdown; the relay notices a cluster that has not reported
   for 20 minutes and can notify devices that opted in (`unreachable`, `not_awake`,
   `reachable`); a sleep schedule per cluster, stored at the relay and shared by all devices,
   keeps planned downtime quiet (design:
   [specs/2026-12-15-sleep-and-silence-design.md](superpowers/specs/2026-12-15-sleep-and-silence-design.md)).
   No new agent permissions. With `RELAY_PUBLIC_URL` set the relay checks its own public
-  address and holds these notifications while it cannot reach itself.
+  address and holds these notifications while it cannot reach itself. The apps add the switch
+  "Unreachable", sleep times per cluster and the lines "sleeps until …", "signed off since …",
+  "unreachable since …" and "should be awake since …" for clusters without a connection.
 - M9+: Helm chart / Deployment-Manifest, informer cache, iOS app (see [App](app-ios.md)).
 
