@@ -109,8 +109,24 @@ data class LightStyle(
     val headerText: Color,
     val headerSecondary: Color,
     val tileBackground: Color,
+    /** Zeichen statt eines Symbols, wenn [symbol] `null` ist. */
+    val symbolText: String = "?",
 ) {
     companion object {
+        /**
+         * Ein Cluster, der laut Schlafzeit schläft: ruhiges Blauviolett mit Mond, weder Rot noch das Grau von
+         * „Keine Verbindung“ (iOS `LightStyle.sleeping`).
+         */
+        fun sleeping(dark: Boolean) = LightStyle(
+            core = if (dark) c(0x4F46E5) else c(0x6366F1), symbolColor = Color.White,
+            dot = if (dark) c(0x6366F1) else c(0x818CF8), symbol = null,
+            headerBackground = if (dark) c(0x1E1B4B) else c(0xE0E7FF),
+            headerText = if (dark) c(0xE0E7FF) else c(0x0F172A),
+            headerSecondary = if (dark) c(0xA5B4FC) else c(0x3730A3),
+            tileBackground = (if (dark) c(0x0F172A) else c(0xFFFFFF)).copy(alpha = 0.7f),
+            symbolText = "\u263E",
+        )
+
         fun of(light: Light, dark: Boolean): LightStyle = when (light) {
             Light.GREEN -> LightStyle(
                 core = c(0x22C55E), symbolColor = c(0x052E16), dot = if (dark) c(0x22C55E) else c(0x16A34A),
@@ -148,3 +164,7 @@ data class LightStyle(
 
 @Composable
 fun lightStyle(light: Light): LightStyle = LightStyle.of(light, Kp.colors.dark)
+
+/** Darstellung eines Clusters: seine Ampelfarbe, schlafend die ruhige. */
+@Composable
+fun lightStyle(summary: ClusterSummary): LightStyle = if (summary.isSleeping) LightStyle.sleeping(Kp.colors.dark) else lightStyle(summary.light)

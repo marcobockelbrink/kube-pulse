@@ -34,12 +34,21 @@ struct PushSection: View {
           toggle("push.red", s, \.red)
           toggle("push.yellow", s, \.yellow)
           toggle("push.green", s, \.green)
-          toggle("push.details", s, \.details).disabled(!s.anyOn)
+          // Details gibt es nur zu Rot, Gelb und Grün.
+          toggle("push.details", s, \.details).disabled(!(s.red || s.yellow || s.green))
+          // Ältere, selbst betriebene Relays kennen den Schalter nicht.
+          if model.silenceSupported(id) { toggle("push.unreachable", s, \.unreachable) }
         }
       } header: {
         Text("push.title")
       } footer: {
-        if case .ready = state { Text("push.footer") }
+        if case .ready = state {
+          if model.silenceSupported(id) {
+            Text(verbatim: L10n.string("push.footer") + "\n\n" + L10n.string("push.unreachableFooter"))
+          } else {
+            Text("push.footer")
+          }
+        }
       }
       .task { await model.loadPush(id) }
     }
@@ -51,7 +60,7 @@ struct PushSection: View {
       set: { on in
         var next = s
         next[keyPath: path] = on
-        if !next.anyOn { next.details = false }
+        if !(next.red || next.yellow || next.green) { next.details = false }
         Task { await model.setPush(next, for: id) }
       }))
   }
@@ -67,6 +76,7 @@ struct PushDefaultsSection: View {
       Toggle("push.yellow", isOn: $model.pushDefaults.yellow)
       Toggle("push.green", isOn: $model.pushDefaults.green)
       Toggle("push.details", isOn: $model.pushDefaults.details)
+        Toggle("push.unreachable", isOn: $model.pushDefaults.unreachable)
     } header: {
       Text("settings.push.defaults")
     } footer: {

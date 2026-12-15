@@ -3,6 +3,7 @@ package io.github.marcobockelbrink.kubepulse.store
 import io.github.marcobockelbrink.kubepulse.core.Access
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
+import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import kotlinx.serialization.json.Json
@@ -240,12 +241,28 @@ class ClusterRepository(
      * Schalter speichern, nachdem der Relay sie angenommen hat. [synced]: Kennung des FCM-Tokens, mit dem das
      * Gerät jetzt angemeldet ist (`null` = abgemeldet).
      */
-    fun applyPush(id: UUID, switches: PushSwitches, synced: String?) = mutate { d ->
+    fun applyPush(id: UUID, switches: PushSwitches, synced: String?, silence: Boolean = true) = mutate { d ->
         if (d.records.none { it.id == id }) return@mutate d
         d.copy(
             records = d.records.map { if (it.id == id) it.copy(push = switches) else it },
             synced = if (synced == null) d.synced - id else d.synced + (id to synced),
+            noSilence = if (silence) d.noSilence - id else d.noSilence + id,
+            // Abgemeldet oder älterer Relay: Die App fragt den Stand nicht mehr ab und hält ihn nicht vor.
+            relayStates = if (synced == null || !silence) d.relayStates - id else d.relayStates,
         )
+    }
+
+    /**
+     * Der Relay dieses Clusters ist älter und kennt „Nicht erreichbar“ und Schlafzeiten nicht (die Anmeldung
+     * gilt dann ohne den Schalter).
+     */
+    fun noSilence(id: UUID): Boolean = data?.noSilence?.contains(id) == true
+
+    /** Zuletzt beim Relay gelesener Stand je Cluster (Schlafzeit, letzte Meldung, Abmeldung). */
+    fun relayStates(): Map<UUID, ClusterRelayState> = data?.relayStates ?: emptyMap()
+
+    fun setRelayState(id: UUID, state: ClusterRelayState) = mutate { d ->
+        if (d.records.none { it.id == id }) d else d.copy(relayStates = d.relayStates + (id to state))
     }
 
     /** Kennung des FCM-Tokens der letzten erfolgreichen Anmeldung beim Relay; `null` = nicht angemeldet. */
@@ -328,6 +345,8 @@ class ClusterRepository(
             pendingChains = d.pendingChains - id,
             push = d.push - id,
             synced = d.synced - id,
+            noSilence = d.noSilence - id,
+            relayStates = d.relayStates - id,
             wanted = d.wanted - id,
             unsub = if (queue) d.unsub + PendingUnsubscribe(cfg!!, now) else d.unsub,
         )
@@ -377,6 +396,10 @@ internal data class StoreData(
     val wanted: Map<UUID, PushSwitches> = emptyMap(),
     /** Nur Einladung: ausstehende Ketten einer Verlängerung. */
     val pendingChains: Map<UUID, StoredChain> = emptyMap(),
+    /** Cluster, deren Relay „Nicht erreichbar“ und Schlafzeiten nicht kennt. */
+    val noSilence: Set<UUID> = emptySet(),
+    /** Zuletzt gelesener Stand je Cluster beim Relay (nicht geheim; für die Anzeige ohne Relay). */
+    val relayStates: Map<UUID, ClusterRelayState> = emptyMap(),
 ) {
     companion object {
         val EMPTY = StoreData(emptyList(), emptyMap(), emptyMap(), emptySet(), emptyMap())
@@ -391,6 +414,7 @@ internal data class StoreData(
 internal object StoreCodec {
     private const val VERSION = 1L
     private const val ACCESS_INVITE = "invite"
+    private const val UNREACHABLE_MIGRATED = "push_unreachable"
     private val DEVICE = Regex("[0-9a-f]{32}")
     private val b64 = Base64.getEncoder()
     private val b64d = Base64.getDecoder()
@@ -421,6 +445,12 @@ internal object StoreCodec {
         })
         d.pushDefaults?.let { put("push_defaults", switches(it)) }
         if (d.wanted.isNotEmpty()) put("push_wanted", buildJsonObject { d.wanted.forEach { (id, w) -> put(id.toString(), switches(w)) } })
+        // Die Umstellung des Bestands auf „Nicht erreichbar“ ist erledigt (siehe decode).
+        put(UNREACHABLE_MIGRATED, true)
+        if (d.noSilence.isNotEmpty()) put("push_no_silence", buildJsonArray { d.noSilence.forEach { add(JsonPrimitive(it.toString())) } })
+        if (d.relayStates.isNotEmpty()) {
+            put("relay_state", buildJsonObject { d.relayStates.forEach { (id, s) -> put(id.toString(), Json.parseToJsonElement(s.toJson())) } })
+        }
     }.toString().toByteArray(Charsets.UTF_8)
 
     private fun chain(c: StoredChain): JsonObject = buildJsonObject {
@@ -454,9 +484,20 @@ internal object StoreCodec {
         }.toSet()
         val push = root.obj("push").entries.associate { (k, v) -> uuid(k) to pushConfig(v) }
         val device = root.optStr("device")?.also { if (!DEVICE.matches(it)) throw Invalid("device") }
-        val synced = root.obj("push_synced").entries.associate { (k, v) ->
+        // Ablage der vorigen App-Version (ohne den Vermerk): Die Anmeldungen gelten als offen, damit sich jeder
+        // Cluster mit einem Schalter an einmal neu anmeldet, jetzt mit „Nicht erreichbar“ (PushRegistrar.sync).
+        val migrated = (root[UNREACHABLE_MIGRATED] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+        val synced = if (!migrated) emptyMap() else root.obj("push_synced").entries.associate { (k, v) ->
             uuid(k) to ((v as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw Invalid("push_synced"))
         }
+        val noSilence = (root["push_no_silence"] as? JsonArray ?: JsonArray(emptyList())).map {
+            uuid((it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: throw Invalid("push_no_silence"))
+        }.toSet()
+        // Nur vorgehaltene Anzeige-Daten: Unlesbares entfällt, statt die Ablage unlesbar zu machen.
+        val relayStates = (root["relay_state"] as? JsonObject)?.entries?.mapNotNull { (k, v) ->
+            val id = runCatching { UUID.fromString(k) }.getOrNull() ?: return@mapNotNull null
+            ClusterRelayState.parse(v.toString())?.let { id to it }
+        }?.toMap() ?: emptyMap()
         val unsub = (root["push_unsubscribe"] as? JsonArray ?: JsonArray(emptyList())).map {
             val o = it as? JsonObject ?: throw Invalid("push_unsubscribe")
             PendingUnsubscribe(pushConfig(o["config"] ?: throw Invalid("push_unsubscribe")), Instant.ofEpochMilli(o.long("since_ms")))
@@ -466,7 +507,7 @@ internal object StoreCodec {
             uuid(k) to switches(v as? JsonObject ?: throw Invalid("push_wanted"))
         }
         val pendingChains = root.obj("pending_chains").entries.associate { (k, v) -> uuid(k) to chain(v) }
-        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub, defaults, wanted, pendingChains)
+        return StoreData(records, chains, tokens, unbound, push, device, synced, unsub, defaults, wanted, pendingChains, noSilence, relayStates)
     }
 
     /**
@@ -503,9 +544,20 @@ internal object StoreCodec {
         put("yellow", p.yellow)
         put("green", p.green)
         put("details", p.details)
+        put("unreachable", p.unreachable)
     }
 
-    private fun switches(p: JsonObject) = PushSwitches(p.bool("red"), p.bool("yellow"), p.bool("green"), p.bool("details"))
+    /**
+     * Ablagen der vorigen App-Version kennen `unreachable` nicht. Dort gilt der Schalter als an, wenn schon
+     * ein anderer an ist (sonst bliebe ein ausgeschalteter Cluster nicht aus).
+     */
+    private fun switches(p: JsonObject): PushSwitches {
+        val red = p.bool("red")
+        val yellow = p.bool("yellow")
+        val green = p.bool("green")
+        val unreachable = if (p.containsKey("unreachable")) p.bool("unreachable") else red || yellow || green
+        return PushSwitches(red, yellow, green, p.bool("details"), unreachable)
+    }
 
     fun record(e: JsonElement): ClusterRecord {
         val o = e as? JsonObject ?: throw Invalid("cluster")

@@ -17,7 +17,8 @@
       let records = scenario == "empty" ? [] : DemoScenario.records(now: now)
       let model = DemoScenario.model(
         records: records, events: DemoScenario.events(records, now: now), locked: scenario == "locked")
-      guard records.count == 3 else { return model }
+      guard records.count >= 3 else { return model }
+      DemoScenario.putToSleep(model, records, now: now)
       let (prod, staging, lab) = (records[0].id, records[1].id, records[2].id)
       switch scenario {
       case "green":

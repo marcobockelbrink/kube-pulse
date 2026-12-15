@@ -14,10 +14,11 @@ final class DemoTests: XCTestCase {
 
   // MARK: Szenario
 
+  /// Drei Cluster mit Daten; der vierte („Testumgebung“) schläft und hat keine.
   func testScenarioHasThreeLiveClusters() {
     let model = DemoScenario.makeModel()
-    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab"])
-    for c in model.clusters {
+    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab", "Testumgebung"])
+    for c in model.clusters.prefix(3) {
       guard case .live = model.state(of: c.id) else { return XCTFail("\(c.config.name) nicht live") }
     }
   }
@@ -227,7 +228,7 @@ final class DemoTests: XCTestCase {
 
     driver.refreshTimestamps()
 
-    for c in model.clusters {
+    for c in model.clusters.prefix(3) {
       guard case .live(_, let at) = model.state(of: c.id) else { return XCTFail("\(c.config.name) nicht live") }
       XCTAssertEqual(at, clock.now, c.config.name)
     }

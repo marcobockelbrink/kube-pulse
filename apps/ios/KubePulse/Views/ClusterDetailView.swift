@@ -115,7 +115,7 @@ struct ClusterDetailView: View {
   // MARK: Kopf
 
   private func header(record: ClusterRecord, summary s: ClusterSummary) -> some View {
-    let style = LightStyle(s.light)
+    let style = LightStyle(s)
     return VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 14) {
         ZStack {
@@ -487,7 +487,7 @@ struct ClusterDetailView: View {
   /// Erklärung bei Zuständen ohne (frische) Daten.
   private func stateNote(_ s: ClusterSummary) -> String? {
     switch s.state {
-    case .noConnection: return L10n.string("note.noConnection")
+    case .noConnection: return s.isSleeping ? L10n.string("note.sleeping") : L10n.string("note.noConnection")
     case .notAuthorized: return L10n.string("note.notAuthorized")
     case .deviceExpired where s.invite: return L10n.string("note.inviteExpired")
     case .loginRequired, .deviceExpired: return nil

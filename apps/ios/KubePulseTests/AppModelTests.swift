@@ -1164,7 +1164,7 @@ final class AppModelTests: XCTestCase {
   // MARK: Verlauf
 
   /// Wartet (höchstens `timeout`), bis `condition` gilt.
-  private func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+  func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
     let clock = ContinuousClock()
     let end = clock.now + timeout
     while clock.now < end {

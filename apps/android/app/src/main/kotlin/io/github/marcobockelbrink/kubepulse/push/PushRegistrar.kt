@@ -3,7 +3,9 @@ package io.github.marcobockelbrink.kubepulse.push
 import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
 import io.github.marcobockelbrink.kubepulse.agent.PushAvailability
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
@@ -15,10 +17,14 @@ import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 
-/** Anmelden/Abmelden beim Relay (in der App: `RelayClient`). */
+/** Anmelden/Abmelden beim Relay sowie Schlafzeit und Stand eines Clusters (in der App: `RelayClient`). */
 interface RelayApi {
-    suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Unit>
+    /** Ergebnis `false`: älterer Relay, die Anmeldung gilt ohne „Nicht erreichbar“. */
+    suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Boolean>
     suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit>
+    suspend fun putSleep(cfg: PushClusterConfig, deviceId: String, schedule: SleepSchedule): Result<Unit>
+    suspend fun deleteSleep(cfg: PushClusterConfig, deviceId: String): Result<Unit>
+    suspend fun state(cfg: PushClusterConfig, deviceId: String): Result<ClusterRelayState>
 }
 
 /** Es gab kein FCM-Token (Build ohne Firebase, keine Play-Dienste, Fehler); für die Oberfläche wie „Push-Dienst nicht erreichbar“. */
@@ -92,7 +98,9 @@ class PushRegistrar(
         when {
             switches.anyOn -> {
                 val token = fcm.current() ?: return@withLock Result.failure(NoFcmToken())
-                relay.subscribe(cfg, device, token, switches).onSuccess { repo.applyPush(id, switches, tokenTag(token)) }
+                relay.subscribe(cfg, device, token, switches).map { silence ->
+                    repo.applyPush(id, applied(switches, silence), tokenTag(token), silence)
+                }
             }
             // Immer abmelden, auch ohne bestätigte Anmeldung (die Antwort kann verloren gegangen sein).
             else -> relay.unsubscribe(cfg, device).gone().onSuccess { repo.applyPush(id, switches, null) }
@@ -120,7 +128,55 @@ class PushRegistrar(
         val tag = tokenTag(current)
         for ((record, cfg) in wanted) {
             if (repo.pushSynced(record.id) == tag) continue
-            relay.subscribe(cfg, repo.deviceId(), current, record.push!!).onSuccess { repo.markPushSynced(record.id, tag) }
+            relay.subscribe(cfg, repo.deviceId(), current, record.push!!).onSuccess { silence ->
+                repo.applyPush(record.id, applied(record.push, silence), tag, silence)
+            }
+        }
+    }
+
+    /** Älterer Relay: angemeldet ohne „Nicht erreichbar“; so wird es auch gespeichert. */
+    private fun applied(switches: PushSwitches, silence: Boolean) = if (silence) switches else switches.copy(unreachable = false)
+
+    /**
+     * Die App spricht für diesen Cluster mit dem Relay: angemeldet, mindestens ein Schalter an, Relay kennt
+     * Schlafzeiten. Ohne das hält sie weder Schlafzeit noch Stand (wie bisher keine Schlüssel-Nutzung ohne Schalter).
+     */
+    fun relayActive(id: UUID): Boolean =
+        repo.record(id)?.push?.anyOn == true && repo.pushConfig(id) != null && repo.pushSynced(id) != null && !repo.noSilence(id)
+
+    /** Stand des Clusters beim Relay lesen und vorhalten; `null`, wenn nicht gefragt wird oder es scheitert. */
+    suspend fun readState(id: UUID): ClusterRelayState? {
+        // Die Abfrage selbst läuft ohne das Schloss: Ein hängender Relay soll An- und Abmelden nicht aufhalten.
+        val (cfg, device, writes) = mutex.withLock {
+            if (!repo.isOpen || !relayActive(id)) return null
+            Triple(repo.pushConfig(id) ?: return null, repo.deviceId(), sleepWrites[id] ?: 0)
+        }
+        val state = relay.state(cfg, device).getOrNull() ?: return null
+        return mutex.withLock {
+            // Inzwischen abgemeldet, oder die Schlafzeit wurde gespeichert (diese Antwort ist dann älter).
+            if (!relayActive(id) || repo.pushConfig(id) != cfg || (sleepWrites[id] ?: 0) != writes) return@withLock null
+            repo.setRelayState(id, state)
+            state
+        }
+    }
+
+    /** Zähler der gespeicherten Schlafzeit-Änderungen je Cluster. */
+    private val sleepWrites = HashMap<UUID, Int>()
+
+    /**
+     * Schlafzeit des Clusters setzen ([schedule] `null`: keine); sie gilt für alle Geräte. Nach Erfolg steht
+     * sie sofort im vorgehaltenen Stand.
+     */
+    suspend fun setSleep(id: UUID, schedule: SleepSchedule?, now: java.time.Instant = clock.instant()): Result<Unit> = mutex.withLock {
+        if (!relayActive(id)) return@withLock Result.failure(PushException(PushError.INVALID_CONFIG))
+        val cfg = repo.pushConfig(id) ?: return@withLock Result.failure(PushException(PushError.INVALID_CONFIG))
+        val r = if (schedule != null) relay.putSleep(cfg, repo.deviceId(), schedule) else relay.deleteSleep(cfg, repo.deviceId())
+        r.onSuccess {
+            sleepWrites[id] = (sleepWrites[id] ?: 0) + 1
+            // Ohne bekannten Stand nachlesen, statt eine letzte Meldung zu erfinden (sie stünde sonst als
+            // „nicht erreichbar seit …“ da); scheitert das, die gespeicherte Schlafzeit trotzdem zeigen.
+            val known = repo.relayStates()[id] ?: relay.state(cfg, repo.deviceId()).getOrNull() ?: ClusterRelayState(null, now, null)
+            repo.setRelayState(id, known.copy(sleep = schedule))
         }
     }
 

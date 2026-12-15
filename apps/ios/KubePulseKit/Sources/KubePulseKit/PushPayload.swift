@@ -4,6 +4,10 @@ import Foundation
 /// Status in einer Push-Mitteilung (`st`).
 public enum PushStatus: String, Sendable {
   case red, yellow, green
+  /// Der Cluster meldet sich nicht (20 Minuten), ist nach der Schlafzeit nicht aufgewacht, meldet wieder.
+  case unreachable
+  case notAwake = "not_awake"
+  case reachable
 }
 
 /// Daten einer Push-Mitteilung vom Relay (`cid`, `st`, `d`); nichts davon ist geheim
@@ -128,6 +132,9 @@ public enum PushText {
     case .red: title = de ? "\(name) ist rot" : "\(name) is red"
     case .yellow: title = de ? "\(name) ist gelb" : "\(name) is yellow"
     case .green: title = de ? "\(name) ist wieder grün" : "\(name) is green again"
+    case .unreachable: title = de ? "\(name) ist nicht erreichbar" : "\(name) is unreachable"
+    case .notAwake: title = de ? "\(name) ist nicht aufgewacht" : "\(name) did not wake up"
+    case .reachable: title = de ? "\(name) ist wieder erreichbar" : "\(name) is reachable again"
     }
     return (title, details.map { body($0, de: de) } ?? "")
   }

@@ -382,6 +382,7 @@ private fun Screen(
                 var blocked by remember { mutableStateOf(false) }
                 LifecycleResumeEffect(row.id) {
                     model.loadPush(row.id)
+                    model.refreshRelayState(row.id, force = true) // Schlafzeit, wie sie jetzt beim Relay steht
                     blocked = !isDemo && !model.notificationsAllowed()
                     onPauseOrDispose {}
                 }
@@ -393,6 +394,7 @@ private fun Screen(
                     pushBusy = row.id in pushBusy,
                     notificationsBlocked = blocked,
                     onPushChange = { model.setPush(row.id, it) },
+                    onSleepChange = { model.setSleep(row.id, it) },
                     onRetryPush = { model.loadPush(row.id) },
                     onOpenNotificationSettings = { openNotificationSettings(context) },
                     onBack = pop,

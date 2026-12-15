@@ -60,9 +60,13 @@ object PushText {
             PushStatus.RED -> if (de) "$n ist rot" else "$n is red"
             PushStatus.YELLOW -> if (de) "$n ist gelb" else "$n is yellow"
             PushStatus.GREEN -> if (de) "$n ist wieder grün" else "$n is green again"
+            PushStatus.UNREACHABLE -> if (de) "$n ist nicht erreichbar" else "$n is unreachable"
+            PushStatus.NOT_AWAKE -> if (de) "$n ist nicht aufgewacht" else "$n did not wake up"
+            PushStatus.REACHABLE -> if (de) "$n ist wieder erreichbar" else "$n is reachable again"
             PushStatus.UNKNOWN -> return fallback
         }
-        return title to (details?.let { body(it, de) } ?: "")
+        // Details gibt es nur zu Rot, Gelb und Grün.
+        return title to (details?.takeUnless { notice.status.isSilence }?.let { body(it, de) } ?: "")
     }
 
     private fun body(d: PushDetails, de: Boolean): String {

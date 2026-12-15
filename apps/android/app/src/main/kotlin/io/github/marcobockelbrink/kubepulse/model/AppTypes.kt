@@ -18,6 +18,8 @@ import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo
+import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.watch.DeviceKeyLost
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSourceException
 import io.github.marcobockelbrink.kubepulse.push.NoFcmToken
@@ -42,9 +44,27 @@ import java.util.UUID
 import kotlin.random.Random
 import kotlin.time.TimeSource
 
-/** Ein Cluster in der Übersicht. [light] gilt zum Zeitpunkt der Berechnung (siehe [AppModel.tick]). */
-data class ClusterRow(val record: ClusterRecord, val state: ClusterState, val light: Light) {
+/**
+ * Ein Cluster in der Übersicht. [light] gilt zum Zeitpunkt der Berechnung (siehe [AppModel.tick]).
+ *
+ * @property silence Ohne Verbindung: was der Relay über den Cluster weiß (schläft, abgemeldet …); sonst `null`.
+ * @property sleep Schlafzeit des Clusters beim Relay; `null` = keine oder unbekannt.
+ * @property sleepAvailable Die Cluster-Seite zeigt „Schlafzeiten“ (die App spricht für den Cluster mit dem Relay).
+ * @property silenceSupported Der Relay kennt „Nicht erreichbar“ (ältere, selbst betriebene nicht).
+ */
+data class ClusterRow(
+    val record: ClusterRecord,
+    val state: ClusterState,
+    val light: Light,
+    val silence: SilenceInfo? = null,
+    val sleep: SleepSchedule? = null,
+    val sleepAvailable: Boolean = false,
+    val silenceSupported: Boolean = true,
+) {
     val id: UUID get() = record.id
+
+    /** Der Cluster schläft laut Schlafzeit: ruhige Farbe, zählt nicht in die große Ampel. */
+    val isSleeping: Boolean get() = silence is SilenceInfo.Sleeping
     val name: String get() = record.config.name
 
     /** Push-Schalter; nie eingestellt (ältere Einträge) = alles aus. */
@@ -286,7 +306,9 @@ enum class Problem {
                 PushError.UNAUTHORIZED -> PUSH_REJECTED
                 PushError.TOO_MANY_DEVICES -> PUSH_TOO_MANY_DEVICES
                 PushError.RATE_LIMITED -> RATE_LIMITED
-                PushError.UNAVAILABLE, PushError.UNKNOWN_CLUSTER, PushError.SERVER, PushError.INVALID_CONFIG -> PUSH_UNAVAILABLE
+                PushError.UNAVAILABLE, PushError.UNKNOWN_CLUSTER, PushError.SERVER, PushError.INVALID_CONFIG,
+                PushError.INVALID_FIELD, PushError.REPLAYED,
+                -> PUSH_UNAVAILABLE
             }
             is PulseSourceException.AppTooOld -> APP_TOO_OLD
             is PulseSourceException.PermissionDenied -> NOT_AUTHORIZED

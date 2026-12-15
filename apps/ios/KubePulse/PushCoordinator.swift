@@ -3,10 +3,14 @@ import KubePulseKit
 
 // MARK: Schnittstellen (in der App echt, in Tests Attrappen)
 
-/// An- und Abmeldung beim Relay (`RelayClient`).
+/// An- und Abmeldung beim Relay sowie Schlafzeit und Stand eines Clusters (`RelayClient`).
 protocol RelayAPI: Sendable {
-  func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError)
+  /// `false`: älterer Relay, die Anmeldung gilt ohne „Nicht erreichbar“.
+  func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) -> Bool
   func unsubscribe(_ c: PushClusterConfig, deviceID: String) async throws(PushError)
+  func putSleep(_ c: PushClusterConfig, deviceID: String, schedule: SleepSchedule) async throws(PushError)
+  func deleteSleep(_ c: PushClusterConfig, deviceID: String) async throws(PushError)
+  func state(_ c: PushClusterConfig, deviceID: String) async throws(PushError) -> ClusterRelayState
 }
 
 extension RelayClient: RelayAPI {}
@@ -68,6 +72,8 @@ struct PushRecord: Codable, Equatable {
   var active: PushSwitches = .off
   var wanted: PushSwitches?
   var attempts = 0
+  /// `true`: Der Relay dieses Clusters ist älter und kennt „Nicht erreichbar“ und Schlafzeiten nicht.
+  var noSilence: Bool?
 }
 
 // MARK: Ablauf (wie Android `AppModel.setPush`, `PushRegistrar`)
@@ -90,7 +96,9 @@ extension AppModel {
     {
       pushRecords = Dictionary(uniqueKeysWithValues: r.compactMap { k, v in UUID(uuidString: k).map { ($0, v) } })
     }
+    loadRelayStates()
     guard env.push != nil else { return }
+    migrateToUnreachable()
     // Neue Installation (keine Cluster): jeder neue Cluster kommt mit der Push-Frage.
     // Update mit vorhandenen Clustern: einmal den Hinweis zeigen.
     if clusters.isEmpty {
@@ -130,7 +138,9 @@ extension AppModel {
   func setPush(_ s: PushSwitches, for id: UUID) async {
     guard let push = env.push, record(id) != nil else { return }
     let before = pushRecords[id].map { $0.wanted ?? $0.active } ?? .off
-    let turningOn = (s.red && !before.red) || (s.yellow && !before.yellow) || (s.green && !before.green)
+    let turningOn =
+      (s.red && !before.red) || (s.yellow && !before.yellow) || (s.green && !before.green)
+      || (s.unreachable && !before.unreachable)
     if turningOn, !(await ensureNotifications(push)) {
       pushProblem = .notificationsOff
       return
@@ -204,6 +214,7 @@ extension AppModel {
     pushRecords[id] = nil
     pushAvailability[id] = nil
     savePushRecords()
+    forgetRelayState(id)
     guard let cid = r?.clusterID else { return }
     await push.access.removeDelivered(clusterID: cid)
     await unsubscribeOrKeep(cid, push)
@@ -285,20 +296,32 @@ extension AppModel {
       if wanted.anyOn {
         // Ohne Token zählt es als Versuch (still); das Token kommt über `didReceiveAPNsToken`.
         guard let token = try? await push.vault.apnsToken() else { throw NoAPNsToken() }
-        guard let cfg = try await fetchPushConfig(id) else {
+        let fetched: PushClusterConfig?
+        do {
+          fetched = try await fetchPushConfig(id)
+        } catch {
+          // Agent nicht erreichbar (etwa weil der Cluster schläft): Für eine bestehende Anmeldung genügt
+          // der schon abgelegte Zugang.
+          guard let cid = rec.clusterID, let entry = try? await push.vault.entry(clusterID: cid) else { throw error }
+          fetched = entry.config
+        }
+        guard let cfg = fetched else {
           // Push beim Agenten aus oder Agent zu alt: Wunsch verwerfen, Hinweis zeigt die Seite.
           if record(id) != nil, pushRecords[id]?.wanted == wanted { pushRecords[id]?.wanted = nil }
           savePushRecords()
           return
         }
         guard record(id) != nil else { return }
-        try await push.relay.subscribe(cfg, deviceID: device, apnsToken: token, switches: wanted)
+        let silence = try await push.relay.subscribe(cfg, deviceID: device, apnsToken: token, switches: wanted)
         guard record(id) != nil, pushRecords[id] != nil else {
           // Inzwischen entfernt: Anmeldung zurücknehmen.
           try? await push.relay.unsubscribe(cfg, deviceID: device)
           return
         }
-        try await push.vault.put(PushEntry(name: cluster.config.name, config: cfg, switches: wanted))
+        // Älterer Relay: angemeldet ohne „Nicht erreichbar“; so wird es auch vermerkt.
+        var applied = wanted
+        if !silence { applied.unreachable = false }
+        try await push.vault.put(PushEntry(name: cluster.config.name, config: cfg, switches: applied))
         guard record(id) != nil, pushRecords[id] != nil else {
           // Während des Speicherns entfernt: nichts zurücklassen.
           try? await push.relay.unsubscribe(cfg, deviceID: device)
@@ -307,7 +330,9 @@ extension AppModel {
         }
         if let old = pushRecords[id]?.clusterID, old != cfg.clusterID { try? await push.vault.remove(clusterID: old) }
         pushRecords[id]?.clusterID = cfg.clusterID
-        pushRecords[id]?.active = wanted
+        pushRecords[id]?.active = applied
+        pushRecords[id]?.noSilence = silence ? nil : true
+        if !silence { forgetRelayState(id) }
       } else {
         if let cid = rec.clusterID, let entry = try await push.vault.entry(clusterID: cid) {
           do {
@@ -318,13 +343,16 @@ extension AppModel {
           try await push.vault.remove(clusterID: cid)
         }
         pushRecords[id]?.active = .off
+        forgetRelayState(id)
       }
       if pushRecords[id]?.wanted == wanted { pushRecords[id]?.wanted = nil }
       pushRecords[id]?.attempts = 0
       savePushRecords()
     } catch {
-      guard pushRecords[id] != nil else { return }
-      let attempts = (pushRecords[id]?.attempts ?? 0) + 1
+      guard let failed = pushRecords[id] else { return }
+      // Die Umstellung auf „Nicht erreichbar“ hat der Nutzer nicht ausgelöst: still weiter versuchen.
+      if isUnreachableMigration(failed) { return }
+      let attempts = failed.attempts + 1
       pushRecords[id]?.attempts = attempts
       if attempts >= Self.pushMaxAttempts {
         pushRecords[id]?.wanted = nil
@@ -365,7 +393,7 @@ extension AppModel {
     }
   }
 
-  private func savePushRecords() {
+  func savePushRecords() {
     let r = Dictionary(uniqueKeysWithValues: pushRecords.map { ($0.key.uuidString, $0.value) })
     env.defaults.set(try? JSONEncoder().encode(r), forKey: Self.pushRecordsKey)
   }

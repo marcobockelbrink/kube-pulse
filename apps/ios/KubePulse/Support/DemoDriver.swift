@@ -29,7 +29,7 @@ import KubePulseKit
     next = (next + 1) % Step.allCases.count
     let t = now()
     let ids = model.clusters.map(\.id)
-    guard ids.count == 3 else { return }
+    guard ids.count >= 3 else { return }
     let (prod, staging, lab) = (ids[0], ids[1], ids[2])
     switch step {
     case .stagingGreen:

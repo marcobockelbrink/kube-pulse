@@ -5,8 +5,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.Locale
@@ -158,7 +160,7 @@ class PushBlocksTest {
 
     @Test
     fun switchesDefaults() {
-        assertEquals(PushSwitches(red = true, yellow = false, green = false, details = false), PushSwitches.DEFAULT_NEW)
+        assertEquals(PushSwitches(red = true, yellow = false, green = false, details = false, unreachable = true), PushSwitches.DEFAULT_NEW)
         assertEquals(true, PushSwitches.DEFAULT_NEW.anyOn)
         assertEquals(false, PushSwitches(false, false, false, true).anyOn)
     }
@@ -220,5 +222,29 @@ class PushBlocksTest {
         assertEquals("a".repeat(79) + emoji + " ist rot", long)
         noLoneSurrogates(PushText.render(n, "a".repeat(80) + emoji, null, de).first)
         assertEquals("Ein Cluster hat seinen Status geändert", PushText.render(n, "\n\u202E ", null, de).first)
+    }
+
+    @Test
+    fun silenceNoticesCarryTheClusterNameAndNoDetails() {
+        val details = PushDetails(1, 2, listOf("node-a"))
+        for ((wire, texts) in mapOf(
+            "unreachable" to ("Produktion ist nicht erreichbar" to "Produktion is unreachable"),
+            "not_awake" to ("Produktion ist nicht aufgewacht" to "Produktion did not wake up"),
+            "reachable" to ("Produktion ist wieder erreichbar" to "Produktion is reachable again"),
+        )) {
+            val n = PushNotice.from(mapOf("cid" to cid, "st" to wire))!!
+            assertTrue(wire, n.status.isSilence)
+            assertEquals(texts.first to "", PushText.render(n, "Produktion", details, de))
+            assertEquals(texts.second, PushText.render(n, "Produktion", null, en).first)
+            assertEquals("Ein Cluster hat seinen Status geändert", PushText.render(n, null, null, de).first)
+        }
+        assertFalse(PushStatus.RED.isSilence)
+    }
+
+    @Test
+    fun unreachableAloneKeepsTheSubscription() {
+        assertTrue(PushSwitches(false, false, false, false, unreachable = true).anyOn)
+        assertFalse(PushSwitches(false, false, false, true).anyOn)
+        assertTrue(PushSwitches.DEFAULT_NEW.unreachable && PushSwitches.DEFAULT_NEW.red)
     }
 }

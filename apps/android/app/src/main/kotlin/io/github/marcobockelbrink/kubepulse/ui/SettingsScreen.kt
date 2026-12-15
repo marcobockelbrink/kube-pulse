@@ -194,6 +194,8 @@ fun PushDefaultsScreen(defaults: PushSwitches, onChange: (PushSwitches) -> Unit,
             SwitchRow(stringResource(R.string.push_green), defaults.green, true) { onChange(defaults.copy(green = it)) }
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             SwitchRow(stringResource(R.string.push_details), defaults.details, true) { onChange(defaults.copy(details = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            SwitchRow(stringResource(R.string.push_unreachable), defaults.unreachable, true) { onChange(defaults.copy(unreachable = it)) }
         }
     }
 }
@@ -223,13 +225,14 @@ private fun LinkRow(icon: Painter, text: String, onClick: (() -> Unit)?) {
     }
 }
 
-/** „Rot · Gelb · Grün“ bzw. „aus“ (Details zählen nicht: allein lösen sie nichts aus). */
+/** „Rot · Gelb · Grün · Nicht erreichbar“ bzw. „aus“ (Details zählen nicht: allein lösen sie nichts aus). */
 @Composable
 fun pushSummary(p: PushSwitches): String {
     val parts = buildList {
         if (p.red) add(stringResource(R.string.push_red))
         if (p.yellow) add(stringResource(R.string.push_yellow))
         if (p.green) add(stringResource(R.string.push_summary_green))
+        if (p.unreachable) add(stringResource(R.string.push_unreachable))
     }
     return if (parts.isEmpty()) stringResource(R.string.push_summary_off) else parts.joinToString(" · ")
 }

@@ -197,7 +197,7 @@ fun RemoveDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 
 @Composable
 private fun Header(res: Resources, row: ClusterRow, s: ClusterSummary) {
-    val style = lightStyle(s.light)
+    val style = lightStyle(s)
     val red = s.light == Light.RED
     Column(
         Modifier
@@ -212,12 +212,13 @@ private fun Header(res: Resources, row: ClusterRow, s: ClusterSummary) {
                 Modifier.size(52.dp).clip(CircleShape).background(if (red) Color.White.copy(alpha = 0.18f) else style.core),
                 contentAlignment = Alignment.Center,
             ) {
-                LightSymbol(s.light, if (red) Color.White else style.symbolColor, 24)
+                LightSymbol(style, if (red) Color.White else style.symbolColor, 24)
             }
             Column(Modifier.semantics(mergeDescendants = true) {}) {
                 Text(row.name, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = style.headerText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${lightName(res, s.light)} · ${s.reason(res)}",
+                    // „Schläft bis …“, „Abgemeldet seit …“ stehen für sich, ohne „Grau“.
+                    if (s.silence != null) s.reason(res).replaceFirstChar { it.uppercase() } else "${lightName(res, s.light)} · ${s.reason(res)}",
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = style.headerSecondary,
                 )

@@ -39,7 +39,10 @@ struct ClusterSettingsView: View {
               Text("cluster.serialFooter")
             }
           }
-          if !isDemo { PushSection(id: id) }
+          if !isDemo {
+            PushSection(id: id)
+            SleepSection(id: id)
+          }
           // Die Demo hat nichts zu entfernen.
           if !isDemo {
             Section {

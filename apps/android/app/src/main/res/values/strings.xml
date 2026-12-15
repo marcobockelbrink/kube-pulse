@@ -352,4 +352,52 @@
     <string name="invite_replace_ca_changed">Warning: the server identifies itself with a different certificate authority than this cluster used before. Only replace it if your admin announced this.</string>
     <string name="invite_replace_confirm">Replace “%1$s”</string>
     <string name="invite_person_differs">Redeemed as %1$s – that is the name in the agent\'s invitation.</string>
+
+    <!-- Schlafzeit, Abmeldung und Stille -->
+    <string name="push_unreachable">Unreachable</string>
+    <string name="push_unreachable_footer">“Unreachable” notifies you when the cluster has not reported for 20 minutes or does not wake up after its sleep time.</string>
+    <string name="silence_sleeping">sleeps until %1$s</string>
+    <string name="silence_signed_off">signed off since %1$s</string>
+    <string name="silence_unreachable">unreachable since %1$s</string>
+    <string name="silence_overslept">should be awake since %1$s</string>
+    <string name="note_sleeping">The cluster is asleep according to its sleep times. Once it wakes up and reports, its state shows here again.</string>
+    <string name="sleep_title">Sleep times</string>
+    <string name="sleep_never">Never</string>
+    <string name="sleep_evenings">Evenings and weekends</string>
+    <string name="sleep_weekends">Weekends only</string>
+    <string name="sleep_custom">Custom</string>
+    <string name="sleep_foreign">Custom (set on another device)</string>
+    <string name="sleep_sleep_at">Falls asleep at</string>
+    <string name="sleep_wake_at">Wakes up at</string>
+    <string name="sleep_all_weekend">All weekend</string>
+    <string name="sleep_zone">Time zone: %1$s</string>
+    <string name="sleep_footer">During sleep times there is no “Unreachable” notification. Sleep times apply to all devices of this cluster.</string>
+    <string name="sleep_replace_title">Replace sleep times?</string>
+    <string name="sleep_replace_message">The sleep times were set on another device and cannot be edited here. Your choice replaces them.</string>
+    <string name="sleep_replace_confirm">Replace</string>
+    <string name="sleep_replace_cancel">Cancel</string>
+    <string-array name="days_short">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
+    <!-- Monatskürzel für das Datum in „nicht erreichbar seit …“ -->
+    <string-array name="months_short">
+        <item>Jan</item>
+        <item>Feb</item>
+        <item>Mar</item>
+        <item>Apr</item>
+        <item>May</item>
+        <item>Jun</item>
+        <item>Jul</item>
+        <item>Aug</item>
+        <item>Sep</item>
+        <item>Oct</item>
+        <item>Nov</item>
+        <item>Dec</item>
+    </string-array>
 </resources>

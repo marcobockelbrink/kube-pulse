@@ -34,6 +34,7 @@ import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsInfo
 import io.github.marcobockelbrink.kubepulse.model.PushState
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 
 /**
  * Unterseite eines Clusters (iOS `ClusterSettingsView`): Name, Anmeldedienst, Agent-Version, Push-Schalter
@@ -57,6 +58,7 @@ fun ClusterSettingsScreen(
     pushBusy: Boolean = false,
     notificationsBlocked: Boolean = false,
     onPushChange: (PushSwitches) -> Unit = {},
+    onSleepChange: (SleepSchedule?) -> Unit = {},
     onRetryPush: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onBack: () -> Unit,
@@ -103,7 +105,9 @@ fun ClusterSettingsScreen(
                 }
             }
         }
-        push?.let { PushSection(it, row.push, pushBusy, notificationsBlocked, onPushChange, onRetryPush, onOpenNotificationSettings) }
+        push?.let { PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, onPushChange, onRetryPush, onOpenNotificationSettings) }
+        // Nur, wenn die App für den Cluster mit dem Relay spricht (ein Schalter an, Relay kennt Schlafzeiten).
+        if (!isDemo && push == PushState.Ready && row.sleepAvailable) SleepSection(row.sleep, pushBusy, onChange = onSleepChange)
         // Die Demo hat nichts zu entfernen.
         if (!isDemo) {
             Section(" ") {
@@ -144,21 +148,34 @@ private fun PushSection(
     switches: PushSwitches,
     busy: Boolean,
     blocked: Boolean,
+    silenceSupported: Boolean,
     onChange: (PushSwitches) -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val footer = if (state == PushState.Ready) stringResource(R.string.push_footer) else null
+    val footer = when {
+        state != PushState.Ready -> null
+        silenceSupported -> stringResource(R.string.push_footer) + "\n\n" + stringResource(R.string.push_unreachable_footer)
+        else -> stringResource(R.string.push_footer)
+    }
+    // Details gibt es nur zu Rot, Gelb und Grün.
+    val colours = switches.red || switches.yellow || switches.green
+    fun set(next: PushSwitches) = onChange(if (next.red || next.yellow || next.green) next else next.copy(details = false))
     Section(stringResource(R.string.push_title), footer = footer) {
         when (state) {
             PushState.Ready -> {
-                SwitchRow(stringResource(R.string.push_red), switches.red, !busy) { onChange(switches.copy(red = it)) }
+                SwitchRow(stringResource(R.string.push_red), switches.red, !busy) { set(switches.copy(red = it)) }
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
-                SwitchRow(stringResource(R.string.push_yellow), switches.yellow, !busy) { onChange(switches.copy(yellow = it)) }
+                SwitchRow(stringResource(R.string.push_yellow), switches.yellow, !busy) { set(switches.copy(yellow = it)) }
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
-                SwitchRow(stringResource(R.string.push_green), switches.green, !busy) { onChange(switches.copy(green = it)) }
+                SwitchRow(stringResource(R.string.push_green), switches.green, !busy) { set(switches.copy(green = it)) }
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
-                SwitchRow(stringResource(R.string.push_details), switches.details, !busy) { onChange(switches.copy(details = it)) }
+                SwitchRow(stringResource(R.string.push_details), switches.details, !busy && colours) { set(switches.copy(details = it)) }
+                // Ältere, selbst betriebene Relays kennen den Schalter nicht.
+                if (silenceSupported) {
+                    HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                    SwitchRow(stringResource(R.string.push_unreachable), switches.unreachable, !busy) { set(switches.copy(unreachable = it)) }
+                }
                 if (blocked && switches.anyOn) {
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                     HintText(stringResource(R.string.push_blocked))

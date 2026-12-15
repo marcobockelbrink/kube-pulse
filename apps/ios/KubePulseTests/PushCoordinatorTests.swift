@@ -35,20 +35,54 @@ final class FakeAccess: NotificationAccess, @unchecked Sendable {
 }
 
 final class FakeRelay: RelayAPI, @unchecked Sendable {
-  enum Call: Equatable { case put(cluster: String, switches: PushSwitches, token: String), delete(cluster: String) }
-  private let m = Mutex<(calls: [Call], failures: [PushError], deleteFailures: [PushError])>(([], [], []))
+  enum Call: Equatable {
+    case put(cluster: String, switches: PushSwitches, token: String), delete(cluster: String)
+    case putSleep(cluster: String, SleepSchedule), deleteSleep(cluster: String), state(cluster: String)
+  }
+  private struct Box {
+    var calls: [Call] = []
+    var failures: [PushError] = []
+    var deleteFailures: [PushError] = []
+    var sleepFailures: [PushError] = []
+    var stateFailures: [PushError] = []
+    var oldRelay = false
+    var state = ClusterRelayState(sleep: nil, lastReport: Date(timeIntervalSince1970: 0), signedOff: nil)
+    var holdState = false
+    var stateGate: CheckedContinuation<ClusterRelayState, Never>?
+  }
+  /// Die nächste Abfrage des Stands wartet, bis `releaseState` ihre Antwort liefert.
+  func holdNextState() { m.withLock { $0.holdState = true } }
+  func releaseState(_ s: ClusterRelayState) { m.withLock { b in b.stateGate?.resume(returning: s); b.stateGate = nil } }
+  private let m = Mutex(Box())
   var calls: [Call] { m.withLock { $0.calls } }
+  /// Nur die Aufrufe zu Schlafzeit und Stand.
+  var sleepCalls: [Call] {
+    calls.filter { if case .put = $0 { false } else if case .delete = $0 { false } else { true } }
+  }
+  /// Älterer Relay: kennt „Nicht erreichbar“ nicht (Anmeldung gilt ohne den Schalter).
+  var oldRelay: Bool {
+    get { m.withLock { $0.oldRelay } }
+    set { m.withLock { $0.oldRelay = newValue } }
+  }
+  /// Antwort auf die Abfrage des Stands.
+  var state: ClusterRelayState {
+    get { m.withLock { $0.state } }
+    set { m.withLock { $0.state = newValue } }
+  }
   /// Nächste Antworten (der Reihe nach), danach Erfolg.
   func fail(_ e: PushError, times: Int) { m.withLock { $0.failures += Array(repeating: e, count: times) } }
   /// Nächste Abmeldungen scheitern (der Reihe nach), danach Erfolg.
   func failDelete(_ e: PushError, times: Int) { m.withLock { $0.deleteFailures += Array(repeating: e, count: times) } }
+  func failSleep(_ e: PushError, times: Int) { m.withLock { $0.sleepFailures += Array(repeating: e, count: times) } }
+  func failState(_ e: PushError, times: Int) { m.withLock { $0.stateFailures += Array(repeating: e, count: times) } }
 
-  func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) {
-    let f: PushError? = m.withLock {
+  func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) -> Bool {
+    let (f, old): (PushError?, Bool) = m.withLock {
       $0.calls.append(.put(cluster: c.clusterID, switches: switches, token: apnsToken))
-      return $0.failures.isEmpty ? nil : $0.failures.removeFirst()
+      return ($0.failures.isEmpty ? nil : $0.failures.removeFirst(), $0.oldRelay)
     }
     if let f { throw f }
+    return !old
   }
   func unsubscribe(_ c: PushClusterConfig, deviceID: String) async throws(PushError) {
     let f: PushError? = m.withLock {
@@ -56,6 +90,35 @@ final class FakeRelay: RelayAPI, @unchecked Sendable {
       return $0.deleteFailures.isEmpty ? nil : $0.deleteFailures.removeFirst()
     }
     if let f { throw f }
+  }
+  func putSleep(_ c: PushClusterConfig, deviceID: String, schedule: SleepSchedule) async throws(PushError) {
+    let f: PushError? = m.withLock {
+      $0.calls.append(.putSleep(cluster: c.clusterID, schedule))
+      if $0.sleepFailures.isEmpty { $0.state.sleep = schedule }
+      return $0.sleepFailures.isEmpty ? nil : $0.sleepFailures.removeFirst()
+    }
+    if let f { throw f }
+  }
+  func deleteSleep(_ c: PushClusterConfig, deviceID: String) async throws(PushError) {
+    let f: PushError? = m.withLock {
+      $0.calls.append(.deleteSleep(cluster: c.clusterID))
+      if $0.sleepFailures.isEmpty { $0.state.sleep = nil }
+      return $0.sleepFailures.isEmpty ? nil : $0.sleepFailures.removeFirst()
+    }
+    if let f { throw f }
+  }
+  func state(_ c: PushClusterConfig, deviceID: String) async throws(PushError) -> ClusterRelayState {
+    let hold: Bool = m.withLock { b in
+      b.calls.append(.state(cluster: c.clusterID))
+      defer { b.holdState = false }
+      return b.holdState
+    }
+    if hold { return await withCheckedContinuation { cont in m.withLock { $0.stateGate = cont } } }
+    let (f, st): (PushError?, ClusterRelayState) = m.withLock {
+      ($0.stateFailures.isEmpty ? nil : $0.stateFailures.removeFirst(), $0.state)
+    }
+    if let f { throw f }
+    return st
   }
 }
 
@@ -282,6 +345,11 @@ final class PushStringsTests: XCTestCase {
     "problem.pushTooManyDevices", "problem.pushGaveUp",
     "push.intro.title", "push.intro.message", "push.intro.setUp", "push.intro.later",
     "push.generic",
+    "push.unreachable", "push.unreachableFooter",
+    "silence.sleeping %@", "silence.signedOff %@", "silence.unreachable %@", "silence.overslept %@",
+    "sleep.title", "sleep.never", "sleep.evenings", "sleep.weekends", "sleep.custom", "sleep.foreign",
+    "sleep.sleepAt", "sleep.wakeAt", "sleep.allWeekend", "sleep.zone %@", "sleep.footer",
+    "sleep.replace.title", "sleep.replace.message", "sleep.replace.confirm", "sleep.replace.cancel", "sleep.saving", "note.sleeping",
   ]
 
   func testPushStringsExistInBothLanguages() {

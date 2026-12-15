@@ -275,7 +275,15 @@ private func overallLight(_ states: [ClusterState], now: Date) -> Light { overal
 final class AppModel: ObservableObject {
   @Published private(set) var clusters: [ClusterRecord] = []
   @Published private(set) var states: [UUID: ClusterState] = [:] {
-    didSet { deriveDetails() }
+    didSet {
+      deriveDetails()
+      // Verbindung verloren: beim Relay nachfragen, ob der Cluster schläft oder sich abgemeldet hat.
+      for (id, s) in states {
+        guard case .noConnection = s, let old = oldValue[id] else { continue }
+        if case .noConnection = old { continue }
+        Task { await self.refreshRelayState(id, force: true) }
+      }
+    }
   }
   /// Aufbereitete Anzeige-Daten je Cluster mit Puls: einmal je Puls berechnet
   /// (nicht bei jedem Zeichnen), verworfen, sobald sich der Puls ändert.
@@ -317,6 +325,13 @@ final class AppModel: ObservableObject {
   /// Je Cluster: angemeldete und gewünschte Schalter (nicht geheim, in UserDefaults).
   @Published var pushRecords: [UUID: PushRecord] = [:]
   @Published var pushAvailability: [UUID: PushAvailState] = [:]
+  /// Letzter Stand je Cluster beim Relay: Schlafzeit, letzte Meldung, Abmeldung (Logik in SleepCoordinator.swift).
+  @Published var relayStates: [UUID: ClusterRelayState] = [:]
+  /// Nur Demo-Modus: fester Stand für Beispiel-Cluster (die Demo spricht mit keinem Relay).
+  var demoSilence: [UUID: SilenceInfo] = [:]
+  var relayStateReadAt: [UUID: Date] = [:]
+  /// Zähler der gespeicherten Schlafzeit-Änderungen je Cluster (ein älteres Lesen zählt danach nicht mehr).
+  var sleepWrites: [UUID: Int] = [:]
   var pushPermission: NotificationPermission = .notAsked
   var pushApplying: Set<UUID> = []
   var pushReapply: Set<UUID> = []
@@ -512,8 +527,16 @@ final class AppModel: ObservableObject {
 
   var overall: Light { overall(at: env.now()) }
 
+  /// Schlimmster Zustand über alle Cluster. Wer planmäßig schläft, zählt nicht mit (sonst wäre die Ampel
+  /// jedes Wochenende grau); schlafen alle, bleibt Grau.
   func overall(at now: Date) -> Light {
-    overallLight(clusters.map { state(of: $0.id) }, now: now)
+    let awake = clusters.filter { !isSleeping($0.id, now: now) }
+    return overallLight((awake.isEmpty ? clusters : awake).map { state(of: $0.id) }, now: now)
+  }
+
+  /// Der Cluster hat keine Verbindung und schläft laut Schlafzeit.
+  func isSleeping(_ id: UUID, now: Date) -> Bool {
+    if case .sleeping = silenceInfo(of: id, now: now) { true } else { false }
   }
 
   func state(of id: UUID) -> ClusterState { states[id] ?? .noConnection }
@@ -525,7 +548,8 @@ final class AppModel: ObservableObject {
 
   func summary(of id: UUID, now: Date) -> ClusterSummary {
     ClusterSummary(
-      state: state(of: id), now: now, invite: record(id)?.config.isInvite ?? false, details: details[id])
+      state: state(of: id), now: now, invite: record(id)?.config.isInvite ?? false, details: details[id],
+      silence: silenceInfo(of: id, now: now))
   }
 
   /// Hält `details` passend zu `states`: derselbe Puls (auch mit neuer
@@ -541,8 +565,10 @@ final class AppModel: ObservableObject {
 
   /// Cluster, schlimmster zuerst (dann nach Name).
   func rows(now: Date) -> [ClusterRecord] {
-    clusters.sorted { a, b in
-      let la = light(of: state(of: a.id), now: now), lb = light(of: state(of: b.id), now: now)
+    // Schlafende Cluster stehen hinter den grünen.
+    func rank(_ id: UUID) -> Int { isSleeping(id, now: now) ? -1 : light(of: state(of: id), now: now).rawValue }
+    return clusters.sorted { a, b in
+      let la = rank(a.id), lb = rank(b.id)
       if la != lb { return la > lb }
       return a.config.name.localizedStandardCompare(b.config.name) == .orderedAscending
     }
@@ -1371,7 +1397,12 @@ final class AppModel: ObservableObject {
     }
     backgroundedAt = nil
     for c in clusters { startWatcher(c) }
-    if env.push != nil { Task { await self.syncPush() } }
+    if env.push != nil {
+      Task {
+        await self.syncPush()
+        await self.refreshRelayStates()
+      }
+    }
     guard isLocked else { return nil }
     return Task { await unlock() }
   }
@@ -1774,12 +1805,19 @@ struct ClusterSummary {
   let invite: Bool
   /// Gesäuberte, gekappte Daten des Pulses; `nil` ohne Puls.
   let details: PulseDetails?
+  /// Ohne Verbindung: was der Relay über den Cluster weiß (schläft, abgemeldet …); sonst `nil`.
+  let silence: SilenceInfo?
+  private let now: Date
+  /// Der Cluster schläft laut Schlafzeit: ruhige Farbe statt Grau.
+  var isSleeping: Bool { if case .sleeping = silence { true } else { false } }
 
   /// `details`: die zum Puls schon aufbereiteten Daten (`AppModel` hält sie je
   /// Puls vor); ohne Angabe werden sie hier berechnet.
-  init(state: ClusterState, now: Date, invite: Bool = false, details: PulseDetails? = nil) {
+  init(state: ClusterState, now: Date, invite: Bool = false, details: PulseDetails? = nil, silence: SilenceInfo? = nil) {
     self.state = state
     self.invite = invite
+    self.now = now
+    if case .noConnection = state { self.silence = silence } else { self.silence = nil }
     light = KubePulseKitLight.of(state, now: now)
     if case .live(let p, let at) = state {
       pulse = p
@@ -1857,13 +1895,17 @@ struct ClusterSummary {
   func statusLine(language: String? = nil) -> String {
     let name = L10n.string(light.nameKey, language: language)
     let reason = reason(language: language)
+    // „schläft bis …“, „abgemeldet seit …“ stehen für sich, ohne „Grau“.
+    if silence != nil { return reason.prefix(1).uppercased() + reason.dropFirst() }
     return reason == name ? name : "\(name) · \(reason)"
   }
 
   /// Kurzer Grund („1 Node nicht bereit“, „Keine Verbindung“ …).
   func reason(language: String? = nil) -> String {
     switch state {
-    case .noConnection: return L10n.string("state.noConnection", language: language)
+    case .noConnection:
+      if let silence { return SilenceText.line(silence, now: now, language: language) }
+      return L10n.string("state.noConnection", language: language)
     case .loginRequired: return L10n.string("state.loginRequired", language: language)
     case .deviceExpired:
       return L10n.string(invite ? "state.inviteExpired" : "state.deviceExpired", language: language)
