@@ -1,4 +1,4 @@
-# Website Kube Puls – Ausrollen
+# Website Kube Pulse – Ausrollen
 
 Statische Seite unter `https://kube-puls.bockelbrink.net/`. Quelle: `site/public/`,
 Caddy-Block: `site/caddy/kube-puls.caddy`, Ausrollen: `site/deploy.sh`.

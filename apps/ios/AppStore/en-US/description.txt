@@ -1,10 +1,10 @@
-Is your cluster OK? Kube Puls answers that in a second: from the couch, on the train, in the middle of an on-call shift. One traffic light for all your Kubernetes clusters, read-only, with no third-party cloud in between.
+Is your cluster OK? Kube Pulse answers that in a second: from the couch, on the train, in the middle of an on-call shift. One traffic light for all your Kubernetes clusters, read-only, with no third-party cloud in between.
 
 AT A GLANCE
 • Green: all nodes ready, no failing pods.
 • Yellow: a pod is crash-looping or hasn't started for five minutes.
 • Red: a node is not ready.
-• Grey: no fresh data. Kube Puls never shows green unless it has actually seen your cluster.
+• Grey: no fresh data. Kube Pulse never shows green unless it has actually seen your cluster.
 
 WHEN IT ISN'T GREEN
 • Failing pods grouped by namespace, with reason, exit code and restart count. Tap one to see its container and image.
@@ -31,4 +31,4 @@ TRY IT FIRST
 No cluster set up yet? Demo mode shows the app with three made-up clusters.
 
 HOW IT WORKS
-Kube Puls talks to the open-source kube-pulse agent, which you install in your cluster with a Helm chart. The container image is signed with cosign. Docs and source: github.com/marcobockelbrink/kube-pulse
+Kube Pulse talks to the open-source kube-pulse agent, which you install in your cluster with a Helm chart. The container image is signed with cosign. Docs and source: github.com/marcobockelbrink/kube-pulse

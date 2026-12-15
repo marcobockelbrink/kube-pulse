@@ -517,13 +517,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls darf die Kamera nicht nutzen. Erlaube sie in den Einstellungen (ist sie dort gesperrt, unter Bildschirmzeit) oder füge den Link stattdessen ein."
+            "value": "Kube Pulse darf die Kamera nicht nutzen. Erlaube sie in den Einstellungen (ist sie dort gesperrt, unter Bildschirmzeit) oder füge den Link stattdessen ein."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls may not use the camera. Allow it in Settings (if it is locked there, under Screen Time) or paste the link instead."
+            "value": "Kube Pulse may not use the camera. Allow it in Settings (if it is locked there, under Screen Time) or paste the link instead."
           }
         }
       }
@@ -2136,13 +2136,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dieser Cluster braucht eine neuere Version von Kube Puls. Aktualisiere die App im App Store."
+            "value": "Dieser Cluster braucht eine neuere Version von Kube Pulse. Aktualisiere die App im App Store."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This cluster needs a newer version of Kube Puls. Update the app in the App Store."
+            "value": "This cluster needs a newer version of Kube Pulse. Update the app in the App Store."
           }
         }
       }
@@ -3581,13 +3581,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls entsperren"
+            "value": "Kube Pulse entsperren"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unlock Kube Puls"
+            "value": "Unlock Kube Pulse"
           }
         }
       }
@@ -3802,13 +3802,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Agent dieses Clusters braucht eine neuere Version von Kube Puls. Aktualisiere die App, um den Cluster wieder zu sehen."
+            "value": "Der Agent dieses Clusters braucht eine neuere Version von Kube Pulse. Aktualisiere die App, um den Cluster wieder zu sehen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent of this cluster needs a newer version of Kube Puls. Update the app to see this cluster again."
+            "value": "The agent of this cluster needs a newer version of Kube Pulse. Update the app to see this cluster again."
           }
         }
       }
@@ -4037,13 +4037,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mitteilungen sind nicht erlaubt. Du kannst sie für Kube Puls in den iOS-Einstellungen erlauben."
+            "value": "Mitteilungen sind nicht erlaubt. Du kannst sie für Kube Pulse in den iOS-Einstellungen erlauben."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notifications are not allowed. You can allow them for Kube Puls in iOS Settings."
+            "value": "Notifications are not allowed. You can allow them for Kube Pulse in iOS Settings."
           }
         }
       }
@@ -4496,13 +4496,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mitteilungen für Kube Puls sind in den iOS-Einstellungen ausgeschaltet."
+            "value": "Mitteilungen für Kube Pulse sind in den iOS-Einstellungen ausgeschaltet."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notifications for Kube Puls are switched off in iOS Settings."
+            "value": "Notifications for Kube Pulse are switched off in iOS Settings."
           }
         }
       }
@@ -4649,13 +4649,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls kann dich benachrichtigen, wenn ein Cluster rot, gelb oder wieder grün wird. Du schaltest das je Cluster auf seiner Seite ein."
+            "value": "Kube Pulse kann dich benachrichtigen, wenn ein Cluster rot, gelb oder wieder grün wird. Du schaltest das je Cluster auf seiner Seite ein."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls can notify you when a cluster turns red, yellow or green again. You switch it on per cluster on its page."
+            "value": "Kube Pulse can notify you when a cluster turns red, yellow or green again. You switch it on per cluster on its page."
           }
         }
       }

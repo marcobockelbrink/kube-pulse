@@ -14,7 +14,7 @@ struct LockView: View {
           .font(.system(size: 38, weight: .semibold))
           .foregroundStyle(Theme.text)
       }
-      Text(verbatim: "Kube Puls")
+      Text(verbatim: "Kube Pulse")
         .font(.title2.weight(.bold))
         .foregroundStyle(Theme.text)
       if model.isLocked {

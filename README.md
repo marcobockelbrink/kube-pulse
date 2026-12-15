@@ -1,4 +1,4 @@
-# kube-pulse · Kube Puls
+# kube-pulse · Kube Pulse
 
 [Deutsch](#deutsch) · [English](#english) · Webseite / website: https://kube-puls.bockelbrink.net
 
@@ -8,7 +8,7 @@
 
 **kube-pulse** zeigt, ob deine Kubernetes-Cluster gesund sind: eine Ampel je Cluster,
 **rein lesend**. Ein kleiner Agent im Cluster sammelt den „Puls“ (Pods, Nodes) und rechnet
-die Farbe. Die iOS-App **Kube Puls** und die CLI `kubepulse` zeigen sie an.
+die Farbe. Die iOS-App **Kube Pulse** und die CLI `kubepulse` zeigen sie an.
 
 - **Grün:** alle Nodes bereit, kein Pod crasht oder hängt.
 - **Gelb:** mindestens ein Pod crasht oder startet seit fünf Minuten nicht.
@@ -16,7 +16,7 @@ die Farbe. Die iOS-App **Kube Puls** und die CLI `kubepulse` zeigen sie an.
 - **Grau** (nur App): keine frischen Daten. Die App zeigt nie Grün, ohne den Cluster
   wirklich gesehen zu haben.
 
-<img src="site/public/assets/screens/overview-de.png" alt="Kube Puls: Übersicht mit mehreren Clustern" width="280">
+<img src="site/public/assets/screens/overview-de.png" alt="Kube Pulse: Übersicht mit mehreren Clustern" width="280">
 
 Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
 [Datenschutz](https://kube-puls.bockelbrink.net/datenschutz/) ·
@@ -28,8 +28,8 @@ Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
 |---|---|---|
 | **Agent** (Go) | läuft im Cluster, liest Pods und Nodes, bedient die gRPC-API (`:9090`) und die Geräte-Anmeldung (`:9443`) | `cmd/agent/`, `internal/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link`, `invite`, `device` | `cmd/kubepulse/` |
-| **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Push je Cluster, Face-ID-Sperre; im [App Store](https://apps.apple.com/app/kube-puls/id6844105474) | `apps/ios/` |
-| **Android-App „Kube Puls“** (Kotlin/Compose) | Ampel für mehrere Cluster, Push je Cluster, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
+| **iOS-App „Kube Pulse“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Push je Cluster, Face-ID-Sperre; im [App Store](https://apps.apple.com/app/kube-puls/id6844105474) | `apps/ios/` |
+| **Android-App „Kube Pulse“** (Kotlin/Compose) | Ampel für mehrere Cluster, Push je Cluster, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
 | **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
 | **Relay** (Go, optional) | Feedback aus der App und Push über APNs; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
@@ -167,14 +167,14 @@ Liste aller Meilensteine: [docs/milestones.md](docs/milestones.md).
 
 **kube-pulse** shows whether your Kubernetes clusters are healthy: one traffic light per
 cluster, **strictly read-only**. A small agent in the cluster collects the "pulse" (pods,
-nodes) and computes the colour. The iOS app **Kube Puls** and the CLI `kubepulse` display it.
+nodes) and computes the colour. The iOS app **Kube Pulse** and the CLI `kubepulse` display it.
 
 - **Green:** all nodes ready, no pod crashing or stuck.
 - **Yellow:** at least one pod is crashing or has not been able to start for five minutes.
 - **Red:** at least one node is not ready, or the cluster has no nodes.
 - **Grey** (app only): no fresh data. The app never shows green unless it actually saw the cluster.
 
-<img src="site/public/assets/screens/overview-en.png" alt="Kube Puls: overview with several clusters" width="280">
+<img src="site/public/assets/screens/overview-en.png" alt="Kube Pulse: overview with several clusters" width="280">
 
 Website: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/) ·
 [Privacy](https://kube-puls.bockelbrink.net/en/privacy/) ·
@@ -186,8 +186,8 @@ Website: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/) ·
 |---|---|---|
 | **Agent** (Go) | runs in the cluster, reads pods and nodes, serves the gRPC API (`:9090`) and device enrollment (`:9443`) | `cmd/agent/`, `internal/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link`, `invite`, `device` | `cmd/kubepulse/` |
-| **iOS app "Kube Puls"** (Swift/SwiftUI) | traffic light for several clusters, history, Face ID lock | `apps/ios/` |
-| **Android app "Kube Puls"** (Kotlin/Compose) | traffic light for several clusters, push per cluster, app lock; closed test on Google Play | `apps/android/` |
+| **iOS app "Kube Pulse"** (Swift/SwiftUI) | traffic light for several clusters, history, Face ID lock | `apps/ios/` |
+| **Android app "Kube Pulse"** (Kotlin/Compose) | traffic light for several clusters, push per cluster, app lock; closed test on Google Play | `apps/android/` |
 | **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
 | **Helm chart** | installation in the cluster | `deploy/helm/kube-pulse/` |
 | **Relay** (Go, optional) | feedback from the app and push through APNs; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |

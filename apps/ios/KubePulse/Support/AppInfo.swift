@@ -34,7 +34,7 @@ enum AppInfo {
   static func versionLine(info: [String: Any]?) -> String {
     let v = info?["CFBundleShortVersionString"] as? String ?? "?"
     let b = info?["CFBundleVersion"] as? String ?? "?"
-    return "Kube Puls \(v) (Build \(b))"
+    return "Kube Pulse \(v) (Build \(b))"
   }
 
   /// Kurzform für Feedback, z. B. "1.2 (7)".

@@ -1,4 +1,4 @@
-// Command relay ist der Relay-Server von Kube Puls (Feedback, später Push).
+// Command relay ist der Relay-Server von Kube Pulse (Feedback, später Push).
 // Siehe docs/relay.md.
 package main
 

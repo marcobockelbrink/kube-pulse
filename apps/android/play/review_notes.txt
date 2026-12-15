@@ -1,4 +1,4 @@
-Kube Puls is a read-only monitor for your own Kubernetes clusters. It shows a traffic light (green, yellow, red) per cluster and never changes anything in a cluster.
+Kube Pulse is a read-only monitor for your own Kubernetes clusters. It shows a traffic light (green, yellow, red) per cluster and never changes anything in a cluster.
 
 HOW TO TRY IT WITHOUT A CLUSTER (DEMO MODE)
 Reviewers do not need an account, a server or a cluster.

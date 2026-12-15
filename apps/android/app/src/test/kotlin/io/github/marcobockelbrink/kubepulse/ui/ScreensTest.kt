@@ -937,12 +937,12 @@ class ScreensTest {
         compose.setContent { KubePulsRoot(model, foreground = foreground) }
         compose.waitForIdle()
         compose.onNodeWithText("Echt").assertDoesNotExist()
-        compose.onNodeWithText("Kube Puls").assertExists()
+        compose.onNodeWithText("Kube Pulse").assertExists()
 
         foreground = true
         compose.waitForIdle()
         compose.onNodeWithText("Echt").assertExists()
-        compose.onNodeWithText("Kube Puls").assertDoesNotExist()
+        compose.onNodeWithText("Kube Pulse").assertDoesNotExist()
     }
 
     /** Einladung: Bestätigung mit Person, ohne Anmeldedienst; Knopf „Einladung einlösen“. */

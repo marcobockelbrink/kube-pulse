@@ -360,7 +360,7 @@ private fun Screen(
                 rows = rows,
                 isDemo = isDemo,
                 lock = lockOption,
-                versionLine = "Kube Puls ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                versionLine = "Kube Pulse ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                 onToggleLock = { on -> authenticate?.let { lock?.setEnabled(on, it) } },
                 onOpenCluster = { push(Route.ClusterSettings(it)) },
                 pushStates = model.pushStates.collectAsStateWithLifecycle().value,

@@ -95,7 +95,7 @@ private fun Header(onSettings: () -> Unit, onAdd: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f)) {
             Text(
-                "KUBE PULS",
+                "KUBE PULSE",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp),
                 color = Kp.colors.secondary,
             )

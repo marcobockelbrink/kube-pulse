@@ -132,7 +132,7 @@ struct OverviewView: View {
   private var header: some View {
     HStack(alignment: .bottom) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: "Kube Puls")
+        Text(verbatim: "Kube Pulse")
           .font(.footnote.weight(.semibold))
           .textCase(.uppercase)
           .tracking(1)
@@ -354,7 +354,7 @@ struct UpdateBanner: View {
   }
 }
 
-/// Öffnet Kube Puls im App Store (aus TestFlight installiert: in TestFlight).
+/// Öffnet Kube Pulse im App Store (aus TestFlight installiert: in TestFlight).
 struct StoreButton: View {
   @Environment(\.openURL) private var openURL
 

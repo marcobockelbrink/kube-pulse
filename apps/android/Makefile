@@ -1,4 +1,4 @@
-# Kube Puls Android: Tests, Prüfungen, Bundle.
+# Kube Pulse Android: Tests, Prüfungen, Bundle.
 # Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/android <ziel>
 
 .PHONY: test check bundle clean

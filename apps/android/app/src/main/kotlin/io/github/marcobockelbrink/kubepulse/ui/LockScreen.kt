@@ -40,7 +40,7 @@ fun LockScreen(onUnlock: (() -> Unit)?) {
         Box(Modifier.size(96.dp).clip(CircleShape).background(k.control), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Lock, contentDescription = null, tint = k.text, modifier = Modifier.size(40.dp))
         }
-        Text("Kube Puls", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = k.text)
+        Text("Kube Pulse", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = k.text)
         if (onUnlock == null) return@Column
         Text(stringResource(R.string.lock_locked), style = MaterialTheme.typography.bodyMedium, color = k.secondary)
         Button(

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the Kube Puls website to the SHARED production Caddy.
+# Deploy the Kube Pulse website to the SHARED production Caddy.
 #
 #   site/deploy.sh [--dry-run|--check|--apply] [--yes]
 #

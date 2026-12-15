@@ -34,7 +34,7 @@ Person oder das Gerät; an den Angaben in App Store Connect ändert sich nichts.
 ## Datenschutzerklärung (Text für die Datenschutz-URL)
 
 ### Deutsch
-Kube Puls ist eine rein lesende Überwachungs-App für Kubernetes. Die App
+Kube Pulse ist eine rein lesende Überwachungs-App für Kubernetes. Die App
 erhebt keine personenbezogenen Daten für den Entwickler und gibt keine Daten an
 Dritte weiter. Es gibt keine Werbung, kein Tracking und keine Analyse.
 
@@ -54,7 +54,7 @@ sie irgendetwas anderes tut.
 Kontakt: über GitHub, github.com/marcobockelbrink/kube-pulse (Issues).
 
 ### English
-Kube Puls is a read-only monitoring app for Kubernetes. The app does not
+Kube Pulse is a read-only monitoring app for Kubernetes. The app does not
 collect personal data for the developer and does not share data with third
 parties. There are no ads, no tracking and no analytics.
 

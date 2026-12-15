@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Texte wie iOS (Localizable.xcstrings), angepasst an Android: Gerät statt iPhone, Displaysperre statt Face ID. -->
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name" translatable="false">Kube Puls</string>
+    <string name="app_name" translatable="false">Kube Pulse</string>
 
     <!-- Navigation -->
     <string name="nav_back">Back</string>
@@ -26,7 +26,7 @@
     <string name="note_no_connection">The agent cannot be reached right now. The app keeps trying while it is open.</string>
     <string name="note_not_authorized">The agent rejects your account (RBAC). Ask your admin for read access.</string>
     <string name="note_stale">No fresh pulse – the numbers are out of date.</string>
-    <string name="note_update_required">The agent of this cluster needs a newer version of Kube Puls. Update the app to see this cluster again.</string>
+    <string name="note_update_required">The agent of this cluster needs a newer version of Kube Pulse. Update the app to see this cluster again.</string>
     <string name="note_agent_too_old">The agent of this cluster is too old for this app. Ask your admin to update the kube-pulse agent.</string>
     <string name="note_access_revoked">Your access to this cluster was revoked. You need a new invitation from your admin to get access again.</string>
     <string name="update_open_store">Open Play Store</string>
@@ -241,7 +241,7 @@
     <string name="problem_not_sender_constrained">The sign-in service returned a token that is not bound to your device, although its tokens were bound before. Rejected.</string>
     <string name="problem_not_authorized">The agent does not allow your account to register devices.</string>
     <string name="problem_rate_limited">Too many registrations right now. Try again in a few minutes.</string>
-    <string name="problem_app_too_old">This cluster needs a newer version of Kube Puls. Update the app in the Play Store.</string>
+    <string name="problem_app_too_old">This cluster needs a newer version of Kube Pulse. Update the app in the Play Store.</string>
     <string name="problem_no_secure_hardware">This device has no secure hardware (StrongBox or TEE) for the device key.</string>
     <string name="problem_agent">The agent cannot be reached or could not be verified.</string>
     <string name="problem_unknown">An unexpected error occurred.</string>
@@ -260,7 +260,7 @@
     <!-- Sperre -->
     <string name="lock_locked">Locked</string>
     <string name="lock_unlock">Unlock</string>
-    <string name="lock_reason">Unlock Kube Puls</string>
+    <string name="lock_reason">Unlock Kube Pulse</string>
     <string name="lock_disable_reason">Turn off the app lock</string>
 
     <!-- Einstellungen -->
@@ -307,11 +307,11 @@
     <string name="push_loading">Checking notifications …</string>
     <string name="push_failed">The notification settings could not be loaded.</string>
     <string name="push_retry">Try again</string>
-    <string name="push_blocked">Notifications for Kube Puls are switched off in the system settings.</string>
+    <string name="push_blocked">Notifications for Kube Pulse are switched off in the system settings.</string>
     <string name="push_open_settings">Open settings</string>
     <string name="push_summary_off">off</string>
     <string name="push_summary_green">Green</string>
-    <string name="problem_notifications_off">Notifications are not allowed. You can allow them for Kube Puls in the system settings.</string>
+    <string name="problem_notifications_off">Notifications are not allowed. You can allow them for Kube Pulse in the system settings.</string>
     <string name="problem_push_unavailable">The push service is not reachable right now. Try again later.</string>
     <string name="problem_push_rejected">The push service rejected the sign-up for this cluster.</string>
     <string name="problem_push_too_many_devices">Too many devices are already signed up for notifications from this cluster.</string>

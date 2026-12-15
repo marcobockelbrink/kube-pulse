@@ -1,1 +1,1 @@
-Kube Puls: Kubernetes status
+Kube Pulse: Kubernetes status

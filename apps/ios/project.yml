@@ -30,15 +30,15 @@ targets:
     info:
       path: KubePulse/Info.plist
       properties:
-        CFBundleDisplayName: Kube Puls
+        CFBundleDisplayName: Kube Pulse
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, de]
-        NSFaceIDUsageDescription: Kube Puls uses Face ID to lock the cluster overview.
-        NSLocalNetworkUsageDescription: Kube Puls connects to cluster agents on your local network.
-        NSCameraUsageDescription: Kube Puls uses the camera only to scan the QR code of a setup link.
+        NSFaceIDUsageDescription: Kube Pulse uses Face ID to lock the cluster overview.
+        NSLocalNetworkUsageDescription: Kube Pulse connects to cluster agents on your local network.
+        NSCameraUsageDescription: Kube Pulse uses the camera only to scan the QR code of a setup link.
         # Nur Standard-TLS und Apples Krypto (Exportkontrolle: ausgenommen).
         ITSAppUsesNonExemptEncryption: false
         # Volle Keychain-Zugriffsgruppe (mit Team-Präfix) zur Laufzeit; nie die
@@ -83,7 +83,7 @@ targets:
     info:
       path: NotificationService/Info.plist
       properties:
-        CFBundleDisplayName: Kube Puls
+        CFBundleDisplayName: Kube Pulse
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: en
