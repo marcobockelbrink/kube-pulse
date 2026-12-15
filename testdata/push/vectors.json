@@ -25,5 +25,120 @@
     "plaintext": "{\"nodes_not_ready\":1,\"pods_crashing\":2,\"names\":[\"node-a\",\"web-7d9f\"]}",
     "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
     "blob": "oKGio6SlpqeoqaqrNUrtkeFFHWJ+zEkBq8lru26QVmL3JXJYLykuWiHPo9KZfzVGgcm1kMGEb+bTempQz7oUaJ7RJiVzNT5CcumrZLmKyavAwb9lYeLPaUa++MHBfFojLg=="
+  },
+  "sleep": {
+    "schedule": {
+      "tz": "Europe/Berlin",
+      "windows": [
+        {
+          "from": {
+            "day": 1,
+            "time": "20:00"
+          },
+          "to": {
+            "day": 2,
+            "time": "07:00"
+          }
+        },
+        {
+          "from": {
+            "day": 2,
+            "time": "20:00"
+          },
+          "to": {
+            "day": 3,
+            "time": "07:00"
+          }
+        },
+        {
+          "from": {
+            "day": 3,
+            "time": "20:00"
+          },
+          "to": {
+            "day": 4,
+            "time": "07:00"
+          }
+        },
+        {
+          "from": {
+            "day": 4,
+            "time": "20:00"
+          },
+          "to": {
+            "day": 5,
+            "time": "07:00"
+          }
+        },
+        {
+          "from": {
+            "day": 5,
+            "time": "20:00"
+          },
+          "to": {
+            "day": 1,
+            "time": "07:00"
+          }
+        }
+      ]
+    },
+    "cases": [
+      {
+        "at": "2026-12-15T11:00:00Z",
+        "asleep": false
+      },
+      {
+        "at": "2026-12-15T19:00:00Z",
+        "asleep": true,
+        "until": "2026-12-16T06:00:00Z"
+      },
+      {
+        "at": "2026-12-15T22:00:00Z",
+        "asleep": true,
+        "until": "2026-12-16T06:00:00Z"
+      },
+      {
+        "at": "2026-12-16T05:59:00Z",
+        "asleep": true,
+        "until": "2026-12-16T06:00:00Z"
+      },
+      {
+        "at": "2026-12-16T06:00:00Z",
+        "asleep": false
+      },
+      {
+        "at": "2026-12-19T11:00:00Z",
+        "asleep": true,
+        "until": "2026-12-21T06:00:00Z"
+      },
+      {
+        "at": "2027-03-28T01:30:00Z",
+        "asleep": true,
+        "until": "2027-03-29T05:00:00Z"
+      },
+      {
+        "at": "2027-03-29T04:59:00Z",
+        "asleep": true,
+        "until": "2027-03-29T05:00:00Z"
+      },
+      {
+        "at": "2027-03-29T05:00:00Z",
+        "asleep": false
+      },
+      {
+        "at": "2027-10-31T01:30:00Z",
+        "asleep": true,
+        "until": "2027-11-01T06:00:00Z"
+      },
+      {
+        "at": "2027-11-01T05:59:00Z",
+        "asleep": true,
+        "until": "2027-11-01T06:00:00Z"
+      },
+      {
+        "at": "2027-11-01T06:00:00Z",
+        "asleep": false
+      }
+    ]
   }
 }
