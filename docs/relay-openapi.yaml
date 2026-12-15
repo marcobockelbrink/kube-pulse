@@ -17,7 +17,9 @@ info:
     running, `503 busy` with `Retry-After: 1`. A rejected request may be
     retried unchanged. Each cluster has its own quota of remembered requests
     (200 per 10 minutes); a cluster that exceeds it gets `503 busy`.
-    Subscribe and unsubscribe are limited to 120 per cluster and hour.
+    Subscribe, unsubscribe and sleep schedule changes share a limit of 120
+    per cluster and hour. Reading the cluster state is not replay-protected
+    (it changes nothing) and has its own limit of 1200 per cluster and hour.
 
     **Errors** are RFC 9457 problem documents (`application/problem+json`)
     with `type: about:blank`. The extension member `error` carries the machine
@@ -32,7 +34,7 @@ tags:
   - name: feedback
     description: In-app feedback from the iOS app.
   - name: push
-    description: Signed routes for agents (status) and apps (subscriptions).
+    description: Signed routes for agents (status, sign-off) and apps (subscriptions, sleep schedule, cluster state).
   - name: health
     description: Liveness for the container runtime.
 paths:
@@ -188,6 +190,11 @@ paths:
         `404 unknown_cluster`; the agent then resends once with `keys`
         (first contact). At most 60 reports per cluster per rolling hour and
         10 new clusters per address per UTC day.
+
+        Status `bye` is the agent's sign-off on shutdown: no `details`, no
+        `keys`, known clusters only. It does not count as a report. The
+        cluster counts as signed off once its last known replica has signed
+        off; the next report lifts it.
       security:
         - reportSignature: []
       requestBody:
@@ -207,6 +214,113 @@ paths:
           $ref: "#/components/responses/Problem"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+  /v1/clusters/{cluster}/sleep/{device}:
+    parameters:
+      - $ref: "#/components/parameters/Cluster"
+      - $ref: "#/components/parameters/Device"
+      - $ref: "#/components/parameters/Timestamp"
+      - $ref: "#/components/parameters/Signature"
+    put:
+      tags: [push]
+      operationId: setSleepSchedule
+      summary: Set the cluster's sleep schedule
+      description: |
+        Signed with the cluster's subscribe key. The schedule belongs to the
+        cluster and applies to every device; any device holding the key may
+        change it. While the cluster is asleep by this schedule, no
+        `unreachable` notification is sent; if it has not reported 20
+        minutes after the wake time, subscribed devices get `not_awake`.
+        A sleep schedule never suppresses red, yellow or green.
+      security:
+        - subscribeSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SleepSchedule"
+      responses:
+        "200":
+          $ref: "#/components/responses/OK"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+    delete:
+      tags: [push]
+      operationId: removeSleepSchedule
+      summary: Remove the cluster's sleep schedule
+      description: Signed with the cluster's subscribe key over an empty body. Removing an absent schedule succeeds.
+      security:
+        - subscribeSignature: []
+      responses:
+        "200":
+          $ref: "#/components/responses/OK"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+  /v1/clusters/{cluster}/state/{device}:
+    parameters:
+      - $ref: "#/components/parameters/Cluster"
+      - $ref: "#/components/parameters/Device"
+      - $ref: "#/components/parameters/Timestamp"
+      - $ref: "#/components/parameters/Signature"
+    get:
+      tags: [push]
+      operationId: getClusterState
+      summary: Read sleep schedule, last report and sign-off of a cluster
+      description: |
+        Signed with the cluster's subscribe key over an empty body. Returns
+        nothing but the sleep schedule and two timestamps. Not
+        replay-protected; at most 1200 reads per cluster per rolling hour.
+      security:
+        - subscribeSignature: []
+      responses:
+        "200":
+          description: Cluster state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
         "413":
           $ref: "#/components/responses/Problem"
         "429":
@@ -289,6 +403,13 @@ components:
         details:
           type: boolean
           description: Include the encrypted details in the notification.
+        unreachable:
+          type: boolean
+          default: false
+          description: >-
+            Notify when the cluster stops reporting (`unreachable`), does not
+            wake up after its sleep schedule (`not_awake`) and when it is back
+            (`reachable`). Optional; absent means false.
       allOf:
         - if:
             properties: {platform: {const: ios}}
@@ -308,7 +429,8 @@ components:
           pattern: "^[0-9a-f]{16}$"
         status:
           type: string
-          enum: [green, yellow, red]
+          enum: [green, yellow, red, bye]
+          description: bye = sign-off on shutdown, without details and keys.
         time:
           type: string
           format: date-time
@@ -329,6 +451,56 @@ components:
             subscribe:
               type: string
               contentEncoding: base64
+    WeekTime:
+      type: object
+      additionalProperties: false
+      required: [day, time]
+      properties:
+        day:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: 1 = Monday … 7 = Sunday.
+        time:
+          type: string
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          description: Local time in the schedule's time zone, HH:MM.
+    SleepSchedule:
+      type: object
+      additionalProperties: false
+      required: [tz, windows]
+      properties:
+        tz:
+          type: string
+          maxLength: 64
+          description: IANA time zone name, e.g. Europe/Berlin. Daylight saving time is honoured.
+        windows:
+          type: array
+          minItems: 1
+          maxItems: 14
+          description: Weekly windows; start inclusive, end exclusive. A window may cross midnight and the weekend.
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to]
+            properties:
+              from:
+                $ref: "#/components/schemas/WeekTime"
+              to:
+                $ref: "#/components/schemas/WeekTime"
+    ClusterState:
+      type: object
+      required: [last_report]
+      properties:
+        sleep:
+          $ref: "#/components/schemas/SleepSchedule"
+        last_report:
+          type: string
+          format: date-time
+        signed_off:
+          type: string
+          format: date-time
+          description: Present while the cluster is signed off.
     OK:
       type: object
       required: [ok]
