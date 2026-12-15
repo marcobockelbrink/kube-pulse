@@ -48,6 +48,33 @@ struct LightStyle {
   let headerSecondary: Color
   let tileBackground: Color
 
+  /// Ein Cluster, der laut Schlafzeit schläft: ruhiges Blauviolett mit Mond, weder Rot noch das Grau von
+  /// „Keine Verbindung“.
+  static let sleeping = LightStyle(
+    core: Color(light: 0x6366F1, dark: 0x4F46E5), symbolColor: .white, dot: Color(light: 0x818CF8, dark: 0x6366F1),
+    symbol: "moon.fill", headerBackground: Color(light: 0xE0E7FF, dark: 0x1E1B4B),
+    headerText: Color(light: 0x0F172A, dark: 0xE0E7FF), headerSecondary: Color(light: 0x3730A3, dark: 0xA5B4FC),
+    tileBackground: Color(light: 0xFFFFFF, dark: 0x0F172A).opacity(0.7))
+
+  private init(
+    core: Color, symbolColor: Color, dot: Color, symbol: String, headerBackground: Color, headerText: Color,
+    headerSecondary: Color, tileBackground: Color
+  ) {
+    self.core = core
+    self.symbolColor = symbolColor
+    self.dot = dot
+    self.symbol = symbol
+    self.headerBackground = headerBackground
+    self.headerText = headerText
+    self.headerSecondary = headerSecondary
+    self.tileBackground = tileBackground
+  }
+
+  /// Darstellung eines Clusters: seine Ampelfarbe, schlafend die ruhige.
+  init(_ summary: ClusterSummary) {
+    self = summary.isSleeping ? .sleeping : LightStyle(summary.light)
+  }
+
   init(_ light: Light) {
     switch light {
     case .green:

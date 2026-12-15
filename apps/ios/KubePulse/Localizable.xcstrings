@@ -3762,6 +3762,23 @@
         }
       }
     },
+    "note.sleeping": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Cluster schläft laut Schlafzeit. Sobald er aufwacht und sich meldet, steht hier wieder sein Zustand."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cluster is asleep according to its sleep times. Once it wakes up and reports, its state shows here again."
+          }
+        }
+      }
+    },
     "note.stale": {
       "extractionState": "manual",
       "localizations": {

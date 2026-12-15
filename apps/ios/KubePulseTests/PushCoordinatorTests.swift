@@ -339,7 +339,7 @@ final class PushStringsTests: XCTestCase {
     "silence.sleeping %@", "silence.signedOff %@", "silence.unreachable %@", "silence.overslept %@",
     "sleep.title", "sleep.never", "sleep.evenings", "sleep.weekends", "sleep.custom", "sleep.foreign",
     "sleep.sleepAt", "sleep.wakeAt", "sleep.allWeekend", "sleep.zone %@", "sleep.footer",
-    "sleep.replace.title", "sleep.replace.message", "sleep.replace.confirm", "sleep.replace.cancel", "sleep.saving",
+    "sleep.replace.title", "sleep.replace.message", "sleep.replace.confirm", "sleep.replace.cancel", "sleep.saving", "note.sleeping",
   ]
 
   func testPushStringsExistInBothLanguages() {

@@ -57,7 +57,9 @@ extension AppModel {
   /// Was über einen Cluster ohne Verbindung bekannt ist; `nil`, wenn er verbunden ist, aus einem anderen
   /// Grund nicht lesbar ist oder die App den Relay für ihn nicht fragt.
   func silenceInfo(of id: UUID, now: Date) -> SilenceInfo? {
-    guard case .noConnection = state(of: id), relayActive(id) else { return nil }
+    guard case .noConnection = state(of: id) else { return nil }
+    if let demo = demoSilence[id] { return demo }
+    guard relayActive(id) else { return nil }
     return SilenceInfo(state: relayStates[id], now: now)
   }
 

@@ -179,7 +179,7 @@ struct OverviewView: View {
     let summaries = rows.map { model.summary(of: $0.id, now: now) }
     for s in summaries {
       if let p = s.pulse, !s.isStale { ready += Int(p.nodesReady) }
-      if s.light != .green { others += 1 }
+      if s.light != .green, !s.isSleeping { others += 1 }
     }
     var parts = [L10n.format("overview.clusters %lld", rows.count)]
     parts.append(L10n.format("overview.nodesReady %lld", ready))
@@ -246,7 +246,7 @@ struct ClusterRow: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      Dot(color: LightStyle(summary.light).dot)
+      Dot(color: LightStyle(summary).dot)
       Text(verbatim: record.config.name)
         .font(.body.weight(.semibold))
         .foregroundStyle(Theme.text)

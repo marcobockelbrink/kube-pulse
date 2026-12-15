@@ -81,6 +81,7 @@ extension AppModelTests {
       model.summary(of: id, now: now).reason(language: "de"),
       SilenceText.line(.sleeping(until: at("2026-12-10T07:00:00Z")), now: now, language: "de"))
     XCTAssertTrue(model.summary(of: id, now: now).isSleeping)
+    XCTAssertTrue(model.summary(of: id, now: now).statusLine(language: "de").hasPrefix("Schläft bis "), "ohne „Grau“ davor")
     // Meldet der Cluster wieder, zählt nur noch der Puls.
     model.setState(.live(pulse(status: .green), receivedAt: now), for: id)
     XCTAssertNil(model.silenceInfo(of: id, now: now))
@@ -184,6 +185,40 @@ extension AppModelTests {
     XCTAssertNotNil(model.relayStates[id])
     await model.forgetPush(id)
     XCTAssertNil(model.relayStates[id])
+  }
+
+  /// Ein Cluster, der planmäßig schläft, ist kein Problem: Die große Ampel bleibt grün, und er steht in
+  /// der Liste hinter den wachen.
+  func testSleepingClusterDoesNotDimTheOverview() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let now = at("2026-12-09T22:00:00Z")
+    let (model, asleep) = try await subscribed(rig, now: { now })
+    let awake = try await addCluster(model, name: "Alpha", push: false)
+    rig.relay.state = ClusterRelayState(sleep: .eveningsAndWeekends(tz: "UTC"), lastReport: at("2026-12-09T19:50:00Z"), signedOff: nil)
+    await model.refreshRelayState(asleep, force: true)
+    model.setState(.noConnection, for: asleep)
+    model.setState(.live(pulse(status: .green), receivedAt: now), for: awake)
+    XCTAssertEqual(model.overall(at: now), .green)
+    XCTAssertEqual(model.rows(now: now).map(\.id), [awake, asleep])
+    // Nicht schlafend und ohne Verbindung zählt weiter als grau und steht vorn.
+    rig.relay.state = ClusterRelayState(sleep: nil, lastReport: at("2026-12-09T19:50:00Z"), signedOff: nil)
+    await model.setSleep(nil, for: asleep)
+    XCTAssertEqual(model.overall(at: now), .grey)
+    XCTAssertEqual(model.rows(now: now).map(\.id), [asleep, awake])
+    // Schlafen alle, gibt es nichts Grünes zu zeigen.
+    model.setState(.noConnection, for: awake)
+    XCTAssertEqual(model.overall(at: now), .grey)
+  }
+
+  func testDemoShowsASleepingCluster() {
+    let now = Date()
+    let model = DemoScenario.makeModel(now: now)
+    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab", "Testumgebung"])
+    let s = model.summary(of: model.clusters[3].id, now: now)
+    XCTAssertTrue(s.isSleeping)
+    XCTAssertTrue(s.reason(language: "de").hasPrefix("schläft bis "))
+    XCTAssertEqual(model.overall(at: now), .red, "die Demo beginnt mit Produktion rot")
   }
 
   func testSilenceTexts() {

@@ -327,6 +327,8 @@ final class AppModel: ObservableObject {
   @Published var pushAvailability: [UUID: PushAvailState] = [:]
   /// Letzter Stand je Cluster beim Relay: Schlafzeit, letzte Meldung, Abmeldung (Logik in SleepCoordinator.swift).
   @Published var relayStates: [UUID: ClusterRelayState] = [:]
+  /// Nur Demo-Modus: fester Stand für Beispiel-Cluster (die Demo spricht mit keinem Relay).
+  var demoSilence: [UUID: SilenceInfo] = [:]
   var relayStateReadAt: [UUID: Date] = [:]
   var pushPermission: NotificationPermission = .notAsked
   var pushApplying: Set<UUID> = []
@@ -523,8 +525,16 @@ final class AppModel: ObservableObject {
 
   var overall: Light { overall(at: env.now()) }
 
+  /// Schlimmster Zustand über alle Cluster. Wer planmäßig schläft, zählt nicht mit (sonst wäre die Ampel
+  /// jedes Wochenende grau); schlafen alle, bleibt Grau.
   func overall(at now: Date) -> Light {
-    overallLight(clusters.map { state(of: $0.id) }, now: now)
+    let awake = clusters.filter { !isSleeping($0.id, now: now) }
+    return overallLight((awake.isEmpty ? clusters : awake).map { state(of: $0.id) }, now: now)
+  }
+
+  /// Der Cluster hat keine Verbindung und schläft laut Schlafzeit.
+  func isSleeping(_ id: UUID, now: Date) -> Bool {
+    if case .sleeping = silenceInfo(of: id, now: now) { true } else { false }
   }
 
   func state(of id: UUID) -> ClusterState { states[id] ?? .noConnection }
@@ -553,8 +563,10 @@ final class AppModel: ObservableObject {
 
   /// Cluster, schlimmster zuerst (dann nach Name).
   func rows(now: Date) -> [ClusterRecord] {
-    clusters.sorted { a, b in
-      let la = light(of: state(of: a.id), now: now), lb = light(of: state(of: b.id), now: now)
+    // Schlafende Cluster stehen hinter den grünen.
+    func rank(_ id: UUID) -> Int { isSleeping(id, now: now) ? -1 : light(of: state(of: id), now: now).rawValue }
+    return clusters.sorted { a, b in
+      let la = rank(a.id), lb = rank(b.id)
       if la != lb { return la > lb }
       return a.config.name.localizedStandardCompare(b.config.name) == .orderedAscending
     }
@@ -1881,6 +1893,8 @@ struct ClusterSummary {
   func statusLine(language: String? = nil) -> String {
     let name = L10n.string(light.nameKey, language: language)
     let reason = reason(language: language)
+    // „schläft bis …“, „abgemeldet seit …“ stehen für sich, ohne „Grau“.
+    if silence != nil { return reason.prefix(1).uppercased() + reason.dropFirst() }
     return reason == name ? name : "\(name) · \(reason)"
   }
 
