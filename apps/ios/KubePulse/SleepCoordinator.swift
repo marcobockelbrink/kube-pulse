@@ -27,17 +27,30 @@ extension AppModel {
   }
 
   /// Bestand der vorigen App-Version: Jeder Cluster mit einem Schalter an meldet sich einmal neu an, jetzt
-  /// mit „Nicht erreichbar“ (beim Lesen der alten Ablage schon auf an gesetzt).
+  /// mit „Nicht erreichbar“; auch die Voreinstellung bekommt den Schalter. Angemeldet (`active`) bleibt er
+  /// aus, bis der Relay die neue Anmeldung angenommen hat.
   func migrateToUnreachable() {
     guard !env.defaults.bool(forKey: Self.silenceMigratedKey) else { return }
     env.defaults.set(true, forKey: Self.silenceMigratedKey)
+    if pushDefaults.anyOn, !pushDefaults.unreachable { pushDefaults.unreachable = true }
     var changed = false
-    for (id, r) in pushRecords where r.active.anyOn && r.wanted == nil {
-      pushRecords[id]?.wanted = r.active
+    for (id, r) in pushRecords where r.active.anyOn && !r.active.unreachable && r.wanted == nil {
+      var wanted = r.active
+      wanted.unreachable = true
+      pushRecords[id]?.wanted = wanted
       pushRecords[id]?.attempts = 0
       changed = true
     }
     if changed { savePushRecords() }
+  }
+
+  /// Der offene Wunsch ist nur die Umstellung auf „Nicht erreichbar“ (nicht vom Nutzer ausgelöst): Sie wird
+  /// still und ohne Aufgeben nachgeholt.
+  func isUnreachableMigration(_ r: PushRecord) -> Bool {
+    guard let w = r.wanted, w.unreachable, !r.active.unreachable, r.active.anyOn else { return false }
+    var same = w
+    same.unreachable = false
+    return same == r.active
   }
 
   /// Der Relay dieses Clusters kennt „Nicht erreichbar“ und Schlafzeiten (ältere, selbst betriebene nicht).
@@ -79,10 +92,12 @@ extension AppModel {
       if since >= 0, since < (force ? 1 : Self.relayStateInterval) { return }
     }
     relayStateReadAt[id] = now
+    let epoch = sleepWrites[id] ?? 0
     guard let entry = try? await push.vault.entry(clusterID: cid), let device = try? await push.vault.deviceID(),
       let state = try? await push.relay.state(entry.config, deviceID: device)
     else { return }
-    guard relayActive(id), pushRecords[id]?.clusterID == cid else { return }
+    // Inzwischen wurde die Schlafzeit gespeichert: Diese Antwort ist älter und zählt nicht.
+    guard relayActive(id), pushRecords[id]?.clusterID == cid, (sleepWrites[id] ?? 0) == epoch else { return }
     relayStates[id] = state
     saveRelayStates()
   }
@@ -105,18 +120,28 @@ extension AppModel {
       return false
     }
     guard record(id) != nil else { return true }
-    // Sofort zeigen, dann den Stand des Relays nachlesen.
-    var state = relayStates[id] ?? ClusterRelayState(sleep: nil, lastReport: env.now(), signedOff: nil)
-    state.sleep = schedule
-    relayStates[id] = state
-    saveRelayStates()
+    sleepWrites[id, default: 0] += 1
+    // Sofort zeigen, dann den Stand des Relays nachlesen (ohne bekannten Stand nur nachlesen: Eine
+    // erfundene letzte Meldung stünde sonst als „nicht erreichbar seit …“ da).
+    if var state = relayStates[id] {
+      state.sleep = schedule
+      relayStates[id] = state
+      saveRelayStates()
+    }
+    relayStateReadAt[id] = nil
     await refreshRelayState(id, force: true)
+    // Kein Stand bekannt und das Nachlesen scheiterte: die gespeicherte Schlafzeit trotzdem zeigen.
+    if relayStates[id] == nil, record(id) != nil {
+      relayStates[id] = ClusterRelayState(sleep: schedule, lastReport: env.now(), signedOff: nil)
+      saveRelayStates()
+    }
     return true
   }
 
   func forgetRelayState(_ id: UUID) {
     relayStates[id] = nil
     relayStateReadAt[id] = nil
+    sleepWrites[id] = nil
     saveRelayStates()
   }
 }
@@ -141,9 +166,15 @@ enum SilenceText {
     let clock = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
     if cal.isDate(d, inSameDayAs: now) { return clock }
     let lang = language.map { Locale.Language(identifier: $0) } ?? Locale.current.language
-    let days =
-      lang.languageCode == .german
-      ? ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let de = lang.languageCode == .german
+    // Mehr als sechs Tage entfernt: mit Datum, sonst wäre der Wochentag mehrdeutig.
+    if abs(d.timeIntervalSince(now)) > 6 * 86_400 {
+      let dm = cal.dateComponents([.day, .month], from: d)
+      let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+      let date = de ? String(format: "%02d.%02d.", dm.day ?? 1, dm.month ?? 1) : "\(dm.day ?? 1) \(months[((dm.month ?? 1) - 1) % 12])"
+      return "\(date) \(clock)"
+    }
+    let days = de ? ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     return "\(days[((c.weekday ?? 1) - 1) % 7]) \(clock)"
   }
 }

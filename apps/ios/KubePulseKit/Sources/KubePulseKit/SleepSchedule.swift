@@ -253,13 +253,16 @@ public enum SilenceInfo: Equatable, Sendable {
     guard let state else { return nil }
     let off = state.signedOff.flatMap { $0 >= state.lastReport ? $0 : nil }
     let lastSeen = off ?? state.lastReport
-    if let until = state.sleep?.asleep(at: now) {
+    let silent = now.timeIntervalSince(state.lastReport) >= Self.threshold
+    // „Schläft“ nur, wenn er sich abgemeldet hat oder schon still ist: Wer in der Schlafzeit gerade noch
+    // gemeldet hat, ist wach, und nur das Telefon erreicht ihn nicht.
+    if let until = state.sleep?.asleep(at: now), off != nil || silent {
       self = .sleeping(until: until)
     } else if let wake = state.sleep?.prevWake(at: now), wake > lastSeen, now.timeIntervalSince(wake) >= Self.threshold {
       self = .overslept(since: wake)
     } else if let off {
       self = .signedOff(since: off)
-    } else if now.timeIntervalSince(state.lastReport) >= Self.threshold {
+    } else if silent {
       self = .unreachable(since: state.lastReport)
     } else {
       return nil

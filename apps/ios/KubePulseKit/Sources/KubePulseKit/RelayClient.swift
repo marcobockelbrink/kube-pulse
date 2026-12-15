@@ -18,15 +18,15 @@ public struct PushSwitches: Codable, Equatable, Sendable {
     self.unreachable = unreachable
   }
 
-  /// Ablagen der vorigen App-Version kennen `unreachable` nicht. Dort gilt der Schalter als an, wenn schon
-  /// ein anderer an ist: Die neue Version meldet solche Cluster einmal neu an (`AppModel.loadPushState`).
+  /// Ablagen der vorigen App-Version kennen `unreachable` nicht: Dort ist der Schalter aus, denn so kennt
+  /// ihn der Relay. Die neue Version meldet solche Cluster einmal neu an (`AppModel.migrateToUnreachable`).
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     red = try c.decode(Bool.self, forKey: .red)
     yellow = try c.decode(Bool.self, forKey: .yellow)
     green = try c.decode(Bool.self, forKey: .green)
     details = try c.decode(Bool.self, forKey: .details)
-    unreachable = try c.decodeIfPresent(Bool.self, forKey: .unreachable) ?? (red || yellow || green)
+    unreachable = try c.decodeIfPresent(Bool.self, forKey: .unreachable) ?? false
   }
 
   /// Mindestens ein Schalter an, der eine Mitteilung auslöst (Details allein melden nichts).

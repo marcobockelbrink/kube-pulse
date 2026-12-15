@@ -296,7 +296,16 @@ extension AppModel {
       if wanted.anyOn {
         // Ohne Token zählt es als Versuch (still); das Token kommt über `didReceiveAPNsToken`.
         guard let token = try? await push.vault.apnsToken() else { throw NoAPNsToken() }
-        guard let cfg = try await fetchPushConfig(id) else {
+        let fetched: PushClusterConfig?
+        do {
+          fetched = try await fetchPushConfig(id)
+        } catch {
+          // Agent nicht erreichbar (etwa weil der Cluster schläft): Für eine bestehende Anmeldung genügt
+          // der schon abgelegte Zugang.
+          guard let cid = rec.clusterID, let entry = try? await push.vault.entry(clusterID: cid) else { throw error }
+          fetched = entry.config
+        }
+        guard let cfg = fetched else {
           // Push beim Agenten aus oder Agent zu alt: Wunsch verwerfen, Hinweis zeigt die Seite.
           if record(id) != nil, pushRecords[id]?.wanted == wanted { pushRecords[id]?.wanted = nil }
           savePushRecords()
@@ -340,8 +349,10 @@ extension AppModel {
       pushRecords[id]?.attempts = 0
       savePushRecords()
     } catch {
-      guard pushRecords[id] != nil else { return }
-      let attempts = (pushRecords[id]?.attempts ?? 0) + 1
+      guard let failed = pushRecords[id] else { return }
+      // Die Umstellung auf „Nicht erreichbar“ hat der Nutzer nicht ausgelöst: still weiter versuchen.
+      if isUnreachableMigration(failed) { return }
+      let attempts = failed.attempts + 1
       pushRecords[id]?.attempts = attempts
       if attempts >= Self.pushMaxAttempts {
         pushRecords[id]?.wanted = nil

@@ -47,7 +47,12 @@ final class FakeRelay: RelayAPI, @unchecked Sendable {
     var stateFailures: [PushError] = []
     var oldRelay = false
     var state = ClusterRelayState(sleep: nil, lastReport: Date(timeIntervalSince1970: 0), signedOff: nil)
+    var holdState = false
+    var stateGate: CheckedContinuation<ClusterRelayState, Never>?
   }
+  /// Die nächste Abfrage des Stands wartet, bis `releaseState` ihre Antwort liefert.
+  func holdNextState() { m.withLock { $0.holdState = true } }
+  func releaseState(_ s: ClusterRelayState) { m.withLock { b in b.stateGate?.resume(returning: s); b.stateGate = nil } }
   private let m = Mutex(Box())
   var calls: [Call] { m.withLock { $0.calls } }
   /// Nur die Aufrufe zu Schlafzeit und Stand.
@@ -103,9 +108,14 @@ final class FakeRelay: RelayAPI, @unchecked Sendable {
     if let f { throw f }
   }
   func state(_ c: PushClusterConfig, deviceID: String) async throws(PushError) -> ClusterRelayState {
+    let hold: Bool = m.withLock { b in
+      b.calls.append(.state(cluster: c.clusterID))
+      defer { b.holdState = false }
+      return b.holdState
+    }
+    if hold { return await withCheckedContinuation { cont in m.withLock { $0.stateGate = cont } } }
     let (f, st): (PushError?, ClusterRelayState) = m.withLock {
-      $0.calls.append(.state(cluster: c.clusterID))
-      return ($0.stateFailures.isEmpty ? nil : $0.stateFailures.removeFirst(), $0.state)
+      ($0.stateFailures.isEmpty ? nil : $0.stateFailures.removeFirst(), $0.state)
     }
     if let f { throw f }
     return st

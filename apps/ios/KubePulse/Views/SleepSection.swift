@@ -11,6 +11,7 @@ struct SleepSection: View {
   /// Auswahl, die eine auf einem anderen Gerät gesetzte Schlafzeit ersetzen würde (wartet auf Bestätigung).
   @State private var replacement: SleepTemplate?
   @State private var saving = false
+  @State private var pending: Task<Void, Never>?
 
   private enum Choice: Hashable { case never, evenings, weekends, custom, foreign }
 
@@ -95,12 +96,26 @@ struct SleepSection: View {
     if current == .foreign { replacement = next } else { apply(next) }
   }
 
-  /// Speichert die Vorlage mit der Zeitzone des Telefons. Gleiche Einschlaf- und Weckzeit ergäbe kein Fenster.
+  /// Die Schlafzeit zu einer Auswahl. Eine bestehende behält ihre Zeitzone (wer sie bearbeitet, verschiebt
+  /// sie nicht stillschweigend in die eigene); eine neue bekommt die des Telefons.
+  static func schedule(_ t: SleepTemplate, editing current: SleepSchedule?, phoneZone: String) -> SleepSchedule? {
+    t.schedule(tz: current?.tz ?? phoneZone)
+  }
+
+  /// Speichert die Auswahl. Gleiche Einschlaf- und Weckzeit ergäbe kein Fenster. Kurz gewartet wird, damit
+  /// das Drehen an der Uhrzeit nicht jede Zwischenstellung zum Relay schickt.
   private func apply(_ t: SleepTemplate) {
     if case .custom(let a, let b, _) = t, a == b { return }
-    saving = true
-    Task {
-      await model.setSleep(t.schedule(tz: TimeZone.current.identifier), for: id)
+    let isTimeEdit = if case .custom = t, case .custom = SleepTemplate(of: model.sleepSchedule(of: id)) { true } else { false }
+    pending?.cancel()
+    pending = Task {
+      if isTimeEdit {
+        try? await Task.sleep(for: .milliseconds(800))
+        if Task.isCancelled { return }
+      }
+      saving = true
+      await model.setSleep(
+        Self.schedule(t, editing: model.sleepSchedule(of: id), phoneZone: TimeZone.current.identifier), for: id)
       saving = false
     }
   }

@@ -114,6 +114,8 @@ private func win(_ a: WeekTime, _ b: WeekTime) -> SleepWindow { SleepWindow(from
     // Abmeldung oder Stille in der Schlafzeit: schläft.
     #expect(SilenceInfo(state: state("2026-12-09T20:00:00Z", off: "2026-12-09T20:01:00Z"), now: night) == .sleeping(until: wake))
     #expect(SilenceInfo(state: state("2026-12-09T19:50:00Z"), now: night) == .sleeping(until: wake))
+    // Gerade noch gemeldet (wach in der Schlafzeit) und nur das Telefon erreicht ihn nicht: kein „schläft“.
+    #expect(SilenceInfo(state: state("2026-12-09T21:59:00Z"), now: night) == nil)
     // Abmeldung außerhalb: sofort „abgemeldet seit“.
     #expect(SilenceInfo(state: state("2026-12-09T11:50:00Z", off: "2026-12-09T11:55:00Z"), now: noon) == .signedOff(since: utc("2026-12-09T11:55:00Z")))
     // Stille außerhalb: erst nach 20 Minuten.

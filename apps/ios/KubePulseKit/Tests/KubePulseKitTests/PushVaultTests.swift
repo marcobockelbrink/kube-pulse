@@ -80,11 +80,11 @@ struct PushVaultTests {
     #expect(agent.protocolHeaders.with { $0 } == ["1"])
   }
 
-  /// Ablagen der vorigen App-Version kennen „Nicht erreichbar“ nicht: Sie bleiben lesbar. Der Schalter
-  /// gilt dann als an, wenn schon ein anderer an ist (sonst bliebe ein ausgeschalteter Cluster nicht aus).
+  /// Ablagen der vorigen App-Version kennen „Nicht erreichbar“ nicht: Sie bleiben lesbar, und der Schalter
+  /// steht dort auf aus, denn so kennt ihn der Relay. An wird er erst mit der neuen Anmeldung.
   @Test func switchesOfThePreviousVersionStillDecode() throws {
     let on = try JSONDecoder().decode(PushSwitches.self, from: Data(#"{"red":true,"yellow":false,"green":false,"details":true}"#.utf8))
-    #expect(on == PushSwitches(red: true, yellow: false, green: false, details: true, unreachable: true))
+    #expect(on == PushSwitches(red: true, yellow: false, green: false, details: true, unreachable: false))
     let off = try JSONDecoder().decode(PushSwitches.self, from: Data(#"{"red":false,"yellow":false,"green":false,"details":false}"#.utf8))
     #expect(off == .off && !off.anyOn)
     let kept = try JSONDecoder().decode(PushSwitches.self, from: Data(#"{"red":true,"yellow":false,"green":false,"details":false,"unreachable":false}"#.utf8))

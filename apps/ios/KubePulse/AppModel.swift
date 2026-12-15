@@ -330,6 +330,8 @@ final class AppModel: ObservableObject {
   /// Nur Demo-Modus: fester Stand für Beispiel-Cluster (die Demo spricht mit keinem Relay).
   var demoSilence: [UUID: SilenceInfo] = [:]
   var relayStateReadAt: [UUID: Date] = [:]
+  /// Zähler der gespeicherten Schlafzeit-Änderungen je Cluster (ein älteres Lesen zählt danach nicht mehr).
+  var sleepWrites: [UUID: Int] = [:]
   var pushPermission: NotificationPermission = .notAsked
   var pushApplying: Set<UUID> = []
   var pushReapply: Set<UUID> = []

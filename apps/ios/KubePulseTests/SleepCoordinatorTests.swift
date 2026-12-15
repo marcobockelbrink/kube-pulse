@@ -53,6 +53,65 @@ extension AppModelTests {
     XCTAssertEqual(rig.relay.calls.count, before + 1, "nur einmal")
   }
 
+  /// Gelingt die neue Anmeldung nach dem Update nicht gleich (Relay weg, Cluster schläft), bleibt der
+  /// Schalter aus, wie der Relay ihn kennt. Die App gibt nicht auf, meldet keinen Fehler und holt es nach.
+  func testMigrationKeepsTryingAndNeverClaimsWhatTheRelayDoesNotKnow() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let first = makeModel(push: rig.env)
+    let id = try await addCluster(first, name: "Produktion", push: true)
+    await first.didReceiveAPNsToken(apnsToken)
+    let old = #"{"\#(id.uuidString)":{"clusterID":"\#(cfg.clusterID)","active":{"red":true,"yellow":false,"green":false,"details":false},"attempts":0}}"#
+    defaults.set(Data(old.utf8), forKey: AppModel.pushRecordsKey)
+    defaults.removeObject(forKey: AppModel.silenceMigratedKey)
+
+    rig.relay.fail(.unavailable, times: 5)
+    let model = makeModel(push: rig.env)
+    for _ in 0..<5 { await model.syncPush() }
+    XCTAssertNil(model.pushProblem, "keine Fehlermeldung für etwas, das der Nutzer nicht ausgelöst hat")
+    XCTAssertEqual(model.pushRecords[id]?.active, PushSwitches(red: true, yellow: false, green: false, details: false))
+    XCTAssertFalse(model.sleepAvailable(id) && model.pushRecords[id]?.active.unreachable == true)
+
+    await model.syncPush()
+    XCTAssertEqual(model.pushRecords[id]?.active.unreachable, true, "nachgeholt, sobald der Relay antwortet")
+    XCTAssertNil(model.pushRecords[id]?.wanted)
+  }
+
+  /// Die Voreinstellung für neue Cluster bekommt den Schalter beim Update ebenfalls.
+  func testMigrationTurnsUnreachableOnInTheDefaults() async throws {
+    defaults.set(Data(#"{"red":true,"yellow":true,"green":false,"details":false}"#.utf8), forKey: AppModel.pushDefaultsKey)
+    defaults.removeObject(forKey: AppModel.silenceMigratedKey)
+    let rig = pushRig(.available(try pushConfig(1)))
+    let model = makeModel(push: rig.env)
+    XCTAssertEqual(model.pushDefaults, PushSwitches(red: true, yellow: true, green: false, details: false, unreachable: true))
+  }
+
+  /// Wer eine bestehende Schlafzeit bearbeitet, verschiebt sie nicht stillschweigend in die eigene Zeitzone.
+  func testEditingKeepsTheZoneOfTheSchedule() {
+    let berlin = SleepSchedule.custom(sleepAt: "20:00", wakeAt: "07:00", allWeekend: false, tz: "Europe/Berlin")
+    let edited = SleepSection.schedule(.custom(sleepAt: "21:00", wakeAt: "07:00", allWeekend: false), editing: berlin, phoneZone: "America/New_York")
+    XCTAssertEqual(edited?.tz, "Europe/Berlin")
+    XCTAssertEqual(SleepSection.schedule(.weekendsOnly, editing: nil, phoneZone: "America/New_York")?.tz, "America/New_York")
+    XCTAssertNil(SleepSection.schedule(.never, editing: berlin, phoneZone: "America/New_York"))
+  }
+
+  /// Ein Lesen, das vor dem Speichern begann, überschreibt die eben gespeicherte Schlafzeit nicht.
+  func testLateReadDoesNotOverwriteASavedSchedule() async throws {
+    let rig = pushRig(.available(try pushConfig(1)))
+    let clock = Mutex(at("2026-12-09T12:00:00Z"))
+    let (model, id) = try await subscribed(rig, now: { clock.withLock { $0 } })
+    rig.relay.holdNextState()
+    async let read: Void = model.refreshRelayState(id, force: true)
+    let started = await waitUntil { rig.relay.sleepCalls.count == 1 }
+    XCTAssertTrue(started)
+    let weekend = SleepSchedule.weekendsOnly(tz: "Europe/Berlin")
+    rig.relay.failState(.offline, times: 1)  // das Nachlesen nach dem Speichern scheitert
+    _ = await model.setSleep(weekend, for: id)
+    rig.relay.releaseState(ClusterRelayState(sleep: nil, lastReport: at("2026-12-09T11:00:00Z"), signedOff: nil))
+    await read
+    XCTAssertEqual(model.sleepSchedule(of: id), weekend)
+  }
+
   /// Ein älterer Relay kennt den Schalter nicht: Die App blendet ihn und die Schlafzeiten aus und fragt
   /// den Stand nicht ab.
   func testOlderRelayHidesSilenceAndSleep() async throws {
@@ -234,6 +293,9 @@ extension AppModelTests {
     XCTAssertEqual(text(.unreachable(since: at("2026-12-09T11:32:00Z")), "en"), "unreachable since 11:32")
     XCTAssertEqual(text(.overslept(since: at("2026-12-09T07:00:00Z")), "de"), "sollte seit 07:00 wach sein")
     XCTAssertEqual(text(.overslept(since: at("2026-12-09T07:00:00Z")), "en"), "should be awake since 07:00")
+    // Älter als sechs Tage: mit Datum, sonst wäre „Mo“ mehrdeutig.
+    XCTAssertEqual(text(.unreachable(since: at("2026-11-16T14:32:00Z")), "de"), "nicht erreichbar seit 16.11. 14:32")
+    XCTAssertEqual(text(.unreachable(since: at("2026-11-16T14:32:00Z")), "en"), "unreachable since 16 Nov 14:32")
     // Die Uhrzeit steht in der Zeitzone des Telefons.
     let berlin = TimeZone(identifier: "Europe/Berlin")!
     XCTAssertEqual(SilenceText.line(.sleeping(until: at("2026-12-10T06:00:00Z")), now: now, timeZone: berlin, language: "de"), "schläft bis Do 07:00")
