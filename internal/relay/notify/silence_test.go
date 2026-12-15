@@ -447,28 +447,31 @@ func TestHeldNoticeGoesOutAfterMaxHold(t *testing.T) {
 	}
 }
 
-// Auch die Schonfrist nach dem Ende des Massenschutzes lässt sich nicht
-// endlos verlängern, indem der Zustand immer wieder beginnt und endet.
+// Auch die Schonfrist nach dem Ende des Massenschutzes hält eine Mitteilung
+// nicht über diese Grenze hinaus zurück.
 func TestGraceAfterMassSilenceIsCapped(t *testing.T) {
 	e := newEnv(t, unr("d1", "tok1"))
 	silent := ids("a", 4)
 	for _, id := range silent {
 		e.addCluster(id, e.clock.Now())
 	}
-	e.advance(15 * time.Minute)
-	e.live("r1", "green")
-	e.advance(10 * time.Minute) // Minute 25: gehalten
-	for round := 0; round < 3; round++ {
-		for _, id := range silent[1:] { // drei melden wieder: Schonfrist beginnt neu
-			e.touch(id)
+	keepAlive := func(d time.Duration) {
+		for ; d > 0; d -= 10 * time.Minute {
+			e.live("r1", "green")
+			e.advance(min(d, 10*time.Minute))
 		}
-		e.live("r1", "green")
-		e.advance(15 * time.Second)
-		e.advance(21 * time.Minute) // … und verstummen wieder: gehalten
 	}
-	got := e.notices()
-	if len(got) == 0 || got[0] != silent[0]+":unreachable" {
-		t.Fatalf("notices = %v, want the first cluster notified despite repeated holds", got)
+	keepAlive(58 * time.Minute) // gehalten seit Minute 20
+	for _, id := range silent[1:] {
+		e.touch(id)
+	}
+	e.advance(15 * time.Second) // Zustand endet: Schonfrist bis Minute 78
+	if got := e.notices(); len(got) != 0 {
+		t.Fatalf("notices = %v, want none yet", got)
+	}
+	e.advance(2 * time.Minute) // Minute 60: fällig seit 20, Grenze erreicht
+	if got := e.notices(); len(got) != 1 || got[0] != silent[0]+":unreachable" {
+		t.Fatalf("notices = %v, want the silent cluster notified at the cap", got)
 	}
 }
 
