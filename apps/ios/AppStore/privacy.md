@@ -26,6 +26,11 @@ kein Tracking. Alles andere bleibt „nicht erfasst“ (Clusternamen und Details
 Relay nie im Klartext). App-Datenschutz lässt sich nur in der Weboberfläche ändern.
 Volltext: Webseite, Abschnitt `#push-ios`.
 
+Ab der Version mit „Nicht erreichbar“ und Schlafzeiten (0.8.0 des Relays) speichert der Relay
+zusätzlich je Cluster-ID die Zeit der letzten Meldung und der Abmeldung des Agenten sowie die
+in der App gesetzten Schlafzeiten (Zeitzone, Wochenfenster). Das sind keine Daten über die
+Person oder das Gerät; an den Angaben in App Store Connect ändert sich nichts.
+
 ## Datenschutzerklärung (Text für die Datenschutz-URL)
 
 ### Deutsch
