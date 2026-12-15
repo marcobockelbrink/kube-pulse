@@ -13,6 +13,12 @@ import (
 // massMin: Ab so vielen zugleich verstummten Clustern greift der Massenschutz.
 const massMin = 3
 
+// maxHoldWindows: Massenschutz und Schonfrist nach seinem Ende halten eine
+// fällige Mitteilung höchstens so viele Replika-Fenster zurück. Wer am Relay
+// eigene Cluster anmeldet und gemeinsam verstummen lässt, kann fremde
+// Mitteilungen so nur verzögern, nicht unterdrücken.
+const maxHoldWindows = 2
+
 // SignOff entfernt eine Replika, deren Agent sich abgemeldet hat. last meldet,
 // dass danach keine lebende Replika des Clusters mehr bekannt ist (auch bei
 // unbekanntem Cluster): Erst dann gilt der Cluster als abgemeldet.
@@ -54,29 +60,30 @@ func schedule(c store.Cluster) (pushproto.SleepSchedule, bool) {
 }
 
 // silenceReason entscheidet für einen stillen Cluster, welche Mitteilung
-// ansteht und ob sie fällig ist. reason ist leer, solange der Cluster laut
+// ansteht und ab wann sie fällig ist. reason ist leer, solange der Cluster laut
 // Schlafzeit schläft. Liegt eine Weckzeit zwischen dem letzten Lebenszeichen
 // und jetzt, heißt es „nicht aufgewacht“ (fällig ein Fenster nach der
 // Weckzeit), sonst „nicht erreichbar“ (ein Fenster nach dem Lebenszeichen).
-func silenceReason(c store.Cluster, now time.Time, window time.Duration) (reason string, due bool) {
+func silenceReason(c store.Cluster, now time.Time, window time.Duration) (reason string, dueAt time.Time) {
 	lastSeen := c.LastReport
 	if c.SignedOff.After(lastSeen) {
 		lastSeen = c.SignedOff
 	}
 	if s, ok := schedule(c); ok {
 		if asleep, _ := s.Asleep(now); asleep {
-			return "", false
+			return "", time.Time{}
 		}
 		if wake, ok := s.PrevWake(now); ok && wake.After(lastSeen) {
-			return pushproto.PushNotAwake, !now.Before(wake.Add(window))
+			return pushproto.PushNotAwake, wake.Add(window)
 		}
 	}
-	return pushproto.PushUnreachable, !now.Before(lastSeen.Add(window))
+	return pushproto.PushUnreachable, lastSeen.Add(window)
 }
 
 type notice struct {
 	c      store.Cluster
 	reason string
+	dueAt  time.Time
 }
 
 // silence verschickt die Mitteilungen über Cluster, die sich nicht melden.
@@ -85,8 +92,8 @@ func (n *Notifier) silence(ctx context.Context) {
 	n.evalMu.Lock()
 	defer n.evalMu.Unlock()
 	now := n.cfg.Now()
-	if now.Before(n.quietUntil) {
-		return
+	if now.Before(n.startQuiet) {
+		return // nach dem Start melden die Agenten erst ihren Stand neu
 	}
 	window := n.cfg.ReplicaWindow
 	silentClusters, err := n.cfg.Store.SilentClusters(ctx, now.Add(-window))
@@ -99,8 +106,8 @@ func (n *Notifier) silence(ctx context.Context) {
 		if n.alive(c.ID, now) {
 			continue // Meldung gerade unterwegs: der Speicher weiß es schon
 		}
-		if reason, ok := silenceReason(c, now, window); ok {
-			due = append(due, notice{c, reason})
+		if reason, dueAt := silenceReason(c, now, window); reason != "" && !now.Before(dueAt) {
+			due = append(due, notice{c, reason, dueAt})
 		}
 	}
 	from, held, err := n.massSilence(ctx, due, now)
@@ -119,13 +126,14 @@ func (n *Notifier) silence(ctx context.Context) {
 		// damit die übrigen Agenten sich erst zurückmelden können.
 		n.held = false
 		n.quietUntil = now.Add(window)
-		return
 	}
+	quiet := now.Before(n.quietUntil)
 	for _, d := range due {
 		if ctx.Err() != nil {
 			return
 		}
-		if held && (d.reason == pushproto.PushNotAwake || inGroup(d.c, from)) {
+		hold := quiet || held && (d.reason == pushproto.PushNotAwake || inGroup(d.c, from))
+		if hold && now.Before(d.dueAt.Add(maxHoldWindows*window)) {
 			continue
 		}
 		n.notify(ctx, d, now)
@@ -163,7 +171,7 @@ func (n *Notifier) massSilence(ctx context.Context, due []notice, now time.Time)
 		if !c.SignedOff.IsZero() {
 			continue
 		}
-		if reason, _ := silenceReason(c, now, window); reason == pushproto.PushUnreachable {
+		if reason, dueAt := silenceReason(c, now, window); reason == pushproto.PushUnreachable && !now.Before(dueAt) {
 			size++
 		}
 	}

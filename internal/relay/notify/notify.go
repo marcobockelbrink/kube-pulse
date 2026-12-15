@@ -85,7 +85,8 @@ type Notifier struct {
 
 	evalMu sync.Mutex // eine Auswertung zur Zeit; schützt auch die Felder darunter
 
-	quietUntil time.Time // bis dahin keine Mitteilung über stille Cluster (Schonfrist)
+	startQuiet time.Time // Schonfrist nach dem Start: bis dahin keine Mitteilung über stille Cluster
+	quietUntil time.Time // Schonfrist nach dem Ende des Massenschutzes
 	held       bool      // Massenschutz hat beim letzten Tick gehalten
 	massLog    time.Time // letzte Error-Zeile des Massenschutzes
 }
@@ -108,7 +109,7 @@ func New(cfg Config) *Notifier {
 		cfg.Log = slog.Default()
 	}
 	return &Notifier{cfg: cfg, wake: make(chan struct{}, 1), clusters: map[string]*cluster{},
-		quietUntil: cfg.Now().Add(cfg.ReplicaWindow)}
+		startQuiet: cfg.Now().Add(cfg.ReplicaWindow)}
 }
 
 func rank(status string) int {

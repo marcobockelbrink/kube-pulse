@@ -421,6 +421,57 @@ func TestMassSilenceEndsWithGrace(t *testing.T) {
 	}
 }
 
+// Der Massenschutz verzögert nur: Spätestens 40 Minuten nach Fälligkeit geht
+// die Mitteilung raus. Sonst könnte jemand mit eigenen, gemeinsam verstummten
+// Clustern fremde Mitteilungen unterdrücken.
+func TestHeldNoticeGoesOutAfterMaxHold(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	for _, id := range ids("a", 4) {
+		e.addCluster(id, e.clock.Now())
+	}
+	e.advance(15 * time.Minute)
+	e.live("r1", "green")
+	e.advance(10 * time.Minute)
+	for i := 0; i < 3; i++ { // bis Minute 55: gehalten
+		e.live("r1", "green")
+		e.advance(10 * time.Minute)
+	}
+	e.live("r1", "green")
+	e.advance(4 * time.Minute) // Minute 59
+	if got := e.notices(); len(got) != 0 {
+		t.Fatalf("notices = %v, want none before the hold expires", got)
+	}
+	e.advance(time.Minute) // fällig seit Minute 20, gehalten bis Minute 60
+	if got := e.notices(); len(got) != 4 {
+		t.Fatalf("notices = %v, want four after the hold expired", got)
+	}
+}
+
+// Auch die Schonfrist nach dem Ende des Massenschutzes lässt sich nicht
+// endlos verlängern, indem der Zustand immer wieder beginnt und endet.
+func TestGraceAfterMassSilenceIsCapped(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	silent := ids("a", 4)
+	for _, id := range silent {
+		e.addCluster(id, e.clock.Now())
+	}
+	e.advance(15 * time.Minute)
+	e.live("r1", "green")
+	e.advance(10 * time.Minute) // Minute 25: gehalten
+	for round := 0; round < 3; round++ {
+		for _, id := range silent[1:] { // drei melden wieder: Schonfrist beginnt neu
+			e.touch(id)
+		}
+		e.live("r1", "green")
+		e.advance(15 * time.Second)
+		e.advance(21 * time.Minute) // … und verstummen wieder: gehalten
+	}
+	got := e.notices()
+	if len(got) == 0 || got[0] != silent[0]+":unreachable" {
+		t.Fatalf("notices = %v, want the first cluster notified despite repeated holds", got)
+	}
+}
+
 func TestFewSilentAmongManyNotHeld(t *testing.T) {
 	e := newEnv(t, unr("d1", "tok1"))
 	silent := ids("a", 2)
