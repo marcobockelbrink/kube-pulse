@@ -1,1 +1,1 @@
-Kube Puls 1.0: a traffic light for all clusters, problem and stuck pods, three resource gauges, alerts on red and yellow, history, QR invites and demo mode.
+Kube Pulse 1.0: a traffic light for all clusters, problem and stuck pods, three resource gauges, alerts on red and yellow, history, QR invites and demo mode.

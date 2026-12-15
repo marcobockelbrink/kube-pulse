@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: kube-pulse relay
   version: "1"
-  summary: Feedback and push relay for Kube Puls.
+  summary: Feedback and push relay for Kube Pulse.
   description: |
     The relay receives in-app feedback and forwards cluster status changes as
     push notifications. It never talks to a cluster; agents and apps call it.

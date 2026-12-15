@@ -23,7 +23,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS relay
 LABEL org.opencontainers.image.source="https://github.com/marcobockelbrink/kube-pulse" \
-      org.opencontainers.image.description="kube-pulse relay: feedback (and later push) for the Kube Puls app" \
+      org.opencontainers.image.description="kube-pulse relay: feedback (and later push) for the Kube Pulse app" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=relay-build --chown=65532:65532 /out/relay /relay
 USER 65532:65532

@@ -1,4 +1,4 @@
-# Kube Puls für Android
+# Kube Pulse für Android
 
 Native Android-App (Kotlin, Jetpack Compose): Ampel für mehrere Kubernetes-Cluster, rein lesend, mit Push.
 Anleitung, Sicherheitsmodell und Push: [docs/app-android.md](../../docs/app-android.md).

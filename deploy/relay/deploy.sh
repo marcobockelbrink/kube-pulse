@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the Kube Puls relay (push + feedback) behind the SHARED production Caddy.
+# Deploy the Kube Pulse relay (push + feedback) behind the SHARED production Caddy.
 #
 #   deploy/relay/deploy.sh [--dry-run|--check|--apply|--render] [--yes]
 #

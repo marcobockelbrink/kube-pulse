@@ -8,7 +8,7 @@ Jede Aussage hier verweist auf Code oder Doku im Repo. Im Zweifel gilt der Code.
 ```mermaid
 flowchart LR
   subgraph Clients["Geräte / devices"]
-    App["Kube Puls (iOS)<br/>Schlüssel / key: Secure Enclave"]
+    App["Kube Pulse (iOS)<br/>Schlüssel / key: Secure Enclave"]
     CLI["kubepulse (CLI)<br/>device.key (0600)"]
   end
   IdP["OIDC-Anmeldedienst / identity provider<br/>Keycloak, Zitadel"]
@@ -41,7 +41,7 @@ flowchart LR
 |---|---|---|
 | **Agent** (Go) | Läuft als Deployment im überwachten Cluster, sammelt in festen Abständen den Puls (Pods, Nodes), rechnet die Ampelfarbe und bedient zwei gRPC-Ports. | `cmd/agent/`, `internal/agent/agent.go`, `internal/pulse/`, `internal/server/`, `internal/auth/`, `internal/enroll/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` und `setup-link` (Einrichtungs-Link/QR-Code für die App). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/` |
-| **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Anmeldung, Geräteschlüssel. Logik ohne Oberfläche im Swift-Package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md) |
+| **iOS-App „Kube Pulse“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Anmeldung, Geräteschlüssel. Logik ohne Oberfläche im Swift-Package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md) |
 | **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Vertrag** | Protobuf ist die einzige Schnittstelle: `PulseService` und `EnrollService`. Jede App erzeugt ihren Client-Code daraus. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm-Chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole. Erzeugt keine Schlüssel. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
@@ -354,7 +354,7 @@ Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md); App: [app
 |---|---|---|
 | **Agent** (Go) | Runs as a Deployment in the cluster it monitors, collects the pulse (pods, nodes) at a fixed interval, computes the traffic-light colour and serves two gRPC ports. | `cmd/agent/`, `internal/agent/agent.go`, `internal/pulse/`, `internal/server/`, `internal/auth/`, `internal/enroll/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` and `setup-link` (setup link/QR code for the app). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/` |
-| **iOS app "Kube Puls"** (Swift/SwiftUI) | Traffic light for several clusters, history, sign-in, device key. UI-free logic lives in the Swift package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md#english) |
+| **iOS app "Kube Pulse"** (Swift/SwiftUI) | Traffic light for several clusters, history, sign-in, device key. UI-free logic lives in the Swift package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md#english) |
 | **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Contract** | Protobuf is the only interface: `PulseService` and `EnrollService`. Each app generates its client code from it. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole. Never creates keys. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |

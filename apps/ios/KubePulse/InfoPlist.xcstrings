@@ -7,13 +7,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls"
+            "value": "Kube Pulse"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls"
+            "value": "Kube Pulse"
           }
         }
       }
@@ -24,13 +24,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls nutzt die Kamera nur zum Scannen des QR-Codes eines Einrichtungs-Links."
+            "value": "Kube Pulse nutzt die Kamera nur zum Scannen des QR-Codes eines Einrichtungs-Links."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls uses the camera only to scan the QR code of a setup link."
+            "value": "Kube Pulse uses the camera only to scan the QR code of a setup link."
           }
         }
       }
@@ -41,13 +41,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls nutzt Face ID, um die Cluster-Übersicht zu sperren."
+            "value": "Kube Pulse nutzt Face ID, um die Cluster-Übersicht zu sperren."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls uses Face ID to lock the cluster overview."
+            "value": "Kube Pulse uses Face ID to lock the cluster overview."
           }
         }
       }
@@ -58,13 +58,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls verbindet sich mit Cluster-Agenten in deinem lokalen Netzwerk."
+            "value": "Kube Pulse verbindet sich mit Cluster-Agenten in deinem lokalen Netzwerk."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kube Puls connects to cluster agents on your local network."
+            "value": "Kube Pulse connects to cluster agents on your local network."
           }
         }
       }

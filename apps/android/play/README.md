@@ -1,6 +1,6 @@
 # Google Play: Store-Eintrag und Prüfung
 
-Quelle der Wahrheit für den Play-Store-Eintrag von Kube Puls (`io.github.marcobockelbrink.kubepulse`).
+Quelle der Wahrheit für den Play-Store-Eintrag von Kube Pulse (`io.github.marcobockelbrink.kubepulse`).
 Hochgeladen wird per Play Developer API, nie automatisch aus CI; Zugänge liegen außerhalb des Repos.
 
 | Pfad | Inhalt | Play Console |

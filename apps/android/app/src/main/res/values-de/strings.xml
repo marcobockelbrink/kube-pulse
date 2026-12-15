@@ -24,7 +24,7 @@
     <string name="note_no_connection">Der Agent ist gerade nicht erreichbar. Die App versucht es weiter, solange sie offen ist.</string>
     <string name="note_not_authorized">Der Agent lehnt dein Konto ab (RBAC). Bitte deinen Admin um Lesezugriff.</string>
     <string name="note_stale">Kein frischer Puls – die Zahlen sind veraltet.</string>
-    <string name="note_update_required">Der Agent dieses Clusters braucht eine neuere Version von Kube Puls. Aktualisiere die App, um den Cluster wieder zu sehen.</string>
+    <string name="note_update_required">Der Agent dieses Clusters braucht eine neuere Version von Kube Pulse. Aktualisiere die App, um den Cluster wieder zu sehen.</string>
     <string name="note_agent_too_old">Der Agent dieses Clusters ist zu alt für diese App. Bitte deinen Admin, den kube-pulse-Agenten zu aktualisieren.</string>
     <string name="note_access_revoked">Dein Zugang zu diesem Cluster wurde entzogen. Für einen neuen Zugang brauchst du eine neue Einladung von deinem Admin.</string>
     <string name="update_open_store">Im Play Store öffnen</string>
@@ -237,7 +237,7 @@
     <string name="problem_not_sender_constrained">Der Anmeldedienst hat ein Token geliefert, das nicht an dein Gerät gebunden ist, obwohl seine Tokens bisher gebunden waren. Abgelehnt.</string>
     <string name="problem_not_authorized">Der Agent erlaubt deinem Konto keine Geräte-Registrierung.</string>
     <string name="problem_rate_limited">Gerade zu viele Registrierungen. Versuche es in ein paar Minuten noch einmal.</string>
-    <string name="problem_app_too_old">Dieser Cluster braucht eine neuere Version von Kube Puls. Aktualisiere die App im Play Store.</string>
+    <string name="problem_app_too_old">Dieser Cluster braucht eine neuere Version von Kube Pulse. Aktualisiere die App im Play Store.</string>
     <string name="problem_no_secure_hardware">Dieses Gerät hat keinen gesicherten Hardware-Speicher (StrongBox oder TEE) für den Geräteschlüssel.</string>
     <string name="problem_agent">Der Agent ist nicht erreichbar oder ließ sich nicht prüfen.</string>
     <string name="problem_unknown">Ein unerwarteter Fehler ist aufgetreten.</string>
@@ -256,7 +256,7 @@
     <!-- Sperre -->
     <string name="lock_locked">Gesperrt</string>
     <string name="lock_unlock">Entsperren</string>
-    <string name="lock_reason">Kube Puls entsperren</string>
+    <string name="lock_reason">Kube Pulse entsperren</string>
     <string name="lock_disable_reason">App-Sperre ausschalten</string>
 
     <!-- Einstellungen -->
@@ -302,11 +302,11 @@
     <string name="push_loading">Benachrichtigungen werden geprüft …</string>
     <string name="push_failed">Die Benachrichtigungs-Einstellungen ließen sich nicht laden.</string>
     <string name="push_retry">Erneut versuchen</string>
-    <string name="push_blocked">Benachrichtigungen für Kube Puls sind in den Systemeinstellungen ausgeschaltet.</string>
+    <string name="push_blocked">Benachrichtigungen für Kube Pulse sind in den Systemeinstellungen ausgeschaltet.</string>
     <string name="push_open_settings">Einstellungen öffnen</string>
     <string name="push_summary_off">aus</string>
     <string name="push_summary_green">Grün</string>
-    <string name="problem_notifications_off">Benachrichtigungen sind nicht erlaubt. Du kannst sie für Kube Puls in den Systemeinstellungen erlauben.</string>
+    <string name="problem_notifications_off">Benachrichtigungen sind nicht erlaubt. Du kannst sie für Kube Pulse in den Systemeinstellungen erlauben.</string>
     <string name="problem_push_unavailable">Der Push-Dienst ist gerade nicht erreichbar. Versuche es später noch einmal.</string>
     <string name="problem_push_rejected">Der Push-Dienst hat die Anmeldung für diesen Cluster abgelehnt.</string>
     <string name="problem_push_too_many_devices">Für diesen Cluster sind schon zu viele Geräte für Benachrichtigungen angemeldet.</string>

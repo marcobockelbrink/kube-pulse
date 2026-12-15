@@ -22,8 +22,8 @@ final class AppInfoTests: XCTestCase {
   func testVersionLine() {
     XCTAssertEqual(
       AppInfo.versionLine(info: ["CFBundleShortVersionString": "1.2", "CFBundleVersion": "7"]),
-      "Kube Puls 1.2 (Build 7)")
-    XCTAssertEqual(AppInfo.versionLine(info: nil), "Kube Puls ? (Build ?)")
+      "Kube Pulse 1.2 (Build 7)")
+    XCTAssertEqual(AppInfo.versionLine(info: nil), "Kube Pulse ? (Build ?)")
   }
 
   func testAgentVersionFallsBackToUnknown() {

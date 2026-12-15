@@ -1,10 +1,10 @@
-Läuft dein Cluster? Kube Puls beantwortet die Frage in einer Sekunde: vom Sofa, aus dem Zug, mitten in der Bereitschaft. Eine Ampel für alle deine Kubernetes-Cluster, rein lesend und ohne fremde Cloud dazwischen.
+Läuft dein Cluster? Kube Pulse beantwortet die Frage in einer Sekunde: vom Sofa, aus dem Zug, mitten in der Bereitschaft. Eine Ampel für alle deine Kubernetes-Cluster, rein lesend und ohne fremde Cloud dazwischen.
 
 AUF EINEN BLICK
 • Grün: alle Nodes bereit, keine Pods mit Problemen.
 • Gelb: ein Pod crasht oder startet seit fünf Minuten nicht.
 • Rot: ein Node ist nicht bereit.
-• Grau: keine frischen Daten. Kube Puls zeigt nie Grün, wenn es den Cluster nicht wirklich gesehen hat.
+• Grau: keine frischen Daten. Kube Pulse zeigt nie Grün, wenn es den Cluster nicht wirklich gesehen hat.
 
 WENN ES NICHT GRÜN IST
 • Pods mit Problemen nach Namespace gruppiert, mit Grund, Exit-Code und Neustarts. Ein Tipp zeigt Container und Image.
@@ -31,4 +31,4 @@ ERST MAL AUSPROBIEREN
 Noch kein Cluster eingerichtet? Der Demo-Modus zeigt die App mit drei erfundenen Clustern.
 
 SO FUNKTIONIERT ES
-Kube Puls spricht mit dem quelloffenen kube-pulse-Agenten, den du per Helm-Chart in deinen Cluster installierst. Das Container-Image ist mit cosign signiert. Anleitung und Quellcode: github.com/marcobockelbrink/kube-pulse
+Kube Pulse spricht mit dem quelloffenen kube-pulse-Agenten, den du per Helm-Chart in deinen Cluster installierst. Das Container-Image ist mit cosign signiert. Anleitung und Quellcode: github.com/marcobockelbrink/kube-pulse

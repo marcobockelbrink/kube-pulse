@@ -1,1 +1,1 @@
-Kube Puls 1.0: Ampel für alle Cluster, Pods mit Problemen und hängende Pods, Auslastung in drei Tachos, Push bei Rot und Gelb, Verlauf, Einladung per QR-Code und Demo-Modus.
+Kube Pulse 1.0: Ampel für alle Cluster, Pods mit Problemen und hängende Pods, Auslastung in drei Tachos, Push bei Rot und Gelb, Verlauf, Einladung per QR-Code und Demo-Modus.

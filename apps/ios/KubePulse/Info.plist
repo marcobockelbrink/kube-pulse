@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Kube Puls</string>
+	<string>Kube Pulse</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -51,11 +51,11 @@
 	<key>KPPushEnabled</key>
 	<string>$(KP_PUSH_ENABLED)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Kube Puls uses the camera only to scan the QR code of a setup link.</string>
+	<string>Kube Pulse uses the camera only to scan the QR code of a setup link.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Kube Puls uses Face ID to lock the cluster overview.</string>
+	<string>Kube Pulse uses Face ID to lock the cluster overview.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Kube Puls connects to cluster agents on your local network.</string>
+	<string>Kube Pulse connects to cluster agents on your local network.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
