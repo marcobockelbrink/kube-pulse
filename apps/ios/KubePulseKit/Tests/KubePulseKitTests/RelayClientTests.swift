@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import KubePulseKit
 
@@ -34,10 +35,114 @@ import Testing
     let r = try #require(stub.requests.first)
     #expect(r.method == "PUT")
     #expect(r.url.path == v.subscription_signature.path)
-    #expect(String(decoding: r.body, as: UTF8.self) == v.subscription_signature.body)
+    // Die Anmeldung trägt den Schalter „Nicht erreichbar“ als letztes Feld.
+    let want = String(v.subscription_signature.body.dropLast()) + #","unreachable":false}"#
+    #expect(String(decoding: r.body, as: UTF8.self) == want)
     #expect(r.header("Content-Type") == "application/json")
     #expect(r.header("KP-Timestamp") == String(v.subscription_signature.timestamp))
+    let sig = RelaySignature.sign(
+      key: hexData(v.subscribe_key), method: "PUT", path: v.subscription_signature.path,
+      timestamp: v.subscription_signature.timestamp, body: Data(want.utf8))
+    #expect(r.header("KP-Signature") == sig)
+  }
+
+  /// Ein älterer Relay lehnt das neue Feld ab: einmal ohne das Feld anmelden und das melden.
+  @Test func olderRelayGetsTheSubscriptionWithoutTheNewField() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { r in
+      String(decoding: r.body, as: UTF8.self).contains("unreachable")
+        ? .init(status: 400, json: #"{"error":"invalid_field"}"#) : .init(status: 200)
+    }
+    let ts = Date(timeIntervalSince1970: TimeInterval(v.subscription_signature.timestamp))
+    let supported = try await RelayClient(session: stub.session, now: { ts }).subscribe(
+      try config(v), deviceID: Self.device, apnsToken: Self.token,
+      switches: PushSwitches(red: true, yellow: false, green: false, details: true, unreachable: true))
+    #expect(!supported)
+    #expect(stub.requests.count == 2)
+    let r = try #require(stub.requests.last)
+    #expect(String(decoding: r.body, as: UTF8.self) == v.subscription_signature.body)
     #expect(r.header("KP-Signature") == v.subscription_signature.signature)
+  }
+
+  @Test func currentRelaySupportsSilence() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in .init(status: 200) }
+    let supported = try await RelayClient(session: stub.session).subscribe(
+      try config(v), deviceID: Self.device, apnsToken: Self.token, switches: .defaultNew)
+    #expect(supported && stub.requests.count == 1)
+    #expect(String(decoding: stub.requests[0].body, as: UTF8.self).hasSuffix(#""unreachable":true}"#))
+  }
+
+  @Test func sleepScheduleCalls() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in .init(status: 200, json: #"{"ok":true}"#) }
+    let ts = Date(timeIntervalSince1970: 1_797_000_000)
+    let client = RelayClient(session: stub.session, now: { ts })
+    let sched = SleepSchedule.weekendsOnly(tz: "Europe/Berlin")
+    try await client.putSleep(try config(v), deviceID: Self.device, schedule: sched)
+    try await client.deleteSleep(try config(v), deviceID: Self.device)
+    let path = "/v1/clusters/\(v.cluster_id)/sleep/\(Self.device)"
+    let put = stub.requests[0]
+    #expect(put.method == "PUT" && put.url.path == path && put.body == sched.wireJSON())
+    #expect(put.header("Content-Type") == "application/json")
+    #expect(put.header("KP-Signature") == RelaySignature.sign(
+      key: hexData(v.subscribe_key), method: "PUT", path: path, timestamp: 1_797_000_000, body: sched.wireJSON()))
+    let del = stub.requests[1]
+    #expect(del.method == "DELETE" && del.url.path == path)
+    #expect(del.header("KP-Signature") == RelaySignature.sign(
+      key: hexData(v.subscribe_key), method: "DELETE", path: path, timestamp: 1_797_000_000, body: Data()))
+  }
+
+  @Test func invalidScheduleIsRejectedLocally() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in .init(status: 200) }
+    await #expect(throws: PushError.invalidConfig) {
+      try await RelayClient(session: stub.session).putSleep(
+        try config(v), deviceID: Self.device, schedule: SleepSchedule(tz: "Europe/Berlin", windows: []))
+    }
+    #expect(stub.requests.isEmpty)
+  }
+
+  @Test func stateIsASignedReadOfAnEmptyBody() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in .init(status: 200, json: #"{"last_report":"2026-12-09T10:00:00Z","signed_off":"2026-12-09T10:01:00Z"}"#) }
+    let ts = Date(timeIntervalSince1970: 1_797_000_000)
+    let st = try await RelayClient(session: stub.session, now: { ts }).state(try config(v), deviceID: Self.device)
+    #expect(st.signedOff == ISO8601DateFormatter().date(from: "2026-12-09T10:01:00Z") && st.sleep == nil)
+    let r = try #require(stub.requests.first)
+    let path = "/v1/clusters/\(v.cluster_id)/state/\(Self.device)"
+    #expect(r.method == "GET" && r.url.path == path && r.body.isEmpty)
+    #expect(r.header("KP-Signature") == RelaySignature.sign(
+      key: hexData(v.subscribe_key), method: "GET", path: path, timestamp: 1_797_000_000, body: Data()))
+  }
+
+  /// Jede Unterschrift gilt beim Lesen einmal: Bei `409 replayed` fragt die App eine Sekunde später neu.
+  @Test func replayedStateReadIsRetriedOnceWithANewTimestamp() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { r in
+      r.header("KP-Timestamp") == "1797000000"
+        ? .init(status: 409, json: #"{"error":"replayed"}"#) : .init(status: 200, json: #"{"last_report":"2026-12-09T10:00:00Z"}"#)
+    }
+    let clock = Mutex(Date(timeIntervalSince1970: 1_797_000_000))
+    let client = RelayClient(
+      session: stub.session, now: { clock.withLock { $0 } },
+      pause: { d in clock.withLock { $0 += TimeInterval(d.components.seconds) } })
+    _ = try await client.state(try config(v), deviceID: Self.device)
+    #expect(stub.requests.map { $0.header("KP-Timestamp") } == ["1797000000", "1797000001"])
+
+    let always = HTTPStub { _ in .init(status: 409, json: #"{"error":"replayed"}"#) }
+    await #expect(throws: PushError.server) {
+      try await RelayClient(session: always.session, pause: { _ in }).state(try config(v), deviceID: Self.device)
+    }
+    #expect(always.requests.count == 2)
+  }
+
+  @Test func unreadableStateIsAnError() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in .init(status: 200, json: #"{"ok":true}"#) }
+    await #expect(throws: PushError.server) {
+      try await RelayClient(session: stub.session).state(try config(v), deviceID: Self.device)
+    }
   }
 
   @Test func unsubscribeSendsSignedDelete() async throws {

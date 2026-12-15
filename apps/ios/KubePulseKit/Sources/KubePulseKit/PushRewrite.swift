@@ -20,7 +20,8 @@ public enum PushRewrite {
     var details: PushDetails?
     if let e = entry, e.config.clusterID == notice.clusterID, let status = notice.status, e.switches.allows(status) {
       name = e.name
-      if e.switches.details {
+      // Details gibt es nur zu Rot, Gelb und Grün.
+      if e.switches.details, [.red, .yellow, .green].contains(status) {
         details = DetailCipher.openOrNil(key: e.config.detailKey, clusterID: notice.clusterID, blob: notice.details)
       }
     }
@@ -35,6 +36,7 @@ extension PushSwitches {
     case .red: red
     case .yellow: yellow
     case .green: green
+    case .unreachable, .notAwake, .reachable: unreachable
     }
   }
 }

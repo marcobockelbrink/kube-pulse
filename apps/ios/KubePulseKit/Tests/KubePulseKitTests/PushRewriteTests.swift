@@ -41,6 +41,29 @@ import Testing
     #expect(c.thread == v.details.cluster_id)
   }
 
+  @Test(arguments: [
+    ("unreachable", "Produktion ist nicht erreichbar", "Produktion is unreachable"),
+    ("not_awake", "Produktion ist nicht aufgewacht", "Produktion did not wake up"),
+    ("reachable", "Produktion ist wieder erreichbar", "Produktion is reachable again"),
+  ])
+  func silenceNoticesCarryTheClusterName(status: String, de: String, en: String) throws {
+    let (v, e) = try entry(PushSwitches(red: false, yellow: false, green: false, details: true, unreachable: true))
+    let info: [AnyHashable: Any] = ["cid": v.cluster_id, "st": status, "d": v.details.blob]
+    #expect(PushRewrite.content(userInfo: info, entry: e, language: "de") == .init(title: de, body: "", thread: v.cluster_id))
+    #expect(PushRewrite.content(userInfo: info, entry: e, language: "en").title == en)
+  }
+
+  /// Die drei Mitteilungen hängen am Schalter „Nicht erreichbar“, nicht an Rot, Gelb oder Grün.
+  @Test func silenceNoticesNeedTheirSwitch() throws {
+    let (v, e) = try entry(PushSwitches(red: true, yellow: true, green: true, details: true))
+    for status in ["unreachable", "not_awake", "reachable"] {
+      let c = PushRewrite.content(userInfo: ["cid": v.cluster_id, "st": status], entry: e, language: "de")
+      #expect(c.title == "Ein Cluster hat seinen Status geändert", "\(status)")
+    }
+    let (_, only) = try entry(PushSwitches(red: false, yellow: false, green: false, details: false, unreachable: true))
+    #expect(PushRewrite.content(userInfo: ["cid": v.cluster_id, "st": "red"], entry: only, language: "de").title == "Ein Cluster hat seinen Status geändert")
+  }
+
   @Test func unknownClusterIsGeneric() throws {
     let v = try PushVectors.load()
     let c = PushRewrite.content(userInfo: ["cid": v.details.cluster_id, "st": "red"], entry: nil, language: "en")
