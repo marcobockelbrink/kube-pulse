@@ -133,6 +133,8 @@ class SleepScheduleTest {
         // Abmeldung oder Stille in der Schlafzeit: schläft.
         assertEquals(SilenceInfo.Sleeping(wake), SilenceInfo.of(state("2026-12-09T20:00:00Z", "2026-12-09T20:01:00Z"), night))
         assertEquals(SilenceInfo.Sleeping(wake), SilenceInfo.of(state("2026-12-09T19:50:00Z"), night))
+        // Gerade noch gemeldet (wach in der Schlafzeit) und nur das Telefon erreicht ihn nicht: kein „schläft“.
+        assertNull(SilenceInfo.of(state("2026-12-09T21:59:00Z"), night))
         // Abmeldung außerhalb: sofort „abgemeldet seit“.
         assertEquals(SilenceInfo.SignedOff(utc("2026-12-09T11:55:00Z")), SilenceInfo.of(state("2026-12-09T11:50:00Z", "2026-12-09T11:55:00Z"), noon))
         // Stille außerhalb: erst nach 20 Minuten.

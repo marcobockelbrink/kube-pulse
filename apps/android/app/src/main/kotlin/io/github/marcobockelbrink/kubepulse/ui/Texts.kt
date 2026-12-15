@@ -274,6 +274,15 @@ fun silenceTime(res: Resources, at: Instant, now: Instant, zone: java.time.ZoneI
     val t = at.atZone(zone)
     val clock = "%02d:%02d".format(t.hour, t.minute)
     if (t.toLocalDate() == now.atZone(zone).toLocalDate()) return clock
+    // Mehr als sechs Tage entfernt: mit Datum, sonst wäre der Wochentag mehrdeutig.
+    if (java.time.Duration.between(at, now).abs() > java.time.Duration.ofDays(6)) {
+        val date = if (res.configuration.locales[0].language == "de") {
+            "%02d.%02d.".format(t.dayOfMonth, t.monthValue)
+        } else {
+            "${t.dayOfMonth} ${res.getStringArray(R.array.months_short)[t.monthValue - 1]}"
+        }
+        return "$date $clock"
+    }
     return "${res.getStringArray(R.array.days_short)[t.dayOfWeek.value - 1]} $clock"
 }
 

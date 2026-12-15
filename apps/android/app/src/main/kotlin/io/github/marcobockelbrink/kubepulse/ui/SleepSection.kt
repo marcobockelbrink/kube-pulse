@@ -33,8 +33,8 @@ internal val DEFAULT_CUSTOM_SLEEP = SleepTemplate.Custom("22:00", "06:00", allWe
 
 /**
  * Abschnitt „Schlafzeiten“ auf der Cluster-Seite (iOS `SleepSection`): Vorlagen wie bei Gardener und eigene
- * Zeiten. Die Schlafzeit liegt beim Relay und gilt für alle Geräte des Clusters. Gespeichert wird mit der
- * Zeitzone des Telefons.
+ * Zeiten. Die Schlafzeit liegt beim Relay und gilt für alle Geräte des Clusters. Eine neue wird mit der
+ * Zeitzone des Telefons gespeichert, eine bestehende behält ihre.
  *
  * @param schedule Schlafzeit beim Relay; `null` = keine.
  * @param busy gerade wird gespeichert (Auswahl gesperrt).
@@ -49,7 +49,7 @@ internal fun SleepSection(schedule: SleepSchedule?, busy: Boolean, zone: String 
     fun apply(t: SleepTemplate) {
         // Gleiche Einschlaf- und Weckzeit ergäbe kein Fenster.
         if (t is SleepTemplate.Custom && t.sleepAt == t.wakeAt) return
-        onChange(t.schedule(zone))
+        onChange(sleepScheduleFor(t, schedule, zone))
     }
 
     fun pick(t: SleepTemplate) {
@@ -102,6 +102,13 @@ internal fun SleepSection(schedule: SleepSchedule?, busy: Boolean, zone: String 
         )
     }
 }
+
+/**
+ * Die Schlafzeit zu einer Auswahl. Eine bestehende behält ihre Zeitzone (wer sie bearbeitet, verschiebt sie
+ * nicht stillschweigend in die eigene); eine neue bekommt die des Telefons.
+ */
+internal fun sleepScheduleFor(t: SleepTemplate, current: SleepSchedule?, phoneZone: String): SleepSchedule? =
+    t.schedule(current?.tz ?: phoneZone)
 
 @Composable
 private fun Divider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)

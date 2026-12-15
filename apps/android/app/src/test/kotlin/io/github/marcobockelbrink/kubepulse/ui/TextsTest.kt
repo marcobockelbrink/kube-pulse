@@ -454,6 +454,27 @@ class TextsTest {
         assertEquals("signed off since Tue 14:32", line(io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo.SignedOff(at("2026-12-08T14:32:00Z"))))
         assertEquals("unreachable since 11:32", line(io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo.Unreachable(at("2026-12-09T11:32:00Z"))))
         assertEquals("should be awake since 07:00", line(io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo.Overslept(at("2026-12-09T07:00:00Z"))))
+        // Älter als sechs Tage: mit Datum, sonst wäre „Mon“ mehrdeutig.
+        assertEquals("unreachable since 16 Nov 14:32", line(io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo.Unreachable(at("2026-11-16T14:32:00Z"))))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun silenceLineWithDateGerman() {
+        assertEquals(
+            "nicht erreichbar seit 16.11. 14:32",
+            silenceLine(res, io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo.Unreachable(at("2026-11-16T14:32:00Z")), wed, utc),
+        )
+    }
+
+    /** Wer eine bestehende Schlafzeit bearbeitet, verschiebt sie nicht stillschweigend in die eigene Zeitzone. */
+    @Test
+    fun editingKeepsTheZoneOfTheSchedule() {
+        val berlin = io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule.custom("20:00", "07:00", allWeekend = false, tz = "Europe/Berlin")
+        val custom = io.github.marcobockelbrink.kubepulse.core.push.SleepTemplate.Custom("21:00", "07:00", false)
+        assertEquals("Europe/Berlin", sleepScheduleFor(custom, berlin, "America/New_York")?.tz)
+        assertEquals("America/New_York", sleepScheduleFor(io.github.marcobockelbrink.kubepulse.core.push.SleepTemplate.WeekendsOnly, null, "America/New_York")?.tz)
+        assertEquals(null, sleepScheduleFor(io.github.marcobockelbrink.kubepulse.core.push.SleepTemplate.Never, berlin, "America/New_York"))
     }
 
     /** Die Zeile ersetzt nur „Keine Verbindung“; jeder andere Grund bleibt stehen. */

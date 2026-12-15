@@ -228,12 +228,15 @@ sealed interface SilenceInfo {
             state ?: return null
             val off = state.signedOff?.takeIf { it >= state.lastReport }
             val lastSeen = off ?: state.lastReport
-            state.sleep?.asleep(now)?.let { return Sleeping(it) }
+            val silent = Duration.between(state.lastReport, now) >= THRESHOLD
+            // „Schläft“ nur, wenn er sich abgemeldet hat oder schon still ist: Wer in der Schlafzeit gerade noch
+            // gemeldet hat, ist wach, und nur das Telefon erreicht ihn nicht.
+            if (off != null || silent) state.sleep?.asleep(now)?.let { return Sleeping(it) }
             val wake = state.sleep?.prevWake(now)
             return when {
                 wake != null && wake > lastSeen && Duration.between(wake, now) >= THRESHOLD -> Overslept(wake)
                 off != null -> SignedOff(off)
-                Duration.between(state.lastReport, now) >= THRESHOLD -> Unreachable(state.lastReport)
+                silent -> Unreachable(state.lastReport)
                 else -> null
             }
         }

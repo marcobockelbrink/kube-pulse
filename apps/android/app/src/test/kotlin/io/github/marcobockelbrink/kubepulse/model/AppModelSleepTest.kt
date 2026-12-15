@@ -57,7 +57,7 @@ class AppModelSleepTest {
         assertTrue(model.row(id).sleepAvailable)
         assertNull("noch kein Stand gelesen", model.row(id).silence)
 
-        env.relay.state = ClusterRelayState(always, env.clock.instant().minusSeconds(600), null)
+        env.relay.state = ClusterRelayState(always, env.clock.instant().minusSeconds(1800), null)
         model.refreshRelayState(id, force = true)!!.join()
         runCurrent()
         assertEquals(listOf("GET state ${relayConfig(1).clusterId}"), env.relay.sleepCalls)
@@ -89,7 +89,7 @@ class AppModelSleepTest {
     fun relayStateIsKeptForWhenTheRelayIsOffline() = runTest {
         val env = TestEnv(this)
         val (model, id) = subscribed(env)
-        env.relay.state = ClusterRelayState(always, env.clock.instant().minusSeconds(600), null)
+        env.relay.state = ClusterRelayState(always, env.clock.instant().minusSeconds(1800), null)
         model.refreshRelayState(id, force = true)!!.join()
         runCurrent()
 
@@ -152,7 +152,7 @@ class AppModelSleepTest {
         val weekend = SleepSchedule.weekendsOnly("Europe/Berlin")
         model.setSleep(id, weekend)!!.join()
         runCurrent()
-        assertEquals(listOf("PUT sleep ${relayConfig(1).clusterId}"), env.relay.sleepCalls)
+        assertEquals("PUT sleep ${relayConfig(1).clusterId}", env.relay.sleepCalls.first())
         assertEquals(weekend, model.row(id).sleep)
         assertEquals(weekend, env.reopen().relayStates()[id]?.sleep)
 
@@ -160,6 +160,19 @@ class AppModelSleepTest {
         runCurrent()
         assertEquals("DELETE sleep ${relayConfig(1).clusterId}", env.relay.sleepCalls.last())
         assertNull(model.row(id).sleep)
+    }
+
+    /** Ohne bekannten Stand liest die App ihn nach dem Speichern, statt eine letzte Meldung zu erfinden. */
+    @Test
+    fun savingWithoutAKnownStateReadsItFromTheRelay() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = subscribed(env)
+        val last = env.clock.instant().minus(Duration.ofHours(3))
+        env.relay.state = ClusterRelayState(null, last, null)
+        model.setSleep(id, SleepSchedule.weekendsOnly("Europe/Berlin"))!!.join()
+        runCurrent()
+        assertEquals(last, env.reopen().relayStates()[id]?.lastReport)
+        assertEquals(SleepSchedule.weekendsOnly("Europe/Berlin"), model.row(id).sleep)
     }
 
     @Test
@@ -182,7 +195,7 @@ class AppModelSleepTest {
         val (model, asleep) = subscribed(env)
         val other = testConfig("Alpha")
         env.seed(other)
-        env.relay.state = ClusterRelayState(always, env.clock.instant().minusSeconds(600), null)
+        env.relay.state = ClusterRelayState(always, env.clock.instant().minusSeconds(1800), null)
         model.refreshRelayState(asleep, force = true)!!.join()
         runCurrent()
         // Der einzige Cluster schläft: Es gibt nichts Grünes zu zeigen.

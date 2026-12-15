@@ -145,11 +145,23 @@ class PushRegistrar(
         repo.record(id)?.push?.anyOn == true && repo.pushConfig(id) != null && repo.pushSynced(id) != null && !repo.noSilence(id)
 
     /** Stand des Clusters beim Relay lesen und vorhalten; `null`, wenn nicht gefragt wird oder es scheitert. */
-    suspend fun readState(id: UUID): ClusterRelayState? = mutex.withLock {
-        if (!repo.isOpen || !relayActive(id)) return@withLock null
-        val cfg = repo.pushConfig(id) ?: return@withLock null
-        relay.state(cfg, repo.deviceId()).getOrNull()?.also { if (relayActive(id)) repo.setRelayState(id, it) }
+    suspend fun readState(id: UUID): ClusterRelayState? {
+        // Die Abfrage selbst läuft ohne das Schloss: Ein hängender Relay soll An- und Abmelden nicht aufhalten.
+        val (cfg, device, writes) = mutex.withLock {
+            if (!repo.isOpen || !relayActive(id)) return null
+            Triple(repo.pushConfig(id) ?: return null, repo.deviceId(), sleepWrites[id] ?: 0)
+        }
+        val state = relay.state(cfg, device).getOrNull() ?: return null
+        return mutex.withLock {
+            // Inzwischen abgemeldet, oder die Schlafzeit wurde gespeichert (diese Antwort ist dann älter).
+            if (!relayActive(id) || repo.pushConfig(id) != cfg || (sleepWrites[id] ?: 0) != writes) return@withLock null
+            repo.setRelayState(id, state)
+            state
+        }
     }
+
+    /** Zähler der gespeicherten Schlafzeit-Änderungen je Cluster. */
+    private val sleepWrites = HashMap<UUID, Int>()
 
     /**
      * Schlafzeit des Clusters setzen ([schedule] `null`: keine); sie gilt für alle Geräte. Nach Erfolg steht
@@ -160,7 +172,10 @@ class PushRegistrar(
         val cfg = repo.pushConfig(id) ?: return@withLock Result.failure(PushException(PushError.INVALID_CONFIG))
         val r = if (schedule != null) relay.putSleep(cfg, repo.deviceId(), schedule) else relay.deleteSleep(cfg, repo.deviceId())
         r.onSuccess {
-            val known = repo.relayStates()[id] ?: ClusterRelayState(null, now, null)
+            sleepWrites[id] = (sleepWrites[id] ?: 0) + 1
+            // Ohne bekannten Stand nachlesen, statt eine letzte Meldung zu erfinden (sie stünde sonst als
+            // „nicht erreichbar seit …“ da); scheitert das, die gespeicherte Schlafzeit trotzdem zeigen.
+            val known = repo.relayStates()[id] ?: relay.state(cfg, repo.deviceId()).getOrNull() ?: ClusterRelayState(null, now, null)
             repo.setRelayState(id, known.copy(sleep = schedule))
         }
     }
