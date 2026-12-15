@@ -265,14 +265,25 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}()
 
+	var reported chan struct{} // closed when the reporter has signed off
 	if reporter != nil {
 		a.reporter = reporter
-		go reporter.Run(ctx)
+		reported = make(chan struct{})
+		go func() {
+			defer close(reported)
+			reporter.Run(ctx)
+		}()
 	}
 
 	// Every replica collects on its own: the agent only reads, so there is
 	// nothing that must happen exactly once (no leader election, ADR-001).
 	a.pulseLoop(ctx)
+
+	// Wait for the reporter's sign-off (bounded by its own timeout), so the
+	// relay learns about the shutdown before the process exits.
+	if reported != nil {
+		<-reported
+	}
 
 	select {
 	case err := <-serveErr:

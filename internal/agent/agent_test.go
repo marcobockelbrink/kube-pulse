@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -594,4 +595,58 @@ func TestAgentReportsStatusToRelay(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// Verhalten: Beim Beenden meldet sich der Agent beim Relay ab, und Run kehrt
+// erst zurück, wenn die Abmeldung angekommen ist.
+func TestAgentWaitsForSignOff(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "push_key")
+	if err := os.WriteFile(keyFile, []byte(strings.Repeat("0f", 32)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	statuses := make(chan string, 16)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rep pushproto.StatusReport
+		_ = json.NewDecoder(r.Body).Decode(&rep)
+		if rep.Status == "bye" {
+			time.Sleep(150 * time.Millisecond) // langsamer Relay: Run muss warten
+		}
+		statuses <- rep.Status
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	a, _ := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: 50 * time.Millisecond, GRPCAddr: freeAddr(t),
+		PushKeyFile: keyFile, RelayURL: srv.URL})
+	a.relayClient = srv.Client()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+
+	select {
+	case <-statuses:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent did not report to the relay")
+	}
+	time.Sleep(500 * time.Millisecond) // der Reporter hat die Antwort verarbeitet
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent did not stop")
+	}
+	var got []string
+	for {
+		select {
+		case s := <-statuses:
+			got = append(got, s)
+			continue
+		default:
+		}
+		break
+	}
+	if len(got) == 0 || got[len(got)-1] != "bye" {
+		t.Fatalf("statuses after shutdown = %v, want the sign-off to have arrived before Run returned", got)
+	}
 }
