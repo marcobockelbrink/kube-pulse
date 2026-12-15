@@ -729,7 +729,8 @@ class ScreensTest {
         compose.onNodeWithText("22:30").assertExists()
         compose.onNodeWithText(s(R.string.sleep_all_weekend)).performScrollTo().performClick()
         compose.waitForIdle()
-        assertEquals(SleepSchedule.custom("22:30", "06:15", allWeekend = true, tz = zone), changes.last())
+        // Eine bestehende Schlafzeit behält beim Bearbeiten ihre Zeitzone.
+        assertEquals(SleepSchedule.custom("22:30", "06:15", allWeekend = true, tz = "Europe/Berlin"), changes.last())
     }
 
     /** Eine auf einem anderen Gerät gesetzte Schlafzeit wird nie stillschweigend überschrieben. */
