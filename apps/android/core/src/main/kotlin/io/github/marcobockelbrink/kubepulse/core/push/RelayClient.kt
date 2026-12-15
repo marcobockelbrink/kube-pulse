@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -23,13 +24,22 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Fehlerarten beim Relay, für die Oberfläche. */
-enum class PushError { OFFLINE, UNAUTHORIZED, TOO_MANY_DEVICES, RATE_LIMITED, UNAVAILABLE, SERVER, INVALID_CONFIG, UNKNOWN_CLUSTER }
+enum class PushError {
+    OFFLINE, UNAUTHORIZED, TOO_MANY_DEVICES, RATE_LIMITED, UNAVAILABLE, SERVER, INVALID_CONFIG, UNKNOWN_CLUSTER,
+
+    /** `400 invalid_field`: bei der Anmeldung meist ein älterer Relay, der ein neues Feld nicht kennt. */
+    INVALID_FIELD,
+
+    /** `409 replayed` beim Lesen: Diese Unterschrift galt schon einmal. */
+    REPLAYED,
+}
 
 class PushException(val error: PushError) : Exception("push: $error")
 
 /**
- * Anmelden und Abmelden dieses Geräts beim Relay (`PUT/DELETE /v1/subscriptions/{cluster}/{device}`,
- * HMAC mit dem subscribe_key). Nur https, nie Weiterleitungen, keine Wiederholung nach Verbindungsfehler,
+ * Anmelden und Abmelden dieses Geräts beim Relay (`PUT/DELETE /v1/subscriptions/{cluster}/{device}`) sowie
+ * Schlafzeit (`PUT/DELETE /v1/clusters/{cluster}/sleep/{device}`) und Stand (`GET …/state/{device}`) eines
+ * Clusters, HMAC mit dem subscribe_key. Nur https, nie Weiterleitungen, keine Wiederholung nach Verbindungsfehler,
  * feste Zeitgrenzen, Körper begrenzt; Interceptors des Aufrufers werden entfernt. Token und Schlüssel
  * werden nie protokolliert. Ungültige Konfiguration (kein https, Zugangsdaten in der URL, falsche cluster_id/Schlüssel) und alle Netz-/Serverfehler
  * kommen als [Result] mit [PushException]; nur falsche app-gelieferte Werte (Geräte-ID, FCM-Token) sind
@@ -39,6 +49,7 @@ class RelayClient internal constructor(
     http: OkHttpClient,
     private val clock: Clock,
     private val newCall: ((OkHttpClient, Request) -> Call)?,
+    private val pause: suspend (Duration) -> Unit = { delay(it.toMillis()) },
 ) {
     constructor(http: OkHttpClient, clock: Clock = Clock.systemUTC()) : this(http, clock, null)
 
@@ -58,9 +69,13 @@ class RelayClient internal constructor(
         }
         .build()
 
-    suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Unit> {
+    /**
+     * Meldet das Gerät an. Ergebnis `false`: Der Relay ist älter und kennt „Nicht erreichbar“ und Schlafzeiten
+     * nicht; die Anmeldung gilt dann ohne diesen Schalter.
+     */
+    suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Boolean> {
         require(TOKEN.matches(fcmToken)) { "invalid fcm token" }
-        val body = buildJsonObject {
+        fun body(withUnreachable: Boolean) = buildJsonObject {
             put("platform", "android")
             put("token", fcmToken)
             put("environment", "production")
@@ -68,14 +83,58 @@ class RelayClient internal constructor(
             put("yellow", switches.yellow)
             put("green", switches.green)
             put("details", switches.details)
+            if (withUnreachable) put("unreachable", switches.unreachable)
         }.toString().toByteArray(Charsets.UTF_8)
-        return call(cfg, deviceId, "PUT", body)
+        val path = "v1/subscriptions/${cfg.clusterId}/$deviceId"
+        val first = call(cfg, deviceId, "PUT", path, body(true))
+        if (errorOf(first) != PushError.INVALID_FIELD) return first.map { true }
+        // Älterer Relay: einmal ohne das neue Feld. Scheitert auch das, lag es nicht am Feld.
+        return call(cfg, deviceId, "PUT", path, body(false)).map { false }.notInvalidField()
     }
 
     suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit> =
-        call(cfg, deviceId, "DELETE", ByteArray(0))
+        call(cfg, deviceId, "DELETE", "v1/subscriptions/${cfg.clusterId}/$deviceId", null).map { }
 
-    private suspend fun call(cfg: PushClusterConfig, deviceId: String, method: String, body: ByteArray): Result<Unit> {
+    /** Setzt die Schlafzeit des Clusters; sie gilt für alle Geräte. */
+    suspend fun putSleep(cfg: PushClusterConfig, deviceId: String, schedule: SleepSchedule): Result<Unit> {
+        if (!schedule.isValid) return Result.failure(PushException(PushError.INVALID_CONFIG))
+        val body = schedule.wireJson().toByteArray(Charsets.UTF_8)
+        return call(cfg, deviceId, "PUT", "v1/clusters/${cfg.clusterId}/sleep/$deviceId", body).map { }.notInvalidField()
+    }
+
+    suspend fun deleteSleep(cfg: PushClusterConfig, deviceId: String): Result<Unit> =
+        call(cfg, deviceId, "DELETE", "v1/clusters/${cfg.clusterId}/sleep/$deviceId", null).map { }
+
+    /**
+     * Liest Schlafzeit, letzte Meldung und Abmeldung. Jede Unterschrift gilt dabei einmal (Sekundenraster):
+     * Bei `409 replayed` fragt die App eine Sekunde später einmal neu.
+     */
+    suspend fun state(cfg: PushClusterConfig, deviceId: String): Result<ClusterRelayState> {
+        val path = "v1/clusters/${cfg.clusterId}/state/$deviceId"
+        var r = call(cfg, deviceId, "GET", path, null, replayIsSuccess = false)
+        if (errorOf(r) == PushError.REPLAYED) {
+            pause(Duration.ofSeconds(1))
+            r = call(cfg, deviceId, "GET", path, null, replayIsSuccess = false)
+            if (errorOf(r) == PushError.REPLAYED) return Result.failure(PushException(PushError.SERVER))
+        }
+        return r.mapCatching { ClusterRelayState.parse(it) ?: throw PushException(PushError.SERVER) }
+    }
+
+    private fun errorOf(r: Result<*>): PushError? = (r.exceptionOrNull() as? PushException)?.error
+
+    /** Außerhalb der Anmeldung ist `invalid_field` ein gewöhnlicher Fehler des Relays. */
+    private fun <T> Result<T>.notInvalidField(): Result<T> =
+        if (errorOf(this) == PushError.INVALID_FIELD) Result.failure(PushException(PushError.SERVER)) else this
+
+    /** Schickt eine unterschriebene Anfrage und liefert den Körper der Antwort. [body] `null`: kein Körper. */
+    private suspend fun call(
+        cfg: PushClusterConfig,
+        deviceId: String,
+        method: String,
+        path: String,
+        body: ByteArray?,
+        replayIsSuccess: Boolean = true,
+    ): Result<String> {
         // App-gelieferte Werte: Programmierfehler
         require(ID.matches(deviceId)) { "invalid device id" }
         // Aus der Konfiguration (Einrichtungslink): nie werfen, sondern als Ergebnis melden
@@ -87,16 +146,20 @@ class RelayClient internal constructor(
         }
         // Basis-Pfad bleibt (wie url.JoinPath in Go), Query und Fragment entfallen
         val url = base.newBuilder().query(null).fragment(null)
-            .addPathSegments("v1/subscriptions/${cfg.clusterId}/$deviceId").build()
+            .addPathSegments(path).build()
         val ts = clock.instant().epochSecond
         return try {
             val rb = Request.Builder().url(url)
                 .header("Accept", "application/json")
                 .header(RelaySignature.HEADER_TIMESTAMP, ts.toString())
-                .header(RelaySignature.HEADER_SIGNATURE, RelaySignature.sign(cfg.subscribeKey, method, url.encodedPath, ts, body))
-            val req = if (method == "PUT") rb.put(body.toRequestBody(JSON)).build() else rb.delete().build()
+                .header(RelaySignature.HEADER_SIGNATURE, RelaySignature.sign(cfg.subscribeKey, method, url.encodedPath, ts, body ?: ByteArray(0)))
+            val req = when (method) {
+                "PUT" -> rb.put((body ?: ByteArray(0)).toRequestBody(JSON))
+                "GET" -> rb.get()
+                else -> rb.delete()
+            }.build()
             val (status, text) = (newCall?.invoke(http, req) ?: http.newCall(req)).awaitRead()
-            map(status, text)
+            map(status, text, replayIsSuccess)
         } catch (_: IOException) {
             Result.failure(PushException(PushError.OFFLINE))
         } catch (e: CancellationException) {
@@ -106,15 +169,17 @@ class RelayClient internal constructor(
         }
     }
 
-    private fun map(status: Int, body: String): Result<Unit> {
+    private fun map(status: Int, body: String, replayIsSuccess: Boolean): Result<String> {
         val code = (try {
             (Json.parseToJsonElement(body) as? JsonObject)?.get("error") as? JsonPrimitive
         } catch (_: IllegalArgumentException) {
             null
         })?.takeIf { it.isString }?.content
         val err = when {
-            status == 200 -> return Result.success(Unit)
-            status == 409 && code == "replayed" -> return Result.success(Unit)
+            status == 200 -> return Result.success(body)
+            // Eine Änderung, die schon gewirkt hat, ist erledigt; eine Abfrage braucht eine neue Unterschrift
+            status == 409 && code == "replayed" -> if (replayIsSuccess) return Result.success(body) else PushError.REPLAYED
+            status == 400 && code == "invalid_field" -> PushError.INVALID_FIELD
             status == 409 && code == "too_many_devices" -> PushError.TOO_MANY_DEVICES
             status == 401 -> PushError.UNAUTHORIZED
             status == 429 -> PushError.RATE_LIMITED

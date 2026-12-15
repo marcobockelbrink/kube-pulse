@@ -275,7 +275,15 @@ private func overallLight(_ states: [ClusterState], now: Date) -> Light { overal
 final class AppModel: ObservableObject {
   @Published private(set) var clusters: [ClusterRecord] = []
   @Published private(set) var states: [UUID: ClusterState] = [:] {
-    didSet { deriveDetails() }
+    didSet {
+      deriveDetails()
+      // Verbindung verloren: beim Relay nachfragen, ob der Cluster schläft oder sich abgemeldet hat.
+      for (id, s) in states {
+        guard case .noConnection = s, let old = oldValue[id] else { continue }
+        if case .noConnection = old { continue }
+        Task { await self.refreshRelayState(id, force: true) }
+      }
+    }
   }
   /// Aufbereitete Anzeige-Daten je Cluster mit Puls: einmal je Puls berechnet
   /// (nicht bei jedem Zeichnen), verworfen, sobald sich der Puls ändert.
@@ -317,6 +325,9 @@ final class AppModel: ObservableObject {
   /// Je Cluster: angemeldete und gewünschte Schalter (nicht geheim, in UserDefaults).
   @Published var pushRecords: [UUID: PushRecord] = [:]
   @Published var pushAvailability: [UUID: PushAvailState] = [:]
+  /// Letzter Stand je Cluster beim Relay: Schlafzeit, letzte Meldung, Abmeldung (Logik in SleepCoordinator.swift).
+  @Published var relayStates: [UUID: ClusterRelayState] = [:]
+  var relayStateReadAt: [UUID: Date] = [:]
   var pushPermission: NotificationPermission = .notAsked
   var pushApplying: Set<UUID> = []
   var pushReapply: Set<UUID> = []
@@ -525,7 +536,8 @@ final class AppModel: ObservableObject {
 
   func summary(of id: UUID, now: Date) -> ClusterSummary {
     ClusterSummary(
-      state: state(of: id), now: now, invite: record(id)?.config.isInvite ?? false, details: details[id])
+      state: state(of: id), now: now, invite: record(id)?.config.isInvite ?? false, details: details[id],
+      silence: silenceInfo(of: id, now: now))
   }
 
   /// Hält `details` passend zu `states`: derselbe Puls (auch mit neuer
@@ -1371,7 +1383,12 @@ final class AppModel: ObservableObject {
     }
     backgroundedAt = nil
     for c in clusters { startWatcher(c) }
-    if env.push != nil { Task { await self.syncPush() } }
+    if env.push != nil {
+      Task {
+        await self.syncPush()
+        await self.refreshRelayStates()
+      }
+    }
     guard isLocked else { return nil }
     return Task { await unlock() }
   }
@@ -1774,12 +1791,19 @@ struct ClusterSummary {
   let invite: Bool
   /// Gesäuberte, gekappte Daten des Pulses; `nil` ohne Puls.
   let details: PulseDetails?
+  /// Ohne Verbindung: was der Relay über den Cluster weiß (schläft, abgemeldet …); sonst `nil`.
+  let silence: SilenceInfo?
+  private let now: Date
+  /// Der Cluster schläft laut Schlafzeit: ruhige Farbe statt Grau.
+  var isSleeping: Bool { if case .sleeping = silence { true } else { false } }
 
   /// `details`: die zum Puls schon aufbereiteten Daten (`AppModel` hält sie je
   /// Puls vor); ohne Angabe werden sie hier berechnet.
-  init(state: ClusterState, now: Date, invite: Bool = false, details: PulseDetails? = nil) {
+  init(state: ClusterState, now: Date, invite: Bool = false, details: PulseDetails? = nil, silence: SilenceInfo? = nil) {
     self.state = state
     self.invite = invite
+    self.now = now
+    if case .noConnection = state { self.silence = silence } else { self.silence = nil }
     light = KubePulseKitLight.of(state, now: now)
     if case .live(let p, let at) = state {
       pulse = p
@@ -1863,7 +1887,9 @@ struct ClusterSummary {
   /// Kurzer Grund („1 Node nicht bereit“, „Keine Verbindung“ …).
   func reason(language: String? = nil) -> String {
     switch state {
-    case .noConnection: return L10n.string("state.noConnection", language: language)
+    case .noConnection:
+      if let silence { return SilenceText.line(silence, now: now, language: language) }
+      return L10n.string("state.noConnection", language: language)
     case .loginRequired: return L10n.string("state.loginRequired", language: language)
     case .deviceExpired:
       return L10n.string(invite ? "state.inviteExpired" : "state.deviceExpired", language: language)

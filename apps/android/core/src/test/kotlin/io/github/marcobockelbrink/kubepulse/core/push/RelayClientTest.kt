@@ -32,7 +32,7 @@ class RelayClientTest {
     private fun <T> withRelay(handler: (io.github.marcobockelbrink.kubepulse.core.oidc.Recorded) -> MockResponse, block: (FakeIdp, RelayClient) -> T): T =
         FakeIdp(handler).use { block(it, RelayClient(it.http, clock)) }
 
-    private fun errorOf(r: Result<Unit>): PushError = (r.exceptionOrNull() as PushException).error
+    private fun errorOf(r: Result<*>): PushError = (r.exceptionOrNull() as PushException).error
 
     @Test
     fun subscribeSendsSignedJson() = withRelay({ json("""{"ok":true}""") }) { idp, c ->
@@ -65,7 +65,7 @@ class RelayClientTest {
 
     @Test
     fun errorMapping() {
-        fun run(resp: MockResponse): Result<Unit> = withRelay({ resp }) { idp, c ->
+        fun run(resp: MockResponse): Result<*> = withRelay({ resp }) { idp, c ->
             runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
         }
         assertEquals(PushError.UNAUTHORIZED, errorOf(run(problem(401, "bad_signature"))))
@@ -109,6 +109,90 @@ class RelayClientTest {
     fun configNeverPrintsKeys() {
         val s = PushClusterConfig("https://r.example", cid, key, key).toString()
         assertFalse(s.contains("subscribeKey=[") || s.contains("00010203"))
+    }
+
+    @Test
+    fun subscribeCarriesTheUnreachableSwitch() = withRelay({ json("""{"ok":true}""") }) { idp, c ->
+        val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
+        assertEquals(true, r.getOrThrow())
+        val body = Json.parseToJsonElement(idp.requests.single().body).jsonObject
+        assertTrue(body.getValue("unreachable").jsonPrimitive.boolean)
+    }
+
+    /** Ein älterer Relay lehnt das neue Feld ab: einmal ohne das Feld anmelden und das melden. */
+    @Test
+    fun olderRelayGetsTheSubscriptionWithoutTheNewField() = withRelay({
+        if (it.body.contains("unreachable")) problem(400, "invalid_field") else json("""{"ok":true}""")
+    }) { idp, c ->
+        val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
+        assertEquals(false, r.getOrThrow())
+        assertEquals(2, idp.requests.size)
+        val second = idp.requests.last()
+        assertFalse(Json.parseToJsonElement(second.body).jsonObject.containsKey("unreachable"))
+        val ts = clock.instant().epochSecond
+        assertEquals(RelaySignature.sign(key, "PUT", second.path, ts, second.body.toByteArray()), second.header("KP-Signature"))
+    }
+
+    @Test
+    fun sleepScheduleCalls() = withRelay({ json("""{"ok":true}""") }) { idp, c ->
+        val sched = SleepSchedule.weekendsOnly("Europe/Berlin")
+        assertTrue(runBlocking { c.putSleep(cfg(idp), device, sched) }.isSuccess)
+        assertTrue(runBlocking { c.deleteSleep(cfg(idp), device) }.isSuccess)
+        val ts = clock.instant().epochSecond
+        val (put, del) = idp.requests
+        assertEquals("PUT", put.method)
+        assertEquals("/v1/clusters/$cid/sleep/$device", put.path)
+        assertEquals(sched.wireJson(), put.body)
+        assertEquals(RelaySignature.sign(key, "PUT", put.path, ts, put.body.toByteArray()), put.header("KP-Signature"))
+        assertEquals("DELETE", del.method)
+        assertEquals("/v1/clusters/$cid/sleep/$device", del.path)
+        assertEquals(RelaySignature.sign(key, "DELETE", del.path, ts, ByteArray(0)), del.header("KP-Signature"))
+    }
+
+    @Test
+    fun invalidScheduleIsRejectedLocally() = withRelay({ json("{}") }) { idp, c ->
+        val r = runBlocking { c.putSleep(cfg(idp), device, SleepSchedule("Europe/Berlin", emptyList())) }
+        assertEquals(PushError.INVALID_CONFIG, errorOf(r))
+        assertTrue(idp.requests.isEmpty())
+    }
+
+    @Test
+    fun stateIsASignedReadOfAnEmptyBody() = withRelay({
+        json("""{"last_report":"2026-12-09T10:00:00Z","signed_off":"2026-12-09T10:01:00Z"}""")
+    }) { idp, c ->
+        val st = runBlocking { c.state(cfg(idp), device) }.getOrThrow()
+        assertEquals(java.time.Instant.parse("2026-12-09T10:01:00Z"), st.signedOff)
+        assertNull(st.sleep)
+        val req = idp.requests.single()
+        assertEquals("GET", req.method)
+        assertEquals("/v1/clusters/$cid/state/$device", req.path)
+        assertEquals("", req.body)
+        val ts = clock.instant().epochSecond
+        assertEquals(RelaySignature.sign(key, "GET", req.path, ts, ByteArray(0)), req.header("KP-Signature"))
+    }
+
+    /** Jede Unterschrift gilt beim Lesen einmal: Bei `409 replayed` fragt die App eine Sekunde später neu. */
+    @Test
+    fun replayedStateReadIsRetriedOnceWithANewTimestamp() {
+        val first = clock.instant().epochSecond.toString()
+        FakeIdp({
+            if (it.header("KP-Timestamp") == first) problem(409, "replayed") else json("""{"last_report":"2026-12-09T10:00:00Z"}""")
+        }).use { idp ->
+            val c = RelayClient(idp.http, clock, null) { clock.advance(it.seconds) }
+            assertTrue(runBlocking { c.state(cfg(idp), device) }.isSuccess)
+            assertEquals(2, idp.requests.size)
+            assertEquals((first.toLong() + 1).toString(), idp.requests.last().header("KP-Timestamp"))
+        }
+        FakeIdp({ problem(409, "replayed") }).use { idp ->
+            val c = RelayClient(idp.http, clock, null) { }
+            assertEquals(PushError.SERVER, errorOf(runBlocking { c.state(cfg(idp), device) }))
+            assertEquals(2, idp.requests.size)
+        }
+    }
+
+    @Test
+    fun unreadableStateIsAnError() = withRelay({ json("""{"ok":true}""") }) { idp, c ->
+        assertEquals(PushError.SERVER, errorOf(runBlocking { c.state(cfg(idp), device) }))
     }
 }
 

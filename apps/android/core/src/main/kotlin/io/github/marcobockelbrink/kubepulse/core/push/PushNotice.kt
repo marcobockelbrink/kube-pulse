@@ -1,7 +1,14 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
 enum class PushStatus(val wire: String) {
-    RED("red"), YELLOW("yellow"), GREEN("green"), UNKNOWN("");
+    RED("red"), YELLOW("yellow"), GREEN("green"),
+
+    /** Der Cluster meldet sich nicht (20 Minuten), ist nach der Schlafzeit nicht aufgewacht, meldet wieder. */
+    UNREACHABLE("unreachable"), NOT_AWAKE("not_awake"), REACHABLE("reachable"),
+    UNKNOWN("");
+
+    /** Eine der drei Mitteilungen, die am Schalter „Nicht erreichbar“ hängen (ohne Details). */
+    val isSilence: Boolean get() = this == UNREACHABLE || this == NOT_AWAKE || this == REACHABLE
 
     companion object {
         fun parse(s: String?): PushStatus = entries.firstOrNull { it != UNKNOWN && it.wire == s } ?: UNKNOWN
