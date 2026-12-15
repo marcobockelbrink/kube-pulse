@@ -21,6 +21,11 @@ services:
       RELAY_APNS_KEY_ID: "<apns-key-id>"
       RELAY_APNS_TEAM_ID: "<apple-team-id>"
       RELAY_APNS_TOPIC: io.github.marcobockelbrink.kubepulse
+      # Selbstprüfung (empfohlen mit Push): die öffentliche Adresse dieses Relays.
+      # Erreicht er sie nicht, hält er Mitteilungen „nicht erreichbar“ zurück.
+      # Self-check (recommended with push): this relay's public address. While
+      # it cannot reach it, "unreachable" notifications are held.
+      RELAY_PUBLIC_URL: "https://<relay-host>"
       # Android-Push (optional): Zeile und fcm_key unten einkommentieren.
       # Android push (optional): uncomment this line and fcm_key below.
       # RELAY_FCM_CREDENTIALS_FILE: /run/secrets/fcm_key

@@ -196,3 +196,23 @@ Einzelheiten:
 2. Ob Gardener den Agenten beim Einschlafen wirklich ordentlich beendet, zeigt erst der Test.
    Wenn nicht, bleibt die Anzeige bis zu 20 Minuten bei „Verbindungsfehler“; die Schlafzeit
    verhindert die Mitteilung trotzdem.
+
+## Nachtrag (15.12.2026): Selbstprüfung des Relays
+
+Beim Bau zeigte sich: Der Massenschutz greift erst, wenn genug Cluster zugleich fällig sind.
+Weil die Agenten versetzt melden, bekommt bei einem Ausfall auf der Seite des Relays etwa die
+Hälfte der Cluster vorher eine falsche Mitteilung. Marco hat entschieden, dass der Relay
+zusätzlich seine eigene öffentliche Adresse prüft.
+
+- **Einstellung:** `RELAY_PUBLIC_URL` (oder `--public-url`), die öffentliche Adresse ohne Pfad.
+  Leer heißt: keine Selbstprüfung, alles wie bisher.
+- **Prüfung:** alle 30 Sekunden `GET /healthz` über diese Adresse, ohne Weiterleitungen. Die
+  Antwort muss von diesem Prozess stammen (Zufallswert hin, HMAC zurück), sonst zählt sie als
+  Fehlschlag. So verschickt nach einem Umzug der alte Relay keine falschen Mitteilungen.
+- **Wirkung:** Nach zwei Fehlschlägen in Folge bleiben Mitteilungen über stille Cluster liegen,
+  ohne Haltegrenze, bis die Adresse wieder antwortet und 10 Minuten vergangen sind (zweimal die
+  längste Pause eines Agenten zwischen zwei Versuchen). Rot, Gelb und Grün sind nicht betroffen.
+- **Lieber eine Mitteilung zu viel:** Eine Prüfung, die seit dem Start nie gelang, hält nichts
+  zurück und steht als Error im Log.
+- **Grenze:** Die Prüfung läuft vom Relay aus. Erreicht er seine Adresse intern noch, die
+  Agenten aber nicht, bleibt nur der Massenschutz.

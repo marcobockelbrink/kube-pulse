@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -630,5 +631,134 @@ func TestBadTokenOnNoticeDeletesSubscription(t *testing.T) {
 	e.advance(21 * time.Minute)
 	if subs, _ := e.st.ListSubscriptions(e.ctx, cid); len(subs) != 0 {
 		t.Fatalf("subs = %+v, want none", subs)
+	}
+}
+
+// Erreicht der Relay sich selbst nicht, sagt die Stille der Cluster nichts:
+// Keine Mitteilung geht raus, auch nicht nach der Haltegrenze des
+// Massenschutzes. Danach bekommt der Cluster, der wirklich weg ist, seine.
+func TestBlindRelayHoldsNotices(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	blind := true
+	e.n = New(Config{Store: e.st, Sender: e.fake, Now: e.clock.Now,
+		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Blind: func(time.Time) bool { return blind }})
+	e.live("r1", "green")
+	e.advance(21 * time.Minute)
+	e.advance(3 * time.Hour)
+	e.wantStatuses()
+	blind = false
+	e.advance(15 * time.Second)
+	e.wantStatuses("unreachable")
+}
+
+// Rot und Gelb kommen aus Meldungen, die den Relay erreicht haben: Sie gehen
+// auch raus, während die Selbstprüfung scheitert.
+func TestBlindRelayStillSendsRed(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	e.n = New(Config{Store: e.st, Sender: e.fake, Now: e.clock.Now,
+		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Blind: func(time.Time) bool { return true }})
+	e.live("r1", "red")
+	e.wantStatuses("red")
+}
+
+// barrier ist ein Zustelldienst, der erst antwortet, wenn need Sendungen
+// zugleich unterwegs sind; sonst läuft er nach einer Sekunde in einen Fehler.
+type barrier struct {
+	need     int
+	mu       sync.Mutex
+	waiting  int
+	release  chan struct{}
+	timeouts int
+}
+
+func (b *barrier) Send(ctx context.Context, platform, token string, m deliver.Message) error {
+	b.mu.Lock()
+	b.waiting++
+	if b.waiting == b.need {
+		close(b.release)
+	}
+	b.mu.Unlock()
+	select {
+	case <-b.release:
+		return nil
+	case <-time.After(time.Second):
+		b.mu.Lock()
+		b.timeouts++
+		b.mu.Unlock()
+		return deliver.ErrUnavailable
+	}
+}
+
+// Mitteilungen über mehrere stille Cluster gehen gleichzeitig raus: Hängt der
+// Push-Dienst bei einer, warten die anderen (und Rot und Gelb) nicht darauf.
+func TestSilenceNoticesAreSentConcurrently(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	b := &barrier{need: 2, release: make(chan struct{})}
+	e.n = New(Config{Store: e.st, Sender: b, Now: e.clock.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	for _, id := range ids("a", 2) {
+		e.addCluster(id, e.clock.Now())
+	}
+	e.advance(15 * time.Minute)
+	e.live("r1", "green")
+	e.advance(10 * time.Minute) // beide seit 25 min still
+	if b.timeouts != 0 {
+		t.Fatalf("%d sends waited for another one: notices are sent one by one", b.timeouts)
+	}
+	for _, id := range ids("a", 2) {
+		subs, err := e.st.ListSubscriptions(e.ctx, id)
+		if err != nil || len(subs) != 1 || subs[0].LastNotified != "unreachable" {
+			t.Fatalf("%s: %+v, %v; want unreachable recorded", id, subs, err)
+		}
+	}
+}
+
+// cancelling beendet ctx, während die Sendung unterwegs ist (der Relay fährt
+// herunter), und meldet sie als zugestellt.
+type cancelling struct {
+	deliver.Fake
+	cancel context.CancelFunc
+}
+
+func (c *cancelling) Send(ctx context.Context, platform, token string, m deliver.Message) error {
+	c.cancel()
+	return c.Fake.Send(ctx, platform, token, m)
+}
+
+// Eine Mitteilung, die beim Herunterfahren noch rausging, wird vermerkt:
+// Sonst käme sie nach dem Neustart ein zweites Mal.
+func TestNoticeSentDuringShutdownIsRecorded(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	ctx, cancel := context.WithCancel(e.ctx)
+	e.n = New(Config{Store: e.st, Sender: &cancelling{cancel: cancel}, Now: e.clock.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	e.live("r1", "green")
+	e.clock.Add(21 * time.Minute)
+	e.n.Tick(ctx)
+	if s := e.sub("d1"); s.LastNotified != "unreachable" {
+		t.Fatalf("sub = %+v, want the notice recorded", s)
+	}
+}
+
+// Scheitert ein Vermerk und wird der Relay gleich danach blind, darf der
+// offene Vermerk eine spätere, neue Stille nicht verschlucken.
+func TestOpenMarkDoesNotSurviveBlindPeriod(t *testing.T) {
+	e := newEnv(t, unr("d1", "tok1"))
+	fm := &failingMarks{Store: e.st, fail: true}
+	blind := false
+	e.n = New(Config{Store: fm, Sender: e.fake, Now: e.clock.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Blind: func(time.Time) bool { return blind }})
+	e.live("r1", "green")
+	e.advance(21 * time.Minute) // verschickt, Vermerk scheitert
+	e.wantStatuses("unreachable")
+	blind, fm.fail = true, false
+	e.advance(15 * time.Second)
+	e.live("r1", "green") // meldet wieder, der Relay ist noch blind
+	e.advance(3 * time.Minute)
+	e.advance(22 * time.Minute) // erneut still, weiter blind
+	blind = false
+	e.advance(15 * time.Second)
+	if got := e.sent(); got[len(got)-1].status != "unreachable" || len(got) < 2 {
+		t.Fatalf("pushes = %+v, want a second unreachable for the new silence", got)
 	}
 }

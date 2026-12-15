@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -97,12 +98,33 @@ func (s SleepSchedule) location() (*time.Location, error) {
 			return nil, errors.New("pushproto: unknown time zone")
 		}
 	}
+	zonesMu.Lock()
+	loc, ok := zones[s.TZ]
+	zonesMu.Unlock()
+	if ok {
+		return loc, nil
+	}
 	loc, err := time.LoadLocation(s.TZ)
 	if err != nil {
 		return nil, errors.New("pushproto: unknown time zone")
 	}
+	zonesMu.Lock()
+	if len(zones) < maxZones {
+		zones[s.TZ] = loc
+	}
+	zonesMu.Unlock()
 	return loc, nil
 }
+
+// zones merkt sich geladene Zeitzonen: Der Relay rechnet je stillem Cluster
+// mehrmals pro Takt mit derselben. Nur gültige Namen kommen hinein; maxZones
+// begrenzt den Speicher trotzdem (darüber wird jedes Mal neu geladen).
+var (
+	zonesMu sync.Mutex
+	zones   = map[string]*time.Location{}
+)
+
+const maxZones = 1024
 
 // Validate prüft Zeitzone, Zahl der Fenster und jedes Fenster.
 func (s SleepSchedule) Validate() error {

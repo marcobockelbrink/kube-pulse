@@ -304,8 +304,10 @@ paths:
       summary: Read sleep schedule, last report and sign-off of a cluster
       description: |
         Signed with the cluster's subscribe key over an empty body. Returns
-        nothing but the sleep schedule and two timestamps. Not
-        replay-protected; at most 1200 reads per cluster per rolling hour.
+        nothing but the sleep schedule and two timestamps. Each signature
+        counts once (`409 replayed`, which does not use up the quota), so a
+        device asks at most once per second; at most 1200 reads per cluster
+        per rolling hour.
       security:
         - subscribeSignature: []
       responses:
@@ -321,6 +323,8 @@ paths:
           $ref: "#/components/responses/Problem"
         "404":
           $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/Problem"
         "429":

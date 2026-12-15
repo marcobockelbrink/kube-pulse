@@ -20,6 +20,7 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/pushapi"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/selfcheck"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
 
@@ -46,6 +47,22 @@ type Config struct {
 	// Leer schaltet Push ab (503 push_unavailable); fehlt nur eine
 	// Plattform, nimmt der Relay deren Anmeldungen mit 503 nicht an.
 	Senders deliver.Router
+	// PublicURL ist die öffentliche Adresse des Relays (https://…, ohne Pfad).
+	// Gesetzt prüft der Relay darüber, ob er von außen erreichbar ist, und
+	// hält sonst die Mitteilungen über stille Cluster zurück (selfcheck).
+	PublicURL string
+	// selfCheckInterval verkürzt in Tests den Abstand der Selbstprüfung.
+	selfCheckInterval time.Duration
+}
+
+// notifierConfig stellt den Notifier ein; mit Selbstprüfung fragt er sie, ob
+// der Relay blind ist.
+func notifierConfig(cfg Config, st *store.Store, now func() time.Time, self *selfcheck.Monitor) notify.Config {
+	c := notify.Config{Store: st, Sender: cfg.Senders, Now: now, Log: cfg.Log}
+	if self != nil {
+		c.Blind = self.Blind
+	}
+	return c
 }
 
 // New öffnet die Daten unter cfg.DataDir (muss existieren und beschreibbar
@@ -62,6 +79,12 @@ func New(cfg Config) (*http.Server, func(), error) {
 	imgDir := filepath.Join(cfg.DataDir, "images")
 	if err := os.Mkdir(imgDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, nil, fmt.Errorf("image dir: %w", err)
+	}
+	var self *selfcheck.Monitor
+	if cfg.PublicURL != "" {
+		if self, err = selfcheck.New(selfcheck.Config{URL: cfg.PublicURL, Log: cfg.Log, Interval: cfg.selfCheckInterval}); err != nil {
+			return nil, nil, err
+		}
 	}
 	st, err := store.Open(filepath.Join(cfg.DataDir, "relay.db"))
 	if err != nil {
@@ -84,7 +107,16 @@ func New(cfg Config) (*http.Server, func(), error) {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/feedback", fb)
 	if len(cfg.Senders) > 0 {
-		n := notify.New(notify.Config{Store: st, Sender: cfg.Senders, Now: now, Log: cfg.Log})
+		if self != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				self.Run(ctx)
+			}()
+		} else {
+			cfg.Log.Info("self-check disabled: no public URL configured")
+		}
+		n := notify.New(notifierConfig(cfg, st, now, self))
 		(&pushapi.Handler{
 			Store:       st,
 			Notifier:    n,
@@ -104,8 +136,12 @@ func New(cfg Config) (*http.Server, func(), error) {
 	} else {
 		cfg.Log.Info("push disabled: neither APNs nor FCM configured")
 		pushapi.Unavailable(mux)
+		self = nil // ohne Push gibt es nichts zurückzuhalten
 	}
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if self != nil {
+			self.Answer(w.Header(), r)
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})

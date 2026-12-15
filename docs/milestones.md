@@ -46,6 +46,7 @@ Aktueller Stand: [README](../README.md).
   `reachable`); a sleep schedule per cluster, stored at the relay and shared by all devices,
   keeps planned downtime quiet (design:
   [specs/2026-12-15-sleep-and-silence-design.md](superpowers/specs/2026-12-15-sleep-and-silence-design.md)).
-  No new agent permissions.
+  No new agent permissions. With `RELAY_PUBLIC_URL` set the relay checks its own public
+  address and holds these notifications while it cannot reach itself.
 - M9+: Helm chart / Deployment-Manifest, informer cache, iOS app (see [App](app-ios.md)).
 
