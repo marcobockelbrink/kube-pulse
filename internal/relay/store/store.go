@@ -57,7 +57,9 @@ CREATE TABLE IF NOT EXISTS cluster (
   report_key BLOB NOT NULL,
   subscribe_key BLOB NOT NULL,
   created_at INTEGER NOT NULL,
-  last_report_at INTEGER NOT NULL
+  last_report_at INTEGER NOT NULL,
+  sleep TEXT NOT NULL DEFAULT '',
+  signed_off_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS cluster_last_report ON cluster(last_report_at);
 CREATE TABLE IF NOT EXISTS subscription (
@@ -72,13 +74,15 @@ CREATE TABLE IF NOT EXISTS subscription (
   last_notified TEXT NOT NULL DEFAULT '',
   last_pushed TEXT NOT NULL DEFAULT '',
   last_push_at INTEGER NOT NULL DEFAULT 0,
+  unreachable INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (cluster_id, device_id)
 );
 CREATE INDEX IF NOT EXISTS subscription_token ON subscription(token);
 `
 
-// schemaVersion: 3 = subscription.last_pushed.
-const schemaVersion = 3
+// schemaVersion: 3 = subscription.last_pushed; 4 = cluster.sleep,
+// cluster.signed_off_at, subscription.unreachable.
+const schemaVersion = 4
 
 // Open öffnet (oder legt an) die Datenbank unter path. Die Datei ist nur
 // für den Eigentümer lesbar (0600).
@@ -132,6 +136,22 @@ func migrate(db *sql.DB) error {
 		}
 		if err := tx.Commit(); err != nil {
 			return err
+		}
+	}
+	// Stand 4: feste Spalten mit Vorgabe, vorhandene Zeilen bleiben unverändert.
+	for _, c := range []struct{ table, column, ddl string }{
+		{"cluster", "sleep", `ALTER TABLE cluster ADD COLUMN sleep TEXT NOT NULL DEFAULT ''`},
+		{"cluster", "signed_off_at", `ALTER TABLE cluster ADD COLUMN signed_off_at INTEGER NOT NULL DEFAULT 0`},
+		{"subscription", "unreachable", `ALTER TABLE subscription ADD COLUMN unreachable INTEGER NOT NULL DEFAULT 0`},
+	} {
+		has, err := hasColumn(db, c.table, c.column)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := db.Exec(c.ddl); err != nil {
+				return err
+			}
 		}
 	}
 	_, err = db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
@@ -327,22 +347,28 @@ func (s *Store) images(ctx context.Context, q querier, id int64) ([]string, erro
 	return out, rows.Err()
 }
 
-// Cluster ist ein Cluster, der Statusmeldungen schickt.
+// Cluster ist ein Cluster, der Statusmeldungen schickt. Sleep ist die
+// Schlafzeit als JSON ("" = keine); SignedOff ist die Nullzeit, solange sich
+// der Agent seit der letzten Meldung nicht abgemeldet hat.
 type Cluster struct {
 	ID           string
 	ReportKey    []byte
 	SubscribeKey []byte
 	LastReport   time.Time
+	Sleep        string
+	SignedOff    time.Time
 }
 
 // Subscription ist die Anmeldung eines Geräts für einen Cluster.
-// LastNotified ist "", "green", "yellow" oder "red" (gepusht oder still
-// vermerkt); LastPushed ist der zuletzt tatsächlich gepushte Status ("" nach
+// LastNotified ist "", "green", "yellow", "red", "unreachable" oder
+// "not_awake" (gepusht oder still vermerkt); Unreachable ist der Schalter für
+// die Mitteilungen über einen Cluster, der sich nicht meldet; LastPushed ist der zuletzt tatsächlich gepushte Status ("" nach
 // einem still vermerkten Grün); LastPushAt ist die Nullzeit, solange nie
 // gepusht wurde.
 type Subscription struct {
 	ClusterID, DeviceID, Platform, Token string
 	Red, Yellow, Green, Details          bool
+	Unreachable                          bool
 	LastNotified                         string
 	LastPushed                           string
 	LastPushAt                           time.Time
@@ -364,19 +390,82 @@ func fromNanos(ns int64) time.Time {
 
 // GetCluster liefert den Cluster oder ErrNotFound.
 func (s *Store) GetCluster(ctx context.Context, id string) (Cluster, error) {
-	var c Cluster
-	var ns int64
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, report_key, subscribe_key, last_report_at FROM cluster WHERE id = ?`, id).
-		Scan(&c.ID, &c.ReportKey, &c.SubscribeKey, &ns)
+	c, err := scanCluster(s.db.QueryRowContext(ctx, `SELECT `+clusterColumns+` FROM cluster WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Cluster{}, ErrNotFound
 	}
-	if err != nil {
+	return c, err
+}
+
+const clusterColumns = `id, report_key, subscribe_key, last_report_at, sleep, signed_off_at`
+
+func scanCluster(r scanner) (Cluster, error) {
+	var c Cluster
+	var last, off int64
+	if err := r.Scan(&c.ID, &c.ReportKey, &c.SubscribeKey, &last, &c.Sleep, &off); err != nil {
 		return Cluster{}, err
 	}
-	c.LastReport = fromNanos(ns)
+	c.LastReport, c.SignedOff = fromNanos(last), fromNanos(off)
 	return c, nil
+}
+
+// listClusters: where ist eine feste Konstante dieses Pakets, nie Nutzereingabe.
+func (s *Store) listClusters(ctx context.Context, where string, args ...any) ([]Cluster, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+clusterColumns+` FROM cluster WHERE `+where+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Cluster
+	for rows.Next() {
+		c, err := scanCluster(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// SetSleep speichert die Schlafzeit als JSON ("" löscht sie); ErrNotFound bei
+// unbekanntem Cluster.
+func (s *Store) SetSleep(ctx context.Context, id, sleepJSON string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE cluster SET sleep = ? WHERE id = ?`, sleepJSON, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetSignedOff merkt, wann sich der Agent abgemeldet hat. Die nächste Meldung
+// (TouchCluster) hebt das auf.
+func (s *Store) SetSignedOff(ctx context.Context, id string, t time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE cluster SET signed_off_at = ? WHERE id = ?`, nanos(t), id)
+	return err
+}
+
+// SilentClusters liefert die Cluster ohne Meldung seit before, bei denen
+// mindestens ein Gerät mit dem Schalter noch keine Mitteilung darüber hat.
+func (s *Store) SilentClusters(ctx context.Context, before time.Time) ([]Cluster, error) {
+	return s.listClusters(ctx, `last_report_at < ? AND EXISTS (
+		SELECT 1 FROM subscription WHERE cluster_id = cluster.id AND unreachable = 1
+		  AND last_notified NOT IN ('unreachable', 'not_awake'))`, nanos(before))
+}
+
+// ClustersReportedBetween liefert die Cluster, deren letzte Meldung zwischen
+// from und to liegt (beide Grenzen eingeschlossen).
+func (s *Store) ClustersReportedBetween(ctx context.Context, from, to time.Time) ([]Cluster, error) {
+	return s.listClusters(ctx, `last_report_at >= ? AND last_report_at <= ?`, nanos(from), nanos(to))
+}
+
+// CountReporting liefert die Zahl der Cluster mit einer Meldung seit since.
+func (s *Store) CountReporting(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM cluster WHERE last_report_at >= ?`, nanos(since)).Scan(&n)
+	return n, err
 }
 
 // CreateCluster legt c an, sofern es weniger als max Cluster gibt (sonst
@@ -409,9 +498,10 @@ func (s *Store) CreateCluster(ctx context.Context, c Cluster, max int) error {
 	return tx.Commit()
 }
 
-// TouchCluster setzt den Zeitpunkt der letzten Meldung.
+// TouchCluster setzt den Zeitpunkt der letzten Meldung und hebt eine
+// Abmeldung auf.
 func (s *Store) TouchCluster(ctx context.Context, id string, t time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE cluster SET last_report_at = ? WHERE id = ?`, nanos(t), id)
+	_, err := s.db.ExecContext(ctx, `UPDATE cluster SET last_report_at = ?, signed_off_at = 0 WHERE id = ?`, nanos(t), id)
 	return err
 }
 
@@ -446,9 +536,9 @@ func (s *Store) PutSubscription(ctx context.Context, sub Subscription, maxPerClu
 	}
 	if exists {
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE subscription SET platform = ?, token = ?, red = ?, yellow = ?, green = ?, details = ?
+			`UPDATE subscription SET platform = ?, token = ?, red = ?, yellow = ?, green = ?, details = ?, unreachable = ?
 			 WHERE cluster_id = ? AND device_id = ?`,
-			sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details, sub.ClusterID, sub.DeviceID); err != nil {
+			sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details, sub.Unreachable, sub.ClusterID, sub.DeviceID); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -461,9 +551,9 @@ func (s *Store) PutSubscription(ctx context.Context, sub Subscription, maxPerClu
 		return ErrFull
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO subscription (cluster_id, device_id, platform, token, red, yellow, green, details, last_notified, last_push_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`,
-		sub.ClusterID, sub.DeviceID, sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details); err != nil {
+		`INSERT INTO subscription (cluster_id, device_id, platform, token, red, yellow, green, details, unreachable, last_notified, last_push_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0)`,
+		sub.ClusterID, sub.DeviceID, sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details, sub.Unreachable); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -478,7 +568,7 @@ func (s *Store) DeleteSubscription(ctx context.Context, clusterID, deviceID stri
 // ListSubscriptions liefert alle Anmeldungen eines Clusters.
 func (s *Store) ListSubscriptions(ctx context.Context, clusterID string) ([]Subscription, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cluster_id, device_id, platform, token, red, yellow, green, details, last_notified, last_pushed, last_push_at
+		`SELECT cluster_id, device_id, platform, token, red, yellow, green, details, unreachable, last_notified, last_pushed, last_push_at
 		 FROM subscription WHERE cluster_id = ? ORDER BY device_id`, clusterID)
 	if err != nil {
 		return nil, err
@@ -489,7 +579,7 @@ func (s *Store) ListSubscriptions(ctx context.Context, clusterID string) ([]Subs
 		var sub Subscription
 		var ns int64
 		if err := rows.Scan(&sub.ClusterID, &sub.DeviceID, &sub.Platform, &sub.Token, &sub.Red, &sub.Yellow,
-			&sub.Green, &sub.Details, &sub.LastNotified, &sub.LastPushed, &ns); err != nil {
+			&sub.Green, &sub.Details, &sub.Unreachable, &sub.LastNotified, &sub.LastPushed, &ns); err != nil {
 			return nil, err
 		}
 		sub.LastPushAt = fromNanos(ns)

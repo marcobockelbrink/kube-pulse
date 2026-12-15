@@ -439,3 +439,213 @@ func TestLastPushedOnlyFromMarkNotified(t *testing.T) {
 		t.Fatalf("silent green: %+v", got)
 	}
 }
+
+// Eine Datenbank im Stand 3 bekommt beim Öffnen die Spalten für Schlafzeit,
+// Abmeldung und den Schalter; vorhandene Einträge bleiben, der Schalter ist aus.
+func TestMigrateV3AddsSleepColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+CREATE TABLE cluster (id TEXT PRIMARY KEY, report_key BLOB NOT NULL, subscribe_key BLOB NOT NULL,
+  created_at INTEGER NOT NULL, last_report_at INTEGER NOT NULL);
+CREATE TABLE subscription (cluster_id TEXT NOT NULL REFERENCES cluster(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL, platform TEXT NOT NULL, token TEXT NOT NULL,
+  red INTEGER NOT NULL DEFAULT 0, yellow INTEGER NOT NULL DEFAULT 0, green INTEGER NOT NULL DEFAULT 0,
+  details INTEGER NOT NULL DEFAULT 0, last_notified TEXT NOT NULL DEFAULT '',
+  last_pushed TEXT NOT NULL DEFAULT '', last_push_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (cluster_id, device_id));
+INSERT INTO cluster VALUES ('a', x'00', x'00', 1, 7);
+INSERT INTO subscription (cluster_id, device_id, platform, token, red, last_notified, last_pushed, last_push_at)
+  VALUES ('a', 'd1', 'ios', 't1', 1, 'red', 'red', 5);
+PRAGMA user_version = 3;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	for i := 0; i < 2; i++ { // zweites Öffnen: Migration läuft nicht erneut
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		ctx := context.Background()
+		subs, err := s.ListSubscriptions(ctx, "a")
+		if err != nil || len(subs) != 1 {
+			t.Fatalf("subs = %+v, %v", subs, err)
+		}
+		if subs[0].Unreachable || !subs[0].Red || subs[0].LastPushed != "red" {
+			t.Fatalf("open %d: sub = %+v; want switch off, rest unchanged", i, subs[0])
+		}
+		c, err := s.GetCluster(ctx, "a")
+		if err != nil || c.Sleep != "" || !c.SignedOff.IsZero() || c.LastReport.UnixNano() != 7 {
+			t.Fatalf("open %d: cluster = %+v, %v", i, c, err)
+		}
+		var v int
+		if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 4 {
+			t.Fatalf("user_version = %d, %v; want 4", v, err)
+		}
+		_ = s.Close()
+	}
+}
+
+func TestSetSleepRoundTrip(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	t0 := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", t0), 10); err != nil {
+		t.Fatal(err)
+	}
+	const sleep = `{"tz":"Europe/Berlin","windows":[]}`
+	if err := s.SetSleep(ctx, "a", sleep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.GetCluster(ctx, "a")
+	if err != nil || c.Sleep != sleep {
+		t.Fatalf("cluster = %+v, %v", c, err)
+	}
+	if err := s.SetSleep(ctx, "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.GetCluster(ctx, "a"); c.Sleep != "" {
+		t.Fatalf("sleep = %q after removal", c.Sleep)
+	}
+}
+
+func TestSetSleepUnknownCluster(t *testing.T) {
+	s := openTemp(t)
+	if err := s.SetSleep(context.Background(), "nope", "{}"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// Jede Statusmeldung hebt die Abmeldung auf.
+func TestTouchClearsSignedOff(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	t0 := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", t0), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSignedOff(ctx, "a", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := s.GetCluster(ctx, "a")
+	if !c.SignedOff.Equal(t0.Add(time.Minute)) || !c.LastReport.Equal(t0) {
+		t.Fatalf("after sign-off: %+v", c)
+	}
+	if err := s.TouchCluster(ctx, "a", t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.GetCluster(ctx, "a"); !c.SignedOff.IsZero() || !c.LastReport.Equal(t0.Add(2*time.Minute)) {
+		t.Fatalf("after report: %+v", c)
+	}
+}
+
+// Still sind nur Cluster ohne Meldung seit dem Stichzeitpunkt, bei denen noch
+// ein Gerät mit dem Schalter auf die Mitteilung wartet.
+func TestSilentClustersFilters(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-30 * time.Minute)
+	for id, last := range map[string]time.Time{"reporting": now, "silent": old, "noswitch": old, "notified": old, "nodevice": old} {
+		if err := s.CreateCluster(ctx, newCluster(id, last), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(cluster string, unreachable bool) {
+		t.Helper()
+		sub := newSub(cluster, "d1", "tok-"+cluster)
+		sub.Unreachable = unreachable
+		if err := s.PutSubscription(ctx, sub, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("reporting", true)
+	put("silent", true)
+	put("noswitch", false)
+	put("notified", true)
+	if err := s.MarkNotified(ctx, "notified", "d1", "unreachable", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSleep(ctx, "silent", `{"tz":"UTC"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSignedOff(ctx, "silent", old.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SilentClusters(ctx, now.Add(-20*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "silent" {
+		t.Fatalf("silent = %+v, want only \"silent\"", got)
+	}
+	if c := got[0]; !c.LastReport.Equal(old) || !c.SignedOff.Equal(old.Add(time.Minute)) || c.Sleep != `{"tz":"UTC"}` {
+		t.Fatalf("cluster = %+v", c)
+	}
+	// Auch „nicht aufgewacht“ zählt als gemeldet.
+	if err := s.MarkNotified(ctx, "silent", "d1", "not_awake", now); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.SilentClusters(ctx, now.Add(-20*time.Minute)); len(got) != 0 {
+		t.Fatalf("after not_awake: %+v", got)
+	}
+}
+
+func TestCountReporting(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	for id, last := range map[string]time.Time{"a": now, "b": now.Add(-19 * time.Minute), "c": now.Add(-21 * time.Minute)} {
+		if err := s.CreateCluster(ctx, newCluster(id, last), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.CountReporting(ctx, now.Add(-20*time.Minute)); err != nil || n != 2 {
+		t.Fatalf("reporting = %d, %v; want 2", n, err)
+	}
+}
+
+func TestClustersReportedBetween(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	for id, last := range map[string]time.Time{"a": now, "b": now.Add(-25 * time.Minute), "c": now.Add(-30 * time.Minute), "d": now.Add(-50 * time.Minute)} {
+		if err := s.CreateCluster(ctx, newCluster(id, last), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ClustersReportedBetween(ctx, now.Add(-45*time.Minute), now.Add(-25*time.Minute))
+	if err != nil || len(got) != 2 || got[0].ID != "b" || got[1].ID != "c" {
+		t.Fatalf("between = %+v, %v; want b and c (both ends included)", got, err)
+	}
+}
+
+// Die erneute Anmeldung setzt den Schalter, lässt aber den gemeldeten Stand stehen.
+func TestPutSubscriptionKeepsUnreachable(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if err := s.CreateCluster(ctx, newCluster("a", now), 10); err != nil {
+		t.Fatal(err)
+	}
+	sub := newSub("a", "d1", "t1")
+	sub.Unreachable = true
+	if err := s.PutSubscription(ctx, sub, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkNotified(ctx, "a", "d1", "unreachable", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSubscription(ctx, sub, 10); err != nil {
+		t.Fatal(err)
+	}
+	subs, _ := s.ListSubscriptions(ctx, "a")
+	if len(subs) != 1 || !subs[0].Unreachable || subs[0].LastNotified != "unreachable" {
+		t.Fatalf("subs = %+v", subs)
+	}
+	sub.Unreachable = false
+	if err := s.PutSubscription(ctx, sub, 10); err != nil {
+		t.Fatal(err)
+	}
+	if subs, _ := s.ListSubscriptions(ctx, "a"); subs[0].Unreachable {
+		t.Fatal("switch stays on after it was turned off")
+	}
+}
