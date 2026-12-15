@@ -1,0 +1,199 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
+)
+
+// massMin: Ab so vielen zugleich verstummten Clustern greift der Massenschutz.
+const massMin = 3
+
+// SignOff entfernt eine Replika, deren Agent sich abgemeldet hat. last meldet,
+// dass danach keine lebende Replika des Clusters mehr bekannt ist (auch bei
+// unbekanntem Cluster): Erst dann gilt der Cluster als abgemeldet.
+func (n *Notifier) SignOff(clusterID, replicaID string) (last bool) {
+	now := n.cfg.Now()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := n.clusters[clusterID]
+	if c == nil {
+		return true
+	}
+	delete(c.replicas, replicaID)
+	if !n.refresh(clusterID, c, now) {
+		return true
+	}
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+	return false
+}
+
+// alive: Der Notifier kennt eine Replika mit einer Meldung im Replika-Fenster.
+func (n *Notifier) alive(clusterID string, now time.Time) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := n.clusters[clusterID]
+	return c != nil && n.refresh(clusterID, c, now)
+}
+
+// schedule liest die gespeicherte Schlafzeit; eine leere oder unlesbare gilt
+// als keine (lieber eine Mitteilung zu viel als ein verschwiegener Ausfall).
+func schedule(c store.Cluster) (pushproto.SleepSchedule, bool) {
+	var s pushproto.SleepSchedule
+	if c.Sleep == "" || json.Unmarshal([]byte(c.Sleep), &s) != nil || s.Validate() != nil {
+		return pushproto.SleepSchedule{}, false
+	}
+	return s, true
+}
+
+// silenceReason entscheidet für einen stillen Cluster, welche Mitteilung
+// ansteht und ob sie fällig ist. reason ist leer, solange der Cluster laut
+// Schlafzeit schläft. Liegt eine Weckzeit zwischen dem letzten Lebenszeichen
+// und jetzt, heißt es „nicht aufgewacht“ (fällig ein Fenster nach der
+// Weckzeit), sonst „nicht erreichbar“ (ein Fenster nach dem Lebenszeichen).
+func silenceReason(c store.Cluster, now time.Time, window time.Duration) (reason string, due bool) {
+	lastSeen := c.LastReport
+	if c.SignedOff.After(lastSeen) {
+		lastSeen = c.SignedOff
+	}
+	if s, ok := schedule(c); ok {
+		if asleep, _ := s.Asleep(now); asleep {
+			return "", false
+		}
+		if wake, ok := s.PrevWake(now); ok && wake.After(lastSeen) {
+			return pushproto.PushNotAwake, !now.Before(wake.Add(window))
+		}
+	}
+	return pushproto.PushUnreachable, !now.Before(lastSeen.Add(window))
+}
+
+type notice struct {
+	c      store.Cluster
+	reason string
+}
+
+// silence verschickt die Mitteilungen über Cluster, die sich nicht melden.
+// Sie arbeitet aus dem Store (letzte Meldung, Abmeldung, Schlafzeit).
+func (n *Notifier) silence(ctx context.Context) {
+	n.evalMu.Lock()
+	defer n.evalMu.Unlock()
+	now := n.cfg.Now()
+	if now.Before(n.quietUntil) {
+		return
+	}
+	window := n.cfg.ReplicaWindow
+	silentClusters, err := n.cfg.Store.SilentClusters(ctx, now.Add(-window))
+	if err != nil {
+		n.cfg.Log.Warn("notify: list silent clusters failed", "err", err)
+		return
+	}
+	var due []notice
+	for _, c := range silentClusters {
+		if n.alive(c.ID, now) {
+			continue // Meldung gerade unterwegs: der Speicher weiß es schon
+		}
+		if reason, ok := silenceReason(c, now, window); ok {
+			due = append(due, notice{c, reason})
+		}
+	}
+	from, held, err := n.massSilence(ctx, due, now)
+	if err != nil {
+		n.cfg.Log.Warn("notify: mass silence check failed", "err", err)
+		return
+	}
+	if held {
+		n.held = true
+		if n.massLog.IsZero() || now.Sub(n.massLog) >= configLogEvery {
+			n.massLog = now
+			n.cfg.Log.Error("notify: many clusters went silent together, unreachable notices are held")
+		}
+	} else if n.held {
+		// Es kommen wieder Meldungen an: Schonfrist wie nach einem Neustart,
+		// damit die übrigen Agenten sich erst zurückmelden können.
+		n.held = false
+		n.quietUntil = now.Add(window)
+		return
+	}
+	for _, d := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		if held && (d.reason == pushproto.PushNotAwake || inGroup(d.c, from)) {
+			continue
+		}
+		n.notify(ctx, d, now)
+	}
+}
+
+// inGroup: nicht abgemeldet und seit from verstummt.
+func inGroup(c store.Cluster, from time.Time) bool {
+	return c.SignedOff.IsZero() && !c.LastReport.Before(from)
+}
+
+// massSilence prüft, ob der Relay eher selbst abgeschnitten ist: Verstummen
+// innerhalb eines Fensters mindestens massMin Cluster und mehr, als noch
+// melden, werden ihre Mitteilungen gehalten. Abgemeldete und schlafende
+// Cluster zählen nicht mit, ihre Stille ist erklärt. from ist der Beginn des
+// Fensters.
+func (n *Notifier) massSilence(ctx context.Context, due []notice, now time.Time) (from time.Time, held bool, err error) {
+	window := n.cfg.ReplicaWindow
+	var newest time.Time
+	for _, d := range due {
+		if d.reason == pushproto.PushUnreachable && d.c.SignedOff.IsZero() && d.c.LastReport.After(newest) {
+			newest = d.c.LastReport
+		}
+	}
+	if newest.IsZero() {
+		return time.Time{}, false, nil
+	}
+	from = newest.Add(-window)
+	peers, err := n.cfg.Store.ClustersReportedBetween(ctx, from, newest)
+	if err != nil {
+		return from, false, err
+	}
+	size := 0
+	for _, c := range peers {
+		if !c.SignedOff.IsZero() {
+			continue
+		}
+		if reason, _ := silenceReason(c, now, window); reason == pushproto.PushUnreachable {
+			size++
+		}
+	}
+	if size < massMin {
+		return from, false, nil
+	}
+	reporting, err := n.cfg.Store.CountReporting(ctx, now.Add(-window))
+	if err != nil {
+		return from, false, err
+	}
+	return from, size > reporting, nil
+}
+
+// notify schickt die Mitteilung an jedes Gerät mit dem Schalter, das noch
+// keine bekommen hat. Sperrzeit und Fehler wie bei den Status-Mitteilungen;
+// was offen bleibt, holt der nächste Tick nach.
+func (n *Notifier) notify(ctx context.Context, d notice, now time.Time) {
+	log := n.cfg.Log.With("cluster", short(d.c.ID))
+	subs, err := n.cfg.Store.ListSubscriptions(ctx, d.c.ID)
+	if err != nil {
+		log.Warn("notify: list subscriptions failed", "err", err)
+		return
+	}
+	for _, sub := range subs {
+		if !sub.Unreachable || silent(sub.LastNotified) {
+			continue
+		}
+		if n.alive(d.c.ID, now) {
+			return
+		}
+		n.push(ctx, log, sub, deliver.Message{ClusterID: d.c.ID, Status: d.reason}, d.reason, now)
+	}
+}
