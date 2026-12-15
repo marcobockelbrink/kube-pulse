@@ -28,7 +28,7 @@ Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
 |---|---|---|
 | **Agent** (Go) | läuft im Cluster, liest Pods und Nodes, bedient die gRPC-API (`:9090`) und die Geräte-Anmeldung (`:9443`) | `cmd/agent/`, `internal/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link`, `invite`, `device` | `cmd/kubepulse/` |
-| **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Face-ID-Sperre | `apps/ios/` |
+| **iOS-App „Kube Puls“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Push je Cluster, Face-ID-Sperre; im [App Store](https://apps.apple.com/app/kube-puls/id6844105474) | `apps/ios/` |
 | **Android-App „Kube Puls“** (Kotlin/Compose) | Ampel für mehrere Cluster, Push je Cluster, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
 | **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
@@ -154,8 +154,10 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 ### Status
 
 Meilensteine M0 bis M8 sind umgesetzt: Agent, Puls, Protobuf-API, i18n, HA ohne Leader,
-gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v0.8.0. Die iOS-App läuft und wird
-für den App Store vorbereitet; bis dahin Installation per Xcode. Mehr zur App auf der
+gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v0.8.0. Seit v0.8.0 melden die Apps
+auch Cluster, die sich 20 Minuten nicht melden, und kennen Schlafzeiten je Cluster
+([docs/relay.md](docs/relay.md)). Die iOS-App gibt es im [App Store](https://apps.apple.com/app/kube-puls/id6844105474), neue Stände
+vorab per TestFlight; die Android-App läuft im geschlossenen Test bei Google Play. Mehr zur App auf der
 Webseite [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net).
 Liste aller Meilensteine: [docs/milestones.md](docs/milestones.md).
 
@@ -311,8 +313,10 @@ Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-gr
 ### Status
 
 Milestones M0 to M8 are implemented: agent, pulse, Protobuf API, i18n, HA without a leader,
-gRPC security and device enrollment. Current version: v0.8.0. The iOS app works and is being
-prepared for the App Store; until then it is installed via Xcode. More about the app on the
+gRPC security and device enrollment. Current version: v0.8.0. Since v0.8.0 the apps also
+report clusters that have been silent for 20 minutes and know sleep times per cluster
+([docs/relay.md](docs/relay.md)). The iOS app is on the [App Store](https://apps.apple.com/app/kube-puls/id6844105474), new builds come
+first via TestFlight; the Android app is in a closed test on Google Play. More about the app on the
 website [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/).
 Full milestone list: [docs/milestones.md](docs/milestones.md).
 
