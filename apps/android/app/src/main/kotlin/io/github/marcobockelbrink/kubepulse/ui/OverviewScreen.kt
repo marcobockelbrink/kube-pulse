@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -36,9 +37,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.marcobockelbrink.kubepulse.BuildConfig
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.AgentUpdate
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
@@ -178,6 +182,15 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, onClick: ()
     ) {
         Dot(lightStyle(s).dot)
         Text(r.name, fontWeight = FontWeight.SemiBold, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        val agentVersion = (r.state as? ClusterState.Live)?.pulse?.agentVersion
+        if (AgentUpdate.needsUpdate(agentVersion, BuildConfig.VERSION_NAME)) {
+            Icon(
+                Icons.Filled.Info,
+                contentDescription = stringResource(R.string.overview_agent_update),
+                tint = Color(0xFFD97706),
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Text(detail, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary.copy(alpha = 0.6f))
     }
