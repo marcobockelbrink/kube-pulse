@@ -204,10 +204,11 @@ attempted). Backups accumulate under `sites/`; clean up old ones by hand
 
 ## QR-Codes
 
-`public/assets/qr/*.svg` zeigen die Links zu TestFlight und zum Android-Test. Ändert sich ein Link, neu erzeugen
+`public/assets/qr/*.svg` zeigen die Links zum App Store, zu TestFlight und zum Android-Test. Ändert sich ein Link, neu erzeugen
 (Stil als Attribut, damit die CSP `style-src 'self'` nicht stört):
 
 ```sh
+qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/appstore.svg "https://apps.apple.com/app/kube-puls/id6844105474"
 qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/testflight.svg "https://testflight.apple.com/join/3pMTPp48"
 qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/android-test.svg "https://play.google.com/apps/testing/io.github.marcobockelbrink.kubepulse"
 sed -i '' 's/style="stroke:#000000"/stroke="#000000"/' public/assets/qr/*.svg
