@@ -1,6 +1,6 @@
 # kube-pulse · Kube Pulse
 
-[Deutsch](#deutsch) · [English](#english) · Webseite / website: https://kube-puls.bockelbrink.net
+[Deutsch](#deutsch) · [English](#english) · Webseite / website: https://kube-pulse.app
 
 ## Deutsch
 
@@ -18,9 +18,9 @@ die Farbe. Die iOS-App **Kube Pulse** und die CLI `kubepulse` zeigen sie an.
 
 <img src="site/public/assets/screens/overview-de.png" alt="Kube Pulse: Übersicht mit mehreren Clustern" width="280">
 
-Webseite: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net) ·
-[Datenschutz](https://kube-puls.bockelbrink.net/datenschutz/) ·
-[Support](https://kube-puls.bockelbrink.net/support/)
+Webseite: [kube-pulse.app](https://kube-pulse.app) ·
+[Datenschutz](https://kube-pulse.app/datenschutz/) ·
+[Support](https://kube-pulse.app/support/)
 
 ### Bestandteile
 
@@ -158,7 +158,7 @@ gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v0.8.0. Seit v0.8.0 me
 auch Cluster, die sich 20 Minuten nicht melden, und kennen Schlafzeiten je Cluster
 ([docs/relay.md](docs/relay.md)). Die iOS-App gibt es im [App Store](https://apps.apple.com/app/kube-puls/id6844105474), neue Stände
 vorab per TestFlight; die Android-App läuft im geschlossenen Test bei Google Play. Mehr zur App auf der
-Webseite [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net).
+Webseite [kube-pulse.app](https://kube-pulse.app).
 Liste aller Meilensteine: [docs/milestones.md](docs/milestones.md).
 
 ## English
@@ -176,9 +176,9 @@ nodes) and computes the colour. The iOS app **Kube Pulse** and the CLI `kubepuls
 
 <img src="site/public/assets/screens/overview-en.png" alt="Kube Pulse: overview with several clusters" width="280">
 
-Website: [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/) ·
-[Privacy](https://kube-puls.bockelbrink.net/en/privacy/) ·
-[Support](https://kube-puls.bockelbrink.net/en/support/)
+Website: [kube-pulse.app](https://kube-pulse.app/en/) ·
+[Privacy](https://kube-pulse.app/en/privacy/) ·
+[Support](https://kube-pulse.app/en/support/)
 
 ### Components
 
@@ -317,7 +317,7 @@ gRPC security and device enrollment. Current version: v0.8.0. Since v0.8.0 the a
 report clusters that have been silent for 20 minutes and know sleep times per cluster
 ([docs/relay.md](docs/relay.md)). The iOS app is on the [App Store](https://apps.apple.com/app/kube-puls/id6844105474), new builds come
 first via TestFlight; the Android app is in a closed test on Google Play. More about the app on the
-website [kube-puls.bockelbrink.net](https://kube-puls.bockelbrink.net/en/).
+website [kube-pulse.app](https://kube-pulse.app/en/).
 Full milestone list: [docs/milestones.md](docs/milestones.md).
 
 ## Entwicklung / Development

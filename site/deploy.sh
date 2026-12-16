@@ -79,7 +79,7 @@ set -euo pipefail
 SITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$SITE_DIR/public/"
 BLOCK="$SITE_DIR/caddy/kube-puls.caddy"
-SITE_HOST="kube-puls.bockelbrink.net"
+SITE_HOST="kube-pulse.app"
 IMPORT_LINE='import sites/*.caddy'
 CADDY_CONFIG="/etc/caddy/Caddyfile" # path inside the Caddy container
 SMOKE_PATHS=(/ /en/ /datenschutz/ /en/privacy/ /support/ /en/support/)
