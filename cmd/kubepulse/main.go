@@ -25,7 +25,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -220,18 +222,45 @@ func oidcHTTPClient(caFile string) (*http.Client, error) {
 	return &http.Client{Transport: tr, Timeout: 30 * time.Second}, nil
 }
 
+// checkBrowserURL allows only https URLs, plus http for loopback (local dev
+// IdP). Anything else (file:, custom schemes, malformed) is refused before the
+// URL reaches the OS browser opener.
+func checkBrowserURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid URL %q", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := u.Hostname()
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+		if host == "localhost" {
+			return nil
+		}
+	}
+	return fmt.Errorf("refusing to open non-https URL %q (only https, or http on loopback, allowed)", raw)
+}
+
 // openBrowser opens url in the system browser (no shell involved) and also
 // prints it, in case no browser is available.
-func openBrowser(url string) error {
-	fmt.Println("Anmeldung im Browser:", url)
+func openBrowser(raw string) error {
+	if err := checkBrowserURL(raw); err != nil {
+		fmt.Println("Anmeldung im Browser (URL manuell öffnen):", raw)
+		return err
+	}
+	fmt.Println("Anmeldung im Browser:", raw)
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", url)
+		cmd = exec.Command("open", raw)
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", raw)
 	default:
-		cmd = exec.Command("xdg-open", url)
+		cmd = exec.Command("xdg-open", raw)
 	}
 	if err := cmd.Start(); err != nil {
 		fmt.Println("(Browser konnte nicht geöffnet werden – URL bitte manuell öffnen)")

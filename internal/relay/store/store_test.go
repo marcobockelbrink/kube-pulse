@@ -123,6 +123,27 @@ func TestQueriesAreParameterized(t *testing.T) {
 	}
 }
 
+func TestHasColumnRejectsBadIdentifier(t *testing.T) {
+	s := openTemp(t)
+	db := s.db
+	// Normale Konstanten funktionieren weiter.
+	if _, err := hasColumn(db, "subscription", "last_pushed"); err != nil {
+		t.Fatalf("valid identifier rejected: %v", err)
+	}
+	// Alles andere (Injection-Versuche, Leerzeichen, Quotes) wird abgelehnt,
+	// bevor SQL gebaut wird.
+	for _, bad := range []struct{ table, column string }{
+		{"subscription'); DROP TABLE feedback;--", "last_pushed"},
+		{"subscription", "x' OR '1'='1"},
+		{"sub scription", "last_pushed"},
+		{"", "x"},
+	} {
+		if _, err := hasColumn(db, bad.table, bad.column); err == nil {
+			t.Errorf("identifier %q.%q should be rejected", bad.table, bad.column)
+		}
+	}
+}
+
 func newCluster(id string, last time.Time) Cluster {
 	return Cluster{ID: id, ReportKey: []byte("report-" + id), SubscribeKey: []byte("subscribe-" + id), LastReport: last}
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 
 	_ "modernc.org/sqlite" // SQLite-Treiber "sqlite"
@@ -158,8 +159,17 @@ func migrate(db *sql.DB) error {
 	return err
 }
 
+// identRE erlaubt nur SQL-Identifier (Buchstaben, Ziffern, Unterstrich,
+// beginnend mit Buchstabe/Unterstrich): table und column landen als Literal
+// im SQL-String, ein durchgereichter Wert wäre SQL-Injection.
+var identRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func hasColumn(db *sql.DB, table, column string) (bool, error) {
-	// table ist eine feste Konstante dieses Pakets, nie Nutzereingabe.
+	// table und column sind feste Konstanten dieses Pakets, nie Nutzereingabe;
+	// die Prüfung macht das robust gegen zukünftige Refactors.
+	if !identRE.MatchString(table) || !identRE.MatchString(column) {
+		return false, fmt.Errorf("store: invalid identifier %q.%q", table, column)
+	}
 	rows, err := db.Query(`SELECT name FROM pragma_table_info('` + table + `')`)
 	if err != nil {
 		return false, err
