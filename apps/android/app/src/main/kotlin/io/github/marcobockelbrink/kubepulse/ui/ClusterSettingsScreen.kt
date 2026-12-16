@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.marcobockelbrink.kubepulse.BuildConfig
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsInfo
@@ -127,6 +128,24 @@ fun ClusterSettingsScreen(
             }
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             ValueRow(stringResource(R.string.cluster_agent_version), version)
+            val liveAgent = (row.state as? io.github.marcobockelbrink.kubepulse.core.ClusterState.Live)?.pulse?.agentVersion
+            if (io.github.marcobockelbrink.kubepulse.core.AgentUpdate.showHint(liveAgent, BuildConfig.VERSION_NAME, isDemo)) {
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                // Link in der Sprache der App-Texte (wie Datenschutz und Impressum).
+                val url = stringResource(R.string.url_agent_update)
+                Text(
+                    stringResource(R.string.cluster_agent_update_hint),
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            onClickLabel = stringResource(R.string.cluster_agent_update_open),
+                            role = androidx.compose.ui.semantics.Role.Button,
+                        ) { openUrl(ctx, url) }
+                        .padding(16.dp),
+                    color = Kp.colors.accent,
+                )
+            }
         }
         info?.serial?.let { serial ->
             Section(stringResource(R.string.cluster_serial), footer = stringResource(R.string.cluster_serial_footer)) {

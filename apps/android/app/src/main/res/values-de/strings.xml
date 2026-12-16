@@ -288,6 +288,10 @@
     <string name="cluster_rename_empty">Der Name darf nicht leer sein.</string>
     <string name="cluster_rename_duplicate">Ein anderer Cluster heißt bereits so (%1$s).</string>
     <string name="cluster_restore_original_name">Originalname wiederherstellen</string>
+    <string name="overview_agent_update">Agent aktualisieren</string>
+    <string name="cluster_agent_update_hint">Agent aktualisieren</string>
+    <string name="cluster_agent_update_open">Anleitung öffnen</string>
+    <string name="url_agent_update" translatable="false">https://kube-pulse.app/#update</string>
     <string name="cluster_remove">Cluster entfernen</string>
 
     <!-- Push (Task 11) -->

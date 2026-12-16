@@ -50,6 +50,12 @@ struct ClusterSettingsView: View {
               Text(verbatim: AgentVersionText.display(
                 ClusterSummary(state: model.state(of: id), now: .now).pulse?.agentVersion))
             }
+            if AgentUpdate.showHint(agent: ClusterSummary(state: model.state(of: id), now: .now).pulse?.agentVersion,
+                                    app: AgentUpdate.appVersion, isDemo: isDemo) {
+              Link(destination: AgentUpdate.currentLink) {
+                Label("cluster.agentUpdateHint", systemImage: "arrow.up.circle")
+              }
+            }
           }
           if let serial = info.serial {
             Section {

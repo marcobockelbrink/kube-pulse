@@ -240,6 +240,7 @@ struct BigLight: View {
 }
 
 struct ClusterRow: View {
+  @Environment(\.isDemo) private var isDemo
   let record: ClusterRecord
   let summary: ClusterSummary
   let now: Date
@@ -251,6 +252,12 @@ struct ClusterRow: View {
         .font(.body.weight(.semibold))
         .foregroundStyle(Theme.text)
         .lineLimit(1)
+      if AgentUpdate.showHint(agent: summary.pulse?.agentVersion, app: AgentUpdate.appVersion, isDemo: isDemo) {
+        Image(systemName: "arrow.up.circle.fill")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Theme.warningText)
+          .accessibilityLabel(Text(L10n.string("overview.agentUpdate")))
+      }
       Spacer(minLength: 8)
       Text(verbatim: detail)
         .font(.footnote)
