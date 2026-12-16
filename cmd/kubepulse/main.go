@@ -9,6 +9,7 @@
 //	kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE [--valid 15m] [--no-binding] [--qr]
 //	kubepulse invite list | invite revoke <person> [--device ID]
 //	kubepulse device revoke <serial> [--valid 30d]
+//	kubepulse --version | version
 //
 // invite and device use the admin's kubeconfig (--kubeconfig, --context,
 // --namespace kube-pulse) and never contact the agent.
@@ -34,6 +35,7 @@ import (
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/cli"
 	"github.com/kubemobadmin/kube-pulse/internal/kube"
+	"github.com/kubemobadmin/kube-pulse/internal/version"
 )
 
 func main() {
@@ -49,12 +51,15 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|events|setup-link|invite|device [flags]")
+	fmt.Fprintln(os.Stderr, "usage: kubepulse login|enroll|get|watch|events|setup-link|invite|device [flags] | --version")
 	os.Exit(2)
 }
 
 func run(ctx context.Context, cmd string, args []string) error {
 	switch cmd {
+	case "--version", "-version", "version":
+		_, err := fmt.Fprintf(os.Stdout, "kubepulse %s\n", version.Version)
+		return err
 	case "setup-link":
 		return runSetupLink(args, os.Stdout)
 	case "invite":

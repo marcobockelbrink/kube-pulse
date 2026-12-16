@@ -84,6 +84,8 @@ tar -xzf kubepulse_0.8.0_darwin_arm64.tar.gz
 sudo install kubepulse_0.8.0_darwin_arm64/kubepulse /usr/local/bin/
 ```
 
+`kubepulse --version` zeigt die Version des Programms (ab dem Release nach 0.8.0; selbst gebaut: `dev`).
+
 Die Programme sind nicht von Apple notarisiert: Wer das Archiv im Browser lädt, gibt es
 unter macOS vor dem Entpacken einmal frei
 (`xattr -d com.apple.quarantine kubepulse_0.8.0_darwin_arm64.tar.gz`); mit `curl` oder
@@ -96,7 +98,8 @@ to every [release](https://github.com/marcobockelbrink/kube-pulse/releases/lates
 Linux and Windows (amd64, arm64) with a `SHA256SUMS` file; check it with
 `gh attestation verify <archive> --repo marcobockelbrink/kube-pulse`. The binaries are not
 notarized by Apple: for an archive downloaded in a browser run
-`xattr -d com.apple.quarantine <archive>` before unpacking. From source (in a clone):
+`xattr -d com.apple.quarantine <archive>` before unpacking. `kubepulse --version` prints the
+version (releases after 0.8.0; `dev` for own builds). From source (in a clone):
 `go install ./cmd/kubepulse`.
 
 | Value | Default | Bedeutung |
