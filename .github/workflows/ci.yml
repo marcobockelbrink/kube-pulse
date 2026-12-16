@@ -38,6 +38,9 @@ jobs:
       - name: helm lint
         run: helm lint deploy/helm/kube-pulse -f deploy/helm/kube-pulse/ci-values.yaml --strict
 
+      - name: CLI release build (all platforms, scripts/build-cli.sh)
+        run: bash scripts/tests/build_cli_test.sh
+
       - name: test (race detector)
         # Chart-Tests (deploy/helm) dürfen in der CI nicht still überspringen
         env:

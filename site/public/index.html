@@ -139,8 +139,9 @@
       <ol class="steps">
         <li class="step">
           <h3>Agent per Helm installieren</h3>
-          <p>Der Chart erzeugt keine Schlüssel: Namespace und TLS-Secrets vorher anlegen.</p>
-          <pre class="code" tabindex="0" aria-label="Befehl: Helm-Installation"><code>helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml</code></pre>
+          <p>Der <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">Chart liegt in der GitHub-Registry</a>, signiert wie die Images. Er erzeugt keine Schlüssel: Namespace und TLS-Secrets vorher anlegen.</p>
+          <pre class="code" tabindex="0" aria-label="Befehl: Helm-Installation"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+  --version 0.8.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Anmeldedienst eintragen</h3>
@@ -148,7 +149,7 @@
         </li>
         <li class="step">
           <h3>Einrichtungs-Link erzeugen, QR-Code scannen</h3>
-          <p>Die CLI <code>kubepulse</code> erzeugt den Link, <code>--qr</code> zeigt ihn zusätzlich als QR-Code im Terminal. Der Link enthält keine Geheimnisse.</p>
+          <p>Die CLI <code>kubepulse</code> erzeugt den Link, <code>--qr</code> zeigt ihn zusätzlich als QR-Code im Terminal. Der Link enthält keine Geheimnisse. Die CLI gibt es fertig für macOS, Linux und Windows <a href="https://github.com/marcobockelbrink/kube-pulse/releases/latest">beim aktuellen Release</a>.</p>
           <pre class="code" tabindex="0" aria-label="Befehl: Einrichtungs-Link erzeugen"><code>kubepulse setup-link --name prod --addr pulse.example.org:9090 \
   --enroll-addr pulse.example.org:9443 \
   --issuer https://sso.example.org/realms/ops --client-id kube-pulse \

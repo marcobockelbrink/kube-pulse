@@ -58,13 +58,17 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
 2. Installieren (Issuer wie in `deploy/examples/issuers.yaml`):
 
    ```sh
-   helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
+   helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+     --version 0.8.0 -n kube-pulse -f my-values.yaml
    ```
 
 3. Wer den Puls sehen darf, regelt RBAC: Verb `get` auf `pulses` in der API-Gruppe
    `kubepulse.io` (`deploy/examples/rbac.yaml`).
 
-4. Einrichtungs-Link für die App erzeugen ([docs/app-ios.md](docs/app-ios.md)):
+4. Einrichtungs-Link für die App erzeugen ([docs/app-ios.md](docs/app-ios.md)). Die CLI
+   `kubepulse` gibt es fertig für macOS, Linux und Windows am
+   [aktuellen Release](https://github.com/marcobockelbrink/kube-pulse/releases/latest)
+   ([Prüfen und Installieren](docs/deploy.md#installieren)):
 
    ```sh
    kubepulse setup-link --name prod --addr pulse.example.org:9090 \
@@ -84,7 +88,8 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
    ```sh
    kubectl -n kube-pulse create secret generic kube-pulse-push \
      --from-literal=push_key=$(openssl rand -hex 32)
-   helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml \
+   helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+     --version 0.8.0 -n kube-pulse -f my-values.yaml \
      --set push.enabled=true --set push.secretName=kube-pulse-push \
      --set 'networkPolicy.relayCIDRs={<Relay-Adresse>/32}'
    ```
@@ -219,13 +224,17 @@ Full guide with all values, signature verification and NetworkPolicy notes:
 2. Install (issuers as in `deploy/examples/issuers.yaml`):
 
    ```sh
-   helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
+   helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+     --version 0.8.0 -n kube-pulse -f my-values.yaml
    ```
 
 3. RBAC decides who may see the pulse: verb `get` on `pulses` in the API group
    `kubepulse.io` (`deploy/examples/rbac.yaml`).
 
-4. Create a setup link for the app ([docs/app-ios.md](docs/app-ios.md#english)):
+4. Create a setup link for the app ([docs/app-ios.md](docs/app-ios.md#english)). Ready-made
+   `kubepulse` CLI builds for macOS, Linux and Windows are attached to the
+   [latest release](https://github.com/marcobockelbrink/kube-pulse/releases/latest)
+   ([verify and install](docs/deploy.md#installieren)):
 
    ```sh
    kubepulse setup-link --name prod --addr pulse.example.org:9090 \
@@ -245,7 +254,8 @@ Full guide with all values, signature verification and NetworkPolicy notes:
    ```sh
    kubectl -n kube-pulse create secret generic kube-pulse-push \
      --from-literal=push_key=$(openssl rand -hex 32)
-   helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml \
+   helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+     --version 0.8.0 -n kube-pulse -f my-values.yaml \
      --set push.enabled=true --set push.secretName=kube-pulse-push \
      --set 'networkPolicy.relayCIDRs={<relay-address>/32}'
    ```

@@ -1,0 +1,140 @@
+name: Release
+
+# Zu jedem veröffentlichten GitHub-Release:
+#  - Helm-Chart als OCI-Paket nach ghcr.io/marcobockelbrink/charts/kube-pulse,
+#    signiert per cosign keyless (wie die Images, siehe image.yml),
+#  - CLI kubepulse als fertige Programme (macOS, Linux, Windows; amd64/arm64)
+#    mit SHA256SUMS und Build-Provenienz (GitHub-Attestation) am Release.
+# Von Hand (workflow_dispatch) für ein schon bestehendes Release nachreichen.
+# Die Skripte kommen aus dem Workflow-Stand, der Quelltext aus dem Tag.
+# Läuft bewusst auf GitHub-Hosted-Runnern (Registry-Login, Signatur-Identität).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Bestehender Release-Tag, z. B. v0.8.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  CHART_REPO: ghcr.io/marcobockelbrink/charts
+  HELM_VERSION: v4.3.3
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: tag format, dispatch only from main
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid tag: $TAG"; exit 1; }
+          # The signature identity is release.yml@<ref>; the docs accept main and tags only.
+          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" != refs/heads/main ]; then
+            echo "::error::start the backfill from main, not $REF"; exit 1
+          fi
+
+  chart:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # cosign keyless (Fulcio) über den OIDC-Token der Action
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          path: src
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: chart version matches tag
+        run: |
+          v="${TAG#v}"
+          f=src/deploy/helm/kube-pulse/Chart.yaml
+          cv="$(awk '$1 == "version:" { print $2 }' "$f")"
+          av="$(awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2 }' "$f")"
+          [ "$cv" = "$v" ] && [ "$av" = "$v" ] \
+            || { echo "::error::Chart.yaml version=$cv appVersion=$av, tag $TAG"; exit 1; }
+
+      - name: package
+        run: helm package src/deploy/helm/kube-pulse -d dist
+
+      - name: push
+        id: push
+        shell: bash # -eo pipefail: a failed helm push is not hidden by tee
+        env:
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          helm push "dist/kube-pulse-${TAG#v}.tgz" "oci://$CHART_REPO" 2>&1 | tee push.log
+          digest="$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' push.log)"
+          [ -n "$digest" ] || { echo "::error::no digest in helm push output"; exit 1; }
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+
+      - name: sign
+        timeout-minutes: 25 # Wiederholungen bei Rekor-Störungen (scripts/retry.sh)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          printf '%s' "$GH_TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+          tools/scripts/retry.sh cosign sign --yes "$CHART_REPO/kube-pulse@$DIGEST"
+
+  cli:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Dateien an das Release hängen
+      id-token: write # Attestation (Sigstore)
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          path: src
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache: false # Release-Build ohne fremden Cache
+
+      - name: build
+        id: build
+        run: |
+          tools/scripts/build-cli.sh "$TAG" src dist
+          echo "sums=dist/kubepulse_${TAG#v}_SHA256SUMS" >>"$GITHUB_OUTPUT"
+
+      - name: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ steps.build.outputs.sums }}
+
+      - name: upload to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
