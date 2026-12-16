@@ -33,7 +33,8 @@ for p in "${PLATFORMS[@]}"; do
   exe=kubepulse; [ "$os" = windows ] && exe=kubepulse.exe
   mkdir -p "$work/$name"
   (cd "$src" && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-    go build -trimpath -ldflags="-s -w" -o "$work/$name/$exe" ./cmd/kubepulse)
+    go build -trimpath \
+      -ldflags="-s -w -X github.com/kubemobadmin/kube-pulse/internal/version.Version=$ver" -o "$work/$name/$exe" ./cmd/kubepulse)
   cp "$src/LICENSE" "$src/README.md" "$work/$name/"
   if [ "$os" = windows ]; then
     (cd "$work" && rm -f "$out/$name.zip" && zip -qrX "$out/$name.zip" "$name")

@@ -35,7 +35,8 @@ else
   bad "b checksums verify" "no checksum file"
 fi
 
-# c: the archive for this machine holds a runnable kubepulse plus LICENSE and README
+# c: the archive for this machine holds a runnable kubepulse that reports the
+#    release version (kubepulse --version), plus LICENSE and README
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 arch="$(uname -m)"; case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
 arc="$tmp/out/kubepulse_9.8.7_${os}_${arch}.tar.gz"
@@ -43,7 +44,8 @@ if [ -f "$arc" ]; then
   mkdir -p "$tmp/x" && tar -xzf "$arc" -C "$tmp/x"
   d="$tmp/x/kubepulse_9.8.7_${os}_${arch}"
   if [ -x "$d/kubepulse" ] && [ -f "$d/LICENSE" ] && [ -f "$d/README.md" ] \
-     && grep -q "setup-link" <<<"$("$d/kubepulse" --help 2>&1 || true)"; then ok "c runnable binary with LICENSE and README"
+     && grep -q "setup-link" <<<"$("$d/kubepulse" --help 2>&1 || true)" \
+     && [ "$("$d/kubepulse" --version 2>&1)" = "kubepulse 9.8.7" ]; then ok "c runnable binary with LICENSE and README"
   else bad "c runnable binary with LICENSE and README" "contents: $(find "$d" -mindepth 1 -maxdepth 1 -exec basename {} \; 2>/dev/null | tr '\n' ' ')"; fi
 else
   bad "c runnable binary with LICENSE and README" "no archive for ${os}_${arch}"
