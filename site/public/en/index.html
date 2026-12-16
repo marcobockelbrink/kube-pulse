@@ -141,7 +141,7 @@
           <h3>Install the agent with Helm</h3>
           <p>The <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">chart is in the GitHub registry</a>, signed like the images. It does not create any keys: create the namespace and TLS secrets first.</p>
           <pre class="code" tabindex="0" aria-label="Command: Helm install"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 0.8.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.1.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Add your identity provider</h3>
@@ -167,6 +167,17 @@
       <p class="section-lead">The main changes in each release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">1.1.0</span> <span class="release-title">Same version as the apps, install without the repo</span> <time class="release-date" datetime="2026-12-16">16 Dec 2026</time></summary>
+          <ul class="release-list">
+            <li>Server, chart and CLI now count like the apps: app 1.1 goes with agent 1.1.x.</li>
+            <li>The Helm chart is signed in the GitHub registry; no need to clone the repo any more.</li>
+            <li>Ready-made <code>kubepulse</code> CLI builds for macOS, Linux and Windows on the release, with checksums and provenance.</li>
+            <li>New: <code>kubepulse --version</code> shows the version.</li>
+            <li>The app is now called "Kube Pulse", the website lives at kube-pulse.app.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v1.1.0">All details on 1.1.0 on GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">0.8.0</span> <span class="release-title">Sleep times and "Unreachable"</span> <time class="release-date" datetime="2026-12-15">15 Dec 2026</time></summary>
           <ul class="release-list">
             <li>New switch "Unreachable": a notification when a cluster has not reported for 20 minutes.</li>
