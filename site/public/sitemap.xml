@@ -1,43 +1,43 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
-    <loc>https://kube-puls.bockelbrink.net/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/"/>
+    <loc>https://kube-pulse.app/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/"/>
   </url>
   <url>
-    <loc>https://kube-puls.bockelbrink.net/en/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/"/>
+    <loc>https://kube-pulse.app/en/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/"/>
   </url>
   <url>
-    <loc>https://kube-puls.bockelbrink.net/datenschutz/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/datenschutz/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/privacy/"/>
+    <loc>https://kube-pulse.app/datenschutz/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/datenschutz/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/privacy/"/>
   </url>
   <url>
-    <loc>https://kube-puls.bockelbrink.net/en/privacy/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/datenschutz/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/privacy/"/>
+    <loc>https://kube-pulse.app/en/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/datenschutz/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/privacy/"/>
   </url>
   <url>
-    <loc>https://kube-puls.bockelbrink.net/support/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/support/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/support/"/>
+    <loc>https://kube-pulse.app/support/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/support/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/support/"/>
   </url>
   <url>
-    <loc>https://kube-puls.bockelbrink.net/en/support/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/support/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/support/"/>
+    <loc>https://kube-pulse.app/en/support/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/support/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/support/"/>
   </url>
   <url>
-    <loc>https://kube-puls.bockelbrink.net/impressum/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/impressum/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/imprint/"/>
+    <loc>https://kube-pulse.app/impressum/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/impressum/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/imprint/"/>
   </url>
   <url>
-    <loc>https://kube-puls.bockelbrink.net/en/imprint/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-puls.bockelbrink.net/impressum/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://kube-puls.bockelbrink.net/en/imprint/"/>
+    <loc>https://kube-pulse.app/en/imprint/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/impressum/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/imprint/"/>
   </url>
 </urlset>

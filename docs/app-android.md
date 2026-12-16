@@ -252,7 +252,7 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   weg. Neues FCM-Token → alle
   Cluster mit Push werden neu angemeldet.
 - Relay: [docs/relay.md](relay.md). Datenschutz:
-  [Webseite, Abschnitt Benachrichtigungen](https://kube-puls.bockelbrink.net/datenschutz/#push).
+  [Webseite, Abschnitt Benachrichtigungen](https://kube-pulse.app/datenschutz/#push).
 
 ## Google Play
 

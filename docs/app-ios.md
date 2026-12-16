@@ -451,7 +451,7 @@ So entsteht er:
   (`io.github.marcobockelbrink.kubepulse.NotificationService`) anlegen, Push-Fähigkeit der
   App-ID prüfen, App-Datenschutz in App Store Connect anpassen
   ([`AppStore/privacy.md`](../apps/ios/AppStore/privacy.md)).
-- Datenschutz: [Webseite](https://kube-puls.bockelbrink.net/datenschutz/#push-ios).
+- Datenschutz: [Webseite](https://kube-pulse.app/datenschutz/#push-ios).
 
 ### Prüfliste TestFlight (Push)
 

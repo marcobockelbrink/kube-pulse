@@ -1,6 +1,6 @@
 # Website Kube Pulse – Ausrollen
 
-Statische Seite unter `https://kube-puls.bockelbrink.net/`. Quelle: `site/public/`,
+Statische Seite unter `https://kube-pulse.app/` (die alte Adresse `kube-puls.bockelbrink.net`, `www.kube-pulse.app`, `kubepulse.app` und `www.kubepulse.app` leiten dauerhaft dorthin weiter). Quelle: `site/public/`,
 Caddy-Block: `site/caddy/kube-puls.caddy`, Ausrollen: `site/deploy.sh`.
 
 Die Seite läuft in einem **gemeinsamen** Produktions-Caddy (in Docker) neben
@@ -175,7 +175,7 @@ shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
 
 ## English summary
 
-Static site for `kube-puls.bockelbrink.net`, served by a **shared** production
+Static site for `kube-pulse.app` (the old `kube-puls.bockelbrink.net`, `www.kube-pulse.app`, `kubepulse.app` and `www.kubepulse.app` redirect there permanently), served by a **shared** production
 Caddy (in Docker) next to other live sites. The target (ssh alias, config dir,
 container name) is not in the repo: copy `site/deploy.env.example` to the
 gitignored `site/deploy.env`, fill it in and `chmod 600` it; the script refuses
