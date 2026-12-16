@@ -157,6 +157,13 @@
           <p>Scan the QR code with your iPhone's camera. Before anything is saved you see the addresses and the fingerprint of the server certificate.</p>
         </li>
       </ol>
+      <h3 id="update" class="subsection">Update the agent</h3>
+      <p>If the app shows “Update agent”, the agent is older than the app. First apply the two CRDs of the new version (<code>helm upgrade</code> never updates them), then the chart. If you run your own relay, update it first.</p>
+      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.1.0/deploy/helm/kube-pulse/crds
+kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
+helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+  --version 1.1.0 -n kube-pulse -f my-values.yaml</code></pre>
+      <p>Afterwards the cluster page in the app shows the new agent version and the hint disappears.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md" hreflang="de">Full guide (in German)</a></p>
     </div>
   </section>

@@ -383,6 +383,11 @@ h3 {
 
 /* ---- 5. Admins ---- */
 
+/* Eigener Abschnitt nach den Schritten (z. B. „Agent aktualisieren“). */
+.section h3.subsection {
+  margin-top: 2.5rem;
+}
+
 .steps {
   counter-reset: step;
   max-width: 52rem;

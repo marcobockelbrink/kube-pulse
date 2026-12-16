@@ -295,6 +295,8 @@
     <string name="cluster_restore_original_name">Restore original name</string>
     <string name="overview_agent_update">Update agent</string>
     <string name="cluster_agent_update_hint">Update agent</string>
+    <string name="cluster_agent_update_open">Open guide</string>
+    <string name="url_agent_update" translatable="false">https://kube-pulse.app/en/#update</string>
     <string name="cluster_remove">Remove cluster</string>
 
     <!-- Push (Task 11) -->

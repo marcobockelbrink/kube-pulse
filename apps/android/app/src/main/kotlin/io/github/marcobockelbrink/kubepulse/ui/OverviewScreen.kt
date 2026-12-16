@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.marcobockelbrink.kubepulse.BuildConfig
@@ -66,6 +65,7 @@ fun OverviewScreen(
     onSettings: () -> Unit,
     onAdd: () -> Unit,
     onStartDemo: () -> Unit,
+    isDemo: Boolean = false,
 ) {
     val res = LocalResources.current
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
@@ -86,7 +86,7 @@ fun OverviewScreen(
             }
             if (rows.any { it.record.needsRenewal(now) }) RenewalBanner()
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                rows.forEach { r -> ClusterLine(res, r, now) { onOpen(r.id) } }
+                rows.forEach { r -> ClusterLine(res, r, now, isDemo) { onOpen(r.id) } }
             }
             if (rows.isEmpty()) WelcomeContent(onAdd, onStartDemo)
             Footer()
@@ -165,7 +165,7 @@ private fun shownCount(sum: Long): Int = sum.coerceIn(0L, Int.MAX_VALUE.toLong()
 
 /** Eine Cluster-Zeile: Punkt, Name, „6/6 Nodes · vor 5 s“ bzw. Grund ohne Daten. */
 @Composable
-private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, onClick: () -> Unit) {
+private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boolean, onClick: () -> Unit) {
     val s = r.summary(now)
     val at = s.receivedAt
     val detail = if (at != null && (s.light == Light.GREEN || s.isStale)) "${s.reason(res)} · ${age(res, at, now)}" else s.reason(res)
@@ -183,11 +183,11 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, onClick: ()
         Dot(lightStyle(s).dot)
         Text(r.name, fontWeight = FontWeight.SemiBold, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         val agentVersion = (r.state as? ClusterState.Live)?.pulse?.agentVersion
-        if (AgentUpdate.needsUpdate(agentVersion, BuildConfig.VERSION_NAME)) {
+        if (AgentUpdate.showHint(agentVersion, BuildConfig.VERSION_NAME, isDemo)) {
             Icon(
                 Icons.Filled.Info,
                 contentDescription = stringResource(R.string.overview_agent_update),
-                tint = Color(0xFFD97706),
+                tint = Kp.colors.warningText,
                 modifier = Modifier.size(18.dp),
             )
         }
