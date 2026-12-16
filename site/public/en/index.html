@@ -141,7 +141,7 @@
           <h3>Install the agent with Helm</h3>
           <p>The <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">chart is in the GitHub registry</a>, signed like the images. It does not create any keys: create the namespace and TLS secrets first.</p>
           <pre class="code" tabindex="0" aria-label="Command: Helm install"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.1.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.2.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Add your identity provider</h3>
@@ -159,10 +159,10 @@
       </ol>
       <h3 id="update" class="subsection">Update the agent</h3>
       <p>If the app shows “Update agent”, the agent is older than the app. First apply the two CRDs of the new version (<code>helm upgrade</code> never updates them), then the chart. If you run your own relay, update it first.</p>
-      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.1.0/deploy/helm/kube-pulse/crds
+      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.2.0/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.1.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.2.0 -n kube-pulse -f my-values.yaml</code></pre>
       <p>Afterwards the cluster page in the app shows the new agent version and the hint disappears.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md" hreflang="de">Full guide (in German)</a></p>
     </div>
@@ -174,6 +174,15 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
       <p class="section-lead">The main changes in each release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">1.2.0</span> <span class="release-title">Rename clusters, hint about newer agents</span> <time class="release-date" datetime="2026-12-16">16 Dec 2026</time></summary>
+          <ul class="release-list">
+            <li>Clusters can be renamed in the app, only on your device; notifications show the new name. "Restore original name" brings back the name from the setup link.</li>
+            <li>If a cluster's agent is older than the app, the overview and the cluster page show "Update agent" with a link to the <a href="#update">guide</a>.</li>
+            <li>Minor hardening in the CLI and relay.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v1.2.0">All details on 1.2.0 on GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">1.1.0</span> <span class="release-title">Same version as the apps, install without the repo</span> <time class="release-date" datetime="2026-12-16">16 Dec 2026</time></summary>
           <ul class="release-list">
             <li>Server, chart and CLI now count like the apps: app 1.1 goes with agent 1.1.x.</li>
