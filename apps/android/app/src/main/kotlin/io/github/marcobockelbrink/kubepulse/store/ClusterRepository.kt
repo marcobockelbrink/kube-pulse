@@ -518,6 +518,7 @@ internal object StoreCodec {
         val c = r.config
         put("id", c.id.toString())
         put("name", c.name)
+        put("original_name", c.originalName) // unbekannter Schlüssel: ältere Builds ignorieren ihn beim Lesen
         put("addr", c.addr)
         put("enroll", c.enrollAddr)
         when (val a = c.access) {
@@ -565,6 +566,7 @@ internal object StoreCodec {
         val config = ClusterConfig(
             id = uuid(o.str("id")),
             name = o.str("name"),
+            originalName = o.optStr("original_name") ?: o.str("name"), // ältere Einträge: Anzeigename = Link-Name
             addr = o.str("addr"),
             enrollAddr = o.str("enroll"),
             access = access,

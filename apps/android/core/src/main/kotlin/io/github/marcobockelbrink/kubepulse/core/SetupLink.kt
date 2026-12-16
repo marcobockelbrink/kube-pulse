@@ -41,6 +41,8 @@ data class ClusterConfig(
     val enrollAddr: String,
     val access: Access,
     val serverCaDer: ByteArray,
+    /** Name aus dem Einrichtungs-Link; bleibt auch nach dem Umbenennen erhalten („Originalname wiederherstellen“). */
+    val originalName: String = name,
 ) {
     /** OIDC-Cluster (v1/v2-Link), wie bisher. */
     constructor(

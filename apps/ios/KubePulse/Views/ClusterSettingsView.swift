@@ -10,13 +10,28 @@ struct ClusterSettingsView: View {
   @Environment(\.isDemo) private var isDemo
   let id: UUID
   @State private var confirmRemove = false
+  @State private var showRename = false
+  @State private var renameText = ""
+  @State private var renameError: ClusterRenameError?
 
   var body: some View {
     Group {
       if let record = model.record(id), let info = model.settingsInfo(id) {
         Form {
           Section {
-            LabeledContent("cluster.name") { Text(verbatim: record.config.name) }
+            Button {
+              renameText = record.config.name
+              renameError = nil
+              showRename = true
+            } label: {
+              LabeledContent("cluster.name") { Text(verbatim: record.config.name) }
+            }
+            .buttonStyle(.plain)
+            if record.config.name != record.config.originalName {
+              Button("cluster.restoreOriginalName") {
+                try? model.restoreOriginalName(id)
+              }
+            }
             LabeledContent(record.config.isInvite ? "cluster.access" : "cluster.issuer") { Text(verbatim: info.access) }
             if let device = info.deviceID {
               // Nur die ersten 8 Zeichen (so nennt sie auch `kubepulse invite list`).
@@ -58,6 +73,29 @@ struct ClusterSettingsView: View {
       }
     }
     .navigationBarTitleDisplayMode(.inline)
+    .alert("cluster.renameTitle", isPresented: $showRename, actions: {
+      TextField("cluster.name", text: $renameText)
+      Button("cluster.renameSave") {
+        do {
+          try model.rename(id, to: renameText)
+          showRename = false
+        } catch let error as ClusterRenameError {
+          renameError = error
+        } catch {
+          model.errorMessage = UserMessage.text(for: error)
+        }
+      }
+      Button("cluster.renameCancel", role: .cancel) { showRename = false }
+    }, message: {
+      if let renameError {
+        switch renameError {
+        case .empty:
+          Text("cluster.renameEmpty")
+        case .duplicate(let other):
+          Text(L10n.format("cluster.renameDuplicate %@", other.addr))
+        }
+      }
+    })
     .confirmationDialog("detail.removeConfirm", isPresented: $confirmRemove, titleVisibility: .visible) {
       Button("detail.remove", role: .destructive) {
         // Schließen übernimmt der Zweig ohne Datensatz oben (einmal, nicht doppelt).

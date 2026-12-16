@@ -105,9 +105,10 @@ private func loadCases() throws -> Cases {
     #expect(cfg.enrollAddr == "pulse.example.org:9443")
     #expect(cfg.access == .oidc(issuer: URL(string: "https://login.example.org/realms/a")!, clientID: "kube-pulse"))
     #expect(cfg.serverCADER == Data([1, 2, 3]))
-    // Und zurück im selben Format (ältere Builds lesen OIDC-Einträge weiter).
+    #expect(cfg.originalName == "Produktion") // ohne gespeicherten Originalnamen gilt der Anzeigename
+    // Und zurück im selben Format plus originalName (ältere Builds ignorieren den unbekannten Schlüssel).
     let back = try JSONSerialization.jsonObject(with: JSONEncoder().encode(cfg)) as? [String: Any]
-    #expect(Set(back?.keys.map { $0 } ?? []) == ["id", "name", "addr", "enrollAddr", "issuer", "clientID", "serverCADER"])
+    #expect(Set(back?.keys.map { $0 } ?? []) == ["id", "name", "originalName", "addr", "enrollAddr", "issuer", "clientID", "serverCADER"])
   }
 
   @Test func inviteConfigRoundTrips() throws {

@@ -514,6 +514,25 @@ final class AppModel: ObservableObject {
     try env.clusterStore.save(records)
   }
 
+  /// Benennt einen Cluster um (Name gilt pro Gerät; Push rendert die App lokal mit
+  /// diesem Namen). Leer oder doppelt wird abgelehnt, der Fehler nennt den
+  /// kollidierenden Cluster (Adresse/ID) für den Hinweis.
+  func rename(_ id: UUID, to newName: String) throws {
+    guard clusterListReadable(), let i = clusters.firstIndex(where: { $0.id == id }) else { return }
+    let name = try ClusterRename.validate(newName: newName, clusters: clusters.map(\.config), id: id)
+    clusters[i].config.name = name
+    try saveClusters(clusters)
+  }
+
+  /// Stellt den Namen aus dem Einrichtungs-Link wieder her.
+  func restoreOriginalName(_ id: UUID) throws {
+    guard clusterListReadable(), let i = clusters.firstIndex(where: { $0.id == id }) else { return }
+    let original = clusters[i].config.originalName
+    guard original != clusters[i].config.name else { return }
+    clusters[i].config.name = original
+    try saveClusters(clusters)
+  }
+
   /// Leert die Keychain einmal je Installation und schreibt dann die (leere)
   /// Cluster-Liste als Marker.
   private func wipeIfNeeded() throws {

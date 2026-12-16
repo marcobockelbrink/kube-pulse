@@ -6,6 +6,8 @@ import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
 import io.github.marcobockelbrink.kubepulse.agent.InviteException
 import io.github.marcobockelbrink.kubepulse.core.Access
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.ClusterRename
+import io.github.marcobockelbrink.kubepulse.core.ClusterRenameException
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
@@ -727,6 +729,32 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     }
 
     // Entfernen
+
+    /**
+     * Benennt einen Cluster um (Name gilt pro Gerät; Push rendert die App lokal mit diesem Namen).
+     * Leer oder doppelt wird abgelehnt, [onError] bekommt den Fehler mit dem kollidierenden Cluster
+     * (Adresse/ID) für den Hinweis. In der Demo wirkungslos.
+     */
+    fun rename(id: UUID, newName: String, onError: (ClusterRenameException) -> Unit = {}): Job? {
+        if (demo.value != null) return null
+        val target = record(id) ?: return null
+        val name = try {
+            ClusterRename.validate(newName, records.value.map { it.config }, id)
+        } catch (e: ClusterRenameException) {
+            onError(e)
+            return null
+        }
+        return scope.launch { saveRecord(target.copy(config = target.config.copy(name = name))) }
+    }
+
+    /** Stellt den Namen aus dem Einrichtungs-Link wieder her. In der Demo wirkungslos. */
+    fun restoreOriginalName(id: UUID): Job? {
+        if (demo.value != null) return null
+        val target = record(id) ?: return null
+        val original = target.config.originalName
+        if (original == target.config.name) return null
+        return scope.launch { saveRecord(target.copy(config = target.config.copy(name = original))) }
+    }
 
     /**
      * Entfernt den Cluster samt Kette und Push-Eintrag. War es der letzte Cluster seines Issuers, zuerst

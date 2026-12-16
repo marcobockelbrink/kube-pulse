@@ -57,6 +57,10 @@ fun ClusterSettingsScreen(
     push: PushState? = null,
     pushBusy: Boolean = false,
     notificationsBlocked: Boolean = false,
+    renameError: io.github.marcobockelbrink.kubepulse.core.ClusterRenameException? = null,
+    onRename: (String) -> Unit = {},
+    onClearRenameError: () -> Unit = {},
+    onRestoreOriginalName: () -> Unit = {},
     onPushChange: (PushSwitches) -> Unit = {},
     onSleepChange: (SleepSchedule?) -> Unit = {},
     onRetryPush: () -> Unit = {},
@@ -65,6 +69,7 @@ fun ClusterSettingsScreen(
     onRemove: () -> Unit,
 ) {
     var confirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showRename by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val config = row.record.config
     val version = (row.state as? io.github.marcobockelbrink.kubepulse.core.ClusterState.Live)?.pulse?.agentVersion?.takeIf { it.isNotEmpty() }
         ?: stringResource(R.string.cluster_agent_version_unknown)
@@ -75,7 +80,27 @@ fun ClusterSettingsScreen(
         BackButton(onBack)
         Text(row.name, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Kp.colors.text)
         Section(stringResource(R.string.settings_clusters)) {
-            ValueRow(stringResource(R.string.cluster_name), config.name)
+            androidx.compose.foundation.layout.Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isDemo) { showRename = true }
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(stringResource(R.string.cluster_name), color = Kp.colors.text)
+                Text(config.name, color = Kp.colors.secondary)
+            }
+            if (config.name != config.originalName) {
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                Text(
+                    stringResource(R.string.cluster_restore_original_name),
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isDemo) { onRestoreOriginalName() }
+                        .padding(16.dp),
+                    color = Kp.colors.accent,
+                )
+            }
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             val invite = config.invite
             if (invite != null) {
@@ -129,6 +154,55 @@ fun ClusterSettingsScreen(
             onRemove()
         }, onDismiss = { confirm = false })
     }
+    if (showRename) {
+        RenameDialog(
+            initial = config.name,
+            error = renameError,
+            onSave = { onClearRenameError(); onRename(it) },
+            onDismiss = { showRename = false; onClearRenameError() },
+        )
+    }
+}
+
+@Composable
+private fun RenameDialog(
+    initial: String,
+    error: io.github.marcobockelbrink.kubepulse.core.ClusterRenameException?,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by androidx.compose.runtime.remember(initial) { androidx.compose.runtime.mutableStateOf(initial) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.cluster_rename_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.cluster_name)) },
+                )
+                val msg = when (error) {
+                    null -> null
+                    is io.github.marcobockelbrink.kubepulse.core.ClusterRenameException.Empty -> stringResource(R.string.cluster_rename_empty)
+                    is io.github.marcobockelbrink.kubepulse.core.ClusterRenameException.Duplicate ->
+                        stringResource(R.string.cluster_rename_duplicate, error.cluster.addr)
+                }
+                if (msg != null) Text(msg, color = Kp.colors.error, fontSize = 13.sp)
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { onSave(text) }) {
+                Text(stringResource(R.string.cluster_rename_save))
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cluster_rename_cancel))
+            }
+        },
+    )
 }
 
 @Composable
