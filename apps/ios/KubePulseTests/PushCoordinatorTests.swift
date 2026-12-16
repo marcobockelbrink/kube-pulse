@@ -485,6 +485,24 @@ extension AppModelTests {
     XCTAssertEqual(entry?.name, "Prod EU", "Push zeigt den neuen Namen")
   }
 
+  // Umbenennen, während das Push-Anmelden beim Agenten noch läuft: Der Eintrag
+  // darf danach nicht mit dem alten Namen überschrieben werden.
+  func testRenameDuringPushSubscribeKeepsNewName() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let model = makeModel(push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    rig.agent.holdNext()
+    let subscribe = Task { await model.didReceiveAPNsToken(apnsToken) }
+    let held = await waitFor { rig.agent.calls == 1 }
+    XCTAssertTrue(held, "Anmelden wartet beim Agenten")
+    try await model.rename(id, to: "Prod EU")
+    rig.agent.release()
+    await subscribe.value
+    let entry = try await rig.vault.entry(clusterID: cfg.clusterID)
+    XCTAssertEqual(entry?.name, "Prod EU", "Push zeigt den neuen Namen")
+  }
+
   // „Originalname wiederherstellen“ darf keinen doppelten Namen erzeugen.
   func testRestoreOriginalNameRefusesNameOfAnotherCluster() async throws {
     let rig = pushRig(.disabled)

@@ -401,6 +401,14 @@ private fun Screen(
                         ok
                     },
                     onClearRenameError = { renameError = null },
+                    validateName = { name ->
+                        try {
+                            io.github.marcobockelbrink.kubepulse.core.ClusterRename.validate(name, rows.map { it.record.config }, row.id)
+                            null
+                        } catch (e: io.github.marcobockelbrink.kubepulse.core.ClusterRenameException) {
+                            e
+                        }
+                    },
                     onRestoreOriginalName = {
                         var ok = true
                         model.restoreOriginalName(row.id) { e -> renameError = e; ok = false }

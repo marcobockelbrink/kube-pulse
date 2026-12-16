@@ -74,7 +74,8 @@ data class ClusterConfig(
 
     override fun equals(other: Any?): Boolean =
         other is ClusterConfig && id == other.id && name == other.name && addr == other.addr &&
-            enrollAddr == other.enrollAddr && access == other.access && serverCaDer.contentEquals(other.serverCaDer)
+            enrollAddr == other.enrollAddr && access == other.access && serverCaDer.contentEquals(other.serverCaDer) &&
+            originalName == other.originalName
 
     override fun hashCode(): Int {
         var h = id.hashCode()
@@ -82,6 +83,7 @@ data class ClusterConfig(
         h = 31 * h + addr.hashCode()
         h = 31 * h + enrollAddr.hashCode()
         h = 31 * h + access.hashCode()
+        h = 31 * h + originalName.hashCode()
         return 31 * h + serverCaDer.contentHashCode()
     }
 

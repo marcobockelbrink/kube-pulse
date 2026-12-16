@@ -536,11 +536,17 @@ final class AppModel: ObservableObject {
 
   private func applyName(_ name: String, at i: Int) async throws {
     let id = clusters[i].id
+    // Erst speichern, dann anzeigen: Schlägt das Speichern fehl, bleibt der alte Name.
+    var updated = clusters
+    updated[i].config.name = name
+    try saveClusters(updated)
     clusters[i].config.name = name
-    try saveClusters(clusters)
+    // Ein noch laufendes Anmelden liest den Namen beim Schreiben selbst neu (PushCoordinator).
     guard let push = env.push, let cid = pushRecords[id]?.clusterID,
-          var entry = try? await push.vault.entry(clusterID: cid), entry.name != name else { return }
-    entry.name = name
+          var entry = try? await push.vault.entry(clusterID: cid) else { return }
+    // Nach dem Warten zählt der aktuelle Name (zwei schnelle Änderungen hintereinander).
+    guard let current = record(id)?.config.name, entry.name != current else { return }
+    entry.name = current
     try? await push.vault.put(entry)
   }
 

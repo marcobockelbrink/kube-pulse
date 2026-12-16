@@ -59,6 +59,7 @@ fun ClusterSettingsScreen(
     notificationsBlocked: Boolean = false,
     renameError: io.github.marcobockelbrink.kubepulse.core.ClusterRenameException? = null,
     onRename: (String) -> Boolean = { true },
+    validateName: (String) -> io.github.marcobockelbrink.kubepulse.core.ClusterRenameException? = { null },
     onClearRenameError: () -> Unit = {},
     onRestoreOriginalName: () -> Boolean = { true },
     onPushChange: (PushSwitches) -> Unit = {},
@@ -162,6 +163,8 @@ fun ClusterSettingsScreen(
         RenameDialog(
             initial = start,
             error = renameError,
+            validate = validateName,
+            onEdit = onClearRenameError,
             onSave = {
                 onClearRenameError()
                 if (onRename(it)) renameStart = null
@@ -175,6 +178,8 @@ fun ClusterSettingsScreen(
 private fun RenameDialog(
     initial: String,
     error: io.github.marcobockelbrink.kubepulse.core.ClusterRenameException?,
+    validate: (String) -> io.github.marcobockelbrink.kubepulse.core.ClusterRenameException?,
+    onEdit: () -> Unit,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -186,21 +191,23 @@ private fun RenameDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 androidx.compose.material3.OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = { text = it; onEdit() },
                     singleLine = true,
                     label = { Text(stringResource(R.string.cluster_name)) },
                 )
-                val msg = when (error) {
+                // Wie iOS: beim Tippen prüfen; sonst der Fehler vom letzten „Sichern“.
+                val problem = validate(text) ?: error
+                val msg = when (problem) {
                     null -> null
                     is io.github.marcobockelbrink.kubepulse.core.ClusterRenameException.Empty -> stringResource(R.string.cluster_rename_empty)
                     is io.github.marcobockelbrink.kubepulse.core.ClusterRenameException.Duplicate ->
-                        stringResource(R.string.cluster_rename_duplicate, error.cluster.addr)
+                        stringResource(R.string.cluster_rename_duplicate, problem.cluster.addr)
                 }
                 if (msg != null) Text(msg, color = Kp.colors.error, fontSize = 13.sp)
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = { onSave(text) }) {
+            androidx.compose.material3.TextButton(onClick = { onSave(text) }, enabled = validate(text) == null) {
                 Text(stringResource(R.string.cluster_rename_save))
             }
         },

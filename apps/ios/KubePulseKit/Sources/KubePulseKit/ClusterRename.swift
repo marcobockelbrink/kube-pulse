@@ -9,8 +9,9 @@ public enum ClusterRenameError: Error, Equatable, Sendable {
   case duplicate(cluster: ClusterConfig)
 }
 
-/// Validierung für das Umbenennen eines Clusters (Name gilt pro Gerät; in Push
-/// erscheint er automatisch, weil die App die Meldung lokal mit ihrem Namen rendert).
+/// Validierung für das Umbenennen eines Clusters (Name gilt pro Gerät). In Push
+/// erscheint der neue Name, weil die App den Push-Eintrag der geteilten Keychain
+/// mitzieht (`AppModel.rename`); aus ihm liest die Notification Service Extension.
 public enum ClusterRename {
   /// Liefert den getrimmten Namen oder wirft. `id` ist der eigene Cluster (sein
   /// aktueller Name ist erlaubt); Duplikate gegen `clusters` werden abgelehnt.
