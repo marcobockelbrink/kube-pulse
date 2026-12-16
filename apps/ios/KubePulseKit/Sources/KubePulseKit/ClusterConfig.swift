@@ -12,17 +12,23 @@ public enum ClusterAccess: Equatable, Sendable {
 /// Einrichtung eines Clusters. Enthält nichts Geheimes: Adressen, Zugangsart
 /// (OIDC-Aussteller und Client-ID bzw. Person und Geräte-Kennung) und die
 /// öffentliche Server-CA (DER).
-public struct ClusterConfig: Codable, Sendable, Identifiable {
+public struct ClusterConfig: Codable, Sendable, Identifiable, Equatable {
   public var id: UUID
+  /// Anzeigename; vom Nutzer änderbar (siehe ClusterRename).
   public var name: String
+  /// Name aus dem Einrichtungs-Link; bleibt auch nach dem Umbenennen erhalten
+  /// („Originalname wiederherstellen“).
+  public var originalName: String
   public var addr: String
   public var enrollAddr: String
   public var access: ClusterAccess
   public var serverCADER: Data
 
-  public init(id: UUID = UUID(), name: String, addr: String, enrollAddr: String, access: ClusterAccess, serverCADER: Data) {
+  public init(id: UUID = UUID(), name: String, addr: String, enrollAddr: String, access: ClusterAccess, serverCADER: Data,
+              originalName: String? = nil) {
     self.id = id
     self.name = name
+    self.originalName = originalName ?? name
     self.addr = addr
     self.enrollAddr = enrollAddr
     self.access = access
@@ -30,9 +36,10 @@ public struct ClusterConfig: Codable, Sendable, Identifiable {
   }
 
   /// OIDC-Cluster (wie bisher).
-  public init(id: UUID = UUID(), name: String, addr: String, enrollAddr: String, issuer: URL, clientID: String, serverCADER: Data) {
+  public init(id: UUID = UUID(), name: String, addr: String, enrollAddr: String, issuer: URL, clientID: String, serverCADER: Data,
+              originalName: String? = nil) {
     self.init(id: id, name: name, addr: addr, enrollAddr: enrollAddr, access: .oidc(issuer: issuer, clientID: clientID),
-              serverCADER: serverCADER)
+              serverCADER: serverCADER, originalName: originalName)
   }
 
   /// Aussteller und Client-ID bei OIDC; `nil` bei Einladung (dort gibt es keinen Aussteller).
@@ -55,13 +62,15 @@ public struct ClusterConfig: Codable, Sendable, Identifiable {
   // Cluster schreiben stattdessen `invitePerson` und `inviteDeviceID`.
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, addr, enrollAddr, issuer, clientID, invitePerson, inviteDeviceID, serverCADER
+    case id, name, originalName, addr, enrollAddr, issuer, clientID, invitePerson, inviteDeviceID, serverCADER
   }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(UUID.self, forKey: .id)
     name = try c.decode(String.self, forKey: .name)
+    // Einträge ohne originalName (ältere Builds) bekommen den Anzeigenamen.
+    originalName = try c.decodeIfPresent(String.self, forKey: .originalName) ?? name
     addr = try c.decode(String.self, forKey: .addr)
     enrollAddr = try c.decode(String.self, forKey: .enrollAddr)
     serverCADER = try c.decode(Data.self, forKey: .serverCADER)
@@ -80,6 +89,7 @@ public struct ClusterConfig: Codable, Sendable, Identifiable {
     var c = encoder.container(keyedBy: CodingKeys.self)
     try c.encode(id, forKey: .id)
     try c.encode(name, forKey: .name)
+    try c.encode(originalName, forKey: .originalName) // unbekannter Schlüssel: ältere Builds ignorieren ihn beim Lesen
     try c.encode(addr, forKey: .addr)
     try c.encode(enrollAddr, forKey: .enrollAddr)
     switch access {

@@ -282,6 +282,12 @@
     <string name="cluster_issuer">Anmeldedienst</string>
     <string name="cluster_agent_version">Agent-Version</string>
     <string name="cluster_agent_version_unknown">unbekannt</string>
+    <string name="cluster_rename_title">Cluster umbenennen</string>
+    <string name="cluster_rename_save">Sichern</string>
+    <string name="cluster_rename_cancel">Abbrechen</string>
+    <string name="cluster_rename_empty">Der Name darf nicht leer sein.</string>
+    <string name="cluster_rename_duplicate">Ein anderer Cluster heißt bereits so (%1$s).</string>
+    <string name="cluster_restore_original_name">Originalname wiederherstellen</string>
     <string name="cluster_remove">Cluster entfernen</string>
 
     <!-- Push (Task 11) -->

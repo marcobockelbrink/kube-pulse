@@ -321,7 +321,8 @@ extension AppModel {
         // Älterer Relay: angemeldet ohne „Nicht erreichbar“; so wird es auch vermerkt.
         var applied = wanted
         if !silence { applied.unreachable = false }
-        try await push.vault.put(PushEntry(name: cluster.config.name, config: cfg, switches: applied))
+        // Name erst jetzt lesen: Wurde während des Anmeldens umbenannt, gilt der neue.
+        try await push.vault.put(PushEntry(name: record(id)?.config.name ?? cluster.config.name, config: cfg, switches: applied))
         guard record(id) != nil, pushRecords[id] != nil else {
           // Während des Speicherns entfernt: nichts zurücklassen.
           try? await push.relay.unsubscribe(cfg, deviceID: device)

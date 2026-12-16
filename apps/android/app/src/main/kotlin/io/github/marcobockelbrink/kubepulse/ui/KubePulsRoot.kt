@@ -380,6 +380,7 @@ private fun Screen(
                 val context = LocalContext.current
                 // Bei jedem Öffnen und Zurückkommen: Push-Zugang beim Agenten prüfen, Systemschalter lesen.
                 var blocked by remember { mutableStateOf(false) }
+                var renameError by remember { mutableStateOf<io.github.marcobockelbrink.kubepulse.core.ClusterRenameException?>(null) }
                 LifecycleResumeEffect(row.id) {
                     model.loadPush(row.id)
                     model.refreshRelayState(row.id, force = true) // Schlafzeit, wie sie jetzt beim Relay steht
@@ -393,6 +394,26 @@ private fun Screen(
                     push = pushStates[row.id],
                     pushBusy = row.id in pushBusy,
                     notificationsBlocked = blocked,
+                    renameError = renameError,
+                    onRename = { name ->
+                        var ok = true
+                        model.rename(row.id, name) { e -> renameError = e; ok = false }
+                        ok
+                    },
+                    onClearRenameError = { renameError = null },
+                    validateName = { name ->
+                        try {
+                            io.github.marcobockelbrink.kubepulse.core.ClusterRename.validate(name, rows.map { it.record.config }, row.id)
+                            null
+                        } catch (e: io.github.marcobockelbrink.kubepulse.core.ClusterRenameException) {
+                            e
+                        }
+                    },
+                    onRestoreOriginalName = {
+                        var ok = true
+                        model.restoreOriginalName(row.id) { e -> renameError = e; ok = false }
+                        ok
+                    },
                     onPushChange = { model.setPush(row.id, it) },
                     onSleepChange = { model.setSleep(row.id, it) },
                     onRetryPush = { model.loadPush(row.id) },

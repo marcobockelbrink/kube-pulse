@@ -514,6 +514,42 @@ final class AppModel: ObservableObject {
     try env.clusterStore.save(records)
   }
 
+  /// Benennt einen Cluster um (Name gilt pro Gerät). Leer oder doppelt wird
+  /// abgelehnt, der Fehler nennt den kollidierenden Cluster (Adresse/ID) für den
+  /// Hinweis. Der Push-Eintrag der geteilten Keychain zieht mit: Aus ihm nimmt die
+  /// Notification Service Extension den Namen der Mitteilung.
+  func rename(_ id: UUID, to newName: String) async throws {
+    guard clusterListReadable(), let i = clusters.firstIndex(where: { $0.id == id }) else { return }
+    let name = try ClusterRename.validate(newName: newName, clusters: clusters.map(\.config), id: id)
+    try await applyName(name, at: i)
+  }
+
+  /// Stellt den Namen aus dem Einrichtungs-Link wieder her; heißt inzwischen ein
+  /// anderer Cluster so, wird das wie beim Umbenennen abgelehnt.
+  func restoreOriginalName(_ id: UUID) async throws {
+    guard clusterListReadable(), let i = clusters.firstIndex(where: { $0.id == id }) else { return }
+    let original = clusters[i].config.originalName
+    guard original != clusters[i].config.name else { return }
+    let name = try ClusterRename.validate(newName: original, clusters: clusters.map(\.config), id: id)
+    try await applyName(name, at: i)
+  }
+
+  private func applyName(_ name: String, at i: Int) async throws {
+    let id = clusters[i].id
+    // Erst speichern, dann anzeigen: Schlägt das Speichern fehl, bleibt der alte Name.
+    var updated = clusters
+    updated[i].config.name = name
+    try saveClusters(updated)
+    clusters[i].config.name = name
+    // Ein noch laufendes Anmelden liest den Namen beim Schreiben selbst neu (PushCoordinator).
+    guard let push = env.push, let cid = pushRecords[id]?.clusterID,
+          var entry = try? await push.vault.entry(clusterID: cid) else { return }
+    // Nach dem Warten zählt der aktuelle Name (zwei schnelle Änderungen hintereinander).
+    guard let current = record(id)?.config.name, entry.name != current else { return }
+    entry.name = current
+    try? await push.vault.put(entry)
+  }
+
   /// Leert die Keychain einmal je Installation und schreibt dann die (leere)
   /// Cluster-Liste als Marker.
   private func wipeIfNeeded() throws {

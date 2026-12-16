@@ -10,13 +10,34 @@ struct ClusterSettingsView: View {
   @Environment(\.isDemo) private var isDemo
   let id: UUID
   @State private var confirmRemove = false
+  @State private var renameStart: String?
 
   var body: some View {
     Group {
       if let record = model.record(id), let info = model.settingsInfo(id) {
         Form {
           Section {
-            LabeledContent("cluster.name") { Text(verbatim: record.config.name) }
+            Button {
+              renameStart = record.config.name
+            } label: {
+              LabeledContent("cluster.name") { Text(verbatim: record.config.name) }
+            }
+            .buttonStyle(.plain)
+            .disabled(isDemo)
+            if !isDemo, record.config.name != record.config.originalName {
+              Button("cluster.restoreOriginalName") {
+                Task {
+                  do {
+                    try await model.restoreOriginalName(id)
+                  } catch is ClusterRenameError {
+                    // Name ist schon vergeben: Blatt mit dem Originalnamen, der Hinweis nennt den anderen Cluster.
+                    renameStart = record.config.originalName
+                  } catch {
+                    model.errorMessage = UserMessage.text(for: error)
+                  }
+                }
+              }
+            }
             LabeledContent(record.config.isInvite ? "cluster.access" : "cluster.issuer") { Text(verbatim: info.access) }
             if let device = info.deviceID {
               // Nur die ersten 8 Zeichen (so nennt sie auch `kubepulse invite list`).
@@ -58,6 +79,9 @@ struct ClusterSettingsView: View {
       }
     }
     .navigationBarTitleDisplayMode(.inline)
+    .sheet(isPresented: Binding(get: { renameStart != nil }, set: { if !$0 { renameStart = nil } })) {
+      RenameClusterSheet(id: id, initial: renameStart ?? "")
+    }
     .confirmationDialog("detail.removeConfirm", isPresented: $confirmRemove, titleVisibility: .visible) {
       Button("detail.remove", role: .destructive) {
         // Schließen übernimmt der Zweig ohne Datensatz oben (einmal, nicht doppelt).
@@ -65,6 +89,83 @@ struct ClusterSettingsView: View {
       }
     } message: {
       Text("detail.removeMessage")
+    }
+  }
+}
+
+/// Blatt zum Umbenennen: prüft beim Tippen (leer, doppelt) und zeigt den Hinweis
+/// direkt unter dem Feld; „Sichern“ geht erst mit gültigem Namen.
+private struct RenameClusterSheet: View {
+  @EnvironmentObject private var model: AppModel
+  @Environment(\.dismiss) private var dismiss
+  let id: UUID
+  @State private var text: String
+  @State private var saving = false
+
+  init(id: UUID, initial: String) {
+    self.id = id
+    _text = State(initialValue: initial)
+  }
+
+  private var problem: ClusterRenameError? {
+    do {
+      _ = try ClusterRename.validate(newName: text, clusters: model.clusters.map(\.config), id: id)
+      return nil
+    } catch let error as ClusterRenameError {
+      return error
+    } catch {
+      return nil
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          TextField("cluster.name", text: $text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.done)
+            .onSubmit(save)
+        } footer: {
+          switch problem {
+          case .empty:
+            Text("cluster.renameEmpty").foregroundStyle(.red)
+          case .duplicate(let other):
+            Text(verbatim: L10n.format("cluster.renameDuplicate", other.addr)).foregroundStyle(.red)
+          case nil:
+            EmptyView()
+          }
+        }
+      }
+      .navigationTitle(Text("cluster.renameTitle"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("cluster.renameCancel") { dismiss() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("cluster.renameSave", action: save).disabled(problem != nil || saving)
+        }
+      }
+    }
+    .presentationDetents([.medium])
+  }
+
+  private func save() {
+    guard problem == nil, !saving else { return }
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        try await model.rename(id, to: text)
+        dismiss()
+      } catch is ClusterRenameError {
+        // Inzwischen vergeben: Hinweis steht schon unter dem Feld.
+      } catch {
+        model.errorMessage = UserMessage.text(for: error)
+        dismiss()
+      }
     }
   }
 }

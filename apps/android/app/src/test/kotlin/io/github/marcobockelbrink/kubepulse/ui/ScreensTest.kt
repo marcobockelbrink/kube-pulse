@@ -15,6 +15,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.R
@@ -976,5 +978,47 @@ class ScreensTest {
         compose.onNodeWithText(s(R.string.cluster_certificate_expiry)).assertExists()
         compose.onNodeWithText(s(R.string.cluster_serial)).assertDoesNotExist()
         compose.onNodeWithText(s(R.string.cluster_issuer)).assertDoesNotExist()
+    }
+
+    /** Umbenennen (PR #112): Nach erfolgreichem „Sichern“ schließt der Dialog. */
+    @Test
+    fun renameDialogClosesAfterSuccessfulSave() {
+        val saved = mutableListOf<String>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(
+                    row(ClusterState.NoConnection), isDemo = false, busy = false,
+                    onRename = { saved += it; true }, onBack = {}, onRemove = {},
+                )
+            }
+        }
+        compose.onNodeWithText(s(R.string.cluster_name)).performClick()
+        compose.onNodeWithText(s(R.string.cluster_rename_title)).assertIsDisplayed()
+        compose.onNodeWithText(s(R.string.cluster_rename_save)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Produktion"), saved)
+        compose.onNodeWithText(s(R.string.cluster_rename_title)).assertDoesNotExist()
+    }
+
+    /** Wie iOS: Der Hinweis „heißt bereits so“ erscheint schon beim Tippen, „Sichern“ ist dann aus. */
+    @Test
+    fun renameDialogChecksWhileTyping() {
+        val other = testConfig("Staging")
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(
+                    row(ClusterState.NoConnection), isDemo = false, busy = false,
+                    validateName = { n ->
+                        if (n.trim() == other.name) io.github.marcobockelbrink.kubepulse.core.ClusterRenameException.Duplicate(other) else null
+                    },
+                    onBack = {}, onRemove = {},
+                )
+            }
+        }
+        compose.onNodeWithText(s(R.string.cluster_name)).performClick()
+        compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextReplacement("Staging")
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.cluster_rename_duplicate, other.addr)).assertIsDisplayed()
+        compose.onNodeWithText(s(R.string.cluster_rename_save)).assertIsNotEnabled()
     }
 }

@@ -471,4 +471,53 @@ extension AppModelTests {
     }
     XCTAssertEqual(stored, apnsToken)
   }
+
+  // Umbenennen (PR #112): Die Mitteilung nimmt den Namen aus dem Push-Eintrag der
+  // geteilten Keychain; der muss mitziehen, sonst zeigt Push weiter den alten Namen.
+  func testRenameUpdatesNameInPushNotifications() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let model = makeModel(push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    await model.didReceiveAPNsToken(apnsToken)
+    try await model.rename(id, to: "Prod EU")
+    let entry = try await rig.vault.entry(clusterID: cfg.clusterID)
+    XCTAssertEqual(entry?.name, "Prod EU", "Push zeigt den neuen Namen")
+  }
+
+  // Umbenennen, während das Push-Anmelden beim Agenten noch läuft: Der Eintrag
+  // darf danach nicht mit dem alten Namen überschrieben werden.
+  func testRenameDuringPushSubscribeKeepsNewName() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let model = makeModel(push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    rig.agent.holdNext()
+    let subscribe = Task { await model.didReceiveAPNsToken(apnsToken) }
+    let held = await waitFor { rig.agent.calls == 1 }
+    XCTAssertTrue(held, "Anmelden wartet beim Agenten")
+    try await model.rename(id, to: "Prod EU")
+    rig.agent.release()
+    await subscribe.value
+    let entry = try await rig.vault.entry(clusterID: cfg.clusterID)
+    XCTAssertEqual(entry?.name, "Prod EU", "Push zeigt den neuen Namen")
+  }
+
+  // „Originalname wiederherstellen“ darf keinen doppelten Namen erzeugen.
+  func testRestoreOriginalNameRefusesNameOfAnotherCluster() async throws {
+    let rig = pushRig(.disabled)
+    let model = makeModel(push: rig.env)
+    let a = try await addCluster(model, name: "Produktion", push: false)
+    let b = try await addCluster(model, name: "Staging", push: false)
+    try await model.rename(a, to: "Prod")
+    try await model.rename(b, to: "Produktion")
+    do {
+      try await model.restoreOriginalName(a)
+      XCTFail("doppelter Name wurde wiederhergestellt")
+    } catch let error as ClusterRenameError {
+      guard case .duplicate(let other) = error else { return XCTFail("falscher Fehler: \(error)") }
+      XCTAssertEqual(other.id, b)
+    }
+    XCTAssertEqual(model.record(a)?.config.name, "Prod", "Name bleibt unverändert")
+  }
 }
