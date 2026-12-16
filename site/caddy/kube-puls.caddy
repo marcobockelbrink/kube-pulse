@@ -1,7 +1,7 @@
 # Kube Puls website. Imported by the shared Caddyfile via `import sites/*.caddy`.
 # Deployed by site/deploy.sh; edit here, never on the server.
 # No `log` directive on purpose: the privacy page promises no access logs.
-kube-puls.bockelbrink.net {
+kube-puls.bockelbrink.net, kube-pulse.app, www.kube-pulse.app {
 	import sicherheitskopfzeilen
 	root * /etc/caddy/kube-puls
 	encode zstd gzip
