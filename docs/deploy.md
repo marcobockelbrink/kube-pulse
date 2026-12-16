@@ -59,8 +59,45 @@ Die Root-CA der Geräte bleibt offline; im Cluster liegt nur die Zwischen-CA
 ## Installieren
 
 ```sh
-helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
+helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+  --version 0.8.0 -n kube-pulse -f my-values.yaml
 ```
+
+Der Chart liegt ab v0.8.0 als OCI-Paket in der GitHub-Registry
+([Paketseite](https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse)),
+ein Klonen des Repos ist nicht nötig. Er ist wie die Images per cosign keyless signiert:
+
+```sh
+cosign verify ghcr.io/marcobockelbrink/charts/kube-pulse:0.8.0 \
+  --certificate-identity-regexp '^https://github.com/marcobockelbrink/kube-pulse/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9.]+)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Die CLI `kubepulse` hängt als fertiges Programm an jedem
+[Release](https://github.com/marcobockelbrink/kube-pulse/releases/latest) (macOS, Linux,
+Windows; amd64 und arm64), dazu `kubepulse_<version>_SHA256SUMS`. Herkunft prüfen und
+entpacken, zum Beispiel für macOS auf Apple-Chips:
+
+```sh
+gh attestation verify kubepulse_0.8.0_darwin_arm64.tar.gz --repo marcobockelbrink/kube-pulse
+tar -xzf kubepulse_0.8.0_darwin_arm64.tar.gz
+sudo install kubepulse_0.8.0_darwin_arm64/kubepulse /usr/local/bin/
+```
+
+Die Programme sind nicht von Apple notarisiert: Wer das Archiv im Browser lädt, gibt es
+unter macOS vor dem Entpacken einmal frei
+(`xattr -d com.apple.quarantine kubepulse_0.8.0_darwin_arm64.tar.gz`); mit `curl` oder
+`gh release download` geladen entfällt das. Aus dem Quelltext (im geklonten Repo):
+`go install ./cmd/kubepulse`.
+
+*English:* Since v0.8.0 the chart is an OCI package in the GitHub registry (no clone needed),
+signed with cosign keyless like the images (verify as above). The `kubepulse` CLI is attached
+to every [release](https://github.com/marcobockelbrink/kube-pulse/releases/latest) for macOS,
+Linux and Windows (amd64, arm64) with a `SHA256SUMS` file; check it with
+`gh attestation verify <archive> --repo marcobockelbrink/kube-pulse`. The binaries are not
+notarized by Apple: for an archive downloaded in a browser run
+`xattr -d com.apple.quarantine <archive>` before unpacking. From source (in a clone):
+`go install ./cmd/kubepulse`.
 
 | Value | Default | Bedeutung |
 |---|---|---|
@@ -195,9 +232,10 @@ Das Skript verlangt mindestens einen Issuer-Namen. Wer gar keinen OIDC-Anbieter 
 Der Chart bringt zwei CRDs mit: `deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml` und `crds/revocations.kubepulse.io.yaml`. **Helm installiert CRDs nur bei der Erstinstallation und aktualisiert sie bei `helm upgrade` nie** (`--skip-crds` überspringt sie auch bei der Installation). Bei einem bestehenden Release also beide Dateien **vor** dem Upgrade des Agenten anwenden:
 
 ```sh
-kubectl apply -f deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml \
-              -f deploy/helm/kube-pulse/crds/revocations.kubepulse.io.yaml
-helm upgrade kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
+base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v0.8.0/deploy/helm/kube-pulse/crds
+kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
+helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+  --version 0.8.0 -n kube-pulse -f my-values.yaml
 ```
 
 **Reihenfolge für eine bestehende Installation:** (1) die beiden CRD-Dateien anwenden (siehe oben), (2) die Enrollment-CA mit `hack/issue-enrollment-ca.sh` neu ausstellen, sodass sie `invite` erlaubt, und das Secret `enrollCA.secretName` aktualisieren, (3) Chart und Agent aktualisieren, (4) erst danach `invite.enabled: true` setzen und erneut `helm upgrade` ausführen. Der Agent liest die Zwischen-CA nur beim Start: Pods nach dem Austausch des Secrets neu starten (`kubectl -n kube-pulse rollout restart deployment/kube-pulse`, falls Schritt 3 sie nicht ohnehin neu startet).
@@ -377,7 +415,8 @@ networkPolicy:
 
 ```sh
 # 3. ausrollen
-helm upgrade kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml
+helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+  --version 0.8.0 -n kube-pulse -f my-values.yaml
 ```
 
 | Value | Default | Bedeutung |

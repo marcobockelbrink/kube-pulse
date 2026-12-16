@@ -139,8 +139,9 @@
       <ol class="steps">
         <li class="step">
           <h3>Install the agent with Helm</h3>
-          <p>The chart does not create any keys: create the namespace and TLS secrets first.</p>
-          <pre class="code" tabindex="0" aria-label="Command: Helm install"><code>helm upgrade --install kube-pulse deploy/helm/kube-pulse -n kube-pulse -f my-values.yaml</code></pre>
+          <p>The <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">chart is in the GitHub registry</a>, signed like the images. It does not create any keys: create the namespace and TLS secrets first.</p>
+          <pre class="code" tabindex="0" aria-label="Command: Helm install"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
+  --version 0.8.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Add your identity provider</h3>
@@ -148,7 +149,7 @@
         </li>
         <li class="step">
           <h3>Create a setup link, scan the QR code</h3>
-          <p>The <code>kubepulse</code> CLI creates the link; <code>--qr</code> also prints it as a QR code in the terminal. The link contains no secrets.</p>
+          <p>The <code>kubepulse</code> CLI creates the link; <code>--qr</code> also prints it as a QR code in the terminal. The link contains no secrets. Ready-made CLI builds for macOS, Linux and Windows are <a href="https://github.com/marcobockelbrink/kube-pulse/releases/latest">attached to the latest release</a>.</p>
           <pre class="code" tabindex="0" aria-label="Command: create setup link"><code>kubepulse setup-link --name prod --addr pulse.example.org:9090 \
   --enroll-addr pulse.example.org:9443 \
   --issuer https://sso.example.org/realms/ops --client-id kube-pulse \
