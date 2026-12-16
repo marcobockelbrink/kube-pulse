@@ -57,8 +57,20 @@ enum AgentVersionText {
 /// der App → Badge in der Übersicht. Patch-Nummer zählt nicht; leere/unlesbare
 /// Agent-Version → kein Hinweis.
 enum AgentUpdate {
-  /// Upgrade-Anleitung auf der Webseite.
-  static let link = URL(string: "https://kube-pulse.app/update")!
+  /// Abschnitt „Agent aktualisieren“ der Homepage in der App-Sprache: Deutsch auf
+  /// der Startseite, alles andere auf der englischen Seite.
+  static func link(language: String) -> URL {
+    let isGerman = Locale.Language(identifier: language).languageCode == .german
+    return URL(string: isGerman ? "https://kube-pulse.app/#update" : "https://kube-pulse.app/en/#update")!
+  }
+
+  /// Link in der Sprache der App-Texte (wie Datenschutz und Impressum).
+  static var currentLink: URL { link(language: SiteLinks.appLanguage) }
+
+  /// Hinweis zeigen? In der Demo nie (ihre Cluster laufen mit einem erfundenen, alten Agenten).
+  static func showHint(agent: String?, app: String, isDemo: Bool) -> Bool {
+    !isDemo && needsUpdate(agent: agent, app: app)
+  }
 
   /// Eigene App-Version, z. B. "1.2".
   static var appVersion: String {
@@ -73,8 +85,10 @@ enum AgentUpdate {
   /// „1.2.3“, „1.2“, „1.2.3-dev“, „1.2+build“ → (1, 2); sonst nil.
   private static func parse(_ v: String) -> (Int, Int)? {
     let core = v.split(separator: "+", maxSplits: 1).first?.split(separator: "-", maxSplits: 1).first ?? ""
-    let parts = core.split(separator: ".").compactMap { Int($0) }
-    guard parts.count >= 2 else { return nil }
-    return (parts[0], parts[1])
+    // Ein unlesbarer Teil („v1“, „x“) heißt „unbekannt“, nicht „ältere Version“.
+    let parts = core.split(separator: ".", omittingEmptySubsequences: false)
+    let numbers = parts.compactMap { Int($0) }
+    guard numbers.count == parts.count, numbers.count >= 2 else { return nil }
+    return (numbers[0], numbers[1])
   }
 }

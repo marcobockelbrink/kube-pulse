@@ -331,6 +331,7 @@ private fun Screen(
             onSettings = { push(Route.Settings) },
             onAdd = onAdd,
             onStartDemo = onStartDemo,
+            isDemo = isDemo,
         )
         is Route.Detail -> {
             val row = rows.firstOrNull { it.id == top.id }
