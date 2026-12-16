@@ -395,9 +395,17 @@ private fun Screen(
                     pushBusy = row.id in pushBusy,
                     notificationsBlocked = blocked,
                     renameError = renameError,
-                    onRename = { name -> model.rename(row.id, name) { e -> renameError = e } },
+                    onRename = { name ->
+                        var ok = true
+                        model.rename(row.id, name) { e -> renameError = e; ok = false }
+                        ok
+                    },
                     onClearRenameError = { renameError = null },
-                    onRestoreOriginalName = { model.restoreOriginalName(row.id) },
+                    onRestoreOriginalName = {
+                        var ok = true
+                        model.restoreOriginalName(row.id) { e -> renameError = e; ok = false }
+                        ok
+                    },
                     onPushChange = { model.setPush(row.id, it) },
                     onSleepChange = { model.setSleep(row.id, it) },
                     onRetryPush = { model.loadPush(row.id) },

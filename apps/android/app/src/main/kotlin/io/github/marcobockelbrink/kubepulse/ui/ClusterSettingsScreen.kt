@@ -58,9 +58,9 @@ fun ClusterSettingsScreen(
     pushBusy: Boolean = false,
     notificationsBlocked: Boolean = false,
     renameError: io.github.marcobockelbrink.kubepulse.core.ClusterRenameException? = null,
-    onRename: (String) -> Unit = {},
+    onRename: (String) -> Boolean = { true },
     onClearRenameError: () -> Unit = {},
-    onRestoreOriginalName: () -> Unit = {},
+    onRestoreOriginalName: () -> Boolean = { true },
     onPushChange: (PushSwitches) -> Unit = {},
     onSleepChange: (SleepSchedule?) -> Unit = {},
     onRetryPush: () -> Unit = {},
@@ -69,7 +69,8 @@ fun ClusterSettingsScreen(
     onRemove: () -> Unit,
 ) {
     var confirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    var showRename by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // Startwert des Umbenennen-Dialogs; null = Dialog zu.
+    var renameStart by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val config = row.record.config
     val version = (row.state as? io.github.marcobockelbrink.kubepulse.core.ClusterState.Live)?.pulse?.agentVersion?.takeIf { it.isNotEmpty() }
         ?: stringResource(R.string.cluster_agent_version_unknown)
@@ -83,20 +84,23 @@ fun ClusterSettingsScreen(
             androidx.compose.foundation.layout.Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !isDemo) { showRename = true }
+                    .clickable(enabled = !isDemo) { renameStart = config.name }
                     .padding(16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(stringResource(R.string.cluster_name), color = Kp.colors.text)
                 Text(config.name, color = Kp.colors.secondary)
             }
-            if (config.name != config.originalName) {
+            if (!isDemo && config.name != config.originalName) {
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                 Text(
                     stringResource(R.string.cluster_restore_original_name),
                     Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = !isDemo) { onRestoreOriginalName() }
+                        .clickable {
+                            // Name schon vergeben: Dialog mit dem Originalnamen, der Hinweis nennt den anderen Cluster.
+                            if (!onRestoreOriginalName()) renameStart = config.originalName
+                        }
                         .padding(16.dp),
                     color = Kp.colors.accent,
                 )
@@ -154,12 +158,15 @@ fun ClusterSettingsScreen(
             onRemove()
         }, onDismiss = { confirm = false })
     }
-    if (showRename) {
+    renameStart?.let { start ->
         RenameDialog(
-            initial = config.name,
+            initial = start,
             error = renameError,
-            onSave = { onClearRenameError(); onRename(it) },
-            onDismiss = { showRename = false; onClearRenameError() },
+            onSave = {
+                onClearRenameError()
+                if (onRename(it)) renameStart = null
+            },
+            onDismiss = { renameStart = null; onClearRenameError() },
         )
     }
 }

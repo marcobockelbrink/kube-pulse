@@ -747,13 +747,22 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         return scope.launch { saveRecord(target.copy(config = target.config.copy(name = name))) }
     }
 
-    /** Stellt den Namen aus dem Einrichtungs-Link wieder her. In der Demo wirkungslos. */
-    fun restoreOriginalName(id: UUID): Job? {
+    /**
+     * Stellt den Namen aus dem Einrichtungs-Link wieder her. Heißt inzwischen ein anderer Cluster so,
+     * wird das wie beim Umbenennen abgelehnt ([onError]). In der Demo wirkungslos.
+     */
+    fun restoreOriginalName(id: UUID, onError: (ClusterRenameException) -> Unit = {}): Job? {
         if (demo.value != null) return null
         val target = record(id) ?: return null
         val original = target.config.originalName
         if (original == target.config.name) return null
-        return scope.launch { saveRecord(target.copy(config = target.config.copy(name = original))) }
+        val name = try {
+            ClusterRename.validate(original, records.value.map { it.config }, id)
+        } catch (e: ClusterRenameException) {
+            onError(e)
+            return null
+        }
+        return scope.launch { saveRecord(target.copy(config = target.config.copy(name = name))) }
     }
 
     /**

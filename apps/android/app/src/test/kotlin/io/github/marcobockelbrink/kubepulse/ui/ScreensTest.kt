@@ -977,4 +977,24 @@ class ScreensTest {
         compose.onNodeWithText(s(R.string.cluster_serial)).assertDoesNotExist()
         compose.onNodeWithText(s(R.string.cluster_issuer)).assertDoesNotExist()
     }
+
+    /** Umbenennen (PR #112): Nach erfolgreichem „Sichern“ schließt der Dialog. */
+    @Test
+    fun renameDialogClosesAfterSuccessfulSave() {
+        val saved = mutableListOf<String>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(
+                    row(ClusterState.NoConnection), isDemo = false, busy = false,
+                    onRename = { saved += it; true }, onBack = {}, onRemove = {},
+                )
+            }
+        }
+        compose.onNodeWithText(s(R.string.cluster_name)).performClick()
+        compose.onNodeWithText(s(R.string.cluster_rename_title)).assertIsDisplayed()
+        compose.onNodeWithText(s(R.string.cluster_rename_save)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Produktion"), saved)
+        compose.onNodeWithText(s(R.string.cluster_rename_title)).assertDoesNotExist()
+    }
 }

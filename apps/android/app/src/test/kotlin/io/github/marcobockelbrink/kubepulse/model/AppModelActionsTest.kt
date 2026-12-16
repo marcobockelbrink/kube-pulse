@@ -61,4 +61,26 @@ class AppModelActionsTest {
         assertEquals(wipes, env.wipes)
         assertEquals(1, model.clusters.value.size)
     }
+
+    /** „Originalname wiederherstellen“ darf keinen doppelten Namen erzeugen (PR #112). */
+    @Test
+    fun restoreOriginalNameRefusesNameOfAnotherCluster() = runTest {
+        val env = TestEnv(this)
+        val a = testConfig("Produktion")
+        val b = testConfig("Staging")
+        env.seed(a)
+        env.seed(b)
+        val model = env.model()
+        runCurrent()
+        model.rename(a.id, "Prod")?.join()
+        model.rename(b.id, "Produktion")?.join()
+        var error: io.github.marcobockelbrink.kubepulse.core.ClusterRenameException? = null
+        model.restoreOriginalName(a.id) { error = it }?.join()
+        runCurrent()
+        val dup = error as? io.github.marcobockelbrink.kubepulse.core.ClusterRenameException.Duplicate
+        assertEquals("Hinweis nennt den anderen Cluster", b.id, dup?.cluster?.id)
+        val names = model.clusters.value.associate { it.record.config.id to it.record.config.name }
+        assertEquals("Name bleibt unverändert", "Prod", names[a.id])
+        assertEquals("Produktion", names[b.id])
+    }
 }
