@@ -52,3 +52,29 @@ enum AgentVersionText {
     return raw
   }
 }
+
+/// Update-Hinweis (Idee 2): Haupt- und Nebennummer des Agenten kleiner als die
+/// der App → Badge in der Übersicht. Patch-Nummer zählt nicht; leere/unlesbare
+/// Agent-Version → kein Hinweis.
+enum AgentUpdate {
+  /// Upgrade-Anleitung auf der Webseite.
+  static let link = URL(string: "https://kube-pulse.app/update")!
+
+  /// Eigene App-Version, z. B. "1.2".
+  static var appVersion: String {
+    (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
+  }
+
+  static func needsUpdate(agent: String?, app: String) -> Bool {
+    guard let a = parse(agent ?? ""), let b = parse(app) else { return false }
+    return a.0 < b.0 || (a.0 == b.0 && a.1 < b.1)
+  }
+
+  /// „1.2.3“, „1.2“, „1.2.3-dev“, „1.2+build“ → (1, 2); sonst nil.
+  private static func parse(_ v: String) -> (Int, Int)? {
+    let core = v.split(separator: "+", maxSplits: 1).first?.split(separator: "-", maxSplits: 1).first ?? ""
+    let parts = core.split(separator: ".").compactMap { Int($0) }
+    guard parts.count >= 2 else { return nil }
+    return (parts[0], parts[1])
+  }
+}

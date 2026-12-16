@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.marcobockelbrink.kubepulse.BuildConfig
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsInfo
@@ -127,6 +128,22 @@ fun ClusterSettingsScreen(
             }
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             ValueRow(stringResource(R.string.cluster_agent_version), version)
+            val liveAgent = (row.state as? io.github.marcobockelbrink.kubepulse.core.ClusterState.Live)?.pulse?.agentVersion
+            if (io.github.marcobockelbrink.kubepulse.core.AgentUpdate.needsUpdate(liveAgent, BuildConfig.VERSION_NAME)) {
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                Text(
+                    stringResource(R.string.cluster_agent_update_hint),
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                io.github.marcobockelbrink.kubepulse.core.AgentUpdate.LINK.toString().let { android.net.Uri.parse(it) }))
+                        }
+                        .padding(16.dp),
+                    color = Kp.colors.accent,
+                )
+            }
         }
         info?.serial?.let { serial ->
             Section(stringResource(R.string.cluster_serial), footer = stringResource(R.string.cluster_serial_footer)) {

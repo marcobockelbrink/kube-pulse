@@ -251,6 +251,12 @@ struct ClusterRow: View {
         .font(.body.weight(.semibold))
         .foregroundStyle(Theme.text)
         .lineLimit(1)
+      if AgentUpdate.needsUpdate(agent: summary.pulse?.agentVersion, app: AgentUpdate.appVersion) {
+        Image(systemName: "arrow.up.circle.fill")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(.orange)
+          .accessibilityLabel(Text(L10n.string("overview.agentUpdate")))
+      }
       Spacer(minLength: 8)
       Text(verbatim: detail)
         .font(.footnote)
