@@ -228,3 +228,12 @@ andere ist 404; die CSP bleibt bei `'self'`. Links zum App Store und zu Google P
 `data-umami-event="appstore"` bzw. `"google-play"`. `check.sh` meldet Seiten ohne das Tag, jedes andere
 Skript und Store-Links ohne Ereignis. Neue Seiten brauchen das Tag; der Abschnitt „Besucherzählung“
 in der Datenschutzerklärung (DE/EN) beschreibt, was gezählt wird.
+
+Kopfzeilen, mit denen ein Besucher eine andere IP-Adresse oder ein anderes Land vortäuschen könnte
+(`X-Real-IP`, `Forwarded`, `CF-*`, `X-Vercel-*`, `CloudFront-*`, `EO-*` u. a.), entfernt Caddy vor
+dem Weiterreichen. `True-Client-IP` (liest Umami als Erstes) und `X-Forwarded-For` setzt Caddy
+selbst auf die Adresse, die es gesehen hat. Nicht abgedeckt: Umami nimmt auch ein Feld `ip` im
+JSON von `api/send` an; damit lassen sich Zählungen weiter verfälschen (hingenommen, die
+Website-ID ist ohnehin öffentlich). Wie sich der Block wirklich
+verhält (Erlaubnisliste, Pfad-Tricks, Kopfzeilen), prüft `tests/statistik_proxy_test.sh` mit dem
+Caddy-Image des Servers und einem Echo-Dienst statt Umami (braucht Docker).

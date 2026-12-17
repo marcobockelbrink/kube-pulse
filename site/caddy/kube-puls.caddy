@@ -18,7 +18,28 @@ kube-pulse.app {
 		request_body {
 			max_size 16KB
 		}
-		reverse_proxy statistik-umami:3000
+		# Umami reads the client address from a list of proxy headers. True-Client-IP comes first in
+		# every Umami version, so Caddy sets it to the address it saw; all other IP and location
+		# headers a visitor could send are stripped (X-Forwarded-For is set by Caddy itself).
+		# Not covered: Umami also accepts an "ip" field in the JSON body. Tested in
+		# tests/statistik_proxy_test.sh.
+		reverse_proxy statistik-umami:3000 {
+			header_up True-Client-IP {remote_host}
+			header_up -X-Client-IP
+			header_up -X-Real-IP
+			header_up -X-Cluster-Client-IP
+			header_up -X-Forwarded
+			header_up -Forwarded
+			header_up -X-Appengine-User-IP
+			header_up -DO-Connecting-IP
+			header_up -Fastly-Client-IP
+			header_up -CF-*
+			header_up -X-Vercel-*
+			header_up -CloudFront-*
+			header_up -X-NF-Client-Connection-IP
+			header_up -EO-*
+			header_up -X-Umami-Client-*
+		}
 	}
 
 	file_server
