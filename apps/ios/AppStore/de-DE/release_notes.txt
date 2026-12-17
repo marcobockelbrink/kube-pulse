@@ -1,1 +1,1 @@
-Die App heißt jetzt Kube Pulse. Neu in 1.1: Mitteilung, wenn sich ein Cluster 20 Minuten nicht meldet, Schlafzeiten je Cluster und die Anzeige „schläft bis …“ statt eines bloßen Verbindungsfehlers.
+Neu in 1.2: Cluster lassen sich in der App umbenennen (ein kleiner Stift neben dem Namen zeigt es), der Originalname ist jederzeit wiederherstellbar. Die App zeigt die Agent-Version je Cluster und weist darauf hin, wenn der Agent älter ist als die App, mit Link zur Anleitung fürs Update.
