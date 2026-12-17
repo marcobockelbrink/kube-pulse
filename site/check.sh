@@ -10,6 +10,7 @@ if [ ! -d "$root" ]; then
 fi
 root="$(cd "$root" && pwd)"
 status=0
+STATS_TAG='<script defer src="/statistik/script.js" data-website-id="c8191499-b332-4e68-b94e-b1ba174f9ab8" data-host-url="/statistik" data-do-not-track="true"></script>'
 
 report() { # file reason
   echo "$1: $2"
@@ -52,6 +53,24 @@ check_page() { # abs_file
   grep -qiE '<title[ >]' <<<"$content" || report "$rel" "missing title"
   grep -qiE 'hreflang=' <<<"$content" || report "$rel" "missing hreflang link"
 
+  # Visitor statistics (Umami via /statistik/ on the own address): exactly this tag is required and
+  # is the only script allowed. It is cut out before the checks below, which keep flagging any other
+  # script; /statistik/script.js is proxied by Caddy, so it is not a file under public/.
+  local n_stats rest="${content//"$STATS_TAG"/}"
+  n_stats=$(( (${#content} - ${#rest}) / ${#STATS_TAG} ))
+  if [ "$n_stats" -eq 1 ]; then
+    content="$rest"
+  elif [ "$n_stats" -eq 0 ]; then
+    report "$rel" "missing statistics script"
+  else
+    report "$rel" "statistics script more than once"
+  fi
+  # Store links must carry a Umami click event.
+  while IFS= read -r tag; do
+    [ -z "$tag" ] && continue
+    grep -qiE '[[:space:]]data-umami-event=' <<<"$tag" || report "$rel" "store link without data-umami-event"
+  done < <(grep -oiE '<a[[:space:]][^>]*href="https://(apps\.apple\.com|play\.google\.com)/[^>]*>' <<<"$content")
+
   grep -qiE '[[:space:]]style[[:space:]]*=' <<<"$content" && report "$rel" "inline style attribute"
   grep -qiE '<style([[:space:]>/]|$)' <<<"$content" && report "$rel" "inline style element"
   grep -qiE '<script([[:space:]>/]|$)' <<<"$content" && report "$rel" "script element"
@@ -66,7 +85,7 @@ check_page() { # abs_file
     case "$val" in
       *://*|//*) report "$rel" "external resource: $val" ;;
     esac
-  done < <(grep -oiE "[[:space:]]src[[:space:]]*=[[:space:]]*(\"[^\"]*\"|'[^']*')" <<<"$content")
+  done < <(grep -oiE "[[:space:]](src|poster)[[:space:]]*=[[:space:]]*(\"[^\"]*\"|'[^']*')" <<<"$content")
   while IFS= read -r tag; do
     [ -z "$tag" ] && continue
     rv="$(grep -oiE "[[:space:]]rel[[:space:]]*=[[:space:]]*(\"[^\"]*\"|'[^']*'|[^[:space:]>]+)" <<<"$tag" | head -n1)"
@@ -91,7 +110,7 @@ check_page() { # abs_file
       "" | \#* | *:* | //*) continue ;;
     esac
     resolves "$pdir" "$val" || report "$rel" "broken link: $val"
-  done < <(grep -oiE "[[:space:]](href|src)[[:space:]]*=[[:space:]]*(\"[^\"]*\"|'[^']*')" <<<"$content")
+  done < <(grep -oiE "[[:space:]](href|src|poster)[[:space:]]*=[[:space:]]*(\"[^\"]*\"|'[^']*')" <<<"$content")
 
   # Language pair (index.html pages only).
   if [ "$(basename "$f")" = "index.html" ]; then

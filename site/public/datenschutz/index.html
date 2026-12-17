@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Datenschutz – Kube Pulse</title>
-<meta name="description" content="Datenschutzerklärung für die Webseite und die App Kube Pulse: keine Cookies, kein Tracking, keine Analyse.">
+<meta name="description" content="Datenschutzerklärung für die Webseite und die App Kube Pulse: keine Cookies, nur eine anonyme Besucherzählung auf eigenem Server.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#326ce5">
 <link rel="canonical" href="https://kube-pulse.app/datenschutz/">
@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="../assets/site.css">
 <link rel="icon" type="image/png" href="../favicon.png">
 <link rel="apple-touch-icon" href="../assets/icon.png">
+<script defer src="/statistik/script.js" data-website-id="c8191499-b332-4e68-b94e-b1ba174f9ab8" data-host-url="/statistik" data-do-not-track="true"></script>
 </head>
 <body>
 <a class="skip" href="#inhalt">Zum Inhalt springen</a>
@@ -32,13 +33,22 @@
   <div class="wrap">
     <h2 id="webseite">Diese Webseite</h2>
     <ul>
-      <li>Diese Seite schreibt keine Zugriffsprotokolle. Die IP-Adresse wird nur verarbeitet, um die Seite auszuliefern.</li>
+      <li>Diese Seite schreibt keine Zugriffsprotokolle. Die IP-Adresse wird nur verarbeitet, um die Seite auszuliefern, und – ohne sie zu speichern – für die Besucherzählung (siehe unten).</li>
       <li>Es gibt keine Cookies.</li>
       <li>Es werden keine Ressourcen von Dritten geladen.</li>
-      <li>Es gibt keine Analyse und kein Tracking.</li>
+      <li>Es gibt kein Tracking über Seiten hinweg und keine Werbung; Besuche werden nur anonym gezählt (siehe unten).</li>
       <li>Gehostet wird die Seite bei Hetzner in Deutschland.</li>
     </ul>
     <p>Verantwortlich: Marco Bockelbrink, Hasenweg 7, 32051 Herford, Deutschland, E-Mail <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a> (siehe auch <a href="/impressum/">Impressum</a>).</p>
+
+    <h3 id="statistik">Besucherzählung</h3>
+    <p>Um zu sehen, wie viele Menschen die Seite besuchen und wie oft sie zum App Store oder zu Google Play wechseln, zählt die Seite Besuche mit <a href="https://umami.is/">Umami</a>. Umami läuft auf meinem eigenen Server bei Hetzner in Deutschland; das kleine Skript und die Zählung laufen über diese Adresse (kube-pulse.app/statistik/), es wird nichts an Dritte übermittelt.</p>
+    <ul>
+      <li>Gezählt werden: die aufgerufene Seite mit Titel und Link-Parametern, die Seite, von der du kommst, Browser, Betriebssystem, Gerätetyp, Bildschirmgröße, Sprache, Land, Region und Stadt (aus der IP-Adresse abgeleitet) und ein Klick auf den Link zum App Store oder zu Google Play.</li>
+      <li>Es werden keine Cookies gesetzt und nichts auf deinem Gerät gespeichert. Die IP-Adresse wird nicht gespeichert; Besuche werden über eine Kennung aus Browserdaten und IP-Adresse zusammengefasst, die jeden Monat neu berechnet wird; du wirst also höchstens innerhalb eines Kalendermonats wiedererkannt, nicht darüber hinaus.</li>
+      <li>Hast du in deinem Browser „Nicht verfolgen“ (Do Not Track) eingeschaltet, zählt die Seite deinen Besuch nicht.</li>
+      <li>Zweck und Rechtsgrundlage: Reichweite der Seite messen; berechtigtes Interesse (Art. 6 Abs. 1 lit. f DSGVO). Du kannst jederzeit widersprechen, etwa mit „Nicht verfolgen“ oder einem Werbeblocker.</li>
+    </ul>
 
     <h2 id="app">Die App Kube Pulse</h2>
     <p>Kube Pulse ist eine rein lesende Überwachungs-App für Kubernetes, für iPhone und Android. Die App erhebt keine personenbezogenen Daten für den Entwickler – außer dem, was du selbst als Feedback schickst, und dem, was für Benachrichtigungen nötig ist, wenn du sie bestätigst (beides siehe unten). Darüber hinaus gibt sie keine Daten an Dritte weiter. Es gibt keine Werbung, kein Tracking und keine Analyse.</p>

@@ -213,3 +213,18 @@ qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/testflight.svg "https:/
 qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/android-test.svg "https://play.google.com/apps/testing/io.github.marcobockelbrink.kubepulse"
 sed -i '' 's/style="stroke:#000000"/stroke="#000000"/' public/assets/qr/*.svg
 ```
+
+## Besucherzählung (Umami)
+
+Jede Seite lädt im `<head>` genau dieses Tag (Website „kube-pulse.app“ in der Umami-Instanz
+statistik.bockelbrink.net):
+
+```html
+<script defer src="/statistik/script.js" data-website-id="c8191499-b332-4e68-b94e-b1ba174f9ab8" data-host-url="/statistik" data-do-not-track="true"></script>
+```
+
+Caddy reicht unter `/statistik/` nur `script.js` und `api/send` an `statistik-umami:3000` durch, alles
+andere ist 404; die CSP bleibt bei `'self'`. Links zum App Store und zu Google Play tragen
+`data-umami-event="appstore"` bzw. `"google-play"`. `check.sh` meldet Seiten ohne das Tag, jedes andere
+Skript und Store-Links ohne Ereignis. Neue Seiten brauchen das Tag; der Abschnitt „Besucherzählung“
+in der Datenschutzerklärung (DE/EN) beschreibt, was gezählt wird.

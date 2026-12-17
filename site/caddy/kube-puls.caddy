@@ -7,7 +7,20 @@ kube-pulse.app {
 	encode zstd gzip
 	# No referrer to linked sites (GitHub, App Store, Play): fits the no-logs promise.
 	header Referrer-Policy "no-referrer"
-	header Content-Security-Policy "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	header Content-Security-Policy "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	# Visitor statistics (Umami, container statistik-umami from ~/statistik, dashboard only at
+	# statistik.bockelbrink.net): only the script and the counting call go through the own address,
+	# so the CSP stays at 'self'. Everything else under /statistik/ is a 404. No rate_limit here:
+	# the block must also validate with the plain caddy image in tests/caddy_validate.sh.
+	handle_path /statistik/* {
+		@fremd not path /script.js /api/send
+		respond @fremd 404
+		request_body {
+			max_size 16KB
+		}
+		reverse_proxy statistik-umami:3000
+	}
+
 	file_server
 
 	handle_errors 404 {
