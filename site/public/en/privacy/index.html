@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy – Kube Pulse</title>
-<meta name="description" content="Privacy policy for the Kube Pulse website and app: no cookies, no tracking, no analytics.">
+<meta name="description" content="Privacy policy for the Kube Pulse website and app: no cookies, only anonymous visitor statistics on our own server.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#326ce5">
 <link rel="canonical" href="https://kube-pulse.app/en/privacy/">
@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="../../assets/site.css">
 <link rel="icon" type="image/png" href="../../favicon.png">
 <link rel="apple-touch-icon" href="../../assets/icon.png">
+<script defer src="/statistik/script.js" data-website-id="c8191499-b332-4e68-b94e-b1ba174f9ab8" data-host-url="/statistik" data-do-not-track="true"></script>
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
@@ -32,13 +33,22 @@
   <div class="wrap">
     <h2 id="website">This website</h2>
     <ul>
-      <li>This site writes no access logs. The IP address is processed only to deliver the page.</li>
+      <li>This site writes no access logs. The IP address is processed only to deliver the page and – without storing it – for the visitor statistics (see below).</li>
       <li>There are no cookies.</li>
       <li>No resources are loaded from third parties.</li>
-      <li>There is no analytics and no tracking.</li>
+      <li>There is no cross-site tracking and no advertising; visits are only counted anonymously (see below).</li>
       <li>The site is hosted by Hetzner in Germany.</li>
     </ul>
     <p>Controller: Marco Bockelbrink, Hasenweg 7, 32051 Herford, Germany, email <a href="mailto:app@bockelbrink.net">app@bockelbrink.net</a> (see also the <a href="/en/imprint/">legal notice</a>).</p>
+
+    <h3 id="statistics">Visitor statistics</h3>
+    <p>To see how many people visit the site and how often they go on to the App Store or Google Play, the site counts visits with <a href="https://umami.is/">Umami</a>. Umami runs on my own server at Hetzner in Germany; the small script and the counting go through this address (kube-pulse.app/statistik/), nothing is sent to third parties.</p>
+    <ul>
+      <li>Counted are: the page visited with its title and link parameters, the page you came from, browser, operating system, device type, screen size, language, country, region and city (derived from the IP address) and a click on the link to the App Store or Google Play.</li>
+      <li>No cookies are set and nothing is stored on your device. The IP address is not stored; visits are grouped by an identifier derived from browser data and the IP address that is recalculated every month, so you are recognised at most within one calendar month, not beyond.</li>
+      <li>If you have turned on “Do Not Track” in your browser, the site does not count your visit.</li>
+      <li>Purpose and legal basis: measuring the reach of the site; legitimate interest (Art. 6(1)(f) GDPR). You can object at any time, for example with “Do Not Track” or an ad blocker.</li>
+    </ul>
 
     <h2 id="app">The Kube Pulse app</h2>
     <p>Kube Pulse is a read-only monitoring app for Kubernetes, for iPhone and Android. The app does not collect personal data for the developer – except what you send yourself as feedback and what notifications need if you confirm them (both see below). Beyond that it does not share data with third parties. There are no ads, no tracking and no analytics.</p>

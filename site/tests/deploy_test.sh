@@ -10,7 +10,7 @@ stubs="$here/stubs"
 fail=0
 IMPORT='import sites/*.caddy'
 # The CSP the site must send; deliberately a literal here, not parsed from the block.
-CSP_LITERAL="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+CSP_LITERAL="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 ok()  { echo "ok   $1"; }
 bad() { echo "FAIL $1: $2"; fail=1; [ -f "${out:-/nonexistent}" ] && sed 's/^/     | /' "$out"; }
@@ -627,6 +627,18 @@ t_referrer() {
   else echo "FAIL $name"; fail=1; fi
 }
 
+# (stats) /statistik/ forwards only the Umami script and the counting call, nothing else, no log
+t_stats() {
+  local name="stats block forwards only script.js and api/send to Umami" b="$site/caddy/kube-puls.caddy" want miss=""
+  for want in "handle_path /statistik/*" "@fremd not path /script.js /api/send" "respond @fremd 404" \
+    "max_size 16KB" "reverse_proxy statistik-umami:3000"; do
+    grep -qF "$want" "$b" || miss="$miss [$want]"
+  done
+  if [ -n "$miss" ]; then echo "FAIL $name: missing$miss"; fail=1
+  elif grep -qE "^[[:space:]]*log([[:space:]]|\$)" "$b"; then echo "FAIL $name: log directive"; fail=1
+  else ok "$name"; fi
+}
+
 # (v) an env file with a syntax error fails closed
 t_v() {
   local name="v env file with a syntax error is refused"
@@ -678,5 +690,5 @@ t_w() {
 t_a; t_b; t_c; t_c2; t_d; t_e; t_f; t_f2; t_g; t_h; t_h2; t_i; t_j
 t_k; t_k2; t_l; t_l2; t_m; t_n; t_n2; t_o; t_p; t_q; t_r
 t_s; t_t; t_u; t_h3; t_h4; t_i2
-t_csp; t_referrer; t_v; t_v2; t_w
+t_csp; t_referrer; t_stats; t_v; t_v2; t_w
 exit "$fail"
