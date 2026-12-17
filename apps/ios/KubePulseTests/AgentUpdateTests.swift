@@ -14,6 +14,8 @@ final class AgentUpdateTests: XCTestCase {
 
   func testPatchOnlyDoesNotTrigger() {
     XCTAssertFalse(AgentUpdate.needsUpdate(agent: "1.1.3", app: "1.1.0"))
+    // Patch-Release nur der Apps (z. B. 1.2.1) mit Agent 1.2.0: kein Hinweis.
+    XCTAssertFalse(AgentUpdate.needsUpdate(agent: "1.2.0", app: "1.2.1"))
     XCTAssertFalse(AgentUpdate.needsUpdate(agent: "1.1.0", app: "1.1.0"))
   }
 

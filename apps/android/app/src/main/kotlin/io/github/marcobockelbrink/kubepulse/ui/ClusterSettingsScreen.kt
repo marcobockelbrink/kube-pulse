@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -86,12 +89,29 @@ fun ClusterSettingsScreen(
             androidx.compose.foundation.layout.Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !isDemo) { renameStart = config.name }
+                    .clickable(
+                        enabled = !isDemo,
+                        onClickLabel = stringResource(R.string.cluster_rename_action),
+                        role = Role.Button,
+                    ) { renameStart = config.name }
                     .padding(16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 Text(stringResource(R.string.cluster_name), color = Kp.colors.text)
-                Text(config.name, color = Kp.colors.secondary)
+                androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(config.name, color = Kp.colors.secondary)
+                    // Grauer Stift zeigt, dass der Name änderbar ist; im Demo-Modus geht Umbenennen nicht.
+                    if (!isDemo) {
+                        androidx.compose.material3.Icon(
+                            Icons.Filled.Edit,
+                            // Nur Schmuck: die Bedeutung trägt onClickLabel der Zeile (TalkBack sagt es sonst doppelt).
+                            contentDescription = null,
+                            tint = Kp.colors.secondary,
+                            modifier = Modifier.padding(start = 8.dp).size(18.dp).testTag(RENAME_PENCIL_TAG),
+                        )
+                    }
+                }
             }
             if (!isDemo && config.name != config.originalName) {
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
@@ -333,3 +353,5 @@ private fun ActionText(text: String, onClick: () -> Unit) {
         fontWeight = FontWeight.SemiBold,
     )
 }
+
+internal const val RENAME_PENCIL_TAG = "renamePencil"

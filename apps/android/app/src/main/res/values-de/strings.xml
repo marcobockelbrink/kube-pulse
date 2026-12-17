@@ -282,6 +282,7 @@
     <string name="cluster_issuer">Anmeldedienst</string>
     <string name="cluster_agent_version">Agent-Version</string>
     <string name="cluster_agent_version_unknown">unbekannt</string>
+    <string name="cluster_rename_action">Umbenennen</string>
     <string name="cluster_rename_title">Cluster umbenennen</string>
     <string name="cluster_rename_save">Sichern</string>
     <string name="cluster_rename_cancel">Abbrechen</string>

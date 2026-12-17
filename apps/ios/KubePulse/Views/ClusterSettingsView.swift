@@ -20,10 +20,21 @@ struct ClusterSettingsView: View {
             Button {
               renameStart = record.config.name
             } label: {
-              LabeledContent("cluster.name") { Text(verbatim: record.config.name) }
+              LabeledContent("cluster.name") {
+                HStack(spacing: 8) {
+                  Text(verbatim: record.config.name)
+                  // Grauer Stift zeigt, dass der Name änderbar ist; im Demo-Modus geht Umbenennen nicht.
+                  if !isDemo {
+                    Image(systemName: "pencil")
+                      .foregroundStyle(.secondary)
+                      .accessibilityHidden(true)
+                  }
+                }
+              }
             }
             .buttonStyle(.plain)
             .disabled(isDemo)
+            .accessibilityHint(isDemo ? Text(verbatim: "") : Text("cluster.renameAction"))
             if !isDemo, record.config.name != record.config.originalName {
               Button("cluster.restoreOriginalName") {
                 Task {
