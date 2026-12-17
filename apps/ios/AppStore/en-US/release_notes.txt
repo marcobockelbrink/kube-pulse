@@ -1,1 +1,1 @@
-The app is now called Kube Pulse. New in 1.1: a notification when a cluster has not reported for 20 minutes, sleep times per cluster and "sleeps until …" instead of a bare connection error.
+New in 1.2: rename clusters in the app (a small pencil next to the name shows you can), and restore the original name at any time. The app shows the agent version per cluster and tells you when the agent is older than the app, with a link to the update guide.
