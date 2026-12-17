@@ -287,6 +287,7 @@
     <string name="cluster_issuer">Sign-in service</string>
     <string name="cluster_agent_version">Agent version</string>
     <string name="cluster_agent_version_unknown">unknown</string>
+    <string name="cluster_rename_action">Rename</string>
     <string name="cluster_rename_title">Rename cluster</string>
     <string name="cluster_rename_save">Save</string>
     <string name="cluster_rename_cancel">Cancel</string>

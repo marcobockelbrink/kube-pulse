@@ -19,6 +19,8 @@ class AgentUpdateTest {
     @Test
     fun patchOnlyDoesNotTrigger() {
         assertFalse(AgentUpdate.needsUpdate("1.1.3", "1.1.0"))
+        // Patch-Release nur der Apps (z. B. 1.2.1) mit Agent 1.2.0: kein Hinweis.
+        assertFalse(AgentUpdate.needsUpdate("1.2.0", "1.2.1"))
         assertFalse(AgentUpdate.needsUpdate("1.1.0", "1.1.0"))
     }
 

@@ -14,6 +14,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -1020,5 +1023,32 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText(app.getString(R.string.cluster_rename_duplicate, other.addr)).assertIsDisplayed()
         compose.onNodeWithText(s(R.string.cluster_rename_save)).assertIsNotEnabled()
+    }
+
+    @Test
+    fun nameRowShowsPencilSoRenamingIsVisible() {
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(row(ClusterState.NoConnection), isDemo = false, busy = false, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithTag(RENAME_PENCIL_TAG, useUnmergedTree = true).assertIsDisplayed()
+        // TalkBack: Zeile ist eine Schaltfläche mit „Umbenennen“ als Aktion, der Stift selbst bleibt stumm.
+        compose.onNode(
+            androidx.compose.ui.test.SemanticsMatcher("rename action") {
+                it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == s(R.string.cluster_rename_action)
+            },
+        ).assertIsDisplayed()
+        compose.onAllNodes(hasContentDescription(s(R.string.cluster_rename_action)), useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun demoShowsNoPencilAtName() {
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(row(ClusterState.NoConnection), isDemo = true, busy = false, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithTag(RENAME_PENCIL_TAG, useUnmergedTree = true).assertDoesNotExist()
     }
 }
