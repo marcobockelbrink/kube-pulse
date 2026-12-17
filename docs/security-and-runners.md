@@ -115,3 +115,44 @@ Keeper `~/actions-runners/kube-pulse-keeper.sh` (LaunchAgent
 `com.kubemobadmin.kube-pulse.keeper`) registriert fehlende Runner alle 30s per
 JIT-Config neu und startet den Listener-Prozess. Token fuer den LaunchAgent-Kontext:
 `~/actions-runners/.gh-token` (chmod 600).
+
+### PATH und Umgebung der Runner (`.path`, `.env`)
+
+Der Runner gibt Jobs nur den PATH aus der Datei `.path` im Runner-Verzeichnis
+mit, dazu die Variablen aus `.env`. Fehlen die Dateien, bekommen die Jobs nur
+`/usr/bin:/bin:/usr/sbin:/sbin`. Dann fehlen alle Werkzeuge aus Homebrew,
+etwa `helm`, `xcodegen` und `sonar-scanner`. Typische Fehler sind
+`helm: command not found` und `xcodegen fehlt auf dem Runner`.
+
+Der Keeper baut jedes Runner-Verzeichnis beim Neuregistrieren aus der Vorlage
+`~/actions-runners/_runner-base-kube-pulse` neu auf. Die beiden Dateien müssen
+deshalb **in der Vorlage** liegen, sonst sind sie nach der nächsten
+Neuregistrierung wieder weg. Seit 17.12.2026 liegen sie dort und in den drei
+Runner-Verzeichnissen (chmod 600):
+
+- `.path`: eine Zeile, z. B.
+  `/Users/marco/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Users/marco/Library/Android/sdk/platform-tools`
+- `.env`: `LANG`, `JAVA_HOME`, `ANDROID_HOME` und `AGENT_TOOLSDIRECTORY`,
+  dieselben Werte wie bei den übrigen Runnern auf dem Mac. Mit
+  `AGENT_TOOLSDIRECTORY` teilen sich die Runner einen Zwischenspeicher für die
+  Werkzeuge, die `actions/setup-go` herunterlädt.
+
+Ein laufender Listener liest die Dateien nur beim Start. Nach einer Änderung
+den Listener deshalb beenden (`kill -TERM $(cat <runner-dir>/listener.pid)`).
+Der Keeper registriert den Runner dann innerhalb von etwa 30 s neu und startet
+ihn wieder. Jobs, die schon zugeteilt waren, danach noch einmal starten
+(`gh run rerun <id> --failed`).
+
+Prüfen, ob ein Job den richtigen PATH bekommt: Der Schritt „Werkzeuge prüfen“
+im iOS-Job gibt den PATH aus, wenn ein Werkzeug fehlt.
+
+Läuft die Go-Prüfung einmal mit `go: no such tool "asm"` in einen Fehler,
+haben vermutlich zwei Runner gleichzeitig dieselbe Go-Version in den
+gemeinsamen Zwischenspeicher entpackt. Den Job einfach noch einmal starten.
+
+### SonarQube-Container
+
+Der Job `sonar` braucht die lokalen Container `sonarqube-db` und `sonarqube`.
+Bei `Connection refused` auf `localhost:9000` beide starten
+(`docker start sonarqube-db sonarqube`) und warten, bis
+`curl -s localhost:9000/api/system/status` den Status `UP` meldet.
