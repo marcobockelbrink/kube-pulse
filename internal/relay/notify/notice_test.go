@@ -120,7 +120,7 @@ func TestNoticeNewSingle(t *testing.T) {
 	e.clock.Add(5 * time.Minute)
 	e.reportNotices("r1", "cve", nt("a", "high"), nt("b", "high"))
 	e.wantMsgs(
-		newMsg("tok1", "cve", 1, "high", ""), newMsg("tok2", "cve", 1, "high", ""),
+		newMsg("tok1", "cve", 1, "high", "blob-a"), newMsg("tok2", "cve", 1, "high", "blob-a"),
 		newMsg("tok1", "cve", 1, "high", "blob-b"), newMsg("tok2", "cve", 1, "high", "blob-b"),
 	)
 	e.wantNotified("d1", "cve", "a=high", "b=high")
@@ -196,7 +196,7 @@ func TestNoticeResolvedOnlyToNotified(t *testing.T) {
 	e.reportNotices("r1", "cve", nt("a", "high"))
 	e.clock.Add(21 * time.Minute)
 	e.reportNotices("r1", "cve")
-	e.wantMsgs(newMsg("tok1", "cve", 1, "high", ""), resolvedMsg("tok1", "cve", 1, "high", "blob-a"))
+	e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-a"), resolvedMsg("tok1", "cve", 1, "high", "blob-a"))
 	e.wantOpen("cve")
 	e.wantNotified("d1", "cve")
 }
@@ -235,7 +235,7 @@ func TestNoticeRaisedCrossesThreshold(t *testing.T) {
 	// a steigt wieder über die Schwelle: neu.
 	e.clock.Add(6 * time.Minute)
 	e.reportNotices("r1", "cve", nt("a", "high"), nt("b", "high"))
-	e.wantMsgs(newMsg("tok1", "cve", 1, "high", ""), newMsg("tok1", "cve", 1, "high", "blob-b"),
+	e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-a"), newMsg("tok1", "cve", 1, "high", "blob-b"),
 		newMsg("tok1", "cve", 1, "high", "blob-a"))
 	e.wantNotified("d1", "cve", "a=high", "b=high")
 }
@@ -246,7 +246,7 @@ func TestCVERescoreAboveThresholdSilent(t *testing.T) {
 	first := e.clock.Now()
 	e.clock.Add(6 * time.Minute)
 	e.reportNotices("r1", "cve", nt("a", "critical"))
-	e.wantMsgs(newMsg("tok1", "cve", 1, "medium", ""))
+	e.wantMsgs(newMsg("tok1", "cve", 1, "medium", "blob-a"))
 	e.wantOpen("cve", "a=critical")
 	e.wantNotified("d1", "cve", "a=critical")
 	if s := e.sub("d1"); !s.LastNoticePushAt.Equal(first) {
@@ -261,15 +261,15 @@ func TestNoticeCooldownSeparateFromStatus(t *testing.T) {
 	e.n.Report(cid, "r1", Red, "")
 	e.reportNotices("r1", "cve", nt("a", "high"))
 	red := deliver.Call{Token: "tok1", Message: deliver.Message{Status: Red}}
-	e.wantMsgs(red, newMsg("tok1", "cve", 1, "high", ""))
+	e.wantMsgs(red, newMsg("tok1", "cve", 1, "high", "blob-a"))
 
 	// Innerhalb der Hinweis-Sperrzeit: nichts.
 	e.clock.Add(time.Minute)
 	e.reportNotices("r1", "cve", nt("a", "high"), nt("b", "high"))
-	e.wantMsgs(red, newMsg("tok1", "cve", 1, "high", ""))
+	e.wantMsgs(red, newMsg("tok1", "cve", 1, "high", "blob-a"))
 	// Danach kommt b auch ohne neuen Bericht.
 	e.advance(4 * time.Minute)
-	e.wantMsgs(red, newMsg("tok1", "cve", 1, "high", ""), newMsg("tok1", "cve", 1, "high", "blob-b"))
+	e.wantMsgs(red, newMsg("tok1", "cve", 1, "high", "blob-a"), newMsg("tok1", "cve", 1, "high", "blob-b"))
 	if s := e.sub("d1"); s.LastNotified != Red {
 		t.Fatalf("sub = %+v", s)
 	}
@@ -280,7 +280,7 @@ func TestNoticeMoreThanThreeSummary(t *testing.T) {
 	e.reportNotices("r1", "cve", nt("a", "medium"))
 	e.clock.Add(5 * time.Minute)
 	e.reportNotices("r1", "cve", nt("a", "medium"), nt("b", "high"), nt("c", "medium"), nt("d", "critical"), nt("e", "medium"), nt("f", "low"))
-	e.wantMsgs(newMsg("tok1", "cve", 1, "medium", ""), newMsg("tok1", "cve", 4, "critical", ""))
+	e.wantMsgs(newMsg("tok1", "cve", 1, "medium", "blob-a"), newMsg("tok1", "cve", 4, "critical", ""))
 	e.wantNotified("d1", "cve", "a=medium", "b=high", "c=medium", "d=critical", "e=medium")
 }
 
@@ -293,7 +293,7 @@ func TestNoticeTwoOrThreeOnePerCooldown(t *testing.T) {
 	e.advance(4 * time.Minute)
 	e.advance(5 * time.Minute)
 	// Höchste Stufe zuerst, je Sperrzeit eine.
-	e.wantMsgs(newMsg("tok1", "cve", 1, "medium", ""),
+	e.wantMsgs(newMsg("tok1", "cve", 1, "medium", "blob-a"),
 		newMsg("tok1", "cve", 1, "critical", "blob-c"), newMsg("tok1", "cve", 1, "high", "blob-b"))
 }
 
@@ -311,7 +311,7 @@ func TestNoticeKindsIndependent(t *testing.T) {
 	// bleibt, wie sie ist (fehlendes Feld = keine Aussage).
 	e.clock.Add(25 * time.Minute)
 	e.reportNotices("r1", "test", nt("x", "lo"))
-	e.wantMsgs(newMsg("tok1", "cve", 1, "high", ""), newMsg("tok1", "test", 1, "lo", ""))
+	e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-a"), newMsg("tok1", "test", 1, "lo", "blob-x"))
 	e.wantOpen("cve", "a=high")
 	e.wantNotified("d1", "cve", "a=high")
 	e.wantOpen("test", "x=lo")
@@ -319,7 +319,7 @@ func TestNoticeKindsIndependent(t *testing.T) {
 	// Bei der Test-Art meldet jeder Aufstieg, auch oberhalb der Schwelle.
 	e.clock.Add(5 * time.Minute)
 	e.reportNotices("r1", "test", nt("x", "hi"))
-	e.wantMsgs(newMsg("tok1", "cve", 1, "high", ""), newMsg("tok1", "test", 1, "lo", ""),
+	e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-a"), newMsg("tok1", "test", 1, "lo", "blob-x"),
 		newMsg("tok1", "test", 1, "hi", "blob-x"))
 	e.wantOpen("cve", "a=high")
 }
@@ -339,7 +339,7 @@ func TestNoticeDeletedSubscriptionSkipped(t *testing.T) {
 	e := newEnv(t, noticeSub("d1", "tok1", "cve", "medium"))
 	e.n.cfg.Store = phantomStore{e.st}
 	e.reportNotices("r1", "cve", nt("a", "high"))
-	e.wantMsgs(newMsg("tok0", "cve", 1, "high", ""), newMsg("tok1", "cve", 1, "high", ""))
+	e.wantMsgs(newMsg("tok0", "cve", 1, "high", "blob-a"), newMsg("tok1", "cve", 1, "high", "blob-a"))
 	e.wantNotified("d1", "cve", "a=high")
 }
 
@@ -369,4 +369,74 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+func TestNoticeSingleWithoutRecords(t *testing.T) {
+	t.Run("after all resolved", func(t *testing.T) {
+		e := newEnv(t, noticeSub("d1", "tok1", "cve", "medium"))
+		e.reportNotices("r1", "cve", nt("a", "high"))
+		e.clock.Add(21 * time.Minute)
+		e.reportNotices("r1", "cve")
+		e.wantNotified("d1", "cve")
+		e.clock.Add(5 * time.Minute)
+		e.reportNotices("r1", "cve", nt("b", "high"))
+		e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-a"), resolvedMsg("tok1", "cve", 1, "high", "blob-a"),
+			newMsg("tok1", "cve", 1, "high", "blob-b"))
+	})
+	t.Run("many below threshold", func(t *testing.T) {
+		e := newEnv(t, noticeSub("d1", "tok1", "cve", "critical"))
+		e.reportNotices("r1", "cve", nt("a", "low"), nt("b", "medium"), nt("c", "high"))
+		e.clock.Add(time.Minute)
+		e.reportNotices("r1", "cve", nt("a", "low"), nt("b", "medium"), nt("c", "high"), nt("d", "critical"))
+		e.wantMsgs(newMsg("tok1", "cve", 1, "critical", "blob-d"))
+	})
+}
+
+func TestNoticeFirstEvaluationOnlySummary(t *testing.T) {
+	// Nicht die erste Auswertung der Art und keine Vermerke: 2 neue gehen
+	// einzeln raus, je Sperrzeit eine.
+	e := newEnv(t, noticeSub("d1", "tok1", "cve", "critical"))
+	e.reportNotices("r1", "cve", nt("a", "high"))
+	e.clock.Add(time.Minute)
+	e.reportNotices("r1", "cve", nt("a", "critical"), nt("b", "critical"))
+	e.advance(5 * time.Minute)
+	e.wantMsgs(newMsg("tok1", "cve", 1, "critical", "blob-a"), newMsg("tok1", "cve", 1, "critical", "blob-b"))
+}
+
+func TestNoticeWithdrawnWithoutLevel(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cve", "medium"))
+	e.reportNotices("r1", "cve", nt("a", "high"), nt("b", "high"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "cve", nt("a", "high"), pushproto.Notice{Tag: "b", Withdrawn: true})
+	e.wantMsgs(newMsg("tok1", "cve", 2, "high", ""))
+	e.wantOpen("cve", "a=high")
+	e.wantNotified("d1", "cve", "a=high")
+}
+
+func TestNoticeWithdrawnTombstoneAcrossReplicas(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cve", "medium"))
+	both := func(r1, r2 []pushproto.Notice) {
+		e.n.ReportNotices(cid, "r1", map[string][]pushproto.Notice{"cve": r1})
+		e.n.ReportNotices(cid, "r2", map[string][]pushproto.Notice{"cve": r2})
+		e.n.Tick(e.ctx)
+	}
+	ab := []pushproto.Notice{nt("a", "high"), nt("b", "high")}
+	both(ab, ab)
+	e.clock.Add(21 * time.Minute)
+	w := nt("b", "high")
+	w.Withdrawn = true
+	both([]pushproto.Notice{nt("a", "high"), w}, ab)
+	// r1 lässt b im nächsten Bericht weg, r2 (ältere Liste) meldet b weiter:
+	// b bleibt zurückgezogen.
+	e.clock.Add(time.Minute)
+	both([]pushproto.Notice{nt("a", "high")}, ab)
+	e.clock.Add(10 * time.Minute)
+	both([]pushproto.Notice{nt("a", "high")}, ab)
+	e.wantMsgs(newMsg("tok1", "cve", 2, "high", ""))
+	e.wantOpen("cve", "a=high")
+	e.wantNotified("d1", "cve", "a=high")
+	// Nach einem Replika-Fenster ohne Rückzug zählt r2 wieder.
+	e.clock.Add(11 * time.Minute)
+	both([]pushproto.Notice{nt("a", "high")}, ab)
+	e.wantMsgs(newMsg("tok1", "cve", 2, "high", ""), newMsg("tok1", "cve", 1, "high", "blob-b"))
 }

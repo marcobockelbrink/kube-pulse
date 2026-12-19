@@ -83,8 +83,10 @@ type cluster struct {
 	pending    bool      // offene Arbeit: Grün-Uhr, Sperrzeit, Wiederholung
 	// notices: gemeldete Hinweise je Art und Replika (notice.go).
 	notices       map[string]map[string]noticeReplica
-	noticeDirty   bool // neue Hinweis-Meldung seit der letzten Auswertung
-	noticePending bool // offene Hinweis-Arbeit: Sperrzeit, Schonfrist, Wiederholung
+	withdrawn     map[string]map[string]time.Time // Art → Tag → letzte Rückzugsmeldung
+	noticeSeen    map[string]bool                 // Arten, die schon ausgewertet wurden
+	noticeDirty   bool                            // neue Hinweis-Meldung seit der letzten Auswertung
+	noticePending bool                            // offene Hinweis-Arbeit: Sperrzeit, Schonfrist, Wiederholung
 }
 
 // Notifier hält den Replika-Stand und verschickt Pushes.

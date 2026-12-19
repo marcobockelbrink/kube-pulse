@@ -71,11 +71,37 @@ func (n *Notifier) ReportNotices(clusterID, replicaID string, rep map[string][]p
 		}
 		c.notices[kind][replicaID] = noticeReplica{append([]pushproto.Notice(nil), ns...), now}
 		c.noticeDirty = true
+		// Rückzug merken: Lässt die Replika den Tag im nächsten Bericht weg,
+		// darf ihn eine andere (mit älterer Liste) nicht wieder öffnen.
+		for _, x := range ns {
+			if !x.Withdrawn || x.Tag == "" {
+				continue
+			}
+			if c.withdrawn == nil {
+				c.withdrawn = map[string]map[string]time.Time{}
+			}
+			if c.withdrawn[kind] == nil {
+				c.withdrawn[kind] = map[string]time.Time{}
+			}
+			c.withdrawn[kind][x.Tag] = now
+		}
 	}
 }
 
-// expireNotices entfernt Hinweis-Meldungen vor cutoff. Aufruf nur mit n.mu.
+// expireNotices entfernt Hinweis-Meldungen und Rückzüge vor cutoff. Aufruf
+// nur mit n.mu.
 func expireNotices(c *cluster, cutoff time.Time) {
+	for kind, tags := range c.withdrawn {
+		for tag, at := range tags {
+			if at.Before(cutoff) {
+				delete(tags, tag)
+				c.noticeDirty = true
+			}
+		}
+		if len(tags) == 0 {
+			delete(c.withdrawn, kind)
+		}
+	}
 	for kind, reps := range c.notices {
 		for r, rep := range reps {
 			if rep.at.Before(cutoff) {
@@ -108,22 +134,28 @@ type noticeJob struct {
 	id, kind  string
 	open      map[string]pushproto.Notice // Tag → Fund
 	withdrawn map[string]bool
+	// first: erste Auswertung der Art für diesen Cluster seit dem Start
+	// (bzw. seit der Cluster vergessen wurde).
+	first bool
 }
 
 // unionNotices bildet die offene Menge: je Tag die höchste Stufe, bei
 // gleicher Stufe der Kurztext der neuesten Meldung. Ein Tag, den eine
-// Replika als zurückgezogen meldet, ist nicht offen.
-func unionNotices(id, kind string, reps map[string]noticeReplica) noticeJob {
+// Replika im Replika-Fenster als zurückgezogen gemeldet hat (withdrawn), ist
+// nicht offen.
+func unionNotices(id, kind string, reps map[string]noticeReplica, withdrawn map[string]time.Time) noticeJob {
 	j := noticeJob{id: id, kind: kind, open: map[string]pushproto.Notice{}, withdrawn: map[string]bool{}}
+	for tag := range withdrawn {
+		j.withdrawn[tag] = true
+	}
 	at := map[string]time.Time{}
 	for _, rep := range reps {
 		for _, x := range rep.notices {
+			if x.Withdrawn {
+				continue // in withdrawn, Stufe egal
+			}
 			r := pushproto.LevelRank(kind, x.Level)
 			if x.Tag == "" || r == 0 {
-				continue
-			}
-			if x.Withdrawn {
-				j.withdrawn[x.Tag] = true
 				continue
 			}
 			cur, ok := j.open[x.Tag]
@@ -149,14 +181,22 @@ func (n *Notifier) evaluateNotices(ctx context.Context) {
 
 	n.mu.Lock()
 	var jobs []noticeJob
+	var visited []string
 	for id, c := range n.clusters {
 		n.refresh(id, c, now)
 		if n.clusters[id] == nil || (!c.noticeDirty && !c.noticePending) {
 			continue
 		}
-		c.noticeDirty = false
+		c.noticeDirty, c.noticePending = false, false
+		visited = append(visited, id)
 		for kind, reps := range c.notices {
-			jobs = append(jobs, unionNotices(id, kind, reps))
+			j := unionNotices(id, kind, reps, c.withdrawn[kind])
+			j.first = !c.noticeSeen[kind]
+			if c.noticeSeen == nil {
+				c.noticeSeen = map[string]bool{}
+			}
+			c.noticeSeen[kind] = true
+			jobs = append(jobs, j)
 		}
 	}
 	n.mu.Unlock()
@@ -171,9 +211,9 @@ func (n *Notifier) evaluateNotices(ctx context.Context) {
 		}
 	}
 	n.mu.Lock()
-	for _, j := range jobs {
-		if c := n.clusters[j.id]; c != nil {
-			c.noticePending = pending[j.id]
+	for _, id := range visited {
+		if c := n.clusters[id]; c != nil && pending[id] {
+			c.noticePending = true
 		}
 	}
 	n.mu.Unlock()
@@ -298,7 +338,10 @@ func (n *Notifier) notifyNotices(ctx context.Context, log *slog.Logger, j notice
 	switch {
 	case len(dueNew) > 0:
 		sortByLevel(j.kind, dueNew)
-		if len(notified) == 0 || len(dueNew) > maxSingleNew {
+		// Sammelmitteilung bei mehr als 3 neuen oder beim ersten Bericht des
+		// Clusters (erste Auswertung, Gerät ohne Vermerke, mehr als 1 neu);
+		// genau 1 neuer geht immer einzeln mit Kurztext raus.
+		if len(dueNew) > maxSingleNew || (j.first && len(notified) == 0 && len(dueNew) > 1) {
 			m, rec = summary(j.id, j.kind, pushproto.PushNoticeNew, dueNew), dueNew
 		} else {
 			m, rec = single(j.id, j.kind, pushproto.PushNoticeNew, dueNew[0], sub.Details), dueNew[:1]
