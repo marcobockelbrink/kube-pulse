@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -586,4 +587,91 @@ func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
 			t.Fatalf("request %d without notices", i+1)
 		}
 	}
+}
+
+// Verhalten: Hängende Rollouts stehen als ns/name vor allen anderen Namen,
+// ihre volle Zahl kommt mit.
+func TestDetailsRolloutsFirst(t *testing.T) {
+	d := details(pulse.Pulse{
+		Status:        pulse.StatusYellow,
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a"}},
+		StuckRollouts: []pulse.StuckRollout{{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutCrashing}},
+		RolloutsStuck: 1,
+		CrashingPods:  []pulse.CrashingPod{{Namespace: "shop", Name: "web-7d9f-abcde", Rollout: "web"}},
+		PodsCrashing:  1,
+	})
+	if d.RolloutsStuck != 1 {
+		t.Errorf("RolloutsStuck = %d", d.RolloutsStuck)
+	}
+	if len(d.Names) == 0 || d.Names[0] != "shop/web" {
+		t.Fatalf("names: %v", d.Names)
+	}
+	if strings.Join(d.Names, ",") != "shop/web,node-a,shop/web-7d9f-abcde" {
+		t.Errorf("names: %v", d.Names)
+	}
+	// die volle Zahl zählt, auch wenn die Liste gekürzt ist
+	if d := details(pulse.Pulse{Status: pulse.StatusYellow, RolloutsStuck: 25,
+		StuckRollouts: []pulse.StuckRollout{{Namespace: "a", Name: "b"}}}); d.RolloutsStuck != 25 {
+		t.Errorf("RolloutsStuck = %d, want 25", d.RolloutsStuck)
+	}
+}
+
+// Verhalten: 20 hängende Rollouts mit 253 Zeichen langen Namen passen immer
+// in die Meldung; der erste Name bleibt ein Rollout, die Zahl bleibt voll.
+func TestDetailsManyRolloutsFit(t *testing.T) {
+	p := pulse.Pulse{Status: pulse.StatusYellow, RolloutsStuck: 20}
+	for i := range 20 {
+		p.StuckRollouts = append(p.StuckRollouts, pulse.StuckRollout{
+			Namespace: strings.Repeat("n", 63), Name: fmt.Sprintf("%02d", i) + strings.Repeat("r", 251),
+			Kind: pulse.KindStatefulSet, Reason: pulse.RolloutNotReady})
+	}
+	id := pushproto.ClusterID(testKeys.Report, testKeys.Subscribe)
+	blob, err := pushproto.SealDetails(testKeys.Detail, id, details(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blob) > pushproto.MaxDetails {
+		t.Fatalf("len = %d > %d", len(blob), pushproto.MaxDetails)
+	}
+	d, err := pushproto.OpenDetails(testKeys.Detail, id, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.RolloutsStuck != 20 || len(d.Names) == 0 || !strings.HasPrefix(d.Names[0], strings.Repeat("n", 8)) {
+		t.Errorf("details = %+v", d)
+	}
+}
+
+// Verhalten: Bleibt der Status gelb, löst ein neu hängender Rollout trotzdem
+// eine neue Meldung aus (damit die Details beim Relay stimmen).
+func TestReporterReportsNewStuckRollout(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, id := startReporter(t, r, nil)
+	crash := pulse.Pulse{Status: pulse.StatusYellow, PodsCrashing: 1,
+		CrashingPods: []pulse.CrashingPod{{Namespace: "shop", Name: "api-0"}}}
+	rep.Observe(crash)
+	r.next(t)
+	rep.Observe(crash)
+	r.none(t, 100*time.Millisecond)
+
+	stuck := crash
+	stuck.StuckRollouts = []pulse.StuckRollout{{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutDeadline}}
+	stuck.RolloutsStuck = 1
+	rep.Observe(stuck)
+	g := r.next(t)
+	d, err := pushproto.OpenDetails(testKeys.Detail, id, g.report.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.RolloutsStuck != 1 || d.Names[0] != "shop/web" {
+		t.Fatalf("details = %+v", d)
+	}
+	rep.Observe(stuck)
+	r.none(t, 100*time.Millisecond)
+
+	// ein anderer Rollout bei gleicher Zahl ist auch neu
+	other := stuck
+	other.StuckRollouts = []pulse.StuckRollout{{Namespace: "shop", Name: "cart", Kind: pulse.KindDeployment, Reason: pulse.RolloutDeadline}}
+	rep.Observe(other)
+	r.next(t)
 }

@@ -172,7 +172,7 @@ func (r *Reporter) Run(ctx context.Context) {
 	}()
 
 	var sent string   // last status the relay acknowledged
-	var sentFP string // fingerprint of the notices the relay acknowledged
+	var sentFP string // fingerprint (notices, stuck rollouts) the relay acknowledged
 	dirty := false    // newest state still has to be sent
 	backoff := r.cfg.MinBackoff
 
@@ -299,9 +299,13 @@ func errorClass(err error) string {
 
 func details(p pulse.Pulse) pushproto.Details {
 	d := pushproto.Details{NodesNotReady: len(p.NotReadyNodes), PodsCrashing: max(p.PodsCrashing, len(p.CrashingPods)),
-		PodsStuck: max(p.PodsStuck, len(p.StuckPods))}
+		PodsStuck: max(p.PodsStuck, len(p.StuckPods)), RolloutsStuck: max(p.RolloutsStuck, len(p.StuckRollouts))}
 	if p.NodesTotal > p.NodesReady {
 		d.NodesNotReady = max(d.NodesNotReady, p.NodesTotal-p.NodesReady)
+	}
+	// Rollouts first: they explain the crashing pods that follow.
+	for _, ro := range p.StuckRollouts {
+		d.Names = append(d.Names, ro.Namespace+"/"+ro.Name)
 	}
 	for _, n := range p.NotReadyNodes {
 		d.Names = append(d.Names, n.Name)

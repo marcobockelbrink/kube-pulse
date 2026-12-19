@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -130,7 +131,31 @@ func cveNotices(log *slog.Logger) NoticeSource {
 // fingerprint covers kinds, tags, levels and withdrawn flags (not the blobs,
 // which change with every sealing), so it only changes with the findings. It
 // does no sealing, so Run can call it on every wake.
+//
+// It also covers the stuck rollouts of a non-green pulse (count and names), so
+// a rollout that gets stuck while the status stays yellow is reported and the
+// relay holds current details. Other detail changes (e.g. which pods crash)
+// still wait for the next status change or heartbeat.
 func (r *Reporter) fingerprint(p pulse.Pulse) string {
+	return rolloutsFingerprint(p) + r.noticesFingerprint(p)
+}
+
+func rolloutsFingerprint(p pulse.Pulse) string {
+	if p.Status == pulse.StatusGreen {
+		return ""
+	}
+	n := max(p.RolloutsStuck, len(p.StuckRollouts))
+	if n == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(p.StuckRollouts))
+	for _, ro := range p.StuckRollouts {
+		names = append(names, ro.Namespace+"/"+ro.Name)
+	}
+	return "rollouts=" + strconv.Itoa(n) + ":" + strings.Join(names, ",") + ";"
+}
+
+func (r *Reporter) noticesFingerprint(p pulse.Pulse) string {
 	if len(r.cfg.Notices) == 0 {
 		return ""
 	}

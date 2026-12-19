@@ -26,6 +26,12 @@
     "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
     "blob": "oKGio6SlpqeoqaqrNUrtkeFFHWJ+zEkBq8lru26QVmL3JXJYLykuWiHPo9KZfzVGgcm1kMGEb+bTempQz7oUaJ7RJiVzNT5CcumrZLmKyavAwb9lYeLPaUa++MHBfFojLg=="
   },
+  "details_rollouts": {
+    "cluster_id": "66bd7e29306bc0837bebbf2b330fbb46",
+    "plaintext": "{\"nodes_not_ready\":0,\"pods_crashing\":1,\"rollouts_stuck\":1,\"names\":[\"shop/web\",\"shop/web-7d9f-abcde\"]}",
+    "nonce": "c0c1c2c3c4c5c6c7c8c9cacb",
+    "blob": "wMHCw8TFxsfIycrLB/exTJ4GmOZDKvxrjgvaLLS3Y4JDjvl2i7SDV0i4BSIRtgjqi69YVF+KRUsQlMq42JWEvlTeT2ZYcVpVCdTqehTbGFCaX9od6a8TyrDUjPwCY9+j0KzKeu3blrg2rl3RiCLQmeBkAkpRBbo2cr2d7X3W5N3T"
+  },
   "notice": {
     "cluster_id": "66bd7e29306bc0837bebbf2b330fbb46",
     "kind": "cve",
