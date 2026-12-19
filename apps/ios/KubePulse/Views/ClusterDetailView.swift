@@ -282,6 +282,7 @@ struct ClusterDetailView: View {
           }
         }
         if s.hiddenRollouts > 0 {
+          // Schlüssel der Pod-Liste wiederverwendet: der Text ist neutral („+N weitere“).
           moreRow(L10n.format("detail.moreCrashing %lld", s.hiddenRollouts))
         }
       }

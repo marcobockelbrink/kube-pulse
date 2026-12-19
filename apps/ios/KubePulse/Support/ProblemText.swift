@@ -81,11 +81,13 @@ enum ProblemText {
     }
   }
 
-  /// „3 Pods crashen, 1 Pod hängt“; `nil`, wenn beides 0 ist.
-  static func pods(crashing: Int, stuck: Int, language: String? = nil) -> String? {
+  /// „3 Pods crashen, 1 Pod hängt, 1 Rollout hängt“ (Rollout-Teil wortgleich zum Push-Text);
+  /// `nil`, wenn alles 0 ist.
+  static func pods(crashing: Int, stuck: Int, rollouts: Int = 0, language: String? = nil) -> String? {
     var out: [String] = []
     if crashing > 0 { out.append(L10n.format("reason.podsCrashing %lld", crashing, language: language)) }
     if stuck > 0 { out.append(L10n.format("reason.podsStuck %lld", stuck, language: language)) }
+    if rollouts > 0 { out.append(L10n.format("reason.rolloutsStuck %lld", rollouts, language: language)) }
     return out.isEmpty ? nil : out.joined(separator: ", ")
   }
 

@@ -44,6 +44,10 @@
         <item quantity="one">%d Pod hängt</item>
         <item quantity="other">%d Pods hängen</item>
     </plurals>
+    <plurals name="reason_rollouts_stuck">
+        <item quantity="one">%d Rollout hängt</item>
+        <item quantity="other">%d Rollouts hängen</item>
+    </plurals>
 
     <!-- Zeit -->
     <string name="age_just_now">gerade eben</string>

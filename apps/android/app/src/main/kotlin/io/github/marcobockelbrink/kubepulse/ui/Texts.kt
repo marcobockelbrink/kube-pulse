@@ -101,9 +101,10 @@ class ClusterSummary(
                         val n = maxOf(1, p.nodesTotal - p.nodesReady)
                         res.getQuantityString(R.plurals.reason_nodes_not_ready, n, n)
                     }
-                    // Gelb ohne Zahlen (unbekannter Grund eines neueren Agenten) bleibt bei „0 Pods crashen“ wie bisher.
-                    Light.YELLOW -> podProblems(res, p.crashingCount, p.stuckCount)
-                        ?: res.getQuantityString(R.plurals.reason_pods_crashing, 0, 0)
+                    // Auch gelb nur wegen hängender Pods oder Rollouts hat einen Grund. Ohne jeden bekannten
+                    // Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“ (wie iOS).
+                    Light.YELLOW -> podProblems(res, p.crashingCount, p.stuckCount, p.rolloutCount)
+                        ?: lightName(res, light)
                     Light.GREEN -> res.getString(R.string.reason_nodes_ready, p.nodesReady, p.nodesTotal)
                     Light.GREY -> res.getString(R.string.state_unknown)
                 }
@@ -125,12 +126,14 @@ class ClusterSummary(
 }
 
 /**
- * „3 Pods crashen“, „2 Pods hängen“ oder, wenn beides vorkommt, „3 Pods crashen, 2 Pods hängen“ (wie iOS
- * `ProblemText.pods`); `null` ohne Probleme. Ohne hängende Pods (ältere Agenten) der Text wie bisher.
+ * „3 Pods crashen“, „2 Pods hängen“, „1 Rollout hängt“ oder, wenn mehreres vorkommt, alles mit Komma
+ * („3 Pods crashen, 2 Pods hängen, 1 Rollout hängt“; wie iOS `ProblemText.pods`, der Rollout-Teil wortgleich
+ * zum Push-Text); `null` ohne Probleme. Ohne hängende Pods und Rollouts (ältere Agenten) der Text wie bisher.
  */
-fun podProblems(res: Resources, crashing: Int, stuck: Int): String? = listOfNotNull(
+fun podProblems(res: Resources, crashing: Int, stuck: Int, rollouts: Int = 0): String? = listOfNotNull(
     crashing.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_pods_crashing, it, it) },
     stuck.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_pods_stuck, it, it) },
+    rollouts.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_rollouts_stuck, it, it) },
 ).takeIf { it.isNotEmpty() }?.joinToString(", ")
 
 /** Grund eines hängenden Pods in Alltagssprache; unbekannte Werte bleiben, wie der Agent sie sendet. */

@@ -167,7 +167,7 @@ object DemoScenario {
     /** Hängender Rollout in Staging (wie iOS): Deployment `web`, neue Pods werden nicht bereit (1 von 3), seit 15 min. */
     internal fun stuckRollouts(now: Instant): List<StuckRollout> = listOf(
         StuckRollout(
-            namespace = "payments",
+            namespace = "shop",
             name = "web",
             kind = "Deployment",
             reason = RolloutReason.NOT_READY,

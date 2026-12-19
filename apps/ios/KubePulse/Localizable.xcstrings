@@ -5004,6 +5004,47 @@
         }
       }
     },
+    "reason.rolloutsStuck %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Rollout hängt"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Rollouts hängen"
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld rollout stuck"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld rollouts stuck"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "renewal.banner": {
       "extractionState": "manual",
       "localizations": {

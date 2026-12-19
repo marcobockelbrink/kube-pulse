@@ -486,4 +486,39 @@ final class ProblemTextTests: XCTestCase {
     XCTAssertFalse(summary(pulse(status: .green)).showsRollouts)
     XCTAssertEqual(summary(pulse(status: .green)).stuckRollouts, [])
   }
+
+  /// Gelb nur wegen eines hängenden Rollouts nennt ihn in Kopfzeile und Übersicht (wie der Push-Text).
+  /// Die Pod-Kachel zählt ihn nicht: Rollouts sind keine Pods.
+  func testYellowNamesStuckRolloutsInHeaderAndOverview() {
+    func rollout(_ name: String) -> Kubepulse_V1_StuckRollout {
+      var r = Kubepulse_V1_StuckRollout()
+      r.namespace = "shop"
+      r.name = name
+      r.kind = "Deployment"
+      r.reason = "not_ready"
+      return r
+    }
+    var p = pulse(status: .yellow)
+    p.stuckRollouts = [rollout("web")]
+    p.rolloutsStuck = 1
+    let s = summary(p)
+    XCTAssertEqual(s.statusLine(language: "de"), "Gelb · 1 Rollout hängt")
+    XCTAssertEqual(s.statusLine(language: "en"), "Yellow · 1 rollout stuck")
+    XCTAssertEqual(ClusterSummary.overviewPods([s], language: "de"), "1 Rollout hängt")
+    XCTAssertEqual(ClusterSummary.overviewPods([s], language: "en"), "1 rollout stuck")
+    XCTAssertEqual(s.podsTile.value, 0)
+    // Gezählt wird alles, auch was nicht gelistet ist.
+    p.rolloutsStuck = 3
+    XCTAssertEqual(summary(p).statusLine(language: "de"), "Gelb · 3 Rollouts hängen")
+    XCTAssertEqual(summary(p).statusLine(language: "en"), "Yellow · 3 rollouts stuck")
+    // Crashende Pods und Rollouts: beide Teile.
+    var both = pulse(status: .yellow)
+    both.podsCrashing = 2
+    both.stuckRollouts = [rollout("web")]
+    both.rolloutsStuck = 1
+    XCTAssertEqual(summary(both).statusLine(language: "de"), "Gelb · 2 Pods crashen, 1 Rollout hängt")
+    XCTAssertEqual(ClusterSummary.overviewPods([summary(both)], language: "de"), "2 Pods crashen, 1 Rollout hängt")
+    XCTAssertEqual(summary(both).podsTile.value, 2)
+    XCTAssertEqual(ProblemText.pods(crashing: 0, stuck: 0, rollouts: 2, language: "en"), "2 rollouts stuck")
+  }
 }

@@ -591,4 +591,40 @@ class TextsTest {
             assertEquals(io.github.marcobockelbrink.kubepulse.core.push.PushText.levelName(l, true), cveLevel(res, l))
         }
     }
+
+    /** Kopfzeile im Detail: Farbe und Grund, so wie die Detailansicht sie zusammensetzt. */
+    private fun header(pulse: PulseSnapshot): String {
+        val s = ClusterSummary(ClusterState.Live(pulse, now), now)
+        return "${lightName(res, s.light)} · ${s.reason(res)}"
+    }
+
+    /** Gelb nur wegen hängender Rollouts nennt sie (wortgleich zum Push-Text), gezählt wird alles, auch Ungelistetes. */
+    @Test
+    @Config(qualifiers = "de")
+    fun yellowNamesStuckRollouts() {
+        val yellow = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15)
+        assertEquals("Gelb · 1 Rollout hängt", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)))
+        assertEquals("Gelb · 3 Rollouts hängen", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 3)))
+        assertEquals(
+            "Gelb · 2 Pods crashen, 1 Rollout hängt",
+            header(yellow.copy(podsCrashing = 2, stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)),
+        )
+        assertEquals("1 Rollout hängt", podProblems(res, 0, 0, 1))
+        assertEquals("2 Pods crashen, 1 Pod hängt, 2 Rollouts hängen", podProblems(res, 2, 1, 2))
+    }
+
+    @Test
+    fun yellowNamesStuckRolloutsInEnglish() {
+        val yellow = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15)
+        assertEquals("Yellow · 1 rollout stuck", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)))
+        assertEquals("2 rollouts stuck", podProblems(res, 0, 0, 2))
+    }
+
+    /** Gelb ohne jeden bekannten Grund (z. B. künftige Ursache): nur die Farbe, nie „0 Pods crashen“ (wie iOS). */
+    @Test
+    @Config(qualifiers = "de")
+    fun yellowWithoutKnownReasonShowsOnlyTheColour() {
+        val s = ClusterSummary(ClusterState.Live(PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15), now), now)
+        assertEquals("Gelb", s.reason(res))
+    }
 }

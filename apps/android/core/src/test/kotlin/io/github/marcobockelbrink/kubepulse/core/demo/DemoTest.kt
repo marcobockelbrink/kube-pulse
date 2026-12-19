@@ -145,7 +145,7 @@ class DemoTest {
     fun stagingShowsAStuckRollout() {
         val (prod, staging, lab) = DemoScenario.initial(now).take(3).map { live(it).pulse }
         assertEquals(
-            listOf(StuckRollout("payments", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = now.minusSeconds(60L * 15))),
+            listOf(StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = now.minusSeconds(60L * 15))),
             staging.stuckRollouts,
         )
         assertEquals(1, staging.rolloutsStuck)

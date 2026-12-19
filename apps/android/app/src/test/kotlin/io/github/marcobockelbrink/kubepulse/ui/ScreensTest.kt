@@ -472,8 +472,8 @@ class ScreensTest {
         compose.onNodeWithText("+2 more").assertExists()
         // Der crashende Pod verweist auf seinen Rollout.
         compose.onNodeWithText("OOMKilled · Exit 137 · 4 restarts · part of rollout web").assertExists()
-        // Rollouts sind keine Pods: Kachel und Grund bleiben.
-        compose.onNodeWithText("Yellow · 2 pods crashing, 2 pods stuck").assertExists()
+        // Der Grund nennt alle hängenden Rollouts (gelistete und weitere); die Pod-Kachel zählt sie nicht.
+        compose.onNodeWithText("Yellow · 2 pods crashing, 2 pods stuck, 3 rollouts stuck").assertExists()
     }
 
     /** Ohne hängende Rollouts (auch ältere Agenten) gibt es den Abschnitt nicht. */
@@ -701,6 +701,42 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("Produktion: 2 pods crashing, 2 pods stuck").assertExists()
         compose.onNodeWithText("1 cluster · 6 nodes ready · 2 pods crashing, 2 pods stuck").assertExists()
+    }
+
+    /** Gelb nur wegen eines hängenden Rollouts: Kopfzeile und Übersicht nennen ihn, die Pod-Kachel zählt ihn nicht. */
+    @Test
+    fun yellowOnlyBecauseOfRolloutNamesIt() {
+        val onlyRollout = PulseSnapshot(
+            status = PulseStatus.YELLOW, intervalSeconds = 15, podsTotal = 10, podsRunning = 10, nodesTotal = 6, nodesReady = 6,
+            stuckRollouts = listOf(StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = null)),
+            rolloutsStuck = 1,
+        )
+        val r = row(ClusterState.Live(onlyRollout, problemNow))
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    listOf(r), Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Produktion: 1 rollout stuck").assertExists()
+        compose.onNodeWithText("1 cluster · 6 nodes ready · 1 rollout stuck").assertExists()
+        compose.onNodeWithText(s(R.string.overview_no_crashes), substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun detailHeaderNamesStuckRollout() {
+        showDetail(
+            PulseSnapshot(
+                status = PulseStatus.YELLOW, intervalSeconds = 15, podsTotal = 10, podsRunning = 10, nodesTotal = 6, nodesReady = 6,
+                podsCrashing = 2,
+                stuckRollouts = listOf(StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = null)),
+                rolloutsStuck = 1,
+            ),
+        )
+        compose.onNodeWithText("Yellow · 2 pods crashing, 1 rollout stuck").assertExists()
     }
 
     private fun row(state: ClusterState): ClusterRow {

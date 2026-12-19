@@ -53,7 +53,7 @@ final class DemoTests: XCTestCase {
     XCTAssertTrue(stuck.contains { $0.reason == "Unschedulable" })
     XCTAssertTrue(stuck.allSatisfy { $0.since != nil })
     XCTAssertEqual(s.hiddenProblemPods, 5)
-    XCTAssertEqual(s.reason(language: "de"), "25 Pods crashen, 2 Pods hängen")
+    XCTAssertEqual(s.reason(language: "de"), "25 Pods crashen, 2 Pods hängen, 1 Rollout hängt")
     XCTAssertEqual(s.nodeNotices.map { ProblemText.notice($0, language: "de") }, ["Speicher knapp"])
     XCTAssertEqual(s.nodeNotices.map(\.name), ["worker-2"])
     XCTAssertEqual(s.nodeResources.map(\.name), ["worker-2", "worker-1", "worker-3"])
