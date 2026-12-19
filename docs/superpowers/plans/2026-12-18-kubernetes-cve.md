@@ -45,7 +45,35 @@
 - [ ] **Step 3:** Ergebnis unten eintragen: gewählte Quelle(n), Feld für Schweregrad, Feld für Komponente, Lücken. Fehlt OSV bei mehr als 2 Kern-CVEs, ergänzt der Relay aus dem offiziellen Feed (Task 4 bekommt dann einen zweiten Adapter).
 - [ ] **Step 4:** Commit `docs(plan): CVE-Quelle geprüft` mit Testdaten.
 
-**Ergebnis Task 1:** *(vom Ausführenden auszufüllen)*
+**Ergebnis Task 1:** (geprüft am 19.12.2026, Abzüge in `internal/cve/testdata/`)
+
+**Entscheidung:** OSV (`k8s.io/kubernetes`, Ecosystem Go) als Hauptquelle für Versionsbereiche und Schweregrad, der offizielle Feed als zweiter Adapter (Task 4) für Lücken und Aktualität. Der Schwellwert „mehr als 2 Kern-CVEs ohne OSV“ ist mit genau 2 nicht überschritten, aber beide fehlenden sind die neuesten (OSV ist seit 16.12.2025 stehengeblieben, jede neue Kern-CVE fehlt dort bis zur Synchronisierung). Der Feed-Adapter ist deshalb nötig, nicht optional.
+
+**OSV-Abfrage** (`POST https://api.osv.dev/v1/query`): 87 Einträge in einer Antwort, kein `next_page_token`. 43 `GHSA-…` (mit Schweregrad), 44 `GO-…` (ohne Schweregrad). Dieselbe CVE kommt meist doppelt vor (GHSA + GO); Zusammenführen über `aliases[]` (CVE-Nummer). Neueste Einträge: GO-2025-4240 / GHSA-r6j8-c6r2-37rr (Dezember 2025). `withdrawn` kommt in keinem der 87 Einträge vor; das Feld trotzdem auswerten (Eintrag verwerfen, wenn gesetzt).
+
+**Felder:**
+- Schweregrad: `severity[].score` mit `severity[].type == "CVSS_V3"` ist der Vektor (`CVSS:3.1/AV:N/…`), kein Zahlenwert; Zahl muss der Relay selbst aus dem Vektor berechnen. Manche haben zusätzlich `CVSS_V4`. Grobstufe steht in `database_specific.severity` (`LOW`, `MODERATE`, `HIGH`, `CRITICAL`), nur bei GHSA. 43 von 87 haben beides, die 44 GO-Einträge keins von beiden.
+- Komponente: nicht strukturiert. `affected[].ecosystem_specific.imports[].path` gibt es nur bei GO-Einträgen und nur bei 46 von 174 `affected`-Blöcken (z. B. `k8s.io/kubernetes/pkg/kubelet/server`), bei GHSA nie. Sonst nur Freitext in `summary`/`details` („Kubernetes kubelet arbitrary command execution“). Zuordnung kube-apiserver/kubelet/kube-proxy daher per Stichwort in `summary`+`details`, Rest = „Sonstige“ und wird nicht gemeldet. Das `package.name` taugt nicht (fast immer `k8s.io/kubernetes`; daneben `k8s.io/client-go`, `k8s.io/apimachinery`, `k8s.io/mount-utils`, `github.com/kubernetes/kubernetes` – nur `k8s.io/kubernetes` verwenden).
+- Versionsbereiche: `affected[].ranges[]` mit `type: "SEMVER"` (alle 174), `events[]` mit `introduced`, `fixed`, selten `last_affected` (9 Mal; z. B. GHSA-3wgm-2gw2-vh5m: `introduced 0`, `last_affected 1.32.3`). Pro Minor-Linie ein eigener `affected`-Block (GHSA) oder mehrere `introduced/fixed`-Paare in einem Block (GO). Selten `affected[].versions[]` mit einzelnen Versionen (3 Einträge, z. B. `1.28.0`).
+- Versionsform: **ohne** `v`-Präfix, dreiteilig (`1.31.6`), keine Pseudo-Versionen. `introduced` ist `0` (67 Mal) oder `1.29.0`. Vorabversionen kommen vor (`1.32.0-alpha.0`, `1.20.0-alpha.1`, `1.x.y-rc.N`, `-beta.N`); Semver-Vergleich mit Vorabversion nötig. Der Agent liest `v1.31.6+suffix` (z. B. `-gke.1`, `+k3s1`) und muss das vor dem Vergleich abschneiden.
+
+**Offizieller Feed** (`…/official-cve-feed/index.json`, JSON Feed, 98 Einträge, `status` `fixed`, einmal `unknown` bei CVE-2020-8554): Felder `id` (CVE), `summary`, `date_published`, `url`, `external_url`, `content_text` (Markdown). Schweregrad und Versionen sind **nicht strukturiert**: CVSS-Vektor per Regex `CVSS:3\.\d/[A-Z:/]+` aus `content_text` (in allen 31 Einträgen der letzten 24 Monate vorhanden, Zahl steht daneben), Komponente und Bereiche aus Zeilen wie `kubelet: <= v1.34.11` unter „Affected Versions“ / „Fixed Versions“. Format schwankt (mit/ohne `v`, `-` oder Leerzeichen als Bereichstrenner, manchmal nur „All versions“). Bereiche sind „bis einschließlich“ je Minor-Linie; Anfang meist offen.
+
+**Kern-CVEs der letzten 24 Monate** (kube-apiserver/kubelet/kube-proxy im Feed, 7 Stück):
+
+| CVE | Komponente | OSV | Schweregrad OSV | Bereiche OSV |
+|---|---|---|---|---|
+| CVE-2026-124275 | kube-apiserver | **fehlt** | – | – |
+| CVE-2026-76654 | kubelet (Windows) | **fehlt** | – | – |
+| CVE-2025-5187 | kube-apiserver | ja | CVSS_V3, MODERATE | ja |
+| CVE-2025-4563 | kube-apiserver/kubelet | ja | CVSS_V3, LOW | ja |
+| CVE-2025-1767 | kubelet | ja | CVSS_V3, MODERATE | `introduced 0`, `last_affected 1.32.3` (Feed: „alle Versionen“) |
+| CVE-2025-0426 | kubelet | ja | CVSS_V3, MODERATE | ja |
+| CVE-2024-9042 | kubelet (Windows) | ja | CVSS_V3, MODERATE | ja |
+
+Kein Kern-Eintrag ist (außer den zwei fehlenden) ohne Bereiche oder Schweregrad, sofern der GHSA-Eintrag genommen wird. Die GO-Zwillinge haben nie einen Schweregrad: Schweregrad aus dem GHSA-Zwilling über `aliases` ziehen. kube-proxy kommt in den letzten 24 Monaten in keiner CVE vor. Weitere Feed-Einträge (kube-controller-manager: CVE-2026-126533, CVE-2026-2270, ingress-nginx, Client-Bibliotheken, CSI-Treiber) sind nicht Kern und werden ignoriert; kube-controller-manager ist nicht in der Komponentenliste und fehlt ebenfalls in OSV.
+
+**Folgen für Task 4:** (1) OSV-Adapter: Zwillinge über `aliases` verschmelzen, Schweregrad aus dem GHSA-Eintrag, Komponente per Stichwort, `withdrawn` verwerfen. (2) Feed-Adapter für alles, was OSV (noch) nicht hat: CVSS per Regex, Komponente und Bereiche per Zeilenparser; unlesbare Bereiche -> Eintrag ohne Bereiche markieren und nicht als „betroffen“ melden. (3) Zusammenführen über CVE-Nummer, OSV gewinnt, wenn beide vorhanden. Testdaten: `internal/cve/testdata/osv-kubernetes.json` (9 Einträge, Antwortformat `{"vulns":[…]}`, ohne `withdrawn`, da keiner existiert; ein Eintrag mit CVSS_V3+V4, einer mit `last_affected`, einer mit `versions[]`, GO ohne Schweregrad) und `internal/cve/testdata/k8s-official-feed.json` (6 Einträge, `content_text` auf 2500 Zeichen gekürzt).
 
 ### Task 2: Paket `internal/cve`: Listenformat und Abgleich
 
