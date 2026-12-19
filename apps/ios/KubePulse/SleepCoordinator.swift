@@ -40,6 +40,7 @@ extension AppModel {
       var wanted = r.active
       wanted.unreachable = true
       pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
       pushRecords[id]?.attempts = 0
       changed = true
     }
@@ -59,27 +60,43 @@ extension AppModel {
       var wanted = r.wanted ?? r.active
       wanted.cveMin = .high
       pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
       pushRecords[id]?.attempts = 0
       changed = true
     }
     if changed { savePushRecords() }
   }
 
-  /// Der offene Wunsch ist nur eine Umstellung beim Update (nicht vom Nutzer ausgelöst): „Nicht erreichbar“ an
-  /// und/oder die Schwelle „ab hoch“. Sie wird still und ohne Aufgeben nachgeholt.
-  func isQuietMigration(_ r: PushRecord) -> Bool {
-    guard let w = r.wanted, r.active.anyOn, w != r.active else { return false }
-    var same = w
-    if w.unreachable, !r.active.unreachable { same.unreachable = false }
-    if w.cveMin == .high, r.active.cveMin == .off { same.cveMin = .off }
-    return same == r.active
+  /// Der offene Wunsch hat der Nutzer nicht ausgelöst (Umstellung beim Update, nachgeholte Schwelle): Er wird
+  /// still und ohne Aufgeben nachgeholt. Eine eigene Wahl löscht den Vermerk (`setPush`).
+  func isQuietMigration(_ r: PushRecord) -> Bool { r.quiet == true && r.wanted != nil && r.active.anyOn }
+
+  /// Hat der Relay eines Clusters die Schwelle abgelehnt, fragt die App einmal am Tag still neu (der Relay kann
+  /// inzwischen aktualisiert sein). Nimmt er sie an, gilt die Schwelle wieder.
+  static let noticesRetryInterval: TimeInterval = 24 * 3600
+
+  func retryDeferredNotices() {
+    let now = env.now()
+    var changed = false
+    for (id, r) in pushRecords where r.wanted == nil && r.active.anyOn {
+      guard let since = r.noNoticesSince, let t = r.deferredCVE, t != .off,
+        now.timeIntervalSince(since) >= Self.noticesRetryInterval
+      else { continue }
+      var wanted = r.active
+      wanted.cveMin = t
+      pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
+      pushRecords[id]?.attempts = 0
+      changed = true
+    }
+    if changed { savePushRecords() }
   }
 
   /// Der Relay dieses Clusters kennt „Nicht erreichbar“ und Schlafzeiten (ältere, selbst betriebene nicht).
   func silenceSupported(_ id: UUID) -> Bool { pushRecords[id]?.noSilence != true }
 
   /// Der Relay dieses Clusters kennt Hinweise (Schwelle für Sicherheitslücken).
-  func noticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noNotices != true }
+  func noticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noNoticesSince == nil }
 
   /// Die App spricht für diesen Cluster mit dem Relay: angemeldet, mindestens ein Schalter an.
   private func relayActive(_ id: UUID) -> Bool {

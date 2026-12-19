@@ -74,8 +74,14 @@ struct PushRecord: Codable, Equatable {
   var attempts = 0
   /// `true`: Der Relay dieses Clusters ist älter und kennt „Nicht erreichbar“ und Schlafzeiten nicht.
   var noSilence: Bool?
-  /// `true`: Der Relay dieses Clusters kennt keine Hinweise (keine Schwelle für Sicherheitslücken).
-  var noNotices: Bool?
+  /// Seit wann der Relay dieses Clusters eine Schwelle für Sicherheitslücken abgelehnt hat (älterer Relay);
+  /// `nil`: kennt Hinweise oder wurde noch nicht mit Schwelle gefragt.
+  var noNoticesSince: Date?
+  /// Vom Relay abgelehnte Schwelle: wird einmal am Tag still neu versucht (`retryDeferredNotices`).
+  var deferredCVE: CVEThreshold?
+  /// `true`: Der offene Wunsch ist eine Umstellung, die der Nutzer nicht ausgelöst hat (Update, Nachholen der
+  /// Schwelle). Sie läuft still und gibt nie auf.
+  var quiet: Bool?
 }
 
 // MARK: Ablauf (wie Android `AppModel.setPush`, `PushRegistrar`)
@@ -161,6 +167,9 @@ extension AppModel {
     var r = pushRecords[id] ?? PushRecord()
     r.wanted = s
     r.attempts = 0
+    // Eigene Wahl: nichts mehr still, eine geänderte Schwelle ersetzt die vorgemerkte.
+    r.quiet = nil
+    if s.cveMin != before.cveMin { r.deferredCVE = nil }
     pushRecords[id] = r
     savePushRecords()
     if s.anyOn { await push.access.registerForRemote() }
@@ -191,6 +200,7 @@ extension AppModel {
   func syncPush(askForToken: Bool = true) async {
     guard let push = env.push else { return }
     await retryPendingUnsubscribes(push)
+    retryDeferredNotices()
     if askForToken, pushRecords.values.contains(where: { ($0.wanted ?? $0.active).anyOn }) {
       await push.access.registerForRemote()
     }
@@ -346,7 +356,16 @@ extension AppModel {
         pushRecords[id]?.clusterID = cfg.clusterID
         pushRecords[id]?.active = applied
         pushRecords[id]?.noSilence = support.unreachable ? nil : true
-        pushRecords[id]?.noNotices = support.notices ? nil : true
+        // Nur eine gesendete Schwelle sagt etwas darüber, ob der Relay Hinweise kann.
+        if wanted.cveMin != .off {
+          if support.notices {
+            pushRecords[id]?.noNoticesSince = nil
+            pushRecords[id]?.deferredCVE = nil
+          } else {
+            pushRecords[id]?.noNoticesSince = env.now()
+            pushRecords[id]?.deferredCVE = wanted.cveMin
+          }
+        }
         if !support.unreachable { forgetRelayState(id) }
       } else {
         if let cid = rec.clusterID, let entry = try await push.vault.entry(clusterID: cid) {
@@ -360,7 +379,10 @@ extension AppModel {
         pushRecords[id]?.active = .off
         forgetRelayState(id)
       }
-      if pushRecords[id]?.wanted == wanted { pushRecords[id]?.wanted = nil }
+      if pushRecords[id]?.wanted == wanted {
+        pushRecords[id]?.wanted = nil
+        pushRecords[id]?.quiet = nil
+      }
       pushRecords[id]?.attempts = 0
       savePushRecords()
     } catch {
@@ -371,6 +393,7 @@ extension AppModel {
       pushRecords[id]?.attempts = attempts
       if attempts >= Self.pushMaxAttempts {
         pushRecords[id]?.wanted = nil
+        pushRecords[id]?.quiet = nil
         pushRecords[id]?.attempts = 0
         pushProblem = .gaveUp
       } else if !quiet, !(error is NoAPNsToken) {

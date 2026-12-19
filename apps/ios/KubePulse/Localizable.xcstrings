@@ -6708,15 +6708,39 @@
       "extractionState": "manual",
       "localizations": {
         "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld Sicherheitslücken, höchste: %2$@"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld Sicherheitslücke, höchste: %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld Sicherheitslücken, höchste: %2$@"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld vulnerabilities, highest: %2$@"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld vulnerability, highest: %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld vulnerabilities, highest: %2$@"
+                }
+              }
+            }
           }
         }
       }
@@ -6904,6 +6928,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "New notice about a cluster"
+          }
+        }
+      }
+    },
+    "push.cveUnsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Relay kennt Sicherheitslücken noch nicht"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your relay does not support security notices yet"
           }
         }
       }

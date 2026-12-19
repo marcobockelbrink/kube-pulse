@@ -118,7 +118,9 @@ private let cid = "66bd7e29306bc0837bebbf2b330fbb46"
                               key: e.config.detailKey, clusterID: cid, kind: "cve")
     let info: [AnyHashable: Any] = ["cid": cid, "st": "notice_new", "k": "cve", "n": 1, "lvl": "critical", "d": blob]
     #expect(text(PushRewrite.content(userInfo: info, entry: e, language: "de"))
-      == "Cluster Produktion: CVE-2026-1 (kritisch) in kube-apiserver 1.31.2, 1.31.4×2")
+      == "Cluster Produktion: CVE-2026-1 (kritisch) in kube-apiserver 1.31.2, 1.31.4×2, noch kein Fix")
+    #expect(text(PushRewrite.content(userInfo: info, entry: e, language: "en"))
+      == "Cluster Produktion: CVE-2026-1 (critical) in kube-apiserver 1.31.2, 1.31.4×2, no fix yet")
   }
 
   @Test func singleNewWithoutDetailsSwitch() throws {

@@ -38,23 +38,23 @@ struct PushSection: View {
           toggle("push.details", s, \.details).disabled(!s.hasDetails)
           // Ältere, selbst betriebene Relays kennen den Schalter nicht.
           if model.silenceSupported(id) { toggle("push.unreachable", s, \.unreachable) }
-          if model.noticesSupported(id) {
-            CVEThresholdPicker(threshold: Binding(
-              get: { s.cveMin },
-              set: { t in
-                var next = s
-                next.cveMin = t
-                if !next.hasDetails { next.details = false }
-                Task { await model.setPush(next, for: id) }
-              }))
-          }
+          // Älterer Relay ohne Hinweise: Auswahl gesperrt (die App fragt täglich neu), Grund im Fußtext.
+          CVEThresholdPicker(threshold: Binding(
+            get: { s.cveMin },
+            set: { t in
+              var next = s
+              next.cveMin = t
+              if !next.hasDetails { next.details = false }
+              Task { await model.setPush(next, for: id) }
+            }))
+            .disabled(!model.noticesSupported(id))
         }
       } header: {
         Text("push.title")
       } footer: {
         if case .ready = state {
           let parts = ["push.footer"] + (model.silenceSupported(id) ? ["push.unreachableFooter"] : [])
-            + (model.noticesSupported(id) ? ["push.cveFooter"] : [])
+            + [model.noticesSupported(id) ? "push.cveFooter" : "push.cveUnsupported"]
           Text(verbatim: parts.map { L10n.string($0) }.joined(separator: "\n\n"))
         }
       }

@@ -203,7 +203,11 @@ public enum PushText {
         body += " in \(d.component)"
         if !d.current.isEmpty { body += " " + list(d.current) }
       }
-      if !d.fixed.isEmpty { body += de ? ", behoben in \(list(d.fixed))" : ", fixed in \(list(d.fixed))" }
+      if !d.fixed.isEmpty {
+        body += de ? ", behoben in \(list(d.fixed))" : ", fixed in \(list(d.fixed))"
+      } else {
+        body += de ? ", noch kein Fix" : ", no fix yet"
+      }
       return (title, body)
     }
     var body = de

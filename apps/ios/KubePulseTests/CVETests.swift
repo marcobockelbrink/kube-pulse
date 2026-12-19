@@ -48,8 +48,9 @@ extension AppModelTests {
     XCTAssertFalse(rig.relay.calls.contains(.delete(cluster: cfg.clusterID)))
   }
 
-  /// Ein Relay ohne Hinweise: Die Schwelle steht aus, wie der Relay sie kennt; die Auswahl verschwindet.
-  func testRelayWithoutNoticesKeepsTheThresholdOff() async throws {
+  /// Ein Relay ohne Hinweise: angemeldet ohne Schwelle, der Wunsch „ab hoch“ bleibt vorgemerkt; die Auswahl
+  /// steht gesperrt da (`noticesSupported` false).
+  func testRelayWithoutNoticesDefersTheThreshold() async throws {
     let cfg = try pushConfig(1)
     let rig = pushRig(.available(cfg))
     rig.relay.noNotices = true
@@ -59,8 +60,79 @@ extension AppModelTests {
     XCTAssertEqual(model.pushRecords[id]?.active.cveMin, .off)
     XCTAssertTrue(model.pushRecords[id]?.active.unreachable == true)
     XCTAssertFalse(model.noticesSupported(id))
+    XCTAssertEqual(model.pushRecords[id]?.deferredCVE, .high)
     let entry = try await rig.vault.entry(clusterID: cfg.clusterID)
     XCTAssertEqual(entry?.switches.cveMin, .off)
+  }
+
+  /// Am nächsten Tag kann der Relay Hinweise: Die App holt die Anmeldung mit „ab hoch“ still nach.
+  func testDeferredThresholdIsRetriedTheNextDay() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    rig.relay.noNotices = true
+    let clock = Clock(Date())
+    let model = makeModel(now: { clock.now }, push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    await model.didReceiveAPNsToken(apnsToken)
+    let calls = rig.relay.calls.count
+    await model.syncPush()
+    XCTAssertEqual(rig.relay.calls.count, calls, "nicht vor Ablauf eines Tages")
+
+    rig.relay.noNotices = false
+    clock.advance(25 * 3600)
+    await model.syncPush()
+    XCTAssertEqual(rig.relay.calls.last, .put(cluster: cfg.clusterID, switches: .defaultNew, token: apnsToken))
+    XCTAssertEqual(model.pushRecords[id]?.active.cveMin, .high)
+    XCTAssertTrue(model.noticesSupported(id))
+    XCTAssertNil(model.pushRecords[id]?.deferredCVE)
+  }
+
+  /// Ein anderer Schalter (ohne Schwelle gesendet) sagt nichts darüber, ob der Relay Hinweise kann.
+  func testUnrelatedToggleKeepsTheDeferral() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    rig.relay.noNotices = true
+    let model = makeModel(push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    await model.didReceiveAPNsToken(apnsToken)
+    var s = try XCTUnwrap(model.pushRecords[id]?.active)
+    s.yellow = true
+    await model.setPush(s, for: id)
+    XCTAssertFalse(model.noticesSupported(id))
+    XCTAssertEqual(model.pushRecords[id]?.deferredCVE, .high)
+  }
+
+  /// Wählt der Nutzer selbst „ab hoch“ und scheitert die Anmeldung, sieht er den Fehler (keine stille Umstellung).
+  func testOwnChoiceFailureIsReported() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let model = makeModel(push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    await model.didReceiveAPNsToken(apnsToken)
+    var off = PushSwitches.defaultNew
+    off.cveMin = .off
+    await model.setPush(off, for: id)
+    rig.relay.fail(.unavailable, times: 1)
+    await model.setPush(.defaultNew, for: id)
+    XCTAssertEqual(model.pushProblem, .unavailable)
+    XCTAssertEqual(model.pushRecords[id]?.attempts, 1)
+  }
+
+  /// „Aus“ nach der Umstellung bleibt auch nach einem Neustart aus.
+  func testExplicitOffAfterMigrationSurvivesRestart() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let first = makeModel(push: rig.env)
+    let id = try await addCluster(first, name: "Produktion", push: true)
+    await first.didReceiveAPNsToken(apnsToken)
+    var off = PushSwitches.defaultNew
+    off.cveMin = .off
+    await first.setPush(off, for: id)
+    let calls = rig.relay.calls.count
+    let again = makeModel(push: rig.env)
+    await again.syncPush()
+    XCTAssertEqual(rig.relay.calls.count, calls)
+    XCTAssertEqual(again.pushState(of: id), .ready(off, blocked: false))
   }
 
   /// Bestand vor dem Update: Jeder angemeldete Cluster meldet sich einmal neu an, jetzt mit Schwelle „ab hoch“,
@@ -146,6 +218,16 @@ final class CVEAppTests: XCTestCase {
     XCTAssertEqual(L10n.string("cve.agentTooOld", language: "de"), "Agent kennt die CVE-Prüfung noch nicht, bitte aktualisieren")
     XCTAssertEqual(L10n.string("cve.managed", language: "de"), "Managed-Cluster: Bulletin des Anbieters prüfen")
     XCTAssertEqual(L10n.format("cve.more %lld", 3, language: "de"), "+3 weitere")
+    XCTAssertEqual(L10n.format("cve.badge %lld %@", 1, "hoch", language: "de"), "1 Sicherheitslücke, höchste: hoch")
+    XCTAssertEqual(L10n.format("cve.badge %lld %@", 2, "hoch", language: "de"), "2 Sicherheitslücken, höchste: hoch")
+    XCTAssertEqual(L10n.format("cve.badge %lld %@", 1, "high", language: "en"), "1 vulnerability, highest: high")
+    XCTAssertEqual(L10n.string("push.cveUnsupported", language: "de"), "Dein Relay kennt Sicherheitslücken noch nicht")
+    XCTAssertEqual(L10n.string("push.cveUnsupported", language: "en"), "Your relay does not support security notices yet")
+    // Gleiche Stufennamen in der App und in der Mitteilung (Extension ohne Bundle-Texte).
+    for l in CVELevel.allCases {
+      XCTAssertEqual(CVEText.level(l, language: "de"), PushText.levelName(l, de: true))
+      XCTAssertEqual(CVEText.level(l, language: "en"), PushText.levelName(l, de: false))
+    }
     XCTAssertEqual(L10n.string("push.notice", language: "de"), PushText.genericNotice(language: "de"), "Rückfalltext des Relays")
     XCTAssertEqual(L10n.string("push.notice", language: "en"), PushText.genericNotice(language: "en"))
     for t in CVEThreshold.allCases {
