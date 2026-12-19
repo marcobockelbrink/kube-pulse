@@ -119,6 +119,59 @@ message Pulse {
   Resources resources = 22;
   // The same per node: at most 20 entries, most loaded first.
   repeated NodeResources node_resources = 23;
+  // Known CVEs of the Kubernetes core. Unset from agents older than this
+  // field. Never changes the light.
+  CveCheck cve = 24;
+}
+
+// CveCheck is the result of matching the cluster's Kubernetes versions
+// against the CVE list of the relay.
+message CveCheck {
+  CveState state = 1;
+  // Time stamp of the list. Unset without a list; stays when a later fetch
+  // fails, so the app can tell a stale list.
+  google.protobuf.Timestamp list_time = 2;
+  // Findings, withdrawn CVEs are left out.
+  repeated Vulnerability vulnerabilities = 3;
+}
+
+enum CveState {
+  CVE_STATE_UNSPECIFIED = 0;
+  // Push is not set up, so the agent has no CVE list.
+  CVE_STATE_NO_PUSH = 1;
+  // Push is set up, the first list has not arrived yet.
+  CVE_STATE_PENDING = 2;
+  // The versions were matched against a list.
+  CVE_STATE_OK = 3;
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_LOW = 1;
+  SEVERITY_MEDIUM = 2;
+  SEVERITY_HIGH = 3;
+  SEVERITY_CRITICAL = 4;
+}
+
+// Vulnerability is a CVE that affects the cluster.
+message Vulnerability {
+  string id = 1;
+  string component = 2;
+  Severity severity = 3;
+  // Affected versions in use.
+  repeated VersionCount current = 4;
+  repeated string fixed_versions = 5;
+  // Only https links, else empty.
+  string url = 6;
+  // The control plane is run by a provider, not by the user.
+  bool managed = 7;
+}
+
+// VersionCount is a version and the number of nodes running it (0 for the
+// API server).
+message VersionCount {
+  string version = 1;
+  int32 nodes = 2;
 }
 
 // Resources are capacity, requests and usage. Capacity is what pods may use

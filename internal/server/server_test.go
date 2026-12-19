@@ -29,6 +29,7 @@ import (
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/invite"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
@@ -212,7 +213,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"status": 10, "not_ready_nodes": 11, "crashing_pods": 12, "pods_crashing": 13, "interval_seconds": 14, "agent_version": 15,
 		"protocol_level": 16, "min_app_level": 17,
 		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
-		"resources": 22, "node_resources": 23,
+		"resources": 22, "node_resources": 23, "cve": 24,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {
@@ -960,4 +961,53 @@ func TestRenewWriteNotFoundReturnsNoCertificate(t *testing.T) {
 		t.Fatalf("entry deleted during renewal: want Unavailable, got %v", err)
 	}
 	wantNoCert(t, resp)
+}
+
+// Verhalten: Der Puls reicht die CVE-Funde an die App weiter. Zurückgezogene
+// Funde bleiben beim Agenten, der API-Server hat nodes=0, und nur https-Links
+// kommen an.
+func TestPulseMapsCVE(t *testing.T) {
+	listTime := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	p := pulse.Pulse{Timestamp: time.Now(), CVE: pulse.CVECheck{
+		State: pulse.CVEOK, ListTime: listTime,
+		Findings: []cve.Finding{
+			{ID: "CVE-2026-1", Component: "kubernetes", Severity: cve.High,
+				Current: []cve.VersionCount{{Version: "v1.30.1", Nodes: 0}, {Version: "v1.30.0", Nodes: 3}},
+				Fixed:   []string{"1.30.5"}, URL: "https://example.org/cve", Managed: true},
+			{ID: "CVE-2026-2", Component: "kubernetes", Severity: cve.Low, Withdrawn: true},
+			{ID: "CVE-2026-3\x1b[31m", Component: "kubernetes", Severity: cve.Critical,
+				URL: "javascript:alert(1)"},
+		},
+	}}
+	got := toProto(p, time.Second).Cve
+	if got == nil || got.State != kubepulsev1.CveState_CVE_STATE_OK || !got.ListTime.AsTime().Equal(listTime) {
+		t.Fatalf("cve header: %+v", got)
+	}
+	if len(got.Vulnerabilities) != 2 {
+		t.Fatalf("withdrawn must be dropped, got %d: %+v", len(got.Vulnerabilities), got.Vulnerabilities)
+	}
+	v := got.Vulnerabilities[0]
+	if v.Id != "CVE-2026-1" || v.Component != "kubernetes" || v.Severity != kubepulsev1.Severity_SEVERITY_HIGH ||
+		v.Url != "https://example.org/cve" || !v.Managed || len(v.FixedVersions) != 1 || v.FixedVersions[0] != "1.30.5" {
+		t.Errorf("vulnerability: %+v", v)
+	}
+	if len(v.Current) != 2 || v.Current[0].Version != "v1.30.1" || v.Current[0].Nodes != 0 || v.Current[1].Nodes != 3 {
+		t.Errorf("current: %+v", v.Current)
+	}
+	w := got.Vulnerabilities[1]
+	if w.Id != "CVE-2026-3[31m" || w.Url != "" || w.Severity != kubepulsev1.Severity_SEVERITY_CRITICAL {
+		t.Errorf("sanitising: %+v", w)
+	}
+}
+
+// Verhalten: Ohne Push kommt der Zustand an, ohne Liste und ohne Funde; ein
+// leerer CVE-Zustand (alter Puls) bleibt unset.
+func TestPulseCVEStates(t *testing.T) {
+	if toProto(pulse.Pulse{}, time.Second).Cve != nil {
+		t.Error("zero CVECheck must stay unset")
+	}
+	got := toProto(pulse.Pulse{CVE: pulse.CVECheck{State: pulse.CVENoPush}}, time.Second).Cve
+	if got == nil || got.State != kubepulsev1.CveState_CVE_STATE_NO_PUSH || got.ListTime != nil || len(got.Vulnerabilities) != 0 {
+		t.Errorf("no push: %+v", got)
+	}
 }
