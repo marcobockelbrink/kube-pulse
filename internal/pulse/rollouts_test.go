@@ -573,3 +573,43 @@ func TestReplicaSetsListedOnlyForStuckDeployments(t *testing.T) {
 		t.Errorf("lists with a stuck deployment: %v", n)
 	}
 }
+
+func downNode(name string, since time.Duration) *corev1.Node {
+	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{
+		{Type: corev1.NodeReady, Status: corev1.ConditionUnknown, Reason: "NodeStatusUnknown", LastTransitionTime: ago(since)}}}}
+}
+
+func onNode(pod *corev1.Pod, node string) *corev1.Pod {
+	pod.Spec.NodeName = node
+	return pod
+}
+
+// Verhalten: Ein DaemonSet, dessen einziger nicht bereiter Pod auf einem
+// ausgefallenen Node liegt, hängt nicht; die Ampel ist ohnehin rot wegen
+// des Nodes, ein zweiter Grund wäre nur Rauschen.
+func TestDaemonSetOnDownNodeNotStuck(t *testing.T) {
+	ds := daemonSet("agent", 4, 4, 2, 2, 1)
+	cs := rolloutCluster(ds, downNode("n2", 20*time.Minute),
+		onNode(dsPod("agent-a", ds, 4, true), "n1"), onNode(dsPod("agent-b", ds, 4, false), "n2"))
+	clock := NewRolloutClock()
+	roundAt(t, cs, clock, 0)
+	p := roundAt(t, cs, clock, 10*time.Minute)
+	if p.Status != StatusRed || len(p.StuckRollouts) != 0 || p.RolloutsStuck != 0 {
+		t.Errorf("status %v, stuck %+v", p.Status, p.StuckRollouts)
+	}
+}
+
+// Verhalten: Liegt der nicht bereite Pod auf einem bereiten Node, hängt das
+// DaemonSet nach zehn Minuten weiterhin, auch wenn ein anderer Node ausfällt.
+func TestDaemonSetOnReadyNodeStillStuck(t *testing.T) {
+	ds := daemonSet("agent", 4, 4, 3, 3, 2)
+	cs := rolloutCluster(ds, readyNode("n2"), downNode("n3", 20*time.Minute),
+		onNode(dsPod("agent-a", ds, 4, true), "n1"), onNode(dsPod("agent-b", ds, 4, false), "n2"),
+		onNode(dsPod("agent-c", ds, 4, false), "n3"))
+	clock := NewRolloutClock()
+	roundAt(t, cs, clock, 0)
+	p := roundAt(t, cs, clock, 10*time.Minute)
+	if len(p.StuckRollouts) != 1 || p.StuckRollouts[0].Name != "agent" || p.StuckRollouts[0].Reason != RolloutNotReady {
+		t.Errorf("stuck %+v", p.StuckRollouts)
+	}
+}

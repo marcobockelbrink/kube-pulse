@@ -392,6 +392,8 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 		KubeletVersions: map[string]int{}}
 	// UIDs of p.CrashingPods, index for index (the UID is never sent).
 	var crashUIDs []types.UID
+	// Full names of the nodes that are not ready (NotReadyNodes truncates).
+	notReady := make(map[string]bool)
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		switch pod.Status.Phase {
@@ -443,6 +445,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 			p.NodesReady++
 			continue
 		}
+		notReady[node.Name] = true
 		p.NotReadyNodes = append(p.NotReadyNodes, NotReadyNode{
 			Name:   truncate(node.Name, maxNameLen),
 			Since:  cond.LastTransitionTime.Time,
@@ -458,7 +461,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 	// Without the RBAC rule (older chart) the round goes on without rollouts;
 	// after a single failed round the last result stands in.
-	stuckRollouts, podRollout, err := collectRollouts(ctx, cs, pods.Items, p.Timestamp, clock)
+	stuckRollouts, podRollout, err := collectRollouts(ctx, cs, pods.Items, notReady, p.Timestamp, clock)
 	if err != nil {
 		p.RolloutError = err
 		stuckRollouts = clock.fallback()

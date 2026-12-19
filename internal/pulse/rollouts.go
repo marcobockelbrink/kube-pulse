@@ -163,8 +163,10 @@ type candidate struct {
 // collectRollouts lists Deployments, ReplicaSets, StatefulSets and
 // DaemonSets (list only) and returns the stuck rollouts, unsorted, plus the
 // name of the stuck rollout per new pod UID. clock times StatefulSets and
-// DaemonSets; on an error its timers are left untouched.
-func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1.Pod, now time.Time, clock *RolloutClock) ([]StuckRollout, map[types.UID]string, error) {
+// DaemonSets; on an error its timers are left untouched. notReadyNodes holds
+// the names of the nodes whose Ready condition is not True.
+func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1.Pod, notReadyNodes map[string]bool,
+	now time.Time, clock *RolloutClock) ([]StuckRollout, map[types.UID]string, error) {
 	apps := cs.AppsV1()
 	// ResourceVersion "0" lets the API server answer from its watch cache.
 	list := metav1.ListOptions{ResourceVersion: "0"}
@@ -193,6 +195,18 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 		}
 	}
 
+	// Pods per controller UID.
+	byOwner := make(map[types.UID][]*corev1.Pod)
+	for i := range pods {
+		// A pod being deleted is no longer part of the rollout.
+		if pods[i].DeletionTimestamp != nil {
+			continue
+		}
+		if uid := controllerUID(&pods[i].ObjectMeta); uid != "" {
+			byOwner[uid] = append(byOwner[uid], &pods[i])
+		}
+	}
+
 	var waiting []waitingObject
 	var timed []candidate
 	for i := range stss.Items {
@@ -202,7 +216,8 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 		}
 	}
 	for i := range dss.Items {
-		if c, w, ok := waitingDaemonSet(&dss.Items[i]); ok {
+		ds := &dss.Items[i]
+		if c, w, ok := waitingDaemonSet(ds, byOwner[ds.UID], notReadyNodes); ok {
 			waiting = append(waiting, w)
 			timed = append(timed, c)
 		}
@@ -220,17 +235,6 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 		return nil, nil, nil
 	}
 
-	// New pods per controller UID.
-	byOwner := make(map[types.UID][]*corev1.Pod)
-	for i := range pods {
-		// A pod being deleted is no longer part of the rollout.
-		if pods[i].DeletionTimestamp != nil {
-			continue
-		}
-		if uid := controllerUID(&pods[i].ObjectMeta); uid != "" {
-			byOwner[uid] = append(byOwner[uid], &pods[i])
-		}
-	}
 	stuck := make([]StuckRollout, 0, len(cands))
 	podRollout := make(map[types.UID]string)
 	for _, c := range cands {
@@ -372,8 +376,11 @@ func waitingStatefulSet(s *appsv1.StatefulSet) (candidate, waitingObject, bool) 
 
 // waitingDaemonSet reports whether a RollingUpdate DaemonSet whose current
 // generation the controller has seen has not finished its rollout; the clock
-// decides whether it is stuck.
-func waitingDaemonSet(d *appsv1.DaemonSet) (candidate, waitingObject, bool) {
+// decides whether it is stuck. pods are the DaemonSet's own pods (not being
+// deleted). A DaemonSet whose pods are all scheduled and whose only not-ready
+// pods run on not-ready nodes is not waiting: the node already turns the
+// light red, and its pods cannot become ready before the node does.
+func waitingDaemonSet(d *appsv1.DaemonSet, pods []*corev1.Pod, notReadyNodes map[string]bool) (candidate, waitingObject, bool) {
 	if d.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType {
 		return candidate{}, waitingObject{}, false
 	}
@@ -381,8 +388,10 @@ func waitingDaemonSet(d *appsv1.DaemonSet) (candidate, waitingObject, bool) {
 	if st.ObservedGeneration != d.Generation {
 		return candidate{}, waitingObject{}, false
 	}
-	if st.UpdatedNumberScheduled >= st.DesiredNumberScheduled && st.NumberUnavailable <= 0 {
-		return candidate{}, waitingObject{}, false
+	if st.UpdatedNumberScheduled >= st.DesiredNumberScheduled {
+		if st.NumberUnavailable <= 0 || onlyDownNodes(pods, notReadyNodes) {
+			return candidate{}, waitingObject{}, false
+		}
 	}
 	generation := strconv.FormatInt(d.Generation, 10)
 	c := candidate{
@@ -393,4 +402,20 @@ func waitingDaemonSet(d *appsv1.DaemonSet) (candidate, waitingObject, bool) {
 	}
 	return c, waitingObject{key: KindDaemonSet + "/" + d.Namespace + "/" + d.Name, revision: generation,
 		progress: progress{st.UpdatedNumberScheduled, st.NumberAvailable}}, true
+}
+
+// onlyDownNodes reports whether at least one of pods is not ready and every
+// not-ready one runs on a node in notReadyNodes.
+func onlyDownNodes(pods []*corev1.Pod, notReadyNodes map[string]bool) bool {
+	found := false
+	for _, pod := range pods {
+		if podReady(pod) {
+			continue
+		}
+		if !notReadyNodes[pod.Spec.NodeName] {
+			return false
+		}
+		found = true
+	}
+	return found
 }
