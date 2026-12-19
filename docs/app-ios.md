@@ -458,7 +458,8 @@ So entsteht er:
   nicht verdrängen (Android: gleiche Schlüssel als Strings, `n` als Text). Die **Notification Service Extension** (`NotificationService`, gleiche
   Keychain-Gruppe, kein Netz) setzt Namen, Status und, mit „Details mitsenden“, den
   entschlüsselten Text ein (`PushRewrite` im Kit). Der Text zählt die Gründe auf, hängende
-  Rollouts zuletzt, dann die Namen (Rollouts vorn): „1 Pod im Crash-Loop, 1 Rollout hängt:
+  Rollouts zuletzt, dann die Namen (bei Gelb Rollouts vorn, bei Rot
+  Nodes und Pods vorn, Rollouts zuletzt): „1 Pod im Crash-Loop, 1 Rollout hängt:
   shop/web, shop/web-7d4f9-x2k8p“. Hängende Rollouts lösen keine eigene Mitteilung aus, sie kommen mit der
   Gelb-Mitteilung. Unbekannter Cluster, Schalter aus,
   ungültige Daten oder Zeitüberschreitung → allgemeiner Text. Gruppiert je Cluster.
@@ -977,7 +978,8 @@ with "Include details", more than 3 new ones at once as one summary with the cou
 relay without notices locks the picker ("Your relay does not support security notices yet");
 the app asks again daily. The **Notification Service Extension**
 (same keychain group, no network) fills in name, status and decrypted details (`PushRewrite`).
-The details list the reasons, stuck rollouts last, then the names (rollouts first): "1 pod
+The details list the reasons, stuck rollouts last, then the names (on yellow rollouts first, on red nodes
+and pods first, rollouts last): "1 pod
 crash-looping, 1 rollout stuck: shop/web, shop/web-7d4f9-x2k8p". Stuck rollouts trigger no
 notification of their own; they come with the yellow one.
 Unknown cluster, switch off, invalid data or timeout → generic text. Foreground notifications

@@ -184,7 +184,7 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **(1) Statusmeldung.** Der Agent meldet bei jedem Farbwechsel sofort, sonst alle 15 min
   `green|yellow|red`, eine Replika-Kennung (Hash des Pod-Namens) und optional mit `detail_key`
   verschlüsselte Details (AES-256-GCM: Zahl nicht bereiter Nodes, abstürzender Pods, höchstens
-  drei Namen). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
+  drei Namen; bei Gelb hängende Rollouts zuerst, bei Rot Nodes und Pods zuerst). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
   und `subscribe_key` mit; der Relay prüft, dass sie die `cluster_id` ergeben.
 - **(2) Anmeldung.** Die App meldet je Cluster das Push-Token des Geräts, eine zufällige
   `device_id` und die Schalter (rot/gelb/grün/Details) an, unterschrieben mit `subscribe_key`.
@@ -513,7 +513,7 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **(1) Status report.** On every color change right away, otherwise every 15 min, the agent
   reports `green|yellow|red`, a replica tag (hash of the pod name) and optional details
   encrypted with `detail_key` (AES-256-GCM: number of nodes not ready, crashing pods, at most
-  three names). Signed with `report_key`. On first contact it also sends `report_key` and
+  three names; on yellow stuck rollouts first, on red nodes and pods first). Signed with `report_key`. On first contact it also sends `report_key` and
   `subscribe_key`; the relay checks that they yield the `cluster_id`.
 - **(2) Subscription.** Per cluster the app registers the device's push token, a random
   `device_id` and the switches (red/yellow/green/details), signed with `subscribe_key`.

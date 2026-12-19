@@ -589,8 +589,8 @@ func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
 	}
 }
 
-// Verhalten: Hängende Rollouts stehen als ns/name vor allen anderen Namen,
-// ihre volle Zahl kommt mit.
+// Verhalten: Bei Gelb stehen hängende Rollouts als ns/name vor allen anderen
+// Namen, ihre volle Zahl kommt mit.
 func TestDetailsRolloutsFirst(t *testing.T) {
 	d := details(pulse.Pulse{
 		Status:        pulse.StatusYellow,
@@ -613,6 +613,31 @@ func TestDetailsRolloutsFirst(t *testing.T) {
 	if d := details(pulse.Pulse{Status: pulse.StatusYellow, RolloutsStuck: 25,
 		StuckRollouts: []pulse.StuckRollout{{Namespace: "a", Name: "b"}}}); d.RolloutsStuck != 25 {
 		t.Errorf("RolloutsStuck = %d, want 25", d.RolloutsStuck)
+	}
+}
+
+// Verhalten: Bei Rot bleibt die alte Reihenfolge (Knoten, crashende Pods,
+// hängende Pods, Rollouts zuletzt), damit der Grund für Rot unter den
+// ersten Namen steht.
+func TestDetailsRedRolloutsLast(t *testing.T) {
+	d := details(pulse.Pulse{
+		Status:        pulse.StatusRed,
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a"}},
+		StuckRollouts: []pulse.StuckRollout{
+			{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment},
+			{Namespace: "shop", Name: "db", Kind: pulse.KindStatefulSet},
+			{Namespace: "kube-system", Name: "cni", Kind: pulse.KindDaemonSet},
+		},
+		RolloutsStuck: 3,
+	})
+	if len(d.Names) == 0 || d.Names[0] != "node-a" {
+		t.Fatalf("names: %v, want node-a first", d.Names)
+	}
+	if strings.Join(d.Names, ",") != "node-a,shop/web,shop/db" {
+		t.Errorf("names: %v", d.Names)
+	}
+	if d.RolloutsStuck != 3 {
+		t.Errorf("RolloutsStuck = %d", d.RolloutsStuck)
 	}
 }
 

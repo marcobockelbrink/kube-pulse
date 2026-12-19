@@ -303,9 +303,14 @@ func details(p pulse.Pulse) pushproto.Details {
 	if p.NodesTotal > p.NodesReady {
 		d.NodesNotReady = max(d.NodesNotReady, p.NodesTotal-p.NodesReady)
 	}
-	// Rollouts first: they explain the crashing pods that follow.
+	var rollouts []string
 	for _, ro := range p.StuckRollouts {
-		d.Names = append(d.Names, ro.Namespace+"/"+ro.Name)
+		rollouts = append(rollouts, ro.Namespace+"/"+ro.Name)
+	}
+	// Yellow: rollouts first, they explain the crashing pods that follow.
+	// Red: nodes and pods first, they are the reason for red.
+	if p.Status == pulse.StatusYellow {
+		d.Names = append(d.Names, rollouts...)
 	}
 	for _, n := range p.NotReadyNodes {
 		d.Names = append(d.Names, n.Name)
@@ -315,6 +320,9 @@ func details(p pulse.Pulse) pushproto.Details {
 	}
 	for _, s := range p.StuckPods {
 		d.Names = append(d.Names, s.Namespace+"/"+s.Name)
+	}
+	if p.Status != pulse.StatusYellow {
+		d.Names = append(d.Names, rollouts...)
 	}
 	if len(d.Names) > maxNames {
 		d.Names = d.Names[:maxNames]

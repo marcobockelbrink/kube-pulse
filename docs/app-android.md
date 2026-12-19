@@ -270,7 +270,7 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   entfernte Cluster oder ausgeschaltete Schalter verwirft das Telefon; lässt sich
   ein Cluster nicht zuordnen, erscheint „Ein Cluster hat seinen Status geändert“.
   Die entschlüsselten Details zählen die Gründe auf, hängende Rollouts zuletzt, dann die Namen
-  (Rollouts vorn): „1 Pod im Crash-Loop, 1 Rollout hängt: shop/web, shop/web-7d4f9-x2k8p“, wie
+  (bei Gelb Rollouts vorn, bei Rot Nodes und Pods vorn, Rollouts zuletzt): „1 Pod im Crash-Loop, 1 Rollout hängt: shop/web, shop/web-7d4f9-x2k8p“, wie
   iOS. Hängende Rollouts lösen keine eigene Mitteilung aus, sie kommen mit der Gelb-Mitteilung.
 - **Sicherheitslücken:** Die Auswahl (ab Werk „ab hoch“, für neue Cluster und einmal still
   für bestehende mit einem Schalter an) geht als `notice_min` an den Relay. Mitteilung bei einer neuen CVE ab der Stufe und wenn sie behoben ist;
@@ -475,7 +475,8 @@ when it is fixed, with CVE number, component and fix version if "Include details
 otherwise count and highest level; an older relay without notices locks the picker. The
 phone fills in the cluster name and decrypts the details, so neither
 Google nor the relay sees names or plain text. The details list the reasons, stuck rollouts
-last, then the names (rollouts first): "1 pod crash-looping, 1 rollout stuck: shop/web,
+last, then the names (on yellow rollouts first, on red nodes and pods first, rollouts
+last): "1 pod crash-looping, 1 rollout stuck: shop/web,
 shop/web-7d4f9-x2k8p", as on iOS; stuck rollouts trigger no notification of their own, they
 come with the yellow one. Notices for removed clusters or
 switches that are off are dropped on the phone. Default for new clusters: red on.
