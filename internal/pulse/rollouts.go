@@ -2,6 +2,7 @@ package pulse
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"sync"
 	"time"
@@ -77,10 +78,11 @@ type clockEntry struct {
 type RolloutClock struct {
 	mu      sync.Mutex
 	entries map[string]clockEntry
-	// last is the result of the last successful round; failures counts the
-	// failed rounds since then.
-	last     []StuckRollout
-	failures int
+	// last is the result of the last successful round with its rollout
+	// name per new pod UID; failures counts the failed rounds since then.
+	last        []StuckRollout
+	lastPodRoll map[types.UID]string
+	failures    int
 }
 
 // NewRolloutClock returns an empty clock.
@@ -117,24 +119,26 @@ func (c *RolloutClock) observe(waiting []waitingObject, now time.Time) map[strin
 }
 
 // remember stores the result of a successful round.
-func (c *RolloutClock) remember(stuck []StuckRollout) {
+func (c *RolloutClock) remember(stuck []StuckRollout, podRollout map[types.UID]string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failures = 0
 	c.last = append([]StuckRollout(nil), stuck...)
+	c.lastPodRoll = maps.Clone(podRollout)
 }
 
 // fallback is the result for a failed round: the last successful result for
 // the first failed round in a row (a single API hiccup does not flip the
-// light), nothing from the second one on.
-func (c *RolloutClock) fallback() []StuckRollout {
+// light), nothing from the second one on. The rollout name per pod UID
+// comes along, so the crashing pods keep their marks.
+func (c *RolloutClock) fallback() ([]StuckRollout, map[types.UID]string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failures++
 	if c.failures > 1 {
-		c.last = nil
+		c.last, c.lastPodRoll = nil, nil
 	}
-	return append([]StuckRollout(nil), c.last...)
+	return append([]StuckRollout(nil), c.last...), maps.Clone(c.lastPodRoll)
 }
 
 // controllerUID is the UID of the object's controller, or "".

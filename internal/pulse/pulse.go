@@ -464,9 +464,9 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	stuckRollouts, podRollout, err := collectRollouts(ctx, cs, pods.Items, notReady, p.Timestamp, clock)
 	if err != nil {
 		p.RolloutError = err
-		stuckRollouts = clock.fallback()
+		stuckRollouts, podRollout = clock.fallback()
 	} else {
-		clock.remember(stuckRollouts)
+		clock.remember(stuckRollouts, podRollout)
 	}
 	p.StuckRollouts, p.RolloutsStuck = stuckRollouts, len(stuckRollouts)
 	for i, uid := range crashUIDs {

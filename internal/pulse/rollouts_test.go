@@ -664,3 +664,27 @@ func TestReplicaSetsListedPerDeploymentSelector(t *testing.T) {
 		t.Errorf("reasons %v, want %v", reasons, want)
 	}
 }
+
+// Verhalten: Steht nach einer fehlgeschlagenen Runde das letzte Ergebnis
+// ein, behält der crashende Pod seinen Rollout-Vermerk; ab der zweiten
+// Fehlrunde fallen Rollout und Vermerk zusammen weg.
+func TestRolloutFallbackKeepsPodMark(t *testing.T) {
+	d := deployment("web", i32(1), deadlineExceeded(15*time.Minute))
+	newRS := replicaSet(d, "web-new", "1")
+	cs := rolloutCluster(d, newRS, crashLoop(rsPod("web-new-a", newRS, false), 3))
+	failing := false
+	cs.PrependReactor("list", "statefulsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failing {
+			return true, nil, apierrors.NewServiceUnavailable("api server restarting")
+		}
+		return false, nil, nil
+	})
+	clock := NewRolloutClock()
+	for i, want := range []string{"web", "web", ""} {
+		failing = i > 0
+		p := roundAt(t, cs, clock, time.Duration(i)*time.Minute)
+		if len(p.CrashingPods) != 1 || p.CrashingPods[0].Rollout != want {
+			t.Errorf("round %d: crashing %+v, want rollout %q", i, p.CrashingPods, want)
+		}
+	}
+}
