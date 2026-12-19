@@ -440,3 +440,66 @@ func TestNoticeWithdrawnTombstoneAcrossReplicas(t *testing.T) {
 	both([]pushproto.Notice{nt("a", "high")}, ab)
 	e.wantMsgs(newMsg("tok1", "cve", 2, "high", ""), newMsg("tok1", "cve", 1, "high", "blob-b"))
 }
+
+// countingStore zählt die Hinweis-Abfragen an den Store.
+type countingStore struct {
+	*store.Store
+	mu    sync.Mutex
+	reads int
+}
+
+func (s *countingStore) Notices(ctx context.Context, clusterID, kind string) ([]store.Notice, error) {
+	s.mu.Lock()
+	s.reads++
+	s.mu.Unlock()
+	return s.Store.Notices(ctx, clusterID, kind)
+}
+
+func (s *countingStore) NoticesNotified(ctx context.Context, clusterID, deviceID, kind string) ([]store.Notice, error) {
+	s.mu.Lock()
+	s.reads++
+	s.mu.Unlock()
+	return s.Store.NoticesNotified(ctx, clusterID, deviceID, kind)
+}
+
+func (s *countingStore) take() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.reads
+	s.reads = 0
+	return n
+}
+
+// Verhalten: Ein Herzschlag mit unveränderter Menge (gleiche Tags und Stufen,
+// nur neu versiegelte Kurztexte) löst keine Auswertung und keine
+// Store-Abfrage aus. Eine neue Anmeldung (Wake) wertet trotzdem aus, eine
+// geänderte Menge ebenso.
+func TestUnchangedNoticeHeartbeatSkipsEvaluation(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cve", "low"))
+	cs := &countingStore{Store: e.st}
+	e.n.cfg.Store = cs
+	e.clock.Add(21 * time.Minute) // nach der Schonfrist
+	e.reportNotices("r1", "cve", nt("aa", "high"))
+	e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-aa"))
+	e.advance(6 * time.Minute) // Sperrzeit vorbei, nichts offen
+	cs.take()
+
+	again := nt("aa", "high")
+	again.D = "resealed"
+	e.reportNotices("r1", "cve", again)
+	if n := cs.take(); n != 0 {
+		t.Fatalf("unchanged heartbeat: %d store reads, want 0", n)
+	}
+
+	e.n.Wake(cid)
+	e.n.Tick(e.ctx)
+	if n := cs.take(); n == 0 {
+		t.Fatal("Wake did not re-evaluate the notices")
+	}
+
+	e.reportNotices("r1", "cve", again, nt("bb", "low"))
+	if n := cs.take(); n == 0 {
+		t.Fatal("changed set not evaluated")
+	}
+	e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-aa"), newMsg("tok1", "cve", 1, "low", "blob-bb"))
+}

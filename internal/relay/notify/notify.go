@@ -87,6 +87,8 @@ type cluster struct {
 	noticeSeen    map[string]bool                 // Arten, die schon ausgewertet wurden
 	noticeDirty   bool                            // neue Hinweis-Meldung seit der letzten Auswertung
 	noticePending bool                            // offene Hinweis-Arbeit: Sperrzeit, Schonfrist, Wiederholung
+	noticeForce   bool                            // Wake: alle Arten auswerten, auch unveränderte
+	noticeSig     map[string]string               // Art → Signatur der zuletzt ausgewerteten Menge
 }
 
 // Notifier hält den Replika-Stand und verschickt Pushes.
@@ -410,7 +412,7 @@ func (n *Notifier) Wake(clusterID string) {
 	c := n.clusters[clusterID]
 	if c != nil {
 		c.dirty = true
-		c.noticeDirty = true
+		c.noticeDirty, c.noticeForce = true, true
 	}
 	n.mu.Unlock()
 	if c == nil {

@@ -172,6 +172,26 @@ func unionNotices(id, kind string, reps map[string]noticeReplica, withdrawn map[
 	return j
 }
 
+// signature fasst die Menge des Auftrags zusammen: offene Tags mit Stufe und
+// die Rückzüge, ohne Kurztexte (die wechseln mit jedem Versiegeln).
+func (j noticeJob) signature() string {
+	var b strings.Builder
+	for _, tag := range sortedTags(j.open) {
+		b.WriteString(tag)
+		b.WriteByte('=')
+		b.WriteString(j.open[tag].Level)
+		b.WriteByte(',')
+	}
+	w := make([]string, 0, len(j.withdrawn))
+	for tag := range j.withdrawn {
+		w = append(w, tag)
+	}
+	sort.Strings(w)
+	b.WriteString("|")
+	b.WriteString(strings.Join(w, ","))
+	return b.String()
+}
+
 // evaluateNotices wertet je Cluster mit neuer Hinweis-Meldung oder offener
 // Hinweis-Arbeit jede gemeldete Art aus.
 func (n *Notifier) evaluateNotices(ctx context.Context) {
@@ -187,10 +207,22 @@ func (n *Notifier) evaluateNotices(ctx context.Context) {
 		if n.clusters[id] == nil || (!c.noticeDirty && !c.noticePending) {
 			continue
 		}
-		c.noticeDirty, c.noticePending = false, false
+		// Ohne offene Arbeit und ohne Wake wird eine Art nur ausgewertet,
+		// wenn sich ihre Menge (Tag → Stufe, Rückzüge) geändert hat: Ein
+		// Herzschlag mit derselben Menge kostet keine Store-Abfrage.
+		force := c.noticePending || c.noticeForce
+		c.noticeDirty, c.noticePending, c.noticeForce = false, false, false
 		visited = append(visited, id)
 		for kind, reps := range c.notices {
 			j := unionNotices(id, kind, reps, c.withdrawn[kind])
+			sig := j.signature()
+			if !force && c.noticeSeen[kind] && c.noticeSig[kind] == sig {
+				continue
+			}
+			if c.noticeSig == nil {
+				c.noticeSig = map[string]string{}
+			}
+			c.noticeSig[kind] = sig
 			j.first = !c.noticeSeen[kind]
 			if c.noticeSeen == nil {
 				c.noticeSeen = map[string]bool{}
