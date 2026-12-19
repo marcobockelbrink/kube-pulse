@@ -172,7 +172,7 @@ func (r *Reporter) Run(ctx context.Context) {
 	}()
 
 	var sent string   // last status the relay acknowledged
-	var sentFP string // fingerprint (notices, stuck rollouts) the relay acknowledged
+	var sentFP string // fingerprint of the notices the relay acknowledged
 	dirty := false    // newest state still has to be sent
 	backoff := r.cfg.MinBackoff
 

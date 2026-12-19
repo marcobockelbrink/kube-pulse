@@ -642,36 +642,29 @@ func TestDetailsManyRolloutsFit(t *testing.T) {
 	}
 }
 
-// Verhalten: Bleibt der Status gelb, löst ein neu hängender Rollout trotzdem
-// eine neue Meldung aus (damit die Details beim Relay stimmen).
-func TestReporterReportsNewStuckRollout(t *testing.T) {
+// Verhalten: Bleibt der Status gelb, löst ein neu hängender Rollout keinen
+// eigenen Bericht aus (das Relay meldet Gelb→Gelb nie, Extra-Berichte kosten
+// nur Ratenlimit). Der nächste Herzschlag trägt die neuen Details.
+func TestReporterNewStuckRolloutWaitsForHeartbeat(t *testing.T) {
 	r := newRelay(t, nil)
-	rep, id := startReporter(t, r, nil)
+	rep, id := startReporter(t, r, func(c *ReporterConfig) { c.Heartbeat = 400 * time.Millisecond })
 	crash := pulse.Pulse{Status: pulse.StatusYellow, PodsCrashing: 1,
 		CrashingPods: []pulse.CrashingPod{{Namespace: "shop", Name: "api-0"}}}
 	rep.Observe(crash)
 	r.next(t)
-	rep.Observe(crash)
-	r.none(t, 100*time.Millisecond)
 
 	stuck := crash
 	stuck.StuckRollouts = []pulse.StuckRollout{{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutDeadline}}
 	stuck.RolloutsStuck = 1
 	rep.Observe(stuck)
-	g := r.next(t)
+	r.none(t, 200*time.Millisecond)
+
+	g := r.next(t) // heartbeat
 	d, err := pushproto.OpenDetails(testKeys.Detail, id, g.report.Details)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.RolloutsStuck != 1 || d.Names[0] != "shop/web" {
-		t.Fatalf("details = %+v", d)
+	if g.report.Status != "yellow" || d.RolloutsStuck != 1 || d.Names[0] != "shop/web" {
+		t.Fatalf("heartbeat = %s, details = %+v", g.report.Status, d)
 	}
-	rep.Observe(stuck)
-	r.none(t, 100*time.Millisecond)
-
-	// ein anderer Rollout bei gleicher Zahl ist auch neu
-	other := stuck
-	other.StuckRollouts = []pulse.StuckRollout{{Namespace: "shop", Name: "cart", Kind: pulse.KindDeployment, Reason: pulse.RolloutDeadline}}
-	rep.Observe(other)
-	r.next(t)
 }

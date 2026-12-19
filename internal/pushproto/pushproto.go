@@ -129,7 +129,7 @@ type Details struct {
 	// Hängende Rollouts (volle Zahl); fehlt bei 0 wie PodsStuck.
 	RolloutsStuck int `json:"rollouts_stuck,omitempty"`
 	// Namen: erst hängende Rollouts, dann Knoten, crashende und hängende Pods
-	// (je ns/name).
+	// (Pods und Rollouts als ns/name, Knoten nur mit Namen).
 	Names []string `json:"names"`
 }
 

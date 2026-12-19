@@ -214,6 +214,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"protocol_level": 16, "min_app_level": 17,
 		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
 		"resources": 22, "node_resources": 23, "cve": 24,
+		"stuck_rollouts": 26, "rollouts_stuck": 27,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {
