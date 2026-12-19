@@ -346,3 +346,32 @@ func TestCrashTimeAndMixedContainers(t *testing.T) {
 		}
 	})
 }
+
+// Verhalten: Der Puls zählt je Kubelet-Version, wie viele Nodes sie haben
+// (Grundlage für den CVE-Abgleich). Nodes ohne Version zählen nicht mit.
+func TestCollectFillsKubeletVersions(t *testing.T) {
+	node := func(name, version string) *corev1.Node {
+		n := readyNode(name)
+		n.Status.NodeInfo.KubeletVersion = version
+		return n
+	}
+	cs := fake.NewSimpleClientset(
+		node("n1", "v1.31.2"),
+		node("n2", "v1.31.2"),
+		node("n3", "v1.30.9-gke.100"),
+		node("n4", ""),
+	)
+	p, err := Collect(context.Background(), cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"v1.31.2": 2, "v1.30.9-gke.100": 1}
+	if len(p.KubeletVersions) != len(want) {
+		t.Fatalf("KubeletVersions = %v, want %v", p.KubeletVersions, want)
+	}
+	for v, n := range want {
+		if p.KubeletVersions[v] != n {
+			t.Fatalf("KubeletVersions = %v, want %v", p.KubeletVersions, want)
+		}
+	}
+}

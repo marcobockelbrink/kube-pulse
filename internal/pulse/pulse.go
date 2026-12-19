@@ -10,6 +10,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 )
 
 // Status is the traffic-light state of a cluster. The values match the proto enum.
@@ -108,6 +110,29 @@ type NodeNotice struct {
 	Unschedulable  bool
 }
 
+// CVEState says whether the CVE check of a pulse has a result.
+type CVEState int
+
+const (
+	// CVENoPush: push is not set up, so the agent has no CVE list.
+	CVENoPush CVEState = 1
+	// CVEPending: push is set up, the first list has not arrived yet.
+	CVEPending CVEState = 2
+	// CVEOK: the versions were matched against a list.
+	CVEOK CVEState = 3
+)
+
+// CVECheck is the result of matching the cluster's Kubernetes versions
+// against the relay's CVE list.
+type CVECheck struct {
+	State CVEState
+	// ListTime is the time stamp of the list (zero without a list). It
+	// stays when a later fetch fails, so the app can tell a stale list.
+	ListTime time.Time
+	// Findings is fresh for every pulse (never shared between pulses).
+	Findings []cve.Finding
+}
+
 // Pulse is one collection round of cluster state.
 type Pulse struct {
 	Timestamp time.Time
@@ -137,6 +162,12 @@ type Pulse struct {
 	// loaded first.
 	Resources     Resources
 	NodeResources []NodeResources
+	// KubeletVersions counts the nodes per raw kubelet version; built fresh
+	// for every pulse and only read afterwards.
+	KubeletVersions map[string]int
+	// CVE is set by the agent after the collection (zero from CollectWith).
+	CVE CVECheck
+
 	// UsageError is why the usage is missing although Options.NodeUsage was
 	// set. It is for the agent's log and is never sent.
 	UsageError error
@@ -335,7 +366,8 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 		return Pulse{}, err
 	}
 
-	p := Pulse{Timestamp: now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items)}
+	p := Pulse{Timestamp: now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items),
+		KubeletVersions: map[string]int{}}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		switch pod.Status.Phase {
@@ -366,6 +398,9 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 	for i := range nodes.Items {
 		node := nodes.Items[i]
+		if v := truncate(node.Status.NodeInfo.KubeletVersion, maxReasonLen); v != "" {
+			p.KubeletVersions[v]++
+		}
 		if n, ok := notice(&node); ok {
 			p.NodesNoticed++
 			p.NodeNotices = append(p.NodeNotices, n)
