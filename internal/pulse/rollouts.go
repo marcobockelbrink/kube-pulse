@@ -56,17 +56,30 @@ type StuckRollout struct {
 	Since     time.Time
 }
 
+// progress holds the counters that grow while a rollout moves on:
+// StatefulSet updatedReplicas and readyReplicas, DaemonSet
+// updatedNumberScheduled and numberAvailable.
+type progress [2]int32
+
 type clockEntry struct {
 	revision string
 	since    time.Time
+	// best is the highest value seen per counter since the last reset, so a
+	// pod that flaps between ready and not ready does not count as progress.
+	best progress
 }
 
 // RolloutClock remembers since when a StatefulSet or DaemonSet has been
-// waiting on its current revision or generation. It lives in memory only
-// (an agent restart starts it over) and is safe for concurrent use.
+// waiting without progress on its current revision or generation, and the
+// last successful result for one failed round. It lives in memory only (an
+// agent restart starts it over) and is safe for concurrent use.
 type RolloutClock struct {
 	mu      sync.Mutex
 	entries map[string]clockEntry
+	// last is the result of the last successful round; failures counts the
+	// failed rounds since then.
+	last     []StuckRollout
+	failures int
 }
 
 // NewRolloutClock returns an empty clock.
@@ -78,11 +91,13 @@ func NewRolloutClock() *RolloutClock {
 type waitingObject struct {
 	key      string
 	revision string
+	progress progress
 }
 
-// observe records one round: every waiting object keeps its start time if
-// its revision is unchanged and starts at now otherwise; all other entries
-// (finished, deleted, OnDelete) are dropped. It returns the start time per key.
+// observe records one round: a waiting object keeps its start time while
+// its revision is unchanged and none of its progress counters rises above
+// its best value; otherwise it starts at now. All other entries (finished,
+// deleted, OnDelete) are dropped. It returns the start time per key.
 func (c *RolloutClock) observe(waiting []waitingObject, now time.Time) map[string]time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -90,14 +105,35 @@ func (c *RolloutClock) observe(waiting []waitingObject, now time.Time) map[strin
 	since := make(map[string]time.Time, len(waiting))
 	for _, w := range waiting {
 		e, ok := c.entries[w.key]
-		if !ok || e.revision != w.revision {
-			e = clockEntry{revision: w.revision, since: now}
+		if !ok || e.revision != w.revision || w.progress[0] > e.best[0] || w.progress[1] > e.best[1] {
+			e = clockEntry{revision: w.revision, since: now, best: w.progress}
 		}
 		next[w.key] = e
 		since[w.key] = e.since
 	}
 	c.entries = next
 	return since
+}
+
+// remember stores the result of a successful round.
+func (c *RolloutClock) remember(stuck []StuckRollout) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failures = 0
+	c.last = append([]StuckRollout(nil), stuck...)
+}
+
+// fallback is the result for a failed round: the last successful result for
+// the first failed round in a row (a single API hiccup does not flip the
+// light), nothing from the second one on.
+func (c *RolloutClock) fallback() []StuckRollout {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failures++
+	if c.failures > 1 {
+		c.last = nil
+	}
+	return append([]StuckRollout(nil), c.last...)
 }
 
 // controllerUID is the UID of the object's controller, or "".
@@ -127,27 +163,35 @@ type candidate struct {
 // collectRollouts lists Deployments, ReplicaSets, StatefulSets and
 // DaemonSets (list only) and returns the stuck rollouts, unsorted, plus the
 // name of the stuck rollout per new pod UID. clock times StatefulSets and
-// DaemonSets; on an error it is left untouched.
+// DaemonSets; on an error its timers are left untouched.
 func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1.Pod, now time.Time, clock *RolloutClock) ([]StuckRollout, map[types.UID]string, error) {
 	apps := cs.AppsV1()
-	deps, err := apps.Deployments(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	// ResourceVersion "0" lets the API server answer from its watch cache.
+	list := metav1.ListOptions{ResourceVersion: "0"}
+	deps, err := apps.Deployments(metav1.NamespaceAll).List(ctx, list)
 	if err != nil {
 		return nil, nil, err
 	}
-	rss, err := apps.ReplicaSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	stss, err := apps.StatefulSets(metav1.NamespaceAll).List(ctx, list)
 	if err != nil {
 		return nil, nil, err
 	}
-	stss, err := apps.StatefulSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	dss, err := apps.DaemonSets(metav1.NamespaceAll).List(ctx, list)
 	if err != nil {
 		return nil, nil, err
 	}
-	dss, err := apps.DaemonSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, nil, err
+	cands := stuckDeployments(deps.Items)
+	if len(cands) > 0 {
+		// ReplicaSets only matter for the new pods of stuck Deployments.
+		rss, err := apps.ReplicaSets(metav1.NamespaceAll).List(ctx, list)
+		if err != nil {
+			return nil, nil, err
+		}
+		newRS := newestReplicaSets(rss.Items)
+		for i := range cands {
+			cands[i].owner = newRS[cands[i].owner]
+		}
 	}
-
-	cands := stuckDeployments(deps.Items, rss.Items)
 
 	var waiting []waitingObject
 	var timed []candidate
@@ -179,6 +223,10 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 	// New pods per controller UID.
 	byOwner := make(map[types.UID][]*corev1.Pod)
 	for i := range pods {
+		// A pod being deleted is no longer part of the rollout.
+		if pods[i].DeletionTimestamp != nil {
+			continue
+		}
 		if uid := controllerUID(&pods[i].ObjectMeta); uid != "" {
 			byOwner[uid] = append(byOwner[uid], &pods[i])
 		}
@@ -220,10 +268,9 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 	return stuck, podRollout, nil
 }
 
-// stuckDeployments returns the Deployments whose progress deadline is
-// exceeded and that are not paused. Their new pods are the pods of the
-// ReplicaSet with the highest revision.
-func stuckDeployments(deps []appsv1.Deployment, rss []appsv1.ReplicaSet) []candidate {
+// newestReplicaSets maps a Deployment UID to the UID of its ReplicaSet with
+// the highest revision.
+func newestReplicaSets(rss []appsv1.ReplicaSet) map[types.UID]types.UID {
 	type newest struct {
 		uid      types.UID
 		revision int64
@@ -243,6 +290,17 @@ func stuckDeployments(deps []appsv1.Deployment, rss []appsv1.ReplicaSet) []candi
 			newRS[owner] = newest{uid: rs.UID, revision: rev}
 		}
 	}
+	out := make(map[types.UID]types.UID, len(newRS))
+	for dep, rs := range newRS {
+		out[dep] = rs.uid
+	}
+	return out
+}
+
+// stuckDeployments returns the Deployments whose progress deadline is
+// exceeded and that are not paused. Their owner is the Deployment UID until
+// the caller replaces it with the newest ReplicaSet's UID.
+func stuckDeployments(deps []appsv1.Deployment) []candidate {
 	var out []candidate
 	for i := range deps {
 		d := &deps[i]
@@ -268,16 +326,20 @@ func stuckDeployments(deps []appsv1.Deployment, rss []appsv1.ReplicaSet) []candi
 		out = append(out, candidate{
 			r: StuckRollout{Namespace: truncate(d.Namespace, maxNameLen), Name: truncate(d.Name, maxNameLen),
 				Kind: KindDeployment, Desired: desired, Since: since},
-			owner: newRS[d.UID].uid,
+			owner: d.UID,
 		})
 	}
 	return out
 }
 
-// waitingStatefulSet reports whether a RollingUpdate StatefulSet has not
-// finished its rollout; the clock decides whether it is stuck.
+// waitingStatefulSet reports whether a RollingUpdate StatefulSet whose
+// current generation the controller has seen has not finished its rollout;
+// the clock decides whether it is stuck.
 func waitingStatefulSet(s *appsv1.StatefulSet) (candidate, waitingObject, bool) {
 	if s.Spec.UpdateStrategy.Type == appsv1.OnDeleteStatefulSetStrategyType {
+		return candidate{}, waitingObject{}, false
+	}
+	if s.Status.ObservedGeneration != s.Generation {
 		return candidate{}, waitingObject{}, false
 	}
 	replicas := int32(1)
@@ -304,7 +366,8 @@ func waitingStatefulSet(s *appsv1.StatefulSet) (candidate, waitingObject, bool) 
 		owner:  s.UID,
 		newPod: func(p *corev1.Pod) bool { return revision != "" && p.Labels[revisionHashLabel] == revision },
 	}
-	return c, waitingObject{key: KindStatefulSet + "/" + s.Namespace + "/" + s.Name, revision: revision}, true
+	return c, waitingObject{key: KindStatefulSet + "/" + s.Namespace + "/" + s.Name, revision: revision,
+		progress: progress{st.UpdatedReplicas, st.ReadyReplicas}}, true
 }
 
 // waitingDaemonSet reports whether a RollingUpdate DaemonSet whose current
@@ -328,5 +391,6 @@ func waitingDaemonSet(d *appsv1.DaemonSet) (candidate, waitingObject, bool) {
 		owner:  d.UID,
 		newPod: func(p *corev1.Pod) bool { return p.Labels[templateGenerationKey] == generation },
 	}
-	return c, waitingObject{key: KindDaemonSet + "/" + d.Namespace + "/" + d.Name, revision: generation}, true
+	return c, waitingObject{key: KindDaemonSet + "/" + d.Namespace + "/" + d.Name, revision: generation,
+		progress: progress{st.UpdatedNumberScheduled, st.NumberAvailable}}, true
 }

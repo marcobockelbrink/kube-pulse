@@ -411,3 +411,165 @@ func TestRolloutTextSanitised(t *testing.T) {
 		}
 	}
 }
+
+func updateSTS(t *testing.T, cs *fake.Clientset, sts *appsv1.StatefulSet) {
+	t.Helper()
+	if _, err := cs.AppsV1().StatefulSets("ns").UpdateStatus(context.Background(), sts, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func updateDS(t *testing.T, cs *fake.Clientset, ds *appsv1.DaemonSet) {
+	t.Helper()
+	if _, err := cs.AppsV1().DaemonSets("ns").UpdateStatus(context.Background(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatefulSetProgressRestartsClock(t *testing.T) {
+	sts := statefulSet("db", 3, "db-1", "db-2", 2, 1)
+	cs := rolloutCluster(sts)
+	clock := NewRolloutClock()
+	roundAt(t, cs, clock, 0)
+
+	sts.Status.UpdatedReplicas = 2 // one more pod updated: progress
+	updateSTS(t, cs, sts)
+	roundAt(t, cs, clock, 8*time.Minute)
+	if p := roundAt(t, cs, clock, 12*time.Minute); len(p.StuckRollouts) != 0 {
+		t.Fatalf("+12m: %+v", p.StuckRollouts)
+	}
+	p := roundAt(t, cs, clock, 18*time.Minute)
+	if len(p.StuckRollouts) != 1 || !p.StuckRollouts[0].Since.Equal(testNow.Add(8*time.Minute)) {
+		t.Errorf("+18m: %+v", p.StuckRollouts)
+	}
+}
+
+func TestDaemonSetProgressRestartsClock(t *testing.T) {
+	ds := daemonSet("agent", 2, 2, 4, 1, 3)
+	cs := rolloutCluster(ds)
+	clock := NewRolloutClock()
+	roundAt(t, cs, clock, 0)
+
+	ds.Status.NumberAvailable = 1 // progress
+	updateDS(t, cs, ds)
+	roundAt(t, cs, clock, 8*time.Minute)
+	// A pod drops out again: no progress, the clock keeps running.
+	ds.Status.NumberAvailable = 0
+	updateDS(t, cs, ds)
+	if p := roundAt(t, cs, clock, 12*time.Minute); len(p.StuckRollouts) != 0 {
+		t.Fatalf("+12m: %+v", p.StuckRollouts)
+	}
+	// Back to one available pod: not more than before, still no progress.
+	ds.Status.NumberAvailable = 1
+	updateDS(t, cs, ds)
+	p := roundAt(t, cs, clock, 18*time.Minute)
+	if len(p.StuckRollouts) != 1 || !p.StuckRollouts[0].Since.Equal(testNow.Add(8*time.Minute)) {
+		t.Errorf("+18m: %+v", p.StuckRollouts)
+	}
+}
+
+func TestStatefulSetSlowScaleUpNeverStuck(t *testing.T) {
+	sts := statefulSet("db", 12, "db-1", "db-1", 1, 1)
+	cs := rolloutCluster(sts)
+	clock := NewRolloutClock()
+	for m := 0; m <= 30; m += 3 {
+		if p := roundAt(t, cs, clock, time.Duration(m)*time.Minute); len(p.StuckRollouts) != 0 {
+			t.Fatalf("+%dm: %+v", m, p.StuckRollouts)
+		}
+		sts.Status.ReadyReplicas++
+		sts.Status.UpdatedReplicas++
+		updateSTS(t, cs, sts)
+	}
+}
+
+func TestStatefulSetUnobservedGenerationNotStuck(t *testing.T) {
+	sts := statefulSet("db", 1, "db-1", "db-2", 0, 0)
+	sts.Generation, sts.Status.ObservedGeneration = 3, 2
+	cs := rolloutCluster(sts)
+	clock := NewRolloutClock()
+	roundAt(t, cs, clock, 0)
+	if p := roundAt(t, cs, clock, 30*time.Minute); len(p.StuckRollouts) != 0 {
+		t.Errorf("stuck: %+v", p.StuckRollouts)
+	}
+	if n := clock.len(); n != 0 {
+		t.Errorf("clock times %d objects", n)
+	}
+}
+
+func TestDeletingPodsNotCounted(t *testing.T) {
+	d := deployment("web", i32(2), deadlineExceeded(15*time.Minute))
+	newRS := replicaSet(d, "web-new", "2")
+	leaving := rsPod("web-new-b", newRS, false)
+	leaving.DeletionTimestamp = &metav1.Time{Time: testNow}
+	leaving.Finalizers = []string{"example.com/keep"}
+	cs := rolloutCluster(d, newRS, rsPod("web-new-a", newRS, true), leaving)
+
+	p := roundAt(t, cs, NewRolloutClock(), 0)
+	if len(p.StuckRollouts) != 1 {
+		t.Fatalf("stuck: %+v", p.StuckRollouts)
+	}
+	if r := p.StuckRollouts[0]; r.Updated != 1 || r.Ready != 1 || r.Reason != RolloutDeadline {
+		t.Errorf("rollout: %+v", r)
+	}
+}
+
+func TestRolloutListErrorKeepsLastResultOneRound(t *testing.T) {
+	d := deployment("web", i32(1), deadlineExceeded(15*time.Minute))
+	cs := rolloutCluster(d)
+	failing := false
+	cs.PrependReactor("list", "statefulsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failing {
+			return true, nil, apierrors.NewServiceUnavailable("api server restarting")
+		}
+		return false, nil, nil
+	})
+	clock := NewRolloutClock()
+	steps := []struct {
+		failing bool
+		want    Status
+	}{
+		{false, StatusYellow}, {true, StatusYellow}, {true, StatusGreen}, {true, StatusGreen}, {false, StatusYellow},
+	}
+	for i, s := range steps {
+		failing = s.failing
+		p := roundAt(t, cs, clock, time.Duration(i)*time.Minute)
+		if p.Status != s.want || (p.RolloutsStuck > 0) != (s.want == StatusYellow) || len(p.StuckRollouts) != p.RolloutsStuck {
+			t.Errorf("round %d: status %v, stuck %d: %+v", i, p.Status, p.RolloutsStuck, p.StuckRollouts)
+		}
+		if (p.RolloutError != nil) != s.failing {
+			t.Errorf("round %d: rollout error %v", i, p.RolloutError)
+		}
+	}
+}
+
+func appsLists(cs *fake.Clientset) map[string]int {
+	n := map[string]int{}
+	for _, a := range cs.Actions() {
+		if _, ok := a.(k8stesting.ListAction); ok && a.GetResource().Group == "apps" {
+			n[a.GetResource().Resource]++
+		}
+	}
+	return n
+}
+
+func TestReplicaSetsListedOnlyForStuckDeployments(t *testing.T) {
+	d := deployment("web", i32(1), appsv1.DeploymentCondition{Type: appsv1.DeploymentProgressing,
+		Status: corev1.ConditionTrue, Reason: "NewReplicaSetAvailable"})
+	cs := rolloutCluster(d, replicaSet(d, "web-new", "1"))
+	roundAt(t, cs, NewRolloutClock(), 0)
+	if n := appsLists(cs); n["replicasets"] != 0 || n["deployments"] != 1 || n["statefulsets"] != 1 || n["daemonsets"] != 1 {
+		t.Errorf("lists without a stuck deployment: %v", n)
+	}
+	for _, a := range cs.Actions() {
+		if l, ok := a.(k8stesting.ListActionImpl); ok && l.GetResource().Group == "apps" && l.ListOptions.ResourceVersion != "0" {
+			t.Errorf("%s listed with resourceVersion %q, want 0 (watch cache)", l.GetResource().Resource, l.ListOptions.ResourceVersion)
+		}
+	}
+
+	stuckDep := deployment("api", i32(1), deadlineExceeded(15*time.Minute))
+	cs = rolloutCluster(stuckDep)
+	roundAt(t, cs, NewRolloutClock(), 0)
+	if n := appsLists(cs); n["replicasets"] != 1 {
+		t.Errorf("lists with a stuck deployment: %v", n)
+	}
+}

@@ -456,14 +456,18 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	if clock == nil {
 		clock = NewRolloutClock()
 	}
-	// Without the RBAC rule (older chart) the round goes on without rollouts.
-	if stuckRollouts, podRollout, err := collectRollouts(ctx, cs, pods.Items, p.Timestamp, clock); err != nil {
+	// Without the RBAC rule (older chart) the round goes on without rollouts;
+	// after a single failed round the last result stands in.
+	stuckRollouts, podRollout, err := collectRollouts(ctx, cs, pods.Items, p.Timestamp, clock)
+	if err != nil {
 		p.RolloutError = err
+		stuckRollouts = clock.fallback()
 	} else {
-		p.StuckRollouts, p.RolloutsStuck = stuckRollouts, len(stuckRollouts)
-		for i, uid := range crashUIDs {
-			p.CrashingPods[i].Rollout = podRollout[uid]
-		}
+		clock.remember(stuckRollouts)
+	}
+	p.StuckRollouts, p.RolloutsStuck = stuckRollouts, len(stuckRollouts)
+	for i, uid := range crashUIDs {
+		p.CrashingPods[i].Rollout = podRollout[uid]
 	}
 
 	sort.SliceStable(p.CrashingPods, func(i, j int) bool {
