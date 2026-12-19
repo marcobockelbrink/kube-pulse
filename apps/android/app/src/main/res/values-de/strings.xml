@@ -102,6 +102,13 @@
     <string name="detail_since">seit %s</string>
     <string name="detail_more_nodes">+%d weitere</string>
     <string name="detail_more_crashing">+%d weitere</string>
+    <!-- Hängende Rollouts (Detail); wortgleich zu iOS -->
+    <string name="detail_rollouts">Rollouts</string>
+    <string name="rollout_not_ready">Rollout von %1$s hängt: neue Pods werden nicht bereit (%2$d von %3$d)</string>
+    <string name="rollout_crashing">Rollout von %1$s hängt: neue Pods crashen (%2$s)</string>
+    <string name="rollout_deadline">Rollout von %1$s hängt: Frist überschritten</string>
+    <string name="rollout_stuck">Rollout von %1$s hängt</string>
+    <string name="rollout_part_of">gehört zu Rollout %1$s</string>
     <string name="detail_problem_pods">Pods mit Problemen</string>
     <string name="detail_pods_problems">mit Problemen</string>
     <string name="detail_pod_stuck">hängt</string>

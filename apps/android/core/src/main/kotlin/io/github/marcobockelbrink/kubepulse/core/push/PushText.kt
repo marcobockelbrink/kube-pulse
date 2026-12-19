@@ -145,6 +145,10 @@ object PushText {
             parts += if (de) "${d.podsStuck} ${if (d.podsStuck == 1) "Pod hängt" else "Pods hängen"}"
             else "${d.podsStuck} ${if (d.podsStuck == 1) "pod" else "pods"} stuck"
         }
+        if (d.rolloutsStuck > 0) {
+            parts += if (de) "${d.rolloutsStuck} ${if (d.rolloutsStuck == 1) "Rollout hängt" else "Rollouts hängen"}"
+            else "${d.rolloutsStuck} ${if (d.rolloutsStuck == 1) "rollout" else "rollouts"} stuck"
+        }
         val head = parts.joinToString(", ")
         val names = d.names.map { sanitise(it, MAX_DETAIL_NAME) }.filter { it.isNotEmpty() }.joinToString(", ")
         return when {

@@ -31,6 +31,8 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.model.AppLock
@@ -448,6 +450,39 @@ class ScreensTest {
         compose.onNodeWithText("Image", substring = true).assertDoesNotExist()
     }
 
+    private val webRollout = StuckRollout(
+        "owncloud", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = problemNow.minusSeconds(60 * 15),
+    )
+
+    /** Hängende Rollouts stehen in einem eigenen Abschnitt: Name, Art, Grund, darunter Namespace und seit wann. */
+    @Test
+    fun detailShowsStuckRollouts() {
+        showDetail(
+            problemPulse().copy(
+                stuckRollouts = listOf(webRollout),
+                rolloutsStuck = 3,
+                crashingPods = problemPulse().crashingPods.mapIndexed { i, p -> if (i == 0) p.copy(rollout = "web") else p },
+            ),
+        )
+        compose.onNodeWithText(s(R.string.detail_rollouts)).assertExists()
+        compose.onNodeWithText("web").assertExists()
+        compose.onNodeWithText("Deployment").assertExists()
+        compose.onNodeWithText("Rollout of web is stuck: new pods do not become ready (1 of 3)").assertExists()
+        compose.onNodeWithText("owncloud · ${since(60 * 15)}").assertExists()
+        compose.onNodeWithText("+2 more").assertExists()
+        // Der crashende Pod verweist auf seinen Rollout.
+        compose.onNodeWithText("OOMKilled · Exit 137 · 4 restarts · part of rollout web").assertExists()
+        // Rollouts sind keine Pods: Kachel und Grund bleiben.
+        compose.onNodeWithText("Yellow · 2 pods crashing, 2 pods stuck").assertExists()
+    }
+
+    /** Ohne hängende Rollouts (auch ältere Agenten) gibt es den Abschnitt nicht. */
+    @Test
+    fun detailWithoutRolloutsHasNoRolloutSection() {
+        showDetail(problemPulse())
+        compose.onNodeWithText(s(R.string.detail_rollouts)).assertDoesNotExist()
+    }
+
     /** Grüner Cluster: wie bisher „No crashing pods“. */
     @Test
     fun detailWithoutProblemsStaysAsBefore() {
@@ -551,6 +586,21 @@ class ScreensTest {
         compose.onNodeWithText("docker-lab").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("CPU: 50 percent requested, 8 of 16 cores, no metrics").assertExists()
+    }
+
+    /** Demo: Staging zeigt den hängenden Rollout `web` (1 von 3 bereit). */
+    @Test
+    fun demoShowsStuckRollout() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Staging").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.detail_rollouts)).performScrollTo().assertExists()
+        compose.onNodeWithText("Rollout of web is stuck: new pods do not become ready (1 of 3)").assertExists()
     }
 
     /** Demo: Produktion zeigt einen Fund (Schild in der Übersicht, Abschnitt im Detail, Link nur https). */

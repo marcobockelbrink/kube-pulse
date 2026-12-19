@@ -15,6 +15,8 @@ import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.Share
 import io.github.marcobockelbrink.kubepulse.core.ShownTime
@@ -66,6 +68,11 @@ class ClusterSummary(
     val hiddenCrashingPods: Int get() = pulse?.let { it.crashingCount - it.crashingPods.size } ?: 0
     val hiddenStuckPods: Int get() = pulse?.let { it.stuckCount - it.stuckPods.size } ?: 0
     val hiddenProblemPods: Int get() = saturatedSum(hiddenCrashingPods, hiddenStuckPods)
+    /** Hängende Rollouts, die der Agent nur gezählt hat („+N weitere“); nie negativ. */
+    val hiddenRollouts: Int get() = pulse?.let { it.rolloutCount - it.stuckRollouts.size } ?: 0
+
+    /** Den Abschnitt „Rollouts“ gibt es nur, wenn einer hängt (ältere Agenten senden keine). */
+    val showsRollouts: Boolean get() = (pulse?.rolloutCount ?: 0) > 0
     val hiddenNodeNotices: Int get() = maxOf(0, (pulse?.nodesNoticed ?: 0) - (pulse?.nodeNotices?.size ?: 0))
 
     /** Hängende Pods gemeldet (nur neuere Agenten): das Detail spricht dann von „Pods mit Problemen“. */
@@ -134,6 +141,20 @@ fun stuckReason(res: Resources, reason: String): String = when (reason) {
     "CreateContainerError", "RunContainerError" -> res.getString(R.string.stuck_container_start)
     "ContainerCreating" -> res.getString(R.string.stuck_container_creating)
     else -> reason
+}
+
+/**
+ * Warum ein Rollout hängt (wie iOS `ProblemText.rollout`): „Rollout von web hängt: neue Pods werden nicht bereit
+ * (1 von 3)“; unbekannter Grund (neuerer Agent): nur „Rollout von web hängt“.
+ */
+fun rolloutText(res: Resources, r: StuckRollout): String {
+    val name = shownName(r.name)
+    return when (r.reason) {
+        RolloutReason.NOT_READY -> res.getString(R.string.rollout_not_ready, name, r.ready, r.desired)
+        RolloutReason.CRASHING -> res.getString(R.string.rollout_crashing, name, res.getQuantityString(R.plurals.detail_restarts, r.restarts, r.restarts))
+        RolloutReason.DEADLINE -> res.getString(R.string.rollout_deadline, name)
+        RolloutReason.UNKNOWN -> res.getString(R.string.rollout_stuck, name)
+    }
 }
 
 /** Was statt eines leeren Namens dasteht. */
