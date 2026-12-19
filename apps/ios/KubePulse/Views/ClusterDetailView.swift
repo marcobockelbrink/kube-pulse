@@ -2,8 +2,8 @@ import KubePulseKit
 import SwiftUI
 
 /// Detail eines Clusters: Farbe, Zahlen, Auslastung als Tachos (`LoadGauges`),
-/// nicht bereite Nodes und Node-Hinweise, Pods mit Problemen (crashend,
-/// hängend) nach Namespace, Auslastung je Node (`NodeLoad`), Verlauf (letzte
+/// nicht bereite Nodes und Node-Hinweise, hängende Rollouts, Pods mit Problemen
+/// (crashend, hängend) nach Namespace, Auslastung je Node (`NodeLoad`), Verlauf (letzte
 /// Einträge), Sicherheitslücken, letzter Puls, angemeldet als, Gerät gültig bis.
 struct ClusterDetailView: View {
   @EnvironmentObject private var model: AppModel
@@ -86,6 +86,8 @@ struct ClusterDetailView: View {
             LoadGauges(resources: resources, isStale: s.isStale)
           }
           nodes(s, now: now)
+          // Über den Pods: crashende Pods eines Rollouts verweisen auf ihn.
+          if s.showsRollouts { rollouts(s, now: now).id("rollouts") }
           pods(s, now: now)
           // Unter den Problemen, damit bis zu 20 Zeilen sie nicht nach unten schieben.
           let nodeResources = s.nodeResources
@@ -113,9 +115,12 @@ struct ClusterDetailView: View {
       .padding(.bottom, 28)
     }
     #if DEBUG
-      // Bildschirmfotos: `-KPDemoScrollCVE` springt zum Abschnitt „Sicherheitslücken“.
+      // Bildschirmfotos: `-KPDemoScrollCVE` springt zum Abschnitt „Sicherheitslücken“,
+      // `-KPDemoScrollRollouts` zu „Rollouts“.
       .onAppear {
-        if ProcessInfo.processInfo.arguments.contains("-KPDemoScrollCVE") { proxy.scrollTo("cve", anchor: .top) }
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-KPDemoScrollCVE") { proxy.scrollTo("cve", anchor: .top) }
+        if arguments.contains("-KPDemoScrollRollouts") { proxy.scrollTo("rollouts", anchor: .top) }
       }
     #endif
     }
@@ -263,6 +268,59 @@ struct ClusterDetailView: View {
   private func notReadyText(_ n: Kubepulse_V1_NotReadyNode, now: Date) -> String {
     guard n.hasSince else { return L10n.string("detail.notReady") }
     return L10n.format("detail.notReadyFor %@", L10n.duration(since: n.since.date, now: now))
+  }
+
+  /// Hängende Rollouts (längste zuerst): Name, Art, Grund; darunter Namespace und seit wann.
+  private func rollouts(_ s: ClusterSummary, now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      SectionTitle("detail.rollouts")
+      VStack(spacing: 0) {
+        ForEach(Array(s.stuckRollouts.enumerated()), id: \.offset) { i, r in
+          rolloutRow(r, now: now)
+          if i < s.stuckRollouts.count - 1 || s.hiddenRollouts > 0 {
+            Divider().overlay(Theme.separator)
+          }
+        }
+        if s.hiddenRollouts > 0 {
+          moreRow(L10n.format("detail.moreCrashing %lld", s.hiddenRollouts))
+        }
+      }
+      .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+  }
+
+  private func rolloutRow(_ r: ProblemRollout, now: Date) -> some View {
+    // Alles schon gesäubert (`Rollouts.list`).
+    let text = ProblemText.rollout(r)
+    var placeParts = [r.namespace]
+    if let since = r.since { placeParts.append(ProblemText.since(since, now: now)) }
+    let place = placeParts.joined(separator: " · ")
+    return VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Text(verbatim: r.name)
+          .font(.system(.subheadline, design: .monospaced).weight(.medium))
+          .foregroundStyle(Theme.text)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Spacer(minLength: 8)
+        if !r.kind.isEmpty {
+          Text(verbatim: r.kind)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.warningText)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 8))
+            .lineLimit(1)
+        }
+      }
+      Text(verbatim: text).font(.footnote).foregroundStyle(Theme.text)
+      Text(verbatim: place).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1).truncationMode(.middle)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: [r.kind, text, place].filter { !$0.isEmpty }.joined(separator: ", ")))
   }
 
   /// Crashende und hängende Pods, nach Namespace gruppiert (meiste Probleme zuerst).

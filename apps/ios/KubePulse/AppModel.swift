@@ -1891,6 +1891,13 @@ struct ClusterSummary {
   /// Pods mit Problemen, die nicht in `problemGroups` stehen („+N weitere“).
   var hiddenProblemPods: Int { details?.hiddenProblemPods ?? 0 }
 
+  /// Hängende Rollouts, gesäubert, höchstens 20, längste zuerst; leer bei älteren Agenten.
+  var stuckRollouts: [ProblemRollout] { details?.stuckRollouts ?? [] }
+  /// Hängende Rollouts, die nicht in `stuckRollouts` stehen („+N weitere“).
+  var hiddenRollouts: Int { details?.hiddenRollouts ?? 0 }
+  /// Ob es den Abschnitt „Rollouts“ gibt (nur, wenn einer hängt).
+  var showsRollouts: Bool { !stuckRollouts.isEmpty || hiddenRollouts > 0 }
+
   /// Nodes, die arbeiten, aber Aufmerksamkeit brauchen (Druck, gesperrt); Namen
   /// gesäubert, höchstens 20. Hinweise ohne bekannte Angabe (künftige Arten)
   /// fehlen. Ändern die Farbe nie. Leer bei älteren Agenten.
@@ -1995,6 +2002,8 @@ final class PulseDetails: Sendable {
   let podsStuck: Int
   let problemGroups: [ProblemGroup]
   let hiddenProblemPods: Int
+  let stuckRollouts: [ProblemRollout]
+  let hiddenRollouts: Int
   let nodeNotices: [Kubepulse_V1_NodeNotice]
   let hiddenNodeNotices: Int
   let resources: ResourceUse?
@@ -2020,6 +2029,9 @@ final class PulseDetails: Sendable {
     hiddenProblemPods =
       podsCrashing - min(p.crashingPods.count, ProblemPods.maxListed)
       + podsStuck - min(p.stuckPods.count, ProblemPods.maxListed)
+
+    stuckRollouts = Rollouts.list(p.stuckRollouts)
+    hiddenRollouts = Self.count(Int(p.rolloutsStuck), listed: p.stuckRollouts.count) - stuckRollouts.count
 
     // Erst kappen, dann aussortieren: ein Hinweis ohne bekannte Angabe (künftige
     // Art) steht nicht da und zählt auch nicht zu „+N weitere“.

@@ -67,6 +67,27 @@ final class DemoTests: XCTestCase {
     XCTAssertEqual(green.nodeNotices.count, 1)
   }
 
+  /// Staging zeigt einen hängenden Rollout: Deployment `web`, neue Pods werden nicht bereit (1 von 3).
+  func testStagingShowsAStuckRollout() throws {
+    let model = DemoScenario.makeModel()
+    let s = model.summary(of: try id(model, "Staging"), now: Date())
+    let web = try XCTUnwrap(s.stuckRollouts.first)
+    XCTAssertEqual(s.stuckRollouts.count, 1)
+    XCTAssertEqual(web.name, "web")
+    XCTAssertEqual(web.namespace, "shop")
+    XCTAssertEqual(web.kind, "Deployment")
+    XCTAssertEqual(web.reason, .notReady)
+    XCTAssertEqual(web.ready, 1)
+    XCTAssertEqual(web.desired, 3)
+    XCTAssertNotNil(web.since)
+    XCTAssertEqual(s.hiddenRollouts, 0)
+    XCTAssertEqual(
+      ProblemText.rollout(web, language: "de"), "Rollout von web hängt: neue Pods werden nicht bereit (1 von 3)")
+    // Nach dem Wechsel auf Grün ist der Rollout fertig.
+    DemoDriver(model: model).step()
+    XCTAssertTrue(model.summary(of: try id(model, "Staging"), now: Date()).stuckRollouts.isEmpty)
+  }
+
   /// Säubern und Gruppieren laufen einmal je Puls, nicht bei jedem Zeichnen
   /// (das Detail zeichnet jede Sekunde neu).
   func testViewDataIsDerivedOncePerPulse() throws {

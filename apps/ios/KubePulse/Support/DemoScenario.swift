@@ -10,7 +10,7 @@ import KubePulseKit
   static let defaultsSuite = "KPDemo"
 
   /// Drei Cluster im Startzustand des Drehbuchs (dazu „Testumgebung“, die schläft): Produktion rot (worker-4),
-  /// Staging gelb (crashende und hängende Pods, ein Node-Hinweis), docker-lab
+  /// Staging gelb (crashende und hängende Pods, ein hängender Rollout, ein Node-Hinweis), docker-lab
   /// grün; dazu ein Verlauf. Jeder Cluster zeigt seine Auslastung: Produktion
   /// und Staging mit Messwerten, docker-lab ohne (kein Metrics-Server).
   /// App-Sperre aus.
@@ -137,6 +137,21 @@ import KubePulseKit
 
   /// Gesamtzahl hängender Pods in Staging (alle gelistet).
   static let stagingStuck: Int32 = 2
+
+  /// Hängender Rollout in Staging: Deployment `web` in `shop`, neue Pods werden
+  /// nicht bereit (1 von 3), seit einer Viertelstunde.
+  static func stuckRollouts(now: Date) -> [Kubepulse_V1_StuckRollout] {
+    var web = Kubepulse_V1_StuckRollout()
+    web.namespace = "shop"
+    web.name = "web"
+    web.kind = "Deployment"
+    web.reason = "not_ready"
+    web.ready = 1
+    web.updated = 3
+    web.desired = 3
+    web.since = .init(date: now.addingTimeInterval(-15 * 60))
+    return [web]
+  }
 
   /// Hinweis zu einem Node in Staging; ändert die Farbe nicht (bleibt auch bei Grün).
   static func stagingNotices() -> [Kubepulse_V1_NodeNotice] {
@@ -290,6 +305,8 @@ import KubePulseKit
     p.crashingPods = crashingPods(now: now)
     p.podsStuck = stagingStuck
     p.stuckPods = stuckPods(now: now)
+    p.stuckRollouts = stuckRollouts(now: now)
+    p.rolloutsStuck = Int32(p.stuckRollouts.count)
     p.nodeNotices = stagingNotices()
     p.nodesNoticed = Int32(p.nodeNotices.count)
     return withLoad(p, stagingNodes())

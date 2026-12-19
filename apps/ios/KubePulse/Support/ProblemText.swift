@@ -22,7 +22,8 @@ enum ProblemText {
   }
 
   /// Zeile unter dem Pod-Namen. Crashend: „OOMKilled · Exit 137 · 4 Neustarts“
-  /// (Grund roh, wie von Kubernetes), hängend: „Image nicht ladbar · seit 12:24“.
+  /// (Grund roh, wie von Kubernetes; dazu „gehört zu Rollout web“, wenn er zu
+  /// einem hängenden Rollout gehört), hängend: „Image nicht ladbar · seit 12:24“.
   /// Was fehlt (älterer Agent), fällt weg.
   static func line(_ pod: ProblemPod, now: Date, language: String? = nil, calendar: Calendar = .current) -> String {
     parts(pod, now: now, language: language, calendar: calendar).joined(separator: " · ")
@@ -66,6 +67,20 @@ enum ProblemText {
     return out.joined(separator: ", ")
   }
 
+  /// Warum ein Rollout hängt: „Rollout von web hängt: neue Pods werden nicht
+  /// bereit (1 von 3)“; unbekannter Grund (neuerer Agent): nur „Rollout von web hängt“.
+  static func rollout(_ r: ProblemRollout, language: String? = nil) -> String {
+    switch r.reason {
+    case .notReady: L10n.format("rollout.notReady %@ %lld %lld", r.name, r.ready, r.desired, language: language)
+    case .crashing:
+      L10n.format(
+        "rollout.crashing %@ %@", r.name, L10n.format("detail.restarts %lld", r.restarts, language: language),
+        language: language)
+    case .deadline: L10n.format("rollout.deadline %@", r.name, language: language)
+    case .unknown: L10n.format("rollout.stuck %@", r.name, language: language)
+    }
+  }
+
   /// „3 Pods crashen, 1 Pod hängt“; `nil`, wenn beides 0 ist.
   static func pods(crashing: Int, stuck: Int, language: String? = nil) -> String? {
     var out: [String] = []
@@ -83,6 +98,7 @@ enum ProblemText {
       if !pod.reason.isEmpty { out.append(pod.reason) }
       if let code = pod.exitCode { out.append(L10n.format("detail.exitCode %lld", Int(code), language: language)) }
       out.append(L10n.format("detail.restarts %lld", Int(pod.restarts), language: language))
+      if !pod.rollout.isEmpty { out.append(L10n.format("rollout.partOf %@", pod.rollout, language: language)) }
     case .stuck:
       if !pod.reason.isEmpty { out.append(stuckReason(pod.reason, language: language)) }
       if let since = pod.since { out.append(self.since(since, now: now, language: language, calendar: calendar)) }

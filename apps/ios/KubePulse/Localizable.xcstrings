@@ -6948,6 +6948,108 @@
           }
         }
       }
+    },
+    "detail.rollouts": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollouts"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollouts"
+          }
+        }
+      }
+    },
+    "rollout.notReady %@ %lld %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout von %1$@ hängt: neue Pods werden nicht bereit (%2$lld von %3$lld)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout of %1$@ is stuck: new pods do not become ready (%2$lld of %3$lld)"
+          }
+        }
+      }
+    },
+    "rollout.crashing %@ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout von %1$@ hängt: neue Pods crashen (%2$@)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout of %1$@ is stuck: new pods crash (%2$@)"
+          }
+        }
+      }
+    },
+    "rollout.deadline %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout von %@ hängt: Frist überschritten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout of %@ is stuck: progress deadline exceeded"
+          }
+        }
+      }
+    },
+    "rollout.stuck %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout von %@ hängt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout of %@ is stuck"
+          }
+        }
+      }
+    },
+    "rollout.partOf %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gehört zu Rollout %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "part of rollout %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
