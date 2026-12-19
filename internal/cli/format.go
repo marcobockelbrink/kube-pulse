@@ -35,6 +35,9 @@ func FormatPulse(p *kubepulsev1.Pulse) string {
 			d = append(d, fmt.Sprintf("exit %d", c.GetExitCode()))
 		}
 		d = appendContainer(d, c.GetContainer(), c.GetImage())
+		if ro := clean(c.GetRollout()); ro != "" {
+			d = append(d, "rollout "+ro)
+		}
 		if len(d) > 0 {
 			b.WriteString(": " + strings.Join(d, ", "))
 		}
@@ -48,6 +51,16 @@ func FormatPulse(p *kubepulsev1.Pulse) string {
 	}
 	if more := int(p.GetPodsStuck()) - len(p.GetStuckPods()); more > 0 {
 		fmt.Fprintf(&b, "\n  … and %d more stuck pods", more)
+	}
+	for _, r := range p.GetStuckRollouts() {
+		fmt.Fprintf(&b, "\n  %s/%s rollout stuck (%s): %s %d/%d", clean(r.GetNamespace()), clean(r.GetName()),
+			clean(r.GetKind()), clean(r.GetReason()), r.GetReady(), r.GetDesired())
+		if r.GetRestarts() > 0 {
+			fmt.Fprintf(&b, ", %d restarts", r.GetRestarts())
+		}
+	}
+	if more := int(p.GetRolloutsStuck()) - len(p.GetStuckRollouts()); more > 0 {
+		fmt.Fprintf(&b, "\n  … and %d more stuck rollouts", more)
 	}
 	for _, n := range p.GetNodeNotices() {
 		var d []string

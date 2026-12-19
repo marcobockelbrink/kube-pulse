@@ -106,6 +106,16 @@ an die App; Texte werden bereinigt und gekürzt, Links nur mit `https`. Der Wert
 die Ampel nicht. Fehlt `cve` oder ist der Zustand unbestimmt, ist der Agent zu alt
 (`internal/server/server.go` `cveToProto`).
 
+**Hängende Rollouts.** Ein Deployment, StatefulSet oder DaemonSet, dessen Rollout nicht fertig
+wird, steht im Puls (`stuck_rollouts`, Feld 26: höchstens 20, am längsten hängende zuerst;
+`rollouts_stuck`, Feld 27: volle Zahl). Je Eintrag Art (`Deployment`, `StatefulSet`,
+`DaemonSet`), Grund (`crashing`, `not_ready`, `deadline`), bereite, neue und gewünschte Pods,
+Neustarts der neuen Pods und seit wann. Unbekannte Werte zeigen die Apps unverändert. Ein
+hängender Rollout färbt die Ampel gelb. Ein crashender Pod eines hängenden Rollouts nennt ihn
+in `CrashingPod.rollout` (Feld 9) und zählt weiter in `pods_crashing`. Der Server säubert und
+kürzt die Texte, klemmt die Zahlen auf ≥ 0 (`internal/server/server.go` `rolloutsToProto`).
+Der Verlauf (`ListEvents`) enthält keine Rollouts. Feld 25 bleibt frei.
+
 **ListEvents** (Port 9090). Liefert den Verlauf der Farbwechsel dieser Replika, neueste
 zuerst, optional ab `since`, dazu `recording_since`. Der Verlauf liegt nur im Speicher,
 höchstens 200 Einträge und 7 Tage (`MaxEvents`, `MaxEventAge` in `internal/pulse/events.go`);
@@ -424,6 +434,16 @@ relay's CVE list and puts the result in the pulse (`cve`, field 24: `CveState`, 
 `Vulnerability` findings). Withdrawn findings are not sent to the app; texts are sanitised and
 shortened, links only with `https`. It never changes the light. If `cve` is unset or the state
 is unspecified the agent is too old (`internal/server/server.go` `cveToProto`).
+
+**Stuck rollouts.** A Deployment, StatefulSet or DaemonSet whose rollout does not finish is in
+the pulse (`stuck_rollouts`, field 26: at most 20, longest stuck first; `rollouts_stuck`,
+field 27: full number). Each entry has the kind (`Deployment`, `StatefulSet`, `DaemonSet`),
+the reason (`crashing`, `not_ready`, `deadline`), ready, new and desired pods, restarts of the
+new pods and since when. The apps show unknown values as they are. A stuck rollout turns the
+light yellow. A crashing pod of a stuck rollout names it in `CrashingPod.rollout` (field 9) and
+still counts in `pods_crashing`. The server sanitises and shortens the texts and clamps the
+numbers to ≥ 0 (`internal/server/server.go` `rolloutsToProto`). The history (`ListEvents`)
+carries no rollouts. Field 25 stays free.
 
 **ListEvents** (port 9090). Returns this replica's colour-change history, newest first,
 optionally from `since`, plus `recording_since`. The history is in memory only, at most 200

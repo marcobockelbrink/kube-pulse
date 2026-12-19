@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"log/slog"
+	"math"
 	"net"
 	"net/url"
 	"time"
@@ -103,7 +104,7 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 			From:          kubepulsev1.Status(e.From),
 			To:            kubepulsev1.Status(e.To),
 			NotReadyNodes: notReadyNodesToProto(e.NotReadyNodes),
-			CrashingPods:  crashingPodsToProto(e.CrashingPods),
+			CrashingPods:  crashingPodsToProto(e.CrashingPods, false),
 			PodsCrashing:  int32(e.PodsCrashing),
 			StuckPods:     stuckPodsToProto(e.StuckPods),
 			PodsStuck:     int32(e.PodsStuck),
@@ -255,13 +256,14 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 		out.NodeResources = append(out.NodeResources, &kubepulsev1.NodeResources{Name: n.Name, Resources: resourcesToProto(n.Resources)})
 	}
 	out.StuckPods = stuckPodsToProto(p.StuckPods)
+	out.StuckRollouts, out.RolloutsStuck = rolloutsToProto(p.StuckRollouts, p.RolloutsStuck)
 	for _, n := range p.NodeNotices {
 		out.NodeNotices = append(out.NodeNotices, &kubepulsev1.NodeNotice{
 			Name: n.Name, MemoryPressure: n.MemoryPressure, DiskPressure: n.DiskPressure,
 			PidPressure: n.PIDPressure, Unschedulable: n.Unschedulable})
 	}
 	out.NotReadyNodes = notReadyNodesToProto(p.NotReadyNodes)
-	out.CrashingPods = crashingPodsToProto(p.CrashingPods)
+	out.CrashingPods = crashingPodsToProto(p.CrashingPods, true)
 	out.Cve = cveToProto(p.CVE)
 	return out
 }
@@ -348,12 +350,17 @@ func notReadyNodesToProto(nodes []pulse.NotReadyNode) []*kubepulsev1.NotReadyNod
 	return out
 }
 
-func crashingPodsToProto(pods []pulse.CrashingPod) []*kubepulsev1.CrashingPod {
+// crashingPodsToProto maps crashing pods. withRollout is false for the
+// history: rollouts are not part of the event log.
+func crashingPodsToProto(pods []pulse.CrashingPod, withRollout bool) []*kubepulsev1.CrashingPod {
 	var out []*kubepulsev1.CrashingPod
 	for _, c := range pods {
 		pod := &kubepulsev1.CrashingPod{
 			Namespace: c.Namespace, Name: c.Name, Restarts: int32(c.Restarts), Since: optTime(c.Since),
 			Reason: c.Reason, Container: c.Container, Image: c.Image}
+		if withRollout {
+			pod.Rollout = pulse.Truncate(c.Rollout, rolloutNameLen)
+		}
 		if c.HasExitCode {
 			code := int32(c.ExitCode)
 			pod.ExitCode = &code
@@ -361,6 +368,43 @@ func crashingPodsToProto(pods []pulse.CrashingPod) []*kubepulsev1.CrashingPod {
 		out = append(out, pod)
 	}
 	return out
+}
+
+// Limits for the rollout texts sent to the app (Kubernetes names, reasons).
+const (
+	rolloutNameLen = 253
+	rolloutTextLen = 64
+)
+
+// rolloutsToProto maps the stuck rollouts. The pulse package already
+// sanitises them; the server does it again, caps the list at MaxListed and
+// clamps the counters, so the wire never carries negative or oversized values.
+// The returned count is the full number, never below the list length.
+func rolloutsToProto(rs []pulse.StuckRollout, total int) ([]*kubepulsev1.StuckRollout, int32) {
+	count := clampInt32(max(total, len(rs)))
+	if len(rs) > pulse.MaxListed {
+		rs = rs[:pulse.MaxListed]
+	}
+	var out []*kubepulsev1.StuckRollout
+	for _, r := range rs {
+		out = append(out, &kubepulsev1.StuckRollout{
+			Namespace: pulse.Truncate(r.Namespace, rolloutNameLen),
+			Name:      pulse.Truncate(r.Name, rolloutNameLen),
+			Kind:      pulse.Truncate(r.Kind, rolloutTextLen),
+			Reason:    pulse.Truncate(r.Reason, rolloutTextLen),
+			Ready:     clampInt32(r.Ready),
+			Updated:   clampInt32(r.Updated),
+			Desired:   clampInt32(r.Desired),
+			Restarts:  clampInt32(r.Restarts),
+			Since:     optTime(r.Since),
+		})
+	}
+	return out, count
+}
+
+// clampInt32 keeps n within 0..MaxInt32.
+func clampInt32(n int) int32 {
+	return int32(min(max(n, 0), math.MaxInt32))
 }
 
 func resourcesToProto(r pulse.Resources) *kubepulsev1.Resources {
