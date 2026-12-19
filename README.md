@@ -13,7 +13,7 @@ die Farbe. Die iOS-App **Kube Pulse** und die CLI `kubepulse` zeigen sie an.
 - **Grün:** alle Nodes bereit, kein Pod crasht oder hängt.
 - **Gelb:** mindestens ein Pod crasht oder startet seit fünf Minuten nicht, oder ein Rollout
   hängt (Deployment über seiner Fortschrittsfrist, StatefulSet oder DaemonSet seit zehn
-  Minuten nicht fertig). Die Apps nennen den Grund: crasht, nicht bereit oder Frist
+  Minuten ohne Fortschritt). Die Apps nennen den Grund: crasht, nicht bereit oder Frist
   überschritten.
 - **Rot:** mindestens ein Node ist nicht bereit, oder der Cluster hat keine Nodes.
 - **Grau** (nur App): keine frischen Daten. Die App zeigt nie Grün, ohne den Cluster
@@ -187,8 +187,8 @@ nodes, rollouts) and computes the colour. The iOS app **Kube Pulse** and the CLI
 
 - **Green:** all nodes ready, no pod crashing or stuck.
 - **Yellow:** at least one pod is crashing or has not been able to start for five minutes, or a
-  rollout is stuck (a Deployment past its progress deadline, a StatefulSet or DaemonSet not
-  finished for ten minutes). The apps name the reason: crashing, not ready or deadline exceeded.
+  rollout is stuck (a Deployment past its progress deadline, a StatefulSet or DaemonSet
+  without progress for ten minutes). The apps name the reason: crashing, not ready or deadline exceeded.
 - **Red:** at least one node is not ready, or the cluster has no nodes.
 - **Grey** (app only): no fresh data. The app never shows green unless it actually saw the cluster.
 

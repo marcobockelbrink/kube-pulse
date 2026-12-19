@@ -256,7 +256,7 @@ Damit verlassen auch die Namen gesunder Nodes den Cluster (bisher nur die von No
 Die Werte ändern die Ampel nicht.
 
 Das Recht auf `apps` braucht der Agent, um hängende Rollouts zu erkennen (Deployment über der
-Fortschrittsfrist, StatefulSet oder DaemonSet seit 10 Minuten nicht fertig; `internal/pulse/rollouts.go`).
+Fortschrittsfrist, StatefulSet oder DaemonSet seit 10 Minuten ohne Fortschritt; `internal/pulse/rollouts.go`).
 Er verwendet nur Status, Namen und Revisionen. Fehlt das Recht (älteres Chart),
 fehlen nur die Rollouts; der Agent meldet das einmal im Log.
 
@@ -289,6 +289,9 @@ passieren darf, und braucht so keine Leases. Standard sind 2 Replikas mit PDB
   jede trägt ihren eigenen Zeitstempel.
 - Verlauf und Anmelde-Limit je Person gelten je Replika. Die App führt die Verläufe mehrerer
   Replikas zusammen ([app-ios.md](app-ios.md#verlauf)).
+- Jede Replika führt ihre eigene Rollout-Uhr. Nach dem Neustart einer Replika können die
+  Replikas bis zu 10 Minuten uneins sein, ob ein StatefulSet oder DaemonSet hängt; für Pushes
+  nimmt der Relay den schlechtesten Status aller Replikas.
 
 ### Grenzen und Limits
 
@@ -583,7 +586,7 @@ healthy nodes now leave the cluster too (before, only those of nodes with proble
 never change the light.
 
 The agent needs the permission on `apps` to detect stuck rollouts (a Deployment past its
-progress deadline, a StatefulSet or DaemonSet not finished for 10 minutes; `internal/pulse/rollouts.go`).
+progress deadline, a StatefulSet or DaemonSet without progress for 10 minutes; `internal/pulse/rollouts.go`).
 It uses only status, names and revisions. Without the permission (older chart) only the rollouts
 are missing; the agent logs that once.
 
@@ -613,6 +616,9 @@ Trade-offs:
 - Behind a Service, consecutive answers may come from different replicas; each carries its own timestamp.
 - History and the per-person enrollment limit are per replica. The app merges the histories of
   several replicas ([app-ios.md](app-ios.md#english)).
+- Every replica keeps its own rollout clock. After a replica restart the replicas may disagree
+  for up to 10 minutes about whether a StatefulSet or DaemonSet is stuck; for pushes the relay
+  uses the worst status of all replicas.
 
 ### Limits
 
