@@ -367,6 +367,38 @@
     <!-- Schlafzeit, Abmeldung und Stille -->
     <string name="push_unreachable">Unreachable</string>
     <string name="push_unreachable_footer">“Unreachable” notifies you when the cluster has not reported for 20 minutes or does not wake up after its sleep time.</string>
+    <!-- Sicherheitslücken (wie iOS cve.* / push.cve*) -->
+    <string name="cve_title">Vulnerabilities</string>
+    <string name="cve_as_of">As of %s</string>
+    <string name="cve_stale_hint">List older than 24 h</string>
+    <string name="cve_no_push">The CVE check needs notifications to be set up</string>
+    <string name="cve_agent_too_old">The agent does not know the CVE check yet, please update it</string>
+    <string name="cve_pending">The CVE list is still loading</string>
+    <string name="cve_none">No known vulnerabilities</string>
+    <string name="cve_managed">Managed cluster: check your provider\'s bulletin</string>
+    <string name="cve_fixed_in">fixed in %s</string>
+    <string name="cve_no_fix">no fix yet</string>
+    <plurals name="cve_nodes">
+        <item quantity="one">%d node</item>
+        <item quantity="other">%d nodes</item>
+    </plurals>
+    <string name="cve_details">Details</string>
+    <string name="cve_more">+%d more</string>
+    <plurals name="cve_badge">
+        <item quantity="one">%1$d vulnerability, highest: %2$s</item>
+        <item quantity="other">%1$d vulnerabilities, highest: %2$s</item>
+    </plurals>
+    <string name="cve_level_low">low</string>
+    <string name="cve_level_medium">medium</string>
+    <string name="cve_level_high">high</string>
+    <string name="cve_level_critical">critical</string>
+    <string name="push_cve">Vulnerabilities</string>
+    <string name="push_cve_off">Off</string>
+    <string name="push_cve_medium">Medium and up</string>
+    <string name="push_cve_high">High and up</string>
+    <string name="push_cve_critical">Critical only</string>
+    <string name="push_cve_footer">Vulnerabilities: notifies about new and fixed CVEs in the Kubernetes core at or above the chosen level. With “Include details” it names the CVE.</string>
+    <string name="push_cve_unsupported">Your relay does not support security notices yet</string>
     <string name="silence_sleeping">sleeps until %1$s</string>
     <string name="silence_signed_off">signed off since %1$s</string>
     <string name="silence_unreachable">unreachable since %1$s</string>

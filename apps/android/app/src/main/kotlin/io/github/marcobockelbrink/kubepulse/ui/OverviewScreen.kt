@@ -33,6 +33,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -43,6 +45,7 @@ import io.github.marcobockelbrink.kubepulse.BuildConfig
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.AgentUpdate
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import java.time.Instant
@@ -191,8 +194,25 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boo
                 modifier = Modifier.size(18.dp),
             )
         }
+        // Sicherheitslücken: Schild und Anzahl, gefärbt nach dem höchsten Schweregrad; ändern die Ampel nie.
+        s.cve?.badge?.let { CveBadge(res, it) }
         Text(detail, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary.copy(alpha = 0.6f))
+    }
+}
+
+/** Schild mit Anzahl (wie iOS `CVEBadge`); TalkBack sagt „2 Sicherheitslücken, höchste: kritisch“. */
+@Composable
+private fun CveBadge(res: Resources, badge: CveCheck.Badge) {
+    val color = cveColor(badge.level)
+    val spoken = cveBadge(res, badge)
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = spoken },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_shield), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
+        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color)
     }
 }
 

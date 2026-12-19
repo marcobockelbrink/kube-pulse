@@ -74,6 +74,9 @@ import KubePulseKit
     p.podsTotal = running
     p.intervalSeconds = 15
     p.agentVersion = "0.4.0"
+    // CVE-Prüfung läuft, ohne Fund (Produktion bekommt einen, `productionCVE`).
+    p.cve.state = .ok
+    p.cve.listTime = .init(date: Date().addingTimeInterval(-2 * 3600))
     return p
   }
 
@@ -250,11 +253,35 @@ import KubePulseKit
   static func productionRed(now: Date) -> Kubepulse_V1_Pulse {
     var p = pulse(.red, ready: 5, total: 6, running: 487)
     p.notReadyNodes = [worker4(since: now.addingTimeInterval(-180))]
+    p.cve = productionCVE(now: now)
     return withLoad(p, productionNodes(worker4Measured: false))
   }
 
-  static func productionGreen() -> Kubepulse_V1_Pulse {
-    withLoad(pulse(.green, ready: 6, total: 6, running: 487), productionNodes(worker4Measured: true))
+  static func productionGreen(now: Date = Date()) -> Kubepulse_V1_Pulse {
+    var p = pulse(.green, ready: 6, total: 6, running: 487)
+    p.cve = productionCVE(now: now)
+    return withLoad(p, productionNodes(worker4Measured: true))
+  }
+
+  /// Ein Beispiel-Fund in Produktion: Kubelet auf 1.31.2 (alle 6 Nodes), behoben in 1.31.6; Liste von vor 2 h.
+  /// Ändert die Farbe nicht. Die anderen Cluster haben keinen Fund.
+  static func productionCVE(now: Date) -> Kubepulse_V1_CveCheck {
+    var c = Kubepulse_V1_CveCheck()
+    c.state = .ok
+    c.listTime = .init(date: now.addingTimeInterval(-2 * 3600))
+    var v = Kubepulse_V1_Vulnerability()
+    v.id = "CVE-2025-1767"
+    v.component = "kubelet"
+    v.severity = .high
+    var nodes = Kubepulse_V1_VersionCount()
+    nodes.version = "1.31.2"
+    nodes.nodes = 6
+    v.current = [nodes]
+    v.fixedVersions = ["1.31.6"]
+    v.url = "https://www.cve.org/CVERecord?id=CVE-2025-1767"
+    c.vulnerabilities = [v]
+    c.vulnerabilitiesTotal = 1
+    return c
   }
 
   static func stagingYellow(now: Date) -> Kubepulse_V1_Pulse {

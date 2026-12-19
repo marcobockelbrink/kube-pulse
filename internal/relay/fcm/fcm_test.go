@@ -483,3 +483,58 @@ func TestValidToken(t *testing.T) {
 func pemArmor(kind, body string) string {
 	return "-----" + "BEGIN " + kind + "-----\n" + body + "\n-----" + "END " + kind + "-----\n"
 }
+
+func TestSendNoticeData(t *testing.T) {
+	f := setup(t, nil)
+	cid := "0123456789abcdef0123456789abcdef"
+	m := deliver.Message{ClusterID: cid, Status: "notice_new", Kind: "cve", Count: 3, Level: "high"}
+	if err := f.client.Send(context.Background(), "android", goodToken, m); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	got := string(f.lastBody)
+	f.mu.Unlock()
+	want := `{"message":{"token":"` + goodToken + `","data":{"cid":"` + cid + `","k":"cve","lvl":"high","n":"3","st":"notice_new"},"android":{"priority":"HIGH","collapse_key":"` + cid + `-cve","ttl":"3600s"}}}`
+	if got != want {
+		t.Errorf("body\n got %s\nwant %s", got, want)
+	}
+	m.Count, m.Details = 1, "ZGV0YWls"
+	if err := f.client.Send(context.Background(), "android", goodToken, m); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	got = string(f.lastBody)
+	f.mu.Unlock()
+	if !strings.Contains(got, `"d":"ZGV0YWls"`) || !strings.Contains(got, `"n":"1"`) {
+		t.Errorf("single notice body %s", got)
+	}
+}
+
+func TestSendNoticeCollapseKey(t *testing.T) {
+	f := setup(t, nil)
+	cid := "0123456789abcdef0123456789abcdef"
+	send := func(m deliver.Message) string {
+		if err := f.client.Send(context.Background(), "android", goodToken, m); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var b struct {
+			Message struct {
+				Android struct {
+					CollapseKey string `json:"collapse_key"`
+				} `json:"android"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(f.lastBody, &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.Message.Android.CollapseKey
+	}
+	if k := send(deliver.Message{ClusterID: cid, Status: "notice_resolved", Kind: "cve", Count: 1}); k != cid+"-cve" {
+		t.Errorf("notice collapse key %q", k)
+	}
+	if k := send(deliver.Message{ClusterID: cid, Status: "red"}); k != cid {
+		t.Errorf("status collapse key %q", k)
+	}
+}

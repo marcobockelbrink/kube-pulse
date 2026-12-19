@@ -141,7 +141,7 @@ class DemoTest {
     /** Nach „Staging → grün“ ist nichts mehr übrig: keine hängenden Pods, kein Hinweis. */
     @Test
     fun stagingGreenHasNoProblems() {
-        val p = DemoScenario.stagingGreen()
+        val p = DemoScenario.stagingGreen(now)
         assertEquals(0 to 0, p.podsCrashing to p.podsStuck)
         assertTrue(p.crashingPods.isEmpty() && p.stuckPods.isEmpty() && p.nodeNotices.isEmpty())
     }
@@ -156,7 +156,7 @@ class DemoTest {
     @Test
     fun everyDemoClusterHasResources() {
         val (prod, staging, lab) = DemoScenario.initial(now).take(3).map { live(it).pulse }
-        for (p in listOf(prod, staging, lab, DemoScenario.productionGreen(), DemoScenario.stagingGreen(), DemoScenario.labGreen())) {
+        for (p in listOf(prod, staging, lab, DemoScenario.productionGreen(now), DemoScenario.stagingGreen(now), DemoScenario.labGreen(now))) {
             val r = p.resources
             assertTrue("Auslastung fehlt", r != null)
             r!!
@@ -186,14 +186,14 @@ class DemoTest {
         assertEquals(Share(65, true, 80), first.resources.cpuShare())
         assertEquals(Share(91, true, 85), first.resources.memoryShare())
         assertEquals(Light.RED, first.resources.memoryShare().light)
-        assertEquals(staging.resources to staging.nodeResources, DemoScenario.stagingGreen().let { it.resources to it.nodeResources })
+        assertEquals(staging.resources to staging.nodeResources, DemoScenario.stagingGreen(now).let { it.resources to it.nodeResources })
     }
 
     /** Produktion: solange worker-4 nicht bereit ist, gibt es von ihm keine Messwerte; danach wieder von allen. */
     @Test
     fun productionMeasuresAllNodesButTheOneNotReady() {
         val red = DemoScenario.productionRed(now)
-        val green = DemoScenario.productionGreen()
+        val green = DemoScenario.productionGreen(now)
         assertEquals(listOf(Share(43, true, 62), Share(52, true, 67), Share(74, true)), shares(red))
         assertEquals(listOf(Share(49, true, 62), Share(60, true, 67), Share(74, true)), shares(green))
         val unmeasured = red.nodeResources.filter { !it.resources.cpuShare().measured || !it.resources.memoryShare().measured }
@@ -204,7 +204,7 @@ class DemoTest {
     /** docker-lab hat keinen Metrics-Server: die Tachos zeigen die Reservierung. */
     @Test
     fun labHasNoMetrics() {
-        val lab = DemoScenario.labGreen()
+        val lab = DemoScenario.labGreen(now)
         assertEquals(listOf(Share(50, false, 50), Share(48, false, 48), Share(22, true)), shares(lab))
         assertTrue(lab.nodeResources.none { it.resources.cpuShare().measured || it.resources.memoryShare().measured })
     }
@@ -352,5 +352,32 @@ class DemoTest {
         assertEquals(clock.instant(), staging.receivedAt)
         assertEquals(clock.instant().minusSeconds(60L * 22), staging.pulse.crashingPods[0].since)
         assertNotEquals(now, staging.receivedAt)
+    }
+
+    /** Ein Beispiel-Fund in Produktion (wie iOS): CVE-2025-1767, hoch, kubelet 1.31.2 auf 6 Nodes, behoben in 1.31.6. */
+    @Test
+    fun productionShowsOneVulnerabilityWithoutChangingTheLight() {
+        val clusters = DemoScenario.initial(now)
+        val prod = live(clusters[0]).pulse.cve
+        assertEquals(io.github.marcobockelbrink.kubepulse.core.CveState.OK, prod.state)
+        assertEquals(now.minus(Duration.ofHours(2)), prod.listTime)
+        assertEquals(1, prod.total)
+        val v = prod.vulnerabilities.single()
+        assertEquals("CVE-2025-1767", v.id)
+        assertEquals("kubelet", v.component)
+        assertEquals(io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH, v.level)
+        assertEquals(listOf(io.github.marcobockelbrink.kubepulse.core.VersionCount("1.31.2", 6)), v.current)
+        assertEquals(listOf("1.31.6"), v.fixed)
+        assertEquals("https://www.cve.org/CVERecord?id=CVE-2025-1767", v.url)
+        assertFalse(v.managed)
+        // Die anderen: Prüfung läuft, nichts offen; die Ampel bleibt, wie sie war.
+        for (c in clusters.subList(1, 3)) {
+            val cve = live(c).pulse.cve
+            assertEquals(io.github.marcobockelbrink.kubepulse.core.CveState.OK, cve.state)
+            assertEquals(0, cve.total)
+        }
+        assertEquals(Light.RED, lights(clusters, now)["Produktion"])
+        assertEquals(1, DemoScenario.productionGreen(now).cve.total)
+        assertEquals(Light.GREEN, light(ClusterState.Live(DemoScenario.productionGreen(now), now), now))
     }
 }

@@ -2,6 +2,7 @@ package io.github.marcobockelbrink.kubepulse.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,12 +40,14 @@ import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsInfo
 import io.github.marcobockelbrink.kubepulse.model.PushState
+import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 
 /**
  * Unterseite eines Clusters (iOS `ClusterSettingsView`): Name, Anmeldedienst, Agent-Version, Push-Schalter
- * (Rot, Gelb, Wieder grün, Details) bzw. ein Hinweis, warum es keinen Push gibt, und Entfernen.
+ * (Rot, Gelb, Wieder grün, Details, Nicht erreichbar, Schwelle für Sicherheitslücken) bzw. ein Hinweis, warum es
+ * keinen Push gibt, und Entfernen.
  *
  * Dazu der Zugang („Per Einladung als …“ bzw. der Anmeldedienst), bei Einladungen die Geräte-Kennung (8 Zeichen),
  * der Ablauf des Gerätezertifikats und bei OIDC dessen Seriennummer (für `kubepulse device revoke`).
@@ -174,7 +179,9 @@ fun ClusterSettingsScreen(
                 }
             }
         }
-        push?.let { PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, onPushChange, onRetryPush, onOpenNotificationSettings) }
+        push?.let {
+            PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, row.noticesSupported, onPushChange, onRetryPush, onOpenNotificationSettings)
+        }
         // Nur, wenn die App für den Cluster mit dem Relay spricht (ein Schalter an, Relay kennt Schlafzeiten).
         if (!isDemo && push == PushState.Ready && row.sleepAvailable) SleepSection(row.sleep, pushBusy, onChange = onSleepChange)
         // Die Demo hat nichts zu entfernen.
@@ -276,18 +283,23 @@ private fun PushSection(
     busy: Boolean,
     blocked: Boolean,
     silenceSupported: Boolean,
+    noticesSupported: Boolean,
     onChange: (PushSwitches) -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val footer = when {
-        state != PushState.Ready -> null
-        silenceSupported -> stringResource(R.string.push_footer) + "\n\n" + stringResource(R.string.push_unreachable_footer)
-        else -> stringResource(R.string.push_footer)
+    val footer = if (state != PushState.Ready) {
+        null
+    } else {
+        listOfNotNull(
+            stringResource(R.string.push_footer),
+            stringResource(R.string.push_unreachable_footer).takeIf { silenceSupported },
+            stringResource(if (noticesSupported) R.string.push_cve_footer else R.string.push_cve_unsupported),
+        ).joinToString("\n\n")
     }
-    // Details gibt es nur zu Rot, Gelb und Grün.
-    val colours = switches.red || switches.yellow || switches.green
-    fun set(next: PushSwitches) = onChange(if (next.red || next.yellow || next.green) next else next.copy(details = false))
+    // Details gibt es nur zu Rot, Gelb, Grün und Sicherheitslücken.
+    val colours = switches.hasDetails
+    fun set(next: PushSwitches) = onChange(if (next.hasDetails) next else next.copy(details = false))
     Section(stringResource(R.string.push_title), footer = footer) {
         when (state) {
             PushState.Ready -> {
@@ -303,6 +315,9 @@ private fun PushSection(
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                     SwitchRow(stringResource(R.string.push_unreachable), switches.unreachable, !busy) { set(switches.copy(unreachable = it)) }
                 }
+                // Älterer Relay ohne Hinweise: Auswahl gesperrt (die App fragt täglich neu), Grund im Fußtext.
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                CveThresholdRow(switches.cveMin, !busy && noticesSupported) { set(switches.copy(cveMin = it)) }
                 if (blocked && switches.anyOn) {
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                     HintText(stringResource(R.string.push_blocked))
@@ -339,6 +354,48 @@ internal fun SwitchRow(label: String, checked: Boolean, enabled: Boolean, onChan
     }
 }
 
+/** Auswahl „Sicherheitslücken: Aus / ab mittel / ab hoch / ab kritisch“ (auch in der Voreinstellung). */
+@Composable
+internal fun CveThresholdRow(threshold: CveThreshold, enabled: Boolean, onChange: (CveThreshold) -> Unit) {
+    val res = LocalResources.current
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().testTag(CVE_THRESHOLD_TAG)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clickable(enabled = enabled, role = Role.DropdownList) { open = true }
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.push_cve), Modifier.weight(1f), color = if (enabled) Kp.colors.text else Kp.colors.secondary)
+            Text(cveThreshold(res, threshold), color = Kp.colors.secondary)
+            androidx.compose.material3.Icon(
+                Icons.Filled.ArrowDropDown,
+                contentDescription = null,
+                tint = Kp.colors.secondary.copy(alpha = if (enabled) 1f else 0.5f),
+            )
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            CveThreshold.entries.forEach { t ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(cveThreshold(res, t)) },
+                    onClick = {
+                        open = false
+                        if (t != threshold) onChange(t)
+                    },
+                    trailingIcon = if (t == threshold) {
+                        { androidx.compose.material3.Icon(Icons.Filled.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun HintText(text: String) {
     Text(text, Modifier.fillMaxWidth().padding(16.dp), color = Kp.colors.secondary)
@@ -355,3 +412,4 @@ private fun ActionText(text: String, onClick: () -> Unit) {
 }
 
 internal const val RENAME_PENCIL_TAG = "renamePencil"
+internal const val CVE_THRESHOLD_TAG = "cveThreshold"

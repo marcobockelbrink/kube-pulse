@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -59,6 +62,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CveCheck
+import io.github.marcobockelbrink.kubepulse.core.CveState
+import io.github.marcobockelbrink.kubepulse.core.Vulnerability
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
@@ -75,8 +81,8 @@ import java.time.format.FormatStyle
 /**
  * Detail eines Clusters (iOS `ClusterDetailView`): Farbe und Zahlen, Erklärung ohne Daten (inkl. App- bzw.
  * Agent-Update), Auslastung als Tachos ([LoadGauges]), nicht bereite Nodes und Hinweise an Nodes,
- * abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), letzter Puls, angemeldet
- * als, Gerät gültig bis.
+ * abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), Sicherheitslücken, letzter Puls,
+ * angemeldet als, Gerät gültig bis.
  * In der Demo gibt es nichts zu erneuern oder zu entfernen. [timeStyle] legt fest, wie Uhrzeiten geschrieben
  * werden; ohne Angabe gilt, was das Gerät sagt ([rememberTimeStyle]).
  */
@@ -140,6 +146,7 @@ fun ClusterDetail(
                 Nodes(res, s, now)
                 Pods(res, s, localDate(now, time.zone), time)
                 NodeLoad(res, s.pulse, s.isStale)
+                s.cve?.let { Vulnerabilities(res, it, now) }
             }
             Info(res, row, s, now)
             if (!isDemo) {
@@ -450,6 +457,121 @@ private fun ProblemRow(res: Resources, pod: ProblemPod, today: LocalDate?, time:
         if (texts.line.isNotEmpty()) Text(texts.line, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
         if (expanded) {
             texts.more.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary) }
+        }
+    }
+}
+
+/**
+ * Offene CVEs im Kubernetes-Kern (vom Agenten abgeglichen; wie iOS): „Stand: vor …“ (älter als 24 h gelb mit
+ * Warnsymbol), je Fund ID, Stufe, Komponente, Versionen und Fix, Managed-Hinweis, „Details“ nur bei geprüftem
+ * https-Link; „+N weitere“; Hinweise ohne Liste. Ändern die Farbe nie.
+ */
+@Composable
+private fun Vulnerabilities(res: Resources, cve: CveCheck, now: Instant) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle(stringResource(R.string.cve_title), Modifier.weight(1f))
+            val at = cve.listTime
+            if (cve.state == CveState.OK && at != null) {
+                val stale = cve.isStale(now)
+                val text = res.getString(R.string.cve_as_of, age(res, at, now))
+                val spoken = if (stale) text + ", " + res.getString(R.string.cve_stale_hint) else text
+                val color = if (stale) Kp.colors.warningText else Kp.colors.secondary
+                Row(
+                    Modifier.clearAndSetSemantics { contentDescription = spoken },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    // Veraltet: Stand in Gelb, damit niemand einer alten Lage traut.
+                    if (stale) Icon(Icons.Filled.Warning, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (stale) FontWeight.SemiBold else FontWeight.Normal),
+                        color = color,
+                    )
+                }
+            }
+        }
+        when (cve.state) {
+            CveState.AGENT_TOO_OLD -> CveNote(stringResource(R.string.cve_agent_too_old))
+            CveState.NO_PUSH -> CveNote(stringResource(R.string.cve_no_push))
+            CveState.PENDING -> CveNote(stringResource(R.string.cve_pending))
+            CveState.OK -> if (cve.total == 0) {
+                OkRow(stringResource(R.string.cve_none))
+            } else {
+                Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+                    cve.vulnerabilities.forEachIndexed { i, v ->
+                        VulnerabilityRow(res, v)
+                        if (i < cve.vulnerabilities.size - 1 || cve.hidden > 0) HorizontalDivider(color = Kp.colors.separator)
+                    }
+                    if (cve.hidden > 0) MoreRow(res.getString(R.string.cve_more, cve.hidden))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CveNote(text: String) {
+    KpCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Filled.Info, contentDescription = null, tint = Kp.colors.secondary)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = Kp.colors.secondary)
+        }
+    }
+}
+
+/** CVE-Nummer, Schweregrad, Komponente; darunter Versionen und Fix; Link nur bei geprüftem `https`. */
+@Composable
+private fun VulnerabilityRow(res: Resources, v: Vulnerability) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    shownName(v.id),
+                    Modifier.widthIn(max = 240.dp),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    color = Kp.colors.text,
+                    maxLines = 2,
+                )
+                Text(cveLevel(res, v.level), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = cveColor(v.level))
+                Text(
+                    v.component,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Kp.colors.secondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(cveVersions(res, v), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+            if (v.managed) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.Info, contentDescription = null, tint = Kp.colors.secondary, modifier = Modifier.size(14.dp))
+                    Text(stringResource(R.string.cve_managed), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+                }
+            }
+        }
+        v.url?.let { url ->
+            // Nur geprüfte https-Links (Vulnerability.safeUrl), geöffnet im Browser.
+            val context = LocalContext.current
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) { openUrl(context, url) }
+                    .heightIn(min = 32.dp)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(stringResource(R.string.cve_details), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = Kp.colors.accent)
+                Icon(painterResource(R.drawable.ic_open_in_new), contentDescription = null, tint = Kp.colors.accent, modifier = Modifier.size(14.dp))
+            }
         }
     }
 }

@@ -349,3 +349,72 @@ func TestNotifierIsToldWhenTheRelayIsBlind(t *testing.T) {
 		t.Fatal("notifier asks a self-check that does not exist")
 	}
 }
+
+func TestCVERouteOffIs404(t *testing.T) {
+	srv, _ := newTest(t) // CVEEvery 0 = aus
+	w := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(w, httptest.NewRequest("GET", "/v1/cve/kubernetes", nil))
+	if w.Code != 404 || !strings.Contains(w.Body.String(), `"not_found"`) {
+		t.Fatalf("code=%d body=%q", w.Code, w.Body.String())
+	}
+}
+
+func TestCVERouteServesMergedList(t *testing.T) {
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-x","aliases":["CVE-2030-0001"],"summary":"kubelet bug",
+			"affected":[{"package":{"name":"k8s.io/kubernetes","ecosystem":"Go"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.30.1"}]}]}]}]}`))
+	}))
+	defer osv.Close()
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[{"id":"CVE-2030-0002","summary":"kube-apiserver bug","content_text":"#### Affected Versions\n- kube-apiserver <= v1.30.4\n"}]}`))
+	}))
+	defer feed.Close()
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		CVEEvery: time.Hour, CVEOSVURL: osv.URL, CVEFeedURL: feed.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFn()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w, httptest.NewRequest("GET", "/v1/cve/kubernetes", nil))
+		if w.Code == 200 {
+			b := w.Body.String()
+			if !strings.Contains(b, `"CVE-2030-0001"`) || !strings.Contains(b, `"CVE-2030-0002"`) ||
+				w.Header().Get("Cache-Control") != "public, max-age=3600" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("body=%s headers=%v", b, w.Header())
+			}
+			return
+		}
+		if w.Code != 503 || time.Now().After(deadline) {
+			t.Fatalf("code=%d body=%q", w.Code, w.Body.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestNewRejectsBadCVEURL(t *testing.T) {
+	for _, u := range []string{"ftp://x", "api.osv.dev", "", "http://api.osv.dev/v1", "http://10.0.0.1/x", "http://localhost.evil.example/"} {
+		_, _, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			CVEEvery: time.Hour, CVEOSVURL: u, CVEFeedURL: "https://kubernetes.io/feed.json"})
+		if err == nil {
+			t.Fatalf("osv url %q accepted", u)
+		}
+	}
+}
+
+// Verhalten: Quellen gehen nur über https; http nur an die eigene Maschine
+// (Tests, lokaler Spiegel).
+func TestCheckSourceURL(t *testing.T) {
+	for _, u := range []string{"https://api.osv.dev/v1/query", "http://127.0.0.1:8080/x", "http://[::1]:9/x", "http://localhost:1/feed.json"} {
+		if err := checkSourceURL(u); err != nil {
+			t.Errorf("%q rejected: %v", u, err)
+		}
+	}
+	for _, u := range []string{"http://api.osv.dev/v1", "http://10.0.0.1/x", "http://localhost.evil.example/", "http://127.0.0.1.nip.io/", "https://", "ftp://x"} {
+		if err := checkSourceURL(u); err == nil {
+			t.Errorf("%q accepted", u)
+		}
+	}
+}

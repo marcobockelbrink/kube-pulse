@@ -38,6 +38,10 @@ const (
 	// DefaultSignOffTimeout bounds the single sign-off attempt on shutdown.
 	DefaultSignOffTimeout = 5 * time.Second
 
+	// noticesOff is how long notices stay out of the reports after the relay
+	// rejected a report carrying them (400 or 413).
+	noticesOff = time.Hour
+
 	requestTimeout = 10 * time.Second
 	maxResponse    = 4 << 10 // response bytes read at most
 	maxNames       = 3
@@ -58,6 +62,9 @@ type ReporterConfig struct {
 	// SignOffTimeout is how long Run waits for the sign-off after ctx ended.
 	SignOffTimeout time.Duration
 	Log            *slog.Logger
+	// Notices are the sources of the notices in the report. nil = the CVE
+	// source; an empty non-nil slice = none.
+	Notices []NoticeSource
 }
 
 // Reporter sends status reports to the relay.
@@ -70,6 +77,8 @@ type Reporter struct {
 	wake   chan struct{}
 
 	failing bool // only touched by Run
+	// noticesOffUntil: until then reports go without notices (only touched by Run).
+	noticesOffUntil time.Time
 }
 
 // Replica is the replica id of a pod: hex of the first 8 bytes of SHA-256(podName).
@@ -97,6 +106,9 @@ func NewReporter(cfg ReporterConfig) *Reporter {
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if cfg.Notices == nil {
+		cfg.Notices = []NoticeSource{cveNotices(cfg.Log)}
 	}
 	var c http.Client
 	if cfg.Client != nil {
@@ -159,8 +171,9 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 	}()
 
-	var sent string // last status the relay acknowledged
-	dirty := false  // newest state still has to be sent
+	var sent string   // last status the relay acknowledged
+	var sentFP string // fingerprint of the notices the relay acknowledged
+	dirty := false    // newest state still has to be sent
 	backoff := r.cfg.MinBackoff
 
 	for {
@@ -171,8 +184,10 @@ func (r *Reporter) Run(ctx context.Context) {
 			if p := r.newest(); p != nil {
 				// only ever set: a pending report (e.g. a failed heartbeat)
 				// must survive a later pulse with the same status
-				if st := statusString(p.Status); st != "" && st != sent {
-					dirty = true
+				if st := statusString(p.Status); st != "" {
+					if st != sent || r.fingerprint(*p) != sentFP {
+						dirty = true
+					}
 				}
 			}
 		case <-hb.C:
@@ -192,7 +207,8 @@ func (r *Reporter) Run(ctx context.Context) {
 			continue
 		}
 		status := statusString(p.Status)
-		if err := r.send(ctx, *p, status); err != nil {
+		notices, fp := r.buildNotices(*p), r.fingerprint(*p)
+		if err := r.send(ctx, *p, status, notices); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -208,7 +224,7 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 		r.noteSuccess()
 		acked = true
-		sent, dirty, backoff = status, false, r.cfg.MinBackoff
+		sent, sentFP, dirty, backoff = status, fp, false, r.cfg.MinBackoff
 		if !hb.Stop() {
 			select {
 			case <-hb.C:
@@ -217,11 +233,13 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 		hb.Reset(r.cfg.Heartbeat)
 		// a newer, different state may have arrived meanwhile
-		if n := r.newest(); n != nil && statusString(n.Status) != "" && statusString(n.Status) != sent {
-			dirty = true
-			select {
-			case r.wake <- struct{}{}:
-			default:
+		if n := r.newest(); n != nil && statusString(n.Status) != "" {
+			if statusString(n.Status) != sent || r.fingerprint(*n) != sentFP {
+				dirty = true
+				select {
+				case r.wake <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}
@@ -314,11 +332,20 @@ func (r *Reporter) signOff() {
 }
 
 // send reports one state; on 404 unknown_cluster it repeats once with keys.
-func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string) error {
+// Notices must never take the status down: if the relay rejects a report that
+// carries notices with 400 or 413 (an older relay, too many notices), the same
+// report goes out once more right away without them, and notices stay out for
+// noticesOff. A missing kind tells the relay nothing, so nothing is resolved.
+func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notices map[string][]pushproto.Notice) error {
+	now := r.cfg.Now()
+	if now.Before(r.noticesOffUntil) {
+		notices = nil
+	}
 	rep := pushproto.StatusReport{
 		Replica: r.cfg.Replica,
 		Status:  status,
-		Time:    r.cfg.Now().UTC().Format(time.RFC3339),
+		Time:    now.UTC().Format(time.RFC3339),
+		Notices: notices,
 	}
 	if p.Status != pulse.StatusGreen {
 		sealed, err := pushproto.SealDetails(r.cfg.Keys.Detail, r.cfg.ClusterID, details(p))
@@ -327,14 +354,30 @@ func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string) error
 		}
 		rep.Details = sealed
 	}
-	err := r.post(ctx, rep)
+	err := r.postWithKeys(ctx, &rep)
 	var he httpError
-	if errors.As(err, &he) && he.code == http.StatusNotFound && he.unknownCluster {
+	if rep.Notices != nil && errors.As(err, &he) && (he.code == http.StatusBadRequest || he.code == http.StatusRequestEntityTooLarge) {
+		r.noticesOffUntil = now.Add(noticesOff)
+		r.cfg.Log.Warn("push relay rejected the notices, reporting without them for a while",
+			slog.String("cluster_id", r.shortID()), slog.Int("status_code", he.code),
+			slog.Duration("for", noticesOff))
+		rep.Notices = nil
+		err = r.postWithKeys(ctx, &rep)
+	}
+	return err
+}
+
+// postWithKeys posts rep; on 404 unknown_cluster it repeats once with keys
+// (and keeps them in rep for a further attempt).
+func (r *Reporter) postWithKeys(ctx context.Context, rep *pushproto.StatusReport) error {
+	err := r.post(ctx, *rep)
+	var he httpError
+	if rep.Keys == nil && errors.As(err, &he) && he.code == http.StatusNotFound && he.unknownCluster {
 		rep.Keys = &pushproto.ReportKeys{
 			Report:    base64.StdEncoding.EncodeToString(r.cfg.Keys.Report[:]),
 			Subscribe: base64.StdEncoding.EncodeToString(r.cfg.Keys.Subscribe[:]),
 		}
-		err = r.post(ctx, rep)
+		err = r.post(ctx, *rep)
 	}
 	return err
 }

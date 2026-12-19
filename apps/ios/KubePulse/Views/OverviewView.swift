@@ -258,6 +258,8 @@ struct ClusterRow: View {
           .foregroundStyle(Theme.warningText)
           .accessibilityLabel(Text(L10n.string("overview.agentUpdate")))
       }
+      // Sicherheitslücken: Schild und Anzahl, ändern die Ampel nie.
+      if let badge = summary.cve?.badge { CVEBadge(badge: badge) }
       Spacer(minLength: 8)
       Text(verbatim: detail)
         .font(.footnote)

@@ -168,7 +168,7 @@ func (c *Client) Send(ctx context.Context, platform, token string, m deliver.Mes
 	if !isHex(token) {
 		return fmt.Errorf("%w: token is not hex", ErrBadToken)
 	}
-	payload, collapseID := Payload(m.ClusterID, m.Status, m.Details), m.ClusterID
+	payload, collapseID := PayloadFor(m), deliver.CollapseID(m)
 	jwt, err := c.providerToken()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -222,9 +222,24 @@ func (c *Client) Send(ctx context.Context, platform, token string, m deliver.Mes
 	}
 }
 
-// Payload builds the alert payload. The app's notification service
-// extension replaces the fallback text; details ("d") is sent only if set.
+// Payload builds the alert payload of a status message. The app's
+// notification service extension replaces the fallback text; details
+// ("d") is sent only if set.
 func Payload(clusterID, status, details string) []byte {
+	return payload(clusterID, status, details, "push.generic", "", 0, "")
+}
+
+// PayloadFor builds the alert payload of m. Status messages are exactly
+// Payload; notices (m.Kind set) use loc-key "push.notice" and add the kind
+// ("k"), count ("n") and highest level ("lvl").
+func PayloadFor(m deliver.Message) []byte {
+	if m.Kind == "" {
+		return Payload(m.ClusterID, m.Status, m.Details)
+	}
+	return payload(m.ClusterID, m.Status, m.Details, "push.notice", m.Kind, m.Count, m.Level)
+}
+
+func payload(clusterID, status, details, locKey, kind string, count int, level string) []byte {
 	type alert struct {
 		LocKey string `json:"loc-key"`
 	}
@@ -237,8 +252,11 @@ func Payload(clusterID, status, details string) []byte {
 		APS aps    `json:"aps"`
 		CID string `json:"cid"`
 		ST  string `json:"st"`
+		K   string `json:"k,omitempty"`
+		N   int    `json:"n,omitempty"`
+		Lvl string `json:"lvl,omitempty"`
 		D   string `json:"d,omitempty"`
-	}{aps{alert{"push.generic"}, 1, "default"}, clusterID, status, details}
+	}{aps{alert{locKey}, 1, "default"}, clusterID, status, kind, count, level, details}
 	b, _ := json.Marshal(p)
 	return b
 }

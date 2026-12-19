@@ -329,6 +329,10 @@ final class AppModel: ObservableObject {
   @Published var relayStates: [UUID: ClusterRelayState] = [:]
   /// Nur Demo-Modus: fester Stand für Beispiel-Cluster (die Demo spricht mit keinem Relay).
   var demoSilence: [UUID: SilenceInfo] = [:]
+  #if DEBUG
+    /// Nur Vorschau: fester Zustand des Benachrichtigungs-Abschnitts (`setPushStateForPreview`).
+    @Published var pushPreview: [UUID: PushUIState] = [:]
+  #endif
   var relayStateReadAt: [UUID: Date] = [:]
   /// Zähler der gespeicherten Schlafzeit-Änderungen je Cluster (ein älteres Lesen zählt danach nicht mehr).
   var sleepWrites: [UUID: Int] = [:]
@@ -1825,6 +1829,8 @@ final class AppModel: ObservableObject {
   #if DEBUG
     func setPendingForPreview(_ p: PendingCluster?) { pendingAdd = p.map { PendingCluster(config: $0.config, existing: clusters) } }
     func setAddProgressForPreview(_ p: AddProgress?) { addProgress = p }
+    /// Benachrichtigungs-Abschnitt ohne Relay zeigen (Bildschirmfotos, `-KPDemoPush`).
+    func setPushStateForPreview(_ s: PushUIState, for id: UUID) { pushPreview[id] = s }
   #endif
 }
 
@@ -1892,6 +1898,9 @@ struct ClusterSummary {
   var hiddenNodeNotices: Int { details?.hiddenNodeNotices ?? 0 }
   /// Ob es die Karte mit den Hinweisen gibt.
   var showsNodeNotices: Bool { !nodeNotices.isEmpty || hiddenNodeNotices > 0 }
+
+  /// Sicherheitslücken laut Puls; `nil` ohne Puls. Ändern die Farbe nie.
+  var cve: CVEList? { details?.cve }
 
   /// Auslastung des Clusters; `nil` bei älteren Agenten (dann gibt es keine Tachos).
   /// Ändert die Farbe nie.
@@ -1990,9 +1999,12 @@ final class PulseDetails: Sendable {
   let hiddenNodeNotices: Int
   let resources: ResourceUse?
   let nodeResources: [NodeResourceUse]
+  /// Sicherheitslücken (gesäubert, gekappt); ändern die Farbe nie.
+  let cve: CVEList
 
   init(_ p: Kubepulse_V1_Pulse) {
     pulse = p
+    cve = CVEList(p)
     notReadyNodes = p.notReadyNodes.prefix(ProblemPods.maxListed).map {
       var n = $0
       n.name = EventLog.cleanName(n.name)

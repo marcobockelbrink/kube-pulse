@@ -46,11 +46,11 @@ class DemoDriver(private val scope: CoroutineScope, private val clock: Clock) {
         }
         val t = clock.instant()
         when (step) {
-            Step.STAGING_GREEN -> set(STAGING, live(DemoScenario.stagingGreen(), t))
-            Step.PRODUCTION_GREEN -> set(PRODUCTION, live(DemoScenario.productionGreen(), t))
+            Step.STAGING_GREEN -> set(STAGING, live(DemoScenario.stagingGreen(t), t))
+            Step.PRODUCTION_GREEN -> set(PRODUCTION, live(DemoScenario.productionGreen(t), t))
             // Wie im echten Modell: Verbindung weg = kein Puls, grau.
             Step.LAB_LOST -> set(LAB, ClusterState.NoConnection)
-            Step.LAB_BACK -> set(LAB, live(DemoScenario.labGreen(), t))
+            Step.LAB_BACK -> set(LAB, live(DemoScenario.labGreen(t), t))
             Step.STAGING_YELLOW -> set(STAGING, live(DemoScenario.stagingYellow(t), t))
             Step.PRODUCTION_RED -> set(PRODUCTION, live(DemoScenario.productionRed(t), t))
         }

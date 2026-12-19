@@ -23,6 +23,18 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/**
+ * Was der Relay bei der Anmeldung angenommen hat (ältere, selbst betriebene Relays kennen nicht alles).
+ *
+ * @property unreachable „Nicht erreichbar“ und Schlafzeiten.
+ * @property notices Hinweise (`notice_min`); `true` auch, wenn keine Schwelle verlangt war (dann ist nichts abgelehnt).
+ */
+data class RelaySupport(val unreachable: Boolean, val notices: Boolean) {
+    companion object {
+        val ALL = RelaySupport(unreachable = true, notices = true)
+    }
+}
+
 /** Fehlerarten beim Relay, für die Oberfläche. */
 enum class PushError {
     OFFLINE, UNAUTHORIZED, TOO_MANY_DEVICES, RATE_LIMITED, UNAVAILABLE, SERVER, INVALID_CONFIG, UNKNOWN_CLUSTER,
@@ -70,12 +82,13 @@ class RelayClient internal constructor(
         .build()
 
     /**
-     * Meldet das Gerät an. Ergebnis `false`: Der Relay ist älter und kennt „Nicht erreichbar“ und Schlafzeiten
-     * nicht; die Anmeldung gilt dann ohne diesen Schalter.
+     * Meldet das Gerät an. Ein älterer Relay lehnt neue Felder ab (`400 invalid_field`): Dann gilt die Anmeldung
+     * ohne Hinweise (`notice_min`), beim noch älteren auch ohne „Nicht erreichbar“ (und ohne Schlafzeiten); das
+     * sagt das Ergebnis ([RelaySupport]).
      */
-    suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Boolean> {
+    suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<RelaySupport> {
         require(TOKEN.matches(fcmToken)) { "invalid fcm token" }
-        fun body(withUnreachable: Boolean) = buildJsonObject {
+        fun body(withUnreachable: Boolean, withNotices: Boolean) = buildJsonObject {
             put("platform", "android")
             put("token", fcmToken)
             put("environment", "production")
@@ -84,12 +97,21 @@ class RelayClient internal constructor(
             put("green", switches.green)
             put("details", switches.details)
             if (withUnreachable) put("unreachable", switches.unreachable)
+            if (withNotices) put("notice_min", buildJsonObject { put("cve", switches.cveMin.wire) })
         }.toString().toByteArray(Charsets.UTF_8)
         val path = "v1/subscriptions/${cfg.clusterId}/$deviceId"
-        val first = call(cfg, deviceId, "PUT", path, body(true))
-        if (errorOf(first) != PushError.INVALID_FIELD) return first.map { true }
-        // Älterer Relay: einmal ohne das neue Feld. Scheitert auch das, lag es nicht am Feld.
-        return call(cfg, deviceId, "PUT", path, body(false)).map { false }.notInvalidField()
+        // Ohne Schwelle ist nichts abgelehnt: Hinweise gelten dann als bekannt.
+        val noThreshold = switches.cveMin == CveThreshold.OFF
+        if (!noThreshold) {
+            val r = call(cfg, deviceId, "PUT", path, body(withUnreachable = true, withNotices = true))
+            if (errorOf(r) != PushError.INVALID_FIELD) return r.map { RelaySupport.ALL }
+            // Relay ohne Hinweise: weiter ohne das Feld.
+        }
+        val first = call(cfg, deviceId, "PUT", path, body(withUnreachable = true, withNotices = false))
+        if (errorOf(first) != PushError.INVALID_FIELD) return first.map { RelaySupport(unreachable = true, notices = noThreshold) }
+        // Älterer Relay: einmal ohne die neuen Felder. Scheitert auch das, lag es nicht an ihnen.
+        return call(cfg, deviceId, "PUT", path, body(withUnreachable = false, withNotices = false))
+            .map { RelaySupport(unreachable = false, notices = noThreshold) }.notInvalidField()
     }
 
     suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit> =

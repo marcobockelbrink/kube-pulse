@@ -48,6 +48,11 @@ type SubscriptionStore interface {
 	SilentClusters(ctx context.Context, before time.Time) ([]store.Cluster, error)
 	ClustersReportedBetween(ctx context.Context, from, to time.Time) ([]store.Cluster, error)
 	CountReporting(ctx context.Context, since time.Time) (int, error)
+	Notices(ctx context.Context, clusterID, kind string) ([]store.Notice, error)
+	NoticesNotified(ctx context.Context, clusterID, deviceID, kind string) ([]store.Notice, error)
+	ReplaceNotices(ctx context.Context, clusterID, kind string, add []store.Notice, remove []string) error
+	MarkNoticesNotified(ctx context.Context, clusterID, deviceID, kind string, add []store.Notice, remove []string, at time.Time) error
+	ForgetNotice(ctx context.Context, clusterID, kind, tag string) error
 }
 
 // Config: Nullwerte bekommen die Vorgaben (20 min, 2 min, 5 min, time.Now,
@@ -76,6 +81,14 @@ type cluster struct {
 	greenSince time.Time // seit wann wirksam grün; Nullzeit, wenn nicht grün
 	dirty      bool      // neue Meldung oder Statuswechsel seit der letzten Auswertung
 	pending    bool      // offene Arbeit: Grün-Uhr, Sperrzeit, Wiederholung
+	// notices: gemeldete Hinweise je Art und Replika (notice.go).
+	notices       map[string]map[string]noticeReplica
+	withdrawn     map[string]map[string]time.Time // Art → Tag → letzte Rückzugsmeldung
+	noticeSeen    map[string]bool                 // Arten, die schon ausgewertet wurden
+	noticeDirty   bool                            // neue Hinweis-Meldung seit der letzten Auswertung
+	noticePending bool                            // offene Hinweis-Arbeit: Sperrzeit, Schonfrist, Wiederholung
+	noticeForce   bool                            // Wake: alle Arten auswerten, auch unveränderte
+	noticeSig     map[string]string               // Art → Signatur der zuletzt ausgewerteten Menge
 }
 
 // Notifier hält den Replika-Stand und verschickt Pushes.
@@ -164,10 +177,12 @@ func (n *Notifier) Report(clusterID, replicaID, status, details string) {
 }
 
 // refresh entfernt abgelaufene Replikas, berechnet den wirksamen Status und
-// führt die Grün-Uhr nach. Ohne lebende Replika wird der Cluster vergessen
-// (Rückgabe false). Aufruf nur mit n.mu.
+// führt die Grün-Uhr nach. Ohne lebende Replika mit Status liefert es false;
+// gibt es auch keine Hinweis-Meldung mehr, wird der Cluster vergessen. Aufruf
+// nur mit n.mu.
 func (n *Notifier) refresh(id string, c *cluster, now time.Time) bool {
 	cutoff := now.Add(-n.cfg.ReplicaWindow)
+	expireNotices(c, cutoff)
 	var best replica
 	for r, st := range c.replicas {
 		if st.at.Before(cutoff) {
@@ -180,7 +195,13 @@ func (n *Notifier) refresh(id string, c *cluster, now time.Time) bool {
 		}
 	}
 	if len(c.replicas) == 0 {
-		delete(n.clusters, id)
+		if len(c.notices) == 0 {
+			delete(n.clusters, id)
+		} else {
+			// Nur noch Hinweise im Fenster: Status vergessen wie bei einem
+			// Cluster, der sich neu meldet.
+			c.eff, c.details, c.greenSince, c.dirty, c.pending = "", "", time.Time{}, false, false
+		}
 		return false
 	}
 	if best.status != c.eff {
@@ -203,10 +224,12 @@ type job struct {
 }
 
 // Tick wertet alle Cluster mit neuer Meldung, Statuswechsel oder offener
-// Arbeit aus und prüft danach, welche Cluster sich nicht mehr melden.
+// Arbeit aus, prüft danach, welche Cluster sich nicht mehr melden, und
+// wertet zuletzt die Hinweise aus.
 func (n *Notifier) Tick(ctx context.Context) {
 	n.evaluate(ctx, false)
 	n.silence(ctx)
+	n.evaluateNotices(ctx)
 }
 
 func (n *Notifier) evaluate(ctx context.Context, onlyDirty bool) {
@@ -389,6 +412,7 @@ func (n *Notifier) Wake(clusterID string) {
 	c := n.clusters[clusterID]
 	if c != nil {
 		c.dirty = true
+		c.noticeDirty, c.noticeForce = true, true
 	}
 	n.mu.Unlock()
 	if c == nil {

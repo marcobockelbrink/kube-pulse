@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/url"
 	"time"
 
 	"google.golang.org/grpc"
@@ -19,6 +20,7 @@ import (
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/version"
@@ -260,7 +262,82 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 	}
 	out.NotReadyNodes = notReadyNodesToProto(p.NotReadyNodes)
 	out.CrashingPods = crashingPodsToProto(p.CrashingPods)
+	out.Cve = cveToProto(p.CVE)
 	return out
+}
+
+// cveToProto maps the CVE check. A zero check stays unset. Withdrawn
+// findings stay with the agent. The list comes from the relay, so its text
+// gets the same limits and sanitising as cluster-supplied strings.
+func cveToProto(c pulse.CVECheck) *kubepulsev1.CveCheck {
+	if c.State == 0 {
+		return nil
+	}
+	out := &kubepulsev1.CveCheck{State: kubepulsev1.CveState(c.State), ListTime: optTime(c.ListTime)}
+	for _, f := range c.Findings {
+		if f.Withdrawn {
+			continue
+		}
+		out.VulnerabilitiesTotal++
+		if len(out.Vulnerabilities) >= maxCVEFindings {
+			continue
+		}
+		v := &kubepulsev1.Vulnerability{
+			Id:        pulse.Truncate(f.ID, cveTextLen),
+			Component: pulse.Truncate(f.Component, cveTextLen),
+			Severity:  cveSeverity(f.Severity),
+			Url:       cveURL(f.URL),
+			Managed:   f.Managed,
+		}
+		for i, cur := range f.Current {
+			if i >= maxCVECurrent {
+				break
+			}
+			v.Current = append(v.Current, &kubepulsev1.VersionCount{
+				Version: pulse.Truncate(cur.Version, cveTextLen), Nodes: int32(cur.Nodes)})
+		}
+		for i, fx := range f.Fixed {
+			if i >= maxCVEFixed {
+				break
+			}
+			v.FixedVersions = append(v.FixedVersions, pulse.Truncate(fx, cveTextLen))
+		}
+		out.Vulnerabilities = append(out.Vulnerabilities, v)
+	}
+	return out
+}
+
+// cveTextLen caps the CVE texts sent to the app.
+const cveTextLen = 64
+
+// Caps keep a large list from pushing the pulse past the message limit.
+const (
+	maxCVEFindings = 50
+	maxCVECurrent  = 20
+	maxCVEFixed    = 10
+)
+
+func cveSeverity(s cve.Severity) kubepulsev1.CveSeverity {
+	switch s {
+	case cve.Low:
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_LOW
+	case cve.Medium:
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_MEDIUM
+	case cve.High:
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_HIGH
+	case cve.Critical:
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_CRITICAL
+	}
+	return kubepulsev1.CveSeverity_CVE_SEVERITY_UNSPECIFIED
+}
+
+// cveURL passes only plain https links (no credentials, max 256 bytes) on to the app.
+func cveURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(raw) > 256 {
+		return ""
+	}
+	return raw
 }
 
 func notReadyNodesToProto(nodes []pulse.NotReadyNode) []*kubepulsev1.NotReadyNode {

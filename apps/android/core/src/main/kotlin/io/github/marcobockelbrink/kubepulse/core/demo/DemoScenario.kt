@@ -3,6 +3,9 @@ package io.github.marcobockelbrink.kubepulse.core.demo
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.CveCheck
+import io.github.marcobockelbrink.kubepulse.core.CveLevel
+import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
@@ -10,6 +13,8 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.VersionCount
+import io.github.marcobockelbrink.kubepulse.core.Vulnerability
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
@@ -40,7 +45,7 @@ object DemoScenario {
         val states = listOf(
             ClusterState.Live(productionRed(now), now.minusSeconds(6)),
             ClusterState.Live(stagingYellow(now), now.minusSeconds(4)),
-            ClusterState.Live(labGreen(), now.minusSeconds(8)),
+            ClusterState.Live(labGreen(now), now.minusSeconds(8)),
         )
         val live = listOf("Produktion" to 3L, "Staging" to 4L, "docker-lab" to 8L).zip(states) { (name, days), state ->
             val enrolled = now.minus(Duration.ofDays(days))
@@ -89,7 +94,8 @@ object DemoScenario {
 
     // Bausteine (auch für DemoDriver)
 
-    internal fun pulse(status: PulseStatus, ready: Int, total: Int, running: Int) = PulseSnapshot(
+    /** Die CVE-Prüfung läuft überall, ohne Fund (Produktion bekommt einen, [productionCve]); Liste von vor 2 h. */
+    internal fun pulse(status: PulseStatus, ready: Int, total: Int, running: Int, now: Instant) = PulseSnapshot(
         status = status,
         intervalSeconds = 15,
         podsTotal = running,
@@ -97,6 +103,30 @@ object DemoScenario {
         nodesTotal = total,
         nodesReady = ready,
         agentVersion = "0.4.0",
+        cve = CveCheck(CveState.OK, now.minus(CVE_LIST_AGE), emptyList(), 0),
+    )
+
+    private val CVE_LIST_AGE: Duration = Duration.ofHours(2)
+
+    /**
+     * Ein Beispiel-Fund in Produktion (wie iOS): Kubelet auf 1.31.2 (alle 6 Nodes), behoben in 1.31.6; Liste von
+     * vor 2 h. Ändert die Farbe nicht.
+     */
+    internal fun productionCve(now: Instant) = CveCheck(
+        CveState.OK,
+        now.minus(CVE_LIST_AGE),
+        listOf(
+            Vulnerability(
+                id = "CVE-2025-1767",
+                component = "kubelet",
+                level = CveLevel.HIGH,
+                current = listOf(VersionCount("1.31.2", 6)),
+                fixed = listOf("1.31.6"),
+                url = "https://www.cve.org/CVERecord?id=CVE-2025-1767",
+                managed = false,
+            ),
+        ),
+        total = 1,
     )
 
     /** Nicht bereiter Node `worker-4` (Produktion rot). */
@@ -223,17 +253,18 @@ object DemoScenario {
     }
 
     internal fun productionRed(now: Instant) =
-        pulse(PulseStatus.RED, ready = 5, total = 6, running = 487)
-            .copy(notReadyNodes = listOf(worker4(now.minusSeconds(180))))
+        pulse(PulseStatus.RED, ready = 5, total = 6, running = 487, now)
+            .copy(notReadyNodes = listOf(worker4(now.minusSeconds(180))), cve = productionCve(now))
             .withLoad(productionNodes(worker4Measured = false))
 
-    internal fun productionGreen() =
-        pulse(PulseStatus.GREEN, ready = 6, total = 6, running = 487).withLoad(productionNodes(worker4Measured = true))
+    internal fun productionGreen(now: Instant) =
+        pulse(PulseStatus.GREEN, ready = 6, total = 6, running = 487, now).copy(cve = productionCve(now))
+            .withLoad(productionNodes(worker4Measured = true))
 
     internal fun stagingYellow(now: Instant): PulseSnapshot {
         val stuck = stuckPods(now)
         val notices = nodeNotices()
-        return pulse(PulseStatus.YELLOW, ready = 3, total = 3, running = 212).copy(
+        return pulse(PulseStatus.YELLOW, ready = 3, total = 3, running = 212, now).copy(
             podsCrashing = STAGING_CRASHING,
             crashingPods = crashingPods(now),
             stuckPods = stuck,
@@ -243,7 +274,7 @@ object DemoScenario {
         ).withLoad(stagingNodes())
     }
 
-    internal fun stagingGreen() = pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212).withLoad(stagingNodes())
+    internal fun stagingGreen(now: Instant) = pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212, now).withLoad(stagingNodes())
 
-    internal fun labGreen() = pulse(PulseStatus.GREEN, ready = 4, total = 4, running = 96).withLoad(labNodes())
+    internal fun labGreen(now: Instant) = pulse(PulseStatus.GREEN, ready = 4, total = 4, running = 96, now).withLoad(labNodes())
 }

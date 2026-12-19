@@ -7,6 +7,10 @@ import android.icu.text.DateFormat
 import android.icu.util.TimeZone
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CveCheck
+import io.github.marcobockelbrink.kubepulse.core.CveLevel
+import io.github.marcobockelbrink.kubepulse.core.Vulnerability
+import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
@@ -49,6 +53,9 @@ class ClusterSummary(
     /** Der Cluster schläft laut Schlafzeit: ruhige Farbe statt Grau. */
     val isSleeping: Boolean get() = silence is SilenceInfo.Sleeping
     val pulse: PulseSnapshot? = (state as? ClusterState.Live)?.pulse
+
+    /** Sicherheitslücken laut Puls; `null` ohne Puls. Ändern die Farbe nie. */
+    val cve: CveCheck? get() = pulse?.cve
     val receivedAt: Instant? = (state as? ClusterState.Live)?.receivedAt
     val isStale: Boolean = (state as? ClusterState.Live)?.let { isStale(it.receivedAt, it.pulse.intervalSeconds, now) } ?: false
 
@@ -414,5 +421,37 @@ fun problemText(res: Resources, p: Problem): String = res.getString(
         Problem.INVITE_AGENT_TOO_OLD -> R.string.problem_invite_agent_too_old
         Problem.INVITE_RATE_LIMITED -> R.string.problem_invite_rate_limited
         Problem.UNKNOWN -> R.string.problem_unknown
+    },
+)
+
+/** „niedrig“, „mittel“, „hoch“, „kritisch“ (gleich `PushText.levelName`). */
+fun cveLevel(res: Resources, l: CveLevel): String = res.getString(
+    when (l) {
+        CveLevel.LOW -> R.string.cve_level_low
+        CveLevel.MEDIUM -> R.string.cve_level_medium
+        CveLevel.HIGH -> R.string.cve_level_high
+        CveLevel.CRITICAL -> R.string.cve_level_critical
+    },
+)
+
+/** „1.31.2 (3 Nodes), 1.31.4 (1 Node) → behoben in 1.31.6“; ohne Node-Zahl beim API-Server (wie iOS `CVEText.versions`). */
+fun cveVersions(res: Resources, v: Vulnerability): String {
+    val current = v.current.joinToString(", ") { c ->
+        if (c.nodes == 0) c.version else "${c.version} (${res.getQuantityString(R.plurals.cve_nodes, c.nodes, c.nodes)})"
+    }
+    val fix = if (v.fixed.isEmpty()) res.getString(R.string.cve_no_fix) else res.getString(R.string.cve_fixed_in, v.fixed.joinToString(", "))
+    return if (current.isEmpty()) fix else "$current → $fix"
+}
+
+/** Ansage des Schilds: „2 Sicherheitslücken, höchste: kritisch“. */
+fun cveBadge(res: Resources, b: CveCheck.Badge): String = res.getQuantityString(R.plurals.cve_badge, b.count, b.count, cveLevel(res, b.level))
+
+/** „Aus“, „ab mittel“, „ab hoch“, „ab kritisch“. */
+fun cveThreshold(res: Resources, t: CveThreshold): String = res.getString(
+    when (t) {
+        CveThreshold.OFF -> R.string.push_cve_off
+        CveThreshold.MEDIUM -> R.string.push_cve_medium
+        CveThreshold.HIGH -> R.string.push_cve_high
+        CveThreshold.CRITICAL -> R.string.push_cve_critical
     },
 )

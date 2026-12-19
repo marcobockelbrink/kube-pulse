@@ -1,0 +1,1027 @@
+{
+ "vulns": [
+  {
+   "id": "GHSA-jgfp-53c3-624w",
+   "summary": "Node Denial of Service via kubelet Checkpoint API",
+   "details": "A security issue was discovered in Kubernetes where a large number of container checkpoint requests made to the unauthenticated kubelet read-only HTTP endpoint may cause a Node Denial of Service by filling the Node's disk.",
+   "aliases": [
+    "CVE-2025-0426",
+    "GO-2025-3465"
+   ],
+   "modified": "2026-09-10T03:50:22.772904896Z",
+   "published": "2025-02-13T18:32:33Z",
+   "database_specific": {
+    "github_reviewed": true,
+    "github_reviewed_at": "2025-02-13T20:55:29Z",
+    "nvd_published_at": "2025-02-13T16:16:48Z",
+    "cwe_ids": [
+     "CWE-400"
+    ],
+    "severity": "MODERATE"
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-0426"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/issues/130016"
+    },
+    {
+     "type": "ADVISORY",
+     "url": "https://github.com/advisories/GHSA-jgfp-53c3-624w"
+    },
+    {
+     "type": "PACKAGE",
+     "url": "https://github.com/kubernetes/kubernetes"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/KiODfu8i6w8"
+    },
+    {
+     "type": "WEB",
+     "url": "http://www.openwall.com/lists/oss-security/2025/02/13/1"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.32.0"
+        },
+        {
+         "fixed": "1.32.2"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/02/GHSA-jgfp-53c3-624w/GHSA-jgfp-53c3-624w.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.31.0"
+        },
+        {
+         "fixed": "1.31.6"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/02/GHSA-jgfp-53c3-624w/GHSA-jgfp-53c3-624w.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.30.0"
+        },
+        {
+         "fixed": "1.30.10"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/02/GHSA-jgfp-53c3-624w/GHSA-jgfp-53c3-624w.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "1.29.14"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/02/GHSA-jgfp-53c3-624w/GHSA-jgfp-53c3-624w.json"
+     }
+    }
+   ],
+   "schema_version": "1.9.0",
+   "severity": [
+    {
+     "type": "CVSS_V3",
+     "score": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3465",
+   "summary": "Node Denial of Service via kubelet Checkpoint API in k8s.io/kubernetes",
+   "details": "Node Denial of Service via kubelet Checkpoint API in k8s.io/kubernetes",
+   "aliases": [
+    "CVE-2025-0426",
+    "GHSA-jgfp-53c3-624w"
+   ],
+   "modified": "2026-02-04T04:03:46.045822Z",
+   "published": "2025-03-03T19:22:09Z",
+   "related": [
+    "CGA-9hhm-mr5x-hq26"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-3465"
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://github.com/advisories/GHSA-jgfp-53c3-624w"
+    },
+    {
+     "type": "WEB",
+     "url": "http://www.openwall.com/lists/oss-security/2025/02/13/1"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/issues/130016"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/KiODfu8i6w8"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "1.29.14"
+        },
+        {
+         "introduced": "1.30.0"
+        },
+        {
+         "fixed": "1.30.10"
+        },
+        {
+         "introduced": "1.31.0"
+        },
+        {
+         "fixed": "1.31.6"
+        },
+        {
+         "introduced": "1.32.0"
+        },
+        {
+         "fixed": "1.32.2"
+        }
+       ]
+      }
+     ],
+     "ecosystem_specific": {
+      "imports": [
+       {
+        "path": "k8s.io/kubernetes/pkg/kubelet/server",
+        "symbols": [
+         "InstallDefaultHandlers"
+        ]
+       }
+      ]
+     },
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3465.json"
+     }
+    }
+   ],
+   "schema_version": "1.7.3"
+  },
+  {
+   "id": "GHSA-4x4m-3c2p-qppc",
+   "summary": "Kubernetes Nodes can delete themselves by adding an OwnerReference",
+   "details": "A vulnerability exists in the NodeRestriction admission controller in Kubernetes clusters where node users can delete their corresponding node object by patching themselves with an OwnerReference to a cluster-scoped resource. If the OwnerReference resource does not exist or is subsequently deleted, the given node object will be deleted via garbage collection.",
+   "aliases": [
+    "CVE-2025-5187",
+    "GO-2025-3915"
+   ],
+   "modified": "2026-09-10T03:50:26.670712042Z",
+   "published": "2025-08-27T18:31:55Z",
+   "database_specific": {
+    "github_reviewed_at": "2025-08-27T19:20:29Z",
+    "nvd_published_at": "2025-08-27T17:15:48Z",
+    "cwe_ids": [
+     "CWE-863"
+    ],
+    "severity": "MODERATE",
+    "github_reviewed": true
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-5187"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/issues/133471"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/commit/a2d98cac56a0c5cb2d8abc4d087fc00846b3bc0f"
+    },
+    {
+     "type": "PACKAGE",
+     "url": "https://github.com/kubernetes/kubernetes"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/znSNY7XCztE"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "1.31.12"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/08/GHSA-4x4m-3c2p-qppc/GHSA-4x4m-3c2p-qppc.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.32.0-alpha.0"
+        },
+        {
+         "fixed": "1.32.8"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "last_known_affected_version_range": "< 1.32.7",
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/08/GHSA-4x4m-3c2p-qppc/GHSA-4x4m-3c2p-qppc.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.33.0-alpha.0"
+        },
+        {
+         "fixed": "1.33.4"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/08/GHSA-4x4m-3c2p-qppc/GHSA-4x4m-3c2p-qppc.json"
+     }
+    }
+   ],
+   "schema_version": "1.9.0",
+   "severity": [
+    {
+     "type": "CVSS_V3",
+     "score": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:L"
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3915",
+   "summary": "Kubernetes Nodes can delete themselves by adding an OwnerReference in k8s.io/kubernetes",
+   "details": "Kubernetes Nodes can delete themselves by adding an OwnerReference in k8s.io/kubernetes",
+   "aliases": [
+    "CVE-2025-5187",
+    "GHSA-4x4m-3c2p-qppc"
+   ],
+   "modified": "2026-02-04T03:55:32.336755Z",
+   "published": "2025-09-18T17:26:15Z",
+   "related": [
+    "CGA-27qc-3f8h-hx6p"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-3915"
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://github.com/advisories/GHSA-4x4m-3c2p-qppc"
+    },
+    {
+     "type": "FIX",
+     "url": "https://github.com/kubernetes/kubernetes/commit/a2d98cac56a0c5cb2d8abc4d087fc00846b3bc0f"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/issues/133471"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/znSNY7XCztE"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "1.31.12"
+        },
+        {
+         "introduced": "1.32.0-alpha.0"
+        },
+        {
+         "fixed": "1.32.8"
+        },
+        {
+         "introduced": "1.33.0-alpha.0"
+        },
+        {
+         "fixed": "1.33.4"
+        }
+       ]
+      }
+     ],
+     "ecosystem_specific": {},
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3915.json"
+     }
+    }
+   ],
+   "schema_version": "1.7.3"
+  },
+  {
+   "id": "GHSA-hj2p-8wj8-pfq4",
+   "summary": "kubernetes allows nodes to bypass dynamic resource allocation authorization checks",
+   "details": "A vulnerability exists in the NodeRestriction admission controller where nodes can bypass dynamic resource allocation authorization checks. When the DynamicResourceAllocation feature gate is enabled, the controller properly validates resource claim statuses during pod status updates but fails to perform equivalent validation during pod creation. This allows a compromised node to create mirror pods that access unauthorized dynamic resources, potentially leading to privilege escalation.",
+   "aliases": [
+    "CVE-2025-4563",
+    "GO-2025-3774"
+   ],
+   "modified": "2026-09-10T03:50:25.286875551Z",
+   "published": "2025-06-23T18:30:26Z",
+   "database_specific": {
+    "nvd_published_at": "2025-06-23T16:15:27Z",
+    "cwe_ids": [
+     "CWE-863"
+    ],
+    "severity": "LOW",
+    "github_reviewed": true,
+    "github_reviewed_at": "2025-06-23T22:41:38Z"
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-4563"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/issues/132151"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/131844"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/131875"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/131876"
+    },
+    {
+     "type": "PACKAGE",
+     "url": "https://github.com/kubernetes/kubernetes"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/Zv84LMRuvMQ"
+    },
+    {
+     "type": "WEB",
+     "url": "https://pkg.go.dev/vuln/GO-2025-3774"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.32.0"
+        },
+        {
+         "fixed": "1.32.6"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "last_known_affected_version_range": "<= 1.32.5",
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/06/GHSA-hj2p-8wj8-pfq4/GHSA-hj2p-8wj8-pfq4.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.33.0"
+        },
+        {
+         "fixed": "1.33.2"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/06/GHSA-hj2p-8wj8-pfq4/GHSA-hj2p-8wj8-pfq4.json",
+      "last_known_affected_version_range": "<= 1.33.1"
+     }
+    }
+   ],
+   "schema_version": "1.9.0",
+   "severity": [
+    {
+     "type": "CVSS_V3",
+     "score": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:N/A:L"
+    }
+   ]
+  },
+  {
+   "id": "GHSA-3wgm-2gw2-vh5m",
+   "summary": "Kubernetes GitRepo Volume Inadvertent Local Repository Access",
+   "details": "A security vulnerability was discovered in Kubernetes that could allow a user with create pod permission to exploit gitRepo volumes to access local git repositories belonging to other pods on the same node. This CVE only affects Kubernetes clusters that utilize the in-tree gitRepo volume to clone git repositories from other pods within the same node. Since the in-tree gitRepo volume feature has been deprecated and will not receive security updates upstream, any cluster still using this feature remains vulnerable.",
+   "aliases": [
+    "CVE-2025-1767",
+    "GO-2025-3521"
+   ],
+   "modified": "2026-09-10T03:50:56.736211169Z",
+   "published": "2025-03-13T18:32:22Z",
+   "database_specific": {
+    "github_reviewed": true,
+    "github_reviewed_at": "2025-03-14T17:30:06Z",
+    "nvd_published_at": "2025-03-13T17:15:36Z",
+    "cwe_ids": [
+     "CWE-20"
+    ],
+    "severity": "MODERATE"
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-1767"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/130786"
+    },
+    {
+     "type": "PACKAGE",
+     "url": "https://github.com/kubernetes/kubernetes"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/19irihsKg7s"
+    },
+    {
+     "type": "WEB",
+     "url": "http://www.openwall.com/lists/oss-security/2025/03/13/9"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "last_affected": "1.32.3"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/03/GHSA-3wgm-2gw2-vh5m/GHSA-3wgm-2gw2-vh5m.json"
+     }
+    }
+   ],
+   "schema_version": "1.9.0",
+   "severity": [
+    {
+     "type": "CVSS_V3",
+     "score": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:N"
+    }
+   ]
+  },
+  {
+   "id": "GO-2025-3521",
+   "summary": "Kubernetes GitRepo Volume Inadvertent Local Repository Access in k8s.io/kubernetes",
+   "details": "Kubernetes GitRepo Volume Inadvertent Local Repository Access in k8s.io/kubernetes",
+   "aliases": [
+    "CVE-2025-1767",
+    "GHSA-3wgm-2gw2-vh5m"
+   ],
+   "modified": "2026-02-04T02:44:22.558147Z",
+   "published": "2025-03-25T19:38:11Z",
+   "related": [
+    "CGA-6r94-fg49-6632"
+   ],
+   "database_specific": {
+    "review_status": "REVIEWED",
+    "url": "https://pkg.go.dev/vuln/GO-2025-3521"
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://github.com/advisories/GHSA-3wgm-2gw2-vh5m"
+    },
+    {
+     "type": "WEB",
+     "url": "http://www.openwall.com/lists/oss-security/2025/03/13/9"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/130786"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/19irihsKg7s"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        }
+       ]
+      }
+     ],
+     "ecosystem_specific": {},
+     "database_specific": {
+      "source": "https://vuln.go.dev/ID/GO-2025-3521.json"
+     }
+    }
+   ],
+   "schema_version": "1.7.3"
+  },
+  {
+   "id": "GHSA-27wf-5967-98gx",
+   "summary": " Kubernetes kubelet arbitrary command execution",
+   "details": "The Kubernetes kubelet component allows arbitrary command execution via specially crafted gitRepo volumes.This issue affects kubelet: through 1.28.11, from 1.29.0 through 1.29.6, from 1.30.0 through 1.30.2.",
+   "aliases": [
+    "CVE-2024-10220",
+    "GO-2024-3286"
+   ],
+   "modified": "2026-09-10T03:50:20.243855183Z",
+   "published": "2024-11-22T21:32:15Z",
+   "database_specific": {
+    "github_reviewed_at": "2024-11-22T22:50:21Z",
+    "nvd_published_at": "2024-11-22T17:15:06Z",
+    "cwe_ids": [
+     "CWE-22"
+    ],
+    "severity": "HIGH",
+    "github_reviewed": true
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-10220"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/issues/128885"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/commit/1ab06efe92d8e898ca1931471c9533ce94aba29b"
+    },
+    {
+     "type": "PACKAGE",
+     "url": "https://github.com/kubernetes/kubernetes"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/ptNgV5Necko"
+    },
+    {
+     "type": "WEB",
+     "url": "https://pkg.go.dev/vuln/GO-2024-3286"
+    },
+    {
+     "type": "WEB",
+     "url": "http://www.openwall.com/lists/oss-security/2024/11/20/1"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "1.28.12"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/11/GHSA-27wf-5967-98gx/GHSA-27wf-5967-98gx.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.29.0"
+        },
+        {
+         "fixed": "1.29.7"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/11/GHSA-27wf-5967-98gx/GHSA-27wf-5967-98gx.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.30.0"
+        },
+        {
+         "fixed": "1.30.3"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/11/GHSA-27wf-5967-98gx/GHSA-27wf-5967-98gx.json"
+     }
+    }
+   ],
+   "schema_version": "1.9.0",
+   "severity": [
+    {
+     "type": "CVSS_V3",
+     "score": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+    },
+    {
+     "type": "CVSS_V4",
+     "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+    }
+   ]
+  },
+  {
+   "id": "GHSA-7fxm-f474-hf8w",
+   "summary": "Kubernetes privilege escalation vulnerability",
+   "details": "A security issue was discovered in Kubernetes where a user that can create pods on Windows nodes may be able to escalate to admin privileges on those nodes. Kubernetes clusters are only affected if they include Windows nodes.",
+   "aliases": [
+    "CVE-2023-3676",
+    "GO-2023-2330"
+   ],
+   "modified": "2026-09-10T03:49:58.570245967Z",
+   "published": "2023-10-31T21:32:35Z",
+   "database_specific": {
+    "github_reviewed_at": "2023-11-01T14:36:22Z",
+    "nvd_published_at": "2023-10-31T21:15:08Z",
+    "cwe_ids": [
+     "CWE-20"
+    ],
+    "severity": "HIGH",
+    "github_reviewed": true
+   },
+   "references": [
+    {
+     "type": "ADVISORY",
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2023-3676"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/issues/119339"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/120127"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/120129"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/120130"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/120131"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/120132"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/pull/120133"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/commit/073f9ea33a93ddaecdc2e829150fb715f6387399"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/commit/39cc101c7855341c651a943b9836b50fbace8a6b"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/commit/74b617310c24ca84c2ec90c3858af745d65b5226"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/commit/890483394221c8f22e88c48f86cd4eaf4de65fd6"
+    },
+    {
+     "type": "WEB",
+     "url": "https://github.com/kubernetes/kubernetes/commit/a53faf5e17ed0b0771a605c6401ba4cbf297b59a"
+    },
+    {
+     "type": "PACKAGE",
+     "url": "https://github.com/kubernetes/kubernetes"
+    },
+    {
+     "type": "WEB",
+     "url": "https://groups.google.com/g/kubernetes-security-announce/c/d_fvHZ9a5zc"
+    },
+    {
+     "type": "WEB",
+     "url": "https://security.netapp.com/advisory/ntap-20231130-0007"
+    }
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.28.0"
+        },
+        {
+         "fixed": "1.28.1"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "1.28.0"
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/10/GHSA-7fxm-f474-hf8w/GHSA-7fxm-f474-hf8w.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.27.0"
+        },
+        {
+         "fixed": "1.27.5"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/10/GHSA-7fxm-f474-hf8w/GHSA-7fxm-f474-hf8w.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.26.0"
+        },
+        {
+         "fixed": "1.26.8"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/10/GHSA-7fxm-f474-hf8w/GHSA-7fxm-f474-hf8w.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "1.25.0"
+        },
+        {
+         "fixed": "1.25.13"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/10/GHSA-7fxm-f474-hf8w/GHSA-7fxm-f474-hf8w.json"
+     }
+    },
+    {
+     "package": {
+      "name": "k8s.io/kubernetes",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/k8s.io/kubernetes"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "1.24.17"
+        }
+       ]
+      }
+     ],
+     "database_specific": {
+      "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/10/GHSA-7fxm-f474-hf8w/GHSA-7fxm-f474-hf8w.json"
+     }
+    }
+   ],
+   "schema_version": "1.9.0",
+   "severity": [
+    {
+     "type": "CVSS_V3",
+     "score": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+    }
+   ]
+  }
+ ]
+}

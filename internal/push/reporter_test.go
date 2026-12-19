@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 )
@@ -407,5 +408,182 @@ func TestDetailsNameStuckPods(t *testing.T) {
 	}
 	if len(d.Names) != 1 || d.Names[0] != "mon/loki-0" {
 		t.Errorf("names: %v", d.Names)
+	}
+}
+
+func cveFinding(id string, sev cve.Severity) cve.Finding {
+	return cve.Finding{ID: id, Component: cve.ComponentKubernetes, Severity: sev,
+		Current: []cve.VersionCount{{Version: "1.31.2", Nodes: 3}}, Fixed: []string{"1.31.5"}}
+}
+
+func withCVE(p pulse.Pulse, st pulse.CVEState, fs ...cve.Finding) pulse.Pulse {
+	p.CVE = pulse.CVECheck{State: st, ListTime: time.Unix(1, 0), Findings: fs}
+	return p
+}
+
+// Verhalten: Mit CVE-Ergebnis steht jeder offene Fund als Hinweis im Bericht;
+// im Klartext steht keine CVE-Nummer.
+func TestReportIncludesCVEWhenOK(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, id := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-2026-1", cve.High)))
+	g := r.next(t)
+	if bytes.Contains(g.body, []byte("CVE-2026-1")) {
+		t.Fatal("body leaks the CVE id")
+	}
+	list := g.report.Notices["cve"]
+	if len(list) != 1 || list[0].Level != "high" || list[0].Withdrawn ||
+		list[0].Tag != pushproto.NoticeTag(testKeys.Detail, "cve", "CVE-2026-1") {
+		t.Fatalf("notices = %+v", g.report.Notices)
+	}
+	if _, err := pushproto.OpenNotice(testKeys.Detail, id, "cve", list[0].D); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Verhalten: Solange die Liste fehlt (Pending), sagt der Bericht nichts zu cve.
+func TestReportOmitsCVEWhenPending(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEPending))
+	g := r.next(t)
+	if bytes.Contains(g.body, []byte("notices")) {
+		t.Fatalf("body = %s", g.body)
+	}
+}
+
+// Verhalten: Ohne offene Funde steht eine leere Liste im Bericht (nichts offen).
+func TestReportCVEEmptyWhenNoneOpen(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK))
+	g := r.next(t)
+	if !bytes.Contains(g.body, []byte(`"notices":{"cve":[]}`)) {
+		t.Fatalf("body = %s", g.body)
+	}
+}
+
+// Verhalten: Hinweise werden auch bei grünem Status mitgeschickt.
+func TestReportNoticesOnGreen(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-1", cve.Low)))
+	g := r.next(t)
+	if g.report.Status != "green" || g.report.Details != "" || len(g.report.Notices["cve"]) != 1 {
+		t.Fatalf("report = %s", g.body)
+	}
+}
+
+// Verhalten: Ändert sich die Menge der Hinweise, wird neu gemeldet, auch bei
+// gleichem Ampelstatus; ohne Änderung nicht (die Blobs wechseln, die Menge nicht).
+func TestReporterResendsOnTagChange(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	a := cveFinding("CVE-1", cve.High)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a))
+	r.next(t)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a))
+	r.none(t, 100*time.Millisecond)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, cveFinding("CVE-2", cve.Low)))
+	if g := r.next(t); len(g.report.Notices["cve"]) != 2 {
+		t.Fatalf("second = %s", g.body)
+	}
+	b := cveFinding("CVE-2", cve.Medium) // Stufe geändert
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, b))
+	r.next(t)
+	b.Withdrawn = true // zurückgezogen
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, b))
+	if g := r.next(t); !g.report.Notices["cve"][1].Withdrawn {
+		t.Fatalf("withdrawn missing: %s", g.body)
+	}
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, b))
+	r.none(t, 100*time.Millisecond)
+}
+
+// Verhalten: Kommt das Ergebnis erst nach „Pending“, wird neu gemeldet, auch bei
+// gleichem Ampelstatus und leerer Liste.
+func TestReporterResendsWhenPendingBecomesOK(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEPending))
+	if g := r.next(t); bytes.Contains(g.body, []byte("notices")) {
+		t.Fatalf("pending: %s", g.body)
+	}
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK))
+	if g := r.next(t); !bytes.Contains(g.body, []byte(`"notices":{"cve":[]}`)) {
+		t.Fatalf("ok: %s", g.body)
+	}
+}
+
+// Verhalten: Lehnt der Relay einen Bericht mit Hinweisen ab (400 oder 413,
+// etwa ein älteres Relay oder zu viele Hinweise), geht derselbe Bericht sofort
+// einmal ohne Hinweise raus; Status und Details kommen an. Eine Stunde lang
+// bleiben die Hinweise weg, danach werden sie wieder versucht.
+func TestReporterDropsNoticesAfterRejection(t *testing.T) {
+	for _, code := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var reject atomic.Bool
+			reject.Store(true)
+			r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+				if reject.Load() && g.report.Notices != nil {
+					w.WriteHeader(code)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			start := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+			var offset atomic.Int64
+			rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+				c.Now = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+				c.Heartbeat = 50 * time.Millisecond
+			})
+			rep.Observe(withCVE(pl(pulse.StatusRed), pulse.CVEOK, cveFinding("CVE-1", cve.High)))
+			first, second := r.next(t), r.next(t)
+			if first.report.Notices == nil {
+				t.Fatalf("first without notices: %s", first.body)
+			}
+			if second.report.Notices != nil || second.report.Status != "red" || second.report.Details == "" ||
+				second.report.Time != first.report.Time {
+				t.Fatalf("re-send = %s", second.body)
+			}
+			// Innerhalb der Stunde: Herzschläge ohne Hinweise, kein erneuter Fehlversuch.
+			offset.Store(int64(59 * time.Minute))
+			for i := 0; i < 2; i++ {
+				if g := r.next(t); g.report.Notices != nil {
+					t.Fatalf("notices within the hour: %s", g.body)
+				}
+			}
+			// Nach der Stunde: wieder mit Hinweisen (der Relay nimmt sie jetzt an).
+			reject.Store(false)
+			offset.Store(int64(61 * time.Minute))
+			for i := 0; ; i++ {
+				g := r.next(t)
+				if g.report.Notices != nil {
+					break
+				}
+				if i == 2 {
+					t.Fatal("notices not tried again after the hour")
+				}
+			}
+		})
+	}
+}
+
+// Verhalten: Andere Fehler (etwa 503) lassen die Hinweise im Bericht; es
+// gilt der übliche Wiederholversuch.
+func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-1", cve.High)))
+	for i := 0; i < 2; i++ {
+		if g := r.next(t); g.report.Notices == nil {
+			t.Fatalf("request %d without notices", i+1)
+		}
 	}
 }

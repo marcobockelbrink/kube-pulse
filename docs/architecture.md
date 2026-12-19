@@ -99,6 +99,13 @@ Build-Version des Agenten (`agent_version`, beim Image-Build aus dem Git-Tag per
 `-ldflags` gesetzt, lokal `dev`). Die App beobachtet
 nur im Vordergrund ([app-ios.md](app-ios.md)).
 
+**CVE-Funde.** Der Agent gleicht die Kubernetes-Versionen (API-Server, Kubelets) mit der
+CVE-Liste des Relays ab und legt das Ergebnis in den Puls (`cve`, Feld 24:
+`CveState`, Zeitstempel der Liste, `Vulnerability`-Funde). Zurückgezogene Funde gibt er nicht
+an die App; Texte werden bereinigt und gekürzt, Links nur mit `https`. Der Wert ändert
+die Ampel nicht. Fehlt `cve` oder ist der Zustand unbestimmt, ist der Agent zu alt
+(`internal/server/server.go` `cveToProto`).
+
 **ListEvents** (Port 9090). Liefert den Verlauf der Farbwechsel dieser Replika, neueste
 zuerst, optional ab `since`, dazu `recording_since`. Der Verlauf liegt nur im Speicher,
 höchstens 200 Einträge und 7 Tage (`MaxEvents`, `MaxEventAge` in `internal/pulse/events.go`);
@@ -405,6 +412,12 @@ the first one. `WatchPulse` sends the latest pulse right away and then once per 
 (`internal/server/server.go`). Every pulse carries `interval_seconds` so the client can compute
 staleness (`proto/kubepulse/v1/pulse.proto`). It also names the agent's
 build version (`agent_version`, set from the Git tag via `-ldflags` at image build, `dev` locally). The app only watches in the foreground ([app-ios.md](app-ios.md#english)).
+
+**CVE findings.** The agent matches the Kubernetes versions (API server, kubelets) against the
+relay's CVE list and puts the result in the pulse (`cve`, field 24: `CveState`, list time,
+`Vulnerability` findings). Withdrawn findings are not sent to the app; texts are sanitised and
+shortened, links only with `https`. It never changes the light. If `cve` is unset or the state
+is unspecified the agent is too old (`internal/server/server.go` `cveToProto`).
 
 **ListEvents** (port 9090). Returns this replica's colour-change history, newest first,
 optionally from `since`, plus `recording_since`. The history is in memory only, at most 200

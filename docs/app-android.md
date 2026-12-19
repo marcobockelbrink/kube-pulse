@@ -58,11 +58,20 @@ English version below: [English](#english).
   Anzahlen (Pods, Nodes, Neustarts) übernimmt die App nur zwischen 0 und
   1 000 000, Listen bis 20 Einträge. Zeiten vor 1970-01-01T00:00:01Z oder nach
   dem Jahr 9999 gelten als unbekannt; die Zeile steht dann ohne „seit …“ da.
+- **Sicherheitslücken** (im Detail): die CVEs im Kubernetes-Kern, die der Agent
+  für die Versionen des Clusters gefunden hat, wie unter iOS
+  ([docs/app-ios.md](app-ios.md#was-die-app-zeigt)): CVE-Nummer, Stufe,
+  Komponente, betroffene Versionen, Fix, „Details“-Link (nur `https`), höchstens
+  50 und „+N weitere“, darüber „Stand: …“ (älter als 24 h in Gelb), sonst ein
+  Hinweis („Die CVE-Liste wird noch geladen“, „CVE-Prüfung braucht eingerichtete
+  Mitteilungen“, „Agent kennt die CVE-Prüfung noch nicht“). In der Übersicht ein
+  Schild mit Anzahl. Ändern die Ampel nie.
 - **Einstellungen** (Zahnrad): App-Sperre; Cluster mit Unterseite (Name,
   Anmeldedienst, Agent-Version, Benachrichtigungs-Schalter, Entfernen);
   Voreinstellung für neue Cluster; Demo; Über (nur lesend, Datenschutz,
   Impressum, Quellcode).
-- **Benachrichtigungen** je Cluster: Rot, Gelb, Wieder grün, Details mitsenden
+- **Benachrichtigungen** je Cluster: Rot, Gelb, Wieder grün, Nicht erreichbar,
+  Sicherheitslücken (aus / ab mittel / ab hoch / ab kritisch), Details mitsenden
   (siehe [Push](#push)).
 - **Demo** ohne Cluster: auf dem Begrüßungsbildschirm „Demo ansehen“. Drei
   erfundene Cluster, deren Zustand sich etwa alle 75 s ändert; das Band
@@ -241,11 +250,22 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   `push.secretName`). Die App holt per `GetPushConfig` Relay-Adresse, Cluster-ID
   und Schlüssel und meldet das Telefon beim Relay an
   (`platform: "android"`, FCM-Token, Schalter), unterschrieben mit `subscribe_key`.
-- Der Relay schickt reine Datennachrichten (`cid`, `st`, optional `d`). Das
+- Der Relay schickt reine Datennachrichten (`cid`, `st`, optional `d`; bei
+  Hinweisen `st = notice_new|notice_resolved` dazu `k` = Art, `n` = Anzahl als
+  Text, `lvl` = höchste Stufe, `d` nur bei genau einem Fund). Collapse-Key ist
+  `<cid>` bzw. `<cid>-<kind>` bei Hinweisen; das Telefon zeigt Hinweise ebenso
+  unter dem Tag `<cid>-<kind>`, damit sie nie eine Statusmeldung ersetzen. Das
   Telefon setzt den Clusternamen aus seiner Ablage ein und entschlüsselt die
   Details; Google und der Relay sehen weder Namen noch Klartext. Meldungen für
   entfernte Cluster oder ausgeschaltete Schalter verwirft das Telefon; lässt sich
   ein Cluster nicht zuordnen, erscheint „Ein Cluster hat seinen Status geändert“.
+- **Sicherheitslücken:** Die Auswahl (ab Werk „ab hoch“, für neue Cluster und einmal still
+  für bestehende mit einem Schalter an) geht als `notice_min` an den Relay. Mitteilung bei einer neuen CVE ab der Stufe und wenn sie behoben ist;
+  mit „Details mitsenden“ mit CVE-Nummer, Komponente und Fix-Version, sonst
+  Anzahl und höchste Stufe. Schwelle aus: Hinweise verwirft das Telefon. Kennt
+  der Relay noch keine Hinweise, ist die Auswahl gesperrt („Dein Relay kennt
+  Sicherheitslücken noch nicht“). Entfernen eines Clusters nimmt auch seine
+  Hinweis-Benachrichtigungen weg.
 - Voreinstellung für neue Cluster: Rot an, Rest aus (änderbar); sie belegt den
   Schalter beim Hinzufügen vor. Alle Schalter aus oder Cluster entfernen →
   Abmeldung beim Relay; Entfernen nimmt auch die Benachrichtigung des Clusters
@@ -316,7 +336,12 @@ capped) and an empty name is shown as "–"; counts are accepted between 0 and
 unknown and the row shows no "since …";
 settings with app lock, per-cluster page (name, identity
 provider, agent version, notification switches, remove), defaults for new clusters,
-demo and about links. Notifications per cluster: red, yellow, green again, include
+demo and about links. Vulnerabilities in the detail as on iOS (CVE number, level,
+component, affected versions, fix, `https`-only "Details" link, at most 50 plus "+N
+more", "As of …" in yellow when older than 24 h, otherwise a hint such as "The CVE
+list is still loading"), a shield with the count in the overview; they never change
+the light. Notifications per cluster: red, yellow, green again, unreachable,
+vulnerabilities (off / medium and up / high and up / critical only), include
 details. Demo without a cluster: "Try the demo" on the welcome screen, three sample
 clusters that change about every 75 s, a "Demo · made-up data" banner with "Exit";
 the demo connects to nothing. German and English, light and dark. Not yet on
@@ -420,7 +445,15 @@ retried on the next foreground or cluster-page open. The
 cluster's agent must have push enabled; the app fetches the relay address, cluster
 ID and keys with `GetPushConfig` and registers the phone with the relay
 (`platform: "android"`). The relay sends data-only messages (`cid`, `st`, optional
-`d`); the phone fills in the cluster name and decrypts the details, so neither
+`d`; for notices, `st = notice_new|notice_resolved`, also `k` = kind, `n` = count as a
+string, `lvl` = highest level, `d` only for a single finding) with collapse key `<cid>`,
+or `<cid>-<kind>` for notices; the phone shows notices under the tag `<cid>-<kind>` too,
+so they never replace a status notification. The vulnerability level ("High and up" by default, for
+new clusters and, once and quietly, for existing ones with a switch on)
+goes to the relay as `notice_min`: one notification for a new CVE at or above it and one
+when it is fixed, with CVE number, component and fix version if "Include details" is on,
+otherwise count and highest level; an older relay without notices locks the picker. The
+phone fills in the cluster name and decrypts the details, so neither
 Google nor the relay sees names or plain text. Notices for removed clusters or
 switches that are off are dropped on the phone. Default for new clusters: red on.
 Turning all switches off or removing the cluster unregisters the phone; removing

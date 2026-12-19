@@ -8,7 +8,8 @@
   ///
   /// Start: `-KPDemo green|mixed|grey|empty|add|locked` und optional
   /// `-KPDemoOpen <Clustername>` (öffnet das Detail) bzw. bei `add`
-  /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten).
+  /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten). `-KPDemoPush` zeigt bei Produktion den
+  /// Abschnitt „Benachrichtigungen“ mit der Voreinstellung (ohne Relay).
   @MainActor enum Demo {
     static func model(arguments: [String]) -> AppModel? {
       guard let i = arguments.firstIndex(of: "-KPDemo"), i + 1 < arguments.count else { return nil }
@@ -34,6 +35,7 @@
         model.setState(.live(DemoScenario.stagingYellow(now: now), receivedAt: now.addingTimeInterval(-4)), for: staging)
         model.setState(.live(DemoScenario.labGreen(), receivedAt: now.addingTimeInterval(-8)), for: lab)
       }
+      if arguments.contains("-KPDemoPush") { model.setPushStateForPreview(.ready(.defaultNew, blocked: false), for: prod) }
       if scenario == "add" {
         let ca = Data((0..<400).map { UInt8($0 & 0xFF) })
         model.setPendingForPreview(PendingCluster(config: ClusterConfig(

@@ -136,6 +136,7 @@ data class PulseSnapshot(
     val protocolLevel: Int = 0,
     /** Niedrigste App-Stufe, die der Agent bedient; 0 = Feld fehlt = Stufe 1. */
     val minAppLevel: Int = 0,
+    val cve: CveCheck = CveCheck.AGENT_TOO_OLD,
 ) {
     /**
      * Abstürzende bzw. hängende Pods für jede Anzeige: nie weniger, als gelistet sind (ein Agent, der eine

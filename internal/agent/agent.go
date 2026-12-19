@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/enroll"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
 	"github.com/kubemobadmin/kube-pulse/internal/invite"
@@ -54,12 +56,19 @@ type Agent struct {
 	revocationsWait time.Duration // bound of the startup wait for the first revocation list; 0 = default
 
 	reporter    *push.Reporter // nil while push is off
+	cve         *cveTracker    // CVE list from the relay; nil while push is off
+	cveEvery    time.Duration  // test override for the CVE list interval (0 = cveFetchEvery)
 	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
 
 	clock func() time.Time // test override for the clock of invite authentication and RenewDevice (nil = time.Now)
 
 	apiTimeout   time.Duration // per-call limit for pulse and peer lookups; 0 = max(minAPITimeout, 2/3 pulse interval)
 	peersFailing bool          // last sibling lookup failed; only touched by collect
+
+	// Cached API-server version for the CVE check; only touched by collect.
+	serverVersion        string
+	serverVersionAt      time.Time // last query (also a failed one); zero = never
+	serverVersionFailing bool
 }
 
 // clientset returns the current Kubernetes client (nil while disconnected).
@@ -265,6 +274,14 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}()
 
+	if a.cve != nil {
+		every := cveFetchEvery
+		if a.cveEvery > 0 {
+			every = a.cveEvery
+		}
+		go a.cve.Run(ctx, every)
+	}
+
 	var reported chan struct{} // closed when the reporter has signed off
 	if reporter != nil {
 		a.reporter = reporter
@@ -429,6 +446,11 @@ func (a *Agent) setupPush() (*server.PushInfo, *push.Reporter, error) {
 		Client:    a.relayClient,
 		Log:       a.logger,
 	})
+	listURL, err := url.JoinPath(a.cfg.RelayURL, cveListPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("relay-url: %w", err)
+	}
+	a.cve = newCVETracker(listURL, a.relayClient, a.clock, a.logger)
 	return &server.PushInfo{RelayURL: a.cfg.RelayURL, ClusterID: id, Keys: keys}, rep, nil
 }
 
@@ -511,6 +533,16 @@ func (a *Agent) collect(ctx context.Context) {
 		return
 	}
 	a.logUsage(p.UsageError)
+	p.CVE = pulse.CVECheck{State: pulse.CVENoPush}
+	if a.cve != nil {
+		if v := a.apiServerVersion(ctx); v != "" {
+			p.CVE = a.cve.Check(cve.Versions{APIServer: v, Kubelets: p.KubeletVersions})
+		} else {
+			// Without the API-server version its findings would drop out and
+			// count as fixed: no statement this round.
+			p.CVE = pulse.CVECheck{State: pulse.CVEPending}
+		}
+	}
 	a.store.Set(p)
 	if a.reporter != nil {
 		a.reporter.Observe(p)

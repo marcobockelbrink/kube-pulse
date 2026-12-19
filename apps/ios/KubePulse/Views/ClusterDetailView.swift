@@ -4,13 +4,14 @@ import SwiftUI
 /// Detail eines Clusters: Farbe, Zahlen, Auslastung als Tachos (`LoadGauges`),
 /// nicht bereite Nodes und Node-Hinweise, Pods mit Problemen (crashend,
 /// hängend) nach Namespace, Auslastung je Node (`NodeLoad`), Verlauf (letzte
-/// Einträge), letzter Puls, angemeldet als, Gerät gültig bis.
+/// Einträge), Sicherheitslücken, letzter Puls, angemeldet als, Gerät gültig bis.
 struct ClusterDetailView: View {
   @EnvironmentObject private var model: AppModel
   @EnvironmentObject private var session: AppSession
   @Environment(\.dismiss) private var dismiss
   @Environment(\.isDemo) private var isDemo
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.openURL) private var openURL
   let id: UUID
   @State private var confirmRemove = false
   /// Aufgeklappte Pod-Zeilen (`namespace/name/art`).
@@ -59,7 +60,7 @@ struct ClusterDetailView: View {
 
   private func content(record: ClusterRecord, now: Date) -> some View {
     let s = model.summary(of: id, now: now)
-    return ScrollView {
+    return ScrollViewReader { proxy in ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         header(record: record, summary: s)
         // In der Demo gibt es nichts zu erneuern oder zu entfernen.
@@ -91,6 +92,7 @@ struct ClusterDetailView: View {
           if !nodeResources.isEmpty {
             NodeLoad(nodes: nodeResources, note: s.nodesListedNote(), isStale: s.isStale)
           }
+          if let cve = s.cve { vulnerabilities(cve, now: now).id("cve") }
         }
         ClusterHistorySection(id: id)
         info(record: record, summary: s, now: now)
@@ -109,6 +111,13 @@ struct ClusterDetailView: View {
       }
       .padding(.horizontal, 20)
       .padding(.bottom, 28)
+    }
+    #if DEBUG
+      // Bildschirmfotos: `-KPDemoScrollCVE` springt zum Abschnitt „Sicherheitslücken“.
+      .onAppear {
+        if ProcessInfo.processInfo.arguments.contains("-KPDemoScrollCVE") { proxy.scrollTo("cve", anchor: .top) }
+      }
+    #endif
     }
   }
 
@@ -363,6 +372,107 @@ struct ClusterDetailView: View {
       .accessibilityValue(Text(open ? "detail.podExpanded" : "detail.podCollapsed"))
       .accessibilityHint(Text("detail.podHint"))
     }
+  }
+
+  // MARK: Sicherheitslücken
+
+  /// Offene CVEs im Kubernetes-Kern (vom Agenten abgeglichen); ändern die Farbe nie.
+  @ViewBuilder
+  private func vulnerabilities(_ cve: CVEList, now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline) {
+        SectionTitle("cve.title")
+        Spacer(minLength: 8)
+        if cve.state == .ok, let at = cve.listTime {
+          let stale = cve.isStale(now: now)
+          // Veraltet (älter als 24 h): Stand in Gelb, damit niemand einer alten Lage traut.
+          Label {
+            Text(verbatim: L10n.format("cve.asOf %@", L10n.age(since: at, now: now)))
+          } icon: {
+            if stale { Image(systemName: "exclamationmark.triangle.fill") }
+          }
+          .labelStyle(.titleAndIcon)
+          .font(.caption.weight(stale ? .semibold : .regular))
+          .foregroundStyle(stale ? Theme.warningText : Theme.secondary)
+          .accessibilityLabel(Text(verbatim: L10n.format("cve.asOf %@", L10n.age(since: at, now: now))
+            + (stale ? ", " + L10n.string("cve.staleHint") : "")))
+        }
+      }
+      switch cve.state {
+      case .agentTooOld: cveNote("cve.agentTooOld")
+      case .noPush: cveNote("cve.noPush")
+      case .pending: cveNote("cve.pending")
+      case .ok:
+        if cve.total == 0 {
+          okRow("cve.none")
+        } else {
+          VStack(spacing: 0) {
+            ForEach(Array(cve.vulnerabilities.enumerated()), id: \.offset) { i, v in
+              vulnerabilityRow(v)
+              if i < cve.vulnerabilities.count - 1 || cve.hidden > 0 {
+                Divider().overlay(Theme.separator)
+              }
+            }
+            if cve.hidden > 0 {
+              moreRow(L10n.format("cve.more %lld", cve.hidden))
+            }
+          }
+          .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+      }
+    }
+  }
+
+  private func cveNote(_ key: LocalizedStringKey) -> some View {
+    Card {
+      Label { Text(key) } icon: { Image(systemName: "info.circle") }
+        .font(.subheadline)
+        .foregroundStyle(Theme.secondary)
+    }
+  }
+
+  /// CVE-Nummer, Schweregrad, Komponente; darunter Versionen und Fix, Link nur bei `https`.
+  private func vulnerabilityRow(_ v: Vulnerability) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Text(verbatim: v.id)
+          .font(.system(.subheadline, design: .monospaced).weight(.medium))
+          .foregroundStyle(Theme.text)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Text(verbatim: CVEText.level(v.level))
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(v.level.color)
+        Spacer(minLength: 8)
+        Text(verbatim: v.component)
+          .font(.caption)
+          .foregroundStyle(Theme.secondary)
+          .lineLimit(1)
+      }
+      Text(verbatim: CVEText.versions(v))
+        .font(.footnote)
+        .foregroundStyle(Theme.secondary)
+      if v.managed {
+        Label { Text("cve.managed") } icon: { Image(systemName: "info.circle") }
+          .font(.caption)
+          .foregroundStyle(Theme.secondary)
+      }
+      if let url = v.url {
+        // Nur geprüfte https-Links (`Vulnerability.safeURL`), geöffnet im Browser.
+        Button {
+          openURL(url)
+        } label: {
+          Label("cve.details", systemImage: "arrow.up.right.square")
+            .font(.footnote.weight(.semibold))
+        }
+        .buttonStyle(.borderless)
+        .tint(Theme.accent)
+        .accessibilityHint(Text(verbatim: url.host() ?? ""))
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func okRow(_ key: LocalizedStringKey) -> some View {

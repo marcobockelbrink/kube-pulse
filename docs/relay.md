@@ -24,6 +24,7 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit des Clusters setzen (JSON, unterschrieben mit `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit entfernen (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
 | `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung und Abmeldung lesen (unterschrieben mit `subscribe_key`) |
+| `GET /v1/cve/kubernetes` | Öffentliche CVE-Liste zum Kubernetes-Kern für die Agents (JSON, mit `ETag`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
 Alles andere antwortet `404 not_found`. Die maschinenlesbare Beschreibung steht in
@@ -43,8 +44,52 @@ UTC; Statusmeldungen: bis die älteste Meldung aus dem Stundenfenster fällt).
 
 **Ohne Relay:** Push ist im Chart aus (`push.enabled: false`). Dann baut der Agent keine
 Verbindung nach außen auf, und die Netzwerk-Policy gibt keinen Ausgang frei – Cluster ohne
-Internet (air-gapped) laufen ohne Einschränkung. Nur Push und das Feedback aus der App
-brauchen den Relay.
+Internet (air-gapped) laufen ohne Einschränkung. Nur Push, der CVE-Abgleich (die Liste kommt
+vom Relay) und das Feedback aus der App brauchen den Relay.
+
+### CVE-Liste
+
+Der Relay lädt alle 6 Stunden (`--cve-every`) die bekannten Sicherheitslücken im
+Kubernetes-Kern und liefert sie unter `GET /v1/cve/kubernetes` als eine Liste aus. Die Agents
+holen sie und gleichen sie mit den Versionen ihres Clusters ab; der Relay erfährt dabei nichts
+über die Cluster.
+
+- **Quellen:** [OSV](https://osv.dev) (Paket `k8s.io/kubernetes`, `--cve-osv-url`) und der
+  [offizielle Kubernetes-CVE-Feed](https://kubernetes.io/docs/reference/issues-security/official-cve-feed/)
+  (`--cve-feed-url`). Zusammengeführt wird über die CVE-Nummer; hat OSV die CVE, gilt OSV,
+  der Feed ergänzt nur fehlende (OSV hinkt neuen CVEs oft hinterher).
+- **Nur der Kern:** kube-apiserver, kubelet und kube-proxy. Die Komponente kommt, in dieser
+  Reihenfolge, aus den Versionszeilen des Feeds, aus den Go-Importpfaden in OSV
+  (`pkg/kubelet`, `pkg/volume` → kubelet; `pkg/proxy` → kube-proxy; `pkg/registry`,
+  `plugin/pkg/admission` u. a. → kube-apiserver; `pkg/controller` → kein Kern) oder aus
+  Stichworten im Text (etwa „admission“, „NodeRestriction“ → kube-apiserver; „volume“,
+  „gitRepo“, „Windows nodes“ → kubelet). Betrifft eine CVE mehrere davon, steht
+  `kubernetes` als Komponente. Alles andere (Add-ons, Client-Bibliotheken, ingress-nginx)
+  fällt weg; jede verworfene CVE steht als Info-Zeile im Log.
+- **Schweregrad** aus dem CVSS-3-Vektor, sonst aus der GHSA-Stufe, sonst „medium“.
+  **Versionen** aus den OSV-Bereichen bzw. den Zeilen „Affected Versions“/„Fixed Versions“
+  im Feed; ist dort nichts lesbar, steht die CVE ohne Bereiche in der Liste und trifft nie.
+  Zurückgezogene Meldungen behalten `"withdrawn": true`.
+- **Letzte gute Liste:** Schlägt eine der beiden Quellen fehl oder kommt nichts zurück,
+  bleibt die bisherige Liste unverändert stehen (Error-Zeile im Log). Die Liste liegt auch in
+  der Datenbank und steht nach einem Neustart sofort wieder bereit; ist sie jünger als
+  `--cve-every`, wartet der nächste Abruf entsprechend.
+- **Antwort:** `200` mit `ETag` und `Cache-Control: public, max-age=3600`; passt
+  `If-None-Match`, `304` ohne Inhalt. Vor dem ersten erfolgreichen Abruf `503
+  cve_list_unavailable`. Höchstens 500 Abrufe je Adresse und Tag (`429 rate_limited`).
+  Jede Quelle darf je Abruf höchstens 16 MiB liefern (bei OSV über alle Seiten zusammen);
+  Weiterleitungen folgt der Relay nur über https zum selben Host.
+- **Ausgehende Verbindungen:** Mit eingeschalteter Liste ruft der Relay alle `--cve-every`
+  (Vorgabe 6 h, beim Start sofort, wenn keine jüngere Liste gespeichert ist) per HTTPS
+  `POST https://api.osv.dev/v1/query` (ggf. mehrere Seiten) und
+  `GET https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` auf.
+  Wer den Ausgang des Relays beschränkt, gibt `api.osv.dev` und `kubernetes.io` auf Port 443
+  frei (bzw. die Hosts aus `--cve-osv-url`/`--cve-feed-url`); sonst bleibt die Route bei
+  `503 cve_list_unavailable` bzw. bei der letzten guten Liste. Beide Adressen müssen `https`
+  sein; `http` nimmt der Relay nur für die eigene Maschine (`localhost`, `127.0.0.1`, `::1`).
+- **Abschalten:** `--cve-every 0`; die Route antwortet dann `404 not_found`, und der Relay
+  baut keine Verbindung zu OSV oder kubernetes.io auf. Die Agents finden dann keine Liste;
+  die App zeigt dauerhaft „Die CVE-Liste wird noch geladen“, Mitteilungen gibt es keine.
 
 ### Push
 
@@ -73,14 +118,23 @@ Clusternamen und kann die Details nicht lesen.
   Clustern werden `keys` ignoriert – gespeicherte Schlüssel werden nie ersetzt.
 - **Anmeldung:** `platform` = `ios`, `token` Hex (64–200 Zeichen), `environment` nur
   `production` (TestFlight und App Store; sonst `400 unsupported_environment`), Schalter
-  `red`, `yellow`, `green`, `details`. Nach einer Anmeldung bei einem schon roten Cluster geht
+  `red`, `yellow`, `green`, `details`, optional `notice_min` (je Hinweisart die niedrigste
+  Stufe, z. B. `{"cve":"high"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
   der Push sofort raus, ohne auf die nächste Meldung zu warten – sofern der Relay seit seinem
   Start schon eine Meldung dieses Clusters bekommen hat (der Replika-Stand liegt nur im
   Speicher). Sonst kommt der Push mit dem nächsten Herzschlag des Agents (spätestens 15 min).
 - **„Wieder grün“** geht nur an Geräte, denen vorher Rot oder Gelb tatsächlich gepusht wurde;
   ein still vermerkter Stand (Schalter aus) zählt nicht.
 - **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, Base64, ≤ 2048 Zeichen).
+  `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve` eine Liste
+  mit `tag` (32 Hex), `level`, `d` (Base64, ≤ 256 Zeichen), `withdrawn`; höchstens 64 je Art,
+  Tags je Art eindeutig, bei `bye` nicht erlaubt; fehlt eine Art, bleibt sie unverändert, eine
+  leere Liste heißt „keine offen“). Arten, die der Relay nicht kennt (neuerer Agent), werden
+  ungeprüft verworfen, der Bericht gilt trotzdem; bekannte Arten werden streng geprüft. Größe des
+  Bodys: 4 KiB Grundbudget plus je bekannter Hinweisart und einmal als Zuschlag für unbekannte
+  Arten 64 × (256 + 128) Byte (bei einer Art ca. 52 KiB); größere Berichte werden mit
+  `413 too_large` abgelehnt. Lehnt der Relay einen Bericht mit Hinweisen mit 400 oder 413 ab,
+  schickt der Agent ihn sofort einmal ohne `notices` und lässt die Hinweise eine Stunde weg.
 - **Abmeldung:** Beim Beenden (SIGTERM) schickt der Agent ab v0.8.0 einmal eine Meldung mit
   `status: bye`, ohne `details` und `keys` (ein Versuch, höchstens 5 s). Sie zählt nicht als
   Meldung. Der Cluster gilt erst als abgemeldet, wenn sich die letzte dem Relay bekannte
@@ -93,6 +147,17 @@ Clusternamen und kann die Details nicht lesen.
   `unreachable`. Meldet er danach grün, folgt `reachable`; meldet er rot oder gelb, nur die
   übliche Mitteilung. Der Schalter ist optional und ohne Angabe aus, ältere Apps bekommen diese
   Mitteilungen also nie. Die Prüfung arbeitet aus der Datenbank und übersteht einen Neustart.
+- **Hinweise (Art `cve`):** Der Relay vereinigt die Funde aller Replikas, die die Art im
+  Replika-Fenster (20 min) gemeldet haben, und speichert je Fund nur Tag, Stufe und den
+  verschlüsselten Kurztext. Ein Gerät mit `notice_min` bekommt `notice_new`, sobald ein Fund
+  seine Schwelle erreicht; steigt die Stufe eines schon gemeldeten Funds, wird das still
+  vermerkt. Verschwindet ein gemeldeter Fund, weil er behoben ist, kommt `notice_resolved`;
+  eine zurückgezogene CVE (`withdrawn`) wird still entfernt, ohne Mitteilung. Bis zu 3 neue Funde gehen einzeln raus (mit Kurztext, falls `details`
+  an ist), mehr auf einmal als Sammelmitteilung ohne Text (`n` = Anzahl, `lvl` = höchste
+  Stufe). Je Gerät höchstens eine Hinweis-Mitteilung alle 5 Minuten, unabhängig von den
+  Statusmitteilungen; Schlafzeit, Massenschutz und Selbstprüfung gelten für Hinweise nicht.
+  In den ersten 20 Minuten nach einem Start des Relays kommen Hinweise nur hinzu und werden
+  nie als behoben gemeldet, weil sich noch nicht alle Replikas gemeldet haben.
 - **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
   Sonntag, `time` `HH:MM`; Beginn eingeschlossen, Ende nicht; über Mitternacht und über das
   Wochenende erlaubt). Sie gehört zum Cluster und gilt für alle Geräte; jedes Gerät mit dem
@@ -245,6 +310,9 @@ cosign verify ghcr.io/marcobockelbrink/kube-pulse-relay:<version> \
 | – | `RELAY_APNS_TOPIC` | Bundle-ID der App, `io.github.marcobockelbrink.kubepulse` |
 | – | `RELAY_FCM_CREDENTIALS_FILE` | Pfad zum JSON-Schlüssel des Google-Dienstkontos (Android-Push) im Container |
 | `--public-url` | `RELAY_PUBLIC_URL` | leer (keine Selbstprüfung); sonst die öffentliche Adresse, `https://<relay-host>` ohne Pfad |
+| `--cve-every` | `RELAY_CVE_EVERY` | `6h`; Abstand der CVE-Abrufe, `0` schaltet die CVE-Liste ab |
+| `--cve-osv-url` | `RELAY_CVE_OSV_URL` | `https://api.osv.dev` |
+| `--cve-feed-url` | `RELAY_CVE_FEED_URL` | `https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` |
 
 **Push einschalten:** Für iPhones alle vier `RELAY_APNS_*` setzen, für Android
 `RELAY_FCM_CREDENTIALS_FILE`; jedes für sich oder beides. Fehlt beides, läuft der Relay ohne Push
@@ -254,8 +322,10 @@ nicht und nennt die fehlenden Variablen. Der Relay spricht nur mit der Productio
 von APNs (`api.push.apple.com`); Builds aus Xcode (Sandbox-Token) werden nicht unterstützt.
 Fehlt nur eine Plattform, lehnt der Relay deren Anmeldungen mit `503 push_unavailable` ab.
 
-**FCM:** Der Relay schickt reine Datennachrichten (`cid`, `st`, ggf. das verschlüsselte `d`);
-den sichtbaren Text baut das Telefon. Google sieht damit dasselbe wie Apple. Das Dienstkonto
+**FCM:** Der Relay schickt reine Datennachrichten (`cid`, `st`, ggf. das verschlüsselte `d`;
+bei Hinweisen zusätzlich `k` = Art, `n` = Anzahl als Text, `lvl` = höchste Stufe) mit dem
+Collapse-Key `<cluster_id>` bzw. `<cluster_id>-<kind>` bei Hinweisen, damit ein Hinweis nie
+eine Statusmitteilung ersetzt; den sichtbaren Text baut das Telefon. Google sieht damit dasselbe wie Apple. Das Dienstkonto
 bekommt im Firebase-Projekt **nur** die Rolle „Firebase Cloud Messaging API Admin“ – nicht den
 Admin-SDK-Schlüssel aus den Firebase-Einstellungen, der das ganze Projekt ändern darf. Die
 JSON-Datei wird wie der `.p8`-Schlüssel behandelt (siehe unten); bei Verlust den Schlüssel in
@@ -356,6 +426,7 @@ app@bockelbrink.net" and keeps the input.
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Set the cluster's sleep schedule (JSON, signed with `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Remove the sleep schedule (signed with `subscribe_key`; `200` even if already gone) |
 | `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report and sign-off (signed with `subscribe_key`) |
+| `GET /v1/cve/kubernetes` | Public CVE list for the Kubernetes core, fetched by agents (JSON, with `ETag`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
 Everything else returns `404 not_found`. The machine-readable description is
@@ -375,7 +446,50 @@ reports: until the oldest report leaves the one-hour window).
 
 **Without the relay:** push is off in the chart (`push.enabled: false`). The agent then opens
 no outbound connection and the network policy allows no egress – air-gapped clusters work
-without restriction. Only push and in-app feedback need the relay.
+without restriction. Only push, the CVE check (the list comes from the relay) and in-app
+feedback need the relay.
+
+### CVE list
+
+Every 6 hours (`--cve-every`) the relay loads the known vulnerabilities in the Kubernetes core
+and serves them as one list at `GET /v1/cve/kubernetes`. Agents fetch it and match it against
+their cluster's versions; the relay learns nothing about the clusters.
+
+- **Sources:** [OSV](https://osv.dev) (package `k8s.io/kubernetes`, `--cve-osv-url`) and the
+  [official Kubernetes CVE feed](https://kubernetes.io/docs/reference/issues-security/official-cve-feed/)
+  (`--cve-feed-url`), merged by CVE number. If OSV has the CVE, OSV wins; the feed only adds
+  missing ones (OSV often lags behind new CVEs).
+- **Core only:** kube-apiserver, kubelet and kube-proxy. The component comes, in this order,
+  from the feed's version lines, from the Go import paths in OSV (`pkg/kubelet`, `pkg/volume`
+  → kubelet; `pkg/proxy` → kube-proxy; `pkg/registry`, `plugin/pkg/admission` etc. →
+  kube-apiserver; `pkg/controller` → not core) or from keywords in the text (such as
+  "admission", "NodeRestriction" → kube-apiserver; "volume", "gitRepo", "Windows nodes" →
+  kubelet). A CVE affecting several of them gets the component `kubernetes`. Everything else
+  (add-ons, client libraries, ingress-nginx) is dropped; each dropped CVE is logged at info
+  level.
+- **Severity** from the CVSS 3 vector, else the GHSA rating, else "medium". **Versions** from
+  the OSV ranges or the feed's "Affected Versions"/"Fixed Versions" lines; if nothing is
+  readable the CVE is listed without ranges and never matches. Withdrawn advisories keep
+  `"withdrawn": true`.
+- **Last good list:** if either source fails or returns nothing, the previous list stays as it
+  is (error line in the log). The list is also stored in the database and is available again
+  right after a restart; if it is younger than `--cve-every`, the next fetch waits accordingly.
+- **Response:** `200` with `ETag` and `Cache-Control: public, max-age=3600`; a matching
+  `If-None-Match` gets `304` without a body. Before the first successful fetch
+  `503 cve_list_unavailable`. At most 500 requests per address and day (`429 rate_limited`).
+  Each source may return at most 16 MiB per fetch (for OSV across all pages); the relay only
+  follows redirects over https to the same host.
+- **Outbound connections:** with the list on, the relay calls, every `--cve-every` (default
+  6 h; at start right away unless a younger list is stored), over HTTPS
+  `POST https://api.osv.dev/v1/query` (possibly several pages) and
+  `GET https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json`.
+  If you restrict the relay's egress, allow `api.osv.dev` and `kubernetes.io` on port 443 (or
+  the hosts from `--cve-osv-url`/`--cve-feed-url`); otherwise the route stays at
+  `503 cve_list_unavailable` or at the last good list. Both addresses must use `https`; the
+  relay accepts `http` only for the local machine (`localhost`, `127.0.0.1`, `::1`).
+- **Turning it off:** `--cve-every 0`; the route then answers `404 not_found` and the relay
+  makes no connection to OSV or kubernetes.io. Agents then find no list; the app keeps showing
+  "The CVE list is still loading" and there are no notifications.
 
 ### Push
 
@@ -406,14 +520,23 @@ cannot read the details.
   stored keys are never replaced.
 - **Subscription:** `platform` = `ios`, `token` hex (64–200 characters), `environment` only
   `production` (TestFlight and App Store; otherwise `400 unsupported_environment`), switches
-  `red`, `yellow`, `green`, `details`. Subscribing to a cluster that is already red sends the
+  `red`, `yellow`, `green`, `details`, optional `notice_min` (per notice kind the lowest level,
+  e.g. `{"cve":"high"}`; absent means no notices). Subscribing to a cluster that is already red sends the
   push right away instead of waiting for the next report – provided the relay has received a
   report from that cluster since it started (replica state is kept in memory only). Otherwise
   the push comes with the agent's next heartbeat (at most 15 min).
 - **"Green again"** only goes to devices that were actually pushed red or yellow before; a
   silently recorded state (switch off) does not count.
 - **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, base64, ≤ 2048 characters).
+  `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve` a list
+  of `tag` (32 hex), `level`, `d` (base64, ≤ 256 characters), `withdrawn`; at most 64 per kind,
+  tags unique per kind, not allowed with `bye`; an absent kind stays unchanged, an empty list
+  means none open). Kinds the relay does not know (newer agent) are dropped unchecked and the
+  report still counts; known kinds are validated strictly. Body size: 4 KiB base budget plus,
+  per known notice kind and once more as an allowance for unknown kinds, 64 × (256 + 128) bytes
+  (about 52 KiB with one kind); larger reports are rejected with `413 too_large`. If the relay
+  rejects a report carrying notices with 400 or 413, the agent re-sends it once right away
+  without `notices` and leaves notices out for one hour.
 - **Sign-off:** on shutdown (SIGTERM) the agent, from v0.8.0, sends one report with
   `status: bye`, without `details` and `keys` (one attempt, at most 5 s). It does not count as
   a report. The cluster only counts as signed off once the last replica known to the relay has
@@ -425,6 +548,17 @@ cannot read the details.
   it then reports green, `reachable` follows; if it reports red or yellow, only the usual
   notification. The switch is optional and off when absent, so older apps never get these
   notifications. The check works from the database and survives a restart.
+- **Notices (kind `cve`):** the relay takes the union of the findings of all replicas that
+  reported the kind within the replica window (20 min) and stores only tag, level and the
+  encrypted short text per finding. A device with `notice_min` gets `notice_new` as soon as a
+  finding reaches its threshold; a higher level for a finding already notified is recorded
+  silently. When a notified finding disappears because it is fixed, `notice_resolved`
+  follows; a withdrawn CVE (`withdrawn`) is removed silently, without a notification. Up to 3 new findings are sent one by one (with the short text if `details` is on),
+  more at once as one summary without text (`n` = count, `lvl` = highest level). At most one
+  notice notification per device every 5 minutes, independent of status notifications; sleep
+  schedule, mass-silence protection and self-check do not apply to notices. During the first
+  20 minutes after a relay start notices are only added, never reported as resolved, because
+  not all replicas have reported yet.
 - **Sleep schedule:** time zone (IANA name) and 1 to 14 weekly windows (`day` 1 = Monday to
   7 = Sunday, `time` `HH:MM`; start inclusive, end exclusive; may cross midnight and the
   weekend). It belongs to the cluster and applies to all devices; any device holding the
@@ -568,6 +702,9 @@ signed with cosign like the agent image).
 | – | `RELAY_APNS_TOPIC` | the app's bundle ID, `io.github.marcobockelbrink.kubepulse` |
 | – | `RELAY_FCM_CREDENTIALS_FILE` | path of the Google service-account JSON key (Android push) inside the container |
 | `--public-url` | `RELAY_PUBLIC_URL` | empty (no self-check); otherwise the public address, `https://<relay-host>` without a path |
+| `--cve-every` | `RELAY_CVE_EVERY` | `6h`; interval of CVE fetches, `0` turns the CVE list off |
+| `--cve-osv-url` | `RELAY_CVE_OSV_URL` | `https://api.osv.dev` |
+| `--cve-feed-url` | `RELAY_CVE_FEED_URL` | `https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` |
 
 **Enabling push:** for iPhones set all four `RELAY_APNS_*`, for Android set
 `RELAY_FCM_CREDENTIALS_FILE`; either or both. With neither the relay runs without push (one
@@ -577,8 +714,10 @@ and names the missing variables. The relay only talks to the APNs production env
 (`api.push.apple.com`); builds run from Xcode (sandbox tokens) are not supported. With only
 one platform configured, subscriptions for the other get `503 push_unavailable`.
 
-**FCM:** the relay sends data-only messages (`cid`, `st`, the encrypted `d` if requested); the
-phone builds the visible text, so Google sees the same as Apple. Give the service account
+**FCM:** the relay sends data-only messages (`cid`, `st`, the encrypted `d` if requested; for
+notices also `k` = kind, `n` = count as a string, `lvl` = highest level) with collapse key
+`<cluster_id>`, or `<cluster_id>-<kind>` for notices so a notice never replaces a status
+message; the phone builds the visible text, so Google sees the same as Apple. Give the service account
 **only** the role "Firebase Cloud Messaging API Admin" in the Firebase project – not the Admin
 SDK key from the Firebase settings, which may change the whole project. Treat the JSON file like
 the `.p8` key (see below); if it leaks, delete the key in the Google Cloud Console and create a

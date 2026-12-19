@@ -35,6 +35,8 @@ tags:
     description: In-app feedback from the iOS app.
   - name: push
     description: Signed routes for agents (status, sign-off) and apps (subscriptions, sleep schedule, cluster state).
+  - name: cve
+    description: Public list of CVEs in the Kubernetes core, fetched by agents.
   - name: health
     description: Liveness for the container runtime.
 paths:
@@ -52,6 +54,56 @@ paths:
               schema:
                 type: string
                 const: "ok\n"
+  /v1/cve/kubernetes:
+    get:
+      tags: [cve]
+      operationId: getKubernetesCVEs
+      summary: CVE list for the Kubernetes core
+      security: []
+      description: |
+        Unauthenticated; limited to 500 per address (/56 for IPv6) per UTC
+        day. The relay merges OSV (k8s.io/kubernetes) and the official
+        Kubernetes CVE feed every 6 hours (`--cve-every`), keeps only
+        kube-apiserver, kubelet and kube-proxy, and serves the last good list.
+        Send the `ETag` back in `If-None-Match` to get `304`. With
+        `--cve-every 0` the route is off and answers `404 not_found`.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The current list.
+          headers:
+            ETag:
+              description: Quoted hex of the first 16 bytes of SHA-256 of the body.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=3600
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CVEList"
+        "304":
+          description: The list matches `If-None-Match`.
+        "405":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: "`cve_list_unavailable`: no list fetched yet."
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /v1/feedback:
     post:
       tags: [feedback]
@@ -414,6 +466,17 @@ components:
             Notify when the cluster stops reporting (`unreachable`), does not
             wake up after its sleep schedule (`not_awake`) and when it is back
             (`reachable`). Optional; absent means false.
+        notice_min:
+          type: object
+          description: >-
+            Per notice kind the lowest level the device is notified about
+            (kind `cve`: low, medium, high, critical). Absent kind or absent
+            field (older apps) means no notices of that kind. Unknown kind or
+            level is rejected with 400.
+          propertyNames: {enum: [cve]}
+          additionalProperties:
+            type: string
+            enum: [low, medium, high, critical]
       allOf:
         - if:
             properties: {platform: {const: ios}}
@@ -443,6 +506,44 @@ components:
           contentEncoding: base64
           maxLength: 2048
           description: AES-256-GCM sealed details (nonce‖ciphertext); the relay cannot read them.
+        notices:
+          type: object
+          description: >-
+            Open notices per kind (`cve`). A kind that is absent stays
+            unchanged; an empty list means none open. At most 64 per kind, tags
+            unique within a kind. Kinds the relay does not know are ignored
+            unchecked (the report is still accepted); known kinds are validated
+            strictly (400 invalid_field). Forbidden with status `bye`. The
+            request body limit is 4 KiB plus, per known notice kind and once
+            more as an allowance for unknown kinds, 64 × (256 + 128) bytes
+            (413 too_large above).
+          properties:
+            cve:
+              type: array
+              maxItems: 64
+              items:
+                type: object
+                additionalProperties: false
+                required: [tag, d]
+                properties:
+                  tag:
+                    type: string
+                    pattern: "^[0-9a-f]{32}$"
+                    description: HMAC tag of the notice key; the relay cannot read the key.
+                  level:
+                    type: string
+                    enum: [low, medium, high, critical]
+                    description: Required unless `withdrawn` is true.
+                  d:
+                    type: string
+                    contentEncoding: base64
+                    maxLength: 256
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                  withdrawn:
+                    type: boolean
+                    default: false
+          additionalProperties:
+            description: Unknown kind (newer agent), ignored by this relay.
         keys:
           type: object
           additionalProperties: false
@@ -505,6 +606,60 @@ components:
           type: string
           format: date-time
           description: Present while the cluster is signed off.
+    CVEList:
+      type: object
+      required: [generated, entries]
+      properties:
+        generated:
+          type: string
+          format: date-time
+          description: When the relay built this list.
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/CVEEntry"
+    CVEEntry:
+      type: object
+      required: [id, component, severity, ranges, published]
+      properties:
+        id:
+          type: string
+          example: CVE-2025-0426
+        component:
+          type: string
+          enum: [kube-apiserver, kubelet, kube-proxy, kubernetes]
+          description: kubernetes = several core components, check all.
+        severity:
+          type: string
+          enum: [low, medium, high, critical]
+        ranges:
+          type: array
+          description: Affected versions; empty = not readable, never matches.
+          items:
+            $ref: "#/components/schemas/CVERange"
+        url:
+          type: string
+          format: uri
+        published:
+          type: string
+          format: date-time
+        withdrawn:
+          type: boolean
+          description: Present and true when the advisory was withdrawn.
+    CVERange:
+      type: object
+      required: [introduced]
+      description: >-
+        A version is affected if it is >= introduced ("0" = from the start)
+        and < fixed, or <= last_affected; without both the range is open.
+        Versions without "v".
+      properties:
+        introduced:
+          type: string
+        fixed:
+          type: string
+        last_affected:
+          type: string
     OK:
       type: object
       required: [ok]
@@ -546,6 +701,7 @@ components:
             - rate_limited
             - busy
             - push_unavailable
+            - cve_list_unavailable
             - internal
   headers:
     RetryAfter:

@@ -1,12 +1,15 @@
 // Package cli ist die Befehlszeile des Relays:
 //
 //	relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs] [--public-url URL]
+//	            [--cve-every 6h] [--cve-osv-url URL] [--cve-feed-url URL]
 //	relay feedback list [--data DIR]
 //	relay feedback show <nr> [--data DIR] [--out DIR]
 //	relay feedback delete <nr> [--data DIR]
 //
 // Umgebung: RELAY_LISTEN, RELAY_DATA, RELAY_TRUSTED_PROXIES, RELAY_PUBLIC_URL
-// (öffentliche Adresse für die Selbstprüfung, siehe selfcheck); für Push
+// (öffentliche Adresse für die Selbstprüfung, siehe selfcheck),
+// RELAY_CVE_EVERY (Abstand der CVE-Abrufe, 0 = aus), RELAY_CVE_OSV_URL und
+// RELAY_CVE_FEED_URL (Quellen der CVE-Liste); für Push
 // RELAY_APNS_KEY_FILE, RELAY_APNS_KEY_ID, RELAY_APNS_TEAM_ID,
 // RELAY_APNS_TOPIC (alle vier oder keine) und RELAY_FCM_CREDENTIALS_FILE
 // (Dienstkonto-JSON für Android). Ohne beides antworten die Push-Endpunkte
@@ -32,6 +35,7 @@ import (
 
 	"github.com/kubemobadmin/kube-pulse/internal/relay/apns"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/clientip"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/cvefeed"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/fcm"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/server"
@@ -42,6 +46,7 @@ const prefix = "kube-pulse-relay: "
 
 const usage = `usage:
   relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs] [--public-url URL]
+              [--cve-every 6h] [--cve-osv-url URL] [--cve-feed-url URL]
   relay feedback list [--data DIR]
   relay feedback show <nr> [--data DIR] [--out DIR]
   relay feedback delete <nr> [--data DIR]
@@ -94,8 +99,15 @@ func serve(args []string, stderr io.Writer) int {
 	data := fs.String("data", env("RELAY_DATA", "/data"), "data directory (must exist, writable)")
 	proxies := fs.String("trusted-proxies", env("RELAY_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted")
 	publicURL := fs.String("public-url", env("RELAY_PUBLIC_URL", ""), "public address of this relay (https://host); enables the self-check")
+	cveEvery := fs.String("cve-every", env("RELAY_CVE_EVERY", "6h"), "interval of CVE list refreshes (0 = off)")
+	cveOSV := fs.String("cve-osv-url", env("RELAY_CVE_OSV_URL", cvefeed.DefaultOSVURL), "base URL of the OSV API")
+	cveFeed := fs.String("cve-feed-url", env("RELAY_CVE_FEED_URL", cvefeed.DefaultFeedURL), "URL of the official Kubernetes CVE feed")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	every, err := time.ParseDuration(strings.TrimSpace(*cveEvery))
+	if err != nil || every < 0 {
+		return fail(stderr, errors.New("cve-every: want a duration >= 0, e.g. 6h or 0"))
 	}
 	trusted, err := clientip.Parse(*proxies)
 	if err != nil {
@@ -108,6 +120,9 @@ func serve(args []string, stderr io.Writer) int {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	cfg := server.Config{Listen: *listen, DataDir: *data, TrustedProxies: trusted, Log: log, PublicURL: strings.TrimSpace(*publicURL)}
 	cfg.Senders = senders
+	cfg.CVEEvery = every
+	cfg.CVEOSVURL = strings.TrimSpace(*cveOSV)
+	cfg.CVEFeedURL = strings.TrimSpace(*cveFeed)
 	srv, closeFn, err := server.New(cfg)
 	if err != nil {
 		return fail(stderr, err)

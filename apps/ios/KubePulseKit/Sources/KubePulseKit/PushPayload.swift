@@ -8,23 +8,39 @@ public enum PushStatus: String, Sendable {
   case unreachable
   case notAwake = "not_awake"
   case reachable
+  /// Hinweise (Art in `k`): neue offene Funde bzw. behobene.
+  case noticeNew = "notice_new"
+  case noticeResolved = "notice_resolved"
+
+  public var isNotice: Bool { self == .noticeNew || self == .noticeResolved }
 }
 
-/// Daten einer Push-Mitteilung vom Relay (`cid`, `st`, `d`); nichts davon ist geheim
-/// außer dem verschlüsselten Detailfeld.
+/// Daten einer Push-Mitteilung vom Relay (`cid`, `st`, `d`; bei Hinweisen dazu `k`, `n`, `lvl`); nichts
+/// davon ist geheim außer dem verschlüsselten Detailfeld.
 public struct PushNotice: Equatable, Sendable {
   /// Längster angenommener Detail-Blob (Zeichen), wie `pushproto.MaxDetails`.
   public static let maxDetails = 2048
+  /// Größte angezeigte Anzahl (`n`).
+  public static let maxCount = 9999
 
   public let clusterID: String
   /// `nil`: unbekannter oder fehlender Status (allgemeiner Text).
   public let status: PushStatus?
   public let details: String?
+  /// Art des Hinweises (`k`, z. B. `cve`); `nil` bei Statusmitteilungen oder ungültigem Wert.
+  public let kind: String?
+  /// Anzahl der Funde (`n`); 0, wenn sie fehlt.
+  public let count: Int
+  /// Höchste Stufe (`lvl`, z. B. `critical`); `nil`, wenn sie fehlt oder ungültig ist.
+  public let level: String?
 
-  public init(clusterID: String, status: PushStatus?, details: String?) {
+  public init(clusterID: String, status: PushStatus?, details: String?, kind: String? = nil, count: Int = 0, level: String? = nil) {
     self.clusterID = clusterID
     self.status = status
     self.details = details
+    self.kind = kind
+    self.count = count
+    self.level = level
   }
 
   /// `nil`, wenn `cid` keine cluster_id (32 Klein-Hex) ist.
@@ -33,6 +49,26 @@ public struct PushNotice: Equatable, Sendable {
     clusterID = cid
     status = (userInfo["st"] as? String).flatMap(PushStatus.init(rawValue:))
     if let d = userInfo["d"] as? String, !d.isEmpty, d.count <= Self.maxDetails { details = d } else { details = nil }
+    kind = (userInfo["k"] as? String).flatMap { Self.isWord($0) ? $0 : nil }
+    level = (userInfo["lvl"] as? String).flatMap { Self.isWord($0) ? $0 : nil }
+    count = Self.count(userInfo["n"])
+  }
+
+  /// Kleinbuchstaben und `_`, 1 bis 32 Zeichen.
+  static func isWord(_ s: String) -> Bool {
+    (1...32).contains(s.utf8.count) && s.utf8.allSatisfy { (97...122).contains($0) || $0 == 95 }
+  }
+
+  /// `n` als Zahl (APNs) oder Text (aus der Extension); kein Bool, negativ → 0, gekappt.
+  static func count(_ v: Any?) -> Int {
+    var n = 0
+    if let s = v as? String {
+      guard s.utf8.count <= 12, let i = Int(s) else { return 0 }
+      n = i
+    } else if let num = v as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() {
+      n = num.intValue
+    }
+    return min(max(0, n), maxCount)
   }
 
   public static func isClusterID(_ s: String) -> Bool {
@@ -135,8 +171,66 @@ public enum PushText {
     case .unreachable: title = de ? "\(name) ist nicht erreichbar" : "\(name) is unreachable"
     case .notAwake: title = de ? "\(name) ist nicht aufgewacht" : "\(name) did not wake up"
     case .reachable: title = de ? "\(name) ist wieder erreichbar" : "\(name) is reachable again"
+    case .noticeNew, .noticeResolved: return render(n, name: name, notice: nil, language: language)
     }
     return (title, details.map { body($0, de: de) } ?? "")
+  }
+
+  /// Allgemeiner Text eines Hinweises (Cluster unbekannt, Schwelle aus, fremde Art); wie `push.notice`.
+  public static func genericNotice(language: String) -> String {
+    Locale.Language(identifier: language).languageCode == .german ? "Neuer Hinweis zu einem Cluster" : "New notice about a cluster"
+  }
+
+  /// Hinweis zu Sicherheitslücken: Titel „Cluster {name}“, Text mit Kurztext (genau ein Fund, entschlüsselt)
+  /// oder Anzahl und höchster Stufe. Ohne Namen oder bei fremdem Status/Art: allgemeiner Text.
+  public static func render(_ n: PushNotice, name: String?, notice d: CVEDetails?, language: String) -> (title: String, body: String) {
+    let de = Locale.Language(identifier: language).languageCode == .german
+    let fallback = (title: genericNotice(language: language), body: "")
+    guard let status = n.status, status.isNotice, n.kind == "cve", let raw = name else { return fallback }
+    let name = sanitise(raw, max: maxName)
+    guard !name.isEmpty else { return fallback }
+    let title = "Cluster \(name)"
+    let count = max(1, n.count)
+    if status == .noticeResolved {
+      if let d { return (title, de ? "\(d.id) behoben" : "\(d.id) fixed") }
+      let what = de ? (count == 1 ? "Sicherheitslücke" : "Sicherheitslücken") : (count == 1 ? "vulnerability" : "vulnerabilities")
+      return (title, de ? "\(count) \(what) behoben" : "\(count) \(what) fixed")
+    }
+    if let d {
+      var body = d.id
+      if let level = d.level ?? n.level.flatMap(CVELevel.init(rawValue:)) { body += " (\(levelName(level, de: de)))" }
+      if !d.component.isEmpty {
+        body += " in \(d.component)"
+        if !d.current.isEmpty { body += " " + list(d.current) }
+      }
+      if !d.fixed.isEmpty {
+        body += de ? ", behoben in \(list(d.fixed))" : ", fixed in \(list(d.fixed))"
+      } else {
+        body += de ? ", noch kein Fix" : ", no fix yet"
+      }
+      return (title, body)
+    }
+    var body = de
+      ? "\(count) \(count == 1 ? "neue Sicherheitslücke" : "neue Sicherheitslücken")"
+      : "\(count) \(count == 1 ? "new vulnerability" : "new vulnerabilities")"
+    if let level = n.level.flatMap(CVELevel.init(rawValue:)) {
+      body += de ? ", höchste: \(levelName(level, de: de))" : ", highest: \(levelName(level, de: de))"
+    }
+    return (title, body)
+  }
+
+  public static func levelName(_ l: CVELevel, de: Bool) -> String {
+    switch l {
+    case .low: de ? "niedrig" : "low"
+    case .medium: de ? "mittel" : "medium"
+    case .high: de ? "hoch" : "high"
+    case .critical: de ? "kritisch" : "critical"
+    }
+  }
+
+  /// "1.31.2×3,1.31.4" → "1.31.2×3, 1.31.4".
+  private static func list(_ s: String) -> String {
+    s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: ", ")
   }
 
   private static func body(_ d: PushDetails, de: Bool) -> String {

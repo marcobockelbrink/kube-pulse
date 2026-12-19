@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -182,12 +183,18 @@ func (c *Client) Send(ctx context.Context, platform, token string, m deliver.Mes
 		return fmt.Errorf("%w: malformed FCM token", deliver.ErrBadToken)
 	}
 	data := map[string]string{"cid": m.ClusterID, "st": m.Status}
+	if m.Kind != "" {
+		data["k"], data["n"] = m.Kind, strconv.Itoa(m.Count)
+		if m.Level != "" {
+			data["lvl"] = m.Level
+		}
+	}
 	if m.Details != "" {
 		data["d"] = m.Details
 	}
 	body, err := json.Marshal(struct {
 		Message message `json:"message"`
-	}{message{Token: token, Data: data, Android: androidConfig{"HIGH", m.ClusterID, "3600s"}}})
+	}{message{Token: token, Data: data, Android: androidConfig{"HIGH", deliver.CollapseID(m), "3600s"}}})
 	if err != nil {
 		return fmt.Errorf("%w: encode message", deliver.ErrRejected)
 	}

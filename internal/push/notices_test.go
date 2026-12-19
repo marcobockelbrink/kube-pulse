@@ -1,0 +1,157 @@
+package push
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
+	"github.com/kubemobadmin/kube-pulse/internal/pulse"
+	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
+)
+
+func cvePulse(st pulse.Status, fs ...cve.Finding) pulse.Pulse {
+	return pulse.Pulse{Status: st, CVE: pulse.CVECheck{State: pulse.CVEOK, ListTime: time.Unix(1, 0), Findings: fs}}
+}
+
+func finding(id string, sev cve.Severity) cve.Finding {
+	return cve.Finding{ID: id, Component: cve.ComponentKubernetes, Severity: sev,
+		Current: []cve.VersionCount{{Version: "1.31.2", Nodes: 3}, {Version: "1.31.2"}}, Fixed: []string{"1.31.5", "1.32.1"}}
+}
+
+func openCVE(t *testing.T, id string, n pushproto.Notice) pushproto.CVEDetails {
+	t.Helper()
+	plain, err := pushproto.OpenNotice(testKeys.Detail, id, "cve", n.D)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d pushproto.CVEDetails
+	if err := json.Unmarshal(plain, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// Verhalten: Nur mit Ergebnis (CVEOK) macht der Agent eine Aussage zu cve.
+func TestCVENoticesOnlyWhenOK(t *testing.T) {
+	for _, st := range []pulse.CVEState{0, pulse.CVENoPush, pulse.CVEPending} {
+		_, _, ok, err := cveNotices(nil)(pulse.Pulse{CVE: pulse.CVECheck{State: st, Findings: []cve.Finding{finding("CVE-1", cve.High)}}}, testKeys, "x")
+		if ok || err != nil {
+			t.Fatalf("state %d: ok=%v err=%v", st, ok, err)
+		}
+	}
+}
+
+// Verhalten: Höchste Stufe zuerst, zurückgezogene nach den offenen, dann nach Nummer.
+func TestCVENoticesOrderAndCap(t *testing.T) {
+	w := finding("CVE-0", cve.Critical)
+	w.Withdrawn = true
+	p := cvePulse(pulse.StatusGreen, finding("CVE-3", cve.Medium), w, finding("CVE-2", cve.High), finding("CVE-1", cve.High), finding("CVE-4", cve.Critical))
+	kind, list, ok, err := cveNotices(nil)(p, testKeys, "x")
+	if err != nil || !ok || kind != "cve" {
+		t.Fatalf("%q %v %v", kind, ok, err)
+	}
+	want := []string{"CVE-4", "CVE-1", "CVE-2", "CVE-3", "CVE-0"}
+	if len(list) != len(want) {
+		t.Fatalf("len = %d", len(list))
+	}
+	for i, id := range want {
+		if list[i].Tag != pushproto.NoticeTag(testKeys.Detail, "cve", id) {
+			t.Fatalf("pos %d is not %s", i, id)
+		}
+	}
+	if !list[4].Withdrawn || list[0].Withdrawn {
+		t.Fatal("withdrawn flags wrong")
+	}
+}
+
+// Verhalten: Gibt es mehr Funde als MaxNoticesPerKind, fallen ganze Stufen von
+// unten weg (zuerst die zurückgezogenen, dann niedrig, mittel …), nie ein Teil
+// einer Stufe: Ein abgeschnittener Fund einer gemeldeten Stufe läse der Relay
+// als „behoben“. Passt schon die höchste Stufe allein nicht, fehlt die Art
+// (keine Aussage).
+func TestCVENoticesCapDropsWholeLevels(t *testing.T) {
+	gen := func(prefix string, n int, sev cve.Severity, withdrawn bool) []cve.Finding {
+		var fs []cve.Finding
+		for i := 0; i < n; i++ {
+			f := finding(fmt.Sprintf("CVE-%s-%03d", prefix, i), sev)
+			f.Withdrawn = withdrawn
+			fs = append(fs, f)
+		}
+		return fs
+	}
+	levels := func(list []pushproto.Notice) map[string]int {
+		m := map[string]int{}
+		for _, n := range list {
+			if n.Withdrawn {
+				m["withdrawn"]++
+			} else {
+				m[n.Level]++
+			}
+		}
+		return m
+	}
+	// 10 kritisch + 30 hoch + 30 mittel + 5 zurückgezogen = 75 > 64:
+	// mittel und die zurückgezogenen fallen ganz weg, 40 bleiben.
+	var fs []cve.Finding
+	fs = append(fs, gen("c", 10, cve.Critical, false)...)
+	fs = append(fs, gen("h", 30, cve.High, false)...)
+	fs = append(fs, gen("m", 30, cve.Medium, false)...)
+	fs = append(fs, gen("w", 5, cve.High, true)...)
+	_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, fs...), testKeys, "x")
+	if !ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if got := levels(list); len(list) != 40 || got["critical"] != 10 || got["high"] != 30 || got["medium"] != 0 || got["withdrawn"] != 0 {
+		t.Fatalf("kept %d: %v", len(list), got)
+	}
+	// Genau 64 passen ganz.
+	_, list, ok, _ = cveNotices(nil)(cvePulse(pulse.StatusGreen, gen("l", pushproto.MaxNoticesPerKind, cve.Low, false)...), testKeys, "x")
+	if !ok || len(list) != pushproto.MaxNoticesPerKind {
+		t.Fatalf("64 lows: ok=%v len=%d", ok, len(list))
+	}
+	// Schon die höchste Stufe allein ist zu groß: keine Aussage.
+	_, list, ok, err = cveNotices(nil)(cvePulse(pulse.StatusGreen, append(gen("c", 65, cve.Critical, false), gen("l", 3, cve.Low, false)...)...), testKeys, "x")
+	if ok || err != nil || list != nil {
+		t.Fatalf("highest level alone too large: ok=%v err=%v len=%d", ok, err, len(list))
+	}
+}
+
+// Verhalten: Der Kurztext nennt Stufe, Bestand als „Version×Knoten“ und Behebungen.
+func TestCVENoticeDetails(t *testing.T) {
+	_, list, _, _ := cveNotices(nil)(cvePulse(pulse.StatusGreen, finding("CVE-1", cve.High)), testKeys, "cid")
+	d := openCVE(t, "cid", list[0])
+	if d.ID != "CVE-1" || d.Severity != "high" || d.Component != "kubernetes" || d.Current != "1.31.2×3,1.31.2" || d.Fixed != "1.31.5,1.32.1" {
+		t.Fatalf("details = %+v", d)
+	}
+	if list[0].Level != "high" {
+		t.Fatalf("level = %q", list[0].Level)
+	}
+}
+
+// Verhalten: Lässt sich ein Fund nicht darstellen (unbekannte Stufe), fehlt die
+// ganze Art; sonst würde der Relay „nichts offen“ lesen und fälschlich Entwarnung geben.
+func TestCVENoticesUnknownLevelOmitsKind(t *testing.T) {
+	bad := finding("CVE-9", cve.Severity("bogus"))
+	for name, fs := range map[string][]cve.Finding{
+		"only bad": {bad}, "good and bad": {finding("CVE-1", cve.High), bad},
+	} {
+		_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, fs...), testKeys, "x")
+		if ok || err != nil || list != nil {
+			t.Fatalf("%s: ok=%v list=%v err=%v", name, ok, list, err)
+		}
+	}
+}
+
+// Verhalten: Schlägt das Verschlüsseln eines Funds fehl, fehlt die ganze Art.
+func TestCVENoticesSealFailureOmitsKind(t *testing.T) {
+	good := finding("CVE-1", cve.High)
+	old := sealCVE
+	sealCVE = func([32]byte, string, pushproto.CVEDetails) (string, error) { return "", fmt.Errorf("boom") }
+	defer func() { sealCVE = old }()
+	_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, good, finding("CVE-2", cve.Low)), testKeys, "x")
+	if ok || err != nil || list != nil {
+		t.Fatalf("ok=%v list=%v err=%v", ok, list, err)
+	}
+}

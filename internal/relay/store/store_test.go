@@ -504,8 +504,8 @@ PRAGMA user_version = 3;`); err != nil {
 			t.Fatalf("open %d: cluster = %+v, %v", i, c, err)
 		}
 		var v int
-		if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 4 {
-			t.Fatalf("user_version = %d, %v; want 4", v, err)
+		if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != schemaVersion {
+			t.Fatalf("user_version = %d, %v; want %d", v, err, schemaVersion)
 		}
 		_ = s.Close()
 	}
@@ -668,5 +668,253 @@ func TestPutSubscriptionKeepsUnreachable(t *testing.T) {
 	}
 	if subs, _ := s.ListSubscriptions(ctx, "a"); subs[0].Unreachable {
 		t.Fatal("switch stays on after it was turned off")
+	}
+}
+
+func TestCVEListSaveLoad(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	if _, _, _, err := s.LoadCVEList(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty load err = %v; want ErrNotFound", err)
+	}
+	at := time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC)
+	if err := s.SaveCVEList(ctx, []byte(`{"a":1}`), "e1", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCVEList(ctx, []byte(`{"b":2}`), "e2", at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	body, etag, got, err := s.LoadCVEList(ctx)
+	if err != nil || string(body) != `{"b":2}` || etag != "e2" || !got.Equal(at.Add(time.Hour)) {
+		t.Fatalf("load = %s, %q, %v, %v; want the second list", body, etag, got, err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM cve_list`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("rows = %d, %v; want 1", n, err)
+	}
+}
+
+func noticeTags(ns []Notice) map[string]Notice {
+	m := map[string]Notice{}
+	for _, n := range ns {
+		m[n.Tag] = n
+	}
+	return m
+}
+
+func TestNoticesReplace(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	if err := s.CreateCluster(ctx, newCluster("a", time.Now()), 10); err != nil {
+		t.Fatal(err)
+	}
+	t1, t2 := "aa"+fmt.Sprintf("%030d", 1), "bb"+fmt.Sprintf("%030d", 2)
+	if err := s.ReplaceNotices(ctx, "a", "cve", []Notice{{Kind: "cve", Tag: t1, Level: "red", Blob: "b1"}, {Kind: "cve", Tag: t2, Level: "yellow", Blob: "b2"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Notices(ctx, "a", "cve")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	// Ersetzen: gleicher Tag mit neuem Stand, anderer fällt weg.
+	if err := s.ReplaceNotices(ctx, "a", "cve", []Notice{{Kind: "cve", Tag: t1, Level: "yellow", Blob: "b1x"}}, []string{t2}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Notices(ctx, "a", "cve")
+	m := noticeTags(got)
+	if err != nil || len(got) != 1 || m[t1].Level != "yellow" || m[t1].Blob != "b1x" || m[t1].Kind != "cve" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestNoticesNotifiedMark(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	if err := s.CreateCluster(ctx, newCluster("a", time.Now()), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d1", "tok"), 50); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
+	if err := s.MarkNoticesNotified(ctx, "a", "d1", "cve", []Notice{{Kind: "cve", Tag: "t1", Level: "red", Blob: "x"}, {Kind: "cve", Tag: "t2", Level: "yellow", Blob: "y"}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkNoticesNotified(ctx, "a", "d1", "cve", nil, []string{"t2"}, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.NoticesNotified(ctx, "a", "d1", "cve")
+	if err != nil || len(got) != 1 || got[0].Tag != "t1" || got[0].Level != "red" || got[0].Blob != "x" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	subs, _ := s.ListSubscriptions(ctx, "a")
+	if !subs[0].LastNoticePushAt.Equal(at.Add(time.Hour)) {
+		t.Fatalf("LastNoticePushAt = %v", subs[0].LastNoticePushAt)
+	}
+}
+
+func TestForgetNotice(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	if err := s.CreateCluster(ctx, newCluster("a", time.Now()), 10); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"d1", "d2"} {
+		if err := s.PutSubscription(ctx, newSub("a", d, "tok"+d), 50); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkNoticesNotified(ctx, "a", d, "cve", []Notice{{Kind: "cve", Tag: "t1", Level: "red"}, {Kind: "cve", Tag: "t2", Level: "red"}}, nil, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ForgetNotice(ctx, "a", "cve", "t1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"d1", "d2"} {
+		got, err := s.NoticesNotified(ctx, "a", d, "cve")
+		if err != nil || len(got) != 1 || got[0].Tag != "t2" {
+			t.Fatalf("%s: got %+v, %v", d, got, err)
+		}
+	}
+}
+
+func TestNoticeKindsSeparate(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	if err := s.CreateCluster(ctx, newCluster("a", time.Now()), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSubscription(ctx, newSub("a", "d1", "tok"), 50); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceNotices(ctx, "a", "cve", []Notice{{Kind: "cve", Tag: "t1", Level: "red"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceNotices(ctx, "a", "cert", []Notice{{Kind: "cert", Tag: "t1", Level: "yellow"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkNoticesNotified(ctx, "a", "d1", "cve", []Notice{{Kind: "cve", Tag: "t1", Level: "red"}}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cve, _ := s.Notices(ctx, "a", "cve")
+	cert, _ := s.Notices(ctx, "a", "cert")
+	if len(cve) != 1 || cve[0].Level != "red" || len(cert) != 1 || cert[0].Level != "yellow" {
+		t.Fatalf("cve %+v cert %+v", cve, cert)
+	}
+	if n, _ := s.NoticesNotified(ctx, "a", "d1", "cert"); len(n) != 0 {
+		t.Fatalf("cert notified = %+v", n)
+	}
+	if err := s.ReplaceNotices(ctx, "a", "cve", nil, []string{"t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if cert, _ := s.Notices(ctx, "a", "cert"); len(cert) != 1 {
+		t.Fatalf("cert removed with cve: %+v", cert)
+	}
+}
+
+func TestMigrateAddsNoticeColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+CREATE TABLE cluster (id TEXT PRIMARY KEY, report_key BLOB NOT NULL, subscribe_key BLOB NOT NULL,
+  created_at INTEGER NOT NULL, last_report_at INTEGER NOT NULL, sleep TEXT NOT NULL DEFAULT '',
+  signed_off_at INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE subscription (cluster_id TEXT NOT NULL REFERENCES cluster(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL, platform TEXT NOT NULL, token TEXT NOT NULL,
+  red INTEGER NOT NULL DEFAULT 0, yellow INTEGER NOT NULL DEFAULT 0, green INTEGER NOT NULL DEFAULT 0,
+  details INTEGER NOT NULL DEFAULT 0, last_notified TEXT NOT NULL DEFAULT '',
+  last_pushed TEXT NOT NULL DEFAULT '', last_push_at INTEGER NOT NULL DEFAULT 0,
+  unreachable INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cluster_id, device_id));
+INSERT INTO cluster VALUES ('a', x'00', x'00', 1, 7, '', 0);
+INSERT INTO subscription (cluster_id, device_id, platform, token, red) VALUES ('a', 'd1', 'ios', 't1', 1);
+PRAGMA user_version = 5;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	for i := 0; i < 2; i++ {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		subs, err := s.ListSubscriptions(context.Background(), "a")
+		_ = s.Close()
+		if err != nil || len(subs) != 1 || subs[0].NoticeMin != nil || !subs[0].LastNoticePushAt.IsZero() || !subs[0].Red {
+			t.Fatalf("open %d: subs = %+v, %v", i, subs, err)
+		}
+	}
+}
+
+func TestSubscriptionNoticeMinRoundTrip(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	if err := s.CreateCluster(ctx, newCluster("a", time.Now()), 10); err != nil {
+		t.Fatal(err)
+	}
+	sub := newSub("a", "d1", "tok")
+	sub.NoticeMin = map[string]string{"cve": "red", "cert": "yellow"}
+	if err := s.PutSubscription(ctx, sub, 50); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.ListSubscriptions(ctx, "a")
+	if len(got) != 1 || len(got[0].NoticeMin) != 2 || got[0].NoticeMin["cve"] != "red" || got[0].NoticeMin["cert"] != "yellow" {
+		t.Fatalf("insert: %+v", got)
+	}
+	sub.NoticeMin = map[string]string{"cve": "yellow"}
+	if err := s.PutSubscription(ctx, sub, 50); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.ListSubscriptions(ctx, "a")
+	if len(got[0].NoticeMin) != 1 || got[0].NoticeMin["cve"] != "yellow" {
+		t.Fatalf("update: %+v", got)
+	}
+	sub.NoticeMin = nil
+	if err := s.PutSubscription(ctx, sub, 50); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.ListSubscriptions(ctx, "a")
+	if len(got[0].NoticeMin) != 0 {
+		t.Fatalf("cleared: %+v", got)
+	}
+}
+
+func TestDeleteClusterRemovesNoticeRows(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	old := time.Now().Add(-48 * time.Hour)
+	for _, id := range []string{"a", "b"} {
+		if err := s.CreateCluster(ctx, newCluster(id, old), 10); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutSubscription(ctx, newSub(id, "d1", "tok"+id), 50); err != nil {
+			t.Fatal(err)
+		}
+		n := []Notice{{Kind: "cve", Tag: "t1", Level: "red"}}
+		if err := s.ReplaceNotices(ctx, id, "cve", n, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkNoticesNotified(ctx, id, "d1", "cve", n, nil, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Anmeldung löschen entfernt die Vermerke des Geräts, nicht die Hinweise.
+	if err := s.DeleteSubscription(ctx, "b", "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.NoticesNotified(ctx, "b", "d1", "cve"); len(n) != 0 {
+		t.Fatalf("notified after sub delete: %+v", n)
+	}
+	if n, _ := s.Notices(ctx, "b", "cve"); len(n) != 1 {
+		t.Fatalf("notices after sub delete: %+v", n)
+	}
+	if _, err := s.DeleteStaleClusters(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var cnt int
+	for _, q := range []string{`SELECT COUNT(*) FROM notice`, `SELECT COUNT(*) FROM notice_notified`} {
+		if err := s.db.QueryRowContext(ctx, q).Scan(&cnt); err != nil || cnt != 0 {
+			t.Fatalf("%s = %d, %v", q, cnt, err)
+		}
 	}
 }

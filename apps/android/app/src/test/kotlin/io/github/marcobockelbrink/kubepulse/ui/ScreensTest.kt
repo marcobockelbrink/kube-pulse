@@ -553,6 +553,71 @@ class ScreensTest {
         compose.onNodeWithContentDescription("CPU: 50 percent requested, 8 of 16 cores, no metrics").assertExists()
     }
 
+    /** Demo: Produktion zeigt einen Fund (Schild in der Übersicht, Abschnitt im Detail, Link nur https). */
+    @Test
+    fun demoShowsVulnerabilities() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("1 vulnerability, highest: high", substring = true, useUnmergedTree = true).assertExists()
+
+        compose.onNodeWithText("Produktion").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.cve_title)).performScrollTo().assertExists()
+        compose.onNodeWithText("CVE-2025-1767").performScrollTo().assertExists()
+        compose.onNodeWithText("1.31.2 (6 nodes) → fixed in 1.31.6").assertExists()
+        compose.onNodeWithContentDescription("As of 2 h ago", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(s(R.string.cve_details)).performScrollTo().performClick()
+        val started: Intent = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals("https://www.cve.org/CVERecord?id=CVE-2025-1767", started.dataString)
+    }
+
+    /** Schwelle: veraltete Liste gelb, Auswahl gesperrt bei Relay ohne Hinweise (mit Fußtext). */
+    @Test
+    fun staleListAndThresholdPicker() {
+        val now = Instant.now()
+        val cve = io.github.marcobockelbrink.kubepulse.core.CveCheck(
+            io.github.marcobockelbrink.kubepulse.core.CveState.OK, now.minus(Duration.ofHours(30)), emptyList(), 0,
+        )
+        val r = row(ClusterState.Live(problemPulse().copy(cve = cve), now))
+        compose.setContent {
+            KubePulsTheme { ClusterDetail(r, now, isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {}) }
+        }
+        compose.onNodeWithText(s(R.string.cve_none)).performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("As of 1 day ago, " + s(R.string.cve_stale_hint), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun thresholdPickerChangesAndLocksForOldRelay() {
+        val base = row(ClusterState.NoConnection)
+        var r by mutableStateOf(base.copy(record = base.record.copy(push = PushSwitches.DEFAULT_NEW)))
+        val changes = mutableListOf<PushSwitches>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onPushChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.push_cve_footer), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_cve_high)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve_critical)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(PushSwitches.DEFAULT_NEW.copy(cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.CRITICAL)), changes)
+
+        // Relay ohne Hinweise: gesperrt, Grund im Fußtext.
+        r = r.copy(noticesSupported = false, record = r.record.copy(push = PushSwitches.DEFAULT_NEW.copy(cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF)))
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve_unsupported), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithTag(CVE_THRESHOLD_TAG).performScrollTo()
+        compose.onNodeWithText(s(R.string.push_cve_off)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve_critical)).assertDoesNotExist()
+        assertEquals(1, changes.size)
+    }
+
     /** Übersicht: gelb nur wegen hängender Pods zeigt nie „no crashes“. */
     @Test
     fun overviewCountsStuckPods() {
@@ -631,7 +696,7 @@ class ScreensTest {
             compose.onNodeWithText(s(R.string.push_yellow)).performScrollTo().performClick()
             compose.waitForIdle()
 
-            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true)
+            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH)
             assertEquals(expected, model.pushDefaults.value)
             val reread = ClusterRepository(SecureFile(env.file, env.sealer)) {}
             assertTrue(reread.open())

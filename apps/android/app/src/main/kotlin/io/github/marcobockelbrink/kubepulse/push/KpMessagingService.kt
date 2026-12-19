@@ -14,9 +14,10 @@ interface PushHost {
 }
 
 /**
- * Empfängt die Datennachrichten des Relays (`cid`, `st`, `d`) und zeigt sie als Benachrichtigung; den Text
- * baut [PushNotifications] aus der Ablage. Läuft auf einem Hintergrund-Thread von Firebase (nie Main).
- * Nichts wird protokolliert, weder Token noch Inhalt.
+ * Empfängt die Datennachrichten des Relays (`cid`, `st`, `d`; bei Hinweisen dazu `k`, `n`, `lvl`) und zeigt sie
+ * als Benachrichtigung; den Text baut [PushNotifications] aus der Ablage. Hinweise bekommen eine eigene
+ * Benachrichtigung je Cluster und Art (Tag `<cid>-<kind>`), damit sie keine Statusmeldung ersetzen. Läuft auf
+ * einem Hintergrund-Thread von Firebase (nie Main). Nichts wird protokolliert, weder Token noch Inhalt.
  */
 class KpMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {

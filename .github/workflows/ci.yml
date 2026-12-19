@@ -32,6 +32,10 @@ jobs:
       - name: vet
         run: go vet ./...
 
+      - name: vet (e2e tag)
+        # e2e-Code läuft nur im docker-lab, muss aber in der CI kompilieren.
+        run: go vet -tags e2e ./...
+
       - name: build
         run: go build ./...
 

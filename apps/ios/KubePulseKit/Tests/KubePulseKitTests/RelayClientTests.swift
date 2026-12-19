@@ -57,7 +57,7 @@ import Testing
     let supported = try await RelayClient(session: stub.session, now: { ts }).subscribe(
       try config(v), deviceID: Self.device, apnsToken: Self.token,
       switches: PushSwitches(red: true, yellow: false, green: false, details: true, unreachable: true))
-    #expect(!supported)
+    #expect(!supported.unreachable)
     #expect(stub.requests.count == 2)
     let r = try #require(stub.requests.last)
     #expect(String(decoding: r.body, as: UTF8.self) == v.subscription_signature.body)
@@ -69,8 +69,8 @@ import Testing
     let stub = HTTPStub { _ in .init(status: 200) }
     let supported = try await RelayClient(session: stub.session).subscribe(
       try config(v), deviceID: Self.device, apnsToken: Self.token, switches: .defaultNew)
-    #expect(supported && stub.requests.count == 1)
-    #expect(String(decoding: stub.requests[0].body, as: UTF8.self).hasSuffix(#""unreachable":true}"#))
+    #expect(supported.unreachable && stub.requests.count == 1)
+    #expect(String(decoding: stub.requests[0].body, as: UTF8.self).contains(#""unreachable":true"#))
   }
 
   @Test func sleepScheduleCalls() async throws {

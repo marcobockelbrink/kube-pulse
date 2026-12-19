@@ -24,6 +24,17 @@ English version below: [English](#english).
   Container, „seit …“ und Image (der Betreiber kann Images ausblenden).
   Agenten ohne diese Felder: nur Neustarts und Zeit, keine hängenden Pods,
   keine Hinweise.
+- **Sicherheitslücken** (im Detail, unter den Problemlisten): die CVEs im Kubernetes-Kern, die
+  der Agent für die Versionen des Clusters gefunden hat (API-Server, Kubelets), mit CVE-Nummer,
+  Stufe (niedrig bis kritisch), Komponente, betroffenen Versionen („1.36.2 · 3 Nodes“), Fix
+  („behoben in 1.36.3“ oder „noch kein Fix“) und einem „Details“-Link (nur `https`, öffnet den
+  Browser); höchstens 50, der Rest als „+N weitere“. Darüber „Stand: …“ (Alter der Liste des
+  Relays, älter als 24 h in Gelb). Statt der Liste steht da, wenn nötig: „Keine bekannten
+  Sicherheitslücken“, „Die CVE-Liste wird noch geladen“, „CVE-Prüfung braucht eingerichtete
+  Mitteilungen“ (Push am Agenten aus) oder „Agent kennt die CVE-Prüfung noch nicht“. Bei
+  Managed-Clustern (Anbieterkennung in der Version, etwa gke, eks, k3s) der Hinweis, das Bulletin des
+  Anbieters zu prüfen. In der Übersicht zeigt ein Schild mit Anzahl offene Funde. Die
+  Sicherheitslücken ändern die Ampel nie.
 - **Dem Agenten wird nicht blind getraut.** Alles, was er sendet, wird vor der
   Anzeige gesäubert (`EventLog.clean`): Steuerzeichen (auch Zeilenumbruch und
   Tabulator), Formatzeichen (Bidi-Overrides, Zeichen ohne Breite, weiches
@@ -423,7 +434,7 @@ So entsteht er:
 - Zustellung über APNs (nur Produktion, wie der Relay). Push nur nach Bestätigung: beim
   Hinzufügen mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus der
   Voreinstellung) und „Weiter zur Anmeldung“, oder später in den Einstellungen auf der Seite des
-  Clusters (Rot, Gelb, Wieder grün, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
+  Clusters (Rot, Gelb, Wieder grün, Sicherheitslücken, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
   die App holt das APNs-Token und meldet beim Relay an. Abgelehnt: Schalter bleiben aus, kein
   Relay. Scheitert die Anmeldung, bleibt die Wahl gespeichert und wird beim nächsten Vordergrund
   oder Öffnen der Cluster-Seite nachgeholt (höchstens 3 Versuche, dann mit Hinweis verworfen).
@@ -432,10 +443,20 @@ So entsteht er:
   (`platform: "ios"`, APNs-Token, Schalter), unterschrieben mit `subscribe_key`.
   Push aus → Hinweis „beim Agenten aus“; alter Agent → „Agent zu alt“.
 - Der Relay schickt `aps.alert.loc-key = "push.generic"`, `mutable-content: 1`, `cid`, `st`,
-  optional `d`. Die **Notification Service Extension** (`NotificationService`, gleiche
+  optional `d`. Hinweise (`st = notice_new|notice_resolved`) kommen mit
+  `loc-key = "push.notice"` sowie `k` (Art), `n` (Anzahl, Zahl), `lvl` (höchste Stufe) und `d`
+  nur bei genau einem Fund; Collapse-ID `<cluster_id>-<kind>`, damit sie Statusmitteilungen
+  nicht verdrängen (Android: gleiche Schlüssel als Strings, `n` als Text). Die **Notification Service Extension** (`NotificationService`, gleiche
   Keychain-Gruppe, kein Netz) setzt Namen, Status und, mit „Details mitsenden“, den
   entschlüsselten Text ein (`PushRewrite` im Kit). Unbekannter Cluster, Schalter aus,
   ungültige Daten oder Zeitüberschreitung → allgemeiner Text. Gruppiert je Cluster.
+- **Sicherheitslücken:** Auswahl „Aus“, „ab mittel“, „ab hoch“ (ab Werk, für neue Cluster und
+  einmal still für bestehende mit einem Schalter an), „ab kritisch“; die App
+  meldet sie dem Relay als `notice_min` (`{"cve":"high"}`). Mitteilung bei einer neuen CVE ab der
+  Stufe und wenn sie behoben ist; mit „Details mitsenden“ nennt sie CVE-Nummer, Komponente und
+  Fix-Version, sonst steht ein allgemeiner Text da. Mehr als 3 neue auf einmal kommen als eine
+  Sammelmitteilung mit Anzahl. Kennt der Relay keine Hinweise (älter), ist die Auswahl gesperrt
+  mit „Dein Relay kennt Sicherheitslücken noch nicht“; die App fragt täglich neu.
 - Im Vordergrund erscheint die Mitteilung trotzdem als Banner. Antippen öffnet die
   Cluster-Seite (eine laufende Demo endet).
 - Voreinstellung für neue Cluster: Rot an, Rest aus. Alle Schalter aus oder Cluster entfernen
@@ -535,6 +556,16 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   Tapping a row shows what else the agent sends: container, "since …" and
   image (the operator can hide images). Agents without these fields: restarts
   and time only, no stuck pods, no notices.
+- **Vulnerabilities** (in the detail, below the problem lists): the CVEs in the Kubernetes
+  core the agent found for the cluster's versions (API server, kubelets), with CVE number,
+  level (low to critical), component, affected versions ("1.36.2 · 3 nodes"), fix ("fixed in
+  1.36.3" or "no fix yet") and a "Details" link (`https` only, opens the browser); at most 50,
+  the rest as "+N more". Above it "As of …" (age of the relay's list, older than 24 h in
+  yellow). Instead of the list it may say "No known vulnerabilities", "The CVE list is still
+  loading", "The CVE check needs notifications to be set up" (push off at the agent) or "The
+  agent does not know the CVE check yet". For managed clusters (vendor tag in the version,
+  e.g. gke, eks, k3s) a hint to check the provider's bulletin. In the overview a shield with the count
+  shows open findings. Vulnerabilities never change the light.
 - **The agent is not trusted blindly.** Everything it sends is cleaned before
   it is shown (`EventLog.clean`): control characters (line breaks and tabs
   included), format characters (bidi overrides, zero-width characters, soft
@@ -910,12 +941,20 @@ How it is built:
   update every cluster with a switch on subscribes once more, now with "Unreachable".
 Delivery via APNs (production only, like the relay). Push only after the user confirms it: on
 the add screen with "Notify me when the cluster turns red" plus "Continue to sign-in", or later
-in Settings on the cluster's page (red, yellow, green again, include details). Only then does iOS
+in Settings on the cluster's page (red, yellow, green again, vulnerabilities, include details). Only then does iOS
 ask for the permission and the app register with the relay; if declined, switches stay off. A
 failed registration is retried on the next foreground or cluster-page open (at most 3 attempts).
 The agent must have push enabled; the app fetches relay address, cluster ID and keys with
 `GetPushConfig` and registers (`platform: "ios"`). The relay sends `loc-key = "push.generic"`
-with `mutable-content`, `cid`, `st` and optional `d`; the **Notification Service Extension**
+with `mutable-content`, `cid`, `st` and optional `d`. Notices (`st = notice_new|notice_resolved`)
+come with `loc-key = "push.notice"` plus `k` (kind), `n` (count, a number), `lvl` (highest
+level) and `d` only for a single finding, collapse ID `<cluster_id>-<kind>` so they never
+replace status messages. **Vulnerabilities:** "Off", "Medium and up", "High and up" (default, for
+new clusters and, once and quietly, for existing ones with a switch on), "Critical only", sent to the relay as `notice_min` (`{"cve":"high"}`); one notification for a
+new CVE at or above the level and one when it is fixed, naming CVE, component and fix version
+with "Include details", more than 3 new ones at once as one summary with the count. An older
+relay without notices locks the picker ("Your relay does not support security notices yet");
+the app asks again daily. The **Notification Service Extension**
 (same keychain group, no network) fills in name, status and decrypted details (`PushRewrite`).
 Unknown cluster, switch off, invalid data or timeout → generic text. Foreground notifications
 still show as a banner; tapping opens the cluster. Removing a cluster or turning all switches off

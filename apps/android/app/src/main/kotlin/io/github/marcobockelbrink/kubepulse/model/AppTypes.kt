@@ -51,6 +51,7 @@ import kotlin.time.TimeSource
  * @property sleep Schlafzeit des Clusters beim Relay; `null` = keine oder unbekannt.
  * @property sleepAvailable Die Cluster-Seite zeigt „Schlafzeiten“ (die App spricht für den Cluster mit dem Relay).
  * @property silenceSupported Der Relay kennt „Nicht erreichbar“ (ältere, selbst betriebene nicht).
+ * @property noticesSupported Der Relay kennt Hinweise (Schwelle für Sicherheitslücken); sonst ist die Auswahl gesperrt.
  */
 data class ClusterRow(
     val record: ClusterRecord,
@@ -60,6 +61,7 @@ data class ClusterRow(
     val sleep: SleepSchedule? = null,
     val sleepAvailable: Boolean = false,
     val silenceSupported: Boolean = true,
+    val noticesSupported: Boolean = true,
 ) {
     val id: UUID get() = record.id
 

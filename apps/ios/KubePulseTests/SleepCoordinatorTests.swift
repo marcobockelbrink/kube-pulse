@@ -83,7 +83,8 @@ extension AppModelTests {
     defaults.removeObject(forKey: AppModel.silenceMigratedKey)
     let rig = pushRig(.available(try pushConfig(1)))
     let model = makeModel(push: rig.env)
-    XCTAssertEqual(model.pushDefaults, PushSwitches(red: true, yellow: true, green: false, details: false, unreachable: true))
+    // Dazu kommt die Schwelle für Sicherheitslücken (eigene Umstellung, `migrateToNotices`).
+    XCTAssertEqual(model.pushDefaults, PushSwitches(red: true, yellow: true, green: false, details: false, unreachable: true, cveMin: .high))
   }
 
   /// Wer eine bestehende Schlafzeit bearbeitet, verschiebt sie nicht stillschweigend in die eigene Zeitzone.
