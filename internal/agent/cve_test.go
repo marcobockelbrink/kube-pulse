@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -278,5 +279,79 @@ func TestCollectQueriesServerVersion(t *testing.T) {
 	p, _ = a.store.Get()
 	if ids(p.CVE.Findings) != "CVE-2026-2222" {
 		t.Fatalf("after a failed query the last known version must count: %+v", p.CVE)
+	}
+}
+
+// Verhalten: Eine Antwort ohne Stand (leeres Objekt, null, Liste ohne
+// generated) oder mit Stand weit in der Zukunft ersetzt die gute Liste nicht;
+// Funde und Stand bleiben.
+func TestTrackerRejectsListWithoutValidTime(t *testing.T) {
+	future := listJSON(t, cve.List{Generated: time.Now().Add(2 * time.Hour)})
+	for name, bad := range map[string][]byte{
+		"empty object": []byte(`{}`),
+		"null":         []byte(`null`),
+		"no generated": []byte(`{"entries":[]}`),
+		"future":       future,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					_, _ = w.Write(listJSON(t, testCVEList()))
+					return
+				}
+				_, _ = w.Write(bad)
+			}))
+			defer srv.Close()
+			tr := newCVETracker(srv.URL+cveListPath, srv.Client(), time.Now, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if err := tr.fetch(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if err := tr.fetch(context.Background()); err == nil {
+				t.Fatal("list without a valid time accepted")
+			}
+			got := tr.Check(kubelet1312)
+			if !got.ListTime.Equal(testListTime) || ids(got.Findings) != "CVE-2026-1111" {
+				t.Fatalf("after bad list: %+v", got)
+			}
+		})
+	}
+}
+
+// Verhalten: Die Wartezeiten streuen um ±10 %, damit nicht alle Agenten
+// gleichzeitig beim Relay anklopfen.
+func TestJitterStaysWithinTenPercent(t *testing.T) {
+	const d = 6 * time.Hour
+	lo, hi := d-d/10, d+d/10
+	seenLow, seenHigh := false, false
+	for i := 0; i < 1000; i++ {
+		j := jitter(d)
+		if j < lo || j > hi {
+			t.Fatalf("jitter(%v) = %v, want within [%v, %v]", d, j, lo, hi)
+		}
+		seenLow = seenLow || j < d
+		seenHigh = seenHigh || j > d
+	}
+	if !seenLow || !seenHigh {
+		t.Fatal("jitter does not spread to both sides")
+	}
+}
+
+// Verhalten: Die API-Server-Version kommt ohne Steuerzeichen an und wird
+// nicht mitten in einem UTF-8-Zeichen abgeschnitten.
+func TestServerVersionIsSanitized(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	cs.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{
+		GitVersion: "v1.31.2\x1b[31m\n" + strings.Repeat("ä", 40)}
+	a := peerAgent(t, cs, config.Config{}, &bytes.Buffer{})
+	got := a.apiServerVersion(context.Background())
+	if strings.ContainsAny(got, "\x1b\n") {
+		t.Fatalf("control characters kept: %q", got)
+	}
+	if !utf8.ValidString(got) || len(got) > 64 {
+		t.Fatalf("version = %q (%d bytes), want valid UTF-8 within 64 bytes", got, len(got))
+	}
+	if !strings.HasPrefix(got, "v1.31.2") {
+		t.Fatalf("version = %q", got)
 	}
 }

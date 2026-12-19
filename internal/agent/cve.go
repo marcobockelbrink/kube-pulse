@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"sync"
 	"time"
@@ -32,6 +33,11 @@ const (
 	// serverVersionTTL is how long collect reuses the API-server version
 	// before asking discovery again (upgrades show up within this time).
 	serverVersionTTL = 10 * time.Minute
+	// maxCVEListFuture is how far the list's time stamp may lie ahead of
+	// the agent's clock (clock skew).
+	maxCVEListFuture = time.Hour
+	// maxVersionLen caps a cluster-supplied version string.
+	maxVersionLen = 64
 )
 
 // cveTracker fetches the relay's CVE list and matches versions against it.
@@ -74,6 +80,8 @@ func newCVETracker(url string, client *http.Client, now func() time.Time, log *s
 
 // Run fetches the list right away and then every `every` until ctx ends.
 // After a failure it retries sooner (cveRetryMin, doubling up to every).
+// Every wait is spread by ±10 % (jitter), so agents do not hit the relay in
+// lockstep.
 func (t *cveTracker) Run(ctx context.Context, every time.Duration) {
 	retry := min(cveRetryMin, every)
 	for {
@@ -84,7 +92,7 @@ func (t *cveTracker) Run(ctx context.Context, every time.Duration) {
 		} else {
 			retry = min(cveRetryMin, every)
 		}
-		timer := time.NewTimer(wait)
+		timer := time.NewTimer(jitter(wait))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -150,12 +158,17 @@ func (t *cveTracker) fetch(ctx context.Context) error {
 	if err := json.Unmarshal(body, &l); err != nil {
 		return fmt.Errorf("decode CVE list: %w", err)
 	}
-	listTime := l.Generated
-	if listTime.IsZero() {
-		listTime = t.now()
+	// A list without its time stamp (`{}`, `null`, missing "generated") or
+	// from the future is broken: keep the good one instead of passing an
+	// empty list off as fresh.
+	if l.Generated.IsZero() {
+		return fmt.Errorf("CVE list without time stamp")
+	}
+	if l.Generated.After(t.now().Add(maxCVEListFuture)) {
+		return fmt.Errorf("CVE list time stamp %s lies in the future", l.Generated.Format(time.RFC3339))
 	}
 	t.mu.Lock()
-	t.list, t.listTime, t.etag = &l, listTime, resp.Header.Get("ETag")
+	t.list, t.listTime, t.etag = &l, l.Generated, resp.Header.Get("ETag")
 	t.mu.Unlock()
 	return nil
 }
@@ -206,15 +219,15 @@ func (a *Agent) apiServerVersion(ctx context.Context) string {
 		return a.serverVersion
 	}
 	a.serverVersionFailing = false
-	a.serverVersion = truncateVersion(info.GitVersion)
+	a.serverVersion = pulse.Truncate(info.GitVersion, maxVersionLen)
 	return a.serverVersion
 }
 
-// truncateVersion caps a cluster-supplied version string.
-func truncateVersion(s string) string {
-	const maxLen = 64
-	if len(s) > maxLen {
-		return s[:maxLen]
+// jitter spreads d uniformly within ±10 %.
+func jitter(d time.Duration) time.Duration {
+	spread := int64(d / 10)
+	if spread <= 0 {
+		return d
 	}
-	return s
+	return d - time.Duration(spread) + time.Duration(rand.Int64N(2*spread+1))
 }

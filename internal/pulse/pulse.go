@@ -30,6 +30,8 @@ const (
 	maxNameLen = 253
 	// maxReasonLen caps free-text reasons coming from the cluster.
 	maxReasonLen = 64
+	// maxVersionLen caps version strings coming from the cluster.
+	maxVersionLen = 64
 	// StuckAfter is how long a pod may fail to start before it counts as
 	// stuck: a normal rollout must not turn the light yellow.
 	StuckAfter = 5 * time.Minute
@@ -172,6 +174,9 @@ type Pulse struct {
 	// set. It is for the agent's log and is never sent.
 	UsageError error
 }
+
+// Truncate is truncate for cluster-supplied text outside this package.
+func Truncate(s string, max int) string { return truncate(s, max) }
 
 // truncate drops non-printable runes (ESC, other control characters,
 // newlines) from cluster-supplied text and limits it to max bytes.
@@ -398,7 +403,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 	for i := range nodes.Items {
 		node := nodes.Items[i]
-		if v := truncate(node.Status.NodeInfo.KubeletVersion, maxReasonLen); v != "" {
+		if v := truncate(node.Status.NodeInfo.KubeletVersion, maxVersionLen); v != "" {
 			p.KubeletVersions[v]++
 		}
 		if n, ok := notice(&node); ok {
