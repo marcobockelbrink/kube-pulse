@@ -30,8 +30,15 @@ var (
 // details. The cluster name never leaves the phone.
 type Message struct {
 	ClusterID string
-	Status    string // green, yellow, red; unreachable, not_awake, reachable (never with details)
+	Status    string // green, yellow, red; unreachable, not_awake, reachable (never with details); notice_new, notice_resolved
 	Details   string // Base64 AES-GCM blob, empty if not requested
+	// Notices (Status notice_new / notice_resolved): Kind is the notice
+	// kind (e.g. "cve"), Count the number of notices the message stands
+	// for and Level the highest of their levels. A single notice carries
+	// its encrypted short text in Details; a summary never does.
+	Kind  string
+	Count int
+	Level string
 }
 
 // Sender sends one message to one device of one platform.

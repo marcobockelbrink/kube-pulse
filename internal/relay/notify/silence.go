@@ -40,6 +40,7 @@ func (n *Notifier) SignOff(clusterID, replicaID string) (last bool) {
 		return !now.Before(n.startQuiet)
 	}
 	delete(c.replicas, replicaID)
+	forgetNoticeReplica(c, replicaID)
 	if !n.refresh(clusterID, c, now) {
 		return true
 	}
