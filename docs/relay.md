@@ -24,6 +24,7 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit des Clusters setzen (JSON, unterschrieben mit `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit entfernen (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
 | `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung und Abmeldung lesen (unterschrieben mit `subscribe_key`) |
+| `GET /v1/cve/kubernetes` | Öffentliche CVE-Liste zum Kubernetes-Kern für die Agents (JSON, mit `ETag`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
 Alles andere antwortet `404 not_found`. Die maschinenlesbare Beschreibung steht in
@@ -45,6 +46,36 @@ UTC; Statusmeldungen: bis die älteste Meldung aus dem Stundenfenster fällt).
 Verbindung nach außen auf, und die Netzwerk-Policy gibt keinen Ausgang frei – Cluster ohne
 Internet (air-gapped) laufen ohne Einschränkung. Nur Push und das Feedback aus der App
 brauchen den Relay.
+
+### CVE-Liste
+
+Der Relay lädt alle 6 Stunden (`--cve-every`) die bekannten Sicherheitslücken im
+Kubernetes-Kern und liefert sie unter `GET /v1/cve/kubernetes` als eine Liste aus. Die Agents
+holen sie und gleichen sie mit den Versionen ihres Clusters ab; der Relay erfährt dabei nichts
+über die Cluster.
+
+- **Quellen:** [OSV](https://osv.dev) (Paket `k8s.io/kubernetes`, `--cve-osv-url`) und der
+  [offizielle Kubernetes-CVE-Feed](https://kubernetes.io/docs/reference/issues-security/official-cve-feed/)
+  (`--cve-feed-url`). Zusammengeführt wird über die CVE-Nummer; hat OSV die CVE, gilt OSV,
+  der Feed ergänzt nur fehlende (OSV hinkt neuen CVEs oft hinterher).
+- **Nur der Kern:** kube-apiserver, kubelet und kube-proxy, erkannt an Stichworten im Text
+  (OSV) bzw. an den Versionszeilen (Feed). Betrifft eine CVE mehrere davon, steht
+  `kubernetes` als Komponente. Alles andere (Add-ons, Client-Bibliotheken, ingress-nginx)
+  fällt weg.
+- **Schweregrad** aus dem CVSS-3-Vektor, sonst aus der GHSA-Stufe, sonst „medium“.
+  **Versionen** aus den OSV-Bereichen bzw. den Zeilen „Affected Versions“/„Fixed Versions“
+  im Feed; ist dort nichts lesbar, steht die CVE ohne Bereiche in der Liste und trifft nie.
+  Zurückgezogene Meldungen behalten `"withdrawn": true`.
+- **Letzte gute Liste:** Schlägt eine der beiden Quellen fehl oder kommt nichts zurück,
+  bleibt die bisherige Liste unverändert stehen (Error-Zeile im Log). Die Liste liegt auch in
+  der Datenbank und steht nach einem Neustart sofort wieder bereit; ist sie jünger als
+  `--cve-every`, wartet der nächste Abruf entsprechend.
+- **Antwort:** `200` mit `ETag` und `Cache-Control: public, max-age=3600`; passt
+  `If-None-Match`, `304` ohne Inhalt. Vor dem ersten erfolgreichen Abruf `503
+  cve_list_unavailable`. Höchstens 500 Abrufe je Adresse und Tag (`429 rate_limited`).
+  Jede Quelle darf höchstens 16 MiB liefern.
+- **Abschalten:** `--cve-every 0`; die Route antwortet dann `404 not_found`, und der Relay
+  baut keine Verbindung zu OSV oder kubernetes.io auf.
 
 ### Push
 
@@ -245,6 +276,9 @@ cosign verify ghcr.io/marcobockelbrink/kube-pulse-relay:<version> \
 | – | `RELAY_APNS_TOPIC` | Bundle-ID der App, `io.github.marcobockelbrink.kubepulse` |
 | – | `RELAY_FCM_CREDENTIALS_FILE` | Pfad zum JSON-Schlüssel des Google-Dienstkontos (Android-Push) im Container |
 | `--public-url` | `RELAY_PUBLIC_URL` | leer (keine Selbstprüfung); sonst die öffentliche Adresse, `https://<relay-host>` ohne Pfad |
+| `--cve-every` | `RELAY_CVE_EVERY` | `6h`; Abstand der CVE-Abrufe, `0` schaltet die CVE-Liste ab |
+| `--cve-osv-url` | `RELAY_CVE_OSV_URL` | `https://api.osv.dev` |
+| `--cve-feed-url` | `RELAY_CVE_FEED_URL` | `https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` |
 
 **Push einschalten:** Für iPhones alle vier `RELAY_APNS_*` setzen, für Android
 `RELAY_FCM_CREDENTIALS_FILE`; jedes für sich oder beides. Fehlt beides, läuft der Relay ohne Push
@@ -356,6 +390,7 @@ app@bockelbrink.net" and keeps the input.
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Set the cluster's sleep schedule (JSON, signed with `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Remove the sleep schedule (signed with `subscribe_key`; `200` even if already gone) |
 | `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report and sign-off (signed with `subscribe_key`) |
+| `GET /v1/cve/kubernetes` | Public CVE list for the Kubernetes core, fetched by agents (JSON, with `ETag`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
 Everything else returns `404 not_found`. The machine-readable description is
@@ -376,6 +411,33 @@ reports: until the oldest report leaves the one-hour window).
 **Without the relay:** push is off in the chart (`push.enabled: false`). The agent then opens
 no outbound connection and the network policy allows no egress – air-gapped clusters work
 without restriction. Only push and in-app feedback need the relay.
+
+### CVE list
+
+Every 6 hours (`--cve-every`) the relay loads the known vulnerabilities in the Kubernetes core
+and serves them as one list at `GET /v1/cve/kubernetes`. Agents fetch it and match it against
+their cluster's versions; the relay learns nothing about the clusters.
+
+- **Sources:** [OSV](https://osv.dev) (package `k8s.io/kubernetes`, `--cve-osv-url`) and the
+  [official Kubernetes CVE feed](https://kubernetes.io/docs/reference/issues-security/official-cve-feed/)
+  (`--cve-feed-url`), merged by CVE number. If OSV has the CVE, OSV wins; the feed only adds
+  missing ones (OSV often lags behind new CVEs).
+- **Core only:** kube-apiserver, kubelet and kube-proxy, recognised by keywords in the text
+  (OSV) or by the version lines (feed). A CVE affecting several of them gets the component
+  `kubernetes`. Everything else (add-ons, client libraries, ingress-nginx) is dropped.
+- **Severity** from the CVSS 3 vector, else the GHSA rating, else "medium". **Versions** from
+  the OSV ranges or the feed's "Affected Versions"/"Fixed Versions" lines; if nothing is
+  readable the CVE is listed without ranges and never matches. Withdrawn advisories keep
+  `"withdrawn": true`.
+- **Last good list:** if either source fails or returns nothing, the previous list stays as it
+  is (error line in the log). The list is also stored in the database and is available again
+  right after a restart; if it is younger than `--cve-every`, the next fetch waits accordingly.
+- **Response:** `200` with `ETag` and `Cache-Control: public, max-age=3600`; a matching
+  `If-None-Match` gets `304` without a body. Before the first successful fetch
+  `503 cve_list_unavailable`. At most 500 requests per address and day (`429 rate_limited`).
+  Each source may return at most 16 MiB.
+- **Turning it off:** `--cve-every 0`; the route then answers `404 not_found` and the relay
+  makes no connection to OSV or kubernetes.io.
 
 ### Push
 
@@ -568,6 +630,9 @@ signed with cosign like the agent image).
 | – | `RELAY_APNS_TOPIC` | the app's bundle ID, `io.github.marcobockelbrink.kubepulse` |
 | – | `RELAY_FCM_CREDENTIALS_FILE` | path of the Google service-account JSON key (Android push) inside the container |
 | `--public-url` | `RELAY_PUBLIC_URL` | empty (no self-check); otherwise the public address, `https://<relay-host>` without a path |
+| `--cve-every` | `RELAY_CVE_EVERY` | `6h`; interval of CVE fetches, `0` turns the CVE list off |
+| `--cve-osv-url` | `RELAY_CVE_OSV_URL` | `https://api.osv.dev` |
+| `--cve-feed-url` | `RELAY_CVE_FEED_URL` | `https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` |
 
 **Enabling push:** for iPhones set all four `RELAY_APNS_*`, for Android set
 `RELAY_FCM_CREDENTIALS_FILE`; either or both. With neither the relay runs without push (one

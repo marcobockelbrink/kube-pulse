@@ -504,8 +504,8 @@ PRAGMA user_version = 3;`); err != nil {
 			t.Fatalf("open %d: cluster = %+v, %v", i, c, err)
 		}
 		var v int
-		if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 4 {
-			t.Fatalf("user_version = %d, %v; want 4", v, err)
+		if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 5 {
+			t.Fatalf("user_version = %d, %v; want 5", v, err)
 		}
 		_ = s.Close()
 	}
@@ -668,5 +668,27 @@ func TestPutSubscriptionKeepsUnreachable(t *testing.T) {
 	}
 	if subs, _ := s.ListSubscriptions(ctx, "a"); subs[0].Unreachable {
 		t.Fatal("switch stays on after it was turned off")
+	}
+}
+
+func TestCVEListSaveLoad(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	if _, _, _, err := s.LoadCVEList(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty load err = %v; want ErrNotFound", err)
+	}
+	at := time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC)
+	if err := s.SaveCVEList(ctx, []byte(`{"a":1}`), "e1", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCVEList(ctx, []byte(`{"b":2}`), "e2", at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	body, etag, got, err := s.LoadCVEList(ctx)
+	if err != nil || string(body) != `{"b":2}` || etag != "e2" || !got.Equal(at.Add(time.Hour)) {
+		t.Fatalf("load = %s, %q, %v, %v; want the second list", body, etag, got, err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM cve_list`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("rows = %d, %v; want 1", n, err)
 	}
 }

@@ -1,4 +1,4 @@
-// Package server baut den HTTP-Server des Relays: Routen (Feedback, Push),
+// Package server baut den HTTP-Server des Relays: Routen (Feedback, Push, CVE-Liste),
 // Zeitgrenzen, Datenablage, Notifier und den täglichen Aufräumlauf.
 package server
 
@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/relay/cvefeed"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/feedback"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/httpx"
@@ -35,6 +37,11 @@ const (
 	maxClusters      = 100_000
 	maxDevices       = 50
 	newClustersPerIP = 10
+	// Abrufe der CVE-Liste je IP und Tag. Agents holen sie alle paar
+	// Stunden; viele Cluster hinter einer NAT-Adresse sollen trotzdem passen.
+	cveFetchesPerIP = 500
+	// Zeitgrenze je Abruf einer CVE-Quelle.
+	cveClientTimeout = time.Minute
 )
 
 // Config stellt den Server ein.
@@ -51,6 +58,13 @@ type Config struct {
 	// Gesetzt prüft der Relay darüber, ob er von außen erreichbar ist, und
 	// hält sonst die Mitteilungen über stille Cluster zurück (selfcheck).
 	PublicURL string
+	// CVEEvery ist der Abstand, in dem der Relay die CVE-Liste neu lädt;
+	// 0 schaltet die Liste ab (GET /v1/cve/kubernetes antwortet dann 404).
+	CVEEvery time.Duration
+	// CVEOSVURL ist die Basisadresse der OSV-API, CVEFeedURL der offizielle
+	// Kubernetes-CVE-Feed (beide http/https, nur mit CVEEvery > 0 genutzt).
+	CVEOSVURL  string
+	CVEFeedURL string
 	// selfCheckInterval verkürzt in Tests den Abstand der Selbstprüfung.
 	selfCheckInterval time.Duration
 }
@@ -84,6 +98,14 @@ func New(cfg Config) (*http.Server, func(), error) {
 	if cfg.PublicURL != "" {
 		if self, err = selfcheck.New(selfcheck.Config{URL: cfg.PublicURL, Log: cfg.Log, Interval: cfg.selfCheckInterval}); err != nil {
 			return nil, nil, err
+		}
+	}
+	if cfg.CVEEvery > 0 {
+		if err := checkSourceURL(cfg.CVEOSVURL); err != nil {
+			return nil, nil, fmt.Errorf("cve osv url: %w", err)
+		}
+		if err := checkSourceURL(cfg.CVEFeedURL); err != nil {
+			return nil, nil, fmt.Errorf("cve feed url: %w", err)
 		}
 	}
 	st, err := store.Open(filepath.Join(cfg.DataDir, "relay.db"))
@@ -138,6 +160,25 @@ func New(cfg Config) (*http.Server, func(), error) {
 		pushapi.Unavailable(mux)
 		self = nil // ohne Push gibt es nichts zurückzuhalten
 	}
+	if cfg.CVEEvery > 0 {
+		client := &http.Client{Timeout: cveClientTimeout}
+		src := cvefeed.Merge(cvefeed.NewOSV(client, cfg.CVEOSVURL), cvefeed.NewOfficialFeed(client, cfg.CVEFeedURL))
+		feed := cvefeed.New(src, st, now, cfg.Log)
+		mux.Handle(cvefeed.Route, &cvefeed.Handler{
+			Feed:    feed,
+			PerIP:   ratelimit.NewDaily(cveFetchesPerIP, maxKeys, now),
+			Trusted: cfg.TrustedProxies,
+			Now:     now,
+			Log:     cfg.Log,
+		})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			feed.Run(ctx, cfg.CVEEvery)
+		}()
+	} else {
+		cfg.Log.Info("cve list disabled")
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if self != nil {
 			self.Answer(w.Header(), r)
@@ -181,6 +222,16 @@ func New(cfg Config) (*http.Server, func(), error) {
 		_ = st.Close()
 	}
 	return srv, closeFn, nil
+}
+
+// checkSourceURL lässt nur absolute http(s)-Adressen mit Host zu. Die
+// Fehlermeldung nennt den Wert nicht.
+func checkSourceURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return errors.New("must be an absolute http(s) URL")
+	}
+	return nil
 }
 
 // Cleanup löscht Feedback, das älter als 12 Monate ist, samt Bildern,

@@ -79,11 +79,18 @@ CREATE TABLE IF NOT EXISTS subscription (
   PRIMARY KEY (cluster_id, device_id)
 );
 CREATE INDEX IF NOT EXISTS subscription_token ON subscription(token);
+CREATE TABLE IF NOT EXISTS cve_list (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  body BLOB NOT NULL,
+  etag TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL
+);
 `
 
 // schemaVersion: 3 = subscription.last_pushed; 4 = cluster.sleep,
-// cluster.signed_off_at, subscription.unreachable.
-const schemaVersion = 4
+// cluster.signed_off_at, subscription.unreachable; 5 = Tabelle cve_list (legt
+// schema selbst an, kein eigener Migrationsschritt nötig).
+const schemaVersion = 5
 
 // Open öffnet (oder legt an) die Datenbank unter path. Die Datei ist nur
 // für den Eigentümer lesbar (0600).
@@ -634,4 +641,27 @@ func (s *Store) DeleteStaleClusters(ctx context.Context, before time.Time) (int,
 	}
 	n, err := res.RowsAffected()
 	return int(n), err
+}
+
+// SaveCVEList ersetzt die gespeicherte CVE-Liste (es gibt immer höchstens eine).
+func (s *Store) SaveCVEList(ctx context.Context, body []byte, etag string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO cve_list (id, body, etag, fetched_at) VALUES (1, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET body = excluded.body, etag = excluded.etag, fetched_at = excluded.fetched_at`,
+		body, etag, at.UTC().UnixNano())
+	return err
+}
+
+// LoadCVEList liefert die gespeicherte CVE-Liste; ErrNotFound, wenn es noch
+// keine gibt.
+func (s *Store) LoadCVEList(ctx context.Context) (body []byte, etag string, at time.Time, err error) {
+	var ns int64
+	err = s.db.QueryRowContext(ctx, `SELECT body, etag, fetched_at FROM cve_list WHERE id = 1`).Scan(&body, &etag, &ns)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, "", time.Time{}, err
+	}
+	return body, etag, time.Unix(0, ns).UTC(), nil
 }
