@@ -64,13 +64,57 @@ func TestCVENoticesOrderAndCap(t *testing.T) {
 	if !list[4].Withdrawn || list[0].Withdrawn {
 		t.Fatal("withdrawn flags wrong")
 	}
-	var many []cve.Finding
-	for i := 0; i < 100; i++ {
-		many = append(many, finding(fmt.Sprintf("CVE-%03d", i), cve.Low))
+}
+
+// Verhalten: Gibt es mehr Funde als MaxNoticesPerKind, fallen ganze Stufen von
+// unten weg (zuerst die zurückgezogenen, dann niedrig, mittel …), nie ein Teil
+// einer Stufe: Ein abgeschnittener Fund einer gemeldeten Stufe läse der Relay
+// als „behoben“. Passt schon die höchste Stufe allein nicht, fehlt die Art
+// (keine Aussage).
+func TestCVENoticesCapDropsWholeLevels(t *testing.T) {
+	gen := func(prefix string, n int, sev cve.Severity, withdrawn bool) []cve.Finding {
+		var fs []cve.Finding
+		for i := 0; i < n; i++ {
+			f := finding(fmt.Sprintf("CVE-%s-%03d", prefix, i), sev)
+			f.Withdrawn = withdrawn
+			fs = append(fs, f)
+		}
+		return fs
 	}
-	_, list, _, _ = cveNotices(nil)(cvePulse(pulse.StatusGreen, many...), testKeys, "x")
-	if len(list) != pushproto.MaxNoticesPerKind {
-		t.Fatalf("cap: %d", len(list))
+	levels := func(list []pushproto.Notice) map[string]int {
+		m := map[string]int{}
+		for _, n := range list {
+			if n.Withdrawn {
+				m["withdrawn"]++
+			} else {
+				m[n.Level]++
+			}
+		}
+		return m
+	}
+	// 10 kritisch + 30 hoch + 30 mittel + 5 zurückgezogen = 75 > 64:
+	// mittel und die zurückgezogenen fallen ganz weg, 40 bleiben.
+	var fs []cve.Finding
+	fs = append(fs, gen("c", 10, cve.Critical, false)...)
+	fs = append(fs, gen("h", 30, cve.High, false)...)
+	fs = append(fs, gen("m", 30, cve.Medium, false)...)
+	fs = append(fs, gen("w", 5, cve.High, true)...)
+	_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, fs...), testKeys, "x")
+	if !ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if got := levels(list); len(list) != 40 || got["critical"] != 10 || got["high"] != 30 || got["medium"] != 0 || got["withdrawn"] != 0 {
+		t.Fatalf("kept %d: %v", len(list), got)
+	}
+	// Genau 64 passen ganz.
+	_, list, ok, _ = cveNotices(nil)(cvePulse(pulse.StatusGreen, gen("l", pushproto.MaxNoticesPerKind, cve.Low, false)...), testKeys, "x")
+	if !ok || len(list) != pushproto.MaxNoticesPerKind {
+		t.Fatalf("64 lows: ok=%v len=%d", ok, len(list))
+	}
+	// Schon die höchste Stufe allein ist zu groß: keine Aussage.
+	_, list, ok, err = cveNotices(nil)(cvePulse(pulse.StatusGreen, append(gen("c", 65, cve.Critical, false), gen("l", 3, cve.Low, false)...)...), testKeys, "x")
+	if ok || err != nil || list != nil {
+		t.Fatalf("highest level alone too large: ok=%v err=%v len=%d", ok, err, len(list))
 	}
 }
 

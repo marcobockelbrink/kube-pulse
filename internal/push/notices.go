@@ -34,7 +34,8 @@ func versionList(vs []cve.VersionCount) string {
 }
 
 // cveFindings returns the findings to report: highest severity first,
-// withdrawn after the open ones, then by ID, at most MaxNoticesPerKind.
+// withdrawn after the open ones, then by ID, at most MaxNoticesPerKind (whole
+// levels only).
 // ok=false when the kind cannot be stated: no result yet, or a finding has a
 // level the relay does not know (reporting without it could claim "nothing open").
 func cveFindings(p pulse.Pulse) (fs []cve.Finding, ok bool, bad []string) {
@@ -61,7 +62,24 @@ func cveFindings(p pulse.Pulse) (fs []cve.Finding, ok bool, bad []string) {
 		return a.ID < b.ID
 	})
 	if len(fs) > pushproto.MaxNoticesPerKind {
-		fs = fs[:pushproto.MaxNoticesPerKind]
+		// Drop whole groups from the bottom (withdrawn, then the lowest
+		// level), never part of one: a cut finding of a reported level would
+		// read as "resolved". If even the highest group does not fit, there
+		// is no statement.
+		group := func(f cve.Finding) string { return fmt.Sprintf("%t/%s", f.Withdrawn, f.Severity) }
+		end := 0
+		for i := 1; i <= len(fs); i++ {
+			if i == len(fs) || group(fs[i]) != group(fs[i-1]) {
+				if i > pushproto.MaxNoticesPerKind {
+					break
+				}
+				end = i
+			}
+		}
+		if end == 0 {
+			return nil, false, nil
+		}
+		fs = fs[:end]
 	}
 	return fs, true, nil
 }
