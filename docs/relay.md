@@ -109,14 +109,18 @@ Clusternamen und kann die Details nicht lesen.
   Clustern werden `keys` ignoriert – gespeicherte Schlüssel werden nie ersetzt.
 - **Anmeldung:** `platform` = `ios`, `token` Hex (64–200 Zeichen), `environment` nur
   `production` (TestFlight und App Store; sonst `400 unsupported_environment`), Schalter
-  `red`, `yellow`, `green`, `details`. Nach einer Anmeldung bei einem schon roten Cluster geht
+  `red`, `yellow`, `green`, `details`, optional `notice_min` (je Hinweisart die niedrigste
+  Stufe, z. B. `{"cve":"high"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
   der Push sofort raus, ohne auf die nächste Meldung zu warten – sofern der Relay seit seinem
   Start schon eine Meldung dieses Clusters bekommen hat (der Replika-Stand liegt nur im
   Speicher). Sonst kommt der Push mit dem nächsten Herzschlag des Agents (spätestens 15 min).
 - **„Wieder grün“** geht nur an Geräte, denen vorher Rot oder Gelb tatsächlich gepusht wurde;
   ein still vermerkter Stand (Schalter aus) zählt nicht.
 - **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, Base64, ≤ 2048 Zeichen).
+  `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve` eine Liste
+  mit `tag` (32 Hex), `level`, `d` (Base64, ≤ 256 Zeichen), `withdrawn`; höchstens 64 je Art,
+  Tags je Art eindeutig, bei `bye` nicht erlaubt; fehlt eine Art, bleibt sie unverändert, eine
+  leere Liste heißt „keine offen“). Body höchstens 32 KiB.
 - **Abmeldung:** Beim Beenden (SIGTERM) schickt der Agent ab v0.8.0 einmal eine Meldung mit
   `status: bye`, ohne `details` und `keys` (ein Versuch, höchstens 5 s). Sie zählt nicht als
   Meldung. Der Cluster gilt erst als abgemeldet, wenn sich die letzte dem Relay bekannte
@@ -479,14 +483,18 @@ cannot read the details.
   stored keys are never replaced.
 - **Subscription:** `platform` = `ios`, `token` hex (64–200 characters), `environment` only
   `production` (TestFlight and App Store; otherwise `400 unsupported_environment`), switches
-  `red`, `yellow`, `green`, `details`. Subscribing to a cluster that is already red sends the
+  `red`, `yellow`, `green`, `details`, optional `notice_min` (per notice kind the lowest level,
+  e.g. `{"cve":"high"}`; absent means no notices). Subscribing to a cluster that is already red sends the
   push right away instead of waiting for the next report – provided the relay has received a
   report from that cluster since it started (replica state is kept in memory only). Otherwise
   the push comes with the agent's next heartbeat (at most 15 min).
 - **"Green again"** only goes to devices that were actually pushed red or yellow before; a
   silently recorded state (switch off) does not count.
 - **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, base64, ≤ 2048 characters).
+  `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve` a list
+  of `tag` (32 hex), `level`, `d` (base64, ≤ 256 characters), `withdrawn`; at most 64 per kind,
+  tags unique per kind, not allowed with `bye`; an absent kind stays unchanged, an empty list
+  means none open). Body at most 32 KiB.
 - **Sign-off:** on shutdown (SIGTERM) the agent, from v0.8.0, sends one report with
   `status: bye`, without `details` and `keys` (one attempt, at most 5 s). It does not count as
   a report. The cluster only counts as signed off once the last replica known to the relay has

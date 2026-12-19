@@ -855,3 +855,121 @@ func TestSubscribeIOSWithoutAPNsUnavailable(t *testing.T) {
 	e.clock.Add(time.Second)
 	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: androidBody(t, androidToken), key: k.Subscribe[:]}))
 }
+
+// noticeRec zählt ReportNotices-Aufrufe, der Rest geht an den echten Notifier.
+type noticeRec struct {
+	*notify.Notifier
+	calls []map[string][]pushproto.Notice
+}
+
+func (r *noticeRec) ReportNotices(c, rep string, m map[string][]pushproto.Notice) {
+	r.calls = append(r.calls, m)
+	r.Notifier.ReportNotices(c, rep, m)
+}
+
+const noticeTag = "0123456789abcdef0123456789abcdef"
+
+func noticeStatus(t *testing.T, status string, n map[string][]pushproto.Notice) []byte {
+	return mustJSON(t, pushproto.StatusReport{Replica: replica, Status: status, Time: "2026-12-09T10:00:00Z", Notices: n})
+}
+
+func TestStatusAcceptsNotices(t *testing.T) {
+	e := newEnv(t)
+	rec := &noticeRec{Notifier: e.n}
+	e.h.Notifier = rec
+	k, cid := e.register(1, "")
+	n := map[string][]pushproto.Notice{"cve": {
+		{Tag: noticeTag, Level: "high", D: "YWJj"},
+		{Tag: strings.Repeat("a", 32), Level: "", D: "", Withdrawn: true},
+	}}
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: noticeStatus(t, "green", n), key: k.Report[:]}))
+	if len(rec.calls) != 1 || len(rec.calls[0]["cve"]) != 2 {
+		t.Fatalf("calls %+v", rec.calls)
+	}
+	// leere Liste = „keine offen“ wird ebenfalls weitergereicht
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: noticeStatus(t, "green", map[string][]pushproto.Notice{"cve": {}}), key: k.Report[:]}))
+	if len(rec.calls) != 2 {
+		t.Fatalf("calls %d", len(rec.calls))
+	}
+}
+
+func TestStatusWithoutNoticesDoesNotCallReportNotices(t *testing.T) {
+	e := newEnv(t)
+	rec := &noticeRec{Notifier: e.n}
+	e.h.Notifier = rec
+	k, cid := e.register(1, "")
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: statusBody(t, "green", nil), key: k.Report[:]}))
+	if len(rec.calls) != 0 {
+		t.Fatalf("calls %+v", rec.calls)
+	}
+}
+
+func TestStatusRejectsBadNotices(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	ok := pushproto.Notice{Tag: noticeTag, Level: "high", D: "YWJj"}
+	with := func(f func(n *pushproto.Notice)) map[string][]pushproto.Notice {
+		n := ok
+		f(&n)
+		return map[string][]pushproto.Notice{"cve": {n}}
+	}
+	many := make([]pushproto.Notice, pushproto.MaxNoticesPerKind+1)
+	for i := range many {
+		many[i] = pushproto.Notice{Tag: fmt.Sprintf("%032x", i), Level: "low", D: "YWJj"}
+	}
+	for name, c := range map[string]struct {
+		status string
+		n      map[string][]pushproto.Notice
+	}{
+		"kind":        {"green", map[string][]pushproto.Notice{"gpu": {ok}}},
+		"short tag":   {"green", with(func(n *pushproto.Notice) { n.Tag = "abcd" })},
+		"upper tag":   {"green", with(func(n *pushproto.Notice) { n.Tag = strings.ToUpper(noticeTag) })},
+		"nothex tag":  {"green", with(func(n *pushproto.Notice) { n.Tag = strings.Repeat("z", 32) })},
+		"level":       {"green", with(func(n *pushproto.Notice) { n.Level = "urgent" })},
+		"empty level": {"green", with(func(n *pushproto.Notice) { n.Level = "" })},
+		"blob long":   {"green", with(func(n *pushproto.Notice) { n.D = strings.Repeat("A", pushproto.MaxNoticeBlob+4) })},
+		"blob b64":    {"green", with(func(n *pushproto.Notice) { n.D = "%%%" })},
+		"empty blob":  {"green", with(func(n *pushproto.Notice) { n.D = "" })},
+		"too many":    {"green", map[string][]pushproto.Notice{"cve": many}},
+		"duplicate":   {"green", map[string][]pushproto.Notice{"cve": {ok, ok}}},
+		"bye":         {pushproto.StatusBye, map[string][]pushproto.Notice{"cve": {ok}}},
+	} {
+		w := e.do(req{method: "POST", path: statusPath(cid), body: noticeStatus(t, c.status, c.n), key: k.Report[:]})
+		if w.Code != 400 {
+			t.Fatalf("%s: code=%d %s", name, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestSubscribeStoresNoticeMin(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	body := mustJSON(t, pushproto.Subscription{Platform: "ios", Token: token, Environment: "production", Red: true, NoticeMin: map[string]string{"cve": "high"}})
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: body, key: k.Subscribe[:]}))
+	subs, err := e.st.ListSubscriptions(e.ctx, cid)
+	if err != nil || len(subs) != 1 || subs[0].NoticeMin["cve"] != "high" {
+		t.Fatalf("subs %+v err %v", subs, err)
+	}
+	// ältere App ohne Feld: keine Schwelle
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
+	subs, _ = e.st.ListSubscriptions(e.ctx, cid)
+	if len(subs) != 1 || len(subs[0].NoticeMin) != 0 {
+		t.Fatalf("subs %+v", subs)
+	}
+}
+
+func TestSubscribeRejectsBadNoticeMin(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	for name, m := range map[string]map[string]string{
+		"kind":  {"gpu": "high"},
+		"level": {"cve": "urgent"},
+		"empty": {"cve": ""},
+	} {
+		body := mustJSON(t, pushproto.Subscription{Platform: "ios", Token: token, Environment: "production", NoticeMin: m})
+		w := e.do(req{method: "PUT", path: subPath(cid, device), body: body, key: k.Subscribe[:]})
+		if w.Code != 400 {
+			t.Fatalf("%s: code=%d", name, w.Code)
+		}
+	}
+}

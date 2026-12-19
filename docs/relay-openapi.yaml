@@ -466,6 +466,17 @@ components:
             Notify when the cluster stops reporting (`unreachable`), does not
             wake up after its sleep schedule (`not_awake`) and when it is back
             (`reachable`). Optional; absent means false.
+        notice_min:
+          type: object
+          description: >-
+            Per notice kind the lowest level the device is notified about
+            (kind `cve`: low, medium, high, critical). Absent kind or absent
+            field (older apps) means no notices of that kind. Unknown kind or
+            level is rejected with 400.
+          propertyNames: {enum: [cve]}
+          additionalProperties:
+            type: string
+            enum: [low, medium, high, critical]
       allOf:
         - if:
             properties: {platform: {const: ios}}
@@ -495,6 +506,38 @@ components:
           contentEncoding: base64
           maxLength: 2048
           description: AES-256-GCM sealed details (nonce‖ciphertext); the relay cannot read them.
+        notices:
+          type: object
+          description: >-
+            Open notices per kind (`cve`). A kind that is absent stays
+            unchanged; an empty list means none open. At most 64 per kind, tags
+            unique within a kind. Forbidden with status `bye`. Request bodies of
+            status reports are limited to 32 KiB.
+          propertyNames: {enum: [cve]}
+          additionalProperties:
+            type: array
+            maxItems: 64
+            items:
+              type: object
+              additionalProperties: false
+              required: [tag, d]
+              properties:
+                tag:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+                  description: HMAC tag of the notice key; the relay cannot read the key.
+                level:
+                  type: string
+                  enum: [low, medium, high, critical]
+                  description: Required unless `withdrawn` is true.
+                d:
+                  type: string
+                  contentEncoding: base64
+                  maxLength: 256
+                  description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                withdrawn:
+                  type: boolean
+                  default: false
         keys:
           type: object
           additionalProperties: false

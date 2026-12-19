@@ -41,6 +41,8 @@ import (
 
 const (
 	maxBody = 4 << 10
+	// maxStatusBody: ein Bericht mit 64 Hinweisen je Art (je ~350 Byte) plus Details.
+	maxStatusBody = 32 << 10
 	// Statusmeldungen je Cluster in einer rollierenden Stunde.
 	reportsPerHour       = 60
 	subscriptionsPerHour = 120 // An- und Abmeldungen und Änderungen der Schlafzeit je Cluster
@@ -77,6 +79,8 @@ type Notifier interface {
 	// SignOff meldet eine Replika ab; true, wenn keine lebende mehr bekannt ist.
 	SignOff(clusterID, replica string) bool
 	Wake(clusterID string)
+	// ReportNotices meldet die Hinweise einer Replika je Art.
+	ReportNotices(clusterID, replica string, rep map[string][]pushproto.Notice)
 }
 
 // Handler bedient die Push-Endpunkte. MaxClusters und MaxDevices müssen
@@ -205,9 +209,9 @@ func short(id string) string {
 	return id
 }
 
-// readBody liest höchstens maxBody Bytes.
-func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *apiError) {
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+// readBody liest höchstens limit Bytes.
+func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, *apiError) {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -259,7 +263,7 @@ func (h *Handler) deviceRequest(w http.ResponseWriter, r *http.Request) (c store
 	if !isHex(cluster, 32) || !isHex(device, 32) {
 		return store.Cluster{}, "", nil, &errField
 	}
-	body, aerr = readBody(w, r)
+	body, aerr = readBody(w, r, maxBody)
 	if aerr != nil {
 		return store.Cluster{}, "", nil, aerr
 	}
@@ -300,6 +304,8 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 		aerr = &errField
 	case !validToken(s.Platform, s.Token):
 		aerr = &errField
+	case !pushproto.ValidNoticeMin(s.NoticeMin):
+		aerr = &errField
 	case !h.platformReady(s.Platform):
 		aerr = &errUnavailable
 	case s.Environment != "production":
@@ -311,7 +317,7 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	err := h.Store.PutSubscription(r.Context(), store.Subscription{
 		ClusterID: cluster, DeviceID: device, Platform: s.Platform, Token: s.Token,
-		Red: s.Red, Yellow: s.Yellow, Green: s.Green, Details: s.Details, Unreachable: s.Unreachable,
+		Red: s.Red, Yellow: s.Yellow, Green: s.Green, Details: s.Details, Unreachable: s.Unreachable, NoticeMin: s.NoticeMin,
 	}, h.MaxDevices)
 	switch {
 	case errors.Is(err, store.ErrFull):
@@ -388,7 +394,7 @@ func validReport(rep *pushproto.StatusReport) bool {
 	case "green", "yellow", "red":
 	case pushproto.StatusBye:
 		// Die Abmeldung trägt weder Details noch Schlüssel.
-		if rep.Details != "" || rep.Keys != nil {
+		if rep.Details != "" || rep.Keys != nil || rep.Notices != nil {
 			return false
 		}
 	default:
@@ -406,6 +412,43 @@ func validReport(rep *pushproto.StatusReport) bool {
 		}
 		if _, err := base64.StdEncoding.DecodeString(rep.Details); err != nil {
 			return false
+		}
+	}
+	return validNotices(rep.Notices)
+}
+
+// validNotices prüft die Hinweise je Art: Art bekannt, Tag 32 Hex (klein),
+// Stufe bekannt, Kurztext gültiges Base64 ≤ MaxNoticeBlob, höchstens
+// MaxNoticesPerKind je Art, kein Tag doppelt. Zurückgezogene Einträge dürfen
+// Stufe und Kurztext weglassen.
+func validNotices(m map[string][]pushproto.Notice) bool {
+	for kind, list := range m {
+		if _, ok := pushproto.NoticeKinds[kind]; !ok || len(list) > pushproto.MaxNoticesPerKind {
+			return false
+		}
+		seen := make(map[string]bool, len(list))
+		for _, n := range list {
+			if !isHex(n.Tag, 32) || seen[n.Tag] {
+				return false
+			}
+			seen[n.Tag] = true
+			if n.Level != "" || !n.Withdrawn {
+				if pushproto.LevelRank(kind, n.Level) == 0 {
+					return false
+				}
+			}
+			if n.D == "" {
+				if !n.Withdrawn {
+					return false
+				}
+				continue
+			}
+			if len(n.D) > pushproto.MaxNoticeBlob {
+				return false
+			}
+			if _, err := base64.StdEncoding.DecodeString(n.D); err != nil {
+				return false
+			}
 		}
 	}
 	return true
@@ -431,7 +474,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, errField, "status", "")
 		return
 	}
-	body, aerr := readBody(w, r)
+	body, aerr := readBody(w, r, maxStatusBody)
 	if aerr != nil {
 		h.fail(w, *aerr, "status", cluster)
 		return
@@ -496,6 +539,9 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	}
 	done = true
 	h.Notifier.Report(cluster, rep.Replica, rep.Status, rep.Details)
+	if rep.Notices != nil {
+		h.Notifier.ReportNotices(cluster, rep.Replica, rep.Notices)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
