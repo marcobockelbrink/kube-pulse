@@ -57,6 +57,7 @@ type Agent struct {
 
 	reporter    *push.Reporter // nil while push is off
 	cve         *cveTracker    // CVE list from the relay; nil while push is off
+	cveEvery    time.Duration  // test override for the CVE list interval (0 = cveFetchEvery)
 	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
 
 	clock func() time.Time // test override for the clock of invite authentication and RenewDevice (nil = time.Now)
@@ -274,7 +275,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	}()
 
 	if a.cve != nil {
-		go a.cve.Run(ctx, cveFetchEvery)
+		every := cveFetchEvery
+		if a.cveEvery > 0 {
+			every = a.cveEvery
+		}
+		go a.cve.Run(ctx, every)
 	}
 
 	var reported chan struct{} // closed when the reporter has signed off
