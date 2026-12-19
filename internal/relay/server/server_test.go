@@ -395,11 +395,26 @@ func TestCVERouteServesMergedList(t *testing.T) {
 }
 
 func TestNewRejectsBadCVEURL(t *testing.T) {
-	for _, u := range []string{"ftp://x", "api.osv.dev", ""} {
+	for _, u := range []string{"ftp://x", "api.osv.dev", "", "http://api.osv.dev/v1", "http://10.0.0.1/x", "http://localhost.evil.example/"} {
 		_, _, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			CVEEvery: time.Hour, CVEOSVURL: u, CVEFeedURL: "https://kubernetes.io/feed.json"})
 		if err == nil {
 			t.Fatalf("osv url %q accepted", u)
+		}
+	}
+}
+
+// Verhalten: Quellen gehen nur über https; http nur an die eigene Maschine
+// (Tests, lokaler Spiegel).
+func TestCheckSourceURL(t *testing.T) {
+	for _, u := range []string{"https://api.osv.dev/v1/query", "http://127.0.0.1:8080/x", "http://[::1]:9/x", "http://localhost:1/feed.json"} {
+		if err := checkSourceURL(u); err != nil {
+			t.Errorf("%q rejected: %v", u, err)
+		}
+	}
+	for _, u := range []string{"http://api.osv.dev/v1", "http://10.0.0.1/x", "http://localhost.evil.example/", "http://127.0.0.1.nip.io/", "https://", "ftp://x"} {
+		if err := checkSourceURL(u); err == nil {
+			t.Errorf("%q accepted", u)
 		}
 	}
 }

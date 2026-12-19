@@ -85,7 +85,8 @@ holen sie und gleichen sie mit den Versionen ihres Clusters ab; der Relay erfäh
   `GET https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` auf.
   Wer den Ausgang des Relays beschränkt, gibt `api.osv.dev` und `kubernetes.io` auf Port 443
   frei (bzw. die Hosts aus `--cve-osv-url`/`--cve-feed-url`); sonst bleibt die Route bei
-  `503 cve_list_unavailable` bzw. bei der letzten guten Liste.
+  `503 cve_list_unavailable` bzw. bei der letzten guten Liste. Beide Adressen müssen `https`
+  sein; `http` nimmt der Relay nur für die eigene Maschine (`localhost`, `127.0.0.1`, `::1`).
 - **Abschalten:** `--cve-every 0`; die Route antwortet dann `404 not_found`, und der Relay
   baut keine Verbindung zu OSV oder kubernetes.io auf. Die Agents finden dann keine Liste;
   die App zeigt dauerhaft „Die CVE-Liste wird noch geladen“, Mitteilungen gibt es keine.
@@ -484,7 +485,8 @@ their cluster's versions; the relay learns nothing about the clusters.
   `GET https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json`.
   If you restrict the relay's egress, allow `api.osv.dev` and `kubernetes.io` on port 443 (or
   the hosts from `--cve-osv-url`/`--cve-feed-url`); otherwise the route stays at
-  `503 cve_list_unavailable` or at the last good list.
+  `503 cve_list_unavailable` or at the last good list. Both addresses must use `https`; the
+  relay accepts `http` only for the local machine (`localhost`, `127.0.0.1`, `::1`).
 - **Turning it off:** `--cve-every 0`; the route then answers `404 not_found` and the relay
   makes no connection to OSV or kubernetes.io. Agents then find no list; the app keeps showing
   "The CVE list is still loading" and there are no notifications.

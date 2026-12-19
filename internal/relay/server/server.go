@@ -222,14 +222,24 @@ func New(cfg Config) (*http.Server, func(), error) {
 	return srv, closeFn, nil
 }
 
-// checkSourceURL lässt nur absolute http(s)-Adressen mit Host zu. Die
-// Fehlermeldung nennt den Wert nicht.
+// checkSourceURL lässt nur absolute https-Adressen mit Host zu; http nur an
+// die eigene Maschine (localhost, 127.0.0.0/8, ::1), etwa für Tests oder
+// einen lokalen Spiegel. Die Fehlermeldung nennt den Wert nicht.
 func checkSourceURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return errors.New("must be an absolute http(s) URL")
+	if err != nil || u.Host == "" || u.Hostname() == "" {
+		return errors.New("must be an absolute https URL")
 	}
-	return nil
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		h := u.Hostname()
+		if ip, err := netip.ParseAddr(h); h == "localhost" || (err == nil && ip.IsLoopback()) {
+			return nil
+		}
+	}
+	return errors.New("must be an absolute https URL (http only for loopback)")
 }
 
 // Cleanup löscht Feedback, das älter als 12 Monate ist, samt Bildern,
