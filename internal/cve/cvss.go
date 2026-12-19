@@ -24,17 +24,21 @@ func roundUp(x float64) float64 {
 }
 
 // FromVector computes the CVSS v3.0/v3.1 base score from a vector string such
-// as "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H". ok is false for anything
+// as "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H". Further well-formed
+// metrics (temporal, environmental) are ignored. ok is false for anything
 // unknown or malformed.
 func FromVector(vector string) (score float64, ok bool) {
 	parts := strings.Split(vector, "/")
-	if len(parts) != 9 || (parts[0] != "CVSS:3.1" && parts[0] != "CVSS:3.0") {
+	if len(parts) < 9 || (parts[0] != "CVSS:3.1" && parts[0] != "CVSS:3.0") {
 		return 0, false
 	}
 	m := map[string]string{}
 	for _, p := range parts[1:] {
 		k, v, found := strings.Cut(p, ":")
 		if !found {
+			return 0, false
+		}
+		if k == "" || v == "" {
 			return 0, false
 		}
 		if _, dup := m[k]; dup {

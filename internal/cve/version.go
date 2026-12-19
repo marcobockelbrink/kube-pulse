@@ -35,8 +35,13 @@ func isPreRelease(s string) bool {
 func parse(raw string) (semver, bool) {
 	s := strings.TrimPrefix(strings.TrimSpace(raw), "v")
 	var v semver
+	build := false
+	if i := strings.Index(s, "+"); i >= 0 {
+		build = true
+		s = s[:i]
+	}
 	rest := ""
-	if i := strings.IndexAny(s, "-+"); i >= 0 {
+	if i := strings.Index(s, "-"); i >= 0 {
 		rest = s[i:]
 		s = s[:i]
 	}
@@ -53,12 +58,14 @@ func parse(raw string) (semver, bool) {
 		nums[i] = n
 	}
 	v.maj, v.min, v.patch = nums[0], nums[1], nums[2]
+	// A "+" build suffix (e.g. +k3s1) marks a vendor build and is never part
+	// of the version. Other "-" suffixes (-gke.N, -eks-...) are vendor builds too.
+	v.managed = build
 	switch {
 	case rest == "":
-	case strings.HasPrefix(rest, "-") && isPreRelease(rest[1:]):
+	case isPreRelease(rest[1:]):
 		v.pre = rest[1:]
 	default:
-		// Vendor builds (-gke.N, -eks-..., +k3s1) are managed distributions.
 		v.managed = true
 	}
 	return v, true

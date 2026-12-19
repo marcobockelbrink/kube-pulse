@@ -146,3 +146,14 @@ func TestMatchSortedBySeverityThenID(t *testing.T) {
 		t.Errorf("order = %v", ids)
 	}
 }
+
+func TestMatchCurrentDeterministicEqualVersions(t *testing.T) {
+	l := List{Entries: []Entry{entry("CVE-1", "kubernetes", High, kubeletFix)}}
+	want := []VersionCount{{"1.31.2", 0}, {"1.31.2", 2}}
+	for i := 0; i < 50; i++ {
+		got := Match(l, Versions{APIServer: "v1.31.2", Kubelets: map[string]int{"v1.31.2": 2}})
+		if len(got) != 1 || !reflect.DeepEqual(got[0].Current, want) {
+			t.Fatalf("unexpected %+v", got)
+		}
+	}
+}

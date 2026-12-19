@@ -14,6 +14,7 @@ func TestCoreVersion(t *testing.T) {
 		{"v1.30.2+k3s1", "1.30.2", true, true},
 		{"1.29.0-eks-abcdef", "1.29.0", true, true},
 		{"v1.32.0-rc.1", "1.32.0", false, true},
+		{"v1.32.0-rc.1+k3s1", "1.32.0", true, true},
 		{"latest", "", false, false},
 		{"", "", false, false},
 		{"v1.31", "", false, false},
@@ -40,5 +41,12 @@ func TestCompareVersionPrerelease(t *testing.T) {
 				t.Errorf("compareVersions(%q,%q) = %d, want %d", ordered[i], ordered[j], got, want)
 			}
 		}
+	}
+}
+
+func TestParseBuildSuffixNotInVersion(t *testing.T) {
+	v, ok := parse("v1.32.0-rc.1+k3s1")
+	if !ok || v.String() != "1.32.0-rc.1" || !v.managed {
+		t.Errorf("got %q managed=%v ok=%v", v.String(), v.managed, ok)
 	}
 }

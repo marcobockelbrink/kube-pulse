@@ -91,7 +91,12 @@ func Match(l List, vs Versions) []Finding {
 		if len(f.Current) == 0 {
 			continue
 		}
-		sort.Slice(f.Current, func(i, j int) bool { return compareVersions(f.Current[i].Version, f.Current[j].Version) < 0 })
+		sort.SliceStable(f.Current, func(i, j int) bool {
+			if c := compareVersions(f.Current[i].Version, f.Current[j].Version); c != 0 {
+				return c < 0
+			}
+			return f.Current[i].Nodes < f.Current[j].Nodes
+		})
 		for v := range fixed {
 			f.Fixed = append(f.Fixed, v)
 		}
