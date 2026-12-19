@@ -26,6 +26,15 @@
     "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
     "blob": "oKGio6SlpqeoqaqrNUrtkeFFHWJ+zEkBq8lru26QVmL3JXJYLykuWiHPo9KZfzVGgcm1kMGEb+bTempQz7oUaJ7RJiVzNT5CcumrZLmKyavAwb9lYeLPaUa++MHBfFojLg=="
   },
+  "notice": {
+    "cluster_id": "66bd7e29306bc0837bebbf2b330fbb46",
+    "kind": "cve",
+    "key": "CVE-2025-1767",
+    "tag": "07ba9566831a71893c758a98feceb977",
+    "plaintext": "{\"id\":\"CVE-2025-1767\",\"c\":\"kubelet\",\"s\":\"high\",\"v\":\"1.31.2×3\",\"f\":\"1.31.5\"}",
+    "nonce": "b0b1b2b3b4b5b6b7b8b9babb",
+    "blob": "sLGys7S1tre4ubq7en88ItwymnQWNGYBXnaDNwwFDvJT3X0xVYfwezzWYosk5HloI/C7WeBZldw79skN95AdsiT+u0BX7z1KJw4cwHV0wQ5VYYISDCHKGmFaRpzKRp1QkuXi6VC9qb4="
+  },
   "sleep": {
     "schedule": {
       "tz": "Europe/Berlin",

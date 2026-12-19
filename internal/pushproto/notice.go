@@ -1,0 +1,167 @@
+package pushproto
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+const (
+	// PushNoticeNew und PushNoticeResolved sind die Push-Status (`st`) der Hinweise.
+	PushNoticeNew      = "notice_new"
+	PushNoticeResolved = "notice_resolved"
+
+	// MaxNoticeBlob ist die größte Länge des Base64-Kurztexts eines Hinweises.
+	MaxNoticeBlob = 256
+	// MaxNoticesPerKind ist die größte Zahl Hinweise je Art in einem Bericht.
+	MaxNoticesPerKind = 64
+)
+
+// NoticeKinds nennt je Art die Stufen, aufsteigend geordnet. Die Stufen sind
+// einfache Zeichenketten, damit das Protokollpaket keine Fachpakete einbindet.
+var NoticeKinds = map[string][]string{
+	"cve": {"low", "medium", "high", "critical"},
+}
+
+// Notice ist ein Hinweis im Statusbericht. Der Relay sieht nur Tag und Stufe;
+// D ist der verschlüsselte Kurztext (SealNotice).
+type Notice struct {
+	Tag       string `json:"tag"`
+	Level     string `json:"level"`
+	D         string `json:"d"`
+	Withdrawn bool   `json:"withdrawn,omitempty"`
+}
+
+// LevelRank liefert die Stelle der Stufe in der Ordnung der Art (1 = niedrigste);
+// 0 heißt: Art oder Stufe unbekannt.
+func LevelRank(kind, level string) int {
+	for i, l := range NoticeKinds[kind] {
+		if l == level {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// ValidNoticeMin prüft eine Schwellen-Zuordnung: leer ist gültig, sonst muss
+// jede Art und jede Stufe bekannt sein.
+func ValidNoticeMin(m map[string]string) bool {
+	for kind, level := range m {
+		if LevelRank(kind, level) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// NoticeTag ist HMAC-SHA-256(detail_key, kind ":" key), die ersten 16 Byte als
+// 32 Hex-Zeichen. Bei cve ist key die CVE-Nummer.
+func NoticeTag(detailKey [32]byte, kind, key string) string {
+	m := hmac.New(sha256.New, detailKey[:])
+	m.Write([]byte(kind + ":" + key))
+	return hex.EncodeToString(m.Sum(nil)[:16])
+}
+
+func noticeAAD(clusterID, kind string) []byte {
+	return []byte(clusterID + "/" + kind)
+}
+
+// SealNotice verschlüsselt den Kurztext mit AES-256-GCM (AAD = cluster_id "/"
+// kind) und liefert Base64(Nonce(12) ‖ Ciphertext ‖ Tag). Ist das Ergebnis
+// länger als MaxNoticeBlob, gibt es einen Fehler.
+func SealNotice(detailKey [32]byte, clusterID, kind string, plain []byte) (string, error) {
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	return sealNoticeWithNonce(detailKey, clusterID, kind, plain, nonce)
+}
+
+// sealNoticeWithNonce ist SealNotice mit fester Nonce (Testvektoren).
+func sealNoticeWithNonce(detailKey [32]byte, clusterID, kind string, plain []byte, nonce [12]byte) (string, error) {
+	gcm, err := newGCM(detailKey)
+	if err != nil {
+		return "", err
+	}
+	blob := base64.StdEncoding.EncodeToString(gcm.Seal(nonce[:], nonce[:], plain, noticeAAD(clusterID, kind)))
+	if len(blob) > MaxNoticeBlob {
+		return "", errors.New("pushproto: notice does not fit")
+	}
+	return blob, nil
+}
+
+// OpenNotice entschlüsselt einen Blob von SealNotice.
+func OpenNotice(detailKey [32]byte, clusterID, kind, blob string) ([]byte, error) {
+	raw, err := base64.StdEncoding.DecodeString(blob)
+	if err != nil {
+		return nil, fmt.Errorf("pushproto: notice not base64: %w", err)
+	}
+	gcm, err := newGCM(detailKey)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) < gcm.NonceSize()+gcm.Overhead() {
+		return nil, errors.New("pushproto: notice too short")
+	}
+	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], noticeAAD(clusterID, kind))
+	if err != nil {
+		return nil, errors.New("pushproto: notice does not authenticate")
+	}
+	return plain, nil
+}
+
+// CVEDetails ist der Klartext des Kurztexts der Art cve. Current und Fixed sind
+// kommagetrennte Kurzformen, z. B. "1.31.2×3".
+type CVEDetails struct {
+	ID        string `json:"id"`
+	Component string `json:"c"`
+	Severity  string `json:"s"`
+	Current   string `json:"v"`
+	Fixed     string `json:"f"`
+}
+
+// SealCVE verschlüsselt d als Hinweis der Art cve. Passt der Blob nicht in
+// MaxNoticeBlob, werden Current und Fixed eintragsweise von hinten gekürzt
+// (jeweils das längere zuerst).
+func SealCVE(detailKey [32]byte, clusterID string, d CVEDetails) (string, error) {
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	return sealCVEWithNonce(detailKey, clusterID, d, nonce)
+}
+
+func sealCVEWithNonce(detailKey [32]byte, clusterID string, d CVEDetails, nonce [12]byte) (string, error) {
+	for {
+		plain, err := json.Marshal(d)
+		if err != nil {
+			return "", err
+		}
+		if blob, err := sealNoticeWithNonce(detailKey, clusterID, "cve", plain, nonce); err == nil {
+			return blob, nil
+		}
+		switch {
+		case d.Current == "" && d.Fixed == "":
+			return "", errors.New("pushproto: cve details do not fit")
+		case len(d.Current) >= len(d.Fixed):
+			d.Current = dropLast(d.Current)
+		default:
+			d.Fixed = dropLast(d.Fixed)
+		}
+	}
+}
+
+// dropLast entfernt den letzten kommagetrennten Eintrag.
+func dropLast(s string) string {
+	i := strings.LastIndexByte(s, ',')
+	if i < 0 {
+		return ""
+	}
+	return s[:i]
+}

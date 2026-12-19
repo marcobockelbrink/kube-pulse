@@ -228,6 +228,9 @@ type StatusReport struct {
 	Time    string      `json:"time"`    // RFC 3339
 	Details string      `json:"details,omitempty"`
 	Keys    *ReportKeys `json:"keys,omitempty"` // nur beim Erstkontakt
+	// Hinweise je Art. Fehlt das Feld oder die Art: keine Aussage; leere
+	// Liste: nichts offen.
+	Notices map[string][]Notice `json:"notices,omitempty"`
 }
 
 // ReportKeys sind report_key und subscribe_key, jeweils Base64 (StdEncoding).
@@ -248,4 +251,7 @@ type Subscription struct {
 	// Mitteilungen „nicht erreichbar“, „nicht aufgewacht“, „wieder erreichbar“.
 	// Fehlt das Feld (ältere App), gilt aus.
 	Unreachable bool `json:"unreachable,omitempty"`
+	// NoticeMin ist je Art die niedrigste Stufe, ab der gemeldet wird. Fehlende
+	// Art oder fehlendes Feld: keine Mitteilungen dieser Art.
+	NoticeMin map[string]string `json:"notice_min,omitempty"`
 }

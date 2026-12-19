@@ -33,6 +33,9 @@ type vectors struct {
 
 	Details detailsVector `json:"details"`
 
+	// Notice: ein Hinweis der Art cve (Tag und verschlüsselter Kurztext).
+	Notice noticeVector `json:"notice"`
+
 	Sleep sleepVector `json:"sleep"`
 	// SleepDST: Fensterränder in der übersprungenen und in der doppelten Stunde.
 	SleepDST sleepVector `json:"sleep_dst"`
@@ -101,6 +104,16 @@ type detailsVector struct {
 	Blob      string `json:"blob"`
 }
 
+type noticeVector struct {
+	ClusterID string `json:"cluster_id"` // AAD = cluster_id + "/" + kind
+	Kind      string `json:"kind"`
+	Key       string `json:"key"` // bei cve die CVE-Nummer
+	Tag       string `json:"tag"`
+	Plaintext string `json:"plaintext"`
+	Nonce     string `json:"nonce"`
+	Blob      string `json:"blob"`
+}
+
 func fixedPushKey() [32]byte {
 	var k [32]byte
 	for i := range k {
@@ -134,6 +147,19 @@ func buildVectors(t *testing.T) vectors {
 		t.Fatal(err)
 	}
 
+	noticePlain, err := json.Marshal(CVEDetails{ID: "CVE-2025-1767", Component: "kubelet", Severity: "high", Current: "1.31.2×3", Fixed: "1.31.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var noticeNonce [12]byte
+	for i := range noticeNonce {
+		noticeNonce[i] = byte(0xb0 + i)
+	}
+	noticeBlob, err := sealNoticeWithNonce(keys.Detail, cid, "cve", noticePlain, noticeNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	return vectors{
 		PushKey:      hex.EncodeToString(pk[:]),
 		ReportKey:    hex.EncodeToString(keys.Report[:]),
@@ -153,6 +179,15 @@ func buildVectors(t *testing.T) vectors {
 			Plaintext: string(plain),
 			Nonce:     hex.EncodeToString(nonce[:]),
 			Blob:      blob,
+		},
+		Notice: noticeVector{
+			ClusterID: cid,
+			Kind:      "cve",
+			Key:       "CVE-2025-1767",
+			Tag:       NoticeTag(keys.Detail, "cve", "CVE-2025-1767"),
+			Plaintext: string(noticePlain),
+			Nonce:     hex.EncodeToString(noticeNonce[:]),
+			Blob:      noticeBlob,
 		},
 		Sleep:    buildSleepVector(t, nightsAndWeekends(), sleepVectorTimes),
 		SleepDST: buildSleepVector(t, dstEdges(), sleepDSTVectorTimes),
