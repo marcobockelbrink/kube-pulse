@@ -41,6 +41,16 @@ type Message struct {
 	Level string
 }
 
+// CollapseID is the key under which a device replaces an older message:
+// the cluster ID for status messages, "<cluster>-<kind>" for notices, so
+// a notice never replaces a status message and vice versa.
+func CollapseID(m Message) string {
+	if m.Kind == "" {
+		return m.ClusterID
+	}
+	return m.ClusterID + "-" + m.Kind
+}
+
 // Sender sends one message to one device of one platform.
 type Sender interface {
 	Send(ctx context.Context, platform, token string, m Message) error

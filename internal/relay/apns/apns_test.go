@@ -449,3 +449,66 @@ func TestConcurrentProviderToken403sRemintOnce(t *testing.T) {
 		t.Fatalf("JWT re-minted more than once: %d requests, new=%v same=%v", len(auths), auths[2] != first, auths[3] == auths[2])
 	}
 }
+
+func TestPayloadNotice(t *testing.T) {
+	var p map[string]any
+	m := deliver.Message{ClusterID: "abc", Status: "notice_new", Kind: "cve", Count: 3, Level: "high"}
+	if err := json.Unmarshal(PayloadFor(m), &p); err != nil {
+		t.Fatal(err)
+	}
+	aps := p["aps"].(map[string]any)
+	if aps["alert"].(map[string]any)["loc-key"] != "push.notice" || aps["mutable-content"] != float64(1) || aps["sound"] != "default" {
+		t.Errorf("aps %+v", aps)
+	}
+	if p["cid"] != "abc" || p["st"] != "notice_new" || p["k"] != "cve" || p["n"] != float64(3) || p["lvl"] != "high" {
+		t.Errorf("payload %+v", p)
+	}
+	if _, ok := p["d"]; ok {
+		t.Error("d present without details")
+	}
+	m.Count, m.Details = 1, "ZGV0YWls"
+	p = nil
+	_ = json.Unmarshal(PayloadFor(m), &p)
+	if p["d"] != "ZGV0YWls" || p["n"] != float64(1) {
+		t.Errorf("single notice %+v", p)
+	}
+}
+
+func TestSendNoticeCollapseID(t *testing.T) {
+	var got http.Header
+	var body []byte
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		body, _ = io.ReadAll(r.Body)
+	})
+	m := deliver.Message{ClusterID: "cluster1", Status: "notice_new", Kind: "cve", Count: 2, Level: "high"}
+	if err := f.client.Send(context.Background(), "ios", goodToken, m); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Apns-Collapse-Id") != "cluster1-cve" {
+		t.Errorf("collapse id %q", got.Get("Apns-Collapse-Id"))
+	}
+	if string(body) != string(PayloadFor(m)) {
+		t.Errorf("body %q", body)
+	}
+}
+
+func TestSendStatusCollapseUnchanged(t *testing.T) {
+	var got http.Header
+	var body []byte
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		body, _ = io.ReadAll(r.Body)
+	})
+	m := deliver.Message{ClusterID: "cluster1", Status: "red", Details: "ZGV0YWls"}
+	if err := f.client.Send(context.Background(), "ios", goodToken, m); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Apns-Collapse-Id") != "cluster1" {
+		t.Errorf("collapse id %q", got.Get("Apns-Collapse-Id"))
+	}
+	want := `{"aps":{"alert":{"loc-key":"push.generic"},"mutable-content":1,"sound":"default"},"cid":"cluster1","st":"red","d":"ZGV0YWls"}`
+	if string(body) != want {
+		t.Errorf("body %s", body)
+	}
+}

@@ -432,7 +432,10 @@ So entsteht er:
   (`platform: "ios"`, APNs-Token, Schalter), unterschrieben mit `subscribe_key`.
   Push aus → Hinweis „beim Agenten aus“; alter Agent → „Agent zu alt“.
 - Der Relay schickt `aps.alert.loc-key = "push.generic"`, `mutable-content: 1`, `cid`, `st`,
-  optional `d`. Die **Notification Service Extension** (`NotificationService`, gleiche
+  optional `d`. Hinweise (`st = notice_new|notice_resolved`) kommen mit
+  `loc-key = "push.notice"` sowie `k` (Art), `n` (Anzahl, Zahl), `lvl` (höchste Stufe) und `d`
+  nur bei genau einem Fund; Collapse-ID `<cluster_id>-<kind>`, damit sie Statusmitteilungen
+  nicht verdrängen (Android: gleiche Schlüssel als Strings, `n` als Text). Die **Notification Service Extension** (`NotificationService`, gleiche
   Keychain-Gruppe, kein Netz) setzt Namen, Status und, mit „Details mitsenden“, den
   entschlüsselten Text ein (`PushRewrite` im Kit). Unbekannter Cluster, Schalter aus,
   ungültige Daten oder Zeitüberschreitung → allgemeiner Text. Gruppiert je Cluster.
