@@ -7,9 +7,12 @@ import Testing
 struct PushVectors: Decodable {
   struct Signature: Decodable { let key, method, path: String; let timestamp: Int64; let body, signature: String }
   struct Details: Decodable { let cluster_id, plaintext, nonce, blob: String }
+  /// Hinweis (`pushproto.SealCVE`): AAD = cluster_id "/" kind.
+  struct Notice: Decodable { let cluster_id, kind, key, tag, plaintext, nonce, blob: String }
   let report_key, subscribe_key, detail_key, cluster_id: String
   let status_signature, subscription_signature: Signature
   let details: Details
+  let notice: Notice
 
   static func load() throws -> PushVectors {
     var url = URL(fileURLWithPath: #filePath)

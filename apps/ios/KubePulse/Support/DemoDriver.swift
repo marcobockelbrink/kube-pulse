@@ -36,7 +36,7 @@ import KubePulseKit
       model.setState(.live(DemoScenario.stagingGreen(), receivedAt: t), for: staging)
       logColorChange(staging, from: .yellow, to: .green, at: t)
     case .productionGreen:
-      model.setState(.live(DemoScenario.productionGreen(), receivedAt: t), for: prod)
+      model.setState(.live(DemoScenario.productionGreen(now: t), receivedAt: t), for: prod)
       logColorChange(prod, from: .red, to: .green, at: t)
     case .labLost:
       // Wie im echten Modell: Verbindung weg = kein Puls, grau.

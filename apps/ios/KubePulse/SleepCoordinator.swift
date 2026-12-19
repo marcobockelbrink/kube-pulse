@@ -10,6 +10,8 @@ extension AppModel {
   static let relayStatesKey = "push.relayStates"
   /// Die Umstellung des Bestands auf „Nicht erreichbar“ ist erledigt.
   static let silenceMigratedKey = "push.unreachableMigrated"
+  /// Die Umstellung des Bestands auf die Schwelle für Sicherheitslücken („ab hoch“) ist erledigt.
+  static let noticesMigratedKey = "push.noticesMigrated"
   /// Ohne Anlass fragt die App den Stand eines Clusters höchstens so oft ab.
   static let relayStateInterval: TimeInterval = 60
 
@@ -44,17 +46,40 @@ extension AppModel {
     if changed { savePushRecords() }
   }
 
-  /// Der offene Wunsch ist nur die Umstellung auf „Nicht erreichbar“ (nicht vom Nutzer ausgelöst): Sie wird
-  /// still und ohne Aufgeben nachgeholt.
-  func isUnreachableMigration(_ r: PushRecord) -> Bool {
-    guard let w = r.wanted, w.unreachable, !r.active.unreachable, r.active.anyOn else { return false }
+  /// Bestand vor den Hinweisen: Jeder Cluster mit einem Schalter an meldet sich einmal neu an, jetzt mit der
+  /// Schwelle „ab hoch“ für Sicherheitslücken (wie neue Cluster); auch die Voreinstellung bekommt sie. Angemeldet
+  /// (`active`) bleibt sie aus, bis der Relay die neue Anmeldung angenommen hat.
+  func migrateToNotices() {
+    guard !env.defaults.bool(forKey: Self.noticesMigratedKey) else { return }
+    env.defaults.set(true, forKey: Self.noticesMigratedKey)
+    if pushDefaults.anyOn, pushDefaults.cveMin == .off { pushDefaults.cveMin = .high }
+    var changed = false
+    // Auch auf eine noch offene Umstellung auf „Nicht erreichbar“ (beide Updates auf einmal).
+    for (id, r) in pushRecords where r.active.anyOn && r.active.cveMin == .off && (r.wanted == nil || isQuietMigration(r)) {
+      var wanted = r.wanted ?? r.active
+      wanted.cveMin = .high
+      pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.attempts = 0
+      changed = true
+    }
+    if changed { savePushRecords() }
+  }
+
+  /// Der offene Wunsch ist nur eine Umstellung beim Update (nicht vom Nutzer ausgelöst): „Nicht erreichbar“ an
+  /// und/oder die Schwelle „ab hoch“. Sie wird still und ohne Aufgeben nachgeholt.
+  func isQuietMigration(_ r: PushRecord) -> Bool {
+    guard let w = r.wanted, r.active.anyOn, w != r.active else { return false }
     var same = w
-    same.unreachable = false
+    if w.unreachable, !r.active.unreachable { same.unreachable = false }
+    if w.cveMin == .high, r.active.cveMin == .off { same.cveMin = .off }
     return same == r.active
   }
 
   /// Der Relay dieses Clusters kennt „Nicht erreichbar“ und Schlafzeiten (ältere, selbst betriebene nicht).
   func silenceSupported(_ id: UUID) -> Bool { pushRecords[id]?.noSilence != true }
+
+  /// Der Relay dieses Clusters kennt Hinweise (Schwelle für Sicherheitslücken).
+  func noticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noNotices != true }
 
   /// Die App spricht für diesen Cluster mit dem Relay: angemeldet, mindestens ein Schalter an.
   private func relayActive(_ id: UUID) -> Bool {

@@ -5,8 +5,8 @@ import KubePulseKit
 
 /// An- und Abmeldung beim Relay sowie Schlafzeit und Stand eines Clusters (`RelayClient`).
 protocol RelayAPI: Sendable {
-  /// `false`: älterer Relay, die Anmeldung gilt ohne „Nicht erreichbar“.
-  func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) -> Bool
+  /// Was der Relay angenommen hat: Ältere gelten ohne Hinweise bzw. ohne „Nicht erreichbar“.
+  func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) -> RelaySupport
   func unsubscribe(_ c: PushClusterConfig, deviceID: String) async throws(PushError)
   func putSleep(_ c: PushClusterConfig, deviceID: String, schedule: SleepSchedule) async throws(PushError)
   func deleteSleep(_ c: PushClusterConfig, deviceID: String) async throws(PushError)
@@ -74,6 +74,8 @@ struct PushRecord: Codable, Equatable {
   var attempts = 0
   /// `true`: Der Relay dieses Clusters ist älter und kennt „Nicht erreichbar“ und Schlafzeiten nicht.
   var noSilence: Bool?
+  /// `true`: Der Relay dieses Clusters kennt keine Hinweise (keine Schwelle für Sicherheitslücken).
+  var noNotices: Bool?
 }
 
 // MARK: Ablauf (wie Android `AppModel.setPush`, `PushRegistrar`)
@@ -99,6 +101,7 @@ extension AppModel {
     loadRelayStates()
     guard env.push != nil else { return }
     migrateToUnreachable()
+    migrateToNotices()
     // Neue Installation (keine Cluster): jeder neue Cluster kommt mit der Push-Frage.
     // Update mit vorhandenen Clustern: einmal den Hinweis zeigen.
     if clusters.isEmpty {
@@ -114,6 +117,9 @@ extension AppModel {
   }
 
   func pushState(of id: UUID) -> PushUIState {
+    #if DEBUG
+      if let preview = pushPreview[id] { return preview }
+    #endif
     guard env.push != nil, record(id) != nil else { return .unavailable }
     switch pushAvailability[id] {
     case .loading?: return .loading
@@ -136,11 +142,17 @@ extension AppModel {
 
   /// Schalter ändern. Einschalten fragt (einmal) nach der Erlaubnis; abgelehnt → nichts angemeldet.
   func setPush(_ s: PushSwitches, for id: UUID) async {
+    #if DEBUG
+      if pushPreview[id] != nil {
+        pushPreview[id] = .ready(s, blocked: false)
+        return
+      }
+    #endif
     guard let push = env.push, record(id) != nil else { return }
     let before = pushRecords[id].map { $0.wanted ?? $0.active } ?? .off
     let turningOn =
       (s.red && !before.red) || (s.yellow && !before.yellow) || (s.green && !before.green)
-      || (s.unreachable && !before.unreachable)
+      || (s.unreachable && !before.unreachable) || (s.cveMin != .off && before.cveMin == .off)
     if turningOn, !(await ensureNotifications(push)) {
       pushProblem = .notificationsOff
       return
@@ -312,15 +324,16 @@ extension AppModel {
           return
         }
         guard record(id) != nil else { return }
-        let silence = try await push.relay.subscribe(cfg, deviceID: device, apnsToken: token, switches: wanted)
+        let support = try await push.relay.subscribe(cfg, deviceID: device, apnsToken: token, switches: wanted)
         guard record(id) != nil, pushRecords[id] != nil else {
           // Inzwischen entfernt: Anmeldung zurücknehmen.
           try? await push.relay.unsubscribe(cfg, deviceID: device)
           return
         }
-        // Älterer Relay: angemeldet ohne „Nicht erreichbar“; so wird es auch vermerkt.
+        // Älterer Relay: angemeldet ohne „Nicht erreichbar“ bzw. ohne Hinweise; so wird es auch vermerkt.
         var applied = wanted
-        if !silence { applied.unreachable = false }
+        if !support.unreachable { applied.unreachable = false }
+        if !support.notices { applied.cveMin = .off }
         // Name erst jetzt lesen: Wurde während des Anmeldens umbenannt, gilt der neue.
         try await push.vault.put(PushEntry(name: record(id)?.config.name ?? cluster.config.name, config: cfg, switches: applied))
         guard record(id) != nil, pushRecords[id] != nil else {
@@ -332,8 +345,9 @@ extension AppModel {
         if let old = pushRecords[id]?.clusterID, old != cfg.clusterID { try? await push.vault.remove(clusterID: old) }
         pushRecords[id]?.clusterID = cfg.clusterID
         pushRecords[id]?.active = applied
-        pushRecords[id]?.noSilence = silence ? nil : true
-        if !silence { forgetRelayState(id) }
+        pushRecords[id]?.noSilence = support.unreachable ? nil : true
+        pushRecords[id]?.noNotices = support.notices ? nil : true
+        if !support.unreachable { forgetRelayState(id) }
       } else {
         if let cid = rec.clusterID, let entry = try await push.vault.entry(clusterID: cid) {
           do {
@@ -351,8 +365,8 @@ extension AppModel {
       savePushRecords()
     } catch {
       guard let failed = pushRecords[id] else { return }
-      // Die Umstellung auf „Nicht erreichbar“ hat der Nutzer nicht ausgelöst: still weiter versuchen.
-      if isUnreachableMigration(failed) { return }
+      // Die Umstellung beim Update (Nicht erreichbar, Schwelle) hat der Nutzer nicht ausgelöst: still weiter versuchen.
+      if isQuietMigration(failed) { return }
       let attempts = failed.attempts + 1
       pushRecords[id]?.attempts = attempts
       if attempts >= Self.pushMaxAttempts {

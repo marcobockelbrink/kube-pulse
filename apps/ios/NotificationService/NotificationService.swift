@@ -2,7 +2,8 @@ import Foundation
 import KubePulseKit
 import UserNotifications
 
-/// Setzt Name, Status und (falls an) Details in die Mitteilung. Liest nur die Keychain
+/// Setzt Name, Status und (falls an) Details in die Mitteilung, bei Hinweisen (Sicherheitslücken) Anzahl,
+/// Stufe und Kurztext. Liest nur die Keychain
 /// (geteilte Gruppe der App), kein Netz, keine Logs mit Inhalten. Alles, was nicht passt,
 /// bleibt beim allgemeinen Text des Relays.
 final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
@@ -17,9 +18,15 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
       deliver = contentHandler
       original = request.content
     }
-    // Nur die drei Felder des Relays über die Grenze (Sendable), nicht das ganze userInfo.
+    // Nur die Felder des Relays über die Grenze (Sendable), nicht das ganze userInfo; `n` (Zahl) als Text.
     let info = request.content.userInfo
-    let fields = ["cid", "st", "d"].reduce(into: [String: String]()) { r, k in r[k] = info[k] as? String }
+    let fields = ["cid", "st", "d", "k", "lvl", "n"].reduce(into: [String: String]()) { r, k in
+      if k == "n" {
+        if let n = info[k] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { r[k] = n.stringValue }
+      } else {
+        r[k] = info[k] as? String
+      }
+    }
     nonisolated(unsafe) let out = request.content.mutableCopy() as? UNMutableNotificationContent
     // Sprache des Geräts (die Extension hat keine .lproj-Ordner).
     let language = Locale.preferredLanguages.first ?? "en"
