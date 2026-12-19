@@ -1,0 +1,332 @@
+package pulse
+
+import (
+	"context"
+	"strconv"
+	"sync"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+)
+
+// RolloutStuckAfter is how long a StatefulSet or DaemonSet may wait on the
+// same revision or generation before its rollout counts as stuck.
+// Deployments use their own progress deadline instead.
+const RolloutStuckAfter = 10 * time.Minute
+
+// Reasons of a stuck rollout (wire values).
+const (
+	// RolloutCrashing: at least one new pod is crash-looping.
+	RolloutCrashing = "crashing"
+	// RolloutNotReady: new pods exist and at least one is not ready.
+	RolloutNotReady = "not_ready"
+	// RolloutDeadline: stuck without a finding on the new pods.
+	RolloutDeadline = "deadline"
+)
+
+// Kinds of a stuck rollout (wire values).
+const (
+	KindDeployment  = "Deployment"
+	KindStatefulSet = "StatefulSet"
+	KindDaemonSet   = "DaemonSet"
+)
+
+const (
+	revisionAnnotation    = "deployment.kubernetes.io/revision"
+	revisionHashLabel     = "controller-revision-hash"
+	templateGenerationKey = "pod-template-generation"
+)
+
+// StuckRollout is a Deployment, StatefulSet or DaemonSet whose rollout does
+// not finish. Ready and Updated count the new pods, Restarts sums their
+// container restarts, Desired is the wanted number of pods.
+type StuckRollout struct {
+	Namespace string
+	Name      string
+	Kind      string
+	Reason    string
+	Ready     int
+	Updated   int
+	Desired   int
+	Restarts  int
+	Since     time.Time
+}
+
+type clockEntry struct {
+	revision string
+	since    time.Time
+}
+
+// RolloutClock remembers since when a StatefulSet or DaemonSet has been
+// waiting on its current revision or generation. It lives in memory only
+// (an agent restart starts it over) and is safe for concurrent use.
+type RolloutClock struct {
+	mu      sync.Mutex
+	entries map[string]clockEntry
+}
+
+// NewRolloutClock returns an empty clock.
+func NewRolloutClock() *RolloutClock {
+	return &RolloutClock{entries: map[string]clockEntry{}}
+}
+
+// waitingObject is an object seen waiting in one round.
+type waitingObject struct {
+	key      string
+	revision string
+}
+
+// observe records one round: every waiting object keeps its start time if
+// its revision is unchanged and starts at now otherwise; all other entries
+// (finished, deleted, OnDelete) are dropped. It returns the start time per key.
+func (c *RolloutClock) observe(waiting []waitingObject, now time.Time) map[string]time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next := make(map[string]clockEntry, len(waiting))
+	since := make(map[string]time.Time, len(waiting))
+	for _, w := range waiting {
+		e, ok := c.entries[w.key]
+		if !ok || e.revision != w.revision {
+			e = clockEntry{revision: w.revision, since: now}
+		}
+		next[w.key] = e
+		since[w.key] = e.since
+	}
+	c.entries = next
+	return since
+}
+
+// controllerUID is the UID of the object's controller, or "".
+func controllerUID(m *metav1.ObjectMeta) types.UID {
+	if ref := metav1.GetControllerOfNoCopy(m); ref != nil {
+		return ref.UID
+	}
+	return ""
+}
+
+func nonNegative(v int) int {
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
+// candidate is a rollout that counts as stuck before its new pods are read.
+type candidate struct {
+	r StuckRollout
+	// newPod reports whether a pod controlled by the rollout's controller
+	// UID (the new ReplicaSet for a Deployment) is one of the new pods.
+	owner  types.UID
+	newPod func(*corev1.Pod) bool
+}
+
+// collectRollouts lists Deployments, ReplicaSets, StatefulSets and
+// DaemonSets (list only) and returns the stuck rollouts, unsorted, plus the
+// name of the stuck rollout per new pod UID. clock times StatefulSets and
+// DaemonSets; on an error it is left untouched.
+func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1.Pod, now time.Time, clock *RolloutClock) ([]StuckRollout, map[types.UID]string, error) {
+	apps := cs.AppsV1()
+	deps, err := apps.Deployments(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	rss, err := apps.ReplicaSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	stss, err := apps.StatefulSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	dss, err := apps.DaemonSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	cands := stuckDeployments(deps.Items, rss.Items)
+
+	var waiting []waitingObject
+	var timed []candidate
+	for i := range stss.Items {
+		if c, w, ok := waitingStatefulSet(&stss.Items[i]); ok {
+			waiting = append(waiting, w)
+			timed = append(timed, c)
+		}
+	}
+	for i := range dss.Items {
+		if c, w, ok := waitingDaemonSet(&dss.Items[i]); ok {
+			waiting = append(waiting, w)
+			timed = append(timed, c)
+		}
+	}
+	since := clock.observe(waiting, now)
+	for i, c := range timed {
+		s := since[waiting[i].key]
+		if now.Sub(s) < RolloutStuckAfter {
+			continue
+		}
+		c.r.Since = s
+		cands = append(cands, c)
+	}
+	if len(cands) == 0 {
+		return nil, nil, nil
+	}
+
+	// New pods per controller UID.
+	byOwner := make(map[types.UID][]*corev1.Pod)
+	for i := range pods {
+		if uid := controllerUID(&pods[i].ObjectMeta); uid != "" {
+			byOwner[uid] = append(byOwner[uid], &pods[i])
+		}
+	}
+	stuck := make([]StuckRollout, 0, len(cands))
+	podRollout := make(map[types.UID]string)
+	for _, c := range cands {
+		r := c.r
+		crashing := false
+		for _, pod := range byOwner[c.owner] {
+			if c.newPod != nil && !c.newPod(pod) {
+				continue
+			}
+			r.Updated++
+			if podReady(pod) {
+				r.Ready++
+			}
+			for _, st := range pod.Status.InitContainerStatuses {
+				r.Restarts += nonNegative(int(st.RestartCount))
+			}
+			for _, st := range pod.Status.ContainerStatuses {
+				r.Restarts += nonNegative(int(st.RestartCount))
+			}
+			if _, ok := crashLooping(pod); ok {
+				crashing = true
+			}
+			podRollout[pod.UID] = r.Name
+		}
+		switch {
+		case crashing:
+			r.Reason = RolloutCrashing
+		case r.Updated > r.Ready:
+			r.Reason = RolloutNotReady
+		default:
+			r.Reason = RolloutDeadline
+		}
+		stuck = append(stuck, r)
+	}
+	return stuck, podRollout, nil
+}
+
+// stuckDeployments returns the Deployments whose progress deadline is
+// exceeded and that are not paused. Their new pods are the pods of the
+// ReplicaSet with the highest revision.
+func stuckDeployments(deps []appsv1.Deployment, rss []appsv1.ReplicaSet) []candidate {
+	type newest struct {
+		uid      types.UID
+		revision int64
+	}
+	newRS := make(map[types.UID]newest)
+	for i := range rss {
+		rs := &rss[i]
+		owner := controllerUID(&rs.ObjectMeta)
+		if owner == "" {
+			continue
+		}
+		rev, err := strconv.ParseInt(rs.Annotations[revisionAnnotation], 10, 64)
+		if err != nil {
+			continue
+		}
+		if cur, ok := newRS[owner]; !ok || rev > cur.revision {
+			newRS[owner] = newest{uid: rs.UID, revision: rev}
+		}
+	}
+	var out []candidate
+	for i := range deps {
+		d := &deps[i]
+		if d.Spec.Paused {
+			continue
+		}
+		var since time.Time
+		exceeded := false
+		for _, c := range d.Status.Conditions {
+			if c.Type == appsv1.DeploymentProgressing && c.Status == corev1.ConditionFalse && c.Reason == "ProgressDeadlineExceeded" {
+				exceeded = true
+				since = c.LastTransitionTime.Time
+				break
+			}
+		}
+		if !exceeded {
+			continue
+		}
+		desired := 1
+		if d.Spec.Replicas != nil {
+			desired = nonNegative(int(*d.Spec.Replicas))
+		}
+		out = append(out, candidate{
+			r: StuckRollout{Namespace: truncate(d.Namespace, maxNameLen), Name: truncate(d.Name, maxNameLen),
+				Kind: KindDeployment, Desired: desired, Since: since},
+			owner: newRS[d.UID].uid,
+		})
+	}
+	return out
+}
+
+// waitingStatefulSet reports whether a RollingUpdate StatefulSet has not
+// finished its rollout; the clock decides whether it is stuck.
+func waitingStatefulSet(s *appsv1.StatefulSet) (candidate, waitingObject, bool) {
+	if s.Spec.UpdateStrategy.Type == appsv1.OnDeleteStatefulSetStrategyType {
+		return candidate{}, waitingObject{}, false
+	}
+	replicas := int32(1)
+	if s.Spec.Replicas != nil {
+		replicas = *s.Spec.Replicas
+	}
+	var partition int32
+	if ru := s.Spec.UpdateStrategy.RollingUpdate; ru != nil && ru.Partition != nil && *ru.Partition > 0 {
+		partition = *ru.Partition
+	}
+	st := s.Status
+	behind := st.UpdateRevision != st.CurrentRevision
+	if partition > 0 {
+		// A staged rollout keeps two revisions on purpose.
+		behind = st.UpdatedReplicas < replicas-partition
+	}
+	if !behind && st.ReadyReplicas >= replicas {
+		return candidate{}, waitingObject{}, false
+	}
+	revision := st.UpdateRevision
+	c := candidate{
+		r: StuckRollout{Namespace: truncate(s.Namespace, maxNameLen), Name: truncate(s.Name, maxNameLen),
+			Kind: KindStatefulSet, Desired: nonNegative(int(replicas))},
+		owner:  s.UID,
+		newPod: func(p *corev1.Pod) bool { return revision != "" && p.Labels[revisionHashLabel] == revision },
+	}
+	return c, waitingObject{key: KindStatefulSet + "/" + s.Namespace + "/" + s.Name, revision: revision}, true
+}
+
+// waitingDaemonSet reports whether a RollingUpdate DaemonSet whose current
+// generation the controller has seen has not finished its rollout; the clock
+// decides whether it is stuck.
+func waitingDaemonSet(d *appsv1.DaemonSet) (candidate, waitingObject, bool) {
+	if d.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType {
+		return candidate{}, waitingObject{}, false
+	}
+	st := d.Status
+	if st.ObservedGeneration != d.Generation {
+		return candidate{}, waitingObject{}, false
+	}
+	if st.UpdatedNumberScheduled >= st.DesiredNumberScheduled && st.NumberUnavailable <= 0 {
+		return candidate{}, waitingObject{}, false
+	}
+	generation := strconv.FormatInt(d.Generation, 10)
+	c := candidate{
+		r: StuckRollout{Namespace: truncate(d.Namespace, maxNameLen), Name: truncate(d.Name, maxNameLen),
+			Kind: KindDaemonSet, Desired: nonNegative(int(st.DesiredNumberScheduled))},
+		owner:  d.UID,
+		newPod: func(p *corev1.Pod) bool { return p.Labels[templateGenerationKey] == generation },
+	}
+	return c, waitingObject{key: KindDaemonSet + "/" + d.Namespace + "/" + d.Name, revision: generation}, true
+}
