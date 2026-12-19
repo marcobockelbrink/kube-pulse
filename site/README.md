@@ -225,7 +225,7 @@ statistik.bockelbrink.net):
 
 Caddy reicht unter `/statistik/` nur `script.js` und `api/send` an `statistik-umami:3000` durch, alles
 andere ist 404; die CSP bleibt bei `'self'`. Links zum App Store und zu Google Play tragen
-`data-umami-event="appstore"` bzw. `"google-play"`. `check.sh` meldet Seiten ohne das Tag, jedes andere
+`data-umami-event="appstore"` bzw. `"google-play"` (Teilnahme am Test) und `"google-play-install"` (Store-Eintrag). `check.sh` meldet Seiten ohne das Tag, jedes andere
 Skript und Store-Links ohne Ereignis. Neue Seiten brauchen das Tag; der Abschnitt „Besucherzählung“
 in der Datenschutzerklärung (DE/EN) beschreibt, was gezählt wird.
 
