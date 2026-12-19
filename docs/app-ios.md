@@ -450,7 +450,8 @@ So entsteht er:
   Keychain-Gruppe, kein Netz) setzt Namen, Status und, mit „Details mitsenden“, den
   entschlüsselten Text ein (`PushRewrite` im Kit). Unbekannter Cluster, Schalter aus,
   ungültige Daten oder Zeitüberschreitung → allgemeiner Text. Gruppiert je Cluster.
-- **Sicherheitslücken:** Auswahl „Aus“ (ab Werk), „ab mittel“, „ab hoch“, „ab kritisch“; die App
+- **Sicherheitslücken:** Auswahl „Aus“, „ab mittel“, „ab hoch“ (ab Werk, für neue Cluster und
+  einmal still für bestehende mit einem Schalter an), „ab kritisch“; die App
   meldet sie dem Relay als `notice_min` (`{"cve":"high"}`). Mitteilung bei einer neuen CVE ab der
   Stufe und wenn sie behoben ist; mit „Details mitsenden“ nennt sie CVE-Nummer, Komponente und
   Fix-Version, sonst steht ein allgemeiner Text da. Mehr als 3 neue auf einmal kommen als eine
@@ -948,8 +949,8 @@ The agent must have push enabled; the app fetches relay address, cluster ID and 
 with `mutable-content`, `cid`, `st` and optional `d`. Notices (`st = notice_new|notice_resolved`)
 come with `loc-key = "push.notice"` plus `k` (kind), `n` (count, a number), `lvl` (highest
 level) and `d` only for a single finding, collapse ID `<cluster_id>-<kind>` so they never
-replace status messages. **Vulnerabilities:** "Off" (default), "Medium and up", "High and up",
-"Critical only", sent to the relay as `notice_min` (`{"cve":"high"}`); one notification for a
+replace status messages. **Vulnerabilities:** "Off", "Medium and up", "High and up" (default, for
+new clusters and, once and quietly, for existing ones with a switch on), "Critical only", sent to the relay as `notice_min` (`{"cve":"high"}`); one notification for a
 new CVE at or above the level and one when it is fixed, naming CVE, component and fix version
 with "Include details", more than 3 new ones at once as one summary with the count. An older
 relay without notices locks the picker ("Your relay does not support security notices yet");

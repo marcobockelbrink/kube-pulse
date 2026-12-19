@@ -150,8 +150,8 @@ Clusternamen und kann die Details nicht lesen.
   Replika-Fenster (20 min) gemeldet haben, und speichert je Fund nur Tag, Stufe und den
   verschlüsselten Kurztext. Ein Gerät mit `notice_min` bekommt `notice_new`, sobald ein Fund
   seine Schwelle erreicht; steigt die Stufe eines schon gemeldeten Funds, wird das still
-  vermerkt. Verschwindet ein gemeldeter Fund (behoben oder zurückgezogen), kommt
-  `notice_resolved`. Bis zu 3 neue Funde gehen einzeln raus (mit Kurztext, falls `details`
+  vermerkt. Verschwindet ein gemeldeter Fund, weil er behoben ist, kommt `notice_resolved`;
+  eine zurückgezogene CVE (`withdrawn`) wird still entfernt, ohne Mitteilung. Bis zu 3 neue Funde gehen einzeln raus (mit Kurztext, falls `details`
   an ist), mehr auf einmal als Sammelmitteilung ohne Text (`n` = Anzahl, `lvl` = höchste
   Stufe). Je Gerät höchstens eine Hinweis-Mitteilung alle 5 Minuten, unabhängig von den
   Statusmitteilungen; Schlafzeit, Massenschutz und Selbstprüfung gelten für Hinweise nicht.
@@ -550,8 +550,8 @@ cannot read the details.
   reported the kind within the replica window (20 min) and stores only tag, level and the
   encrypted short text per finding. A device with `notice_min` gets `notice_new` as soon as a
   finding reaches its threshold; a higher level for a finding already notified is recorded
-  silently. When a notified finding disappears (fixed or withdrawn), `notice_resolved`
-  follows. Up to 3 new findings are sent one by one (with the short text if `details` is on),
+  silently. When a notified finding disappears because it is fixed, `notice_resolved`
+  follows; a withdrawn CVE (`withdrawn`) is removed silently, without a notification. Up to 3 new findings are sent one by one (with the short text if `details` is on),
   more at once as one summary without text (`n` = count, `lvl` = highest level). At most one
   notice notification per device every 5 minutes, independent of status notifications; sleep
   schedule, mass-silence protection and self-check do not apply to notices. During the first

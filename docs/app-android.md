@@ -259,8 +259,8 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   Details; Google und der Relay sehen weder Namen noch Klartext. Meldungen für
   entfernte Cluster oder ausgeschaltete Schalter verwirft das Telefon; lässt sich
   ein Cluster nicht zuordnen, erscheint „Ein Cluster hat seinen Status geändert“.
-- **Sicherheitslücken:** Die Auswahl (ab Werk aus) geht als `notice_min` an den
-  Relay. Mitteilung bei einer neuen CVE ab der Stufe und wenn sie behoben ist;
+- **Sicherheitslücken:** Die Auswahl (ab Werk „ab hoch“, für neue Cluster und einmal still
+  für bestehende mit einem Schalter an) geht als `notice_min` an den Relay. Mitteilung bei einer neuen CVE ab der Stufe und wenn sie behoben ist;
   mit „Details mitsenden“ mit CVE-Nummer, Komponente und Fix-Version, sonst
   Anzahl und höchste Stufe. Schwelle aus: Hinweise verwirft das Telefon. Kennt
   der Relay noch keine Hinweise, ist die Auswahl gesperrt („Dein Relay kennt
@@ -448,7 +448,8 @@ ID and keys with `GetPushConfig` and registers the phone with the relay
 `d`; for notices, `st = notice_new|notice_resolved`, also `k` = kind, `n` = count as a
 string, `lvl` = highest level, `d` only for a single finding) with collapse key `<cid>`,
 or `<cid>-<kind>` for notices; the phone shows notices under the tag `<cid>-<kind>` too,
-so they never replace a status notification. The vulnerability level (off by default)
+so they never replace a status notification. The vulnerability level ("High and up" by default, for
+new clusters and, once and quietly, for existing ones with a switch on)
 goes to the relay as `notice_min`: one notification for a new CVE at or above it and one
 when it is fixed, with CVE number, component and fix version if "Include details" is on,
 otherwise count and highest level; an older relay without notices locks the picker. The
