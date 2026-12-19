@@ -499,3 +499,18 @@ func TestReporterResendsOnTagChange(t *testing.T) {
 	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, b))
 	r.none(t, 100*time.Millisecond)
 }
+
+// Verhalten: Kommt das Ergebnis erst nach „Pending“, wird neu gemeldet, auch bei
+// gleichem Ampelstatus und leerer Liste.
+func TestReporterResendsWhenPendingBecomesOK(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEPending))
+	if g := r.next(t); bytes.Contains(g.body, []byte("notices")) {
+		t.Fatalf("pending: %s", g.body)
+	}
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK))
+	if g := r.next(t); !bytes.Contains(g.body, []byte(`"notices":{"cve":[]}`)) {
+		t.Fatalf("ok: %s", g.body)
+	}
+}

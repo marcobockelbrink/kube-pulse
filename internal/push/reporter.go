@@ -179,7 +179,7 @@ func (r *Reporter) Run(ctx context.Context) {
 				// only ever set: a pending report (e.g. a failed heartbeat)
 				// must survive a later pulse with the same status
 				if st := statusString(p.Status); st != "" {
-					if _, fp := r.buildNotices(*p); st != sent || fp != sentFP {
+					if st != sent || r.fingerprint(*p) != sentFP {
 						dirty = true
 					}
 				}
@@ -201,7 +201,7 @@ func (r *Reporter) Run(ctx context.Context) {
 			continue
 		}
 		status := statusString(p.Status)
-		notices, fp := r.buildNotices(*p)
+		notices, fp := r.buildNotices(*p), r.fingerprint(*p)
 		if err := r.send(ctx, *p, status, notices); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -228,7 +228,7 @@ func (r *Reporter) Run(ctx context.Context) {
 		hb.Reset(r.cfg.Heartbeat)
 		// a newer, different state may have arrived meanwhile
 		if n := r.newest(); n != nil && statusString(n.Status) != "" {
-			if _, nfp := r.buildNotices(*n); statusString(n.Status) != sent || nfp != sentFP {
+			if statusString(n.Status) != sent || r.fingerprint(*n) != sentFP {
 				dirty = true
 				select {
 				case r.wake <- struct{}{}:

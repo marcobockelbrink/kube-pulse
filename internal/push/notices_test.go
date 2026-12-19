@@ -85,3 +85,29 @@ func TestCVENoticeDetails(t *testing.T) {
 		t.Fatalf("level = %q", list[0].Level)
 	}
 }
+
+// Verhalten: Lässt sich ein Fund nicht darstellen (unbekannte Stufe), fehlt die
+// ganze Art; sonst würde der Relay „nichts offen“ lesen und fälschlich Entwarnung geben.
+func TestCVENoticesUnknownLevelOmitsKind(t *testing.T) {
+	bad := finding("CVE-9", cve.Severity("bogus"))
+	for name, fs := range map[string][]cve.Finding{
+		"only bad": {bad}, "good and bad": {finding("CVE-1", cve.High), bad},
+	} {
+		_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, fs...), testKeys, "x")
+		if ok || err != nil || list != nil {
+			t.Fatalf("%s: ok=%v list=%v err=%v", name, ok, list, err)
+		}
+	}
+}
+
+// Verhalten: Schlägt das Verschlüsseln eines Funds fehl, fehlt die ganze Art.
+func TestCVENoticesSealFailureOmitsKind(t *testing.T) {
+	good := finding("CVE-1", cve.High)
+	old := sealCVE
+	sealCVE = func([32]byte, string, pushproto.CVEDetails) (string, error) { return "", fmt.Errorf("boom") }
+	defer func() { sealCVE = old }()
+	_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, good, finding("CVE-2", cve.Low)), testKeys, "x")
+	if ok || err != nil || list != nil {
+		t.Fatalf("ok=%v list=%v err=%v", ok, list, err)
+	}
+}
