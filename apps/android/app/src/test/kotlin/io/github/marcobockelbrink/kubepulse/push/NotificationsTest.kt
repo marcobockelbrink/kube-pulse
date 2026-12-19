@@ -150,4 +150,72 @@ class NotificationsTest {
         val other = "fedcba9876543210fedcba9876543210"
         assertEquals("Ein Cluster hat seinen Status geändert", PushNotifications.content(mapOf("cid" to other, "st" to "red"), repo, Locale.GERMAN)!!.title)
     }
+
+    /** Hinweise zu Sicherheitslücken: Name und Kurztext wie iOS, eigene Meldung je Art (Tag `<cid>-cve`). */
+    @Test
+    fun cveNoticeHasItsOwnNotification() {
+        val repo = repo()
+        val record = seed(repo, "Produktion", PushSwitches.DEFAULT_NEW.copy(details = true))
+        val blob = seal(cfg.detailKey, "$cid/cve", """{"id":"CVE-2025-1767","c":"kubelet","s":"high","v":"1.31.2×6","f":"1.31.6"}""")
+        val data = mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "1", "lvl" to "high", "d" to blob)
+
+        val content = PushNotifications.content(data, repo, Locale.GERMAN)!!
+        assertEquals("Cluster Produktion", content.title)
+        assertEquals("CVE-2025-1767 (hoch) in kubelet 1.31.2×6, behoben in 1.31.6", content.text)
+        assertEquals("$cid-cve", content.tag)
+        assertEquals(record.id, content.cluster)
+
+        // Status und Hinweis ersetzen sich nicht gegenseitig.
+        val status = PushNotifications.content(mapOf("cid" to cid, "st" to "red"), repo, Locale.GERMAN)!!
+        assertEquals(cid, status.tag)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        PushNotifications.show(app, status)
+        PushNotifications.show(app, content)
+        val nm = app.getSystemService(NotificationManager::class.java)
+        assertEquals(setOf(cid, "$cid-cve"), shadowOf(nm).activeNotifications.map { it.tag }.toSet())
+        // Sperrbildschirm: allgemeiner Text des Hinweises (Robolectric läuft auf Englisch).
+        val shown = shadowOf(nm).activeNotifications.first { it.tag == "$cid-cve" }.notification
+        assertEquals("New notice about a cluster", shown.publicVersion.extras.getString(NotificationCompat.EXTRA_TITLE))
+        // Entfernen des Clusters nimmt beide weg.
+        PushNotifications.cancel(app, cid)
+        assertEquals(0, shadowOf(nm).activeNotifications.size)
+    }
+
+    @Test
+    fun cveNoticeFallsBackToTheCount() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches.DEFAULT_NEW.copy(details = true))
+        val count = mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "4", "lvl" to "critical")
+        // Kaputter Blob, fremder Schlüssel, falsche Art im AAD: Anzahl-Text, nie Unsinn.
+        for (d in listOf("kaputt", seal(ByteArray(32) { 3 }, "$cid/cve", """{"id":"X"}"""), seal(cfg.detailKey, cid, """{"id":"X"}"""))) {
+            val c = PushNotifications.content(count + ("d" to d), repo, Locale.GERMAN)!!
+            assertEquals("Cluster Produktion", c.title)
+            assertEquals("4 neue Sicherheitslücken, höchste: kritisch", c.text)
+        }
+        // Ohne Details-Schalter: kein Kurztext, auch wenn der Blob stimmt.
+        val repo2 = repo()
+        seed(repo2, "Produktion", PushSwitches.DEFAULT_NEW)
+        val blob = seal(cfg.detailKey, "$cid/cve", """{"id":"CVE-2025-1767","s":"high"}""")
+        assertEquals("1 new vulnerability, highest: high", PushNotifications.content(
+            mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "1", "lvl" to "high", "d" to blob), repo2, Locale.ENGLISH,
+        )!!.text)
+        assertEquals("CVE-2025-1767 behoben", PushNotifications.content(
+            mapOf("cid" to cid, "st" to "notice_resolved", "k" to "cve", "n" to "1", "d" to blob), repo, Locale.GERMAN,
+        )!!.text)
+        // Unbekannte Art: allgemeiner Text, eigener Tag.
+        val other = PushNotifications.content(mapOf("cid" to cid, "st" to "notice_new", "k" to "secrets", "n" to "2"), repo, Locale.GERMAN)!!
+        assertEquals("Neuer Hinweis zu einem Cluster", other.title)
+        assertEquals("", other.text)
+        assertEquals("$cid-secrets", other.tag)
+        // Unbekannter Cluster: allgemeiner Text.
+        val unknown = "fedcba9876543210fedcba9876543210"
+        assertEquals("Neuer Hinweis zu einem Cluster", PushNotifications.content(count + ("cid" to unknown), repo, Locale.GERMAN)!!.title)
+    }
+
+    @Test
+    fun cveNoticeWithThresholdOffIsDropped() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches(red = true, yellow = false, green = false, details = true))
+        assertNull(PushNotifications.content(mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "1"), repo, Locale.GERMAN))
+    }
 }

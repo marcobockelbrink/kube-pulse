@@ -168,3 +168,15 @@ fun lightStyle(light: Light): LightStyle = LightStyle.of(light, Kp.colors.dark)
 /** Darstellung eines Clusters: seine Ampelfarbe, schlafend die ruhige. */
 @Composable
 fun lightStyle(summary: ClusterSummary): LightStyle = if (summary.isSleeping) LightStyle.sleeping(Kp.colors.dark) else lightStyle(summary.light)
+
+/** Farben der Schweregrade von Sicherheitslücken (wie iOS `CVELevel.color`; unabhängig von der Ampel). */
+@Composable
+fun cveColor(level: io.github.marcobockelbrink.kubepulse.core.CveLevel): Color {
+    val k = Kp.colors
+    return when (level) {
+        io.github.marcobockelbrink.kubepulse.core.CveLevel.CRITICAL -> if (k.dark) c(0xF87171) else c(0xB91C1C)
+        io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH -> if (k.dark) c(0xFB923C) else c(0xC2410C)
+        io.github.marcobockelbrink.kubepulse.core.CveLevel.MEDIUM -> k.warningText
+        io.github.marcobockelbrink.kubepulse.core.CveLevel.LOW -> k.secondary
+    }
+}

@@ -362,6 +362,38 @@
     <!-- Schlafzeit, Abmeldung und Stille -->
     <string name="push_unreachable">Nicht erreichbar</string>
     <string name="push_unreachable_footer">„Nicht erreichbar“ meldet, wenn sich der Cluster 20 Minuten nicht meldet oder nach der Schlafzeit nicht aufwacht.</string>
+    <!-- Sicherheitslücken (wie iOS cve.* / push.cve*) -->
+    <string name="cve_title">Sicherheitslücken</string>
+    <string name="cve_as_of">Stand: %s</string>
+    <string name="cve_stale_hint">Liste älter als 24 h</string>
+    <string name="cve_no_push">CVE-Prüfung braucht eingerichtete Mitteilungen</string>
+    <string name="cve_agent_too_old">Agent kennt die CVE-Prüfung noch nicht, bitte aktualisieren</string>
+    <string name="cve_pending">Die CVE-Liste wird noch geladen</string>
+    <string name="cve_none">Keine bekannten Sicherheitslücken</string>
+    <string name="cve_managed">Managed-Cluster: Bulletin des Anbieters prüfen</string>
+    <string name="cve_fixed_in">behoben in %s</string>
+    <string name="cve_no_fix">noch kein Fix</string>
+    <plurals name="cve_nodes">
+        <item quantity="one">%d Node</item>
+        <item quantity="other">%d Nodes</item>
+    </plurals>
+    <string name="cve_details">Details</string>
+    <string name="cve_more">+%d weitere</string>
+    <plurals name="cve_badge">
+        <item quantity="one">%1$d Sicherheitslücke, höchste: %2$s</item>
+        <item quantity="other">%1$d Sicherheitslücken, höchste: %2$s</item>
+    </plurals>
+    <string name="cve_level_low">niedrig</string>
+    <string name="cve_level_medium">mittel</string>
+    <string name="cve_level_high">hoch</string>
+    <string name="cve_level_critical">kritisch</string>
+    <string name="push_cve">Sicherheitslücken</string>
+    <string name="push_cve_off">Aus</string>
+    <string name="push_cve_medium">ab mittel</string>
+    <string name="push_cve_high">ab hoch</string>
+    <string name="push_cve_critical">ab kritisch</string>
+    <string name="push_cve_footer">Sicherheitslücken: Mitteilung bei neuen und behobenen CVEs im Kubernetes-Kern ab der gewählten Stufe. Mit „Details mitsenden“ nennt sie die CVE-Nummer.</string>
+    <string name="push_cve_unsupported">Dein Relay kennt Sicherheitslücken noch nicht</string>
     <string name="silence_sleeping">schläft bis %1$s</string>
     <string name="silence_signed_off">abgemeldet seit %1$s</string>
     <string name="silence_unreachable">nicht erreichbar seit %1$s</string>

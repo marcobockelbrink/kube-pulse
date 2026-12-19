@@ -490,4 +490,52 @@ class TextsTest {
         assertEquals(res.getString(io.github.marcobockelbrink.kubepulse.R.string.state_login_required), login.reason(res))
         assertEquals("Keine Verbindung", ClusterSummary(ClusterState.NoConnection, wed).reason(res))
     }
+
+    private fun vuln(current: List<io.github.marcobockelbrink.kubepulse.core.VersionCount>, fixed: List<String>) =
+        io.github.marcobockelbrink.kubepulse.core.Vulnerability("CVE-1", "kubelet", io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH, current, fixed, null, false)
+
+    /** Versionen und Fix wie iOS `CVEText.versions`: Nodes je Version, API-Server ohne Zahl. */
+    @Test
+    fun cveVersionsText() {
+        fun v(version: String, nodes: Int) = io.github.marcobockelbrink.kubepulse.core.VersionCount(version, nodes)
+        assertEquals("1.31.2 (3 nodes), 1.31.4 (1 node) → fixed in 1.31.6, 1.32.2", cveVersions(res, vuln(listOf(v("1.31.2", 3), v("1.31.4", 1)), listOf("1.31.6", "1.32.2"))))
+        assertEquals("1.31.2 → no fix yet", cveVersions(res, vuln(listOf(v("1.31.2", 0)), emptyList())))
+        assertEquals("fixed in 1.31.6", cveVersions(res, vuln(emptyList(), listOf("1.31.6"))))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun cveTextsGerman() {
+        fun v(version: String, nodes: Int) = io.github.marcobockelbrink.kubepulse.core.VersionCount(version, nodes)
+        assertEquals("1.31.2 (6 Nodes) → behoben in 1.31.6", cveVersions(res, vuln(listOf(v("1.31.2", 6)), listOf("1.31.6"))))
+        assertEquals("1.31.2 (1 Node) → noch kein Fix", cveVersions(res, vuln(listOf(v("1.31.2", 1)), emptyList())))
+        assertEquals("1 Sicherheitslücke, höchste: hoch", cveBadge(res, io.github.marcobockelbrink.kubepulse.core.CveCheck.Badge(1, io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH)))
+        assertEquals("2 Sicherheitslücken, höchste: kritisch", cveBadge(res, io.github.marcobockelbrink.kubepulse.core.CveCheck.Badge(2, io.github.marcobockelbrink.kubepulse.core.CveLevel.CRITICAL)))
+        assertEquals("Stand: vor 2 h", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cve_as_of, age(res, now.minusSeconds(7200), now)))
+        assertEquals("+3 weitere", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cve_more, 3))
+        assertEquals(listOf("Aus", "ab mittel", "ab hoch", "ab kritisch"), io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.entries.map { cveThreshold(res, it) })
+    }
+
+    @Test
+    fun cveBadgeEnglish() {
+        assertEquals("1 vulnerability, highest: high", cveBadge(res, io.github.marcobockelbrink.kubepulse.core.CveCheck.Badge(1, io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH)))
+        assertEquals("2 vulnerabilities, highest: critical", cveBadge(res, io.github.marcobockelbrink.kubepulse.core.CveCheck.Badge(2, io.github.marcobockelbrink.kubepulse.core.CveLevel.CRITICAL)))
+        assertEquals(listOf("Off", "Medium and up", "High and up", "Critical only"), io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.entries.map { cveThreshold(res, it) })
+    }
+
+    /** Stufennamen der App gleich denen der Mitteilung (beide Sprachen). */
+    @Test
+    fun cveLevelNamesMatchThePushTexts() {
+        for (l in io.github.marcobockelbrink.kubepulse.core.CveLevel.entries) {
+            assertEquals(io.github.marcobockelbrink.kubepulse.core.push.PushText.levelName(l, false), cveLevel(res, l))
+        }
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun cveLevelNamesMatchThePushTextsGerman() {
+        for (l in io.github.marcobockelbrink.kubepulse.core.CveLevel.entries) {
+            assertEquals(io.github.marcobockelbrink.kubepulse.core.push.PushText.levelName(l, true), cveLevel(res, l))
+        }
+    }
 }

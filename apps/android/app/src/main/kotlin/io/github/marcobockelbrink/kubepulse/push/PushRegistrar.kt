@@ -8,8 +8,11 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
+import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.RelaySupport
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import io.github.marcobockelbrink.kubepulse.store.DeferredNotices
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
@@ -19,8 +22,8 @@ import java.util.UUID
 
 /** Anmelden/Abmelden beim Relay sowie Schlafzeit und Stand eines Clusters (in der App: `RelayClient`). */
 interface RelayApi {
-    /** Ergebnis `false`: älterer Relay, die Anmeldung gilt ohne „Nicht erreichbar“. */
-    suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Boolean>
+    /** Was der Relay angenommen hat: Ältere gelten ohne Hinweise bzw. ohne „Nicht erreichbar“. */
+    suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<RelaySupport>
     suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit>
     suspend fun putSleep(cfg: PushClusterConfig, deviceId: String, schedule: SleepSchedule): Result<Unit>
     suspend fun deleteSleep(cfg: PushClusterConfig, deviceId: String): Result<Unit>
@@ -75,7 +78,8 @@ class PushServices(
  * - [apply]: Schalter eines Clusters beim Relay setzen und erst danach speichern (der gespeicherte Stand
  *   ist der, den der Relay kennt).
  * - [sync]: nachholen, was offen ist – vorgemerkte Abmeldungen entfernter Cluster und Cluster, die noch
- *   nicht mit dem aktuellen Token angemeldet sind (neues Token, Anmeldung gescheitert, Push-Zugang neu).
+ *   nicht mit dem aktuellen Token angemeldet sind (neues Token, Anmeldung gescheitert, Push-Zugang neu), stille
+ *   Umstellungen ([ClusterRepository.quietPush]) und, einmal am Tag, eine vom Relay abgelehnte Schwelle.
  *
  * FCM-Tokens werden nie gespeichert oder protokolliert, nur eine Kennung ([tokenTag]).
  */
@@ -98,9 +102,7 @@ class PushRegistrar(
         when {
             switches.anyOn -> {
                 val token = fcm.current() ?: return@withLock Result.failure(NoFcmToken())
-                relay.subscribe(cfg, device, token, switches).map { silence ->
-                    repo.applyPush(id, applied(switches, silence), tokenTag(token), silence)
-                }
+                relay.subscribe(cfg, device, token, switches).map { support -> applied(id, switches, support, tokenTag(token)) }
             }
             // Immer abmelden, auch ohne bestätigte Anmeldung (die Antwort kann verloren gegangen sein).
             else -> relay.unsubscribe(cfg, device).gone().onSuccess { repo.applyPush(id, switches, null) }
@@ -127,15 +129,31 @@ class PushRegistrar(
         val current = token ?: fcm.current() ?: return@withLock
         val tag = tokenTag(current)
         for ((record, cfg) in wanted) {
-            if (repo.pushSynced(record.id) == tag) continue
-            relay.subscribe(cfg, repo.deviceId(), current, record.push!!).onSuccess { silence ->
-                repo.applyPush(record.id, applied(record.push, silence), tag, silence)
-            }
+            val push = record.push!!
+            // Vom Relay abgelehnte Schwelle: einmal am Tag still neu fragen (er kann inzwischen aktualisiert sein).
+            val retry = repo.deferredNotices(record.id)?.takeIf { it.cve != null && !Duration.between(it.since, now).minus(NOTICES_RETRY).isNegative }
+            if (repo.pushSynced(record.id) == tag && !repo.quietPush(record.id) && retry == null) continue
+            val switches = retry?.let { push.copy(cveMin = it.cve!!) } ?: push
+            relay.subscribe(cfg, repo.deviceId(), current, switches).onSuccess { support -> applied(record.id, switches, support, tag) }
         }
     }
 
-    /** Älterer Relay: angemeldet ohne „Nicht erreichbar“; so wird es auch gespeichert. */
-    private fun applied(switches: PushSwitches, silence: Boolean) = if (silence) switches else switches.copy(unreachable = false)
+    /**
+     * Angenommene Anmeldung speichern. Älterer Relay: angemeldet ohne „Nicht erreichbar“ bzw. ohne Hinweise; so wird
+     * es auch gespeichert. Nur eine gesendete Schwelle sagt etwas darüber, ob der Relay Hinweise kann: angenommen →
+     * Vormerkung gelöscht, abgelehnt → vorgemerkt (täglich still neu, siehe [sync]).
+     */
+    private fun applied(id: UUID, switches: PushSwitches, support: RelaySupport, tag: String) {
+        var stored = switches
+        if (!support.unreachable) stored = stored.copy(unreachable = false)
+        if (!support.notices) stored = stored.copy(cveMin = CveThreshold.OFF)
+        val sent = switches.cveMin != CveThreshold.OFF
+        repo.applyPush(
+            id, stored, tag, support.unreachable,
+            notices = if (sent && !support.notices) DeferredNotices(clock.instant(), switches.cveMin) else null,
+            noticesAccepted = sent && support.notices,
+        )
+    }
 
     /**
      * Die App spricht für diesen Cluster mit dem Relay: angemeldet, mindestens ein Schalter an, Relay kennt
@@ -190,6 +208,9 @@ class PushRegistrar(
     companion object {
         /** Danach wird eine Abmeldung nicht mehr versucht (der Relay vergisst still gewordene Cluster nach 90 Tagen). */
         val UNSUBSCRIBE_EXPIRY: Duration = Duration.ofDays(90)
+
+        /** So oft fragt die App einen Relay, der Hinweise abgelehnt hat, still neu (wie iOS `noticesRetryInterval`). */
+        val NOTICES_RETRY: Duration = Duration.ofHours(24)
 
         /** Kennung eines FCM-Tokens zum Vergleichen (gekürzter SHA-256, nicht umkehrbar). */
         fun tokenTag(token: String): String =

@@ -160,7 +160,7 @@ class PushBlocksTest {
 
     @Test
     fun switchesDefaults() {
-        assertEquals(PushSwitches(red = true, yellow = false, green = false, details = false, unreachable = true), PushSwitches.DEFAULT_NEW)
+        assertEquals(PushSwitches(red = true, yellow = false, green = false, details = false, unreachable = true, cveMin = CveThreshold.HIGH), PushSwitches.DEFAULT_NEW)
         assertEquals(true, PushSwitches.DEFAULT_NEW.anyOn)
         assertEquals(false, PushSwitches(false, false, false, true).anyOn)
     }

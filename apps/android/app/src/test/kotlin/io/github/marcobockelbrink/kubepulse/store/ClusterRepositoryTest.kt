@@ -259,3 +259,76 @@ class StoreSilenceTest {
         org.junit.Assert.assertFalse(back.records.single().push!!.unreachable)
     }
 }
+
+/** Ablage: Schwelle für Sicherheitslücken, Umstellung des Bestands, Relay ohne Hinweise (wie iOS `PushRecord`). */
+class StoreNoticesTest {
+    private val now = java.time.Instant.parse("2026-12-09T10:00:00Z")
+    private val config = io.github.marcobockelbrink.kubepulse.model.testConfig("Produktion")
+    private val other = io.github.marcobockelbrink.kubepulse.model.testConfig("Staging")
+    private val high = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH
+    private val off = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF
+
+    private fun data(push: PushSwitches?, defaults: PushSwitches? = null) = StoreData(
+        records = listOf(
+            ClusterRecord(config, now, now.plusSeconds(86_400), "alice", push),
+            ClusterRecord(other, now, now.plusSeconds(86_400), "alice", PushSwitches(false, false, false, false)),
+        ),
+        chains = emptyMap(), tokens = emptyMap(), unbound = emptySet(), push = emptyMap(),
+        synced = mapOf(config.id to "tag"),
+        pushDefaults = defaults,
+    )
+
+    /** Ablage der vorigen App-Version: ohne `cve` in den Schaltern und ohne den Vermerk. */
+    private fun asPreviousVersion(bytes: ByteArray): ByteArray {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as kotlinx.serialization.json.JsonObject
+        fun strip(e: kotlinx.serialization.json.JsonElement?) = (e as? kotlinx.serialization.json.JsonObject)?.let { kotlinx.serialization.json.JsonObject(it - "cve") }
+        val clusters = (root.getValue("clusters") as kotlinx.serialization.json.JsonArray).map { c ->
+            val o = c as kotlinx.serialization.json.JsonObject
+            strip(o["push"])?.let { kotlinx.serialization.json.JsonObject(o + ("push" to it)) } ?: o
+        }
+        var out = root - "push_notices" + ("clusters" to kotlinx.serialization.json.JsonArray(clusters))
+        strip(root["push_defaults"])?.let { out = out + ("push_defaults" to it) }
+        return kotlinx.serialization.json.JsonObject(out).toString().toByteArray(Charsets.UTF_8)
+    }
+
+    @org.junit.Test
+    fun thresholdAndDeferralRoundTrip() {
+        val d = data(PushSwitches(true, false, false, false, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.CRITICAL))
+            .copy(noNotices = mapOf(config.id to DeferredNotices(now, high), other.id to DeferredNotices(now, null)), quiet = setOf(config.id))
+        val back = StoreCodec.decode(StoreCodec.encode(d))
+        org.junit.Assert.assertEquals(d.records, back.records)
+        org.junit.Assert.assertEquals(d.noNotices, back.noNotices)
+        org.junit.Assert.assertEquals(setOf(config.id), back.quiet)
+    }
+
+    /** Bestand: Jeder Cluster mit einem Schalter an bekommt einmal „ab hoch“, still nachgeholt; aus bleibt aus. */
+    @org.junit.Test
+    fun previousVersionGetsHighQuietly() {
+        val d = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(PushSwitches(true, false, false, false, unreachable = true)))))
+        org.junit.Assert.assertEquals(PushSwitches(true, false, false, false, unreachable = true, cveMin = high), d.records[0].push)
+        org.junit.Assert.assertEquals("ausgeschaltet bleibt aus", PushSwitches(false, false, false, false), d.records[1].push)
+        org.junit.Assert.assertEquals(setOf(config.id), d.quiet)
+        org.junit.Assert.assertEquals("Anmeldung bleibt (Schlafzeiten weiter da)", mapOf(config.id to "tag"), d.synced)
+        // Voreinstellung: ab Werk schon mit Schwelle; eine gespeicherte mit Schalter an bekommt sie, eine ganz aus nicht.
+        val withDefaults = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(null, defaults = PushSwitches(true, true, false, false)))))
+        org.junit.Assert.assertEquals(high, withDefaults.pushDefaults!!.cveMin)
+        val offDefaults = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(null, defaults = PushSwitches(false, false, false, false)))))
+        org.junit.Assert.assertEquals(off, offDefaults.pushDefaults!!.cveMin)
+    }
+
+    /** Nach der Umstellung gilt „Aus“ als eigene Wahl und überlebt den Neustart. */
+    @org.junit.Test
+    fun explicitOffAfterMigrationSurvivesRestart() {
+        val migrated = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(PushSwitches(true, false, false, false)))))
+        val chosen = migrated.copy(records = migrated.records.map { if (it.id == config.id) it.copy(push = it.push!!.copy(cveMin = off)) else it }, quiet = emptySet())
+        val again = StoreCodec.decode(StoreCodec.encode(chosen))
+        org.junit.Assert.assertEquals(off, again.records[0].push!!.cveMin)
+        org.junit.Assert.assertTrue(again.quiet.isEmpty())
+    }
+
+    @org.junit.Test
+    fun unknownThresholdReadsAsOff() {
+        val bytes = String(StoreCodec.encode(data(PushSwitches(true, false, false, false, cveMin = high)))).replace("\"cve\":\"high\"", "\"cve\":\"purple\"")
+        org.junit.Assert.assertEquals(off, StoreCodec.decode(bytes.toByteArray()).records[0].push!!.cveMin)
+    }
+}

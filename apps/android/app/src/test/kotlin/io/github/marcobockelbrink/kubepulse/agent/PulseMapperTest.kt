@@ -3,6 +3,7 @@ package io.github.marcobockelbrink.kubepulse.agent
 import com.google.protobuf.Timestamp
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
@@ -416,5 +417,74 @@ class PulseMapperTest {
         // Ein Node ohne Angaben bleibt in der Liste, mit leeren Zahlen.
         assertEquals(NodeResourceUse("x".repeat(253), ResourceUse()), s.nodeResources[1])
         assertEquals("node-17", s.nodeResources.last().name)
+    }
+
+    private fun vuln(id: String, sev: PulseOuterClass.CveSeverity = PulseOuterClass.CveSeverity.CVE_SEVERITY_HIGH) =
+        PulseOuterClass.Vulnerability.newBuilder().setId(id).setComponent("kubelet").setSeverity(sev)
+            .addCurrent(PulseOuterClass.VersionCount.newBuilder().setVersion("1.31.2").setNodes(6))
+            .addFixedVersions("1.31.6").setUrl("https://www.cve.org/CVERecord?id=$id")
+
+    private fun cve(b: PulseOuterClass.CveCheck.Builder) = PulseMapper.toSnapshot(fullPulse().setCve(b).build()).cve
+
+    /** Sicherheitslücken: Zustände, gesäubert, gekappt, nur sichere Links; die Ampel bleibt (wie iOS `CVEList`). */
+    @Test
+    fun mapsVulnerabilities() {
+        val listed = Instant.parse("2026-12-10T07:00:00Z")
+        val c = cve(
+            PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK).setListTime(ts(listed))
+                .addVulnerabilities(vuln("CVE-2025-1767"))
+                .addVulnerabilities(
+                    vuln("CVE-\u202E2025-2", PulseOuterClass.CveSeverity.CVE_SEVERITY_UNSPECIFIED).setUrl("http://evil.example/").setManaged(true)
+                        .addCurrent(PulseOuterClass.VersionCount.newBuilder().setVersion("1.31.4").setNodes(-5))
+                        .addCurrent(PulseOuterClass.VersionCount.newBuilder().setVersion(" ").setNodes(1)),
+                )
+                .setVulnerabilitiesTotal(7),
+        )
+        assertEquals(io.github.marcobockelbrink.kubepulse.core.CveState.OK, c.state)
+        assertEquals(listed, c.listTime)
+        assertEquals(7, c.total)
+        assertEquals(5, c.hidden)
+        val (a, b) = c.vulnerabilities
+        assertEquals(
+            io.github.marcobockelbrink.kubepulse.core.Vulnerability(
+                "CVE-2025-1767", "kubelet", io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH,
+                listOf(io.github.marcobockelbrink.kubepulse.core.VersionCount("1.31.2", 6)), listOf("1.31.6"),
+                "https://www.cve.org/CVERecord?id=CVE-2025-1767", false,
+            ),
+            a,
+        )
+        assertEquals("CVE- 2025-2", b.id)
+        assertEquals("ohne Stufe gilt mittel", io.github.marcobockelbrink.kubepulse.core.CveLevel.MEDIUM, b.level)
+        assertNull("kein https: kein Link", b.url)
+        assertEquals(true, b.managed)
+        assertEquals("leere Version fällt weg, negative Nodes 0", listOf("1.31.2" to 6, "1.31.4" to 0), b.current.map { it.version to it.nodes })
+        assertEquals(PulseStatus.RED, PulseMapper.toSnapshot(fullPulse().setCve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK)).build()).status)
+    }
+
+    @Test
+    fun vulnerabilityStatesAndCaps() {
+        assertEquals("ohne Feld: Agent zu alt", CveState.AGENT_TOO_OLD, PulseMapper.toSnapshot(fullPulse().build()).cve.state)
+        assertEquals(CveState.AGENT_TOO_OLD, cve(PulseOuterClass.CveCheck.newBuilder()).state)
+        assertEquals(CveState.NO_PUSH, cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_NO_PUSH)).state)
+        assertEquals(CveState.PENDING, cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_PENDING)).state)
+        assertEquals("unbekannter Zustand eines neueren Agenten: wie „noch keine Liste“", CveState.PENDING, cve(PulseOuterClass.CveCheck.newBuilder().setStateValue(42)).state)
+        // Ohne Liste keine Funde, auch wenn der Agent welche schickt.
+        val noPush = cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_NO_PUSH).addVulnerabilities(vuln("CVE-1")).setVulnerabilitiesTotal(3))
+        assertEquals(emptyList<Any>(), noPush.vulnerabilities)
+        assertEquals(0, noPush.total)
+        // Höchstens 50 Funde, 20 Versionen, 10 Fixes; Gesamtzahl nie kleiner als gelistet, gekappt.
+        val many = PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK).setVulnerabilitiesTotal(-1)
+        repeat(60) { n ->
+            many.addVulnerabilities(vuln("CVE-$n").apply {
+                repeat(25) { addCurrent(PulseOuterClass.VersionCount.newBuilder().setVersion("1.$it").setNodes(1)) }
+                repeat(15) { addFixedVersions("2.$it") }
+            })
+        }
+        val c = cve(many)
+        assertEquals(50, c.vulnerabilities.size)
+        assertEquals(50, c.total)
+        assertEquals(20, c.vulnerabilities[0].current.size)
+        assertEquals(10, c.vulnerabilities[0].fixed.size)
+        assertEquals(1_000_000, cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK).setVulnerabilitiesTotal(Int.MAX_VALUE)).total)
     }
 }

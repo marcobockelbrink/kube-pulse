@@ -123,7 +123,7 @@ class AppModelSleepTest {
         env.relay.oldRelay = true
         val (model, id) = subscribed(env)
         val row = model.row(id)
-        assertEquals(PushSwitches.DEFAULT_NEW.copy(unreachable = false), row.record.push)
+        assertEquals(PushSwitches.DEFAULT_NEW.copy(unreachable = false, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF), row.record.push)
         assertFalse(row.silenceSupported)
         assertFalse(row.sleepAvailable)
         assertNull(model.refreshRelayState(id, force = true))

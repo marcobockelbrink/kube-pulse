@@ -2,6 +2,9 @@ package io.github.marcobockelbrink.kubepulse.agent
 
 import com.google.protobuf.Timestamp
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.CveCheck
+import io.github.marcobockelbrink.kubepulse.core.CveLevel
+import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
@@ -10,6 +13,8 @@ import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.ShownTime
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.VersionCount
+import io.github.marcobockelbrink.kubepulse.core.Vulnerability
 import io.github.marcobockelbrink.kubepulse.core.push.PushText
 import kubepulse.v1.PulseOuterClass
 import java.time.Instant
@@ -95,7 +100,54 @@ object PulseMapper {
         agentVersion = PushText.sanitise(p.agentVersion, MAX_VERSION),
         protocolLevel = p.protocolLevel,
         minAppLevel = p.minAppLevel,
+        cve = cve(p),
     )
+
+    /** So viele Funde, Versionen und Fixes listet der Agent höchstens; mehr übernimmt die App nicht. */
+    private const val MAX_VULNERABILITIES = 50
+    private const val MAX_CURRENT = 20
+    private const val MAX_FIXED = 10
+    private const val MAX_CVE_ID = 64
+    private const val MAX_COMPONENT = 64
+
+    /**
+     * Sicherheitslücken (wie iOS `CVEList`): ohne Feld Agent zu alt, unbekannter Zustand wie „noch keine Liste“;
+     * Funde nur im Zustand OK, gesäubert, gekappt, Links nur `https` mit Host. Ändern die Ampel nie.
+     */
+    private fun cve(p: PulseOuterClass.Pulse): CveCheck {
+        if (!p.hasCve()) return CveCheck.AGENT_TOO_OLD
+        val c = p.cve
+        val state = when (c.state) {
+            PulseOuterClass.CveState.CVE_STATE_NO_PUSH -> CveState.NO_PUSH
+            PulseOuterClass.CveState.CVE_STATE_OK -> CveState.OK
+            PulseOuterClass.CveState.CVE_STATE_UNSPECIFIED -> CveState.AGENT_TOO_OLD
+            else -> CveState.PENDING // PENDING, UNRECOGNIZED (neuerer Agent)
+        }
+        val listTime = if (c.hasListTime()) instant(c.listTime) else null
+        if (state != CveState.OK) return CveCheck(state, listTime, emptyList(), 0)
+        val list = c.vulnerabilitiesList.take(MAX_VULNERABILITIES).map { v ->
+            Vulnerability(
+                id = PushText.sanitise(v.id, MAX_CVE_ID),
+                component = PushText.sanitise(v.component, MAX_COMPONENT),
+                level = level(v.severity),
+                current = v.currentList.take(MAX_CURRENT).mapNotNull { vc ->
+                    PushText.sanitise(vc.version, MAX_VERSION).takeIf { it.isNotEmpty() }?.let { VersionCount(it, count(vc.nodes)) }
+                },
+                fixed = v.fixedVersionsList.take(MAX_FIXED).map { PushText.sanitise(it, MAX_VERSION) }.filter { it.isNotEmpty() },
+                url = Vulnerability.safeUrl(v.url),
+                managed = v.managed,
+            )
+        }
+        return CveCheck(state, listTime, list, maxOf(count(c.vulnerabilitiesTotal), list.size))
+    }
+
+    /** Ohne Schweregrad der Quelle gilt „mittel“ (wie beim Agenten). */
+    private fun level(s: PulseOuterClass.CveSeverity?): CveLevel = when (s) {
+        PulseOuterClass.CveSeverity.CVE_SEVERITY_LOW -> CveLevel.LOW
+        PulseOuterClass.CveSeverity.CVE_SEVERITY_HIGH -> CveLevel.HIGH
+        PulseOuterClass.CveSeverity.CVE_SEVERITY_CRITICAL -> CveLevel.CRITICAL
+        else -> CveLevel.MEDIUM
+    }
 
     private fun name(s: String) = PushText.sanitise(s, MAX_NAME)
     private fun reason(s: String) = PushText.sanitise(s, MAX_REASON)

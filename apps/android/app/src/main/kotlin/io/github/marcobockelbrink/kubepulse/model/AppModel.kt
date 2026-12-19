@@ -25,6 +25,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
+import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.push.NoFcmToken
 import io.github.marcobockelbrink.kubepulse.push.PushRegistrar
@@ -246,6 +247,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     sleep = if (active) relay[r.id]?.sleep else null,
                     sleepAvailable = active,
                     silenceSupported = !repo.noSilence(r.id),
+                    noticesSupported = repo.deferredNotices(r.id) == null,
                 )
             },
         )
@@ -870,7 +872,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 io { repo.setWantedPush(id, null) } // eine offene Wahl vom Hinzufügen ist damit überholt
                 val before = record(id)?.push ?: ClusterRow.PUSH_OFF
                 val turningOn = (switches.red && !before.red) || (switches.yellow && !before.yellow) ||
-                    (switches.green && !before.green) || (switches.unreachable && !before.unreachable)
+                    (switches.green && !before.green) || (switches.unreachable && !before.unreachable) ||
+                    (switches.cveMin != CveThreshold.OFF && before.cveMin == CveThreshold.OFF)
                 if (turningOn && !ensureNotifications()) {
                     mutableProblem.value = Problem.NOTIFICATIONS_OFF
                     return@launch
@@ -879,6 +882,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     (fetchedPush.value[id] as? PushState.Failed)?.let { mutableProblem.value = it.problem }
                     return@launch
                 }
+                // Eigene Wahl einer anderen Schwelle ersetzt die vorgemerkte (wie iOS `setPush`).
+                if (switches.cveMin != before.cveMin) io { repo.dropDeferredCve(id) }
                 io { reg.apply(id, cfg, switches) }.onFailure { mutableProblem.value = Problem.of(it) }
                 records.value = repo.records()
                 relayStates.value = repo.relayStates()

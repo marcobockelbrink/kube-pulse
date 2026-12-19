@@ -114,9 +114,38 @@ class RelayClientTest {
     @Test
     fun subscribeCarriesTheUnreachableSwitch() = withRelay({ json("""{"ok":true}""") }) { idp, c ->
         val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
-        assertEquals(true, r.getOrThrow())
+        assertEquals(RelaySupport.ALL, r.getOrThrow())
         val body = Json.parseToJsonElement(idp.requests.single().body).jsonObject
         assertTrue(body.getValue("unreachable").jsonPrimitive.boolean)
+    }
+
+    /** Schwelle für Sicherheitslücken als `notice_min` (letztes Feld); aus: Feld fehlt. */
+    @Test
+    fun subscribeCarriesTheNoticeThreshold() = withRelay({ json("""{"ok":true}""") }) { idp, c ->
+        runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }.getOrThrow()
+        val body = Json.parseToJsonElement(idp.requests.single().body).jsonObject
+        assertEquals("""{"cve":"high"}""", body.getValue("notice_min").toString())
+        assertEquals("notice_min", body.keys.last())
+        runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches(true, false, false, false, unreachable = true)) }.getOrThrow()
+        assertFalse(Json.parseToJsonElement(idp.requests.last().body).jsonObject.containsKey("notice_min"))
+        runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches(false, false, false, false, cveMin = CveThreshold.CRITICAL)) }.getOrThrow()
+        assertEquals("""{"cve":"critical"}""", Json.parseToJsonElement(idp.requests.last().body).jsonObject.getValue("notice_min").toString())
+    }
+
+    /** Relay ohne Hinweise: einmal ohne `notice_min`, „Nicht erreichbar“ bleibt; das Ergebnis sagt es. */
+    @Test
+    fun relayWithoutNoticesGetsTheSubscriptionWithoutTheThreshold() = withRelay({
+        if (it.body.contains("notice_min")) problem(400, "invalid_field") else json("""{"ok":true}""")
+    }) { idp, c ->
+        val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
+        assertEquals(RelaySupport(unreachable = true, notices = false), r.getOrThrow())
+        assertEquals(2, idp.requests.size)
+        val second = Json.parseToJsonElement(idp.requests.last().body).jsonObject
+        assertFalse(second.containsKey("notice_min"))
+        assertTrue(second.getValue("unreachable").jsonPrimitive.boolean)
+        // Ohne Schwelle wird nichts abgelehnt: Hinweise gelten nicht als „unbekannt“.
+        val off = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches(true, false, false, false, unreachable = true)) }
+        assertEquals(RelaySupport.ALL, off.getOrThrow())
     }
 
     /** Ein älterer Relay lehnt das neue Feld ab: einmal ohne das Feld anmelden und das melden. */
@@ -125,10 +154,11 @@ class RelayClientTest {
         if (it.body.contains("unreachable")) problem(400, "invalid_field") else json("""{"ok":true}""")
     }) { idp, c ->
         val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
-        assertEquals(false, r.getOrThrow())
-        assertEquals(2, idp.requests.size)
+        assertEquals(RelaySupport(unreachable = false, notices = false), r.getOrThrow())
+        assertEquals("mit Schwelle, ohne Schwelle, ohne beide", 3, idp.requests.size)
         val second = idp.requests.last()
         assertFalse(Json.parseToJsonElement(second.body).jsonObject.containsKey("unreachable"))
+        assertFalse(Json.parseToJsonElement(second.body).jsonObject.containsKey("notice_min"))
         val ts = clock.instant().epochSecond
         assertEquals(RelaySignature.sign(key, "PUT", second.path, ts, second.body.toByteArray()), second.header("KP-Signature"))
     }

@@ -15,6 +15,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.RelaySupport
 import io.github.marcobockelbrink.kubepulse.push.NotificationAccess
 import io.github.marcobockelbrink.kubepulse.push.PushServices
 import io.github.marcobockelbrink.kubepulse.push.RelayApi
@@ -317,8 +318,11 @@ class FakeRelay : RelayApi {
     val devices = mutableListOf<String>()
     var failure: PushError? = null
 
-    /** Älterer Relay: kennt „Nicht erreichbar“ nicht (die Anmeldung gilt ohne den Schalter). */
+    /** Älterer Relay: kennt „Nicht erreichbar“ und Hinweise nicht (die Anmeldung gilt ohne beides). */
     var oldRelay = false
+
+    /** Relay ohne Hinweise: kennt „Nicht erreichbar“, lehnt aber eine Schwelle für Sicherheitslücken ab. */
+    var noNotices = false
 
     /** Antwort auf die Abfrage des Stands; [stateFailure] lässt sie scheitern. */
     var state = ClusterRelayState(null, Instant.EPOCH, null)
@@ -329,10 +333,12 @@ class FakeRelay : RelayApi {
 
     private fun result(): Result<Unit> = failure?.let { Result.failure(PushException(it)) } ?: Result.success(Unit)
 
-    override suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Boolean> {
+    override suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<RelaySupport> {
         ThreadMarks.record("network")
         devices += deviceId
-        return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }.map { !oldRelay }
+        val noThreshold = switches.cveMin == io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF
+        return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }
+            .map { RelaySupport(unreachable = !oldRelay, notices = noThreshold || !(oldRelay || noNotices)) }
     }
 
     override suspend fun putSleep(cfg: PushClusterConfig, deviceId: String, schedule: SleepSchedule): Result<Unit> {

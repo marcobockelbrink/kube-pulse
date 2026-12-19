@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
+import io.github.marcobockelbrink.kubepulse.core.CveLevel
 import java.util.Locale
 
 /** Texte der Benachrichtigung (de, sonst en); Name nur aus dem lokalen Speicher. */
@@ -50,8 +51,12 @@ object PushText {
         else -> Character.isWhitespace(cp) || Character.isSpaceChar(cp)
     }
 
-    /** Liefert (Titel, Text). Ohne Namen: allgemeiner Rückfall. Details nur, wenn entschlüsselt übergeben. */
+    /**
+     * Liefert (Titel, Text). Ohne Namen: allgemeiner Rückfall. Details nur, wenn entschlüsselt übergeben.
+     * Hinweise: [renderNotice] ohne Kurztext.
+     */
     fun render(notice: PushNotice, name: String?, details: PushDetails?, locale: Locale): Pair<String, String> {
+        if (notice.status.isNotice) return renderNotice(notice, name, null, locale)
         val de = locale.language == "de"
         val fallback = (if (de) "Ein Cluster hat seinen Status geändert" else "A cluster changed its status") to ""
         if (notice.status == PushStatus.UNKNOWN) return fallback
@@ -63,11 +68,68 @@ object PushText {
             PushStatus.UNREACHABLE -> if (de) "$n ist nicht erreichbar" else "$n is unreachable"
             PushStatus.NOT_AWAKE -> if (de) "$n ist nicht aufgewacht" else "$n did not wake up"
             PushStatus.REACHABLE -> if (de) "$n ist wieder erreichbar" else "$n is reachable again"
-            PushStatus.UNKNOWN -> return fallback
+            PushStatus.NOTICE_NEW, PushStatus.NOTICE_RESOLVED, PushStatus.UNKNOWN -> return fallback // Hinweise: oben
         }
         // Details gibt es nur zu Rot, Gelb und Grün.
         return title to (details?.takeUnless { notice.status.isSilence }?.let { body(it, de) } ?: "")
     }
+
+    /** Allgemeiner Text eines Hinweises (Cluster unbekannt, fremde Art, kein Name). */
+    fun genericNotice(locale: Locale): String =
+        if (locale.language == "de") "Neuer Hinweis zu einem Cluster" else "New notice about a cluster"
+
+    /**
+     * Hinweis zu Sicherheitslücken (wie iOS `PushText.render(_:name:notice:)`): Titel „Cluster {name}“, Text mit
+     * Kurztext ([details], genau ein Fund, entschlüsselt) oder Anzahl und höchster Stufe. Ohne Namen oder bei
+     * fremdem Status bzw. fremder Art: allgemeiner Text.
+     */
+    fun renderNotice(notice: PushNotice, name: String?, details: CveDetails?, locale: Locale): Pair<String, String> {
+        val de = locale.language == "de"
+        val fallback = genericNotice(locale) to ""
+        if (!notice.status.isNotice || notice.kind != "cve") return fallback
+        val n = name?.let { sanitise(it, MAX_NAME) }?.takeIf { it.isNotEmpty() } ?: return fallback
+        val title = "Cluster $n"
+        val count = maxOf(1, notice.count)
+        if (notice.status == PushStatus.NOTICE_RESOLVED) {
+            if (details != null) return title to (if (de) "${details.id} behoben" else "${details.id} fixed")
+            val what = if (de) (if (count == 1) "Sicherheitslücke" else "Sicherheitslücken") else (if (count == 1) "vulnerability" else "vulnerabilities")
+            return title to (if (de) "$count $what behoben" else "$count $what fixed")
+        }
+        if (details != null) {
+            val body = StringBuilder(details.id)
+            (details.level ?: CveLevel.parse(notice.level))?.let { body.append(" (").append(levelName(it, de)).append(')') }
+            if (details.component.isNotEmpty()) {
+                body.append(" in ").append(details.component)
+                if (details.current.isNotEmpty()) body.append(' ').append(list(details.current))
+            }
+            body.append(
+                when {
+                    details.fixed.isNotEmpty() -> if (de) ", behoben in ${list(details.fixed)}" else ", fixed in ${list(details.fixed)}"
+                    de -> ", noch kein Fix"
+                    else -> ", no fix yet"
+                },
+            )
+            return title to body.toString()
+        }
+        var body = if (de) {
+            "$count ${if (count == 1) "neue Sicherheitslücke" else "neue Sicherheitslücken"}"
+        } else {
+            "$count ${if (count == 1) "new vulnerability" else "new vulnerabilities"}"
+        }
+        CveLevel.parse(notice.level)?.let { body += if (de) ", höchste: ${levelName(it, true)}" else ", highest: ${levelName(it, false)}" }
+        return title to body
+    }
+
+    /** „niedrig“, „mittel“, „hoch“, „kritisch“ (en: low … critical); dieselben Wörter wie `cve_level_*` in der App. */
+    fun levelName(l: CveLevel, de: Boolean): String = when (l) {
+        CveLevel.LOW -> if (de) "niedrig" else "low"
+        CveLevel.MEDIUM -> if (de) "mittel" else "medium"
+        CveLevel.HIGH -> if (de) "hoch" else "high"
+        CveLevel.CRITICAL -> if (de) "kritisch" else "critical"
+    }
+
+    /** "1.31.2×3,1.31.4" → "1.31.2×3, 1.31.4". */
+    private fun list(s: String): String = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
 
     private fun body(d: PushDetails, de: Boolean): String {
         val parts = mutableListOf<String>()
