@@ -58,6 +58,9 @@ type ReporterConfig struct {
 	// SignOffTimeout is how long Run waits for the sign-off after ctx ended.
 	SignOffTimeout time.Duration
 	Log            *slog.Logger
+	// Notices are the sources of the notices in the report. nil = the CVE
+	// source; an empty non-nil slice = none.
+	Notices []NoticeSource
 }
 
 // Reporter sends status reports to the relay.
@@ -97,6 +100,9 @@ func NewReporter(cfg ReporterConfig) *Reporter {
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if cfg.Notices == nil {
+		cfg.Notices = []NoticeSource{cveNotices(cfg.Log)}
 	}
 	var c http.Client
 	if cfg.Client != nil {
@@ -159,8 +165,9 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 	}()
 
-	var sent string // last status the relay acknowledged
-	dirty := false  // newest state still has to be sent
+	var sent string   // last status the relay acknowledged
+	var sentFP string // fingerprint of the notices the relay acknowledged
+	dirty := false    // newest state still has to be sent
 	backoff := r.cfg.MinBackoff
 
 	for {
@@ -171,8 +178,10 @@ func (r *Reporter) Run(ctx context.Context) {
 			if p := r.newest(); p != nil {
 				// only ever set: a pending report (e.g. a failed heartbeat)
 				// must survive a later pulse with the same status
-				if st := statusString(p.Status); st != "" && st != sent {
-					dirty = true
+				if st := statusString(p.Status); st != "" {
+					if _, fp := r.buildNotices(*p); st != sent || fp != sentFP {
+						dirty = true
+					}
 				}
 			}
 		case <-hb.C:
@@ -192,7 +201,8 @@ func (r *Reporter) Run(ctx context.Context) {
 			continue
 		}
 		status := statusString(p.Status)
-		if err := r.send(ctx, *p, status); err != nil {
+		notices, fp := r.buildNotices(*p)
+		if err := r.send(ctx, *p, status, notices); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -208,7 +218,7 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 		r.noteSuccess()
 		acked = true
-		sent, dirty, backoff = status, false, r.cfg.MinBackoff
+		sent, sentFP, dirty, backoff = status, fp, false, r.cfg.MinBackoff
 		if !hb.Stop() {
 			select {
 			case <-hb.C:
@@ -217,11 +227,13 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 		hb.Reset(r.cfg.Heartbeat)
 		// a newer, different state may have arrived meanwhile
-		if n := r.newest(); n != nil && statusString(n.Status) != "" && statusString(n.Status) != sent {
-			dirty = true
-			select {
-			case r.wake <- struct{}{}:
-			default:
+		if n := r.newest(); n != nil && statusString(n.Status) != "" {
+			if _, nfp := r.buildNotices(*n); statusString(n.Status) != sent || nfp != sentFP {
+				dirty = true
+				select {
+				case r.wake <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}
@@ -314,11 +326,12 @@ func (r *Reporter) signOff() {
 }
 
 // send reports one state; on 404 unknown_cluster it repeats once with keys.
-func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string) error {
+func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notices map[string][]pushproto.Notice) error {
 	rep := pushproto.StatusReport{
 		Replica: r.cfg.Replica,
 		Status:  status,
 		Time:    r.cfg.Now().UTC().Format(time.RFC3339),
+		Notices: notices,
 	}
 	if p.Status != pulse.StatusGreen {
 		sealed, err := pushproto.SealDetails(r.cfg.Keys.Detail, r.cfg.ClusterID, details(p))
