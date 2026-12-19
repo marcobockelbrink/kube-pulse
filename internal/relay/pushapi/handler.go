@@ -41,8 +41,10 @@ import (
 
 const (
 	maxBody = 4 << 10
-	// maxStatusBody: ein Bericht mit 64 Hinweisen je Art (je ~350 Byte) plus Details.
-	maxStatusBody = 32 << 10
+	// statusBaseBody ist das Budget eines Berichts ohne Hinweise (Details, Schlüssel).
+	statusBaseBody = 4 << 10
+	// noticeJSONOverhead deckt Tag, Stufe und Feldnamen eines Hinweises neben dem Kurztext.
+	noticeJSONOverhead = 128
 	// Statusmeldungen je Cluster in einer rollierenden Stunde.
 	reportsPerHour       = 60
 	subscriptionsPerHour = 120 // An- und Abmeldungen und Änderungen der Schlafzeit je Cluster
@@ -474,7 +476,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, errField, "status", "")
 		return
 	}
-	body, aerr := readBody(w, r, maxStatusBody)
+	body, aerr := readBody(w, r, int64(statusBodyLimit()))
 	if aerr != nil {
 		h.fail(w, *aerr, "status", cluster)
 		return
@@ -863,4 +865,10 @@ func (l *rejectLog) flush(log *slog.Logger) {
 	for _, c := range codes {
 		log.Info("push rejected", "code", c, "count", counts[c], "period", rejectLogEvery.String())
 	}
+}
+
+// statusBodyLimit bemisst den Statusbericht nach den Hinweis-Arten: Grundbudget
+// plus je Art MaxNoticesPerKind Hinweise mit höchstens MaxNoticeBlob Kurztext.
+func statusBodyLimit() int {
+	return statusBaseBody + len(pushproto.NoticeKinds)*pushproto.MaxNoticesPerKind*(pushproto.MaxNoticeBlob+noticeJSONOverhead)
 }

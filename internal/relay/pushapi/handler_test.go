@@ -973,3 +973,41 @@ func TestSubscribeRejectsBadNoticeMin(t *testing.T) {
 		}
 	}
 }
+
+// maxNoticeReport baut den größten gültigen Bericht über alle bekannten Arten.
+func maxNoticeReport(t *testing.T) []byte {
+	n := map[string][]pushproto.Notice{}
+	for kind, levels := range pushproto.NoticeKinds {
+		for i := 0; i < pushproto.MaxNoticesPerKind; i++ {
+			n[kind] = append(n[kind], pushproto.Notice{
+				Tag: fmt.Sprintf("%032x", i), Level: levels[len(levels)-1],
+				D: strings.Repeat("A", pushproto.MaxNoticeBlob), Withdrawn: true,
+			})
+		}
+	}
+	r := pushproto.StatusReport{Replica: replica, Status: "green", Time: "2026-12-09T10:00:00Z",
+		Details: strings.Repeat("A", pushproto.MaxDetails), Notices: n}
+	return mustJSON(t, r)
+}
+
+func TestStatusLimitFitsAllNoticeKinds(t *testing.T) {
+	// zweite Art, wie sie später kommt (cert, node …)
+	pushproto.NoticeKinds["node"] = []string{"low", "critical"}
+	t.Cleanup(func() { delete(pushproto.NoticeKinds, "node") })
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	body := maxNoticeReport(t)
+	if len(body) > statusBodyLimit() {
+		t.Fatalf("largest valid report %d > limit %d", len(body), statusBodyLimit())
+	}
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
+}
+
+func TestStatusBodyOneByteOverLimit(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	base := statusBody(t, "green", nil)
+	at := append(append([]byte{}, base...), bytes.Repeat([]byte(" "), statusBodyLimit()-len(base))...)
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: at, key: k.Report[:]}))
+	wantErr(t, e.do(req{method: "POST", path: statusPath(cid), body: append(at, ' '), key: k.Report[:]}), 413, "too_large")
+}

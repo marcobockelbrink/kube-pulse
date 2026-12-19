@@ -511,8 +511,9 @@ components:
           description: >-
             Open notices per kind (`cve`). A kind that is absent stays
             unchanged; an empty list means none open. At most 64 per kind, tags
-            unique within a kind. Forbidden with status `bye`. Request bodies of
-            status reports are limited to 32 KiB.
+            unique within a kind. Forbidden with status `bye`. The request body
+            limit is 4 KiB plus, per notice kind, 64 × (256 + 128) bytes
+            (413 too_large above).
           propertyNames: {enum: [cve]}
           additionalProperties:
             type: array

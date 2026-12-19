@@ -120,7 +120,7 @@ Clusternamen und kann die Details nicht lesen.
   `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve` eine Liste
   mit `tag` (32 Hex), `level`, `d` (Base64, ≤ 256 Zeichen), `withdrawn`; höchstens 64 je Art,
   Tags je Art eindeutig, bei `bye` nicht erlaubt; fehlt eine Art, bleibt sie unverändert, eine
-  leere Liste heißt „keine offen“). Body höchstens 32 KiB.
+  leere Liste heißt „keine offen“). Größe des Bodys: 4 KiB Grundbudget plus je Hinweisart 64 × (256 + 128) Byte (bei einer Art ca. 29 KiB); größere Berichte werden mit `413 too_large` abgelehnt.
 - **Abmeldung:** Beim Beenden (SIGTERM) schickt der Agent ab v0.8.0 einmal eine Meldung mit
   `status: bye`, ohne `details` und `keys` (ein Versuch, höchstens 5 s). Sie zählt nicht als
   Meldung. Der Cluster gilt erst als abgemeldet, wenn sich die letzte dem Relay bekannte
@@ -494,7 +494,7 @@ cannot read the details.
   `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve` a list
   of `tag` (32 hex), `level`, `d` (base64, ≤ 256 characters), `withdrawn`; at most 64 per kind,
   tags unique per kind, not allowed with `bye`; an absent kind stays unchanged, an empty list
-  means none open). Body at most 32 KiB.
+  means none open). Body size: 4 KiB base budget plus, per notice kind, 64 × (256 + 128) bytes (about 29 KiB with one kind); larger reports are rejected with `413 too_large`.
 - **Sign-off:** on shutdown (SIGTERM) the agent, from v0.8.0, sends one report with
   `status: bye`, without `details` and `keys` (one attempt, at most 5 s). It does not count as
   a report. The cluster only counts as signed off once the last replica known to the relay has
