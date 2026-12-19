@@ -58,10 +58,14 @@ holen sie und gleichen sie mit den Versionen ihres Clusters ab; der Relay erfäh
   [offizielle Kubernetes-CVE-Feed](https://kubernetes.io/docs/reference/issues-security/official-cve-feed/)
   (`--cve-feed-url`). Zusammengeführt wird über die CVE-Nummer; hat OSV die CVE, gilt OSV,
   der Feed ergänzt nur fehlende (OSV hinkt neuen CVEs oft hinterher).
-- **Nur der Kern:** kube-apiserver, kubelet und kube-proxy, erkannt an Stichworten im Text
-  (OSV) bzw. an den Versionszeilen (Feed). Betrifft eine CVE mehrere davon, steht
+- **Nur der Kern:** kube-apiserver, kubelet und kube-proxy. Die Komponente kommt, in dieser
+  Reihenfolge, aus den Versionszeilen des Feeds, aus den Go-Importpfaden in OSV
+  (`pkg/kubelet`, `pkg/volume` → kubelet; `pkg/proxy` → kube-proxy; `pkg/registry`,
+  `plugin/pkg/admission` u. a. → kube-apiserver; `pkg/controller` → kein Kern) oder aus
+  Stichworten im Text (etwa „admission“, „NodeRestriction“ → kube-apiserver; „volume“,
+  „gitRepo“, „Windows nodes“ → kubelet). Betrifft eine CVE mehrere davon, steht
   `kubernetes` als Komponente. Alles andere (Add-ons, Client-Bibliotheken, ingress-nginx)
-  fällt weg.
+  fällt weg; jede verworfene CVE steht als Info-Zeile im Log.
 - **Schweregrad** aus dem CVSS-3-Vektor, sonst aus der GHSA-Stufe, sonst „medium“.
   **Versionen** aus den OSV-Bereichen bzw. den Zeilen „Affected Versions“/„Fixed Versions“
   im Feed; ist dort nichts lesbar, steht die CVE ohne Bereiche in der Liste und trifft nie.
@@ -73,7 +77,8 @@ holen sie und gleichen sie mit den Versionen ihres Clusters ab; der Relay erfäh
 - **Antwort:** `200` mit `ETag` und `Cache-Control: public, max-age=3600`; passt
   `If-None-Match`, `304` ohne Inhalt. Vor dem ersten erfolgreichen Abruf `503
   cve_list_unavailable`. Höchstens 500 Abrufe je Adresse und Tag (`429 rate_limited`).
-  Jede Quelle darf höchstens 16 MiB liefern.
+  Jede Quelle darf je Abruf höchstens 16 MiB liefern (bei OSV über alle Seiten zusammen);
+  Weiterleitungen folgt der Relay nur über https zum selben Host.
 - **Abschalten:** `--cve-every 0`; die Route antwortet dann `404 not_found`, und der Relay
   baut keine Verbindung zu OSV oder kubernetes.io auf.
 
@@ -422,9 +427,14 @@ their cluster's versions; the relay learns nothing about the clusters.
   [official Kubernetes CVE feed](https://kubernetes.io/docs/reference/issues-security/official-cve-feed/)
   (`--cve-feed-url`), merged by CVE number. If OSV has the CVE, OSV wins; the feed only adds
   missing ones (OSV often lags behind new CVEs).
-- **Core only:** kube-apiserver, kubelet and kube-proxy, recognised by keywords in the text
-  (OSV) or by the version lines (feed). A CVE affecting several of them gets the component
-  `kubernetes`. Everything else (add-ons, client libraries, ingress-nginx) is dropped.
+- **Core only:** kube-apiserver, kubelet and kube-proxy. The component comes, in this order,
+  from the feed's version lines, from the Go import paths in OSV (`pkg/kubelet`, `pkg/volume`
+  → kubelet; `pkg/proxy` → kube-proxy; `pkg/registry`, `plugin/pkg/admission` etc. →
+  kube-apiserver; `pkg/controller` → not core) or from keywords in the text (such as
+  "admission", "NodeRestriction" → kube-apiserver; "volume", "gitRepo", "Windows nodes" →
+  kubelet). A CVE affecting several of them gets the component `kubernetes`. Everything else
+  (add-ons, client libraries, ingress-nginx) is dropped; each dropped CVE is logged at info
+  level.
 - **Severity** from the CVSS 3 vector, else the GHSA rating, else "medium". **Versions** from
   the OSV ranges or the feed's "Affected Versions"/"Fixed Versions" lines; if nothing is
   readable the CVE is listed without ranges and never matches. Withdrawn advisories keep
@@ -435,7 +445,8 @@ their cluster's versions; the relay learns nothing about the clusters.
 - **Response:** `200` with `ETag` and `Cache-Control: public, max-age=3600`; a matching
   `If-None-Match` gets `304` without a body. Before the first successful fetch
   `503 cve_list_unavailable`. At most 500 requests per address and day (`429 rate_limited`).
-  Each source may return at most 16 MiB.
+  Each source may return at most 16 MiB per fetch (for OSV across all pages); the relay only
+  follows redirects over https to the same host.
 - **Turning it off:** `--cve-every 0`; the route then answers `404 not_found` and the relay
   makes no connection to OSV or kubernetes.io.
 

@@ -49,10 +49,19 @@ type osvRange struct {
 	Events []map[string]string `json:"events"`
 }
 
+type osvImport struct {
+	Path string `json:"path"`
+}
+
+type osvEcosystemSpecific struct {
+	Imports []osvImport `json:"imports"`
+}
+
 type osvAffected struct {
-	Package  osvPackage `json:"package"`
-	Ranges   []osvRange `json:"ranges"`
-	Versions []string   `json:"versions"`
+	Package           osvPackage           `json:"package"`
+	Ranges            []osvRange           `json:"ranges"`
+	Versions          []string             `json:"versions"`
+	EcosystemSpecific osvEcosystemSpecific `json:"ecosystem_specific"`
 }
 
 type osvVuln struct {
@@ -76,9 +85,20 @@ type osvVuln struct {
 	Withdrawn string `json:"withdrawn"`
 }
 
+// Fetch liefert nur Einträge mit erkannter Kern-Komponente; im Verbund
+// (Merge) entscheidet erst der Abgleich mit dem Feed über die übrigen.
 func (s *osvSource) Fetch(ctx context.Context) ([]cve.Entry, error) {
+	cs, err := s.candidates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return coreOnly(cs), nil
+}
+
+func (s *osvSource) candidates(ctx context.Context) ([]candidate, error) {
 	var all []osvVuln
 	token := ""
+	budget := maxBody // gilt für alle Seiten zusammen
 	for page := 0; ; page++ {
 		if page == maxPages {
 			return nil, errors.New("osv: too many pages")
@@ -97,7 +117,7 @@ func (s *osvSource) Fetch(ctx context.Context) ([]cve.Entry, error) {
 			Vulns         []osvVuln `json:"vulns"`
 			NextPageToken string    `json:"next_page_token"`
 		}
-		if err := doJSON(s.client, req, &resp); err != nil {
+		if err := doJSON(s.client, req, &resp, &budget); err != nil {
 			return nil, fmt.Errorf("osv: %w", err)
 		}
 		all = append(all, resp.Vulns...)
@@ -109,9 +129,31 @@ func (s *osvSource) Fetch(ctx context.Context) ([]cve.Entry, error) {
 	return convertOSV(all), nil
 }
 
-// doJSON führt req aus und dekodiert eine 200-Antwort von höchstens maxBody
-// Bytes nach v.
-func doJSON(client *http.Client, req *http.Request, v any) error {
+// NewHTTPClient ist der Client für die CVE-Quellen: Zeitgrenze je Anfrage
+// und Weiterleitungen nur auf https beim selben Host.
+func NewHTTPClient() *http.Client {
+	return &http.Client{Timeout: time.Minute, CheckRedirect: checkRedirect}
+}
+
+// checkRedirect lässt höchstens 10 Weiterleitungen zu, nur auf https und nur
+// zum Host der ursprünglichen Anfrage.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	if req.URL.Scheme != "https" {
+		return errors.New("redirect to non-https URL refused")
+	}
+	if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+		return errors.New("redirect to another host refused")
+	}
+	return nil
+}
+
+// doJSON führt req aus und dekodiert eine 200-Antwort nach v. budget ist der
+// Rest der erlaubten Bytes und wird um die gelesene Länge verringert; mehr
+// als budget ist ein Fehler.
+func doJSON(client *http.Client, req *http.Request, v any, budget *int) error {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := client.Do(req)
@@ -122,13 +164,14 @@ func doJSON(client *http.Client, req *http.Request, v any) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, int64(*budget)+1))
 	if err != nil {
 		return err
 	}
-	if len(b) > maxBody {
-		return fmt.Errorf("answer larger than %d bytes", maxBody)
+	if len(b) > *budget {
+		return fmt.Errorf("answers larger than %d bytes", maxBody)
 	}
+	*budget -= len(b)
 	return json.Unmarshal(b, v)
 }
 
@@ -147,10 +190,44 @@ func cveID(v osvVuln) string {
 	return ""
 }
 
-// convertOSV verschmilzt GHSA- und GO-Zwillinge über die CVE-Nummer und
-// behält nur Einträge zu k8s.io/kubernetes mit erkennbarer Kern-Komponente.
-// Einträge ohne CVE-Nummer fallen weg (Feed und Agent arbeiten mit CVEs).
-func convertOSV(vulns []osvVuln) []cve.Entry {
+// Stufen, wie sicher die Komponente eines Kandidaten ist; im Abgleich gewinnt
+// die höhere (bei Gleichstand OSV).
+const (
+	levelNone    = iota // nichts erkannt
+	levelKeyword        // Stichwort im Text
+	levelImport         // Go-Importpfad (auch „sicher kein Kern“)
+	levelLines          // Versionszeilen im offiziellen Feed
+)
+
+// candidate ist ein Eintrag samt Sicherheit seiner Komponente. Component ""
+// mit level > levelNone heißt: sicher kein Kern.
+type candidate struct {
+	e        cve.Entry
+	level    int
+	sevKnown bool // Schweregrad stammt aus der Quelle, nicht aus der Vorgabe
+}
+
+// candidateSource liefert Kandidaten auch ohne erkannte Komponente.
+type candidateSource interface {
+	candidates(ctx context.Context) ([]candidate, error)
+}
+
+func coreOnly(cs []candidate) []cve.Entry {
+	out := []cve.Entry{}
+	for _, c := range cs {
+		if c.e.Component != "" {
+			out = append(out, c.e)
+		}
+	}
+	return out
+}
+
+// convertOSV verschmilzt GHSA- und GO-Zwillinge über die CVE-Nummer zu
+// Kandidaten für k8s.io/kubernetes. Die Komponente kommt aus den
+// Go-Importpfaden, sonst aus Stichworten; bleibt sie leer, entscheidet der
+// Abgleich mit dem Feed. Einträge ohne CVE-Nummer fallen weg (Feed und Agent
+// arbeiten mit CVEs).
+func convertOSV(vulns []osvVuln) []candidate {
 	groups := map[string][]osvVuln{}
 	for _, v := range vulns {
 		id := cveID(v)
@@ -159,7 +236,7 @@ func convertOSV(vulns []osvVuln) []cve.Entry {
 		}
 		groups[id] = append(groups[id], v)
 	}
-	out := make([]cve.Entry, 0, len(groups))
+	out := make([]candidate, 0, len(groups))
 	for id, twins := range groups {
 		// GHSA zuerst: dort stehen Schweregrad und die genaueren Bereiche
 		// (der GO-Zwilling hat z. B. nur „introduced 0“, wo GHSA
@@ -171,39 +248,93 @@ func convertOSV(vulns []osvVuln) []cve.Entry {
 			}
 			return twins[i].ID < twins[j].ID
 		})
-		e := cve.Entry{ID: id, Ranges: []cve.Range{}, Withdrawn: true}
+		c := candidate{e: cve.Entry{ID: id, Ranges: []cve.Range{}, Withdrawn: true}}
+		var paths []string
+		var text strings.Builder
 		for _, v := range twins {
-			if e.Component == "" {
-				e.Component = component(v.Summary + "\n" + v.Details)
+			text.WriteString(v.Summary + "\n" + v.Details + "\n")
+			for _, a := range v.Affected {
+				for _, im := range a.EcosystemSpecific.Imports {
+					paths = append(paths, im.Path)
+				}
 			}
-			if e.Severity == "" {
-				e.Severity = osvSeverity(v)
+			if c.e.Severity == "" {
+				c.e.Severity = osvSeverity(v)
 			}
-			if len(e.Ranges) == 0 {
-				e.Ranges = osvRanges(v)
+			if len(c.e.Ranges) == 0 {
+				c.e.Ranges = osvRanges(v)
 			}
-			if e.URL == "" {
-				e.URL = issueURL(v)
+			if c.e.URL == "" {
+				c.e.URL = issueURL(v)
 			}
-			if p, err := time.Parse(time.RFC3339, v.Published); err == nil && (e.Published.IsZero() || p.Before(e.Published)) {
-				e.Published = p.UTC()
+			if p, err := time.Parse(time.RFC3339, v.Published); err == nil && (c.e.Published.IsZero() || p.Before(c.e.Published)) {
+				c.e.Published = p.UTC()
 			}
 			// Zurückgezogen erst, wenn alle Zwillinge es sind.
-			e.Withdrawn = e.Withdrawn && v.Withdrawn != ""
+			c.e.Withdrawn = c.e.Withdrawn && v.Withdrawn != ""
 		}
-		if e.Component == "" {
-			continue // nicht Kern (oder nicht zuzuordnen): nicht melden
+		if comp, known := importComponent(paths); known {
+			c.e.Component, c.level = comp, levelImport
+		} else if comp := component(text.String()); comp != "" {
+			c.e.Component, c.level = comp, levelKeyword
 		}
-		if e.Severity == "" {
-			e.Severity = cve.Medium
+		c.sevKnown = c.e.Severity != ""
+		if !c.sevKnown {
+			c.e.Severity = cve.Medium
 		}
-		if e.URL == "" {
-			e.URL = "https://www.cve.org/CVERecord?id=" + id
+		if c.e.URL == "" {
+			c.e.URL = "https://www.cve.org/CVERecord?id=" + id
 		}
-		out = append(out, e)
+		out = append(out, c)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return out[i].e.ID < out[j].e.ID })
 	return out
+}
+
+// importComponent ordnet Go-Importpfade einer Kern-Komponente zu. known ist
+// true, sobald ein Pfad eindeutig ist; Component "" heißt dann „kein Kern“
+// (z. B. nur pkg/controller).
+func importComponent(paths []string) (comp string, known bool) {
+	found := map[string]bool{}
+	notCore := false
+	for _, p := range paths {
+		if strings.HasPrefix(p, "k8s.io/apiserver/") {
+			found[cve.ComponentAPIServer] = true
+			continue
+		}
+		rest, ok := strings.CutPrefix(p, "k8s.io/kubernetes/")
+		if !ok {
+			continue
+		}
+		switch {
+		case hasPathPrefix(rest, "pkg/kubelet", "pkg/volume"):
+			found[cve.ComponentKubelet] = true
+		case hasPathPrefix(rest, "pkg/proxy"):
+			found[cve.ComponentKubeProxy] = true
+		case hasPathPrefix(rest, "pkg/kubeapiserver", "pkg/controlplane", "pkg/registry", "plugin/pkg/admission", "plugin/pkg/auth"):
+			found[cve.ComponentAPIServer] = true
+		case hasPathPrefix(rest, "pkg/controller"):
+			notCore = true
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", notCore
+	case 1:
+		for c := range found {
+			return c, true
+		}
+	}
+	return cve.ComponentKubernetes, true
+}
+
+func hasPathPrefix(p string, prefixes ...string) bool {
+	for _, pre := range prefixes {
+		if p == pre || strings.HasPrefix(p, pre+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func touchesCore(v osvVuln) bool {
@@ -297,8 +428,8 @@ func issueURL(v osvVuln) string {
 }
 
 var (
-	apiServerRE = regexp.MustCompile(`(?i)\b(kube-apiserver|apiserver|api server)\b`)
-	kubeletRE   = regexp.MustCompile(`(?i)\bkubelet\b`)
+	apiServerRE = regexp.MustCompile(`(?i)\b(kube-apiserver|apiserver|api server|admission|NodeRestriction|authoriz(ation|er))\b`)
+	kubeletRE   = regexp.MustCompile(`(?i)\b(kubelet|volumes?|gitRepo|subPath|Windows nodes?)\b|nodes/[^/\s]*/logs`)
 	kubeProxyRE = regexp.MustCompile(`(?i)\bkube-proxy\b`)
 )
 

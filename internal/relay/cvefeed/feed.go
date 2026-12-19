@@ -136,24 +136,48 @@ func etagOf(body []byte) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-type merged struct{ primary, secondary Source }
+type merged struct {
+	primary, secondary Source
+	log                *slog.Logger
+}
 
-// Merge führt zwei Quellen über die CVE-Nummer zusammen: Einträge aus
-// primary gewinnen, secondary ergänzt nur fehlende Nummern. Schlägt eine
-// Quelle fehl, schlägt der ganze Abruf fehl (keine halbe Liste).
-func Merge(primary, secondary Source) Source { return merged{primary, secondary} }
+// Merge führt OSV (primary) und den offiziellen Feed (secondary) über die
+// CVE-Nummer zusammen. Hat primary die CVE, bleiben deren Schweregrad und
+// Bereiche (fehlen sie dort, kommen sie aus dem Feed); die Komponente nimmt
+// die sicherere Quelle: Versionszeilen im Feed vor Go-Importpfaden vor
+// Stichworten. Ohne erkannte Kern-Komponente fällt eine CVE weg (Info-Zeile).
+// Schlägt eine Quelle fehl, schlägt der ganze Abruf fehl (keine halbe Liste).
+func Merge(primary, secondary Source, log *slog.Logger) Source {
+	return merged{primary, secondary, log}
+}
+
+// fetchCandidates fragt src ab; einfache Quellen gelten als sicher.
+func fetchCandidates(ctx context.Context, src Source) ([]candidate, error) {
+	if cs, ok := src.(candidateSource); ok {
+		return cs.candidates(ctx)
+	}
+	es, err := src.Fetch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]candidate, len(es))
+	for i, e := range es {
+		out[i] = candidate{e: e, level: levelLines, sevKnown: true}
+	}
+	return out, nil
+}
 
 func (m merged) Fetch(ctx context.Context) ([]cve.Entry, error) {
 	type result struct {
-		entries []cve.Entry
-		err     error
+		cs  []candidate
+		err error
 	}
 	sec := make(chan result, 1)
 	go func() {
-		e, err := m.secondary.Fetch(ctx)
-		sec <- result{e, err}
+		cs, err := fetchCandidates(ctx, m.secondary)
+		sec <- result{cs, err}
 	}()
-	out, err := m.primary.Fetch(ctx)
+	prim, err := fetchCandidates(ctx, m.primary)
 	s := <-sec
 	if err != nil {
 		return nil, err
@@ -161,14 +185,35 @@ func (m merged) Fetch(ctx context.Context) ([]cve.Entry, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	seen := make(map[string]bool, len(out))
-	for _, e := range out {
-		seen[e.ID] = true
+	byID := make(map[string]candidate, len(s.cs))
+	for _, c := range s.cs {
+		byID[c.e.ID] = c
 	}
-	for _, e := range s.entries {
-		if !seen[e.ID] {
-			seen[e.ID] = true
-			out = append(out, e)
+	seen := map[string]bool{}
+	out := []cve.Entry{}
+	for _, p := range prim {
+		seen[p.e.ID] = true
+		if f, ok := byID[p.e.ID]; ok {
+			if f.level > p.level {
+				p.e.Component, p.level = f.e.Component, f.level
+			}
+			if len(p.e.Ranges) == 0 && len(f.e.Ranges) > 0 {
+				p.e.Ranges = f.e.Ranges
+			}
+			if !p.sevKnown && f.sevKnown {
+				p.e.Severity = f.e.Severity
+			}
+		}
+		if p.e.Component == "" {
+			m.log.Info("cve: no core component recognised, dropped", "id", p.e.ID)
+			continue
+		}
+		out = append(out, p.e)
+	}
+	for _, c := range s.cs {
+		if !seen[c.e.ID] && c.e.Component != "" {
+			seen[c.e.ID] = true
+			out = append(out, c.e)
 		}
 	}
 	return out, nil

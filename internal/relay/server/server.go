@@ -40,8 +40,6 @@ const (
 	// Abrufe der CVE-Liste je IP und Tag. Agents holen sie alle paar
 	// Stunden; viele Cluster hinter einer NAT-Adresse sollen trotzdem passen.
 	cveFetchesPerIP = 500
-	// Zeitgrenze je Abruf einer CVE-Quelle.
-	cveClientTimeout = time.Minute
 )
 
 // Config stellt den Server ein.
@@ -161,8 +159,8 @@ func New(cfg Config) (*http.Server, func(), error) {
 		self = nil // ohne Push gibt es nichts zurückzuhalten
 	}
 	if cfg.CVEEvery > 0 {
-		client := &http.Client{Timeout: cveClientTimeout}
-		src := cvefeed.Merge(cvefeed.NewOSV(client, cfg.CVEOSVURL), cvefeed.NewOfficialFeed(client, cfg.CVEFeedURL))
+		client := cvefeed.NewHTTPClient()
+		src := cvefeed.Merge(cvefeed.NewOSV(client, cfg.CVEOSVURL), cvefeed.NewOfficialFeed(client, cfg.CVEFeedURL), cfg.Log)
 		feed := cvefeed.New(src, st, now, cfg.Log)
 		mux.Handle(cvefeed.Route, &cvefeed.Handler{
 			Feed:    feed,

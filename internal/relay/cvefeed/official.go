@@ -38,6 +38,14 @@ type feedItem struct {
 }
 
 func (s *officialFeed) Fetch(ctx context.Context) ([]cve.Entry, error) {
+	cs, err := s.candidates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return coreOnly(cs), nil
+}
+
+func (s *officialFeed) candidates(ctx context.Context) ([]candidate, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("cve feed: %w", err)
@@ -45,16 +53,17 @@ func (s *officialFeed) Fetch(ctx context.Context) ([]cve.Entry, error) {
 	var doc struct {
 		Items []feedItem `json:"items"`
 	}
-	if err := doJSON(s.client, req, &doc); err != nil {
+	budget := maxBody
+	if err := doJSON(s.client, req, &doc, &budget); err != nil {
 		return nil, fmt.Errorf("cve feed: %w", err)
 	}
-	out := []cve.Entry{}
+	out := []candidate{}
 	for _, it := range doc.Items {
-		if e, ok := parseFeedItem(it); ok {
-			out = append(out, e)
+		if c, ok := parseFeedCandidate(it); ok {
+			out = append(out, c)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return out[i].e.ID < out[j].e.ID })
 	return out, nil
 }
 
@@ -83,8 +92,13 @@ type versionLine struct {
 // parseFeedItem wandelt einen Feed-Eintrag; ok ist false, wenn es keine
 // CVE-Nummer hat oder keine Kern-Komponente betrifft.
 func parseFeedItem(it feedItem) (cve.Entry, bool) {
+	c, ok := parseFeedCandidate(it)
+	return c.e, ok
+}
+
+func parseFeedCandidate(it feedItem) (candidate, bool) {
 	if !cveIDRE.MatchString(it.ID) {
-		return cve.Entry{}, false
+		return candidate{}, false
 	}
 	var affected, fixed []versionLine
 	comps := map[string]bool{}
@@ -145,6 +159,7 @@ func parseFeedItem(it feedItem) (cve.Entry, bool) {
 	}
 
 	e := cve.Entry{ID: it.ID, URL: it.URL, Severity: cve.Medium}
+	level := levelLines
 	switch {
 	case len(comps) == 1:
 		for c := range comps {
@@ -153,23 +168,25 @@ func parseFeedItem(it feedItem) (cve.Entry, bool) {
 	case len(comps) > 1:
 		e.Component = cve.ComponentKubernetes
 	case otherComps:
-		return cve.Entry{}, false // nennt nur andere Komponenten
+		return candidate{}, false // nennt nur andere Komponenten
 	default:
+		level = levelKeyword
 		e.Component = component(it.Summary + "\n" + it.ContentText)
 		if e.Component == "" {
-			return cve.Entry{}, false
+			return candidate{}, false
 		}
 	}
+	sevKnown := false
 	if v := cvssRE.FindString(it.ContentText); v != "" {
 		if score, ok := cve.FromVector(strings.TrimRight(v, "/")); ok {
-			e.Severity = cve.FromCVSS(score)
+			e.Severity, sevKnown = cve.FromCVSS(score), true
 		}
 	}
 	if p, err := time.Parse(time.RFC3339, it.DatePublished); err == nil {
 		e.Published = p.UTC()
 	}
 	e.Ranges = feedRanges(affected, fixed)
-	return e, true
+	return candidate{e: e, level: level, sevKnown: sevKnown}, true
 }
 
 // feedRanges baut je Minor-Linie einen Bereich. Bevorzugt aus „Affected

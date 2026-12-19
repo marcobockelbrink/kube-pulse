@@ -165,8 +165,8 @@ func TestFeedBuildsListFromOSV(t *testing.T) {
 		t.Fatalf("CVE-2024-10220 = %+v, %v; want withdrawn high kubelet", w, ok)
 	}
 	// GHSA and GO twins are merged into one entry per CVE.
-	if len(l.Entries) != 2 {
-		t.Fatalf("entries = %d (%+v); want 2 (only kubelet CVEs carry a core keyword)", len(l.Entries), l.Entries)
+	if len(l.Entries) != 6 {
+		t.Fatalf("entries = %d (%+v); want 6 (all core CVEs of the test data)", len(l.Entries), l.Entries)
 	}
 	if st.body == nil {
 		t.Fatal("list not saved")
@@ -193,7 +193,7 @@ func TestOSVConvert(t *testing.T) {
 		{ID: "GHSA-5", Aliases: []string{"CVE-5"}, Summary: "ingress problem",
 			Affected: []osvAffected{{Package: osvPackage{Name: "k8s.io/kubernetes"}, Ranges: []osvRange{{Type: "SEMVER", Events: []map[string]string{{"introduced": "0"}}}}}}},
 	}
-	got := convertOSV(vulns)
+	got := coreOnly(convertOSV(vulns))
 	want := []cve.Entry{
 		{ID: "CVE-2030-0001", Component: cve.ComponentAPIServer, Severity: cve.Critical,
 			Ranges: []cve.Range{{Introduced: "0", LastAffected: "1.32.3"}, {Introduced: "1.28.0", LastAffected: "1.28.0"}},
@@ -303,7 +303,7 @@ func TestMergePrefersOSV(t *testing.T) {
 		{ID: "CVE-2030-0001", Component: cve.ComponentAPIServer, Severity: cve.Low},
 		{ID: "CVE-2030-0002", Component: cve.ComponentAPIServer, Severity: cve.Low},
 	}}, errs: []error{nil}}
-	got, err := Merge(osv, feed).Fetch(context.Background())
+	got, err := Merge(osv, feed, quiet).Fetch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,10 +321,10 @@ func TestMergeFailsIfEitherSourceFails(t *testing.T) {
 		return &stubSource{entries: [][]cve.Entry{{{ID: "CVE-2030-0001"}}}, errs: []error{nil}}
 	}
 	down := func() Source { return &stubSource{entries: [][]cve.Entry{nil}, errs: []error{errors.New("down")}} }
-	if _, err := Merge(ok(), down()).Fetch(context.Background()); err == nil {
+	if _, err := Merge(ok(), down(), quiet).Fetch(context.Background()); err == nil {
 		t.Fatal("feed down: want error")
 	}
-	if _, err := Merge(down(), ok()).Fetch(context.Background()); err == nil {
+	if _, err := Merge(down(), ok(), quiet).Fetch(context.Background()); err == nil {
 		t.Fatal("osv down: want error")
 	}
 }
