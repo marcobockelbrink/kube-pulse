@@ -514,3 +514,76 @@ func TestReporterResendsWhenPendingBecomesOK(t *testing.T) {
 		t.Fatalf("ok: %s", g.body)
 	}
 }
+
+// Verhalten: Lehnt der Relay einen Bericht mit Hinweisen ab (400 oder 413,
+// etwa ein älteres Relay oder zu viele Hinweise), geht derselbe Bericht sofort
+// einmal ohne Hinweise raus; Status und Details kommen an. Eine Stunde lang
+// bleiben die Hinweise weg, danach werden sie wieder versucht.
+func TestReporterDropsNoticesAfterRejection(t *testing.T) {
+	for _, code := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var reject atomic.Bool
+			reject.Store(true)
+			r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+				if reject.Load() && g.report.Notices != nil {
+					w.WriteHeader(code)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			start := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+			var offset atomic.Int64
+			rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+				c.Now = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+				c.Heartbeat = 50 * time.Millisecond
+			})
+			rep.Observe(withCVE(pl(pulse.StatusRed), pulse.CVEOK, cveFinding("CVE-1", cve.High)))
+			first, second := r.next(t), r.next(t)
+			if first.report.Notices == nil {
+				t.Fatalf("first without notices: %s", first.body)
+			}
+			if second.report.Notices != nil || second.report.Status != "red" || second.report.Details == "" ||
+				second.report.Time != first.report.Time {
+				t.Fatalf("re-send = %s", second.body)
+			}
+			// Innerhalb der Stunde: Herzschläge ohne Hinweise, kein erneuter Fehlversuch.
+			offset.Store(int64(59 * time.Minute))
+			for i := 0; i < 2; i++ {
+				if g := r.next(t); g.report.Notices != nil {
+					t.Fatalf("notices within the hour: %s", g.body)
+				}
+			}
+			// Nach der Stunde: wieder mit Hinweisen (der Relay nimmt sie jetzt an).
+			reject.Store(false)
+			offset.Store(int64(61 * time.Minute))
+			for i := 0; ; i++ {
+				g := r.next(t)
+				if g.report.Notices != nil {
+					break
+				}
+				if i == 2 {
+					t.Fatal("notices not tried again after the hour")
+				}
+			}
+		})
+	}
+}
+
+// Verhalten: Andere Fehler (etwa 503) lassen die Hinweise im Bericht; es
+// gilt der übliche Wiederholversuch.
+func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-1", cve.High)))
+	for i := 0; i < 2; i++ {
+		if g := r.next(t); g.report.Notices == nil {
+			t.Fatalf("request %d without notices", i+1)
+		}
+	}
+}
