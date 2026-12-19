@@ -921,7 +921,6 @@ func TestStatusRejectsBadNotices(t *testing.T) {
 		status string
 		n      map[string][]pushproto.Notice
 	}{
-		"kind":        {"green", map[string][]pushproto.Notice{"gpu": {ok}}},
 		"short tag":   {"green", with(func(n *pushproto.Notice) { n.Tag = "abcd" })},
 		"upper tag":   {"green", with(func(n *pushproto.Notice) { n.Tag = strings.ToUpper(noticeTag) })},
 		"nothex tag":  {"green", with(func(n *pushproto.Notice) { n.Tag = strings.Repeat("z", 32) })},
@@ -1010,4 +1009,61 @@ func TestStatusBodyOneByteOverLimit(t *testing.T) {
 	at := append(append([]byte{}, base...), bytes.Repeat([]byte(" "), statusBodyLimit()-len(base))...)
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: at, key: k.Report[:]}))
 	wantErr(t, e.do(req{method: "POST", path: statusPath(cid), body: append(at, ' '), key: k.Report[:]}), 413, "too_large")
+}
+
+// Eine unbekannte Hinweisart (neuerer Agent, älteres Relay) darf den
+// Statusbericht nicht kippen: Sie wird verworfen, die bekannte Art
+// ausgewertet, Rot löst weiter seinen Push aus.
+func TestStatusIgnoresUnknownNoticeKind(t *testing.T) {
+	e := newEnv(t)
+	rec := &noticeRec{Notifier: e.n}
+	e.h.Notifier = rec
+	k, cid := e.register(1, "")
+	wantOK(t, e.do(req{method: "PUT", path: subPath(cid, device), body: subBody(t, "production"), key: k.Subscribe[:]}))
+	e.clock.Add(time.Second)
+	// Die unbekannte Art hat eigene Stufen und ein Feld, das das Relay nicht kennt.
+	body := []byte(`{"replica":"` + replica + `","status":"red","time":"2026-12-09T10:00:00Z","notices":{` +
+		`"cve":[{"tag":"` + noticeTag + `","level":"high","d":"YWJj"}],` +
+		`"cert":[{"tag":"xyz","level":"d7","d":"","future":1}],"node":{"x":1}}}`)
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
+	if len(rec.calls) != 1 || len(rec.calls[0]) != 1 || len(rec.calls[0]["cve"]) != 1 {
+		t.Fatalf("calls %+v", rec.calls)
+	}
+	e.n.Tick(e.ctx)
+	var red bool
+	for _, c := range e.fake.Calls() {
+		red = red || c.Message.Status == "red"
+	}
+	if !red {
+		t.Fatalf("no red push: %+v", e.fake.Calls())
+	}
+}
+
+// Bleibt nach dem Verwerfen unbekannter Arten nichts übrig, wird ReportNotices
+// nicht gerufen: Der Bericht sagt über keine bekannte Art etwas.
+func TestStatusOnlyUnknownNoticeKind(t *testing.T) {
+	e := newEnv(t)
+	rec := &noticeRec{Notifier: e.n}
+	e.h.Notifier = rec
+	k, cid := e.register(1, "")
+	body := []byte(`{"replica":"` + replica + `","status":"green","time":"2026-12-09T10:00:00Z","notices":{"cert":[]}}`)
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
+	if len(rec.calls) != 0 {
+		t.Fatalf("calls %+v", rec.calls)
+	}
+}
+
+// Ein Bericht mit voll ausgeschöpfter bekannter Art und einer unbekannten Art
+// derselben Größe passt noch ins Budget (allgemeiner Zuschlag).
+func TestStatusLimitAllowsOneUnknownKind(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	var rep map[string]any
+	if err := json.Unmarshal(maxNoticeReport(t), &rep); err != nil {
+		t.Fatal(err)
+	}
+	notices := rep["notices"].(map[string]any)
+	notices["future"] = notices["cve"]
+	body := mustJSON(t, rep)
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
 }

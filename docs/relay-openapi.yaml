@@ -511,34 +511,39 @@ components:
           description: >-
             Open notices per kind (`cve`). A kind that is absent stays
             unchanged; an empty list means none open. At most 64 per kind, tags
-            unique within a kind. Forbidden with status `bye`. The request body
-            limit is 4 KiB plus, per notice kind, 64 × (256 + 128) bytes
+            unique within a kind. Kinds the relay does not know are ignored
+            unchecked (the report is still accepted); known kinds are validated
+            strictly (400 invalid_field). Forbidden with status `bye`. The
+            request body limit is 4 KiB plus, per known notice kind and once
+            more as an allowance for unknown kinds, 64 × (256 + 128) bytes
             (413 too_large above).
-          propertyNames: {enum: [cve]}
+          properties:
+            cve:
+              type: array
+              maxItems: 64
+              items:
+                type: object
+                additionalProperties: false
+                required: [tag, d]
+                properties:
+                  tag:
+                    type: string
+                    pattern: "^[0-9a-f]{32}$"
+                    description: HMAC tag of the notice key; the relay cannot read the key.
+                  level:
+                    type: string
+                    enum: [low, medium, high, critical]
+                    description: Required unless `withdrawn` is true.
+                  d:
+                    type: string
+                    contentEncoding: base64
+                    maxLength: 256
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                  withdrawn:
+                    type: boolean
+                    default: false
           additionalProperties:
-            type: array
-            maxItems: 64
-            items:
-              type: object
-              additionalProperties: false
-              required: [tag, d]
-              properties:
-                tag:
-                  type: string
-                  pattern: "^[0-9a-f]{32}$"
-                  description: HMAC tag of the notice key; the relay cannot read the key.
-                level:
-                  type: string
-                  enum: [low, medium, high, critical]
-                  description: Required unless `withdrawn` is true.
-                d:
-                  type: string
-                  contentEncoding: base64
-                  maxLength: 256
-                  description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
-                withdrawn:
-                  type: boolean
-                  default: false
+            description: Unknown kind (newer agent), ignored by this relay.
         keys:
           type: object
           additionalProperties: false

@@ -391,6 +391,42 @@ func (h *Handler) unsubscribe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// statusWire liest den Bericht mit den Hinweisen zunächst roh je Art: Eine
+// unbekannte Art (neuerer Agent) wird verworfen, ohne den Bericht zu kippen.
+type statusWire struct {
+	pushproto.StatusReport
+	Notices map[string]json.RawMessage `json:"notices,omitempty"`
+}
+
+// decodeStatus dekodiert den Bericht streng. Hinweise unbekannter Arten
+// fallen weg (ungeprüft); bekannte Arten werden streng dekodiert und danach
+// von validNotices geprüft. Bleibt keine bekannte Art übrig, ist Notices nil,
+// außer bei bye: Dort bleibt jede Hinweisangabe ein Fehler.
+func decodeStatus(body []byte) (pushproto.StatusReport, bool) {
+	var w statusWire
+	if !decodeStrict(body, &w) {
+		return pushproto.StatusReport{}, false
+	}
+	rep := w.StatusReport
+	if w.Notices != nil && rep.Status == pushproto.StatusBye {
+		return rep, false
+	}
+	for kind, raw := range w.Notices {
+		if _, known := pushproto.NoticeKinds[kind]; !known {
+			continue
+		}
+		var list []pushproto.Notice
+		if !decodeStrict(raw, &list) {
+			return rep, false
+		}
+		if rep.Notices == nil {
+			rep.Notices = map[string][]pushproto.Notice{}
+		}
+		rep.Notices[kind] = list
+	}
+	return rep, true
+}
+
 func validReport(rep *pushproto.StatusReport) bool {
 	switch rep.Status {
 	case "green", "yellow", "red":
@@ -419,7 +455,8 @@ func validReport(rep *pushproto.StatusReport) bool {
 	return validNotices(rep.Notices)
 }
 
-// validNotices prüft die Hinweise je Art: Art bekannt, Tag 32 Hex (klein),
+// validNotices prüft die Hinweise je Art (unbekannte Arten hat decodeStatus
+// schon verworfen): Art bekannt, Tag 32 Hex (klein),
 // Stufe bekannt, Kurztext gültiges Base64 ≤ MaxNoticeBlob, höchstens
 // MaxNoticesPerKind je Art, kein Tag doppelt. Zurückgezogene Einträge dürfen
 // Stufe und Kurztext weglassen.
@@ -481,8 +518,8 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, *aerr, "status", cluster)
 		return
 	}
-	var rep pushproto.StatusReport
-	if !jsonContent(r) || !decodeStrict(body, &rep) || !validReport(&rep) {
+	rep, ok := decodeStatus(body)
+	if !jsonContent(r) || !ok || !validReport(&rep) {
 		h.fail(w, errField, "status", cluster)
 		return
 	}
@@ -868,7 +905,11 @@ func (l *rejectLog) flush(log *slog.Logger) {
 }
 
 // statusBodyLimit bemisst den Statusbericht nach den Hinweis-Arten: Grundbudget
-// plus je Art MaxNoticesPerKind Hinweise mit höchstens MaxNoticeBlob Kurztext.
+// plus je bekannter Art MaxNoticesPerKind Hinweise mit höchstens MaxNoticeBlob
+// Kurztext, plus ein allgemeiner Zuschlag in Größe einer Art für Arten, die
+// dieses Relay noch nicht kennt (sie werden verworfen). Was darüber liegt,
+// gibt 413; der Agent schickt den Bericht dann ohne Hinweise erneut.
 func statusBodyLimit() int {
-	return statusBaseBody + len(pushproto.NoticeKinds)*pushproto.MaxNoticesPerKind*(pushproto.MaxNoticeBlob+noticeJSONOverhead)
+	perKind := pushproto.MaxNoticesPerKind * (pushproto.MaxNoticeBlob + noticeJSONOverhead)
+	return statusBaseBody + (len(pushproto.NoticeKinds)+1)*perKind
 }
