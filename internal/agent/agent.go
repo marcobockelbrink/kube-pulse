@@ -44,6 +44,12 @@ type Agent struct {
 
 	usageFailed atomic.Bool // last state of the node metrics, see logUsage
 
+	// Rollout clock for the agent's lifetime (StatefulSet/DaemonSet wait
+	// times across rounds) and the last state of the rollout lists, see
+	// logRollouts; only touched by collect.
+	rollouts       *pulse.RolloutClock
+	rolloutsFailed bool
+
 	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
 	cs kubernetes.Interface // nil until the first successful connect
 
@@ -519,10 +525,28 @@ func (a *Agent) logUsage(err error) {
 	a.logger.Info(a.tr.T("agent.node_metrics_available"))
 }
 
+// logRollouts reports a change in the readability of the rollouts once, not
+// on every round: an older chart without the apps rule keeps failing.
+func (a *Agent) logRollouts(err error) {
+	failed := err != nil
+	if a.rolloutsFailed == failed {
+		return
+	}
+	a.rolloutsFailed = failed
+	if failed {
+		a.logger.Warn(a.tr.T("agent.rollouts_unavailable"), slog.Any("error", err))
+		return
+	}
+	a.logger.Info(a.tr.T("agent.rollouts_available"))
+}
+
 // collect performs one collection round and stores the result.
 func (a *Agent) collect(ctx context.Context) {
+	if a.rollouts == nil {
+		a.rollouts = pulse.NewRolloutClock()
+	}
 	cctx, cancel := a.apiContext(ctx)
-	opts := pulse.Options{HideImages: a.cfg.HideImages}
+	opts := pulse.Options{HideImages: a.cfg.HideImages, Now: a.now, Rollouts: a.rollouts}
 	if a.cfg.NodeMetrics {
 		opts.NodeUsage = pulse.MetricsAPIUsage(a.clientset())
 	}
@@ -533,6 +557,7 @@ func (a *Agent) collect(ctx context.Context) {
 		return
 	}
 	a.logUsage(p.UsageError)
+	a.logRollouts(p.RolloutError)
 	p.CVE = pulse.CVECheck{State: pulse.CVENoPush}
 	if a.cve != nil {
 		if v := a.apiServerVersion(ctx); v != "" {

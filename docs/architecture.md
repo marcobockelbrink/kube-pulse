@@ -28,7 +28,7 @@ flowchart LR
   CLI -- "gRPC, mTLS + Token" --> Pulse
   Pulse --- Store
   Agent -- "Discovery, JWKS" --> IdP
-  Agent -- "list pods, nodes, node metrics<br/>create SubjectAccessReview" --> K8s
+  Agent -- "list pods, nodes, rollouts, node metrics<br/>create SubjectAccessReview" --> K8s
 ```
 
 ---
@@ -231,6 +231,7 @@ gültigen Token genau dieser Person.
 | API-Gruppe | Ressourcen | Verben |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
+| `apps` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | `list`, `watch` |
 | `metrics.k8s.io` | `nodes` | `list` (nur mit `metrics.enabled`, Standard an) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
 
@@ -243,6 +244,11 @@ der Metrics-Server oder das Recht, fehlt nur der Verbrauch; der Agent meldet das
 Für den ganzen Cluster nennt der Agent den Verbrauch nur, wenn alle bereiten Nodes Messwerte liefern.
 Damit verlassen auch die Namen gesunder Nodes den Cluster (bisher nur die von Nodes mit Problemen).
 Die Werte ändern die Ampel nicht.
+
+Das Recht auf `apps` braucht der Agent, um hängende Rollouts zu erkennen (Deployment über der
+Fortschrittsfrist, StatefulSet oder DaemonSet seit 10 Minuten nicht fertig; `internal/pulse/rollouts.go`).
+Er verwendet nur Status, Namen und Revisionen. Fehlt das Recht (älteres Chart),
+fehlen nur die Rollouts; der Agent meldet das einmal im Log.
 
 `create` auf `subjectaccessreviews` braucht der Agent, um bei jedem Aufruf die Rechte der
 Person zu prüfen ([ADR-002](adr/002-grpc-security.md)); das ändert nichts im Cluster.
@@ -543,6 +549,7 @@ exactly that person.
 | API group | Resources | Verbs |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
+| `apps` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | `list`, `watch` |
 | `metrics.k8s.io` | `nodes` | `list` (only with `metrics.enabled`, on by default) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
 
@@ -554,6 +561,11 @@ carries at most 20 nodes, most loaded first. Without a metrics server or without
 only the usage is missing; the agent logs that once. The agent reports cluster-wide usage only when every ready node delivers metrics. The names of
 healthy nodes now leave the cluster too (before, only those of nodes with problems). The figures
 never change the light.
+
+The agent needs the permission on `apps` to detect stuck rollouts (a Deployment past its
+progress deadline, a StatefulSet or DaemonSet not finished for 10 minutes; `internal/pulse/rollouts.go`).
+It uses only status, names and revisions. Without the permission (older chart) only the rollouts
+are missing; the agent logs that once.
 
 The agent needs `create` on `subjectaccessreviews` to check the caller's permissions on every
 call ([ADR-002](adr/002-grpc-security.md)); it changes nothing in the cluster. No leases, no

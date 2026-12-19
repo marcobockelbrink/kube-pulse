@@ -120,7 +120,8 @@ Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 
 ### Sicherheit in Kürze
 
-- **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes, `list`
+- **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes, `list`/`watch`
+  auf Deployments, ReplicaSets, StatefulSets und DaemonSets (hängende Rollouts), `list`
   auf die Messwerte der Nodes (`metrics.k8s.io`, abschaltbar mit `metrics.enabled: false`) und
   `create` auf `subjectaccessreviews` (Rechteprüfung). Keine Schreibrechte. Einzige Ausnahme,
   nur mit eingeschalteten Einladungen (`invite.enabled`): `update` auf `invitations/status` im
@@ -292,7 +293,8 @@ signing and security model: [docs/app-android.md](docs/app-android.md#english).
 
 ### Security in brief
 
-- **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes, `list` the node
+- **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes, `list`/`watch`
+  deployments, replicasets, statefulsets and daemonsets (stuck rollouts), `list` the node
   metrics (`metrics.k8s.io`, can be switched off with `metrics.enabled: false`) and `create`
   `subjectaccessreviews` (permission checks). No write access. The one exception, only with
   invitations enabled (`invite.enabled`): `update` on `invitations/status` in its own namespace
