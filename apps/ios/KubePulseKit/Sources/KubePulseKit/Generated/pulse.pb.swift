@@ -73,7 +73,7 @@ public nonisolated enum Kubepulse_V1_CveState: SwiftProtobuf.Enum, Swift.CaseIte
 
 }
 
-public nonisolated enum Kubepulse_V1_Severity: SwiftProtobuf.Enum, Swift.CaseIterable {
+public nonisolated enum Kubepulse_V1_CveSeverity: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
   case low // = 1
@@ -109,7 +109,7 @@ public nonisolated enum Kubepulse_V1_Severity: SwiftProtobuf.Enum, Swift.CaseIte
   }
 
   // The compiler won't synthesize support with the UNRECOGNIZED case.
-  public static let allCases: [Kubepulse_V1_Severity] = [
+  public static let allCases: [Kubepulse_V1_CveSeverity] = [
     .unspecified,
     .low,
     .medium,
@@ -441,8 +441,13 @@ public nonisolated struct Kubepulse_V1_CveCheck: Sendable {
   /// Clears the value of `listTime`. Subsequent reads from it will return its default value.
   public mutating func clearListTime() {self._listTime = nil}
 
-  /// Findings, withdrawn CVEs are left out.
+  /// Findings, withdrawn CVEs are left out. Capped: 50 findings, 20 current
+  /// and 10 fixed versions each.
   public var vulnerabilities: [Kubepulse_V1_Vulnerability] = []
+
+  /// Number of non-withdrawn findings before the cap on the list above
+  /// (at most 50 entries, most severe first), so the app can show "+N more".
+  public var vulnerabilitiesTotal: Int32 = 0
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -461,7 +466,7 @@ public nonisolated struct Kubepulse_V1_Vulnerability: Sendable {
 
   public var component: String = String()
 
-  public var severity: Kubepulse_V1_Severity = .unspecified
+  public var severity: Kubepulse_V1_CveSeverity = .unspecified
 
   /// Affected versions in use.
   public var current: [Kubepulse_V1_VersionCount] = []
@@ -835,8 +840,8 @@ nonisolated extension Kubepulse_V1_CveState: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0CVE_STATE_UNSPECIFIED\0\u{1}CVE_STATE_NO_PUSH\0\u{1}CVE_STATE_PENDING\0\u{1}CVE_STATE_OK\0")
 }
 
-nonisolated extension Kubepulse_V1_Severity: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SEVERITY_UNSPECIFIED\0\u{1}SEVERITY_LOW\0\u{1}SEVERITY_MEDIUM\0\u{1}SEVERITY_HIGH\0\u{1}SEVERITY_CRITICAL\0")
+nonisolated extension Kubepulse_V1_CveSeverity: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0CVE_SEVERITY_UNSPECIFIED\0\u{1}CVE_SEVERITY_LOW\0\u{1}CVE_SEVERITY_MEDIUM\0\u{1}CVE_SEVERITY_HIGH\0\u{1}CVE_SEVERITY_CRITICAL\0")
 }
 
 nonisolated extension Kubepulse_V1_Status: SwiftProtobuf._ProtoNameProviding {
@@ -1247,7 +1252,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Kubepulse_V1_CveCheck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".CveCheck"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}state\0\u{3}list_time\0\u{1}vulnerabilities\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}state\0\u{3}list_time\0\u{1}vulnerabilities\0\u{3}vulnerabilities_total\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1258,6 +1263,7 @@ nonisolated extension Kubepulse_V1_CveCheck: SwiftProtobuf.Message, SwiftProtobu
       case 1: try { try decoder.decodeSingularEnumField(value: &self.state) }()
       case 2: try { try decoder.decodeSingularMessageField(value: &self._listTime) }()
       case 3: try { try decoder.decodeRepeatedMessageField(value: &self.vulnerabilities) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.vulnerabilitiesTotal) }()
       default: break
       }
     }
@@ -1277,6 +1283,9 @@ nonisolated extension Kubepulse_V1_CveCheck: SwiftProtobuf.Message, SwiftProtobu
     if !self.vulnerabilities.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.vulnerabilities, fieldNumber: 3)
     }
+    if self.vulnerabilitiesTotal != 0 {
+      try visitor.visitSingularInt32Field(value: self.vulnerabilitiesTotal, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1284,6 +1293,7 @@ nonisolated extension Kubepulse_V1_CveCheck: SwiftProtobuf.Message, SwiftProtobu
     if lhs.state != rhs.state {return false}
     if lhs._listTime != rhs._listTime {return false}
     if lhs.vulnerabilities != rhs.vulnerabilities {return false}
+    if lhs.vulnerabilitiesTotal != rhs.vulnerabilitiesTotal {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

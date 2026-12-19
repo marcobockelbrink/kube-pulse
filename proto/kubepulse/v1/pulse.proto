@@ -131,8 +131,12 @@ message CveCheck {
   // Time stamp of the list. Unset without a list; stays when a later fetch
   // fails, so the app can tell a stale list.
   google.protobuf.Timestamp list_time = 2;
-  // Findings, withdrawn CVEs are left out.
+  // Findings, withdrawn CVEs are left out. Capped: 50 findings, 20 current
+  // and 10 fixed versions each.
   repeated Vulnerability vulnerabilities = 3;
+  // Number of non-withdrawn findings before the cap on the list above
+  // (at most 50 entries, most severe first), so the app can show "+N more".
+  int32 vulnerabilities_total = 4;
 }
 
 enum CveState {
@@ -145,19 +149,19 @@ enum CveState {
   CVE_STATE_OK = 3;
 }
 
-enum Severity {
-  SEVERITY_UNSPECIFIED = 0;
-  SEVERITY_LOW = 1;
-  SEVERITY_MEDIUM = 2;
-  SEVERITY_HIGH = 3;
-  SEVERITY_CRITICAL = 4;
+enum CveSeverity {
+  CVE_SEVERITY_UNSPECIFIED = 0;
+  CVE_SEVERITY_LOW = 1;
+  CVE_SEVERITY_MEDIUM = 2;
+  CVE_SEVERITY_HIGH = 3;
+  CVE_SEVERITY_CRITICAL = 4;
 }
 
 // Vulnerability is a CVE that affects the cluster.
 message Vulnerability {
   string id = 1;
   string component = 2;
-  Severity severity = 3;
+  CveSeverity severity = 3;
   // Affected versions in use.
   repeated VersionCount current = 4;
   repeated string fixed_versions = 5;

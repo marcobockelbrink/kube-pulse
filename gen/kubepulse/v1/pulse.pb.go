@@ -77,58 +77,58 @@ func (CveState) EnumDescriptor() ([]byte, []int) {
 	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{0}
 }
 
-type Severity int32
+type CveSeverity int32
 
 const (
-	Severity_SEVERITY_UNSPECIFIED Severity = 0
-	Severity_SEVERITY_LOW         Severity = 1
-	Severity_SEVERITY_MEDIUM      Severity = 2
-	Severity_SEVERITY_HIGH        Severity = 3
-	Severity_SEVERITY_CRITICAL    Severity = 4
+	CveSeverity_CVE_SEVERITY_UNSPECIFIED CveSeverity = 0
+	CveSeverity_CVE_SEVERITY_LOW         CveSeverity = 1
+	CveSeverity_CVE_SEVERITY_MEDIUM      CveSeverity = 2
+	CveSeverity_CVE_SEVERITY_HIGH        CveSeverity = 3
+	CveSeverity_CVE_SEVERITY_CRITICAL    CveSeverity = 4
 )
 
-// Enum value maps for Severity.
+// Enum value maps for CveSeverity.
 var (
-	Severity_name = map[int32]string{
-		0: "SEVERITY_UNSPECIFIED",
-		1: "SEVERITY_LOW",
-		2: "SEVERITY_MEDIUM",
-		3: "SEVERITY_HIGH",
-		4: "SEVERITY_CRITICAL",
+	CveSeverity_name = map[int32]string{
+		0: "CVE_SEVERITY_UNSPECIFIED",
+		1: "CVE_SEVERITY_LOW",
+		2: "CVE_SEVERITY_MEDIUM",
+		3: "CVE_SEVERITY_HIGH",
+		4: "CVE_SEVERITY_CRITICAL",
 	}
-	Severity_value = map[string]int32{
-		"SEVERITY_UNSPECIFIED": 0,
-		"SEVERITY_LOW":         1,
-		"SEVERITY_MEDIUM":      2,
-		"SEVERITY_HIGH":        3,
-		"SEVERITY_CRITICAL":    4,
+	CveSeverity_value = map[string]int32{
+		"CVE_SEVERITY_UNSPECIFIED": 0,
+		"CVE_SEVERITY_LOW":         1,
+		"CVE_SEVERITY_MEDIUM":      2,
+		"CVE_SEVERITY_HIGH":        3,
+		"CVE_SEVERITY_CRITICAL":    4,
 	}
 )
 
-func (x Severity) Enum() *Severity {
-	p := new(Severity)
+func (x CveSeverity) Enum() *CveSeverity {
+	p := new(CveSeverity)
 	*p = x
 	return p
 }
 
-func (x Severity) String() string {
+func (x CveSeverity) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (Severity) Descriptor() protoreflect.EnumDescriptor {
+func (CveSeverity) Descriptor() protoreflect.EnumDescriptor {
 	return file_proto_kubepulse_v1_pulse_proto_enumTypes[1].Descriptor()
 }
 
-func (Severity) Type() protoreflect.EnumType {
+func (CveSeverity) Type() protoreflect.EnumType {
 	return &file_proto_kubepulse_v1_pulse_proto_enumTypes[1]
 }
 
-func (x Severity) Number() protoreflect.EnumNumber {
+func (x CveSeverity) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use Severity.Descriptor instead.
-func (Severity) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use CveSeverity.Descriptor instead.
+func (CveSeverity) EnumDescriptor() ([]byte, []int) {
 	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{1}
 }
 
@@ -725,10 +725,14 @@ type CveCheck struct {
 	// Time stamp of the list. Unset without a list; stays when a later fetch
 	// fails, so the app can tell a stale list.
 	ListTime *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=list_time,json=listTime,proto3" json:"list_time,omitempty"`
-	// Findings, withdrawn CVEs are left out.
+	// Findings, withdrawn CVEs are left out. Capped: 50 findings, 20 current
+	// and 10 fixed versions each.
 	Vulnerabilities []*Vulnerability `protobuf:"bytes,3,rep,name=vulnerabilities,proto3" json:"vulnerabilities,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Number of non-withdrawn findings before the cap on the list above
+	// (at most 50 entries, most severe first), so the app can show "+N more".
+	VulnerabilitiesTotal int32 `protobuf:"varint,4,opt,name=vulnerabilities_total,json=vulnerabilitiesTotal,proto3" json:"vulnerabilities_total,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *CveCheck) Reset() {
@@ -782,12 +786,19 @@ func (x *CveCheck) GetVulnerabilities() []*Vulnerability {
 	return nil
 }
 
+func (x *CveCheck) GetVulnerabilitiesTotal() int32 {
+	if x != nil {
+		return x.VulnerabilitiesTotal
+	}
+	return 0
+}
+
 // Vulnerability is a CVE that affects the cluster.
 type Vulnerability struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Component string                 `protobuf:"bytes,2,opt,name=component,proto3" json:"component,omitempty"`
-	Severity  Severity               `protobuf:"varint,3,opt,name=severity,proto3,enum=kubepulse.v1.Severity" json:"severity,omitempty"`
+	Severity  CveSeverity            `protobuf:"varint,3,opt,name=severity,proto3,enum=kubepulse.v1.CveSeverity" json:"severity,omitempty"`
 	// Affected versions in use.
 	Current       []*VersionCount `protobuf:"bytes,4,rep,name=current,proto3" json:"current,omitempty"`
 	FixedVersions []string        `protobuf:"bytes,5,rep,name=fixed_versions,json=fixedVersions,proto3" json:"fixed_versions,omitempty"`
@@ -843,11 +854,11 @@ func (x *Vulnerability) GetComponent() string {
 	return ""
 }
 
-func (x *Vulnerability) GetSeverity() Severity {
+func (x *Vulnerability) GetSeverity() CveSeverity {
 	if x != nil {
 		return x.Severity
 	}
-	return Severity_SEVERITY_UNSPECIFIED
+	return CveSeverity_CVE_SEVERITY_UNSPECIFIED
 }
 
 func (x *Vulnerability) GetCurrent() []*VersionCount {
@@ -1722,15 +1733,16 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\rnodes_noticed\x18\x15 \x01(\x05R\fnodesNoticed\x125\n" +
 	"\tresources\x18\x16 \x01(\v2\x17.kubepulse.v1.ResourcesR\tresources\x12B\n" +
 	"\x0enode_resources\x18\x17 \x03(\v2\x1b.kubepulse.v1.NodeResourcesR\rnodeResources\x12(\n" +
-	"\x03cve\x18\x18 \x01(\v2\x16.kubepulse.v1.CveCheckR\x03cve\"\xb8\x01\n" +
+	"\x03cve\x18\x18 \x01(\v2\x16.kubepulse.v1.CveCheckR\x03cve\"\xed\x01\n" +
 	"\bCveCheck\x12,\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x16.kubepulse.v1.CveStateR\x05state\x127\n" +
 	"\tlist_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\blistTime\x12E\n" +
-	"\x0fvulnerabilities\x18\x03 \x03(\v2\x1b.kubepulse.v1.VulnerabilityR\x0fvulnerabilities\"\xfa\x01\n" +
+	"\x0fvulnerabilities\x18\x03 \x03(\v2\x1b.kubepulse.v1.VulnerabilityR\x0fvulnerabilities\x123\n" +
+	"\x15vulnerabilities_total\x18\x04 \x01(\x05R\x14vulnerabilitiesTotal\"\xfd\x01\n" +
 	"\rVulnerability\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
-	"\tcomponent\x18\x02 \x01(\tR\tcomponent\x122\n" +
-	"\bseverity\x18\x03 \x01(\x0e2\x16.kubepulse.v1.SeverityR\bseverity\x124\n" +
+	"\tcomponent\x18\x02 \x01(\tR\tcomponent\x125\n" +
+	"\bseverity\x18\x03 \x01(\x0e2\x19.kubepulse.v1.CveSeverityR\bseverity\x124\n" +
 	"\acurrent\x18\x04 \x03(\v2\x1a.kubepulse.v1.VersionCountR\acurrent\x12%\n" +
 	"\x0efixed_versions\x18\x05 \x03(\tR\rfixedVersions\x12\x10\n" +
 	"\x03url\x18\x06 \x01(\tR\x03url\x12\x18\n" +
@@ -1805,13 +1817,13 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\x15CVE_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11CVE_STATE_NO_PUSH\x10\x01\x12\x15\n" +
 	"\x11CVE_STATE_PENDING\x10\x02\x12\x10\n" +
-	"\fCVE_STATE_OK\x10\x03*u\n" +
-	"\bSeverity\x12\x18\n" +
-	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x10\n" +
-	"\fSEVERITY_LOW\x10\x01\x12\x13\n" +
-	"\x0fSEVERITY_MEDIUM\x10\x02\x12\x11\n" +
-	"\rSEVERITY_HIGH\x10\x03\x12\x15\n" +
-	"\x11SEVERITY_CRITICAL\x10\x04*U\n" +
+	"\fCVE_STATE_OK\x10\x03*\x8c\x01\n" +
+	"\vCveSeverity\x12\x1c\n" +
+	"\x18CVE_SEVERITY_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10CVE_SEVERITY_LOW\x10\x01\x12\x17\n" +
+	"\x13CVE_SEVERITY_MEDIUM\x10\x02\x12\x15\n" +
+	"\x11CVE_SEVERITY_HIGH\x10\x03\x12\x19\n" +
+	"\x15CVE_SEVERITY_CRITICAL\x10\x04*U\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fSTATUS_GREEN\x10\x01\x12\x11\n" +
@@ -1843,7 +1855,7 @@ var file_proto_kubepulse_v1_pulse_proto_enumTypes = make([]protoimpl.EnumInfo, 3
 var file_proto_kubepulse_v1_pulse_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_proto_kubepulse_v1_pulse_proto_goTypes = []any{
 	(CveState)(0),                 // 0: kubepulse.v1.CveState
-	(Severity)(0),                 // 1: kubepulse.v1.Severity
+	(CveSeverity)(0),              // 1: kubepulse.v1.CveSeverity
 	(Status)(0),                   // 2: kubepulse.v1.Status
 	(*RenewDeviceRequest)(nil),    // 3: kubepulse.v1.RenewDeviceRequest
 	(*RenewDeviceResponse)(nil),   // 4: kubepulse.v1.RenewDeviceResponse
@@ -1880,7 +1892,7 @@ var file_proto_kubepulse_v1_pulse_proto_depIdxs = []int32{
 	0,  // 10: kubepulse.v1.CveCheck.state:type_name -> kubepulse.v1.CveState
 	22, // 11: kubepulse.v1.CveCheck.list_time:type_name -> google.protobuf.Timestamp
 	11, // 12: kubepulse.v1.CveCheck.vulnerabilities:type_name -> kubepulse.v1.Vulnerability
-	1,  // 13: kubepulse.v1.Vulnerability.severity:type_name -> kubepulse.v1.Severity
+	1,  // 13: kubepulse.v1.Vulnerability.severity:type_name -> kubepulse.v1.CveSeverity
 	12, // 14: kubepulse.v1.Vulnerability.current:type_name -> kubepulse.v1.VersionCount
 	13, // 15: kubepulse.v1.NodeResources.resources:type_name -> kubepulse.v1.Resources
 	22, // 16: kubepulse.v1.NotReadyNode.since:type_name -> google.protobuf.Timestamp

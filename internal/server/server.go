@@ -278,6 +278,10 @@ func cveToProto(c pulse.CVECheck) *kubepulsev1.CveCheck {
 		if f.Withdrawn {
 			continue
 		}
+		out.VulnerabilitiesTotal++
+		if len(out.Vulnerabilities) >= maxCVEFindings {
+			continue
+		}
 		v := &kubepulsev1.Vulnerability{
 			Id:        pulse.Truncate(f.ID, cveTextLen),
 			Component: pulse.Truncate(f.Component, cveTextLen),
@@ -285,11 +289,17 @@ func cveToProto(c pulse.CVECheck) *kubepulsev1.CveCheck {
 			Url:       cveURL(f.URL),
 			Managed:   f.Managed,
 		}
-		for _, cur := range f.Current {
+		for i, cur := range f.Current {
+			if i >= maxCVECurrent {
+				break
+			}
 			v.Current = append(v.Current, &kubepulsev1.VersionCount{
 				Version: pulse.Truncate(cur.Version, cveTextLen), Nodes: int32(cur.Nodes)})
 		}
-		for _, fx := range f.Fixed {
+		for i, fx := range f.Fixed {
+			if i >= maxCVEFixed {
+				break
+			}
 			v.FixedVersions = append(v.FixedVersions, pulse.Truncate(fx, cveTextLen))
 		}
 		out.Vulnerabilities = append(out.Vulnerabilities, v)
@@ -300,27 +310,34 @@ func cveToProto(c pulse.CVECheck) *kubepulsev1.CveCheck {
 // cveTextLen caps the CVE texts sent to the app.
 const cveTextLen = 64
 
-func cveSeverity(s cve.Severity) kubepulsev1.Severity {
+// Caps keep a large list from pushing the pulse past the message limit.
+const (
+	maxCVEFindings = 50
+	maxCVECurrent  = 20
+	maxCVEFixed    = 10
+)
+
+func cveSeverity(s cve.Severity) kubepulsev1.CveSeverity {
 	switch s {
 	case cve.Low:
-		return kubepulsev1.Severity_SEVERITY_LOW
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_LOW
 	case cve.Medium:
-		return kubepulsev1.Severity_SEVERITY_MEDIUM
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_MEDIUM
 	case cve.High:
-		return kubepulsev1.Severity_SEVERITY_HIGH
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_HIGH
 	case cve.Critical:
-		return kubepulsev1.Severity_SEVERITY_CRITICAL
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_CRITICAL
 	}
-	return kubepulsev1.Severity_SEVERITY_UNSPECIFIED
+	return kubepulsev1.CveSeverity_CVE_SEVERITY_UNSPECIFIED
 }
 
-// cveURL passes only https links (max 256 bytes) on to the app.
+// cveURL passes only plain https links (no credentials, max 256 bytes) on to the app.
 func cveURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || len(raw) > 256 {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(raw) > 256 {
 		return ""
 	}
-	return pulse.Truncate(raw, 256)
+	return raw
 }
 
 func notReadyNodesToProto(nodes []pulse.NotReadyNode) []*kubepulsev1.NotReadyNode {

@@ -987,7 +987,7 @@ func TestPulseMapsCVE(t *testing.T) {
 		t.Fatalf("withdrawn must be dropped, got %d: %+v", len(got.Vulnerabilities), got.Vulnerabilities)
 	}
 	v := got.Vulnerabilities[0]
-	if v.Id != "CVE-2026-1" || v.Component != "kubernetes" || v.Severity != kubepulsev1.Severity_SEVERITY_HIGH ||
+	if v.Id != "CVE-2026-1" || v.Component != "kubernetes" || v.Severity != kubepulsev1.CveSeverity_CVE_SEVERITY_HIGH ||
 		v.Url != "https://example.org/cve" || !v.Managed || len(v.FixedVersions) != 1 || v.FixedVersions[0] != "1.30.5" {
 		t.Errorf("vulnerability: %+v", v)
 	}
@@ -995,7 +995,7 @@ func TestPulseMapsCVE(t *testing.T) {
 		t.Errorf("current: %+v", v.Current)
 	}
 	w := got.Vulnerabilities[1]
-	if w.Id != "CVE-2026-3[31m" || w.Url != "" || w.Severity != kubepulsev1.Severity_SEVERITY_CRITICAL {
+	if w.Id != "CVE-2026-3[31m" || w.Url != "" || w.Severity != kubepulsev1.CveSeverity_CVE_SEVERITY_CRITICAL {
 		t.Errorf("sanitising: %+v", w)
 	}
 }
@@ -1009,5 +1009,51 @@ func TestPulseCVEStates(t *testing.T) {
 	got := toProto(pulse.Pulse{CVE: pulse.CVECheck{State: pulse.CVENoPush}}, time.Second).Cve
 	if got == nil || got.State != kubepulsev1.CveState_CVE_STATE_NO_PUSH || got.ListTime != nil || len(got.Vulnerabilities) != 0 {
 		t.Errorf("no push: %+v", got)
+	}
+}
+
+// Verhalten: Eine riesige CVE-Liste sprengt den Puls nicht. Je Fund gelten
+// Obergrenzen, die Reihenfolge bleibt, und die Gesamtzahl nennt, was fehlt.
+func TestPulseCapsCVE(t *testing.T) {
+	long := strings.Repeat("x", 5000)
+	var fs []cve.Finding
+	for i := 0; i < 10000; i++ {
+		f := cve.Finding{ID: "CVE-" + long, Component: long, Severity: cve.High, URL: "https://example.org/" + long}
+		if i == 0 {
+			f.ID = "first"
+		}
+		if i%10 == 9 {
+			f.Withdrawn = true
+		}
+		for j := 0; j < 100; j++ {
+			f.Current = append(f.Current, cve.VersionCount{Version: long, Nodes: j})
+			f.Fixed = append(f.Fixed, long)
+		}
+		fs = append(fs, f)
+	}
+	got := toProto(pulse.Pulse{CVE: pulse.CVECheck{State: pulse.CVEOK, Findings: fs}}, time.Second)
+	if got.Cve.VulnerabilitiesTotal != 9000 {
+		t.Errorf("total: %d", got.Cve.VulnerabilitiesTotal)
+	}
+	if len(got.Cve.Vulnerabilities) != 50 || got.Cve.Vulnerabilities[0].Id != "first" {
+		t.Fatalf("findings: %d", len(got.Cve.Vulnerabilities))
+	}
+	v := got.Cve.Vulnerabilities[0]
+	if len(v.Current) != 20 || len(v.FixedVersions) != 10 {
+		t.Errorf("current %d fixed %d", len(v.Current), len(v.FixedVersions))
+	}
+	b, err := proto.Marshal(got)
+	if err != nil || len(b) > 1<<20 {
+		t.Errorf("size %d err %v", len(b), err)
+	}
+}
+
+// Verhalten: Links mit Zugangsdaten (user:pass@) kommen nicht an.
+func TestCVEURLRejectsUserinfo(t *testing.T) {
+	if got := cveURL("https://user:pw@example.org/x"); got != "" {
+		t.Errorf("got %q", got)
+	}
+	if got := cveURL("https://example.org/x"); got == "" {
+		t.Error("plain https dropped")
 	}
 }
