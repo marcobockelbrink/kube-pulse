@@ -23,6 +23,21 @@ lehnt der Chart ab. Umstellung: Abschnitt „DPoP-gebundene Tokens“ in
 
 Ablauf, Signaturprüfung und alle Werte: [docs/deploy.md](../../../docs/deploy.md).
 
+## Rechte des Agenten
+
+Die ClusterRole des Agenten erlaubt nur Lesen: `get`/`list`/`watch` auf `pods` und `nodes`,
+`list`/`watch` auf `deployments`, `replicasets`, `statefulsets` und `daemonsets` (Gruppe `apps`,
+für hängende Rollouts), mit `metrics.enabled` `list` auf `nodes` in `metrics.k8s.io`, dazu `create`
+auf `subjectaccessreviews` (Rechteprüfung der Geräte). Wer den Agenten aktualisiert, aber das
+Chart nicht, bekommt den Puls wie bisher, nur ohne Rollouts; der Agent meldet das einmal im Log.
+Der Test `test/e2e/rollout_test.go` lässt einen Agenten mit genau diesen Rechten gegen einen
+echten Cluster laufen.
+
+*English:* The agent's ClusterRole is read-only: `get`/`list`/`watch` on pods and nodes,
+`list`/`watch` on deployments, replicasets, statefulsets and daemonsets (`apps`, for stuck
+rollouts), `list` on node metrics with `metrics.enabled`, and `create` on `subjectaccessreviews`.
+A new agent with an older chart keeps working without rollouts and logs this once.
+
 ## Einladungen (`invite.enabled`)
 
 Standard `false`. Eingeschaltet können Personen per Link oder QR-Code ohne OIDC-Anbieter eingeladen
