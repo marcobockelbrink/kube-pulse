@@ -111,7 +111,7 @@ Grund: mindestens ein neuer Pod ist `crashLooping` → `crashing`; sonst gibt es
 
 - [ ] **Step 1: Failing tests:** `TestDetailsRolloutsFirst` (Pulse mit 1 Rollout `shop/web` + 1 crashendem Pod → `Names[0] == "shop/web"`, `RolloutsStuck == 1`); `TestDetailsNoRolloutsKeyOmitted` (JSON ohne `rollouts_stuck`); `TestDetailsVectorRollouts` (Vektor reproduzierbar mit fester Nonce); `TestDetailsManyRolloutsFit` (20 Rollouts mit 253-Zeichen-Namen → `SealDetails` liefert Blob ≤ `MaxDetails`).
 - [ ] **Step 2:** `go test -count=1 ./internal/pushproto/ ./internal/push/` → FAIL.
-- [ ] **Step 3:** Umsetzen; `RolloutsStuck = max(p.RolloutsStuck, len(p.StuckRollouts))`. Prüfen, ob der Reporter-Fingerabdruck die Details schon abdeckt (neue Zahl muss einen neuen Bericht auslösen); falls nicht, ergänzen.
+- [ ] **Step 3:** Umsetzen; `RolloutsStuck = max(p.RolloutsStuck, len(p.StuckRollouts))`. Kein eigener Bericht bei neuen Rollouts: der Relay meldet gelb→gelb nie erneut; die Details kommen mit dem nächsten Herzschlag oder Statuswechsel (schützt das 60/h-Limit).
 - [ ] **Step 4:** `go test -count=1 ./internal/pushproto/ ./internal/push/` → PASS.
 - [ ] **Step 5: Commit** `feat(push): hängende Rollouts in den Mitteilungsdetails`
 
