@@ -29,6 +29,11 @@ services:
       # Android-Push (optional): Zeile und fcm_key unten einkommentieren.
       # Android push (optional): uncomment this line and fcm_key below.
       # RELAY_FCM_CREDENTIALS_FILE: /run/secrets/fcm_key
+      # CVE-Liste für die Agents: lädt alle 6 h von api.osv.dev und kubernetes.io
+      # (Ausgang auf 443 freigeben); "0" schaltet sie ab.
+      # CVE list for the agents: fetched every 6 h from api.osv.dev and
+      # kubernetes.io (allow egress on 443); "0" turns it off.
+      # RELAY_CVE_EVERY: "6h"
     secrets:
       # Schreibgeschützt unter /run/secrets/… eingehängt.
       # Mounted read-only at /run/secrets/….

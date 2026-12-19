@@ -16,6 +16,12 @@ die Farbe. Die iOS-App **Kube Pulse** und die CLI `kubepulse` zeigen sie an.
 - **Grau** (nur App): keine frischen Daten. Die App zeigt nie Grün, ohne den Cluster
   wirklich gesehen zu haben.
 
+Mit Push gleicht der Agent außerdem die Kubernetes-Versionen (API-Server, Kubelets) mit einer
+CVE-Liste ab, die der Relay aus OSV und dem offiziellen Kubernetes-CVE-Feed baut. Die Apps
+zeigen die **Sicherheitslücken** im Cluster-Detail und melden neue und behobene CVEs ab einer
+wählbaren Stufe als Mitteilung. Die Ampel ändern sie nicht. Details:
+[docs/relay.md](docs/relay.md#cve-liste).
+
 <img src="site/public/assets/screens/overview-de.png" alt="Kube Pulse: Übersicht mit mehreren Clustern" width="280">
 
 Webseite: [kube-pulse.app](https://kube-pulse.app) ·
@@ -32,7 +38,7 @@ Webseite: [kube-pulse.app](https://kube-pulse.app) ·
 | **Android-App „Kube Pulse“** (Kotlin/Compose) | Ampel für mehrere Cluster, Push je Cluster, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
 | **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
-| **Relay** (Go, optional) | Feedback aus der App und Push über APNs; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
+| **Relay** (Go, optional) | Feedback aus der App, Push über APNs und FCM, CVE-Liste für die Agents; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
 
 Zusammenspiel, Datenflüsse und Schlüssel: [docs/architecture.md](docs/architecture.md).
 
@@ -108,7 +114,7 @@ Farbwechsel (CLI: `kubepulse events`). Bauen, Installieren und Sicherheitsmodell
 [ADR-004](docs/adr/004-native-apps.md).
 
 Die Android-App (`apps/android/`, Kotlin/Jetpack Compose) zeigt dieselbe Ampel, mit
-Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün, Nicht erreichbar) über den Relay und Firebase Cloud
+Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken) über den Relay und Firebase Cloud
 Messaging; Clusternamen und Details sieht dabei nur das Telefon. Bauen (`make -C apps/android check`),
 Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 
@@ -180,6 +186,11 @@ nodes) and computes the colour. The iOS app **Kube Pulse** and the CLI `kubepuls
 - **Red:** at least one node is not ready, or the cluster has no nodes.
 - **Grey** (app only): no fresh data. The app never shows green unless it actually saw the cluster.
 
+With push, the agent also matches the Kubernetes versions (API server, kubelets) against a CVE
+list the relay builds from OSV and the official Kubernetes CVE feed. The apps show the
+**vulnerabilities** in the cluster detail and notify about new and fixed CVEs from a chosen
+level up. They never change the light. Details: [docs/relay.md](docs/relay.md#cve-list).
+
 <img src="site/public/assets/screens/overview-en.png" alt="Kube Pulse: overview with several clusters" width="280">
 
 Website: [kube-pulse.app](https://kube-pulse.app/en/) ·
@@ -196,7 +207,7 @@ Website: [kube-pulse.app](https://kube-pulse.app/en/) ·
 | **Android app "Kube Pulse"** (Kotlin/Compose) | traffic light for several clusters, push per cluster, app lock; closed test on Google Play | `apps/android/` |
 | **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
 | **Helm chart** | installation in the cluster | `deploy/helm/kube-pulse/` |
-| **Relay** (Go, optional) | feedback from the app and push through APNs; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
+| **Relay** (Go, optional) | feedback from the app, push through APNs and FCM, CVE list for the agents; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
 
 How it fits together, data flows and keys: [docs/architecture.md](docs/architecture.md#english).
 
@@ -275,7 +286,7 @@ it shows all values and the fingerprint of the server CA. Plus a history of colo
 [ADR-004](docs/adr/004-native-apps.md).
 
 The Android app (`apps/android/`, Kotlin/Jetpack Compose) shows the same traffic light with
-notifications per cluster (red, yellow, green again, unreachable) via the relay and Firebase Cloud
+notifications per cluster (red, yellow, green again, unreachable, vulnerabilities) via the relay and Firebase Cloud
 Messaging; only the phone sees cluster names and details. Build (`make -C apps/android check`),
 signing and security model: [docs/app-android.md](docs/app-android.md#english).
 

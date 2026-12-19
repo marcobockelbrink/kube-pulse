@@ -44,8 +44,8 @@ UTC; Statusmeldungen: bis die älteste Meldung aus dem Stundenfenster fällt).
 
 **Ohne Relay:** Push ist im Chart aus (`push.enabled: false`). Dann baut der Agent keine
 Verbindung nach außen auf, und die Netzwerk-Policy gibt keinen Ausgang frei – Cluster ohne
-Internet (air-gapped) laufen ohne Einschränkung. Nur Push und das Feedback aus der App
-brauchen den Relay.
+Internet (air-gapped) laufen ohne Einschränkung. Nur Push, der CVE-Abgleich (die Liste kommt
+vom Relay) und das Feedback aus der App brauchen den Relay.
 
 ### CVE-Liste
 
@@ -79,8 +79,16 @@ holen sie und gleichen sie mit den Versionen ihres Clusters ab; der Relay erfäh
   cve_list_unavailable`. Höchstens 500 Abrufe je Adresse und Tag (`429 rate_limited`).
   Jede Quelle darf je Abruf höchstens 16 MiB liefern (bei OSV über alle Seiten zusammen);
   Weiterleitungen folgt der Relay nur über https zum selben Host.
+- **Ausgehende Verbindungen:** Mit eingeschalteter Liste ruft der Relay alle `--cve-every`
+  (Vorgabe 6 h, beim Start sofort, wenn keine jüngere Liste gespeichert ist) per HTTPS
+  `POST https://api.osv.dev/v1/query` (ggf. mehrere Seiten) und
+  `GET https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` auf.
+  Wer den Ausgang des Relays beschränkt, gibt `api.osv.dev` und `kubernetes.io` auf Port 443
+  frei (bzw. die Hosts aus `--cve-osv-url`/`--cve-feed-url`); sonst bleibt die Route bei
+  `503 cve_list_unavailable` bzw. bei der letzten guten Liste.
 - **Abschalten:** `--cve-every 0`; die Route antwortet dann `404 not_found`, und der Relay
-  baut keine Verbindung zu OSV oder kubernetes.io auf.
+  baut keine Verbindung zu OSV oder kubernetes.io auf. Die Agents finden dann keine Liste;
+  die App zeigt dauerhaft „Die CVE-Liste wird noch geladen“, Mitteilungen gibt es keine.
 
 ### Push
 
@@ -133,6 +141,17 @@ Clusternamen und kann die Details nicht lesen.
   `unreachable`. Meldet er danach grün, folgt `reachable`; meldet er rot oder gelb, nur die
   übliche Mitteilung. Der Schalter ist optional und ohne Angabe aus, ältere Apps bekommen diese
   Mitteilungen also nie. Die Prüfung arbeitet aus der Datenbank und übersteht einen Neustart.
+- **Hinweise (Art `cve`):** Der Relay vereinigt die Funde aller Replikas, die die Art im
+  Replika-Fenster (20 min) gemeldet haben, und speichert je Fund nur Tag, Stufe und den
+  verschlüsselten Kurztext. Ein Gerät mit `notice_min` bekommt `notice_new`, sobald ein Fund
+  seine Schwelle erreicht; steigt die Stufe eines schon gemeldeten Funds, wird das still
+  vermerkt. Verschwindet ein gemeldeter Fund (behoben oder zurückgezogen), kommt
+  `notice_resolved`. Bis zu 3 neue Funde gehen einzeln raus (mit Kurztext, falls `details`
+  an ist), mehr auf einmal als Sammelmitteilung ohne Text (`n` = Anzahl, `lvl` = höchste
+  Stufe). Je Gerät höchstens eine Hinweis-Mitteilung alle 5 Minuten, unabhängig von den
+  Statusmitteilungen; Schlafzeit, Massenschutz und Selbstprüfung gelten für Hinweise nicht.
+  In den ersten 20 Minuten nach einem Start des Relays kommen Hinweise nur hinzu und werden
+  nie als behoben gemeldet, weil sich noch nicht alle Replikas gemeldet haben.
 - **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
   Sonntag, `time` `HH:MM`; Beginn eingeschlossen, Ende nicht; über Mitternacht und über das
   Wochenende erlaubt). Sie gehört zum Cluster und gilt für alle Geräte; jedes Gerät mit dem
@@ -297,8 +316,10 @@ nicht und nennt die fehlenden Variablen. Der Relay spricht nur mit der Productio
 von APNs (`api.push.apple.com`); Builds aus Xcode (Sandbox-Token) werden nicht unterstützt.
 Fehlt nur eine Plattform, lehnt der Relay deren Anmeldungen mit `503 push_unavailable` ab.
 
-**FCM:** Der Relay schickt reine Datennachrichten (`cid`, `st`, ggf. das verschlüsselte `d`);
-den sichtbaren Text baut das Telefon. Google sieht damit dasselbe wie Apple. Das Dienstkonto
+**FCM:** Der Relay schickt reine Datennachrichten (`cid`, `st`, ggf. das verschlüsselte `d`;
+bei Hinweisen zusätzlich `k` = Art, `n` = Anzahl als Text, `lvl` = höchste Stufe) mit dem
+Collapse-Key `<cluster_id>` bzw. `<cluster_id>-<kind>` bei Hinweisen, damit ein Hinweis nie
+eine Statusmitteilung ersetzt; den sichtbaren Text baut das Telefon. Google sieht damit dasselbe wie Apple. Das Dienstkonto
 bekommt im Firebase-Projekt **nur** die Rolle „Firebase Cloud Messaging API Admin“ – nicht den
 Admin-SDK-Schlüssel aus den Firebase-Einstellungen, der das ganze Projekt ändern darf. Die
 JSON-Datei wird wie der `.p8`-Schlüssel behandelt (siehe unten); bei Verlust den Schlüssel in
@@ -419,7 +440,8 @@ reports: until the oldest report leaves the one-hour window).
 
 **Without the relay:** push is off in the chart (`push.enabled: false`). The agent then opens
 no outbound connection and the network policy allows no egress – air-gapped clusters work
-without restriction. Only push and in-app feedback need the relay.
+without restriction. Only push, the CVE check (the list comes from the relay) and in-app
+feedback need the relay.
 
 ### CVE list
 
@@ -451,8 +473,16 @@ their cluster's versions; the relay learns nothing about the clusters.
   `503 cve_list_unavailable`. At most 500 requests per address and day (`429 rate_limited`).
   Each source may return at most 16 MiB per fetch (for OSV across all pages); the relay only
   follows redirects over https to the same host.
+- **Outbound connections:** with the list on, the relay calls, every `--cve-every` (default
+  6 h; at start right away unless a younger list is stored), over HTTPS
+  `POST https://api.osv.dev/v1/query` (possibly several pages) and
+  `GET https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json`.
+  If you restrict the relay's egress, allow `api.osv.dev` and `kubernetes.io` on port 443 (or
+  the hosts from `--cve-osv-url`/`--cve-feed-url`); otherwise the route stays at
+  `503 cve_list_unavailable` or at the last good list.
 - **Turning it off:** `--cve-every 0`; the route then answers `404 not_found` and the relay
-  makes no connection to OSV or kubernetes.io.
+  makes no connection to OSV or kubernetes.io. Agents then find no list; the app keeps showing
+  "The CVE list is still loading" and there are no notifications.
 
 ### Push
 
@@ -506,6 +536,17 @@ cannot read the details.
   it then reports green, `reachable` follows; if it reports red or yellow, only the usual
   notification. The switch is optional and off when absent, so older apps never get these
   notifications. The check works from the database and survives a restart.
+- **Notices (kind `cve`):** the relay takes the union of the findings of all replicas that
+  reported the kind within the replica window (20 min) and stores only tag, level and the
+  encrypted short text per finding. A device with `notice_min` gets `notice_new` as soon as a
+  finding reaches its threshold; a higher level for a finding already notified is recorded
+  silently. When a notified finding disappears (fixed or withdrawn), `notice_resolved`
+  follows. Up to 3 new findings are sent one by one (with the short text if `details` is on),
+  more at once as one summary without text (`n` = count, `lvl` = highest level). At most one
+  notice notification per device every 5 minutes, independent of status notifications; sleep
+  schedule, mass-silence protection and self-check do not apply to notices. During the first
+  20 minutes after a relay start notices are only added, never reported as resolved, because
+  not all replicas have reported yet.
 - **Sleep schedule:** time zone (IANA name) and 1 to 14 weekly windows (`day` 1 = Monday to
   7 = Sunday, `time` `HH:MM`; start inclusive, end exclusive; may cross midnight and the
   weekend). It belongs to the cluster and applies to all devices; any device holding the
@@ -661,8 +702,10 @@ and names the missing variables. The relay only talks to the APNs production env
 (`api.push.apple.com`); builds run from Xcode (sandbox tokens) are not supported. With only
 one platform configured, subscriptions for the other get `503 push_unavailable`.
 
-**FCM:** the relay sends data-only messages (`cid`, `st`, the encrypted `d` if requested); the
-phone builds the visible text, so Google sees the same as Apple. Give the service account
+**FCM:** the relay sends data-only messages (`cid`, `st`, the encrypted `d` if requested; for
+notices also `k` = kind, `n` = count as a string, `lvl` = highest level) with collapse key
+`<cluster_id>`, or `<cluster_id>-<kind>` for notices so a notice never replaces a status
+message; the phone builds the visible text, so Google sees the same as Apple. Give the service account
 **only** the role "Firebase Cloud Messaging API Admin" in the Firebase project – not the Admin
 SDK key from the Firebase settings, which may change the whole project. Treat the JSON file like
 the `.p8` key (see below); if it leaks, delete the key in the Google Cloud Console and create a
