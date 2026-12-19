@@ -197,10 +197,10 @@ func (a *Agent) now() time.Time {
 }
 
 // apiServerVersion returns the API server's git version from discovery
-// (/version, readable by every authenticated account: no extra RBAC). The
-// value is reused for serverVersionTTL; on failure the last known value
-// stays ("" = unknown, then only kubelets are matched). Only collect calls
-// it.
+// (/version, readable by every authenticated account: no extra RBAC). A known
+// value is reused for serverVersionTTL; on failure the last known value stays.
+// While no version is known yet ("" = unknown, the CVE check then makes no
+// statement), every call asks again. Only collect calls it.
 func (a *Agent) apiServerVersion(ctx context.Context) string {
 	if !a.serverVersionAt.IsZero() && a.now().Sub(a.serverVersionAt) < serverVersionTTL {
 		return a.serverVersion
@@ -208,9 +208,15 @@ func (a *Agent) apiServerVersion(ctx context.Context) string {
 	ctx, cancel := a.apiContext(ctx)
 	defer cancel()
 	info, err := discovery.ToServerVersionInterfaceWithContext(a.clientset().Discovery()).ServerVersionWithContext(ctx)
-	// Retry only after the cache time, also after a failure: no discovery
-	// call on every pulse while the API server refuses it.
-	a.serverVersionAt = a.now()
+	// With a known version, retry only after the cache time, also after a
+	// failure: no discovery call on every pulse while the API server refuses
+	// it. Without one, the next pulse asks again.
+	defer func() {
+		a.serverVersionAt = time.Time{}
+		if a.serverVersion != "" {
+			a.serverVersionAt = a.now()
+		}
+	}()
 	if err != nil || info == nil {
 		if !a.serverVersionFailing {
 			a.logger.Warn("CVE check: cannot read the API-server version, keeping the last known", slog.Any("error", err))

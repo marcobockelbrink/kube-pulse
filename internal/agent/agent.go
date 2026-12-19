@@ -535,7 +535,13 @@ func (a *Agent) collect(ctx context.Context) {
 	a.logUsage(p.UsageError)
 	p.CVE = pulse.CVECheck{State: pulse.CVENoPush}
 	if a.cve != nil {
-		p.CVE = a.cve.Check(cve.Versions{APIServer: a.apiServerVersion(ctx), Kubelets: p.KubeletVersions})
+		if v := a.apiServerVersion(ctx); v != "" {
+			p.CVE = a.cve.Check(cve.Versions{APIServer: v, Kubelets: p.KubeletVersions})
+		} else {
+			// Without the API-server version its findings would drop out and
+			// count as fixed: no statement this round.
+			p.CVE = pulse.CVECheck{State: pulse.CVEPending}
+		}
 	}
 	a.store.Set(p)
 	if a.reporter != nil {

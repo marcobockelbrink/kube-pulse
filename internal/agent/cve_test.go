@@ -355,3 +355,43 @@ func TestServerVersionIsSanitized(t *testing.T) {
 		t.Fatalf("version = %q", got)
 	}
 }
+
+// Verhalten: Ist die API-Server-Version unbekannt (Discovery schlägt fehl,
+// noch nie eine Version gelesen), sagt die CVE-Prüfung in diesem Durchlauf
+// nichts (Pending, im Bericht fehlt die Art). Sonst fielen die API-Server-Funde
+// weg und würden fälschlich als behoben gemeldet. Ohne bekannte Version wird
+// beim nächsten Puls erneut gefragt (nicht erst nach serverVersionTTL); dann
+// kommen die Funde samt API-Server.
+func TestCollectUnknownServerVersionGivesNoStatement(t *testing.T) {
+	cs := fake.NewSimpleClientset(readyNodeWithKubelet("n1", "v1.31.2"))
+	cs.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.31.2"}
+	var down atomic.Bool
+	down.Store(true)
+	cs.PrependReactor("get", "version", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if down.Load() {
+			return true, nil, errors.New("discovery down")
+		}
+		return false, nil, nil
+	})
+	a := peerAgent(t, cs, config.Config{}, &bytes.Buffer{})
+	now := time.Now()
+	a.clock = func() time.Time { return now }
+	a.cve = loadedTracker(t, testCVEList())
+
+	a.collect(context.Background())
+	p, _ := a.store.Get()
+	if p.CVE.State != pulse.CVEPending || len(p.CVE.Findings) != 0 {
+		t.Fatalf("CVE = %+v, want Pending while the API-server version is unknown", p.CVE)
+	}
+
+	down.Store(false)
+	now = now.Add(time.Minute) // nächster Puls, weit vor serverVersionTTL
+	a.collect(context.Background())
+	if n := versionCalls(cs); n != 2 {
+		t.Fatalf("version queried %d times, want a retry on the next pulse", n)
+	}
+	p, _ = a.store.Get()
+	if p.CVE.State != pulse.CVEOK || ids(p.CVE.Findings) != "CVE-2026-1111,CVE-2026-2222" {
+		t.Fatalf("CVE = %+v, want kubelet and API-server findings", p.CVE)
+	}
+}
