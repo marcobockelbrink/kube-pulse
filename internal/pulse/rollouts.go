@@ -9,6 +9,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
@@ -158,6 +159,10 @@ type candidate struct {
 	// UID (the new ReplicaSet for a Deployment) is one of the new pods.
 	owner  types.UID
 	newPod func(*corev1.Pod) bool
+	// namespace and selector of a stuck Deployment (untruncated), to list
+	// only its ReplicaSets.
+	namespace string
+	selector  *metav1.LabelSelector
 }
 
 // collectRollouts lists Deployments, ReplicaSets, StatefulSets and
@@ -183,16 +188,25 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 		return nil, nil, err
 	}
 	cands := stuckDeployments(deps.Items)
-	if len(cands) > 0 {
-		// ReplicaSets only matter for the new pods of stuck Deployments.
-		rss, err := apps.ReplicaSets(metav1.NamespaceAll).List(ctx, list)
+	// ReplicaSets only matter for the new pods of stuck Deployments: list
+	// them per Deployment, in its namespace and with its selector.
+	for i := range cands {
+		c := &cands[i]
+		depUID := c.owner
+		c.owner = ""
+		sel := labels.Everything()
+		if c.selector != nil {
+			if sel, err = metav1.LabelSelectorAsSelector(c.selector); err != nil {
+				// The API server rejects such a selector; without one the
+				// new pods stay unknown and the reason is the deadline.
+				continue
+			}
+		}
+		rss, err := apps.ReplicaSets(c.namespace).List(ctx, metav1.ListOptions{ResourceVersion: "0", LabelSelector: sel.String()})
 		if err != nil {
 			return nil, nil, err
 		}
-		newRS := newestReplicaSets(rss.Items)
-		for i := range cands {
-			cands[i].owner = newRS[cands[i].owner]
-		}
+		c.owner = newestReplicaSets(rss.Items)[depUID]
 	}
 
 	// Pods per controller UID.
@@ -330,7 +344,9 @@ func stuckDeployments(deps []appsv1.Deployment) []candidate {
 		out = append(out, candidate{
 			r: StuckRollout{Namespace: truncate(d.Namespace, maxNameLen), Name: truncate(d.Name, maxNameLen),
 				Kind: KindDeployment, Desired: desired, Since: since},
-			owner: d.UID,
+			owner:     d.UID,
+			namespace: d.Namespace,
+			selector:  d.Spec.Selector,
 		})
 	}
 	return out

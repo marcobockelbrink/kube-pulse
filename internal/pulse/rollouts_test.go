@@ -3,6 +3,7 @@ package pulse
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -40,14 +41,16 @@ func deadlineExceeded(since time.Duration) appsv1.DeploymentCondition {
 func deployment(name string, replicas *int32, conds ...appsv1.DeploymentCondition) *appsv1.Deployment {
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: name, UID: types.UID("dep-" + name)},
-		Spec:       appsv1.DeploymentSpec{Replicas: replicas},
-		Status:     appsv1.DeploymentStatus{Conditions: conds},
+		Spec: appsv1.DeploymentSpec{Replicas: replicas,
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}}},
+		Status: appsv1.DeploymentStatus{Conditions: conds},
 	}
 }
 
 func replicaSet(d *appsv1.Deployment, name, revision string) *appsv1.ReplicaSet {
 	return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
 		Namespace: d.Namespace, Name: name, UID: types.UID("rs-" + name),
+		Labels:          map[string]string{"app": d.Name},
 		Annotations:     map[string]string{"deployment.kubernetes.io/revision": revision},
 		OwnerReferences: controllerRef("Deployment", d.Name, d.UID),
 	}}
@@ -398,7 +401,9 @@ func TestStuckRolloutsCapAndOrder(t *testing.T) {
 func TestRolloutTextSanitised(t *testing.T) {
 	name := "web\x1b[31m\n" + strings.Repeat("x", 300)
 	d := deployment(name, i32(1), deadlineExceeded(15*time.Minute))
+	d.Spec.Selector.MatchLabels["app"] = "web" // the name is no valid label value
 	newRS := replicaSet(d, "web-new", "1")
+	newRS.Labels["app"] = "web"
 	cs := rolloutCluster(d, newRS, crashLoop(rsPod("web-new-a", newRS, false), 3))
 
 	p := roundAt(t, cs, NewRolloutClock(), 0)
@@ -611,5 +616,51 @@ func TestDaemonSetOnReadyNodeStillStuck(t *testing.T) {
 	p := roundAt(t, cs, clock, 10*time.Minute)
 	if len(p.StuckRollouts) != 1 || p.StuckRollouts[0].Name != "agent" || p.StuckRollouts[0].Reason != RolloutNotReady {
 		t.Errorf("stuck %+v", p.StuckRollouts)
+	}
+}
+
+// Verhalten: ReplicaSets werden nur im Namespace des hängenden Deployments
+// und mit dessen Selektor gelesen, nicht im ganzen Cluster; ein ungültiger
+// Selektor führt ohne Absturz zum Grund „Frist“.
+func TestReplicaSetsListedPerDeploymentSelector(t *testing.T) {
+	web := deployment("web", i32(1), deadlineExceeded(15*time.Minute))
+	webRS := replicaSet(web, "web-new", "2")
+	api := deployment("api", i32(1), deadlineExceeded(15*time.Minute))
+	api.Namespace, api.UID = "other", "dep-api-other"
+	apiRS := replicaSet(api, "api-new", "1")
+	broken := deployment("broken", i32(1), deadlineExceeded(15*time.Minute))
+	broken.Spec.Selector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
+		{Key: "app", Operator: "Bogus", Values: []string{"x"}}}}
+	brokenRS := replicaSet(broken, "broken-new", "1")
+	brokenPod := crashLoop(rsPod("broken-a", brokenRS, false), 3)
+	apiPod := crashLoop(rsPod("api-a", apiRS, false), 2)
+	apiPod.Namespace = "other"
+	cs := rolloutCluster(web, webRS, api, apiRS, rsPod("web-a", webRS, false), apiPod,
+		broken, brokenRS, brokenPod)
+
+	p := roundAt(t, cs, NewRolloutClock(), 0)
+
+	var lists []string
+	for _, a := range cs.Actions() {
+		l, ok := a.(k8stesting.ListActionImpl)
+		if !ok || l.GetResource().Resource != "replicasets" {
+			continue
+		}
+		lists = append(lists, l.GetNamespace()+"?"+l.ListOptions.LabelSelector)
+		if l.ListOptions.ResourceVersion != "0" {
+			t.Errorf("replicasets listed with resourceVersion %q", l.ListOptions.ResourceVersion)
+		}
+	}
+	sort.Strings(lists)
+	if got := strings.Join(lists, " "); got != "ns?app=web other?app=api" {
+		t.Errorf("replicaset lists: %s", got)
+	}
+	reasons := map[string]string{}
+	for _, r := range p.StuckRollouts {
+		reasons[r.Namespace+"/"+r.Name] = r.Reason
+	}
+	want := map[string]string{"ns/web": RolloutNotReady, "other/api": RolloutCrashing, "ns/broken": RolloutDeadline}
+	if fmt.Sprint(reasons) != fmt.Sprint(want) {
+		t.Errorf("reasons %v, want %v", reasons, want)
 	}
 }
