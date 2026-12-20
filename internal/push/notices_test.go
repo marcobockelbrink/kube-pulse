@@ -36,7 +36,7 @@ func openCVE(t *testing.T, id string, n pushproto.Notice) pushproto.CVEDetails {
 // Verhalten: Nur mit Ergebnis (CVEOK) macht der Agent eine Aussage zu cve.
 func TestCVENoticesOnlyWhenOK(t *testing.T) {
 	for _, st := range []pulse.CVEState{0, pulse.CVENoPush, pulse.CVEPending} {
-		_, _, ok, err := cveNotices(nil)(pulse.Pulse{CVE: pulse.CVECheck{State: st, Findings: []cve.Finding{finding("CVE-1", cve.High)}}}, testKeys, "x")
+		_, ok, err := cveNotices(nil).Build(pulse.Pulse{CVE: pulse.CVECheck{State: st, Findings: []cve.Finding{finding("CVE-1", cve.High)}}}, testKeys, "x")
 		if ok || err != nil {
 			t.Fatalf("state %d: ok=%v err=%v", st, ok, err)
 		}
@@ -48,9 +48,9 @@ func TestCVENoticesOrderAndCap(t *testing.T) {
 	w := finding("CVE-0", cve.Critical)
 	w.Withdrawn = true
 	p := cvePulse(pulse.StatusGreen, finding("CVE-3", cve.Medium), w, finding("CVE-2", cve.High), finding("CVE-1", cve.High), finding("CVE-4", cve.Critical))
-	kind, list, ok, err := cveNotices(nil)(p, testKeys, "x")
-	if err != nil || !ok || kind != "cve" {
-		t.Fatalf("%q %v %v", kind, ok, err)
+	list, ok, err := cveNotices(nil).Build(p, testKeys, "x")
+	if err != nil || !ok || cveNotices(nil).Kind != "cve" {
+		t.Fatalf("%v %v", ok, err)
 	}
 	want := []string{"CVE-4", "CVE-1", "CVE-2", "CVE-3", "CVE-0"}
 	if len(list) != len(want) {
@@ -99,7 +99,7 @@ func TestCVENoticesCapDropsWholeLevels(t *testing.T) {
 	fs = append(fs, gen("h", 30, cve.High, false)...)
 	fs = append(fs, gen("m", 30, cve.Medium, false)...)
 	fs = append(fs, gen("w", 5, cve.High, true)...)
-	_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, fs...), testKeys, "x")
+	list, ok, err := cveNotices(nil).Build(cvePulse(pulse.StatusGreen, fs...), testKeys, "x")
 	if !ok || err != nil {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
@@ -107,12 +107,12 @@ func TestCVENoticesCapDropsWholeLevels(t *testing.T) {
 		t.Fatalf("kept %d: %v", len(list), got)
 	}
 	// Genau 64 passen ganz.
-	_, list, ok, _ = cveNotices(nil)(cvePulse(pulse.StatusGreen, gen("l", pushproto.MaxNoticesPerKind, cve.Low, false)...), testKeys, "x")
+	list, ok, _ = cveNotices(nil).Build(cvePulse(pulse.StatusGreen, gen("l", pushproto.MaxNoticesPerKind, cve.Low, false)...), testKeys, "x")
 	if !ok || len(list) != pushproto.MaxNoticesPerKind {
 		t.Fatalf("64 lows: ok=%v len=%d", ok, len(list))
 	}
 	// Schon die höchste Stufe allein ist zu groß: keine Aussage.
-	_, list, ok, err = cveNotices(nil)(cvePulse(pulse.StatusGreen, append(gen("c", 65, cve.Critical, false), gen("l", 3, cve.Low, false)...)...), testKeys, "x")
+	list, ok, err = cveNotices(nil).Build(cvePulse(pulse.StatusGreen, append(gen("c", 65, cve.Critical, false), gen("l", 3, cve.Low, false)...)...), testKeys, "x")
 	if ok || err != nil || list != nil {
 		t.Fatalf("highest level alone too large: ok=%v err=%v len=%d", ok, err, len(list))
 	}
@@ -120,7 +120,7 @@ func TestCVENoticesCapDropsWholeLevels(t *testing.T) {
 
 // Verhalten: Der Kurztext nennt Stufe, Bestand als „Version×Knoten“ und Behebungen.
 func TestCVENoticeDetails(t *testing.T) {
-	_, list, _, _ := cveNotices(nil)(cvePulse(pulse.StatusGreen, finding("CVE-1", cve.High)), testKeys, "cid")
+	list, _, _ := cveNotices(nil).Build(cvePulse(pulse.StatusGreen, finding("CVE-1", cve.High)), testKeys, "cid")
 	d := openCVE(t, "cid", list[0])
 	if d.ID != "CVE-1" || d.Severity != "high" || d.Component != "kubernetes" || d.Current != "1.31.2×3,1.31.2" || d.Fixed != "1.31.5,1.32.1" {
 		t.Fatalf("details = %+v", d)
@@ -137,7 +137,7 @@ func TestCVENoticesUnknownLevelOmitsKind(t *testing.T) {
 	for name, fs := range map[string][]cve.Finding{
 		"only bad": {bad}, "good and bad": {finding("CVE-1", cve.High), bad},
 	} {
-		_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, fs...), testKeys, "x")
+		list, ok, err := cveNotices(nil).Build(cvePulse(pulse.StatusGreen, fs...), testKeys, "x")
 		if ok || err != nil || list != nil {
 			t.Fatalf("%s: ok=%v list=%v err=%v", name, ok, list, err)
 		}
@@ -150,8 +150,41 @@ func TestCVENoticesSealFailureOmitsKind(t *testing.T) {
 	old := sealCVE
 	sealCVE = func([32]byte, string, pushproto.CVEDetails) (string, error) { return "", fmt.Errorf("boom") }
 	defer func() { sealCVE = old }()
-	_, list, ok, err := cveNotices(nil)(cvePulse(pulse.StatusGreen, good, finding("CVE-2", cve.Low)), testKeys, "x")
+	list, ok, err := cveNotices(nil).Build(cvePulse(pulse.StatusGreen, good, finding("CVE-2", cve.Low)), testKeys, "x")
 	if ok || err != nil || list != nil {
 		t.Fatalf("ok=%v list=%v err=%v", ok, list, err)
+	}
+}
+
+// Verhalten: Der Fingerabdruck fasst alle Quellen zusammen; ändert sich nur der
+// Fund der zweiten Quelle, ändert er sich trotzdem.
+func TestFingerprintCoversAllSources(t *testing.T) {
+	second := 0
+	src := func(kind string, n *int) NoticeSource {
+		return NoticeSource{
+			Kind: kind,
+			Build: func(pulse.Pulse, pushproto.Keys, string) ([]pushproto.Notice, bool, error) {
+				return nil, true, nil
+			},
+			Fingerprint: func(pulse.Pulse, pushproto.Keys) (string, bool) { return fmt.Sprintf("v%d", *n), true },
+		}
+	}
+	first := 1
+	r := NewReporter(ReporterConfig{ClusterID: "x", Keys: testKeys, Notices: []NoticeSource{src("zeta", &second), src("alpha", &first)}})
+	a := r.fingerprint(pulse.Pulse{})
+	if want := "alpha=v1;zeta=v0;"; a != want {
+		t.Fatalf("fingerprint = %q, want %q (sorted by kind)", a, want)
+	}
+	second = 5
+	if b := r.fingerprint(pulse.Pulse{}); b == a {
+		t.Fatalf("change in second source did not change the fingerprint: %q", b)
+	}
+	// Quelle ohne Aussage (ok=false) fehlt im Fingerabdruck.
+	r2 := NewReporter(ReporterConfig{ClusterID: "x", Keys: testKeys, Notices: []NoticeSource{{
+		Kind:        "alpha",
+		Fingerprint: func(pulse.Pulse, pushproto.Keys) (string, bool) { return "", false },
+	}}})
+	if got := r2.fingerprint(pulse.Pulse{}); got != "" {
+		t.Fatalf("fingerprint = %q, want empty", got)
 	}
 }

@@ -37,6 +37,8 @@ type vectors struct {
 
 	// Notice: ein Hinweis der Art cve (Tag und verschlüsselter Kurztext).
 	Notice noticeVector `json:"notice"`
+	// NoticeCert: ein Hinweis der Art cert (ablaufendes Kern-Zertifikat).
+	NoticeCert noticeVector `json:"notice_cert"`
 
 	Sleep sleepVector `json:"sleep"`
 	// SleepDST: Fensterränder in der übersprungenen und in der doppelten Stunde.
@@ -109,7 +111,7 @@ type detailsVector struct {
 type noticeVector struct {
 	ClusterID string `json:"cluster_id"` // AAD = cluster_id + "/" + kind
 	Kind      string `json:"kind"`
-	Key       string `json:"key"` // bei cve die CVE-Nummer
+	Key       string `json:"key"` // bei cve die CVE-Nummer, bei cert 64 Hex-Zeichen
 	Tag       string `json:"tag"`
 	Plaintext string `json:"plaintext"`
 	Nonce     string `json:"nonce"`
@@ -167,6 +169,12 @@ func buildVectors(t *testing.T) vectors {
 		t.Fatal(err)
 	}
 
+	certPlain, certNonce := certVectorPlain(), certVectorNonce()
+	certBlob, err := sealCertWithNonce(keys.Detail, cid, certVectorDetails(), certNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	return vectors{
 		PushKey:      hex.EncodeToString(pk[:]),
 		ReportKey:    hex.EncodeToString(keys.Report[:]),
@@ -196,6 +204,15 @@ func buildVectors(t *testing.T) vectors {
 			Plaintext: string(noticePlain),
 			Nonce:     hex.EncodeToString(noticeNonce[:]),
 			Blob:      noticeBlob,
+		},
+		NoticeCert: noticeVector{
+			ClusterID: cid,
+			Kind:      "cert",
+			Key:       certVectorKey,
+			Tag:       NoticeTag(keys.Detail, "cert", certVectorKey),
+			Plaintext: certPlain,
+			Nonce:     hex.EncodeToString(certNonce[:]),
+			Blob:      certBlob,
 		},
 		Sleep:    buildSleepVector(t, nightsAndWeekends(), sleepVectorTimes),
 		SleepDST: buildSleepVector(t, dstEdges(), sleepDSTVectorTimes),
@@ -482,5 +499,100 @@ func TestParsePushKeyRejectsShortAndNonHex(t *testing.T) {
 		if _, err := ParsePushKey(s); err == nil {
 			t.Errorf("%s: akzeptiert", name)
 		}
+	}
+}
+
+// certVectorKey: der Schlüssel des Cert-Vektors (64 Hex-Zeichen, fest).
+const certVectorKey = "5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b"
+
+func certVectorDetails() CertDetails {
+	return CertDetails{Kind: "kubelet", Name: "node-3", CN: "node-3", NotAfter: "2027-01-04"}
+}
+
+func certVectorPlain() string {
+	return `{"k":"kubelet","n":"node-3","cn":"node-3","na":"2027-01-04"}`
+}
+
+func certVectorNonce() [12]byte {
+	var nonce [12]byte
+	for i := range nonce {
+		nonce[i] = byte(0xd0 + i)
+	}
+	return nonce
+}
+
+// Verhalten: Die Art cert hat die Stufen d30 < d7 < d1 < expired und ist als
+// Schwelle zulässig.
+func TestNoticeKindsCert(t *testing.T) {
+	for i, l := range []string{"d30", "d7", "d1", "expired"} {
+		if got := LevelRank("cert", l); got != i+1 {
+			t.Errorf("LevelRank(cert,%s) = %d, want %d", l, got, i+1)
+		}
+	}
+	if LevelRank("cert", "d7") != 2 {
+		t.Error("d7 muss Rang 2 haben")
+	}
+	if !ValidNoticeMin(map[string]string{"cve": "high", "cert": "d30"}) {
+		t.Error("cve+cert-Schwellen müssen gültig sein")
+	}
+	if ValidNoticeMin(map[string]string{"cert": "high"}) {
+		t.Error("cve-Stufe bei cert darf nicht gelten")
+	}
+}
+
+// Verhalten: Der cert-Vektor ist mit fester Nonce reproduzierbar, hat den
+// vereinbarten Klartext und lässt sich öffnen.
+func TestSealCertVector(t *testing.T) {
+	v := loadVectors(t)
+	n := v.NoticeCert
+	if n.ClusterID != v.ClusterID || n.Kind != "cert" || n.Key != certVectorKey || n.Nonce != "d0d1d2d3d4d5d6d7d8d9dadb" {
+		t.Fatalf("notice_cert: %+v", n)
+	}
+	if n.Plaintext != certVectorPlain() {
+		t.Errorf("plaintext = %s", n.Plaintext)
+	}
+	dk := unhex32(t, v.DetailKey)
+	if want := NoticeTag(dk, "cert", n.Key); n.Tag != want {
+		t.Errorf("tag = %s, want %s", n.Tag, want)
+	}
+	blob, err := sealCertWithNonce(dk, v.ClusterID, certVectorDetails(), certVectorNonce())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blob != n.Blob {
+		t.Errorf("blob = %s, want %s", blob, n.Blob)
+	}
+	plain, err := OpenNotice(dk, n.ClusterID, "cert", n.Blob)
+	if err != nil || string(plain) != n.Plaintext {
+		t.Errorf("open = %s, %v", plain, err)
+	}
+}
+
+// Verhalten: Zu lange Namen werden gekürzt (erst CN, dann Name), bis der Blob
+// passt; die Kürzung zählt Runen, nie Bytes.
+func TestSealCertFitsLongNames(t *testing.T) {
+	keys := Derive(fixedPushKey())
+	cid := ClusterID(keys.Report, keys.Subscribe)
+	long := strings.Repeat("ä", 300)
+	blob, err := SealCert(keys.Detail, cid, CertDetails{Kind: "kubelet", Name: long, CN: long, NotAfter: "2027-01-04"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blob) > MaxNoticeBlob {
+		t.Fatalf("blob = %d bytes", len(blob))
+	}
+	plain, err := OpenNotice(keys.Detail, cid, "cert", blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d CertDetails
+	if err := json.Unmarshal(plain, &d); err != nil {
+		t.Fatalf("keine gültige JSON/UTF-8: %v", err)
+	}
+	if d.NotAfter != "2027-01-04" || d.Kind != "kubelet" {
+		t.Errorf("d = %+v", d)
+	}
+	if len(d.CN) >= len(d.Name) && d.CN != "" {
+		t.Errorf("CN muss zuerst gekürzt werden: cn=%d name=%d", len(d.CN), len(d.Name))
 	}
 }

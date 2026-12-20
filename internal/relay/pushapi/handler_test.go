@@ -1024,7 +1024,7 @@ func TestStatusIgnoresUnknownNoticeKind(t *testing.T) {
 	// Die unbekannte Art hat eigene Stufen und ein Feld, das das Relay nicht kennt.
 	body := []byte(`{"replica":"` + replica + `","status":"red","time":"2026-12-09T10:00:00Z","notices":{` +
 		`"cve":[{"tag":"` + noticeTag + `","level":"high","d":"YWJj"}],` +
-		`"cert":[{"tag":"xyz","level":"d7","d":"","future":1}],"node":{"x":1}}}`)
+		`"other":[{"tag":"xyz","level":"d7","d":"","future":1}],"node":{"x":1}}}`)
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
 	if len(rec.calls) != 1 || len(rec.calls[0]) != 1 || len(rec.calls[0]["cve"]) != 1 {
 		t.Fatalf("calls %+v", rec.calls)
@@ -1046,7 +1046,7 @@ func TestStatusOnlyUnknownNoticeKind(t *testing.T) {
 	rec := &noticeRec{Notifier: e.n}
 	e.h.Notifier = rec
 	k, cid := e.register(1, "")
-	body := []byte(`{"replica":"` + replica + `","status":"green","time":"2026-12-09T10:00:00Z","notices":{"cert":[]}}`)
+	body := []byte(`{"replica":"` + replica + `","status":"green","time":"2026-12-09T10:00:00Z","notices":{"other":[]}}`)
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
 	if len(rec.calls) != 0 {
 		t.Fatalf("calls %+v", rec.calls)

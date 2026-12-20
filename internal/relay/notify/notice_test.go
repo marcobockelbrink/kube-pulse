@@ -503,3 +503,15 @@ func TestUnchangedNoticeHeartbeatSkipsEvaluation(t *testing.T) {
 	}
 	e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-aa"), newMsg("tok1", "cve", 1, "low", "blob-bb"))
 }
+
+// Verhalten: Bei cert meldet jeder Aufstieg über der Schwelle neu (d30 → d7),
+// bei einem Gerät mit höherer Schwelle erst das Erreichen dieser Schwelle.
+func TestNoticeCertEveryRiseNotifies(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cert", "d30"), noticeSub("d2", "tok2", "cert", "d7"))
+	e.reportNotices("r1", "cert", nt("a", "d30"))
+	e.clock.Add(6 * time.Minute)
+	e.reportNotices("r1", "cert", nt("a", "d7"))
+	e.wantMsgs(newMsg("tok1", "cert", 1, "d30", "blob-a"), newMsg("tok1", "cert", 1, "d7", "blob-a"), newMsg("tok2", "cert", 1, "d7", "blob-a"))
+	e.wantNotified("d1", "cert", "a=d7")
+	e.wantNotified("d2", "cert", "a=d7")
+}

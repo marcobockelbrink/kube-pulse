@@ -157,7 +157,8 @@ func TestValidNoticeMin(t *testing.T) {
 		{map[string]string{"cve": "high"}, true},
 		{map[string]string{"cve": "low"}, true},
 		{map[string]string{"cve": "d30"}, false},
-		{map[string]string{"cert": "d30"}, false}, // cert kommt erst später
+		{map[string]string{"cert": "d30"}, true},
+		{map[string]string{"cert": "high"}, false},
 		{map[string]string{"foo": "high"}, false},
 		{map[string]string{"cve": ""}, false},
 		{map[string]string{"cve": "high", "foo": "x"}, false},

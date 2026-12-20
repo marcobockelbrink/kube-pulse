@@ -35,7 +35,8 @@ type noticeRule struct {
 // noticeRules: bekannte Hinweisarten. Meldungen anderer Arten werden
 // ignoriert. Die Stufen jeder Art stehen in pushproto.NoticeKinds.
 var noticeRules = map[string]noticeRule{
-	"cve": {},
+	"cve":  {},
+	"cert": {pushEveryRise: true},
 }
 
 // maxSingleNew: Bis zu so vielen neuen Funden geht je Sperrzeit einer einzeln

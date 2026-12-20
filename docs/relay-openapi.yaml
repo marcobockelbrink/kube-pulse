@@ -470,13 +470,14 @@ components:
           type: object
           description: >-
             Per notice kind the lowest level the device is notified about
-            (kind `cve`: low, medium, high, critical). Absent kind or absent
-            field (older apps) means no notices of that kind. Unknown kind or
-            level is rejected with 400.
-          propertyNames: {enum: [cve]}
+            (kind `cve`: low, medium, high, critical; kind `cert`: d30, d7,
+            d1, expired). Absent kind or absent field (older apps) means no
+            notices of that kind. Unknown kind or a level that does not belong
+            to the kind is rejected with 400.
+          propertyNames: {enum: [cve, cert]}
           additionalProperties:
             type: string
-            enum: [low, medium, high, critical]
+            enum: [low, medium, high, critical, d30, d7, d1, expired]
       allOf:
         - if:
             properties: {platform: {const: ios}}
@@ -509,7 +510,7 @@ components:
         notices:
           type: object
           description: >-
-            Open notices per kind (`cve`). A kind that is absent stays
+            Open notices per kind (`cve`, `cert`). A kind that is absent stays
             unchanged; an empty list means none open. At most 64 per kind, tags
             unique within a kind. Kinds the relay does not know are ignored
             unchecked (the report is still accepted); known kinds are validated
@@ -533,6 +534,30 @@ components:
                   level:
                     type: string
                     enum: [low, medium, high, critical]
+                    description: Required unless `withdrawn` is true.
+                  d:
+                    type: string
+                    contentEncoding: base64
+                    maxLength: 256
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                  withdrawn:
+                    type: boolean
+                    default: false
+            cert:
+              type: array
+              maxItems: 64
+              items:
+                type: object
+                additionalProperties: false
+                required: [tag, d]
+                properties:
+                  tag:
+                    type: string
+                    pattern: "^[0-9a-f]{32}$"
+                    description: HMAC tag of the notice key; the relay cannot read the key.
+                  level:
+                    type: string
+                    enum: [d30, d7, d1, expired]
                     description: Required unless `withdrawn` is true.
                   d:
                     type: string
