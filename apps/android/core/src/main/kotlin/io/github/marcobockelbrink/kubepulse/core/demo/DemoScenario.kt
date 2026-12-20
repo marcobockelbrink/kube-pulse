@@ -193,17 +193,17 @@ object DemoScenario {
     /** Exit-Code eines wegen Speicher beendeten Containers (128 + SIGKILL). */
     private const val OOM_EXIT_CODE = 137
 
-    /** Hängende Pods in Staging: einer passt auf keinen Node, bei einem lässt sich das Image nicht laden. */
+    /** Hängende Pods in Staging wie iOS: bei einem lässt sich das Image nicht laden, einer passt auf keinen Node. */
     internal fun stuckPods(now: Instant): List<StuckPod> = listOf(
-        StuckPod("monitoring", "loki-0", "Unschedulable", container = "", image = "", since = now.minusSeconds(60L * 25)),
         StuckPod(
             namespace = "payments",
-            name = "checkout-6c5d8f7b9-h4tzn",
+            name = "worker-6c8d5f7b9-hq4zt",
             reason = "ImagePullBackOff",
-            container = "checkout",
-            image = "registry.example.org/payments/checkout:2.4.1",
-            since = now.minusSeconds(60L * 11),
+            container = "worker",
+            image = "registry.example.org/payments/worker:2.9.0",
+            since = now.minusSeconds(60L * 34),
         ),
+        StuckPod("monitoring", "loki-0", "Unschedulable", container = "", image = "", since = now.minusSeconds(60L * 18)),
     )
 
     /** Hängender Rollout in Staging (wie iOS): Deployment `web`, neue Pods werden nicht bereit (1 von 3), seit 15 min. */
