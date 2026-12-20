@@ -48,6 +48,16 @@ struct PushSection: View {
               Task { await model.setPush(next, for: id) }
             }))
             .disabled(!model.noticesSupported(id))
+          // Relay, der nur `cve` kennt: Auswahl gesperrt (die App fragt täglich neu), Grund im Fußtext.
+          CertThresholdPicker(threshold: Binding(
+            get: { s.certMin },
+            set: { t in
+              var next = s
+              next.certMin = t
+              if !next.hasDetails { next.details = false }
+              Task { await model.setPush(next, for: id) }
+            }))
+            .disabled(!model.certNoticesSupported(id))
         }
       } header: {
         Text("push.title")
@@ -55,6 +65,7 @@ struct PushSection: View {
         if case .ready = state {
           let parts = ["push.footer"] + (model.silenceSupported(id) ? ["push.unreachableFooter"] : [])
             + [model.noticesSupported(id) ? "push.cveFooter" : "push.cveUnsupported"]
+            + (model.certNoticesSupported(id) ? [] : ["push.certUnsupported"])
           Text(verbatim: parts.map { L10n.string($0) }.joined(separator: "\n\n"))
         }
       }
@@ -86,6 +97,7 @@ struct PushDefaultsSection: View {
       Toggle("push.details", isOn: $model.pushDefaults.details)
       Toggle("push.unreachable", isOn: $model.pushDefaults.unreachable)
       CVEThresholdPicker(threshold: $model.pushDefaults.cveMin)
+      CertThresholdPicker(threshold: $model.pushDefaults.certMin)
     } header: {
       Text("settings.push.defaults")
     } footer: {
@@ -102,6 +114,19 @@ struct CVEThresholdPicker: View {
     Picker("push.cve", selection: $threshold) {
       ForEach(CVEThreshold.allCases, id: \.self) { t in
         Text(LocalizedStringKey(CVEText.thresholdKey(t))).tag(t)
+      }
+    }
+  }
+}
+
+/// Auswahl „Zertifikate: aus / alle Stufen (ab 30 Tagen) / nur 7 Tage und kürzer“.
+struct CertThresholdPicker: View {
+  @Binding var threshold: CertThreshold
+
+  var body: some View {
+    Picker("push.cert", selection: $threshold) {
+      ForEach(CertThreshold.allCases, id: \.self) { t in
+        Text(LocalizedStringKey(CertText.thresholdKey(t))).tag(t)
       }
     }
   }

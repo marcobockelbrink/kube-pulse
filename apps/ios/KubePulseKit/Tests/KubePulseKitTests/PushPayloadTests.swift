@@ -15,6 +15,8 @@ struct PushVectors: Decodable {
   /// Hängender Rollout mit seinem crashenden Pod (`rollouts_stuck`).
   let details_rollouts: Details
   let notice: Notice
+  /// Zertifikats-Hinweis (`pushproto.SealCert`), Art `cert`.
+  let notice_cert: Notice
 
   static func load() throws -> PushVectors {
     var url = URL(fileURLWithPath: #filePath)
