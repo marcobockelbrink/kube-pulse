@@ -64,8 +64,8 @@ BLOCK="$HERE/kube-puls-relay.caddy"
 BLOCK_NAME="kube-puls-relay.caddy"
 RELAY_HOST="api.kube-puls.bockelbrink.net"
 CONTAINER="kube-puls-relay"
-# v0.5.0, multi-arch index. Verify before changing: docs/relay.md (cosign verify).
-IMAGE="ghcr.io/marcobockelbrink/kube-pulse-relay@sha256:c122c230dd9afe00f85d1d94eab8b1da17e65438b9511b574c7394bf4c71169c"
+# v1.3.0, multi-arch index. Verify before changing: docs/relay.md (cosign verify).
+IMAGE="ghcr.io/marcobockelbrink/kube-pulse-relay@sha256:c9c8f66df4048e345e69c34de54ef62033b9819a6221bf476ceca948041c77c7"
 APNS_TOPIC="io.github.marcobockelbrink.kubepulse"
 IMPORT_LINE='import sites/*.caddy'
 CADDY_CONFIG="/etc/caddy/Caddyfile" # path inside the Caddy container
