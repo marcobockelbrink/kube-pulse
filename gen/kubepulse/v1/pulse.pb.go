@@ -2207,9 +2207,12 @@ func (x *NodeNotice) GetUnschedulable() bool {
 type ListEventsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only events at or after this time; unset = all.
-	Since         *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=since,proto3" json:"since,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Since *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=since,proto3" json:"since,omitempty"`
+	// Also return entries about the node list (lost, removed, joined). Apps that
+	// do not set it get only traffic-light changes, as before 0.8.
+	IncludeNodeEvents bool `protobuf:"varint,2,opt,name=include_node_events,json=includeNodeEvents,proto3" json:"include_node_events,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ListEventsRequest) Reset() {
@@ -2247,6 +2250,13 @@ func (x *ListEventsRequest) GetSince() *timestamppb.Timestamp {
 		return x.Since
 	}
 	return nil
+}
+
+func (x *ListEventsRequest) GetIncludeNodeEvents() bool {
+	if x != nil {
+		return x.IncludeNodeEvents
+	}
+	return false
 }
 
 type ListEventsResponse struct {
@@ -2610,9 +2620,10 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\x0fmemory_pressure\x18\x02 \x01(\bR\x0ememoryPressure\x12#\n" +
 	"\rdisk_pressure\x18\x03 \x01(\bR\fdiskPressure\x12!\n" +
 	"\fpid_pressure\x18\x04 \x01(\bR\vpidPressure\x12$\n" +
-	"\runschedulable\x18\x05 \x01(\bR\runschedulable\"E\n" +
+	"\runschedulable\x18\x05 \x01(\bR\runschedulable\"u\n" +
 	"\x11ListEventsRequest\x120\n" +
-	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\x93\x02\n" +
+	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12.\n" +
+	"\x13include_node_events\x18\x02 \x01(\bR\x11includeNodeEvents\"\x93\x02\n" +
 	"\x12ListEventsResponse\x120\n" +
 	"\x06events\x18\x01 \x03(\v2\x18.kubepulse.v1.PulseEventR\x06events\x12C\n" +
 	"\x0frecording_since\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0erecordingSince\x12?\n" +

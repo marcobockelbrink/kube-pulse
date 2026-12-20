@@ -91,6 +91,15 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 	if h.RecordingSince.IsZero() {
 		return nil, status.Error(codes.Unavailable, "no pulse collected yet")
 	}
+	if !req.GetIncludeNodeEvents() { // apps from before node entries
+		kept := make([]pulse.Event, 0, len(events))
+		for _, e := range events {
+			if e.Node == nil {
+				kept = append(kept, e)
+			}
+		}
+		events = kept
+	}
 	if len(events) > pulse.MaxEvents {
 		events = events[:pulse.MaxEvents]
 	}

@@ -307,7 +307,7 @@ func TestListEventsMapsNodeEntries(t *testing.T) {
 	store.Set(pulse.Pulse{Timestamp: now, Status: pulse.StatusGreen})
 	store.Set(pulse.Pulse{Timestamp: now.Add(time.Minute), Status: pulse.StatusGreen,
 		NodeChanges: []pulse.NodeChange{{Kind: "lost", Name: "n1\x1b[31m", Reason: pulse.NodeLeftUnplanned, At: now.Add(time.Minute)}}})
-	resp, err := (&Server{store: store}).ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
+	resp, err := (&Server{store: store}).ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{IncludeNodeEvents: true})
 	if err != nil {
 		t.Fatal(err)
 	}

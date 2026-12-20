@@ -352,7 +352,7 @@ func TestListEventsErrors(t *testing.T) {
 // Verhalten: Die Feldnummern der Verlauf-Nachrichten bleiben stabil.
 func TestEventProtoFieldNumbersStable(t *testing.T) {
 	for msg, want := range map[protoreflect.ProtoMessage]map[string]int{
-		&kubepulsev1.ListEventsRequest{}:  {"since": 1},
+		&kubepulsev1.ListEventsRequest{}:  {"since": 1, "include_node_events": 2},
 		&kubepulsev1.ListEventsResponse{}: {"events": 1, "recording_since": 2, "covered_since": 3, "truncated_before": 4},
 		&kubepulsev1.PulseEvent{}: {"id": 1, "time": 2, "from": 3, "to": 4, "not_ready_nodes": 5,
 			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9, "node_event": 10},
@@ -1083,5 +1083,31 @@ func TestCVEURLRejectsUserinfo(t *testing.T) {
 	}
 	if got := cveURL("https://example.org/x"); got == "" {
 		t.Error("plain https dropped")
+	}
+}
+
+// Verhalten: Node-Einträge im Verlauf bekommen nur Apps zu sehen, die sie
+// ausdrücklich anfordern; ältere Apps (ohne Feld) sehen nur Ampel-Wechsel.
+func TestListEventsNodeEntriesOnlyOnRequest(t *testing.T) {
+	store := &pulse.Store{}
+	t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	store.Set(pulse.Pulse{Timestamp: t0, Status: pulse.StatusGreen})
+	store.Set(pulse.Pulse{Timestamp: t0.Add(time.Minute), Status: pulse.StatusGreen,
+		NodeChanges: []pulse.NodeChange{{Kind: "joined", Name: "node-3", At: t0.Add(time.Minute)}}})
+	client := startTestServer(t, store)
+
+	resp, err := client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(resp.GetEvents()) != 1 || resp.GetEvents()[0].GetNodeEvent() != nil {
+		t.Fatalf("without the flag want only the start entry, got %v", resp.GetEvents())
+	}
+	resp, err = client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{IncludeNodeEvents: true})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(resp.GetEvents()) != 2 || resp.GetEvents()[0].GetNodeEvent().GetName() != "node-3" {
+		t.Fatalf("with the flag want the node entry too, got %v", resp.GetEvents())
 	}
 }

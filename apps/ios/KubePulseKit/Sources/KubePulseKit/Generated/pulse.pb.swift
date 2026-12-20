@@ -1122,6 +1122,10 @@ public nonisolated struct Kubepulse_V1_ListEventsRequest: Sendable {
   /// Clears the value of `since`. Subsequent reads from it will return its default value.
   public mutating func clearSince() {self._since = nil}
 
+  /// Also return entries about the node list (lost, removed, joined). Apps that
+  /// do not set it get only traffic-light changes, as before 0.8.
+  public var includeNodeEvents: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2555,7 +2559,7 @@ nonisolated extension Kubepulse_V1_NodeNotice: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Kubepulse_V1_ListEventsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ListEventsRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}since\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}since\0\u{3}include_node_events\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2564,6 +2568,7 @@ nonisolated extension Kubepulse_V1_ListEventsRequest: SwiftProtobuf.Message, Swi
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._since) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.includeNodeEvents) }()
       default: break
       }
     }
@@ -2577,11 +2582,15 @@ nonisolated extension Kubepulse_V1_ListEventsRequest: SwiftProtobuf.Message, Swi
     try { if let v = self._since {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
     } }()
+    if self.includeNodeEvents != false {
+      try visitor.visitSingularBoolField(value: self.includeNodeEvents, fieldNumber: 2)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Kubepulse_V1_ListEventsRequest, rhs: Kubepulse_V1_ListEventsRequest) -> Bool {
     if lhs._since != rhs._since {return false}
+    if lhs.includeNodeEvents != rhs.includeNodeEvents {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

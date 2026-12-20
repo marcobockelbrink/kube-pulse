@@ -411,6 +411,9 @@ message NodeNotice {
 message ListEventsRequest {
   // Only events at or after this time; unset = all.
   google.protobuf.Timestamp since = 1;
+  // Also return entries about the node list (lost, removed, joined). Apps that
+  // do not set it get only traffic-light changes, as before 0.8.
+  bool include_node_events = 2;
 }
 
 message ListEventsResponse {

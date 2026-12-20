@@ -278,3 +278,14 @@ func TestFormatEventsNodeEntries(t *testing.T) {
 		t.Errorf("node entries must not show a colour change or control chars:\n%q", out)
 	}
 }
+
+// Verhalten: Die CLI fordert Node-Einträge im Verlauf ausdrücklich an.
+func TestEventsRequestAsksForNodeEvents(t *testing.T) {
+	req := eventsRequest(time.Time{})
+	if !req.GetIncludeNodeEvents() || req.GetSince() != nil {
+		t.Fatalf("want node events and no since, got %v", req)
+	}
+	if req := eventsRequest(time.Unix(100, 0)); req.GetSince().AsTime().Unix() != 100 {
+		t.Fatalf("since not set: %v", req)
+	}
+}
