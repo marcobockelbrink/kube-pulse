@@ -2209,7 +2209,7 @@ type ListEventsRequest struct {
 	// Only events at or after this time; unset = all.
 	Since *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=since,proto3" json:"since,omitempty"`
 	// Also return entries about the node list (lost, removed, joined). Apps that
-	// do not set it get only traffic-light changes, as before 0.8.
+	// do not set it get only traffic-light changes, as before node entries existed.
 	IncludeNodeEvents bool `protobuf:"varint,2,opt,name=include_node_events,json=includeNodeEvents,proto3" json:"include_node_events,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache

@@ -29,7 +29,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,10 +70,10 @@ func TestNodeLifecycleEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Safety: this test cordons, deletes and restarts. Only ever against the
-	// local docker-lab, whatever the kubeconfig says.
-	if u, err := url.Parse(restCfg.Host); err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
-		t.Fatalf("refusing to write: API server %q is not on 127.0.0.1/localhost", restCfg.Host)
+	// Safety: this test cordons, deletes and restarts. dockerLabConfig only
+	// accepts a local API server; docker must talk to the local daemon too.
+	if os.Getenv("DOCKER_HOST") != "" {
+		t.Fatal("refusing to restart containers: DOCKER_HOST is set")
 	}
 	cs := kubernetes.NewForConfigOrDie(restCfg)
 	bg := context.Background()
@@ -160,14 +159,14 @@ func TestNodeLifecycleEndToEnd(t *testing.T) {
 	}
 	// only ever a worker of docker-lab; the name comes from the node list above
 	restartWorker := func(name string) {
-		if out, err := exec.CommandContext(bg, "docker", "restart", name).CombinedOutput(); err != nil { // nosemgrep
+		if out, err := exec.CommandContext(bg, "docker", "--context", "default", "restart", name).CombinedOutput(); err != nil { // nosemgrep
 			t.Fatalf("docker restart %s: %v\n%s", name, err, out)
 		}
 	}
 	t.Cleanup(func() {
 		// a deleted Node object is gone for good until its kubelet restarts
 		if _, err := cs.CoreV1().Nodes().Get(bg, deleteTarget, metav1.GetOptions{}); apierrors.IsNotFound(err) {
-			_ = exec.CommandContext(bg, "docker", "restart", deleteTarget).Run() // nosemgrep
+			_ = exec.CommandContext(bg, "docker", "--context", "default", "restart", deleteTarget).Run() // nosemgrep
 		}
 		for _, w := range []string{restartTarget, deleteTarget} {
 			uncordon(w)

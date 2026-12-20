@@ -1123,7 +1123,7 @@ public nonisolated struct Kubepulse_V1_ListEventsRequest: Sendable {
   public mutating func clearSince() {self._since = nil}
 
   /// Also return entries about the node list (lost, removed, joined). Apps that
-  /// do not set it get only traffic-light changes, as before 0.8.
+  /// do not set it get only traffic-light changes, as before node entries existed.
   public var includeNodeEvents: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()

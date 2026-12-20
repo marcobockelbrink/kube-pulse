@@ -33,7 +33,11 @@ const testSettingsCluster = "cluster-1"
 var testReportKey = [32]byte{7}
 
 // testSettingsKey is the key the settings blob is sealed with.
-var testSettingsKey = pushproto.Derive([32]byte{9}).Settings
+// testKeys come from one push_key; the replica seals with testKeys.Settings,
+// the negative tests use the other keys of the same push_key.
+var testKeys = pushproto.Derive([32]byte{9})
+
+var testSettingsKey = testKeys.Settings
 
 // fakeSettingsRelay follows the relay contract of the settings route (signed
 // PUT/GET, version rule with 409, ETag/304, 404).
@@ -179,7 +183,7 @@ func TestSettingsSetAppliesAndStoresSealed(t *testing.T) {
 	}
 	plain, err := pushproto.OpenNotice(testSettingsKey, testSettingsCluster, "settings", blob)
 	if err != nil {
-		t.Fatalf("blob does not open with detail key and AAD cluster/settings: %v", err)
+		t.Fatalf("blob does not open with the settings key and AAD cluster/settings: %v", err)
 	}
 	if strings.Contains(string(plain), "\"nodes") || len(plain) == 0 {
 		t.Fatalf("plain = %q", plain)
@@ -569,11 +573,11 @@ func TestSettingsSetRateLimited(t *testing.T) {
 }
 
 // Verhalten: Ein Blob, der mit dem detail_key versiegelt ist (den auch die
-// Geräte kennen), wird nicht angenommen; nur der aus report_key abgeleitete
-// Schlüssel gilt.
+// Geräte kennen), wird nicht angenommen; nur der aus push_key abgeleitete
+// Einstellungs-Schlüssel gilt.
 func TestSettingsBlobSealedWithDetailKeyRejected(t *testing.T) {
 	f := newFakeSettingsRelay(t)
-	detailKey := [32]byte{42} // what devices hold
+	detailKey := testKeys.Detail // what devices hold, same push_key
 	forged, err := pushproto.SealNotice(detailKey, testSettingsCluster, "settings", []byte(`{"v":3,"j":4,"m":45}`))
 	if err != nil {
 		t.Fatal(err)
@@ -666,7 +670,7 @@ func TestAgentFirstRoundNotBlockedBySlowRelay(t *testing.T) {
 // ableiten kann, wird verworfen.
 func TestSettingsBlobUnderRelayDerivableKeyIgnored(t *testing.T) {
 	f := newFakeSettingsRelay(t)
-	relayKey, err := hkdf.Key(sha256.New, testReportKey[:], nil, "kube-pulse settings v1", 32)
+	relayKey, err := hkdf.Key(sha256.New, testKeys.Report[:], nil, "kube-pulse settings v1", 32)
 	if err != nil {
 		t.Fatal(err)
 	}

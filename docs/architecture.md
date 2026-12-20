@@ -93,7 +93,9 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
   Verlaufseintrag `lost` und ein Hinweis der Art `node` (Stufe `lost`) über den gemeinsamen
   Hinweis-Weg: derselbe Tag auf beiden Replikas ergibt eine Mitteilung, 24 Stunden offen, dann
   still zurückgezogen. Kein „behoben“, auch wenn ein Ersatz-Node kommt. Die Ampel bleibt
-  unberührt. Ein neuer Node ist ein Verlaufseintrag `joined`.
+  unberührt. Ein neuer Node ist ein Verlaufseintrag `joined`. Knoten-Einträge liefert
+  `ListEvents` nur, wenn die App `include_node_events` setzt; ältere Apps sehen den Verlauf wie
+  bisher, ohne leere Farbwechsel.
 - **Ampel.** Ein nicht bereiter Node färbt nicht rot, solange er *tritt bei* (jünger als die
   Anlaufzeit, Standard 10 min) oder *in Wartung* ist (gesperrt oder Autoscaler-Taint, NotReady
   kürzer als die Wartungsfrist, Standard 30 min, gemessen ab `Ready.lastTransitionTime`). Danach
@@ -105,7 +107,8 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
   (`editable = false`, `PermissionDenied`). Weil der Agent nicht in den Cluster schreibt, liegt
   der Wert beim Relay: AES-GCM-versiegelt mit einem eigenen, aus `push_key` abgeleiteten Schlüssel (HKDF-SHA256, Info `kube-pulse/v1/settings`; weder Relay noch Geräte können ihn ableiten), Version im Blob, `PUT`/`GET
   /v1/clusters/{c}/settings` ([relay.md](relay.md)). Jede Replika holt ihn beim Start und mit
-  jedem Bericht. Ohne Relay (Push aus) gilt er nur im Speicher der angesprochenen Replika bis zum
+  jedem Bericht; vor der ersten Runde wartet der Agent bis zu 3 s auf diesen Abruf, damit ein
+  Node in langer Wartung nach einem Neustart nicht kurz rot wird. Ohne Relay (Push aus) gilt er nur im Speicher der angesprochenen Replika bis zum
   Neustart.
 
 **Grenzen.**
@@ -492,7 +495,7 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
   `lost` log entry and a notice of kind `node` (level `lost`) on the shared notice path: the
   same tag from both replicas yields one notification, open for 24 hours, then silently
   withdrawn. No "resolved", not even when a replacement node arrives. The light is untouched. A
-  new node is a `joined` log entry.
+  new node is a `joined` log entry. `ListEvents` returns node entries only when the app sets `include_node_events`; older apps see the history as before, without empty colour changes.
 - **Light.** A node that is not ready does not turn red while it is *joining* (younger than the
   join grace, default 10 min) or *in maintenance* (cordoned or autoscaler-tainted, not ready for
   less than the maintenance grace, default 30 min, counted from `Ready.lastTransitionTime`).
@@ -504,7 +507,7 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
   invitation devices only see the values (`editable = false`, `PermissionDenied`). Because the
   agent does not write into the cluster, the value lives at the relay: sealed with AES-GCM
   under its own key derived from `push_key` (HKDF-SHA256, info `kube-pulse/v1/settings`; neither the relay nor devices can derive it), version inside the blob, `PUT`/`GET /v1/clusters/{c}/settings`
-  ([relay.md](relay.md#english)). Each replica fetches it at start and with every report.
+  ([relay.md](relay.md#english)). Each replica fetches it at start and with every report; before the first round the agent waits up to 3 s for that fetch, so a node in a long maintenance does not turn red briefly after a restart.
   Without a relay (push off) it only holds in the memory of the replica that was asked, until
   restart.
 
