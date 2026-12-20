@@ -72,6 +72,12 @@ type Options struct {
 	// uses a fresh clock for this call only, so only Deployments can be
 	// stuck then.
 	Rollouts *RolloutClock
+	// NodeGrace returns the current join and maintenance periods; nil uses
+	// DefaultNodeGrace.
+	NodeGrace func() NodeGrace
+	// Nodes compares the node list across rounds to find vanished nodes;
+	// nil uses a fresh tracker for this call only, so nothing vanishes.
+	Nodes *NodeTracker
 }
 
 // NotReadyNode is a node whose Ready condition is not True.
@@ -79,6 +85,7 @@ type NotReadyNode struct {
 	Name   string
 	Since  time.Time
 	Reason string
+	State  NodeState
 }
 
 // CrashingPod is a pod with a crash-looping container (see crashLooping).
@@ -157,9 +164,20 @@ type Pulse struct {
 
 	NodesTotal int
 	NodesReady int
+	// NodesJoining and NodesMaintenance count the nodes that are not ready
+	// but within their grace period (see NodeState).
+	NodesJoining     int
+	NodesMaintenance int
 
 	Status        Status
 	NotReadyNodes []NotReadyNode
+	// LostNodes are nodes that vanished unplanned less than 24 h ago,
+	// LostWithdrawn those 24 to 48 h ago, NodeChanges the changes of this
+	// round only. Agent-internal: they reach the app through notices and
+	// events.
+	LostNodes     []LostNode
+	LostWithdrawn []LostNode
+	NodeChanges   []NodeChange
 	CrashingPods  []CrashingPod
 	PodsCrashing  int
 	// At most MaxListed entries, longest stuck first; PodsStuck is the full number.
@@ -388,9 +406,18 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	if err != nil {
 		return Pulse{}, err
 	}
+	tracker := opts.Nodes
+	if tracker == nil {
+		tracker = NewNodeTracker()
+	}
 	nodes, err := cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
+		tracker.listFailed()
 		return Pulse{}, err
+	}
+	grace := DefaultNodeGrace
+	if opts.NodeGrace != nil {
+		grace = opts.NodeGrace()
 	}
 
 	p := Pulse{Timestamp: now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items),
@@ -399,6 +426,8 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	var crashUIDs []types.UID
 	// Full names of the nodes that are not ready (NotReadyNodes truncates).
 	notReady := make(map[string]bool)
+	// Not ready nodes that are neither joining nor in maintenance.
+	redNodes := 0
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		switch pod.Status.Phase {
@@ -452,12 +481,23 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 			continue
 		}
 		notReady[node.Name] = true
+		state := nodeState(&node, cond.LastTransitionTime.Time, p.Timestamp, grace)
+		switch state {
+		case NodeJoining:
+			p.NodesJoining++
+		case NodeMaintenance:
+			p.NodesMaintenance++
+		default:
+			redNodes++
+		}
 		p.NotReadyNodes = append(p.NotReadyNodes, NotReadyNode{
 			Name:   truncate(node.Name, maxNameLen),
 			Since:  cond.LastTransitionTime.Time,
 			Reason: truncate(cond.Reason, maxReasonLen),
+			State:  state,
 		})
 	}
+	p.LostNodes, p.LostWithdrawn, p.NodeChanges = tracker.observe(nodes.Items, p.Timestamp)
 
 	collectResources(&p, pods.Items, nodes.Items, usage)
 
@@ -531,7 +571,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 
 	switch {
-	case p.NodesTotal == 0 || p.NodesReady < p.NodesTotal:
+	case p.NodesTotal == 0 || redNodes > 0:
 		p.Status = StatusRed
 	case p.PodsCrashing > 0 || p.PodsStuck > 0 || p.RolloutsStuck > 0:
 		p.Status = StatusYellow
