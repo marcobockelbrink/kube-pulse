@@ -298,3 +298,20 @@ func TestToProtoKubeletStates(t *testing.T) {
 		}
 	}
 }
+
+// Verhalten: Node-Einträge des Verlaufs stehen noch nicht im Protokoll; Apps
+// sehen keinen Grün-nach-Grün-Eintrag, nur die Ampelwechsel.
+func TestListEventsLeavesNodeEntriesOut(t *testing.T) {
+	store := &pulse.Store{}
+	now := time.Now()
+	store.Set(pulse.Pulse{Timestamp: now, Status: pulse.StatusGreen})
+	store.Set(pulse.Pulse{Timestamp: now.Add(time.Minute), Status: pulse.StatusGreen,
+		NodeChanges: []pulse.NodeChange{{Kind: "lost", Name: "n1", Reason: pulse.NodeLeftUnplanned, At: now.Add(time.Minute)}}})
+	resp, err := (&Server{store: store}).ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetEvents()) != 1 {
+		t.Fatalf("got %d events, want only the start entry: %v", len(resp.GetEvents()), resp.GetEvents())
+	}
+}

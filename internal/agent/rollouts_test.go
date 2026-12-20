@@ -99,3 +99,39 @@ func TestCollectLogsRolloutErrorOncePerChange(t *testing.T) {
 		t.Errorf("want one recovery line, got %d:\n%s", n, logs.String())
 	}
 }
+
+// Verhalten: Der Agent behält den Node-Beobachter über die Runden; verschwindet
+// ein vom Autoscaler markierter Node, steht das im Ereignis-Log und die Ampel
+// bleibt grün.
+func TestCollectKeepsNodeTrackerAcrossRounds(t *testing.T) {
+	ready := []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+	keep := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1", UID: "u1"}, Status: corev1.NodeStatus{Conditions: ready}}
+	gone := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n2", UID: "u2"},
+		Spec:   corev1.NodeSpec{Taints: []corev1.Taint{{Key: "ToBeDeletedByClusterAutoscaler"}}},
+		Status: corev1.NodeStatus{Conditions: ready}}
+	cs := fake.NewSimpleClientset(keep, gone)
+	a := peerAgent(t, cs, config.Config{}, &bytes.Buffer{})
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	a.clock = func() time.Time { return now }
+
+	a.collect(context.Background())
+	if err := cs.CoreV1().Nodes().Delete(context.Background(), "n2", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	a.collect(context.Background())
+
+	p, _ := a.store.Get()
+	if p.Status != pulse.StatusGreen {
+		t.Errorf("status %v, want green", p.Status)
+	}
+	var found bool
+	for _, e := range a.store.History(time.Time{}).Events {
+		if e.Node != nil && e.Node.Kind == "removed" && e.Node.Name == "n2" && e.Node.Reason == pulse.NodeLeftAutoscaler {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no removed entry for n2 in %+v", a.store.History(time.Time{}).Events)
+	}
+}

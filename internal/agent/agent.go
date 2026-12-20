@@ -50,6 +50,9 @@ type Agent struct {
 	// logRollouts; only touched by collect.
 	rollouts       *pulse.RolloutClock
 	rolloutsFailed bool
+	// Node tracker for the agent's lifetime (vanished nodes across rounds);
+	// only touched by collect.
+	nodes *pulse.NodeTracker
 
 	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
 	cs kubernetes.Interface // nil until the first successful connect
@@ -575,13 +578,22 @@ func (a *Agent) logRollouts(err error) {
 	a.logger.Info(a.tr.T("agent.rollouts_available"))
 }
 
+// nodeGrace returns the periods in which new and cordoned nodes do not turn
+// the traffic light red. Fixed for now; a func so that the cluster settings
+// can replace it.
+func (a *Agent) nodeGrace() pulse.NodeGrace { return pulse.DefaultNodeGrace }
+
 // collect performs one collection round and stores the result.
 func (a *Agent) collect(ctx context.Context) {
 	if a.rollouts == nil {
 		a.rollouts = pulse.NewRolloutClock()
 	}
+	if a.nodes == nil {
+		a.nodes = pulse.NewNodeTracker()
+	}
 	cctx, cancel := a.apiContext(ctx)
-	opts := pulse.Options{HideImages: a.cfg.HideImages, Now: a.now, Rollouts: a.rollouts}
+	opts := pulse.Options{HideImages: a.cfg.HideImages, Now: a.now, Rollouts: a.rollouts,
+		Nodes: a.nodes, NodeGrace: a.nodeGrace}
 	if a.cfg.NodeMetrics {
 		opts.NodeUsage = pulse.MetricsAPIUsage(a.clientset())
 	}

@@ -98,6 +98,9 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 		out.TruncatedBefore = timestamppb.New(h.TruncatedBefore)
 	}
 	for _, e := range events {
+		if e.Node != nil {
+			continue // no wire field yet, apps would show a green-to-green entry
+		}
 		out.Events = append(out.Events, &kubepulsev1.PulseEvent{
 			Id:            e.ID,
 			Time:          timestamppb.New(e.Time),
