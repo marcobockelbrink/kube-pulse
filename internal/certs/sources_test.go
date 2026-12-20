@@ -442,7 +442,7 @@ func TestTLSDialReturnsExpiredCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
 	srv.StartTLS()
 	defer srv.Close()
 	got, err := TLSDial(2*time.Second)(context.Background(), srv.Listener.Addr().String(), "expired.invalid")
