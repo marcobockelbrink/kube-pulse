@@ -51,6 +51,14 @@ import (
 // chartRBAC renders the agent's ClusterRole and Role from the chart.
 func chartRBAC(t *testing.T) (*rbacv1.ClusterRole, *rbacv1.Role) {
 	t.Helper()
+	cr, role, _ := chartRBACWithCerts(t)
+	return cr, role
+}
+
+// chartRBACWithCerts also returns the two small Roles of role-certs.yaml
+// (default and kube-system) by namespace.
+func chartRBACWithCerts(t *testing.T) (*rbacv1.ClusterRole, *rbacv1.Role, map[string]*rbacv1.Role) {
+	t.Helper()
 	bin, err := exec.LookPath("helm")
 	if err != nil {
 		t.Skip("helm not in PATH")
@@ -68,7 +76,7 @@ networkPolicy: {apiServerCIDRs: ["10.0.0.1/32"]}
 	cmd := exec.CommandContext(t.Context(), bin, // nosemgrep
 		"template", "t", filepath.Join("..", "..", "deploy", "helm", "kube-pulse"),
 		"--namespace", "kube-pulse", "-f", values,
-		"--show-only", "templates/clusterrole.yaml", "--show-only", "templates/role-invite.yaml")
+		"--show-only", "templates/clusterrole.yaml", "--show-only", "templates/role-invite.yaml", "--show-only", "templates/role-certs.yaml")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -76,6 +84,7 @@ networkPolicy: {apiServerCIDRs: ["10.0.0.1/32"]}
 	}
 	var cr *rbacv1.ClusterRole
 	var role *rbacv1.Role
+	certRoles := map[string]*rbacv1.Role{}
 	dec := scheme.Codecs.UniversalDeserializer()
 	for _, doc := range strings.Split(out.String(), "\n---") {
 		if strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(doc), "---")) == "" {
@@ -89,13 +98,17 @@ networkPolicy: {apiServerCIDRs: ["10.0.0.1/32"]}
 		case *rbacv1.ClusterRole:
 			cr = o
 		case *rbacv1.Role:
-			role = o
+			if strings.HasSuffix(o.Name, "-certs") {
+				certRoles[o.Namespace] = o
+			} else {
+				role = o
+			}
 		}
 	}
-	if cr == nil || role == nil {
-		t.Fatalf("chart rendered no ClusterRole or Role:\n%s", out.String())
+	if cr == nil || role == nil || certRoles["default"] == nil || certRoles["kube-system"] == nil {
+		t.Fatalf("chart rendered no ClusterRole, Role or certificate Roles:\n%s", out.String())
 	}
-	return cr, role
+	return cr, role, certRoles
 }
 
 // impersonating writes a copy of the pinned kubeconfig that acts as user.
