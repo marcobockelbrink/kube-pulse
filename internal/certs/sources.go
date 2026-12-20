@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -62,7 +63,17 @@ type result struct {
 
 func newResult() *result { return &result{present: map[Source]bool{}} }
 
+var errNotReady = errors.New("Endpunkt nicht bereit")
+
+var errNoCerts = errors.New("kein lesbares Zertifikat")
+
+// add nimmt eine Lesung auf. Eine Lesung ohne ein einziges Zertifikat (leer,
+// nicht lesbar) ist ein Fehler: Sie darf den bisherigen Stand nicht ersetzen.
 func (res *result) add(s Source, certs []*x509.Certificate) {
+	if len(certs) == 0 {
+		res.addErr(s, errNoCerts)
+		return
+	}
 	res.present[s] = true
 	res.readings = append(res.readings, Reading{Source: s, Certs: certs})
 }
@@ -114,8 +125,8 @@ func (r *Reader) kindOK(kind string) {
 func (r *Reader) Read(ctx context.Context, nodes []corev1.Node, onlyNodes map[string]bool) (readings []Reading, present map[Source]bool, kubeletsUnreachable int) {
 	res := newResult()
 
-	if certs := ParsePEM(r.CAData); len(certs) > 0 {
-		res.add(Source{KindClusterCA, "cluster-ca"}, certs)
+	if len(r.CAData) > 0 {
+		res.add(Source{KindClusterCA, "cluster-ca"}, ParsePEM(r.CAData))
 	}
 	r.readAPIServers(ctx, res)
 	r.readAuthConfigMap(ctx, res)
@@ -133,6 +144,7 @@ func (r *Reader) readAPIServers(ctx context.Context, res *result) {
 	}
 	r.kindOK(KindAPIServer)
 	seen := map[string]bool{}
+	var waiting []string
 	for _, sl := range list.Items {
 		port := r.APIPort
 		for _, p := range sl.Ports {
@@ -141,11 +153,16 @@ func (r *Reader) readAPIServers(ctx context.Context, res *result) {
 			}
 		}
 		for _, ep := range sl.Endpoints {
-			if ep.Conditions.Ready != nil && !*ep.Conditions.Ready {
-				continue
-			}
+			notReady := ep.Conditions.Ready != nil && !*ep.Conditions.Ready
 			for _, ip := range ep.Addresses {
 				addr := net.JoinHostPort(ip, port)
+				if notReady {
+					// Nicht bereit heißt nicht entfernt: Der Fundort bleibt
+					// present (Fehler-Lesung, keine Verbindung), falls ihn
+					// kein bereiter Endpunkt zeigt.
+					waiting = append(waiting, addr)
+					continue
+				}
 				if seen[addr] {
 					continue
 				}
@@ -158,6 +175,12 @@ func (r *Reader) readAPIServers(ctx context.Context, res *result) {
 				}
 				res.add(src, leaf(chain))
 			}
+		}
+	}
+	for _, addr := range waiting {
+		if !seen[addr] {
+			seen[addr] = true
+			res.addErr(Source{KindAPIServer, addr}, errNotReady)
 		}
 	}
 }
@@ -248,6 +271,7 @@ func (r *Reader) readAPIServices(ctx context.Context, res *result) {
 		}
 		bundle, err := base64.StdEncoding.DecodeString(enc)
 		if err != nil {
+			res.addErr(Source{KindAPIServiceCA, u.GetName()}, errors.New("caBundle nicht base64"))
 			continue
 		}
 		r.addBundle(res, KindAPIServiceCA, u.GetName(), bundle)
@@ -294,6 +318,10 @@ func (r *Reader) readKubelets(ctx context.Context, res *result, nodes []corev1.N
 			chain, err := r.dial(ctx, net.JoinHostPort(ip, strconv.Itoa(int(port))), "")
 			if err != nil {
 				out[i] = Reading{Source: src, Err: err}
+				return
+			}
+			if len(chain) == 0 {
+				out[i] = Reading{Source: src, Err: errNoCerts}
 				return
 			}
 			out[i] = Reading{Source: src, Certs: leaf(chain)}

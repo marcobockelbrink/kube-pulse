@@ -161,11 +161,77 @@ func TestTwoAPIServersTwoEntries(t *testing.T) {
 	}}
 	r := &Reader{CS: fake.NewSimpleClientset(s), APIPort: "443", Dial: d.dial, Kubelets: KubeletOff}
 	readings, pres, _ := r.Read(context.Background(), nil, nil)
-	if !pres[Source{KindAPIServer, "10.0.0.1:6443"}] || !pres[Source{KindAPIServer, "10.0.0.2:6443"}] || len(pres) != 2 {
+	if !pres[Source{KindAPIServer, "10.0.0.1:6443"}] || !pres[Source{KindAPIServer, "10.0.0.2:6443"}] || len(pres) != 3 {
 		t.Fatalf("present = %v", pres)
 	}
-	if len(readings) != 2 || len(d.calls) != 2 {
+	if len(readings) != 3 || len(d.calls) != 2 {
 		t.Fatalf("readings=%d calls=%v", len(readings), d.calls)
+	}
+}
+
+// Ein Endpunkt, der kurz nicht bereit ist, bleibt present (Fehler-Lesung ohne
+// Verbindung), damit er nicht als entfernt zurückgezogen wird.
+func TestNotReadyAPIServerStaysPresent(t *testing.T) {
+	s := slice("kubernetes", 6443, "10.0.0.1")
+	s.Endpoints = append(s.Endpoints, discoveryv1.Endpoint{Addresses: []string{"10.0.0.3"},
+		Conditions: discoveryv1.EndpointConditions{Ready: ptr(false)}})
+	d := &fakeDial{cert: func(string) ([]*x509.Certificate, error) {
+		return []*x509.Certificate{mkCert(t, "a", t0.Add(time.Hour))}, nil
+	}}
+	r := &Reader{CS: fake.NewSimpleClientset(s), APIPort: "443", Dial: d.dial, Kubelets: KubeletOff}
+	readings, pres, _ := r.Read(context.Background(), nil, nil)
+	nr := Source{KindAPIServer, "10.0.0.3:6443"}
+	if !pres[nr] || find(readings, nr) == nil || find(readings, nr).Err == nil {
+		t.Fatalf("not-ready: want present with Err, got %v %v", pres, readings)
+	}
+	for _, c := range d.calls {
+		if c == "10.0.0.3:6443" {
+			t.Errorf("not-ready endpoint must not be dialled")
+		}
+	}
+}
+
+// B5: Eine Lesung ohne ein einziges Zertifikat ist ein Fehler, kein Erfolg
+// (sonst würde der alte Stand ersetzt und als erneuert/entfernt gemeldet).
+func TestZeroCertReadingsAreErrors(t *testing.T) {
+	junk := []byte("-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydA==\n-----END CERTIFICATE-----\n")
+	cs := fake.NewSimpleClientset(
+		slice("kubernetes", 6443, "10.0.0.1", "10.0.0.2"),
+		cmap(map[string]string{"client-ca-file": string(junk), "requestheader-client-ca-file": ""}),
+		&admissionv1.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: "cfg"},
+			Webhooks: []admissionv1.ValidatingWebhook{
+				{Name: "junk", ClientConfig: admissionv1.WebhookClientConfig{CABundle: junk}},
+				{Name: "none"},
+			}},
+	)
+	d := &fakeDial{cert: func(addr string) ([]*x509.Certificate, error) {
+		if addr == "10.0.0.1:6443" {
+			return nil, nil // leere Peer-Liste
+		}
+		return []*x509.Certificate{nil}[:0], nil
+	}}
+	badB64 := apiService("v1.bad", nil)
+	_ = unstructured.SetNestedField(badB64.Object, "%%%not-base64%%%", "spec", "caBundle")
+	r := &Reader{CS: cs, Dynamic: dynClient(badB64, apiService("v1.junk", junk), apiService("v1.local", nil)),
+		CAData: junk, APIPort: "443", Dial: d.dial, Kubelets: KubeletOn}
+	readings, pres, _ := r.Read(context.Background(), nodeList(node("n1", "10.0.1.1", 10250)), nil)
+	for _, src := range []Source{
+		{KindClusterCA, "cluster-ca"},
+		{KindAPIServer, "10.0.0.1:6443"}, {KindAPIServer, "10.0.0.2:6443"},
+		{KindClientCA, "client-ca"}, {KindFrontProxyCA, "front-proxy-ca"},
+		{KindWebhookCA, "cfg/junk"},
+		{KindAPIServiceCA, "v1.bad"}, {KindAPIServiceCA, "v1.junk"},
+		{KindKubelet, "n1"},
+	} {
+		got := find(readings, src)
+		if !pres[src] || got == nil || got.Err == nil {
+			t.Errorf("%v: want present with Err, got present=%v reading=%v", src, pres[src], got)
+		}
+	}
+	for _, src := range []Source{{KindWebhookCA, "cfg/none"}, {KindAPIServiceCA, "v1.local"}} {
+		if pres[src] {
+			t.Errorf("%v has no bundle and must not be present", src)
+		}
 	}
 }
 
