@@ -26,7 +26,7 @@ private func sealCert(_ json: String, key: Data, clusterID: String = cid, kind: 
   @Test func detailsAreCleanedAndNeedAKind() throws {
     #expect(throws: (any Error).self) { try CertDetails(json: Data(#"{"n":"x","na":"2027-01-04"}"#.utf8)) }
     #expect(throws: (any Error).self) { try CertDetails(json: Data("[]".utf8)) }
-    let d = try CertDetails(json: Data(#"{"k":"kube\u0007let","n":"no‮de\n3","cn":3,"na":"gestern"}"#.utf8))
+    let d = try CertDetails(json: Data(#"{"k":"kube\u0007let","n":"no\u202ede\n3","cn":3,"na":"gestern"}"#.utf8))
     #expect(d.kind == "kube let")
     #expect(d.name == "no de 3")
     #expect(d.notAfter == nil, "kein Datum")
@@ -96,7 +96,7 @@ private func sealCert(_ json: String, key: Data, clusterID: String = cid, kind: 
   @Test func entryShowsKindMainLocationAndMore() throws {
     let list = try #require(CertList(pulse([
       cert("cluster-ca", "kube-root-ca.crt", in: 9 * 365 * day, more: [("webhook-ca", "wh1"), ("apiservice-ca", "svc")]),
-      cert("mystery‮kind", "x\u{7}y", in: day),
+      cert("mystery\u{202E}kind", "x\u{7}y", in: day),
     ])))
     let ca = list.certificates[0]
     #expect(ca.kind == "cluster-ca" && ca.name == "kube-root-ca.crt")

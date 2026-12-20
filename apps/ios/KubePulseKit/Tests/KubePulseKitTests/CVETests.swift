@@ -40,7 +40,7 @@ private let cid = "66bd7e29306bc0837bebbf2b330fbb46"
   @Test func detailsAreCleanedAndNeedAnID() throws {
     #expect(throws: (any Error).self) { try CVEDetails(json: Data(#"{"c":"kubelet","s":"high"}"#.utf8)) }
     #expect(throws: (any Error).self) { try CVEDetails(json: Data("[]".utf8)) }
-    let d = try CVEDetails(json: Data(#"{"id":"CVE-1‮\n2","c":"kube\u0007let","s":"severe","v":"","f":7}"#.utf8))
+    let d = try CVEDetails(json: Data(#"{"id":"CVE-1\u202e\n2","c":"kube\u0007let","s":"severe","v":"","f":7}"#.utf8))
     #expect(d.id == "CVE-1 2")
     #expect(d.component == "kube let")
     #expect(d.level == nil, "unbekannte Stufe")
