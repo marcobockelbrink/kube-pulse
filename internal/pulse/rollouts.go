@@ -107,8 +107,14 @@ func (c *RolloutClock) observe(waiting []waitingObject, now time.Time) map[strin
 	since := make(map[string]time.Time, len(waiting))
 	for _, w := range waiting {
 		e, ok := c.entries[w.key]
-		if !ok || e.revision != w.revision || w.progress[0] > e.best[0] || w.progress[1] > e.best[1] {
+		switch {
+		case !ok || e.revision != w.revision:
 			e = clockEntry{revision: w.revision, since: now, best: w.progress}
+		case w.progress[0] > e.best[0] || w.progress[1] > e.best[1]:
+			// Each counter keeps its own best, so counters taking turns
+			// going up and down are no progress.
+			e.since = now
+			e.best = progress{max(e.best[0], w.progress[0]), max(e.best[1], w.progress[1])}
 		}
 		next[w.key] = e
 		since[w.key] = e.since
@@ -420,8 +426,10 @@ func waitingStatefulSet(s *appsv1.StatefulSet) (candidate, waitingObject, bool) 
 	st := s.Status
 	behind := st.UpdateRevision != st.CurrentRevision
 	if partition > 0 {
-		// A staged rollout keeps two revisions on purpose.
-		behind = st.UpdatedReplicas < replicas-partition
+		// A staged rollout keeps two revisions on purpose. The controller
+		// counts the partition from spec.ordinals.start (position, not
+		// ordinal), so the start ordinal does not matter here.
+		behind = st.UpdatedReplicas < replicas-min(partition, replicas)
 	}
 	if !behind && st.ReadyReplicas >= replicas {
 		return candidate{}, waitingObject{}, false

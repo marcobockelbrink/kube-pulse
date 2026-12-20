@@ -808,3 +808,56 @@ func TestForeignNamespacePodIgnoredForDaemonSet(t *testing.T) {
 		t.Errorf("foreign pod marked: %q", p.CrashingPods[0].Rollout)
 	}
 }
+
+// The controller counts the partition from spec.ordinals.start: with start 1,
+// partition 2 and pods 1, 2, 3 only pod 3 is updated. One updated pod is a
+// finished staged rollout, none is stuck.
+func TestStatefulSetPartitionWithStartOrdinal(t *testing.T) {
+	staged := statefulSet("staged", 3, "s-1", "s-2", 3, 1)
+	behind := statefulSet("behind", 3, "b-1", "b-2", 3, 0)
+	for _, s := range []*appsv1.StatefulSet{staged, behind} {
+		s.Spec.Ordinals = &appsv1.StatefulSetOrdinals{Start: 1}
+		s.Spec.UpdateStrategy.RollingUpdate = &appsv1.RollingUpdateStatefulSetStrategy{Partition: i32(2)}
+	}
+	cs := rolloutCluster(staged, behind)
+	clock := NewRolloutClock()
+
+	roundAt(t, cs, clock, 0)
+	p := roundAt(t, cs, clock, 30*time.Minute)
+	if len(p.StuckRollouts) != 1 || p.StuckRollouts[0].Name != "behind" {
+		t.Errorf("stuck: %+v", p.StuckRollouts)
+	}
+}
+
+// Updated and ready take turns going up and down without ever passing
+// their own best: that is no progress, the clock keeps running.
+func TestRolloutClockAlternatingCountersNoProgress(t *testing.T) {
+	sts := statefulSet("db", 3, "db-1", "db-2", 2, 1) // ready 2, updated 1
+	cs := rolloutCluster(sts)
+	clock := NewRolloutClock()
+	set := func(updated, ready int32) {
+		t.Helper()
+		s, err := cs.AppsV1().StatefulSets("ns").Get(context.Background(), "db", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Status.UpdatedReplicas, s.Status.ReadyReplicas = updated, ready
+		if _, err := cs.AppsV1().StatefulSets("ns").Update(context.Background(), s, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roundAt(t, cs, clock, 0) // best (1, 2)
+	set(2, 1)
+	p := roundAt(t, cs, clock, 5*time.Minute) // updated passes its best: progress, best (2, 2)
+	for i, at := range []time.Duration{10 * time.Minute, 15 * time.Minute, 20 * time.Minute} {
+		if i%2 == 0 {
+			set(1, 2)
+		} else {
+			set(2, 1)
+		}
+		p = roundAt(t, cs, clock, at)
+	}
+	if len(p.StuckRollouts) != 1 || !p.StuckRollouts[0].Since.Equal(testNow.Add(5*time.Minute)) {
+		t.Errorf("+20m: %+v", p.StuckRollouts)
+	}
+}
