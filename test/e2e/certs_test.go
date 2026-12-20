@@ -234,6 +234,15 @@ func TestCertReadEndToEnd(t *testing.T) {
 			t.Errorf("%s: no reading worked from inside the docker-lab network: %s", kind, strings.Join(o.errs, "; "))
 			continue
 		}
+		if inNetwork {
+			// From inside the network every reading must work, not just one.
+			if len(o.errs) != 0 {
+				t.Errorf("%s: %d readings failed from inside the docker-lab network: %s", kind, len(o.errs), strings.Join(o.errs, "; "))
+			}
+			if kind == certs.KindKubelet && o.ok != len(nodes.Items) {
+				t.Errorf("kubelet: %d plausible readings for %d nodes", o.ok, len(nodes.Items))
+			}
+		}
 		if o.ok == 0 {
 			// the Docker network is not routable from here: say so, do not fake it
 			t.Logf("SKIPPED %s: no reading reachable from this host: %s", kind, strings.Join(o.errs, "; "))
