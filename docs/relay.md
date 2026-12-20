@@ -117,7 +117,7 @@ Clusternamen und kann die Details nicht lesen.
   `{"version": <ganze Zahl von 1 bis 2^53>, "blob": "<kanonisches Base64, 1–512 Zeichen>"}`, unterschrieben mit dem
   `report_key` des Clusters wie die Statusmeldung (Methode, Pfad, Zeit und Body gehen in die
   Unterschrift ein; beim `GET` ist der Body leer). Der Blob ist für den Relay undurchsichtig
-  (AES-GCM des Agents, der Relay entschlüsselt nie): geprüft werden nur Base64 und Länge. Der
+  (AES-GCM des Agents mit einem aus `report_key` abgeleiteten Schlüssel, HKDF-SHA256, Info `kube-pulse settings v1`, nicht mit `detail_key`, den Geräte kennen; der Relay entschlüsselt nie): geprüft werden nur Base64 und Länge. Der
   Relay speichert je Cluster genau einen Stand und nimmt nur eine **höhere** `version` an;
   eine gleiche oder niedrigere ergibt `409 conflict` mit der gespeicherten `version` im
   Problem-Dokument. `GET` liefert `200 {"version","blob"}` mit `ETag: "<version>"`; passt
@@ -565,8 +565,7 @@ cannot read the details.
 - **Cluster settings (agent):** `PUT /v1/clusters/{cluster_id}/settings` with
   `{"version": <integer from 1 to 2^53>, "blob": "<canonical base64, 1-512 characters>"}`, signed with the cluster's
   `report_key` like the status report (method, path, time and body are part of the signature;
-  the body of `GET` is empty). The blob is opaque to the relay (AES-GCM sealed by the agent,
-  the relay never decrypts it): only base64 and length are checked. The relay keeps exactly
+  the body of `GET` is empty). The blob is opaque to the relay (AES-GCM sealed by the agent with a key derived from `report_key`, HKDF-SHA256, info `kube-pulse settings v1`, not with the `detail_key` that devices hold; the relay never decrypts it): only base64 and length are checked. The relay keeps exactly
   one state per cluster and accepts only a **higher** `version`; an equal or lower one yields
   `409 conflict` with the stored `version` in the problem document. `GET` returns
   `200 {"version","blob"}` with `ETag: "<version>"`; a matching `If-None-Match` gets `304`.

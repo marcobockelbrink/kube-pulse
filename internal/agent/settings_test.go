@@ -28,7 +28,10 @@ import (
 
 const testSettingsCluster = "cluster-1"
 
-var testDetailKey = [32]byte{7}
+var testReportKey = [32]byte{7}
+
+// testSettingsKey is the key the settings blob is sealed with.
+var testSettingsKey = pushproto.SettingsKey(testReportKey)
 
 // fakeSettingsRelay follows the relay contract of the settings route (signed
 // PUT/GET, version rule with 409, ETag/304, 404).
@@ -43,6 +46,7 @@ type fakeSettingsRelay struct {
 	failGets int  // answer this many GETs with failCode
 	failCode int  // status for failGets (default 503)
 	puts     int
+	getDelay time.Duration // set before use: slow GET of the settings
 }
 
 func newFakeSettingsRelay(t *testing.T) *fakeSettingsRelay {
@@ -54,6 +58,9 @@ func newFakeSettingsRelay(t *testing.T) *fakeSettingsRelay {
 
 func (f *fakeSettingsRelay) handle(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/settings") && f.getDelay > 0 {
+		time.Sleep(f.getDelay)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !strings.HasSuffix(r.URL.Path, "/settings") { // status reports and the CVE list
@@ -136,7 +143,7 @@ func (f *fakeSettingsRelay) setStored(v int64, blob string) {
 // newReplica is one agent replica's settings against the fake relay.
 func (f *fakeSettingsRelay) newReplica(log *slog.Logger) *Settings {
 	rc := push.NewSettingsClient(push.SettingsConfig{RelayURL: f.srv.URL, ClusterID: testSettingsCluster, Report: f.key, Client: f.srv.Client()})
-	return NewSettings(SettingsConfig{Remote: rc, DetailKey: testDetailKey, ClusterID: testSettingsCluster, Log: log})
+	return NewSettings(SettingsConfig{Remote: rc, ReportKey: testReportKey, ClusterID: testSettingsCluster, Log: log})
 }
 
 func grace(j, m int) pulse.NodeGrace {
@@ -168,7 +175,7 @@ func TestSettingsSetAppliesAndStoresSealed(t *testing.T) {
 	if rv != 1 {
 		t.Fatalf("relay version = %d", rv)
 	}
-	plain, err := pushproto.OpenNotice(testDetailKey, testSettingsCluster, "settings", blob)
+	plain, err := pushproto.OpenNotice(testSettingsKey, testSettingsCluster, "settings", blob)
 	if err != nil {
 		t.Fatalf("blob does not open with detail key and AAD cluster/settings: %v", err)
 	}
@@ -289,7 +296,7 @@ func TestSettingsBadBlobIgnoredLoggedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outOfRange, err := pushproto.SealNotice(testDetailKey, testSettingsCluster, "settings", []byte(`{"v":3,"j":1,"m":9999}`))
+	outOfRange, err := pushproto.SealNotice(testSettingsKey, testSettingsCluster, "settings", []byte(`{"v":3,"j":1,"m":9999}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +324,7 @@ func TestSettingsLowerRelayVersionIgnored(t *testing.T) {
 	if _, _, _, err := s.Set(context.Background(), grace(5, 60), 0); err != nil {
 		t.Fatal(err)
 	}
-	old, _ := pushproto.SealNotice(testDetailKey, testSettingsCluster, "settings", []byte(`{"v":1,"j":3,"m":30}`))
+	old, _ := pushproto.SealNotice(testSettingsKey, testSettingsCluster, "settings", []byte(`{"v":1,"j":3,"m":30}`))
 	f.setStored(0, "")
 	f.mu.Lock()
 	f.ver, f.blob = 1, old // same version, other content: not higher
@@ -343,7 +350,7 @@ func TestAgentTakesSettingsFromRelayAtStart(t *testing.T) {
 	id := pushproto.ClusterID(keys.Report, keys.Subscribe)
 	f := newFakeSettingsRelay(t)
 	f.key = keys.Report
-	blob, err := pushproto.SealNotice(keys.Detail, id, "settings", []byte(`{"v":3,"j":4,"m":45}`))
+	blob, err := pushproto.SealNotice(pushproto.SettingsKey(keys.Report), id, "settings", []byte(`{"v":3,"j":4,"m":45}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,4 +564,101 @@ func TestSettingsSetRateLimited(t *testing.T) {
 	if _, _, _, err := s.Set(context.Background(), grace(30, 60), v); err != nil {
 		t.Fatalf("after the minute: %v", err)
 	}
+}
+
+// Verhalten: Ein Blob, der mit dem detail_key versiegelt ist (den auch die
+// Geräte kennen), wird nicht angenommen; nur der aus report_key abgeleitete
+// Schlüssel gilt.
+func TestSettingsBlobSealedWithDetailKeyRejected(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	detailKey := [32]byte{42} // what devices hold
+	forged, err := pushproto.SealNotice(detailKey, testSettingsCluster, "settings", []byte(`{"v":3,"j":4,"m":45}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.newReplica(nil)
+	f.setStored(3, forged)
+	s.Sync(context.Background())
+	if s.Grace() != pulse.DefaultNodeGrace {
+		t.Fatalf("Grace = %v, a blob under a device-known key must be ignored", s.Grace())
+	}
+	if pushproto.SettingsKey(testReportKey) == testReportKey {
+		t.Fatal("settings key must differ from the report key")
+	}
+}
+
+func settingsAgentFixture(t *testing.T, f *fakeSettingsRelay) *Agent {
+	t.Helper()
+	keyFile := filepath.Join(t.TempDir(), "push_key")
+	if err := os.WriteFile(keyFile, []byte(strings.Repeat("0f", 32)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pk, err := pushproto.ParsePushKey(strings.Repeat("0f", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := pushproto.Derive(pk)
+	id := pushproto.ClusterID(keys.Report, keys.Subscribe)
+	f.key = keys.Report
+	blob, err := pushproto.SealNotice(pushproto.SettingsKey(keys.Report), id, "settings", []byte(`{"v":3,"j":4,"m":45}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setStored(3, blob)
+	a, _ := newTestAgent(t, fake.NewSimpleClientset(), config.Config{PulseInterval: time.Hour, GRPCAddr: freeAddr(t),
+		PushKeyFile: keyFile, RelayURL: f.srv.URL})
+	a.relayClient = f.srv.Client()
+	return a
+}
+
+// Verhalten: Die erste Runde wartet (höchstens kurz) auf die Einstellungen vom
+// Relay; sie läuft nicht mit den Standardfristen, wenn der Relay gleich antwortet.
+func TestAgentFirstRoundWaitsForSettings(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	f.getDelay = 300 * time.Millisecond
+	a := settingsAgentFixture(t, f)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := a.store.Get(); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no first pulse")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if a.nodeGrace() != grace(4, 45) {
+		t.Fatalf("first round ran with %v, want the relay's 4/45", a.nodeGrace())
+	}
+	cancel()
+	<-done
+}
+
+// Verhalten: Antwortet der Relay nicht, startet die erste Runde nach der
+// Schranke trotzdem (mit den Standardfristen).
+func TestAgentFirstRoundNotBlockedBySlowRelay(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	f.getDelay = 3 * time.Second
+	a := settingsAgentFixture(t, f)
+	a.settingsWait = 100 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, ok := a.store.Get(); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first round blocked by a slow relay")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
 }

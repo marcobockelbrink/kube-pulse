@@ -63,6 +63,7 @@ type Agent struct {
 
 	inviteWarnGrace, inviteWarnEvery time.Duration // unreadable-invitations warning; 0 = defaults
 
+	settingsWait    time.Duration // bound of the wait for the first settings sync before the first round; 0 = default
 	revocationsWait time.Duration // bound of the startup wait for the first revocation list; 0 = default
 
 	reporter    *push.Reporter           // nil while push is off
@@ -319,6 +320,13 @@ func (a *Agent) Run(ctx context.Context) error {
 
 	// Every replica collects on its own: the agent only reads, so there is
 	// nothing that must happen exactly once (no leader election, ADR-001).
+	if a.cfg.RelayURL != "" && a.cfg.PushKeyFile != "" {
+		wait := a.settingsWait
+		if wait <= 0 {
+			wait = defaultSettingsWait
+		}
+		a.settings.Load().WaitFirstSync(ctx, wait)
+	}
 	a.watchNodes(ctx)
 	a.pulseLoop(ctx)
 
@@ -380,6 +388,10 @@ func (a *Agent) revocations(ctx context.Context) (invite.Revocations, error) {
 // defaultRevocationsWait bounds the startup wait for the first revocation
 // list, so a slow or failing API does not keep the agent from serving.
 const defaultRevocationsWait = 5 * time.Second
+
+// defaultSettingsWait bounds the wait for the first settings sync, so the
+// first pulse round already runs with the stored grace periods.
+const defaultSettingsWait = 3 * time.Second
 
 // awaitRevocations waits until the revocation store's first list has an
 // answer (loaded, or the CRD is absent), at most revocationsWait, so calls
@@ -494,7 +506,7 @@ func (a *Agent) setupPush() (*server.PushInfo, *push.Reporter, error) {
 	}
 	settings := NewSettings(SettingsConfig{
 		Remote:    push.NewSettingsClient(push.SettingsConfig{RelayURL: a.cfg.RelayURL, ClusterID: id, Report: keys.Report, Client: a.relayClient}),
-		DetailKey: keys.Detail, ClusterID: id, Log: a.logger,
+		ReportKey: keys.Report, ClusterID: id, Log: a.logger,
 	})
 	a.settings.Store(settings)
 	rep := push.NewReporter(push.ReporterConfig{

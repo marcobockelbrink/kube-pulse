@@ -61,7 +61,7 @@ merkt sich je Node den zuletzt gesehenen Zustand. Beim Löschen zählt dieser le
 - **Grenzen:** Der Speicher liegt im Agenten-Prozess. Was während eines Agent-Neustarts
   verschwindet, wird nicht gemeldet. Läuft der Agent auf dem verlorenen Host, meldet die zweite
   Replika (Chart-Standard `replicaCount: 2`, ohne Leader Election); bei nur einer Replika kann
-  dieser Fall verloren gehen. Die App sagt das in der Hilfe zum Abschnitt.
+  dieser Fall verloren gehen. Die App sagt das in der Hilfe zum Abschnitt. Nach einem Neustart kann ein Relay-Betreiber einen älteren, echten Stand ausliefern (er kann ihn nicht fälschen, aber zurückspielen).
 - **Einstellungen, zwei Replikas:** Fragen beide Replikas den Relay in derselben Sekunde ab,
   tragen die GET-Anfragen dieselbe Unterschrift (kein Rumpf, gleicher Pfad); der Relay nimmt jede
   Unterschrift nur einmal, eine Replika bekommt „replayed“ und holt den Stand beim nächsten
@@ -118,7 +118,7 @@ Marco: einstellbar in der App, „A passt, nur das einrichtende Gerät darf änd
   (Anlaufzeit 2–60 min, Wartungsfrist 5–240 min) und wendet sie sofort an.
 - **Ablage:** Der Agent darf nicht in den Cluster schreiben. Er legt die Werte deshalb
   verschlüsselt beim Relay ab: `PUT /v1/clusters/{c}/settings`, signiert mit dem Report-Schlüssel
-  des Agenten (wie der Statusbericht), Inhalt AES-GCM mit `detail_key`, Zusatzdaten
+  des Agenten (wie der Statusbericht), Inhalt AES-GCM mit einem aus `report_key` abgeleiteten Schlüssel (HKDF-SHA256, Info `kube-pulse settings v1`; nicht `detail_key`, den auch Geräte kennen), Zusatzdaten
   `clusterID + "/settings"`, mit fortlaufender Version (höchstens 2^53). Die Version steht
   auch im versiegelten Inhalt (`{"v","j","m"}`); passt sie nicht zur Version beim Relay, wird der
   Blob verworfen. So kann der Relay keinen älteren Stand unter neuer Nummer wieder einspielen.

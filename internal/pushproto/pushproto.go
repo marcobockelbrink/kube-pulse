@@ -84,6 +84,23 @@ func Derive(pushKey [32]byte) Keys {
 	return k
 }
 
+// settingsInfo ist der HKDF-Kontext des Einstellungs-Schlüssels.
+const settingsInfo = "kube-pulse settings v1"
+
+// SettingsKey ist der Schlüssel für den versiegelten Einstellungs-Blob:
+// HKDF-SHA256(report_key, info "kube-pulse settings v1"). Geräte kennen
+// detail_key, aber nicht report_key; nur Agenten dürfen den Blob also
+// versiegeln.
+func SettingsKey(report [32]byte) [32]byte {
+	b, err := hkdf.Key(sha256.New, report[:], nil, settingsInfo, 32)
+	if err != nil {
+		panic(err) // Länge 32 ist weit unter dem HKDF-Limit
+	}
+	var k [32]byte
+	copy(k[:], b)
+	return k
+}
+
 // ClusterID ist das Hex der ersten 16 Byte von SHA-256(report ‖ subscribe).
 func ClusterID(report, subscribe [32]byte) string {
 	h := sha256.New()

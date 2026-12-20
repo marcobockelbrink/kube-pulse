@@ -36,8 +36,11 @@ type SettingsRemote interface {
 
 // SettingsConfig configures Settings. Remote == nil: memory only.
 type SettingsConfig struct {
-	Remote    SettingsRemote
-	DetailKey [32]byte
+	Remote SettingsRemote
+	// ReportKey is the agents' report key; the blob is sealed with a key
+	// derived from it (pushproto.SettingsKey), never with detail_key, which
+	// devices hold too.
+	ReportKey [32]byte
 	ClusterID string
 	Log       *slog.Logger
 	Now       func() time.Time // default time.Now (for the Set limit)
@@ -64,6 +67,9 @@ type Settings struct {
 	relayWarn map[string]bool // relay error kinds logged since the last success
 
 	trigger chan struct{}
+
+	firstSync     chan struct{} // closed when Run's first Sync is done
+	firstSyncOnce sync.Once
 }
 
 // NewSettings creates Settings with the default periods.
@@ -74,7 +80,7 @@ func NewSettings(cfg SettingsConfig) *Settings {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Settings{cfg: cfg, relayWarn: map[string]bool{}, g: pulse.DefaultNodeGrace, trigger: make(chan struct{}, 1)}
+	return &Settings{cfg: cfg, relayWarn: map[string]bool{}, g: pulse.DefaultNodeGrace, trigger: make(chan struct{}, 1), firstSync: make(chan struct{})}
 }
 
 // Grace is the current pair of periods (for the pulse round).
@@ -105,11 +111,11 @@ func (s *Settings) seal(g pulse.NodeGrace, version int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return pushproto.SealNotice(s.cfg.DetailKey, s.cfg.ClusterID, settingsKind, plain)
+	return pushproto.SealNotice(pushproto.SettingsKey(s.cfg.ReportKey), s.cfg.ClusterID, settingsKind, plain)
 }
 
 func (s *Settings) open(blob string, version int64) (pulse.NodeGrace, bool) {
-	plain, err := pushproto.OpenNotice(s.cfg.DetailKey, s.cfg.ClusterID, settingsKind, blob)
+	plain, err := pushproto.OpenNotice(pushproto.SettingsKey(s.cfg.ReportKey), s.cfg.ClusterID, settingsKind, blob)
 	if err != nil {
 		return pulse.NodeGrace{}, false
 	}
@@ -318,9 +324,22 @@ func (s *Settings) Trigger() {
 	}
 }
 
+// WaitFirstSync waits until Run's first Sync is done (whatever its result),
+// at most wait or until ctx ends.
+func (s *Settings) WaitFirstSync(ctx context.Context, wait time.Duration) {
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-s.firstSync:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
 // Run syncs at the start and after every Trigger until ctx is done.
 func (s *Settings) Run(ctx context.Context) {
 	s.Sync(ctx)
+	s.firstSyncOnce.Do(func() { close(s.firstSync) })
 	for {
 		select {
 		case <-ctx.Done():
