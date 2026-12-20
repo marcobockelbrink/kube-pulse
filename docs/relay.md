@@ -119,14 +119,14 @@ Clusternamen und kann die Details nicht lesen.
 - **Anmeldung:** `platform` = `ios`, `token` Hex (64–200 Zeichen), `environment` nur
   `production` (TestFlight und App Store; sonst `400 unsupported_environment`), Schalter
   `red`, `yellow`, `green`, `details`, optional `notice_min` (je Hinweisart die niedrigste
-  Stufe, z. B. `{"cve":"high"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
+  Stufe, z. B. `{"cve":"high"}` oder `{"cert":"d7"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
   der Push sofort raus, ohne auf die nächste Meldung zu warten – sofern der Relay seit seinem
   Start schon eine Meldung dieses Clusters bekommen hat (der Replika-Stand liegt nur im
   Speicher). Sonst kommt der Push mit dem nächsten Herzschlag des Agents (spätestens 15 min).
 - **„Wieder grün“** geht nur an Geräte, denen vorher Rot oder Gelb tatsächlich gepusht wurde;
   ein still vermerkter Stand (Schalter aus) zählt nicht.
 - **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve` eine Liste
+  `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve` oder `cert` eine Liste
   mit `tag` (32 Hex), `level`, `d` (Base64, ≤ 256 Zeichen), `withdrawn`; höchstens 64 je Art,
   Tags je Art eindeutig, bei `bye` nicht erlaubt; fehlt eine Art, bleibt sie unverändert, eine
   leere Liste heißt „keine offen“). Arten, die der Relay nicht kennt (neuerer Agent), werden
@@ -158,6 +158,17 @@ Clusternamen und kann die Details nicht lesen.
   Statusmitteilungen; Schlafzeit, Massenschutz und Selbstprüfung gelten für Hinweise nicht.
   In den ersten 20 Minuten nach einem Start des Relays kommen Hinweise nur hinzu und werden
   nie als behoben gemeldet, weil sich noch nicht alle Replikas gemeldet haben.
+- **Hinweise (Art `cert`, ablaufende Kern-Zertifikate):** Gleiche Regeln wie bei `cve`, mit
+  anderen Stufen: `d30` (30 Tage oder weniger), `d7`, `d1`, `expired` (Reihenfolge niedrig zu
+  hoch). `tag` wird wie bei `cve` aus dem Fingerabdruck des Zertifikats gebildet (32 Hex; der Relay sieht den Fingerabdruck nicht), `d` ist der Kurztext
+  (Art, Name, Subject-CN, Ablaufdatum). Der Unterschied ist `pushEveryRise`: Bei `cve` wird ein
+  Aufstieg oberhalb der Geräteschwelle still vermerkt, bei `cert` meldet **jeder** Aufstieg
+  (`d30` → `d7` → `d1` → `expired`) neu, solange er die Schwelle des Geräts erreicht oder
+  übersteigt; so kommt jede Stufe einmal. Ein Gerät mit `notice_min` `{"cert":"d7"}` bekommt
+  `d30` nicht, aber `d7`, `d1` und `expired`. Wird ein Zertifikat erneuert, verschwindet sein Tag
+  und es kommt `notice_resolved` („erneuert“); ein entfernter Fundort (`withdrawn`, z. B. Node
+  gelöscht) wird still entfernt. Die Ampel bleibt unberührt. Bis zu 3 neue Funde gehen einzeln
+  raus, mehr als Sammelmitteilung; Sperre und Startfenster wie bei `cve`.
 - **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
   Sonntag, `time` `HH:MM`; Beginn eingeschlossen, Ende nicht; über Mitternacht und über das
   Wochenende erlaubt). Sie gehört zum Cluster und gilt für alle Geräte; jedes Gerät mit dem
@@ -521,14 +532,14 @@ cannot read the details.
 - **Subscription:** `platform` = `ios`, `token` hex (64–200 characters), `environment` only
   `production` (TestFlight and App Store; otherwise `400 unsupported_environment`), switches
   `red`, `yellow`, `green`, `details`, optional `notice_min` (per notice kind the lowest level,
-  e.g. `{"cve":"high"}`; absent means no notices). Subscribing to a cluster that is already red sends the
+  e.g. `{"cve":"high"}` or `{"cert":"d7"}`; absent means no notices). Subscribing to a cluster that is already red sends the
   push right away instead of waiting for the next report – provided the relay has received a
   report from that cluster since it started (replica state is kept in memory only). Otherwise
   the push comes with the agent's next heartbeat (at most 15 min).
 - **"Green again"** only goes to devices that were actually pushed red or yellow before; a
   silently recorded state (switch off) does not count.
 - **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve` a list
+  `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve` or `cert` a list
   of `tag` (32 hex), `level`, `d` (base64, ≤ 256 characters), `withdrawn`; at most 64 per kind,
   tags unique per kind, not allowed with `bye`; an absent kind stays unchanged, an empty list
   means none open). Kinds the relay does not know (newer agent) are dropped unchecked and the
@@ -559,6 +570,17 @@ cannot read the details.
   schedule, mass-silence protection and self-check do not apply to notices. During the first
   20 minutes after a relay start notices are only added, never reported as resolved, because
   not all replicas have reported yet.
+- **Notices (kind `cert`, expiring core certificates):** same rules as `cve`, with different
+  levels: `d30` (30 days or less), `d7`, `d1`, `expired` (low to high). `tag` is derived from the certificate
+  fingerprint as for `cve` (32 hex; the relay never sees the fingerprint), `d` is the short text (kind, name, subject CN, expiry date).
+  The difference is `pushEveryRise`: for `cve` a rise above a device's threshold is recorded
+  silently, for `cert` **every** rise (`d30` → `d7` → `d1` → `expired`) is notified again as long
+  as it reaches or exceeds the device's threshold, so every level arrives once. A device with
+  `notice_min` `{"cert":"d7"}` does not get `d30` but gets `d7`, `d1` and `expired`. When a
+  certificate is renewed its tag disappears and `notice_resolved` follows ("renewed"); a removed
+  location (`withdrawn`, e.g. node deleted) is dropped silently. The light is untouched. Up to 3
+  new findings are sent one by one, more as one summary; throttling and start window as for
+  `cve`.
 - **Sleep schedule:** time zone (IANA name) and 1 to 14 weekly windows (`day` 1 = Monday to
   7 = Sunday, `time` `HH:MM`; start inclusive, end exclusive; may cross midnight and the
   weekend). It belongs to the cluster and applies to all devices; any device holding the

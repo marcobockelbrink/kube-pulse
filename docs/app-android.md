@@ -76,12 +76,19 @@ English version below: [English](#english).
   Hinweis („Die CVE-Liste wird noch geladen“, „CVE-Prüfung braucht eingerichtete
   Mitteilungen“, „Agent kennt die CVE-Prüfung noch nicht“). In der Übersicht ein
   Schild mit Anzahl. Ändern die Ampel nie.
+- **Zertifikate** (im Detail): die Ablaufdaten der Kern-Zertifikate, kürzeste Restlaufzeit zuerst,
+  wie unter iOS ([docs/app-ios.md](app-ios.md#was-die-app-zeigt)): Art, Name, Subject,
+  „läuft ab in 5 Tagen“ (Gelb ab 30, Rot ab 7 Tagen und bei abgelaufenen), „geprüft …“ und
+  „zuletzt gelesen …“, dazu die Kubelet-Hinweise („Kubelet-Zertifikate nicht erreichbar –
+  networkPolicy.nodeCIDRs setzen“, „N Kubelets nicht erreichbar“, „Kubelet-Prüfung im Chart
+  ausgeschaltet“, siehe [deploy.md](deploy.md#ablaufende-kern-zertifikate)). In der Übersicht ein
+  Symbol mit Anzahl ab einem Zertifikat in 30 Tagen oder früher. Ändern die Ampel nie.
 - **Einstellungen** (Zahnrad): App-Sperre; Cluster mit Unterseite (Name,
   Anmeldedienst, Agent-Version, Benachrichtigungs-Schalter, Entfernen);
   Voreinstellung für neue Cluster; Demo; Über (nur lesend, Datenschutz,
   Impressum, Quellcode).
 - **Benachrichtigungen** je Cluster: Rot, Gelb, Wieder grün, Nicht erreichbar,
-  Sicherheitslücken (aus / ab mittel / ab hoch / ab kritisch), Details mitsenden
+  Sicherheitslücken (aus / ab mittel / ab hoch / ab kritisch), Zertifikate (aus / alle Stufen / nur 7 Tage und kürzer), Details mitsenden
   (siehe [Push](#push)).
 - **Demo** ohne Cluster: auf dem Begrüßungsbildschirm „Demo ansehen“. Drei
   erfundene Cluster, deren Zustand sich etwa alle 75 s ändert; das Band
@@ -279,6 +286,12 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   der Relay noch keine Hinweise, ist die Auswahl gesperrt („Dein Relay kennt
   Sicherheitslücken noch nicht“). Entfernen eines Clusters nimmt auch seine
   Hinweis-Benachrichtigungen weg.
+- **Zertifikate:** Auswahl je Cluster „Aus“, „Alle Stufen (ab 30 Tagen)“ (ab Werk), „Nur 7 Tage
+  und kürzer“; geht als `notice_min` (`{"cert":"d30"}` bzw. `{"cert":"d7"}`) an den Relay.
+  Mitteilung bei jeder erreichten Stufe (30 Tage, 7 Tage, 1 Tag, abgelaufen) und wenn das
+  Zertifikat erneuert ist; mit „Details mitsenden“ mit Art, Name und Ablaufdatum. Kennt der Relay
+  keine Zertifikats-Hinweise, ist die Auswahl gesperrt („Dein Relay kennt Zertifikats-Hinweise
+  noch nicht“).
 - Voreinstellung für neue Cluster: Rot an, Rest aus (änderbar); sie belegt den
   Schalter beim Hinzufügen vor. Alle Schalter aus oder Cluster entfernen →
   Abmeldung beim Relay; Entfernen nimmt auch die Benachrichtigung des Clusters
@@ -359,9 +372,14 @@ provider, agent version, notification switches, remove), defaults for new cluste
 demo and about links. Vulnerabilities in the detail as on iOS (CVE number, level,
 component, affected versions, fix, `https`-only "Details" link, at most 50 plus "+N
 more", "As of …" in yellow when older than 24 h, otherwise a hint such as "The CVE
-list is still loading"), a shield with the count in the overview; they never change
+list is still loading"), a shield with the count in the overview; the cluster's core
+certificates in the detail as on iOS (kind, name, subject, "expires in 5 days", yellow from 30 and
+red from 7 days, kubelet hints such as "Kubelet certificates not reachable – set
+networkPolicy.nodeCIDRs"), an icon with a count in the overview; per cluster a certificate
+threshold (off / all levels from 30 days / 7 days and shorter, sent as `notice_min`
+`{"cert":"d30"}` or `{"cert":"d7"}`); neither changes
 the light. Notifications per cluster: red, yellow, green again, unreachable,
-vulnerabilities (off / medium and up / high and up / critical only), include
+vulnerabilities (off / medium and up / high and up / critical only), certificates, include
 details. Demo without a cluster: "Try the demo" on the welcome screen, three sample
 clusters that change about every 75 s, a "Demo · made-up data" banner with "Exit";
 the demo connects to nothing. German and English, light and dark. Not yet on

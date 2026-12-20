@@ -28,15 +28,39 @@ Ablauf, Signaturprüfung und alle Werte: [docs/deploy.md](../../../docs/deploy.m
 Die ClusterRole des Agenten erlaubt nur Lesen: `get`/`list`/`watch` auf `pods` und `nodes`,
 `list`/`watch` auf `deployments`, `replicasets`, `statefulsets` und `daemonsets` (Gruppe `apps`,
 für hängende Rollouts), mit `metrics.enabled` `list` auf `nodes` in `metrics.k8s.io`, dazu `create`
-auf `subjectaccessreviews` (Rechteprüfung der Geräte). Wer den Agenten aktualisiert, aber das
+auf `subjectaccessreviews` (Rechteprüfung der Geräte). Für die Zertifikate (kein Secret): `list` auf
+`validatingwebhookconfigurations`, `mutatingwebhookconfigurations` und `apiservices` (nur CA-Bündel),
+dazu zwei kleine Roles aus `templates/role-certs.yaml`: `list` auf `endpointslices` in `default` und
+`get` auf die ConfigMap `extension-apiserver-authentication` in `kube-system`. Wer den Agenten aktualisiert, aber das
 Chart nicht, bekommt den Puls wie bisher, nur ohne Rollouts; der Agent meldet das einmal im Log.
 Der Test `test/e2e/rollout_test.go` lässt einen Agenten mit genau diesen Rechten gegen einen
 echten Cluster laufen.
 
 *English:* The agent's ClusterRole is read-only: `get`/`list`/`watch` on pods and nodes,
 `list`/`watch` on deployments, replicasets, statefulsets and daemonsets (`apps`, for stuck
-rollouts), `list` on node metrics with `metrics.enabled`, and `create` on `subjectaccessreviews`.
+rollouts), `list` on node metrics with `metrics.enabled`, and `create` on `subjectaccessreviews`;
+for certificate expiry (no Secrets) `list` on `validatingwebhookconfigurations`,
+`mutatingwebhookconfigurations` and `apiservices`, plus two small Roles (`templates/role-certs.yaml`):
+`list` on `endpointslices` in `default` and `get` on the ConfigMap `extension-apiserver-authentication`
+in `kube-system`.
 A new agent with an older chart keeps working without rollouts and logs this once.
+
+## Ablaufende Kern-Zertifikate
+
+`certificates.kubelet` (Standard `true`) liest auch die Serving-Zertifikate der Kubelets (nur TLS-Verbindung,
+nichts wird gesendet). Mit `networkPolicy.enabled` braucht das `networkPolicy.nodeCIDRs` (Adressen der
+Nodes; `kubectl get nodes -o wide`, Spalte INTERNAL-IP) und `networkPolicy.kubeletPort` (Standard `10250`).
+**Bestandsinstallationen:** ist `nodeCIDRs` leer, rendert das Chart ohne Fehler ohne Egress-Regel, und die
+App zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“, bis es gesetzt ist.
+Mit `certificates.kubelet: false` wird nie ein Kubelet angewählt. Einzelheiten und Rechte:
+[docs/deploy.md](../../../docs/deploy.md#ablaufende-kern-zertifikate).
+
+*English:* `certificates.kubelet` (default `true`) also reads the kubelets' serving certificates (TLS
+connection only, nothing is sent). With `networkPolicy.enabled` it needs `networkPolicy.nodeCIDRs` (node
+addresses; `kubectl get nodes -o wide`, column INTERNAL-IP) and `networkPolicy.kubeletPort` (default
+`10250`). **Existing installs:** with `nodeCIDRs` empty the chart renders without error and without an
+egress rule, and the app shows "Kubelet certificates not reachable – set networkPolicy.nodeCIDRs" until
+it is set. `certificates.kubelet: false` never dials a kubelet.
 
 ## Einladungen (`invite.enabled`)
 
