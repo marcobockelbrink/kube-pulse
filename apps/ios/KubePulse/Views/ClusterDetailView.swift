@@ -565,7 +565,7 @@ struct ClusterDetailView: View {
         }
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
       }
-      if let line = CertText.kubelet(certs) {
+      ForEach(CertText.kubeletLines(certs), id: \.self) { line in
         Label { Text(verbatim: line) } icon: { Image(systemName: "info.circle") }
           .font(.footnote)
           .foregroundStyle(Theme.secondary)

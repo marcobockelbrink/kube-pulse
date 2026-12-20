@@ -587,7 +587,7 @@ private fun Certificates(res: Resources, certs: CertCheck, now: Instant) {
                 if (certs.hidden > 0) MoreRow(res.getString(R.string.cert_more, certs.hidden))
             }
         }
-        certKubelet(res, certs)?.let { line ->
+        certKubeletLines(res, certs).forEach { line ->
             Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Filled.Info, contentDescription = null, tint = Kp.colors.secondary, modifier = Modifier.size(14.dp).padding(top = 2.dp))
                 Text(line, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)

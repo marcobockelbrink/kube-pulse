@@ -516,6 +516,16 @@ fun certKubelet(res: Resources, c: CertCheck): String? = when (val k = c.kubelet
     null -> null
 }
 
+/**
+ * Alle Zeilen zum Stand der Kubelet-Prüfung. Bei teils nicht erreichten Kubelets
+ * kommt zur Zahl auch der Hinweis „nur Serving-Zertifikat sichtbar“ hinzu, denn auch
+ * die erreichten Kubelets zeigen nur dieses. Leer, wenn der Agent nichts sagt.
+ */
+fun certKubeletLines(res: Resources, c: CertCheck): List<String> {
+    val line = certKubelet(res, c) ?: return emptyList()
+    return if (c.kubelet is KubeletCerts.Partial) listOf(line, res.getString(R.string.cert_kubelet_ok)) else listOf(line)
+}
+
 /** Ansage des Symbols: „2 Zertifikate laufen in 30 Tagen oder früher ab“. */
 fun certBadge(res: Resources, count: Int): String = res.getQuantityString(R.plurals.cert_badge, count, count)
 

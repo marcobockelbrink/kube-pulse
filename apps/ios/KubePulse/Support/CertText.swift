@@ -27,6 +27,17 @@ enum CertText {
     }
   }
 
+  /// Alle Zeilen zum Stand der Kubelet-Prüfung. Bei teils nicht erreichten Kubelets kommt
+  /// zur Zahl auch „nur Serving-Zertifikat sichtbar“ hinzu, denn auch die erreichten
+  /// Kubelets zeigen nur dieses. Leer, wenn der Agent nichts sagt.
+  static func kubeletLines(_ list: CertList, language: String? = nil) -> [String] {
+    guard let line = kubelet(list, language: language) else { return [] }
+    if case .partial? = list.kubelet {
+      return [line, L10n.string("cert.kubelet.ok", language: language)]
+    }
+    return [line]
+  }
+
   /// Schlüssel der Auswahl „aus / alle Stufen / nur 7 Tage“.
   static func thresholdKey(_ t: CertThreshold) -> String {
     t == .off ? "push.cert.off" : "push.cert.\(t.rawValue)"

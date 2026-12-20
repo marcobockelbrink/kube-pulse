@@ -230,6 +230,18 @@ final class CertAppTests: XCTestCase {
     XCTAssertNil(CertText.kubelet(list(kubelet: .unspecified), language: "de"))
   }
 
+  /// Teilweise gelesen: Die Zeile „nur Serving-Zertifikat sichtbar“ gehört auch dazu, nicht nur bei OK.
+  func testKubeletLinesPartialAlsoShowsServingNote() {
+    XCTAssertEqual(CertText.kubeletLines(list(kubelet: .partial, unreachable: 2), language: "de"),
+                   ["2 Kubelets nicht erreichbar", "Kubelet: nur Serving-Zertifikat sichtbar"])
+    XCTAssertEqual(CertText.kubeletLines(list(kubelet: .partial, unreachable: 1), language: "en"),
+                   ["1 kubelet not reachable", "Kubelet: only the serving certificate is visible"])
+    XCTAssertEqual(CertText.kubeletLines(list(kubelet: .ok), language: "en"), ["Kubelet: only the serving certificate is visible"])
+    XCTAssertEqual(CertText.kubeletLines(list(kubelet: .noAccess), language: "en"), ["Kubelet certificates not reachable – set networkPolicy.nodeCIDRs"])
+    XCTAssertEqual(CertText.kubeletLines(list(kubelet: .off), language: "en"), ["Kubelet check switched off in the chart"])
+    XCTAssertEqual(CertText.kubeletLines(list(kubelet: .unspecified), language: "en"), [])
+  }
+
   func testOtherTexts() {
     XCTAssertEqual(L10n.string("cert.title", language: "de"), "Zertifikate")
     XCTAssertEqual(L10n.string("cert.title", language: "en"), "Certificates")

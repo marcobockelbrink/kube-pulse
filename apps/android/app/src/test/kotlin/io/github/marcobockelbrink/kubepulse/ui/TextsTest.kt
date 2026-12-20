@@ -682,6 +682,27 @@ class TextsTest {
         assertEquals("Kubelet-Prüfung im Chart ausgeschaltet", certKubelet(res, certs(KubeletCerts.Off)))
     }
 
+    @Config(qualifiers = "de")
+    @Test
+    fun certKubeletLinesPartialAlsoShowsServingNoteGerman() {
+        assertEquals(
+            listOf("2 Kubelets nicht erreichbar", "Kubelet: nur Serving-Zertifikat sichtbar"),
+            certKubeletLines(res, certs(KubeletCerts.Partial(2))),
+        )
+        assertEquals(listOf("Kubelet: nur Serving-Zertifikat sichtbar"), certKubeletLines(res, certs(KubeletCerts.Ok)))
+        assertEquals(emptyList<String>(), certKubeletLines(res, certs(null)))
+    }
+
+    @Test
+    fun certKubeletLinesPartialAlsoShowsServingNoteEnglish() {
+        assertEquals(
+            listOf("1 kubelet not reachable", "Kubelet: only the serving certificate is visible"),
+            certKubeletLines(res, certs(KubeletCerts.Partial(1))),
+        )
+        assertEquals(listOf("Kubelet check switched off in the chart"), certKubeletLines(res, certs(KubeletCerts.Off)))
+        assertEquals(listOf("Kubelet certificates not reachable – set networkPolicy.nodeCIDRs"), certKubeletLines(res, certs(KubeletCerts.NoAccess)))
+    }
+
     @Test
     fun certLabelsEnglish() {
         assertEquals("Certificates", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_title))
