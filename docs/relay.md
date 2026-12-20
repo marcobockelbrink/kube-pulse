@@ -24,6 +24,8 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit des Clusters setzen (JSON, unterschrieben mit `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit entfernen (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
 | `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung und Abmeldung lesen (unterschrieben mit `subscribe_key`) |
+| `PUT /v1/clusters/{cluster_id}/settings` | Verschlüsselte Cluster-Einstellungen des Agents ablegen (JSON, unterschrieben mit `report_key`) |
+| `GET /v1/clusters/{cluster_id}/settings` | Sie abholen (unterschrieben mit `report_key`, leerer Body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Öffentliche CVE-Liste zum Kubernetes-Kern für die Agents (JSON, mit `ETag`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
@@ -111,6 +113,20 @@ Clusternamen und kann die Details nicht lesen.
   begrenzt (`429` mit `Retry-After`; gezählt erst nach geprüfter Unterschrift). Das Lesen des
   Stands hat ein eigenes Kontingent; auch dort gilt jede Unterschrift einmal (`409 replayed`, ohne das Kontingent zu belasten), eine App fragt also höchstens einmal je Sekunde und Gerät. Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
   Anfrage, zu große Header), sind schlichte `400`/`431` ohne Problem-Dokument.
+- **Cluster-Einstellungen (Agent):** `PUT /v1/clusters/{cluster_id}/settings` mit
+  `{"version": <ganze Zahl ≥ 1>, "blob": "<Base64, 1–512 Zeichen>"}`, unterschrieben mit dem
+  `report_key` des Clusters wie die Statusmeldung (Methode, Pfad, Zeit und Body gehen in die
+  Unterschrift ein; beim `GET` ist der Body leer). Der Blob ist für den Relay undurchsichtig
+  (AES-GCM des Agents, der Relay entschlüsselt nie): geprüft werden nur Base64 und Länge. Der
+  Relay speichert je Cluster genau einen Stand und nimmt nur eine **höhere** `version` an;
+  eine gleiche oder niedrigere ergibt `409 conflict` mit der gespeicherten `version` im
+  Problem-Dokument. `GET` liefert `200 {"version","blob"}` mit `ETag: "<version>"`; passt
+  `If-None-Match`, antwortet er `304`. Ist nichts gespeichert oder der Cluster unbekannt:
+  `404 not_found` (ein älterer Relay ohne diese Routen antwortet ebenso). Geräte
+  (`subscribe_key`) können hier weder schreiben noch lesen (`401 bad_signature`). Body über
+  1 KB: `413 too_large`. Das Ablegen hat ein eigenes Kontingent (60 je Cluster und Stunde, `429`),
+  das Abholen zählt bei den Abfragen des Stands (1200). Mit dem Cluster verschwinden auch die
+  Einstellungen (`ON DELETE CASCADE`).
 - **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
   der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
   Relay legt den Cluster nur an, wenn SHA-256(`report_key` ‖ `subscribe_key`) die
@@ -236,6 +252,8 @@ Clusternamen und kann die Details nicht lesen.
 | `401 bad_signature` | Unterschrift fehlt, falsch, älter/neuer als 300 s, oder `keys` passen nicht zur `cluster_id` |
 | `404 unknown_cluster` | Cluster unbekannt (Anmeldung; Statusmeldung ohne `keys`) |
 | `409 too_many_devices` | schon 50 Geräte für diesen Cluster |
+| `404 not_found` | Einstellungen: Cluster unbekannt oder nichts gespeichert |
+| `409 conflict` | Einstellungen: `version` nicht höher als die gespeicherte (diese steht im Body) |
 | `409 replayed` | genau diese unterschriebene Anfrage hat schon gewirkt |
 | `413 too_large` | Body über 4 KB |
 | `429 rate_limited` | Grenze erreicht (siehe unten) |
@@ -247,6 +265,7 @@ Clusternamen und kann die Details nicht lesen.
 |---|---|
 | Statusmeldungen und Abmeldungen je Cluster | 60 je rollierende Stunde (Überschuss gezählt, Sammel-Log höchstens einmal je Minute) |
 | An- und Abmeldungen, Schlafzeit setzen/entfernen je Cluster | zusammen 120 je rollierende Stunde |
+| Einstellungen ablegen je Cluster | 60 je rollierende Stunde |
 | Stand lesen je Cluster | 1200 je rollierende Stunde |
 | Neue Cluster je IP-Adresse (IPv6: je /56) | 10 je Tag |
 | Cluster insgesamt | 100 000 |
@@ -452,6 +471,8 @@ app@bockelbrink.net" and keeps the input.
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Set the cluster's sleep schedule (JSON, signed with `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Remove the sleep schedule (signed with `subscribe_key`; `200` even if already gone) |
 | `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report and sign-off (signed with `subscribe_key`) |
+| `PUT /v1/clusters/{cluster_id}/settings` | Store the agent's encrypted cluster settings (JSON, signed with `report_key`) |
+| `GET /v1/clusters/{cluster_id}/settings` | Fetch them (signed with `report_key`, empty body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Public CVE list for the Kubernetes core, fetched by agents (JSON, with `ETag`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
@@ -539,6 +560,19 @@ cannot read the details.
   the quota), so an app asks at most once per second and device. Errors produced by the Go
   HTTP server itself before relay code runs (malformed request, oversized headers) are plain
   `400`/`431` without a problem document.
+- **Cluster settings (agent):** `PUT /v1/clusters/{cluster_id}/settings` with
+  `{"version": <integer ≥ 1>, "blob": "<base64, 1-512 characters>"}`, signed with the cluster's
+  `report_key` like the status report (method, path, time and body are part of the signature;
+  the body of `GET` is empty). The blob is opaque to the relay (AES-GCM sealed by the agent,
+  the relay never decrypts it): only base64 and length are checked. The relay keeps exactly
+  one state per cluster and accepts only a **higher** `version`; an equal or lower one yields
+  `409 conflict` with the stored `version` in the problem document. `GET` returns
+  `200 {"version","blob"}` with `ETag: "<version>"`; a matching `If-None-Match` gets `304`.
+  Nothing stored or unknown cluster: `404 not_found` (an older relay without these routes
+  answers the same). Devices (`subscribe_key`) can neither write nor read here
+  (`401 bad_signature`). Body over 1 KB: `413 too_large`. Storing has its own quota (60 per
+  cluster and hour, `429`); fetching counts with the state reads (1200). The settings go away
+  with the cluster (`ON DELETE CASCADE`).
 - **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the
   agent then sends the report once more with `keys` (`report_key`, `subscribe_key`). The relay
   only creates the cluster if SHA-256(`report_key` ‖ `subscribe_key`) yields the `cluster_id`
@@ -661,6 +695,8 @@ cannot read the details.
 | `401 bad_signature` | signature missing, wrong, older/newer than 300 s, or `keys` do not match the `cluster_id` |
 | `404 unknown_cluster` | cluster unknown (subscription; status report without `keys`) |
 | `409 too_many_devices` | already 50 devices for this cluster |
+| `404 not_found` | settings: cluster unknown or nothing stored |
+| `409 conflict` | settings: `version` not higher than the stored one (which is in the body) |
 | `409 replayed` | this exact signed request has already taken effect |
 | `413 too_large` | body over 4 KB |
 | `429 rate_limited` | limit reached (see below) |
@@ -672,6 +708,7 @@ cannot read the details.
 |---|---|
 | Status reports and sign-offs per cluster | 60 per rolling hour (excess counted, summary log at most once a minute) |
 | Subscribe, unsubscribe, set/remove sleep schedule per cluster | 120 per rolling hour in total |
+| Store settings per cluster | 60 per rolling hour |
 | State reads per cluster | 1200 per rolling hour |
 | New clusters per IP address (IPv6: per /56) | 10 per day |
 | Clusters in total | 100,000 |

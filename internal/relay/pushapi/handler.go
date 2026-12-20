@@ -6,6 +6,8 @@
 //	PUT    /v1/clusters/{cluster}/sleep/{device}  (Schlüssel subscribe_key)
 //	DELETE /v1/clusters/{cluster}/sleep/{device}  (Schlüssel subscribe_key)
 //	GET    /v1/clusters/{cluster}/state/{device}  (Schlüssel subscribe_key)
+//	PUT    /v1/clusters/{cluster}/settings        (Schlüssel report_key)
+//	GET    /v1/clusters/{cluster}/settings        (Schlüssel report_key)
 //
 // Jede Anfrage ist mit pushproto unterschrieben (Methode, Pfad, Zeitstempel,
 // Body). Grenzen werden erst nach gültiger Unterschrift gezählt, damit Fremde
@@ -27,6 +29,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +54,13 @@ const (
 	// Abfragen des Stands je Cluster; eigenes Kontingent, damit Lesen das
 	// Anmelden nicht aussperrt (50 Geräte, je alle paar Minuten).
 	stateReadsPerHour = 1200
+	// Einstellungen ablegen je Cluster und Stunde (eigenes Kontingent, damit
+	// sie die Statusberichte nicht verdrängen); Lesen zählt bei den Abfragen.
+	settingsPutsPerHour = 60
+	// Der Einstellungs-Blob (Base64) ist höchstens so lang; der Body hat Luft
+	// für Version und Feldnamen.
+	maxSettingsBlob = 512
+	maxSettingsBody = 1 << 10
 	// Größe der Tabelle gesehener Lese-Unterschriften. Ist sie voll, fällt
 	// der älteste Eintrag heraus (dessen Anfrage ließe sich dann wiederholen).
 	readReplayEntries = 50000
@@ -73,6 +83,9 @@ const (
 	routeSleep  = "PUT /v1/clusters/{cluster}/sleep/{device}"
 	routeWake   = "DELETE /v1/clusters/{cluster}/sleep/{device}"
 	routeState  = "GET /v1/clusters/{cluster}/state/{device}"
+
+	routeSettingsPut = "PUT /v1/clusters/{cluster}/settings"
+	routeSettingsGet = "GET /v1/clusters/{cluster}/settings"
 )
 
 // Notifier ist der Teil von notify.Notifier, den die Endpunkte brauchen.
@@ -114,6 +127,7 @@ type Handler struct {
 	subsRate   *hourly // An- und Abmeldungen, Schlafzeit je Cluster
 	reads      *hourly // Abfragen des Stands je Cluster
 	reports    *hourly
+	settings   *hourly // Ablage der Einstellungen je Cluster
 	drops      dropCounter
 	rejects    rejectLog
 
@@ -132,6 +146,8 @@ var (
 	errEnvironment = apiError{status: http.StatusBadRequest, code: "unsupported_environment"}
 	errSignature   = apiError{status: http.StatusUnauthorized, code: "bad_signature"}
 	errUnknown     = apiError{status: http.StatusNotFound, code: "unknown_cluster"}
+	errNotFound    = apiError{status: http.StatusNotFound, code: "not_found"}
+	errConflict    = apiError{status: http.StatusConflict, code: "conflict"}
 	errDevices     = apiError{status: http.StatusConflict, code: "too_many_devices"}
 	errTooLarge    = apiError{status: http.StatusRequestEntityTooLarge, code: "too_large"}
 	errRate        = apiError{status: http.StatusTooManyRequests, code: "rate_limited"}
@@ -146,6 +162,7 @@ func (h *Handler) init() {
 		h.reports = newHourly(reportsPerHour, reportWindow, h.MaxClusters)
 		h.subsRate = newHourly(subscriptionsPerHour, reportWindow, h.MaxClusters)
 		h.reads = newHourly(stateReadsPerHour, reportWindow, h.MaxClusters)
+		h.settings = newHourly(settingsPutsPerHour, reportWindow, h.MaxClusters)
 		h.replay = newReplayGuard(h.MaxReplayEntries, h.MaxReplayPerCluster)
 		// Quote je Cluster = Lese-Kontingent: Die Stundengrenze greift zuerst.
 		h.readReplay = newReplayGuard(readReplayEntries, stateReadsPerHour)
@@ -154,7 +171,7 @@ func (h *Handler) init() {
 
 // Routes sind die Muster, die Register einhängt (für den Abgleich mit der
 // OpenAPI-Beschreibung).
-var Routes = []string{routePut, routeDelete, routeStatus, routeSleep, routeWake, routeState}
+var Routes = []string{routePut, routeDelete, routeStatus, routeSleep, routeWake, routeState, routeSettingsPut, routeSettingsGet}
 
 // Register hängt die Routen in mux ein.
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -165,6 +182,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(routeSleep, h.putSleep)
 	mux.HandleFunc(routeWake, h.deleteSleep)
 	mux.HandleFunc(routeState, h.state)
+	mux.HandleFunc(routeSettingsPut, h.putSettings)
+	mux.HandleFunc(routeSettingsGet, h.getSettings)
 }
 
 // ServeHTTP bedient die Routen über einen eigenen Mux (Tests, Einbettung
@@ -676,6 +695,149 @@ func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 	}
 	done = true
 	writeJSON(w, http.StatusOK, out)
+}
+
+// settingsRequest prüft Pfad, liest den Body (höchstens limit Bytes), findet
+// den Cluster (unbekannt: 404 not_found) und prüft die Unterschrift mit dem
+// report_key. Beim GET ist der Body leer und geht so leer in die Unterschrift
+// ein, wie bei status Methode, Pfad, Zeit und Body.
+func (h *Handler) settingsRequest(w http.ResponseWriter, r *http.Request, limit int64) (c store.Cluster, body []byte, aerr *apiError) {
+	cluster := r.PathValue("cluster")
+	if !isHex(cluster, 32) {
+		return store.Cluster{}, nil, &errField
+	}
+	body, aerr = readBody(w, r, limit)
+	if aerr != nil {
+		return store.Cluster{}, nil, aerr
+	}
+	c, err := h.Store.GetCluster(r.Context(), cluster)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Cluster{}, nil, &errNotFound
+	}
+	if err != nil {
+		h.Log.Error("push: get cluster failed", "err", err)
+		return store.Cluster{}, nil, &errInternal
+	}
+	if !h.verify(c.ReportKey, r, body) {
+		return store.Cluster{}, nil, &errSignature
+	}
+	return c, body, nil
+}
+
+// settingsPut ist der Body von PUT .../settings.
+type settingsPut struct {
+	Version int64  `json:"version"`
+	Blob    string `json:"blob"`
+}
+
+// validSettingsBlob: Base64 (mit Auffüllung), nicht leer, höchstens 512 Zeichen.
+// Den Inhalt (AES-GCM des Agents) sieht der Relay nie.
+func validSettingsBlob(b string) bool {
+	if b == "" || len(b) > maxSettingsBlob {
+		return false
+	}
+	_, err := base64.StdEncoding.DecodeString(b)
+	return err == nil
+}
+
+// putSettings legt die Einstellungen eines Clusters ab (nur mit höherer
+// Version als gespeichert). Nur der Agent (report_key) darf schreiben.
+func (h *Handler) putSettings(w http.ResponseWriter, r *http.Request) {
+	c, body, aerr := h.settingsRequest(w, r, maxSettingsBody)
+	if aerr != nil {
+		h.fail(w, *aerr, "settings-put", r.PathValue("cluster"))
+		return
+	}
+	key, aerr := h.claim(r, c.ID)
+	if aerr != nil {
+		h.fail(w, *aerr, "settings-put", c.ID)
+		return
+	}
+	done := false
+	defer func() { h.replay.finish(c.ID, key, done) }()
+	if ok, wait := h.settings.allow(c.ID, h.Now()); !ok {
+		e := errRate
+		e.retry = wait
+		h.fail(w, e, "settings-put", c.ID)
+		return
+	}
+	var in settingsPut
+	if !jsonContent(r) || !decodeStrict(body, &in) || in.Version < 1 || !validSettingsBlob(in.Blob) {
+		h.fail(w, errField, "settings-put", c.ID)
+		return
+	}
+	stored, err := h.Store.SaveSettings(r.Context(), c.ID, in.Version, in.Blob)
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrStale):
+		h.rejects.add(h.Log, errConflict.code)
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(errConflict.status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type": "about:blank", "title": http.StatusText(errConflict.status),
+			"status": errConflict.status, "error": errConflict.code, "version": stored,
+		})
+		return
+	default:
+		h.Log.Error("push: save settings failed", "cluster", short(c.ID), "err", err)
+		h.fail(w, errInternal, "settings-put", c.ID)
+		return
+	}
+	done = true
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// getSettings liefert Version und Blob der Einstellungen (ETag = Version).
+func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
+	c, _, aerr := h.settingsRequest(w, r, maxBody)
+	if aerr != nil {
+		h.fail(w, *aerr, "settings-get", r.PathValue("cluster"))
+		return
+	}
+	key, aerr := h.claimIn(h.readReplay, r, c.ID)
+	if aerr != nil {
+		h.fail(w, *aerr, "settings-get", c.ID)
+		return
+	}
+	done := false
+	defer func() { h.readReplay.finish(c.ID, key, done) }()
+	if ok, wait := h.reads.allow(c.ID, h.Now()); !ok {
+		e := errRate
+		e.retry = wait
+		h.fail(w, e, "settings-get", c.ID)
+		return
+	}
+	version, blob, err := h.Store.LoadSettings(r.Context(), c.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		done = true
+		h.fail(w, errNotFound, "settings-get", c.ID)
+		return
+	case err != nil:
+		h.Log.Error("push: load settings failed", "cluster", short(c.ID), "err", err)
+		h.fail(w, errInternal, "settings-get", c.ID)
+		return
+	}
+	done = true
+	etag := `"` + strconv.FormatInt(version, 10) + `"`
+	w.Header().Set("ETag", etag)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeJSON(w, http.StatusOK, settingsPut{Version: version, Blob: blob})
+}
+
+// etagMatches: steht etag (auch als schwaches W/"…") in der If-None-Match-Liste?
+func etagMatches(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		if strings.TrimPrefix(strings.TrimSpace(t), "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 // firstContact legt einen unbekannten Cluster an, wenn die mitgeschickten
