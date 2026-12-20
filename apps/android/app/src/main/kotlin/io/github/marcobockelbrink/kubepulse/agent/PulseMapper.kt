@@ -12,7 +12,9 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.ShownTime
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.VersionCount
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
 import io.github.marcobockelbrink.kubepulse.core.push.PushText
@@ -79,6 +81,7 @@ object PulseMapper {
                 exitCode = if (it.hasExitCode()) it.exitCode else null,
                 container = name(it.container),
                 image = image(it.image),
+                rollout = name(it.rollout),
             )
         },
         podsCrashing = count(p.podsCrashing),
@@ -93,6 +96,21 @@ object PulseMapper {
             )
         },
         podsStuck = count(p.podsStuck),
+        stuckRollouts = p.stuckRolloutsList.take(MAX_ENTRIES).map {
+            StuckRollout(
+                namespace = name(it.namespace),
+                name = name(it.name),
+                // Art wie vom Agenten (unbekannte unverändert), gekürzt wie ein Grund.
+                kind = reason(it.kind),
+                reason = RolloutReason.fromWire(it.reason),
+                ready = count(it.ready),
+                updated = count(it.updated),
+                desired = count(it.desired),
+                restarts = count(it.restarts),
+                since = if (it.hasSince()) instant(it.since) else null,
+            )
+        },
+        rolloutsStuck = count(p.rolloutsStuck),
         nodeNotices = notices,
         nodesNoticed = noticed,
         resources = if (p.hasResources()) resources(p.resources) else null,

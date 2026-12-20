@@ -125,8 +125,12 @@ type Details struct {
 	NodesNotReady int `json:"nodes_not_ready"`
 	PodsCrashing  int `json:"pods_crashing"`
 	// Hängende Pods; fehlt bei 0, damit ältere Meldungen unverändert bleiben.
-	PodsStuck int      `json:"pods_stuck,omitempty"`
-	Names     []string `json:"names"`
+	PodsStuck int `json:"pods_stuck,omitempty"`
+	// Hängende Rollouts (volle Zahl); fehlt bei 0 wie PodsStuck.
+	RolloutsStuck int `json:"rollouts_stuck,omitempty"`
+	// Namen: erst hängende Rollouts, dann Knoten, crashende und hängende Pods
+	// (Pods und Rollouts als ns/name, Knoten nur mit Namen).
+	Names []string `json:"names"`
 }
 
 // SealDetails verschlüsselt d mit AES-256-GCM (AAD = cluster_id) und liefert

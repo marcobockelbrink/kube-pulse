@@ -15,6 +15,8 @@ import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.Share
 import io.github.marcobockelbrink.kubepulse.core.ShownTime
@@ -66,6 +68,11 @@ class ClusterSummary(
     val hiddenCrashingPods: Int get() = pulse?.let { it.crashingCount - it.crashingPods.size } ?: 0
     val hiddenStuckPods: Int get() = pulse?.let { it.stuckCount - it.stuckPods.size } ?: 0
     val hiddenProblemPods: Int get() = saturatedSum(hiddenCrashingPods, hiddenStuckPods)
+    /** Hängende Rollouts, die der Agent nur gezählt hat („+N weitere“); nie negativ. */
+    val hiddenRollouts: Int get() = pulse?.let { it.rolloutCount - it.stuckRollouts.size } ?: 0
+
+    /** Den Abschnitt „Rollouts“ gibt es nur, wenn einer hängt (ältere Agenten senden keine). */
+    val showsRollouts: Boolean get() = (pulse?.rolloutCount ?: 0) > 0
     val hiddenNodeNotices: Int get() = maxOf(0, (pulse?.nodesNoticed ?: 0) - (pulse?.nodeNotices?.size ?: 0))
 
     /** Hängende Pods gemeldet (nur neuere Agenten): das Detail spricht dann von „Pods mit Problemen“. */
@@ -94,9 +101,10 @@ class ClusterSummary(
                         val n = maxOf(1, p.nodesTotal - p.nodesReady)
                         res.getQuantityString(R.plurals.reason_nodes_not_ready, n, n)
                     }
-                    // Gelb ohne Zahlen (unbekannter Grund eines neueren Agenten) bleibt bei „0 Pods crashen“ wie bisher.
-                    Light.YELLOW -> podProblems(res, p.crashingCount, p.stuckCount)
-                        ?: res.getQuantityString(R.plurals.reason_pods_crashing, 0, 0)
+                    // Auch gelb nur wegen hängender Pods oder Rollouts hat einen Grund. Ohne jeden bekannten
+                    // Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“ (wie iOS).
+                    Light.YELLOW -> podProblems(res, p.crashingCount, p.stuckCount, p.rolloutCount)
+                        ?: lightName(res, light)
                     Light.GREEN -> res.getString(R.string.reason_nodes_ready, p.nodesReady, p.nodesTotal)
                     Light.GREY -> res.getString(R.string.state_unknown)
                 }
@@ -118,12 +126,14 @@ class ClusterSummary(
 }
 
 /**
- * „3 Pods crashen“, „2 Pods hängen“ oder, wenn beides vorkommt, „3 Pods crashen, 2 Pods hängen“ (wie iOS
- * `ProblemText.pods`); `null` ohne Probleme. Ohne hängende Pods (ältere Agenten) der Text wie bisher.
+ * „3 Pods crashen“, „2 Pods hängen“, „1 Rollout hängt“ oder, wenn mehreres vorkommt, alles mit Komma
+ * („3 Pods crashen, 2 Pods hängen, 1 Rollout hängt“; wie iOS `ProblemText.pods`, der Rollout-Teil wortgleich
+ * zum Push-Text); `null` ohne Probleme. Ohne hängende Pods und Rollouts (ältere Agenten) der Text wie bisher.
  */
-fun podProblems(res: Resources, crashing: Int, stuck: Int): String? = listOfNotNull(
+fun podProblems(res: Resources, crashing: Int, stuck: Int, rollouts: Int = 0): String? = listOfNotNull(
     crashing.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_pods_crashing, it, it) },
     stuck.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_pods_stuck, it, it) },
+    rollouts.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_rollouts_stuck, it, it) },
 ).takeIf { it.isNotEmpty() }?.joinToString(", ")
 
 /** Grund eines hängenden Pods in Alltagssprache; unbekannte Werte bleiben, wie der Agent sie sendet. */
@@ -134,6 +144,20 @@ fun stuckReason(res: Resources, reason: String): String = when (reason) {
     "CreateContainerError", "RunContainerError" -> res.getString(R.string.stuck_container_start)
     "ContainerCreating" -> res.getString(R.string.stuck_container_creating)
     else -> reason
+}
+
+/**
+ * Warum ein Rollout hängt (wie iOS `ProblemText.rollout`): „Rollout von web hängt: neue Pods werden nicht bereit
+ * (1 von 3)“; unbekannter Grund (neuerer Agent): nur „Rollout von web hängt“.
+ */
+fun rolloutText(res: Resources, r: StuckRollout): String {
+    val name = shownName(r.name)
+    return when (r.reason) {
+        RolloutReason.NOT_READY -> res.getString(R.string.rollout_not_ready, name, r.ready, r.desired)
+        RolloutReason.CRASHING -> res.getString(R.string.rollout_crashing, name, res.getQuantityString(R.plurals.detail_restarts, r.restarts, r.restarts))
+        RolloutReason.DEADLINE -> res.getString(R.string.rollout_deadline, name)
+        RolloutReason.UNKNOWN -> res.getString(R.string.rollout_stuck, name)
+    }
 }
 
 /** Was statt eines leeren Namens dasteht. */

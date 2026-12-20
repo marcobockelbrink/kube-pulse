@@ -70,6 +70,7 @@ import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.ProblemGroup
 import io.github.marcobockelbrink.kubepulse.core.ProblemPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import java.time.Duration
 import java.time.Instant
@@ -81,7 +82,7 @@ import java.time.format.FormatStyle
 /**
  * Detail eines Clusters (iOS `ClusterDetailView`): Farbe und Zahlen, Erklärung ohne Daten (inkl. App- bzw.
  * Agent-Update), Auslastung als Tachos ([LoadGauges]), nicht bereite Nodes und Hinweise an Nodes,
- * abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), Sicherheitslücken, letzter Puls,
+ * hängende Rollouts, abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), Sicherheitslücken, letzter Puls,
  * angemeldet als, Gerät gültig bis.
  * In der Demo gibt es nichts zu erneuern oder zu entfernen. [timeStyle] legt fest, wie Uhrzeiten geschrieben
  * werden; ohne Angabe gilt, was das Gerät sagt ([rememberTimeStyle]).
@@ -144,6 +145,8 @@ fun ClusterDetail(
             if (s.pulse != null) {
                 LoadGauges(res, s.pulse, s.isStale)
                 Nodes(res, s, now)
+                // Über den Pods: crashende Pods eines Rollouts verweisen auf ihn.
+                if (s.showsRollouts) Rollouts(res, s, localDate(now, time.zone), time)
                 Pods(res, s, localDate(now, time.zone), time)
                 NodeLoad(res, s.pulse, s.isStale)
                 s.cve?.let { Vulnerabilities(res, it, now) }
@@ -328,6 +331,52 @@ private fun NoticeRow(res: Resources, n: NodeNotice) {
     }
 }
 
+/** Hängende Rollouts (der am längsten hängende zuerst), darunter „+N weitere“; nur, wenn einer hängt. */
+@Composable
+private fun Rollouts(res: Resources, s: ClusterSummary, today: LocalDate?, time: TimeStyle) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitle(stringResource(R.string.detail_rollouts))
+        val rollouts = s.pulse?.stuckRollouts.orEmpty()
+        Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+            rollouts.forEachIndexed { i, r ->
+                RolloutRow(res, r, today, time)
+                if (i < rollouts.size - 1 || s.hiddenRollouts > 0) HorizontalDivider(color = Kp.colors.separator)
+            }
+            if (s.hiddenRollouts > 0) MoreRow(res.getString(R.string.detail_more_crashing, s.hiddenRollouts))
+        }
+    }
+}
+
+/** Ein hängender Rollout: Name und Art, darunter der Grund, dann Namespace und seit wann. Texte schon gesäubert. */
+@Composable
+private fun RolloutRow(res: Resources, r: StuckRollout, today: LocalDate?, time: TimeStyle) {
+    val text = remember(res, r) { rolloutText(res, r) }
+    val place = remember(res, r, today, time) {
+        listOfNotNull(shownName(r.namespace), r.since?.let { sinceText(res, it, today, time) }).joinToString(SEPARATOR)
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                shownName(r.name),
+                Modifier.weight(1f),
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                color = Kp.colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (r.kind.isNotEmpty()) {
+                Text(r.kind, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = Kp.colors.warningText, maxLines = 1)
+            }
+        }
+        Text(text, style = MaterialTheme.typography.bodySmall, color = Kp.colors.text)
+        Text(place, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /**
  * Abstürzende und hängende Pods je Namespace. Ohne hängende Pods (ältere Agenten) heißt der Abschnitt
  * weiter „Crashende Pods“.
@@ -401,6 +450,7 @@ internal fun problemTexts(res: Resources, pod: ProblemPod, today: LocalDate?, ti
                     p.reason.takeIf { it.isNotEmpty() },
                     p.exitCode?.let { res.getString(R.string.detail_exit_code, it) },
                     res.getQuantityString(R.plurals.detail_restarts, p.restarts, p.restarts),
+                    p.rollout.takeIf { it.isNotEmpty() }?.let { res.getString(R.string.rollout_part_of, it) },
                 ).joinToString(SEPARATOR),
                 more = lines(listOf(container(p.container), since(p.since)), listOf(image(p.image))),
             )

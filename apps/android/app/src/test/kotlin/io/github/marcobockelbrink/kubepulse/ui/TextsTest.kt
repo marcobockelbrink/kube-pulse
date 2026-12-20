@@ -11,6 +11,8 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -301,6 +303,57 @@ class TextsTest {
         assertEquals(0 to 0, odd.hiddenProblemPods to odd.hiddenNodeNotices)
     }
 
+    private fun rollout(reason: RolloutReason, ready: Int = 1, desired: Int = 3, restarts: Int = 0) =
+        StuckRollout("shop", "web", "Deployment", reason, ready = ready, updated = 3, desired = desired, restarts = restarts, since = null)
+
+    /** Warum ein Rollout hängt, je Grund (Texte wortgleich zu iOS). */
+    @Test
+    fun rolloutTextsPerReason() {
+        assertEquals("Rollout of web is stuck: new pods do not become ready (1 of 3)", rolloutText(res, rollout(RolloutReason.NOT_READY)))
+        assertEquals("Rollout of web is stuck: new pods crash (1 restart)", rolloutText(res, rollout(RolloutReason.CRASHING, restarts = 1)))
+        assertEquals("Rollout of web is stuck: new pods crash (5 restarts)", rolloutText(res, rollout(RolloutReason.CRASHING, restarts = 5)))
+        assertEquals("Rollout of web is stuck: progress deadline exceeded", rolloutText(res, rollout(RolloutReason.DEADLINE)))
+        assertEquals("Rollout of web is stuck", rolloutText(res, rollout(RolloutReason.UNKNOWN)))
+        // Leerer Name (nur unsichtbare Zeichen vom Agenten): „–“.
+        assertEquals("Rollout of – is stuck", rolloutText(res, rollout(RolloutReason.UNKNOWN).copy(name = "")))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun rolloutTextsInGerman() {
+        assertEquals("Rollout von web hängt: neue Pods werden nicht bereit (1 von 3)", rolloutText(res, rollout(RolloutReason.NOT_READY)))
+        assertEquals("Rollout von web hängt: neue Pods crashen (1 Neustart)", rolloutText(res, rollout(RolloutReason.CRASHING, restarts = 1)))
+        assertEquals("Rollout von web hängt: neue Pods crashen (5 Neustarts)", rolloutText(res, rollout(RolloutReason.CRASHING, restarts = 5)))
+        assertEquals("Rollout von web hängt: Frist überschritten", rolloutText(res, rollout(RolloutReason.DEADLINE)))
+        assertEquals("Rollout von web hängt", rolloutText(res, rollout(RolloutReason.UNKNOWN)))
+        val pod = ProblemPod.Crashing(crashingPod.copy(rollout = "web"))
+        assertEquals("3 Neustarts · gehört zu Rollout web", problemTexts(res, pod, now, style).line)
+    }
+
+    /** Ein crashender Pod eines hängenden Rollouts nennt ihn; ohne Rollout bleibt die Zeile wie bisher. */
+    @Test
+    fun crashingPodNamesItsRollout() {
+        val pod = ProblemPod.Crashing(crashingPod.copy(reason = "Error", exitCode = 1, rollout = "web"))
+        assertEquals("Error · Exit 1 · 3 restarts · part of rollout web", problemTexts(res, pod, now, style).line)
+        assertEquals("3 restarts", problemTexts(res, ProblemPod.Crashing(crashingPod), now, style).line)
+    }
+
+    /** „+N weitere“ für Rollouts, die der Agent nur gezählt hat; nie negativ; ohne Rollouts kein Abschnitt. */
+    @Test
+    fun hiddenRolloutsAreCounted() {
+        val pulse = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15, stuckRollouts = listOf(rollout(RolloutReason.DEADLINE)), rolloutsStuck = 4)
+        val s = ClusterSummary(ClusterState.Live(pulse, now), now)
+        assertEquals(3, s.hiddenRollouts)
+        assertTrue(s.showsRollouts)
+        val odd = ClusterSummary(ClusterState.Live(pulse.copy(rolloutsStuck = 0), now), now)
+        assertEquals(0, odd.hiddenRollouts)
+        val onlyCounted = ClusterSummary(ClusterState.Live(pulse.copy(stuckRollouts = emptyList(), rolloutsStuck = 2), now), now)
+        assertEquals(2, onlyCounted.hiddenRollouts)
+        assertTrue(onlyCounted.showsRollouts)
+        val none = ClusterSummary(ClusterState.Live(PulseSnapshot(status = PulseStatus.GREEN, intervalSeconds = 15), now), now)
+        assertFalse(none.showsRollouts)
+    }
+
     /** Riesige Zahlen (kaputter Agent): „+N weitere“ bleibt stehen, statt durch einen Überlauf zu verschwinden. */
     @Test
     fun hiddenCountsNeverOverflow() {
@@ -537,5 +590,41 @@ class TextsTest {
         for (l in io.github.marcobockelbrink.kubepulse.core.CveLevel.entries) {
             assertEquals(io.github.marcobockelbrink.kubepulse.core.push.PushText.levelName(l, true), cveLevel(res, l))
         }
+    }
+
+    /** Kopfzeile im Detail: Farbe und Grund, so wie die Detailansicht sie zusammensetzt. */
+    private fun header(pulse: PulseSnapshot): String {
+        val s = ClusterSummary(ClusterState.Live(pulse, now), now)
+        return "${lightName(res, s.light)} · ${s.reason(res)}"
+    }
+
+    /** Gelb nur wegen hängender Rollouts nennt sie (wortgleich zum Push-Text), gezählt wird alles, auch Ungelistetes. */
+    @Test
+    @Config(qualifiers = "de")
+    fun yellowNamesStuckRollouts() {
+        val yellow = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15)
+        assertEquals("Gelb · 1 Rollout hängt", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)))
+        assertEquals("Gelb · 3 Rollouts hängen", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 3)))
+        assertEquals(
+            "Gelb · 2 Pods crashen, 1 Rollout hängt",
+            header(yellow.copy(podsCrashing = 2, stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)),
+        )
+        assertEquals("1 Rollout hängt", podProblems(res, 0, 0, 1))
+        assertEquals("2 Pods crashen, 1 Pod hängt, 2 Rollouts hängen", podProblems(res, 2, 1, 2))
+    }
+
+    @Test
+    fun yellowNamesStuckRolloutsInEnglish() {
+        val yellow = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15)
+        assertEquals("Yellow · 1 rollout stuck", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)))
+        assertEquals("2 rollouts stuck", podProblems(res, 0, 0, 2))
+    }
+
+    /** Gelb ohne jeden bekannten Grund (z. B. künftige Ursache): nur die Farbe, nie „0 Pods crashen“ (wie iOS). */
+    @Test
+    @Config(qualifiers = "de")
+    fun yellowWithoutKnownReasonShowsOnlyTheColour() {
+        val s = ClusterSummary(ClusterState.Live(PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15), now), now)
+        assertEquals("Gelb", s.reason(res))
     }
 }

@@ -137,6 +137,54 @@ class PushBlocksTest {
         )
     }
 
+    /** Vektor `details_rollouts` (Go): Rollout-Namen vorn, `rollouts_stuck` gezählt und im Text nach den Pods. */
+    @Test
+    fun detailRolloutsMatchGoVector() {
+        val v = vectors()
+        val d = v.getValue("details_rollouts").jsonObject
+        val details = DetailCipher.open(hexKey(v, "detail_key"), d.str("cluster_id"), d.str("blob"))
+        assertEquals(PushDetails(0, 1, listOf("shop/web", "shop/web-7d9f-abcde"), rolloutsStuck = 1), details)
+        val n = PushNotice(d.str("cluster_id"), PushStatus.YELLOW, d.str("blob"))
+        assertEquals(
+            "Staging ist gelb" to "1 Pod im Crash-Loop, 1 Rollout hängt: shop/web, shop/web-7d9f-abcde",
+            PushText.render(n, "Staging", details, de),
+        )
+        assertEquals(
+            "Staging is yellow" to "1 pod crash-looping, 1 rollout stuck: shop/web, shop/web-7d9f-abcde",
+            PushText.render(n, "Staging", details, en),
+        )
+    }
+
+    /** `rollouts_stuck` ist optional: fehlt es (älterer Agent), zählt es als 0; unbrauchbare Werte ebenso. */
+    @Test
+    fun detailReadsOptionalRolloutsStuck() {
+        val key = ByteArray(32) { 5 }
+        fun open(json: String) = DetailCipher.open(key, cid, seal(key, cid, json))
+        assertEquals(3, open("""{"rollouts_stuck":3,"names":["shop/web"]}""").rolloutsStuck)
+        assertEquals(0, open("""{"nodes_not_ready":1,"pods_crashing":2,"names":[]}""").rolloutsStuck)
+        assertEquals(0, open("""{"rollouts_stuck":-3}""").rolloutsStuck)
+        assertEquals(0, open("""{"rollouts_stuck":"4"}""").rolloutsStuck)
+    }
+
+    /** „1 Rollout hängt“ / „N Rollouts hängen“, nach den hängenden Pods, Namen dahinter. */
+    @Test
+    fun textNamesStuckRollouts() {
+        val n = PushNotice(cid, PushStatus.YELLOW, null)
+        fun body(d: PushDetails, l: Locale) = PushText.render(n, "Staging", d, l).second
+        assertEquals("1 Rollout hängt", body(PushDetails(0, 0, emptyList(), rolloutsStuck = 1), de))
+        assertEquals("2 Rollouts hängen: shop/web", body(PushDetails(0, 0, listOf("shop/web"), rolloutsStuck = 2), de))
+        assertEquals("1 rollout stuck", body(PushDetails(0, 0, emptyList(), rolloutsStuck = 1), en))
+        assertEquals("2 rollouts stuck", body(PushDetails(0, 0, emptyList(), rolloutsStuck = 2), en))
+        assertEquals(
+            "1 Node nicht bereit, 2 Pods im Crash-Loop, 3 Pods hängen, 4 Rollouts hängen: shop/web",
+            body(PushDetails(1, 2, listOf("shop/web"), podsStuck = 3, rolloutsStuck = 4), de),
+        )
+        assertEquals(
+            "1 pod stuck, 1 rollout stuck",
+            body(PushDetails(0, 0, emptyList(), podsStuck = 1, rolloutsStuck = 1), en),
+        )
+    }
+
     @Test
     fun textIgnoresBrokenDetails() {
         val v = vectors()

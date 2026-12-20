@@ -130,6 +130,10 @@ func cveNotices(log *slog.Logger) NoticeSource {
 // fingerprint covers kinds, tags, levels and withdrawn flags (not the blobs,
 // which change with every sealing), so it only changes with the findings. It
 // does no sealing, so Run can call it on every wake.
+//
+// Details (e.g. stuck rollouts) are left out on purpose: the relay never
+// notifies yellow→yellow, so extra reports would only spend its rate limit.
+// New details go out with the next status change or heartbeat.
 func (r *Reporter) fingerprint(p pulse.Pulse) string {
 	if len(r.cfg.Notices) == 0 {
 		return ""

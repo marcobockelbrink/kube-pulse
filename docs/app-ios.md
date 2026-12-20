@@ -24,6 +24,15 @@ English version below: [English](#english).
   Container, „seit …“ und Image (der Betreiber kann Images ausblenden).
   Agenten ohne diese Felder: nur Neustarts und Zeit, keine hängenden Pods,
   keine Hinweise.
+- **Rollouts** (im Detail, nur wenn einer hängt): Deployments, StatefulSets und DaemonSets, deren
+  Rollout nicht fertig wird, am längsten hängende zuerst (höchstens 20, der Rest als „+N
+  weitere“). Je Eintrag Name, Art und Grund, darunter Namespace und seit wann: „Rollout von web
+  hängt: neue Pods werden nicht bereit (0 von 3)“, „… neue Pods crashen (4 Neustarts)“ oder
+  „… Frist überschritten“; unbekannte Gründe künftiger Agents als „Rollout von web hängt“. Ein
+  crashender Pod eines hängenden Rollouts trägt in der Pod-Liste „gehört zu Rollout web“. In der
+  Kopfzeile des Details und in der Übersicht nennt Gelb die Rollouts mit („Gelb · 1 Rollout
+  hängt“, „2 Pods crashen, 1 Rollout hängt“); in der Pod-Kachel zählen sie nicht. Agenten ohne
+  diese Felder oder ohne das Leserecht auf `apps` (älteres Chart): kein Abschnitt.
 - **Sicherheitslücken** (im Detail, unter den Problemlisten): die CVEs im Kubernetes-Kern, die
   der Agent für die Versionen des Clusters gefunden hat (API-Server, Kubelets), mit CVE-Nummer,
   Stufe (niedrig bis kritisch), Komponente, betroffenen Versionen („1.36.2 · 3 Nodes“), Fix
@@ -82,7 +91,7 @@ Die Farbe rechnet der **Agent** (eine Regel für App und CLI):
 | Farbe | Bedingung |
 |---|---|
 | **Rot** | mindestens ein Node nicht bereit (`nodes_ready < nodes_total`) oder der Cluster hat keine Nodes |
-| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff` oder ist aktuell mit Exit-Code ungleich 0 beendet und wurde mindestens einmal neu gestartet; nur Pods in Running/Pending mit `restartPolicy` ungleich `Never`) – oder wenn ein Pod seit fünf Minuten nicht startet (passt auf keinen Node, oder ein Container wartet mit `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` oder – nur solange der Pod noch nie lief – `ContainerCreating`; Pods in Löschung, fertige Pods und Pods mit Scheduling Gates zählen nicht) |
+| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff` oder ist aktuell mit Exit-Code ungleich 0 beendet und wurde mindestens einmal neu gestartet; nur Pods in Running/Pending mit `restartPolicy` ungleich `Never`) – oder wenn ein Pod seit fünf Minuten nicht startet (passt auf keinen Node, oder ein Container wartet mit `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` oder – nur solange der Pod noch nie lief – `ContainerCreating`; Pods in Löschung, fertige Pods und Pods mit Scheduling Gates zählen nicht) – oder wenn ein Rollout hängt (Deployment über seiner Fortschrittsfrist `progressDeadlineSeconds`, nicht pausiert; StatefulSet oder DaemonSet mit `RollingUpdate` seit 10 Minuten ohne Fortschritt auf derselben Revision, ein gewollt gestaffeltes StatefulSet mit `partition` zählt nicht) |
 | **Grün** | sonst |
 
 Alte beendete Pods (Failed/Succeeded) zählen nicht.
@@ -448,7 +457,11 @@ So entsteht er:
   nur bei genau einem Fund; Collapse-ID `<cluster_id>-<kind>`, damit sie Statusmitteilungen
   nicht verdrängen (Android: gleiche Schlüssel als Strings, `n` als Text). Die **Notification Service Extension** (`NotificationService`, gleiche
   Keychain-Gruppe, kein Netz) setzt Namen, Status und, mit „Details mitsenden“, den
-  entschlüsselten Text ein (`PushRewrite` im Kit). Unbekannter Cluster, Schalter aus,
+  entschlüsselten Text ein (`PushRewrite` im Kit). Der Text zählt die Gründe auf, hängende
+  Rollouts zuletzt, dann die Namen (bei Gelb Rollouts vorn, bei Rot
+  Nodes und Pods vorn, Rollouts zuletzt): „1 Pod im Crash-Loop, 1 Rollout hängt:
+  shop/web, shop/web-7d4f9-x2k8p“. Hängende Rollouts lösen keine eigene Mitteilung aus, sie kommen mit der
+  Gelb-Mitteilung. Unbekannter Cluster, Schalter aus,
   ungültige Daten oder Zeitüberschreitung → allgemeiner Text. Gruppiert je Cluster.
 - **Sicherheitslücken:** Auswahl „Aus“, „ab mittel“, „ab hoch“ (ab Werk, für neue Cluster und
   einmal still für bestehende mit einem Schalter an), „ab kritisch“; die App
@@ -556,6 +569,15 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   Tapping a row shows what else the agent sends: container, "since …" and
   image (the operator can hide images). Agents without these fields: restarts
   and time only, no stuck pods, no notices.
+- **Rollouts** (in the detail, only when one is stuck): Deployments, StatefulSets and DaemonSets
+  whose rollout does not finish, longest stuck first (at most 20, the rest as "+N more"). Per
+  entry name, kind and reason, below it namespace and since when: "Rollout of web is stuck: new
+  pods do not become ready (0 of 3)", "… new pods crash (4 restarts)" or "… progress deadline
+  exceeded"; unknown reasons of future agents as "Rollout of web is stuck". A crashing pod of a
+  stuck rollout carries "part of rollout web" in the pod list. In the detail header and in the
+  overview, yellow names the rollouts too ("Yellow · 1 rollout stuck", "2 pods crashing, 1
+  rollout stuck"); they do not count in the pods tile. Agents without these fields or without
+  the read permission on `apps` (older chart): no section.
 - **Vulnerabilities** (in the detail, below the problem lists): the CVEs in the Kubernetes
   core the agent found for the cluster's versions (API server, kubelets), with CVE number,
   level (low to critical), component, affected versions ("1.36.2 · 3 nodes"), fix ("fixed in
@@ -611,7 +633,7 @@ The **agent** computes the colour (one rule for app and CLI):
 | Colour | Condition |
 |---|---|
 | **Red** | at least one node not ready (`nodes_ready < nodes_total`), or the cluster has no nodes |
-| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff` or currently terminated with a non-zero exit code after at least one restart; only pods in Running/Pending whose `restartPolicy` is not `Never`) – or if a pod has not been able to start for five minutes (it fits on no node, or a container waits with `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` or – only while the pod has never run – `ContainerCreating`; pods being deleted, finished pods and pods with scheduling gates do not count) |
+| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff` or currently terminated with a non-zero exit code after at least one restart; only pods in Running/Pending whose `restartPolicy` is not `Never`) – or if a pod has not been able to start for five minutes (it fits on no node, or a container waits with `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` or – only while the pod has never run – `ContainerCreating`; pods being deleted, finished pods and pods with scheduling gates do not count) – or if a rollout is stuck (a Deployment past its progress deadline `progressDeadlineSeconds`, not paused; a StatefulSet or DaemonSet with `RollingUpdate` without progress on the same revision for 10 minutes, a deliberately staged StatefulSet with `partition` does not count) |
 | **Green** | otherwise |
 
 Old terminated pods (Failed/Succeeded) do not count.
@@ -956,6 +978,10 @@ with "Include details", more than 3 new ones at once as one summary with the cou
 relay without notices locks the picker ("Your relay does not support security notices yet");
 the app asks again daily. The **Notification Service Extension**
 (same keychain group, no network) fills in name, status and decrypted details (`PushRewrite`).
+The details list the reasons, stuck rollouts last, then the names (on yellow rollouts first, on red nodes
+and pods first, rollouts last): "1 pod
+crash-looping, 1 rollout stuck: shop/web, shop/web-7d4f9-x2k8p". Stuck rollouts trigger no
+notification of their own; they come with the yellow one.
 Unknown cluster, switch off, invalid data or timeout → generic text. Foreground notifications
 still show as a banner; tapping opens the cluster. Removing a cluster or turning all switches off
 unregisters it. Keys, device ID and token live only in the keychain and are wiped on reinstall.

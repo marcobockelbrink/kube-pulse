@@ -142,6 +142,7 @@ private fun subline(res: Resources, rows: List<ClusterRow>, now: Instant): Strin
     var ready = 0L
     var crashing = 0L
     var stuck = 0L
+    var rollouts = 0L
     var others = 0
     for (r in rows) {
         val s = r.summary(now)
@@ -150,6 +151,7 @@ private fun subline(res: Resources, rows: List<ClusterRow>, now: Instant): Strin
             ready += p.nodesReady
             crashing += p.crashingCount
             stuck += p.stuckCount
+            rollouts += p.rolloutCount
         }
         if (s.light != Light.GREEN && !s.isSleeping) others++
     }
@@ -157,7 +159,7 @@ private fun subline(res: Resources, rows: List<ClusterRow>, now: Instant): Strin
     val parts = mutableListOf(
         res.getQuantityString(R.plurals.overview_clusters, rows.size, rows.size),
         res.getQuantityString(R.plurals.overview_nodes_ready, nodes, nodes),
-        podProblems(res, shownCount(crashing), shownCount(stuck)) ?: res.getString(R.string.overview_no_crashes),
+        podProblems(res, shownCount(crashing), shownCount(stuck), shownCount(rollouts)) ?: res.getString(R.string.overview_no_crashes),
     )
     if (others > 1) parts += res.getString(R.string.overview_not_green, others)
     return parts.joinToString(" · ")

@@ -12,6 +12,8 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.light
 import kubepulse.v1.PulseOuterClass
 import org.junit.Assert.assertEquals
@@ -291,6 +293,63 @@ class PulseMapperTest {
         assertEquals(6, PulseMapper.toSnapshot(pulse.toBuilder().setNodesNoticed(7).build()).nodesNoticed)
     }
 
+    private val rolloutSince = Instant.parse("2026-12-10T08:45:00Z")
+
+    /** Hängende Rollouts in der Reihenfolge des Agenten; ein crashender Pod nennt seinen Rollout. */
+    @Test
+    fun mapsStuckRollouts() {
+        val pulse = PulseOuterClass.Pulse.newBuilder()
+            .addStuckRollouts(
+                PulseOuterClass.StuckRollout.newBuilder().setNamespace("shop").setName("web").setKind("Deployment").setReason("not_ready")
+                    .setReady(1).setUpdated(3).setDesired(3).setSince(ts(rolloutSince)),
+            )
+            .addStuckRollouts(
+                PulseOuterClass.StuckRollout.newBuilder().setNamespace("db").setName("pg").setKind("StatefulSet").setReason("crashing").setRestarts(5),
+            )
+            .addStuckRollouts(PulseOuterClass.StuckRollout.newBuilder().setNamespace("a").setName("x").setKind("Rollout").setReason("paused"))
+            .setRolloutsStuck(4)
+            .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("db").setName("pg-0").setRestarts(5).setRollout("pg"))
+            .build()
+        val s = PulseMapper.toSnapshot(pulse)
+        assertEquals(
+            listOf(
+                StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = rolloutSince),
+                StuckRollout("db", "pg", "StatefulSet", RolloutReason.CRASHING, ready = 0, updated = 0, desired = 0, restarts = 5, since = null),
+                // Unbekannte Art bleibt, wie sie ist; unbekannter Grund wird UNKNOWN.
+                StuckRollout("a", "x", "Rollout", RolloutReason.UNKNOWN, ready = 0, updated = 0, desired = 0, restarts = 0, since = null),
+            ),
+            s.stuckRollouts,
+        )
+        assertEquals(4, s.rolloutsStuck)
+        assertEquals("pg", s.crashingPods.single().rollout)
+    }
+
+    /** Zahlen eines Rollouts: nie negativ, nie mehr als eine Million; Texte gesäubert und gekürzt; höchstens 20. */
+    @Test
+    fun untrustedRolloutsAreTamed() {
+        val evil = "a\nb\u202Ec\u0007d"
+        val long = "x".repeat(1000)
+        val b = PulseOuterClass.Pulse.newBuilder()
+            .addStuckRollouts(
+                PulseOuterClass.StuckRollout.newBuilder().setNamespace(evil).setName(long).setKind(long).setReason("not_ready")
+                    .setReady(-1).setUpdated(Int.MIN_VALUE).setDesired(Int.MAX_VALUE).setRestarts(-5),
+            )
+            .setRolloutsStuck(Int.MIN_VALUE)
+            .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("a").setName("b").setRollout(evil))
+        repeat(30) { n -> b.addStuckRollouts(PulseOuterClass.StuckRollout.newBuilder().setNamespace("a").setName("r-$n")) }
+        val s = PulseMapper.toSnapshot(b.build())
+        val r = s.stuckRollouts.first()
+        assertEquals("a b c d", r.namespace)
+        assertEquals("x".repeat(253), r.name)
+        assertEquals("x".repeat(64), r.kind)
+        assertEquals(listOf(0, 0, 1_000_000, 0), listOf(r.ready, r.updated, r.desired, r.restarts))
+        assertEquals("a b c d", s.crashingPods.single().rollout)
+        assertEquals(20, s.stuckRollouts.size)
+        assertEquals(0, s.rolloutsStuck)
+        // Die Anzeige zählt nie weniger, als gelistet ist.
+        assertEquals(20, s.rolloutCount)
+    }
+
     /** Älterer Agent: keine hängenden Pods, keine Hinweise, keine Angaben zum Absturz. */
     @Test
     fun oldAgentSendsNoProblemDetails() {
@@ -299,8 +358,10 @@ class PulseMapperTest {
         assertEquals(0, s.podsStuck)
         assertEquals(emptyList<NodeNotice>(), s.nodeNotices)
         assertEquals(0, s.nodesNoticed)
+        assertEquals(emptyList<StuckRollout>(), s.stuckRollouts)
+        assertEquals(0, s.rolloutsStuck)
         for (pod in s.crashingPods) {
-            assertEquals(listOf("", null, "", ""), listOf(pod.reason, pod.exitCode, pod.container, pod.image))
+            assertEquals(listOf("", null, "", "", ""), listOf(pod.reason, pod.exitCode, pod.container, pod.image, pod.rollout))
         }
     }
 

@@ -32,6 +32,8 @@ type vectors struct {
 	SubscriptionSignature signatureVector `json:"subscription_signature"`
 
 	Details detailsVector `json:"details"`
+	// DetailsRollouts: Details mit einem hängenden Rollout (Name vorn).
+	DetailsRollouts detailsVector `json:"details_rollouts"`
 
 	// Notice: ein Hinweis der Art cve (Tag und verschlüsselter Kurztext).
 	Notice noticeVector `json:"notice"`
@@ -147,6 +149,11 @@ func buildVectors(t *testing.T) vectors {
 		t.Fatal(err)
 	}
 
+	rollouts, err := detailsVectorFor(keys.Detail, cid, rolloutsVectorDetails(), rolloutsVectorNonce())
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	noticePlain, err := json.Marshal(CVEDetails{ID: "CVE-2025-1767", Component: "kubelet", Severity: "high", Current: "1.31.2×3", Fixed: "1.31.5"})
 	if err != nil {
 		t.Fatal(err)
@@ -180,6 +187,7 @@ func buildVectors(t *testing.T) vectors {
 			Nonce:     hex.EncodeToString(nonce[:]),
 			Blob:      blob,
 		},
+		DetailsRollouts: rollouts,
 		Notice: noticeVector{
 			ClusterID: cid,
 			Kind:      "cve",
@@ -192,6 +200,31 @@ func buildVectors(t *testing.T) vectors {
 		Sleep:    buildSleepVector(t, nightsAndWeekends(), sleepVectorTimes),
 		SleepDST: buildSleepVector(t, dstEdges(), sleepDSTVectorTimes),
 	}
+}
+
+// rolloutsVectorDetails: ein hängender Rollout und sein crashender Pod.
+func rolloutsVectorDetails() Details {
+	return Details{PodsCrashing: 1, RolloutsStuck: 1, Names: []string{"shop/web", "shop/web-7d9f-abcde"}}
+}
+
+func rolloutsVectorNonce() [12]byte {
+	var nonce [12]byte
+	for i := range nonce {
+		nonce[i] = byte(0xc0 + i)
+	}
+	return nonce
+}
+
+func detailsVectorFor(key [32]byte, cid string, d Details, nonce [12]byte) (detailsVector, error) {
+	blob, err := sealWithNonce(key, cid, d, nonce)
+	if err != nil {
+		return detailsVector{}, err
+	}
+	plain, err := json.Marshal(d)
+	if err != nil {
+		return detailsVector{}, err
+	}
+	return detailsVector{ClusterID: cid, Plaintext: string(plain), Nonce: hex.EncodeToString(nonce[:]), Blob: blob}, nil
 }
 
 func loadVectors(t *testing.T) vectors {
@@ -341,6 +374,46 @@ func TestOpenMatchesVectors(t *testing.T) {
 	got, _ := json.Marshal(d)
 	if string(got) != v.Details.Plaintext {
 		t.Errorf("plaintext = %s, want %s", got, v.Details.Plaintext)
+	}
+}
+
+// Verhalten: Der Rollout-Vektor ist mit fester Nonce aus dem Go-Code
+// reproduzierbar, hat den vereinbarten Klartext und lässt sich öffnen.
+func TestDetailsVectorRollouts(t *testing.T) {
+	v := loadVectors(t)
+	if v.DetailsRollouts.ClusterID != v.ClusterID || v.DetailsRollouts.Nonce != "c0c1c2c3c4c5c6c7c8c9cacb" {
+		t.Fatalf("details_rollouts: cluster_id/nonce = %q/%q", v.DetailsRollouts.ClusterID, v.DetailsRollouts.Nonce)
+	}
+	const wantPlain = `{"nodes_not_ready":0,"pods_crashing":1,"rollouts_stuck":1,"names":["shop/web","shop/web-7d9f-abcde"]}`
+	if v.DetailsRollouts.Plaintext != wantPlain {
+		t.Errorf("plaintext = %s, want %s", v.DetailsRollouts.Plaintext, wantPlain)
+	}
+	dk := unhex32(t, v.DetailKey)
+	blob, err := sealWithNonce(dk, v.ClusterID, rolloutsVectorDetails(), rolloutsVectorNonce())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blob != v.DetailsRollouts.Blob {
+		t.Errorf("blob = %s, want %s", blob, v.DetailsRollouts.Blob)
+	}
+	d, err := OpenDetails(dk, v.DetailsRollouts.ClusterID, v.DetailsRollouts.Blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := json.Marshal(d); string(got) != wantPlain {
+		t.Errorf("opened = %s", got)
+	}
+}
+
+// Verhalten: Ohne hängende Rollouts fehlt der Schlüssel, ältere Meldungen
+// bleiben Byte für Byte gleich.
+func TestDetailsNoRolloutsKeyOmitted(t *testing.T) {
+	b, err := json.Marshal(Details{NodesNotReady: 1, Names: []string{"a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "rollouts_stuck") {
+		t.Errorf("json = %s", b)
 	}
 }
 

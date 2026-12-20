@@ -7,6 +7,8 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.Share
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.cpuShare
 import io.github.marcobockelbrink.kubepulse.core.light
 import io.github.marcobockelbrink.kubepulse.core.memoryShare
@@ -136,6 +138,21 @@ class DemoTest {
         assertEquals(4 to 4, lab.pulse.nodesReady to lab.pulse.nodesTotal)
         assertEquals(96, lab.pulse.podsRunning)
         assertEquals(now.minusSeconds(8), lab.receivedAt)
+    }
+
+    /** Staging zeigt einen hängenden Rollout (wie iOS): Deployment `web`, neue Pods werden nicht bereit (1 von 3). */
+    @Test
+    fun stagingShowsAStuckRollout() {
+        val (prod, staging, lab) = DemoScenario.initial(now).take(3).map { live(it).pulse }
+        assertEquals(
+            listOf(StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = now.minusSeconds(60L * 15))),
+            staging.stuckRollouts,
+        )
+        assertEquals(1, staging.rolloutsStuck)
+        for (p in listOf(prod, lab, DemoScenario.stagingGreen(now))) {
+            assertEquals(emptyList<StuckRollout>(), p.stuckRollouts)
+            assertEquals(0, p.rolloutsStuck)
+        }
     }
 
     /** Nach „Staging → grün“ ist nichts mehr übrig: keine hängenden Pods, kein Hinweis. */

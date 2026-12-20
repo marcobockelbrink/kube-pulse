@@ -12,7 +12,9 @@ import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.VersionCount
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
 import java.net.URI
@@ -38,7 +40,7 @@ data class DemoCluster(
 object DemoScenario {
     /**
      * Drei Cluster im Startzustand des Drehbuchs: Produktion rot (worker-4), Staging gelb (abstürzende
-     * und hängende Pods, ein Node mit Hinweis), docker-lab grün. Jeder Cluster zeigt seine Auslastung:
+     * und hängende Pods, ein hängender Rollout, ein Node mit Hinweis), docker-lab grün. Jeder Cluster zeigt seine Auslastung:
      * Produktion und Staging mit Messwerten, docker-lab ohne (kein Metrics-Server).
      */
     fun initial(now: Instant): List<DemoCluster> {
@@ -162,6 +164,21 @@ object DemoScenario {
         ),
     )
 
+    /** Hängender Rollout in Staging (wie iOS): Deployment `web`, neue Pods werden nicht bereit (1 von 3), seit 15 min. */
+    internal fun stuckRollouts(now: Instant): List<StuckRollout> = listOf(
+        StuckRollout(
+            namespace = "shop",
+            name = "web",
+            kind = "Deployment",
+            reason = RolloutReason.NOT_READY,
+            ready = 1,
+            updated = 3,
+            desired = 3,
+            restarts = 0,
+            since = now.minusSeconds(60L * 15),
+        ),
+    )
+
     /** Hinweis an einem bereiten Node in Staging (ändert die Ampel nicht). */
     internal fun nodeNotices(): List<NodeNotice> = listOf(NodeNotice("worker-2", memoryPressure = true))
 
@@ -263,12 +280,15 @@ object DemoScenario {
 
     internal fun stagingYellow(now: Instant): PulseSnapshot {
         val stuck = stuckPods(now)
+        val rollouts = stuckRollouts(now)
         val notices = nodeNotices()
         return pulse(PulseStatus.YELLOW, ready = 3, total = 3, running = 212, now).copy(
             podsCrashing = STAGING_CRASHING,
             crashingPods = crashingPods(now),
             stuckPods = stuck,
             podsStuck = stuck.size,
+            stuckRollouts = rollouts,
+            rolloutsStuck = rollouts.size,
             nodeNotices = notices,
             nodesNoticed = notices.size,
         ).withLoad(stagingNodes())

@@ -60,4 +60,25 @@ class ProblemPodsTest {
         assertEquals(Int.MAX_VALUE, huge.problemCount)
         assertEquals(5, huge.copy(podsCrashing = 2, podsStuck = 3).problemCount)
     }
+
+    /** Hängende Rollouts: nie weniger, als gelistet sind; ältere Agenten senden keine. */
+    @Test
+    fun rolloutCountIsNeverBelowTheList() {
+        val web = StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = t)
+        val p = pulse(emptyList(), emptyList())
+        assertEquals(0, p.rolloutCount)
+        assertEquals(1, p.copy(stuckRollouts = listOf(web)).rolloutCount)
+        assertEquals(7, p.copy(stuckRollouts = listOf(web), rolloutsStuck = 7).rolloutCount)
+        // Rollouts sind keine Pods: die Zahl der Pods mit Problemen bleibt.
+        assertEquals(0, p.copy(stuckRollouts = listOf(web), rolloutsStuck = 7).problemCount)
+    }
+
+    /** Gründe vom Draht; was die App nicht kennt (neuerer Agent), ist UNKNOWN. */
+    @Test
+    fun rolloutReasonsFromWire() {
+        assertEquals(
+            listOf(RolloutReason.CRASHING, RolloutReason.NOT_READY, RolloutReason.DEADLINE, RolloutReason.UNKNOWN, RolloutReason.UNKNOWN),
+            listOf("crashing", "not_ready", "deadline", "paused", "").map(RolloutReason::fromWire),
+        )
+    }
 }

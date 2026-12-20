@@ -1891,6 +1891,16 @@ struct ClusterSummary {
   /// Pods mit Problemen, die nicht in `problemGroups` stehen („+N weitere“).
   var hiddenProblemPods: Int { details?.hiddenProblemPods ?? 0 }
 
+  /// Hängende Rollouts, gesäubert, höchstens 20, längste zuerst; leer bei älteren Agenten.
+  var stuckRollouts: [ProblemRollout] { details?.stuckRollouts ?? [] }
+  /// Hängende Rollouts, die nicht in `stuckRollouts` stehen („+N weitere“).
+  var hiddenRollouts: Int { details?.hiddenRollouts ?? 0 }
+  /// Alle hängenden Rollouts (gelistet + „+N weitere“) für Kopfzeile und Übersicht;
+  /// nie in der Pod-Kachel, Rollouts sind keine Pods.
+  private var rolloutsStuck: Int { stuckRollouts.count + hiddenRollouts }
+  /// Ob es den Abschnitt „Rollouts“ gibt (nur, wenn einer hängt).
+  var showsRollouts: Bool { !stuckRollouts.isEmpty || hiddenRollouts > 0 }
+
   /// Nodes, die arbeiten, aber Aufmerksamkeit brauchen (Druck, gesperrt); Namen
   /// gesäubert, höchstens 20. Hinweise ohne bekannte Angabe (künftige Arten)
   /// fehlen. Ändern die Farbe nie. Leer bei älteren Agenten.
@@ -1923,15 +1933,17 @@ struct ClusterSummary {
   }
 
   /// Pod-Teil der Zeile unter der großen Ampel über alle Cluster: „2 Pods
-  /// crashen, 1 Pod hängt“ oder „keine Crashes“. Veraltete Daten zählen nicht.
-  /// Je Cluster höchstens `PulseDetails.maxCount`, die Summe läuft nie über.
+  /// crashen, 1 Pod hängt, 1 Rollout hängt“ oder „keine Crashes“. Veraltete
+  /// Daten zählen nicht. Je Cluster höchstens `PulseDetails.maxCount`, die
+  /// Summe läuft nie über.
   static func overviewPods(_ summaries: [ClusterSummary], language: String? = nil) -> String {
-    var crashing = 0, stuck = 0
+    var crashing = 0, stuck = 0, rollouts = 0
     for s in summaries where !s.isStale {
       crashing += s.podsCrashing
       stuck += s.podsStuck
+      rollouts += s.rolloutsStuck
     }
-    return ProblemText.pods(crashing: crashing, stuck: stuck, language: language)
+    return ProblemText.pods(crashing: crashing, stuck: stuck, rollouts: rollouts, language: language)
       ?? L10n.string("overview.noCrashes", language: language)
   }
 
@@ -1967,9 +1979,9 @@ struct ClusterSummary {
         let notReady = min(max(1, Int(p.nodesTotal) - Int(p.nodesReady)), PulseDetails.maxCount)
         return L10n.format("reason.nodesNotReady %lld", notReady, language: language)
       case .yellow:
-        // Auch gelb nur wegen hängender Pods hat einen Grund. Ohne jeden bekannten
-        // Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“.
-        return ProblemText.pods(crashing: podsCrashing, stuck: podsStuck, language: language)
+        // Auch gelb nur wegen hängender Pods oder Rollouts hat einen Grund. Ohne jeden
+        // bekannten Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“.
+        return ProblemText.pods(crashing: podsCrashing, stuck: podsStuck, rollouts: rolloutsStuck, language: language)
           ?? L10n.string(light.nameKey, language: language)
       case .green:
         return L10n.format("reason.nodesReady %lld %lld", Int(p.nodesReady), Int(p.nodesTotal), language: language)
@@ -1995,6 +2007,8 @@ final class PulseDetails: Sendable {
   let podsStuck: Int
   let problemGroups: [ProblemGroup]
   let hiddenProblemPods: Int
+  let stuckRollouts: [ProblemRollout]
+  let hiddenRollouts: Int
   let nodeNotices: [Kubepulse_V1_NodeNotice]
   let hiddenNodeNotices: Int
   let resources: ResourceUse?
@@ -2020,6 +2034,9 @@ final class PulseDetails: Sendable {
     hiddenProblemPods =
       podsCrashing - min(p.crashingPods.count, ProblemPods.maxListed)
       + podsStuck - min(p.stuckPods.count, ProblemPods.maxListed)
+
+    stuckRollouts = Rollouts.list(p.stuckRollouts)
+    hiddenRollouts = Self.count(Int(p.rolloutsStuck), listed: p.stuckRollouts.count) - stuckRollouts.count
 
     // Erst kappen, dann aussortieren: ein Hinweis ohne bekannte Angabe (künftige
     // Art) steht nicht da und zählt auch nicht zu „+N weitere“.

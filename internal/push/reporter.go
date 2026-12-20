@@ -299,9 +299,18 @@ func errorClass(err error) string {
 
 func details(p pulse.Pulse) pushproto.Details {
 	d := pushproto.Details{NodesNotReady: len(p.NotReadyNodes), PodsCrashing: max(p.PodsCrashing, len(p.CrashingPods)),
-		PodsStuck: max(p.PodsStuck, len(p.StuckPods))}
+		PodsStuck: max(p.PodsStuck, len(p.StuckPods)), RolloutsStuck: max(p.RolloutsStuck, len(p.StuckRollouts))}
 	if p.NodesTotal > p.NodesReady {
 		d.NodesNotReady = max(d.NodesNotReady, p.NodesTotal-p.NodesReady)
+	}
+	var rollouts []string
+	for _, ro := range p.StuckRollouts {
+		rollouts = append(rollouts, ro.Namespace+"/"+ro.Name)
+	}
+	// Yellow: rollouts first, they explain the crashing pods that follow.
+	// Red: nodes and pods first, they are the reason for red.
+	if p.Status == pulse.StatusYellow {
+		d.Names = append(d.Names, rollouts...)
 	}
 	for _, n := range p.NotReadyNodes {
 		d.Names = append(d.Names, n.Name)
@@ -311,6 +320,9 @@ func details(p pulse.Pulse) pushproto.Details {
 	}
 	for _, s := range p.StuckPods {
 		d.Names = append(d.Names, s.Namespace+"/"+s.Name)
+	}
+	if p.Status != pulse.StatusYellow {
+		d.Names = append(d.Names, rollouts...)
 	}
 	if len(d.Names) > maxNames {
 		d.Names = d.Names[:maxNames]

@@ -139,3 +139,33 @@ func TestFormatResources(t *testing.T) {
 		t.Errorf("an old agent sends no resources, so no line: %s", out)
 	}
 }
+
+// Verhalten: Hängende Rollouts stehen je mit Art, Grund und bereit/gewünscht
+// in der Ausgabe, der Rest als Zahl; ein crashender Pod nennt seinen Rollout.
+func TestFormatPulseStuckRollouts(t *testing.T) {
+	p := &kubepulsev1.Pulse{
+		Status: kubepulsev1.Status_STATUS_YELLOW,
+		CrashingPods: []*kubepulsev1.CrashingPod{
+			{Namespace: "shop", Name: "web-7d9f-abcde", Restarts: 5, Rollout: "web"},
+		},
+		PodsCrashing: 1,
+		StuckRollouts: []*kubepulsev1.StuckRollout{
+			{Namespace: "shop", Name: "web", Kind: "Deployment", Reason: "not_ready", Ready: 1, Updated: 3, Desired: 3},
+			{Namespace: "db", Name: "pg", Kind: "StatefulSet", Reason: "crashing", Ready: 0, Updated: 1, Desired: 3, Restarts: 7},
+			{Namespace: "x\x1b[2J", Name: "y\n", Kind: "Rollout", Reason: "odd", Desired: 2},
+		},
+		RolloutsStuck: 5,
+	}
+	out := FormatPulse(p)
+	for _, want := range []string{
+		"\n  shop/web-7d9f-abcde (5×): rollout web\n",
+		"\n  shop/web rollout stuck (Deployment): not_ready 1/3\n",
+		"\n  db/pg rollout stuck (StatefulSet): crashing 0/3, 7 restarts\n",
+		"\n  x[2J/y rollout stuck (Rollout): odd 0/2\n",
+		"\n  … and 2 more stuck rollouts",
+	} {
+		if !strings.Contains(out+"\n", want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+}

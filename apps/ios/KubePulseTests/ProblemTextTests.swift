@@ -407,4 +407,118 @@ final class ProblemTextTests: XCTestCase {
     XCTAssertEqual(EventText.reason("payments/api-7f9c (14×)", language: "de"), "payments/api-7f9c (14×)")
     XCTAssertEqual(EventText.reason("worker [4]", language: "de"), "worker [4] nicht bereit")
   }
+
+  // MARK: Rollouts
+
+  private func stuckRollout(_ reason: ProblemRollout.Reason, ready: Int = 1, desired: Int = 3, restarts: Int = 0) -> ProblemRollout {
+    ProblemRollout(
+      namespace: "shop", name: "web", kind: "Deployment", reason: reason, ready: ready, updated: 3, desired: desired,
+      restarts: restarts, since: nil)
+  }
+
+  func testRolloutTextPerReason() {
+    XCTAssertEqual(
+      ProblemText.rollout(stuckRollout(.notReady), language: "de"),
+      "Rollout von web hängt: neue Pods werden nicht bereit (1 von 3)")
+    XCTAssertEqual(
+      ProblemText.rollout(stuckRollout(.notReady), language: "en"),
+      "Rollout of web is stuck: new pods do not become ready (1 of 3)")
+    XCTAssertEqual(
+      ProblemText.rollout(stuckRollout(.crashing, restarts: 5), language: "de"),
+      "Rollout von web hängt: neue Pods crashen (5 Neustarts)")
+    XCTAssertEqual(
+      ProblemText.rollout(stuckRollout(.crashing, restarts: 1), language: "de"),
+      "Rollout von web hängt: neue Pods crashen (1 Neustart)")
+    XCTAssertEqual(
+      ProblemText.rollout(stuckRollout(.crashing, restarts: 5), language: "en"),
+      "Rollout of web is stuck: new pods crash (5 restarts)")
+    XCTAssertEqual(
+      ProblemText.rollout(stuckRollout(.crashing, restarts: 1), language: "en"),
+      "Rollout of web is stuck: new pods crash (1 restart)")
+    XCTAssertEqual(ProblemText.rollout(stuckRollout(.deadline), language: "de"), "Rollout von web hängt: Frist überschritten")
+    XCTAssertEqual(
+      ProblemText.rollout(stuckRollout(.deadline), language: "en"), "Rollout of web is stuck: progress deadline exceeded")
+    // Unbekannter Grund (neuerer Agent): nur, dass er hängt.
+    XCTAssertEqual(ProblemText.rollout(stuckRollout(.unknown), language: "de"), "Rollout von web hängt")
+    XCTAssertEqual(ProblemText.rollout(stuckRollout(.unknown), language: "en"), "Rollout of web is stuck")
+  }
+
+  /// Crashender Pod eines hängenden Rollouts: Zusatz in der Zeile, auch für VoiceOver.
+  func testCrashingPodOfARolloutSaysSo() {
+    var pod = crashing(reason: "Error", exit: 1, restarts: 5)
+    pod.rollout = "web"
+    XCTAssertEqual(line(pod, "de"), "Error · Exit 1 · 5 Neustarts · gehört zu Rollout web")
+    XCTAssertEqual(line(pod, "en"), "Error · Exit 1 · 5 restarts · part of rollout web")
+    XCTAssertTrue(
+      ProblemText.spoken(pod, expanded: false, now: now, language: "de", calendar: utc).hasSuffix("gehört zu Rollout web"))
+    XCTAssertEqual(line(crashing(reason: "Error", exit: 1, restarts: 5), "de"), "Error · Exit 1 · 5 Neustarts")
+  }
+
+  func testRolloutSectionTitle() {
+    XCTAssertEqual(L10n.string("detail.rollouts", language: "de"), "Rollouts")
+    XCTAssertEqual(L10n.string("detail.rollouts", language: "en"), "Rollouts")
+  }
+
+  /// Gelistete Rollouts gesäubert, Rest als „+N weitere“; ältere Agenten: kein Abschnitt.
+  func testSummaryListsRolloutsAndCountsTheUnlisted() {
+    var p = pulse(status: .yellow)
+    p.stuckRollouts = (0..<25).map { i in
+      var r = Kubepulse_V1_StuckRollout()
+      r.namespace = "shop"
+      r.name = "web-\(i)\u{0007}"
+      r.kind = "Deployment"
+      r.reason = "not_ready"
+      r.ready = -1
+      r.desired = 3
+      return r
+    }
+    p.rolloutsStuck = 27
+    let s = summary(p)
+    XCTAssertEqual(s.stuckRollouts.count, ProblemPods.maxListed)
+    XCTAssertEqual(s.stuckRollouts.first?.name, "web-0")
+    XCTAssertEqual(s.stuckRollouts.first?.ready, 0)
+    XCTAssertEqual(s.hiddenRollouts, 7)
+    XCTAssertTrue(s.showsRollouts)
+    XCTAssertEqual(L10n.format("detail.moreCrashing %lld", s.hiddenRollouts, language: "de"), "+7 weitere")
+    // Zähler kleiner als die Liste oder negativ: die Liste zählt.
+    p.rolloutsStuck = -5
+    XCTAssertEqual(summary(p).hiddenRollouts, 5)
+    XCTAssertFalse(summary(pulse(status: .green)).showsRollouts)
+    XCTAssertEqual(summary(pulse(status: .green)).stuckRollouts, [])
+  }
+
+  /// Gelb nur wegen eines hängenden Rollouts nennt ihn in Kopfzeile und Übersicht (wie der Push-Text).
+  /// Die Pod-Kachel zählt ihn nicht: Rollouts sind keine Pods.
+  func testYellowNamesStuckRolloutsInHeaderAndOverview() {
+    func rollout(_ name: String) -> Kubepulse_V1_StuckRollout {
+      var r = Kubepulse_V1_StuckRollout()
+      r.namespace = "shop"
+      r.name = name
+      r.kind = "Deployment"
+      r.reason = "not_ready"
+      return r
+    }
+    var p = pulse(status: .yellow)
+    p.stuckRollouts = [rollout("web")]
+    p.rolloutsStuck = 1
+    let s = summary(p)
+    XCTAssertEqual(s.statusLine(language: "de"), "Gelb · 1 Rollout hängt")
+    XCTAssertEqual(s.statusLine(language: "en"), "Yellow · 1 rollout stuck")
+    XCTAssertEqual(ClusterSummary.overviewPods([s], language: "de"), "1 Rollout hängt")
+    XCTAssertEqual(ClusterSummary.overviewPods([s], language: "en"), "1 rollout stuck")
+    XCTAssertEqual(s.podsTile.value, 0)
+    // Gezählt wird alles, auch was nicht gelistet ist.
+    p.rolloutsStuck = 3
+    XCTAssertEqual(summary(p).statusLine(language: "de"), "Gelb · 3 Rollouts hängen")
+    XCTAssertEqual(summary(p).statusLine(language: "en"), "Yellow · 3 rollouts stuck")
+    // Crashende Pods und Rollouts: beide Teile.
+    var both = pulse(status: .yellow)
+    both.podsCrashing = 2
+    both.stuckRollouts = [rollout("web")]
+    both.rolloutsStuck = 1
+    XCTAssertEqual(summary(both).statusLine(language: "de"), "Gelb · 2 Pods crashen, 1 Rollout hängt")
+    XCTAssertEqual(ClusterSummary.overviewPods([summary(both)], language: "de"), "2 Pods crashen, 1 Rollout hängt")
+    XCTAssertEqual(summary(both).podsTile.value, 2)
+    XCTAssertEqual(ProblemText.pods(crashing: 0, stuck: 0, rollouts: 2, language: "en"), "2 rollouts stuck")
+  }
 }

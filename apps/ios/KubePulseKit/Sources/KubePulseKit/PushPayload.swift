@@ -82,12 +82,15 @@ public struct PushDetails: Equatable, Sendable {
   public let podsCrashing: Int
   /// Pods, die nicht starten; 0 bei Agenten ohne das Feld.
   public let podsStuck: Int
+  /// Hängende Rollouts; 0 bei Agenten ohne das Feld.
+  public let rolloutsStuck: Int
   public let names: [String]
 
-  public init(nodesNotReady: Int, podsCrashing: Int, podsStuck: Int = 0, names: [String]) {
+  public init(nodesNotReady: Int, podsCrashing: Int, podsStuck: Int = 0, rolloutsStuck: Int = 0, names: [String]) {
     self.nodesNotReady = nodesNotReady
     self.podsCrashing = podsCrashing
     self.podsStuck = podsStuck
+    self.rolloutsStuck = rolloutsStuck
     self.names = names
   }
 }
@@ -131,7 +134,7 @@ public enum DetailCipher {
     let names = ((o["names"] as? [Any]) ?? []).compactMap { $0 as? String }.prefix(maxNames)
     return PushDetails(
       nodesNotReady: count("nodes_not_ready"), podsCrashing: count("pods_crashing"), podsStuck: count("pods_stuck"),
-      names: Array(names))
+      rolloutsStuck: count("rollouts_stuck"), names: Array(names))
   }
 }
 
@@ -246,6 +249,11 @@ public enum PushText {
     if d.podsStuck > 0 {
       let unit = de ? (d.podsStuck == 1 ? "Pod hängt" : "Pods hängen") : (d.podsStuck == 1 ? "pod stuck" : "pods stuck")
       parts.append("\(d.podsStuck) \(unit)")
+    }
+    if d.rolloutsStuck > 0 {
+      let unit =
+        de ? (d.rolloutsStuck == 1 ? "Rollout hängt" : "Rollouts hängen") : (d.rolloutsStuck == 1 ? "rollout stuck" : "rollouts stuck")
+      parts.append("\(d.rolloutsStuck) \(unit)")
     }
     let head = parts.joined(separator: ", ")
     let names = d.names.map { sanitise($0, max: maxDetailName) }.filter { !$0.isEmpty }.joined(separator: ", ")

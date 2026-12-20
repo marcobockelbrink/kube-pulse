@@ -11,6 +11,10 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "nodes"]
     verbs: ["get", "list", "watch"]
+  # Rollouts von Deployments, StatefulSets, DaemonSets; nur lesen.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["list", "watch"]
   # Aktueller Verbrauch (CPU, RAM) je Node vom Metrics-Server; nur Zahlen.
   # Weglassen, wenn der Agent mit --node-metrics=false läuft.
   - apiGroups: ["metrics.k8s.io"]

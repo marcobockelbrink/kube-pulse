@@ -21,6 +21,8 @@ data class CrashingPod(
     val exitCode: Int? = null,
     val container: String = "",
     val image: String = "",
+    /** Name des hängenden Rollouts im selben Namespace, zu dem der Pod gehört; leer, wenn keiner (oder älterer Agent). */
+    val rollout: String = "",
 )
 
 /**
@@ -33,6 +35,37 @@ data class StuckPod(
     val reason: String,
     val container: String,
     val image: String,
+    val since: Instant?,
+)
+
+/** Warum ein Rollout hängt (Wire-Werte `crashing`, `not_ready`, `deadline`); was die App nicht kennt, ist [UNKNOWN]. */
+enum class RolloutReason {
+    CRASHING, NOT_READY, DEADLINE, UNKNOWN;
+
+    companion object {
+        fun fromWire(raw: String): RolloutReason = when (raw) {
+            "crashing" -> CRASHING
+            "not_ready" -> NOT_READY
+            "deadline" -> DEADLINE
+            else -> UNKNOWN
+        }
+    }
+}
+
+/**
+ * Rollout (Deployment, StatefulSet, DaemonSet), der nicht fertig wird. [kind] wie vom Agenten („Deployment“ …),
+ * unbekannte Arten unverändert. [ready] bereite neue Pods, [updated] neue Pods, [desired] gewünschte Pods,
+ * [restarts] Neustarts der neuen Pods.
+ */
+data class StuckRollout(
+    val namespace: String,
+    val name: String,
+    val kind: String,
+    val reason: RolloutReason,
+    val ready: Int,
+    val updated: Int,
+    val desired: Int,
+    val restarts: Int,
     val since: Instant?,
 )
 
@@ -123,6 +156,10 @@ data class PulseSnapshot(
     val stuckPods: List<StuckPod> = emptyList(),
     /** Gesamtzahl hängender Pods, auch über die Liste hinaus. */
     val podsStuck: Int = 0,
+    /** Hängende Rollouts (höchstens 20, der am längsten hängende zuerst); leer bei älteren Agenten. */
+    val stuckRollouts: List<StuckRollout> = emptyList(),
+    /** Gesamtzahl hängender Rollouts, auch über die Liste hinaus. */
+    val rolloutsStuck: Int = 0,
     /** Hinweise an Nodes (höchstens 20); sie ändern die Ampel nie. */
     val nodeNotices: List<NodeNotice> = emptyList(),
     /** Gesamtzahl der Nodes mit Hinweis, auch über die Liste hinaus. */
@@ -144,6 +181,9 @@ data class PulseSnapshot(
      */
     val crashingCount: Int get() = maxOf(podsCrashing, crashingPods.size)
     val stuckCount: Int get() = maxOf(podsStuck, stuckPods.size)
+
+    /** Hängende Rollouts für jede Anzeige: nie weniger, als gelistet sind. Rollouts zählen nicht zu [problemCount]. */
+    val rolloutCount: Int get() = maxOf(rolloutsStuck, stuckRollouts.size)
 
     /** Alle Pods mit Problemen. Die Summe läuft nie über (riesige Zahlen eines kaputten Agenten). */
     val problemCount: Int get() = saturatedSum(crashingCount, stuckCount)

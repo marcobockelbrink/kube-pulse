@@ -9,6 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/kubemobadmin/kube-pulse/internal/cve"
@@ -24,7 +25,8 @@ const (
 )
 
 const (
-	// MaxListed caps the number of listed not-ready nodes and crashing pods.
+	// MaxListed caps the number of listed not-ready nodes, crashing pods and
+	// other problem lists.
 	MaxListed = 20
 	// maxNameLen is the Kubernetes object name limit.
 	maxNameLen = 253
@@ -66,6 +68,10 @@ type Options struct {
 	NodeUsage func(context.Context) (map[string]NodeUsage, error)
 	// UsageTimeout bounds NodeUsage (default DefaultUsageTimeout).
 	UsageTimeout time.Duration
+	// Rollouts times waiting StatefulSets and DaemonSets across rounds; nil
+	// uses a fresh clock for this call only, so only Deployments can be
+	// stuck then.
+	Rollouts *RolloutClock
 }
 
 // NotReadyNode is a node whose Ready condition is not True.
@@ -89,6 +95,9 @@ type CrashingPod struct {
 	HasExitCode bool
 	Container   string
 	Image       string
+	// Rollout is the name of the stuck rollout in the same namespace whose
+	// new pod this is, or "".
+	Rollout string
 }
 
 // StuckPod is a pod that has not been able to start for StuckAfter: it fits
@@ -173,6 +182,14 @@ type Pulse struct {
 	// UsageError is why the usage is missing although Options.NodeUsage was
 	// set. It is for the agent's log and is never sent.
 	UsageError error
+
+	// At most MaxListed entries, longest stuck first; RolloutsStuck is the
+	// full number.
+	StuckRollouts []StuckRollout
+	RolloutsStuck int
+	// RolloutError is why the rollouts are missing (e.g. an older chart
+	// without the RBAC rule). It is for the agent's log and is never sent.
+	RolloutError error
 }
 
 // Truncate is truncate for cluster-supplied text outside this package.
@@ -373,6 +390,10 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 
 	p := Pulse{Timestamp: now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items),
 		KubeletVersions: map[string]int{}}
+	// UIDs of p.CrashingPods, index for index (the UID is never sent).
+	var crashUIDs []types.UID
+	// Full names of the nodes that are not ready (NotReadyNodes truncates).
+	notReady := make(map[string]bool)
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		switch pod.Status.Phase {
@@ -393,6 +414,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 				c.Image = ""
 			}
 			p.CrashingPods = append(p.CrashingPods, c)
+			crashUIDs = append(crashUIDs, pod.UID)
 		} else if s, ok := stuck(pod, p.Timestamp); ok {
 			p.PodsStuck++
 			if opts.HideImages {
@@ -423,6 +445,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 			p.NodesReady++
 			continue
 		}
+		notReady[node.Name] = true
 		p.NotReadyNodes = append(p.NotReadyNodes, NotReadyNode{
 			Name:   truncate(node.Name, maxNameLen),
 			Since:  cond.LastTransitionTime.Time,
@@ -431,6 +454,24 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 
 	collectResources(&p, pods.Items, nodes.Items, usage)
+
+	clock := opts.Rollouts
+	if clock == nil {
+		clock = NewRolloutClock()
+	}
+	// Without the RBAC rule (older chart) the round goes on without rollouts;
+	// after a single failed round the last result stands in.
+	stuckRollouts, podRollout, err := collectRollouts(ctx, cs, pods.Items, notReady, p.Timestamp, clock)
+	if err != nil {
+		p.RolloutError = err
+		stuckRollouts, podRollout = clock.fallback()
+	} else {
+		clock.remember(stuckRollouts, podRollout)
+	}
+	p.StuckRollouts, p.RolloutsStuck = stuckRollouts, len(stuckRollouts)
+	for i, uid := range crashUIDs {
+		p.CrashingPods[i].Rollout = podRollout[uid]
+	}
 
 	sort.SliceStable(p.CrashingPods, func(i, j int) bool {
 		a, b := p.CrashingPods[i], p.CrashingPods[j]
@@ -458,6 +499,22 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	if len(p.StuckPods) > MaxListed {
 		p.StuckPods = p.StuckPods[:MaxListed]
 	}
+	sort.SliceStable(p.StuckRollouts, func(i, j int) bool {
+		a, b := p.StuckRollouts[i], p.StuckRollouts[j]
+		if !a.Since.Equal(b.Since) {
+			return a.Since.Before(b.Since)
+		}
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Kind < b.Kind
+	})
+	if len(p.StuckRollouts) > MaxListed {
+		p.StuckRollouts = p.StuckRollouts[:MaxListed]
+	}
 	sort.SliceStable(p.NodeNotices, func(i, j int) bool { return p.NodeNotices[i].Name < p.NodeNotices[j].Name })
 	if len(p.NodeNotices) > MaxListed {
 		p.NodeNotices = p.NodeNotices[:MaxListed]
@@ -470,7 +527,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	switch {
 	case p.NodesTotal == 0 || p.NodesReady < p.NodesTotal:
 		p.Status = StatusRed
-	case p.PodsCrashing > 0 || p.PodsStuck > 0:
+	case p.PodsCrashing > 0 || p.PodsStuck > 0 || p.RolloutsStuck > 0:
 		p.Status = StatusYellow
 	default:
 		p.Status = StatusGreen

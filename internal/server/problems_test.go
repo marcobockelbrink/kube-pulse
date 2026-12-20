@@ -67,9 +67,14 @@ func TestFullPulseStaysSmall(t *testing.T) {
 		p.CrashingPods = append(p.CrashingPods, pulse.CrashingPod{Namespace: long, Name: long, Reason: long[:64], ExitCode: 137, HasExitCode: true, Container: long, Image: long, Since: time.Now()})
 		p.StuckPods = append(p.StuckPods, pulse.StuckPod{Namespace: long, Name: long, Reason: long[:64], Container: long, Image: long, Since: time.Now()})
 		p.NodeNotices = append(p.NodeNotices, pulse.NodeNotice{Name: long, MemoryPressure: true})
+		p.StuckRollouts = append(p.StuckRollouts, pulse.StuckRollout{Namespace: long, Name: long, Kind: long[:64], Reason: long[:64],
+			Ready: 1 << 20, Updated: 1 << 20, Desired: 1 << 20, Restarts: 1 << 20, Since: time.Now()})
+		p.CrashingPods[i].Rollout = long
 	}
-	if size := proto.Size(toProto(p, time.Second)); size > 64<<10 {
-		t.Errorf("full pulse is %d bytes, want at most 64 KiB", size)
+	// 96 KiB: with 20 stuck rollouts and the rollout name on every crashing
+	// pod the worst case is about 75 KB, still a hundredth of maxSendMsgSize.
+	if size := proto.Size(toProto(p, time.Second)); size > 96<<10 {
+		t.Errorf("full pulse is %d bytes, want at most 96 KiB", size)
 	}
 }
 
@@ -82,7 +87,10 @@ func TestFullHistoryStaysBelowSendLimit(t *testing.T) {
 		p.NotReadyNodes = append(p.NotReadyNodes, pulse.NotReadyNode{Name: long, Reason: long[:64], Since: time.Now()})
 		p.CrashingPods = append(p.CrashingPods, pulse.CrashingPod{Namespace: long, Name: long, Reason: long[:64], ExitCode: 137, HasExitCode: true, Container: long, Image: long, Since: time.Now()})
 		p.StuckPods = append(p.StuckPods, pulse.StuckPod{Namespace: long, Name: long, Reason: long[:64], Container: long, Image: long, Since: time.Now()})
+		p.CrashingPods[i].Rollout = long
 	}
+	p.StuckRollouts = []pulse.StuckRollout{{Namespace: long, Name: long}}
+	p.RolloutsStuck = 1
 	store := &pulse.Store{}
 	for i := 0; i < pulse.MaxEvents+10; i++ {
 		p.Timestamp = time.Now().Add(time.Duration(i-pulse.MaxEvents-10) * time.Second)
@@ -98,6 +106,14 @@ func TestFullHistoryStaysBelowSendLimit(t *testing.T) {
 	}
 	if len(resp.GetEvents()) != pulse.MaxEvents {
 		t.Fatalf("events: %d", len(resp.GetEvents()))
+	}
+	// Rollouts are not part of the history.
+	for _, e := range resp.GetEvents() {
+		for _, c := range e.GetCrashingPods() {
+			if c.GetRollout() != "" {
+				t.Fatalf("history carries rollout %q", c.GetRollout())
+			}
+		}
 	}
 	if size := proto.Size(resp); size > maxSendMsgSize*3/4 {
 		t.Errorf("full history is %d bytes, want at most %d (three quarters of the send limit)", size, maxSendMsgSize*3/4)
@@ -126,5 +142,62 @@ func TestToProtoCarriesResources(t *testing.T) {
 	}
 	if n[1].GetResources().CpuUsedMilli != nil || n[1].GetResources().MemoryUsedBytes != nil {
 		t.Errorf("unknown usage must be unset: %v", n[1])
+	}
+}
+
+// Verhalten: Hängende Rollouts kommen mit allen Feldern an; Zähler werden nie
+// negativ, Texte aus dem Cluster gesäubert und gekürzt, die Liste höchstens
+// MaxListed lang. Ein crashender Pod nennt seinen Rollout.
+func TestToProtoCarriesStuckRollouts(t *testing.T) {
+	since := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	p := pulse.Pulse{
+		StuckRollouts: []pulse.StuckRollout{
+			{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutNotReady,
+				Ready: 1, Updated: 3, Desired: 3, Restarts: 5, Since: since},
+			{Namespace: "s\x1b[31mhop", Name: "db\n" + strings.Repeat("x", 300), Kind: "Odd\x07Kind" + strings.Repeat("k", 100),
+				Reason: "why\x1b]0;" + strings.Repeat("r", 100), Ready: -1, Updated: -2, Desired: -3, Restarts: -4},
+		},
+		RolloutsStuck: 2,
+		CrashingPods: []pulse.CrashingPod{
+			{Namespace: "shop", Name: "web-7d9f-abcde", Rollout: "web"},
+			{Namespace: "shop", Name: "api-0"},
+		},
+	}
+	got := toProto(p, time.Second)
+
+	r := got.GetStuckRollouts()
+	if len(r) != 2 || got.GetRolloutsStuck() != 2 {
+		t.Fatalf("rollouts: %v, count %d", r, got.GetRolloutsStuck())
+	}
+	if r[0].GetNamespace() != "shop" || r[0].GetName() != "web" || r[0].GetKind() != "Deployment" || r[0].GetReason() != "not_ready" ||
+		r[0].GetReady() != 1 || r[0].GetUpdated() != 3 || r[0].GetDesired() != 3 || r[0].GetRestarts() != 5 ||
+		!r[0].GetSince().AsTime().Equal(since) {
+		t.Errorf("rollout[0]: %v", r[0])
+	}
+	if r[1].GetReady() != 0 || r[1].GetUpdated() != 0 || r[1].GetDesired() != 0 || r[1].GetRestarts() != 0 {
+		t.Errorf("negative counters must clamp to 0: %v", r[1])
+	}
+	if r[1].GetSince() != nil {
+		t.Errorf("zero Since must be nil: %v", r[1])
+	}
+	if r[1].GetNamespace() != "s[31mhop" || strings.ContainsAny(r[1].GetName()+r[1].GetKind()+r[1].GetReason(), "\x1b\x07\n") {
+		t.Errorf("texts not sanitised: %q %q %q %q", r[1].GetNamespace(), r[1].GetName(), r[1].GetKind(), r[1].GetReason())
+	}
+	if len(r[1].GetName()) != 253 || len(r[1].GetKind()) != 64 || len(r[1].GetReason()) != 64 {
+		t.Errorf("lengths: name %d kind %d reason %d", len(r[1].GetName()), len(r[1].GetKind()), len(r[1].GetReason()))
+	}
+	if c := got.GetCrashingPods(); c[0].GetRollout() != "web" || c[1].GetRollout() != "" {
+		t.Errorf("crashing pod rollout: %v", c)
+	}
+
+	// Liste gedeckelt, Zahl geklemmt
+	var many pulse.Pulse
+	for range pulse.MaxListed + 5 {
+		many.StuckRollouts = append(many.StuckRollouts, pulse.StuckRollout{Namespace: "a", Name: "b"})
+	}
+	many.RolloutsStuck = -1
+	g := toProto(many, time.Second)
+	if len(g.GetStuckRollouts()) != pulse.MaxListed || g.GetRolloutsStuck() != int32(pulse.MaxListed+5) {
+		t.Errorf("cap: %d entries, count %d", len(g.GetStuckRollouts()), g.GetRolloutsStuck())
 	}
 }

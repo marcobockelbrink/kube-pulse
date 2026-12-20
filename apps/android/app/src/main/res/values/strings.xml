@@ -46,6 +46,10 @@
         <item quantity="one">%d pod stuck</item>
         <item quantity="other">%d pods stuck</item>
     </plurals>
+    <plurals name="reason_rollouts_stuck">
+        <item quantity="one">%d rollout stuck</item>
+        <item quantity="other">%d rollouts stuck</item>
+    </plurals>
 
     <!-- Zeit -->
     <string name="age_just_now">just now</string>
@@ -104,6 +108,13 @@
     <string name="detail_since">since %s</string>
     <string name="detail_more_nodes">+%d more</string>
     <string name="detail_more_crashing">+%d more</string>
+    <!-- Stuck rollouts (detail); same wording as iOS -->
+    <string name="detail_rollouts">Rollouts</string>
+    <string name="rollout_not_ready">Rollout of %1$s is stuck: new pods do not become ready (%2$d of %3$d)</string>
+    <string name="rollout_crashing">Rollout of %1$s is stuck: new pods crash (%2$s)</string>
+    <string name="rollout_deadline">Rollout of %1$s is stuck: progress deadline exceeded</string>
+    <string name="rollout_stuck">Rollout of %1$s is stuck</string>
+    <string name="rollout_part_of">part of rollout %1$s</string>
     <string name="detail_problem_pods">Pods with problems</string>
     <string name="detail_pods_problems">with problems</string>
     <string name="detail_pod_stuck">stuck</string>

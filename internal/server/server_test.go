@@ -214,6 +214,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"protocol_level": 16, "min_app_level": 17,
 		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
 		"resources": 22, "node_resources": 23, "cve": 24,
+		"stuck_rollouts": 26, "rollouts_stuck": 27,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {
@@ -333,7 +334,9 @@ func TestEventProtoFieldNumbersStable(t *testing.T) {
 			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9},
 		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3},
 		&kubepulsev1.CrashingPod{}: {"namespace": 1, "name": 2, "restarts": 3, "since": 4,
-			"reason": 5, "exit_code": 6, "container": 7, "image": 8},
+			"reason": 5, "exit_code": 6, "container": 7, "image": 8, "rollout": 9},
+		&kubepulsev1.StuckRollout{}: {"namespace": 1, "name": 2, "kind": 3, "reason": 4, "ready": 5,
+			"updated": 6, "desired": 7, "restarts": 8, "since": 9},
 		&kubepulsev1.Resources{}: {"cpu_capacity_milli": 1, "cpu_requested_milli": 2, "cpu_used_milli": 3,
 			"memory_capacity_bytes": 4, "memory_requested_bytes": 5, "memory_used_bytes": 6, "pods": 7, "pods_capacity": 8},
 		&kubepulsev1.NodeResources{}: {"name": 1, "resources": 2},

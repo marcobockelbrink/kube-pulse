@@ -28,7 +28,7 @@ flowchart LR
   CLI -- "gRPC, mTLS + Token" --> Pulse
   Pulse --- Store
   Agent -- "Discovery, JWKS" --> IdP
-  Agent -- "list pods, nodes, node metrics<br/>create SubjectAccessReview" --> K8s
+  Agent -- "list pods, nodes, rollouts, node metrics<br/>create SubjectAccessReview" --> K8s
 ```
 
 ---
@@ -106,6 +106,16 @@ an die App; Texte werden bereinigt und gekürzt, Links nur mit `https`. Der Wert
 die Ampel nicht. Fehlt `cve` oder ist der Zustand unbestimmt, ist der Agent zu alt
 (`internal/server/server.go` `cveToProto`).
 
+**Hängende Rollouts.** Ein Deployment, StatefulSet oder DaemonSet, dessen Rollout nicht fertig
+wird, steht im Puls (`stuck_rollouts`, Feld 26: höchstens 20, am längsten hängende zuerst;
+`rollouts_stuck`, Feld 27: volle Zahl). Je Eintrag Art (`Deployment`, `StatefulSet`,
+`DaemonSet`), Grund (`crashing`, `not_ready`, `deadline`), bereite, neue und gewünschte Pods,
+Neustarts der neuen Pods und seit wann. Unbekannte Werte zeigen die Apps unverändert. Ein
+hängender Rollout färbt die Ampel gelb. Ein crashender Pod eines hängenden Rollouts nennt ihn
+in `CrashingPod.rollout` (Feld 9) und zählt weiter in `pods_crashing`. Der Server säubert und
+kürzt die Texte, klemmt die Zahlen auf ≥ 0 (`internal/server/server.go` `rolloutsToProto`).
+Der Verlauf (`ListEvents`) enthält keine Rollouts. Feld 25 bleibt frei.
+
 **ListEvents** (Port 9090). Liefert den Verlauf der Farbwechsel dieser Replika, neueste
 zuerst, optional ab `since`, dazu `recording_since`. Der Verlauf liegt nur im Speicher,
 höchstens 200 Einträge und 7 Tage (`MaxEvents`, `MaxEventAge` in `internal/pulse/events.go`);
@@ -174,7 +184,7 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **(1) Statusmeldung.** Der Agent meldet bei jedem Farbwechsel sofort, sonst alle 15 min
   `green|yellow|red`, eine Replika-Kennung (Hash des Pod-Namens) und optional mit `detail_key`
   verschlüsselte Details (AES-256-GCM: Zahl nicht bereiter Nodes, abstürzender Pods, höchstens
-  drei Namen). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
+  drei Namen; bei Gelb hängende Rollouts zuerst, bei Rot Nodes und Pods zuerst). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
   und `subscribe_key` mit; der Relay prüft, dass sie die `cluster_id` ergeben.
 - **(2) Anmeldung.** Die App meldet je Cluster das Push-Token des Geräts, eine zufällige
   `device_id` und die Schalter (rot/gelb/grün/Details) an, unterschrieben mit `subscribe_key`.
@@ -231,6 +241,7 @@ gültigen Token genau dieser Person.
 | API-Gruppe | Ressourcen | Verben |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
+| `apps` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | `list`, `watch` |
 | `metrics.k8s.io` | `nodes` | `list` (nur mit `metrics.enabled`, Standard an) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
 
@@ -243,6 +254,11 @@ der Metrics-Server oder das Recht, fehlt nur der Verbrauch; der Agent meldet das
 Für den ganzen Cluster nennt der Agent den Verbrauch nur, wenn alle bereiten Nodes Messwerte liefern.
 Damit verlassen auch die Namen gesunder Nodes den Cluster (bisher nur die von Nodes mit Problemen).
 Die Werte ändern die Ampel nicht.
+
+Das Recht auf `apps` braucht der Agent, um hängende Rollouts zu erkennen (Deployment über der
+Fortschrittsfrist, StatefulSet oder DaemonSet seit 10 Minuten ohne Fortschritt; `internal/pulse/rollouts.go`).
+Er verwendet nur Status, Namen und Revisionen. Fehlt das Recht (älteres Chart),
+fehlen nur die Rollouts; der Agent meldet das einmal im Log.
 
 `create` auf `subjectaccessreviews` braucht der Agent, um bei jedem Aufruf die Rechte der
 Person zu prüfen ([ADR-002](adr/002-grpc-security.md)); das ändert nichts im Cluster.
@@ -273,6 +289,9 @@ passieren darf, und braucht so keine Leases. Standard sind 2 Replikas mit PDB
   jede trägt ihren eigenen Zeitstempel.
 - Verlauf und Anmelde-Limit je Person gelten je Replika. Die App führt die Verläufe mehrerer
   Replikas zusammen ([app-ios.md](app-ios.md#verlauf)).
+- Jede Replika führt ihre eigene Rollout-Uhr. Nach dem Neustart einer Replika können die
+  Replikas bis zu 10 Minuten uneins sein, ob ein StatefulSet oder DaemonSet hängt; für Pushes
+  nimmt der Relay den schlechtesten Status aller Replikas.
 
 ### Grenzen und Limits
 
@@ -419,6 +438,16 @@ relay's CVE list and puts the result in the pulse (`cve`, field 24: `CveState`, 
 shortened, links only with `https`. It never changes the light. If `cve` is unset or the state
 is unspecified the agent is too old (`internal/server/server.go` `cveToProto`).
 
+**Stuck rollouts.** A Deployment, StatefulSet or DaemonSet whose rollout does not finish is in
+the pulse (`stuck_rollouts`, field 26: at most 20, longest stuck first; `rollouts_stuck`,
+field 27: full number). Each entry has the kind (`Deployment`, `StatefulSet`, `DaemonSet`),
+the reason (`crashing`, `not_ready`, `deadline`), ready, new and desired pods, restarts of the
+new pods and since when. The apps show unknown values as they are. A stuck rollout turns the
+light yellow. A crashing pod of a stuck rollout names it in `CrashingPod.rollout` (field 9) and
+still counts in `pods_crashing`. The server sanitises and shortens the texts and clamps the
+numbers to ≥ 0 (`internal/server/server.go` `rolloutsToProto`). The history (`ListEvents`)
+carries no rollouts. Field 25 stays free.
+
 **ListEvents** (port 9090). Returns this replica's colour-change history, newest first,
 optionally from `since`, plus `recording_since`. The history is in memory only, at most 200
 entries and 7 days (`MaxEvents`, `MaxEventAge` in `internal/pulse/events.go`); it starts empty
@@ -487,7 +516,7 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **(1) Status report.** On every color change right away, otherwise every 15 min, the agent
   reports `green|yellow|red`, a replica tag (hash of the pod name) and optional details
   encrypted with `detail_key` (AES-256-GCM: number of nodes not ready, crashing pods, at most
-  three names). Signed with `report_key`. On first contact it also sends `report_key` and
+  three names; on yellow stuck rollouts first, on red nodes and pods first). Signed with `report_key`. On first contact it also sends `report_key` and
   `subscribe_key`; the relay checks that they yield the `cluster_id`.
 - **(2) Subscription.** Per cluster the app registers the device's push token, a random
   `device_id` and the switches (red/yellow/green/details), signed with `subscribe_key`.
@@ -543,6 +572,7 @@ exactly that person.
 | API group | Resources | Verbs |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
+| `apps` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | `list`, `watch` |
 | `metrics.k8s.io` | `nodes` | `list` (only with `metrics.enabled`, on by default) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
 
@@ -554,6 +584,11 @@ carries at most 20 nodes, most loaded first. Without a metrics server or without
 only the usage is missing; the agent logs that once. The agent reports cluster-wide usage only when every ready node delivers metrics. The names of
 healthy nodes now leave the cluster too (before, only those of nodes with problems). The figures
 never change the light.
+
+The agent needs the permission on `apps` to detect stuck rollouts (a Deployment past its
+progress deadline, a StatefulSet or DaemonSet without progress for 10 minutes; `internal/pulse/rollouts.go`).
+It uses only status, names and revisions. Without the permission (older chart) only the rollouts
+are missing; the agent logs that once.
 
 The agent needs `create` on `subjectaccessreviews` to check the caller's permissions on every
 call ([ADR-002](adr/002-grpc-security.md)); it changes nothing in the cluster. No leases, no
@@ -581,6 +616,9 @@ Trade-offs:
 - Behind a Service, consecutive answers may come from different replicas; each carries its own timestamp.
 - History and the per-person enrollment limit are per replica. The app merges the histories of
   several replicas ([app-ios.md](app-ios.md#english)).
+- Every replica keeps its own rollout clock. After a replica restart the replicas may disagree
+  for up to 10 minutes about whether a StatefulSet or DaemonSet is stuck; for pushes the relay
+  uses the worst status of all replicas.
 
 ### Limits
 

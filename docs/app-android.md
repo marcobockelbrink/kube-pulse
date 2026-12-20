@@ -34,6 +34,16 @@ English version below: [English](#english).
   Darunter letzter Puls, angemeldet als, Gerät gültig bis, „Neu anmelden“,
   „Cluster entfernen“. Bei Agenten, die diese Angaben noch nicht senden, stehen
   nur Name und Neustarts da.
+- **Rollouts** (im Detail, nur wenn einer hängt), wortgleich zu iOS
+  ([docs/app-ios.md](app-ios.md#was-die-app-zeigt)): Deployments, StatefulSets und DaemonSets,
+  deren Rollout nicht fertig wird, am längsten hängende zuerst (höchstens 20, der Rest als „+N
+  weitere“), je Eintrag Name, Art und Grund, darunter Namespace und seit wann: „Rollout von web
+  hängt: neue Pods werden nicht bereit (0 von 3)“, „… neue Pods crashen (4 Neustarts)“ oder „…
+  Frist überschritten“; unbekannte Gründe als „Rollout von web hängt“. Ein crashender Pod eines
+  hängenden Rollouts trägt „gehört zu Rollout web“. Gelb nennt die Rollouts im Kopf und in der
+  Übersicht mit („Gelb · 1 Rollout hängt“, „2 Pods crashen, 1 Rollout hängt“); die Kachel „mit
+  Problemen“ zählt nur Pods. Agenten ohne diese Felder oder ohne Leserecht auf `apps` (älteres
+  Chart): kein Abschnitt.
 - **Auslastung** (im Detail, über den Problemlisten): drei Tachos für den ganzen
   Cluster – CPU, RAM, Pods. Die große Zahl ist der Verbrauch in Prozent der
   Kapazität („genutzt“), darunter „reserviert N %“; bei Pods die belegten Plätze
@@ -259,6 +269,9 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   Details; Google und der Relay sehen weder Namen noch Klartext. Meldungen für
   entfernte Cluster oder ausgeschaltete Schalter verwirft das Telefon; lässt sich
   ein Cluster nicht zuordnen, erscheint „Ein Cluster hat seinen Status geändert“.
+  Die entschlüsselten Details zählen die Gründe auf, hängende Rollouts zuletzt, dann die Namen
+  (bei Gelb Rollouts vorn, bei Rot Nodes und Pods vorn, Rollouts zuletzt): „1 Pod im Crash-Loop, 1 Rollout hängt: shop/web, shop/web-7d4f9-x2k8p“, wie
+  iOS. Hängende Rollouts lösen keine eigene Mitteilung aus, sie kommen mit der Gelb-Mitteilung.
 - **Sicherheitslücken:** Die Auswahl (ab Werk „ab hoch“, für neue Cluster und einmal still
   für bestehende mit einem Schalter an) geht als `notice_min` an den Relay. Mitteilung bei einer neuen CVE ab der Stufe und wenn sie behoben ist;
   mit „Details mitsenden“ mit CVE-Nummer, Komponente und Fix-Version, sonst
@@ -317,6 +330,13 @@ stuck", and the header tile shows the sum "with problems"; if an agent sends a
 list but a smaller number, the app counts the listed pods; a node notice of a kind
 the app does not know is neither shown nor counted; agents that do not send these details yet
 show name and restarts only);
+stuck rollouts, worded as on iOS (only when one is stuck: Deployments, StatefulSets and
+DaemonSets whose rollout does not finish, longest stuck first, at most 20 plus "+N more", with
+name, kind, reason, namespace and since when – "Rollout of web is stuck: new pods do not become
+ready (0 of 3)", "… new pods crash (4 restarts)" or "… progress deadline exceeded"; a crashing
+pod of a stuck rollout carries "part of rollout web"; yellow names them in the header and the
+overview, "Yellow · 1 rollout stuck", while the "with problems" tile counts pods only; agents
+without these fields or without read access to `apps` show no section);
 resource usage: three gauges for the whole cluster (CPU, RAM, pods) above the
 problem lists – the big number is the usage in percent of capacity ("used") with
 "requested N%" below, for pods the slots in use ("212 / 550"); without a metrics
@@ -454,7 +474,11 @@ goes to the relay as `notice_min`: one notification for a new CVE at or above it
 when it is fixed, with CVE number, component and fix version if "Include details" is on,
 otherwise count and highest level; an older relay without notices locks the picker. The
 phone fills in the cluster name and decrypts the details, so neither
-Google nor the relay sees names or plain text. Notices for removed clusters or
+Google nor the relay sees names or plain text. The details list the reasons, stuck rollouts
+last, then the names (on yellow rollouts first, on red nodes and pods first, rollouts
+last): "1 pod crash-looping, 1 rollout stuck: shop/web,
+shop/web-7d4f9-x2k8p", as on iOS; stuck rollouts trigger no notification of their own, they
+come with the yellow one. Notices for removed clusters or
 switches that are off are dropped on the phone. Default for new clusters: red on.
 Turning all switches off or removing the cluster unregisters the phone; removing
 also clears the cluster's notification.

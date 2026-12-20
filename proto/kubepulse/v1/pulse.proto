@@ -122,6 +122,32 @@ message Pulse {
   // Known CVEs of the Kubernetes core. Unset from agents older than this
   // field. Never changes the light.
   CveCheck cve = 24;
+  // Rollouts that do not finish. At most 20 entries, longest stuck first.
+  // They turn the light yellow like crashing pods. Empty from agents older
+  // than this field.
+  repeated StuckRollout stuck_rollouts = 26;
+  // Full number of stuck rollouts, also above the list limit.
+  int32 rollouts_stuck = 27;
+}
+
+// A rollout that does not finish (see docs/superpowers/specs/2026-12-18-rollouts-design.md).
+message StuckRollout {
+  string namespace = 1;
+  string name = 2;
+  // "Deployment", "StatefulSet" or "DaemonSet"; show unknown values as they are.
+  string kind = 3;
+  // "crashing", "not_ready" or "deadline"; show unknown values as they are.
+  string reason = 4;
+  // Ready new pods.
+  int32 ready = 5;
+  // New pods (of the current revision).
+  int32 updated = 6;
+  // Desired pods.
+  int32 desired = 7;
+  // Container restarts of the new pods.
+  int32 restarts = 8;
+  // Since when the rollout has been stuck.
+  google.protobuf.Timestamp since = 9;
 }
 
 // CveCheck is the result of matching the cluster's Kubernetes versions
@@ -235,6 +261,9 @@ message CrashingPod {
   string container = 7;
   // Container image; empty if the operator hides images.
   string image = 8;
+  // Name of the stuck rollout (same namespace) this pod belongs to; empty if
+  // none. The pod still counts in pods_crashing.
+  string rollout = 9;
 }
 
 // StuckPod is a pod that has not been able to start for five minutes. Pods
