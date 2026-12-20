@@ -75,6 +75,7 @@ import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.ProblemGroup
 import io.github.marcobockelbrink.kubepulse.core.ProblemPod
 import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import java.time.Duration
 import java.time.Instant
@@ -107,6 +108,9 @@ fun ClusterDetail(
     needsNewInvitation: Boolean = false,
     onScanNewInvitation: () -> Unit = {},
     timeStyle: TimeStyle? = null,
+    /** Der Verlauf dieses Clusters (neueste zuerst): die letzten Einträge und „Alle anzeigen“. */
+    events: List<LogEntry> = emptyList(),
+    onShowAllEvents: () -> Unit = {},
 ) {
     val res = LocalResources.current
     val time = timeStyle ?: rememberTimeStyle()
@@ -156,6 +160,7 @@ fun ClusterDetail(
                 s.cve?.let { Vulnerabilities(res, it, now) }
                 if (s.showsCerts) s.certs?.let { Certificates(res, it, now) }
             }
+            ClusterHistorySection(events, now, time, onShowAllEvents)
             Info(res, row, s, now)
             if (!isDemo) {
                 TextButton(
@@ -186,7 +191,7 @@ fun ClusterDetail(
  * wird in den Systemeinstellungen umgestellt) oder eine andere Zeitzone.
  */
 @Composable
-private fun rememberTimeStyle(): TimeStyle {
+fun rememberTimeStyle(): TimeStyle {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     var resumes by remember { mutableIntStateOf(0) }

@@ -112,9 +112,8 @@ English version below: [English](#english).
   sehen sie gesperrt; ohne Push gelten sie nur bis zum Neustart des Agenten. Höchstens
   10 Änderungen je Minute und Replika.
 
-Noch nicht in der Android-App (kommt mit Updates im Test): Verlauf, Feedback. **Weil es keinen
-Verlauf gibt, sind Node-Ereignisse („verschwunden“, „entfernt“, „beigetreten“) nur in der iOS-App
-und in der CLI sichtbar**; die Mitteilung und der Zustand im Detail kommen auch auf Android an.
+Noch nicht in der Android-App (kommt mit Updates im Test): Feedback. Node-Ereignisse
+(„verschwunden“, „entfernt“, „beigetreten“) stehen im [Verlauf](#verlauf).
 Weitere Grenzen dieser Funktion (Agent-Neustart, eine Replika, gleichzeitiger Abruf der
 Einstellungen): [app-ios.md](app-ios.md#bekannte-grenzen).
 
@@ -249,6 +248,33 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   prüft das zusammengeführte Manifest gegen eine Erlaubt-Liste.
 - **Logs** nur in Debug-Builds, nie Tokens, Schlüssel oder Clusternamen.
 
+## Verlauf
+
+Gleich wie auf iOS: dieselben Einträge, Regeln und Grenzen, beschrieben im
+[Verlauf der iOS-App](app-ios.md#verlauf). Beide Apps prüfen das Zusammenführen gegen dieselben
+Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
+
+- **Inhalt:** Farbwechsel des Agenten mit Gründen, Node-Ereignisse (verschwunden, vom Autoscaler
+  oder nach Wartung entfernt, entfernt, beigetreten), App-Ereignisse (Cluster hinzugefügt/entfernt,
+  Gerät registriert/erneuert, Anmeldung nötig, keine Berechtigung, Verbindung
+  verloren/wiederhergestellt) und die Marken „Agent-Verlauf seit“, „Lücke“ und „gekürzt“.
+- **Wo:** in der Übersicht der Knopf „Verlauf“ (alle Cluster, nach Tagen, neueste oben), im Detail
+  eines Clusters die letzten 5 Einträge mit „Alle anzeigen“. TalkBack liest jede Zeile als einen
+  Eintrag.
+- **Abruf:** `ListEvents` mit Node-Ereignissen, höchstens einmal pro Minute und nur im Vordergrund.
+  Der erste Abruf nach jedem Öffnen holt alles, danach nur ab dem jüngsten gespeicherten Wechsel
+  (2 min Überlappung). Ziehen zum Aktualisieren holt alles. Fehler bleiben still.
+  Einladungs-Geräte fragen ohne Token.
+- **Ablage:** nur auf diesem Telefon, verschlüsselt mit einem Keystore-Schlüssel
+  (`files/event_log.bin`), vom Backup und von der Geräteübertragung ausgenommen. Je Cluster
+  höchstens 200 Farbwechsel, 100 App-Ereignisse und 100 Node-Einträge, 7 Tage. Ist die Datei
+  kaputt oder der Schlüssel weg, beginnt der Verlauf leer. Ist der Keystore nur gerade nicht
+  erreichbar, bleibt die Datei unangetastet. „Ablage zurücksetzen“ löscht auch den Verlauf (wie
+  eine Neuinstallation).
+- **Entfernen:** Der Verlauf des Clusters wird gelöscht bis auf „Cluster entfernt“ (ohne Namen,
+  7 Tage). Was dabei liegen blieb, räumt die App beim nächsten Start oder Öffnen weg.
+- **Demo:** zeigt einen eigenen Beispiel-Verlauf und lässt den echten unberührt.
+
 ## Push
 
 - **Nicht erreichbar und Schlafzeiten:** Der Schalter „Nicht erreichbar“ (ab Werk an) gilt für die
@@ -326,7 +352,7 @@ Developer API von Hand, nicht aus der CI.
 
 ## Bekannte Grenzen
 
-- Kein Verlauf und kein Feedback (kommen später).
+- Kein Feedback (kommt später).
 - Keine manuelle Eingabe: nur der Einrichtungs-Link bringt die Server-CA sicher mit.
 - Push braucht Internet (Relay und Google); ohne Internet läuft alles andere weiter.
 - Telefone ohne StrongBox/TEE für P-256 werden nicht unterstützt.
@@ -412,9 +438,8 @@ names the node only with "include details" and is never a "resolved". In the clu
 the **Nodes** section sets the join grace (2 to 60 min, step 1) and the maintenance grace (5 to
 240 min, step 5) through `GetClusterSettings`/`SetClusterSettings`: changeable only with an
 OIDC sign-in, invitation devices see them locked; without push they hold only until the agent
-restarts. At most 10 changes per minute and replica. **Because there is no history, node events
-("vanished", "removed", "joined") are visible only in the iOS app and in the CLI**; the
-notification and the state in the detail arrive on Android too. Further limits of this feature
+restarts. At most 10 changes per minute and replica. Node events ("vanished", "removed",
+"joined") are in the [history](#history). Further limits of this feature
 (agent restart, single replica, simultaneous settings fetch): see
 [app-ios.md](app-ios.md#english).
 
@@ -489,6 +514,32 @@ app lock with biometrics or the screen lock; only the `INTERNET` and
 checked against an allow-list at build time; logs only in debug builds, never
 tokens, keys or cluster names.
 
+### History
+
+Same as on iOS: the same entries, rules and limits, described in the
+[iOS app's history](app-ios.md#history). Both apps test merging against the same cases in
+[`testdata/eventlog/`](../testdata/eventlog/).
+
+- **Content:** agent colour changes with reasons, node events (vanished, removed by the
+  autoscaler or after maintenance, removed, joined), app events (cluster added/removed, device
+  enrolled/renewed, login required, not authorized, connection lost/restored) and the markers
+  "agent history since", "gap" and "truncated".
+- **Where:** the "Verlauf" (history) button in the overview (all clusters, by day, newest
+  first); in a cluster's detail the last 5 entries plus "Alle anzeigen" (show all). TalkBack
+  reads each row as one item.
+- **Fetching:** `ListEvents` with node events, at most once per minute and only in the
+  foreground. The first fetch after each opening fetches everything, later ones only from the
+  newest stored change (2 min overlap). Pull to refresh fetches everything. Errors stay silent.
+  Invitation devices ask without a token.
+- **Storage:** only on this phone, encrypted with a Keystore key (`files/event_log.bin`),
+  excluded from backup and device transfer. Per cluster at most 200 colour changes, 100 app
+  events and 100 node entries, 7 days. If the file is corrupt or the key is gone, the history
+  starts empty; if the Keystore is only unavailable for a moment, the file is left untouched. "Ablage zurücksetzen" (reset storage) also clears the history
+  (like a fresh install).
+- **Removing:** the cluster's history is deleted except "Cluster entfernt" (cluster removed,
+  no name, 7 days). Anything left behind is cleaned up at the next start or opening.
+- **Demo:** shows its own sample history and leaves the real one untouched.
+
 ### Push
 
 - **Unreachable and sleep times:** the switch "Unreachable" (on by default) covers the relay's
@@ -541,5 +592,5 @@ Listing texts, graphics, screenshots, Data safety answers and reviewer notes liv
 
 ### Known limits
 
-No history and no feedback yet; no manual entry; push needs internet; phones without
+No feedback yet; no manual entry; push needs internet; phones without
 StrongBox/TEE support for P-256 are not supported.

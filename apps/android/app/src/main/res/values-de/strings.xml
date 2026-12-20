@@ -506,4 +506,34 @@
     <string name="nodes_readonly_hint">Nur die Einrichtung per Anmeldung kann das ändern</string>
     <string name="nodes_not_persisted_hint">Gilt bis zum Neustart des Agents (Push aus)</string>
     <string name="nodes_changed_hint">Inzwischen geändert, bitte prüfen</string>
+
+    <!-- Verlauf: Texte wortgleich zu iOS (Localizable.xcstrings, Schlüssel in Klammern). -->
+    <string name="history_title">Verlauf</string>
+    <string name="history_title_cluster">Verlauf · %s</string>
+    <string name="history_today">Heute</string>
+    <string name="history_yesterday">Gestern</string>
+    <string name="history_empty">Noch keine Ereignisse.</string>
+    <string name="history_show_all">Alle anzeigen</string>
+    <string name="history_explanation">Erklärung</string>
+    <string name="history_removed_cluster">Entfernter Cluster</string>
+    <string name="history_agent_since">Agent-Verlauf seit %s</string>
+    <string name="event_cluster_added">Cluster hinzugefügt</string>
+    <string name="event_cluster_removed">Cluster entfernt</string>
+    <string name="event_device_enrolled">Gerät registriert</string>
+    <string name="event_device_renewed">Gerät erneuert</string>
+    <string name="event_connection_lost">Verbindung verloren</string>
+    <string name="event_connection_restored">Verbindung wiederhergestellt</string>
+    <string name="event_agent_history_start">Agent-Verlauf beginnt</string>
+    <string name="event_history_gap">Lücke im Agent-Verlauf (Agent neu gestartet)</string>
+    <string name="event_history_gap_help">Für diese Zeit konnte kein kube-pulse-Agent im Cluster eine durchgehende Aufzeichnung nachweisen – meist, weil alle Replikas neu gestartet wurden. Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein.</string>
+    <string name="event_history_truncated">Ältere Einträge nicht mehr verfügbar</string>
+    <string name="event_history_truncated_help">Der Agent behält höchstens 200 Einträge und 7 Tage. Ältere Einträge sind herausgefallen, bevor die App sie abholen konnte. Der Verlauf davor kann unvollständig sein.</string>
+    <string name="event_node_lost">%s verschwunden (nicht vom Autoscaler entfernt)</string>
+    <string name="event_node_removed_autoscaler">%s entfernt (Autoscaler)</string>
+    <string name="event_node_removed_maintenance">%s entfernt (Wartung)</string>
+    <string name="event_node_removed">%s entfernt</string>
+    <string name="event_node_joined">%s beigetreten</string>
+    <string name="event_node_changed">%s geändert</string>
+    <string name="event_color_change_spoken">von %1$s zu %2$s</string>
+    <string name="event_reason_node_not_ready">%s nicht bereit</string>
 </resources>

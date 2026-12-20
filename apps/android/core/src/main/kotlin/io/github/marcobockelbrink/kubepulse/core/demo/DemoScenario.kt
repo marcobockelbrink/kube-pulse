@@ -21,6 +21,10 @@ import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.VersionCount
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
@@ -333,6 +337,44 @@ object DemoScenario {
             nodesNoticed = notices.size,
             certs = stagingCerts(now),
         ).withLoad(stagingNodes())
+    }
+
+    /**
+     * Erfundener Verlauf (heute, gestern, vor drei Tagen) für die drei Demo-Cluster [ids] (Produktion, Staging, docker-lab);
+     * Knoten-Ereignisse und Marken eingeschlossen, wie iOS `DemoScenario.events`; neueste zuerst. Leer, wenn es nicht drei Cluster sind.
+     */
+    fun events(ids: List<UUID>, now: Instant): List<LogEntry> {
+        if (ids.size < 3) return emptyList()
+        val (prod, staging, lab) = ids
+        fun ago(seconds: Long) = now.minusSeconds(seconds)
+        fun e(id: String, cluster: UUID, seconds: Long, kind: LogKind, from: Light? = null, to: Light? = null, reasons: List<String> = emptyList()) =
+            LogEntry(id, cluster, ago(seconds), kind, from, to, reasons)
+        val stuck = stuckPods(now)
+        val stagingReasons = EventLog.reasons(
+            emptyList(),
+            crashingPods(now).take(2).map { io.github.marcobockelbrink.kubepulse.core.eventlog.CrashingPod(it.namespace, it.name, it.restarts) },
+            stuck.take(1).map { io.github.marcobockelbrink.kubepulse.core.eventlog.StuckPod(it.namespace, it.name, it.reason) },
+            STAGING_CRASHING,
+            stuck.size,
+        )
+        return listOf(
+            e("d1", prod, 180, LogKind.COLOR_CHANGE, Light.GREEN, Light.RED, listOf("worker-4")),
+            LogEntry("d2", staging, ago(22 * 60), LogKind.COLOR_CHANGE, Light.GREEN, Light.YELLOW, stagingReasons),
+            e("n1", lab, 150, LogKind.NODE_JOINED, reasons = listOf("worker-5")),
+            e("n2", prod, 5 * 3600, LogKind.NODE_REMOVED_AUTOSCALER, reasons = listOf("worker-7")),
+            e("n3", staging, 40 * 3600, LogKind.NODE_LOST, reasons = listOf("worker-3")),
+            e("a1", lab, 40 * 60, LogKind.CONNECTION_RESTORED),
+            e("a2", lab, 52 * 60, LogKind.CONNECTION_LOST),
+            e("g1", prod, 20 * 3600, LogKind.HISTORY_GAP),
+            e("d3", prod, 26 * 3600, LogKind.COLOR_CHANGE, Light.RED, Light.GREEN),
+            e("d4", prod, 27 * 3600, LogKind.COLOR_CHANGE, Light.GREEN, Light.RED, listOf("worker-2")),
+            e("a3", staging, 30 * 3600, LogKind.LOGIN_REQUIRED),
+            e("d5", staging, 50 * 3600, LogKind.COLOR_CHANGE, Light.YELLOW, Light.GREEN),
+            e("a4", prod, 3 * 86_400, LogKind.DEVICE_ENROLLED),
+            e("a5", prod, 3 * 86_400 + 1, LogKind.CLUSTER_ADDED),
+            e("agent-history-start", prod, 2 * 86_400, LogKind.AGENT_HISTORY_START),
+            e("agent-history-start", staging, 60 * 3600, LogKind.AGENT_HISTORY_START),
+        ).sortedWith(compareByDescending<LogEntry> { it.time }.thenByDescending { it.id }) // wie das echte Log: neueste zuerst
     }
 
     internal fun stagingGreen(now: Instant) =

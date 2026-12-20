@@ -586,7 +586,7 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
   Node, der zwischen zwei Beobachtungen angelegt und gelöscht wird, bleibt unsichtbar. Holen
   beide Replikas die Einstellungen in derselben Sekunde ab, holt die zweite sie beim nächsten
   Bericht nach (Relay nimmt jede Unterschrift nur einmal). Der Verlauf zeigt Node-Einträge
-  höchstens zur Hälfte (100 von 200). Die Android-App hat keinen Verlauf.
+  höchstens zur Hälfte (100 von 200).
 
 - Kein Widget, keine Aktualisierung im Hintergrund (eigene Schritte danach).
 - Keine Eingabe von Hand, nur Einrichtungs-Link.
@@ -1097,7 +1097,7 @@ identity, no tracking.
   replica a loss is missed if the agent ran on the lost host. A node created and deleted between
   two observations stays invisible. If both replicas fetch the settings in the same second, the
   second catches up at its next report (the relay accepts each signature once). The history
-  shows node entries for at most half (100 of 200). The Android app has no history.
+  shows node entries for at most half (100 of 200).
 - No widget, no background refresh (separate steps later).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.

@@ -17,6 +17,10 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
 import io.github.marcobockelbrink.kubepulse.core.SetupLink
 import io.github.marcobockelbrink.kubepulse.core.demo.DemoDriver
+import io.github.marcobockelbrink.kubepulse.core.demo.DemoScenario
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import io.github.marcobockelbrink.kubepulse.core.light
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
 import io.github.marcobockelbrink.kubepulse.core.oidc.TokenManager
@@ -49,6 +53,7 @@ import io.github.marcobockelbrink.kubepulse.store.StoredChain
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -69,6 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.security.cert.CertificateFactory
@@ -208,6 +214,34 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     private val watchers = HashMap<UUID, Watching>()
 
+    // Verlauf
+
+    private val log: EventLog get() = env.eventLog
+    private val mutableEvents = MutableStateFlow<List<LogEntry>>(emptyList())
+
+    /**
+     * Der Verlauf aller bekannten Cluster (neueste zuerst) plus „Cluster entfernt“ der entfernten (wie iOS `events`).
+     * Wird nach jedem Vorgang am Verlauf erneuert. Die Oberfläche filtert je Cluster selbst.
+     */
+    val events: StateFlow<List<LogEntry>> = mutableEvents.asStateFlow()
+
+    /** Der letzte eingereihte Vorgang am Verlauf (alle laufen strikt nacheinander, siehe [logOp]). Nur auf [scope]. */
+    @Volatile
+    private var logOps: Job? = null
+
+    /** Wann der Agent-Verlauf eines Clusters zuletzt abgerufen wurde, welche Cluster in dieser Vordergrund-Sitzung schon ganz geholt sind, laufende Abrufe. */
+    private val lastFetch = HashMap<UUID, Instant>()
+    private val fullFetched = HashSet<UUID>()
+    private val fetchJobs = HashMap<UUID, Fetch>()
+
+    private class Fetch(val job: Job, val full: Boolean)
+
+    /** War der Cluster beim letzten beobachteten Zustand live (für „Verbindung verloren/wiederhergestellt“). */
+    private val lastLive = HashMap<UUID, Boolean>()
+
+    /** Watcher, die wir selbst angehalten haben (Hintergrund, Entfernen, Anmelden): ihre Zustände sind keine Ereignisse. */
+    private val quiet = HashSet<UUID>()
+
     /** Versuche je Cluster, bei denen es kein FCM-Token gab (nur auf [scope], nicht gespeichert). */
     private val fcmMisses = HashMap<UUID, Int>()
     private var heldLogin: Pair<ClusterConfig, Tokens>? = null
@@ -331,7 +365,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         ticker?.cancel()
         ticker = null
         active = false
-        watchers.values.forEach { it.watcher.stop() }
+        watchers.keys.toList().forEach(::quietStop)
     }
 
     private suspend fun startRealIfForeground() {
@@ -339,7 +373,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         opened.join()
         if (mutableLoadFailed.value) withContext(env.io) { openStore() } // Start vor dem ersten Entsperren o. Ä.
         if (mutableLoadFailed.value || !foreground || demo.value != null) return
+        sweepRemovedClusters() // Verlauf ggf. erst jetzt lesbar: ausstehendes Löschen nachholen
         active = true
+        fullFetched.clear() // je Vordergrund-Sitzung ein ganzer Abruf
         records.value.forEach { startWatcher(it) }
         launchPushSync() // Offenes beim Relay nachholen (Abmeldungen, neues Token)
         records.value.forEach { refreshRelayState(it.id) } // schläft ein Cluster, hat er sich abgemeldet?
@@ -365,6 +401,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val driver = DemoDriver(scope, env.clock)
         driver.start()
         demo.value = DemoSession(driver)
+        // Der Verlauf der Demo (erfunden, nur im Speicher) ersetzt die Anzeige, solange sie läuft; der echte bleibt unberührt.
+        mutableEvents.value = DemoScenario.events(driver.clusters.value.map { it.config.id }, env.clock.instant())
     }
 
     /** Beendet die Demo und verwirft ihre Daten (auch die Push-Schalter). */
@@ -373,6 +411,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         d.driver.stop()
         demo.value = null
         mutableSettings.value = emptyMap()
+        mutableEvents.value = emptyList()
+        logOp { } // echten Verlauf wieder anzeigen
         scope.launch { startRealIfForeground() }
     }
 
@@ -607,6 +647,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
         records.value = repo.records()
         mutablePending.value = null
+        recordEvents(listOf(LogKind.CLUSTER_ADDED, LogKind.DEVICE_ENROLLED), record.id)
         if (active) startWatcher(record)
         // Nur mit dem Push-Schalter der Bestätigung; das Hinzufügen wartet nicht darauf.
         if (registrar != null && repo.wantedPush(record.id) != null) scope.launch { applyWantedPush(record.id) }
@@ -700,7 +741,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 io { needsUnboundConsent(t, issuer, newIssuer = false) }
                 mutableBusy.value = BusyStep.REGISTERING
                 mutableRenewProgress.value = RenewProgress(id, AddProgress.Registering)
-                watchers[id]?.watcher?.stop()
+                quietStop(id)
                 stopped = true
                 val chain = withContext(env.io) { env.enroller.enroll(config, t.accessToken, t.idToken, env.keys.existing(issuer)) }
                 val old = io { tokens.store(issuer, t) }
@@ -715,6 +756,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 io { repo.putCluster(updated, StoredChain(chain.chainDer, chain.notAfter)) }
                 records.value = repo.records()
                 outcome = AddProgress.Done
+                recordEvents(listOf(LogKind.DEVICE_RENEWED), id)
                 // Neue Tokens gelten für alle Cluster des Issuers: deren Watcher neu starten.
                 records.value.filter { it.config.oidc?.issuer?.toString() == issuer }.forEach { restartWatcher(it.id) }
             } catch (e: CancellationException) {
@@ -788,7 +830,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (target.config.isInvite) return removeInvite(target)
         return scope.launch {
             try {
-                watchers[id]?.watcher?.stop()
+                quietStop(id)
                 val issuer = target.config.issuer.toString()
                 val last = records.value.none { it.id != id && it.config.oidc?.issuer?.toString() == issuer }
                 if (last) {
@@ -835,6 +877,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 }
                 discardWatcher(id)
                 records.value = repo.records()
+                removeEvents(id)
                 fetchedPush.update { it - id }
                 relayStates.update { it - id }
                 relayReadAt -= id
@@ -1255,6 +1298,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
         val w = watcher(record) ?: return
         revokedFinal -= record.id
+        quiet -= record.id
         w.start()
     }
 
@@ -1268,11 +1312,15 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         revokedFinal -= id
         lastPendingTry -= id
         renewAttempts -= id
+        lastFetch -= id
+        fullFetched -= id
         states.update { it - id }
     }
 
     /** Watcher samt Beobachter weg (ein später gelieferter Zustand des alten Laufs kommt nie mehr an). */
     private fun dropWatcher(id: UUID) {
+        quiet -= id
+        lastLive -= id
         watchers.remove(id)?.let {
             it.watcher.stop()
             it.collector.cancel()
@@ -1341,6 +1389,176 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         return leafMatchesKey(leaf, current)
     }
 
+    // Verlauf: App-Ereignisse und Agent-Verlauf
+
+    /** Wartet, bis alle eingereihten Vorgänge am Verlauf erledigt sind (Tests). */
+    suspend fun flushEventLog() {
+        while (true) {
+            val last = logOps ?: return
+            last.join()
+            if (logOps === last) return
+        }
+    }
+
+    /**
+     * Reiht einen Vorgang am Verlauf hinter alle vorherigen ein (feste Reihenfolge auch über Suspendierungen hinweg),
+     * läuft auf [AppEnvironment.io] und erneuert danach [events]. Fehler der Ablage bleiben still (nichts wird
+     * protokolliert, nie ein Hinweis). Nur auf [scope] aufrufen.
+     */
+    private fun logOp(op: suspend (EventLog) -> Unit): Job {
+        val previous = logOps
+        val job = workScope.launch {
+            previous?.join()
+            try {
+                op(log)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Verlauf nicht lesbar oder nicht schreibbar: still; der nächste Vorgang versucht es wieder.
+            }
+            refreshEvents()
+        }
+        logOps = job
+        return job
+    }
+
+    private suspend fun refreshEvents() {
+        // Erst lesen, dann die Demo prüfen: sie kann während des Lesens starten und zeigt ihren eigenen Verlauf.
+        val read = log.entries(null)
+        if (demo.value != null) return
+        val known = records.value.map { it.id }.toSet()
+        val shown = read.filter { it.clusterId in known || it.kind == LogKind.CLUSTER_REMOVED }
+        // startDemo setzt `demo` vor der Anzeige; startet sie zwischen Prüfung und Setzen, gewinnt die Demo.
+        mutableEvents.update { current -> if (demo.value != null) current else shown }
+    }
+
+    private fun recordEvents(kinds: List<LogKind>, id: UUID) {
+        logOp { l -> for (kind in kinds) l.record(kind, id) }
+    }
+
+    /** Löscht die Einträge des entfernten Clusters und vermerkt nur noch „Cluster entfernt“. */
+    private fun removeEvents(id: UUID) {
+        logOp { l ->
+            l.removeCluster(id)
+            l.record(LogKind.CLUSTER_REMOVED, id)
+        }
+    }
+
+    /**
+     * Löscht Einträge von Clustern, die nicht mehr in der Liste stehen (das Löschen beim Entfernen scheiterte oder die
+     * App wurde vorher beendet), und vermerkt je Cluster „Cluster entfernt“ (wie iOS `sweepRemovedClusters`). Nur mit
+     * gelesener Liste, sonst gälten alle als entfernt. Scheitert ein Löschen, bricht es ab; der nächste Vordergrund versucht es erneut.
+     */
+    private fun sweepRemovedClusters() {
+        if (mutableLoadFailed.value) return
+        logOp { l ->
+            if (mutableLoadFailed.value) return@logOp
+            val known = records.value.map { it.id }.toSet()
+            val orphans = l.entries(null).filter { it.kind != LogKind.CLUSTER_REMOVED && it.clusterId !in known }.map { it.clusterId }.toSet()
+            for (id in orphans) {
+                l.removeCluster(id)
+                l.record(LogKind.CLUSTER_REMOVED, id)
+            }
+        }
+    }
+
+    /** Watcher anhalten, ohne dass der dadurch graue Zustand als Verbindungsverlust im Verlauf landet. */
+    private fun quietStop(id: UUID) {
+        quiet += id
+        lastLive -= id
+        watchers[id]?.watcher?.stop()
+    }
+
+    /**
+     * Zustandswechsel eines laufenden Watchers in den Verlauf (nur Wechsel; Wiederholungen derselben Art fängt
+     * [EventLog.record] ab). Der erste beobachtete Zustand ist nur der Ausgangspunkt, kein Wechsel.
+     */
+    private fun observe(s: ClusterState, id: UUID) {
+        if (id in quiet || record(id) == null) return
+        val previous = lastLive[id]
+        lastLive[id] = s is ClusterState.Live
+        when (s) {
+            is ClusterState.Live -> {
+                if (previous != true) recordRestored(id)
+                fetchAgentHistoryIfDue(id)
+            }
+            ClusterState.NoConnection -> if (previous == true) recordEvents(listOf(LogKind.CONNECTION_LOST), id)
+            ClusterState.LoginRequired -> recordEvents(listOf(LogKind.LOGIN_REQUIRED), id)
+            ClusterState.NotAuthorized -> recordEvents(listOf(LogKind.NOT_AUTHORIZED), id)
+            // Hinweise in der Ansicht, keine eigene Art im Verlauf.
+            ClusterState.DeviceExpired, ClusterState.AgentTooOld, ClusterState.AccessRevoked, is ClusterState.UpdateRequired -> Unit
+        }
+    }
+
+    /** „Verbindung wiederhergestellt“ nur nach einem gemeldeten Problem (verloren, Anmeldung nötig, keine Berechtigung), auch über Neustarts hinweg. */
+    private fun recordRestored(id: UUID) {
+        logOp { l ->
+            val problems = setOf(LogKind.CONNECTION_LOST, LogKind.LOGIN_REQUIRED, LogKind.NOT_AUTHORIZED)
+            val appKinds = problems + setOf(LogKind.CONNECTION_RESTORED, LogKind.CLUSTER_ADDED, LogKind.DEVICE_ENROLLED, LogKind.DEVICE_RENEWED)
+            val last = l.entries(id).firstOrNull { it.kind in appKinds }
+            if (last != null && last.kind in problems) l.record(LogKind.CONNECTION_RESTORED, id)
+        }
+    }
+
+    /**
+     * Agent-Verlauf holen und zusammenführen: höchstens einmal je [EVENT_FETCH_INTERVAL] je Cluster, nur im Vordergrund,
+     * nie zwei zugleich. Der erste Abruf je Vordergrund-Sitzung holt immer alles (nur so zeigt sich eine Lücke, die ein
+     * Teil-Abruf verdeckt), danach nur ab dem jüngsten gespeicherten Agent-Wechsel minus [EVENT_FETCH_OVERLAP]
+     * (Uhrenabweichung, Replika-Versatz; Doppelte fängt `merge` ab). Fehler bleiben still.
+     */
+    private fun fetchAgentHistoryIfDue(id: UUID) {
+        if (!active || env.eventSource == null || record(id) == null || id in fetchJobs) return
+        val now = env.clock.instant()
+        val last = lastFetch[id]
+        if (last != null && !now.isBefore(last) && Duration.between(last, now) < EVENT_FETCH_INTERVAL) return
+        startHistoryFetch(id, full = id !in fullFetched)
+    }
+
+    /** Startet einen Abruf (nur wenn keiner läuft); [full]: ganzer Verlauf. */
+    private fun startHistoryFetch(id: UUID, full: Boolean): Job? {
+        val source = env.eventSource ?: return null
+        val config = record(id)?.config ?: return null
+        if (!active || id in fetchJobs) return null
+        lastFetch[id] = env.clock.instant()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val newest = if (full) null else io { log.newestAgentChange(id) }
+                val since = newest?.minus(EVENT_FETCH_OVERLAP)
+                // Eingeladenes Gerät: nie den Token-Manager fragen (der Aufruf sendet ohnehin kein Token).
+                val token = config.oidc?.let { accessToken(it.issuer.toString(), false) }
+                val history = io { source.listEvents(config, identity(config), since, token) }
+                if (record(id) == null) return@launch
+                var merged = false
+                logOp { l ->
+                    if (record(id) != null) { // inzwischen entfernt: nichts mehr eintragen
+                        l.merge(id, history)
+                        merged = true
+                    }
+                }.join()
+                if (full && merged) fullFetched += id // erst nach erfolgreichem Zusammenführen
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Still; der nächste fällige Puls versucht es wieder, ein ganzer Abruf bleibt ein ganzer.
+            } finally {
+                if (fetchJobs[id]?.job === coroutineContext[Job]) fetchJobs.remove(id)
+            }
+        }
+        fetchJobs[id] = Fetch(job, full)
+        job.start()
+        return job
+    }
+
+    /** Ganzer Verlauf auf Wunsch des Nutzers: ein laufender Abruf wird abgewartet, war er schon ein ganzer, genügt er. */
+    private suspend fun fetchFullHistory(id: UUID) {
+        while (true) {
+            val running = fetchJobs[id] ?: break
+            running.job.join()
+            if (running.full) return
+        }
+        startHistoryFetch(id, full = true)?.join()
+    }
+
     // Ziehen zum Aktualisieren
 
     /**
@@ -1354,12 +1572,17 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             return@launch
         }
         if (!active || mutableBusy.value != null) return@launch
-        val targets = (ids ?: records.value.map { it.id }).filter { record(it) != null && states.value[it] !is ClusterState.Live }
+        val wanted = (ids ?: records.value.map { it.id }).filter { record(it) != null }
+        val targets = wanted.filter { states.value[it] !is ClusterState.Live }
         // Wie der Vordergrund: über startWatcher (eingeladen im Endzustand: frischer Watcher, ausstehendes erneut versucht).
         targets.forEach { id -> record(id)?.let { startWatcher(it) } }
-        if (targets.isEmpty()) return@launch
+        // Dazu der ganze Agent-Verlauf, auch innerhalb der Minutengrenze, aber nie parallel zu einem laufenden Abruf. Die Abrufe
+        // laufen unabhängig weiter, wenn die Frist abläuft.
+        val fetches = wanted.filter { removing != it }.map { id -> scope.launch { fetchFullHistory(id) } }
+        if (targets.isEmpty() && fetches.isEmpty()) return@launch
         withTimeoutOrNull(REFRESH_TIMEOUT) {
             states.first { s -> targets.all { s[it] is ClusterState.Live || record(it) == null } }
+            fetches.forEach { it.join() }
         }
     }
 
@@ -1399,6 +1622,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 mutableBusy.value = null
             }
             if (ok) {
+                // Wie eine frische Installation: der Verlauf beginnt leer, der Abgleich macht nichts zu „Cluster entfernt“.
+                logOp { it.wipe() }
                 afterOpen()
                 startRealIfForeground()
             }
@@ -1627,6 +1852,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         mutablePending.value = null
         if (old != null) {
             discardWatcher(old.id)
+            removeEvents(old.id)
             fetchedPush.update { it - old.id }
             val gone = runCatching { io { identities.remove(old.id) } }.getOrDefault(false)
             if (gone) {
@@ -1638,6 +1864,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             notificationTag?.let { tag -> runCatching { io { env.push?.notifications?.cancel(tag) } } }
             launchPushSync()
         }
+        recordEvents(listOf(LogKind.CLUSTER_ADDED, LogKind.DEVICE_ENROLLED), record.id)
         if (active) startWatcher(record)
     }
 
@@ -1647,7 +1874,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         removing = id
         return scope.launch {
             try {
-                watchers[id]?.watcher?.stop()
+                quietStop(id)
                 var notificationTag: String? = null
                 try {
                     // Scheitert das Löschen der Schlüssel danach, räumt der nächste Start auf.
@@ -1669,6 +1896,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 notificationTag?.let { tag -> runCatching { io { env.push?.notifications?.cancel(tag) } } }
                 discardWatcher(id)
                 records.value = repo.records()
+                removeEvents(id)
                 fetchedPush.update { it - id }
                 mutableSettings.update { it - id }
                 launchPushSync()
@@ -1681,6 +1909,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     /** Nach dem Lesen der Ablage: Reste unterbrochener Einlösungen fegen, Abläufe aus den gespeicherten Ketten übernehmen. */
     private suspend fun afterOpen() {
+        sweepRemovedClusters()
         sweepInviteLeftovers()
         for (r in records.value.filter { it.config.isInvite }) refreshExpiry(r.id)
     }
@@ -1751,6 +1980,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
      * gegen ein ausstehendes; ein Puls stößt ihre Wartung an.
      */
     private fun mirror(s: ClusterState, id: UUID) {
+        observe(s, id)
         if (record(id)?.config?.isInvite == true) {
             when (s) {
                 ClusterState.AccessRevoked, ClusterState.DeviceExpired -> {
@@ -1875,6 +2105,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             return PendingSwitch.KEPT
         }
         record(id)?.let { saveRecord(it.copy(deviceNotAfter = notAfter, enrolledAt = env.clock.instant(), renewAttemptAt = null)) }
+        recordEvents(listOf(LogKind.DEVICE_RENEWED), id)
         renewAttempts -= id
         lastPendingTry -= id
         // Alte Verbindung schließen: ihr Stream endet beim Agenten mit `revoked`; der verworfene Beobachter meldet
@@ -1943,6 +2174,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
         /** Wie iOS `refreshTimeout`. */
         val REFRESH_TIMEOUT = 5.seconds
+
+        /** Agent-Verlauf höchstens so oft je Cluster abrufen (wie iOS `eventFetchInterval`). */
+        val EVENT_FETCH_INTERVAL: Duration = Duration.ofSeconds(60)
+
+        /** Teil-Abrufe beginnen so viel vor dem jüngsten gespeicherten Wechsel (wie iOS `eventFetchOverlap`). */
+        val EVENT_FETCH_OVERLAP: Duration = Duration.ofSeconds(120)
 
         /** Ausstehendes Zertifikat erst nach so langer Zeit (ohne Erfolg) erneut versuchen. */
         val PENDING_RETRY_INTERVAL: Duration = Duration.ofSeconds(60)

@@ -12,6 +12,9 @@ import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.CveLevel
 import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.Light
@@ -560,3 +563,89 @@ fun certThreshold(res: Resources, t: CertThreshold): String = res.getString(
         CertThreshold.D7 -> R.string.push_cert_d7
     },
 )
+
+// Verlauf (wie iOS `EventText`): Das Log speichert Gründe sprachneutral (Node-Name, `ns/pod (N×)`, `ns/pod [Grund]`, `+N`);
+// die Wörter kommen erst hier dazu.
+
+/** Titel eines Eintrags: „Grün → Rot“ bei Farbwechseln, sonst der Text der Art; Node-Arten nennen den Node. */
+fun eventTitle(res: Resources, e: LogEntry): String = when (e.kind) {
+    LogKind.COLOR_CHANGE -> "${eventLightName(res, e.from)} → ${eventLightName(res, e.to)}"
+    LogKind.CLUSTER_ADDED -> res.getString(R.string.event_cluster_added)
+    LogKind.CLUSTER_REMOVED -> res.getString(R.string.event_cluster_removed)
+    LogKind.DEVICE_ENROLLED -> res.getString(R.string.event_device_enrolled)
+    LogKind.DEVICE_RENEWED -> res.getString(R.string.event_device_renewed)
+    LogKind.LOGIN_REQUIRED -> res.getString(R.string.state_login_required)
+    LogKind.NOT_AUTHORIZED -> res.getString(R.string.state_not_authorized)
+    LogKind.CONNECTION_LOST -> res.getString(R.string.event_connection_lost)
+    LogKind.CONNECTION_RESTORED -> res.getString(R.string.event_connection_restored)
+    LogKind.AGENT_HISTORY_START -> res.getString(R.string.event_agent_history_start)
+    LogKind.HISTORY_GAP -> res.getString(R.string.event_history_gap)
+    LogKind.HISTORY_TRUNCATED -> res.getString(R.string.event_history_truncated)
+    LogKind.NODE_LOST -> res.getString(R.string.event_node_lost, eventNodeName(e))
+    LogKind.NODE_REMOVED_AUTOSCALER -> res.getString(R.string.event_node_removed_autoscaler, eventNodeName(e))
+    LogKind.NODE_REMOVED_MAINTENANCE -> res.getString(R.string.event_node_removed_maintenance, eventNodeName(e))
+    LogKind.NODE_REMOVED -> res.getString(R.string.event_node_removed, eventNodeName(e))
+    LogKind.NODE_JOINED -> res.getString(R.string.event_node_joined, eventNodeName(e))
+    LogKind.NODE_CHANGED -> res.getString(R.string.event_node_changed, eventNodeName(e))
+}
+
+/** Der Name steht im Titel (gesäubert, nie leer). */
+private fun eventNodeName(e: LogEntry): String = e.reasons.firstOrNull() ?: EventLog.EMPTY_NAME
+
+private fun eventLightName(res: Resources, light: Light?): String = lightName(res, light ?: Light.GREY)
+
+/** Erklärung für Zeilen, die Fragen aufwerfen (Lücke, Kürzung); sonst `null`. */
+fun eventHelp(res: Resources, e: LogEntry): String? = when (e.kind) {
+    LogKind.HISTORY_GAP -> res.getString(R.string.event_history_gap_help)
+    LogKind.HISTORY_TRUNCATED -> res.getString(R.string.event_history_truncated_help)
+    else -> null
+}
+
+/** Für TalkBack: „von Grün zu Gelb“ statt des Pfeils. */
+fun eventSpokenTitle(res: Resources, e: LogEntry): String =
+    if (e.kind != LogKind.COLOR_CHANGE) eventTitle(res, e) else res.getString(R.string.event_color_change_spoken, eventLightName(res, e.from), eventLightName(res, e.to))
+
+/**
+ * Ein Grund: `+N` → „+N weitere“, `ns/pod (N×)` unverändert, `ns/pod [Grund]` (Pod startet nicht) → „ns/pod (Image nicht ladbar)“,
+ * sonst Node → „… nicht bereit“.
+ */
+fun eventReason(res: Resources, raw: String): String {
+    if (raw.startsWith("+")) raw.drop(1).toIntOrNull()?.let { return res.getString(R.string.detail_more_crashing, it) }
+    if (raw.contains('/')) {
+        val stuck = EventLog.stuckParts(raw) ?: return raw
+        val why = if (stuck.second.isEmpty()) res.getString(R.string.detail_pod_stuck) else stuckReason(res, stuck.second)
+        return "${stuck.first} ($why)"
+    }
+    return res.getString(R.string.event_reason_node_not_ready, raw)
+}
+
+/** Gründe einer Zeile, durch Komma getrennt; bei Node-Einträgen leer (der Name steht schon im Titel). */
+fun eventReasons(res: Resources, e: LogEntry): String =
+    if (e.kind.isNode) "" else e.reasons.joinToString(", ") { eventReason(res, it) }
+
+/** Hinweis „Agent-Verlauf seit …“ zur Marke `agentHistoryStart` (Datum mit Jahr und Uhrzeit nach den Einstellungen des Geräts). */
+fun agentSinceText(res: Resources, marker: LogEntry, style: TimeStyle): String =
+    res.getString(R.string.history_agent_since, formatSkeleton(marker.time, style, "yMMMd" + if (style.use24Hour) "Hm" else "hm"))
+
+/** Uhrzeit einer Zeile; mit [showDay] an einem anderen Tag als [today] mit Tag und Monat. */
+fun eventTimeText(at: Instant, today: LocalDate?, style: TimeStyle, showDay: Boolean): String {
+    val time = if (style.use24Hour) "Hm" else "hm"
+    val other = showDay && at.atZone(style.zone).toLocalDate() != today
+    return formatSkeleton(at, style, if (other) "MMMd$time" else time)
+}
+
+/** Überschrift eines Tages: „Heute“, „Gestern“, sonst „Mittwoch, 9. Dezember“. */
+fun eventDayTitle(res: Resources, day: LocalDate, today: LocalDate?, style: TimeStyle): String = when (day) {
+    today -> res.getString(R.string.history_today)
+    today?.minusDays(1) -> res.getString(R.string.history_yesterday)
+    else -> formatSkeleton(day.atStartOfDay(style.zone).toInstant(), style, "EEEEMMMMd")
+}
+
+/** Zeit oder Datum nach ICU-Muster [skeleton] in der Zeitzone aus [style]. */
+private fun formatSkeleton(at: Instant, style: TimeStyle, skeleton: String): String {
+    val format = DateFormat.getInstanceForSkeleton(skeleton, style.locale)
+    // Wie in `sinceText`: die Ortszeit rechnet java.time aus, ICU schreibt sie nur hin (in GMT, um den Abstand verschoben).
+    format.timeZone = TimeZone.GMT_ZONE
+    val offset = at.atZone(style.zone).offset.totalSeconds
+    return format.format(Date(at.toEpochMilli() + offset * MILLIS_PER_SECOND))
+}

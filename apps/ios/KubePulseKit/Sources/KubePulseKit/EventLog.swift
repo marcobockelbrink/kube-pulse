@@ -325,21 +325,50 @@ public actor EventLog {
     return (names, more)
   }
 
+  // Alle Prüfungen am Text zählen Unicode-Skalare, nicht Grapheme (wie Kotlin, das Zeichen und Codepunkte
+  // sieht): `+` mit kombinierendem Zeichen dahinter ist weiter ein `+`, `/` und ` [` ebenso. Swift-String-
+  // Vergleiche (`hasPrefix`, `contains`, `range(of:)` ohne `.literal`) arbeiten dagegen auf Graphemen.
+
+  private static func hasPrefixScalars(_ s: String, _ prefix: String) -> Bool {
+    s.unicodeScalars.starts(with: prefix.unicodeScalars)
+  }
+
+  private static func hasSuffixScalars(_ s: String, _ suffix: String) -> Bool {
+    s.unicodeScalars.reversed().starts(with: suffix.unicodeScalars.reversed())
+  }
+
+  /// Teilt am letzten Vorkommen von `separator` (Skalarfolge): Text davor und danach.
+  private static func splitAtLast(_ s: String, _ separator: String) -> (head: String, tail: String)? {
+    let scalars = Array(s.unicodeScalars), sep = Array(separator.unicodeScalars)
+    guard !sep.isEmpty, scalars.count >= sep.count else { return nil }
+    var i = scalars.count - sep.count
+    while i >= 0 {
+      if scalars[i..<(i + sep.count)].elementsEqual(sep) {
+        var head = String.UnicodeScalarView(), tail = String.UnicodeScalarView()
+        head.append(contentsOf: scalars[..<i])
+        tail.append(contentsOf: scalars[(i + sep.count)...])
+        return (String(head), String(tail))
+      }
+      i -= 1
+    }
+    return nil
+  }
+
+  private static func containsSlash(_ s: String) -> Bool { s.unicodeScalars.contains("/") }
+
   /// `+N` mit höchstens neun Ziffern, sonst `nil`.
   private static func remainder(_ r: String) -> Int? {
-    let digits = r.dropFirst()
-    guard r.hasPrefix("+"), (1...9).contains(digits.count),
-      digits.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) })
-    else { return nil }
-    return Int(digits)
+    guard hasPrefixScalars(r, "+") else { return nil }
+    let digits = r.unicodeScalars.dropFirst()
+    guard (1...9).contains(digits.count), digits.allSatisfy({ ("0"..."9").contains($0) }) else { return nil }
+    return Int(String(digits))
   }
 
   /// Name aus `ns/pod (N×)`; `nil` für alles andere. Pods enthalten immer `/`
   /// (`namespace/pod`), Node-Namen nie: ein Node `a (2×)` bleibt ein Node.
   private static func crashingName(_ r: String) -> String? {
-    guard r.hasSuffix("×)"), let open = r.range(of: " (", options: .backwards) else { return nil }
-    let name = r[..<open.lowerBound]
-    return name.contains("/") ? String(name) : nil
+    guard hasSuffixScalars(r, "×)"), let (name, _) = splitAtLast(r, " (") else { return nil }
+    return containsSlash(name) ? name : nil
   }
 
   private static func isPod(_ r: String) -> Bool { crashingName(r) != nil || stuckParts(r) != nil }
@@ -349,10 +378,11 @@ public actor EventLog {
   /// Der Grund enthält nie eckige Klammern (`reasons(of:)` entfernt sie), das
   /// letzte ` [` trennt deshalb immer den Namen ab.
   public static func stuckParts(_ r: String) -> (name: String, reason: String)? {
-    guard r.hasSuffix("]"), !r.hasSuffix("×)"), let open = r.range(of: " [", options: .backwards) else { return nil }
-    let name = r[..<open.lowerBound]
-    guard name.contains("/") else { return nil }
-    return (String(name), String(r[open.upperBound...].dropLast()))
+    guard hasSuffixScalars(r, "]"), !hasSuffixScalars(r, "×)"), let (name, rest) = splitAtLast(r, " [") else { return nil }
+    guard containsSlash(name) else { return nil }
+    var reason = rest.unicodeScalars
+    reason.removeLast()
+    return (name, String(reason))
   }
 
   /// Grund ohne Zähler und ohne Ursache: `ns/pod (N×)` und `ns/pod [Grund]` →
@@ -479,7 +509,7 @@ public actor EventLog {
     for node in event.notReadyNodes.prefix(maxReasonItems) {
       let name = clean(node.name)
       // "+…" ist dem Rest-Zähler vorbehalten (und kein gültiger Node-Name).
-      if !name.isEmpty, !name.hasPrefix("+") { out.append(name) }
+      if !name.isEmpty, !hasPrefixScalars(name, "+") { out.append(name) }
     }
     let pods = event.crashingPods.prefix(maxReasonItems)
     for pod in pods {
@@ -489,8 +519,9 @@ public actor EventLog {
     for pod in stuck {
       // Ohne eckige Klammern im Grund, damit `stuckParts` den Namen sicher abtrennt.
       // Erst kappen, dann filtern: nie den ganzen (beliebig langen) Text durchlaufen.
-      let reason = clean(pod.reason, max: maxReasonLength).filter { $0 != "[" && $0 != "]" }
-      out.append("\(clean(pod.namespace))/\(clean(pod.name)) [\(reason)]")
+      var reason = clean(pod.reason, max: maxReasonLength).unicodeScalars
+      reason.removeAll { $0 == "[" || $0 == "]" }
+      out.append("\(clean(pod.namespace))/\(clean(pod.name)) [\(String(reason))]")
     }
     // Ein Zähler für alle ungenannten Pods, crashend wie hängend.
     let more = max(Int(event.podsCrashing) - pods.count, 0) + max(Int(event.podsStuck) - stuck.count, 0)

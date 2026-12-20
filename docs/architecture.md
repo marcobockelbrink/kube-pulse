@@ -116,9 +116,7 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
 - Der Speicher des Trackers liegt im Prozess. Was während eines Agent-Neustarts verschwindet,
   wird nicht gemeldet. Läuft der Agent auf dem verlorenen Host, meldet die zweite Replika; mit
   nur einer Replika kann dieser Fall verloren gehen.
-- Die Ereignisse stehen im Verlauf (`ListEvents`), also in der iOS-App und in der CLI. **Die
-  Android-App hat keinen Verlauf**, Node-Ereignisse sind dort nicht zu sehen; die Mitteilung
-  und der Zustand im Detail kommen auch dort an.
+- Die Ereignisse stehen im Verlauf (`ListEvents`) der iOS- und der Android-App und in der CLI.
 - Node-Einträge belegen höchstens 100 der 200 Verlaufsplätze, damit eine Pool-Rotation den
   Verlauf der Ampelwechsel nicht verdrängt.
 - Fragen beide Replikas die Einstellungen in derselben Sekunde ab, trägt die `GET`-Anfrage
@@ -516,9 +514,7 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
 - The tracker's memory lives in the process. What vanishes during an agent restart is not
   reported. If the agent runs on the lost host, the second replica reports; with a single
   replica this case can be lost.
-- The events are in the history (`ListEvents`), so in the iOS app and in the CLI. **The
-  Android app has no history**, so node events are not visible there; the notice and the state
-  in the detail do arrive.
+- The events are in the history (`ListEvents`) of the iOS and Android apps and in the CLI.
 - Node entries take at most 100 of the 200 history slots, so a pool rotation does not push
   out the history of colour changes.
 - If both replicas fetch the settings in the same second, the `GET` request carries the same
