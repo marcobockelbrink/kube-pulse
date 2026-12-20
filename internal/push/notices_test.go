@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/certs"
 	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
@@ -186,5 +187,163 @@ func TestFingerprintCoversAllSources(t *testing.T) {
 	}}})
 	if got := r2.fingerprint(pulse.Pulse{}); got != "" {
 		t.Fatalf("fingerprint = %q, want empty", got)
+	}
+}
+
+var certNow = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+func certAt(fp string, days float64) certs.Cert {
+	return certs.Cert{
+		Fingerprint: fp, Subject: "CN-" + fp,
+		NotAfter: certNow.Add(time.Duration(days * 24 * float64(time.Hour))),
+		Sources:  []certs.Source{{Kind: certs.KindAPIServer, Name: "kube-apiserver"}, {Kind: certs.KindKubelet, Name: "n1"}},
+	}
+}
+
+func certPulse(complete bool, withdrawn []string, cs ...certs.Cert) pulse.Pulse {
+	return pulse.Pulse{Certs: pulse.CertCheck{Complete: complete, Certs: cs, Withdrawn: withdrawn}}
+}
+
+func fixedNow(t time.Time) func() time.Time { return func() time.Time { return t } }
+
+// Verhalten: Ohne fertige Prüfung macht der Agent keine Aussage zu cert.
+func TestCertNoticesNeedCompleteCheck(t *testing.T) {
+	src := certNotices(nil, fixedNow(certNow))
+	if src.Kind != "cert" {
+		t.Fatalf("kind %q", src.Kind)
+	}
+	p := certPulse(false, nil, certAt("a", 3))
+	if list, ok, err := src.Build(p, testKeys, "x"); ok || err != nil || list != nil {
+		t.Fatalf("ok=%v err=%v len=%d", ok, err, len(list))
+	}
+	if _, ok := src.Fingerprint(p, testKeys); ok {
+		t.Fatal("fingerprint must have no statement")
+	}
+}
+
+// Verhalten: Erst ab 30 Tagen wird gemeldet; alles andere ist ein leerer Stand.
+func TestCertNoticesLevels(t *testing.T) {
+	src := certNotices(nil, fixedNow(certNow))
+	list, ok, err := src.Build(certPulse(true, nil, certAt("far", 40)), testKeys, "x")
+	if !ok || err != nil || len(list) != 0 {
+		t.Fatalf("40 days: ok=%v err=%v len=%d", ok, err, len(list))
+	}
+	list, ok, _ = src.Build(certPulse(true, nil, certAt("soon", 5)), testKeys, "cid")
+	if !ok || len(list) != 1 || list[0].Level != "d7" || list[0].Withdrawn {
+		t.Fatalf("5 days: ok=%v %+v", ok, list)
+	}
+	if list[0].Tag != pushproto.NoticeTag(testKeys.Detail, "cert", "soon") {
+		t.Fatal("tag does not come from the fingerprint")
+	}
+	plain, err := pushproto.OpenNotice(testKeys.Detail, "cid", "cert", list[0].D)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d pushproto.CertDetails
+	if err := json.Unmarshal(plain, &d); err != nil {
+		t.Fatal(err)
+	}
+	if d != (pushproto.CertDetails{Kind: "apiserver", Name: "kube-apiserver", CN: "CN-soon", NotAfter: "2026-12-25"}) {
+		t.Fatalf("details %+v", d)
+	}
+}
+
+// Verhalten: Die Reihenfolge ist höchste Stufe, dann früherer Ablauf; zurückgezogene zuletzt.
+func TestCertNoticesOrder(t *testing.T) {
+	src := certNotices(nil, fixedNow(certNow))
+	p := certPulse(true, []string{"w2", "w1"}, certAt("b", 20), certAt("a", 20), certAt("x", -1), certAt("c", 3), certAt("far", 90))
+	list, ok, _ := src.Build(p, testKeys, "x")
+	want := []string{"x", "c", "a", "b", "w1", "w2"}
+	if !ok || len(list) != len(want) {
+		t.Fatalf("ok=%v len=%d", ok, len(list))
+	}
+	for i, fp := range want {
+		if list[i].Tag != pushproto.NoticeTag(testKeys.Detail, "cert", fp) {
+			t.Fatalf("position %d is not %s", i, fp)
+		}
+	}
+	if list[0].Level != "expired" || !list[4].Withdrawn || list[4].Level != "" || list[4].D != "" {
+		t.Fatalf("levels/withdrawn: %+v %+v", list[0], list[4])
+	}
+}
+
+// Verhalten: Ein Stufenwechsel allein durch Zeitablauf ergibt einen neuen Fingerabdruck.
+func TestCertFingerprintChangesWithTime(t *testing.T) {
+	now := certNow
+	src := certNotices(nil, func() time.Time { return now })
+	p := certPulse(true, nil, certAt("a", 8))
+	fp1, ok := src.Fingerprint(p, testKeys)
+	if !ok {
+		t.Fatal("no statement")
+	}
+	if fp2, _ := src.Fingerprint(p, testKeys); fp2 != fp1 {
+		t.Fatal("fingerprint not stable")
+	}
+	now = certNow.Add(25 * time.Hour)
+	fp3, _ := src.Fingerprint(p, testKeys)
+	if fp3 == fp1 {
+		t.Fatal("level d30 -> d7 by time must change the fingerprint")
+	}
+	list, _, _ := src.Build(p, testKeys, "x")
+	if list[0].Level != "d7" {
+		t.Fatalf("level %q", list[0].Level)
+	}
+}
+
+// Verhalten: Zurückgezogene stehen genau in einem Bericht (Fingerabdruck wechselt hin und zurück).
+func TestCertWithdrawnOnlyInOneReport(t *testing.T) {
+	src := certNotices(nil, fixedNow(certNow))
+	open, _ := src.Fingerprint(certPulse(true, nil, certAt("a", 3)), testKeys)
+	gone, _ := src.Fingerprint(certPulse(true, []string{"a"}), testKeys)
+	after, _ := src.Fingerprint(certPulse(true, nil), testKeys)
+	if open == gone || gone == after {
+		t.Fatalf("fingerprints %q %q %q", open, gone, after)
+	}
+	list, ok, _ := src.Build(certPulse(true, []string{"a"}), testKeys, "x")
+	if !ok || len(list) != 1 || !list[0].Withdrawn || list[0].Level != "" {
+		t.Fatalf("withdrawn: ok=%v %+v", ok, list)
+	}
+}
+
+// Verhalten: Über 64 Hinweise werden ganze Stufen von unten weggelassen.
+func TestCertNoticesCapDropsWholeLevels(t *testing.T) {
+	src := certNotices(nil, fixedNow(certNow))
+	var cs []certs.Cert
+	for i := 0; i < 10; i++ {
+		cs = append(cs, certAt(fmt.Sprintf("e%02d", i), -1))
+	}
+	for i := 0; i < 30; i++ {
+		cs = append(cs, certAt(fmt.Sprintf("a%02d", i), 3))
+	}
+	for i := 0; i < 30; i++ {
+		cs = append(cs, certAt(fmt.Sprintf("b%02d", i), 20))
+	}
+	list, ok, err := src.Build(certPulse(true, nil, cs...), testKeys, "x")
+	if !ok || err != nil || len(list) != 40 {
+		t.Fatalf("ok=%v err=%v len=%d", ok, err, len(list))
+	}
+	for _, n := range list {
+		if n.Level == "d30" {
+			t.Fatal("d30 must be dropped as a whole")
+		}
+	}
+	// Schon die höchste Stufe allein ist zu groß: keine Aussage.
+	var many []certs.Cert
+	for i := 0; i < 65; i++ {
+		many = append(many, certAt(fmt.Sprintf("e%02d", i), -1))
+	}
+	if list, ok, _ := src.Build(certPulse(true, nil, many...), testKeys, "x"); ok || list != nil {
+		t.Fatalf("highest level too large: ok=%v len=%d", ok, len(list))
+	}
+}
+
+// Verhalten: Ein Seal-Fehler lässt die Art weg.
+func TestCertNoticesSealFailureOmitsKind(t *testing.T) {
+	old := sealCert
+	defer func() { sealCert = old }()
+	sealCert = func([32]byte, string, pushproto.CertDetails) (string, error) { return "", fmt.Errorf("boom") }
+	list, ok, err := certNotices(nil, fixedNow(certNow)).Build(certPulse(true, nil, certAt("a", 3)), testKeys, "x")
+	if ok || err != nil || list != nil {
+		t.Fatalf("ok=%v err=%v len=%d", ok, err, len(list))
 	}
 }

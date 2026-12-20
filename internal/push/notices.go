@@ -6,7 +6,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/certs"
 	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
@@ -185,4 +187,133 @@ func (r *Reporter) buildNotices(p pulse.Pulse) map[string][]pushproto.Notice {
 		return nil
 	}
 	return out
+}
+
+// sealCert is a variable so tests can force a seal error.
+var sealCert = pushproto.SealCert
+
+// certItem is one certificate notice before sealing. withdrawn items have no
+// certificate and no level.
+type certItem struct {
+	fp        string
+	level     certs.Level
+	cert      certs.Cert
+	withdrawn bool
+}
+
+// certItems returns the cert notices: open ones (level d30 or worse, judged at
+// now, not at check time) highest level first, then by expiry, then by
+// fingerprint; withdrawn ones last, sorted. At most MaxNoticesPerKind, whole
+// groups only. ok=false when the check is not complete or even the highest
+// group does not fit.
+func certItems(p pulse.Pulse, now time.Time) ([]certItem, bool) {
+	if !p.Certs.Complete {
+		return nil, false
+	}
+	var items []certItem
+	open := map[string]bool{}
+	for _, c := range p.Certs.Certs {
+		if lv := certs.LevelAt(c.NotAfter, now); lv != certs.LevelOK {
+			items = append(items, certItem{fp: c.Fingerprint, level: lv, cert: c})
+			open[c.Fingerprint] = true
+		}
+	}
+	rank := func(lv certs.Level) int { return pushproto.LevelRank("cert", string(lv)) }
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if rank(a.level) != rank(b.level) {
+			return rank(a.level) > rank(b.level)
+		}
+		if !a.cert.NotAfter.Equal(b.cert.NotAfter) {
+			return a.cert.NotAfter.Before(b.cert.NotAfter)
+		}
+		return a.fp < b.fp
+	})
+	var wd []string
+	seen := map[string]bool{}
+	for _, fp := range p.Certs.Withdrawn {
+		if !open[fp] && !seen[fp] {
+			seen[fp] = true
+			wd = append(wd, fp)
+		}
+	}
+	sort.Strings(wd)
+	for _, fp := range wd {
+		items = append(items, certItem{fp: fp, withdrawn: true})
+	}
+	if len(items) > pushproto.MaxNoticesPerKind {
+		// Whole groups from the bottom, as with cve: a cut notice of a
+		// reported level would read as "resolved".
+		group := func(it certItem) string { return fmt.Sprintf("%t/%s", it.withdrawn, it.level) }
+		end := 0
+		for i := 1; i <= len(items); i++ {
+			if i == len(items) || group(items[i]) != group(items[i-1]) {
+				if i > pushproto.MaxNoticesPerKind {
+					break
+				}
+				end = i
+			}
+		}
+		if end == 0 {
+			return nil, false
+		}
+		items = items[:end]
+	}
+	return items, true
+}
+
+// certNotices builds the cert notices. now is the reporter clock, so a level
+// change through time alone changes the fingerprint. A seal error leaves the
+// kind out (no statement), logged once per fingerprint, class only.
+func certNotices(log *slog.Logger, now func() time.Time) NoticeSource {
+	const kind = "cert"
+	var mu sync.Mutex
+	logged := map[string]bool{}
+	note := func(fp string) {
+		mu.Lock()
+		first := !logged[fp]
+		logged[fp] = true
+		mu.Unlock()
+		if first && log != nil {
+			log.Warn("cert notices left out of the report", slog.String("error_class", "seal"))
+		}
+	}
+	build := func(p pulse.Pulse, keys pushproto.Keys, clusterID string) ([]pushproto.Notice, bool, error) {
+		items, ok := certItems(p, now())
+		if !ok {
+			return nil, false, nil
+		}
+		list := make([]pushproto.Notice, 0, len(items))
+		for _, it := range items {
+			n := pushproto.Notice{Tag: pushproto.NoticeTag(keys.Detail, kind, it.fp), Withdrawn: it.withdrawn}
+			if !it.withdrawn {
+				n.Level = string(it.level)
+				d := pushproto.CertDetails{CN: it.cert.Subject, NotAfter: it.cert.NotAfter.UTC().Format("2006-01-02")}
+				if len(it.cert.Sources) > 0 {
+					d.Kind, d.Name = it.cert.Sources[0].Kind, it.cert.Sources[0].Name
+				}
+				blob, err := sealCert(keys.Detail, clusterID, d)
+				if err != nil {
+					note(it.fp)
+					return nil, false, nil
+				}
+				n.D = blob
+			}
+			list = append(list, n)
+		}
+		return list, true, nil
+	}
+	fingerprint := func(p pulse.Pulse, keys pushproto.Keys) (string, bool) {
+		items, ok := certItems(p, now())
+		if !ok {
+			return "", false
+		}
+		tags := make([]string, 0, len(items))
+		for _, it := range items {
+			tags = append(tags, fmt.Sprintf("%s/%s/%t", pushproto.NoticeTag(keys.Detail, kind, it.fp), it.level, it.withdrawn))
+		}
+		sort.Strings(tags)
+		return strings.Join(tags, ","), true
+	}
+	return NoticeSource{Kind: kind, Build: build, Fingerprint: fingerprint}
 }
