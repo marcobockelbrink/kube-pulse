@@ -26,18 +26,21 @@ const (
 type CertCheck struct {
 	// CheckedTime is the time of the last full check (zero = never).
 	CheckedTime time.Time
-	// Certs holds at most MaxCerts entries, the soonest to expire first;
-	// Total is the number before the cut.
+	// Certs holds all certificates, the soonest to expire first (the cap of
+	// MaxCerts applies only on the way to the apps); Total is their number.
 	Certs []certs.Cert
 	Total int
 	// Withdrawn lists fingerprints that vanished with their source; Memory
 	// keeps them for 24 h.
-	Withdrawn           []string
+	Withdrawn []string
+	// Renewed lists fingerprints a reading replaced at the same source
+	// (Ruling H); Memory keeps them for 24 h. Agent only, not sent to the apps.
+	Renewed             []string
 	KubeletState        KubeletState
 	KubeletsUnreachable int
 	// Complete is false until the first full check has finished.
 	Complete bool
 }
 
-// MaxCerts caps CertCheck.Certs.
+// MaxCerts caps the certificates sent to the apps.
 const MaxCerts = 50

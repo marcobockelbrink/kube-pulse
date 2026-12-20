@@ -128,9 +128,10 @@ func TestCertTrackerFirstCheck(t *testing.T) {
 	}
 }
 
-// Verhalten: Mehr als 50 Zertifikate: der Puls trägt die 50 mit der kürzesten
-// Restlaufzeit; Total nennt die volle Zahl.
-func TestCertTrackerCapsAtFifty(t *testing.T) {
+// Verhalten (B1): Mehr als 50 Zertifikate: der Stand des Agenten trägt alle,
+// die Mitteilungen brauchen die volle Liste. Die Kappung auf 50 gilt erst beim
+// Weg zu den Apps (server.certsToProto).
+func TestCertTrackerKeepsFullList(t *testing.T) {
 	var readings []certs.Reading
 	for i := 0; i < 60; i++ {
 		readings = append(readings, certs.Reading{
@@ -143,11 +144,11 @@ func TestCertTrackerCapsAtFifty(t *testing.T) {
 	tr := newTestTracker(fake.NewSimpleClientset(), r, certs.KubeletOn)
 	tr.fullCheck(context.Background())
 	got := tr.Latest()
-	if got.Total != 60 || len(got.Certs) != pulse.MaxCerts {
+	if got.Total != 60 || len(got.Certs) != 60 {
 		t.Fatalf("total %d, listed %d", got.Total, len(got.Certs))
 	}
-	if got.Certs[0].Subject != "c00" || got.Certs[49].Subject != "c49" {
-		t.Errorf("must keep the soonest: first %q, last %q", got.Certs[0].Subject, got.Certs[49].Subject)
+	if got.Certs[0].Subject != "c00" || got.Certs[59].Subject != "c59" {
+		t.Errorf("order: first %q, last %q", got.Certs[0].Subject, got.Certs[59].Subject)
 	}
 }
 
@@ -194,6 +195,31 @@ func TestCertTrackerWithdrawn(t *testing.T) {
 	got := tr.Latest()
 	if len(got.Withdrawn) != 1 || len(got.Certs) != 0 {
 		t.Errorf("want one withdrawn and no certs: %+v", got)
+	}
+}
+
+// Verhalten (Ruling H): Ersetzt eine Lesung am selben Fundort ein Zertifikat,
+// steht der alte Fingerabdruck im Stand unter Renewed, nicht unter Withdrawn.
+func TestCertTrackerRenewed(t *testing.T) {
+	old := testCert(t, "w", certNow.Add(2*24*time.Hour))
+	renewed := testCert(t, "w", certNow.Add(365*24*time.Hour))
+	src := certs.Source{Kind: certs.KindWebhookCA, Name: "w"}
+	r := newFakeReader()
+	r.set([]certs.Reading{{Source: src, Certs: []*x509.Certificate{old}}}, 0)
+	tr := newTestTracker(fake.NewSimpleClientset(), r, certs.KubeletOn)
+	tr.fullCheck(context.Background())
+	if got := tr.Latest(); len(got.Renewed) != 0 {
+		t.Fatalf("nothing renewed yet: %v", got.Renewed)
+	}
+	r.set([]certs.Reading{{Source: src, Certs: []*x509.Certificate{renewed}}}, 0)
+	tr.fullCheck(context.Background())
+	got := tr.Latest()
+	if len(got.Renewed) != 1 || len(got.Withdrawn) != 0 {
+		t.Fatalf("want one renewed and none withdrawn: %+v", got)
+	}
+	got.Renewed[0] = "changed"
+	if tr.Latest().Renewed[0] == "changed" {
+		t.Error("Latest must hand out a copy of Renewed")
 	}
 }
 

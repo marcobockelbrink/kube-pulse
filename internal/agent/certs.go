@@ -184,7 +184,7 @@ func (t *certTracker) fullCheck(ctx context.Context) {
 		return
 	}
 	readings, present, unreachable := t.reader.Read(ctx, nodes, nil)
-	list, withdrawn, _ := t.mem.Apply(readings, present, t.now(), true)
+	list, withdrawn, renewed := t.mem.Apply(readings, present, t.now(), true)
 
 	names := make(map[string]bool, len(nodes))
 	for _, n := range nodes {
@@ -195,7 +195,7 @@ func (t *certTracker) fullCheck(ctx context.Context) {
 	t.seen, t.started = names, true
 	clear(t.pending)
 	t.check.CheckedTime = t.now()
-	t.publish(list, withdrawn, unreachable)
+	t.publish(list, withdrawn, renewed, unreachable)
 }
 
 // partialCheck reads the kubelets of the nodes noted since the last read. The
@@ -217,7 +217,7 @@ func (t *certTracker) partialCheck(ctx context.Context) {
 		return // not marked as seen: the next pulse notes them again
 	}
 	readings, present, unreachable := t.reader.Read(ctx, nodes, only)
-	list, withdrawn, _ := t.mem.Apply(readings, present, t.now(), false)
+	list, withdrawn, renewed := t.mem.Apply(readings, present, t.now(), false)
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -225,17 +225,17 @@ func (t *certTracker) partialCheck(ctx context.Context) {
 		t.seen[n] = true
 	}
 	// The count of the last full check stays; the new nodes add theirs.
-	t.publish(list, withdrawn, t.check.KubeletsUnreachable+unreachable)
+	t.publish(list, withdrawn, renewed, t.check.KubeletsUnreachable+unreachable)
 }
 
 // publish stores the state. Call with t.mu held.
-func (t *certTracker) publish(list []certs.Cert, withdrawn []string, unreachable int) {
+func (t *certTracker) publish(list []certs.Cert, withdrawn, renewed []string, unreachable int) {
+	// The list stays whole: the notices need all of it. The cap of
+	// pulse.MaxCerts applies on the way to the apps.
 	t.check.Total = len(list)
-	if len(list) > pulse.MaxCerts {
-		list = list[:pulse.MaxCerts]
-	}
 	t.check.Certs = list
 	t.check.Withdrawn = withdrawn
+	t.check.Renewed = renewed
 	t.check.Complete = t.mem.Complete()
 	t.check.KubeletsUnreachable = 0
 	switch {
@@ -257,6 +257,7 @@ func (t *certTracker) Latest() pulse.CertCheck {
 	defer t.mu.Unlock()
 	c := t.check
 	c.Withdrawn = slices.Clone(t.check.Withdrawn)
+	c.Renewed = slices.Clone(t.check.Renewed)
 	if t.check.Certs != nil {
 		c.Certs = make([]certs.Cert, len(t.check.Certs))
 		for i, e := range t.check.Certs {
