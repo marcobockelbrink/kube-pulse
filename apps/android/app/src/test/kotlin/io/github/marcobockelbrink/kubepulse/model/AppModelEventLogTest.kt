@@ -370,4 +370,61 @@ class AppModelEventLogTest {
         assertEquals(listOf(LogKind.COLOR_CHANGE), model.kinds())
         model.onBackground()
     }
+
+    // sweepRemovedClusters (wie iOS): Einträge, deren Löschen beim Entfernen scheiterte, werden später nachgeholt.
+
+    @Test
+    fun leftoversOfRemovedClusterAreSweptAtStart() = runTest {
+        val env = TestEnv(this)
+        val stranger = UUID.randomUUID()
+        env.eventLog.record(LogKind.CLUSTER_ADDED, stranger)
+        env.eventLog.record(LogKind.CONNECTION_LOST, stranger)
+        val (model, id) = rig(env)
+        model.flushEventLog()
+        val left = env.eventLog.entries(null)
+        assertEquals(listOf(LogKind.CLUSTER_REMOVED), left.filter { it.clusterId == stranger }.map { it.kind })
+        assertTrue(model.events.value.none { it.clusterId == stranger && it.kind != LogKind.CLUSTER_REMOVED })
+        model.onBackground()
+    }
+
+    @Test
+    fun sweepKeepsKnownClustersAndExistingRemovedMarkers() = runTest {
+        val env = TestEnv(this)
+        val config = testConfig("Produktion")
+        env.eventLog.record(LogKind.CLUSTER_ADDED, config.id)
+        val gone = UUID.randomUUID()
+        env.eventLog.record(LogKind.CLUSTER_REMOVED, gone)
+        val (model, _) = rig(env, config)
+        model.flushEventLog()
+        val all = env.eventLog.entries(null)
+        assertEquals(1, all.count { it.clusterId == config.id && it.kind == LogKind.CLUSTER_ADDED })
+        assertEquals("kein zweiter Marker", 1, all.count { it.clusterId == gone })
+        model.onBackground()
+    }
+
+    @Test
+    fun sweepIsRetriedWhenLogWasUnreadableAtStart() = runTest {
+        val store = object : io.github.marcobockelbrink.kubepulse.core.eventlog.EventLogStore {
+            val inner = MemoryEventLogStore()
+            var broken = true
+
+            override fun load() = if (broken) throw java.io.IOException("gesperrt") else inner.load()
+
+            override fun save(entries: List<io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry>) = inner.save(entries)
+        }
+        val stranger = UUID.randomUUID()
+        store.inner.save(listOf(io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry("a1", stranger, Instant.ofEpochSecond(1_800_000_000), LogKind.CLUSTER_ADDED)))
+        val env = TestEnv(this, eventStore = store)
+        val (model, _) = rig(env)
+        model.flushEventLog()
+        assertEquals("nicht lesbar: nichts gelöscht", 1, store.inner.load().size)
+
+        store.broken = false
+        model.onBackground()
+        model.onForeground()
+        runCurrent()
+        model.flushEventLog()
+        assertEquals(listOf(LogKind.CLUSTER_REMOVED), store.inner.load().filter { it.clusterId == stranger }.map { it.kind })
+        model.onBackground()
+    }
 }

@@ -372,6 +372,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         opened.join()
         if (mutableLoadFailed.value) withContext(env.io) { openStore() } // Start vor dem ersten Entsperren o. Ä.
         if (mutableLoadFailed.value || !foreground || demo.value != null) return
+        sweepRemovedClusters() // Verlauf ggf. erst jetzt lesbar: ausstehendes Löschen nachholen
         active = true
         fullFetched.clear() // je Vordergrund-Sitzung ein ganzer Abruf
         records.value.forEach { startWatcher(it) }
@@ -1433,6 +1434,24 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
     }
 
+    /**
+     * Löscht Einträge von Clustern, die nicht mehr in der Liste stehen (das Löschen beim Entfernen scheiterte oder die
+     * App wurde vorher beendet), und vermerkt je Cluster „Cluster entfernt“ (wie iOS `sweepRemovedClusters`). Nur mit
+     * gelesener Liste, sonst gälten alle als entfernt. Scheitert ein Löschen, bricht es ab; der nächste Vordergrund versucht es erneut.
+     */
+    private fun sweepRemovedClusters() {
+        if (mutableLoadFailed.value) return
+        logOp { l ->
+            if (mutableLoadFailed.value) return@logOp
+            val known = records.value.map { it.id }.toSet()
+            val orphans = l.entries(null).filter { it.kind != LogKind.CLUSTER_REMOVED && it.clusterId !in known }.map { it.clusterId }.toSet()
+            for (id in orphans) {
+                l.removeCluster(id)
+                l.record(LogKind.CLUSTER_REMOVED, id)
+            }
+        }
+    }
+
     /** Watcher anhalten, ohne dass der dadurch graue Zustand als Verbindungsverlust im Verlauf landet. */
     private fun quietStop(id: UUID) {
         quiet += id
@@ -1878,6 +1897,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     /** Nach dem Lesen der Ablage: Reste unterbrochener Einlösungen fegen, Abläufe aus den gespeicherten Ketten übernehmen. */
     private suspend fun afterOpen() {
+        sweepRemovedClusters()
         sweepInviteLeftovers()
         for (r in records.value.filter { it.config.isInvite }) refreshExpiry(r.id)
     }

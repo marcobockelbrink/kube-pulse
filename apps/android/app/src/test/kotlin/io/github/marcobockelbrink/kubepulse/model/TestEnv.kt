@@ -414,7 +414,12 @@ object DeviceChains {
 
 /** Echte Ablage in einer temporären Datei, alles andere als zählende Attrappen. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class TestEnv(private val test: TestScope, marked: Boolean = false, withSettings: Boolean = true) {
+class TestEnv(
+    private val test: TestScope,
+    marked: Boolean = false,
+    withSettings: Boolean = true,
+    eventStore: io.github.marcobockelbrink.kubepulse.core.eventlog.EventLogStore = MemoryEventLogStore(),
+) {
     /** `marked`: Modell auf „main“, Arbeit auf „io“ (beide markiert, siehe [ThreadMarks]). */
     val main: CoroutineDispatcher? = if (marked) MarkedDispatcher(StandardTestDispatcher(test.testScheduler), "main") else null
     val io: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler).let { if (marked) MarkedDispatcher(it, "io") else it }
@@ -475,7 +480,7 @@ class TestEnv(private val test: TestScope, marked: Boolean = false, withSettings
 
     /** Agent-Verlauf (`ListEvents`) und der Verlauf der App, im Speicher. */
     val events = FakeEvents()
-    val eventLog = EventLog(MemoryEventLogStore(), now = { clock.instant() })
+    val eventLog = EventLog(eventStore, now = { clock.instant() })
 
     /** Sprung der Wanduhr ohne virtuelle Zeit (Tage vorspulen, ohne dass Watcher-Fristen ablaufen). */
     var clockOffset: Duration = Duration.ZERO
