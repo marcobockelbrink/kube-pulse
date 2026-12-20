@@ -23,9 +23,13 @@ class ModelHostTest {
         val caller = Thread.currentThread()
         val gate = CountDownLatch(1)
         var builtOn: Thread? = null
+        // Name beim Bauen festhalten: Im Debug-Modus von kotlinx.coroutines (Tests mit -ea) hängt der Thread
+        // vorübergehend " @coroutine#N" an; später gelesen, wackelte der Vergleich unter Last.
+        var builtOnName: String? = null
         val host = ModelHost(backgroundScope, io) {
             check(gate.await(5, TimeUnit.SECONDS)) { "nie freigegeben" }
             builtOn = Thread.currentThread()
+            builtOnName = Thread.currentThread().name.substringBefore(" @")
             "model"
         }
         assertNull("noch nicht gebaut", host.value.value)
@@ -39,7 +43,7 @@ class ModelHostTest {
         host.value.filterNotNull().first()
         testScheduler.advanceUntilIdle()
         assertNotEquals(caller, builtOn)
-        assertEquals("io-test", builtOn?.name)
+        assertEquals("io-test", builtOnName)
         assertEquals(listOf("foreground:model", "background:model"), calls)
 
         host.whenReady { calls += "now:$it" } // fertig: sofort
