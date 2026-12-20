@@ -298,10 +298,18 @@ func errorClass(err error) string {
 }
 
 func details(p pulse.Pulse) pushproto.Details {
-	d := pushproto.Details{NodesNotReady: len(p.NotReadyNodes), PodsCrashing: max(p.PodsCrashing, len(p.CrashingPods)),
+	// Only nodes that are really not ready; joining and maintenance nodes are not.
+	var notReady []string
+	for _, n := range p.NotReadyNodes {
+		if n.State == pulse.NodeNotReady {
+			notReady = append(notReady, n.Name)
+		}
+	}
+	d := pushproto.Details{NodesNotReady: len(notReady), PodsCrashing: max(p.PodsCrashing, len(p.CrashingPods)),
 		PodsStuck: max(p.PodsStuck, len(p.StuckPods)), RolloutsStuck: max(p.RolloutsStuck, len(p.StuckRollouts))}
-	if p.NodesTotal > p.NodesReady {
-		d.NodesNotReady = max(d.NodesNotReady, p.NodesTotal-p.NodesReady)
+	// The list is cut at MaxListed; the counters are complete.
+	if red := p.NodesTotal - p.NodesReady - p.NodesJoining - p.NodesMaintenance; red > 0 {
+		d.NodesNotReady = max(d.NodesNotReady, red)
 	}
 	var rollouts []string
 	for _, ro := range p.StuckRollouts {
@@ -312,9 +320,7 @@ func details(p pulse.Pulse) pushproto.Details {
 	if p.Status == pulse.StatusYellow {
 		d.Names = append(d.Names, rollouts...)
 	}
-	for _, n := range p.NotReadyNodes {
-		d.Names = append(d.Names, n.Name)
-	}
+	d.Names = append(d.Names, notReady...)
 	for _, c := range p.CrashingPods {
 		d.Names = append(d.Names, c.Namespace+"/"+c.Name)
 	}

@@ -566,3 +566,22 @@ func TestReporterDefaultHasNodeSource(t *testing.T) {
 		t.Fatalf("with base: %v", got)
 	}
 }
+
+// Verhalten: Der Tag hängt nicht von der Zeitzone der Anlagezeit ab
+// (metav1.Time liefert Local, andere Quellen UTC).
+func TestNodeTagIgnoresTimeZone(t *testing.T) {
+	src := nodeNotices(nil)
+	utc := lostNode("n", time.Hour, true, 0)
+	loc := utc
+	loc.Created = utc.Created.In(time.FixedZone("X", 5*3600+1800))
+	a, _, _ := src.Build(nodePulse(true, []pulse.LostNode{utc}, nil), testKeys, "x")
+	b, _, _ := src.Build(nodePulse(true, []pulse.LostNode{loc}, nil), testKeys, "x")
+	if a[0].Tag != b[0].Tag {
+		t.Fatal("tag differs between zones")
+	}
+	fa, _ := src.Fingerprint(nodePulse(true, []pulse.LostNode{utc}, nil), testKeys)
+	fb, _ := src.Fingerprint(nodePulse(true, []pulse.LostNode{loc}, nil), testKeys)
+	if fa != fb {
+		t.Fatal("fingerprint differs between zones")
+	}
+}

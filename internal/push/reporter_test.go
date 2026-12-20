@@ -301,7 +301,7 @@ func TestReporterDetailsEncrypted(t *testing.T) {
 	rep, id := startReporter(t, r, nil)
 	rep.Observe(pulse.Pulse{
 		Status:        pulse.StatusRed,
-		NotReadyNodes: []pulse.NotReadyNode{{Name: "secret-node-1"}, {Name: "secret-node-2"}},
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "secret-node-1", State: pulse.NodeNotReady}, {Name: "secret-node-2", State: pulse.NodeNotReady}},
 		CrashingPods:  []pulse.CrashingPod{{Namespace: "prod", Name: "billing-0"}},
 		PodsCrashing:  7,
 	})
@@ -594,7 +594,7 @@ func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
 func TestDetailsRolloutsFirst(t *testing.T) {
 	d := details(pulse.Pulse{
 		Status:        pulse.StatusYellow,
-		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a"}},
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a", State: pulse.NodeNotReady}},
 		StuckRollouts: []pulse.StuckRollout{{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutCrashing}},
 		RolloutsStuck: 1,
 		CrashingPods:  []pulse.CrashingPod{{Namespace: "shop", Name: "web-7d9f-abcde", Rollout: "web"}},
@@ -622,7 +622,7 @@ func TestDetailsRolloutsFirst(t *testing.T) {
 func TestDetailsRedRolloutsLast(t *testing.T) {
 	d := details(pulse.Pulse{
 		Status:        pulse.StatusRed,
-		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a"}},
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a", State: pulse.NodeNotReady}},
 		StuckRollouts: []pulse.StuckRollout{
 			{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment},
 			{Namespace: "shop", Name: "db", Kind: pulse.KindStatefulSet},
@@ -691,5 +691,28 @@ func TestReporterNewStuckRolloutWaitsForHeartbeat(t *testing.T) {
 	}
 	if g.report.Status != "yellow" || d.RolloutsStuck != 1 || d.Names[0] != "shop/web" {
 		t.Fatalf("heartbeat = %s, details = %+v", g.report.Status, d)
+	}
+}
+
+// Verhalten: Im Statustext zählen und heißen nur wirklich nicht bereite Nodes;
+// beitretende und in Wartung zählen nicht, auch nicht über NodesTotal-NodesReady.
+func TestDetailsCountOnlyNotReadyNodes(t *testing.T) {
+	p := pulse.Pulse{
+		Status: pulse.StatusRed, NodesTotal: 5, NodesReady: 2, NodesJoining: 1, NodesMaintenance: 1,
+		NotReadyNodes: []pulse.NotReadyNode{
+			{Name: "joining", State: pulse.NodeJoining},
+			{Name: "broken", State: pulse.NodeNotReady},
+			{Name: "drained", State: pulse.NodeMaintenance},
+		},
+	}
+	d := details(p)
+	if d.NodesNotReady != 1 || len(d.Names) != 1 || d.Names[0] != "broken" {
+		t.Fatalf("details = %+v", d)
+	}
+	// Nur beitretende: keine nicht bereiten Nodes.
+	p = pulse.Pulse{Status: pulse.StatusYellow, NodesTotal: 3, NodesReady: 2, NodesJoining: 1,
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "joining", State: pulse.NodeJoining}}}
+	if d := details(p); d.NodesNotReady != 0 || len(d.Names) != 0 {
+		t.Fatalf("joining only: %+v", d)
 	}
 }
