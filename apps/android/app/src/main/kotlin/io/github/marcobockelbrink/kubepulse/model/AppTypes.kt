@@ -13,6 +13,10 @@ import io.github.marcobockelbrink.kubepulse.core.ClusterSettings
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.NodeGrace
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentHistory
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLogStore
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
@@ -112,6 +116,7 @@ fun interface PulseSources {
  * @property timeSource monotone Zeit für `PulseWatcher`; in der App `ElapsedRealtime` (läuft im
  *   Tiefschlaf weiter, `TimeSource.Monotonic` nicht).
  * @property io Dispatcher für Datei- und Keystore-Zugriffe.
+ * @property eventSource `null`: kein Abruf des Agent-Verlaufs (Tests, Vorschau).
  */
 class AppEnvironment(
     val repository: ClusterRepository,
@@ -134,7 +139,27 @@ class AppEnvironment(
     val inviteMarker: InviteMarker = MemoryInviteMarker(),
     /** Einstellungen eines Clusters beim Agenten (Anlaufzeit, Wartungsfrist); ohne: keine Einstellungen. */
     val settings: ClusterSettingsSource? = null,
+    /** `ListEvents` beim Agenten (Agent-Verlauf); ohne: nur die Ereignisse der App. */
+    val eventSource: EventSource? = null,
+    /** Der Verlauf (in der App `EventLogs.of`, in Tests im Speicher). Nicht über den `AppGraph` holen. */
+    val eventLog: EventLog = EventLog(MemoryEventLogStore()),
 )
+
+/** `ListEvents` eines Clusters mit der Geräte-Identität (mTLS) und dem Access-Token (eingeladen: `null`, es geht keins mit). */
+fun interface EventSource {
+    suspend fun listEvents(config: ClusterConfig, identity: ClientIdentity, since: java.time.Instant?, accessToken: String?): AgentHistory
+}
+
+/** Verlauf ohne Datei (Vorschau, Tests). */
+class MemoryEventLogStore : EventLogStore {
+    private var entries: List<LogEntry> = emptyList()
+
+    override fun load(): List<LogEntry> = entries
+
+    override fun save(entries: List<LogEntry>) {
+        this.entries = entries
+    }
+}
 
 /** `GetClusterSettings`/`SetClusterSettings` beim Agenten (mTLS-Identität und Access-Token des Clusters; eingeladen: `null`). */
 interface ClusterSettingsSource {

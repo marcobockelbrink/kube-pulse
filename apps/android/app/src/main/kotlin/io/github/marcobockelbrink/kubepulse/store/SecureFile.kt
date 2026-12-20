@@ -42,7 +42,7 @@ class KeystoreSealer(private val alias: String = ALIAS) : Sealer {
 
     override fun open(sealed: ByteArray): ByteArray {
         if (sealed.size < 1 + IV_SIZE + TAG_BITS / 8 || sealed[0] != VERSION) {
-            throw GeneralSecurityException("unknown store format")
+            throw UnreadableStoreException("unknown store format")
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(create = false), GCMParameterSpec(TAG_BITS, sealed, 1, IV_SIZE))
@@ -52,7 +52,7 @@ class KeystoreSealer(private val alias: String = ALIAS) : Sealer {
 
     private fun key(create: Boolean): SecretKey = synchronized(LOCK) {
         (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
-        if (!create) throw GeneralSecurityException("store key missing")
+        if (!create) throw UnreadableStoreException("store key missing")
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -76,6 +76,12 @@ class KeystoreSealer(private val alias: String = ALIAS) : Sealer {
         private val LOCK = Any()
     }
 }
+
+/**
+ * Der Inhalt lässt sich dauerhaft nicht öffnen: unbekanntes Format oder der Schlüssel fehlt im Keystore (z. B. nach
+ * Neuinstallation). Anders als ein vorübergehender Keystore-Fehler (gesperrt, nicht bereit) ändert sich das nicht mehr.
+ */
+class UnreadableStoreException(message: String) : GeneralSecurityException(message)
 
 /** Gibt es die Datei? [UNKNOWN], wenn sich das nicht sicher feststellen lässt (nie als „fehlt“ werten). */
 enum class Presence { ABSENT, PRESENT, UNKNOWN }

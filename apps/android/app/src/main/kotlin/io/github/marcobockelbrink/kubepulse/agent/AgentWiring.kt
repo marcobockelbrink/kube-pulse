@@ -4,6 +4,7 @@ import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.NodeGrace
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
 import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsSource
+import io.github.marcobockelbrink.kubepulse.model.EventSource
 import io.github.marcobockelbrink.kubepulse.push.PushConfigSource
 import io.grpc.ManagedChannel
 
@@ -30,5 +31,11 @@ object AgentWiring {
 
             override suspend fun set(config: ClusterConfig, identity: ClientIdentity, accessToken: String?, grace: NodeGrace, baseVersion: Long) =
                 ClusterSettingsFetcher(config, { open(config.addr, config.serverCaDer, identity) }).set(accessToken, grace, baseVersion)
+        }
+
+    /** `ListEvents` mit der Geräte-Identität (mTLS); immer mit Knoten-Ereignissen, eingeladen ohne Token. */
+    fun eventSource(open: (String, ByteArray, ClientIdentity?) -> ManagedChannel = AgentChannel::open): EventSource =
+        EventSource { config, identity, since, accessToken ->
+            EventFetcher(config, { open(config.addr, config.serverCaDer, identity) }).listEvents(since, accessToken)
         }
 }

@@ -18,6 +18,11 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.security.KeyStoreException
+import java.security.ProviderException
+import javax.crypto.AEADBadTagException
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.UserNotAuthenticatedException
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -143,5 +148,54 @@ class EventLogFileTest {
     fun oneInstancePerProcessAndFile() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertSame(EventLogs.of(context), EventLogs.of(context))
+    }
+
+    /** Ein Sealer, dessen `open` mit [failure] scheitert (Keystore-Zustände). */
+    private fun failingOpen(failure: Throwable): EventLogFile {
+        store().save(sample)
+        val sealer = object : Sealer {
+            override fun seal(plain: ByteArray): ByteArray = this@EventLogFileTest.sealer.seal(plain)
+            override fun open(sealed: ByteArray): ByteArray = throw failure
+        }
+        return EventLogFile(SecureFile(path, sealer))
+    }
+
+    @Test
+    fun transientKeystoreErrorsAreReadErrorsAndNeverOverwrite() = runTest {
+        val transient = listOf(
+            UserNotAuthenticatedException(),
+            KeyStoreException("keystore not ready"),
+            ProviderException("keystore busy"),
+            java.security.GeneralSecurityException("device locked", java.security.UnrecoverableKeyException("locked")),
+        )
+        for (failure in transient) {
+            val file = failingOpen(failure)
+            val before = path.readBytes()
+            try {
+                file.load()
+                fail("erwartet IOException für $failure")
+            } catch (_: CorruptEventLogException) {
+                fail("vorübergehender Fehler darf nicht als kaputt gelten: $failure")
+            } catch (_: IOException) {
+            }
+            val log = EventLog(file, now = { t0 })
+            try {
+                log.record(LogKind.CLUSTER_ADDED, cluster)
+                fail("erwartet IOException für $failure")
+            } catch (_: IOException) {
+            }
+            assertArrayEquals("Datei bleibt unberührt: $failure", before, path.readBytes())
+        }
+    }
+
+    @Test
+    fun permanentKeyLossAndBadTagAreCorrupt() {
+        for (failure in listOf(AEADBadTagException("tag"), KeyPermanentlyInvalidatedException(), UnreadableStoreException("unknown store format"), UnreadableStoreException("store key missing"))) {
+            try {
+                failingOpen(failure).load()
+                fail("erwartet CorruptEventLogException für $failure")
+            } catch (_: CorruptEventLogException) {
+            }
+        }
     }
 }

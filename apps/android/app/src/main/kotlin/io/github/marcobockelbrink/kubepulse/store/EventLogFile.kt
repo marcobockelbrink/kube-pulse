@@ -21,7 +21,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
 import java.io.IOException
-import java.security.GeneralSecurityException
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import javax.crypto.AEADBadTagException
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.util.UUID
@@ -33,10 +34,11 @@ import java.util.UUID
  *
  * Lesen ([load]):
  * - Datei fehlt nachweislich: leerer Verlauf.
- * - Inhalt nicht entschlüsselbar (anderer Schlüssel, z. B. nach Neuinstallation) oder keine Form, die diese
+ * - Inhalt nicht entschlüsselbar (falscher Tag, anderer oder dauerhaft ungültiger Schlüssel, z. B. nach Neuinstallation) oder keine Form, die diese
  *   Version kennt: [CorruptEventLogException]. [EventLog] startet dann leer und überschreibt die Datei erst
  *   bei der ersten echten Änderung; der Verlauf baut sich aus dem Agent-Verlauf wieder auf.
- * - Datei nicht lesbar (EACCES, EIO, Fehlen nicht prüfbar): [IOException] als Lesefehler; [EventLog] speichert
+ * - Datei oder Schlüssel vorübergehend nicht lesbar (EACCES, EIO, Gerät gesperrt, Keystore nicht bereit, Fehlen nicht
+ *   prüfbar): [IOException] als Lesefehler; [EventLog] speichert
  *   dann nichts.
  * - Ein einzelner Eintrag mit unbekannter Art (neuere App-Version) wird übersprungen.
  *
@@ -53,19 +55,35 @@ class EventLogFile(private val file: SecureFile) : EventLogStore {
         val plain = try {
             file.read()
         } catch (e: IOException) {
-            // SecureFile meldet Schlüssel- und Entschlüsselungsfehler als IOException mit dieser Ursache.
-            if (e.cause is GeneralSecurityException) throw CorruptEventLogException("event log undecryptable")
-            throw e
+            if (isPermanent(e.cause)) throw CorruptEventLogException("event log undecryptable")
+            throw e // vorübergehend (gesperrt, Keystore nicht bereit, E/A): Lesefehler, nie überschreiben
+        } catch (e: RuntimeException) {
+            // Keystore-Fehler wie `ProviderException` kommen ungeprüft; für den Verlauf sind sie Lesefehler.
+            throw IOException("event log not readable", e)
         }
         return decode(plain)
     }
 
     override fun save(entries: List<LogEntry>) {
-        file.write(encode(entries).toByteArray(Charsets.UTF_8))
+        try {
+            file.write(encode(entries).toByteArray(Charsets.UTF_8))
+        } catch (e: IOException) {
+            throw e
+        } catch (e: RuntimeException) {
+            throw IOException("event log not writable", e)
+        }
     }
 
     internal companion object {
         private const val VERSION = 1
+
+        /**
+         * Nur diese Ursachen gelten als dauerhaft: falscher Tag (andere Daten oder anderer Schlüssel), ein dauerhaft
+         * ungültig gewordener Schlüssel, unbekanntes Format oder fehlender Schlüssel. Alles andere (Gerät gesperrt,
+         * `UserNotAuthenticatedException`, `ProviderException`, `KeyStoreException` …) kann beim nächsten Mal gehen.
+         */
+        private fun isPermanent(cause: Throwable?): Boolean =
+            cause is AEADBadTagException || cause is KeyPermanentlyInvalidatedException || cause is UnreadableStoreException
 
         fun encode(entries: List<LogEntry>): String = buildJsonObject {
             put("v", VERSION)

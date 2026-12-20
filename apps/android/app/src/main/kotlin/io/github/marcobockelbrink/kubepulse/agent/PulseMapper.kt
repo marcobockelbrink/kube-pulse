@@ -23,6 +23,12 @@ import io.github.marcobockelbrink.kubepulse.core.VersionCount
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
 import io.github.marcobockelbrink.kubepulse.core.push.PushText
 import kubepulse.v1.PulseOuterClass
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentEvent
+import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentHistory
+import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentNodeChange
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import java.time.DateTimeException
 import java.time.Instant
 
 /**
@@ -254,4 +260,55 @@ object PulseMapper {
      */
     internal fun instant(t: Timestamp): Instant? =
         if (ShownTime.isShown(t.seconds)) Instant.ofEpochSecond(t.seconds, t.nanos.coerceIn(0, MAX_NANOS).toLong()) else null
+
+    /**
+     * `ListEventsResponse` → [AgentHistory] (wie iOS `EventLog.entry(from:)`): Zeiten mit voller Genauigkeit, ein Ereignis
+     * ohne (oder außerhalb des Kalenders liegende) Zeit entfällt, `STATUS_UNSPECIFIED` ist `null` (nie Grau: der
+     * Start-Eintrag des Agenten hat kein `from` und wird vom Verlauf verworfen), Knoten-Ereignisse gehen roh durch, die
+     * Gründe baut [EventLog.reasons] aus den rohen Feldern. ID, Länge und Säuberung prüft der Verlauf.
+     */
+    fun toHistory(r: PulseOuterClass.ListEventsResponse): AgentHistory = AgentHistory(
+        events = r.eventsList.mapNotNull(::event),
+        recordingSince = if (r.hasRecordingSince()) exact(r.recordingSince) else null,
+        coveredSince = if (r.hasCoveredSince()) exact(r.coveredSince) else null,
+        truncatedBefore = if (r.hasTruncatedBefore()) exact(r.truncatedBefore) else null,
+    )
+
+    private fun event(e: PulseOuterClass.PulseEvent): AgentEvent? {
+        if (!e.hasTime()) return null
+        val time = exact(e.time) ?: return null
+        val node = if (e.hasNodeEvent()) AgentNodeChange(e.nodeEvent.kind, e.nodeEvent.name, e.nodeEvent.reason) else null
+        val reasons = if (node != null) {
+            emptyList()
+        } else {
+            EventLog.reasons(
+                notReadyNodes = e.notReadyNodesList.map { it.name },
+                crashingPods = e.crashingPodsList.map { io.github.marcobockelbrink.kubepulse.core.eventlog.CrashingPod(it.namespace, it.name, it.restarts) },
+                stuckPods = e.stuckPodsList.map { io.github.marcobockelbrink.kubepulse.core.eventlog.StuckPod(it.namespace, it.name, it.reason) },
+                podsCrashing = e.podsCrashing,
+                podsStuck = e.podsStuck,
+            )
+        }
+        return AgentEvent(e.id, time, light(e.from), light(e.to), reasons, node)
+    }
+
+    /** Farbe des Verlaufs; unbekannt (`STATUS_UNSPECIFIED`, neuerer Agent) ist `null`, nie Grau. */
+    private fun light(s: PulseOuterClass.Status): Light? = when (s) {
+        PulseOuterClass.Status.STATUS_GREEN -> Light.GREEN
+        PulseOuterClass.Status.STATUS_YELLOW -> Light.YELLOW
+        PulseOuterClass.Status.STATUS_RED -> Light.RED
+        else -> null
+    }
+
+    /** Zeit mit Nanosekunden, ohne Kürzung; `null` nur, wenn sie in keinen [Instant] passt. */
+    private fun exact(t: Timestamp): Instant? = try {
+        Instant.ofEpochSecond(t.seconds, t.nanos.toLong())
+    } catch (_: DateTimeException) {
+        null
+    } catch (_: ArithmeticException) {
+        null
+    }
 }
+
+/** `ListEventsResponse` → [AgentHistory], siehe [PulseMapper.toHistory]. */
+fun PulseOuterClass.ListEventsResponse.toHistory(): AgentHistory = PulseMapper.toHistory(this)
