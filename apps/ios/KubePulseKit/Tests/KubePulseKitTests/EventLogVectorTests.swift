@@ -14,6 +14,8 @@ private struct Vectors: Decodable {
     let to: String?
     let reasons: [String]
     let mergedAt: Double?
+    /// Standard: erster Cluster.
+    let cluster: UUID?
   }
   struct Pod: Decodable {
     let namespace: String
@@ -43,6 +45,10 @@ private struct Vectors: Decodable {
     let recordingSince: Double?
     let coveredSince: Double?
     let truncatedBefore: Double?
+    /// Setzt die Uhr vor dem Zusammenführen (sonst bleibt sie).
+    let now: Double?
+    /// Standard: erster Cluster.
+    let cluster: UUID?
   }
   struct Case: Decodable {
     let name: String
@@ -51,8 +57,15 @@ private struct Vectors: Decodable {
     let histories: [History]
     let after: [Entry]
     let saves: Int
+    /// `entries(cluster: nil)`.
+    let afterAll: [Entry]?
+    /// `entries` des zweiten Clusters.
+    let afterOther: [Entry]?
+    /// Stand der Ablage nach dem Lauf (nicht nach Alter gefiltert).
+    let stored: [Entry]?
   }
   let cluster: UUID
+  let cluster2: UUID
   let cases: [Case]
 
   static func load() throws -> Vectors {
@@ -72,6 +85,7 @@ private func status(_ s: String?) -> Kubepulse_V1_Status {
   case "green": .green
   case "yellow": .yellow
   case "red": .red
+  // "grey" und "unspecified" = unbekannt (gleich auf beiden Plattformen)
   case "grey": .unspecified
   default: .unspecified
   }
@@ -124,16 +138,32 @@ private func proto(_ e: Vectors.Event) -> Kubepulse_V1_PulseEvent {
 }
 
 private func logEntry(_ e: Vectors.Entry, cluster: UUID) throws -> LogEntry {
+  let cluster = e.cluster ?? cluster
   let kind = try #require(LogEntry.Kind(rawValue: e.kind), "unbekannte Art \(e.kind)")
   return LogEntry(
     id: e.id, clusterID: cluster, time: Date(timeIntervalSince1970: e.time), kind: kind,
     from: light(e.from), to: light(e.to), reasons: e.reasons, mergedAt: date(e.mergedAt))
 }
 
+/// Vergleicht die Einträge mit der Erwartung; ID `*` = zufällige UUID.
+private func differences(_ got: [LogEntry], _ want: [Vectors.Entry], cluster: UUID, label: String) -> [String] {
+  if got.count != want.count { return ["\(label): Zahl der Einträge \(got.count) statt \(want.count): \(got)"] }
+  var problems: [String] = []
+  for (g, w) in zip(got, want) {
+    let same =
+      (w.id == "*" || g.id == w.id) && g.clusterID == (w.cluster ?? cluster)
+      && g.time.timeIntervalSince1970 == w.time && g.kind.rawValue == w.kind
+      && light(w.from) == g.from && light(w.to) == g.to && g.reasons == w.reasons
+      && g.mergedAt?.timeIntervalSince1970 == w.mergedAt
+    if !same { problems.append("\(label): Eintrag \(g) statt \(w)") }
+  }
+  return problems
+}
+
 @Suite struct EventLogVectorTests {
   @Test func vectorsAreComplete() throws {
     let v = try Vectors.load()
-    #expect(v.cases.count >= 30)
+    #expect(v.cases.count >= 60)
     #expect(Set(v.cases.map(\.name)).count == v.cases.count)
   }
 
@@ -145,22 +175,20 @@ private func logEntry(_ e: Vectors.Entry, cluster: UUID) throws -> LogEntry {
       let store = MemoryEventLogStore(try c.before.map { try logEntry($0, cluster: v.cluster) })
       let log = EventLog(store: store, now: clock.closure)
       for h in c.histories {
+        if let now = h.now { clock.advance(now - clock.now.timeIntervalSince1970) }
         try await log.merge(
-          agent: h.events.map(proto), clusterID: v.cluster, recordingSince: date(h.recordingSince),
+          agent: h.events.map(proto), clusterID: h.cluster ?? v.cluster, recordingSince: date(h.recordingSince),
           coveredSince: date(h.coveredSince), truncatedBefore: date(h.truncatedBefore))
       }
-      let got = await log.entries(cluster: v.cluster)
-      var problems: [String] = []
-      if got.count != c.after.count {
-        problems.append("Zahl der Einträge \(got.count) statt \(c.after.count)")
-      } else {
-        for (g, w) in zip(got, c.after) {
-          let same =
-            (w.id == "*" || g.id == w.id) && g.time.timeIntervalSince1970 == w.time && g.kind.rawValue == w.kind
-            && light(w.from) == g.from && light(w.to) == g.to && g.reasons == w.reasons
-            && g.mergedAt?.timeIntervalSince1970 == w.mergedAt
-          if !same { problems.append("Eintrag \(g) statt \(w)") }
-        }
+      var problems = differences(await log.entries(cluster: v.cluster), c.after, cluster: v.cluster, label: "after")
+      if let want = c.afterAll {
+        problems += differences(await log.entries(cluster: nil), want, cluster: v.cluster, label: "after_all")
+      }
+      if let want = c.afterOther {
+        problems += differences(await log.entries(cluster: v.cluster2), want, cluster: v.cluster, label: "after_other")
+      }
+      if let want = c.stored {
+        problems += differences(store.stored.with { $0 }, want, cluster: v.cluster, label: "stored")
       }
       let saves = store.saves.with { $0 }
       if saves != c.saves { problems.append("Speichervorgänge \(saves) statt \(c.saves)") }

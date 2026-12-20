@@ -1,8 +1,11 @@
 package io.github.marcobockelbrink.kubepulse.core.eventlog
 
 import io.github.marcobockelbrink.kubepulse.core.Light
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -23,7 +26,8 @@ class CorruptEventLogException(message: String, cause: Throwable? = null) : Exce
  * und zusammengeführte Farbwechsel und Knoten-Ereignisse der Agent-Replikas. Je Cluster höchstens
  * [maxAgentEntries] Farbwechsel, [maxAppEntries] App-Ereignisse und [MAX_NODE_ENTRIES] Knoten-Einträge
  * (plus die Marke), höchstens [maxAge] alt, neueste zuerst. Schreibt nach jeder Änderung in die Ablage,
- * nie bevor der gespeicherte Verlauf gelesen wurde. Thread-sicher per [Mutex]. Kein Logging.
+ * nie bevor der gespeicherte Verlauf gelesen wurde. Thread-sicher per [Mutex]. Kein Logging. Lesen und Schreiben der Ablage laufen auf [ioDispatcher]
+ * (Standard `Dispatchers.IO`), nie auf dem aufrufenden Thread.
  *
  * Fehler: Lesefehler der Ablage gehen an den Aufrufer (außer bei [entries], das dann leer bleibt),
  * nichts wird gemerkt, ungelesene Daten werden nie überschrieben. Ein Speicherfehler geht an den Aufrufer;
@@ -35,6 +39,7 @@ class EventLog(
     private val maxAgentEntries: Int = DEFAULT_MAX_AGENT_ENTRIES,
     private val maxAppEntries: Int = DEFAULT_MAX_APP_ENTRIES,
     private val maxAge: Duration = DEFAULT_MAX_AGE,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val mutex = Mutex()
     private var cache: List<LogEntry>? = null
@@ -161,7 +166,7 @@ class EventLog(
         cache = emptyList()
         lastMerge.clear()
         dirty = true
-        store.save(emptyList())
+        withContext(ioDispatcher) { store.save(emptyList()) }
         dirty = false
     }
 
@@ -170,10 +175,10 @@ class EventLog(
     private fun isAppKind(k: LogKind) = !k.isAgent && k != LogKind.HISTORY_GAP && k != LogKind.HISTORY_TRUNCATED
 
     /** Lädt beim ersten Zugriff. Beschädigter Inhalt ergibt einen leeren Verlauf, Lesefehler gehen an den Aufrufer. */
-    private fun loaded(): List<LogEntry> {
+    private suspend fun loaded(): List<LogEntry> {
         cache?.let { return it }
         val entries = try {
-            bounded(store.load())
+            bounded(withContext(ioDispatcher) { store.load() })
         } catch (_: CorruptEventLogException) {
             emptyList()
         }
@@ -182,12 +187,12 @@ class EventLog(
     }
 
     /** Sortiert, kappt, merkt und speichert, aber nur bei Änderung oder wenn das letzte Speichern fehlschlug. */
-    private fun commit(entries: List<LogEntry>) {
+    private suspend fun commit(entries: List<LogEntry>) {
         val result = bounded(entries)
         if (!dirty && result == cache) return
         cache = result
         dirty = true
-        store.save(result)
+        withContext(ioDispatcher) { store.save(result) }
         dirty = false
     }
 
@@ -365,7 +370,8 @@ class EventLog(
                 // Ereignis zur Node-Liste (die Ampel bleibt, wie sie ist): nur der Name steht in `reasons`.
                 return LogEntry(id, cluster, e.time, nodeKind(it.kind, it.reason), reasons = listOf(cleanName(it.name)))
             }
-            val from = e.from ?: return null
+            // Unbekannt (iOS: Status unspecified) und Grau: Start-Eintrag des Agenten, nicht übernommen.
+            val from = e.from?.takeIf { it != Light.GREY } ?: return null
             return LogEntry(id, cluster, e.time, LogKind.COLOR_CHANGE, from, e.to ?: Light.GREY, e.reasons)
         }
 

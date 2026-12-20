@@ -1,6 +1,7 @@
 package io.github.marcobockelbrink.kubepulse.core.eventlog
 
 import io.github.marcobockelbrink.kubepulse.core.Light
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +12,7 @@ import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.Executors
 
 class EventLogTest {
     private val t0 = Instant.ofEpochSecond(1_800_000_000)
@@ -282,5 +284,48 @@ class EventLogTest {
         log.merge(a, history("1111" to t0.minusSeconds(10), node = true))
         assertEquals(t0.minusSeconds(800), log.newestAgentChange(a))
         assertEquals(null, log.newestAgentChange(b))
+    }
+
+    @Test
+    fun fromGreyIsDroppedLikeUnknown() = runBlocking {
+        val log = EventLog(MemoryStore(), now = { t0 })
+        log.merge(
+            a,
+            AgentHistory(
+                events = listOf(
+                    AgentEvent("9a01", t0.minusSeconds(30), Light.GREY, Light.RED, emptyList(), null),
+                    AgentEvent("9a02", t0.minusSeconds(20), Light.GREEN, Light.GREY, emptyList(), null),
+                ),
+                recordingSince = null, coveredSince = null, truncatedBefore = null,
+            ),
+        )
+        assertEquals(listOf("9a02"), log.entries(a).map { it.id })
+    }
+
+    @Test
+    fun storeIsReadAndWrittenOffTheCallerThread() {
+        val io = Executors.newSingleThreadExecutor { r -> Thread(r, "event-log-io-test") }
+        try {
+            val threads = mutableListOf<String>()
+            val store = object : EventLogStore {
+                override fun load(): List<LogEntry> {
+                    threads += "load:" + Thread.currentThread().name.substringBefore(" @")
+                    return emptyList()
+                }
+
+                override fun save(entries: List<LogEntry>) {
+                    threads += "save:" + Thread.currentThread().name.substringBefore(" @")
+                }
+            }
+            val caller = Thread.currentThread().name
+            runBlocking {
+                val log = EventLog(store, now = { t0 }, ioDispatcher = io.asCoroutineDispatcher())
+                log.record(LogKind.CLUSTER_ADDED, a)
+            }
+            assertEquals(listOf("load:event-log-io-test", "save:event-log-io-test"), threads)
+            assertFalse(caller == "event-log-io-test")
+        } finally {
+            io.shutdown()
+        }
     }
 }
