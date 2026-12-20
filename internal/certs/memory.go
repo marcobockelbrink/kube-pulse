@@ -136,3 +136,17 @@ func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Tim
 	sort.Strings(withdrawn)
 	return certs, withdrawn
 }
+
+// Known liefert die Fundorte einer Art, die gerade gehalten werden, sortiert.
+func (m *Memory) Known(kind string) []Source {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Source
+	for s := range m.state {
+		if s.Kind == kind {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return sourceLess(out[i], out[j]) })
+	return out
+}

@@ -308,3 +308,19 @@ func TestComplete(t *testing.T) {
 		t.Fatal("must stay complete")
 	}
 }
+
+func TestMemoryKnown(t *testing.T) {
+	m := NewMemory()
+	a, b := Source{KindWebhookCA, "b/x"}, Source{KindWebhookCA, "a/y"}
+	other := Source{KindClientCA, "client-ca"}
+	now := time.Now()
+	m.Apply([]Reading{rd(a, mkCert(t, "a", now.Add(time.Hour))), rd(b, mkCert(t, "b", now.Add(time.Hour))), rd(other, mkCert(t, "c", now.Add(time.Hour)))},
+		present(a, b, other), now, true)
+	got := m.Known(KindWebhookCA)
+	if len(got) != 2 || got[0] != b || got[1] != a {
+		t.Fatalf("Known = %v, want [%v %v]", got, b, a)
+	}
+	if len(m.Known(KindKubelet)) != 0 {
+		t.Fatal("expected none for kubelet")
+	}
+}
