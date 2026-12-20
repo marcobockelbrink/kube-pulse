@@ -143,7 +143,7 @@ public enum PushText {
   static let maxName = 80
   static let maxDetailName = 64
 
-  /// Fremde Zeichenketten für die Anzeige: Steuer-, Zeilen-/Absatztrenner- und Bidi-Formatzeichen
+  /// Fremde Zeichenketten für die Anzeige: Steuer-, Zeilen-/Absatztrenner- und alle Formatzeichen (Unicode Cf, u. a. Bidi, Zero-Width, BOM)
   /// werden zu Leerzeichen, Leerraum zusammengezogen, auf `max` Zeichen gekürzt.
   public static func sanitise(_ s: String, max: Int) -> String {
     var out = String.UnicodeScalarView()
@@ -151,7 +151,7 @@ public enum PushText {
       let v = u.value
       let bad =
         u.properties.generalCategory == .control || u.properties.generalCategory == .lineSeparator
-        || u.properties.generalCategory == .paragraphSeparator
+        || u.properties.generalCategory == .paragraphSeparator || u.properties.generalCategory == .format
         || v == 0x200E || v == 0x200F || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v)
       out.append(bad ? " " : u)
     }

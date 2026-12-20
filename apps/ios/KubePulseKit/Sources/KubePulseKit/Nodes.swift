@@ -95,6 +95,8 @@ public enum ClusterSettingsError: Error, Equatable, Sendable {
   case changed
   /// Werte außerhalb der Bereiche.
   case invalid
+  /// Zu viele Änderungen in kurzer Zeit (RESOURCE_EXHAUSTED): gleich noch einmal versuchen.
+  case rateLimited
 }
 
 /// Quelle für die Einstellungen (in der App `AgentConnection`, in Tests ersetzbar).

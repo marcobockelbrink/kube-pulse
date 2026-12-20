@@ -409,6 +409,7 @@ extension AgentConnectionTests {
     (.permissionDenied, .notAllowed),
     (.aborted, .changed),
     (.invalidArgument, .invalid),
+    (.resourceExhausted, .rateLimited),
   ])
   func mapsRejections(code: RPCError.Code, expected: ClusterSettingsError) async throws {
     let (conn, agent) = try await connection(.failure(RPCError(code: code, message: "no")))
@@ -428,5 +429,19 @@ extension AgentConnectionTests {
     let (conn, agent) = try await connection(.failure(RPCError(code: .unavailable, message: "down")))
     defer { Task { await agent.stop() } }
     await #expect(throws: RPCError.self) { _ = try await conn.clusterSettings(accessToken: "t") }
+  }
+}
+
+/// Fix-Runde: Namen in Hinweisen und Format-Zeichen.
+@Suite struct NodeNameCleaningTests {
+  @Test func nodeNameIsCutTo64Characters() throws {
+    let d = try NodeDetails(json: Data(("{\"n\":\"" + String(repeating: "a", count: 200) + "\"}").utf8))
+    #expect(d.name.count == 64)
+  }
+
+  @Test func sanitiseStripsAllFormatCharacters() {
+    // U+061C (Arabic letter mark), U+200B-U+200D (zero width), U+FEFF (BOM), U+2060 (word joiner)
+    let dirty = "a\u{061C}b\u{200B}c\u{200C}d\u{200D}e\u{FEFF}f\u{2060}g"
+    #expect(PushText.sanitise(dirty, max: 80) == "a b c d e f g")
   }
 }

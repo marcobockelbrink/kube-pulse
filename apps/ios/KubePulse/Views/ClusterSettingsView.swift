@@ -201,15 +201,25 @@ struct NodeSettingsSection: View {
   @State private var maintenance = ClusterGrace.defaults.maintenanceMinutes
   @State private var saving = false
 
+  /// Schritte der Stepper: Anlaufzeit 1 min, Wartungsfrist 5 min (wie Android).
+  static let joinStep = 1
+  static let maintenanceStep = 5
+
   var body: some View {
     Group {
-      if case .ready(let grace, let note)? = model.nodeSettings[id] {
+      if case .failed(let message)? = model.nodeSettings[id] {
         Section {
-          Stepper(value: $join, in: ClusterGrace.joinRange) {
+          Text(verbatim: message).foregroundStyle(.red)
+        } header: {
+          Text("nodes.title")
+        }
+      } else if case .ready(let grace, let note)? = model.nodeSettings[id] {
+        Section {
+          Stepper(value: $join, in: ClusterGrace.joinRange, step: Self.joinStep) {
             LabeledContent("nodes.join") { Text(verbatim: L10n.format("nodes.minutes %lld", join)) }
           }
           .disabled(!grace.editable)
-          Stepper(value: $maintenance, in: ClusterGrace.maintenanceRange) {
+          Stepper(value: $maintenance, in: ClusterGrace.maintenanceRange, step: Self.maintenanceStep) {
             LabeledContent("nodes.maintenance") { Text(verbatim: L10n.format("nodes.minutes %lld", maintenance)) }
           }
           .disabled(!grace.editable)
@@ -226,8 +236,7 @@ struct NodeSettingsSection: View {
         } header: {
           Text("nodes.title")
         } footer: {
-          let lines = footer(grace, note)
-          if !lines.isEmpty { Text(verbatim: lines.joined(separator: "\n\n")) }
+          Text(verbatim: footer(grace, note, loadError: model.nodeSettingsLoadError[id]).joined(separator: "\n\n"))
         }
         .onChange(of: grace) { _, g in adopt(g) }
         .onAppear { adopt(grace) }
@@ -240,8 +249,9 @@ struct NodeSettingsSection: View {
     maintenance = g.maintenanceMinutes
   }
 
-  private func footer(_ g: ClusterGrace, _ note: AppModel.NodeSettingsNote?) -> [String] {
-    var lines: [String] = []
+  private func footer(_ g: ClusterGrace, _ note: AppModel.NodeSettingsNote?, loadError: String?) -> [String] {
+    var lines: [String] = [L10n.string("nodes.footer")]
+    if let loadError { lines.append(loadError) }
     if note == .changed { lines.append(L10n.string("nodes.changed")) }
     if !g.editable { lines.append(L10n.string("nodes.readOnly")) }
     if g.version > 0, !g.persisted { lines.append(L10n.string("nodes.notPersisted")) }

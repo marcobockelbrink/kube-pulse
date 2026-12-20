@@ -262,6 +262,77 @@ extension AppModelTests {
     XCTAssertEqual(model.nodeSettings[id].flatMap { $0.grace?.editable }, false)
   }
 
+  /// Schritte der Stepper: Anlaufzeit 1 min, Wartungsfrist 5 min (wie Android).
+  func testStepperSteps() {
+    XCTAssertEqual(NodeSettingsSection.joinStep, 1)
+    XCTAssertEqual(NodeSettingsSection.maintenanceStep, 5)
+  }
+
+  /// Nur UNIMPLEMENTED blendet den Abschnitt aus; sonst ohne Stand ein Fehlertext im Abschnitt.
+  func testLoadErrorWithoutStateShowsTheErrorInTheSection() async throws {
+    let fake = FakeSettings()
+    fake.failRead = URLError(.notConnectedToInternet)
+    let model = makeModel(settings: fake)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    await model.loadNodeSettings(id)
+    XCTAssertEqual(model.nodeSettings[id], .failed(UserMessage.text(for: URLError(.notConnectedToInternet))))
+    XCTAssertNil(model.errorMessage, "kein Fenster, der Text steht im Abschnitt")
+  }
+
+  /// Schlägt ein erneutes Laden fehl, bleibt der geladene Stand; der Fehlertext kommt dazu.
+  func testLoadErrorKeepsTheLoadedState() async throws {
+    let fake = FakeSettings(ClusterGrace(joinMinutes: 15, maintenanceMinutes: 60, version: 2, editable: true, persisted: true))
+    let model = makeModel(settings: fake)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    await model.loadNodeSettings(id)
+    fake.failRead = URLError(.timedOut)
+    await model.loadNodeSettings(id)
+    XCTAssertEqual(model.nodeSettings[id], .ready(fake.current, note: nil))
+    XCTAssertEqual(model.nodeSettingsLoadError[id], UserMessage.text(for: URLError(.timedOut)))
+    fake.failRead = nil
+    await model.loadNodeSettings(id)
+    XCTAssertNil(model.nodeSettingsLoadError[id], "gelungenes Laden räumt den Fehler weg")
+  }
+
+  /// Zu viele Änderungen (RESOURCE_EXHAUSTED): kurzer Text, die Werte bleiben.
+  func testRateLimitedSaveShowsTheShortText() async throws {
+    let fake = FakeSettings()
+    let model = makeModel(settings: fake)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    await model.loadNodeSettings(id)
+    let before = model.nodeSettings[id]
+    fake.failSave = ClusterSettingsError.rateLimited
+    await model.saveNodeSettings(id, joinMinutes: 20, maintenanceMinutes: 90)
+    XCTAssertEqual(model.errorMessage, L10n.string("settings.tooMany"))
+    XCTAssertEqual(model.nodeSettings[id], before)
+  }
+
+  /// INVALID_ARGUMENT: kurzer Text, die Werte bleiben.
+  func testInvalidSaveShowsTheRangeText() async throws {
+    let fake = FakeSettings()
+    let model = makeModel(settings: fake)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    await model.loadNodeSettings(id)
+    let before = model.nodeSettings[id]
+    fake.failSave = ClusterSettingsError.invalid
+    await model.saveNodeSettings(id, joinMinutes: 20, maintenanceMinutes: 90)
+    XCTAssertEqual(model.errorMessage, L10n.string("settings.outOfRange"))
+    XCTAssertEqual(model.nodeSettings[id], before)
+  }
+
+  /// ABORTED, danach schlägt das Neuladen fehl: Fehler zeigen, „Inzwischen geändert“ bleibt.
+  func testFailedReloadAfterAbortedShowsTheErrorAndKeepsTheNote() async throws {
+    let fake = FakeSettings(ClusterGrace(joinMinutes: 10, maintenanceMinutes: 30, version: 1, editable: true, persisted: true))
+    let model = makeModel(settings: fake)
+    let id = try await addCluster(model, name: "Produktion", issuer: issuerA)
+    await model.loadNodeSettings(id)
+    fake.failSave = ClusterSettingsError.changed
+    fake.failRead = URLError(.notConnectedToInternet)
+    await model.saveNodeSettings(id, joinMinutes: 20, maintenanceMinutes: 90)
+    XCTAssertEqual(model.nodeSettings[id]?.note, .changed)
+    XCTAssertEqual(model.errorMessage, UserMessage.text(for: URLError(.notConnectedToInternet)))
+  }
+
   /// Anderer Fehler: der Stand bleibt, der Nutzer bekommt die Meldung.
   func testOtherSaveFailureKeepsTheStateAndShowsAMessage() async throws {
     let fake = FakeSettings()
@@ -392,8 +463,14 @@ final class NodeAppTests: XCTestCase {
   func testSettingsAndPushTexts() {
     let pairs: [(String, String, String)] = [
       ("push.node", "Verschwundene Nodes", "Disappeared nodes"),
-      ("push.nodeFooter", "Läuft der Agent nur mit einer Replika auf dem verlorenen Host, kann die Meldung fehlen.",
-       "If the agent runs as a single replica on the lost host, the notification can be missing."),
+      ("push.nodeFooter",
+       "Verschwundene Nodes: Mitteilung, wenn ein Node verschwindet, ohne dass ein Autoscaler oder eine Wartung ihn entfernt hat. Mit „Details mitsenden“ nennt sie den Node. Läuft der Agent nur mit einer Replika auf dem verlorenen Host, kann die Meldung fehlen.",
+       "Disappeared nodes: notifies when a node vanishes without an autoscaler or maintenance having removed it. With “Include details” it names the node. If the agent runs as a single replica on the lost host, the notification can be missing."),
+      ("nodes.footer",
+       "Ein Node, der nicht bereit ist, färbt die Ampel nicht rot, solange er beitritt (Anlaufzeit) oder gesperrt ist (Wartungsfrist).",
+       "A node that is not ready does not turn the light red while it joins (join grace) or while it is cordoned (maintenance grace)."),
+      ("settings.tooMany", "Zu viele Änderungen, bitte gleich noch einmal versuchen.", "Too many changes, please try again shortly."),
+      ("settings.outOfRange", "Wert außerhalb des erlaubten Bereichs.", "Value outside the allowed range."),
       ("nodes.title", "Nodes", "Nodes"),
       ("nodes.join", "Anlaufzeit neuer Nodes", "Join grace for new nodes"),
       ("nodes.maintenance", "Wartungsfrist gesperrter Nodes", "Maintenance grace for cordoned nodes"),

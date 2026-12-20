@@ -651,24 +651,44 @@ final class AppModel: ObservableObject {
   enum NodeSettingsNote: Equatable { case changed }
 
   enum NodeSettingsState: Equatable {
-    /// Älterer Agent ohne die Aufrufe, nicht erreichbar oder noch nicht geladen: kein Abschnitt.
+    /// Älterer Agent ohne die Aufrufe (UNIMPLEMENTED) oder keine Quelle: kein Abschnitt.
     case unavailable
+    /// Noch nichts geladen und das Laden schlug fehl: der Abschnitt zeigt diesen kurzen Fehlertext.
+    case failed(String)
     case ready(ClusterGrace, note: NodeSettingsNote?)
 
     var grace: ClusterGrace? {
       if case .ready(let g, _) = self { g } else { nil }
     }
+
+    var note: NodeSettingsNote? {
+      if case .ready(_, let n) = self { n } else { nil }
+    }
   }
 
-  /// Liest Anlaufzeit und Wartungsfrist beim Agenten. Ohne den Aufruf (älterer Agent) oder bei einem Fehler
-  /// bleibt der Abschnitt weg; eine Fehlermeldung gibt es dafür nicht.
+  /// Kurzer Fehlertext, wenn das (erneute) Laden fehlschlug, obwohl schon ein Stand da ist.
+  @Published private(set) var nodeSettingsLoadError: [UUID: String] = [:]
+
+  /// Liest Anlaufzeit und Wartungsfrist beim Agenten. Nur UNIMPLEMENTED (älterer Agent) blendet den Abschnitt aus.
+  /// Bei anderen Fehlern bleibt ein schon geladener Stand stehen (Fehlertext daneben); ohne Stand zeigt der
+  /// Abschnitt den Fehlertext.
   func loadNodeSettings(_ id: UUID) async {
-    guard let grace = await readNodeSettings(id) else {
-      if record(id) != nil { nodeSettings[id] = .unavailable }
-      return
+    do {
+      guard let r = record(id), let call = try await settingsCall(r) else {
+        if record(id) != nil { nodeSettings[id] = .unavailable }
+        return
+      }
+      let grace = try await call.source.clusterSettings(accessToken: call.token)
+      guard record(id) != nil else { return }
+      nodeSettings[id] = .ready(grace, note: nil)
+      nodeSettingsLoadError[id] = nil
+    } catch ClusterSettingsError.unsupported {
+      if record(id) != nil { nodeSettings[id] = .unavailable; nodeSettingsLoadError[id] = nil }
+    } catch {
+      guard record(id) != nil else { return }
+      let text = UserMessage.text(for: error)
+      if case .ready? = nodeSettings[id] { nodeSettingsLoadError[id] = text } else { nodeSettings[id] = .failed(text) }
     }
-    guard record(id) != nil else { return }
-    nodeSettings[id] = .ready(grace, note: nil)
   }
 
   /// Attrappe der Demo (nur im Speicher; die Demo hat weder Gerätezertifikat noch Token).
@@ -681,13 +701,9 @@ final class AppModel: ObservableObject {
     return (make(r.config, try await enrollment.identity(for: r.config)), token)
   }
 
-  private func readNodeSettings(_ id: UUID) async -> ClusterGrace? {
-    guard let r = record(id), let call = try? await settingsCall(r) else { return nil }
-    return try? await call.source.clusterSettings(accessToken: call.token)
-  }
-
   /// Speichert Anlaufzeit und Wartungsfrist. Hat sich der Stand inzwischen geändert, wird neu geladen und der Hinweis
   /// „Inzwischen geändert“ gezeigt; verweigert der Agent es dem Gerät, gilt der neu geladene Stand (gesperrt).
+  /// Schlägt das Neuladen fehl, bleibt der alte Stand (mit dem Hinweis bei „geändert“) und der Fehler wird gezeigt.
   func saveNodeSettings(_ id: UUID, joinMinutes: Int, maintenanceMinutes: Int) async {
     guard let r = record(id), case .ready(let current, _)? = nodeSettings[id] else { return }
     do {
@@ -696,9 +712,20 @@ final class AppModel: ObservableObject {
         joinMinutes: joinMinutes, maintenanceMinutes: maintenanceMinutes, baseVersion: current.version, accessToken: call.token)
       guard record(id) != nil else { return }
       nodeSettings[id] = .ready(saved, note: nil)
+      nodeSettingsLoadError[id] = nil
     } catch let e as ClusterSettingsError where e == .changed || e == .notAllowed {
-      guard let grace = await readNodeSettings(id), record(id) != nil else { return }
-      nodeSettings[id] = .ready(grace, note: e == .changed ? .changed : nil)
+      let note: NodeSettingsNote? = e == .changed ? .changed : nil
+      do {
+        guard let call = try await settingsCall(r) else { throw URLError(.userAuthenticationRequired) }
+        let grace = try await call.source.clusterSettings(accessToken: call.token)
+        guard record(id) != nil else { return }
+        nodeSettings[id] = .ready(grace, note: note)
+        nodeSettingsLoadError[id] = nil
+      } catch {
+        guard record(id) != nil else { return }
+        nodeSettings[id] = .ready(current, note: note)
+        errorMessage = UserMessage.text(for: error)
+      }
     } catch {
       guard record(id) != nil else { return }
       errorMessage = UserMessage.text(for: error)
@@ -1464,6 +1491,7 @@ final class AppModel: ObservableObject {
     lastFetch[id] = nil
     deviceSerials[id] = nil
     nodeSettings[id] = nil
+    nodeSettingsLoadError[id] = nil
     await forgetPush(id)
     do {
       try saveClusters(remaining)

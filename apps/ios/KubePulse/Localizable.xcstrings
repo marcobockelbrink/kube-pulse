@@ -7738,13 +7738,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Läuft der Agent nur mit einer Replika auf dem verlorenen Host, kann die Meldung fehlen."
+            "value": "Verschwundene Nodes: Mitteilung, wenn ein Node verschwindet, ohne dass ein Autoscaler oder eine Wartung ihn entfernt hat. Mit „Details mitsenden“ nennt sie den Node. Läuft der Agent nur mit einer Replika auf dem verlorenen Host, kann die Meldung fehlen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If the agent runs as a single replica on the lost host, the notification can be missing."
+            "value": "Disappeared nodes: notifies when a node vanishes without an autoscaler or maintenance having removed it. With “Include details” it names the node. If the agent runs as a single replica on the lost host, the notification can be missing."
           }
         }
       }
@@ -7898,6 +7898,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Changed in the meantime, please check"
+          }
+        }
+      }
+    },
+    "nodes.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Node, der nicht bereit ist, färbt die Ampel nicht rot, solange er beitritt (Anlaufzeit) oder gesperrt ist (Wartungsfrist)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A node that is not ready does not turn the light red while it joins (join grace) or while it is cordoned (maintenance grace)."
+          }
+        }
+      }
+    },
+    "settings.tooMany": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu viele Änderungen, bitte gleich noch einmal versuchen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many changes, please try again shortly."
+          }
+        }
+      }
+    },
+    "settings.outOfRange": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wert außerhalb des erlaubten Bereichs."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Value outside the allowed range."
           }
         }
       }

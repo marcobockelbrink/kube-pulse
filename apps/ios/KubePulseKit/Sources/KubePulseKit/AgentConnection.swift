@@ -362,6 +362,8 @@ public struct AgentConnection: PulseSource, EventHistorySource, ClusterSettingsS
     let transport = try Self.makeTransport(
       endpoint: try AgentEndpoint(config.addr), serverCA: config.serverCADER, identity: identity)
     var request = Kubepulse_V1_ListEventsRequest()
+    // Ohne das schickt der Agent keine Node-Einträge (sonst sähen ältere Apps „Grün → Grün“).
+    request.includeNodeEvents = true
     if let since { request.since = .init(date: since) }
     var options = CallOptions.defaults
     options.waitForReady = false
@@ -431,6 +433,7 @@ public struct AgentConnection: PulseSource, EventHistorySource, ClusterSettingsS
     case .permissionDenied: .notAllowed
     case .aborted: .changed
     case .invalidArgument: .invalid
+    case .resourceExhausted: .rateLimited
     default: nil
     }
   }

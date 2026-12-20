@@ -109,6 +109,8 @@ public struct NodeDetails: Equatable, Sendable {
   public let unplanned: Bool
 
   static let maxField = 128
+  /// Der Name im Hinweis wie in der Detailzeile (`PushText.maxDetailName`) und in der Android-App.
+  static let maxNodeName = 64
   static let maxMinutes = 1_000_000
 
   public init(name: String, lostAt: Date?, wasReady: Bool, notReadyMinutes: Int, unplanned: Bool) {
@@ -125,7 +127,7 @@ public struct NodeDetails: Equatable, Sendable {
       throw NoticeCipher.NoticeError(reason: "not json")
     }
     func text(_ k: String) -> String { PushText.sanitise((o[k] as? String) ?? "", max: Self.maxField) }
-    let name = text("n")
+    let name = PushText.sanitise((o["n"] as? String) ?? "", max: Self.maxNodeName)
     guard !name.isEmpty else { throw NoticeCipher.NoticeError(reason: "no name") }
     let minutes = (o["m"] as? NSNumber).map { Int(truncating: $0) } ?? 0
     self.init(
