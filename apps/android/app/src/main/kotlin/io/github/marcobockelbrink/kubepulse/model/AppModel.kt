@@ -1475,7 +1475,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         lastLive[id] = s is ClusterState.Live
         when (s) {
             is ClusterState.Live -> {
-                if (previous == false) recordRestored(id)
+                if (previous != true) recordRestored(id)
                 fetchAgentHistoryIfDue(id)
             }
             ClusterState.NoConnection -> if (previous == true) recordEvents(listOf(LogKind.CONNECTION_LOST), id)

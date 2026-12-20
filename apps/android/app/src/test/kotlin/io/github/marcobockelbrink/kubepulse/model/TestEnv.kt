@@ -480,7 +480,7 @@ class TestEnv(
 
     /** Agent-Verlauf (`ListEvents`) und der Verlauf der App, im Speicher. */
     val events = FakeEvents()
-    val eventLog = EventLog(eventStore, now = { clock.instant() })
+    val eventLog = EventLog(eventStore, now = { clock.instant() }, ioDispatcher = io)
 
     /** Sprung der Wanduhr ohne virtuelle Zeit (Tage vorspulen, ohne dass Watcher-Fristen ablaufen). */
     var clockOffset: Duration = Duration.ZERO

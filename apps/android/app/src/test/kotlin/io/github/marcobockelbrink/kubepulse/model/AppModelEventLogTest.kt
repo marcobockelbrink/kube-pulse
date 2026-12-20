@@ -293,6 +293,30 @@ class AppModelEventLogTest {
     }
 
     @Test
+    fun restoredIsRecordedAfterBackgroundAndForeground() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = rig(env)
+        pulse(env, model, id)
+        env.breakStream(id)
+        runCurrent()
+        model.flushEventLog()
+        assertEquals(listOf(LogKind.CONNECTION_LOST), model.kinds(id))
+
+        // Hintergrund löscht den Merker; der erste Puls danach ist trotzdem die Wiederherstellung.
+        model.onBackground()
+        runCurrent()
+        model.onForeground()
+        runCurrent()
+        pulse(env, model, id)
+        assertEquals(listOf(LogKind.CONNECTION_RESTORED, LogKind.CONNECTION_LOST), model.kinds(id))
+
+        // Weitere Pulse erzeugen keine zweite Meldung.
+        pulse(env, model, id)
+        assertEquals(listOf(LogKind.CONNECTION_RESTORED, LogKind.CONNECTION_LOST), model.kinds(id))
+        model.onBackground()
+    }
+
+    @Test
     fun goingToBackgroundIsNotAConnectionLoss() = runTest {
         val env = TestEnv(this)
         val (model, id) = rig(env)
