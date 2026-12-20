@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.onAllNodesWithText
@@ -66,6 +67,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
+import androidx.compose.ui.test.hasContentDescription
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 
 @RunWith(RobolectricTestRunner::class)
 class ScreensTest {
@@ -1477,5 +1482,149 @@ class ScreensTest {
     fun nodeSettingsHiddenForOldAgentsAndWhileLoading() {
         setSettings(io.github.marcobockelbrink.kubepulse.model.SettingsState.Unsupported)
         compose.onNodeWithText(s(R.string.nodes_title)).assertDoesNotExist()
+    }
+
+    // Verlauf (iOS `EventLogView`, `HistoryButton`, `ClusterHistorySection`)
+
+    private val logNow: Instant = Instant.parse("2026-12-12T12:00:00Z")
+    private val logCluster = UUID.randomUUID()
+
+    private fun logEntry(n: Int, kind: LogKind = LogKind.COLOR_CHANGE, reason: String = "worker-4", cluster: UUID = logCluster) = LogEntry(
+        id = "e$n", clusterId = cluster, time = logNow.minusSeconds(60L * n), kind = kind,
+        from = if (kind == LogKind.COLOR_CHANGE) Light.GREEN else null, to = if (kind == LogKind.COLOR_CHANGE) Light.RED else null,
+        reasons = if (kind == LogKind.COLOR_CHANGE || kind.isNode) listOf(reason) else emptyList(),
+    )
+
+    private fun hasRow(text: String) = hasContentDescription(text, substring = true)
+
+    @Test
+    fun historyButtonOpensAllClusters() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.history_title)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.history_today)).assertExists()
+        // Ein Knoten-Ereignis von docker-lab, mit dem Namen des Clusters in der Ansage.
+        compose.onNode(hasRow("docker-lab, worker-5 joined")).assertExists()
+        compose.onNode(hasRow("Produktion, from Green to Red, worker-4 not ready")).assertExists()
+    }
+
+    @Test
+    fun historyButtonIsHiddenWithoutClustersAndEvents() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.history_title)).assertDoesNotExist()
+    }
+
+    private fun showClusterDetail(events: List<LogEntry>, onShowAll: () -> Unit = {}) {
+        val r = row(ClusterState.NoConnection)
+        compose.setContent {
+            KubePulsTheme {
+                ClusterDetail(
+                    r, logNow, isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {},
+                    timeStyle = berlin24, events = events, onShowAllEvents = onShowAll,
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun detailShowsLast5AndShowAll() {
+        var opened = 0
+        showClusterDetail((1..7).map { logEntry(it) }.reversed(), onShowAll = { opened++ })
+
+        compose.onAllNodes(hasRow("from Green to Red")).assertCountEquals(5)
+        compose.onNodeWithText(s(R.string.history_title)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.history_show_all)).performScrollTo().performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun detailWithFiveEntriesHasNoShowAllAndWithNoneTheEmptyText() {
+        showClusterDetail((1..5).map { logEntry(it) })
+        compose.onAllNodes(hasRow("from Green to Red")).assertCountEquals(5)
+        compose.onNodeWithText(s(R.string.history_show_all)).assertDoesNotExist()
+    }
+
+    @Test
+    fun detailWithoutEntriesShowsTheEmptyText() {
+        showClusterDetail(emptyList())
+        compose.onNodeWithText("No events yet.").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun detailShowsTheAgentMarkerBelowTheRowsNotAsRow() {
+        val marker = logEntry(9, LogKind.AGENT_HISTORY_START)
+        showClusterDetail(listOf(logEntry(1), marker))
+        compose.onAllNodes(hasRow("from Green to Red")).assertCountEquals(1)
+        compose.onNode(hasText("Agent history since", substring = true)).performScrollTo().assertExists()
+        compose.onAllNodes(hasRow("Agent history starts")).assertCountEquals(0)
+    }
+
+    private fun showLog(entries: List<LogEntry>, names: Map<UUID, String>, only: UUID? = null) {
+        compose.setContent {
+            KubePulsTheme { EventLogScreen(entries, names, only, logNow, berlin24, onBack = {}) }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun rowIsOneAccessibilityNode() {
+        showLog(listOf(logEntry(1)), mapOf(logCluster to "Produktion"))
+        // Zeit, Cluster, Ereignis und Gründe in einem Eintrag; die Einzeltexte sind nicht noch einmal einzeln erreichbar.
+        compose.onAllNodes(hasContentDescription("Produktion, from Green to Red, worker-4 not ready, 12:59", substring = false)).assertCountEquals(1)
+        compose.onNodeWithText("worker-4 not ready").assertDoesNotExist()
+        compose.onNodeWithText("Green → Red").assertDoesNotExist()
+    }
+
+    @Test
+    fun logGroupsByDayAndTitlesTheOneClusterView() {
+        val older = LogEntry("x1", logCluster, logNow.minusSeconds(86_400 * 3), LogKind.CLUSTER_ADDED)
+        val yesterday = LogEntry("x2", logCluster, logNow.minusSeconds(86_400), LogKind.CONNECTION_LOST)
+        showLog(listOf(logEntry(1), yesterday, older), mapOf(logCluster to "Produktion"), only = logCluster)
+        compose.onNodeWithText("History · Produktion").assertExists()
+        compose.onNodeWithText(s(R.string.history_today)).assertExists()
+        compose.onNodeWithText(s(R.string.history_yesterday)).assertExists()
+        compose.onNodeWithText("Wednesday, December 9", substring = true).assertExists()
+        // Im Verlauf eines Clusters steht oben das Ereignis, nicht der Name.
+        compose.onNode(hasRow("Connection lost, 13:00")).assertExists()
+    }
+
+    @Test
+    fun logShowsEmptyTextAndNamesRemovedClusters() {
+        showLog(emptyList(), emptyMap())
+        compose.onNodeWithText("No events yet.").assertExists()
+    }
+
+    @Test
+    fun logNamesAnUnknownClusterAsRemoved() {
+        val gone = UUID.randomUUID()
+        showLog(listOf(LogEntry("r1", gone, logNow.minusSeconds(60), LogKind.CLUSTER_REMOVED)), emptyMap())
+        compose.onNode(hasRow("Removed cluster, Cluster removed")).assertExists()
+    }
+
+    @Test
+    fun logShowsMarkersPerClusterAtTheEndAndInfoForGaps() {
+        val gap = LogEntry("g1", logCluster, logNow.minusSeconds(120), LogKind.HISTORY_GAP)
+        val marker = logEntry(9, LogKind.AGENT_HISTORY_START)
+        showLog(listOf(gap, marker), mapOf(logCluster to "Produktion"))
+        compose.onNode(hasText("Produktion: Agent history since", substring = true)).assertExists()
+        compose.onNodeWithContentDescription(s(R.string.history_explanation)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("For this time no kube-pulse agent", substring = true).assertExists()
+    }
+
+    @Test
+    fun historyRoutesSurviveRestore() {
+        val id = UUID.randomUUID()
+        assertEquals(Route.History(null), Route.decode(Route.encode(Route.History(null))))
+        assertEquals(Route.History(id), Route.decode(Route.encode(Route.History(id))))
     }
 }

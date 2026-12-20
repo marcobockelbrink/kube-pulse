@@ -17,6 +17,7 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
 import io.github.marcobockelbrink.kubepulse.core.SetupLink
 import io.github.marcobockelbrink.kubepulse.core.demo.DemoDriver
+import io.github.marcobockelbrink.kubepulse.core.demo.DemoScenario
 import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
@@ -400,6 +401,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val driver = DemoDriver(scope, env.clock)
         driver.start()
         demo.value = DemoSession(driver)
+        // Der Verlauf der Demo (erfunden, nur im Speicher) ersetzt die Anzeige, solange sie läuft; der echte bleibt unberührt.
+        mutableEvents.value = DemoScenario.events(driver.clusters.value.map { it.config.id }, env.clock.instant())
     }
 
     /** Beendet die Demo und verwirft ihre Daten (auch die Push-Schalter). */
@@ -408,6 +411,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         d.driver.stop()
         demo.value = null
         mutableSettings.value = emptyMap()
+        mutableEvents.value = emptyList()
+        logOp { } // echten Verlauf wieder anzeigen
         scope.launch { startRealIfForeground() }
     }
 
@@ -1418,6 +1423,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     }
 
     private suspend fun refreshEvents() {
+        if (demo.value != null) return // die Demo zeigt ihren eigenen Verlauf
         val known = records.value.map { it.id }.toSet()
         mutableEvents.value = log.entries(null).filter { it.clusterId in known || it.kind == LogKind.CLUSTER_REMOVED }
     }

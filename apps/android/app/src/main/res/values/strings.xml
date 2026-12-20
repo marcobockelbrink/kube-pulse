@@ -511,4 +511,35 @@
     <string name="nodes_readonly_hint">Only the setup via sign-in can change this</string>
     <string name="nodes_not_persisted_hint">Applies until the agent restarts (push off)</string>
     <string name="nodes_changed_hint">Changed in the meantime, please check</string>
+
+    <!-- Verlauf: Texte wortgleich zu iOS (Localizable.xcstrings, Schlüssel in Klammern). -->
+    <string name="history_title">History</string>
+    <string name="history_title_cluster">History · %s</string>
+    <string name="history_today">Today</string>
+    <string name="history_yesterday">Yesterday</string>
+    <string name="history_empty">No events yet.</string>
+    <string name="history_show_all">Show all</string>
+    <string name="history_explanation">Explanation</string>
+    <string name="history_removed_cluster">Removed cluster</string>
+    <string name="history_agent_since">Agent history since %s</string>
+    <string name="history_app_event">App event</string>
+    <string name="event_cluster_added">Cluster added</string>
+    <string name="event_cluster_removed">Cluster removed</string>
+    <string name="event_device_enrolled">Device enrolled</string>
+    <string name="event_device_renewed">Device renewed</string>
+    <string name="event_connection_lost">Connection lost</string>
+    <string name="event_connection_restored">Connection restored</string>
+    <string name="event_agent_history_start">Agent history starts</string>
+    <string name="event_history_gap">Gap in agent history (agent restarted)</string>
+    <string name="event_history_gap_help">For this time no kube-pulse agent in the cluster could show a continuous recording – usually because all replicas restarted. Color changes before it that the app had not fetched yet were not recorded. The history may be incomplete here.</string>
+    <string name="event_history_truncated">Older entries no longer available</string>
+    <string name="event_history_truncated_help">The agent keeps at most 200 entries and 7 days. Older entries dropped out before the app could fetch them. The history before this may be incomplete.</string>
+    <string name="event_node_lost">%s disappeared (not removed by an autoscaler)</string>
+    <string name="event_node_removed_autoscaler">%s removed (autoscaler)</string>
+    <string name="event_node_removed_maintenance">%s removed (maintenance)</string>
+    <string name="event_node_removed">%s removed</string>
+    <string name="event_node_joined">%s joined</string>
+    <string name="event_node_changed">%s changed</string>
+    <string name="event_color_change_spoken">from %1$s to %2$s</string>
+    <string name="event_reason_node_not_ready">%s not ready</string>
 </resources>

@@ -427,4 +427,35 @@ class AppModelEventLogTest {
         assertEquals(listOf(LogKind.CLUSTER_REMOVED), store.inner.load().filter { it.clusterId == stranger }.map { it.kind })
         model.onBackground()
     }
+
+    @Test
+    fun demoShowsItsOwnHistoryAndNeverTouchesTheRealOne() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = rig(env)
+        env.events.history = history(change("aa01", env.clock.instant().minusSeconds(600)))
+        pulse(env, model, id)
+        val real = model.events.value
+        assertEquals(1, real.size)
+
+        model.startDemo()
+        runCurrent()
+        val demo = model.events.value
+        assertTrue(demo.any { it.kind == LogKind.NODE_JOINED })
+        assertTrue("nur Demo-Cluster", demo.none { it.clusterId == id })
+
+        // Ein Vorgang am echten Verlauf überschreibt die Demo-Anzeige nicht.
+        env.eventLog.record(LogKind.DEVICE_RENEWED, id)
+        model.refresh(null)
+        runCurrent()
+        model.flushEventLog()
+        assertEquals(demo, model.events.value)
+        assertEquals(1, env.eventLog.entries(null).count { it.kind == LogKind.DEVICE_RENEWED })
+
+        model.endDemo()
+        runCurrent()
+        model.flushEventLog()
+        assertTrue(model.events.value.none { it.kind == LogKind.NODE_JOINED })
+        assertTrue(model.events.value.any { it.clusterId == id })
+        model.onBackground()
+    }
 }

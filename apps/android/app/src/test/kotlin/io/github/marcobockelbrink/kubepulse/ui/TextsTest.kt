@@ -14,6 +14,10 @@ import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.RolloutReason
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -805,5 +809,121 @@ class TextsTest {
         assertEquals("nicht bereit · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.NOT_READY))
         assertEquals("tritt bei · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.JOINING))
         assertEquals("in Wartung · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.MAINTENANCE))
+    }
+
+    // Verlauf: Texte wortgleich zu apps/ios/KubePulse/Localizable.xcstrings (Schlüssel je Zeile genannt).
+
+    private fun entry(kind: LogKind, from: Light? = null, to: Light? = null, vararg reasons: String) =
+        LogEntry("id", UUID.randomUUID(), now, kind, from, to, reasons.toList())
+
+    /** (Art, Schlüssel der iOS-Texte, EN, DE); Node-Arten mit dem Namen „worker-4“ als `%@`. */
+    private val eventTexts = listOf(
+        listOf(LogKind.CLUSTER_ADDED, "event.clusterAdded", "Cluster added", "Cluster hinzugefügt"),
+        listOf(LogKind.CLUSTER_REMOVED, "event.clusterRemoved", "Cluster removed", "Cluster entfernt"),
+        listOf(LogKind.DEVICE_ENROLLED, "event.deviceEnrolled", "Device enrolled", "Gerät registriert"),
+        listOf(LogKind.DEVICE_RENEWED, "event.deviceRenewed", "Device renewed", "Gerät erneuert"),
+        listOf(LogKind.LOGIN_REQUIRED, "state.loginRequired", "Sign-in required", "Anmeldung nötig"),
+        listOf(LogKind.NOT_AUTHORIZED, "state.notAuthorized", "Not authorized", "Keine Berechtigung"),
+        listOf(LogKind.CONNECTION_LOST, "event.connectionLost", "Connection lost", "Verbindung verloren"),
+        listOf(LogKind.CONNECTION_RESTORED, "event.connectionRestored", "Connection restored", "Verbindung wiederhergestellt"),
+        listOf(LogKind.AGENT_HISTORY_START, "event.agentHistoryStart", "Agent history starts", "Agent-Verlauf beginnt"),
+        listOf(LogKind.HISTORY_GAP, "event.historyGap", "Gap in agent history (agent restarted)", "Lücke im Agent-Verlauf (Agent neu gestartet)"),
+        listOf(LogKind.HISTORY_TRUNCATED, "event.historyTruncated", "Older entries no longer available", "Ältere Einträge nicht mehr verfügbar"),
+        listOf(LogKind.NODE_LOST, "event.nodeLost %@", "worker-4 disappeared (not removed by an autoscaler)", "worker-4 verschwunden (nicht vom Autoscaler entfernt)"),
+        listOf(LogKind.NODE_REMOVED_AUTOSCALER, "event.nodeRemovedAutoscaler %@", "worker-4 removed (autoscaler)", "worker-4 entfernt (Autoscaler)"),
+        listOf(LogKind.NODE_REMOVED_MAINTENANCE, "event.nodeRemovedMaintenance %@", "worker-4 removed (maintenance)", "worker-4 entfernt (Wartung)"),
+        listOf(LogKind.NODE_REMOVED, "event.nodeRemoved %@", "worker-4 removed", "worker-4 entfernt"),
+        listOf(LogKind.NODE_JOINED, "event.nodeJoined %@", "worker-4 joined", "worker-4 beigetreten"),
+        listOf(LogKind.NODE_CHANGED, "event.nodeChanged %@", "worker-4 changed", "worker-4 geändert"),
+    )
+
+    private fun titles() = eventTexts.map { (k, _, _, _) ->
+        val kind = k as LogKind
+        eventTitle(res, entry(kind, reasons = if (kind.isNode) arrayOf("worker-4") else emptyArray()))
+    }
+
+    @Test
+    fun everyKindHasDeAndEnText() {
+        assertEquals(LogKind.entries.size - 1, eventTexts.size) // alle Arten außer dem Farbwechsel
+        assertEquals(LogKind.entries.toSet() - LogKind.COLOR_CHANGE, eventTexts.map { it[0] as LogKind }.toSet())
+        assertEquals(eventTexts.map { it[2] }, titles())
+        assertEquals("Green → Red", eventTitle(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+        assertEquals("No data → Yellow", eventTitle(res, entry(LogKind.COLOR_CHANGE, null, Light.YELLOW)))
+        assertEquals("from Green to Red", eventSpokenTitle(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+        assertEquals("Cluster added", eventSpokenTitle(res, entry(LogKind.CLUSTER_ADDED)))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun everyKindHasDeAndEnTextGerman() {
+        assertEquals(eventTexts.map { it[3] }, titles())
+        assertEquals("Grün → Rot", eventTitle(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+        assertEquals("von Grün zu Rot", eventSpokenTitle(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+    }
+
+    @Test
+    fun nodeTitleUsesDashForAnEmptyName() {
+        assertEquals("– joined", eventTitle(res, entry(LogKind.NODE_JOINED)))
+    }
+
+    @Test
+    fun gapAndTruncationHaveHelpTexts() {
+        assertEquals(
+            "For this time no kube-pulse agent in the cluster could show a continuous recording – usually because all replicas restarted. " +
+                "Color changes before it that the app had not fetched yet were not recorded. The history may be incomplete here.",
+            eventHelp(res, entry(LogKind.HISTORY_GAP)),
+        )
+        assertEquals(
+            "The agent keeps at most 200 entries and 7 days. Older entries dropped out before the app could fetch them. The history before this may be incomplete.",
+            eventHelp(res, entry(LogKind.HISTORY_TRUNCATED)),
+        )
+        assertNull(eventHelp(res, entry(LogKind.CLUSTER_ADDED)))
+        assertNull(eventHelp(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun gapAndTruncationHelpGerman() {
+        assertEquals(
+            "Für diese Zeit konnte kein kube-pulse-Agent im Cluster eine durchgehende Aufzeichnung nachweisen – meist, weil alle Replikas neu gestartet wurden. " +
+                "Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein.",
+            eventHelp(res, entry(LogKind.HISTORY_GAP)),
+        )
+        assertEquals(
+            "Der Agent behält höchstens 200 Einträge und 7 Tage. Ältere Einträge sind herausgefallen, bevor die App sie abholen konnte. Der Verlauf davor kann unvollständig sein.",
+            eventHelp(res, entry(LogKind.HISTORY_TRUNCATED)),
+        )
+    }
+
+    /** Gründe wie iOS `EventText.reason`: `+N`, `ns/pod (N×)`, `ns/pod [Grund]`, Node. */
+    @Test
+    fun reasonsReadLikeOnIos() {
+        assertEquals("+3 more", eventReason(res, "+3"))
+        assertEquals("payments/api (14×)", eventReason(res, "payments/api (14×)"))
+        assertEquals("shop/web (image cannot be pulled)", eventReason(res, "shop/web [ImagePullBackOff]"))
+        assertEquals("shop/web (stuck)", eventReason(res, "shop/web []"))
+        assertEquals("shop/web (Odd)", eventReason(res, "shop/web [Odd]"))
+        assertEquals("worker-4 not ready", eventReason(res, "worker-4"))
+        assertEquals(
+            "worker-4 not ready, +2 more",
+            eventReasons(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED, "worker-4", "+2")),
+        )
+        assertEquals("", eventReasons(res, entry(LogKind.NODE_LOST, reasons = arrayOf("worker-4"))))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun reasonsReadLikeOnIosGerman() {
+        assertEquals("+3 weitere", eventReason(res, "+3"))
+        assertEquals("shop/web (Image nicht ladbar)", eventReason(res, "shop/web [ImagePullBackOff]"))
+        assertEquals("shop/web (hängt)", eventReason(res, "shop/web []"))
+        assertEquals("worker-4 nicht bereit", eventReason(res, "worker-4"))
+    }
+
+    @Test
+    fun agentSinceNamesTheDay() {
+        val berlin24 = TimeStyle(Locale.US, ZoneId.of("Europe/Berlin"), use24Hour = true)
+        val text = agentSinceText(res, entry(LogKind.AGENT_HISTORY_START).copy(time = Instant.parse("2026-12-09T12:00:00Z")), berlin24)
+        assertTrue(text, text.startsWith("Agent history since ") && "Dec 9" in text && "2026" in text && "13:00" in text)
     }
 }

@@ -4,6 +4,7 @@ import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +49,8 @@ import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CertCheck
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import java.time.Instant
 import java.util.UUID
@@ -70,6 +73,9 @@ fun OverviewScreen(
     onAdd: () -> Unit,
     onStartDemo: () -> Unit,
     isDemo: Boolean = false,
+    /** Der Verlauf aller Cluster (neueste zuerst); der Knopf „Verlauf“ zeigt das Alter des neuesten Eintrags. */
+    events: List<LogEntry> = emptyList(),
+    onHistory: () -> Unit = {},
 ) {
     val res = LocalResources.current
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
@@ -91,6 +97,9 @@ fun OverviewScreen(
             if (rows.any { it.record.needsRenewal(now) }) RenewalBanner()
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 rows.forEach { r -> ClusterLine(res, r, now, isDemo) { onOpen(r.id) } }
+            }
+            if (rows.isNotEmpty() || events.isNotEmpty()) {
+                Box(Modifier.fillMaxWidth()) { HistoryButton(events.firstOrNull { it.kind != LogKind.AGENT_HISTORY_START }, now, onHistory) }
             }
             if (rows.isEmpty()) WelcomeContent(onAdd, onStartDemo)
             Footer()

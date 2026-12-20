@@ -9,6 +9,7 @@ import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import io.github.marcobockelbrink.kubepulse.core.Share
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import io.github.marcobockelbrink.kubepulse.core.StuckRollout
@@ -433,5 +434,48 @@ class DemoTest {
         assertEquals(Light.RED, lights(clusters, now)["Produktion"])
         assertEquals(1, DemoScenario.productionGreen(now).cve.total)
         assertEquals(Light.GREEN, light(ClusterState.Live(DemoScenario.productionGreen(now), now), now))
+    }
+
+    // Der erfundene Verlauf (wie iOS `DemoScenario.events`): drei Cluster, Knoten-Ereignisse eingeschlossen.
+
+    private val demoNow: Instant = Instant.parse("2026-12-12T12:00:00Z")
+    private val demoIds = List(3) { java.util.UUID.randomUUID() }
+
+    @Test
+    fun demoHasNodeEvents() {
+        val events = DemoScenario.events(demoIds, demoNow)
+        val (prod, staging, lab) = demoIds
+        assertEquals(16, events.size)
+        assertEquals("neueste zuerst", events.sortedByDescending { it.time }.map { it.time }, events.map { it.time })
+        fun of(kind: LogKind) = events.filter { it.kind == kind }
+        assertEquals(listOf(lab to "worker-5"), of(LogKind.NODE_JOINED).map { it.clusterId to it.reasons.single() })
+        assertEquals(listOf(prod to "worker-7"), of(LogKind.NODE_REMOVED_AUTOSCALER).map { it.clusterId to it.reasons.single() })
+        assertEquals(listOf(staging to "worker-3"), of(LogKind.NODE_LOST).map { it.clusterId to it.reasons.single() })
+        assertEquals(demoIds.toSet(), events.map { it.clusterId }.toSet())
+        assertEquals(2, of(LogKind.AGENT_HISTORY_START).size)
+        assertEquals(events.size, events.map { it.clusterId to it.id }.toSet().size)
+    }
+
+    @Test
+    fun demoColorChangesAndAppEventsMatchIos() {
+        val events = DemoScenario.events(demoIds, demoNow).associateBy { it.id + "@" + demoIds.indexOf(it.clusterId) }
+        val d1 = events.getValue("d1@0")
+        assertEquals(demoNow.minusSeconds(180), d1.time)
+        assertEquals(Light.GREEN to Light.RED, d1.from to d1.to)
+        assertEquals(listOf("worker-4"), d1.reasons)
+        // Staging gelb: die zwei schlimmsten crashenden Pods, der am längsten hängende, der Rest als Zähler.
+        val d2 = events.getValue("d2@1")
+        assertEquals(Light.GREEN to Light.YELLOW, d2.from to d2.to)
+        assertEquals(
+            listOf("payments/api-7f9c4d8b6-x2kqp (14×)", "monitoring/metrics-exporter-5b7d9-1 (13×)", "monitoring/loki-0 [Unschedulable]", "+24"),
+            d2.reasons,
+        )
+        assertEquals(demoNow.minusSeconds(22 * 60), d2.time)
+        assertEquals(Light.RED to Light.GREEN, events.getValue("d3@0").let { it.from to it.to })
+        assertEquals(LogKind.HISTORY_GAP, events.getValue("g1@0").kind)
+        assertEquals(demoNow.minusSeconds(3 * 86_400 + 1), events.getValue("a5@0").time)
+        assertEquals(demoNow.minusSeconds(2 * 86_400), events.getValue("agent-history-start@0").time)
+        assertEquals(demoNow.minusSeconds(60 * 3600), events.getValue("agent-history-start@1").time)
+        assertEquals(emptyList<io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry>(), DemoScenario.events(demoIds.take(2), demoNow))
     }
 }
