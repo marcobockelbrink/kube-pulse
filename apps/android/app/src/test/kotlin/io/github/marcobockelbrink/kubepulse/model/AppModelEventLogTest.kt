@@ -306,6 +306,8 @@ class AppModelEventLogTest {
         // Hintergrund löscht den Merker; der erste Puls danach ist trotzdem die Wiederherstellung.
         model.onBackground()
         runCurrent()
+        // Echte Uhren laufen weiter; bei gleicher Zeit entschiede die zufällige ID die Reihenfolge.
+        env.clockOffset = env.clockOffset.plusSeconds(5)
         model.onForeground()
         runCurrent()
         pulse(env, model, id)
