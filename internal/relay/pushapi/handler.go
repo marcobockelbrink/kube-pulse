@@ -459,7 +459,8 @@ func validReport(rep *pushproto.StatusReport) bool {
 // schon verworfen): Art bekannt, Tag 32 Hex (klein),
 // Stufe bekannt, Kurztext gültiges Base64 ≤ MaxNoticeBlob, höchstens
 // MaxNoticesPerKind je Art, kein Tag doppelt. Zurückgezogene Einträge dürfen
-// Stufe und Kurztext weglassen.
+// Stufe und Kurztext weglassen; erneuerte tragen nur den Tag (Stufe und
+// Kurztext leer) und dürfen nicht zugleich zurückgezogen sein.
 func validNotices(m map[string][]pushproto.Notice) bool {
 	for kind, list := range m {
 		if _, ok := pushproto.NoticeKinds[kind]; !ok || len(list) > pushproto.MaxNoticesPerKind {
@@ -471,13 +472,17 @@ func validNotices(m map[string][]pushproto.Notice) bool {
 				return false
 			}
 			seen[n.Tag] = true
-			if n.Level != "" || !n.Withdrawn {
+			if n.Renewed && (n.Withdrawn || n.Level != "" || n.D != "") {
+				return false // erneuert: nur der Tag, nie zugleich zurückgezogen
+			}
+			tagOnly := n.Withdrawn || n.Renewed
+			if n.Level != "" || !tagOnly {
 				if pushproto.LevelRank(kind, n.Level) == 0 {
 					return false
 				}
 			}
 			if n.D == "" {
-				if !n.Withdrawn {
+				if !tagOnly {
 					return false
 				}
 				continue

@@ -30,13 +30,19 @@ type noticeRule struct {
 	// (cert: d30 → d7 → d1 → expired). Sonst wird er still vermerkt (cve:
 	// Neubewertung still); gemeldet wird dann nur das Erreichen der Schwelle.
 	pushEveryRise bool
+	// explicitResolve: „behoben“ meldet nur eine ausdrückliche Erneuerung
+	// (Notice.Renewed), nie das bloße Fehlen eines Tags: Auch Kappung,
+	// Neustart, Moduswechsel oder ein nicht lesbarer Fundort lassen Tags
+	// verschwinden. Ein fehlender Tag bleibt dann still, sein Vermerk beim
+	// Gerät bleibt unverändert.
+	explicitResolve bool
 }
 
 // noticeRules: bekannte Hinweisarten. Meldungen anderer Arten werden
 // ignoriert. Die Stufen jeder Art stehen in pushproto.NoticeKinds.
 var noticeRules = map[string]noticeRule{
 	"cve":  {},
-	"cert": {pushEveryRise: true},
+	"cert": {pushEveryRise: true, explicitResolve: true},
 }
 
 // maxSingleNew: Bis zu so vielen neuen Funden geht je Sperrzeit einer einzeln
@@ -72,19 +78,28 @@ func (n *Notifier) ReportNotices(clusterID, replicaID string, rep map[string][]p
 		}
 		c.notices[kind][replicaID] = noticeReplica{append([]pushproto.Notice(nil), ns...), now}
 		c.noticeDirty = true
-		// Rückzug merken: Lässt die Replika den Tag im nächsten Bericht weg,
-		// darf ihn eine andere (mit älterer Liste) nicht wieder öffnen.
+		// Rückzug und Erneuerung merken: Lässt die Replika den Tag im
+		// nächsten Bericht weg, darf ihn eine andere (mit älterer Liste)
+		// nicht wieder öffnen. Erneuert zählt nur bei Arten mit
+		// explicitResolve; bei anderen wird es ignoriert.
 		for _, x := range ns {
-			if !x.Withdrawn || x.Tag == "" {
-				continue
+			if x.Tag == "" || x.Withdrawn == x.Renewed {
+				continue // weder noch (oder, ungültig, beides)
 			}
-			if c.withdrawn == nil {
-				c.withdrawn = map[string]map[string]time.Time{}
+			m := &c.withdrawn
+			if x.Renewed {
+				if !noticeRules[kind].explicitResolve {
+					continue
+				}
+				m = &c.renewed
 			}
-			if c.withdrawn[kind] == nil {
-				c.withdrawn[kind] = map[string]time.Time{}
+			if *m == nil {
+				*m = map[string]map[string]time.Time{}
 			}
-			c.withdrawn[kind][x.Tag] = now
+			if (*m)[kind] == nil {
+				(*m)[kind] = map[string]time.Time{}
+			}
+			(*m)[kind][x.Tag] = now
 		}
 	}
 }
@@ -92,15 +107,17 @@ func (n *Notifier) ReportNotices(clusterID, replicaID string, rep map[string][]p
 // expireNotices entfernt Hinweis-Meldungen und Rückzüge vor cutoff. Aufruf
 // nur mit n.mu.
 func expireNotices(c *cluster, cutoff time.Time) {
-	for kind, tags := range c.withdrawn {
-		for tag, at := range tags {
-			if at.Before(cutoff) {
-				delete(tags, tag)
-				c.noticeDirty = true
+	for _, set := range []map[string]map[string]time.Time{c.withdrawn, c.renewed} {
+		for kind, tags := range set {
+			for tag, at := range tags {
+				if at.Before(cutoff) {
+					delete(tags, tag)
+					c.noticeDirty = true
+				}
 			}
-		}
-		if len(tags) == 0 {
-			delete(c.withdrawn, kind)
+			if len(tags) == 0 {
+				delete(set, kind)
+			}
 		}
 	}
 	for kind, reps := range c.notices {
@@ -135,6 +152,7 @@ type noticeJob struct {
 	id, kind  string
 	open      map[string]pushproto.Notice // Tag → Fund
 	withdrawn map[string]bool
+	renewed   map[string]bool
 	// first: erste Auswertung der Art für diesen Cluster seit dem Start
 	// (bzw. seit der Cluster vergessen wurde).
 	first bool
@@ -143,17 +161,24 @@ type noticeJob struct {
 // unionNotices bildet die offene Menge: je Tag die höchste Stufe, bei
 // gleicher Stufe der Kurztext der neuesten Meldung. Ein Tag, den eine
 // Replika im Replika-Fenster als zurückgezogen gemeldet hat (withdrawn), ist
-// nicht offen.
-func unionNotices(id, kind string, reps map[string]noticeReplica, withdrawn map[string]time.Time) noticeJob {
-	j := noticeJob{id: id, kind: kind, open: map[string]pushproto.Notice{}, withdrawn: map[string]bool{}}
+// nicht offen. Ebenso ein Tag, den eine Replika als erneuert gemeldet hat
+// (renewed); er wird aber nicht still vergessen, sondern bei Arten mit
+// explicitResolve als „behoben“ gemeldet.
+func unionNotices(id, kind string, reps map[string]noticeReplica, withdrawn, renewed map[string]time.Time) noticeJob {
+	j := noticeJob{id: id, kind: kind, open: map[string]pushproto.Notice{}, withdrawn: map[string]bool{}, renewed: map[string]bool{}}
 	for tag := range withdrawn {
 		j.withdrawn[tag] = true
+	}
+	for tag := range renewed {
+		if !j.withdrawn[tag] {
+			j.renewed[tag] = true
+		}
 	}
 	at := map[string]time.Time{}
 	for _, rep := range reps {
 		for _, x := range rep.notices {
-			if x.Withdrawn {
-				continue // in withdrawn, Stufe egal
+			if x.Withdrawn || x.Renewed {
+				continue // in withdrawn bzw. renewed, Stufe egal; renewed zählt nie als offen
 			}
 			r := pushproto.LevelRank(kind, x.Level)
 			if x.Tag == "" || r == 0 {
@@ -168,6 +193,9 @@ func unionNotices(id, kind string, reps map[string]noticeReplica, withdrawn map[
 		}
 	}
 	for tag := range j.withdrawn {
+		delete(j.open, tag)
+	}
+	for tag := range j.renewed {
 		delete(j.open, tag)
 	}
 	return j
@@ -190,6 +218,13 @@ func (j noticeJob) signature() string {
 	sort.Strings(w)
 	b.WriteString("|")
 	b.WriteString(strings.Join(w, ","))
+	r := make([]string, 0, len(j.renewed))
+	for tag := range j.renewed {
+		r = append(r, tag)
+	}
+	sort.Strings(r)
+	b.WriteString("|")
+	b.WriteString(strings.Join(r, ","))
 	return b.String()
 }
 
@@ -215,7 +250,7 @@ func (n *Notifier) evaluateNotices(ctx context.Context) {
 		c.noticeDirty, c.noticePending, c.noticeForce = false, false, false
 		visited = append(visited, id)
 		for kind, reps := range c.notices {
-			j := unionNotices(id, kind, reps, c.withdrawn[kind])
+			j := unionNotices(id, kind, reps, c.withdrawn[kind], c.renewed[kind])
 			sig := j.signature()
 			if !force && c.noticeSeen[kind] && c.noticeSig[kind] == sig {
 				continue
@@ -359,9 +394,15 @@ func (n *Notifier) notifyNotices(ctx context.Context, log *slog.Logger, j notice
 		}
 	}
 	for _, p := range notified {
-		if _, ok := effective[p.Tag]; !ok {
-			dueResolved = append(dueResolved, p)
+		if _, ok := effective[p.Tag]; ok {
+			continue
 		}
+		// explicitResolve: nur ein erneuerter Tag gilt als behoben; fehlt er
+		// aus anderem Grund, bleibt alles unverändert.
+		if rule.explicitResolve && !j.renewed[p.Tag] {
+			continue
+		}
+		dueResolved = append(dueResolved, p)
 	}
 
 	pending := false

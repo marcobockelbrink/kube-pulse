@@ -515,3 +515,71 @@ func TestNoticeCertEveryRiseNotifies(t *testing.T) {
 	e.wantNotified("d1", "cert", "a=d7")
 	e.wantNotified("d2", "cert", "a=d7")
 }
+
+func renewedNt(tag string) pushproto.Notice { return pushproto.Notice{Tag: tag, Renewed: true} }
+
+// Verhalten (Ruling H): Bei cert wird nur auf eine ausdrückliche Erneuerung
+// „erneuert“ gemeldet, genau einmal an ein benachrichtigtes Gerät.
+func TestNoticeCertRenewedPushesResolvedOnce(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cert", "d30"), noticeSub("d2", "tok2", "cert", "d1"))
+	e.reportNotices("r1", "cert", nt("a", "d7"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "cert", renewedNt("a"))
+	e.wantMsgs(newMsg("tok1", "cert", 1, "d7", "blob-a"), resolvedMsg("tok1", "cert", 1, "d7", "blob-a"))
+	e.wantOpen("cert")
+	e.wantNotified("d1", "cert")
+	// weitere Berichte mit demselben renewed: keine zweite Nachricht
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "cert", renewedNt("a"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "cert")
+	e.wantMsgs(newMsg("tok1", "cert", 1, "d7", "blob-a"), resolvedMsg("tok1", "cert", 1, "d7", "blob-a"))
+}
+
+// Verhalten (Ruling H): Ein Tag, der ohne renewed fehlt (Kappung, Neustart,
+// Moduswechsel …), löst keine Nachricht aus, und der Vermerk bleibt, so dass
+// die Rückkehr auf derselben Stufe nicht erneut meldet.
+func TestNoticeCertVanishedWithoutRenewedIsSilent(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cert", "d30"))
+	e.reportNotices("r1", "cert", nt("a", "d7"), nt("b", "d7"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "cert", nt("b", "d7"))
+	e.wantMsgs(newMsg("tok1", "cert", 2, "d7", ""))
+	e.wantNotified("d1", "cert", "a=d7", "b=d7")
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "cert", nt("a", "d7"), nt("b", "d7"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "cert")
+	e.wantMsgs(newMsg("tok1", "cert", 2, "d7", ""))
+	e.wantNotified("d1", "cert", "a=d7", "b=d7")
+}
+
+// Verhalten (Ruling H): Ein renewed-Eintrag einer Art ohne ausdrückliche
+// Auflösung (cve) wird ignoriert und zählt nie als offen, auch wenn er Stufe
+// und Kurztext trägt.
+func TestNoticeRenewedIgnoredForCVE(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cve", "medium"))
+	bad := nt("x", "critical")
+	bad.Renewed = true
+	e.reportNotices("r1", "cve", nt("a", "high"), bad)
+	e.wantMsgs(newMsg("tok1", "cve", 1, "high", "blob-a"))
+	e.wantOpen("cve", "a=high")
+	e.wantNotified("d1", "cve", "a=high")
+}
+
+// Verhalten (Ruling H): Meldet eine Replika einen Tag als erneuert, ist er
+// nicht mehr offen, auch wenn eine andere (ältere Liste) ihn noch führt.
+func TestNoticeCertRenewedAcrossReplicas(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cert", "d30"))
+	both := func(r1, r2 []pushproto.Notice) {
+		e.n.ReportNotices(cid, "r1", map[string][]pushproto.Notice{"cert": r1})
+		e.n.ReportNotices(cid, "r2", map[string][]pushproto.Notice{"cert": r2})
+		e.n.Tick(e.ctx)
+	}
+	a := []pushproto.Notice{nt("a", "d7")}
+	both(a, a)
+	e.clock.Add(21 * time.Minute)
+	both([]pushproto.Notice{renewedNt("a")}, a)
+	e.wantMsgs(newMsg("tok1", "cert", 1, "d7", "blob-a"), resolvedMsg("tok1", "cert", 1, "d7", "blob-a"))
+	e.wantOpen("cert")
+}
