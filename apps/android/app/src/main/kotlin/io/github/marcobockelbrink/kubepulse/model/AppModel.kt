@@ -1427,7 +1427,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val read = log.entries(null)
         if (demo.value != null) return
         val known = records.value.map { it.id }.toSet()
-        mutableEvents.value = read.filter { it.clusterId in known || it.kind == LogKind.CLUSTER_REMOVED }
+        val shown = read.filter { it.clusterId in known || it.kind == LogKind.CLUSTER_REMOVED }
+        // startDemo setzt `demo` vor der Anzeige; startet sie zwischen Prüfung und Setzen, gewinnt die Demo.
+        mutableEvents.update { current -> if (demo.value != null) current else shown }
     }
 
     private fun recordEvents(kinds: List<LogKind>, id: UUID) {

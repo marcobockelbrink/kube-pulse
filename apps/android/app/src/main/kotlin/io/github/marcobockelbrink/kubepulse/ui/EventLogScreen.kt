@@ -150,7 +150,7 @@ fun EventRow(entry: LogEntry, today: LocalDate?, style: TimeStyle, clusterName: 
                 }
                 if (clusterName != null) Text(title, style = MaterialTheme.typography.bodyMedium, color = Kp.colors.text)
                 if (reasons.isNotEmpty()) {
-                    Text(reasons, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 3, overflow = TextOverflow.MiddleEllipsis)
+                    Text(reasons, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis) // Mitte (wie iOS) kürzt Android nur einzeilig
                 }
             }
         }

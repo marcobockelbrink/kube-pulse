@@ -269,7 +269,8 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
   (`files/event_log.bin`), vom Backup und von der Geräteübertragung ausgenommen. Je Cluster
   höchstens 200 Farbwechsel, 100 App-Ereignisse und 100 Node-Einträge, 7 Tage. Ist die Datei
   kaputt oder der Schlüssel weg, beginnt der Verlauf leer. Ist der Keystore nur gerade nicht
-  erreichbar, bleibt die Datei unangetastet.
+  erreichbar, bleibt die Datei unangetastet. „Ablage zurücksetzen“ löscht auch den Verlauf (wie
+  eine Neuinstallation).
 - **Entfernen:** Der Verlauf des Clusters wird gelöscht bis auf „Cluster entfernt“ (ohne Namen,
   7 Tage). Was dabei liegen blieb, räumt die App beim nächsten Start oder Öffnen weg.
 - **Demo:** zeigt einen eigenen Beispiel-Verlauf und lässt den echten unberührt.
@@ -533,7 +534,8 @@ Same as on iOS: the same entries, rules and limits, described in the
 - **Storage:** only on this phone, encrypted with a Keystore key (`files/event_log.bin`),
   excluded from backup and device transfer. Per cluster at most 200 colour changes, 100 app
   events and 100 node entries, 7 days. If the file is corrupt or the key is gone, the history
-  starts empty; if the Keystore is only unavailable for a moment, the file is left untouched.
+  starts empty; if the Keystore is only unavailable for a moment, the file is left untouched. "Ablage zurücksetzen" (reset storage) also clears the history
+  (like a fresh install).
 - **Removing:** the cluster's history is deleted except "Cluster entfernt" (cluster removed,
   no name, 7 days). Anything left behind is cleaned up at the next start or opening.
 - **Demo:** shows its own sample history and leaves the real one untouched.
