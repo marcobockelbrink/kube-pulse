@@ -122,11 +122,12 @@ class DemoTest {
         // Hängende Pods, der am längsten hängende zuerst; die Zahl passt zur Liste.
         assertEquals(
             listOf(
-                StuckPod("monitoring", "loki-0", "Unschedulable", "", "", now.minusSeconds(60L * 25)),
+                // Wie iOS (DemoScenario.swift stuckPods): erst das Image, dann der unplanbare Pod.
                 StuckPod(
-                    "payments", "checkout-6c5d8f7b9-h4tzn", "ImagePullBackOff", "checkout",
-                    "registry.example.org/payments/checkout:2.4.1", now.minusSeconds(60L * 11),
+                    "payments", "worker-6c8d5f7b9-hq4zt", "ImagePullBackOff", "worker",
+                    "registry.example.org/payments/worker:2.9.0", now.minusSeconds(60L * 34),
                 ),
+                StuckPod("monitoring", "loki-0", "Unschedulable", "", "", now.minusSeconds(60L * 18)),
             ),
             staging.pulse.stuckPods,
         )
@@ -467,7 +468,7 @@ class DemoTest {
         val d2 = events.getValue("d2@1")
         assertEquals(Light.GREEN to Light.YELLOW, d2.from to d2.to)
         assertEquals(
-            listOf("payments/api-7f9c4d8b6-x2kqp (14×)", "monitoring/metrics-exporter-5b7d9-1 (13×)", "monitoring/loki-0 [Unschedulable]", "+24"),
+            listOf("payments/api-7f9c4d8b6-x2kqp (14×)", "monitoring/metrics-exporter-5b7d9-1 (13×)", "payments/worker-6c8d5f7b9-hq4zt [ImagePullBackOff]", "+24"),
             d2.reasons,
         )
         assertEquals(demoNow.minusSeconds(22 * 60), d2.time)

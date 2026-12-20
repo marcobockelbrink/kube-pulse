@@ -162,7 +162,7 @@ class ScreensTest {
         compose.onNodeWithText("loki-0").assertExists()
         // Uhrzeit statt Dauer (die Demo-Uhr läuft mit der echten Zeit, deshalb nur der Anfang)
         compose.onNodeWithText("fits on no node · since ", substring = true).assertExists()
-        compose.onNodeWithText("checkout-6c5d8f7b9-h4tzn").assertExists()
+        compose.onNodeWithText("worker-6c8d5f7b9-hq4zt").assertExists()
         compose.onNodeWithText("worker-2").assertExists()
         compose.onNodeWithText("memory pressure").assertExists()
         // 25 + 2 Pods mit Problemen, davon 20 + 2 gelistet
