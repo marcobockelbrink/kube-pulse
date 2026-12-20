@@ -170,8 +170,8 @@ Clusternamen und kann die Details nicht lesen.
   wurde, einmal `notice_resolved` („erneuert“) aus; der Agent meldet ihn 24 h lang. Ein Tag, der aus
   anderem Grund fehlt (Kappung, Neustart des Agents, Moduswechsel Kubelet, unerreichbar, nicht lesbar),
   bleibt still, und der Vermerk beim Gerät bleibt; kehrt er auf derselben Stufe zurück, kommt keine neue
-  Nachricht. Ein `renewed` bei `cve` wird ignoriert. Ein entfernter Fundort (`withdrawn`, z. B. Node
-  gelöscht) wird still entfernt. Die Ampel bleibt unberührt. Bis zu 3 neue Funde gehen einzeln
+  Nachricht. `renewed` ist nur bei `cert` erlaubt (sonst 400). Ein entfernter Fundort (`withdrawn`,
+  z. B. Node gelöscht) wird still entfernt; der Vermerk beim Gerät bleibt auch dann. Die Ampel bleibt unberührt. Bis zu 3 neue Funde gehen einzeln
   raus, mehr als Sammelmitteilung; Sperre und Startfenster wie bei `cve`.
 - **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
   Sonntag, `time` `HH:MM`; Beginn eingeschlossen, Ende nicht; über Mitternacht und über das
@@ -585,8 +585,8 @@ cannot read the details.
   triggers one `notice_resolved` ("renewed") for devices that were notified; the agent reports it
   for 24 h. A tag that is missing for any other reason (cap, agent restart, kubelet mode switch,
   unreachable, unreadable) stays silent and the device's record is kept; if it returns at the same
-  level there is no new message. A `renewed` entry of kind `cve` is ignored. A removed
-  location (`withdrawn`, e.g. node deleted) is dropped silently. The light is untouched. Up to 3
+  level there is no new message. `renewed` is only allowed for `cert` (400 otherwise). A removed
+  location (`withdrawn`, e.g. node deleted) is dropped silently; the device's record is kept here too. The light is untouched. Up to 3
   new findings are sent one by one, more as one summary; throttling and start window as for
   `cve`.
 - **Sleep schedule:** time zone (IANA name) and 1 to 14 weekly windows (`day` 1 = Monday to

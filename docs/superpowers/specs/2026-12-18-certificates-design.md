@@ -96,6 +96,11 @@ oder nicht lesbaren Bündeln. Stattdessen meldet der Agent Erneuerungen ausdrüc
 - Der Speicher ist im Agenten-Prozess; nach einem Neustart gilt bis zur ersten vollständigen
   Prüfung die Regel „keine Aussage“: `notices.cert` fehlt im Bericht, der Relay behält seinen
   Stand. Eine Erneuerung vor einem Neustart geht dabei verloren; das ist still, nie falsch.
+- Mehrere Lesungen desselben Fundorts in einer Runde (validierende und mutierende
+  Webhook-Konfiguration gleichen Namens) gelten zusammen.
+- Bekannte Grenze: Verteilt eine einzige API-Server-Adresse auf mehrere API-Server (Lastverteiler),
+  kann während einer laufenden Zertifikatsrotation „erneuert“ und danach erneut „läuft ab“ kommen,
+  bis alle API-Server das neue Zertifikat haben.
 
 ### Kubelet-Prüfung
 

@@ -30,6 +30,10 @@ var NoticeKinds = map[string][]string{
 	"cert": {"d30", "d7", "d1", "expired"},
 }
 
+// ExplicitResolveKinds: Arten, bei denen nur ein ausdrücklich erneuerter Tag
+// (Renewed) als behoben gilt; nur sie dürfen Renewed tragen.
+var ExplicitResolveKinds = map[string]bool{"cert": true}
+
 // Notice ist ein Hinweis im Statusbericht. Der Relay sieht nur Tag und Stufe;
 // D ist der verschlüsselte Kurztext (SealNotice).
 type Notice struct {

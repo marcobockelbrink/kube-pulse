@@ -42,7 +42,7 @@ type noticeRule struct {
 // ignoriert. Die Stufen jeder Art stehen in pushproto.NoticeKinds.
 var noticeRules = map[string]noticeRule{
 	"cve":  {},
-	"cert": {pushEveryRise: true, explicitResolve: true},
+	"cert": {pushEveryRise: true, explicitResolve: pushproto.ExplicitResolveKinds["cert"]},
 }
 
 // maxSingleNew: Bis zu so vielen neuen Funden geht je Sperrzeit einer einzeln
@@ -291,7 +291,13 @@ func (n *Notifier) evaluateNotices(ctx context.Context) {
 // Geräten; liefert, ob noch Arbeit offen ist.
 func (n *Notifier) evaluateNoticeKind(ctx context.Context, j noticeJob, now time.Time) bool {
 	log := n.cfg.Log.With("cluster", short(j.id), "kind", j.kind)
+	// Bei ausdrücklicher Auflösung bleiben die Gerätevermerke eines
+	// zurückgezogenen Tags stehen (Ruling H): Kommt er zurück, meldet nichts
+	// doppelt. Den gespeicherten Hinweis räumt der Abgleich unten ab.
 	for tag := range j.withdrawn {
+		if noticeRules[j.kind].explicitResolve {
+			break
+		}
 		if err := n.cfg.Store.ForgetNotice(ctx, j.id, j.kind, tag); err != nil {
 			log.Warn("notify: forget withdrawn notice failed", "err", err)
 			return true

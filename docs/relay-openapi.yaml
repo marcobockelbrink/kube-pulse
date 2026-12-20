@@ -572,7 +572,8 @@ components:
                     default: false
                     description: >-
                       The certificate was replaced by a new one. Carries only the tag
-                      (level and `d` empty); invalid together with `withdrawn`. This is the
+                      (level and `d` empty); invalid together with `withdrawn` and for kinds
+                      other than `cert`. This is the
                       only way a `cert` notice is reported as resolved ("renewed"): a tag
                       that merely disappears from the list stays silent.
           additionalProperties:

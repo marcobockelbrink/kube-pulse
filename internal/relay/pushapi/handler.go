@@ -472,7 +472,7 @@ func validNotices(m map[string][]pushproto.Notice) bool {
 				return false
 			}
 			seen[n.Tag] = true
-			if n.Renewed && (n.Withdrawn || n.Level != "" || n.D != "") {
+			if n.Renewed && (n.Withdrawn || n.Level != "" || n.D != "" || !pushproto.ExplicitResolveKinds[kind]) {
 				return false // erneuert: nur der Tag, nie zugleich zurückgezogen
 			}
 			tagOnly := n.Withdrawn || n.Renewed

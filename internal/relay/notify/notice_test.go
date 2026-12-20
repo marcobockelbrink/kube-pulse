@@ -583,3 +583,20 @@ func TestNoticeCertRenewedAcrossReplicas(t *testing.T) {
 	e.wantMsgs(newMsg("tok1", "cert", 1, "d7", "blob-a"), resolvedMsg("tok1", "cert", 1, "d7", "blob-a"))
 	e.wantOpen("cert")
 }
+
+// Ruling H: Auch ein zurückgezogener cert-Tag behält den Gerätevermerk; kommt
+// das Zertifikat mit derselben Stufe zurück, gibt es keine zweite Mitteilung.
+func TestNoticeCertWithdrawnKeepsNotified(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "cert", "d30"))
+	e.reportNotices("r1", "cert", nt("a", "d7"))
+	e.wantMsgs(newMsg("tok1", "cert", 1, "d7", "blob-a"))
+	e.clock.Add(21 * time.Minute)
+	w := nt("a", "")
+	w.Withdrawn, w.Level, w.D = true, "", ""
+	e.reportNotices("r1", "cert", w)
+	e.wantNotified("d1", "cert", "a=d7")
+	e.clock.Add(25 * time.Hour)
+	e.reportNotices("r1", "cert", nt("a", "d7"))
+	e.wantMsgs(newMsg("tok1", "cert", 1, "d7", "blob-a")) // nur die erste
+	e.wantNotified("d1", "cert", "a=d7")
+}

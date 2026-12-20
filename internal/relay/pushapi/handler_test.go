@@ -943,6 +943,7 @@ func TestStatusRejectsBadNotices(t *testing.T) {
 		"renewed with level":    {"green", with(func(n *pushproto.Notice) { n.D = ""; n.Renewed = true })},
 		"renewed with blob":     {"green", with(func(n *pushproto.Notice) { n.Level = ""; n.Renewed = true })},
 		"renewed with both":     {"green", with(func(n *pushproto.Notice) { n.Renewed = true })},
+		"renewed for cve":       {"green", map[string][]pushproto.Notice{"cve": {{Tag: noticeTag, Renewed: true}}}},
 	} {
 		w := e.do(req{method: "POST", path: statusPath(cid), body: noticeStatus(t, c.status, c.n), key: k.Report[:]})
 		if w.Code != 400 {

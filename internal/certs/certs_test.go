@@ -428,3 +428,18 @@ func TestErrorNeverRenewed(t *testing.T) {
 		t.Fatalf("renewed=%v", r)
 	}
 }
+
+// Zwei Lesungen mit demselben Fundort in einer Runde (validierende und
+// mutierende Webhook-Konfiguration gleichen Namens) gelten zusammen: keine
+// verdrängt die andere, nichts gilt als erneuert.
+func TestSameSourceTwiceInOneApplyIsUnion(t *testing.T) {
+	x := mkCert(t, "x", t0.Add(24*time.Hour))
+	y := mkCert(t, "y", t0.Add(48*time.Hour))
+	m := NewMemory()
+	for i := range 2 {
+		certs, w, r := m.Apply([]Reading{rd(srcWebhook, x), rd(srcWebhook, y)}, present(srcWebhook), t0.Add(time.Duration(i)*time.Hour), false)
+		if len(certs) != 2 || len(w) != 0 || len(r) != 0 {
+			t.Fatalf("round %d: certs=%d withdrawn=%v renewed=%v", i, len(certs), w, r)
+		}
+	}
+}

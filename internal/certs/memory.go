@@ -82,11 +82,23 @@ func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Tim
 		m.complete = true
 	}
 
-	replaced := map[string]bool{} // von einer Lesung an ihrem Fundort ersetzt
+	// Mehrere erfolgreiche Lesungen desselben Fundorts (z. B. validierende und
+	// mutierende Webhook-Konfiguration gleichen Namens) gelten zusammen.
+	read := map[Source][]*x509.Certificate{}
+	var order []Source
 	for _, r := range readings {
 		if r.Err != nil || !present[r.Source] {
 			continue
 		}
+		if _, ok := read[r.Source]; !ok {
+			order = append(order, r.Source)
+		}
+		read[r.Source] = append(read[r.Source], r.Certs...)
+	}
+
+	replaced := map[string]bool{} // von einer Lesung an ihrem Fundort ersetzt
+	for _, src := range order {
+		r := Reading{Source: src, Certs: read[src]}
 		next := parseAll(r.Certs)
 		if prev := m.state[r.Source]; prev != nil {
 			still := make(map[string]bool, len(next))
