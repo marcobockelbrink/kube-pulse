@@ -251,7 +251,7 @@ public enum PushText {
     return (title, de ? "Zertifikat läuft in \(days) \(unit) ab: \(what)" : "Certificate expires in \(days) \(unit): \(what)")
   }
 
-  /// Ganze Tage bis zum Ablauf (aufgerundet), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze.
+  /// Ganze Tage bis zum Ablauf (abgerundet, wie in der App), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze.
   static func certDays(_ level: CertLevel, notAfter: Date?, now: Date) -> Int {
     let range: ClosedRange<Int>
     switch level {
@@ -260,7 +260,7 @@ public enum PushText {
     case .d1, .expired: range = 1...1
     }
     guard let notAfter else { return range.upperBound }
-    let raw = (notAfter.timeIntervalSince(now) / 86_400).rounded(.up)
+    let raw = (notAfter.timeIntervalSince(now) / 86_400).rounded(.down)
     return Int(min(max(raw, Double(range.lowerBound)), Double(range.upperBound)))
   }
 

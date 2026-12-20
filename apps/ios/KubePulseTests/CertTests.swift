@@ -194,6 +194,7 @@ final class CertAppTests: XCTestCase {
   func testRemainingTimeTexts() {
     XCTAssertEqual(remaining(5 * day + 3600, "de"), "läuft ab in 5 Tagen")
     XCTAssertEqual(remaining(5 * day + 3600, "en"), "expires in 5 days")
+    XCTAssertEqual(remaining(5.5 * day, "de"), "läuft ab in 5 Tagen", "abgerundet, wie die Mitteilung")
     XCTAssertEqual(remaining(day + 60, "de"), "läuft ab in 1 Tag")
     XCTAssertEqual(remaining(day + 60, "en"), "expires in 1 day")
     XCTAssertEqual(remaining(24 * day, "de"), "läuft ab in 24 Tagen")

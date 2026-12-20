@@ -187,8 +187,8 @@ private func sealCert(_ json: String, key: Data, clusterID: String = cid, kind: 
     func c(_ lvl: String, _ lang: String) -> String {
       text(PushRewrite.content(userInfo: info("notice_new", lvl: lvl, blob: v.notice_cert.blob), entry: e, language: lang, now: now))
     }
-    #expect(c("d7", "de") == "Cluster Produktion: Zertifikat läuft in 6 Tagen ab: kubelet node-3")
-    #expect(c("d7", "en") == "Cluster Produktion: Certificate expires in 6 days: kubelet node-3")
+    #expect(c("d7", "de") == "Cluster Produktion: Zertifikat läuft in 5 Tagen ab: kubelet node-3")
+    #expect(c("d7", "en") == "Cluster Produktion: Certificate expires in 5 days: kubelet node-3")
     #expect(c("d1", "de") == "Cluster Produktion: Zertifikat läuft in 1 Tag ab: kubelet node-3")
     #expect(c("d1", "en") == "Cluster Produktion: Certificate expires in 1 day: kubelet node-3")
     #expect(c("d30", "de") == "Cluster Produktion: Zertifikat läuft in 8 Tagen ab: kubelet node-3", "mindestens 8 Tage bei d30")

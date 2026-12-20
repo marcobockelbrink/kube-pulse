@@ -584,22 +584,25 @@ struct ClusterDetailView: View {
       notes.append(L10n.format("cert.lastRead %@", L10n.age(since: at, now: now)))
     }
     return VStack(alignment: .leading, spacing: 4) {
+      // Erste Zeile Art und Restlaufzeit, zweite der Name über die volle Breite: Er wird nur gekürzt (in der
+      // Mitte), wenn er auch dort nicht passt, nie wegen Art und Restlaufzeit.
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Text(verbatim: c.kind)
           .font(.caption.weight(.semibold))
           .foregroundStyle(Theme.secondary)
           .lineLimit(1)
-        Text(verbatim: c.name)
-          .font(.system(.subheadline, design: .monospaced).weight(.medium))
-          .foregroundStyle(Theme.text)
-          .lineLimit(1)
-          .truncationMode(.middle)
         Spacer(minLength: 8)
         Text(verbatim: remaining)
           .font(.caption.weight(tone == .neutral ? .regular : .semibold))
           .foregroundStyle(tone.color)
           .lineLimit(1)
+          .fixedSize()
       }
+      Text(verbatim: c.name)
+        .font(.system(.subheadline, design: .monospaced).weight(.medium))
+        .foregroundStyle(Theme.text)
+        .lineLimit(1)
+        .truncationMode(.middle)
       if !notes.isEmpty {
         Text(verbatim: notes.joined(separator: " · "))
           .font(.footnote)
