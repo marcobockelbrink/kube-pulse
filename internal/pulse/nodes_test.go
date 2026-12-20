@@ -498,3 +498,21 @@ func TestFutureCreationCountsAsJoining(t *testing.T) {
 		t.Fatalf("%v joining %d", p.Status, p.NodesJoining)
 	}
 }
+
+// Verhalten: CollectWith meldet, ob der Tracker eine Vergleichsbasis hat
+// (NodesSynced); ohne Tracker oder vor dem Sync ist es false.
+func TestCollectNodesSynced(t *testing.T) {
+	if p := collectNodes(t, Options{}, nt0, readyNode("a")); p.NodesSynced {
+		t.Fatal("ohne Tracker darf NodesSynced nicht gesetzt sein")
+	}
+	synced := false
+	tr := NewNodeTracker(func() time.Time { return nt0 })
+	tr.SetSynced(func() bool { return synced })
+	if p := collectNodes(t, Options{Nodes: tr}, nt0, readyNode("a")); p.NodesSynced {
+		t.Fatal("vor dem Sync darf NodesSynced nicht gesetzt sein")
+	}
+	synced = true
+	if p := collectNodes(t, Options{Nodes: tr}, nt0, readyNode("a")); !p.NodesSynced {
+		t.Fatal("nach dem Sync muss NodesSynced gesetzt sein")
+	}
+}

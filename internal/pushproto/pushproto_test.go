@@ -39,6 +39,8 @@ type vectors struct {
 	Notice noticeVector `json:"notice"`
 	// NoticeCert: ein Hinweis der Art cert (ablaufendes Kern-Zertifikat).
 	NoticeCert noticeVector `json:"notice_cert"`
+	// NoticeNode: ein Hinweis der Art node (ungeplant verschwundener Node).
+	NoticeNode noticeVector `json:"notice_node"`
 
 	Sleep sleepVector `json:"sleep"`
 	// SleepDST: Fensterränder in der übersprungenen und in der doppelten Stunde.
@@ -175,6 +177,12 @@ func buildVectors(t *testing.T) vectors {
 		t.Fatal(err)
 	}
 
+	nodeNonce := nodeVectorNonce()
+	nodeBlob, err := sealNodeWithNonce(keys.Detail, cid, nodeVectorDetails(), nodeNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	return vectors{
 		PushKey:      hex.EncodeToString(pk[:]),
 		ReportKey:    hex.EncodeToString(keys.Report[:]),
@@ -213,6 +221,15 @@ func buildVectors(t *testing.T) vectors {
 			Plaintext: certPlain,
 			Nonce:     hex.EncodeToString(certNonce[:]),
 			Blob:      certBlob,
+		},
+		NoticeNode: noticeVector{
+			ClusterID: cid,
+			Kind:      "node",
+			Key:       nodeVectorKey,
+			Tag:       NoticeTag(keys.Detail, "node", nodeVectorKey),
+			Plaintext: nodeVectorPlain(),
+			Nonce:     hex.EncodeToString(nodeNonce[:]),
+			Blob:      nodeBlob,
 		},
 		Sleep:    buildSleepVector(t, nightsAndWeekends(), sleepVectorTimes),
 		SleepDST: buildSleepVector(t, dstEdges(), sleepDSTVectorTimes),
@@ -594,5 +611,103 @@ func TestSealCertFitsLongNames(t *testing.T) {
 	}
 	if len(d.CN) >= len(d.Name) && d.CN != "" {
 		t.Errorf("CN muss zuerst gekürzt werden: cn=%d name=%d", len(d.CN), len(d.Name))
+	}
+}
+
+// nodeVectorKey: der Schlüssel des Node-Vektors (Name ":" creationTimestamp).
+const nodeVectorKey = "node-3:2026-12-01T08:00:00Z"
+
+func nodeVectorDetails() NodeDetails {
+	return NodeDetails{Name: "node-3", At: "2026-12-20T10:30:00Z", State: "notready", Minutes: 12, Unplanned: true}
+}
+
+func nodeVectorPlain() string {
+	return `{"n":"node-3","t":"2026-12-20T10:30:00Z","s":"notready","m":12,"u":true}`
+}
+
+func nodeVectorNonce() [12]byte {
+	var nonce [12]byte
+	for i := range nonce {
+		nonce[i] = byte(0xe0 + i)
+	}
+	return nonce
+}
+
+// Verhalten: Die Art node hat genau die Stufe lost, löst nur ausdrücklich auf
+// und ist als Schwelle zulässig.
+func TestNoticeKindsNode(t *testing.T) {
+	if LevelRank("node", "lost") != 1 {
+		t.Error("lost muss Rang 1 haben")
+	}
+	if LevelRank("node", "high") != 0 {
+		t.Error("fremde Stufe bei node darf nicht gelten")
+	}
+	if !ExplicitResolveKinds["node"] {
+		t.Error("node muss ausdrücklich auflösen")
+	}
+	if !ValidNoticeMin(map[string]string{"cve": "high", "cert": "d7", "node": "lost"}) {
+		t.Error("node-Schwelle muss gültig sein")
+	}
+	if ValidNoticeMin(map[string]string{"node": "d7"}) {
+		t.Error("cert-Stufe bei node darf nicht gelten")
+	}
+}
+
+// Verhalten: Der node-Vektor ist mit fester Nonce reproduzierbar, hat den
+// vereinbarten Klartext und lässt sich öffnen.
+func TestSealNodeVector(t *testing.T) {
+	v := loadVectors(t)
+	n := v.NoticeNode
+	if n.ClusterID != v.ClusterID || n.Kind != "node" || n.Key != nodeVectorKey || n.Nonce != "e0e1e2e3e4e5e6e7e8e9eaeb" {
+		t.Fatalf("notice_node: %+v", n)
+	}
+	if n.Plaintext != nodeVectorPlain() {
+		t.Errorf("plaintext = %s", n.Plaintext)
+	}
+	dk := unhex32(t, v.DetailKey)
+	if want := NoticeTag(dk, "node", n.Key); n.Tag != want {
+		t.Errorf("tag = %s, want %s", n.Tag, want)
+	}
+	blob, err := sealNodeWithNonce(dk, v.ClusterID, nodeVectorDetails(), nodeVectorNonce())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blob != n.Blob {
+		t.Errorf("blob = %s, want %s", blob, n.Blob)
+	}
+	plain, err := OpenNotice(dk, n.ClusterID, "node", n.Blob)
+	if err != nil || string(plain) != n.Plaintext {
+		t.Errorf("open = %s, %v", plain, err)
+	}
+}
+
+// Verhalten: Ein zu langer Name wird (um Runen, nie Bytes) gekürzt, bis der
+// Blob passt; alle anderen Felder bleiben, der Blob hat höchstens 256 Zeichen.
+func TestSealNodeFitsLongName(t *testing.T) {
+	keys := Derive(fixedPushKey())
+	cid := ClusterID(keys.Report, keys.Subscribe)
+	long := strings.Repeat("ä", 400)
+	d := nodeVectorDetails()
+	d.Name = long
+	blob, err := SealNode(keys.Detail, cid, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blob) > MaxNoticeBlob {
+		t.Fatalf("blob = %d bytes", len(blob))
+	}
+	plain, err := OpenNotice(keys.Detail, cid, "node", blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got NodeDetails
+	if err := json.Unmarshal(plain, &got); err != nil {
+		t.Fatalf("keine gültige JSON/UTF-8: %v", err)
+	}
+	if got.Name == "" || got.Name == long || !strings.HasPrefix(long, got.Name) {
+		t.Errorf("Name nicht gekürzt: %d Runen", len([]rune(got.Name)))
+	}
+	if got.At != d.At || got.State != d.State || got.Minutes != d.Minutes || !got.Unplanned {
+		t.Errorf("d = %+v", got)
 	}
 }

@@ -108,7 +108,7 @@ func NewReporter(cfg ReporterConfig) *Reporter {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	if cfg.Notices == nil {
-		cfg.Notices = []NoticeSource{cveNotices(cfg.Log), certNotices(cfg.Log, cfg.Now)}
+		cfg.Notices = []NoticeSource{cveNotices(cfg.Log), certNotices(cfg.Log, cfg.Now), nodeNotices(cfg.Log)}
 	}
 	var c http.Client
 	if cfg.Client != nil {

@@ -3,6 +3,7 @@ package push
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -395,5 +396,173 @@ func TestCertNoticesSealFailureOmitsKind(t *testing.T) {
 	list, ok, err := certNotices(nil, fixedNow(certNow)).Build(certPulse(true, nil, certAt("a", 3)), testKeys, "x")
 	if ok || err != nil || list != nil {
 		t.Fatalf("ok=%v err=%v len=%d", ok, err, len(list))
+	}
+}
+
+var nodeNow = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+func lostNode(name string, ago time.Duration, ready bool, notReadyFor time.Duration) pulse.LostNode {
+	return pulse.LostNode{Name: name, Created: nodeNow.Add(-72 * time.Hour), At: nodeNow.Add(-ago), WasReady: ready, NotReadyFor: notReadyFor}
+}
+
+func nodePulse(synced bool, open, withdrawn []pulse.LostNode) pulse.Pulse {
+	return pulse.Pulse{NodesSynced: synced, LostNodes: open, LostWithdrawn: withdrawn}
+}
+
+func openNode(t *testing.T, cid string, n pushproto.Notice) pushproto.NodeDetails {
+	t.Helper()
+	plain, err := pushproto.OpenNotice(testKeys.Detail, cid, "node", n.D)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d pushproto.NodeDetails
+	if err := json.Unmarshal(plain, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// Verhalten: Ohne Vergleichsbasis (erste Runde, Watch nicht synchron) macht der
+// Agent keine Aussage zu node: die Art fehlt im Bericht und im Fingerabdruck.
+func TestNodeNoticesNeedBase(t *testing.T) {
+	src := nodeNotices(nil)
+	if src.Kind != "node" {
+		t.Fatalf("kind %q", src.Kind)
+	}
+	p := nodePulse(false, []pulse.LostNode{lostNode("n1", time.Hour, true, 0)}, nil)
+	if list, ok, err := src.Build(p, testKeys, "x"); ok || err != nil || list != nil {
+		t.Fatalf("ok=%v err=%v len=%d", ok, err, len(list))
+	}
+	if _, ok := src.Fingerprint(p, testKeys); ok {
+		t.Fatal("fingerprint must have no statement")
+	}
+	// Mit Basis und nichts verloren: leere Liste („nichts offen“), nicht „keine Aussage“.
+	list, ok, err := src.Build(nodePulse(true, nil, nil), testKeys, "x")
+	if !ok || err != nil || len(list) != 0 {
+		t.Fatalf("synced, none lost: ok=%v err=%v len=%d", ok, err, len(list))
+	}
+	// Über den Reporter: ohne Basis fehlt die Art im Bericht.
+	r := NewReporter(ReporterConfig{ClusterID: "x", Keys: testKeys, Notices: []NoticeSource{src}})
+	if got := r.buildNotices(p); got != nil {
+		t.Fatalf("notices = %v", got)
+	}
+}
+
+// Verhalten: Ein verlorener Node ergibt einen Hinweis der Stufe lost mit Tag aus
+// Name und Anlagezeit und einem Kurztext (Name, Zeit, Zustand, Minuten).
+func TestNodeNoticeLostWithDetails(t *testing.T) {
+	src := nodeNotices(nil)
+	lost := lostNode("node-3", 30*time.Minute, false, 12*time.Minute)
+	list, ok, err := src.Build(nodePulse(true, []pulse.LostNode{lost}, nil), testKeys, "cl")
+	if !ok || err != nil || len(list) != 1 {
+		t.Fatalf("ok=%v err=%v %+v", ok, err, list)
+	}
+	n := list[0]
+	wantTag := pushproto.NoticeTag(testKeys.Detail, "node", "node-3:"+lost.Created.UTC().Format(time.RFC3339))
+	if n.Tag != wantTag || n.Level != "lost" || n.Withdrawn || n.Renewed || n.D == "" || len(n.D) > pushproto.MaxNoticeBlob {
+		t.Fatalf("notice = %+v (want tag %s)", n, wantTag)
+	}
+	d := openNode(t, "cl", n)
+	want := pushproto.NodeDetails{Name: "node-3", At: lost.At.UTC().Format(time.RFC3339), State: "notready", Minutes: 12, Unplanned: true}
+	if d != want {
+		t.Fatalf("details = %+v, want %+v", d, want)
+	}
+	// war bereit: State ready, 0 Minuten
+	list, _, _ = src.Build(nodePulse(true, []pulse.LostNode{lostNode("n", time.Hour, true, 0)}, nil), testKeys, "cl")
+	if d := openNode(t, "cl", list[0]); d.State != "ready" || d.Minutes != 0 || !d.Unplanned {
+		t.Fatalf("ready details = %+v", d)
+	}
+}
+
+// Verhalten: Nach 24 h (LostWithdrawn) geht derselbe Tag als withdrawn raus, ohne
+// Stufe und Kurztext; er steht nach den offenen.
+func TestNodeNoticeWithdrawnAfterOpen(t *testing.T) {
+	src := nodeNotices(nil)
+	old := lostNode("old", 30*time.Hour, true, 0)
+	cur := lostNode("cur", time.Hour, true, 0)
+	list, ok, _ := src.Build(nodePulse(true, []pulse.LostNode{cur}, []pulse.LostNode{old}), testKeys, "x")
+	if !ok || len(list) != 2 {
+		t.Fatalf("ok=%v %+v", ok, list)
+	}
+	if list[0].Withdrawn || !list[1].Withdrawn || list[1].Level != "" || list[1].D != "" {
+		t.Fatalf("order/flags: %+v", list)
+	}
+	if list[1].Tag != pushproto.NoticeTag(testKeys.Detail, "node", "old:"+old.Created.UTC().Format(time.RFC3339)) {
+		t.Fatal("withdrawn tag differs from the open tag")
+	}
+	// Fingerabdruck wechselt offen -> zurückgezogen
+	a, _ := src.Fingerprint(nodePulse(true, []pulse.LostNode{old}, nil), testKeys)
+	b, _ := src.Fingerprint(nodePulse(true, nil, []pulse.LostNode{old}), testKeys)
+	if a == b {
+		t.Fatal("withdrawing must change the fingerprint")
+	}
+}
+
+// Verhalten: Offene zuerst, neueste zuerst; höchstens 64, glatt gekürzt.
+func TestNodeNoticesOrderAndCap(t *testing.T) {
+	src := nodeNotices(nil)
+	a := lostNode("a", 3*time.Hour, true, 0)
+	b := lostNode("b", time.Hour, true, 0)
+	list, _, _ := src.Build(nodePulse(true, []pulse.LostNode{a, b}, nil), testKeys, "x")
+	tag := func(n pulse.LostNode) string {
+		return pushproto.NoticeTag(testKeys.Detail, "node", n.Name+":"+n.Created.UTC().Format(time.RFC3339))
+	}
+	if list[0].Tag != tag(b) || list[1].Tag != tag(a) {
+		t.Fatalf("newest first: %+v", list)
+	}
+	var open, wd []pulse.LostNode
+	for i := 0; i < 50; i++ {
+		open = append(open, lostNode(fmt.Sprintf("o%02d", i), time.Duration(i+1)*time.Minute, true, 0))
+	}
+	for i := 0; i < 30; i++ {
+		wd = append(wd, lostNode(fmt.Sprintf("w%02d", i), 25*time.Hour, true, 0))
+	}
+	list, ok, err := src.Build(nodePulse(true, open, wd), testKeys, "x")
+	if !ok || err != nil || len(list) != pushproto.MaxNoticesPerKind {
+		t.Fatalf("ok=%v err=%v len=%d", ok, err, len(list))
+	}
+	for i, n := range list {
+		if (i < 50) == n.Withdrawn {
+			t.Fatalf("position %d: open first, then withdrawn", i)
+		}
+	}
+}
+
+// Verhalten: Namen werden gesäubert (Steuerzeichen, ungültiges UTF-8) und
+// gekürzt; der Blob bleibt höchstens 256 Zeichen lang.
+func TestNodeNoticeSanitisesAndTruncatesName(t *testing.T) {
+	src := nodeNotices(nil)
+	weird := "no\x00de\n-\xff" + strings.Repeat("ä", 300)
+	list, ok, err := src.Build(nodePulse(true, []pulse.LostNode{lostNode(weird, time.Hour, true, 0)}, nil), testKeys, "cl")
+	if !ok || err != nil || len(list) != 1 || len(list[0].D) > pushproto.MaxNoticeBlob {
+		t.Fatalf("ok=%v err=%v %+v", ok, err, list)
+	}
+	d := openNode(t, "cl", list[0])
+	if !strings.HasPrefix(d.Name, "node-ä") || strings.ContainsAny(d.Name, "\x00\n\xff") {
+		t.Fatalf("name = %q", d.Name)
+	}
+}
+
+// Verhalten: Ein Seal-Fehler lässt die Art weg (keine Aussage), nie eine kürzere Liste.
+func TestNodeNoticesSealFailureOmitsKind(t *testing.T) {
+	old := sealNode
+	defer func() { sealNode = old }()
+	sealNode = func([32]byte, string, pushproto.NodeDetails) (string, error) { return "", fmt.Errorf("boom") }
+	list, ok, err := nodeNotices(nil).Build(nodePulse(true, []pulse.LostNode{lostNode("a", time.Hour, true, 0)}, nil), testKeys, "x")
+	if ok || err != nil || list != nil {
+		t.Fatalf("ok=%v err=%v len=%d", ok, err, len(list))
+	}
+}
+
+// Verhalten: Der Standard-Reporter hat die Quelle node; die erste Runde ohne
+// Basis schickt keine Art node, mit Basis und einem Verlust genau einen Hinweis.
+func TestReporterDefaultHasNodeSource(t *testing.T) {
+	r := NewReporter(ReporterConfig{ClusterID: "x", Keys: testKeys})
+	if got := r.buildNotices(nodePulse(false, []pulse.LostNode{lostNode("a", time.Hour, true, 0)}, nil)); got["node"] != nil {
+		t.Fatalf("first round: %v", got)
+	}
+	got := r.buildNotices(nodePulse(true, []pulse.LostNode{lostNode("a", time.Hour, true, 0)}, nil))
+	if len(got["node"]) != 1 {
+		t.Fatalf("with base: %v", got)
 	}
 }

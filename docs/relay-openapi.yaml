@@ -471,13 +471,13 @@ components:
           description: >-
             Per notice kind the lowest level the device is notified about
             (kind `cve`: low, medium, high, critical; kind `cert`: d30, d7,
-            d1, expired). Absent kind or absent field (older apps) means no
+            d1, expired; kind `node`: lost). Absent kind or absent field (older apps) means no
             notices of that kind. Unknown kind or a level that does not belong
             to the kind is rejected with 400.
-          propertyNames: {enum: [cve, cert]}
+          propertyNames: {enum: [cve, cert, node]}
           additionalProperties:
             type: string
-            enum: [low, medium, high, critical, d30, d7, d1, expired]
+            enum: [low, medium, high, critical, d30, d7, d1, expired, lost]
       allOf:
         - if:
             properties: {platform: {const: ios}}
@@ -510,7 +510,7 @@ components:
         notices:
           type: object
           description: >-
-            Open notices per kind (`cve`, `cert`). A kind that is absent stays
+            Open notices per kind (`cve`, `cert`, `node`). A kind that is absent stays
             unchanged; an empty list means none open. At most 64 per kind, tags
             unique within a kind. Kinds the relay does not know are ignored
             unchecked (the report is still accepted); known kinds are validated
@@ -576,6 +576,35 @@ components:
                       other than `cert`. This is the
                       only way a `cert` notice is reported as resolved ("renewed"): a tag
                       that merely disappears from the list stays silent.
+            node:
+              type: array
+              maxItems: 64
+              description: >-
+                Nodes that vanished unplanned. The tag is derived from node name and
+                creation time. Resolution is explicit (as for `cert`), but the agent never
+                sends `renewed`, so there is no "resolved" message; an open finding is
+                withdrawn after 24 h.
+              items:
+                type: object
+                additionalProperties: false
+                required: [tag, d]
+                properties:
+                  tag:
+                    type: string
+                    pattern: "^[0-9a-f]{32}$"
+                    description: HMAC tag of the notice key; the relay cannot read the key.
+                  level:
+                    type: string
+                    enum: [lost]
+                    description: Required unless `withdrawn` is true.
+                  d:
+                    type: string
+                    contentEncoding: base64
+                    maxLength: 256
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                  withdrawn:
+                    type: boolean
+                    default: false
           additionalProperties:
             description: Unknown kind (newer agent), ignored by this relay.
         keys:

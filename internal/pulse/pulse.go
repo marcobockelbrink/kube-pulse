@@ -177,9 +177,13 @@ type Pulse struct {
 	// events.
 	LostNodes     []LostNode
 	LostWithdrawn []LostNode
-	NodeChanges   []NodeChange
-	CrashingPods  []CrashingPod
-	PodsCrashing  int
+	// NodesSynced: the node tracker has a base to compare against, so empty
+	// LostNodes mean "nothing lost" (false: no statement, e.g. first round or
+	// no watch).
+	NodesSynced  bool
+	NodeChanges  []NodeChange
+	CrashingPods []CrashingPod
+	PodsCrashing int
 	// At most MaxListed entries, longest stuck first; PodsStuck is the full number.
 	StuckPods []StuckPod
 	PodsStuck int
@@ -486,6 +490,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 	if opts.Nodes != nil {
 		p.LostNodes, p.LostWithdrawn, p.NodeChanges = opts.Nodes.Drain(p.Timestamp)
+		p.NodesSynced = opts.Nodes.Synced()
 	}
 
 	collectResources(&p, pods.Items, nodes.Items, usage)

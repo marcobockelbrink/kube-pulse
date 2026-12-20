@@ -28,11 +28,12 @@ const (
 var NoticeKinds = map[string][]string{
 	"cve":  {"low", "medium", "high", "critical"},
 	"cert": {"d30", "d7", "d1", "expired"},
+	"node": {"lost"},
 }
 
 // ExplicitResolveKinds: Arten, bei denen nur ein ausdrücklich erneuerter Tag
 // (Renewed) als behoben gilt; nur sie dürfen Renewed tragen.
-var ExplicitResolveKinds = map[string]bool{"cert": true}
+var ExplicitResolveKinds = map[string]bool{"cert": true, "node": true}
 
 // Notice ist ein Hinweis im Statusbericht. Der Relay sieht nur Tag und Stufe;
 // D ist der verschlüsselte Kurztext (SealNotice).
@@ -220,4 +221,44 @@ func sealCertWithNonce(detailKey [32]byte, clusterID string, d CertDetails, nonc
 func dropLastRune(s string) string {
 	r := []rune(s)
 	return string(r[:len(r)-1])
+}
+
+// NodeDetails ist der Klartext des Kurztexts der Art node (ungeplant
+// verschwundener Node). At ist der Zeitpunkt des Verschwindens (RFC 3339, UTC),
+// State "ready" oder "notready" (letzter Zustand), Minutes die Minuten, die der
+// Node zuletzt NotReady war (0 bei ready). Unplanned ist bei lost immer true
+// (kein vorheriges Sperren, kein Autoscaler-Taint).
+type NodeDetails struct {
+	Name      string `json:"n"`
+	At        string `json:"t"`
+	State     string `json:"s"`
+	Minutes   int    `json:"m"`
+	Unplanned bool   `json:"u"`
+}
+
+// SealNode verschlüsselt d als Hinweis der Art node. Passt der Blob nicht in
+// MaxNoticeBlob, wird Name um je eine Rune gekürzt; erst wenn es auch mit
+// leerem Namen nicht passt, gibt es einen Fehler.
+func SealNode(detailKey [32]byte, clusterID string, d NodeDetails) (string, error) {
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	return sealNodeWithNonce(detailKey, clusterID, d, nonce)
+}
+
+func sealNodeWithNonce(detailKey [32]byte, clusterID string, d NodeDetails, nonce [12]byte) (string, error) {
+	for {
+		plain, err := json.Marshal(d)
+		if err != nil {
+			return "", err
+		}
+		if blob, err := sealNoticeWithNonce(detailKey, clusterID, "node", plain, nonce); err == nil {
+			return blob, nil
+		}
+		if d.Name == "" {
+			return "", errors.New("pushproto: node details do not fit")
+		}
+		d.Name = dropLastRune(d.Name)
+	}
 }
