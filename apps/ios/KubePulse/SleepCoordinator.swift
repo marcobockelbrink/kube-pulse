@@ -14,6 +14,8 @@ extension AppModel {
   static let noticesMigratedKey = "push.noticesMigrated"
   /// Die Umstellung des Bestands auf die Schwelle für Zertifikate („ab 30 Tagen“) ist erledigt.
   static let certsMigratedKey = "push.certsMigrated"
+  /// Die Umstellung des Bestands auf „Verschwundene Nodes“ (an) ist erledigt.
+  static let nodesMigratedKey = "push.nodesMigrated"
   /// Ohne Anlass fragt die App den Stand eines Clusters höchstens so oft ab.
   static let relayStateInterval: TimeInterval = 60
 
@@ -90,6 +92,26 @@ extension AppModel {
     if changed { savePushRecords() }
   }
 
+  /// Bestand vor den Hinweisen zu verschwundenen Nodes: Jeder Cluster mit einem Schalter an meldet sich einmal neu
+  /// an, jetzt mit „Verschwundene Nodes“ an (wie neue Cluster); auch die Voreinstellung bekommt den Schalter.
+  /// Angemeldet (`active`) bleibt er aus, bis der Relay die neue Anmeldung angenommen hat. Still (`quiet`).
+  func migrateToNodes() {
+    guard !env.defaults.bool(forKey: Self.nodesMigratedKey) else { return }
+    env.defaults.set(true, forKey: Self.nodesMigratedKey)
+    if pushDefaults.anyOn, !pushDefaults.nodeLost { pushDefaults.nodeLost = true }
+    var changed = false
+    // Auch auf eine noch offene stille Umstellung (mehrere Updates auf einmal).
+    for (id, r) in pushRecords where r.active.anyOn && !r.active.nodeLost && (r.wanted == nil || isQuietMigration(r)) {
+      var wanted = r.wanted ?? r.active
+      wanted.nodeLost = true
+      pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
+      pushRecords[id]?.attempts = 0
+      changed = true
+    }
+    if changed { savePushRecords() }
+  }
+
   /// Der offene Wunsch hat der Nutzer nicht ausgelöst (Umstellung beim Update, nachgeholte Schwelle): Er wird
   /// still und ohne Aufgeben nachgeholt. Eine eigene Wahl löscht den Vermerk (`setPush`).
   func isQuietMigration(_ r: PushRecord) -> Bool { r.quiet == true && r.wanted != nil && r.active.anyOn }
@@ -113,6 +135,10 @@ extension AppModel {
         wanted.certMin = t
         retry = true
       }
+      if due(r.noNodeNoticesSince), r.deferredNode == true {
+        wanted.nodeLost = true
+        retry = true
+      }
       guard retry else { continue }
       pushRecords[id]?.wanted = wanted
       pushRecords[id]?.quiet = true
@@ -131,6 +157,9 @@ extension AppModel {
   /// Der Relay dieses Clusters kennt Zertifikats-Hinweise (Schwelle für Zertifikate); ein Relay, der nur `cve`
   /// kennt, lehnt sie ab.
   func certNoticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noCertNoticesSince == nil }
+
+  /// Der Relay dieses Clusters kennt Hinweise zu verschwundenen Nodes (`notice_min.node`).
+  func nodeNoticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noNodeNoticesSince == nil }
 
   /// Die App spricht für diesen Cluster mit dem Relay: angemeldet, mindestens ein Schalter an.
   private func relayActive(_ id: UUID) -> Bool {

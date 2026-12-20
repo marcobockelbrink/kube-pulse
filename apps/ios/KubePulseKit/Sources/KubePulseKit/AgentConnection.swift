@@ -202,7 +202,7 @@ public protocol EventHistorySource: Sendable {
 /// `authorization: Bearer …` mit – außer bei eingeladenen Clustern (`.invite`): dort
 /// trägt kein Aufruf `authorization`, das Gerätezertifikat genügt. Mit `identity` meldet
 /// sich das Gerät per Client-Zertifikat an (mTLS, PulseService); ohne nur TLS (EnrollService).
-public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource, DeviceEnroller, InvitationAPI, Sendable {
+public struct AgentConnection: PulseSource, EventHistorySource, ClusterSettingsSource, PushConfigSource, DeviceEnroller, InvitationAPI, Sendable {
   public let config: ClusterConfig
   private let identity: DeviceIdentity?
 
@@ -375,6 +375,64 @@ public struct AgentConnection: PulseSource, EventHistorySource, PushConfigSource
       recordingSince: response.hasRecordingSince ? response.recordingSince.date : nil,
       coveredSince: response.hasCoveredSince ? response.coveredSince.date : nil,
       truncatedBefore: response.hasTruncatedBefore ? response.truncatedBefore.date : nil)
+  }
+
+  /// Liest Anlaufzeit und Wartungsfrist des Clusters. Ältere Agenten kennen den Aufruf nicht:
+  /// `ClusterSettingsError.unsupported` (der Abschnitt entfällt).
+  public func clusterSettings(accessToken: String) async throws -> ClusterGrace {
+    let transport = try Self.makeTransport(
+      endpoint: try AgentEndpoint(config.addr), serverCA: config.serverCADER, identity: identity)
+    var options = CallOptions.defaults
+    options.waitForReady = false
+    options.timeout = Self.listEventsTimeout
+    do {
+      let s = try await withGRPCClient(transport: transport) { client in
+        try await Kubepulse_V1_PulseService.Client(wrapping: client).getClusterSettings(
+          Kubepulse_V1_GetClusterSettingsRequest(), metadata: callMetadata(token: accessToken), options: options)
+      }
+      return ClusterGrace(s)
+    } catch let e as RPCError {
+      throw Self.settingsError(e) ?? e
+    }
+  }
+
+  /// Speichert Anlaufzeit und Wartungsfrist (ganze Minuten, in den Bereichen von `ClusterGrace`). `baseVersion`
+  /// ist die zuletzt gelesene Version; hat sich der Stand inzwischen geändert, gilt `.changed`. Werte außerhalb der
+  /// Bereiche verlassen das Gerät nicht (`.invalid`).
+  public func setClusterSettings(
+    joinMinutes: Int, maintenanceMinutes: Int, baseVersion: Int64, accessToken: String
+  ) async throws -> ClusterGrace {
+    guard ClusterGrace(joinMinutes: joinMinutes, maintenanceMinutes: maintenanceMinutes, version: 0, editable: true, persisted: true)
+      .isValid
+    else { throw ClusterSettingsError.invalid }
+    var request = Kubepulse_V1_SetClusterSettingsRequest()
+    request.joinGrace = .init(seconds: Int64(joinMinutes) * 60)
+    request.maintenanceGrace = .init(seconds: Int64(maintenanceMinutes) * 60)
+    request.baseVersion = baseVersion
+    let transport = try Self.makeTransport(
+      endpoint: try AgentEndpoint(config.addr), serverCA: config.serverCADER, identity: identity)
+    var options = CallOptions.defaults
+    options.waitForReady = false
+    options.timeout = Self.listEventsTimeout
+    do {
+      let s = try await withGRPCClient(transport: transport) { client in
+        try await Kubepulse_V1_PulseService.Client(wrapping: client).setClusterSettings(
+          request, metadata: callMetadata(token: accessToken), options: options)
+      }
+      return ClusterGrace(s)
+    } catch let e as RPCError {
+      throw Self.settingsError(e) ?? e
+    }
+  }
+
+  static func settingsError(_ e: RPCError) -> ClusterSettingsError? {
+    switch e.code {
+    case .unimplemented: .unsupported
+    case .permissionDenied: .notAllowed
+    case .aborted: .changed
+    case .invalidArgument: .invalid
+    default: nil
+    }
   }
 
   /// Ein Watch-Aufruf: holt das Token, baut die Verbindung auf und liefert die

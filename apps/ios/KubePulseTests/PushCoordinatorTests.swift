@@ -48,6 +48,7 @@ final class FakeRelay: RelayAPI, @unchecked Sendable {
     var oldRelay = false
     var noNotices = false
     var noCertNotices = false
+    var noNodeNotices = false
     var state = ClusterRelayState(sleep: nil, lastReport: Date(timeIntervalSince1970: 0), signedOff: nil)
     var holdState = false
     var stateGate: CheckedContinuation<ClusterRelayState, Never>?
@@ -76,6 +77,11 @@ final class FakeRelay: RelayAPI, @unchecked Sendable {
     get { m.withLock { $0.noCertNotices } }
     set { m.withLock { $0.noCertNotices = newValue } }
   }
+  /// Relay ohne `node`: Die Anmeldung gilt ohne den Schalter „Verschwundene Nodes“.
+  var noNodeNotices: Bool {
+    get { m.withLock { $0.noNodeNotices } }
+    set { m.withLock { $0.noNodeNotices = newValue } }
+  }
   /// Antwort auf die Abfrage des Stands.
   var state: ClusterRelayState {
     get { m.withLock { $0.state } }
@@ -89,12 +95,16 @@ final class FakeRelay: RelayAPI, @unchecked Sendable {
   func failState(_ e: PushError, times: Int) { m.withLock { $0.stateFailures += Array(repeating: e, count: times) } }
 
   func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) -> RelaySupport {
-    let (f, old, noNotices, noCert): (PushError?, Bool, Bool, Bool) = m.withLock {
+    let (f, old, noNotices, noCert, noNode): (PushError?, Bool, Bool, Bool, Bool) = m.withLock {
       $0.calls.append(.put(cluster: c.clusterID, switches: switches, token: apnsToken))
-      return ($0.failures.isEmpty ? nil : $0.failures.removeFirst(), $0.oldRelay, $0.noNotices || $0.oldRelay, $0.noCertNotices || $0.noNotices || $0.oldRelay)
+      return (
+        $0.failures.isEmpty ? nil : $0.failures.removeFirst(), $0.oldRelay, $0.noNotices || $0.oldRelay,
+        $0.noCertNotices || $0.noNotices || $0.oldRelay, $0.noNodeNotices || $0.noCertNotices || $0.noNotices || $0.oldRelay)
     }
     if let f { throw f }
-    return RelaySupport(unreachable: !old, notices: !noNotices || switches.cveMin == .off, certNotices: !noCert || switches.certMin == .off)
+    return RelaySupport(
+      unreachable: !old, notices: !noNotices || switches.cveMin == .off, certNotices: !noCert || switches.certMin == .off,
+      nodeNotices: !noNode || !switches.nodeLost)
   }
   func unsubscribe(_ c: PushClusterConfig, deviceID: String) async throws(PushError) {
     let f: PushError? = m.withLock {

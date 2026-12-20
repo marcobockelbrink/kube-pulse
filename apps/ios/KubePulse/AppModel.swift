@@ -87,6 +87,8 @@ struct AppEnvironment {
   var eventLog: EventLog
   /// Agent-Verlauf (`ListEvents`); `nil`: kein Abruf (Tests, Vorschau).
   var eventSource: (@Sendable (ClusterConfig, DeviceIdentity) -> any EventHistorySource)?
+  /// Anlaufzeit und Wartungsfrist (`GetClusterSettings`, `SetClusterSettings`); `nil`: kein Abruf (Tests, Vorschau).
+  var settings: (@Sendable (ClusterConfig, DeviceIdentity) -> any ClusterSettingsSource)? = nil
   /// Push; `nil`: Build ohne Push (Debug), Demo, Tests ohne Push.
   var push: PushEnvironment? = nil
   /// Holt die Server-CA für v2-Einrichtungs-Links (nur bei der Einrichtung).
@@ -379,6 +381,8 @@ final class AppModel: ObservableObject {
   /// Verlauf zur Anzeige, neueste zuerst: Einträge bekannter Cluster und
   /// „Cluster entfernt“ (ohne Namen). Spiegel des `EventLog`, nach jeder Änderung neu.
   @Published private(set) var events: [LogEntry] = []
+  /// Anlaufzeit und Wartungsfrist je Cluster (`loadNodeSettings`).
+  @Published private(set) var nodeSettings: [UUID: NodeSettingsState] = [:]
   /// Letzter eingereihter Vorgang am Verlauf (strikt nacheinander, siehe `logOp`).
   private var logOps: Task<Void, Never>?
   /// Neuinstallation erkannt, Verlauf noch nicht geleert.
@@ -638,6 +642,66 @@ final class AppModel: ObservableObject {
       return ClusterSettingsInfo(
         access: L10n.format("cluster.viaInvite %@", person), deviceID: String(deviceID.prefix(8)),
         certificateExpiry: r.deviceNotAfter, serial: nil)
+    }
+  }
+
+  // MARK: Anlaufzeit und Wartungsfrist
+
+  /// Hinweis neben den Werten: Der Stand wurde beim Speichern neu geladen, weil er sich inzwischen geändert hatte.
+  enum NodeSettingsNote: Equatable { case changed }
+
+  enum NodeSettingsState: Equatable {
+    /// Älterer Agent ohne die Aufrufe, nicht erreichbar oder noch nicht geladen: kein Abschnitt.
+    case unavailable
+    case ready(ClusterGrace, note: NodeSettingsNote?)
+
+    var grace: ClusterGrace? {
+      if case .ready(let g, _) = self { g } else { nil }
+    }
+  }
+
+  /// Liest Anlaufzeit und Wartungsfrist beim Agenten. Ohne den Aufruf (älterer Agent) oder bei einem Fehler
+  /// bleibt der Abschnitt weg; eine Fehlermeldung gibt es dafür nicht.
+  func loadNodeSettings(_ id: UUID) async {
+    guard let grace = await readNodeSettings(id) else {
+      if record(id) != nil { nodeSettings[id] = .unavailable }
+      return
+    }
+    guard record(id) != nil else { return }
+    nodeSettings[id] = .ready(grace, note: nil)
+  }
+
+  /// Attrappe der Demo (nur im Speicher; die Demo hat weder Gerätezertifikat noch Token).
+  var demoSettings: (any ClusterSettingsSource)?
+
+  /// Quelle und Token für einen Aufruf der Einstellungen; `nil` ohne Quelle oder Anmeldung.
+  private func settingsCall(_ r: ClusterRecord) async throws -> (source: any ClusterSettingsSource, token: String)? {
+    if let demoSettings { return (demoSettings, "") }
+    guard let make = env.settings, let token = await Self.callToken(r.config, tokens: tokens) else { return nil }
+    return (make(r.config, try await enrollment.identity(for: r.config)), token)
+  }
+
+  private func readNodeSettings(_ id: UUID) async -> ClusterGrace? {
+    guard let r = record(id), let call = try? await settingsCall(r) else { return nil }
+    return try? await call.source.clusterSettings(accessToken: call.token)
+  }
+
+  /// Speichert Anlaufzeit und Wartungsfrist. Hat sich der Stand inzwischen geändert, wird neu geladen und der Hinweis
+  /// „Inzwischen geändert“ gezeigt; verweigert der Agent es dem Gerät, gilt der neu geladene Stand (gesperrt).
+  func saveNodeSettings(_ id: UUID, joinMinutes: Int, maintenanceMinutes: Int) async {
+    guard let r = record(id), case .ready(let current, _)? = nodeSettings[id] else { return }
+    do {
+      guard let call = try await settingsCall(r) else { throw URLError(.userAuthenticationRequired) }
+      let saved = try await call.source.setClusterSettings(
+        joinMinutes: joinMinutes, maintenanceMinutes: maintenanceMinutes, baseVersion: current.version, accessToken: call.token)
+      guard record(id) != nil else { return }
+      nodeSettings[id] = .ready(saved, note: nil)
+    } catch let e as ClusterSettingsError where e == .changed || e == .notAllowed {
+      guard let grace = await readNodeSettings(id), record(id) != nil else { return }
+      nodeSettings[id] = .ready(grace, note: e == .changed ? .changed : nil)
+    } catch {
+      guard record(id) != nil else { return }
+      errorMessage = UserMessage.text(for: error)
     }
   }
 
@@ -1399,6 +1463,7 @@ final class AppModel: ObservableObject {
     states[id] = nil
     lastFetch[id] = nil
     deviceSerials[id] = nil
+    nodeSettings[id] = nil
     await forgetPush(id)
     do {
       try saveClusters(remaining)
@@ -1981,7 +2046,8 @@ struct ClusterSummary {
       case .red:
         if p.nodesTotal <= 0 { return L10n.string("reason.noNodes", language: language) }
         // Als Int gerechnet: Int32-Grenzwerte vom Agenten dürfen nicht überlaufen.
-        let notReady = min(max(1, Int(p.nodesTotal) - Int(p.nodesReady)), PulseDetails.maxCount)
+        // Nur die wirklich nicht bereiten: beitretende und Nodes in Wartung färben die Ampel nicht rot.
+        let notReady = min(max(1, NodeCounts(p).notReady), PulseDetails.maxCount)
         return L10n.format("reason.nodesNotReady %lld", notReady, language: language)
       case .yellow:
         // Auch gelb nur wegen hängender Pods oder Rollouts hat einen Grund. Ohne jeden
@@ -1989,7 +2055,8 @@ struct ClusterSummary {
         return ProblemText.pods(crashing: podsCrashing, stuck: podsStuck, rollouts: rolloutsStuck, language: language)
           ?? L10n.string(light.nameKey, language: language)
       case .green:
-        return L10n.format("reason.nodesReady %lld %lld", Int(p.nodesReady), Int(p.nodesTotal), language: language)
+        let line = L10n.format("reason.nodesReady %lld %lld", Int(p.nodesReady), Int(p.nodesTotal), language: language)
+        return ([line] + NodeText.groups(NodeCounts(p), language: language)).joined(separator: " · ")
       case .grey:
         return L10n.string("state.unknown", language: language)
       }

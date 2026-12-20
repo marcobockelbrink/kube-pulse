@@ -251,6 +251,25 @@ public enum PushText {
     return (title, de ? "Zertifikat läuft in \(days) \(unit) ab: \(what)" : "Certificate expires in \(days) \(unit): \(what)")
   }
 
+  /// Hinweis zu verschwundenen Nodes: Titel „Cluster {name}“. Ein Node mit Kurztext: „Node {name} ist verschwunden
+  /// (nicht vom Autoscaler entfernt)“; mehrere: Sammeltext; ohne Kurztext der allgemeine Satz. Den Hinweis löst der
+  /// Agent nie auf; andere Status gelten als allgemeiner Text.
+  public static func render(_ n: PushNotice, name: String?, node d: NodeDetails?, language: String)
+    -> (title: String, body: String)
+  {
+    let de = Locale.Language(identifier: language).languageCode == .german
+    let fallback = (title: genericNotice(language: language), body: "")
+    guard n.status == .noticeNew, n.kind == "node", let raw = name else { return fallback }
+    let name = sanitise(raw, max: maxName)
+    guard !name.isEmpty else { return fallback }
+    let title = "Cluster \(name)"
+    if n.count > 1 { return (title, de ? "\(n.count) Nodes verschwunden" : "\(n.count) nodes disappeared") }
+    guard let d else { return (title, de ? "Ein Node ist verschwunden" : "A node disappeared") }
+    return (title, de
+      ? "Node \(d.name) ist verschwunden (nicht vom Autoscaler entfernt)"
+      : "Node \(d.name) disappeared (not removed by an autoscaler)")
+  }
+
   /// Ganze Tage bis zum Ablauf (abgerundet, wie in der App), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze.
   static func certDays(_ level: CertLevel, notAfter: Date?, now: Date) -> Int {
     let range: ClosedRange<Int>

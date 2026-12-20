@@ -49,6 +49,10 @@ public enum PushRewrite {
       let details = plain(n.details).flatMap { try? CertDetails(json: $0) }
       let t = PushText.render(n, name: e.name, cert: details, language: language, now: now)
       return Content(title: t.title, body: t.body, thread: n.clusterID)
+    case "node" where e.switches.nodeLost:
+      let details = plain(n.details).flatMap { try? NodeDetails(json: $0) }
+      let t = PushText.render(n, name: e.name, node: details, language: language)
+      return Content(title: t.title, body: t.body, thread: n.clusterID)
     default:
       return general(n, language: language)
     }

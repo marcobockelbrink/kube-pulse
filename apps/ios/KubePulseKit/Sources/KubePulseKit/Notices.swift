@@ -96,3 +96,40 @@ public struct CertDetails: Equatable, Sendable {
     return date
   }
 }
+
+/// Klartext eines Hinweises der Art `node` (`pushproto.NodeDetails`): `n` (Name), `t` (Zeit des Verschwindens,
+/// RFC 3339), `s` (`ready` oder `notready`), `m` (Minuten nicht bereit, 0 wenn bereit), `u` (ohne vorheriges
+/// Sperren). Gesäubert.
+public struct NodeDetails: Equatable, Sendable {
+  public let name: String
+  /// `nil` ohne gültige Zeit.
+  public let lostAt: Date?
+  public let wasReady: Bool
+  public let notReadyMinutes: Int
+  public let unplanned: Bool
+
+  static let maxField = 128
+  static let maxMinutes = 1_000_000
+
+  public init(name: String, lostAt: Date?, wasReady: Bool, notReadyMinutes: Int, unplanned: Bool) {
+    self.name = name
+    self.lostAt = lostAt
+    self.wasReady = wasReady
+    self.notReadyMinutes = notReadyMinutes
+    self.unplanned = unplanned
+  }
+
+  /// Wirft, wenn es kein JSON-Objekt ist oder der Name fehlt.
+  public init(json: Data) throws {
+    guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
+      throw NoticeCipher.NoticeError(reason: "not json")
+    }
+    func text(_ k: String) -> String { PushText.sanitise((o[k] as? String) ?? "", max: Self.maxField) }
+    let name = text("n")
+    guard !name.isEmpty else { throw NoticeCipher.NoticeError(reason: "no name") }
+    let minutes = (o["m"] as? NSNumber).map { Int(truncating: $0) } ?? 0
+    self.init(
+      name: name, lostAt: ISO8601DateFormatter().date(from: text("t")), wasReady: (o["s"] as? String) == "ready",
+      notReadyMinutes: min(max(0, minutes), Self.maxMinutes), unplanned: (o["u"] as? Bool) ?? true)
+  }
+}

@@ -196,8 +196,11 @@ struct ClusterDetailView: View {
       } else {
         VStack(spacing: 0) {
           ForEach(Array(s.notReadyNodes.enumerated()), id: \.offset) { i, n in
+            // Nur „nicht bereit“ ist rot; beitretende und Nodes in Wartung sind grau (sie färben die Ampel nicht).
+            let kind = NodeKind(n.state)
+            let tone = LightStyle(kind == .notReady ? .red : .grey).dot
             HStack(spacing: 12) {
-              Dot(color: LightStyle(.red).dot)
+              Dot(color: tone)
               VStack(alignment: .leading, spacing: 2) {
                 // Name und Grund sind schon gesäubert (`PulseDetails`).
                 let reason = n.reason
@@ -211,9 +214,9 @@ struct ClusterDetailView: View {
                 }
               }
               Spacer(minLength: 8)
-              Text(verbatim: notReadyText(n, now: now))
+              Text(verbatim: NodeText.state(kind, since: n.hasSince ? n.since.date : nil, now: now))
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(LightStyle(.red).dot)
+                .foregroundStyle(tone)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -265,11 +268,6 @@ struct ClusterDetailView: View {
       }
       .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
-  }
-
-  private func notReadyText(_ n: Kubepulse_V1_NotReadyNode, now: Date) -> String {
-    guard n.hasSince else { return L10n.string("detail.notReady") }
-    return L10n.format("detail.notReadyFor %@", L10n.duration(since: n.since.date, now: now))
   }
 
   /// Hängende Rollouts (längste zuerst): Name, Art, Grund; darunter Namespace und seit wann.

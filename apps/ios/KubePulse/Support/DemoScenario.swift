@@ -36,12 +36,14 @@ import KubePulseKit
     // Nie auf `UserDefaults.standard` ausweichen: ohne eigene Ablage kein Start.
     let defaults = UserDefaults(suiteName: defaultsSuite)!
     defaults.set(locked, forKey: AppModel.lockKey)
-    return AppModel(environment: AppEnvironment(
+    let model = AppModel(environment: AppEnvironment(
       clusterStore: DemoStore(records: records), secrets: DemoSecrets(), keys: DemoKeys(),
       login: DemoLogin(), enroller: { _ in DemoEnroller() }, pulseSource: nil,
       oidcClient: { _, _ in throw URLError(.notConnectedToInternet) },
       ownerAuth: DemoOwner(), defaults: defaults, now: { Date() }, wipeSecrets: {},
       eventLog: EventLog(store: DemoEventStore(entries: events)), eventSource: nil))
+    model.demoSettings = DemoSettings()
+    return model
   }
 
   /// „Produktion“, „Staging“, „docker-lab“ (Adressen unter `example.org`).
@@ -262,7 +264,19 @@ import KubePulseKit
       node(s, "worker-2", pods: 26, cpu: 2_200, memory: 8.0),
       node(s, "worker-3", pods: 22, cpu: 1_800, memory: 7.2),
       node(s, "worker-4", pods: 19, cpu: 1_400, memory: 5.8),
+      // Der beitretende Node hat noch keine Pods.
+      node(s, "worker-5", pods: 0, cpu: 0, memory: 0),
     ]
+  }
+
+  /// Beitretender Node `worker-5` (docker-lab grün, „tritt bei“).
+  static func worker5(since: Date) -> Kubepulse_V1_NotReadyNode {
+    var node = Kubepulse_V1_NotReadyNode()
+    node.name = "worker-5"
+    node.reason = "KubeletNotReady"
+    node.state = .joining
+    node.since = .init(date: since)
+    return node
   }
 
   // MARK: Zustände
@@ -353,7 +367,13 @@ import KubePulseKit
     return withLoad(p, stagingNodes())
   }
 
-  static func labGreen() -> Kubepulse_V1_Pulse { withLoad(pulse(.green, ready: 4, total: 4, running: 96), labNodes()) }
+  /// docker-lab: grün mit einem Node, der noch beitritt (färbt die Ampel nicht).
+  static func labGreen() -> Kubepulse_V1_Pulse {
+    var p = pulse(.green, ready: 4, total: 5, running: 96)
+    p.nodesJoining = 1
+    p.notReadyNodes = [worker5(since: Date().addingTimeInterval(-150))]
+    return withLoad(p, labNodes())
+  }
 
   /// Erfundener Verlauf (heute, gestern, vor drei Tagen) für die drei Cluster.
   static func events(_ records: [ClusterRecord], now: Date) -> [LogEntry] {
@@ -364,6 +384,9 @@ import KubePulseKit
       LogEntry(id: "d1", clusterID: prod, time: ago(180), kind: .colorChange, from: .green, to: .red, reasons: ["worker-4"]),
       LogEntry(id: "d2", clusterID: staging, time: ago(22 * 60), kind: .colorChange, from: .green, to: .yellow,
                reasons: EventLog.reasons(of: stagingYellowEvent(now: now))),
+      LogEntry(id: "n1", clusterID: lab, time: ago(150), kind: .nodeJoined, reasons: ["worker-5"]),
+      LogEntry(id: "n2", clusterID: prod, time: ago(5 * 3600), kind: .nodeRemovedAutoscaler, reasons: ["worker-7"]),
+      LogEntry(id: "n3", clusterID: staging, time: ago(40 * 3600), kind: .nodeLost, reasons: ["worker-3"]),
       LogEntry(id: "a1", clusterID: lab, time: ago(40 * 60), kind: .connectionRestored),
       LogEntry(id: "a2", clusterID: lab, time: ago(52 * 60), kind: .connectionLost),
       LogEntry(id: "g1", clusterID: prod, time: ago(20 * 3600), kind: .historyGap),
@@ -439,4 +462,23 @@ private struct DemoEnroller: DeviceEnroller {
 
 private struct DemoOwner: OwnerAuthenticator {
   func authenticate(reason: String) async -> Bool { false }
+}
+
+/// Einstellungen der Demo: Standardwerte, änderbar, nur im Speicher.
+private final class DemoSettings: ClusterSettingsSource, @unchecked Sendable {
+  private let lock = NSLock()
+  private var grace = ClusterGrace(joinMinutes: 10, maintenanceMinutes: 30, version: 0, editable: true, persisted: true)
+
+  func clusterSettings(accessToken: String) async throws -> ClusterGrace {
+    lock.withLock { grace }
+  }
+
+  func setClusterSettings(joinMinutes: Int, maintenanceMinutes: Int, baseVersion: Int64, accessToken: String) async throws -> ClusterGrace {
+    lock.withLock {
+      grace.joinMinutes = joinMinutes
+      grace.maintenanceMinutes = maintenanceMinutes
+      grace.version += 1
+      return grace
+    }
+  }
 }

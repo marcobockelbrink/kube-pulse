@@ -84,6 +84,11 @@ struct PushRecord: Codable, Equatable {
   var noCertNoticesSince: Date?
   /// Vom Relay abgelehnte Zertifikats-Schwelle: wird einmal am Tag still neu versucht (`retryDeferredNotices`).
   var deferredCert: CertThreshold?
+  /// Seit wann der Relay dieses Clusters `node` in `notice_min` abgelehnt hat; `nil`: kennt es oder wurde noch
+  /// nicht mit dem Schalter gefragt.
+  var noNodeNoticesSince: Date?
+  /// `true`: Der Relay hat „Verschwundene Nodes“ abgelehnt; der Schalter wird einmal am Tag still neu versucht.
+  var deferredNode: Bool?
   /// `true`: Der offene Wunsch ist eine Umstellung, die der Nutzer nicht ausgelöst hat (Update, Nachholen der
   /// Schwelle). Sie läuft still und gibt nie auf.
   var quiet: Bool?
@@ -114,6 +119,7 @@ extension AppModel {
     migrateToUnreachable()
     migrateToNotices()
     migrateToCerts()
+    migrateToNodes()
     // Neue Installation (keine Cluster): jeder neue Cluster kommt mit der Push-Frage.
     // Update mit vorhandenen Clustern: einmal den Hinweis zeigen.
     if clusters.isEmpty {
@@ -165,7 +171,7 @@ extension AppModel {
     let turningOn =
       (s.red && !before.red) || (s.yellow && !before.yellow) || (s.green && !before.green)
       || (s.unreachable && !before.unreachable) || (s.cveMin != .off && before.cveMin == .off)
-      || (s.certMin != .off && before.certMin == .off)
+      || (s.certMin != .off && before.certMin == .off) || (s.nodeLost && !before.nodeLost)
     if turningOn, !(await ensureNotifications(push)) {
       pushProblem = .notificationsOff
       return
@@ -178,6 +184,7 @@ extension AppModel {
     r.quiet = nil
     if s.cveMin != before.cveMin { r.deferredCVE = nil }
     if s.certMin != before.certMin { r.deferredCert = nil }
+    if s.nodeLost != before.nodeLost { r.deferredNode = nil }
     pushRecords[id] = r
     savePushRecords()
     if s.anyOn { await push.access.registerForRemote() }
@@ -353,6 +360,7 @@ extension AppModel {
         if !support.unreachable { applied.unreachable = false }
         if !support.notices { applied.cveMin = .off }
         if !support.certNotices { applied.certMin = .off }
+        if !support.nodeNotices { applied.nodeLost = false }
         // Name erst jetzt lesen: Wurde während des Anmeldens umbenannt, gilt der neue.
         try await push.vault.put(PushEntry(name: record(id)?.config.name ?? cluster.config.name, config: cfg, switches: applied))
         guard record(id) != nil, pushRecords[id] != nil else {
@@ -382,6 +390,15 @@ extension AppModel {
           } else {
             pushRecords[id]?.noCertNoticesSince = env.now()
             pushRecords[id]?.deferredCert = wanted.certMin
+          }
+        }
+        if wanted.nodeLost {
+          if support.nodeNotices {
+            pushRecords[id]?.noNodeNoticesSince = nil
+            pushRecords[id]?.deferredNode = nil
+          } else {
+            pushRecords[id]?.noNodeNoticesSince = env.now()
+            pushRecords[id]?.deferredNode = true
           }
         }
         if !support.unreachable { forgetRelayState(id) }
