@@ -30,6 +30,11 @@ func NewDynamicClient(kubeconfig string) (dynamic.Interface, error) {
 	return dynamic.NewForConfig(cfg)
 }
 
+// RESTConfig returns the connection configuration of NewClientset (kubeconfig
+// if non-empty, otherwise in-cluster), for callers that need more than a
+// client, such as the cluster CA.
+func RESTConfig(kubeconfig string) (*rest.Config, error) { return restConfig(kubeconfig) }
+
 func restConfig(kubeconfig string) (*rest.Config, error) {
 	var cfg *rest.Config
 	var err error

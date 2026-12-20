@@ -13,6 +13,14 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
     verbs: ["list", "watch"]
+  # Ablauf der Kern-Zertifikate: nur die CA-Bündel der Webhooks und APIServices
+  # (list); keine Secrets. EndpointSlices und die eine ConfigMap: role-certs.yaml.
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
+    verbs: ["list"]
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    verbs: ["list"]
   {{- if include "kube-pulse.nodeMetrics" . }}
   # Aktueller Verbrauch (CPU, RAM) je Node vom Metrics-Server; nur Zahlen.
   - apiGroups: ["metrics.k8s.io"]

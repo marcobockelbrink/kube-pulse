@@ -68,6 +68,17 @@ spec:
           protocol: TCP
         {{- end }}
     {{- end }}
+    {{- if and $np.nodeCIDRs (ne (include "kube-pulse.kubeletCerts" .) "off") }}
+    # Kubelet-Zertifikate lesen (nur TLS-Verbindung zu den Nodes).
+    - to:
+        {{- range $np.nodeCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $np.kubeletPort | default 10250 }}
+          protocol: TCP
+    {{- end }}
     {{- if .Values.push.enabled }}
     - to:
         {{- range $np.relayCIDRs }}

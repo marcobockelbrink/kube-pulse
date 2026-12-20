@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
+	"github.com/kubemobadmin/kube-pulse/internal/certs"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
 	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/enroll"
@@ -70,6 +71,10 @@ type Agent struct {
 
 	apiTimeout   time.Duration // per-call limit for pulse and peer lookups; 0 = max(minAPITimeout, 2/3 pulse interval)
 	peersFailing bool          // last sibling lookup failed; only touched by collect
+
+	// Certificate check of the core certificates; nil until Run has started
+	// it (or when its client could not be built). Own goroutine, see certTracker.
+	certs *certTracker
 
 	// Cached API-server version for the CVE check; only touched by collect.
 	serverVersion        string
@@ -280,6 +285,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}()
 
+	a.startCerts(ctx)
+
 	if a.cve != nil {
 		every := cveFetchEvery
 		if a.cveEvery > 0 {
@@ -315,6 +322,34 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.logger.Info(a.tr.T("agent.shutdown"))
 		return nil
 	}
+}
+
+// startCerts starts the certificate check on its own goroutine. Without a
+// usable connection configuration the check stays off and pulses carry no
+// certificate state; the rest of the agent is not affected.
+func (a *Agent) startCerts(ctx context.Context) {
+	if a.certs == nil {
+		mode := certs.KubeletMode(a.cfg.KubeletCerts)
+		if mode == "" {
+			mode = certs.KubeletOn
+		}
+		cfg, err := kube.RESTConfig(a.cfg.Kubeconfig)
+		if err != nil {
+			a.logger.Warn(a.tr.T("agent.certs_disabled"), slog.Any("error", err))
+			return
+		}
+		cs := a.clientset()
+		// The reader asks the tracker's memory which sources it holds.
+		var tr *certTracker
+		r, err := certReaderFor(cfg, cs, func(kind string) []certs.Source { return tr.mem.Known(kind) }, mode, a.logger)
+		if err != nil {
+			a.logger.Warn(a.tr.T("agent.certs_disabled"), slog.Any("error", err))
+			return
+		}
+		tr = newCertTracker(cs, r, mode, a.logger)
+		a.certs = tr
+	}
+	go a.certs.Run(ctx)
 }
 
 // revocations starts the revocation store over the agent's namespace.
@@ -567,6 +602,10 @@ func (a *Agent) collect(ctx context.Context) {
 			// count as fixed: no statement this round.
 			p.CVE = pulse.CVECheck{State: pulse.CVEPending}
 		}
+	}
+	if a.certs != nil {
+		a.certs.NoteNodes(p.NodeNames)
+		p.Certs = a.certs.Latest()
 	}
 	a.store.Set(p)
 	if a.reporter != nil {

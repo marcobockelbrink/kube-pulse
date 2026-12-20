@@ -129,8 +129,19 @@ networkPolicy:
   # push.enabled; ohne Push wird keine Regel erzeugt.
   relayCIDRs: []
   relayPort: 443
+  # Adressen der Nodes (Kubelet-Zertifikate lesen). Leer = die Kubelets werden
+  # nicht erreicht; der Agent meldet das (no-egress), und die Prüfung bleibt bei
+  # den übrigen Zertifikaten. Nur wirksam mit certificates.kubelet.
+  nodeCIDRs: []
+  kubeletPort: 10250
   # Leer = eingehend von überall (Ports 9090/9443); sonst NetworkPolicyPeer-Liste
   ingressFrom: []
+
+# Prüfung der Kern-Zertifikate (Ablauf). kubelet: auch die Kubelet-Zertifikate
+# lesen (nur die TLS-Verbindung, nichts wird gesendet). false = die Kubelets
+# werden nie angewählt.
+certificates:
+  kubelet: true
 
 nodeSelector: {}
 tolerations: []
