@@ -58,3 +58,26 @@ func TestStoreNodeEntriesCapped(t *testing.T) {
 		t.Fatalf("nodes=%d status=%d oldest=%s", nodes, status, oldest)
 	}
 }
+
+// TruncatedBefore only ever moves forward: a node cap followed by an age
+// prune of older status entries must not move it back.
+func TestTruncatedBeforeNeverMovesBack(t *testing.T) {
+	now := time.Now()
+	s := Store{now: func() time.Time { return now }}
+	t0 := now.Add(-2 * time.Hour)
+	s.Set(Pulse{Status: StatusGreen, Timestamp: t0})
+	s.Set(Pulse{Status: StatusRed, Timestamp: t0.Add(time.Minute)})
+	for i := 0; i < MaxNodeEvents+1; i++ {
+		at := t0.Add(time.Hour + time.Duration(i)*time.Second)
+		s.Set(Pulse{Status: StatusRed, Timestamp: at, NodeChanges: []NodeChange{{Kind: "joined", Name: fmt.Sprintf("n%03d", i), At: at}}})
+	}
+	before := s.History(time.Time{}).TruncatedBefore
+	if before.IsZero() {
+		t.Fatal("node cap must set TruncatedBefore")
+	}
+	now = now.Add(MaxEventAge - 90*time.Minute) // status entries age out, node entries stay
+	s.Set(Pulse{Status: StatusRed, Timestamp: now})
+	if after := s.History(time.Time{}).TruncatedBefore; after.Before(before) {
+		t.Fatalf("TruncatedBefore moved back: %v -> %v", before, after)
+	}
+}

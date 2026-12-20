@@ -770,11 +770,12 @@ components:
           type: integer
           format: int64
           minimum: 1
+          maximum: 9007199254740992
         blob:
           type: string
           minLength: 1
           maxLength: 512
-          description: Base64, AES-GCM sealed by the agent; opaque to the relay.
+          description: Canonical base64 (no line breaks), AES-GCM sealed by the agent; opaque to the relay.
     ClusterState:
       type: object
       required: [last_report]

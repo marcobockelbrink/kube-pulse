@@ -114,7 +114,7 @@ Clusternamen und kann die Details nicht lesen.
   Stands hat ein eigenes Kontingent; auch dort gilt jede Unterschrift einmal (`409 replayed`, ohne das Kontingent zu belasten), eine App fragt also höchstens einmal je Sekunde und Gerät. Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
   Anfrage, zu große Header), sind schlichte `400`/`431` ohne Problem-Dokument.
 - **Cluster-Einstellungen (Agent):** `PUT /v1/clusters/{cluster_id}/settings` mit
-  `{"version": <ganze Zahl ≥ 1>, "blob": "<Base64, 1–512 Zeichen>"}`, unterschrieben mit dem
+  `{"version": <ganze Zahl von 1 bis 2^53>, "blob": "<kanonisches Base64, 1–512 Zeichen>"}`, unterschrieben mit dem
   `report_key` des Clusters wie die Statusmeldung (Methode, Pfad, Zeit und Body gehen in die
   Unterschrift ein; beim `GET` ist der Body leer). Der Blob ist für den Relay undurchsichtig
   (AES-GCM des Agents, der Relay entschlüsselt nie): geprüft werden nur Base64 und Länge. Der
@@ -561,7 +561,7 @@ cannot read the details.
   HTTP server itself before relay code runs (malformed request, oversized headers) are plain
   `400`/`431` without a problem document.
 - **Cluster settings (agent):** `PUT /v1/clusters/{cluster_id}/settings` with
-  `{"version": <integer ≥ 1>, "blob": "<base64, 1-512 characters>"}`, signed with the cluster's
+  `{"version": <integer from 1 to 2^53>, "blob": "<canonical base64, 1-512 characters>"}`, signed with the cluster's
   `report_key` like the status report (method, path, time and body are part of the signature;
   the body of `GET` is empty). The blob is opaque to the relay (AES-GCM sealed by the agent,
   the relay never decrypts it): only base64 and length are checked. The relay keeps exactly

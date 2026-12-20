@@ -736,9 +736,15 @@ func validSettingsBlob(b string) bool {
 	if b == "" || len(b) > maxSettingsBlob {
 		return false
 	}
-	_, err := base64.StdEncoding.DecodeString(b)
-	return err == nil
+	dec, err := base64.StdEncoding.DecodeString(b)
+	// Nur kanonisches Base64: DecodeString überspringt Zeilenumbrüche.
+	return err == nil && base64.StdEncoding.EncodeToString(dec) == b
 }
+
+// maxSettingsVersion begrenzt die Version auf 2^53, damit ein einzelner PUT
+// mit MaxInt64 spätere Änderungen nicht für immer sperrt und JSON-Leser
+// (JavaScript, Swift Double) die Zahl exakt sehen.
+const maxSettingsVersion = 1 << 53
 
 // putSettings legt die Einstellungen eines Clusters ab (nur mit höherer
 // Version als gespeichert). Nur der Agent (report_key) darf schreiben.
@@ -762,7 +768,7 @@ func (h *Handler) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in settingsPut
-	if !jsonContent(r) || !decodeStrict(body, &in) || in.Version < 1 || !validSettingsBlob(in.Blob) {
+	if !jsonContent(r) || !decodeStrict(body, &in) || in.Version < 1 || in.Version > maxSettingsVersion || !validSettingsBlob(in.Blob) {
 		h.fail(w, errField, "settings-put", c.ID)
 		return
 	}

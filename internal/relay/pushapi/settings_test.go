@@ -114,14 +114,16 @@ func TestSettingsValidation(t *testing.T) {
 	k, cid := e.register(1, "")
 	big := strings.Repeat("A", 516) // gültiges Base64, aber > 512
 	cases := map[string][]byte{
-		"version 0":     settingsBody(t, 0, "YWJj"),
-		"version <0":    settingsBody(t, -1, "YWJj"),
-		"empty blob":    settingsBody(t, 1, ""),
-		"not base64":    settingsBody(t, 1, "!!!"),
-		"blob > 512":    settingsBody(t, 1, big),
-		"unknown field": []byte(`{"version":1,"blob":"YWJj","x":1}`),
-		"not json":      []byte(`nope`),
-		"empty body":    nil,
+		"version 0":      settingsBody(t, 0, "YWJj"),
+		"version <0":     settingsBody(t, -1, "YWJj"),
+		"empty blob":     settingsBody(t, 1, ""),
+		"not base64":     settingsBody(t, 1, "!!!"),
+		"blob > 512":     settingsBody(t, 1, big),
+		"unknown field":  []byte(`{"version":1,"blob":"YWJj","x":1}`),
+		"not json":       []byte(`nope`),
+		"version > 2^53": []byte(`{"version":9007199254740993,"blob":"YWJj"}`),
+		"line break":     settingsBody(t, 1, "YWJj\n"),
+		"empty body":     nil,
 	}
 	for name, body := range cases {
 		w := e.do(req{method: "PUT", path: settingsPath(cid), body: body, key: k.Report[:]})

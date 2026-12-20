@@ -49,7 +49,7 @@ func (s *Store) Set(p Pulse) {
 	}
 	s.capNodeEvents()
 	if over := len(s.events) - MaxEvents; over > 0 {
-		s.dropped = s.events[over-1].Time
+		s.markDropped(s.events[over-1].Time)
 		s.events = append(s.events[:0], s.events[over:]...)
 		s.capped = s.events[0].Time
 	}
@@ -73,9 +73,7 @@ func (s *Store) capNodeEvents() {
 	for _, e := range s.events {
 		if e.Node != nil && drop > 0 {
 			drop--
-			if e.Time.After(s.dropped) {
-				s.dropped = e.Time
-			}
+			s.markDropped(e.Time)
 			continue
 		}
 		kept = append(kept, e)
@@ -91,8 +89,17 @@ func (s *Store) prune() {
 		i++
 	}
 	if i > 0 {
-		s.dropped = s.events[i-1].Time
+		s.markDropped(s.events[i-1].Time)
 		s.events = append(s.events[:0], s.events[i:]...)
+	}
+}
+
+// markDropped moves TruncatedBefore forward, never back: the node cap drops
+// entries from the middle, so a later prune can remove older ones.
+// Callers hold s.mu.
+func (s *Store) markDropped(t time.Time) {
+	if t.After(s.dropped) {
+		s.dropped = t
 	}
 }
 
