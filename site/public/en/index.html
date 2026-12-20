@@ -152,7 +152,7 @@
           <h3>Install the agent with Helm</h3>
           <p>The <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">chart is in the GitHub registry</a>, signed like the images. It does not create any keys: create the namespace and TLS secrets first.</p>
           <pre class="code" tabindex="0" aria-label="Command: Helm install"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.2.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.3.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Add your identity provider</h3>
@@ -170,10 +170,10 @@
       </ol>
       <h3 id="update" class="subsection">Update the agent</h3>
       <p>If the app shows “Update agent”, the agent is older than the app. First apply the two CRDs of the new version (<code>helm upgrade</code> never updates them), then the chart. If you run your own relay, update it first.</p>
-      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.2.0/deploy/helm/kube-pulse/crds
+      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.3.0/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.2.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.3.0 -n kube-pulse -f my-values.yaml</code></pre>
       <p>Afterwards the cluster page in the app shows the new agent version and the hint disappears.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md" hreflang="de">Full guide (in German)</a></p>
     </div>
@@ -185,6 +185,18 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
       <p class="section-lead">The main changes in each release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">1.3.0</span> <span class="release-title">CVEs, certificates, stuck rollouts, nodes</span> <time class="release-date" datetime="2026-12-20">20 Dec 2026</time></summary>
+          <ul class="release-list">
+            <li><strong>Vulnerabilities:</strong> with push, the agent matches the Kubernetes versions of the API server and kubelets against a CVE list built from OSV and the official Kubernetes feed. The apps show the CVEs in the cluster detail and notify about new and fixed ones from a chosen severity.</li>
+            <li><strong>Expiring certificates:</strong> cluster CA, API server, client and front-proxy CA, the CA bundles of webhooks and APIServices, and the kubelets, without read access to Secrets. Notification 30 days, 7 days and 1 day before, and when expired.</li>
+            <li><strong>Stuck rollouts:</strong> a Deployment past its deadline, or a StatefulSet or DaemonSet without progress for ten minutes, turns the cluster yellow. The app names the reason.</li>
+            <li><strong>Nodes come and go:</strong> if a node vanishes unplanned, you get a notification. Autoscaler scale-down and maintenance stay silent. Joining and maintained nodes no longer turn the light red. You set the join grace and maintenance grace in the app.</li>
+            <li><strong>History on Android</strong>, same as on iOS, with node events.</li>
+            <li>To update, first your own relay, then the CRDs and the chart (<a href="#update">guide</a>). New in the chart: the switch <code>certificates.kubelet</code>, which needs <code>networkPolicy.nodeCIDRs</code> with NetworkPolicy.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v1.3.0">All details on 1.3.0 on GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">1.2.1</span> <span class="release-title">Pencil next to the cluster name</span> <time class="release-date" datetime="2026-12-17">17 Dec 2026</time></summary>
           <ul class="release-list">
             <li>Apps only: a small pencil next to the cluster name shows that you can tap the name to change it. Agent, chart and CLI stay at 1.2.0, no update needed.</li>
