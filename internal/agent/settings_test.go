@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,7 +33,7 @@ const testSettingsCluster = "cluster-1"
 var testReportKey = [32]byte{7}
 
 // testSettingsKey is the key the settings blob is sealed with.
-var testSettingsKey = pushproto.SettingsKey(testReportKey)
+var testSettingsKey = pushproto.Derive([32]byte{9}).Settings
 
 // fakeSettingsRelay follows the relay contract of the settings route (signed
 // PUT/GET, version rule with 409, ETag/304, 404).
@@ -143,7 +145,7 @@ func (f *fakeSettingsRelay) setStored(v int64, blob string) {
 // newReplica is one agent replica's settings against the fake relay.
 func (f *fakeSettingsRelay) newReplica(log *slog.Logger) *Settings {
 	rc := push.NewSettingsClient(push.SettingsConfig{RelayURL: f.srv.URL, ClusterID: testSettingsCluster, Report: f.key, Client: f.srv.Client()})
-	return NewSettings(SettingsConfig{Remote: rc, ReportKey: testReportKey, ClusterID: testSettingsCluster, Log: log})
+	return NewSettings(SettingsConfig{Remote: rc, SettingsKey: testSettingsKey, ClusterID: testSettingsCluster, Log: log})
 }
 
 func grace(j, m int) pulse.NodeGrace {
@@ -350,7 +352,7 @@ func TestAgentTakesSettingsFromRelayAtStart(t *testing.T) {
 	id := pushproto.ClusterID(keys.Report, keys.Subscribe)
 	f := newFakeSettingsRelay(t)
 	f.key = keys.Report
-	blob, err := pushproto.SealNotice(pushproto.SettingsKey(keys.Report), id, "settings", []byte(`{"v":3,"j":4,"m":45}`))
+	blob, err := pushproto.SealNotice(keys.Settings, id, "settings", []byte(`{"v":3,"j":4,"m":45}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,9 +584,6 @@ func TestSettingsBlobSealedWithDetailKeyRejected(t *testing.T) {
 	if s.Grace() != pulse.DefaultNodeGrace {
 		t.Fatalf("Grace = %v, a blob under a device-known key must be ignored", s.Grace())
 	}
-	if pushproto.SettingsKey(testReportKey) == testReportKey {
-		t.Fatal("settings key must differ from the report key")
-	}
 }
 
 func settingsAgentFixture(t *testing.T, f *fakeSettingsRelay) *Agent {
@@ -600,7 +599,7 @@ func settingsAgentFixture(t *testing.T, f *fakeSettingsRelay) *Agent {
 	keys := pushproto.Derive(pk)
 	id := pushproto.ClusterID(keys.Report, keys.Subscribe)
 	f.key = keys.Report
-	blob, err := pushproto.SealNotice(pushproto.SettingsKey(keys.Report), id, "settings", []byte(`{"v":3,"j":4,"m":45}`))
+	blob, err := pushproto.SealNotice(keys.Settings, id, "settings", []byte(`{"v":3,"j":4,"m":45}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -661,4 +660,26 @@ func TestAgentFirstRoundNotBlockedBySlowRelay(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// Verhalten: Ein Blob unter einem Schlüssel, den der Relay aus report_key
+// ableiten kann, wird verworfen.
+func TestSettingsBlobUnderRelayDerivableKeyIgnored(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	relayKey, err := hkdf.Key(sha256.New, testReportKey[:], nil, "kube-pulse settings v1", 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var k [32]byte
+	copy(k[:], relayKey)
+	forged, err := pushproto.SealNotice(k, testSettingsCluster, "settings", []byte(`{"v":3,"j":4,"m":45}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.newReplica(nil)
+	f.setStored(3, forged)
+	s.Sync(context.Background())
+	if s.Grace() != pulse.DefaultNodeGrace {
+		t.Fatalf("Grace = %v, a relay-forgeable blob must be ignored", s.Grace())
+	}
 }

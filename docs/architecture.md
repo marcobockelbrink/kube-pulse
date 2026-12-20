@@ -103,7 +103,7 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
   stellt die App ein (RPC `GetClusterSettings`/`SetClusterSettings`, `internal/server/settings.go`).
   Ändern darf nur ein Gerät mit OIDC-Zertifikat; Einladungs-Geräte sehen die Werte nur
   (`editable = false`, `PermissionDenied`). Weil der Agent nicht in den Cluster schreibt, liegt
-  der Wert beim Relay: AES-GCM-versiegelt mit einem aus `report_key` abgeleiteten Schlüssel (HKDF-SHA256, Info `kube-pulse settings v1`; Geräte kennen `detail_key`, nicht `report_key`), Version im Blob, `PUT`/`GET
+  der Wert beim Relay: AES-GCM-versiegelt mit einem eigenen, aus `push_key` abgeleiteten Schlüssel (HKDF-SHA256, Info `kube-pulse/v1/settings`; weder Relay noch Geräte können ihn ableiten), Version im Blob, `PUT`/`GET
   /v1/clusters/{c}/settings` ([relay.md](relay.md)). Jede Replika holt ihn beim Start und mit
   jedem Bericht. Ohne Relay (Push aus) gilt er nur im Speicher der angesprochenen Replika bis zum
   Neustart.
@@ -503,7 +503,7 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
   `internal/server/settings.go`). Only a device with an OIDC certificate may change them;
   invitation devices only see the values (`editable = false`, `PermissionDenied`). Because the
   agent does not write into the cluster, the value lives at the relay: sealed with AES-GCM
-  under a key derived from `report_key` (HKDF-SHA256, info `kube-pulse settings v1`; devices know `detail_key`, not `report_key`), version inside the blob, `PUT`/`GET /v1/clusters/{c}/settings`
+  under its own key derived from `push_key` (HKDF-SHA256, info `kube-pulse/v1/settings`; neither the relay nor devices can derive it), version inside the blob, `PUT`/`GET /v1/clusters/{c}/settings`
   ([relay.md](relay.md#english)). Each replica fetches it at start and with every report.
   Without a relay (push off) it only holds in the memory of the replica that was asked, until
   restart.

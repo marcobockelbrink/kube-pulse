@@ -46,6 +46,10 @@ type Keys struct {
 	Report    [32]byte // Statusmeldungen unterschreiben
 	Subscribe [32]byte // Anmeldungen unterschreiben
 	Detail    [32]byte // Details verschlüsseln
+	// Settings versiegelt den Einstellungs-Blob beim Relay. Er bleibt beim
+	// Agenten: weder Relay (kennt report_key) noch Geräte (kennen detail_key)
+	// können ihn ableiten, also auch keinen gültigen Blob fälschen.
+	Settings [32]byte
 }
 
 // ParsePushKey liest genau 64 Hex-Zeichen; Leerraum am Rand ist erlaubt.
@@ -73,6 +77,7 @@ func Derive(pushKey [32]byte) Keys {
 		{"kube-pulse/v1/report", &k.Report},
 		{"kube-pulse/v1/subscribe", &k.Subscribe},
 		{"kube-pulse/v1/detail", &k.Detail},
+		{"kube-pulse/v1/settings", &k.Settings},
 	} {
 		// Länge 32 ist weit unter dem HKDF-Limit; ein Fehler ist ausgeschlossen.
 		b, err := hkdf.Key(sha256.New, pushKey[:], nil, e.info, 32)
@@ -81,23 +86,6 @@ func Derive(pushKey [32]byte) Keys {
 		}
 		copy(e.out[:], b)
 	}
-	return k
-}
-
-// settingsInfo ist der HKDF-Kontext des Einstellungs-Schlüssels.
-const settingsInfo = "kube-pulse settings v1"
-
-// SettingsKey ist der Schlüssel für den versiegelten Einstellungs-Blob:
-// HKDF-SHA256(report_key, info "kube-pulse settings v1"). Geräte kennen
-// detail_key, aber nicht report_key; nur Agenten dürfen den Blob also
-// versiegeln.
-func SettingsKey(report [32]byte) [32]byte {
-	b, err := hkdf.Key(sha256.New, report[:], nil, settingsInfo, 32)
-	if err != nil {
-		panic(err) // Länge 32 ist weit unter dem HKDF-Limit
-	}
-	var k [32]byte
-	copy(k[:], b)
 	return k
 }
 

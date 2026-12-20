@@ -1,6 +1,9 @@
 package pushproto
 
 import (
+	"bytes"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -709,5 +712,21 @@ func TestSealNodeFitsLongName(t *testing.T) {
 	}
 	if got.At != d.At || got.State != d.State || got.Minutes != d.Minutes || !got.Unplanned {
 		t.Errorf("d = %+v", got)
+	}
+}
+
+// Der Einstellungs-Schlüssel kommt aus push_key (nur der Agent hat ihn),
+// nicht aus report_key, den auch der Relay kennt.
+func TestDeriveSettingsKeyNotFromReportKey(t *testing.T) {
+	k := Derive(fixedPushKey())
+	if k.Settings == ([32]byte{}) || k.Settings == k.Report || k.Settings == k.Detail || k.Settings == k.Subscribe {
+		t.Fatal("settings key must be its own derived key")
+	}
+	fromReport, err := hkdf.Key(sha256.New, k.Report[:], nil, "kube-pulse settings v1", 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(fromReport, k.Settings[:]) {
+		t.Fatal("settings key must not be derivable from report_key")
 	}
 }

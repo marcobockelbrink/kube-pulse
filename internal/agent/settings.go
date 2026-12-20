@@ -37,13 +37,13 @@ type SettingsRemote interface {
 // SettingsConfig configures Settings. Remote == nil: memory only.
 type SettingsConfig struct {
 	Remote SettingsRemote
-	// ReportKey is the agents' report key; the blob is sealed with a key
-	// derived from it (pushproto.SettingsKey), never with detail_key, which
-	// devices hold too.
-	ReportKey [32]byte
-	ClusterID string
-	Log       *slog.Logger
-	Now       func() time.Time // default time.Now (for the Set limit)
+	// SettingsKey seals the blob (pushproto.Keys.Settings, derived from
+	// push_key). The relay knows report_key and devices know detail_key;
+	// neither can derive this key, so neither can forge a valid blob.
+	SettingsKey [32]byte
+	ClusterID   string
+	Log         *slog.Logger
+	Now         func() time.Time // default time.Now (for the Set limit)
 }
 
 // Settings holds the per-cluster grace periods of this replica. They live
@@ -111,11 +111,11 @@ func (s *Settings) seal(g pulse.NodeGrace, version int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return pushproto.SealNotice(pushproto.SettingsKey(s.cfg.ReportKey), s.cfg.ClusterID, settingsKind, plain)
+	return pushproto.SealNotice(s.cfg.SettingsKey, s.cfg.ClusterID, settingsKind, plain)
 }
 
 func (s *Settings) open(blob string, version int64) (pulse.NodeGrace, bool) {
-	plain, err := pushproto.OpenNotice(pushproto.SettingsKey(s.cfg.ReportKey), s.cfg.ClusterID, settingsKind, blob)
+	plain, err := pushproto.OpenNotice(s.cfg.SettingsKey, s.cfg.ClusterID, settingsKind, blob)
 	if err != nil {
 		return pulse.NodeGrace{}, false
 	}

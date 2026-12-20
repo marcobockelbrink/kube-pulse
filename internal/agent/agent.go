@@ -505,8 +505,8 @@ func (a *Agent) setupPush() (*server.PushInfo, *push.Reporter, error) {
 		a.logger.Warn("push: cannot determine hostname, replica id is derived from an empty name")
 	}
 	settings := NewSettings(SettingsConfig{
-		Remote:    push.NewSettingsClient(push.SettingsConfig{RelayURL: a.cfg.RelayURL, ClusterID: id, Report: keys.Report, Client: a.relayClient}),
-		ReportKey: keys.Report, ClusterID: id, Log: a.logger,
+		Remote:      push.NewSettingsClient(push.SettingsConfig{RelayURL: a.cfg.RelayURL, ClusterID: id, Report: keys.Report, Client: a.relayClient}),
+		SettingsKey: keys.Settings, ClusterID: id, Log: a.logger,
 	})
 	a.settings.Store(settings)
 	rep := push.NewReporter(push.ReporterConfig{

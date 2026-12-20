@@ -118,7 +118,7 @@ Marco: einstellbar in der App, „A passt, nur das einrichtende Gerät darf änd
   (Anlaufzeit 2–60 min, Wartungsfrist 5–240 min) und wendet sie sofort an.
 - **Ablage:** Der Agent darf nicht in den Cluster schreiben. Er legt die Werte deshalb
   verschlüsselt beim Relay ab: `PUT /v1/clusters/{c}/settings`, signiert mit dem Report-Schlüssel
-  des Agenten (wie der Statusbericht), Inhalt AES-GCM mit einem aus `report_key` abgeleiteten Schlüssel (HKDF-SHA256, Info `kube-pulse settings v1`; nicht `detail_key`, den auch Geräte kennen), Zusatzdaten
+  des Agenten (wie der Statusbericht), Inhalt AES-GCM mit einem eigenen, aus `push_key` abgeleiteten Schlüssel (HKDF-SHA256, Info `kube-pulse/v1/settings`; nicht aus `report_key`, den auch der Relay kennt, und nicht `detail_key`, den Geräte kennen), Zusatzdaten
   `clusterID + "/settings"`, mit fortlaufender Version (höchstens 2^53). Die Version steht
   auch im versiegelten Inhalt (`{"v","j","m"}`); passt sie nicht zur Version beim Relay, wird der
   Blob verworfen. So kann der Relay keinen älteren Stand unter neuer Nummer wieder einspielen.
