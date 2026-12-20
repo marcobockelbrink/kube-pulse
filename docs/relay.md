@@ -126,7 +126,9 @@ Clusternamen und kann die Details nicht lesen.
   (`subscribe_key`) können hier weder schreiben noch lesen (`401 bad_signature`). Body über
   1 KB: `413 too_large`. Das Ablegen hat ein eigenes Kontingent (60 je Cluster und Stunde, `429`),
   das Abholen zählt bei den Abfragen des Stands (1200). Mit dem Cluster verschwinden auch die
-  Einstellungen (`ON DELETE CASCADE`).
+  Einstellungen (`ON DELETE CASCADE`). Fragen beide Replikas in derselben Sekunde ab, tragen die
+  `GET`-Anfragen dieselbe Unterschrift (kein Body, gleicher Pfad): die zweite bekommt
+  `409 replayed` und holt den Stand beim nächsten Bericht nach. Das ist gewollt und kein Fehler.
 - **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
   der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
   Relay legt den Cluster nur an, wenn SHA-256(`report_key` ‖ `subscribe_key`) die
@@ -572,7 +574,9 @@ cannot read the details.
   answers the same). Devices (`subscribe_key`) can neither write nor read here
   (`401 bad_signature`). Body over 1 KB: `413 too_large`. Storing has its own quota (60 per
   cluster and hour, `429`); fetching counts with the state reads (1200). The settings go away
-  with the cluster (`ON DELETE CASCADE`).
+  with the cluster (`ON DELETE CASCADE`). If both replicas fetch in the same second, their
+  `GET` requests carry the same signature (no body, same path): the second gets
+  `409 replayed` and catches up at its next report. This is intended, not an error.
 - **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the
   agent then sends the report once more with `keys` (`report_key`, `subscribe_key`). The relay
   only creates the cluster if SHA-256(`report_key` ‖ `subscribe_key`) yields the `cluster_id`

@@ -54,7 +54,7 @@ Code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004
 
 Die Farbe rechnet der Agent, eine Regel für App und CLI (`internal/pulse/pulse.go`):
 
-- **Rot:** Der Cluster hat keine Nodes, oder mindestens ein Node ist nicht bereit.
+- **Rot:** Der Cluster hat keine Nodes, oder mindestens ein Node ist nicht bereit und weder „tritt bei“ noch „in Wartung“ (siehe [Nodes kommen und gehen](#nodes-kommen-und-gehen)).
 - **Gelb:** sonst, wenn mindestens ein Pod crasht oder seit fünf Minuten nicht startet
   (Definition in [app-ios.md](app-ios.md#ampel-regeln)).
 - **Grün:** sonst.
@@ -74,6 +74,57 @@ Image-Namen lassen sich abschalten (`podDetails.images: false` im Chart, `--hide
 
 **Node-Hinweise.** Nodes mit Speicher-, Platten- oder PID-Druck und gesperrte Nodes
 (cordoned) stehen als Hinweis im Puls. Sie ändern die Farbe nicht.
+
+#### Nodes kommen und gehen
+
+Ein Cluster mit Autoscaler oder Node-Pool-Upgrades verliert und gewinnt laufend Nodes. Der Agent
+unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entwurf
+[2026-12-19-node-lifecycle-design.md](superpowers/specs/2026-12-19-node-lifecycle-design.md)):
+
+- **Beobachtung per Watch.** Ein Node-Informer (Recht `get/list/watch` auf `nodes` besteht
+  schon, kein neues RBAC) füttert einen `NodeTracker`. Er merkt sich je Node den zuletzt
+  gesehenen Zustand; beim Löschen zählt dieser. Was zwischen zwei 30-Sekunden-Runden passiert,
+  geht so nicht verloren. Vor dem ersten vollständigen Abgleich sagt der Tracker nichts.
+- **Geplant** (kein Hinweis, keine Farbe, nur ein Verlaufseintrag „entfernt (Autoscaler)“ oder
+  „entfernt (Wartung)“): letzter Zustand mit Taint `ToBeDeletedByClusterAutoscaler`,
+  `karpenter.sh/disrupted` oder `karpenter.sh/disruption`, oder `spec.unschedulable: true`.
+  `DeletionCandidateOfClusterAutoscaler` allein zählt nicht.
+- **Ungeplant** (alles andere, auch ein von Hand gelöschter, nicht vorher gesperrter Node):
+  Verlaufseintrag `lost` und ein Hinweis der Art `node` (Stufe `lost`) über den gemeinsamen
+  Hinweis-Weg: derselbe Tag auf beiden Replikas ergibt eine Mitteilung, 24 Stunden offen, dann
+  still zurückgezogen. Kein „behoben“, auch wenn ein Ersatz-Node kommt. Die Ampel bleibt
+  unberührt. Ein neuer Node ist ein Verlaufseintrag `joined`.
+- **Ampel.** Ein nicht bereiter Node färbt nicht rot, solange er *tritt bei* (jünger als die
+  Anlaufzeit, Standard 10 min) oder *in Wartung* ist (gesperrt oder Autoscaler-Taint, NotReady
+  kürzer als die Wartungsfrist, Standard 30 min, gemessen ab `Ready.lastTransitionTime`). Danach
+  zählt er wie bisher. `NotReadyNode.state` und `Pulse.nodes_joining`/`nodes_maintenance` tragen
+  das zu den Apps; `NodesReady/NodesTotal` bleibt unverändert.
+- **Einstellungen je Cluster.** Anlaufzeit (2 bis 60 min) und Wartungsfrist (5 bis 240 min)
+  stellt die App ein (RPC `GetClusterSettings`/`SetClusterSettings`, `internal/server/settings.go`).
+  Ändern darf nur ein Gerät mit OIDC-Zertifikat; Einladungs-Geräte sehen die Werte nur
+  (`editable = false`, `PermissionDenied`). Weil der Agent nicht in den Cluster schreibt, liegt
+  der Wert beim Relay: AES-GCM-versiegelt mit `detail_key`, Version im Blob, `PUT`/`GET
+  /v1/clusters/{c}/settings` ([relay.md](relay.md)). Jede Replika holt ihn beim Start und mit
+  jedem Bericht. Ohne Relay (Push aus) gilt er nur im Speicher der angesprochenen Replika bis zum
+  Neustart.
+
+**Grenzen.**
+
+- Der Speicher des Trackers liegt im Prozess. Was während eines Agent-Neustarts verschwindet,
+  wird nicht gemeldet. Läuft der Agent auf dem verlorenen Host, meldet die zweite Replika; mit
+  nur einer Replika kann dieser Fall verloren gehen.
+- Die Ereignisse stehen im Verlauf (`ListEvents`), also in der iOS-App und in der CLI. **Die
+  Android-App hat keinen Verlauf**, Node-Ereignisse sind dort nicht zu sehen; die Mitteilung
+  und der Zustand im Detail kommen auch dort an.
+- Node-Einträge belegen höchstens 100 der 200 Verlaufsplätze, damit eine Pool-Rotation den
+  Verlauf der Ampelwechsel nicht verdrängt.
+- Fragen beide Replikas die Einstellungen in derselben Sekunde ab, trägt die `GET`-Anfrage
+  dieselbe Unterschrift; der Relay nimmt jede Unterschrift nur einmal, eine Replika bekommt
+  `replayed` und holt den Stand beim nächsten Bericht nach.
+- Änderungen der Einstellungen sind je Replika auf **10 pro Minute** begrenzt
+  (`ResourceExhausted`); das Ablegen beim Relay hat sein eigenes Kontingent (60 je Cluster
+  und Stunde).
+- Ein Node, der angelegt und gelöscht wird, bevor der Watch ihn sieht, bleibt unsichtbar.
 
 **Fünf-Minuten-Frist.** Sie zählt ab dem spätesten Zeitpunkt aus Anlegen, Einplanen, Ende
 der Init-Phase und letztem Ende des betroffenen Containers. Ein langer Init-Container macht
@@ -320,6 +371,7 @@ passieren darf, und braucht so keine Leases. Standard sind 2 Replikas mit PDB
 | Enroll | 30 je IP und Minute, 10 je Person und Stunde (je Replika) | `internal/enroll/service.go` |
 | Puls-Inhalt | je 20 Nodes/Pods namentlich | `internal/pulse/pulse.go` |
 | Verlauf | 200 Einträge, 7 Tage, nur im Speicher | `internal/pulse/events.go` |
+| Node-Einstellungen ändern | 10 je Minute und Replika, dann `ResourceExhausted`; Bereiche 2 bis 60 min (Anlaufzeit), 5 bis 240 min (Wartungsfrist) | `internal/server/settings.go` |
 | Einrichtungs-Link | 4096 Bytes | `internal/setuplink/setuplink.go` |
 | Issuer | Discovery-Wiederholung frühestens nach 30 s, JWKS-Neuladen höchstens alle 30 s | `internal/auth/oidc.go`, `internal/auth/keyset.go` |
 
@@ -402,7 +454,7 @@ code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004
 
 The agent computes the colour, one rule for app and CLI (`internal/pulse/pulse.go`):
 
-- **Red:** the cluster has no nodes, or at least one node is not ready.
+- **Red:** the cluster has no nodes, or at least one node is not ready and neither "joining" nor "in maintenance" (see [Nodes come and go](#nodes-come-and-go)).
 - **Yellow:** otherwise, if at least one pod is crashing or has not been able to start for
   five minutes (definition in [app-ios.md](app-ios.md#english)).
 - **Green:** otherwise.
@@ -421,6 +473,57 @@ reason only.
 
 **Node notices.** Nodes under memory, disk or PID pressure and cordoned nodes are listed as
 notices. They never change the colour.
+
+#### Nodes come and go
+
+A cluster with an autoscaler or node-pool upgrades loses and gains nodes all the time, so the
+agent tells planned from unplanned (`internal/pulse/nodes.go`, design
+[2026-12-19-node-lifecycle-design.md](superpowers/specs/2026-12-19-node-lifecycle-design.md)):
+
+- **Observed through a watch.** A node informer (the `get/list/watch` right on `nodes` already
+  exists, no new RBAC) feeds a `NodeTracker`. It remembers each node's last seen state; on
+  deletion that state counts. Whatever happens between two 30-second rounds is not lost. Before
+  the first full sync the tracker says nothing.
+- **Planned** (no notice, no colour, only a log entry "removed (autoscaler)" or "removed
+  (maintenance)"): last state with the taint `ToBeDeletedByClusterAutoscaler`,
+  `karpenter.sh/disrupted` or `karpenter.sh/disruption`, or `spec.unschedulable: true`.
+  `DeletionCandidateOfClusterAutoscaler` alone does not count.
+- **Unplanned** (everything else, including a node deleted by hand without cordoning first): a
+  `lost` log entry and a notice of kind `node` (level `lost`) on the shared notice path: the
+  same tag from both replicas yields one notification, open for 24 hours, then silently
+  withdrawn. No "resolved", not even when a replacement node arrives. The light is untouched. A
+  new node is a `joined` log entry.
+- **Light.** A node that is not ready does not turn red while it is *joining* (younger than the
+  join grace, default 10 min) or *in maintenance* (cordoned or autoscaler-tainted, not ready for
+  less than the maintenance grace, default 30 min, counted from `Ready.lastTransitionTime`).
+  After that it counts as before. `NotReadyNode.state` and `Pulse.nodes_joining`/
+  `nodes_maintenance` carry this to the apps; `NodesReady/NodesTotal` is unchanged.
+- **Settings per cluster.** The app sets the join grace (2 to 60 min) and the maintenance
+  grace (5 to 240 min) (RPCs `GetClusterSettings`/`SetClusterSettings`,
+  `internal/server/settings.go`). Only a device with an OIDC certificate may change them;
+  invitation devices only see the values (`editable = false`, `PermissionDenied`). Because the
+  agent does not write into the cluster, the value lives at the relay: sealed with AES-GCM
+  under `detail_key`, version inside the blob, `PUT`/`GET /v1/clusters/{c}/settings`
+  ([relay.md](relay.md#english)). Each replica fetches it at start and with every report.
+  Without a relay (push off) it only holds in the memory of the replica that was asked, until
+  restart.
+
+**Limits.**
+
+- The tracker's memory lives in the process. What vanishes during an agent restart is not
+  reported. If the agent runs on the lost host, the second replica reports; with a single
+  replica this case can be lost.
+- The events are in the history (`ListEvents`), so in the iOS app and in the CLI. **The
+  Android app has no history**, so node events are not visible there; the notice and the state
+  in the detail do arrive.
+- Node entries take at most 100 of the 200 history slots, so a pool rotation does not push
+  out the history of colour changes.
+- If both replicas fetch the settings in the same second, the `GET` request carries the same
+  signature; the relay accepts each signature once, one replica gets `replayed` and catches up
+  at its next report.
+- Changing the settings is limited to **10 per minute** per replica (`ResourceExhausted`);
+  storing at the relay has its own quota (60 per cluster and hour).
+- A node that is created and deleted before the watch sees it stays invisible.
 
 **Five-minute grace.** It counts from the latest of creation, scheduling, the end of the init
 phase and the last termination of the affected container, so a long init container never
@@ -657,6 +760,7 @@ Trade-offs:
 | Enrollment | 30 per IP and minute, 10 per person and hour (per replica) | `internal/enroll/service.go` |
 | Pulse content | 20 named nodes/pods each | `internal/pulse/pulse.go` |
 | History | 200 entries, 7 days, memory only | `internal/pulse/events.go` |
+| Changing node settings | 10 per minute and replica, then `ResourceExhausted`; ranges 2 to 60 min (join grace), 5 to 240 min (maintenance grace) | `internal/server/settings.go` |
 | Setup link | 4096 bytes | `internal/setuplink/setuplink.go` |
 | Issuers | discovery retry at most every 30 s, JWKS reload at most every 30 s | `internal/auth/oidc.go`, `internal/auth/keyset.go` |
 
