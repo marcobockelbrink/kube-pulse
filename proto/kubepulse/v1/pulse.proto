@@ -166,6 +166,11 @@ message Pulse {
   repeated StuckRollout stuck_rollouts = 26;
   // Full number of stuck rollouts, also above the list limit.
   int32 rollouts_stuck = 27;
+
+  // Nodes that are not ready but within their grace period; they do not turn
+  // the traffic light red. nodes_total - nodes_ready includes both.
+  int32 nodes_joining = 28;
+  int32 nodes_maintenance = 29;
 }
 
 // A rollout that does not finish (see docs/superpowers/specs/2026-12-18-rollouts-design.md).
@@ -324,6 +329,29 @@ message NotReadyNode {
   string name = 1;
   google.protobuf.Timestamp since = 2;
   string reason = 3;
+  // Why the node is listed. Older agents leave it unset: treat as NOT_READY.
+  NodeState state = 4;
+}
+
+// NodeState says why a node that is not ready is listed.
+enum NodeState {
+  NODE_STATE_UNSPECIFIED = 0;
+  NODE_STATE_NOT_READY = 1;
+  // New node within its join grace period.
+  NODE_STATE_JOINING = 2;
+  // Cordoned or autoscaler-marked node within its maintenance grace period.
+  NODE_STATE_MAINTENANCE = 3;
+}
+
+// NodeEvent is a change of the node list (event log entry). Such a PulseEvent
+// has from == to (the traffic light at that time).
+message NodeEvent {
+  // "lost" (vanished unplanned), "removed" or "joined". Unknown values must
+  // be shown neutrally.
+  string kind = 1;
+  string name = 2;
+  // For "removed": "autoscaler" or "maintenance"; for "lost": "unplanned".
+  string reason = 3;
 }
 
 // CrashingPod is a pod with a crash-looping container: phase Running or
@@ -416,4 +444,6 @@ message PulseEvent {
   int32 pods_crashing = 7;
   repeated StuckPod stuck_pods = 8;
   int32 pods_stuck = 9;
+  // Set for an entry about the node list instead of a traffic-light change.
+  NodeEvent node_event = 10;
 }

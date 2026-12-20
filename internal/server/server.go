@@ -99,9 +99,6 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 		out.TruncatedBefore = timestamppb.New(h.TruncatedBefore)
 	}
 	for _, e := range events {
-		if e.Node != nil {
-			continue // no wire field yet, apps would show a green-to-green entry
-		}
 		out.Events = append(out.Events, &kubepulsev1.PulseEvent{
 			Id:            e.ID,
 			Time:          timestamppb.New(e.Time),
@@ -112,6 +109,7 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 			PodsCrashing:  int32(e.PodsCrashing),
 			StuckPods:     stuckPodsToProto(e.StuckPods),
 			PodsStuck:     int32(e.PodsStuck),
+			NodeEvent:     nodeEventToProto(e.Node),
 		})
 	}
 	return out, nil
@@ -237,23 +235,25 @@ func optTime(t time.Time) *timestamppb.Timestamp {
 
 func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 	out := &kubepulsev1.Pulse{
-		Timestamp:       timestamppb.New(p.Timestamp),
-		PodsTotal:       int32(p.PodsTotal),
-		PodsRunning:     int32(p.PodsRunning),
-		PodsPending:     int32(p.PodsPending),
-		PodsFailed:      int32(p.PodsFailed),
-		PodsSucceeded:   int32(p.PodsSucceeded),
-		PodsUnknown:     int32(p.PodsUnknown),
-		NodesTotal:      int32(p.NodesTotal),
-		NodesReady:      int32(p.NodesReady),
-		Status:          kubepulsev1.Status(p.Status),
-		PodsCrashing:    int32(p.PodsCrashing),
-		IntervalSeconds: int32(interval / time.Second),
-		AgentVersion:    version.Version,
-		ProtocolLevel:   version.ProtocolLevel,
-		MinAppLevel:     version.MinAppLevel,
-		PodsStuck:       int32(p.PodsStuck),
-		NodesNoticed:    int32(p.NodesNoticed),
+		Timestamp:        timestamppb.New(p.Timestamp),
+		PodsTotal:        int32(p.PodsTotal),
+		PodsRunning:      int32(p.PodsRunning),
+		PodsPending:      int32(p.PodsPending),
+		PodsFailed:       int32(p.PodsFailed),
+		PodsSucceeded:    int32(p.PodsSucceeded),
+		PodsUnknown:      int32(p.PodsUnknown),
+		NodesTotal:       int32(p.NodesTotal),
+		NodesReady:       int32(p.NodesReady),
+		NodesJoining:     int32(p.NodesJoining),
+		NodesMaintenance: int32(p.NodesMaintenance),
+		Status:           kubepulsev1.Status(p.Status),
+		PodsCrashing:     int32(p.PodsCrashing),
+		IntervalSeconds:  int32(interval / time.Second),
+		AgentVersion:     version.Version,
+		ProtocolLevel:    version.ProtocolLevel,
+		MinAppLevel:      version.MinAppLevel,
+		PodsStuck:        int32(p.PodsStuck),
+		NodesNoticed:     int32(p.NodesNoticed),
 	}
 	out.Resources = resourcesToProto(p.Resources)
 	for _, n := range p.NodeResources {
@@ -350,9 +350,22 @@ func cveURL(raw string) string {
 func notReadyNodesToProto(nodes []pulse.NotReadyNode) []*kubepulsev1.NotReadyNode {
 	var out []*kubepulsev1.NotReadyNode
 	for _, n := range nodes {
-		out = append(out, &kubepulsev1.NotReadyNode{Name: n.Name, Since: optTime(n.Since), Reason: n.Reason})
+		out = append(out, &kubepulsev1.NotReadyNode{Name: n.Name, Since: optTime(n.Since), Reason: n.Reason, State: kubepulsev1.NodeState(n.State)})
 	}
 	return out
+}
+
+// nodeEventToProto maps an event-log entry about the node list; nil stays
+// nil. Texts are sanitised again, like all cluster-supplied strings.
+func nodeEventToProto(c *pulse.NodeChange) *kubepulsev1.NodeEvent {
+	if c == nil {
+		return nil
+	}
+	return &kubepulsev1.NodeEvent{
+		Kind:   pulse.Truncate(c.Kind, 32),
+		Name:   pulse.Truncate(c.Name, 253),
+		Reason: pulse.Truncate(string(c.Reason), 32),
+	}
 }
 
 // crashingPodsToProto maps crashing pods. withRollout is false for the

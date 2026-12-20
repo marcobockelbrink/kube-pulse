@@ -14,14 +14,21 @@ import (
 // followed by one indented line per reason.
 func FormatPulse(p *kubepulsev1.Pulse) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  Pods: %d (running %d, pending %d, failed %d, succeeded %d, unknown %d)  Nodes: %d/%d ready  status=%s",
+	fmt.Fprintf(&b, "%s  Pods: %d (running %d, pending %d, failed %d, succeeded %d, unknown %d)  Nodes: %d/%d ready%s  status=%s",
 		p.GetTimestamp().AsTime().Local().Format(time.TimeOnly), p.GetPodsTotal(), p.GetPodsRunning(), p.GetPodsPending(),
-		p.GetPodsFailed(), p.GetPodsSucceeded(), p.GetPodsUnknown(), p.GetNodesReady(), p.GetNodesTotal(), statusName(p.GetStatus()))
+		p.GetPodsFailed(), p.GetPodsSucceeded(), p.GetPodsUnknown(), p.GetNodesReady(), p.GetNodesTotal(), nodeCounts(p), statusName(p.GetStatus()))
 	if r := p.GetResources(); r != nil {
 		b.WriteString("\n  " + formatResources(r))
 	}
 	for _, n := range p.GetNotReadyNodes() {
-		fmt.Fprintf(&b, "\n  node %s not ready", clean(n.GetName()))
+		switch n.GetState() {
+		case kubepulsev1.NodeState_NODE_STATE_JOINING:
+			fmt.Fprintf(&b, "\n  node %s joining", clean(n.GetName()))
+		case kubepulsev1.NodeState_NODE_STATE_MAINTENANCE:
+			fmt.Fprintf(&b, "\n  node %s in maintenance", clean(n.GetName()))
+		default:
+			fmt.Fprintf(&b, "\n  node %s not ready", clean(n.GetName()))
+		}
 		if clean(n.GetReason()) != "" {
 			fmt.Fprintf(&b, " (%s)", clean(n.GetReason()))
 		}
@@ -191,6 +198,18 @@ func clean(s string) string {
 	}, s)
 }
 
+// nodeCounts is the suffix after the ready count: ", 1 joining, 1 in maintenance".
+func nodeCounts(p *kubepulsev1.Pulse) string {
+	var s string
+	if n := p.GetNodesJoining(); n > 0 {
+		s += fmt.Sprintf(", %d joining", n)
+	}
+	if n := p.GetNodesMaintenance(); n > 0 {
+		s += fmt.Sprintf(", %d in maintenance", n)
+	}
+	return s
+}
+
 // FormatEvents renders the traffic-light history: a header with the start of
 // the recording, then one line per change (newest first, as delivered).
 func FormatEvents(resp *kubepulsev1.ListEventsResponse) string {
@@ -201,6 +220,10 @@ func FormatEvents(resp *kubepulsev1.ListEventsResponse) string {
 		return b.String()
 	}
 	for _, e := range resp.GetEvents() {
+		if ne := e.GetNodeEvent(); ne != nil {
+			fmt.Fprintf(&b, "\n%s  %s", e.GetTime().AsTime().Local().Format(time.TimeOnly), nodeEventText(ne))
+			continue
+		}
 		change := statusDE(e.GetFrom()) + " → " + statusDE(e.GetTo())
 		if e.GetFrom() == kubepulsev1.Status_STATUS_UNSPECIFIED {
 			change = "Start: " + statusDE(e.GetTo())
@@ -211,6 +234,27 @@ func FormatEvents(resp *kubepulsev1.ListEventsResponse) string {
 		}
 	}
 	return b.String()
+}
+
+// nodeEventText says what happened to a node; unknown kinds from newer
+// agents are shown neutrally.
+func nodeEventText(ne *kubepulsev1.NodeEvent) string {
+	name := clean(ne.GetName())
+	switch ne.GetKind() {
+	case "lost":
+		return name + " verschwunden (nicht vom Autoscaler entfernt)"
+	case "removed":
+		switch ne.GetReason() {
+		case "autoscaler":
+			return name + " entfernt (Autoscaler)"
+		case "maintenance":
+			return name + " entfernt (Wartung)"
+		}
+		return name + " entfernt"
+	case "joined":
+		return name + " beigetreten"
+	}
+	return name + ": " + clean(ne.GetKind())
 }
 
 func eventReasons(e *kubepulsev1.PulseEvent) string {

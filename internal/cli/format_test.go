@@ -227,3 +227,54 @@ func TestFormatPulseCerts(t *testing.T) {
 		t.Errorf("old agent must print nothing:\n%s", out)
 	}
 }
+
+// Verhalten: Beitretende und gewartete Nodes stehen hinter der Bereit-Zahl und
+// in ihrer eigenen Zeile, nur echte Ausfälle heißen "not ready".
+func TestFormatPulseNodeStates(t *testing.T) {
+	p := &kubepulsev1.Pulse{
+		NodesTotal: 5, NodesReady: 2, NodesJoining: 1, NodesMaintenance: 1,
+		NotReadyNodes: []*kubepulsev1.NotReadyNode{
+			{Name: "n3", State: kubepulsev1.NodeState_NODE_STATE_JOINING},
+			{Name: "n4", State: kubepulsev1.NodeState_NODE_STATE_MAINTENANCE},
+			{Name: "n5", State: kubepulsev1.NodeState_NODE_STATE_NOT_READY},
+		},
+	}
+	out := FormatPulse(p)
+	for _, want := range []string{
+		"Nodes: 2/5 ready, 1 joining, 1 in maintenance",
+		"\n  node n3 joining\n", "\n  node n4 in maintenance\n", "\n  node n5 not ready",
+	} {
+		if !strings.Contains(out+"\n", want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if got := FormatPulse(&kubepulsev1.Pulse{NodesTotal: 3, NodesReady: 3}); !strings.Contains(got, "Nodes: 3/3 ready ") {
+		t.Errorf("no suffix without joining/maintenance: %s", got)
+	}
+}
+
+// Verhalten: Node-Einträge im Verlauf sagen in Worten, was passiert ist.
+func TestFormatEventsNodeEntries(t *testing.T) {
+	at := timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local))
+	ev := func(kind, reason string) *kubepulsev1.PulseEvent {
+		return &kubepulsev1.PulseEvent{Time: at, From: kubepulsev1.Status_STATUS_GREEN, To: kubepulsev1.Status_STATUS_GREEN,
+			NodeEvent: &kubepulsev1.NodeEvent{Kind: kind, Name: "node-3\x1b[0m", Reason: reason}}
+	}
+	out := FormatEvents(&kubepulsev1.ListEventsResponse{RecordingSince: at, Events: []*kubepulsev1.PulseEvent{
+		ev("lost", "unplanned"), ev("removed", "autoscaler"), ev("removed", "maintenance"), ev("joined", ""), ev("neu", ""),
+	}})
+	for _, want := range []string{
+		"03:04:05  node-3[0m verschwunden (nicht vom Autoscaler entfernt)",
+		"03:04:05  node-3[0m entfernt (Autoscaler)",
+		"03:04:05  node-3[0m entfernt (Wartung)",
+		"03:04:05  node-3[0m beigetreten",
+		"03:04:05  node-3[0m: neu",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "grün → grün") || strings.ContainsAny(out, "\x1b") {
+		t.Errorf("node entries must not show a colour change or control chars:\n%q", out)
+	}
+}

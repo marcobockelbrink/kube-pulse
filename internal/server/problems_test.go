@@ -299,19 +299,46 @@ func TestToProtoKubeletStates(t *testing.T) {
 	}
 }
 
-// Verhalten: Node-Einträge des Verlaufs stehen noch nicht im Protokoll; Apps
-// sehen keinen Grün-nach-Grün-Eintrag, nur die Ampelwechsel.
-func TestListEventsLeavesNodeEntriesOut(t *testing.T) {
+// Verhalten: Node-Einträge im Verlauf kommen mit Art, Name und Grund an; der
+// Start-Eintrag bleibt ohne node_event. Steuerzeichen werden gesäubert.
+func TestListEventsMapsNodeEntries(t *testing.T) {
 	store := &pulse.Store{}
 	now := time.Now()
 	store.Set(pulse.Pulse{Timestamp: now, Status: pulse.StatusGreen})
 	store.Set(pulse.Pulse{Timestamp: now.Add(time.Minute), Status: pulse.StatusGreen,
-		NodeChanges: []pulse.NodeChange{{Kind: "lost", Name: "n1", Reason: pulse.NodeLeftUnplanned, At: now.Add(time.Minute)}}})
+		NodeChanges: []pulse.NodeChange{{Kind: "lost", Name: "n1\x1b[31m", Reason: pulse.NodeLeftUnplanned, At: now.Add(time.Minute)}}})
 	resp, err := (&Server{store: store}).ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(resp.GetEvents()) != 1 {
-		t.Fatalf("got %d events, want only the start entry: %v", len(resp.GetEvents()), resp.GetEvents())
+	if len(resp.GetEvents()) != 2 {
+		t.Fatalf("got %d events, want node entry + start entry: %v", len(resp.GetEvents()), resp.GetEvents())
+	}
+	ne := resp.GetEvents()[0].GetNodeEvent()
+	if ne == nil || ne.GetKind() != "lost" || ne.GetName() != "n1[31m" || ne.GetReason() != "unplanned" {
+		t.Errorf("node event = %v", ne)
+	}
+	if resp.GetEvents()[1].GetNodeEvent() != nil {
+		t.Errorf("start entry must not carry a node event")
+	}
+}
+
+// Verhalten: Beitretende und gewartete Nodes tragen ihren Zustand und werden
+// im Puls gezählt; nicht bereite ohne Zustand bleiben NOT_READY.
+func TestToProtoNodeStatesAndCounts(t *testing.T) {
+	p := toProto(pulse.Pulse{
+		NodesJoining: 1, NodesMaintenance: 2,
+		NotReadyNodes: []pulse.NotReadyNode{
+			{Name: "a", State: pulse.NodeJoining}, {Name: "b", State: pulse.NodeMaintenance}, {Name: "c", State: pulse.NodeNotReady},
+		},
+	}, time.Minute)
+	if p.GetNodesJoining() != 1 || p.GetNodesMaintenance() != 2 {
+		t.Errorf("counts = %d/%d", p.GetNodesJoining(), p.GetNodesMaintenance())
+	}
+	want := []kubepulsev1.NodeState{kubepulsev1.NodeState_NODE_STATE_JOINING, kubepulsev1.NodeState_NODE_STATE_MAINTENANCE, kubepulsev1.NodeState_NODE_STATE_NOT_READY}
+	for i, n := range p.GetNotReadyNodes() {
+		if n.GetState() != want[i] {
+			t.Errorf("node %s state = %v, want %v", n.GetName(), n.GetState(), want[i])
+		}
 	}
 }

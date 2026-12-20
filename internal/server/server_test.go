@@ -214,7 +214,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"protocol_level": 16, "min_app_level": 17,
 		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
 		"resources": 22, "node_resources": 23, "cve": 24, "certs": 25,
-		"stuck_rollouts": 26, "rollouts_stuck": 27,
+		"stuck_rollouts": 26, "rollouts_stuck": 27, "nodes_joining": 28, "nodes_maintenance": 29,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {
@@ -233,6 +233,12 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 			if f := fs.ByName(protoreflect.Name(name)); f == nil || int(f.Number()) != num {
 				t.Errorf("%s.%s: want number %d, got %v", msg.ProtoReflect().Descriptor().Name(), name, num, f)
 			}
+		}
+	}
+	for name, num := range map[string]int{"NOT_READY": 1, "JOINING": 2, "MAINTENANCE": 3} {
+		v := kubepulsev1.NodeState(0).Descriptor().Values().ByName(protoreflect.Name("NODE_STATE_" + name))
+		if v == nil || int(v.Number()) != num {
+			t.Errorf("enum NodeState %s: want %d, got %v", name, num, v)
 		}
 	}
 	for name, num := range map[string]int{"OFF": 1, "NO_ACCESS": 2, "PARTIAL": 3, "OK": 4} {
@@ -349,8 +355,9 @@ func TestEventProtoFieldNumbersStable(t *testing.T) {
 		&kubepulsev1.ListEventsRequest{}:  {"since": 1},
 		&kubepulsev1.ListEventsResponse{}: {"events": 1, "recording_since": 2, "covered_since": 3, "truncated_before": 4},
 		&kubepulsev1.PulseEvent{}: {"id": 1, "time": 2, "from": 3, "to": 4, "not_ready_nodes": 5,
-			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9},
-		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3},
+			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9, "node_event": 10},
+		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3, "state": 4},
+		&kubepulsev1.NodeEvent{}:    {"kind": 1, "name": 2, "reason": 3},
 		&kubepulsev1.CrashingPod{}: {"namespace": 1, "name": 2, "restarts": 3, "since": 4,
 			"reason": 5, "exit_code": 6, "container": 7, "image": 8, "rollout": 9},
 		&kubepulsev1.StuckRollout{}: {"namespace": 1, "name": 2, "kind": 3, "reason": 4, "ready": 5,
