@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package kubepulse.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1";
@@ -37,6 +38,40 @@ service PulseService {
   // than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
   // current certificate's key. UNIMPLEMENTED from agents without renewal.
   rpc RenewDevice(RenewDeviceRequest) returns (RenewDeviceResponse);
+
+  // GetClusterSettings returns the join and maintenance periods of this
+  // cluster (defaults while version is 0). editable tells whether the
+  // calling device may change them. UNIMPLEMENTED from older agents.
+  rpc GetClusterSettings(GetClusterSettingsRequest) returns (ClusterSettings);
+
+  // SetClusterSettings changes the periods; they apply at once. Only OIDC
+  // devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+  // outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+  // current version (reload and retry). persisted tells whether the values
+  // are stored at the relay (false: this replica only, until restart).
+  // UNIMPLEMENTED from older agents.
+  rpc SetClusterSettings(SetClusterSettingsRequest) returns (ClusterSettings);
+}
+
+message ClusterSettings {
+  // Time a new node may be not ready before the traffic light turns red.
+  google.protobuf.Duration join_grace = 1;
+  // Time a cordoned node may be not ready before the traffic light turns red.
+  google.protobuf.Duration maintenance_grace = 2;
+  // 0 = defaults, never saved.
+  int64 version = 3;
+  // The calling device may change the settings.
+  bool editable = 4;
+  // Stored at the relay (false: this replica only, until restart).
+  bool persisted = 5;
+}
+
+message GetClusterSettingsRequest {}
+
+message SetClusterSettingsRequest {
+  google.protobuf.Duration join_grace = 1;
+  google.protobuf.Duration maintenance_grace = 2;
+  int64 base_version = 3;
 }
 
 message RenewDeviceRequest {

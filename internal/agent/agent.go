@@ -65,10 +65,11 @@ type Agent struct {
 
 	revocationsWait time.Duration // bound of the startup wait for the first revocation list; 0 = default
 
-	reporter    *push.Reporter // nil while push is off
-	cve         *cveTracker    // CVE list from the relay; nil while push is off
-	cveEvery    time.Duration  // test override for the CVE list interval (0 = cveFetchEvery)
-	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
+	reporter    *push.Reporter           // nil while push is off
+	settings    atomic.Pointer[Settings] // per-cluster grace periods; set by Run before the first round
+	cve         *cveTracker              // CVE list from the relay; nil while push is off
+	cveEvery    time.Duration            // test override for the CVE list interval (0 = cveFetchEvery)
+	relayClient *http.Client             // test override for the relay HTTP client (nil = system roots)
 
 	clock func() time.Time // test override for the clock of invite authentication and RenewDevice (nil = time.Now)
 
@@ -166,6 +167,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if a.settings.Load() == nil { // push off: the settings live in this replica's memory
+		a.settings.Store(NewSettings(SettingsConfig{Log: a.logger}))
+	}
 
 	// Bind the gRPC port first so a taken port fails the agent right away
 	// instead of leaving it running without its API.
@@ -256,6 +260,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	go a.warnRevocationsUnreadable(ctx, rev)
 	a.awaitRevocations(ctx, rev)
 	srv := server.New(a.store, a.cfg.PulseInterval, pushInfo)
+	srv.EnableSettings(a.settings.Load())
 	if invites != nil {
 		// Deleting a device's entry ends its open streams on this replica at
 		// once, and so does a promoted renewal for the streams of the old
@@ -289,6 +294,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	}()
 
 	a.startCerts(ctx)
+
+	if a.cfg.RelayURL != "" && a.cfg.PushKeyFile != "" {
+		go a.settings.Load().Run(ctx) // start and after every report
+	}
 
 	if a.cve != nil {
 		every := cveFetchEvery
@@ -483,13 +492,19 @@ func (a *Agent) setupPush() (*server.PushInfo, *push.Reporter, error) {
 	if err != nil {
 		a.logger.Warn("push: cannot determine hostname, replica id is derived from an empty name")
 	}
+	settings := NewSettings(SettingsConfig{
+		Remote:    push.NewSettingsClient(push.SettingsConfig{RelayURL: a.cfg.RelayURL, ClusterID: id, Report: keys.Report, Client: a.relayClient}),
+		DetailKey: keys.Detail, ClusterID: id, Log: a.logger,
+	})
+	a.settings.Store(settings)
 	rep := push.NewReporter(push.ReporterConfig{
-		RelayURL:  a.cfg.RelayURL,
-		ClusterID: id,
-		Keys:      keys,
-		Replica:   push.Replica(host),
-		Client:    a.relayClient,
-		Log:       a.logger,
+		RelayURL:   a.cfg.RelayURL,
+		ClusterID:  id,
+		Keys:       keys,
+		Replica:    push.Replica(host),
+		Client:     a.relayClient,
+		Log:        a.logger,
+		OnReported: settings.Trigger, // settings of the other replicas follow every report
 	})
 	listURL, err := url.JoinPath(a.cfg.RelayURL, cveListPath)
 	if err != nil {
@@ -592,9 +607,14 @@ func (a *Agent) watchNodes(ctx context.Context) {
 }
 
 // nodeGrace returns the periods in which new and cordoned nodes do not turn
-// the traffic light red. Fixed for now; a func so that the cluster settings
-// can replace it.
-func (a *Agent) nodeGrace() pulse.NodeGrace { return pulse.DefaultNodeGrace }
+// the traffic light red: the cluster settings, the defaults until they exist.
+func (a *Agent) nodeGrace() pulse.NodeGrace {
+	st := a.settings.Load()
+	if st == nil {
+		return pulse.DefaultNodeGrace
+	}
+	return st.Grace()
+}
 
 // collect performs one collection round and stores the result.
 func (a *Agent) collect(ctx context.Context) {

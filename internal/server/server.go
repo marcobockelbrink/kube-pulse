@@ -34,7 +34,8 @@ type Server struct {
 	store    *pulse.Store
 	interval time.Duration
 	push     *PushInfo
-	renew    *Renewal // nil: RenewDevice answers Unimplemented (invitations off)
+	renew    *Renewal        // nil: RenewDevice answers Unimplemented (invitations off)
+	settings ClusterSettings // nil: cluster settings answer Unimplemented
 }
 
 // PushInfo is the push setup of the agent. The report key stays in Keys for

@@ -65,6 +65,9 @@ type ReporterConfig struct {
 	// Notices are the sources of the notices in the report. nil = the CVE
 	// source; an empty non-nil slice = none.
 	Notices []NoticeSource
+	// OnReported is called after every report the relay acknowledged (not
+	// after a failed one), e.g. to sync the cluster settings. It must not block.
+	OnReported func()
 }
 
 // Reporter sends status reports to the relay.
@@ -224,6 +227,9 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 		r.noteSuccess()
 		acked = true
+		if r.cfg.OnReported != nil {
+			r.cfg.OnReported()
+		}
 		sent, sentFP, dirty, backoff = status, fp, false, r.cfg.MinBackoff
 		if !hb.Stop() {
 			select {

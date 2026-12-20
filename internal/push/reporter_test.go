@@ -716,3 +716,34 @@ func TestDetailsCountOnlyNotReadyNodes(t *testing.T) {
 		t.Fatalf("joining only: %+v", d)
 	}
 }
+
+// Verhalten: Nach jeder vom Relay angenommenen Meldung wird OnReported
+// gerufen, nach einer abgelehnten nicht.
+func TestReporterCallsOnReportedAfterAck(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, _ got) {
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	var calls atomic.Int32
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.OnReported = func() { calls.Add(1) }
+		c.MinBackoff, c.MaxBackoff = 300*time.Millisecond, 300*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t) // rejected; the retry follows after 300 ms
+	time.Sleep(50 * time.Millisecond)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("OnReported after a failed report: %d calls", n)
+	}
+	r.next(t) // retry accepted
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("OnReported calls = %d, want 1", n)
+	}
+}

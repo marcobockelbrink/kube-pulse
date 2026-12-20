@@ -218,6 +218,91 @@ public nonisolated enum Kubepulse_V1_Status: SwiftProtobuf.Enum, Swift.CaseItera
 
 }
 
+public nonisolated struct Kubepulse_V1_ClusterSettings: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Time a new node may be not ready before the traffic light turns red.
+  public var joinGrace: SwiftProtobuf.Google_Protobuf_Duration {
+    get {_joinGrace ?? SwiftProtobuf.Google_Protobuf_Duration()}
+    set {_joinGrace = newValue}
+  }
+  /// Returns true if `joinGrace` has been explicitly set.
+  public var hasJoinGrace: Bool {self._joinGrace != nil}
+  /// Clears the value of `joinGrace`. Subsequent reads from it will return its default value.
+  public mutating func clearJoinGrace() {self._joinGrace = nil}
+
+  /// Time a cordoned node may be not ready before the traffic light turns red.
+  public var maintenanceGrace: SwiftProtobuf.Google_Protobuf_Duration {
+    get {_maintenanceGrace ?? SwiftProtobuf.Google_Protobuf_Duration()}
+    set {_maintenanceGrace = newValue}
+  }
+  /// Returns true if `maintenanceGrace` has been explicitly set.
+  public var hasMaintenanceGrace: Bool {self._maintenanceGrace != nil}
+  /// Clears the value of `maintenanceGrace`. Subsequent reads from it will return its default value.
+  public mutating func clearMaintenanceGrace() {self._maintenanceGrace = nil}
+
+  /// 0 = defaults, never saved.
+  public var version: Int64 = 0
+
+  /// The calling device may change the settings.
+  public var editable: Bool = false
+
+  /// Stored at the relay (false: this replica only, until restart).
+  public var persisted: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _joinGrace: SwiftProtobuf.Google_Protobuf_Duration? = nil
+  fileprivate var _maintenanceGrace: SwiftProtobuf.Google_Protobuf_Duration? = nil
+}
+
+public nonisolated struct Kubepulse_V1_GetClusterSettingsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Kubepulse_V1_SetClusterSettingsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var joinGrace: SwiftProtobuf.Google_Protobuf_Duration {
+    get {_joinGrace ?? SwiftProtobuf.Google_Protobuf_Duration()}
+    set {_joinGrace = newValue}
+  }
+  /// Returns true if `joinGrace` has been explicitly set.
+  public var hasJoinGrace: Bool {self._joinGrace != nil}
+  /// Clears the value of `joinGrace`. Subsequent reads from it will return its default value.
+  public mutating func clearJoinGrace() {self._joinGrace = nil}
+
+  public var maintenanceGrace: SwiftProtobuf.Google_Protobuf_Duration {
+    get {_maintenanceGrace ?? SwiftProtobuf.Google_Protobuf_Duration()}
+    set {_maintenanceGrace = newValue}
+  }
+  /// Returns true if `maintenanceGrace` has been explicitly set.
+  public var hasMaintenanceGrace: Bool {self._maintenanceGrace != nil}
+  /// Clears the value of `maintenanceGrace`. Subsequent reads from it will return its default value.
+  public mutating func clearMaintenanceGrace() {self._maintenanceGrace = nil}
+
+  public var baseVersion: Int64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _joinGrace: SwiftProtobuf.Google_Protobuf_Duration? = nil
+  fileprivate var _maintenanceGrace: SwiftProtobuf.Google_Protobuf_Duration? = nil
+}
+
 public nonisolated struct Kubepulse_V1_RenewDeviceRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1073,6 +1158,123 @@ nonisolated extension Kubepulse_V1_CveSeverity: SwiftProtobuf._ProtoNameProvidin
 
 nonisolated extension Kubepulse_V1_Status: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0STATUS_UNSPECIFIED\0\u{1}STATUS_GREEN\0\u{1}STATUS_YELLOW\0\u{1}STATUS_RED\0")
+}
+
+nonisolated extension Kubepulse_V1_ClusterSettings: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ClusterSettings"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}join_grace\0\u{3}maintenance_grace\0\u{1}version\0\u{1}editable\0\u{1}persisted\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._joinGrace) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._maintenanceGrace) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.version) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.editable) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.persisted) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._joinGrace {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._maintenanceGrace {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    if self.version != 0 {
+      try visitor.visitSingularInt64Field(value: self.version, fieldNumber: 3)
+    }
+    if self.editable != false {
+      try visitor.visitSingularBoolField(value: self.editable, fieldNumber: 4)
+    }
+    if self.persisted != false {
+      try visitor.visitSingularBoolField(value: self.persisted, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_ClusterSettings, rhs: Kubepulse_V1_ClusterSettings) -> Bool {
+    if lhs._joinGrace != rhs._joinGrace {return false}
+    if lhs._maintenanceGrace != rhs._maintenanceGrace {return false}
+    if lhs.version != rhs.version {return false}
+    if lhs.editable != rhs.editable {return false}
+    if lhs.persisted != rhs.persisted {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_GetClusterSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GetClusterSettingsRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_GetClusterSettingsRequest, rhs: Kubepulse_V1_GetClusterSettingsRequest) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_SetClusterSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetClusterSettingsRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}join_grace\0\u{3}maintenance_grace\0\u{3}base_version\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._joinGrace) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._maintenanceGrace) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.baseVersion) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._joinGrace {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._maintenanceGrace {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    if self.baseVersion != 0 {
+      try visitor.visitSingularInt64Field(value: self.baseVersion, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_SetClusterSettingsRequest, rhs: Kubepulse_V1_SetClusterSettingsRequest) -> Bool {
+    if lhs._joinGrace != rhs._joinGrace {return false}
+    if lhs._maintenanceGrace != rhs._maintenanceGrace {return false}
+    if lhs.baseVersion != rhs.baseVersion {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
 }
 
 nonisolated extension Kubepulse_V1_RenewDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
