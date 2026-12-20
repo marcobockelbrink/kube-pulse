@@ -2,10 +2,15 @@ package certs
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -415,6 +420,49 @@ func TestTLSDialNoHTTPRequest(t *testing.T) {
 		t.Fatalf("server saw %d requests", n)
 	}
 	if len(certs) == 0 || !certs[0].Equal(srv.Certificate()) {
+		t.Fatal("did not return the server certificate")
+	}
+}
+
+// Abgelaufene Zertifikate sind der Grund für das Lesen: Sie müssen trotz
+// fehlgeschlagener Prüfung zurückkommen (ohne InsecureSkipVerify).
+func TestTLSDialReturnsExpiredCertificate(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(7),
+		NotBefore:    time.Now().Add(-48 * time.Hour),
+		NotAfter:     time.Now().Add(-24 * time.Hour),
+		DNSNames:     []string{"expired.invalid"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.StartTLS()
+	defer srv.Close()
+	got, err := TLSDial(2*time.Second)(context.Background(), srv.Listener.Addr().String(), "expired.invalid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].NotAfter.Before(time.Now()) {
+		t.Fatalf("expired certificate not returned: %v", got)
+	}
+}
+
+// Kubelets werden über die IP ohne Servernamen gelesen (wie in KindKubelet).
+func TestTLSDialByIPWithoutServerName(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	got, err := TLSDial(2*time.Second)(context.Background(), srv.Listener.Addr().String(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 || !got[0].Equal(srv.Certificate()) {
 		t.Fatal("did not return the server certificate")
 	}
 }

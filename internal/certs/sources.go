@@ -342,8 +342,15 @@ func (r *Reader) readKubelets(ctx context.Context, res *result, nodes []corev1.N
 	return unreachable
 }
 
-// TLSDial baut die TLS-Verbindung auf, kopiert die Zertifikate der Gegenseite
-// und schließt wieder. Es wird nichts gesendet (kein HTTP, kein Client-Zertifikat).
+// TLSDial liest die Zertifikate der Gegenseite und schließt wieder. Es wird
+// nichts gesendet (kein HTTP, kein Client-Zertifikat).
+//
+// Die Prüfung der Kette bleibt eingeschaltet, aber gegen eine leere Liste
+// vertrauenswürdiger CAs: Sie schlägt also immer fehl, und Go liefert die
+// ungeprüften Zertifikate im Fehler mit ([tls.CertificateVerificationError]).
+// So bleiben abgelaufene und intern signierte Zertifikate lesbar, ohne die
+// Prüfung abzuschalten. Der Handshake bricht dabei ab, bevor der Agent etwas
+// anderes als die TLS-Begrüßung gesendet hat.
 func TLSDial(timeout time.Duration) func(ctx context.Context, addr, serverName string) ([]*x509.Certificate, error) {
 	return func(ctx context.Context, addr, serverName string) ([]*x509.Certificate, error) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -353,23 +360,19 @@ func TLSDial(timeout time.Duration) func(ctx context.Context, addr, serverName s
 			Config: &tls.Config{
 				ServerName: serverName,
 				MinVersion: tls.VersionTLS12,
-				// Der Agent liest hier nur das Zertifikat der Gegenseite, um das
-				// Ablaufdatum zu prüfen, und sendet danach nichts. Eine
-				// Überprüfung der Kette ist unnötig, und gerade abgelaufene oder
-				// intern signierte Zertifikate sollen sichtbar bleiben.
-				InsecureSkipVerify: true, // nosemgrep: nur Lesen des Zertifikats, es wird nichts gesendet
+				RootCAs:    x509.NewCertPool(), // leer: keine Kette gilt als vertrauenswürdig
 			},
 		}
 		conn, err := d.DialContext(ctx, "tcp", addr)
-		if err != nil {
+		if err == nil {
+			// Mit leerer CA-Liste kann die Prüfung nicht gelingen; sicherheitshalber trotzdem schließen.
+			conn.Close()
+			return nil, fmt.Errorf("unerwartet geprüfte TLS-Verbindung")
+		}
+		var verr *tls.CertificateVerificationError
+		if !errors.As(err, &verr) || len(verr.UnverifiedCertificates) == 0 {
 			return nil, err
 		}
-		defer conn.Close()
-		tc, ok := conn.(*tls.Conn)
-		if !ok {
-			return nil, fmt.Errorf("keine TLS-Verbindung")
-		}
-		peers := tc.ConnectionState().PeerCertificates
-		return append([]*x509.Certificate(nil), peers...), nil
+		return append([]*x509.Certificate(nil), verr.UnverifiedCertificates...), nil
 	}
 }
