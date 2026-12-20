@@ -32,8 +32,7 @@ dass ein Autoscaler ihn entfernt oder er vorher gesperrt wurde (abgestürzte VM,
 kommt mit Push eine Mitteilung „Node … ist verschwunden“ und ein Eintrag im Verlauf; geplantes
 Verkleinern und Wartung bleiben still (nur Verlaufseintrag). Anlaufzeit und Wartungsfrist stellen
 Geräte mit Login (OIDC) ein, nicht Einladungs-Geräte. Die Ampel
-ändert die Mitteilung nie. Grenzen: Die Android-App hat keinen Verlauf, die Ereignisse sieht man
-auf iOS und in der CLI; ein Agent-Neustart vergisst, was währenddessen verschwand. Details:
+ändert die Mitteilung nie. Grenzen: Ein Agent-Neustart vergisst, was währenddessen verschwand. Details:
 [docs/architecture.md](docs/architecture.md#nodes-kommen-und-gehen).
 
 Der Agent liest außerdem das Ablaufdatum der **Kern-Zertifikate** des Clusters: Cluster-CA,
@@ -227,8 +226,7 @@ removing it or it having been cordoned first (crashed VM, deleted by hand), push
 notification "node ... has vanished" and the history gets an entry; planned scale-down and
 maintenance stay silent (history entry only). Devices with login (OIDC), not invitation devices, set
 the join grace and the maintenance grace. The notice never changes
-the light. Limits: the Android app has no history, so events show on iOS and in the CLI; an
-agent restart forgets what vanished meanwhile. Details:
+the light. Limits: an agent restart forgets what vanished meanwhile. Details:
 [docs/architecture.md](docs/architecture.md#nodes-come-and-go).
 
 The agent also reads the expiry of the cluster's **core certificates**: cluster CA, API server
