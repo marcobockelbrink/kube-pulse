@@ -114,7 +114,10 @@ Marco: einstellbar in der App, „A passt, nur das einrichtende Gerät darf änd
 - **Ablage:** Der Agent darf nicht in den Cluster schreiben. Er legt die Werte deshalb
   verschlüsselt beim Relay ab: `PUT /v1/clusters/{c}/settings`, signiert mit dem Report-Schlüssel
   des Agenten (wie der Statusbericht), Inhalt AES-GCM mit `detail_key`, Zusatzdaten
-  `clusterID + "/settings"`, mit fortlaufender Version. Der Relay speichert nur den Blob und
+  `clusterID + "/settings"`, mit fortlaufender Version (höchstens 2^53). Die Version steht
+  auch im versiegelten Inhalt (`{"v","j","m"}`); passt sie nicht zur Version beim Relay, wird der
+  Blob verworfen. So kann der Relay keinen älteren Stand unter neuer Nummer wieder einspielen.
+  Der Relay speichert nur den Blob und
   nimmt nur höhere Versionen an. Geräte können dort nicht schreiben, also auch keine
   Einladungs-Geräte am Agenten vorbei.
 - **Abgleich:** Jede Replika holt den Blob beim Start und danach mit jedem Statusbericht per
