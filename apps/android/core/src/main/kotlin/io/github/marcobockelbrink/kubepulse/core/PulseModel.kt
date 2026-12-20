@@ -189,7 +189,13 @@ data class PulseSnapshot(
     val stuckCount: Int get() = maxOf(podsStuck, stuckPods.size)
 
     /** Nodes, die wirklich nicht bereit sind (rot): ohne die beitretenden und die in Wartung; nie negativ. */
-    val nodesNotReady: Int get() = maxOf(0, nodesTotal - nodesReady - nodesJoining - nodesMaintenance)
+    val nodesNotReady: Int get() = maxOf(0, nodesTotal - nodesReady - joiningShown - maintenanceShown)
+
+    /** Beitretende Nodes für jede Anzeige: nie mehr, als nicht bereit sind (wie iOS `NodeCounts`). */
+    val joiningShown: Int get() = nodesJoining.coerceIn(0, maxOf(0, nodesTotal - nodesReady))
+
+    /** Nodes in Wartung für jede Anzeige: nie mehr, als nach den beitretenden noch nicht bereit sind. */
+    val maintenanceShown: Int get() = nodesMaintenance.coerceIn(0, maxOf(0, nodesTotal - nodesReady - joiningShown))
 
     /** Hängende Rollouts für jede Anzeige: nie weniger, als gelistet sind. Rollouts zählen nicht zu [problemCount]. */
     val rolloutCount: Int get() = maxOf(rolloutsStuck, stuckRollouts.size)

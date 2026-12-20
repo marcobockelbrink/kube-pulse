@@ -140,8 +140,8 @@ class ClusterSummary(
 /** „4/5 Nodes · 1 tritt bei · 1 in Wartung“: die Nodes mit den beitretenden und den gesperrten, die die Ampel nicht färben. */
 fun nodesLine(res: Resources, p: PulseSnapshot): String = listOfNotNull(
     res.getString(R.string.reason_nodes_ready, p.nodesReady, p.nodesTotal),
-    p.nodesJoining.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_nodes_joining, it, it) },
-    p.nodesMaintenance.takeIf { it > 0 }?.let { res.getString(R.string.reason_nodes_maintenance, it) },
+    p.joiningShown.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_nodes_joining, it, it) },
+    p.maintenanceShown.takeIf { it > 0 }?.let { res.getString(R.string.reason_nodes_maintenance, it) },
 ).joinToString(" · ")
 
 /** „nicht bereit · 3 min“, „tritt bei · 3 min“ oder „in Wartung · 3 min“; ohne Zeit nur der Zustand. */
@@ -474,6 +474,8 @@ fun problemText(res: Resources, p: Problem): String = res.getString(
         Problem.INVITE_UNREACHABLE -> R.string.problem_invite_unreachable
         Problem.INVITE_AGENT_TOO_OLD -> R.string.problem_invite_agent_too_old
         Problem.INVITE_RATE_LIMITED -> R.string.problem_invite_rate_limited
+        Problem.SETTINGS_TOO_MANY -> R.string.problem_settings_too_many
+        Problem.SETTINGS_RANGE -> R.string.problem_settings_range
         Problem.UNKNOWN -> R.string.problem_unknown
     },
 )

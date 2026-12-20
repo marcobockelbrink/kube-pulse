@@ -577,6 +577,9 @@ class FakeSettings : io.github.marcobockelbrink.kubepulse.model.ClusterSettingsS
     var failure: Throwable? = null
     var setFailure: Throwable? = null
 
+    /** Scheitert nur jeder Abruf (nicht das Speichern) mit diesem Fehler. */
+    var getFailure: Throwable? = null
+
     /** Ob nach dem Speichern `persisted` gilt (Push an). */
     var persistedAfterSet = true
     var gets = 0
@@ -591,6 +594,7 @@ class FakeSettings : io.github.marcobockelbrink.kubepulse.model.ClusterSettingsS
         gets++
         tokens += accessToken
         failure?.let { throw it }
+        getFailure?.let { throw it }
         return current
     }
 

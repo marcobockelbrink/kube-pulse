@@ -997,7 +997,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     fun loadSettings(id: UUID): Job? {
         demo.value?.let {
             if (mutableSettings.value[id] == null) {
-                setSettingsState(id, SettingsState.Ready(ClusterSettings(NodeGrace.DEFAULT, version = 0, editable = true, persisted = false)))
+                setSettingsState(id, SettingsState.Ready(ClusterSettings(NodeGrace.DEFAULT, version = 0, editable = true, persisted = true)))
             }
             return scope.launch { }
         }
@@ -1021,8 +1021,10 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         } catch (_: SettingsException.Unsupported) {
             setSettingsState(id, SettingsState.Unsupported)
         } catch (e: Exception) {
-            // Ein schon gelesener Stand bleibt sichtbar; sonst steht der Fehler da.
-            if (mutableSettings.value[id] !is SettingsState.Ready) setSettingsState(id, SettingsState.Failed(Problem.of(e)))
+            // Ein schon gelesener Stand bleibt sichtbar (ein laufendes Speichern endet), der Fehler steht dabei; sonst steht er allein da.
+            val problem = Problem.of(e)
+            val shown = mutableSettings.value[id] as? SettingsState.Ready
+            setSettingsState(id, shown?.copy(saving = false, changedMeanwhile = changed || shown.changedMeanwhile, loadError = problem) ?: SettingsState.Failed(problem))
         }
     }
 
@@ -1036,7 +1038,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val current = (mutableSettings.value[id] as? SettingsState.Ready) ?: return null
         if (!current.settings.editable || !grace.isValid || current.saving) return null
         demo.value?.let {
-            setSettingsState(id, current.copy(settings = current.settings.copy(grace = grace)))
+            setSettingsState(id, current.copy(settings = current.settings.copy(grace = grace, version = current.settings.version + 1)))
             return scope.launch { }
         }
         val source = env.settings ?: return null
@@ -1055,7 +1057,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 fetchSettings(id, r.config, source, changed = false)
             } catch (e: Exception) {
                 mutableProblem.value = Problem.of(e)
-                setSettingsState(id, current.copy(saving = false))
+                // Vom jetzigen Stand aus, nicht vom Stand vor dem Speichern (ein Nachladen kann dazwischen gelaufen sein).
+                (mutableSettings.value[id] as? SettingsState.Ready)?.let { setSettingsState(id, it.copy(saving = false)) }
             }
         }
     }

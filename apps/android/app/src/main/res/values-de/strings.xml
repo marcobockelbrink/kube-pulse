@@ -250,6 +250,8 @@
     <string name="problem_rate_limited">Gerade zu viele Registrierungen. Versuche es in ein paar Minuten noch einmal.</string>
     <string name="problem_app_too_old">Dieser Cluster braucht eine neuere Version von Kube Pulse. Aktualisiere die App im Play Store.</string>
     <string name="problem_no_secure_hardware">Dieses Gerät hat keinen gesicherten Hardware-Speicher (StrongBox oder TEE) für den Geräteschlüssel.</string>
+    <string name="problem_settings_too_many">Zu viele Änderungen, bitte gleich noch einmal versuchen.</string>
+    <string name="problem_settings_range">Wert außerhalb des erlaubten Bereichs.</string>
     <string name="problem_agent">Der Agent ist nicht erreichbar oder ließ sich nicht prüfen.</string>
     <string name="problem_unknown">Ein unerwarteter Fehler ist aufgetreten.</string>
 

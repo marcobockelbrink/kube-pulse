@@ -26,6 +26,9 @@ sealed class SettingsException(message: String) : Exception(message) {
 
     /** `INVALID_ARGUMENT`: Werte außerhalb der Bereiche (die App hält sie ein). */
     class Invalid : SettingsException("settings: invalid")
+
+    /** `RESOURCE_EXHAUSTED`: zu viele Änderungen in kurzer Zeit. */
+    class Exhausted : SettingsException("settings: exhausted")
 }
 
 /**
@@ -70,6 +73,7 @@ class ClusterSettingsFetcher(
                     Status.Code.ABORTED -> throw SettingsException.Aborted()
                     Status.Code.PERMISSION_DENIED -> throw SettingsException.Denied()
                     Status.Code.INVALID_ARGUMENT -> throw SettingsException.Invalid()
+                    Status.Code.RESOURCE_EXHAUSTED -> throw SettingsException.Exhausted()
                     else -> Unit
                 }
             }

@@ -760,6 +760,15 @@ class TextsTest {
         assertEquals("2 nodes not ready", summary(red.copy(nodesJoining = 0)).reason(res))
     }
 
+    /** Die Zählungen des Agenten werden auf die nicht bereiten Nodes begrenzt (wie iOS `NodeCounts`). */
+    @Test
+    fun reasonClampsJoiningAndMaintenanceToTheNotReadyNodes() {
+        assertEquals("5/5 nodes", summary(nodeBase.copy(nodesReady = 5, nodesJoining = 1)).reason(res))
+        assertEquals("5/5 nodes", summary(nodeBase.copy(nodesReady = 5, nodesMaintenance = 2)).reason(res))
+        assertEquals("4/5 nodes · 1 joining", summary(nodeBase.copy(nodesJoining = 3, nodesMaintenance = 3)).reason(res))
+        assertEquals("3/5 nodes · 1 joining · 1 in maintenance", summary(nodeBase.copy(nodesReady = 3, nodesJoining = 1, nodesMaintenance = 9)).reason(res))
+    }
+
     @Test
     @Config(qualifiers = "de")
     fun reasonNamesJoiningAndMaintenanceNodesInGerman() {

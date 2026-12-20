@@ -586,7 +586,7 @@ class ScreensTest {
 
         compose.onNodeWithText("docker-lab").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("CPU: 50 percent requested, 8 of 16 cores, no metrics").assertExists()
+        compose.onNodeWithContentDescription("CPU: 40 percent requested, 8 of 20 cores, no metrics").assertExists()
     }
 
     /** Demo: Staging zeigt den hängenden Rollout `web` (1 von 3 bereit). */
@@ -1357,10 +1357,10 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("docker-lab").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("worker-4").assertExists()
+        compose.onNodeWithText("worker-5").assertExists()
         compose.onNodeWithText("joining · ", substring = true).assertExists()
         compose.onNodeWithText(s(R.string.detail_not_ready_for).substringBefore("%"), substring = true).assertDoesNotExist()
-        compose.onNodeWithText("3/4 nodes · 1 joining", substring = true).assertExists()
+        compose.onNodeWithText("4/5 nodes · 1 joining", substring = true).assertExists()
     }
 
     private fun nodeRow(base: ClusterRow = row(ClusterState.NoConnection), nodeNotices: Boolean = true) =
@@ -1390,10 +1390,13 @@ class ScreensTest {
         compose.onNodeWithText(s(R.string.push_cve_unsupported), substring = true).assertDoesNotExist()
     }
 
-    private fun settings(editable: Boolean = true, persisted: Boolean = true, join: Int = 10, maint: Int = 30, changed: Boolean = false, saving: Boolean = false) =
+    private fun settings(
+        editable: Boolean = true, persisted: Boolean = true, join: Int = 10, maint: Int = 30, changed: Boolean = false, saving: Boolean = false,
+        version: Long = 3, loadError: io.github.marcobockelbrink.kubepulse.model.Problem? = null,
+    ) =
         io.github.marcobockelbrink.kubepulse.model.SettingsState.Ready(
-            io.github.marcobockelbrink.kubepulse.core.ClusterSettings(io.github.marcobockelbrink.kubepulse.core.NodeGrace(join, maint), 3, editable, persisted),
-            saving = saving, changedMeanwhile = changed,
+            io.github.marcobockelbrink.kubepulse.core.ClusterSettings(io.github.marcobockelbrink.kubepulse.core.NodeGrace(join, maint), version, editable, persisted),
+            saving = saving, changedMeanwhile = changed, loadError = loadError,
         )
 
     private fun setSettings(state: io.github.marcobockelbrink.kubepulse.model.SettingsState?, saved: MutableList<io.github.marcobockelbrink.kubepulse.core.NodeGrace> = mutableListOf()) {
@@ -1453,6 +1456,21 @@ class ScreensTest {
         setSettings(settings(persisted = false, changed = true))
         compose.onNodeWithText(s(R.string.nodes_not_persisted_hint), substring = true).performScrollTo().assertExists()
         compose.onNodeWithText(s(R.string.nodes_changed_hint), substring = true).performScrollTo().assertExists()
+    }
+
+    /** Version 0: noch nie gespeichert, also gibt es nichts, was „nur bis zum Neustart“ gälte. */
+    @Test
+    fun nodeSettingsNoNotPersistedHintBeforeTheFirstSave() {
+        setSettings(settings(persisted = false, version = 0))
+        compose.onNodeWithText(s(R.string.nodes_title)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.nodes_not_persisted_hint), substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun nodeSettingsShowALoadErrorNextToTheLoadedValues() {
+        setSettings(settings(loadError = io.github.marcobockelbrink.kubepulse.model.Problem.AGENT))
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 10)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.problem_agent), substring = true).performScrollTo().assertExists()
     }
 
     @Test

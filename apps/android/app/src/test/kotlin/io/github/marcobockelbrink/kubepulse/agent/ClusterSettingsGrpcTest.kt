@@ -141,6 +141,7 @@ class ClusterSettingsGrpcTest {
         assertTrue(get(status(Status.ABORTED)) is SettingsException.Aborted)
         assertTrue(get(status(Status.PERMISSION_DENIED)) is SettingsException.Denied)
         assertTrue(get(status(Status.INVALID_ARGUMENT)) is SettingsException.Invalid)
+        assertTrue(get(status(Status.RESOURCE_EXHAUSTED)) is SettingsException.Exhausted)
         assertTrue(get(status(Status.UNAUTHENTICATED)) is PulseSourceException.Unauthenticated)
         assertTrue(get(status(Status.UNAVAILABLE)) is PulseSourceException.Other)
         val tooOld = get(status(Status.FAILED_PRECONDITION, "app_too_old"))

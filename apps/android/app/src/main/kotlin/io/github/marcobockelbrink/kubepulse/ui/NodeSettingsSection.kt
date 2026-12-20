@@ -62,8 +62,9 @@ private fun NodeSettingsReady(state: SettingsState.Ready, onSave: (NodeGrace) ->
     val footer = listOfNotNull(
         stringResource(R.string.nodes_footer),
         stringResource(R.string.nodes_readonly_hint).takeIf { !s.editable },
-        stringResource(R.string.nodes_not_persisted_hint).takeIf { !s.persisted },
+        stringResource(R.string.nodes_not_persisted_hint).takeIf { !s.persisted && s.version > 0 },
         stringResource(R.string.nodes_changed_hint).takeIf { state.changedMeanwhile },
+        state.loadError?.let { problemText(LocalResources.current, it) },
     ).joinToString("\n\n")
     Section(stringResource(R.string.nodes_title), footer = footer) {
         MinutesRow(

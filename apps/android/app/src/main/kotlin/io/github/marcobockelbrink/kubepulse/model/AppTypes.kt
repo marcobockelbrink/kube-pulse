@@ -155,8 +155,14 @@ sealed interface SettingsState {
     /**
      * @property saving Ein Speichern läuft.
      * @property changedMeanwhile Beim Speichern war schon ein anderer Stand da (`ABORTED`): neu geladen, die Anzeige sagt es.
+     * @property loadError Das (Neu-)Laden ist gescheitert; der zuletzt gelesene Stand bleibt sichtbar, der Fehler steht dabei.
      */
-    data class Ready(val settings: ClusterSettings, val saving: Boolean = false, val changedMeanwhile: Boolean = false) : SettingsState
+    data class Ready(
+        val settings: ClusterSettings,
+        val saving: Boolean = false,
+        val changedMeanwhile: Boolean = false,
+        val loadError: Problem? = null,
+    ) : SettingsState
 }
 
 /** Ohne Keystore für Einladungen (Vorschau, ältere Tests): jedes Anlegen scheitert, es gibt keine Schlüssel. */
@@ -311,6 +317,10 @@ enum class Problem {
     INVITE_AGENT_TOO_OLD,
     /** Zu viele Einlöseversuche. */
     INVITE_RATE_LIMITED,
+    /** Einstellungen „Nodes“: zu viele Änderungen in kurzer Zeit (`RESOURCE_EXHAUSTED`). */
+    SETTINGS_TOO_MANY,
+    /** Einstellungen „Nodes“: Wert außerhalb des erlaubten Bereichs (`INVALID_ARGUMENT`). */
+    SETTINGS_RANGE,
     UNKNOWN,
     ;
 
@@ -343,6 +353,8 @@ enum class Problem {
                 PushError.INVALID_FIELD, PushError.REPLAYED,
                 -> PUSH_UNAVAILABLE
             }
+            is io.github.marcobockelbrink.kubepulse.agent.SettingsException.Exhausted -> SETTINGS_TOO_MANY
+            is io.github.marcobockelbrink.kubepulse.agent.SettingsException.Invalid -> SETTINGS_RANGE
             is PulseSourceException.AppTooOld -> APP_TOO_OLD
             is PulseSourceException.PermissionDenied -> NOT_AUTHORIZED
             is PulseSourceException.Unauthenticated, is DeviceKeyLost -> LOGIN

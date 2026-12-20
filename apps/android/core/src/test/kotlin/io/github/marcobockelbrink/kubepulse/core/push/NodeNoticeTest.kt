@@ -53,6 +53,15 @@ class NodeNoticeTest {
         assertEquals(d, NoticeCipher.openNodeDetailsOrNull(key, n.str("cluster_id"), n.str("blob")))
     }
 
+    /** Der Name im Push ist auf 64 Zeichen gekürzt (wie iOS). */
+    @Test
+    fun nodeNameInThePushIsCutTo64Characters() {
+        val long = "n".repeat(200)
+        val d = NodeDetails.parse("""{"n":"$long","t":"2026-12-20T10:30:00Z"}""".toByteArray())
+        val text = PushText.renderNode(notice(), "P", d, de).second
+        assertEquals("Node ${"n".repeat(64)} ist verschwunden (nicht vom Autoscaler entfernt)", text)
+    }
+
     @Test
     fun detailsAreSanitisedAndValidated() {
         assertThrows(NoticeCipher.NoticeException::class.java) { NodeDetails.parse("""{"t":"2026-12-20T10:30:00Z"}""".toByteArray()) }

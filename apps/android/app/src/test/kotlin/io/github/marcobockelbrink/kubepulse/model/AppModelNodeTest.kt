@@ -278,9 +278,116 @@ class AppModelNodeTest {
         model.loadSettings(id)!!.join()
         val ready = model.settings(id) as SettingsState.Ready
         assertTrue(ready.settings.editable)
-        assertFalse(ready.settings.persisted)
+        assertTrue(ready.settings.persisted)
         model.saveSettings(id, NodeGrace(20, 90))!!.join()
         assertEquals(NodeGrace(20, 90), (model.settings(id) as SettingsState.Ready).settings.grace)
         assertTrue(env.settings.gets == 0 && env.settings.sets.isEmpty())
+    }
+
+    // ---- Fehlerrunde: Nachladen nach ABORTED/DENIED, Ladefehler, Speicherfehler ----
+
+    /** `ABORTED`, dann scheitert das Nachladen: nicht für immer „speichert“, der Fehler steht da, der Hinweis bleibt. */
+    @Test
+    fun abortedThenFailedReloadStopsSavingAndShowsTheError() = runTest {
+        val env = TestEnv(this)
+        env.settings.current = ClusterSettings(NodeGrace(10, 30), version = 4, editable = true, persisted = true)
+        val (model, id) = opened(env)
+        model.loadSettings(id)!!.join()
+        env.settings.current = env.settings.current.copy(grace = NodeGrace(20, 90), version = 5)
+        env.settings.getFailure = PulseSourceException.Other(RuntimeException("net"))
+        model.saveSettings(id, NodeGrace(15, 60))!!.join()
+        runCurrent()
+        val ready = model.settings(id) as SettingsState.Ready
+        assertFalse("saving darf nicht hängen bleiben", ready.saving)
+        assertEquals(Problem.AGENT, ready.loadError)
+        assertTrue(ready.changedMeanwhile)
+        assertEquals(NodeGrace(10, 30), ready.settings.grace)
+    }
+
+    @Test
+    fun deniedThenFailedReloadStopsSavingAndShowsTheError() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = opened(env)
+        model.loadSettings(id)!!.join()
+        env.settings.setFailure = SettingsException.Denied()
+        env.settings.getFailure = PulseSourceException.Other(RuntimeException("net"))
+        model.saveSettings(id, NodeGrace(15, 60))!!.join()
+        runCurrent()
+        val ready = model.settings(id) as SettingsState.Ready
+        assertFalse(ready.saving)
+        assertEquals(Problem.AGENT, ready.loadError)
+    }
+
+    /** Ein Ladefehler nach einem gelesenen Stand: der Stand bleibt, der Fehler steht dabei; ein gutes Laden räumt ihn ab. */
+    @Test
+    fun loadErrorKeepsTheLoadedStateAndIsShown() = runTest {
+        val env = TestEnv(this)
+        env.settings.current = ClusterSettings(NodeGrace(12, 45), version = 4, editable = true, persisted = true)
+        val (model, id) = opened(env)
+        model.loadSettings(id)!!.join()
+        env.settings.getFailure = PulseSourceException.Other(RuntimeException("net"))
+        model.loadSettings(id)!!.join()
+        runCurrent()
+        val failed = model.settings(id) as SettingsState.Ready
+        assertEquals(NodeGrace(12, 45), failed.settings.grace)
+        assertEquals(Problem.AGENT, failed.loadError)
+        env.settings.getFailure = null
+        model.loadSettings(id)!!.join()
+        runCurrent()
+        assertNull((model.settings(id) as SettingsState.Ready).loadError)
+    }
+
+    @Test
+    fun loadErrorsAreMappedLikeSaveErrors() = runTest {
+        val env = TestEnv(this)
+        env.settings.getFailure = SettingsException.Exhausted()
+        val (model, id) = opened(env)
+        model.loadSettings(id)!!.join()
+        runCurrent()
+        assertEquals(SettingsState.Failed(Problem.SETTINGS_TOO_MANY), model.settings(id))
+    }
+
+    @Test
+    fun tooManyChangesIsMappedAndKeepsTheValues() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = opened(env)
+        model.loadSettings(id)!!.join()
+        env.settings.setFailure = SettingsException.Exhausted()
+        model.saveSettings(id, NodeGrace(15, 60))!!.join()
+        runCurrent()
+        assertEquals(Problem.SETTINGS_TOO_MANY, model.problem.value)
+        val ready = model.settings(id) as SettingsState.Ready
+        assertFalse(ready.saving)
+        assertEquals(NodeGrace.DEFAULT, ready.settings.grace)
+    }
+
+    @Test
+    fun outOfRangeIsMappedAndKeepsTheValues() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = opened(env)
+        model.loadSettings(id)!!.join()
+        env.settings.setFailure = SettingsException.Invalid()
+        model.saveSettings(id, NodeGrace(15, 60))!!.join()
+        runCurrent()
+        assertEquals(Problem.SETTINGS_RANGE, model.problem.value)
+        assertFalse((model.settings(id) as SettingsState.Ready).saving)
+    }
+
+    /** Demo wie iOS: gilt dauerhaft (`persisted`), Speichern erhöht die Version. */
+    @Test
+    fun demoSettingsArePersistedAndSavingBumpsTheVersion() = runTest {
+        val env = TestEnv(this)
+        val model = env.model()
+        runCurrent()
+        model.startDemo()
+        runCurrent()
+        val id = model.clusters.value.first().id
+        model.loadSettings(id)!!.join()
+        val before = (model.settings(id) as SettingsState.Ready).settings
+        assertTrue(before.persisted)
+        model.saveSettings(id, NodeGrace(20, 90))!!.join()
+        val after = (model.settings(id) as SettingsState.Ready).settings
+        assertEquals(before.version + 1, after.version)
+        assertTrue(after.persisted)
     }
 }
