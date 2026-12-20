@@ -178,7 +178,10 @@ func TestRunCollectsWithoutLease(t *testing.T) {
 	cancel()
 	<-done
 	for _, act := range cs.Actions() {
-		if act.GetVerb() != "list" && act.GetResource().Resource != "subjectaccessreviews" {
+		// The node watch (tracker for vanished nodes) is the one read-only
+		// exception: it needs get/list/watch on nodes, which exist already.
+		nodeWatch := act.GetVerb() == "watch" && act.GetResource().Resource == "nodes"
+		if act.GetVerb() != "list" && act.GetResource().Resource != "subjectaccessreviews" && !nodeWatch {
 			t.Errorf("agent must only list resources (and ask RBAC), got %s %s", act.GetVerb(), act.GetResource().Resource)
 		}
 	}

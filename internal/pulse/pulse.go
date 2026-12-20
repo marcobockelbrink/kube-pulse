@@ -75,8 +75,8 @@ type Options struct {
 	// NodeGrace returns the current join and maintenance periods; nil uses
 	// DefaultNodeGrace.
 	NodeGrace func() NodeGrace
-	// Nodes compares the node list across rounds to find vanished nodes;
-	// nil uses a fresh tracker for this call only, so nothing vanishes.
+	// Nodes follows the nodes through a watch (see NodeTracker.Watch) to find
+	// vanished and joined nodes; nil reports none.
 	Nodes *NodeTracker
 }
 
@@ -406,13 +406,8 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	if err != nil {
 		return Pulse{}, err
 	}
-	tracker := opts.Nodes
-	if tracker == nil {
-		tracker = NewNodeTracker()
-	}
 	nodes, err := cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		tracker.listFailed()
 		return Pulse{}, err
 	}
 	grace := DefaultNodeGrace
@@ -467,16 +462,8 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 			p.NodesNoticed++
 			p.NodeNotices = append(p.NodeNotices, n)
 		}
-		ready := false
-		var cond corev1.NodeCondition
-		for _, c := range node.Status.Conditions {
-			if c.Type == corev1.NodeReady {
-				cond = c
-				ready = c.Status == corev1.ConditionTrue
-				break
-			}
-		}
-		if ready {
+		cond, _ := readyCondition(&node)
+		if nodeReady(&node) {
 			p.NodesReady++
 			continue
 		}
@@ -497,7 +484,9 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 			State:  state,
 		})
 	}
-	p.LostNodes, p.LostWithdrawn, p.NodeChanges = tracker.observe(nodes.Items, p.Timestamp)
+	if opts.Nodes != nil {
+		p.LostNodes, p.LostWithdrawn, p.NodeChanges = opts.Nodes.Drain(p.Timestamp)
+	}
 
 	collectResources(&p, pods.Items, nodes.Items, usage)
 

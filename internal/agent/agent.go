@@ -50,8 +50,8 @@ type Agent struct {
 	// logRollouts; only touched by collect.
 	rollouts       *pulse.RolloutClock
 	rolloutsFailed bool
-	// Node tracker for the agent's lifetime (vanished nodes across rounds);
-	// only touched by collect.
+	// Node tracker for the agent's lifetime, fed by a node watch (see
+	// watchNodes); created before the first round, read by collect.
 	nodes *pulse.NodeTracker
 
 	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
@@ -310,6 +310,7 @@ func (a *Agent) Run(ctx context.Context) error {
 
 	// Every replica collects on its own: the agent only reads, so there is
 	// nothing that must happen exactly once (no leader election, ADR-001).
+	a.watchNodes(ctx)
 	a.pulseLoop(ctx)
 
 	// Wait for the reporter's sign-off (bounded by its own timeout), so the
@@ -578,6 +579,16 @@ func (a *Agent) logRollouts(err error) {
 	a.logger.Info(a.tr.T("agent.rollouts_available"))
 }
 
+// watchNodes starts the node watch that feeds the tracker until ctx is
+// cancelled. Needs get/list/watch on nodes, which the agent already has;
+// without them the tracker reports nothing.
+func (a *Agent) watchNodes(ctx context.Context) {
+	if a.nodes == nil {
+		a.nodes = pulse.NewNodeTracker(a.now)
+	}
+	a.nodes.Watch(ctx, a.clientset())
+}
+
 // nodeGrace returns the periods in which new and cordoned nodes do not turn
 // the traffic light red. Fixed for now; a func so that the cluster settings
 // can replace it.
@@ -589,7 +600,7 @@ func (a *Agent) collect(ctx context.Context) {
 		a.rollouts = pulse.NewRolloutClock()
 	}
 	if a.nodes == nil {
-		a.nodes = pulse.NewNodeTracker()
+		a.nodes = pulse.NewNodeTracker(a.now)
 	}
 	cctx, cancel := a.apiContext(ctx)
 	opts := pulse.Options{HideImages: a.cfg.HideImages, Now: a.now, Rollouts: a.rollouts,

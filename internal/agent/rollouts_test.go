@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,25 +112,35 @@ func TestCollectKeepsNodeTrackerAcrossRounds(t *testing.T) {
 		Status: corev1.NodeStatus{Conditions: ready}}
 	cs := fake.NewSimpleClientset(keep, gone)
 	a := peerAgent(t, cs, config.Config{}, &bytes.Buffer{})
-	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	a.clock = func() time.Time { return now }
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	// The watch goroutine reads the clock too.
+	var offset atomic.Int64
+	a.clock = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.watchNodes(ctx)
+	for deadline := time.Now().Add(5 * time.Second); !a.nodes.Synced(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("node watch did not sync")
+		}
+	}
 
-	a.collect(context.Background())
-	if err := cs.CoreV1().Nodes().Delete(context.Background(), "n2", metav1.DeleteOptions{}); err != nil {
+	a.collect(ctx)
+	if err := cs.CoreV1().Nodes().Delete(ctx, "n2", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(time.Minute)
-	a.collect(context.Background())
-
-	p, _ := a.store.Get()
-	if p.Status != pulse.StatusGreen {
-		t.Errorf("status %v, want green", p.Status)
-	}
+	offset.Store(int64(time.Minute))
 	var found bool
-	for _, e := range a.store.History(time.Time{}).Events {
-		if e.Node != nil && e.Node.Kind == "removed" && e.Node.Name == "n2" && e.Node.Reason == pulse.NodeLeftAutoscaler {
-			found = true
+	for deadline := time.Now().Add(5 * time.Second); !found && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		a.collect(ctx)
+		for _, e := range a.store.History(time.Time{}).Events {
+			if e.Node != nil && e.Node.Kind == "removed" && e.Node.Name == "n2" && e.Node.Reason == pulse.NodeLeftAutoscaler {
+				found = true
+			}
 		}
+	}
+	if p, _ := a.store.Get(); p.Status != pulse.StatusGreen {
+		t.Errorf("status %v, want green", p.Status)
 	}
 	if !found {
 		t.Errorf("no removed entry for n2 in %+v", a.store.History(time.Time{}).Events)

@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 )
 
 var nt0 = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
@@ -126,20 +127,45 @@ func TestNodeGraceFromOptions(t *testing.T) {
 	}
 }
 
-// round runs one collection with the tracker at time now.
-func round(t *testing.T, tr *NodeTracker, now time.Time, nodes ...*corev1.Node) Pulse {
-	t.Helper()
-	return collectNodes(t, Options{Nodes: tr}, now, nodes...)
+// clockTracker is a synced tracker with a settable clock.
+type clockTracker struct {
+	*NodeTracker
+	now    time.Time
+	synced bool
 }
 
-func TestTrackerAutoscalerRemoval(t *testing.T) {
-	tr := NewNodeTracker()
-	round(t, tr, nt0, readyNode("a"), mkNode("n", day, true, 0, tainted("ToBeDeletedByClusterAutoscaler")))
-	p := round(t, tr, nt0.Add(30*time.Second), readyNode("a"))
-	if len(p.LostNodes) != 0 || len(p.NodeChanges) != 1 {
-		t.Fatalf("%+v %+v", p.LostNodes, p.NodeChanges)
+// newTr returns a tracker whose watch has not synced yet; base adds the nodes
+// of the initial list and syncs it.
+func newTr() *clockTracker {
+	c := &clockTracker{now: nt0}
+	c.NodeTracker = NewNodeTracker(func() time.Time { return c.now })
+	c.SetSynced(func() bool { return c.synced })
+	return c
+}
+
+func (c *clockTracker) base(nodes ...*corev1.Node) {
+	for _, n := range nodes {
+		c.OnAdd(n)
 	}
-	c := p.NodeChanges[0]
+	c.synced = true
+}
+
+func (c *clockTracker) at(d time.Duration) { c.now = nt0.Add(d) }
+
+func (c *clockTracker) drain() ([]LostNode, []LostNode, []NodeChange) { return c.Drain(c.now) }
+
+// Verhalten: Ein Node, der nach Absperren oder Autoscaler-Markierung
+// verschwindet, ist "removed", nicht "lost".
+func TestTrackerAutoscalerRemoval(t *testing.T) {
+	tr := newTr()
+	tr.base(readyNode("a"), mkNode("n", day, true, 0, tainted("ToBeDeletedByClusterAutoscaler")))
+	tr.at(30 * time.Second)
+	tr.OnDelete(mkNode("n", day, true, 0, tainted("ToBeDeletedByClusterAutoscaler")))
+	open, _, ch := tr.drain()
+	if len(open) != 0 || len(ch) != 1 {
+		t.Fatalf("%+v %+v", open, ch)
+	}
+	c := ch[0]
 	if c.Kind != "removed" || c.Name != "n" || c.Reason != NodeLeftAutoscaler || !c.At.Equal(nt0.Add(30*time.Second)) {
 		t.Fatalf("%+v", c)
 	}
@@ -147,124 +173,217 @@ func TestTrackerAutoscalerRemoval(t *testing.T) {
 
 func TestTrackerKarpenterRemoval(t *testing.T) {
 	for _, key := range []string{"karpenter.sh/disrupted", "karpenter.sh/disruption"} {
-		tr := NewNodeTracker()
-		round(t, tr, nt0, readyNode("a"), mkNode("n", day, true, 0, tainted(key)))
-		p := round(t, tr, nt0.Add(30*time.Second), readyNode("a"))
-		if len(p.LostNodes) != 0 || len(p.NodeChanges) != 1 || p.NodeChanges[0].Reason != NodeLeftAutoscaler {
-			t.Errorf("%s: %+v %+v", key, p.LostNodes, p.NodeChanges)
+		tr := newTr()
+		n := mkNode("n", day, true, 0, tainted(key))
+		tr.base(n)
+		tr.OnDelete(n)
+		open, _, ch := tr.drain()
+		if len(open) != 0 || len(ch) != 1 || ch[0].Reason != NodeLeftAutoscaler {
+			t.Errorf("%s: %+v %+v", key, open, ch)
 		}
 	}
 }
 
 func TestTrackerCordonRemoval(t *testing.T) {
-	tr := NewNodeTracker()
-	round(t, tr, nt0, readyNode("a"), mkNode("n", day, false, time.Minute, cordoned))
-	p := round(t, tr, nt0.Add(30*time.Second), readyNode("a"))
-	if len(p.LostNodes) != 0 || len(p.NodeChanges) != 1 || p.NodeChanges[0].Kind != "removed" || p.NodeChanges[0].Reason != NodeLeftMaintenance {
-		t.Fatalf("%+v %+v", p.LostNodes, p.NodeChanges)
+	tr := newTr()
+	n := mkNode("n", day, false, time.Minute, cordoned)
+	tr.base(n)
+	tr.OnDelete(n)
+	open, _, ch := tr.drain()
+	if len(open) != 0 || len(ch) != 1 || ch[0].Kind != "removed" || ch[0].Reason != NodeLeftMaintenance {
+		t.Fatalf("%+v %+v", open, ch)
 	}
 }
 
 func TestTrackerCandidateTaintStaysUnplanned(t *testing.T) {
-	tr := NewNodeTracker()
-	round(t, tr, nt0, readyNode("a"), mkNode("n", day, true, 0, tainted("DeletionCandidateOfClusterAutoscaler")))
-	p := round(t, tr, nt0.Add(30*time.Second), readyNode("a"))
-	if len(p.LostNodes) != 1 {
-		t.Fatalf("%+v", p.LostNodes)
+	tr := newTr()
+	n := mkNode("n", day, true, 0, tainted("DeletionCandidateOfClusterAutoscaler"))
+	tr.base(n)
+	tr.OnDelete(n)
+	if open, _, _ := tr.drain(); len(open) != 1 {
+		t.Fatalf("%+v", open)
+	}
+}
+
+// Verhalten: Wird ein Node innerhalb einer Runde markiert und gelöscht, ist
+// es trotzdem ein geplantes Entfernen (die Runde sieht den Zwischenstand
+// nie, der Watch schon).
+func TestTrackerTaintThenDeleteBetweenRounds(t *testing.T) {
+	tr := newTr()
+	plain := mkNode("n", day, true, 0)
+	tr.base(plain)
+	marked := mkNode("n", day, true, 0, tainted("ToBeDeletedByClusterAutoscaler"))
+	tr.at(10 * time.Second)
+	tr.OnUpdate(plain, marked)
+	tr.at(20 * time.Second)
+	tr.OnDelete(marked)
+	open, _, ch := tr.drain()
+	if len(open) != 0 || len(ch) != 1 || ch[0].Kind != "removed" || ch[0].Reason != NodeLeftAutoscaler {
+		t.Fatalf("%+v %+v", open, ch)
+	}
+}
+
+// Verhalten: Der Zustand im Löschereignis ist neuer als der gemerkte und
+// zählt, auch wenn das Update-Ereignis nie ankam.
+func TestTrackerDeleteObjectBeatsSnapshot(t *testing.T) {
+	tr := newTr()
+	tr.base(mkNode("n", day, true, 0))
+	tr.OnDelete(mkNode("n", day, true, 0, cordoned))
+	_, _, ch := tr.drain()
+	if len(ch) != 1 || ch[0].Kind != "removed" || ch[0].Reason != NodeLeftMaintenance {
+		t.Fatalf("%+v", ch)
+	}
+}
+
+// Verhalten: Ein verpasstes Löschen (DeletedFinalStateUnknown) wird mit dem
+// letzten bekannten Zustand eingeordnet.
+func TestTrackerDeletedFinalStateUnknown(t *testing.T) {
+	tr := newTr()
+	n := mkNode("n", day, true, 0, tainted("karpenter.sh/disrupted"))
+	tr.base(n)
+	tr.OnDelete(cache.DeletedFinalStateUnknown{Key: "n", Obj: n})
+	open, _, ch := tr.drain()
+	if len(open) != 0 || len(ch) != 1 || ch[0].Reason != NodeLeftAutoscaler {
+		t.Fatalf("%+v %+v", open, ch)
+	}
+	// Without a usable object the snapshot decides.
+	tr = newTr()
+	tr.base(mkNode("m", day, true, 0, cordoned))
+	tr.OnDelete(cache.DeletedFinalStateUnknown{Key: "m", Obj: "garbage"})
+	if _, _, ch = tr.drain(); len(ch) != 1 || ch[0].Reason != NodeLeftMaintenance {
+		t.Fatalf("%+v", ch)
 	}
 }
 
 func TestTrackerUnplannedLoss(t *testing.T) {
-	tr := NewNodeTracker()
+	tr := newTr()
 	created := mkNode("n", day, true, 0)
-	round(t, tr, nt0, readyNode("a"), created)
-	at := nt0.Add(30 * time.Second)
-	p := round(t, tr, at, readyNode("a"))
-	if len(p.LostNodes) != 1 {
-		t.Fatalf("%+v", p.LostNodes)
+	tr.base(readyNode("a"), created)
+	tr.at(30 * time.Second)
+	tr.OnDelete(created)
+	open, _, ch := tr.drain()
+	if len(open) != 1 {
+		t.Fatalf("%+v", open)
 	}
-	l := p.LostNodes[0]
-	if l.Name != "n" || !l.WasReady || l.NotReadyFor != 0 || !l.At.Equal(at) || !l.Created.Equal(created.CreationTimestamp.Time) {
+	l := open[0]
+	if l.Name != "n" || !l.WasReady || l.NotReadyFor != 0 || !l.At.Equal(nt0.Add(30*time.Second)) || !l.Created.Equal(created.CreationTimestamp.Time) {
 		t.Fatalf("%+v", l)
 	}
-	if len(p.NodeChanges) != 1 || p.NodeChanges[0].Kind != "lost" || p.NodeChanges[0].Reason != NodeLeftUnplanned {
-		t.Fatalf("%+v", p.NodeChanges)
+	if len(ch) != 1 || ch[0].Kind != "lost" || ch[0].Reason != NodeLeftUnplanned {
+		t.Fatalf("%+v", ch)
 	}
 	// The change is reported once; the finding stays open.
-	p = round(t, tr, at.Add(30*time.Second), readyNode("a"))
-	if len(p.NodeChanges) != 0 || len(p.LostNodes) != 1 {
-		t.Fatalf("%+v %+v", p.NodeChanges, p.LostNodes)
+	tr.at(60 * time.Second)
+	open, _, ch = tr.drain()
+	if len(ch) != 0 || len(open) != 1 {
+		t.Fatalf("%+v %+v", ch, open)
 	}
 }
 
 func TestTrackerLostAfterNotReady(t *testing.T) {
-	tr := NewNodeTracker()
-	round(t, tr, nt0, readyNode("a"), mkNode("n", day, false, 12*time.Minute))
-	p := round(t, tr, nt0.Add(30*time.Second), readyNode("a"))
-	if len(p.LostNodes) != 1 || p.LostNodes[0].WasReady || p.LostNodes[0].NotReadyFor != 12*time.Minute {
-		t.Fatalf("%+v", p.LostNodes)
+	tr := newTr()
+	n := mkNode("n", day, false, 12*time.Minute)
+	tr.base(n)
+	tr.OnDelete(n)
+	open, _, _ := tr.drain()
+	if len(open) != 1 || open[0].WasReady || open[0].NotReadyFor != 12*time.Minute {
+		t.Fatalf("%+v", open)
 	}
 }
 
-func TestTrackerFirstRoundSilent(t *testing.T) {
-	tr := NewNodeTracker()
-	p := round(t, tr, nt0, readyNode("a"), mkNode("n", day, true, 0))
-	if len(p.NodeChanges) != 0 || len(p.LostNodes) != 0 {
-		t.Fatalf("%+v %+v", p.NodeChanges, p.LostNodes)
-	}
-	// Joined nodes after the first round are reported.
-	p = round(t, tr, nt0.Add(30*time.Second), readyNode("a"), mkNode("n", day, true, 0), mkNode("m", time.Minute, false, time.Minute))
-	if len(p.NodeChanges) != 1 || p.NodeChanges[0].Kind != "joined" || p.NodeChanges[0].Name != "m" {
-		t.Fatalf("%+v", p.NodeChanges)
+// Verhalten: Ein Node ohne Ready-Bedingung gilt als nicht bereit.
+func TestTrackerNodeWithoutConditionWasNotReady(t *testing.T) {
+	tr := newTr()
+	bare := mkNode("n", day, true, 0)
+	bare.Status.Conditions = nil
+	tr.base(bare)
+	tr.OnDelete(bare)
+	open, _, _ := tr.drain()
+	if len(open) != 1 || open[0].WasReady {
+		t.Fatalf("%+v", open)
 	}
 }
 
-func TestTrackerListErrorSilent(t *testing.T) {
-	tr := NewNodeTracker()
-	round(t, tr, nt0, readyNode("a"), mkNode("n", day, true, 0))
+// Verhalten: Vor dem ersten Abgleich bauen Add-Ereignisse nur die Basis auf
+// (kein "joined"), Löschungen davor sagen nichts, und die Runde meldet
+// weder Änderungen noch verschwundene Nodes.
+func TestTrackerSilentUntilSynced(t *testing.T) {
+	synced := false
+	tr := NewNodeTracker(func() time.Time { return nt0 })
+	tr.SetSynced(func() bool { return synced })
+	tr.OnAdd(readyNode("a"))
+	n := mkNode("n", day, true, 0)
+	tr.OnAdd(n)
+	tr.OnDelete(n)
+	if open, w, ch := tr.Drain(nt0); len(open)+len(w)+len(ch) != 0 {
+		t.Fatalf("%+v %+v %+v", open, w, ch)
+	}
+	synced = true
+	if open, w, ch := tr.Drain(nt0); len(open)+len(w)+len(ch) != 0 {
+		t.Fatalf("after sync: %+v %+v %+v", open, w, ch)
+	}
+	// Joined nodes after the sync are reported.
+	tr.OnAdd(mkNode("m", time.Minute, false, time.Minute))
+	_, _, ch := tr.Drain(nt0)
+	if len(ch) != 1 || ch[0].Kind != "joined" || ch[0].Name != "m" {
+		t.Fatalf("%+v", ch)
+	}
+}
 
-	fail := true
-	cs := fake.NewSimpleClientset(readyNode("a"))
-	cs.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
-		if fail {
-			return true, nil, errors.New("boom")
-		}
-		return false, nil, nil
-	})
-	opts := Options{Nodes: tr, Now: func() time.Time { return nt0.Add(30 * time.Second) }}
-	if _, err := CollectWith(context.Background(), cs, opts); err == nil {
-		t.Fatal("expected list error")
+// Verhalten: Ohne SetSynced (kein Watch, etwa verboten) sagt der Tracker nichts.
+func TestTrackerNeverSyncedSilent(t *testing.T) {
+	tr := NewNodeTracker(nil)
+	n := mkNode("n", day, true, 0)
+	tr.OnAdd(n)
+	tr.OnAdd(mkNode("m", day, true, 0))
+	tr.OnDelete(n)
+	if open, w, ch := tr.Drain(nt0); len(open)+len(w)+len(ch) != 0 {
+		t.Fatalf("%+v %+v %+v", open, w, ch)
 	}
-	// Node n is missing from this list, but there is no base to compare to.
-	fail = false
-	p, err := CollectWith(context.Background(), cs, opts)
-	if err != nil {
-		t.Fatal(err)
+}
+
+// Verhalten: Änderungen gehen zwischen den Runden nicht verloren und werden
+// genau einmal abgeholt.
+func TestTrackerChangesDrainedOnce(t *testing.T) {
+	tr := newTr()
+	a, b := mkNode("a", day, true, 0), mkNode("b", day, true, 0)
+	tr.base(a, b)
+	tr.OnDelete(a)
+	tr.OnDelete(b)
+	tr.OnAdd(mkNode("c", time.Minute, true, 0))
+	_, _, ch := tr.drain()
+	if len(ch) != 3 {
+		t.Fatalf("%+v", ch)
 	}
-	if len(p.NodeChanges) != 0 || len(p.LostNodes) != 0 {
-		t.Fatalf("%+v %+v", p.NodeChanges, p.LostNodes)
+	if _, _, ch = tr.drain(); len(ch) != 0 {
+		t.Fatalf("second drain: %+v", ch)
 	}
 }
 
 func TestTrackerSameNameNewNode(t *testing.T) {
-	tr := NewNodeTracker()
-	round(t, tr, nt0, readyNode("a"), mkNode("n", day, true, 0))
+	tr := newTr()
+	old := mkNode("n", day, true, 0)
+	tr.base(old)
+	tr.OnDelete(old)
 	repl := mkNode("n", time.Minute, false, time.Minute)
 	repl.UID = "uid-n-new"
-	p := round(t, tr, nt0.Add(30*time.Second), readyNode("a"), repl)
+	tr.OnAdd(repl)
+	open, _, ch := tr.drain()
 	kinds := map[string]int{}
-	for _, c := range p.NodeChanges {
+	for _, c := range ch {
 		kinds[c.Kind]++
 	}
-	if len(p.LostNodes) != 1 || kinds["lost"] != 1 || kinds["joined"] != 1 {
-		t.Fatalf("%+v %+v", p.LostNodes, p.NodeChanges)
+	if len(open) != 1 || kinds["lost"] != 1 || kinds["joined"] != 1 {
+		t.Fatalf("%+v %+v", open, ch)
 	}
 }
 
 func TestTrackerLostWindow(t *testing.T) {
-	tr := NewNodeTracker()
-	round(t, tr, nt0, readyNode("a"), mkNode("n", day, true, 0))
-	round(t, tr, nt0.Add(time.Minute), readyNode("a"))
+	tr := newTr()
+	n := mkNode("n", day, true, 0)
+	tr.base(n)
+	tr.at(time.Minute)
+	tr.OnDelete(n)
 	cases := []struct {
 		after          time.Duration
 		open, withdraw int
@@ -275,9 +394,107 @@ func TestTrackerLostWindow(t *testing.T) {
 		{49 * time.Hour, 0, 0},
 	}
 	for _, c := range cases {
-		p := round(t, tr, nt0.Add(time.Minute+c.after), readyNode("a"))
-		if len(p.LostNodes) != c.open || len(p.LostWithdrawn) != c.withdraw {
-			t.Errorf("after %v: open %d withdrawn %d", c.after, len(p.LostNodes), len(p.LostWithdrawn))
+		tr.at(time.Minute + c.after)
+		open, w, _ := tr.drain()
+		if len(open) != c.open || len(w) != c.withdraw {
+			t.Errorf("after %v: open %d withdrawn %d", c.after, len(open), len(w))
 		}
+	}
+}
+
+// Verhalten: Mehrere verschwundene Nodes stehen in fester Reihenfolge
+// (neueste zuerst, bei gleicher Zeit nach Name).
+func TestTrackerLostOrderDeterministic(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		tr := newTr()
+		var nodes []*corev1.Node
+		for _, n := range []string{"d", "b", "e", "a", "c"} {
+			nodes = append(nodes, mkNode(n, day, true, 0))
+		}
+		tr.base(nodes...)
+		tr.at(30 * time.Second)
+		for _, n := range nodes {
+			tr.OnDelete(n)
+		}
+		tr.at(time.Minute)
+		tr.OnAdd(mkNode("z", day, true, 0))
+		tr.OnDelete(mkNode("z", day, true, 0))
+		open, _, _ := tr.drain()
+		got := ""
+		for _, l := range open {
+			got += l.Name
+		}
+		if got != "zabcde" {
+			t.Fatalf("order %q", got)
+		}
+	}
+}
+
+// Verhalten: Die Runde holt die Änderungen des Trackers ab; schlägt die
+// Node-Liste fehl, bleiben sie für die nächste Runde stehen.
+func TestCollectDrainsTrackerAndKeepsChangesOnListError(t *testing.T) {
+	tr := newTr()
+	n := mkNode("n", day, true, 0)
+	tr.base(n)
+	tr.OnDelete(n)
+
+	fail := true
+	cs := fake.NewSimpleClientset(readyNode("a"))
+	cs.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if fail {
+			return true, nil, errors.New("boom")
+		}
+		return false, nil, nil
+	})
+	opts := Options{Nodes: tr.NodeTracker, Now: func() time.Time { return nt0.Add(30 * time.Second) }}
+	if _, err := CollectWith(context.Background(), cs, opts); err == nil {
+		t.Fatal("expected list error")
+	}
+	fail = false
+	p, err := CollectWith(context.Background(), cs, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.LostNodes) != 1 || len(p.NodeChanges) != 1 || p.NodeChanges[0].Kind != "lost" {
+		t.Fatalf("%+v %+v", p.LostNodes, p.NodeChanges)
+	}
+	p, err = CollectWith(context.Background(), cs, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.NodeChanges) != 0 || len(p.LostNodes) != 1 {
+		t.Fatalf("second round: %+v %+v", p.NodeChanges, p.LostNodes)
+	}
+}
+
+// Verhalten: Eine verlängerte Anlauf- und Wartungsfrist gilt.
+func TestNodeGraceExtends(t *testing.T) {
+	opts := Options{NodeGrace: func() NodeGrace { return NodeGrace{Join: 60 * time.Minute, Maintenance: 240 * time.Minute} }}
+	p := collectNodes(t, opts, nt0, readyNode("a"), mkNode("n", 20*time.Minute, false, 20*time.Minute))
+	if p.Status != StatusGreen || p.NodesJoining != 1 {
+		t.Fatalf("join 60 min, node 20 min old: %v joining %d", p.Status, p.NodesJoining)
+	}
+	p = collectNodes(t, opts, nt0, readyNode("a"), mkNode("n", 100*day, false, 100*time.Minute, cordoned))
+	if p.Status != StatusGreen || p.NodesMaintenance != 1 {
+		t.Fatalf("maintenance 240 min, 100 min NotReady: %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
+// Verhalten: Ein junger, abgesperrter, nicht bereiter Node zählt als Anlauf,
+// nicht als Wartung.
+func TestJoiningBeatsMaintenance(t *testing.T) {
+	p := collectNodes(t, Options{}, nt0, readyNode("a"), mkNode("n", 2*time.Minute, false, 2*time.Minute, cordoned))
+	if p.NodesJoining != 1 || p.NodesMaintenance != 0 || p.NotReadyNodes[0].State != NodeJoining {
+		t.Fatalf("joining %d maint %d %+v", p.NodesJoining, p.NodesMaintenance, p.NotReadyNodes)
+	}
+}
+
+// Verhalten: Ein Erstellzeitpunkt in der Zukunft (Uhrenabweichung) zählt als
+// Alter 0, der Node läuft also an.
+func TestFutureCreationCountsAsJoining(t *testing.T) {
+	n := mkNode("n", -5*time.Minute, false, time.Minute)
+	p := collectNodes(t, Options{}, nt0, readyNode("a"), n)
+	if p.Status != StatusGreen || p.NodesJoining != 1 {
+		t.Fatalf("%v joining %d", p.Status, p.NodesJoining)
 	}
 }

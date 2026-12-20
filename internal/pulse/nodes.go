@@ -1,11 +1,15 @@
 package pulse
 
 import (
+	"context"
 	"sort"
 	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/informers"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/cache"
 )
 
 // NodeState says why a node that is not ready is listed (wire values equal
@@ -95,14 +99,39 @@ func leaveReason(n *corev1.Node) NodeLeaveReason {
 	return NodeLeftUnplanned
 }
 
+// readyCondition returns the Ready condition of a node; found is false if
+// the node reports none (a node that says nothing is not ready).
+func readyCondition(n *corev1.Node) (cond corev1.NodeCondition, found bool) {
+	for _, c := range n.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c, true
+		}
+	}
+	return corev1.NodeCondition{}, false
+}
+
+// nodeReady reports whether the node says it is ready.
+func nodeReady(n *corev1.Node) bool {
+	c, ok := readyCondition(n)
+	return ok && c.Status == corev1.ConditionTrue
+}
+
 // nodeState classifies a node that is not ready: joining while it is
-// younger than the join period, in maintenance while it is cordoned or marked
-// by an autoscaler and has been not ready for less than the maintenance
-// period, else not ready. Unknown times (zero) never count as within grace.
+// younger than the join period (a creation time in the future, from clock
+// skew, counts as age 0), in maintenance while it is cordoned or marked by
+// an autoscaler and has been not ready for less than the maintenance period,
+// else not ready. Joining wins over maintenance. Unknown times (zero) never
+// count as within grace.
 func nodeState(n *corev1.Node, since, now time.Time, g NodeGrace) NodeState {
 	created := n.CreationTimestamp.Time
-	if !created.IsZero() && now.Sub(created) < g.Join {
-		return NodeJoining
+	if !created.IsZero() {
+		age := now.Sub(created)
+		if age < 0 {
+			age = 0
+		}
+		if age < g.Join {
+			return NodeJoining
+		}
 	}
 	if (n.Spec.Unschedulable || hasAutoscalerTaint(n)) && !since.IsZero() && now.Sub(since) < g.Maintenance {
 		return NodeMaintenance
@@ -110,7 +139,7 @@ func nodeState(n *corev1.Node, since, now time.Time, g NodeGrace) NodeState {
 	return NodeNotReady
 }
 
-// nodeSnap is what the tracker remembers of a node between rounds.
+// nodeSnap is what the tracker remembers of a node.
 type nodeSnap struct {
 	name    string
 	created time.Time
@@ -119,31 +148,60 @@ type nodeSnap struct {
 	since   time.Time
 }
 
-// NodeTracker compares the node list of each round with the one before and
-// classifies nodes that vanished by their last seen state. It lives in memory
-// only (an agent restart starts it over, nodes that vanish meanwhile are not
-// reported) and is safe for concurrent use.
-type NodeTracker struct {
-	mu sync.Mutex
-	// seen is the node list of the last successful round, nil without a base
-	// (first round, or a failed node list since).
-	seen map[string]nodeSnap
-	// lastAt is the time of that round.
-	lastAt time.Time
-	lost   []LostNode
+func snapOf(n *corev1.Node) nodeSnap {
+	s := nodeSnap{name: truncate(n.Name, maxNameLen), created: n.CreationTimestamp.Time, reason: leaveReason(n)}
+	c, _ := readyCondition(n)
+	s.ready = nodeReady(n)
+	s.since = c.LastTransitionTime.Time
+	return s
 }
 
-// NewNodeTracker returns an empty tracker.
-func NewNodeTracker() *NodeTracker { return &NodeTracker{} }
+// NodeTracker follows the nodes of the cluster through a watch and
+// classifies nodes that vanish by their last seen state, so a node that is
+// tainted and deleted within one pulse round still counts as removed, not
+// lost. The event handlers feed it; the pulse round drains it. It keeps no
+// statement before the watch has synced (or if it never does, e.g. watch is
+// forbidden). It lives in memory only (an agent restart starts it over,
+// nodes that vanish meanwhile are not reported) and is safe for concurrent
+// use.
+type NodeTracker struct {
+	mu    sync.Mutex
+	clock func() time.Time
+	// synced reports whether the initial list has been handled; nil until
+	// set, which counts as not synced.
+	synced func() bool
+	seen   map[string]nodeSnap
+	// pending are the changes not yet drained by a round.
+	pending []NodeChange
+	lost    []LostNode
+}
 
-// listFailed drops the base: after a failed node list the next list is not
-// comparable (a node missing from it may only be missing from a partial
-// answer, and nothing says what happened in between).
-func (t *NodeTracker) listFailed() {
+// NewNodeTracker returns an empty tracker; now stamps events (nil uses
+// time.Now).
+func NewNodeTracker(now func() time.Time) *NodeTracker {
+	if now == nil {
+		now = time.Now
+	}
+	return &NodeTracker{clock: now, seen: map[string]nodeSnap{}}
+}
+
+// SetSynced sets the function that tells whether the watch has delivered its
+// initial list. Until it returns true, added nodes only build the base and
+// deletions and joins are not reported.
+func (t *NodeTracker) SetSynced(fn func() bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.seen = nil
+	t.synced = fn
 }
+
+// Synced reports whether the watch has delivered its initial list.
+func (t *NodeTracker) Synced() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.isSynced()
+}
+
+func (t *NodeTracker) isSynced() bool { return t.synced != nil && t.synced() }
 
 func nodeKey(n *corev1.Node) string {
 	if n.UID != "" {
@@ -152,49 +210,82 @@ func nodeKey(n *corev1.Node) string {
 	return n.Name + "/" + n.CreationTimestamp.UTC().Format(time.RFC3339)
 }
 
-// observe takes the node list of a round at time now and returns the open and
-// the withdrawn lost nodes plus the changes since the round before.
-func (t *NodeTracker) observe(nodes []corev1.Node, now time.Time) (open, withdrawn []LostNode, changes []NodeChange) {
+// OnAdd is the informer's add handler.
+func (t *NodeTracker) OnAdd(obj any) {
+	n, ok := obj.(*corev1.Node)
+	if !ok {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	k := nodeKey(n)
+	snap := snapOf(n)
+	if _, known := t.seen[k]; !known && t.isSynced() {
+		t.pending = append(t.pending, NodeChange{Kind: "joined", Name: snap.name, At: t.clock()})
+	}
+	t.seen[k] = snap
+}
 
-	cur := make(map[string]nodeSnap, len(nodes))
-	for i := range nodes {
-		n := &nodes[i]
-		snap := nodeSnap{name: truncate(n.Name, maxNameLen), created: n.CreationTimestamp.Time, reason: leaveReason(n)}
-		snap.ready = true
-		for _, c := range n.Status.Conditions {
-			if c.Type == corev1.NodeReady {
-				snap.ready = c.Status == corev1.ConditionTrue
-				snap.since = c.LastTransitionTime.Time
+// OnUpdate is the informer's update handler.
+func (t *NodeTracker) OnUpdate(_, obj any) { t.OnAdd(obj) }
+
+// OnDelete is the informer's delete handler. The node in the event is the
+// last state the watch knew and is newer than the remembered one; a
+// DeletedFinalStateUnknown without a usable node falls back to the
+// remembered snapshot of the node with that name.
+func (t *NodeTracker) OnDelete(obj any) {
+	var key string
+	if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+		key, obj = d.Key, d.Obj
+	}
+	n, _ := obj.(*corev1.Node)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var k string
+	var old nodeSnap
+	var known bool
+	if n != nil {
+		k = nodeKey(n)
+		old, known = t.seen[k]
+		if known {
+			// The object in the event beats the snapshot.
+			old = snapOf(n)
+		}
+	} else {
+		for sk, sn := range t.seen {
+			if key != "" && sn.name == truncate(key, maxNameLen) {
+				k, old, known = sk, sn, true
 				break
 			}
 		}
-		if _, ok := t.seen[nodeKey(n)]; !ok && t.seen != nil {
-			changes = append(changes, NodeChange{Kind: "joined", Name: snap.name, At: now})
-		}
-		cur[nodeKey(n)] = snap
 	}
-	if t.seen != nil {
-		for k, old := range t.seen {
-			if _, ok := cur[k]; ok {
-				continue
-			}
-			if old.reason != NodeLeftUnplanned {
-				changes = append(changes, NodeChange{Kind: "removed", Name: old.name, Reason: old.reason, At: now})
-				continue
-			}
-			l := LostNode{Name: old.name, Created: old.created, At: now, WasReady: old.ready}
-			if !old.ready && !old.since.IsZero() && t.lastAt.After(old.since) {
-				l.NotReadyFor = t.lastAt.Sub(old.since)
-			}
-			t.lost = append(t.lost, l)
-			changes = append(changes, NodeChange{Kind: "lost", Name: old.name, Reason: NodeLeftUnplanned, At: now})
-		}
+	delete(t.seen, k)
+	if !known || !t.isSynced() {
+		return
 	}
-	t.seen = cur
-	t.lastAt = now
+	at := t.clock()
+	if old.reason != NodeLeftUnplanned {
+		t.pending = append(t.pending, NodeChange{Kind: "removed", Name: old.name, Reason: old.reason, At: at})
+		return
+	}
+	l := LostNode{Name: old.name, Created: old.created, At: at, WasReady: old.ready}
+	if !old.ready && !old.since.IsZero() && at.After(old.since) {
+		l.NotReadyFor = at.Sub(old.since)
+	}
+	t.lost = append(t.lost, l)
+	t.pending = append(t.pending, NodeChange{Kind: "lost", Name: old.name, Reason: NodeLeftUnplanned, At: at})
+}
 
+// Drain returns the open and the withdrawn lost nodes at time now plus the
+// changes since the last call (each change exactly once). Before the watch
+// has synced it says nothing.
+func (t *NodeTracker) Drain(now time.Time) (open, withdrawn []LostNode, changes []NodeChange) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.isSynced() {
+		return nil, nil, nil
+	}
+	changes, t.pending = t.pending, nil
 	kept := t.lost[:0]
 	for _, l := range t.lost {
 		age := now.Sub(l.At)
@@ -209,11 +300,37 @@ func (t *NodeTracker) observe(nodes []corev1.Node, now time.Time) (open, withdra
 		kept = append(kept, l)
 	}
 	t.lost = kept
+	byTimeThenName := func(l []LostNode) {
+		sort.SliceStable(l, func(i, j int) bool {
+			if !l[i].At.Equal(l[j].At) {
+				return l[i].At.After(l[j].At)
+			}
+			return l[i].Name < l[j].Name
+		})
+	}
+	byTimeThenName(open)
+	byTimeThenName(withdrawn)
 	sort.SliceStable(changes, func(i, j int) bool {
+		if !changes[i].At.Equal(changes[j].At) {
+			return changes[i].At.Before(changes[j].At)
+		}
 		if changes[i].Name != changes[j].Name {
 			return changes[i].Name < changes[j].Name
 		}
 		return changes[i].Kind < changes[j].Kind
 	})
 	return open, withdrawn, changes
+}
+
+// Watch starts a node informer that feeds the tracker until ctx is
+// cancelled. It needs no more than list and watch on nodes; without them
+// the tracker stays silent.
+func (t *NodeTracker) Watch(ctx context.Context, cs kubernetes.Interface) {
+	inf := informers.NewSharedInformerFactory(cs, 0).Core().V1().Nodes().Informer()
+	reg, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: t.OnAdd, UpdateFunc: t.OnUpdate, DeleteFunc: t.OnDelete})
+	if err != nil {
+		return
+	}
+	t.SetSynced(reg.HasSynced)
+	go inf.Run(ctx.Done())
 }
