@@ -8,6 +8,7 @@ import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
@@ -620,5 +621,31 @@ class PulseMapperTest {
         // Gesamtzahl nie kleiner als gelistet.
         val few = certs(PulseOuterClass.CertCheck.newBuilder().addCertificates(cert("kubelet" to "a")).addCertificates(cert("kubelet" to "b")).setCertificatesTotal(-1))!!
         assertEquals(2, few.total)
+    }
+
+    private fun nodeState(st: PulseOuterClass.NodeState) = PulseMapper.toSnapshot(
+        fullPulse().clearNotReadyNodes().addNotReadyNodes(PulseOuterClass.NotReadyNode.newBuilder().setName("n").setState(st)).build(),
+    ).notReadyNodes.single().state
+
+    /** Zustände nicht bereiter Nodes: „tritt bei“, „in Wartung“; 0 (alter Agent) und Unbekanntes gelten als nicht bereit. */
+    @Test
+    fun mapsNodeStatesAndCounts() {
+        assertEquals(NodeState.NOT_READY, nodeState(PulseOuterClass.NodeState.NODE_STATE_NOT_READY))
+        assertEquals(NodeState.JOINING, nodeState(PulseOuterClass.NodeState.NODE_STATE_JOINING))
+        assertEquals(NodeState.MAINTENANCE, nodeState(PulseOuterClass.NodeState.NODE_STATE_MAINTENANCE))
+        assertEquals("alter Agent: nicht bereit", NodeState.NOT_READY, nodeState(PulseOuterClass.NodeState.NODE_STATE_UNSPECIFIED))
+        assertEquals(
+            "neuerer Agent: nicht bereit", NodeState.NOT_READY,
+            PulseMapper.toSnapshot(
+                fullPulse().clearNotReadyNodes().addNotReadyNodes(PulseOuterClass.NotReadyNode.newBuilder().setName("n").setStateValue(42)).build(),
+            ).notReadyNodes.single().state,
+        )
+        val s = PulseMapper.toSnapshot(fullPulse().setNodesJoining(1).setNodesMaintenance(2).build())
+        assertEquals(1 to 2, s.nodesJoining to s.nodesMaintenance)
+        assertEquals("die Ampel bleibt, wie der Agent sie sendet", PulseStatus.RED, s.status)
+        val none = PulseMapper.toSnapshot(fullPulse().build())
+        assertEquals(0 to 0, none.nodesJoining to none.nodesMaintenance)
+        val odd = PulseMapper.toSnapshot(fullPulse().setNodesJoining(-3).setNodesMaintenance(Int.MAX_VALUE).build())
+        assertEquals(0 to 1_000_000, odd.nodesJoining to odd.nodesMaintenance)
     }
 }

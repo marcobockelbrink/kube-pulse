@@ -286,4 +286,43 @@ class NotificationsTest {
             mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "1", "lvl" to "high"), repo, Locale.GERMAN,
         )!!.text)
     }
+
+    /** Hinweise zu verschwundenen Nodes: eigene Meldung je Art (Tag `<cid>-node`), Name nur mit „Details mitsenden“. */
+    @Test
+    fun nodeNoticeHasItsOwnNotification() {
+        val repo = repo()
+        val record = seed(repo, "Produktion", PushSwitches.DEFAULT_NEW.copy(details = true))
+        val blob = seal(cfg.detailKey, "$cid/node", """{"n":"node-3","t":"2026-12-20T10:30:00Z","s":"notready","m":12,"u":true}""")
+        val data = mapOf("cid" to cid, "st" to "notice_new", "k" to "node", "n" to "1", "lvl" to "lost", "d" to blob)
+
+        val content = PushNotifications.content(data, repo, Locale.GERMAN)!!
+        assertEquals("Cluster Produktion", content.title)
+        assertEquals("Node node-3 ist verschwunden (nicht vom Autoscaler entfernt)", content.text)
+        assertEquals("$cid-node", content.tag)
+        assertEquals(record.id, content.cluster)
+        assertEquals(true, content.notice)
+        assertEquals("Node node-3 disappeared (not removed by an autoscaler)", PushNotifications.content(data, repo, Locale.ENGLISH)!!.text)
+        assertEquals("4 Nodes verschwunden", PushNotifications.content(data + ("n" to "4"), repo, Locale.GERMAN)!!.text)
+        // Kaputter oder falsch gebundener Blob: allgemeiner Satz, nie Unsinn.
+        for (d in listOf("kaputt", seal(ByteArray(32) { 3 }, "$cid/node", """{"n":"x"}"""), seal(cfg.detailKey, "$cid/cert", """{"n":"x"}"""))) {
+            assertEquals("Ein Node ist verschwunden", PushNotifications.content(data + ("d" to d), repo, Locale.GERMAN)!!.text)
+        }
+        // Ohne Details-Schalter: kein Name, auch wenn der Blob stimmt.
+        val repo2 = repo()
+        seed(repo2, "Produktion", PushSwitches.DEFAULT_NEW)
+        assertEquals("A node disappeared", PushNotifications.content(data, repo2, Locale.ENGLISH)!!.text)
+        // „Behoben“ gibt es für diese Art nie.
+        assertEquals("Neuer Hinweis zu einem Cluster", PushNotifications.content(data + ("st" to "notice_resolved"), repo, Locale.GERMAN)!!.title)
+    }
+
+    /** Schalter aus: verworfen; die anderen Arten bleiben davon unberührt. */
+    @Test
+    fun nodeNoticeWithSwitchOffIsDropped() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches.DEFAULT_NEW.copy(nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF))
+        assertNull(PushNotifications.content(mapOf("cid" to cid, "st" to "notice_new", "k" to "node", "n" to "1", "lvl" to "lost"), repo, Locale.GERMAN))
+        assertEquals("1 neue Sicherheitslücke, höchste: hoch", PushNotifications.content(
+            mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "1", "lvl" to "high"), repo, Locale.GERMAN,
+        )!!.text)
+    }
 }

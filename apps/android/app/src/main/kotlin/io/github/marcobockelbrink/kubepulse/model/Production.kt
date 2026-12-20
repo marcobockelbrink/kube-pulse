@@ -58,6 +58,7 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
         inviteKeys = deviceKeys,
         invitations = enroller,
         inviteMarker = PrefsInviteMarker(context.applicationContext),
+        settings = AgentWiring.clusterSettings(),
     )
 }
 

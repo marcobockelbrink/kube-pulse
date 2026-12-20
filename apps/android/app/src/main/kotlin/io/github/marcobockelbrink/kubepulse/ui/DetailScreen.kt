@@ -70,6 +70,7 @@ import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.ProblemGroup
 import io.github.marcobockelbrink.kubepulse.core.ProblemPod
@@ -298,7 +299,8 @@ private fun Nodes(res: Resources, s: ClusterSummary, now: Instant) {
 
 @Composable
 private fun NodeRow(res: Resources, n: NotReadyNode, now: Instant) {
-    val red = lightStyle(Light.RED).dot
+    // Nur „nicht bereit“ ist rot; „tritt bei“ und „in Wartung“ sind grau (die Ampel bleibt, wie sie ist).
+    val red = if (n.state == NodeState.NOT_READY) lightStyle(Light.RED).dot else Kp.colors.secondary
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
@@ -309,9 +311,8 @@ private fun NodeRow(res: Resources, n: NotReadyNode, now: Instant) {
             Text(shownName(n.name), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (n.reason.isNotEmpty()) Text(n.reason, style = MaterialTheme.typography.labelSmall, color = Kp.colors.secondary, maxLines = 1)
         }
-        val since = n.since
         Text(
-            if (since == null) res.getString(R.string.detail_not_ready) else res.getString(R.string.detail_not_ready_for, duration(res, since, now)),
+            nodeStateText(res, n, now),
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
             color = red,
         )

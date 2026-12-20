@@ -5,7 +5,7 @@ import java.time.Instant
 /** Spiegel von `kubepulse.v1.Status` (proto: UNSPECIFIED=0, GREEN=1, YELLOW=2, RED=3). */
 enum class PulseStatus { UNSPECIFIED, GREEN, YELLOW, RED }
 
-data class NotReadyNode(val name: String, val since: Instant?, val reason: String)
+data class NotReadyNode(val name: String, val since: Instant?, val reason: String, val state: NodeState = NodeState.NOT_READY)
 
 /**
  * Abstürzender Pod. [reason] (z. B. „OOMKilled“), [exitCode], [container] und [image] gehören zum ersten
@@ -150,6 +150,10 @@ data class PulseSnapshot(
     val nodesTotal: Int = 0,
     val nodesReady: Int = 0,
     val notReadyNodes: List<NotReadyNode> = emptyList(),
+    /** Nicht bereite Nodes, die beitreten (jünger als die Anlaufzeit); 0 bei älteren Agenten. Färben nicht rot. */
+    val nodesJoining: Int = 0,
+    /** Nicht bereite Nodes in Wartung (gesperrt, innerhalb der Wartungsfrist); 0 bei älteren Agenten. Färben nicht rot. */
+    val nodesMaintenance: Int = 0,
     val crashingPods: List<CrashingPod> = emptyList(),
     val podsCrashing: Int = 0,
     /** Hängende Pods (höchstens 20, der am längsten hängende zuerst); leer bei älteren Agenten. */
@@ -183,6 +187,9 @@ data class PulseSnapshot(
      */
     val crashingCount: Int get() = maxOf(podsCrashing, crashingPods.size)
     val stuckCount: Int get() = maxOf(podsStuck, stuckPods.size)
+
+    /** Nodes, die wirklich nicht bereit sind (rot): ohne die beitretenden und die in Wartung; nie negativ. */
+    val nodesNotReady: Int get() = maxOf(0, nodesTotal - nodesReady - nodesJoining - nodesMaintenance)
 
     /** Hängende Rollouts für jede Anzeige: nie weniger, als gelistet sind. Rollouts zählen nicht zu [problemCount]. */
     val rolloutCount: Int get() = maxOf(rolloutsStuck, stuckRollouts.size)

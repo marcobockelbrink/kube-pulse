@@ -4,6 +4,7 @@ import io.github.marcobockelbrink.kubepulse.core.CveLevel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.security.GeneralSecurityException
 import java.time.Instant
 import java.time.LocalDate
@@ -60,6 +61,16 @@ object NoticeCipher {
         if (blob.isNullOrEmpty()) return null
         return try {
             CertDetails.parse(open(key, clusterId, "cert", blob))
+        } catch (_: NoticeException) {
+            null
+        }
+    }
+
+    /** Kurztext eines `node`-Hinweises (AAD mit der Art `node`); `null` bei fehlendem oder unbrauchbarem Blob. */
+    fun openNodeDetailsOrNull(key: ByteArray, clusterId: String, blob: String?): NodeDetails? {
+        if (blob.isNullOrEmpty()) return null
+        return try {
+            NodeDetails.parse(open(key, clusterId, "node", blob))
         } catch (_: NoticeException) {
             null
         }
@@ -122,6 +133,39 @@ data class CertDetails(val kind: String, val name: String, val notAfter: Instant
             } catch (_: java.time.format.DateTimeParseException) {
                 null
             }
+        }
+    }
+}
+
+/**
+ * Klartext eines Hinweises der Art `node` (`pushproto.NodeDetails`): `n` (Name), `t` (Zeit des Verschwindens, RFC 3339),
+ * `s` (`ready` oder `notready`), `m` (Minuten nicht bereit, 0 wenn bereit), `u` (ohne vorheriges Sperren; immer wahr).
+ * Gesäubert.
+ *
+ * @property at `null` ohne gültige Zeit.
+ * @property ready Der Node war bereit, als er verschwand; alles andere als `ready` gilt als nicht bereit.
+ */
+data class NodeDetails(val name: String, val at: Instant?, val ready: Boolean, val notReadyMinutes: Int) {
+    companion object {
+        private const val MAX_FIELD = 128
+        private const val MAX_MINUTES = 1_000_000L
+
+        /** Wirft, wenn es kein JSON-Objekt ist oder der Name fehlt. */
+        fun parse(json: ByteArray): NodeDetails {
+            val o = try {
+                Json.parseToJsonElement(String(json, Charsets.UTF_8)) as? JsonObject
+            } catch (_: IllegalArgumentException) {
+                null
+            } ?: throw NoticeCipher.NoticeException("notice: not json")
+            fun text(k: String) = PushText.sanitise((o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "", MAX_FIELD)
+            val name = text("n").ifEmpty { throw NoticeCipher.NoticeException("notice: no name") }
+            val at = try {
+                Instant.parse(text("t"))
+            } catch (_: java.time.format.DateTimeParseException) {
+                null
+            }
+            val minutes = ((o["m"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: 0L).coerceIn(0L, MAX_MINUTES).toInt()
+            return NodeDetails(name, at, ready = text("s") == "ready", notReadyMinutes = minutes)
         }
     }
 }

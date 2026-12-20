@@ -41,7 +41,10 @@ import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsInfo
 import io.github.marcobockelbrink.kubepulse.model.PushState
 import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
+import io.github.marcobockelbrink.kubepulse.core.NodeGrace
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
+import io.github.marcobockelbrink.kubepulse.model.SettingsState
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 
@@ -72,6 +75,8 @@ fun ClusterSettingsScreen(
     validateName: (String) -> io.github.marcobockelbrink.kubepulse.core.ClusterRenameException? = { null },
     onClearRenameError: () -> Unit = {},
     onRestoreOriginalName: () -> Boolean = { true },
+    nodeSettings: SettingsState? = null,
+    onSaveNodeSettings: (NodeGrace) -> Unit = {},
     onPushChange: (PushSwitches) -> Unit = {},
     onSleepChange: (SleepSchedule?) -> Unit = {},
     onRetryPush: () -> Unit = {},
@@ -181,8 +186,10 @@ fun ClusterSettingsScreen(
             }
         }
         push?.let {
-            PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, row.noticesSupported, row.certNoticesSupported, onPushChange, onRetryPush, onOpenNotificationSettings)
+            PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, row.noticesSupported, row.certNoticesSupported, row.nodeNoticesSupported, onPushChange, onRetryPush, onOpenNotificationSettings)
         }
+        // Anlaufzeit und Wartungsfrist beim Agenten; nicht in der Demo ohne Zustand, nicht bei einem Agenten ohne sie.
+        NodeSettingsSection(nodeSettings, onSaveNodeSettings)
         // Nur, wenn die App für den Cluster mit dem Relay spricht (ein Schalter an, Relay kennt Schlafzeiten).
         if (!isDemo && push == PushState.Ready && row.sleepAvailable) SleepSection(row.sleep, pushBusy, onChange = onSleepChange)
         // Die Demo hat nichts zu entfernen.
@@ -286,6 +293,7 @@ private fun PushSection(
     silenceSupported: Boolean,
     noticesSupported: Boolean,
     certNoticesSupported: Boolean,
+    nodeNoticesSupported: Boolean,
     onChange: (PushSwitches) -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -298,9 +306,11 @@ private fun PushSection(
             stringResource(R.string.push_unreachable_footer).takeIf { silenceSupported },
             stringResource(if (noticesSupported) R.string.push_cve_footer else R.string.push_cve_unsupported),
             stringResource(R.string.push_cert_unsupported).takeIf { !certNoticesSupported },
+            stringResource(R.string.push_node_footer),
+            stringResource(R.string.push_node_unsupported).takeIf { !nodeNoticesSupported },
         ).joinToString("\n\n")
     }
-    // Details gibt es nur zu Rot, Gelb, Grün, Sicherheitslücken und Zertifikaten.
+    // Details gibt es nur zu Rot, Gelb, Grün, Sicherheitslücken, Zertifikaten und verschwundenen Nodes.
     val colours = switches.hasDetails
     fun set(next: PushSwitches) = onChange(if (next.hasDetails) next else next.copy(details = false))
     Section(stringResource(R.string.push_title), footer = footer) {
@@ -324,6 +334,11 @@ private fun PushSection(
                 // Relay, der nur `cve` kennt: ebenso gesperrt (die App fragt täglich neu), Grund im Fußtext.
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                 CertThresholdRow(switches.certMin, !busy && certNoticesSupported) { set(switches.copy(certMin = it)) }
+                // Relay ohne `node`: ebenso gesperrt (die App fragt täglich neu), Grund im Fußtext.
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                SwitchRow(stringResource(R.string.push_node), switches.nodeMin != NodeThreshold.OFF, !busy && nodeNoticesSupported) {
+                    set(switches.copy(nodeMin = if (it) NodeThreshold.LOST else NodeThreshold.OFF))
+                }
                 if (blocked && switches.anyOn) {
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                     HintText(stringResource(R.string.push_blocked))

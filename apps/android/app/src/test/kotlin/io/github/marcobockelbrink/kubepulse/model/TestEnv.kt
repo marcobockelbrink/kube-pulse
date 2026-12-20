@@ -327,6 +327,9 @@ class FakeRelay : RelayApi {
     /** Relay, der nur `cve` kennt: lehnt die Schwelle für Zertifikate ab (die für Sicherheitslücken nimmt er an). */
     var noCertNotices = false
 
+    /** Relay mit `cve` und `cert`, aber ohne `node`: lehnt die Schwelle für verschwundene Nodes ab. */
+    var noNodeNotices = false
+
     /** Antwort auf die Abfrage des Stands; [stateFailure] lässt sie scheitern. */
     var state = ClusterRelayState(null, Instant.EPOCH, null)
     var stateFailure: PushError? = null
@@ -341,12 +344,14 @@ class FakeRelay : RelayApi {
         devices += deviceId
         val noThreshold = switches.cveMin == io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF
         val noCertThreshold = switches.certMin == io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF
+        val noNodeThreshold = switches.nodeMin == io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF
         return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }
             .map {
                 RelaySupport(
                     unreachable = !oldRelay,
                     notices = noThreshold || !(oldRelay || noNotices),
                     certNotices = noCertThreshold || !(oldRelay || noNotices || noCertNotices),
+                    nodeNotices = noNodeThreshold || !(oldRelay || noNotices || noCertNotices || noNodeNotices),
                 )
             }
     }
@@ -403,7 +408,7 @@ object DeviceChains {
 
 /** Echte Ablage in einer temporären Datei, alles andere als zählende Attrappen. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class TestEnv(private val test: TestScope, marked: Boolean = false) {
+class TestEnv(private val test: TestScope, marked: Boolean = false, withSettings: Boolean = true) {
     /** `marked`: Modell auf „main“, Arbeit auf „io“ (beide markiert, siehe [ThreadMarks]). */
     val main: CoroutineDispatcher? = if (marked) MarkedDispatcher(StandardTestDispatcher(test.testScheduler), "main") else null
     val io: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler).let { if (marked) MarkedDispatcher(it, "io") else it }
@@ -423,6 +428,9 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     var dnsCalls = 0
     val relay = FakeRelay()
     val notifications = FakeNotifications()
+
+    /** Einstellungen eines Clusters beim Agenten (Anlaufzeit, Wartungsfrist). */
+    val settings = FakeSettings()
 
     /** Aktuelles FCM-Token (`null`: kein Push-Dienst). */
     var fcmToken: String? = TOKEN_A
@@ -503,6 +511,7 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
         inviteKeys = keys,
         invitations = agent,
         inviteMarker = marker,
+        settings = if (withSettings) settings else null,
     )
 
     fun model() = AppModel(env, main?.let { test.backgroundScope + it } ?: test.backgroundScope)
@@ -556,4 +565,44 @@ fun inviteLink(name: String = "Prod Cluster", person: String = "anna", host: Str
     val caf = b64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(ca))
     return "kubepulse://add?v=3&name=${esc(name)}&as=$person&addr=${esc("$host:9090")}&enroll=${esc("$host:9443")}" +
         "&caf=$caf&inv=inv-7k2m9x.${b64.encodeToString(ByteArray(32) { 0x11 })}"
+}
+
+/** Agent für `GetClusterSettings`/`SetClusterSettings`: hält den Stand, prüft die Basisversion wie der echte. */
+class FakeSettings : io.github.marcobockelbrink.kubepulse.model.ClusterSettingsSource {
+    var current = io.github.marcobockelbrink.kubepulse.core.ClusterSettings(
+        io.github.marcobockelbrink.kubepulse.core.NodeGrace.DEFAULT, version = 0, editable = true, persisted = true,
+    )
+
+    /** Scheitert jeder Abruf bzw. jedes Speichern mit diesem Fehler. */
+    var failure: Throwable? = null
+    var setFailure: Throwable? = null
+
+    /** Ob nach dem Speichern `persisted` gilt (Push an). */
+    var persistedAfterSet = true
+    var gets = 0
+
+    /** Gespeichert: (Werte, Basisversion, Token). */
+    val sets = mutableListOf<Triple<io.github.marcobockelbrink.kubepulse.core.NodeGrace, Long, String?>>()
+
+    /** Token je Abruf. */
+    val tokens = mutableListOf<String?>()
+
+    override suspend fun get(config: ClusterConfig, identity: ClientIdentity, accessToken: String?): io.github.marcobockelbrink.kubepulse.core.ClusterSettings {
+        gets++
+        tokens += accessToken
+        failure?.let { throw it }
+        return current
+    }
+
+    override suspend fun set(
+        config: ClusterConfig, identity: ClientIdentity, accessToken: String?,
+        grace: io.github.marcobockelbrink.kubepulse.core.NodeGrace, baseVersion: Long,
+    ): io.github.marcobockelbrink.kubepulse.core.ClusterSettings {
+        sets += Triple(grace, baseVersion, accessToken)
+        failure?.let { throw it }
+        setFailure?.let { f -> setFailure = null; throw f }
+        if (baseVersion != current.version) throw io.github.marcobockelbrink.kubepulse.agent.SettingsException.Aborted()
+        current = current.copy(grace = grace, version = current.version + 1, persisted = persistedAfterSet)
+        return current
+    }
 }

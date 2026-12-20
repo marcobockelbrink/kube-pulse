@@ -9,11 +9,13 @@ import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.RelaySupport
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import io.github.marcobockelbrink.kubepulse.store.DeferredCerts
+import io.github.marcobockelbrink.kubepulse.store.DeferredNodes
 import io.github.marcobockelbrink.kubepulse.store.DeferredNotices
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -137,8 +139,9 @@ class PushRegistrar(
             fun due(since: java.time.Instant) = !Duration.between(since, now).minus(NOTICES_RETRY).isNegative
             val retryCve = repo.deferredNotices(record.id)?.takeIf { it.cve != null && due(it.since) }?.cve
             val retryCert = repo.deferredCerts(record.id)?.takeIf { it.cert != null && due(it.since) }?.cert
-            if (repo.pushSynced(record.id) == tag && !repo.quietPush(record.id) && retryCve == null && retryCert == null) continue
-            val switches = push.copy(cveMin = retryCve ?: push.cveMin, certMin = retryCert ?: push.certMin)
+            val retryNode = repo.deferredNodes(record.id)?.takeIf { it.node != null && due(it.since) }?.node
+            if (repo.pushSynced(record.id) == tag && !repo.quietPush(record.id) && retryCve == null && retryCert == null && retryNode == null) continue
+            val switches = push.copy(cveMin = retryCve ?: push.cveMin, certMin = retryCert ?: push.certMin, nodeMin = retryNode ?: push.nodeMin)
             relay.subscribe(cfg, repo.deviceId(), current, switches).onSuccess { support -> applied(record.id, switches, support, tag) }
         }
     }
@@ -147,13 +150,16 @@ class PushRegistrar(
      * Angenommene Anmeldung speichern. Älterer Relay: angemeldet ohne „Nicht erreichbar“ bzw. ohne Hinweise; so wird
      * es auch gespeichert. Nur eine gesendete Schwelle sagt etwas darüber, ob der Relay Hinweise (bzw. Zertifikats-
      * Hinweise) kann: angenommen → Vormerkung gelöscht, abgelehnt → vorgemerkt (täglich still neu, siehe [sync]).
-     * Beides gilt getrennt: Ein Relay, der nur `cve` kennt, lehnt `cert` ab; die Schwelle für `cve` geht nie verloren.
+     * Alles gilt getrennt: Ein Relay, der nur `cve` kennt, lehnt `cert` und `node` ab; ein Relay mit `cve` und `cert` lehnt nur
+     * `node` ab; die Schwelle für `cve` geht nie verloren.
      */
     private fun applied(id: UUID, switches: PushSwitches, support: RelaySupport, tag: String) {
         var stored = switches
         if (!support.unreachable) stored = stored.copy(unreachable = false)
         if (!support.notices) stored = stored.copy(cveMin = CveThreshold.OFF)
         if (!support.certNotices) stored = stored.copy(certMin = CertThreshold.OFF)
+        if (!support.nodeNotices) stored = stored.copy(nodeMin = NodeThreshold.OFF)
+        val sentNode = switches.nodeMin != NodeThreshold.OFF
         val sentCve = switches.cveMin != CveThreshold.OFF
         val sentCert = switches.certMin != CertThreshold.OFF
         repo.applyPush(
@@ -162,6 +168,8 @@ class PushRegistrar(
             noticesAccepted = sentCve && support.notices,
             certs = if (sentCert && !support.certNotices) DeferredCerts(clock.instant(), switches.certMin) else null,
             certsAccepted = sentCert && support.certNotices,
+            nodes = if (sentNode && !support.nodeNotices) DeferredNodes(clock.instant(), switches.nodeMin) else null,
+            nodesAccepted = sentNode && support.nodeNotices,
         )
     }
 

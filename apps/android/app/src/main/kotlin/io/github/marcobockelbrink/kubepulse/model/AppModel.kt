@@ -6,6 +6,9 @@ import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
 import io.github.marcobockelbrink.kubepulse.agent.InviteException
 import io.github.marcobockelbrink.kubepulse.core.Access
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.ClusterSettings
+import io.github.marcobockelbrink.kubepulse.core.NodeGrace
+import io.github.marcobockelbrink.kubepulse.agent.SettingsException
 import io.github.marcobockelbrink.kubepulse.core.ClusterRename
 import io.github.marcobockelbrink.kubepulse.core.ClusterRenameException
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
@@ -26,6 +29,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.push.NoFcmToken
@@ -250,6 +254,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     silenceSupported = !repo.noSilence(r.id),
                     noticesSupported = repo.deferredNotices(r.id) == null,
                     certNoticesSupported = repo.deferredCerts(r.id) == null,
+                    nodeNoticesSupported = repo.deferredNodes(r.id) == null,
                 )
             },
         )
@@ -367,6 +372,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         val d = demo.value ?: return
         d.driver.stop()
         demo.value = null
+        mutableSettings.value = emptyMap()
         scope.launch { startRealIfForeground() }
     }
 
@@ -876,7 +882,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 val turningOn = (switches.red && !before.red) || (switches.yellow && !before.yellow) ||
                     (switches.green && !before.green) || (switches.unreachable && !before.unreachable) ||
                     (switches.cveMin != CveThreshold.OFF && before.cveMin == CveThreshold.OFF) ||
-                    (switches.certMin != CertThreshold.OFF && before.certMin == CertThreshold.OFF)
+                    (switches.certMin != CertThreshold.OFF && before.certMin == CertThreshold.OFF) ||
+                    (switches.nodeMin != NodeThreshold.OFF && before.nodeMin == NodeThreshold.OFF)
                 if (turningOn && !ensureNotifications()) {
                     mutableProblem.value = Problem.NOTIFICATIONS_OFF
                     return@launch
@@ -888,6 +895,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 // Eigene Wahl einer anderen Schwelle ersetzt die vorgemerkte (wie iOS `setPush`).
                 if (switches.cveMin != before.cveMin) io { repo.dropDeferredCve(id) }
                 if (switches.certMin != before.certMin) io { repo.dropDeferredCert(id) }
+                if (switches.nodeMin != before.nodeMin) io { repo.dropDeferredNode(id) }
                 io { reg.apply(id, cfg, switches) }.onFailure { mutableProblem.value = Problem.of(it) }
                 records.value = repo.records()
                 relayStates.value = repo.relayStates()
@@ -965,6 +973,90 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (id in mutablePushBusy.value) return null
         return scope.launch {
             if (io { repo.wantedPush(id) } != null) applyWantedPush(id) else fetchPushConfig(id)
+        }
+    }
+
+    // Einstellungen „Nodes“ (Anlaufzeit, Wartungsfrist) beim Agenten
+
+    private val mutableSettings = MutableStateFlow<Map<UUID, SettingsState>>(emptyMap())
+
+    /** Einstellungen je Cluster für die Cluster-Seite; ein Cluster ohne Eintrag (nie geladen, keine Quelle) zeigt nichts. */
+    val settingsStates: StateFlow<Map<UUID, SettingsState>> = mutableSettings.asStateFlow()
+
+    private fun setSettingsState(id: UUID, state: SettingsState?) = mutableSettings.update { if (state == null) it - id else it + (id to state) }
+
+    private suspend fun settingsToken(config: ClusterConfig): String? =
+        // Eingeladen: kein Token (mTLS mit dem Gerätezertifikat), nie den Token-Manager fragen.
+        config.oidc?.let { accessToken(it.issuer.toString(), false) }
+
+    /**
+     * Cluster-Seite geöffnet: Anlaufzeit und Wartungsfrist beim Agenten lesen. Ein Agent ohne die Aufrufe lässt den
+     * Abschnitt entfallen; ein Fehler steht als [SettingsState.Failed], ein schon gelesener Stand bleibt dabei sichtbar.
+     * In der Demo gelten die Standardwerte nur im Speicher.
+     */
+    fun loadSettings(id: UUID): Job? {
+        demo.value?.let {
+            if (mutableSettings.value[id] == null) {
+                setSettingsState(id, SettingsState.Ready(ClusterSettings(NodeGrace.DEFAULT, version = 0, editable = true, persisted = false)))
+            }
+            return scope.launch { }
+        }
+        val source = env.settings ?: return null
+        val r = record(id) ?: return null
+        if (!opened.isCompleted || mutableLoadFailed.value) return null
+        if (mutableSettings.value[id] is SettingsState.Loading) return null
+        return scope.launch {
+            if (mutableSettings.value[id] == null) setSettingsState(id, SettingsState.Loading)
+            fetchSettings(id, r.config, source, changed = false)
+        }
+    }
+
+    private suspend fun fetchSettings(id: UUID, config: ClusterConfig, source: ClusterSettingsSource, changed: Boolean) {
+        try {
+            val token = settingsToken(config)
+            val settings = io { source.get(config, identity(config), token) }
+            if (record(id) != null) setSettingsState(id, SettingsState.Ready(settings, changedMeanwhile = changed))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SettingsException.Unsupported) {
+            setSettingsState(id, SettingsState.Unsupported)
+        } catch (e: Exception) {
+            // Ein schon gelesener Stand bleibt sichtbar; sonst steht der Fehler da.
+            if (mutableSettings.value[id] !is SettingsState.Ready) setSettingsState(id, SettingsState.Failed(Problem.of(e)))
+        }
+    }
+
+    /**
+     * Speichert Anlaufzeit und Wartungsfrist (nur [ClusterSettings.editable] und Werte in den Bereichen, sonst `null`
+     * und kein Aufruf). Der Agent prüft die Basisversion: `ABORTED` (ein anderes Gerät war schneller) und
+     * `PERMISSION_DENIED` laden den gültigen Stand neu; bei `ABORTED` sagt die Anzeige es ([SettingsState.Ready.changedMeanwhile]).
+     * Andere Fehler lassen den Stand stehen und melden ein [Problem].
+     */
+    fun saveSettings(id: UUID, grace: NodeGrace): Job? {
+        val current = (mutableSettings.value[id] as? SettingsState.Ready) ?: return null
+        if (!current.settings.editable || !grace.isValid || current.saving) return null
+        demo.value?.let {
+            setSettingsState(id, current.copy(settings = current.settings.copy(grace = grace)))
+            return scope.launch { }
+        }
+        val source = env.settings ?: return null
+        val r = record(id) ?: return null
+        setSettingsState(id, current.copy(saving = true, changedMeanwhile = false))
+        return scope.launch {
+            try {
+                val token = settingsToken(r.config)
+                val saved = io { source.set(r.config, identity(r.config), token, grace, current.settings.version) }
+                if (record(id) != null) setSettingsState(id, SettingsState.Ready(saved))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SettingsException.Aborted) {
+                fetchSettings(id, r.config, source, changed = true)
+            } catch (_: SettingsException.Denied) {
+                fetchSettings(id, r.config, source, changed = false)
+            } catch (e: Exception) {
+                mutableProblem.value = Problem.of(e)
+                setSettingsState(id, current.copy(saving = false))
+            }
         }
     }
 
@@ -1575,6 +1667,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 discardWatcher(id)
                 records.value = repo.records()
                 fetchedPush.update { it - id }
+                mutableSettings.update { it - id }
                 launchPushSync()
             } finally {
                 removing = null

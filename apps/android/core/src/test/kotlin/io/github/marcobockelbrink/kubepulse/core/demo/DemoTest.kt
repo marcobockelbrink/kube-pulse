@@ -140,7 +140,7 @@ class DemoTest {
         }
 
         assertEquals(PulseStatus.GREEN, lab.pulse.status)
-        assertEquals(4 to 4, lab.pulse.nodesReady to lab.pulse.nodesTotal)
+        assertEquals("docker-lab: ein Node tritt bei", 3 to 4, lab.pulse.nodesReady to lab.pulse.nodesTotal)
         assertEquals(96, lab.pulse.podsRunning)
         assertEquals(now.minusSeconds(8), lab.receivedAt)
     }

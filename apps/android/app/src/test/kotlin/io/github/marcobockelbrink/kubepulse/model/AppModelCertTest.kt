@@ -72,7 +72,7 @@ class AppModelCertTest {
         val env = TestEnv(this)
         env.relay.noCertNotices = true
         val (model, id) = subscribed(env)
-        assertEquals(PushSwitches.DEFAULT_NEW.copy(certMin = CertThreshold.OFF), model.row(id).push)
+        assertEquals(PushSwitches.DEFAULT_NEW.copy(certMin = CertThreshold.OFF, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF), model.row(id).push)
         assertFalse(model.row(id).certNoticesSupported)
         assertTrue("Sicherheitslücken kennt er", model.row(id).noticesSupported)
         assertEquals(DeferredCerts(env.clock.instant(), CertThreshold.D30), env.reopen().deferredCerts(id))
@@ -86,7 +86,7 @@ class AppModelCertTest {
         val env = TestEnv(this)
         env.relay.noNotices = true
         val (model, id) = subscribed(env)
-        assertEquals(PushSwitches.DEFAULT_NEW.copy(cveMin = CveThreshold.OFF, certMin = CertThreshold.OFF), model.row(id).push)
+        assertEquals(PushSwitches.DEFAULT_NEW.copy(cveMin = CveThreshold.OFF, certMin = CertThreshold.OFF, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF), model.row(id).push)
         assertFalse(model.row(id).noticesSupported)
         assertFalse(model.row(id).certNoticesSupported)
         assertEquals(DeferredNotices(env.clock.instant(), CveThreshold.HIGH), env.reopen().deferredNotices(id))
@@ -144,8 +144,10 @@ class AppModelCertTest {
         assertNull(env.reopen().deferredCerts(id))
         assertTrue(model.row(id).certNoticesSupported)
         retryAfter(model, env, Duration.ofHours(25))
-        assertEquals("nichts mehr nachzuholen", CertThreshold.D7, env.relay.calls.last().switches!!.certMin)
-        assertEquals(2, env.relay.calls.size)
+        // Die Zertifikats-Schwelle ist erledigt; nur die vorgemerkte Schwelle für Nodes wird einmal nachgeholt.
+        assertEquals(CertThreshold.D7, env.relay.calls.last().switches!!.certMin)
+        assertEquals(io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.LOST, env.relay.calls.last().switches!!.nodeMin)
+        assertEquals(3, env.relay.calls.size)
     }
 
     /** Ein anderer Schalter sagt nichts über Zertifikate: die Vormerkung bleibt. */

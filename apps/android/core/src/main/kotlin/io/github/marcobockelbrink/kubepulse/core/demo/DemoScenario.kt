@@ -11,6 +11,7 @@ import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
+import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
@@ -163,6 +164,13 @@ object DemoScenario {
 
     /** Nicht bereiter Node `worker-4` (Produktion rot). */
     internal fun worker4(since: Instant) = NotReadyNode(name = "worker-4", since = since, reason = "KubeletNotReady")
+
+    /** Neuer Node `worker-4` im docker-lab, der gerade beitritt (nicht bereit, aber nicht rot): 3 von 4 bereit, 1 tritt bei. */
+    private fun PulseSnapshot.withJoining(now: Instant) = copy(
+        nodesReady = nodesTotal - 1,
+        nodesJoining = 1,
+        notReadyNodes = listOf(NotReadyNode("worker-4", now.minusSeconds(120), "KubeletNotReady", NodeState.JOINING)),
+    )
 
     /** Crashende Pods in Staging (payments/api zuerst, die meisten Neustarts). */
     internal fun crashingPods(now: Instant): List<CrashingPod> = (0 until 20).map { n ->
@@ -328,5 +336,6 @@ object DemoScenario {
     internal fun stagingGreen(now: Instant) =
         pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212, now).copy(certs = stagingCerts(now)).withLoad(stagingNodes())
 
-    internal fun labGreen(now: Instant) = pulse(PulseStatus.GREEN, ready = 4, total = 4, running = 96, now).withLoad(labNodes())
+    internal fun labGreen(now: Instant) =
+        pulse(PulseStatus.GREEN, ready = 4, total = 4, running = 96, now).withJoining(now).withLoad(labNodes())
 }
