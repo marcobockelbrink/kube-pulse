@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Agent bleibt rein lesend, **nie Secrets**. Neue Rechte genau: Role in `default`: `list` auf `endpointslices` (`discovery.k8s.io`); Role in `kube-system`: `get` auf `configmaps` mit `resourceNames: ["extension-apiserver-authentication"]`; ClusterRole: `list` auf `validatingwebhookconfigurations`, `mutatingwebhookconfigurations` (`admissionregistration.k8s.io`) und `apiservices` (`apiregistration.k8s.io`).
-- Kubelet: nur TLS-Handshake ohne Client-Zertifikat, Zertifikat lesen, sofort schließen; **keine HTTP-Anfrage**; `InsecureSkipVerify` nur zum Lesen; Zeitlimit 5 s, höchstens 10 gleichzeitig.
+- Kubelet: nur TLS-Handshake ohne Client-Zertifikat, Zertifikat lesen, sofort schließen; **keine HTTP-Anfrage**; Prüfung gegen leere CA-Liste, Zertifikate aus dem Prüffehler (seit dem CodeQL-Fix kein `InsecureSkipVerify` mehr); Zeitlimit 5 s, höchstens 10 gleichzeitig.
 - Chart-Upgrade bricht nichts: `nodeCIDRs` leer → **kein Render-Fehler**, keine Kubelet-Egress-Regel, Agent bekommt `KUBE_PULSE_KUBELET_CERTS=no-egress`.
 - Ampel bleibt unberührt.
 - Stufen (Wire-Werte, aufsteigend): `d30`, `d7`, `d1`, `expired`. Restlaufzeit `r`: `r <= 0` → `expired`; `r <= 24h` → `d1`; `r <= 7·24h` → `d7`; `r <= 30·24h` → `d30`; sonst ok (nicht gemeldet).
@@ -87,7 +87,7 @@
   - `type KubeletMode string` – `KubeletOn="on"`, `KubeletNoEgress="no-egress"`, `KubeletOff="off"`
   - `type Reader struct { CS kubernetes.Interface; CAData []byte; ServerName string; APIPort string; Dial func(ctx context.Context, addr string, serverName string) ([]*x509.Certificate, error); Kubelets KubeletMode; Log *slog.Logger }`
   - `func (r *Reader) Read(ctx context.Context, nodes []corev1.Node, onlyNodes map[string]bool) (readings []Reading, present map[Source]bool, kubeletsUnreachable int)` – `onlyNodes != nil`: nur Kubelets dieser Nodes lesen (neue Nodes), sonst alles.
-  - `func TLSDial(timeout time.Duration) func(ctx context.Context, addr, serverName string) ([]*x509.Certificate, error)` – `tls.Dialer` mit `InsecureSkipVerify: true`, kein Client-Zertifikat, `ServerName`, nach dem Handshake `PeerCertificates` kopieren und schließen; nichts schreiben.
+  - `func TLSDial(timeout time.Duration) func(ctx context.Context, addr, serverName string) ([]*x509.Certificate, error)` – `tls.Dialer` mit leerer `RootCAs`-Liste (Prüfung schlägt immer fehl), kein Client-Zertifikat, `ServerName`; die Zertifikate aus `tls.CertificateVerificationError.UnverifiedCertificates` kopieren; nichts schreiben. (Ursprünglich `InsecureSkipVerify` + `PeerCertificates`, ersetzt wegen CodeQL `go/disabled-certificate-check`.)
 
 Regeln:
 - `cluster-ca`: `ParsePEM(CAData)`, Name `"cluster-ca"`.

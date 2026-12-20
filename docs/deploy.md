@@ -510,7 +510,9 @@ der App (Cluster-Detail, Mitteilungen 30 Tage, 7 Tage, 1 Tag vorher und „abgel
 aus den EndpointSlices von `default/kubernetes`), die Client- und Front-Proxy-CA der ConfigMap
 `kube-system/extension-apiserver-authentication`, die `caBundle`-Felder der Webhooks und
 APIServices und das Serving-Zertifikat jedes Kubelets (TLS-Handshake auf Port 10250, ohne
-Client-Zertifikat, nichts wird gesendet). Das Client-Zertifikat des Kubelets ist von außen nicht
+Client-Zertifikat, nichts wird gesendet). Der Agent prüft die Kette gegen eine leere CA-Liste und bricht den Handshake
+nach dem Server-Zertifikat ab; Kubelet und API-Server vermerken das evtl. als `TLS handshake error … bad
+certificate` (wenige Zeilen alle 6 Stunden, kein Fehler). Das Client-Zertifikat des Kubelets ist von außen nicht
 sichtbar. Alle 6 Stunden, neue Nodes beim nächsten Puls. **Keine Secrets**: der Agent bekommt kein
 Leserecht darauf.
 
@@ -561,7 +563,9 @@ never changes because of them. Read: the cluster CA, the certificate of every AP
 from the EndpointSlices of `default/kubernetes`), the client and front-proxy CA from the ConfigMap
 `kube-system/extension-apiserver-authentication`, the `caBundle` fields of webhooks and APIServices
 and each kubelet's serving certificate (TLS handshake on port 10250, no client certificate, nothing
-is sent). The kubelet's client certificate is not visible from outside. Every 6 hours, new nodes at
+is sent). The agent verifies the chain against an empty CA list and aborts the handshake after the
+server certificate; kubelets and API servers may log this as `TLS handshake error … bad certificate`
+(a few lines every 6 hours, not an error). The kubelet's client certificate is not visible from outside. Every 6 hours, new nodes at
 the next pulse. **No Secrets**: the agent gets no read access to them. New rights (read-only, all
 from the chart): ClusterRole `list` on `validatingwebhookconfigurations`, `mutatingwebhookconfigurations`
 and `apiservices`; Role in `default` `list` on `endpointslices`; Role in `kube-system` `get` on the

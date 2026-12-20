@@ -467,6 +467,75 @@ func TestTLSDialByIPWithoutServerName(t *testing.T) {
 	}
 }
 
+// testCert signiert ein Zertifikat (parent nil: selbst signiert) und gibt es samt Schlüssel zurück.
+func testCert(t *testing.T, serial int64, name string, ca bool, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(serial),
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		DNSNames:              []string{name},
+		IsCA:                  ca,
+		BasicConstraintsValid: true,
+	}
+	if parent == nil {
+		parent, parentKey = tmpl, key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, key
+}
+
+// Eine Kette (Leaf, Zwischen-CA, Root) kommt vollständig und in der Reihenfolge
+// des Servers zurück; auch wenn der Server ein Client-Zertifikat verlangt
+// (TLS 1.2 und 1.3), denn der Agent bricht nach dem Server-Zertifikat ab.
+func TestTLSDialReturnsChainInServerOrder(t *testing.T) {
+	root, rootKey := testCert(t, 1, "root.invalid", true, nil, nil)
+	mid, midKey := testCert(t, 2, "mid.invalid", true, root, rootKey)
+	leafCert, leafKey := testCert(t, 3, "leaf.invalid", false, mid, midKey)
+	chain := tls.Certificate{Certificate: [][]byte{leafCert.Raw, mid.Raw, root.Raw}, PrivateKey: leafKey}
+	for _, tc := range []struct {
+		name    string
+		version uint16
+		auth    tls.ClientAuthType
+	}{
+		{"tls12", tls.VersionTLS12, tls.NoClientCert},
+		{"tls13", tls.VersionTLS13, tls.NoClientCert},
+		{"tls12-client-cert", tls.VersionTLS12, tls.RequireAndVerifyClientCert},
+		{"tls13-client-cert", tls.VersionTLS13, tls.RequireAndVerifyClientCert},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			srv.TLS = &tls.Config{Certificates: []tls.Certificate{chain}, MinVersion: tc.version, MaxVersion: tc.version, ClientAuth: tc.auth}
+			srv.StartTLS()
+			defer srv.Close()
+			got, err := TLSDial(2*time.Second)(context.Background(), srv.Listener.Addr().String(), "leaf.invalid")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []*x509.Certificate{leafCert, mid, root}
+			if len(got) != len(want) {
+				t.Fatalf("got %d certificates, want %d", len(got), len(want))
+			}
+			for i := range want {
+				if !got[i].Equal(want[i]) {
+					t.Errorf("certificate %d differs", i)
+				}
+			}
+		})
+	}
+}
+
 func TestTLSDialTimeout(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
