@@ -7,6 +7,7 @@ import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentEvent
 import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentHistory
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSourceException
+import io.github.marcobockelbrink.kubepulse.store.StoreStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -449,6 +450,64 @@ class AppModelEventLogTest {
         runCurrent()
         model.flushEventLog()
         assertEquals(listOf(LogKind.CLUSTER_REMOVED), store.inner.load().filter { it.clusterId == stranger }.map { it.kind })
+        model.onBackground()
+    }
+
+    /** Ein Lesen des echten Verlaufs, das schon läuft, wenn die Demo startet, darf die Demo-Anzeige nicht überschreiben. */
+    @Test
+    fun demoStartedWhileTheRealLogIsBeingReadKeepsItsOwnHistory() = runTest {
+        val inner = MemoryEventLogStore()
+        val seen = io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry("a1", UUID.randomUUID(), Instant.ofEpochSecond(1_800_000_000), LogKind.CLUSTER_REMOVED)
+        inner.save(listOf(seen))
+        var demoStart: (() -> Unit)? = null
+        var loads = 0
+        val store = object : io.github.marcobockelbrink.kubepulse.core.eventlog.EventLogStore {
+            // Das erste Lesen scheitert (der Start-Abgleich lässt den Verlauf ungelesen); im zweiten, dem von refreshEvents,
+            // „hängt“ die Ablage, und mitten darin startet die Demo (der Test-Dispatcher ist ein Thread).
+            override fun load(): List<io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry> {
+                if (++loads == 1) throw java.io.IOException("gesperrt")
+                demoStart?.also { demoStart = null }?.invoke()
+                return inner.load()
+            }
+
+            override fun save(entries: List<io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry>) = inner.save(entries)
+        }
+        val env = TestEnv(this, eventStore = store)
+        env.seed(testConfig("Produktion"))
+        val model = env.model()
+        demoStart = { model.startDemo() }
+        runCurrent()
+        model.flushEventLog()
+        runCurrent()
+
+        assertTrue("Demo läuft", model.isDemo.value)
+        assertTrue("Demo-Verlauf bleibt", model.events.value.any { it.kind == LogKind.NODE_JOINED })
+        assertTrue("kein echter Eintrag", model.events.value.none { it.clusterId == seen.clusterId })
+        model.endDemo()
+        model.onBackground()
+    }
+
+    /** „Ablage zurücksetzen“ ist wie eine frische Installation: der Verlauf ist leer, nichts wird zu „Cluster entfernt“. */
+    @Test
+    fun resetStoreWipesTheEventLogWithoutRemovedMarkers() = runTest {
+        val env = TestEnv(this)
+        val a = UUID.randomUUID()
+        env.eventLog.record(LogKind.CLUSTER_ADDED, a)
+        env.eventLog.record(LogKind.CONNECTION_LOST, a)
+        env.file.writeBytes(byteArrayOf(1, 2, 3)) // Ablage nicht lesbar
+        val model = env.model()
+        runCurrent()
+        assertEquals(StoreStatus.UNAVAILABLE, model.storeStatus.value)
+
+        model.resetStore()!!.join()
+        runCurrent()
+        model.flushEventLog()
+        runCurrent()
+
+        assertEquals(StoreStatus.OPEN, model.storeStatus.value)
+        assertTrue("Verlauf leer", env.eventLog.entries(null).isEmpty())
+        assertTrue(model.events.value.isEmpty())
+        assertTrue(model.events.value.none { it.kind == LogKind.CLUSTER_REMOVED })
         model.onBackground()
     }
 

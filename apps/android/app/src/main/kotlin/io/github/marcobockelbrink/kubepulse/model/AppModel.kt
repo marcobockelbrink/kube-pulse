@@ -1423,9 +1423,11 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     }
 
     private suspend fun refreshEvents() {
-        if (demo.value != null) return // die Demo zeigt ihren eigenen Verlauf
+        // Erst lesen, dann die Demo prüfen: sie kann während des Lesens starten und zeigt ihren eigenen Verlauf.
+        val read = log.entries(null)
+        if (demo.value != null) return
         val known = records.value.map { it.id }.toSet()
-        mutableEvents.value = log.entries(null).filter { it.clusterId in known || it.kind == LogKind.CLUSTER_REMOVED }
+        mutableEvents.value = read.filter { it.clusterId in known || it.kind == LogKind.CLUSTER_REMOVED }
     }
 
     private fun recordEvents(kinds: List<LogKind>, id: UUID) {
@@ -1618,6 +1620,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 mutableBusy.value = null
             }
             if (ok) {
+                // Wie eine frische Installation: der Verlauf beginnt leer, der Abgleich macht nichts zu „Cluster entfernt“.
+                logOp { it.wipe() }
                 afterOpen()
                 startRealIfForeground()
             }
