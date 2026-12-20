@@ -37,6 +37,10 @@ type Notice struct {
 	Level     string `json:"level"`
 	D         string `json:"d"`
 	Withdrawn bool   `json:"withdrawn,omitempty"`
+	// Renewed: das Zertifikat wurde durch ein neues ersetzt (nur Art cert,
+	// nur Tag). Nur so wird ein Hinweis dieser Art als erneuert gemeldet.
+	// Zusammen mit Withdrawn ungültig.
+	Renewed bool `json:"renewed,omitempty"`
 }
 
 // LevelRank liefert die Stelle der Stufe in der Ordnung der Art (1 = niedrigste);

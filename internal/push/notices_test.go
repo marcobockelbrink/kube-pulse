@@ -204,6 +204,10 @@ func certPulse(complete bool, withdrawn []string, cs ...certs.Cert) pulse.Pulse 
 	return pulse.Pulse{Certs: pulse.CertCheck{Complete: complete, Certs: cs, Withdrawn: withdrawn}}
 }
 
+func certPulseR(renewed, withdrawn []string, cs ...certs.Cert) pulse.Pulse {
+	return pulse.Pulse{Certs: pulse.CertCheck{Complete: true, Certs: cs, Withdrawn: withdrawn, Renewed: renewed}}
+}
+
 func fixedNow(t time.Time) func() time.Time { return func() time.Time { return t } }
 
 // Verhalten: Ohne fertige Prüfung macht der Agent keine Aussage zu cert.
@@ -305,35 +309,81 @@ func TestCertWithdrawnOnlyInOneReport(t *testing.T) {
 	}
 }
 
-// Verhalten: Über 64 Hinweise werden ganze Stufen von unten weggelassen.
-func TestCertNoticesCapDropsWholeLevels(t *testing.T) {
+// Verhalten (Ruling H): Über 64 Hinweise wird glatt gekürzt, offene zuerst; ein
+// abgeschnittener Eintrag ist harmlos (still), also immer eine Aussage.
+func TestCertNoticesTruncatePlainlyOpenFirst(t *testing.T) {
 	src := certNotices(nil, fixedNow(certNow))
-	var cs []certs.Cert
-	for i := 0; i < 10; i++ {
-		cs = append(cs, certAt(fmt.Sprintf("e%02d", i), -1))
+	var wd []string
+	for i := 0; i < 20; i++ {
+		wd = append(wd, fmt.Sprintf("w%02d", i))
 	}
-	for i := 0; i < 30; i++ {
+	var cs []certs.Cert
+	for i := 0; i < 50; i++ {
 		cs = append(cs, certAt(fmt.Sprintf("a%02d", i), 3))
 	}
-	for i := 0; i < 30; i++ {
-		cs = append(cs, certAt(fmt.Sprintf("b%02d", i), 20))
+	list, ok, err := src.Build(certPulse(true, wd, cs...), testKeys, "x")
+	if !ok || err != nil || len(list) != 64 {
+		t.Fatalf("50 open + 20 withdrawn: ok=%v err=%v len=%d", ok, err, len(list))
 	}
-	list, ok, err := src.Build(certPulse(true, nil, cs...), testKeys, "x")
-	if !ok || err != nil || len(list) != 40 {
-		t.Fatalf("ok=%v err=%v len=%d", ok, err, len(list))
-	}
-	for _, n := range list {
-		if n.Level == "d30" {
-			t.Fatal("d30 must be dropped as a whole")
+	for i, n := range list {
+		if (i < 50) == n.Withdrawn {
+			t.Fatalf("position %d: open first, then withdrawn: %+v", i, n)
 		}
 	}
-	// Schon die höchste Stufe allein ist zu groß: keine Aussage.
-	var many []certs.Cert
-	for i := 0; i < 65; i++ {
-		many = append(many, certAt(fmt.Sprintf("e%02d", i), -1))
+	// 70 offene: auf 64 gekürzt, nicht „keine Aussage“, früheste Abläufe zuerst
+	cs = nil
+	for i := 0; i < 70; i++ {
+		cs = append(cs, certAt(fmt.Sprintf("e%02d", i), -1))
 	}
-	if list, ok, _ := src.Build(certPulse(true, nil, many...), testKeys, "x"); ok || list != nil {
-		t.Fatalf("highest level too large: ok=%v len=%d", ok, len(list))
+	list, ok, err = src.Build(certPulse(true, nil, cs...), testKeys, "x")
+	if !ok || err != nil || len(list) != 64 {
+		t.Fatalf("70 open: ok=%v err=%v len=%d", ok, err, len(list))
+	}
+	if _, fok := src.Fingerprint(certPulse(true, nil, cs...), testKeys); !fok {
+		t.Fatal("fingerprint must state too")
+	}
+}
+
+// Verhalten (Ruling H): Erneuerte gehen nur mit Tag und Flag raus, nach den
+// offenen, vor den zurückgezogenen; der Fingerabdruck deckt sie ab.
+func TestCertNoticesRenewed(t *testing.T) {
+	src := certNotices(nil, fixedNow(certNow))
+	p := certPulseR([]string{"r2", "r1"}, []string{"w1"}, certAt("a", 3))
+	list, ok, _ := src.Build(p, testKeys, "x")
+	want := []string{"a", "r1", "r2", "w1"}
+	if !ok || len(list) != len(want) {
+		t.Fatalf("ok=%v len=%d", ok, len(list))
+	}
+	for i, fp := range want {
+		if list[i].Tag != pushproto.NoticeTag(testKeys.Detail, "cert", fp) {
+			t.Fatalf("position %d is not %s", i, fp)
+		}
+	}
+	if r := list[1]; !r.Renewed || r.Withdrawn || r.Level != "" || r.D != "" {
+		t.Fatalf("renewed entry: %+v", r)
+	}
+	if list[0].Renewed || list[3].Renewed {
+		t.Fatal("only the renewed entries carry the flag")
+	}
+	none, _ := src.Fingerprint(certPulse(true, nil, certAt("a", 3)), testKeys)
+	with, _ := src.Fingerprint(certPulseR([]string{"r1"}, nil, certAt("a", 3)), testKeys)
+	if none == with {
+		t.Fatal("renewed must change the fingerprint")
+	}
+}
+
+// Verhalten: Steht ein Fingerabdruck zugleich offen und zurückgezogen oder
+// erneuert, zählt er einmal und offen.
+func TestCertNoticesOverlapOpenWins(t *testing.T) {
+	src := certNotices(nil, fixedNow(certNow))
+	list, ok, _ := src.Build(certPulseR([]string{"a"}, []string{"a"}, certAt("a", 3)), testKeys, "x")
+	if !ok || len(list) != 1 || list[0].Withdrawn || list[0].Renewed || list[0].Level != "d7" {
+		t.Fatalf("ok=%v %+v", ok, list)
+	}
+	// erneuert und zurückgezogen zugleich: einmal, als erneuert
+	list, _, _ = src.Build(certPulseR([]string{"b"}, []string{"b"}), testKeys, "x")
+	if len(list) != 1 || !list[0].Renewed || list[0].Withdrawn {
+		t.Fatalf("%+v", list)
 	}
 }
 

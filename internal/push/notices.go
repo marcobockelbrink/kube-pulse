@@ -192,20 +192,25 @@ func (r *Reporter) buildNotices(p pulse.Pulse) map[string][]pushproto.Notice {
 // sealCert is a variable so tests can force a seal error.
 var sealCert = pushproto.SealCert
 
-// certItem is one certificate notice before sealing. withdrawn items have no
-// certificate and no level.
+// certItem is one certificate notice before sealing. withdrawn and renewed
+// items have no certificate and no level.
 type certItem struct {
 	fp        string
 	level     certs.Level
 	cert      certs.Cert
 	withdrawn bool
+	renewed   bool
 }
 
 // certItems returns the cert notices: open ones (level d30 or worse, judged at
 // now, not at check time) highest level first, then by expiry, then by
-// fingerprint; withdrawn ones last, sorted. At most MaxNoticesPerKind, whole
-// groups only. ok=false when the check is not complete or even the highest
-// group does not fit.
+// fingerprint; then renewed ones, then withdrawn ones, each sorted. At most
+// MaxNoticesPerKind, cut plainly from the end.
+//
+// The cut needs no whole-group logic: for cert the relay resolves a notice
+// only on an explicit renewed entry (Ruling H), so a notice that is cut, like
+// any other tag that is missing, stays silent. Open ones come first so the
+// most urgent are kept. ok=false only when the check is not complete.
 func certItems(p pulse.Pulse, now time.Time) ([]certItem, bool) {
 	if !p.Certs.Complete {
 		return nil, false
@@ -229,35 +234,28 @@ func certItems(p pulse.Pulse, now time.Time) ([]certItem, bool) {
 		}
 		return a.fp < b.fp
 	})
-	var wd []string
+	// A fingerprint counts once: open before renewed before withdrawn.
 	seen := map[string]bool{}
-	for _, fp := range p.Certs.Withdrawn {
-		if !open[fp] && !seen[fp] {
-			seen[fp] = true
-			wd = append(wd, fp)
-		}
+	for fp := range open {
+		seen[fp] = true
 	}
-	sort.Strings(wd)
-	for _, fp := range wd {
-		items = append(items, certItem{fp: fp, withdrawn: true})
-	}
-	if len(items) > pushproto.MaxNoticesPerKind {
-		// Whole groups from the bottom, as with cve: a cut notice of a
-		// reported level would read as "resolved".
-		group := func(it certItem) string { return fmt.Sprintf("%t/%s", it.withdrawn, it.level) }
-		end := 0
-		for i := 1; i <= len(items); i++ {
-			if i == len(items) || group(items[i]) != group(items[i-1]) {
-				if i > pushproto.MaxNoticesPerKind {
-					break
-				}
-				end = i
+	group := func(fps []string, mk func(fp string) certItem) {
+		var list []string
+		for _, fp := range fps {
+			if !seen[fp] {
+				seen[fp] = true
+				list = append(list, fp)
 			}
 		}
-		if end == 0 {
-			return nil, false
+		sort.Strings(list)
+		for _, fp := range list {
+			items = append(items, mk(fp))
 		}
-		items = items[:end]
+	}
+	group(p.Certs.Renewed, func(fp string) certItem { return certItem{fp: fp, renewed: true} })
+	group(p.Certs.Withdrawn, func(fp string) certItem { return certItem{fp: fp, withdrawn: true} })
+	if len(items) > pushproto.MaxNoticesPerKind {
+		items = items[:pushproto.MaxNoticesPerKind]
 	}
 	return items, true
 }
@@ -285,8 +283,8 @@ func certNotices(log *slog.Logger, now func() time.Time) NoticeSource {
 		}
 		list := make([]pushproto.Notice, 0, len(items))
 		for _, it := range items {
-			n := pushproto.Notice{Tag: pushproto.NoticeTag(keys.Detail, kind, it.fp), Withdrawn: it.withdrawn}
-			if !it.withdrawn {
+			n := pushproto.Notice{Tag: pushproto.NoticeTag(keys.Detail, kind, it.fp), Withdrawn: it.withdrawn, Renewed: it.renewed}
+			if !it.withdrawn && !it.renewed {
 				n.Level = string(it.level)
 				d := pushproto.CertDetails{CN: it.cert.Subject, NotAfter: it.cert.NotAfter.UTC().Format("2006-01-02")}
 				if len(it.cert.Sources) > 0 {
@@ -310,7 +308,7 @@ func certNotices(log *slog.Logger, now func() time.Time) NoticeSource {
 		}
 		tags := make([]string, 0, len(items))
 		for _, it := range items {
-			tags = append(tags, fmt.Sprintf("%s/%s/%t", pushproto.NoticeTag(keys.Detail, kind, it.fp), it.level, it.withdrawn))
+			tags = append(tags, fmt.Sprintf("%s/%s/%t/%t", pushproto.NoticeTag(keys.Detail, kind, it.fp), it.level, it.withdrawn, it.renewed))
 		}
 		sort.Strings(tags)
 		return strings.Join(tags, ","), true
