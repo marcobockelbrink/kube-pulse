@@ -40,6 +40,7 @@ import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsInfo
 import io.github.marcobockelbrink.kubepulse.model.PushState
+import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
@@ -180,7 +181,7 @@ fun ClusterSettingsScreen(
             }
         }
         push?.let {
-            PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, row.noticesSupported, onPushChange, onRetryPush, onOpenNotificationSettings)
+            PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, row.noticesSupported, row.certNoticesSupported, onPushChange, onRetryPush, onOpenNotificationSettings)
         }
         // Nur, wenn die App für den Cluster mit dem Relay spricht (ein Schalter an, Relay kennt Schlafzeiten).
         if (!isDemo && push == PushState.Ready && row.sleepAvailable) SleepSection(row.sleep, pushBusy, onChange = onSleepChange)
@@ -284,6 +285,7 @@ private fun PushSection(
     blocked: Boolean,
     silenceSupported: Boolean,
     noticesSupported: Boolean,
+    certNoticesSupported: Boolean,
     onChange: (PushSwitches) -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -295,9 +297,10 @@ private fun PushSection(
             stringResource(R.string.push_footer),
             stringResource(R.string.push_unreachable_footer).takeIf { silenceSupported },
             stringResource(if (noticesSupported) R.string.push_cve_footer else R.string.push_cve_unsupported),
+            stringResource(R.string.push_cert_unsupported).takeIf { !certNoticesSupported },
         ).joinToString("\n\n")
     }
-    // Details gibt es nur zu Rot, Gelb, Grün und Sicherheitslücken.
+    // Details gibt es nur zu Rot, Gelb, Grün, Sicherheitslücken und Zertifikaten.
     val colours = switches.hasDetails
     fun set(next: PushSwitches) = onChange(if (next.hasDetails) next else next.copy(details = false))
     Section(stringResource(R.string.push_title), footer = footer) {
@@ -318,6 +321,9 @@ private fun PushSection(
                 // Älterer Relay ohne Hinweise: Auswahl gesperrt (die App fragt täglich neu), Grund im Fußtext.
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                 CveThresholdRow(switches.cveMin, !busy && noticesSupported) { set(switches.copy(cveMin = it)) }
+                // Relay, der nur `cve` kennt: ebenso gesperrt (die App fragt täglich neu), Grund im Fußtext.
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                CertThresholdRow(switches.certMin, !busy && certNoticesSupported) { set(switches.copy(certMin = it)) }
                 if (blocked && switches.anyOn) {
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                     HintText(stringResource(R.string.push_blocked))
@@ -358,8 +364,21 @@ internal fun SwitchRow(label: String, checked: Boolean, enabled: Boolean, onChan
 @Composable
 internal fun CveThresholdRow(threshold: CveThreshold, enabled: Boolean, onChange: (CveThreshold) -> Unit) {
     val res = LocalResources.current
+    ThresholdRow(stringResource(R.string.push_cve), CVE_THRESHOLD_TAG, threshold, CveThreshold.entries, { cveThreshold(res, it) }, enabled, onChange)
+}
+
+/** Auswahl „Zertifikate: Aus / Alle Stufen (ab 30 Tagen) / Nur 7 Tage und kürzer“ (auch in der Voreinstellung). */
+@Composable
+internal fun CertThresholdRow(threshold: CertThreshold, enabled: Boolean, onChange: (CertThreshold) -> Unit) {
+    val res = LocalResources.current
+    ThresholdRow(stringResource(R.string.push_cert), CERT_THRESHOLD_TAG, threshold, CertThreshold.entries, { certThreshold(res, it) }, enabled, onChange)
+}
+
+/** Zeile mit Auswahlmenü: Name links, gewählter Wert rechts; gesperrt, wenn [enabled] `false` ist. */
+@Composable
+private fun <T> ThresholdRow(label: String, tag: String, selected: T, options: List<T>, text: (T) -> String, enabled: Boolean, onChange: (T) -> Unit) {
     var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().testTag(CVE_THRESHOLD_TAG)) {
+    Box(Modifier.fillMaxWidth().testTag(tag)) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -369,8 +388,8 @@ internal fun CveThresholdRow(threshold: CveThreshold, enabled: Boolean, onChange
                 .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.push_cve), Modifier.weight(1f), color = if (enabled) Kp.colors.text else Kp.colors.secondary)
-            Text(cveThreshold(res, threshold), color = Kp.colors.secondary)
+            Text(label, Modifier.weight(1f), color = if (enabled) Kp.colors.text else Kp.colors.secondary)
+            Text(text(selected), color = Kp.colors.secondary)
             androidx.compose.material3.Icon(
                 Icons.Filled.ArrowDropDown,
                 contentDescription = null,
@@ -378,14 +397,14 @@ internal fun CveThresholdRow(threshold: CveThreshold, enabled: Boolean, onChange
             )
         }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            CveThreshold.entries.forEach { t ->
+            options.forEach { t ->
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(cveThreshold(res, t)) },
+                    text = { Text(text(t)) },
                     onClick = {
                         open = false
-                        if (t != threshold) onChange(t)
+                        if (t != selected) onChange(t)
                     },
-                    trailingIcon = if (t == threshold) {
+                    trailingIcon = if (t == selected) {
                         { androidx.compose.material3.Icon(Icons.Filled.Check, contentDescription = null) }
                     } else {
                         null
@@ -413,3 +432,4 @@ private fun ActionText(text: String, onClick: () -> Unit) {
 
 internal const val RENAME_PENCIL_TAG = "renamePencil"
 internal const val CVE_THRESHOLD_TAG = "cveThreshold"
+internal const val CERT_THRESHOLD_TAG = "certThreshold"

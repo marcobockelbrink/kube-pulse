@@ -1,10 +1,13 @@
 package io.github.marcobockelbrink.kubepulse.agent
 
 import com.google.protobuf.Timestamp
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.CveLevel
 import io.github.marcobockelbrink.kubepulse.core.CveState
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
@@ -119,6 +122,7 @@ object PulseMapper {
         protocolLevel = p.protocolLevel,
         minAppLevel = p.minAppLevel,
         cve = cve(p),
+        certs = certs(p),
     )
 
     /** So viele Funde, Versionen und Fixes listet der Agent höchstens; mehr übernimmt die App nicht. */
@@ -157,6 +161,46 @@ object PulseMapper {
             )
         }
         return CveCheck(state, listTime, list, maxOf(count(c.vulnerabilitiesTotal), list.size))
+    }
+
+    /** So viele Zertifikate listet der Agent höchstens; mehr übernimmt die App nicht. */
+    private const val MAX_CERTIFICATES = 50
+    private const val MAX_CERT_KIND = 64
+    private const val MAX_CERT_NAME = 128
+    private const val MAX_CERT_LOCATIONS = 1_000
+
+    /**
+     * Kern-Zertifikate (wie iOS `CertList`): ohne Feld `null` (Agent ohne die Prüfung). Einträge ohne Fundort oder
+     * ohne gültiges Ablaufdatum entfallen; Art und Name sind gesäubert, weitere Fundorte gezählt (gekappt). Ändern die
+     * Ampel nie.
+     */
+    private fun certs(p: PulseOuterClass.Pulse): CertCheck? {
+        if (!p.hasCerts()) return null
+        val c = p.certs
+        val list = c.certificatesList.take(MAX_CERTIFICATES).mapNotNull { x ->
+            val main = x.sourcesList.firstOrNull() ?: return@mapNotNull null
+            val notAfter = (if (x.hasNotAfter()) instant(x.notAfter) else null) ?: return@mapNotNull null
+            CertEntry(
+                kind = PushText.sanitise(main.kind, MAX_CERT_KIND),
+                name = PushText.sanitise(main.name, MAX_CERT_NAME),
+                moreLocations = minOf(x.sourcesCount - 1, MAX_CERT_LOCATIONS),
+                notAfter = notAfter,
+                lastRead = if (x.hasLastRead()) instant(x.lastRead) else null,
+            )
+        }
+        val kubelet = when (c.kubeletState) {
+            PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_OFF -> KubeletCerts.Off
+            PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_NO_ACCESS -> KubeletCerts.NoAccess
+            PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_OK -> KubeletCerts.Ok
+            PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_PARTIAL -> KubeletCerts.Partial(count(c.kubeletsUnreachable))
+            else -> null // UNSPECIFIED, UNRECOGNIZED (neuerer Agent): keine Angabe
+        }
+        return CertCheck(
+            checkedTime = if (c.hasCheckedTime()) instant(c.checkedTime) else null,
+            certificates = list,
+            total = maxOf(count(c.certificatesTotal), list.size),
+            kubelet = kubelet,
+        )
     }
 
     /** Ohne Schweregrad der Quelle gilt „mittel“ (wie beim Agenten). */

@@ -180,3 +180,14 @@ fun cveColor(level: io.github.marcobockelbrink.kubepulse.core.CveLevel): Color {
         io.github.marcobockelbrink.kubepulse.core.CveLevel.LOW -> k.secondary
     }
 }
+
+/** Farben der Zertifikate nach Restlaufzeit (wie iOS `CertTone.color`; unabhängig von der Ampel): gelb ab 30 Tagen, rot ab 7. */
+@Composable
+fun certColor(tone: io.github.marcobockelbrink.kubepulse.core.CertTone): Color {
+    val k = Kp.colors
+    return when (tone) {
+        io.github.marcobockelbrink.kubepulse.core.CertTone.CRITICAL -> if (k.dark) c(0xF87171) else c(0xB91C1C)
+        io.github.marcobockelbrink.kubepulse.core.CertTone.WARNING -> k.warningText
+        io.github.marcobockelbrink.kubepulse.core.CertTone.NEUTRAL -> k.secondary
+    }
+}

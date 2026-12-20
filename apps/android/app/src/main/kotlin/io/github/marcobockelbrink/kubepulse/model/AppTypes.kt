@@ -52,6 +52,7 @@ import kotlin.time.TimeSource
  * @property sleepAvailable Die Cluster-Seite zeigt „Schlafzeiten“ (die App spricht für den Cluster mit dem Relay).
  * @property silenceSupported Der Relay kennt „Nicht erreichbar“ (ältere, selbst betriebene nicht).
  * @property noticesSupported Der Relay kennt Hinweise (Schwelle für Sicherheitslücken); sonst ist die Auswahl gesperrt.
+ * @property certNoticesSupported Der Relay kennt Zertifikats-Hinweise (ein Relay nur mit `cve` nicht); sonst ist die Auswahl gesperrt.
  */
 data class ClusterRow(
     val record: ClusterRecord,
@@ -62,6 +63,7 @@ data class ClusterRow(
     val sleepAvailable: Boolean = false,
     val silenceSupported: Boolean = true,
     val noticesSupported: Boolean = true,
+    val certNoticesSupported: Boolean = true,
 ) {
     val id: UUID get() = record.id
 

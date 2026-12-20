@@ -45,6 +45,7 @@ import io.github.marcobockelbrink.kubepulse.BuildConfig
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.AgentUpdate
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
@@ -198,6 +199,8 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boo
         }
         // Sicherheitslücken: Schild und Anzahl, gefärbt nach dem höchsten Schweregrad; ändern die Ampel nie.
         s.cve?.badge?.let { CveBadge(res, it) }
+        // Zertifikate, die in 30 Tagen oder früher ablaufen: Schlüssel und Anzahl, gefärbt nach der schlimmsten Restlaufzeit.
+        s.certs?.badge(now)?.let { CertBadge(res, it) }
         Text(detail, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary.copy(alpha = 0.6f))
     }
@@ -214,6 +217,21 @@ private fun CveBadge(res: Resources, badge: CveCheck.Badge) {
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(painterResource(R.drawable.ic_shield), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
+        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color)
+    }
+}
+
+/** Schlüssel mit Anzahl (wie iOS `CertBadge`); TalkBack sagt „2 Zertifikate laufen in 30 Tagen oder früher ab“. */
+@Composable
+private fun CertBadge(res: Resources, badge: CertCheck.Badge) {
+    val color = certColor(badge.tone)
+    val spoken = certBadge(res, badge.count)
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = spoken },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_key), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
         Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color)
     }
 }

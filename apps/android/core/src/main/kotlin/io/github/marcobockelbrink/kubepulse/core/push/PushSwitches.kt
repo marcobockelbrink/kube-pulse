@@ -14,8 +14,21 @@ enum class CveThreshold(val wire: String) {
 }
 
 /**
- * Die Schalter je Cluster (Rot, Gelb, Wieder grün, Details mitsenden, Nicht erreichbar) und die Schwelle für
- * Sicherheitslücken. [unreachable] meldet einen Cluster, der sich 20 Minuten nicht meldet oder nach der
+ * Schwelle je Cluster für Mitteilungen zu ablaufenden Zertifikaten (`notice_min.cert` beim Relay). [OFF]: keine
+ * Mitteilungen (das Feld fehlt in der Anmeldung). [D30]: alle Stufen (30, 7, 1 Tag, abgelaufen), [D7]: erst ab 7 Tagen.
+ */
+enum class CertThreshold(val wire: String) {
+    OFF(""), D30("d30"), D7("d7");
+
+    companion object {
+        /** Gespeicherter Wert; unbekannt oder fehlend gilt als aus. */
+        fun parse(s: String?): CertThreshold = entries.firstOrNull { it != OFF && it.wire == s } ?: OFF
+    }
+}
+
+/**
+ * Die Schalter je Cluster (Rot, Gelb, Wieder grün, Details mitsenden, Nicht erreichbar) und die Schwellen für
+ * Sicherheitslücken und Zertifikate. [unreachable] meldet einen Cluster, der sich 20 Minuten nicht meldet oder nach der
  * Schlafzeit nicht aufwacht; [cveMin] meldet neue und behobene CVEs ab dieser Stufe.
  */
 data class PushSwitches(
@@ -25,16 +38,20 @@ data class PushSwitches(
     val details: Boolean,
     val unreachable: Boolean = false,
     val cveMin: CveThreshold = CveThreshold.OFF,
+    val certMin: CertThreshold = CertThreshold.OFF,
 ) {
     /** Mindestens ein Schalter an, der einen Push auslöst (Details allein tun nichts). */
-    val anyOn: Boolean get() = red || yellow || green || unreachable || cveMin != CveThreshold.OFF
+    val anyOn: Boolean get() = red || yellow || green || unreachable || cveMin != CveThreshold.OFF || certMin != CertThreshold.OFF
 
-    /** Ein Schalter an, zu dem es Details gibt (Rot, Gelb, Grün oder Sicherheitslücken). */
-    val hasDetails: Boolean get() = red || yellow || green || cveMin != CveThreshold.OFF
+    /** Ein Schalter an, zu dem es Details gibt (Rot, Gelb, Grün, Sicherheitslücken oder Zertifikate). */
+    val hasDetails: Boolean get() = red || yellow || green || cveMin != CveThreshold.OFF || certMin != CertThreshold.OFF
 
     companion object {
-        /** Voreinstellung für neu hinzugefügte Cluster: Rot, „Nicht erreichbar“ und Sicherheitslücken ab hoch. */
-        val DEFAULT_NEW = PushSwitches(red = true, yellow = false, green = false, details = false, unreachable = true, cveMin = CveThreshold.HIGH)
+        /** Voreinstellung für neu hinzugefügte Cluster: Rot, „Nicht erreichbar“, Sicherheitslücken ab hoch und Zertifikate ab 30 Tagen. */
+        val DEFAULT_NEW = PushSwitches(
+            red = true, yellow = false, green = false, details = false, unreachable = true,
+            cveMin = CveThreshold.HIGH, certMin = CertThreshold.D30,
+        )
     }
 }
 

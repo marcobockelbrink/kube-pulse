@@ -5,6 +5,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.security.GeneralSecurityException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -51,6 +54,16 @@ object NoticeCipher {
             null
         }
     }
+
+    /** Kurztext eines `cert`-Hinweises (AAD mit der Art `cert`); `null` bei fehlendem oder unbrauchbarem Blob. */
+    fun openCertDetailsOrNull(key: ByteArray, clusterId: String, blob: String?): CertDetails? {
+        if (blob.isNullOrEmpty()) return null
+        return try {
+            CertDetails.parse(open(key, clusterId, "cert", blob))
+        } catch (_: NoticeException) {
+            null
+        }
+    }
 }
 
 /**
@@ -74,6 +87,41 @@ data class CveDetails(val id: String, val component: String, val level: CveLevel
             fun text(k: String) = PushText.sanitise(raw(k) ?: "", MAX_FIELD)
             val id = text("id").ifEmpty { throw NoticeCipher.NoticeException("notice: no id") }
             return CveDetails(id, text("c"), CveLevel.parse(raw("s")), text("v"), text("f"))
+        }
+    }
+}
+
+/**
+ * Klartext eines Hinweises der Art `cert` (`pushproto.CertDetails`): `k` (Art des Zertifikats, z. B. "kubelet"),
+ * `n` (Fundort), `cn` (Common Name, wird nicht angezeigt), `na` (Ablaufdatum `2006-01-02`, UTC). Gesäubert.
+ *
+ * @property notAfter Mitternacht UTC des Ablauftags; `null` ohne gültiges Datum.
+ */
+data class CertDetails(val kind: String, val name: String, val notAfter: Instant?) {
+    companion object {
+        private const val MAX_FIELD = 128
+        private val DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+        /** Wirft, wenn es kein JSON-Objekt ist oder die Art fehlt. */
+        fun parse(json: ByteArray): CertDetails {
+            val o = try {
+                Json.parseToJsonElement(String(json, Charsets.UTF_8)) as? JsonObject
+            } catch (_: IllegalArgumentException) {
+                null
+            } ?: throw NoticeCipher.NoticeException("notice: not json")
+            fun text(k: String) = PushText.sanitise((o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "", MAX_FIELD)
+            val kind = text("k").ifEmpty { throw NoticeCipher.NoticeException("notice: no kind") }
+            return CertDetails(kind, text("n"), date(text("na")))
+        }
+
+        /** `2006-01-02` als Mitternacht UTC; sonst `null` (auch für Tage, die es nicht gibt). */
+        internal fun date(s: String): Instant? {
+            if (!DATE.matches(s)) return null
+            return try {
+                LocalDate.parse(s).atStartOfDay(ZoneOffset.UTC).toInstant()
+            } catch (_: java.time.format.DateTimeParseException) {
+                null
+            }
         }
     }
 }

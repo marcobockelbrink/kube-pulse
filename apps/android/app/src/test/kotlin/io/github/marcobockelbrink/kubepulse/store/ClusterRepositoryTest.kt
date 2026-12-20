@@ -332,3 +332,119 @@ class StoreNoticesTest {
         org.junit.Assert.assertEquals(off, StoreCodec.decode(bytes.toByteArray()).records[0].push!!.cveMin)
     }
 }
+
+/** Ablage: Schwelle für Zertifikate, Umstellung des Bestands, Relay, der nur `cve` kennt (wie iOS `PushRecord`). */
+class StoreCertsTest {
+    private val now = java.time.Instant.parse("2026-12-20T10:00:00Z")
+    private val config = io.github.marcobockelbrink.kubepulse.model.testConfig("Produktion")
+    private val other = io.github.marcobockelbrink.kubepulse.model.testConfig("Staging")
+    private val d30 = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D30
+    private val d7 = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D7
+    private val off = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF
+    private val high = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH
+
+    private fun data(push: PushSwitches?, defaults: PushSwitches? = null) = StoreData(
+        records = listOf(
+            ClusterRecord(config, now, now.plusSeconds(86_400), "alice", push),
+            ClusterRecord(other, now, now.plusSeconds(86_400), "alice", PushSwitches(false, false, false, false)),
+        ),
+        chains = emptyMap(), tokens = emptyMap(), unbound = emptySet(), push = emptyMap(),
+        synced = mapOf(config.id to "tag"),
+        pushDefaults = defaults,
+    )
+
+    private fun json(bytes: ByteArray) = kotlinx.serialization.json.Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as kotlinx.serialization.json.JsonObject
+
+    /** Ablage der vorigen App-Version: ohne `cert` in den Schaltern und ohne den Vermerk `push_certs`. */
+    private fun asPreviousVersion(bytes: ByteArray): ByteArray {
+        val root = json(bytes)
+        fun strip(e: kotlinx.serialization.json.JsonElement?) = (e as? kotlinx.serialization.json.JsonObject)?.let { kotlinx.serialization.json.JsonObject(it - "cert") }
+        val clusters = (root.getValue("clusters") as kotlinx.serialization.json.JsonArray).map { c ->
+            val o = c as kotlinx.serialization.json.JsonObject
+            strip(o["push"])?.let { kotlinx.serialization.json.JsonObject(o + ("push" to it)) } ?: o
+        }
+        var out = root - "push_certs" + ("clusters" to kotlinx.serialization.json.JsonArray(clusters))
+        strip(root["push_defaults"])?.let { out = out + ("push_defaults" to it) }
+        return kotlinx.serialization.json.JsonObject(out).toString().toByteArray(Charsets.UTF_8)
+    }
+
+    @org.junit.Test
+    fun thresholdAndDeferralRoundTrip() {
+        val d = data(PushSwitches(true, false, false, false, cveMin = high, certMin = d7))
+            .copy(noCertNotices = mapOf(config.id to DeferredCerts(now, d30), other.id to DeferredCerts(now, null)), quiet = setOf(config.id))
+        val back = StoreCodec.decode(StoreCodec.encode(d))
+        org.junit.Assert.assertEquals(d.records, back.records)
+        org.junit.Assert.assertEquals(d.noCertNotices, back.noCertNotices)
+        org.junit.Assert.assertEquals(setOf(config.id), back.quiet)
+        org.junit.Assert.assertEquals("cve bleibt daneben unberührt", high, back.records[0].push!!.cveMin)
+    }
+
+    /** Bestand: Jeder Cluster mit einem Schalter an bekommt einmal „ab 30 Tagen“, still nachgeholt; aus bleibt aus. */
+    @org.junit.Test
+    fun previousVersionGetsThirtyDaysQuietly() {
+        val d = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(PushSwitches(true, false, false, false, unreachable = true, cveMin = high)))))
+        org.junit.Assert.assertEquals(PushSwitches(true, false, false, false, unreachable = true, cveMin = high, certMin = d30), d.records[0].push)
+        org.junit.Assert.assertEquals("ausgeschaltet bleibt aus", PushSwitches(false, false, false, false), d.records[1].push)
+        org.junit.Assert.assertEquals(setOf(config.id), d.quiet)
+        org.junit.Assert.assertEquals("Anmeldung bleibt (Schlafzeiten weiter da)", mapOf(config.id to "tag"), d.synced)
+        val withDefaults = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(null, defaults = PushSwitches(true, true, false, false)))))
+        org.junit.Assert.assertEquals(d30, withDefaults.pushDefaults!!.certMin)
+        val offDefaults = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(null, defaults = PushSwitches(false, false, false, false)))))
+        org.junit.Assert.assertEquals(off, offDefaults.pushDefaults!!.certMin)
+    }
+
+    /** Ohne `cert` gelesen ist die Schwelle aus; nur die Umstellung (einmal) macht „ab 30 Tagen“ daraus. */
+    @org.junit.Test
+    fun storedDataWithoutCertReadsAsOffUntilMigrated() {
+        val bytes = StoreCodec.encode(data(PushSwitches(true, false, false, false, certMin = d7)))
+        val noCert = kotlinx.serialization.json.JsonObject(
+            json(bytes) + ("clusters" to kotlinx.serialization.json.JsonArray(
+                (json(bytes).getValue("clusters") as kotlinx.serialization.json.JsonArray).map { c ->
+                    val o = c as kotlinx.serialization.json.JsonObject
+                    kotlinx.serialization.json.JsonObject(o + ("push" to kotlinx.serialization.json.JsonObject((o.getValue("push") as kotlinx.serialization.json.JsonObject) - "cert")))
+                },
+            )),
+        ).toString().toByteArray()
+        // Vermerk `push_certs` da: schon umgestellt, also bleibt es aus.
+        org.junit.Assert.assertEquals(off, StoreCodec.decode(noCert).records[0].push!!.certMin)
+        org.junit.Assert.assertTrue(StoreCodec.decode(noCert).quiet.isEmpty())
+        // Vermerk weg: einmal umgestellt.
+        val migrated = StoreCodec.decode(json(noCert).let { kotlinx.serialization.json.JsonObject(it - "push_certs") }.toString().toByteArray())
+        org.junit.Assert.assertEquals(d30, migrated.records[0].push!!.certMin)
+    }
+
+    /** Mehrere Updates auf einmal (vor Sicherheitslücken und Zertifikaten): beide Schwellen, eine stille Umstellung. */
+    @org.junit.Test
+    fun versionBeforeBothThresholdsGetsBoth() {
+        val bytes = asPreviousVersion(StoreCodec.encode(data(PushSwitches(true, false, false, false, unreachable = true))))
+        val root = json(bytes)
+        fun strip(e: kotlinx.serialization.json.JsonElement?) = (e as? kotlinx.serialization.json.JsonObject)?.let { kotlinx.serialization.json.JsonObject(it - "cve") }
+        val clusters = (root.getValue("clusters") as kotlinx.serialization.json.JsonArray).map { c ->
+            val o = c as kotlinx.serialization.json.JsonObject
+            strip(o["push"])?.let { kotlinx.serialization.json.JsonObject(o + ("push" to it)) } ?: o
+        }
+        val old = kotlinx.serialization.json.JsonObject(root - "push_notices" + ("clusters" to kotlinx.serialization.json.JsonArray(clusters)))
+        val d = StoreCodec.decode(old.toString().toByteArray())
+        org.junit.Assert.assertEquals(
+            PushSwitches(true, false, false, false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, certMin = d30),
+            d.records[0].push,
+        )
+        org.junit.Assert.assertEquals(setOf(config.id), d.quiet)
+    }
+
+    /** Nach der Umstellung gilt „Aus“ als eigene Wahl und überlebt den Neustart. */
+    @org.junit.Test
+    fun explicitOffAfterMigrationSurvivesRestart() {
+        val migrated = StoreCodec.decode(asPreviousVersion(StoreCodec.encode(data(PushSwitches(true, false, false, false)))))
+        val chosen = migrated.copy(records = migrated.records.map { if (it.id == config.id) it.copy(push = it.push!!.copy(certMin = off)) else it }, quiet = emptySet())
+        val again = StoreCodec.decode(StoreCodec.encode(chosen))
+        org.junit.Assert.assertEquals(off, again.records[0].push!!.certMin)
+        org.junit.Assert.assertTrue(again.quiet.isEmpty())
+    }
+
+    @org.junit.Test
+    fun unknownThresholdReadsAsOff() {
+        val bytes = String(StoreCodec.encode(data(PushSwitches(true, false, false, false, certMin = d30)))).replace("\"cert\":\"d30\"", "\"cert\":\"d1\"")
+        org.junit.Assert.assertEquals(off, StoreCodec.decode(bytes.toByteArray()).records[0].push!!.certMin)
+    }
+}

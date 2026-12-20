@@ -8,10 +8,12 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
+import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.RelaySupport
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import io.github.marcobockelbrink.kubepulse.store.DeferredCerts
 import io.github.marcobockelbrink.kubepulse.store.DeferredNotices
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,7 +81,8 @@ class PushServices(
  *   ist der, den der Relay kennt).
  * - [sync]: nachholen, was offen ist – vorgemerkte Abmeldungen entfernter Cluster und Cluster, die noch
  *   nicht mit dem aktuellen Token angemeldet sind (neues Token, Anmeldung gescheitert, Push-Zugang neu), stille
- *   Umstellungen ([ClusterRepository.quietPush]) und, einmal am Tag, eine vom Relay abgelehnte Schwelle.
+ *   Umstellungen ([ClusterRepository.quietPush]) und, einmal am Tag, eine vom Relay abgelehnte Schwelle (für
+ *   Sicherheitslücken und für Zertifikate).
  *
  * FCM-Tokens werden nie gespeichert oder protokolliert, nur eine Kennung ([tokenTag]).
  */
@@ -130,28 +133,35 @@ class PushRegistrar(
         val tag = tokenTag(current)
         for ((record, cfg) in wanted) {
             val push = record.push!!
-            // Vom Relay abgelehnte Schwelle: einmal am Tag still neu fragen (er kann inzwischen aktualisiert sein).
-            val retry = repo.deferredNotices(record.id)?.takeIf { it.cve != null && !Duration.between(it.since, now).minus(NOTICES_RETRY).isNegative }
-            if (repo.pushSynced(record.id) == tag && !repo.quietPush(record.id) && retry == null) continue
-            val switches = retry?.let { push.copy(cveMin = it.cve!!) } ?: push
+            // Vom Relay abgelehnte Schwellen: einmal am Tag still neu fragen (er kann inzwischen aktualisiert sein).
+            fun due(since: java.time.Instant) = !Duration.between(since, now).minus(NOTICES_RETRY).isNegative
+            val retryCve = repo.deferredNotices(record.id)?.takeIf { it.cve != null && due(it.since) }?.cve
+            val retryCert = repo.deferredCerts(record.id)?.takeIf { it.cert != null && due(it.since) }?.cert
+            if (repo.pushSynced(record.id) == tag && !repo.quietPush(record.id) && retryCve == null && retryCert == null) continue
+            val switches = push.copy(cveMin = retryCve ?: push.cveMin, certMin = retryCert ?: push.certMin)
             relay.subscribe(cfg, repo.deviceId(), current, switches).onSuccess { support -> applied(record.id, switches, support, tag) }
         }
     }
 
     /**
      * Angenommene Anmeldung speichern. Älterer Relay: angemeldet ohne „Nicht erreichbar“ bzw. ohne Hinweise; so wird
-     * es auch gespeichert. Nur eine gesendete Schwelle sagt etwas darüber, ob der Relay Hinweise kann: angenommen →
-     * Vormerkung gelöscht, abgelehnt → vorgemerkt (täglich still neu, siehe [sync]).
+     * es auch gespeichert. Nur eine gesendete Schwelle sagt etwas darüber, ob der Relay Hinweise (bzw. Zertifikats-
+     * Hinweise) kann: angenommen → Vormerkung gelöscht, abgelehnt → vorgemerkt (täglich still neu, siehe [sync]).
+     * Beides gilt getrennt: Ein Relay, der nur `cve` kennt, lehnt `cert` ab; die Schwelle für `cve` geht nie verloren.
      */
     private fun applied(id: UUID, switches: PushSwitches, support: RelaySupport, tag: String) {
         var stored = switches
         if (!support.unreachable) stored = stored.copy(unreachable = false)
         if (!support.notices) stored = stored.copy(cveMin = CveThreshold.OFF)
-        val sent = switches.cveMin != CveThreshold.OFF
+        if (!support.certNotices) stored = stored.copy(certMin = CertThreshold.OFF)
+        val sentCve = switches.cveMin != CveThreshold.OFF
+        val sentCert = switches.certMin != CertThreshold.OFF
         repo.applyPush(
             id, stored, tag, support.unreachable,
-            notices = if (sent && !support.notices) DeferredNotices(clock.instant(), switches.cveMin) else null,
-            noticesAccepted = sent && support.notices,
+            notices = if (sentCve && !support.notices) DeferredNotices(clock.instant(), switches.cveMin) else null,
+            noticesAccepted = sentCve && support.notices,
+            certs = if (sentCert && !support.certNotices) DeferredCerts(clock.instant(), switches.certMin) else null,
+            certsAccepted = sentCert && support.certNotices,
         )
     }
 

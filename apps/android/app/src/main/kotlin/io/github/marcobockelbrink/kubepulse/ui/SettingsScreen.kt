@@ -198,6 +198,8 @@ fun PushDefaultsScreen(defaults: PushSwitches, onChange: (PushSwitches) -> Unit,
             SwitchRow(stringResource(R.string.push_unreachable), defaults.unreachable, true) { onChange(defaults.copy(unreachable = it)) }
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             CveThresholdRow(defaults.cveMin, true) { onChange(defaults.copy(cveMin = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            CertThresholdRow(defaults.certMin, true) { onChange(defaults.copy(certMin = it)) }
         }
     }
 }

@@ -174,6 +174,8 @@ data class PulseSnapshot(
     /** Niedrigste App-Stufe, die der Agent bedient; 0 = Feld fehlt = Stufe 1. */
     val minAppLevel: Int = 0,
     val cve: CveCheck = CveCheck.AGENT_TOO_OLD,
+    /** Kern-Zertifikate; `null` bei einem Agenten ohne die Prüfung. Sie ändern die Ampel nie. */
+    val certs: CertCheck? = null,
 ) {
     /**
      * Abstürzende bzw. hängende Pods für jede Anzeige: nie weniger, als gelistet sind (ein Agent, der eine

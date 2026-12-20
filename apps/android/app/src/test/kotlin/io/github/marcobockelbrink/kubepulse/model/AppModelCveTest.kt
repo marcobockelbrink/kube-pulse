@@ -61,7 +61,11 @@ class AppModelCveTest {
         val env = TestEnv(this)
         env.relay.noNotices = true
         val (model, id) = subscribed(env)
-        assertEquals(PushSwitches.DEFAULT_NEW.copy(cveMin = CveThreshold.OFF), model.row(id).push)
+        assertEquals(
+            "ein Relay ohne Hinweise lehnt auch die Zertifikats-Schwelle ab",
+            PushSwitches.DEFAULT_NEW.copy(cveMin = CveThreshold.OFF, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF),
+            model.row(id).push,
+        )
         assertFalse(model.row(id).noticesSupported)
         assertTrue("„Nicht erreichbar“ kennt er", model.row(id).silenceSupported)
         assertEquals(DeferredNotices(env.clock.instant(), CveThreshold.HIGH), env.reopen().deferredNotices(id))

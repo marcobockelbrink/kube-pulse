@@ -410,6 +410,36 @@
     <string name="push_cve_critical">Critical only</string>
     <string name="push_cve_footer">Vulnerabilities: notifies about new and fixed CVEs in the Kubernetes core at or above the chosen level. With “Include details” it names the CVE.</string>
     <string name="push_cve_unsupported">Your relay does not support security notices yet</string>
+
+    <!-- Zertifikate (wie iOS cert.* / push.cert*) -->
+    <string name="cert_title">Certificates</string>
+    <string name="cert_checked">checked %s</string>
+    <string name="cert_last_read">last read %s</string>
+    <string name="cert_more_locations">+%d more locations</string>
+    <string name="cert_more">+%d more</string>
+    <string name="cert_expired">expired</string>
+    <string name="cert_expires_today">expires today</string>
+    <plurals name="cert_expires_in_days">
+        <item quantity="one">expires in %d day</item>
+        <item quantity="other">expires in %d days</item>
+    </plurals>
+    <string name="cert_expires_in_years">expires in %d years</string>
+    <string name="cert_kubelet_ok">Kubelet: only the serving certificate is visible</string>
+    <string name="cert_kubelet_no_access">Kubelet certificates not reachable – set networkPolicy.nodeCIDRs</string>
+    <plurals name="cert_kubelet_partial">
+        <item quantity="one">%d kubelet not reachable</item>
+        <item quantity="other">%d kubelets not reachable</item>
+    </plurals>
+    <string name="cert_kubelet_off">Kubelet check switched off in the chart</string>
+    <plurals name="cert_badge">
+        <item quantity="one">%d certificate expires within 30 days</item>
+        <item quantity="other">%d certificates expire within 30 days</item>
+    </plurals>
+    <string name="push_cert">Certificates</string>
+    <string name="push_cert_off">Off</string>
+    <string name="push_cert_d30">All stages (30 days and less)</string>
+    <string name="push_cert_d7">Only 7 days and less</string>
+    <string name="push_cert_unsupported">Your relay does not support certificate notices yet</string>
     <string name="silence_sleeping">sleeps until %1$s</string>
     <string name="silence_signed_off">signed off since %1$s</string>
     <string name="silence_unreachable">unreachable since %1$s</string>

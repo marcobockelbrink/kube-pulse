@@ -1,9 +1,11 @@
 package io.github.marcobockelbrink.kubepulse.agent
 
 import com.google.protobuf.Timestamp
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
 import io.github.marcobockelbrink.kubepulse.core.CveState
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
@@ -547,5 +549,76 @@ class PulseMapperTest {
         assertEquals(20, c.vulnerabilities[0].current.size)
         assertEquals(10, c.vulnerabilities[0].fixed.size)
         assertEquals(1_000_000, cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK).setVulnerabilitiesTotal(Int.MAX_VALUE)).total)
+    }
+
+    private val certChecked = Instant.parse("2026-12-20T10:00:00Z")
+
+    private fun cert(vararg sources: Pair<String, String>, notAfter: Instant? = Instant.parse("2027-01-04T00:00:00Z"), lastRead: Instant? = certChecked) =
+        PulseOuterClass.Certificate.newBuilder().apply {
+            sources.forEach { (k, n) -> addSources(PulseOuterClass.CertSource.newBuilder().setKind(k).setName(n)) }
+            setSubject("CN=x")
+            notAfter?.let { setNotAfter(ts(it)) }
+            lastRead?.let { setLastRead(ts(it)) }
+        }
+
+    private fun certs(b: PulseOuterClass.CertCheck.Builder) = PulseMapper.toSnapshot(fullPulse().setCerts(b).build()).certs
+
+    /** Zertifikate: Hauptfundort, weitere Fundorte, Zeiten, Kubelet-Zustand; die Ampel bleibt. */
+    @Test
+    fun mapsCertificates() {
+        val c = certs(
+            PulseOuterClass.CertCheck.newBuilder().setCheckedTime(ts(certChecked))
+                .setKubeletState(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_OK)
+                .addCertificates(cert("kubelet" to "node-3"))
+                .addCertificates(cert("apiserver" to "10.0.0.10:6443", "webhook-ca" to "wh", "apiservice-ca" to "metrics", lastRead = certChecked.minusSeconds(300)))
+                .setCertificatesTotal(5),
+        )!!
+        assertEquals(certChecked, c.checkedTime)
+        assertEquals(KubeletCerts.Ok, c.kubelet)
+        assertEquals(5, c.total)
+        assertEquals(3, c.hidden)
+        val (a, b) = c.certificates
+        assertEquals(CertEntry("kubelet", "node-3", 0, Instant.parse("2027-01-04T00:00:00Z"), certChecked), a)
+        assertEquals("Hauptfundort zuerst, zwei weitere", listOf("apiserver", "10.0.0.10:6443", 2), listOf(b.kind, b.name, b.moreLocations))
+        assertEquals(true, c.isLastReadStale(b))
+        assertEquals(PulseStatus.RED, PulseMapper.toSnapshot(fullPulse().setCerts(PulseOuterClass.CertCheck.newBuilder()).build()).status)
+    }
+
+    @Test
+    fun certificatesStatesAndFallbacks() {
+        assertNull("ohne Feld: Agent ohne Prüfung", PulseMapper.toSnapshot(fullPulse().build()).certs)
+        val empty = certs(PulseOuterClass.CertCheck.newBuilder())!!
+        assertNull("noch nicht geprüft", empty.checkedTime)
+        assertNull("Zustand unbekannt: keine Angabe", empty.kubelet)
+        fun kubelet(st: PulseOuterClass.KubeletCertState, n: Int = 0) =
+            certs(PulseOuterClass.CertCheck.newBuilder().setKubeletState(st).setKubeletsUnreachable(n))!!.kubelet
+        assertEquals(KubeletCerts.Off, kubelet(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_OFF))
+        assertEquals(KubeletCerts.NoAccess, kubelet(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_NO_ACCESS))
+        assertEquals(KubeletCerts.Partial(2), kubelet(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_PARTIAL, 2))
+        assertEquals("negativ: 0", KubeletCerts.Partial(0), kubelet(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_PARTIAL, -4))
+        assertEquals("neuerer Agent: keine Angabe", null, certs(PulseOuterClass.CertCheck.newBuilder().setKubeletStateValue(42))!!.kubelet)
+    }
+
+    /** Fremde Werte: gesäubert, gekürzt, gekappt; Einträge ohne Ablauf oder Fundort fallen weg. */
+    @Test
+    fun certificatesAreSanitisedAndCapped() {
+        val b = PulseOuterClass.CertCheck.newBuilder().setCheckedTime(ts(certChecked))
+        b.addCertificates(cert("ku\u202Eb\nelet" to "n".repeat(300)))
+        b.addCertificates(cert(notAfter = Instant.parse("2027-01-04T00:00:00Z")))
+        b.addCertificates(cert("kubelet" to "ohne-ablauf", notAfter = null))
+        b.addCertificates(cert("kubelet" to "x", notAfter = Instant.ofEpochSecond(0)))
+        b.addCertificates(cert(*Array(1500) { "kubelet" to "n-$it" }))
+        repeat(60) { n -> b.addCertificates(cert("kubelet" to "node-$n")) }
+        b.setCertificatesTotal(Int.MAX_VALUE)
+        val c = certs(b)!!
+        assertEquals("die ersten 50 der Liste, davon 47 brauchbar", 47, c.certificates.size)
+        assertEquals("ku b elet", c.certificates[0].kind)
+        assertEquals(128, c.certificates[0].name.length)
+        assertEquals("höchstens 1000 weitere Fundorte", 1_000, c.certificates.first { it.name == "n-0" }.moreLocations)
+        assertEquals("ohne Fundort, Ablauf oder gültige Zeit entfällt der Eintrag", 0, c.certificates.count { it.name in listOf("ohne-ablauf", "x") })
+        assertEquals(1_000_000, c.total)
+        // Gesamtzahl nie kleiner als gelistet.
+        val few = certs(PulseOuterClass.CertCheck.newBuilder().addCertificates(cert("kubelet" to "a")).addCertificates(cert("kubelet" to "b")).setCertificatesTotal(-1))!!
+        assertEquals(2, few.total)
     }
 }
