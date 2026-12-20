@@ -54,9 +54,9 @@ public struct PushNotice: Equatable, Sendable {
     count = Self.count(userInfo["n"])
   }
 
-  /// Kleinbuchstaben und `_`, 1 bis 32 Zeichen.
+  /// Kleinbuchstaben, Ziffern und `_`, 1 bis 32 Zeichen (Stufen wie `d30`).
   static func isWord(_ s: String) -> Bool {
-    (1...32).contains(s.utf8.count) && s.utf8.allSatisfy { (97...122).contains($0) || $0 == 95 }
+    (1...32).contains(s.utf8.count) && s.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }
   }
 
   /// `n` als Zahl (APNs) oder Text (aus der Extension); kein Bool, negativ → 0, gekappt.
@@ -220,6 +220,48 @@ public enum PushText {
       body += de ? ", höchste: \(levelName(level, de: de))" : ", highest: \(levelName(level, de: de))"
     }
     return (title, body)
+  }
+
+  /// Hinweis zu ablaufenden Zertifikaten: Titel „Cluster {name}“. Ein Zertifikat mit Kurztext: Stufe, Art und Fundort
+  /// („Zertifikat läuft in 6 Tagen ab: kubelet node-3“); mehrere: Sammeltext; ohne Kurztext der allgemeine Satz.
+  /// Die Tage rechnet die App aus dem Ablaufdatum, innerhalb der Grenzen der Stufe (d30: 8 bis 30, d7: 2 bis 7).
+  public static func render(_ n: PushNotice, name: String?, cert d: CertDetails?, language: String, now: Date = Date())
+    -> (title: String, body: String)
+  {
+    let de = Locale.Language(identifier: language).languageCode == .german
+    let fallback = (title: genericNotice(language: language), body: "")
+    guard let status = n.status, status.isNotice, n.kind == "cert", let raw = name else { return fallback }
+    let name = sanitise(raw, max: maxName)
+    guard !name.isEmpty else { return fallback }
+    let title = "Cluster \(name)"
+    let count = max(1, n.count)
+    let what = d.map { [$0.kind, $0.name].filter { !$0.isEmpty }.joined(separator: " ") }
+    if status == .noticeResolved {
+      if count > 1 { return (title, de ? "\(count) Zertifikate erneuert" : "\(count) certificates renewed") }
+      let head = de ? "Zertifikat erneuert" : "Certificate renewed"
+      return (title, what.map { "\(head): \($0)" } ?? head)
+    }
+    if count > 1 { return (title, de ? "\(count) Zertifikate laufen bald ab" : "\(count) certificates expire soon") }
+    guard let d, let what, let level = n.level.flatMap(CertLevel.init(rawValue:)) else {
+      return (title, de ? "Ein Zertifikat läuft bald ab" : "A certificate expires soon")
+    }
+    if level == .expired { return (title, de ? "Zertifikat abgelaufen: \(what)" : "Certificate expired: \(what)") }
+    let days = certDays(level, notAfter: d.notAfter, now: now)
+    let unit = de ? (days == 1 ? "Tag" : "Tagen") : (days == 1 ? "day" : "days")
+    return (title, de ? "Zertifikat läuft in \(days) \(unit) ab: \(what)" : "Certificate expires in \(days) \(unit): \(what)")
+  }
+
+  /// Ganze Tage bis zum Ablauf (abgerundet, wie in der App), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze.
+  static func certDays(_ level: CertLevel, notAfter: Date?, now: Date) -> Int {
+    let range: ClosedRange<Int>
+    switch level {
+    case .d30: range = 8...30
+    case .d7: range = 2...7
+    case .d1, .expired: range = 1...1
+    }
+    guard let notAfter else { return range.upperBound }
+    let raw = (notAfter.timeIntervalSince(now) / 86_400).rounded(.down)
+    return Int(min(max(raw, Double(range.lowerBound)), Double(range.upperBound)))
   }
 
   public static func levelName(_ l: CVELevel, de: Bool) -> String {

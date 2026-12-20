@@ -17,7 +17,7 @@ func withArgs(t *testing.T, args ...string) {
 	t.Cleanup(func() { os.Args = old })
 }
 
-var allEnv = []string{"KUBE_PULSE_HIDE_IMAGES", "KUBE_PULSE_NODE_METRICS", "KUBE_PULSE_LOG_LEVEL", "KUBE_PULSE_INTERVAL", "KUBECONFIG", "KUBE_PULSE_GRPC_ADDR",
+var allEnv = []string{"KUBE_PULSE_HIDE_IMAGES", "KUBE_PULSE_NODE_METRICS", "KUBE_PULSE_KUBELET_CERTS", "KUBE_PULSE_LOG_LEVEL", "KUBE_PULSE_INTERVAL", "KUBECONFIG", "KUBE_PULSE_GRPC_ADDR",
 	"KUBE_PULSE_LANG", "KUBE_PULSE_TLS_CERT", "KUBE_PULSE_TLS_KEY", "KUBE_PULSE_CLIENT_CA",
 	"KUBE_PULSE_OIDC_CONFIG", "KUBE_PULSE_MAX_CONNS_PER_IP", "KUBE_PULSE_ENROLL_ADDR", "KUBE_PULSE_ENROLL_CA_CERT",
 	"KUBE_PULSE_ENROLL_CA_KEY", "KUBE_PULSE_ENROLL_RATE_PER_IP", "KUBE_PULSE_OIDC_CA",
@@ -38,7 +38,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{LogLevel: "info", PulseInterval: 30 * time.Second, GRPCAddr: ":9090", Lang: "en", NodeMetrics: true,
+	want := Config{LogLevel: "info", PulseInterval: 30 * time.Second, GRPCAddr: ":9090", Lang: "en", NodeMetrics: true, KubeletCerts: "on",
 		TLSCert: "/etc/kube-pulse/tls/tls.crt", TLSKey: "/etc/kube-pulse/tls/tls.key",
 		ClientCA: "/etc/kube-pulse/client-ca/ca.crt", OIDCConfig: "/etc/kube-pulse/oidc/issuers.yaml", MaxConnsPerIP: 64,
 		EnrollAddr: ":9443", EnrollRatePerIP: 30}
@@ -57,7 +57,7 @@ func TestLoadFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{LogLevel: "debug", PulseInterval: 5 * time.Second, Kubeconfig: "/k", GRPCAddr: "127.0.0.1:1", Lang: "de", HideImages: true,
+	want := Config{LogLevel: "debug", PulseInterval: 5 * time.Second, Kubeconfig: "/k", GRPCAddr: "127.0.0.1:1", Lang: "de", HideImages: true, KubeletCerts: "on",
 		TLSCert: "/c", TLSKey: "/k2", ClientCA: "/ca", OIDCConfig: "/o", MaxConnsPerIP: 3,
 		EnrollAddr: ":1", EnrollCACert: "/ec", EnrollCAKey: "/ek", EnrollRatePerIP: 5, OIDCCA: "/oca"}
 	if cfg != want {
@@ -81,7 +81,7 @@ func TestLoadEnvOverridesFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{LogLevel: "warn", PulseInterval: 7 * time.Second, Kubeconfig: "/env-k", GRPCAddr: ":1", Lang: "de", NodeMetrics: true,
+	want := Config{LogLevel: "warn", PulseInterval: 7 * time.Second, Kubeconfig: "/env-k", GRPCAddr: ":1", Lang: "de", NodeMetrics: true, KubeletCerts: "on",
 		TLSCert: "/env-c", TLSKey: "/env-key", ClientCA: "/env-ca", OIDCConfig: "/env-o", MaxConnsPerIP: 9,
 		EnrollAddr: ":2", EnrollCACert: "/env-ec", EnrollCAKey: "/env-ek", EnrollRatePerIP: 7, OIDCCA: "/env-oca"}
 	if cfg != want {
@@ -304,5 +304,27 @@ func TestProxyProtocolFromRejectsUnsafeValues(t *testing.T) {
 				t.Fatalf("want a configuration error naming proxy-protocol-from, got %v", err)
 			}
 		})
+	}
+}
+
+// Verhalten: KUBE_PULSE_KUBELET_CERTS nimmt on, no-egress oder off; jeder
+// andere Wert (auch ein Tippfehler) stoppt den Start mit klarer Meldung.
+func TestKubeletCertsEnv(t *testing.T) {
+	for _, mode := range []string{"on", "no-egress", "off"} {
+		clearEnv(t)
+		withArgs(t)
+		t.Setenv("KUBE_PULSE_KUBELET_CERTS", mode)
+		cfg, err := Load()
+		if err != nil || cfg.KubeletCerts != mode {
+			t.Errorf("%s: got %q, err %v", mode, cfg.KubeletCerts, err)
+		}
+	}
+	for _, bad := range []string{"true", "ON", "no_egress", "auto"} {
+		clearEnv(t)
+		withArgs(t)
+		t.Setenv("KUBE_PULSE_KUBELET_CERTS", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "KUBE_PULSE_KUBELET_CERTS") {
+			t.Errorf("%q: want error naming KUBE_PULSE_KUBELET_CERTS, got %v", bad, err)
+		}
 	}
 }

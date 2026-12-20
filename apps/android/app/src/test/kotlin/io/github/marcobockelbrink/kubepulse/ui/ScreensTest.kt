@@ -668,6 +668,147 @@ class ScreensTest {
         assertEquals(1, changes.size)
     }
 
+    private fun certEntry(kind: String, name: String, remaining: Duration, more: Int = 0, lastRead: Instant? = problemNow.minusSeconds(120)) =
+        io.github.marcobockelbrink.kubepulse.core.CertEntry(kind, name, more, problemNow.plus(remaining), lastRead)
+
+    private fun certCheck(
+        list: List<io.github.marcobockelbrink.kubepulse.core.CertEntry>, total: Int = list.size,
+        checked: Instant? = problemNow.minusSeconds(120),
+        kubelet: io.github.marcobockelbrink.kubepulse.core.KubeletCerts? = io.github.marcobockelbrink.kubepulse.core.KubeletCerts.Ok,
+    ) = io.github.marcobockelbrink.kubepulse.core.CertCheck(checked, list, total, kubelet)
+
+    /** Abschnitt „Zertifikate“: Kopfzeile, je Eintrag Art, Name und Restlaufzeit, weitere Fundorte, Kubelet-Zeile, „+N weitere“. */
+    @Test
+    fun detailShowsCertificates() {
+        val list = listOf(
+            certEntry("kubelet", "node-3", Duration.ofDays(5).plusHours(1), more = 2, lastRead = problemNow.minusSeconds(3600)),
+            certEntry("apiserver", "10.0.0.10:6443", Duration.ofDays(24).plusHours(1)),
+            certEntry("cluster-ca", "cluster-ca", Duration.ofDays(9 * 365L).plusHours(1)),
+        )
+        showDetail(problemPulse().copy(certs = certCheck(list, total = 6, kubelet = io.github.marcobockelbrink.kubepulse.core.KubeletCerts.Partial(1))))
+
+        compose.onNodeWithText(s(R.string.cert_title)).performScrollTo().assertExists()
+        compose.onNodeWithText("checked 2 min ago").assertExists()
+        // Art und Name stehen getrennt (Name über die volle Breite in der zweiten Zeile).
+        compose.onNodeWithText("kubelet").performScrollTo().assertExists()
+        compose.onNodeWithText("node-3").assertExists()
+        compose.onNodeWithText("expires in 5 days").assertExists()
+        compose.onNodeWithText("10.0.0.10:6443").assertExists()
+        compose.onNodeWithText("expires in 24 days").assertExists()
+        compose.onNodeWithText("expires in 9 years").assertExists()
+        compose.onNodeWithText("+2 more locations · last read 1 h ago").assertExists()
+        compose.onNodeWithText("1 kubelet not reachable").performScrollTo().assertExists()
+        compose.onNodeWithText("+3 more").assertExists()
+    }
+
+    /** Ein Agent ohne die Prüfung (kein Feld): kein Abschnitt. */
+    @Test
+    fun detailHidesCertificatesForAnOldAgent() {
+        showDetail(problemPulse())
+        compose.onNodeWithText(s(R.string.cert_title)).assertDoesNotExist()
+    }
+
+    /** Vor der ersten Prüfung (kein `checked_time`): kein Abschnitt. */
+    @Test
+    fun detailHidesCertificatesBeforeTheFirstCheck() {
+        showDetail(problemPulse().copy(certs = certCheck(emptyList(), checked = null, kubelet = null)))
+        compose.onNodeWithText(s(R.string.cert_title)).assertDoesNotExist()
+    }
+
+    /** Geprüft, aber nichts zu zeigen: nur die Kopfzeile und die Kubelet-Zeile. */
+    @Test
+    fun detailWithCheckedEmptyListShowsOnlyTheHeader() {
+        showDetail(problemPulse().copy(certs = certCheck(emptyList(), kubelet = io.github.marcobockelbrink.kubepulse.core.KubeletCerts.NoAccess)))
+        compose.onNodeWithText(s(R.string.cert_title)).performScrollTo().assertExists()
+        compose.onNodeWithText("Kubelet certificates not reachable – set networkPolicy.nodeCIDRs").performScrollTo().assertExists()
+        compose.onNodeWithText("expires", substring = true).assertDoesNotExist()
+    }
+
+    private fun showOverview(rows: List<ClusterRow>) {
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    rows, Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    /** Kachel: Symbol mit der Anzahl der Zertifikate ab 30 Tagen; ohne solche kein Symbol. */
+    @Test
+    fun overviewCountsCertificatesAtThirtyDays() {
+        val due = certCheck(listOf(
+            certEntry("kubelet", "node-3", Duration.ofDays(5)),
+            certEntry("apiserver", "a", Duration.ofDays(24)),
+            certEntry("cluster-ca", "c", Duration.ofDays(900)),
+        ))
+        showOverview(listOf(row(ClusterState.Live(problemPulse().copy(certs = due), problemNow))))
+        compose.onNodeWithContentDescription("2 certificates expire within 30 days", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun overviewShowsNoCertSymbolWithoutDueCertificates() {
+        val far = certCheck(listOf(certEntry("cluster-ca", "c", Duration.ofDays(900))))
+        showOverview(listOf(row(ClusterState.Live(problemPulse().copy(certs = far), problemNow))))
+        assertEquals(0, compose.onAllNodes(hasContentDescription("expire within 30 days", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodes(hasContentDescription("expires within 30 days", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    /** Demo: Staging zeigt 5 Tage (rot), 24 Tage (gelb), 9 Jahre; Produktion nichts. */
+    @Test
+    fun demoShowsCertificates() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("2 certificates expire within 30 days", useUnmergedTree = true).assertExists()
+
+        compose.onNodeWithText("Staging").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.cert_title)).performScrollTo().assertExists()
+        compose.onNodeWithText("node-3").performScrollTo().assertExists()
+        compose.onNodeWithText("expires in 5 days").assertExists()
+        compose.onNodeWithText("10.0.0.10:6443").assertExists()
+        compose.onNodeWithText("expires in 24 days").assertExists()
+        compose.onNodeWithText("expires in 9 years").assertExists()
+        compose.onNodeWithText("Kubelet: only the serving certificate is visible").assertExists()
+    }
+
+    @Test
+    fun certThresholdPickerChangesAndLocksForACveOnlyRelay() {
+        val base = row(ClusterState.NoConnection)
+        var r by mutableStateOf(base.copy(record = base.record.copy(push = PushSwitches.DEFAULT_NEW)))
+        val changes = mutableListOf<PushSwitches>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onPushChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.push_cert_d30)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cert_d7)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(PushSwitches.DEFAULT_NEW.copy(certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D7)), changes)
+        assertEquals("Sicherheitslücken bleiben", io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, changes.single().cveMin)
+
+        // Relay, der nur cve kennt: gesperrt, Grund im Fußtext; die Auswahl für Sicherheitslücken bleibt frei.
+        r = r.copy(certNoticesSupported = false, record = r.record.copy(push = PushSwitches.DEFAULT_NEW.copy(certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF)))
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cert_unsupported), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_cve_unsupported), substring = true).assertDoesNotExist()
+        compose.onNodeWithTag(CERT_THRESHOLD_TAG).performScrollTo()
+        compose.onNodeWithText(s(R.string.push_cert_off)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cert_d7)).assertDoesNotExist()
+        assertEquals(1, changes.size)
+        compose.onNodeWithText(s(R.string.push_cve_high)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve_critical)).assertExists()
+    }
+
     /** Übersicht: gelb nur wegen hängender Pods zeigt nie „no crashes“. */
     @Test
     fun overviewCountsStuckPods() {
@@ -782,7 +923,7 @@ class ScreensTest {
             compose.onNodeWithText(s(R.string.push_yellow)).performScrollTo().performClick()
             compose.waitForIdle()
 
-            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH)
+            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D30)
             assertEquals(expected, model.pushDefaults.value)
             val reread = ClusterRepository(SecureFile(env.file, env.sealer)) {}
             assertTrue(reread.open())

@@ -28,10 +28,12 @@ import kotlin.coroutines.resumeWithException
  *
  * @property unreachable „Nicht erreichbar“ und Schlafzeiten.
  * @property notices Hinweise (`notice_min`); `true` auch, wenn keine Schwelle verlangt war (dann ist nichts abgelehnt).
+ * @property certNotices Zertifikats-Hinweise (`notice_min.cert`); `true` auch, wenn keine Schwelle verlangt war. Ein
+ *   Relay, der nur `cve` kennt, lehnt `cert` ab: Dann gilt [notices] und [certNotices] ist `false`.
  */
-data class RelaySupport(val unreachable: Boolean, val notices: Boolean) {
+data class RelaySupport(val unreachable: Boolean, val notices: Boolean, val certNotices: Boolean = true) {
     companion object {
-        val ALL = RelaySupport(unreachable = true, notices = true)
+        val ALL = RelaySupport(unreachable = true, notices = true, certNotices = true)
     }
 }
 
@@ -82,13 +84,16 @@ class RelayClient internal constructor(
         .build()
 
     /**
-     * Meldet das Gerät an. Ein älterer Relay lehnt neue Felder ab (`400 invalid_field`): Dann gilt die Anmeldung
-     * ohne Hinweise (`notice_min`), beim noch älteren auch ohne „Nicht erreichbar“ (und ohne Schlafzeiten); das
-     * sagt das Ergebnis ([RelaySupport]).
+     * Meldet das Gerät an. Ein älterer Relay lehnt neue Felder ab (`400 invalid_field`): Ein Relay, der nur `cve`
+     * kennt, lehnt `cert` ab; dann gilt die Anmeldung ohne `cert` und `cve` bleibt. Kennt er gar keine Hinweise
+     * (`notice_min`), gilt sie ohne das Feld, beim noch älteren auch ohne „Nicht erreichbar“ (und ohne Schlafzeiten);
+     * das sagt das Ergebnis ([RelaySupport]).
      */
     suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<RelaySupport> {
         require(TOKEN.matches(fcmToken)) { "invalid fcm token" }
-        fun body(withUnreachable: Boolean, withNotices: Boolean) = buildJsonObject {
+        val cve = switches.cveMin != CveThreshold.OFF
+        val cert = switches.certMin != CertThreshold.OFF
+        fun body(withUnreachable: Boolean, withCve: Boolean, withCert: Boolean) = buildJsonObject {
             put("platform", "android")
             put("token", fcmToken)
             put("environment", "production")
@@ -97,21 +102,34 @@ class RelayClient internal constructor(
             put("green", switches.green)
             put("details", switches.details)
             if (withUnreachable) put("unreachable", switches.unreachable)
-            if (withNotices) put("notice_min", buildJsonObject { put("cve", switches.cveMin.wire) })
+            if (withCve || withCert) {
+                put("notice_min", buildJsonObject {
+                    if (withCve) put("cve", switches.cveMin.wire)
+                    if (withCert) put("cert", switches.certMin.wire)
+                })
+            }
         }.toString().toByteArray(Charsets.UTF_8)
         val path = "v1/subscriptions/${cfg.clusterId}/$deviceId"
         // Ohne Schwelle ist nichts abgelehnt: Hinweise gelten dann als bekannt.
-        val noThreshold = switches.cveMin == CveThreshold.OFF
-        if (!noThreshold) {
-            val r = call(cfg, deviceId, "PUT", path, body(withUnreachable = true, withNotices = true))
+        if (cve || cert) {
+            val r = call(cfg, deviceId, "PUT", path, body(withUnreachable = true, withCve = cve, withCert = cert))
             if (errorOf(r) != PushError.INVALID_FIELD) return r.map { RelaySupport.ALL }
+            // Relay, der nur `cve` kennt (lehnt `cert` ab): `cve` bleibt, `cert` fällt weg.
+            if (cve && cert) {
+                val second = call(cfg, deviceId, "PUT", path, body(withUnreachable = true, withCve = true, withCert = false))
+                if (errorOf(second) != PushError.INVALID_FIELD) {
+                    return second.map { RelaySupport(unreachable = true, notices = true, certNotices = false) }
+                }
+            }
             // Relay ohne Hinweise: weiter ohne das Feld.
         }
-        val first = call(cfg, deviceId, "PUT", path, body(withUnreachable = true, withNotices = false))
-        if (errorOf(first) != PushError.INVALID_FIELD) return first.map { RelaySupport(unreachable = true, notices = noThreshold) }
+        val first = call(cfg, deviceId, "PUT", path, body(withUnreachable = true, withCve = false, withCert = false))
+        if (errorOf(first) != PushError.INVALID_FIELD) {
+            return first.map { RelaySupport(unreachable = true, notices = !cve, certNotices = !cert) }
+        }
         // Älterer Relay: einmal ohne die neuen Felder. Scheitert auch das, lag es nicht an ihnen.
-        return call(cfg, deviceId, "PUT", path, body(withUnreachable = false, withNotices = false))
-            .map { RelaySupport(unreachable = false, notices = noThreshold) }.notInvalidField()
+        return call(cfg, deviceId, "PUT", path, body(withUnreachable = false, withCve = false, withCert = false))
+            .map { RelaySupport(unreachable = false, notices = !cve, certNotices = !cert) }.notInvalidField()
     }
 
     suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit> =

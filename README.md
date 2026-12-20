@@ -25,6 +25,15 @@ zeigen die **Sicherheitslücken** im Cluster-Detail und melden neue und behobene
 wählbaren Stufe als Mitteilung. Die Ampel ändern sie nicht. Details:
 [docs/relay.md](docs/relay.md#cve-liste).
 
+Der Agent liest außerdem das Ablaufdatum der **Kern-Zertifikate** des Clusters: Cluster-CA,
+API-Server (jede Adresse), Client- und Front-Proxy-CA, die CA-Bündel der Webhooks und
+APIServices und die Serving-Zertifikate der Kubelets. Er braucht dafür kein Leserecht auf
+Secrets. Die Apps zeigen sie im Cluster-Detail, kürzeste Restlaufzeit zuerst, und melden
+30 Tage, 7 Tage, 1 Tag vorher und „abgelaufen“ als Mitteilung (Schwelle je Cluster
+einstellbar). Die Ampel ändern sie nicht. Die Kubelet-Prüfung ist ein Chart-Schalter
+(`certificates.kubelet`) und braucht bei NetworkPolicy `networkPolicy.nodeCIDRs`, siehe
+[docs/deploy.md](docs/deploy.md#ablaufende-kern-zertifikate).
+
 <img src="site/public/assets/screens/overview-de.png" alt="Kube Pulse: Übersicht mit mehreren Clustern" width="280">
 
 Webseite: [kube-pulse.app](https://kube-pulse.app) ·
@@ -126,7 +135,10 @@ Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 - **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes, `list`/`watch`
   auf Deployments, ReplicaSets, StatefulSets und DaemonSets (hängende Rollouts), `list`
   auf die Messwerte der Nodes (`metrics.k8s.io`, abschaltbar mit `metrics.enabled: false`) und
-  `create` auf `subjectaccessreviews` (Rechteprüfung). Keine Schreibrechte. Einzige Ausnahme,
+  `create` auf `subjectaccessreviews` (Rechteprüfung), für die Zertifikate `list` auf
+  `validatingwebhookconfigurations`, `mutatingwebhookconfigurations` und `apiservices` (nur die
+  CA-Bündel), `list` auf `endpointslices` in `default` und `get` auf genau eine ConfigMap
+  (`extension-apiserver-authentication`) in `kube-system`. Kein Recht auf Secrets. Keine Schreibrechte. Einzige Ausnahme,
   nur mit eingeschalteten Einladungen (`invite.enabled`): `update` auf `invitations/status` im
   eigenen Namespace ([ADR-005](docs/adr/005-invitation-enrollment.md)). Eine Role im eigenen
   Namespace gibt dem Agenten immer `get`/`list`/`watch` auf `revocations` (Gerätesperren), mit
@@ -196,6 +208,14 @@ With push, the agent also matches the Kubernetes versions (API server, kubelets)
 list the relay builds from OSV and the official Kubernetes CVE feed. The apps show the
 **vulnerabilities** in the cluster detail and notify about new and fixed CVEs from a chosen
 level up. They never change the light. Details: [docs/relay.md](docs/relay.md#cve-list).
+
+The agent also reads the expiry of the cluster's **core certificates**: cluster CA, API server
+(every address), client and front-proxy CA, the CA bundles of webhooks and APIServices, and the
+kubelets' serving certificates. It needs no read access to Secrets. The apps list them in the
+cluster detail, shortest remaining time first, and notify 30 days, 7 days and 1 day before and
+on "expired" (threshold per cluster). They never change the light. The kubelet check is a chart
+switch (`certificates.kubelet`) and needs `networkPolicy.nodeCIDRs` with a NetworkPolicy, see
+[docs/deploy.md](docs/deploy.md#ablaufende-kern-zertifikate).
 
 <img src="site/public/assets/screens/overview-en.png" alt="Kube Pulse: overview with several clusters" width="280">
 
@@ -301,7 +321,10 @@ signing and security model: [docs/app-android.md](docs/app-android.md#english).
 - **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes, `list`/`watch`
   deployments, replicasets, statefulsets and daemonsets (stuck rollouts), `list` the node
   metrics (`metrics.k8s.io`, can be switched off with `metrics.enabled: false`) and `create`
-  `subjectaccessreviews` (permission checks). No write access. The one exception, only with
+  `subjectaccessreviews` (permission checks); for the certificates `list` on
+  `validatingwebhookconfigurations`, `mutatingwebhookconfigurations` and `apiservices` (only the
+  CA bundles), `list` on `endpointslices` in `default` and `get` on exactly one ConfigMap
+  (`extension-apiserver-authentication`) in `kube-system`. No access to Secrets. No write access. The one exception, only with
   invitations enabled (`invite.enabled`): `update` on `invitations/status` in its own namespace
   ([ADR-005](docs/adr/005-invitation-enrollment.md)). A Role in its own namespace always grants
   `get`/`list`/`watch` on `revocations` (device blocks), with invitations also on `invitations`.

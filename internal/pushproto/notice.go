@@ -26,8 +26,13 @@ const (
 // NoticeKinds nennt je Art die Stufen, aufsteigend geordnet. Die Stufen sind
 // einfache Zeichenketten, damit das Protokollpaket keine Fachpakete einbindet.
 var NoticeKinds = map[string][]string{
-	"cve": {"low", "medium", "high", "critical"},
+	"cve":  {"low", "medium", "high", "critical"},
+	"cert": {"d30", "d7", "d1", "expired"},
 }
+
+// ExplicitResolveKinds: Arten, bei denen nur ein ausdrücklich erneuerter Tag
+// (Renewed) als behoben gilt; nur sie dürfen Renewed tragen.
+var ExplicitResolveKinds = map[string]bool{"cert": true}
 
 // Notice ist ein Hinweis im Statusbericht. Der Relay sieht nur Tag und Stufe;
 // D ist der verschlüsselte Kurztext (SealNotice).
@@ -36,6 +41,10 @@ type Notice struct {
 	Level     string `json:"level"`
 	D         string `json:"d"`
 	Withdrawn bool   `json:"withdrawn,omitempty"`
+	// Renewed: das Zertifikat wurde durch ein neues ersetzt (nur Art cert,
+	// nur Tag). Nur so wird ein Hinweis dieser Art als erneuert gemeldet.
+	// Zusammen mit Withdrawn ungültig.
+	Renewed bool `json:"renewed,omitempty"`
 }
 
 // LevelRank liefert die Stelle der Stufe in der Ordnung der Art (1 = niedrigste);
@@ -164,4 +173,51 @@ func dropLast(s string) string {
 		return ""
 	}
 	return s[:i]
+}
+
+// CertDetails ist der Klartext des Kurztexts der Art cert. Kind nennt die Art
+// des Zertifikats (z. B. "kubelet"), Name den Fundort, CN den Common Name,
+// NotAfter das Ablaufdatum als 2006-01-02.
+type CertDetails struct {
+	Kind     string `json:"k"`
+	Name     string `json:"n"`
+	CN       string `json:"cn"`
+	NotAfter string `json:"na"`
+}
+
+// SealCert verschlüsselt d als Hinweis der Art cert. Passt der Blob nicht in
+// MaxNoticeBlob, werden erst CN, dann Name je um eine Rune gekürzt; erst wenn
+// es auch mit beiden leer nicht passt, gibt es einen Fehler.
+func SealCert(detailKey [32]byte, clusterID string, d CertDetails) (string, error) {
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	return sealCertWithNonce(detailKey, clusterID, d, nonce)
+}
+
+func sealCertWithNonce(detailKey [32]byte, clusterID string, d CertDetails, nonce [12]byte) (string, error) {
+	for {
+		plain, err := json.Marshal(d)
+		if err != nil {
+			return "", err
+		}
+		if blob, err := sealNoticeWithNonce(detailKey, clusterID, "cert", plain, nonce); err == nil {
+			return blob, nil
+		}
+		switch {
+		case d.CN != "":
+			d.CN = dropLastRune(d.CN)
+		case d.Name != "":
+			d.Name = dropLastRune(d.Name)
+		default:
+			return "", errors.New("pushproto: cert details do not fit")
+		}
+	}
+}
+
+// dropLastRune entfernt die letzte Rune.
+func dropLastRune(s string) string {
+	r := []rune(s)
+	return string(r[:len(r)-1])
 }

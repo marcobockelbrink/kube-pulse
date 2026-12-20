@@ -79,6 +79,11 @@ struct PushRecord: Codable, Equatable {
   var noNoticesSince: Date?
   /// Vom Relay abgelehnte Schwelle: wird einmal am Tag still neu versucht (`retryDeferredNotices`).
   var deferredCVE: CVEThreshold?
+  /// Seit wann der Relay dieses Clusters `cert` in `notice_min` abgelehnt hat (kennt nur `cve`); `nil`: kennt es
+  /// oder wurde noch nicht mit Schwelle gefragt.
+  var noCertNoticesSince: Date?
+  /// Vom Relay abgelehnte Zertifikats-Schwelle: wird einmal am Tag still neu versucht (`retryDeferredNotices`).
+  var deferredCert: CertThreshold?
   /// `true`: Der offene Wunsch ist eine Umstellung, die der Nutzer nicht ausgelöst hat (Update, Nachholen der
   /// Schwelle). Sie läuft still und gibt nie auf.
   var quiet: Bool?
@@ -108,6 +113,7 @@ extension AppModel {
     guard env.push != nil else { return }
     migrateToUnreachable()
     migrateToNotices()
+    migrateToCerts()
     // Neue Installation (keine Cluster): jeder neue Cluster kommt mit der Push-Frage.
     // Update mit vorhandenen Clustern: einmal den Hinweis zeigen.
     if clusters.isEmpty {
@@ -159,6 +165,7 @@ extension AppModel {
     let turningOn =
       (s.red && !before.red) || (s.yellow && !before.yellow) || (s.green && !before.green)
       || (s.unreachable && !before.unreachable) || (s.cveMin != .off && before.cveMin == .off)
+      || (s.certMin != .off && before.certMin == .off)
     if turningOn, !(await ensureNotifications(push)) {
       pushProblem = .notificationsOff
       return
@@ -170,6 +177,7 @@ extension AppModel {
     // Eigene Wahl: nichts mehr still, eine geänderte Schwelle ersetzt die vorgemerkte.
     r.quiet = nil
     if s.cveMin != before.cveMin { r.deferredCVE = nil }
+    if s.certMin != before.certMin { r.deferredCert = nil }
     pushRecords[id] = r
     savePushRecords()
     if s.anyOn { await push.access.registerForRemote() }
@@ -344,6 +352,7 @@ extension AppModel {
         var applied = wanted
         if !support.unreachable { applied.unreachable = false }
         if !support.notices { applied.cveMin = .off }
+        if !support.certNotices { applied.certMin = .off }
         // Name erst jetzt lesen: Wurde während des Anmeldens umbenannt, gilt der neue.
         try await push.vault.put(PushEntry(name: record(id)?.config.name ?? cluster.config.name, config: cfg, switches: applied))
         guard record(id) != nil, pushRecords[id] != nil else {
@@ -364,6 +373,15 @@ extension AppModel {
           } else {
             pushRecords[id]?.noNoticesSince = env.now()
             pushRecords[id]?.deferredCVE = wanted.cveMin
+          }
+        }
+        if wanted.certMin != .off {
+          if support.certNotices {
+            pushRecords[id]?.noCertNoticesSince = nil
+            pushRecords[id]?.deferredCert = nil
+          } else {
+            pushRecords[id]?.noCertNoticesSince = env.now()
+            pushRecords[id]?.deferredCert = wanted.certMin
           }
         }
         if !support.unreachable { forgetRelayState(id) }

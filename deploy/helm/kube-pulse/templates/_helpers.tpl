@@ -67,3 +67,22 @@ Standard true); sonst leer. Nur true oder false sind erlaubt.
 {{- end -}}
 {{- if $enabled -}}true{{- end -}}
 {{- end -}}
+
+{{/*
+Modus der Kubelet-Prüfung für KUBE_PULSE_KUBELET_CERTS: off (Schalter aus),
+no-egress (Schalter an, NetworkPolicy an, nodeCIDRs leer: die Policy sperrt die
+Nodes) oder on. Nur true oder false sind als Schalter erlaubt.
+*/}}
+{{- define "kube-pulse.kubeletCerts" -}}
+{{- if and (not (kindIs "invalid" .Values.certificates)) (not (kindIs "map" .Values.certificates)) -}}
+{{- fail "certificates muss ein Block sein, z. B. certificates: {kubelet: false}" -}}
+{{- end -}}
+{{- $on := dig "kubelet" true (.Values.certificates | default dict) -}}
+{{- if not (kindIs "bool" $on) -}}
+{{- fail "certificates.kubelet muss true oder false sein (ohne Anführungszeichen)" -}}
+{{- end -}}
+{{- if not $on -}}off
+{{- else if and .Values.networkPolicy.enabled (not .Values.networkPolicy.nodeCIDRs) -}}no-egress
+{{- else -}}on
+{{- end -}}
+{{- end -}}

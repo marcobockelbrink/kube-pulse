@@ -62,6 +62,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
+import io.github.marcobockelbrink.kubepulse.core.CertTone
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
@@ -150,6 +153,7 @@ fun ClusterDetail(
                 Pods(res, s, localDate(now, time.zone), time)
                 NodeLoad(res, s.pulse, s.isStale)
                 s.cve?.let { Vulnerabilities(res, it, now) }
+                if (s.showsCerts) s.certs?.let { Certificates(res, it, now) }
             }
             Info(res, row, s, now)
             if (!isDemo) {
@@ -557,6 +561,84 @@ private fun Vulnerabilities(res: Resources, cve: CveCheck, now: Instant) {
                     if (cve.hidden > 0) MoreRow(res.getString(R.string.cve_more, cve.hidden))
                 }
             }
+        }
+    }
+}
+
+/**
+ * Ablaufende Kern-Zertifikate (vom Agenten ohne Secrets gelesen; wie iOS): „geprüft vor …“, je Zertifikat Art und
+ * Restlaufzeit in der Farbe der Stufe, darunter der Name; „+N weitere“; die Kubelet-Zeile. Ändern die Farbe nie.
+ */
+@Composable
+private fun Certificates(res: Resources, certs: CertCheck, now: Instant) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle(stringResource(R.string.cert_title), Modifier.weight(1f))
+            certs.checkedTime?.let {
+                Text(res.getString(R.string.cert_checked, age(res, it, now)), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+            }
+        }
+        if (certs.certificates.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+                certs.certificates.forEachIndexed { i, c ->
+                    CertificateRow(res, c, certs, now)
+                    if (i < certs.certificates.size - 1 || certs.hidden > 0) HorizontalDivider(color = Kp.colors.separator)
+                }
+                if (certs.hidden > 0) MoreRow(res.getString(R.string.cert_more, certs.hidden))
+            }
+        }
+        certKubeletLines(res, certs).forEach { line ->
+            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Info, contentDescription = null, tint = Kp.colors.secondary, modifier = Modifier.size(14.dp).padding(top = 2.dp))
+                Text(line, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+            }
+        }
+    }
+}
+
+/**
+ * Erste Zeile Art und Restlaufzeit, zweite der Name über die volle Breite: Er wird nur gekürzt (in der Mitte), wenn er
+ * auch dort nicht passt, nie wegen Art und Restlaufzeit. Darunter weitere Fundorte und „zuletzt gelesen“.
+ */
+@Composable
+private fun CertificateRow(res: Resources, c: CertEntry, certs: CertCheck, now: Instant) {
+    val tone = c.tone(now)
+    val notes = buildList {
+        if (c.moreLocations > 0) add(res.getString(R.string.cert_more_locations, c.moreLocations))
+        val read = c.lastRead
+        if (read != null && certs.isLastReadStale(c)) add(res.getString(R.string.cert_last_read, age(res, read, now)))
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                c.kind,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Kp.colors.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                certRemaining(res, c.notAfter, now),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (tone == CertTone.NEUTRAL) FontWeight.Normal else FontWeight.SemiBold),
+                color = certColor(tone),
+                maxLines = 1,
+            )
+        }
+        Text(
+            shownName(c.name),
+            Modifier.fillMaxWidth(),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            color = Kp.colors.text,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+        )
+        if (notes.isNotEmpty()) {
+            Text(notes.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
         }
     }
 }

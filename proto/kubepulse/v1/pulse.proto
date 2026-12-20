@@ -122,6 +122,9 @@ message Pulse {
   // Known CVEs of the Kubernetes core. Unset from agents older than this
   // field. Never changes the light.
   CveCheck cve = 24;
+  // Core certificates that run out soon. Unset from agents older than this
+  // field and until the first check has finished. Never changes the light.
+  CertCheck certs = 25;
   // Rollouts that do not finish. At most 20 entries, longest stuck first.
   // They turn the light yellow like crashing pods. Empty from agents older
   // than this field.
@@ -148,6 +151,53 @@ message StuckRollout {
   int32 restarts = 8;
   // Since when the rollout has been stuck.
   google.protobuf.Timestamp since = 9;
+}
+
+// How far the kubelet certificates are covered.
+enum KubeletCertState {
+  // Agent too old.
+  KUBELET_CERT_STATE_UNSPECIFIED = 0;
+  // The check of the kubelets is switched off.
+  KUBELET_CERT_STATE_OFF = 1;
+  // The network policy keeps the agent from the nodes.
+  KUBELET_CERT_STATE_NO_ACCESS = 2;
+  // Some kubelets were not reachable.
+  KUBELET_CERT_STATE_PARTIAL = 3;
+  // All kubelets were read.
+  KUBELET_CERT_STATE_OK = 4;
+}
+
+// Where a certificate was found.
+message CertSource {
+  // "cluster-ca", "apiserver", "client-ca", "front-proxy-ca", "webhook-ca",
+  // "apiservice-ca" or "kubelet"; show unknown values as they are.
+  string kind = 1;
+  // Name of the object (ConfigMap, webhook, node, API server address).
+  string name = 2;
+}
+
+// A certificate, merged over all places it was found in.
+message Certificate {
+  // At most 10 places; the first is the main location.
+  repeated CertSource sources = 1;
+  string subject = 2;
+  google.protobuf.Timestamp not_after = 3;
+  // SHA-256 of the DER, hex (64 characters); empty if invalid.
+  string fingerprint = 4;
+  google.protobuf.Timestamp last_read = 5;
+}
+
+// CertCheck is the state of the core certificates.
+message CertCheck {
+  // Time of the last full check. Unset = not checked yet.
+  google.protobuf.Timestamp checked_time = 1;
+  // At most 50 entries, the soonest to expire first.
+  repeated Certificate certificates = 2;
+  KubeletCertState kubelet_state = 3;
+  // Kubelets the agent could not reach.
+  int32 kubelets_unreachable = 4;
+  // Number of certificates before the cap on the list above.
+  int32 certificates_total = 5;
 }
 
 // CveCheck is the result of matching the cluster's Kubernetes versions

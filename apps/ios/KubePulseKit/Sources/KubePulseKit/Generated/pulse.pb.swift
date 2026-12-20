@@ -25,6 +25,63 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
   typealias Version = _2
 }
 
+/// How far the kubelet certificates are covered.
+public nonisolated enum Kubepulse_V1_KubeletCertState: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+
+  /// Agent too old.
+  case unspecified // = 0
+
+  /// The check of the kubelets is switched off.
+  case off // = 1
+
+  /// The network policy keeps the agent from the nodes.
+  case noAccess // = 2
+
+  /// Some kubelets were not reachable.
+  case partial // = 3
+
+  /// All kubelets were read.
+  case ok // = 4
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .off
+    case 2: self = .noAccess
+    case 3: self = .partial
+    case 4: self = .ok
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .off: return 1
+    case .noAccess: return 2
+    case .partial: return 3
+    case .ok: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Kubepulse_V1_KubeletCertState] = [
+    .unspecified,
+    .off,
+    .noAccess,
+    .partial,
+    .ok,
+  ]
+
+}
+
 public nonisolated enum Kubepulse_V1_CveState: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -414,6 +471,17 @@ public nonisolated struct Kubepulse_V1_Pulse: @unchecked Sendable {
   /// Clears the value of `cve`. Subsequent reads from it will return its default value.
   public mutating func clearCve() {_uniqueStorage()._cve = nil}
 
+  /// Core certificates that run out soon. Unset from agents older than this
+  /// field and until the first check has finished. Never changes the light.
+  public var certs: Kubepulse_V1_CertCheck {
+    get {_storage._certs ?? Kubepulse_V1_CertCheck()}
+    set {_uniqueStorage()._certs = newValue}
+  }
+  /// Returns true if `certs` has been explicitly set.
+  public var hasCerts: Bool {_storage._certs != nil}
+  /// Clears the value of `certs`. Subsequent reads from it will return its default value.
+  public mutating func clearCerts() {_uniqueStorage()._certs = nil}
+
   /// Rollouts that do not finish. At most 20 entries, longest stuck first.
   /// They turn the light yellow like crashing pods. Empty from agents older
   /// than this field.
@@ -478,6 +546,98 @@ public nonisolated struct Kubepulse_V1_StuckRollout: Sendable {
   public init() {}
 
   fileprivate var _since: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// Where a certificate was found.
+public nonisolated struct Kubepulse_V1_CertSource: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "cluster-ca", "apiserver", "client-ca", "front-proxy-ca", "webhook-ca",
+  /// "apiservice-ca" or "kubelet"; show unknown values as they are.
+  public var kind: String = String()
+
+  /// Name of the object (ConfigMap, webhook, node, API server address).
+  public var name: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// A certificate, merged over all places it was found in.
+public nonisolated struct Kubepulse_V1_Certificate: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// At most 10 places; the first is the main location.
+  public var sources: [Kubepulse_V1_CertSource] = []
+
+  public var subject: String = String()
+
+  public var notAfter: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_notAfter ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_notAfter = newValue}
+  }
+  /// Returns true if `notAfter` has been explicitly set.
+  public var hasNotAfter: Bool {self._notAfter != nil}
+  /// Clears the value of `notAfter`. Subsequent reads from it will return its default value.
+  public mutating func clearNotAfter() {self._notAfter = nil}
+
+  /// SHA-256 of the DER, hex (64 characters); empty if invalid.
+  public var fingerprint: String = String()
+
+  public var lastRead: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_lastRead ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_lastRead = newValue}
+  }
+  /// Returns true if `lastRead` has been explicitly set.
+  public var hasLastRead: Bool {self._lastRead != nil}
+  /// Clears the value of `lastRead`. Subsequent reads from it will return its default value.
+  public mutating func clearLastRead() {self._lastRead = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _notAfter: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _lastRead: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// CertCheck is the state of the core certificates.
+public nonisolated struct Kubepulse_V1_CertCheck: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Time of the last full check. Unset = not checked yet.
+  public var checkedTime: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_checkedTime ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_checkedTime = newValue}
+  }
+  /// Returns true if `checkedTime` has been explicitly set.
+  public var hasCheckedTime: Bool {self._checkedTime != nil}
+  /// Clears the value of `checkedTime`. Subsequent reads from it will return its default value.
+  public mutating func clearCheckedTime() {self._checkedTime = nil}
+
+  /// At most 50 entries, the soonest to expire first.
+  public var certificates: [Kubepulse_V1_Certificate] = []
+
+  public var kubeletState: Kubepulse_V1_KubeletCertState = .unspecified
+
+  /// Kubelets the agent could not reach.
+  public var kubeletsUnreachable: Int32 = 0
+
+  /// Number of certificates before the cap on the list above.
+  public var certificatesTotal: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _checkedTime: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// CveCheck is the result of matching the cluster's Kubernetes versions
@@ -899,6 +1059,10 @@ public nonisolated struct Kubepulse_V1_PulseEvent: Sendable {
 
 fileprivate nonisolated let _protobuf_package = "kubepulse.v1"
 
+nonisolated extension Kubepulse_V1_KubeletCertState: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0KUBELET_CERT_STATE_UNSPECIFIED\0\u{1}KUBELET_CERT_STATE_OFF\0\u{1}KUBELET_CERT_STATE_NO_ACCESS\0\u{1}KUBELET_CERT_STATE_PARTIAL\0\u{1}KUBELET_CERT_STATE_OK\0")
+}
+
 nonisolated extension Kubepulse_V1_CveState: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0CVE_STATE_UNSPECIFIED\0\u{1}CVE_STATE_NO_PUSH\0\u{1}CVE_STATE_PENDING\0\u{1}CVE_STATE_OK\0")
 }
@@ -1084,7 +1248,7 @@ nonisolated extension Kubepulse_V1_WatchPulseRequest: SwiftProtobuf.Message, Swi
 
 nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pulse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0\u{1}cve\0\u{4}\u{2}stuck_rollouts\0\u{3}rollouts_stuck\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0\u{1}cve\0\u{1}certs\0\u{3}stuck_rollouts\0\u{3}rollouts_stuck\0")
 
   fileprivate class _StorageClass {
     var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
@@ -1111,6 +1275,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
     var _resources: Kubepulse_V1_Resources? = nil
     var _nodeResources: [Kubepulse_V1_NodeResources] = []
     var _cve: Kubepulse_V1_CveCheck? = nil
+    var _certs: Kubepulse_V1_CertCheck? = nil
     var _stuckRollouts: [Kubepulse_V1_StuckRollout] = []
     var _rolloutsStuck: Int32 = 0
 
@@ -1147,6 +1312,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       _resources = source._resources
       _nodeResources = source._nodeResources
       _cve = source._cve
+      _certs = source._certs
       _stuckRollouts = source._stuckRollouts
       _rolloutsStuck = source._rolloutsStuck
     }
@@ -1191,6 +1357,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._resources) }()
         case 23: try { try decoder.decodeRepeatedMessageField(value: &_storage._nodeResources) }()
         case 24: try { try decoder.decodeSingularMessageField(value: &_storage._cve) }()
+        case 25: try { try decoder.decodeSingularMessageField(value: &_storage._certs) }()
         case 26: try { try decoder.decodeRepeatedMessageField(value: &_storage._stuckRollouts) }()
         case 27: try { try decoder.decodeSingularInt32Field(value: &_storage._rolloutsStuck) }()
         default: break
@@ -1277,6 +1444,9 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       try { if let v = _storage._cve {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 24)
       } }()
+      try { if let v = _storage._certs {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 25)
+      } }()
       if !_storage._stuckRollouts.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._stuckRollouts, fieldNumber: 26)
       }
@@ -1316,6 +1486,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         if _storage._resources != rhs_storage._resources {return false}
         if _storage._nodeResources != rhs_storage._nodeResources {return false}
         if _storage._cve != rhs_storage._cve {return false}
+        if _storage._certs != rhs_storage._certs {return false}
         if _storage._stuckRollouts != rhs_storage._stuckRollouts {return false}
         if _storage._rolloutsStuck != rhs_storage._rolloutsStuck {return false}
         return true
@@ -1396,6 +1567,149 @@ nonisolated extension Kubepulse_V1_StuckRollout: SwiftProtobuf.Message, SwiftPro
     if lhs.desired != rhs.desired {return false}
     if lhs.restarts != rhs.restarts {return false}
     if lhs._since != rhs._since {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_CertSource: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CertSource"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}name\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.kind) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.kind.isEmpty {
+      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_CertSource, rhs: Kubepulse_V1_CertSource) -> Bool {
+    if lhs.kind != rhs.kind {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_Certificate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Certificate"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}sources\0\u{1}subject\0\u{3}not_after\0\u{1}fingerprint\0\u{3}last_read\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.sources) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.subject) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._notAfter) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.fingerprint) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._lastRead) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.sources.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.sources, fieldNumber: 1)
+    }
+    if !self.subject.isEmpty {
+      try visitor.visitSingularStringField(value: self.subject, fieldNumber: 2)
+    }
+    try { if let v = self._notAfter {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    if !self.fingerprint.isEmpty {
+      try visitor.visitSingularStringField(value: self.fingerprint, fieldNumber: 4)
+    }
+    try { if let v = self._lastRead {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_Certificate, rhs: Kubepulse_V1_Certificate) -> Bool {
+    if lhs.sources != rhs.sources {return false}
+    if lhs.subject != rhs.subject {return false}
+    if lhs._notAfter != rhs._notAfter {return false}
+    if lhs.fingerprint != rhs.fingerprint {return false}
+    if lhs._lastRead != rhs._lastRead {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_CertCheck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CertCheck"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}checked_time\0\u{1}certificates\0\u{3}kubelet_state\0\u{3}kubelets_unreachable\0\u{3}certificates_total\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._checkedTime) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.certificates) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self.kubeletState) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.kubeletsUnreachable) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.certificatesTotal) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._checkedTime {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.certificates.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.certificates, fieldNumber: 2)
+    }
+    if self.kubeletState != .unspecified {
+      try visitor.visitSingularEnumField(value: self.kubeletState, fieldNumber: 3)
+    }
+    if self.kubeletsUnreachable != 0 {
+      try visitor.visitSingularInt32Field(value: self.kubeletsUnreachable, fieldNumber: 4)
+    }
+    if self.certificatesTotal != 0 {
+      try visitor.visitSingularInt32Field(value: self.certificatesTotal, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_CertCheck, rhs: Kubepulse_V1_CertCheck) -> Bool {
+    if lhs._checkedTime != rhs._checkedTime {return false}
+    if lhs.certificates != rhs.certificates {return false}
+    if lhs.kubeletState != rhs.kubeletState {return false}
+    if lhs.kubeletsUnreachable != rhs.kubeletsUnreachable {return false}
+    if lhs.certificatesTotal != rhs.certificatesTotal {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

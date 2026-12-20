@@ -886,6 +886,13 @@ func TestStatusAcceptsNotices(t *testing.T) {
 	if len(rec.calls) != 1 || len(rec.calls[0]["cve"]) != 2 {
 		t.Fatalf("calls %+v", rec.calls)
 	}
+	// erneuert: nur Tag genügt wie bei zurückgezogen
+	rn := map[string][]pushproto.Notice{"cert": {{Tag: noticeTag, Renewed: true}}}
+	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: noticeStatus(t, "green", rn), key: k.Report[:]}))
+	if len(rec.calls) != 2 || !rec.calls[1]["cert"][0].Renewed {
+		t.Fatalf("renewed not passed on: %+v", rec.calls)
+	}
+	rec.calls = rec.calls[:1]
 	// leere Liste = „keine offen“ wird ebenfalls weitergereicht
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: noticeStatus(t, "green", map[string][]pushproto.Notice{"cve": {}}), key: k.Report[:]}))
 	if len(rec.calls) != 2 {
@@ -921,17 +928,22 @@ func TestStatusRejectsBadNotices(t *testing.T) {
 		status string
 		n      map[string][]pushproto.Notice
 	}{
-		"short tag":   {"green", with(func(n *pushproto.Notice) { n.Tag = "abcd" })},
-		"upper tag":   {"green", with(func(n *pushproto.Notice) { n.Tag = strings.ToUpper(noticeTag) })},
-		"nothex tag":  {"green", with(func(n *pushproto.Notice) { n.Tag = strings.Repeat("z", 32) })},
-		"level":       {"green", with(func(n *pushproto.Notice) { n.Level = "urgent" })},
-		"empty level": {"green", with(func(n *pushproto.Notice) { n.Level = "" })},
-		"blob long":   {"green", with(func(n *pushproto.Notice) { n.D = strings.Repeat("A", pushproto.MaxNoticeBlob+4) })},
-		"blob b64":    {"green", with(func(n *pushproto.Notice) { n.D = "%%%" })},
-		"empty blob":  {"green", with(func(n *pushproto.Notice) { n.D = "" })},
-		"too many":    {"green", map[string][]pushproto.Notice{"cve": many}},
-		"duplicate":   {"green", map[string][]pushproto.Notice{"cve": {ok, ok}}},
-		"bye":         {pushproto.StatusBye, map[string][]pushproto.Notice{"cve": {ok}}},
+		"short tag":             {"green", with(func(n *pushproto.Notice) { n.Tag = "abcd" })},
+		"upper tag":             {"green", with(func(n *pushproto.Notice) { n.Tag = strings.ToUpper(noticeTag) })},
+		"nothex tag":            {"green", with(func(n *pushproto.Notice) { n.Tag = strings.Repeat("z", 32) })},
+		"level":                 {"green", with(func(n *pushproto.Notice) { n.Level = "urgent" })},
+		"empty level":           {"green", with(func(n *pushproto.Notice) { n.Level = "" })},
+		"blob long":             {"green", with(func(n *pushproto.Notice) { n.D = strings.Repeat("A", pushproto.MaxNoticeBlob+4) })},
+		"blob b64":              {"green", with(func(n *pushproto.Notice) { n.D = "%%%" })},
+		"empty blob":            {"green", with(func(n *pushproto.Notice) { n.D = "" })},
+		"too many":              {"green", map[string][]pushproto.Notice{"cve": many}},
+		"duplicate":             {"green", map[string][]pushproto.Notice{"cve": {ok, ok}}},
+		"bye":                   {pushproto.StatusBye, map[string][]pushproto.Notice{"cve": {ok}}},
+		"withdrawn and renewed": {"green", with(func(n *pushproto.Notice) { n.Withdrawn, n.Renewed = true, true })},
+		"renewed with level":    {"green", with(func(n *pushproto.Notice) { n.D = ""; n.Renewed = true })},
+		"renewed with blob":     {"green", with(func(n *pushproto.Notice) { n.Level = ""; n.Renewed = true })},
+		"renewed with both":     {"green", with(func(n *pushproto.Notice) { n.Renewed = true })},
+		"renewed for cve":       {"green", map[string][]pushproto.Notice{"cve": {{Tag: noticeTag, Renewed: true}}}},
 	} {
 		w := e.do(req{method: "POST", path: statusPath(cid), body: noticeStatus(t, c.status, c.n), key: k.Report[:]})
 		if w.Code != 400 {
@@ -1024,7 +1036,7 @@ func TestStatusIgnoresUnknownNoticeKind(t *testing.T) {
 	// Die unbekannte Art hat eigene Stufen und ein Feld, das das Relay nicht kennt.
 	body := []byte(`{"replica":"` + replica + `","status":"red","time":"2026-12-09T10:00:00Z","notices":{` +
 		`"cve":[{"tag":"` + noticeTag + `","level":"high","d":"YWJj"}],` +
-		`"cert":[{"tag":"xyz","level":"d7","d":"","future":1}],"node":{"x":1}}}`)
+		`"other":[{"tag":"xyz","level":"d7","d":"","future":1}],"node":{"x":1}}}`)
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
 	if len(rec.calls) != 1 || len(rec.calls[0]) != 1 || len(rec.calls[0]["cve"]) != 1 {
 		t.Fatalf("calls %+v", rec.calls)
@@ -1046,7 +1058,7 @@ func TestStatusOnlyUnknownNoticeKind(t *testing.T) {
 	rec := &noticeRec{Notifier: e.n}
 	e.h.Notifier = rec
 	k, cid := e.register(1, "")
-	body := []byte(`{"replica":"` + replica + `","status":"green","time":"2026-12-09T10:00:00Z","notices":{"cert":[]}}`)
+	body := []byte(`{"replica":"` + replica + `","status":"green","time":"2026-12-09T10:00:00Z","notices":{"other":[]}}`)
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
 	if len(rec.calls) != 0 {
 		t.Fatalf("calls %+v", rec.calls)

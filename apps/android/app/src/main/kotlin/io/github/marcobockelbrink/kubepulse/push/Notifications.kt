@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.github.marcobockelbrink.kubepulse.MainActivity
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.DetailCipher
 import io.github.marcobockelbrink.kubepulse.core.push.NoticeCipher
@@ -21,6 +22,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushStatus
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.PushText
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 
@@ -60,7 +62,7 @@ object PushNotifications {
      * Inhalt aus den FCM-Daten (`cid`, `st`, `d`). `null`, wenn es keine Nachricht unseres Relays ist (keine
      * cluster_id). [repo] `null`: Ablage nicht verfügbar (allgemeiner Text). Blockiert; nicht auf Main aufrufen.
      */
-    fun content(data: Map<String, String>, repo: ClusterRepository?, locale: Locale): Content? {
+    fun content(data: Map<String, String>, repo: ClusterRepository?, locale: Locale, now: Instant = Instant.now()): Content? {
         val notice = PushNotice.from(data) ?: return null
         val readable = try {
             repo != null && repo.open()
@@ -72,7 +74,7 @@ object PushNotifications {
         if (readable && record == null && repo!!.unsubscribePending(notice.clusterId)) {
             return null // vom Nutzer entfernt, Abmeldung beim Relay noch offen: nicht mehr melden
         }
-        if (notice.status.isNotice) return noticeContent(notice, record, record?.let { repo?.pushConfig(it.id) }, locale)
+        if (notice.status.isNotice) return noticeContent(notice, record, record?.let { repo?.pushConfig(it.id) }, locale, now)
         if (record != null && !wanted(record.push, notice.status)) return null // Schalter dafür ist aus
         val cfg = record?.let { repo?.pushConfig(it.id) }
         val details = if (cfg != null && record.push?.details == true && notice.status != PushStatus.UNKNOWN && !notice.status.isSilence) {
@@ -84,24 +86,32 @@ object PushNotifications {
         return Content(notice.clusterId, title, text, record?.id)
     }
 
-    /** Hinweis: eigener Tag je Art; Name und Kurztext wie iOS `PushRewrite.noticeContent`. */
+    /**
+     * Hinweis: eigener Tag je Art; Name und Kurztext wie iOS `PushRewrite.noticeContent`. Bekannt sind die Arten `cve`
+     * und `cert`; eine andere bekommt den allgemeinen Text. [now] für die Tage bis zum Ablauf eines Zertifikats.
+     */
     private fun noticeContent(
         notice: PushNotice,
         record: io.github.marcobockelbrink.kubepulse.store.ClusterRecord?,
         cfg: io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig?,
         locale: Locale,
+        now: Instant,
     ): Content? {
         val tag = noticeTag(notice.clusterId, notice.kind)
         val push = record?.push
-        // Bisher gibt es nur die Art `cve`; eine andere bekommt den allgemeinen Text.
-        if (record != null && notice.kind == "cve" && (push == null || push.cveMin == CveThreshold.OFF)) return null // Schwelle aus
-        val known = record != null && notice.kind == "cve"
-        val details = if (known && push?.details == true && cfg != null) {
-            NoticeCipher.openDetailsOrNull(cfg.detailKey, notice.clusterId, "cve", notice.details)
+        val known = record != null && (notice.kind == "cve" || notice.kind == "cert")
+        // Schwelle der jeweiligen Art aus: verworfen.
+        if (record != null && notice.kind == "cve" && (push == null || push.cveMin == CveThreshold.OFF)) return null
+        if (record != null && notice.kind == "cert" && (push == null || push.certMin == CertThreshold.OFF)) return null
+        val sealed = known && push?.details == true && cfg != null
+        val name = record?.config?.name?.takeIf { known }
+        val (title, text) = if (notice.kind == "cert") {
+            val details = if (sealed) NoticeCipher.openCertDetailsOrNull(cfg!!.detailKey, notice.clusterId, notice.details) else null
+            PushText.renderCert(notice, name, details, locale, now)
         } else {
-            null
+            val details = if (sealed) NoticeCipher.openDetailsOrNull(cfg!!.detailKey, notice.clusterId, "cve", notice.details) else null
+            PushText.renderNotice(notice, name, details, locale)
         }
-        val (title, text) = PushText.renderNotice(notice, record?.config?.name?.takeIf { known }, details, locale)
         return Content(tag, title, text, record?.id, notice = true)
     }
 

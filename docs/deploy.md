@@ -121,6 +121,9 @@ version (from 1.1.0; `dev` for own builds). From source (in a clone):
 | `networkPolicy.dnsPorts` | `[53]` | Zielports von CoreDNS (Gardener: `[53, 8053]`) |
 | `networkPolicy.idpCIDRs` / `idpPorts` | leer / `[443]` | Ziele der OIDC-Issuer; leer = kein Zugriff auf Issuer |
 | `networkPolicy.ingressFrom` | leer (= überall) | NetworkPolicyPeer-Liste |
+| `certificates.kubelet` | `true` | Kubelet-Zertifikate lesen (nur TLS-Verbindung, nichts wird gesendet), siehe [Ablaufende Kern-Zertifikate](#ablaufende-kern-zertifikate); `false` wählt nie einen Kubelet an |
+| `networkPolicy.nodeCIDRs` | leer | Adressen der Nodes für die Kubelet-Prüfung; leer = keine Egress-Regel, die App zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“ |
+| `networkPolicy.kubeletPort` | `10250` | Port der Kubelets für diese Egress-Regel |
 
 Die Replikas finden einander über die Pod-Liste im eigenen Namespace
 (Selector aus den Chart-Labels, `POD_NAMESPACE` per Downward API); dafür ist
@@ -498,6 +501,82 @@ usage per node and for the cluster. `metrics.enabled` (default `true`) grants th
 requests only. `podDetails.images` (default `true`) controls whether image names are sent. Both
 switches accept real booleans only. No new network access is needed. Older apps show no reason for a
 yellow caused by a stuck pod.
+
+## Ablaufende Kern-Zertifikate
+
+Der Agent liest das Ablaufdatum der Zertifikate, an denen der Cluster hängt, und meldet sie in
+der App (Cluster-Detail, Mitteilungen 30 Tage, 7 Tage, 1 Tag vorher und „abgelaufen“). Die Ampel
+ändert sich nie dadurch. Gelesen werden: die Cluster-CA, das Zertifikat jedes API-Servers (Adressen
+aus den EndpointSlices von `default/kubernetes`), die Client- und Front-Proxy-CA der ConfigMap
+`kube-system/extension-apiserver-authentication`, die `caBundle`-Felder der Webhooks und
+APIServices und das Serving-Zertifikat jedes Kubelets (TLS-Handshake auf Port 10250, ohne
+Client-Zertifikat, nichts wird gesendet). Das Client-Zertifikat des Kubelets ist von außen nicht
+sichtbar. Alle 6 Stunden, neue Nodes beim nächsten Puls. **Keine Secrets**: der Agent bekommt kein
+Leserecht darauf.
+
+Neue Rechte (rein lesend, alle vom Chart):
+
+| Wo | Recht |
+|---|---|
+| ClusterRole | `list` auf `validatingwebhookconfigurations` und `mutatingwebhookconfigurations` (`admissionregistration.k8s.io`), `list` auf `apiservices` (`apiregistration.k8s.io`) |
+| Role in `default` (`templates/role-certs.yaml`) | `list` auf `endpointslices` (`discovery.k8s.io`) |
+| Role in `kube-system` (`templates/role-certs.yaml`) | `get` auf die ConfigMap `extension-apiserver-authentication` (per `resourceNames`) |
+
+Wer den Agenten ohne das Chart aktualisiert, bekommt die übrigen Zertifikate weiter; was das
+Recht nicht deckt, meldet der Agent einmal im Log und hält den letzten Stand bis zu 24 Stunden.
+
+**Kubelets und NetworkPolicy.** `certificates.kubelet` ist standardmäßig `true`. Mit eingeschalteter
+NetworkPolicy darf der Agent die Nodes nur erreichen, wenn `networkPolicy.nodeCIDRs` gesetzt ist
+(Port `networkPolicy.kubeletPort`, Standard `10250`). Ohne `nodeCIDRs` rendert das Chart ohne Fehler,
+ohne Egress-Regel, und der Agent wählt keinen Kubelet an (kein Warten auf Zeitüberschreitungen).
+
+**Bestandsinstallationen mit NetworkPolicy:** Nach dem Upgrade ist `nodeCIDRs` leer, und die App
+zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“, bis es gesetzt ist.
+Das ist gewollt, weil der Schalter standardmäßig an ist; die übrigen Zertifikate erscheinen sofort.
+Wer die Kubelets nicht prüfen will, setzt `certificates.kubelet: false` (dann zeigt die App
+„Kubelet-Prüfung im Chart ausgeschaltet“).
+
+Die Adressen der Nodes finden (die InternalIPs, die der Agent anwählt):
+
+```sh
+kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'
+```
+
+Daraus ein oder mehrere CIDRs bilden, die alle Nodes abdecken (z. B. das Node-Subnetz
+`10.0.0.0/24`, oder je Node `/32`), und eintragen:
+
+```yaml
+networkPolicy:
+  nodeCIDRs: ["10.0.0.0/24"]
+  kubeletPort: 10250        # nur ändern, wenn die Kubelets anders lauschen
+```
+
+Das Netz der Nodes muss den Port erreichbar machen (Firewall der Nodes, bei Cilium
+`policy-cidr-match-mode: nodes`, siehe oben). Teilweise erreichbar zeigt die App als „N Kubelets
+nicht erreichbar“.
+
+*English:* The agent reads the expiry of the certificates the cluster depends on and shows them in
+the app (cluster detail; notifications 30 days, 7 days, 1 day before and on "expired"). The light
+never changes because of them. Read: the cluster CA, the certificate of every API server (addresses
+from the EndpointSlices of `default/kubernetes`), the client and front-proxy CA from the ConfigMap
+`kube-system/extension-apiserver-authentication`, the `caBundle` fields of webhooks and APIServices
+and each kubelet's serving certificate (TLS handshake on port 10250, no client certificate, nothing
+is sent). The kubelet's client certificate is not visible from outside. Every 6 hours, new nodes at
+the next pulse. **No Secrets**: the agent gets no read access to them. New rights (read-only, all
+from the chart): ClusterRole `list` on `validatingwebhookconfigurations`, `mutatingwebhookconfigurations`
+and `apiservices`; Role in `default` `list` on `endpointslices`; Role in `kube-system` `get` on the
+ConfigMap `extension-apiserver-authentication` (by `resourceNames`). With a new agent and an old chart
+the other certificates keep working; what a missing right does not cover is logged once and the last
+state is kept for up to 24 hours. `certificates.kubelet` defaults to `true`. With the NetworkPolicy on,
+the agent can reach the nodes only if `networkPolicy.nodeCIDRs` is set (port `networkPolicy.kubeletPort`,
+default `10250`); with it empty the chart renders without error and without an egress rule, and the
+agent does not dial any kubelet. **Existing installs with a NetworkPolicy:** after the upgrade
+`nodeCIDRs` is empty and the app shows "Kubelet certificates not reachable – set
+networkPolicy.nodeCIDRs" until it is set; this is intended because the switch is on by default.
+Set `certificates.kubelet: false` to skip kubelets. Find the node addresses with
+`kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'`
+and enter a CIDR that covers all nodes (the node subnet, or one `/32` per node). The nodes' firewall
+must allow the port (Cilium: `policy-cidr-match-mode: nodes`).
 
 ## Updates und Renovate
 

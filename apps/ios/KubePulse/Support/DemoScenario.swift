@@ -77,6 +77,8 @@ import KubePulseKit
     // CVE-Prüfung läuft, ohne Fund (Produktion bekommt einen, `productionCVE`).
     p.cve.state = .ok
     p.cve.listTime = .init(date: Date().addingTimeInterval(-2 * 3600))
+    // Zertifikatsprüfung läuft, ohne Fund (Staging bekommt welche, `stagingCerts`).
+    p.certs = certCheck([], now: Date())
     return p
   }
 
@@ -299,6 +301,36 @@ import KubePulseKit
     return c
   }
 
+  /// Zertifikate in Staging: kubelet node-3 in 5 Tagen (rot), apiserver in 24 Tagen (gelb), cluster-ca in 9 Jahren;
+  /// Kubelet-Prüfung ohne Fehler. Ändern die Farbe nicht.
+  static func stagingCerts(now: Date) -> Kubepulse_V1_CertCheck {
+    certCheck([
+      ("kubelet", "node-3", 5 * 86_400 + 3_600), ("apiserver", "10.0.0.10:6443", 24 * 86_400 + 3_600),
+      ("cluster-ca", "cluster-ca", 9 * 365 * 86_400 + 3_600),
+    ], now: now)
+  }
+
+  /// Zertifikatsprüfung von vor 2 Minuten mit den Zertifikaten (Art, Fundort, Restlaufzeit in Sekunden).
+  static func certCheck(_ list: [(kind: String, name: String, remaining: TimeInterval)], now: Date) -> Kubepulse_V1_CertCheck {
+    var c = Kubepulse_V1_CertCheck()
+    c.checkedTime = .init(date: now.addingTimeInterval(-120))
+    c.kubeletState = .ok
+    c.certificates = list.map { e in
+      var x = Kubepulse_V1_Certificate()
+      var src = Kubepulse_V1_CertSource()
+      src.kind = e.kind
+      src.name = e.name
+      x.sources = [src]
+      x.subject = "CN=\(e.name)"
+      x.notAfter = .init(date: now.addingTimeInterval(e.remaining))
+      x.fingerprint = String(repeating: "ab", count: 32)
+      x.lastRead = c.checkedTime
+      return x
+    }
+    c.certificatesTotal = Int32(list.count)
+    return c
+  }
+
   static func stagingYellow(now: Date) -> Kubepulse_V1_Pulse {
     var p = pulse(.yellow, ready: 3, total: 3, running: 212)
     p.podsCrashing = stagingCrashing
@@ -309,11 +341,13 @@ import KubePulseKit
     p.rolloutsStuck = Int32(p.stuckRollouts.count)
     p.nodeNotices = stagingNotices()
     p.nodesNoticed = Int32(p.nodeNotices.count)
+    p.certs = stagingCerts(now: now)
     return withLoad(p, stagingNodes())
   }
 
   static func stagingGreen() -> Kubepulse_V1_Pulse {
     var p = pulse(.green, ready: 3, total: 3, running: 212)
+    p.certs = stagingCerts(now: Date())
     p.nodeNotices = stagingNotices()
     p.nodesNoticed = Int32(p.nodeNotices.count)
     return withLoad(p, stagingNodes())

@@ -213,7 +213,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"status": 10, "not_ready_nodes": 11, "crashing_pods": 12, "pods_crashing": 13, "interval_seconds": 14, "agent_version": 15,
 		"protocol_level": 16, "min_app_level": 17,
 		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
-		"resources": 22, "node_resources": 23, "cve": 24,
+		"resources": 22, "node_resources": 23, "cve": 24, "certs": 25,
 		"stuck_rollouts": 26, "rollouts_stuck": 27,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
@@ -221,6 +221,24 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		f := fields.ByName(protoreflect.Name(name))
 		if f == nil || int(f.Number()) != num {
 			t.Errorf("field %s: want number %d, got %v", name, num, f)
+		}
+	}
+	for msg, nums := range map[protoreflect.ProtoMessage]map[string]int{
+		&kubepulsev1.CertSource{}:  {"kind": 1, "name": 2},
+		&kubepulsev1.Certificate{}: {"sources": 1, "subject": 2, "not_after": 3, "fingerprint": 4, "last_read": 5},
+		&kubepulsev1.CertCheck{}:   {"checked_time": 1, "certificates": 2, "kubelet_state": 3, "kubelets_unreachable": 4, "certificates_total": 5},
+	} {
+		fs := msg.ProtoReflect().Descriptor().Fields()
+		for name, num := range nums {
+			if f := fs.ByName(protoreflect.Name(name)); f == nil || int(f.Number()) != num {
+				t.Errorf("%s.%s: want number %d, got %v", msg.ProtoReflect().Descriptor().Name(), name, num, f)
+			}
+		}
+	}
+	for name, num := range map[string]int{"OFF": 1, "NO_ACCESS": 2, "PARTIAL": 3, "OK": 4} {
+		v := kubepulsev1.KubeletCertState(0).Descriptor().Values().ByName(protoreflect.Name("KUBELET_CERT_STATE_" + name))
+		if v == nil || int(v.Number()) != num {
+			t.Errorf("enum %s: want %d, got %v", name, num, v)
 		}
 	}
 }

@@ -4,7 +4,7 @@ import SwiftUI
 /// Detail eines Clusters: Farbe, Zahlen, Auslastung als Tachos (`LoadGauges`),
 /// nicht bereite Nodes und Node-Hinweise, hängende Rollouts, Pods mit Problemen
 /// (crashend, hängend) nach Namespace, Auslastung je Node (`NodeLoad`), Verlauf (letzte
-/// Einträge), Sicherheitslücken, letzter Puls, angemeldet als, Gerät gültig bis.
+/// Einträge), Sicherheitslücken, Zertifikate, letzter Puls, angemeldet als, Gerät gültig bis.
 struct ClusterDetailView: View {
   @EnvironmentObject private var model: AppModel
   @EnvironmentObject private var session: AppSession
@@ -95,6 +95,7 @@ struct ClusterDetailView: View {
             NodeLoad(nodes: nodeResources, note: s.nodesListedNote(), isStale: s.isStale)
           }
           if let cve = s.cve { vulnerabilities(cve, now: now).id("cve") }
+          if s.showsCerts, let certs = s.certs { certificates(certs, now: now).id("certs") }
         }
         ClusterHistorySection(id: id)
         info(record: record, summary: s, now: now)
@@ -116,11 +117,12 @@ struct ClusterDetailView: View {
     }
     #if DEBUG
       // Bildschirmfotos: `-KPDemoScrollCVE` springt zum Abschnitt „Sicherheitslücken“,
-      // `-KPDemoScrollRollouts` zu „Rollouts“.
+      // `-KPDemoScrollRollouts` zu „Rollouts“, `-KPDemoScrollCerts` zu „Zertifikate“.
       .onAppear {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-KPDemoScrollCVE") { proxy.scrollTo("cve", anchor: .top) }
         if arguments.contains("-KPDemoScrollRollouts") { proxy.scrollTo("rollouts", anchor: .top) }
+        if arguments.contains("-KPDemoScrollCerts") { proxy.scrollTo("certs", anchor: .top) }
       }
     #endif
     }
@@ -532,6 +534,85 @@ struct ClusterDetailView: View {
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  // MARK: Zertifikate
+
+  /// Ablaufende Kern-Zertifikate (vom Agenten ohne Secrets gelesen); ändern die Farbe nie.
+  @ViewBuilder
+  private func certificates(_ certs: CertList, now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline) {
+        SectionTitle("cert.title")
+        Spacer(minLength: 8)
+        if let at = certs.checkedTime {
+          Text(verbatim: L10n.format("cert.checked %@", L10n.age(since: at, now: now)))
+            .font(.caption)
+            .foregroundStyle(Theme.secondary)
+        }
+      }
+      if !certs.certificates.isEmpty {
+        VStack(spacing: 0) {
+          ForEach(Array(certs.certificates.enumerated()), id: \.offset) { i, c in
+            certificateRow(c, in: certs, now: now)
+            if i < certs.certificates.count - 1 || certs.hidden > 0 {
+              Divider().overlay(Theme.separator)
+            }
+          }
+          if certs.hidden > 0 {
+            moreRow(L10n.format("cert.more %lld", certs.hidden))
+          }
+        }
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+      }
+      ForEach(CertText.kubeletLines(certs), id: \.self) { line in
+        Label { Text(verbatim: line) } icon: { Image(systemName: "info.circle") }
+          .font(.footnote)
+          .foregroundStyle(Theme.secondary)
+          .padding(.horizontal, 4)
+      }
+    }
+  }
+
+  /// Art und Name des Hauptfundorts, Restlaufzeit in der Farbe der Stufe; darunter weitere Fundorte und der Stand.
+  private func certificateRow(_ c: CertEntry, in certs: CertList, now: Date) -> some View {
+    let tone = c.tone(now: now)
+    let remaining = CertText.remaining(c.notAfter, now: now)
+    var notes: [String] = []
+    if c.moreLocations > 0 { notes.append(L10n.format("cert.moreLocations %lld", c.moreLocations)) }
+    if certs.isLastReadStale(c), let at = c.lastRead {
+      notes.append(L10n.format("cert.lastRead %@", L10n.age(since: at, now: now)))
+    }
+    return VStack(alignment: .leading, spacing: 4) {
+      // Erste Zeile Art und Restlaufzeit, zweite der Name über die volle Breite: Er wird nur gekürzt (in der
+      // Mitte), wenn er auch dort nicht passt, nie wegen Art und Restlaufzeit.
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(verbatim: c.kind)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(Theme.secondary)
+          .lineLimit(1)
+        Spacer(minLength: 8)
+        Text(verbatim: remaining)
+          .font(.caption.weight(tone == .neutral ? .regular : .semibold))
+          .foregroundStyle(tone.color)
+          .lineLimit(1)
+          .fixedSize()
+      }
+      Text(verbatim: c.name)
+        .font(.system(.subheadline, design: .monospaced).weight(.medium))
+        .foregroundStyle(Theme.text)
+        .lineLimit(1)
+        .truncationMode(.middle)
+      if !notes.isEmpty {
+        Text(verbatim: notes.joined(separator: " · "))
+          .font(.footnote)
+          .foregroundStyle(Theme.secondary)
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
   }
 
   private func okRow(_ key: LocalizedStringKey) -> some View {

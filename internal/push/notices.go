@@ -6,19 +6,28 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/certs"
 	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 )
 
-// NoticeSource liefert die Hinweise einer Art für den Statusbericht. ok=false
-// heißt: keine Aussage zu dieser Art, sie fehlt im Bericht (etwas anderes als
-// eine leere Liste, die „nichts offen“ sagt).
 // sealCVE is a variable so tests can force a seal error.
 var sealCVE = pushproto.SealCVE
 
-type NoticeSource func(p pulse.Pulse, keys pushproto.Keys, clusterID string) (kind string, list []pushproto.Notice, ok bool, err error)
+// NoticeSource is one notice kind of the status report. Build returns the
+// notices of the kind; ok=false means no statement about this kind, so it is
+// left out of the report (something else than an empty list, which says
+// "nothing open"). Fingerprint covers what makes a new report necessary (tags,
+// levels, withdrawn flags, not the sealed blobs); ok=false leaves the kind out
+// of the fingerprint. It does no sealing, so Run can call it on every wake.
+type NoticeSource struct {
+	Kind        string
+	Build       func(p pulse.Pulse, keys pushproto.Keys, clusterID string) (list []pushproto.Notice, ok bool, err error)
+	Fingerprint func(p pulse.Pulse, keys pushproto.Keys) (fp string, ok bool)
+}
 
 // versionList formats "1.31.2×3,1.30.9"; the API server (0 nodes) is the bare version.
 func versionList(vs []cve.VersionCount) string {
@@ -89,6 +98,7 @@ func cveFindings(p pulse.Pulse) (fs []cve.Finding, ok bool, bad []string) {
 // statement), never reported as a shorter list: that would read as "resolved".
 // Logged once per ID, class only.
 func cveNotices(log *slog.Logger) NoticeSource {
+	const kind = "cve"
 	var mu sync.Mutex
 	logged := map[string]bool{}
 	note := func(id, class string) {
@@ -100,14 +110,13 @@ func cveNotices(log *slog.Logger) NoticeSource {
 			log.Warn("cve notices left out of the report", slog.String("id", id), slog.String("error_class", class))
 		}
 	}
-	return func(p pulse.Pulse, keys pushproto.Keys, clusterID string) (string, []pushproto.Notice, bool, error) {
-		const kind = "cve"
+	build := func(p pulse.Pulse, keys pushproto.Keys, clusterID string) ([]pushproto.Notice, bool, error) {
 		fs, ok, bad := cveFindings(p)
 		for _, id := range bad {
 			note(id, "level")
 		}
 		if !ok {
-			return kind, nil, false, nil
+			return nil, false, nil
 		}
 		list := make([]pushproto.Notice, 0, len(fs))
 		for _, f := range fs {
@@ -117,51 +126,192 @@ func cveNotices(log *slog.Logger) NoticeSource {
 			})
 			if err != nil {
 				note(f.ID, "seal")
-				return kind, nil, false, nil
+				return nil, false, nil
 			}
 			list = append(list, pushproto.Notice{
 				Tag: pushproto.NoticeTag(keys.Detail, kind, f.ID), Level: string(f.Severity), D: d, Withdrawn: f.Withdrawn,
 			})
 		}
-		return kind, list, true, nil
+		return list, true, nil
 	}
+	return NoticeSource{Kind: kind, Build: build, Fingerprint: cveFingerprint}
 }
 
-// fingerprint covers kinds, tags, levels and withdrawn flags (not the blobs,
-// which change with every sealing), so it only changes with the findings. It
-// does no sealing, so Run can call it on every wake.
+// cveFingerprint covers tags, levels and withdrawn flags of the findings.
+func cveFingerprint(p pulse.Pulse, keys pushproto.Keys) (string, bool) {
+	fs, ok, _ := cveFindings(p)
+	if !ok {
+		return "", false
+	}
+	tags := make([]string, 0, len(fs))
+	for _, f := range fs {
+		tags = append(tags, fmt.Sprintf("%s/%s/%t", pushproto.NoticeTag(keys.Detail, "cve", f.ID), f.Severity, f.Withdrawn))
+	}
+	sort.Strings(tags)
+	return strings.Join(tags, ","), true
+}
+
+// fingerprint covers all sources: per source with a statement
+// "<kind>=<fp>;", sorted by kind. Blobs are not part of it (they change with
+// every sealing), so it only changes with the findings.
 //
 // Details (e.g. stuck rollouts) are left out on purpose: the relay never
 // notifies yellow→yellow, so extra reports would only spend its rate limit.
 // New details go out with the next status change or heartbeat.
 func (r *Reporter) fingerprint(p pulse.Pulse) string {
-	if len(r.cfg.Notices) == 0 {
-		return ""
+	srcs := append([]NoticeSource(nil), r.cfg.Notices...)
+	sort.SliceStable(srcs, func(i, j int) bool { return srcs[i].Kind < srcs[j].Kind })
+	var b strings.Builder
+	for _, src := range srcs {
+		if src.Fingerprint == nil {
+			continue
+		}
+		if fp, ok := src.Fingerprint(p, r.cfg.Keys); ok {
+			b.WriteString(src.Kind + "=" + fp + ";")
+		}
 	}
-	fs, ok, _ := cveFindings(p)
-	if !ok {
-		return ""
-	}
-	tags := make([]string, 0, len(fs))
-	for _, f := range fs {
-		tags = append(tags, fmt.Sprintf("%s/%s/%t", pushproto.NoticeTag(r.cfg.Keys.Detail, "cve", f.ID), f.Severity, f.Withdrawn))
-	}
-	sort.Strings(tags)
-	return "cve=" + strings.Join(tags, ",") + ";"
+	return b.String()
 }
 
 // buildNotices asks all sources. A failing source leaves its kind out.
 func (r *Reporter) buildNotices(p pulse.Pulse) map[string][]pushproto.Notice {
 	out := map[string][]pushproto.Notice{}
 	for _, src := range r.cfg.Notices {
-		kind, list, ok, err := src(p, r.cfg.Keys, r.cfg.ClusterID)
+		list, ok, err := src.Build(p, r.cfg.Keys, r.cfg.ClusterID)
 		if err != nil || !ok {
 			continue
 		}
-		out[kind] = list
+		out[src.Kind] = list
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// sealCert is a variable so tests can force a seal error.
+var sealCert = pushproto.SealCert
+
+// certItem is one certificate notice before sealing. withdrawn and renewed
+// items have no certificate and no level.
+type certItem struct {
+	fp        string
+	level     certs.Level
+	cert      certs.Cert
+	withdrawn bool
+	renewed   bool
+}
+
+// certItems returns the cert notices: open ones (level d30 or worse, judged at
+// now, not at check time) highest level first, then by expiry, then by
+// fingerprint; then renewed ones, then withdrawn ones, each sorted. At most
+// MaxNoticesPerKind, cut plainly from the end.
+//
+// The cut needs no whole-group logic: for cert the relay resolves a notice
+// only on an explicit renewed entry (Ruling H), so a notice that is cut, like
+// any other tag that is missing, stays silent. Open ones come first so the
+// most urgent are kept. ok=false only when the check is not complete.
+func certItems(p pulse.Pulse, now time.Time) ([]certItem, bool) {
+	if !p.Certs.Complete {
+		return nil, false
+	}
+	var items []certItem
+	open := map[string]bool{}
+	for _, c := range p.Certs.Certs {
+		if lv := certs.LevelAt(c.NotAfter, now); lv != certs.LevelOK {
+			items = append(items, certItem{fp: c.Fingerprint, level: lv, cert: c})
+			open[c.Fingerprint] = true
+		}
+	}
+	rank := func(lv certs.Level) int { return pushproto.LevelRank("cert", string(lv)) }
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if rank(a.level) != rank(b.level) {
+			return rank(a.level) > rank(b.level)
+		}
+		if !a.cert.NotAfter.Equal(b.cert.NotAfter) {
+			return a.cert.NotAfter.Before(b.cert.NotAfter)
+		}
+		return a.fp < b.fp
+	})
+	// A fingerprint counts once: open before renewed before withdrawn.
+	seen := map[string]bool{}
+	for fp := range open {
+		seen[fp] = true
+	}
+	group := func(fps []string, mk func(fp string) certItem) {
+		var list []string
+		for _, fp := range fps {
+			if !seen[fp] {
+				seen[fp] = true
+				list = append(list, fp)
+			}
+		}
+		sort.Strings(list)
+		for _, fp := range list {
+			items = append(items, mk(fp))
+		}
+	}
+	group(p.Certs.Renewed, func(fp string) certItem { return certItem{fp: fp, renewed: true} })
+	group(p.Certs.Withdrawn, func(fp string) certItem { return certItem{fp: fp, withdrawn: true} })
+	if len(items) > pushproto.MaxNoticesPerKind {
+		items = items[:pushproto.MaxNoticesPerKind]
+	}
+	return items, true
+}
+
+// certNotices builds the cert notices. now is the reporter clock, so a level
+// change through time alone changes the fingerprint. A seal error leaves the
+// kind out (no statement), logged once per fingerprint, class only.
+func certNotices(log *slog.Logger, now func() time.Time) NoticeSource {
+	const kind = "cert"
+	var mu sync.Mutex
+	logged := map[string]bool{}
+	note := func(fp string) {
+		mu.Lock()
+		first := !logged[fp]
+		logged[fp] = true
+		mu.Unlock()
+		if first && log != nil {
+			log.Warn("cert notices left out of the report", slog.String("error_class", "seal"))
+		}
+	}
+	build := func(p pulse.Pulse, keys pushproto.Keys, clusterID string) ([]pushproto.Notice, bool, error) {
+		items, ok := certItems(p, now())
+		if !ok {
+			return nil, false, nil
+		}
+		list := make([]pushproto.Notice, 0, len(items))
+		for _, it := range items {
+			n := pushproto.Notice{Tag: pushproto.NoticeTag(keys.Detail, kind, it.fp), Withdrawn: it.withdrawn, Renewed: it.renewed}
+			if !it.withdrawn && !it.renewed {
+				n.Level = string(it.level)
+				d := pushproto.CertDetails{CN: it.cert.Subject, NotAfter: it.cert.NotAfter.UTC().Format("2006-01-02")}
+				if len(it.cert.Sources) > 0 {
+					d.Kind, d.Name = it.cert.Sources[0].Kind, it.cert.Sources[0].Name
+				}
+				blob, err := sealCert(keys.Detail, clusterID, d)
+				if err != nil {
+					note(it.fp)
+					return nil, false, nil
+				}
+				n.D = blob
+			}
+			list = append(list, n)
+		}
+		return list, true, nil
+	}
+	fingerprint := func(p pulse.Pulse, keys pushproto.Keys) (string, bool) {
+		items, ok := certItems(p, now())
+		if !ok {
+			return "", false
+		}
+		tags := make([]string, 0, len(items))
+		for _, it := range items {
+			tags = append(tags, fmt.Sprintf("%s/%s/%t/%t", pushproto.NoticeTag(keys.Detail, kind, it.fp), it.level, it.withdrawn, it.renewed))
+		}
+		sort.Strings(tags)
+		return strings.Join(tags, ","), true
+	}
+	return NoticeSource{Kind: kind, Build: build, Fingerprint: fingerprint}
 }

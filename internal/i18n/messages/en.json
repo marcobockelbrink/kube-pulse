@@ -6,6 +6,7 @@
   "agent.node_metrics_available": "node metrics readable again",
   "agent.rollouts_unavailable": "rollouts not readable, apps show no stuck rollouts (chart too old? list access to deployments, replicasets, statefulsets, daemonsets in apps?)",
   "agent.rollouts_available": "rollouts readable again",
+  "agent.certs_disabled": "certificate check off: no usable connection configuration, pulses carry no certificate state",
   "agent.pulse_failed": "pulse collection failed, will retry next tick",
   "agent.peers_failed": "sibling replica lookup failed, history coverage falls back to this replica",
   "agent.client_missing": "cannot build kubernetes client, skipping tick",

@@ -44,6 +44,20 @@ English version below: [English](#english).
   Managed-Clustern (Anbieterkennung in der Version, etwa gke, eks, k3s) der Hinweis, das Bulletin des
   Anbieters zu prüfen. In der Übersicht zeigt ein Schild mit Anzahl offene Funde. Die
   Sicherheitslücken ändern die Ampel nie.
+- **Zertifikate** (im Detail): die Ablaufdaten der Kern-Zertifikate des Clusters, kürzeste
+  Restlaufzeit zuerst, auch wenn alles in Ordnung ist: Cluster-CA, API-Server (je Adresse),
+  Client- und Front-Proxy-CA, CA-Bündel der Webhooks und APIServices, Serving-Zertifikate der
+  Kubelets. Je Eintrag Art, Name, Subject und „läuft ab in 5 Tagen“; Gelb ab 30 Tagen, Rot ab
+  7 Tagen und bei abgelaufenen. Darüber „geprüft vor 2 h“; war ein Fundort zuletzt nicht
+  erreichbar, steht „zuletzt gelesen …“ (der Agent behält den letzten Stand bis zu 24 Stunden).
+  Ein Zertifikat, das an mehreren Orten liegt, erscheint einmal („+N weitere Fundorte“). Hinweise
+  unter der Liste: „Kubelet: nur Serving-Zertifikat sichtbar“ (das Client-Zertifikat des Kubelets
+  ist von außen nicht lesbar), „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs
+  setzen“, „N Kubelets nicht erreichbar“ und „Kubelet-Prüfung im Chart ausgeschaltet“ (siehe
+  [deploy.md](deploy.md#ablaufende-kern-zertifikate)). Die Kachel in der Übersicht zeigt ein
+  Symbol mit Anzahl, sobald mindestens ein Zertifikat in 30 Tagen oder früher abläuft. Ohne
+  Zertifikats-Feld im Puls (älterer Agent) gibt es keinen Abschnitt. Zertifikate ändern die
+  Ampel nie.
 - **Dem Agenten wird nicht blind getraut.** Alles, was er sendet, wird vor der
   Anzeige gesäubert (`EventLog.clean`): Steuerzeichen (auch Zeilenumbruch und
   Tabulator), Formatzeichen (Bidi-Overrides, Zeichen ohne Breite, weiches
@@ -470,6 +484,12 @@ So entsteht er:
   Fix-Version, sonst steht ein allgemeiner Text da. Mehr als 3 neue auf einmal kommen als eine
   Sammelmitteilung mit Anzahl. Kennt der Relay keine Hinweise (älter), ist die Auswahl gesperrt
   mit „Dein Relay kennt Sicherheitslücken noch nicht“; die App fragt täglich neu.
+- **Zertifikate:** Auswahl je Cluster „Aus“, „Alle Stufen (ab 30 Tagen)“ (ab Werk) und „Nur
+  7 Tage und kürzer“; die App meldet sie dem Relay als `notice_min` (`{"cert":"d30"}` bzw.
+  `{"cert":"d7"}`). Mitteilung bei jeder Stufe, die ein Zertifikat erreicht (30 Tage, 7 Tage,
+  1 Tag, abgelaufen; jede Stufe einmal) und wenn es erneuert ist; mit „Details mitsenden“ mit
+  Art, Name und Ablaufdatum. Kennt der Relay keine Zertifikats-Hinweise (älter), ist die
+  Auswahl gesperrt mit „Dein Relay kennt Zertifikats-Hinweise noch nicht“.
 - Im Vordergrund erscheint die Mitteilung trotzdem als Banner. Antippen öffnet die
   Cluster-Seite (eine laufende Demo endet).
 - Voreinstellung für neue Cluster: Rot an, Rest aus. Alle Schalter aus oder Cluster entfernen
@@ -588,6 +608,19 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   agent does not know the CVE check yet". For managed clusters (vendor tag in the version,
   e.g. gke, eks, k3s) a hint to check the provider's bulletin. In the overview a shield with the count
   shows open findings. Vulnerabilities never change the light.
+- **Certificates** (in the detail): the expiry dates of the cluster's core certificates,
+  shortest remaining time first, even when everything is fine: cluster CA, API server (per
+  address), client and front-proxy CA, CA bundles of webhooks and APIServices, kubelet serving
+  certificates. Per entry kind, name, subject and "expires in 5 days"; yellow from 30 days, red
+  from 7 days and when expired. Above it "checked 2 h ago"; if a location could not be read
+  last time it says "last read …" (the agent keeps the last state for up to 24 hours). A
+  certificate found in several places shows once ("+N more locations"). Hints below the list:
+  "Kubelet: only the serving certificate is visible" (the kubelet's client certificate cannot
+  be read from outside), "Kubelet certificates not reachable – set networkPolicy.nodeCIDRs",
+  "N kubelets not reachable" and "Kubelet check switched off in the chart" (see
+  [deploy.md](deploy.md#ablaufende-kern-zertifikate)). The overview tile shows an icon with a
+  count as soon as at least one certificate expires within 30 days. An older agent without the
+  certificate field: no section. Certificates never change the light.
 - **The agent is not trusted blindly.** Everything it sends is cleaned before
   it is shown (`EventLog.clean`): control characters (line breaks and tabs
   included), format characters (bidi overrides, zero-width characters, soft
@@ -976,7 +1009,12 @@ new clusters and, once and quietly, for existing ones with a switch on), "Critic
 new CVE at or above the level and one when it is fixed, naming CVE, component and fix version
 with "Include details", more than 3 new ones at once as one summary with the count. An older
 relay without notices locks the picker ("Your relay does not support security notices yet");
-the app asks again daily. The **Notification Service Extension**
+the app asks again daily. **Certificates:** per cluster "Off", "All levels (from 30 days)"
+(default) and "7 days and shorter only", sent to the relay as `notice_min` (`{"cert":"d30"}` or
+`{"cert":"d7"}`): one notification for every level a certificate reaches (30 days, 7 days, 1 day,
+expired; each level once) and one when it is renewed, with kind, name and expiry date if
+"Include details" is on. A relay without certificate notices locks the picker ("Your relay does
+not support certificate notices yet"). The **Notification Service Extension**
 (same keychain group, no network) fills in name, status and decrypted details (`PushRewrite`).
 The details list the reasons, stuck rollouts last, then the names (on yellow rollouts first, on red nodes
 and pods first, rollouts last): "1 pod

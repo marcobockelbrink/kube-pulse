@@ -260,6 +260,8 @@ struct ClusterRow: View {
       }
       // Sicherheitslücken: Schild und Anzahl, ändern die Ampel nie.
       if let badge = summary.cve?.badge { CVEBadge(badge: badge) }
+      // Zertifikate, die in 30 Tagen oder früher ablaufen: Schlüssel und Anzahl, ändern die Ampel nie.
+      if let badge = summary.certs?.badge(now: now) { CertBadge(badge: badge) }
       Spacer(minLength: 8)
       Text(verbatim: detail)
         .font(.footnote)

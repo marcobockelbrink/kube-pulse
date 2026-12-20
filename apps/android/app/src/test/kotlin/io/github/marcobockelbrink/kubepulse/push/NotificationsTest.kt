@@ -218,4 +218,72 @@ class NotificationsTest {
         seed(repo, "Produktion", PushSwitches(red = true, yellow = false, green = false, details = true))
         assertNull(PushNotifications.content(mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "1"), repo, Locale.GERMAN))
     }
+
+    /** Hinweise zu Zertifikaten: Name und Kurztext wie iOS, eigene Meldung je Art (Tag `<cid>-cert`), Tage abgerundet. */
+    @Test
+    fun certNoticeHasItsOwnNotification() {
+        val repo = repo()
+        val record = seed(repo, "Produktion", PushSwitches.DEFAULT_NEW.copy(details = true))
+        val blob = seal(cfg.detailKey, "$cid/cert", """{"k":"kubelet","n":"node-3","cn":"node-3","na":"2027-01-04"}""")
+        val data = mapOf("cid" to cid, "st" to "notice_new", "k" to "cert", "n" to "1", "lvl" to "d7", "d" to blob)
+        val now = Instant.parse("2026-12-30T12:00:00Z") // 4,5 Tage vor dem Ablauf
+
+        val content = PushNotifications.content(data, repo, Locale.GERMAN, now)!!
+        assertEquals("Cluster Produktion", content.title)
+        assertEquals("Zertifikat läuft in 4 Tagen ab: kubelet node-3", content.text)
+        assertEquals("$cid-cert", content.tag)
+        assertEquals(record.id, content.cluster)
+        assertEquals(true, content.notice)
+        assertEquals("Certificate expires in 4 days: kubelet node-3", PushNotifications.content(data, repo, Locale.ENGLISH, now)!!.text)
+
+        // Status, Sicherheitslücken und Zertifikate ersetzen sich nicht gegenseitig.
+        val status = PushNotifications.content(mapOf("cid" to cid, "st" to "red"), repo, Locale.GERMAN)!!
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        PushNotifications.show(app, status)
+        PushNotifications.show(app, content)
+        val nm = app.getSystemService(NotificationManager::class.java)
+        assertEquals(setOf(cid, "$cid-cert"), shadowOf(nm).activeNotifications.map { it.tag }.toSet())
+        val shown = shadowOf(nm).activeNotifications.first { it.tag == "$cid-cert" }.notification
+        assertEquals("New notice about a cluster", shown.publicVersion.extras.getString(NotificationCompat.EXTRA_TITLE))
+        PushNotifications.cancel(app, cid)
+        assertEquals(0, shadowOf(nm).activeNotifications.size)
+    }
+
+    @Test
+    fun certNoticeTextsByStageAndFallbacks() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches.DEFAULT_NEW.copy(details = true))
+        val now = Instant.parse("2026-12-30T12:00:00Z")
+        val blob = seal(cfg.detailKey, "$cid/cert", """{"k":"kubelet","n":"node-3","na":"2027-01-04"}""")
+        fun text(extra: Map<String, String>, locale: Locale = Locale.GERMAN) =
+            PushNotifications.content(mapOf("cid" to cid, "k" to "cert") + extra, repo, locale, now)!!.text
+        assertEquals("Zertifikat abgelaufen: kubelet node-3", text(mapOf("st" to "notice_new", "n" to "1", "lvl" to "expired", "d" to blob)))
+        assertEquals("Certificate expired: kubelet node-3", text(mapOf("st" to "notice_new", "n" to "1", "lvl" to "expired", "d" to blob), Locale.ENGLISH))
+        assertEquals("Zertifikat erneuert: kubelet node-3", text(mapOf("st" to "notice_resolved", "n" to "1", "d" to blob)))
+        assertEquals("Zertifikat erneuert", text(mapOf("st" to "notice_resolved", "n" to "1")))
+        assertEquals("3 Zertifikate erneuert", text(mapOf("st" to "notice_resolved", "n" to "3")))
+        assertEquals("3 Zertifikate laufen bald ab", text(mapOf("st" to "notice_new", "n" to "3", "lvl" to "d30", "d" to blob)))
+        // Kaputter Blob, fremder Schlüssel, falsche Art im AAD: allgemeiner Satz, nie Unsinn.
+        for (d in listOf("kaputt", seal(ByteArray(32) { 3 }, "$cid/cert", """{"k":"x"}"""), seal(cfg.detailKey, "$cid/cve", """{"k":"x"}"""))) {
+            assertEquals("Ein Zertifikat läuft bald ab", text(mapOf("st" to "notice_new", "n" to "1", "lvl" to "d7", "d" to d)))
+        }
+        // Ohne Details-Schalter: kein Kurztext, auch wenn der Blob stimmt.
+        val repo2 = repo()
+        seed(repo2, "Produktion", PushSwitches.DEFAULT_NEW)
+        assertEquals(
+            "A certificate expires soon",
+            PushNotifications.content(mapOf("cid" to cid, "k" to "cert", "st" to "notice_new", "n" to "1", "lvl" to "d7", "d" to blob), repo2, Locale.ENGLISH, now)!!.text,
+        )
+    }
+
+    /** Schwelle aus: verworfen; die für Sicherheitslücken bleibt davon unberührt. */
+    @Test
+    fun certNoticeWithThresholdOffIsDropped() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches.DEFAULT_NEW.copy(certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF))
+        assertNull(PushNotifications.content(mapOf("cid" to cid, "st" to "notice_new", "k" to "cert", "n" to "1", "lvl" to "d7"), repo, Locale.GERMAN))
+        assertEquals("1 neue Sicherheitslücke, höchste: hoch", PushNotifications.content(
+            mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "1", "lvl" to "high"), repo, Locale.GERMAN,
+        )!!.text)
+    }
 }

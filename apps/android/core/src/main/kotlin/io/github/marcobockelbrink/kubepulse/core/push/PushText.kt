@@ -1,6 +1,8 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
+import io.github.marcobockelbrink.kubepulse.core.CertLevel
 import io.github.marcobockelbrink.kubepulse.core.CveLevel
+import java.time.Instant
 import java.util.Locale
 
 /** Texte der Benachrichtigung (de, sonst en); Name nur aus dem lokalen Speicher. */
@@ -84,6 +86,7 @@ object PushText {
      * fremdem Status bzw. fremder Art: allgemeiner Text.
      */
     fun renderNotice(notice: PushNotice, name: String?, details: CveDetails?, locale: Locale): Pair<String, String> {
+        if (notice.status.isNotice && notice.kind == "cert") return renderCert(notice, name, null, locale)
         val de = locale.language == "de"
         val fallback = genericNotice(locale) to ""
         if (!notice.status.isNotice || notice.kind != "cve") return fallback
@@ -118,6 +121,49 @@ object PushText {
         }
         CveLevel.parse(notice.level)?.let { body += if (de) ", höchste: ${levelName(it, true)}" else ", highest: ${levelName(it, false)}" }
         return title to body
+    }
+
+    /**
+     * Hinweis zu ablaufenden Zertifikaten (wie iOS `PushText.render(_:name:cert:)`): Titel „Cluster {name}“. Ein
+     * Zertifikat mit Kurztext: Stufe, Art und Fundort („Zertifikat läuft in 6 Tagen ab: kubelet node-3“); mehrere:
+     * Sammeltext; ohne Kurztext der allgemeine Satz. Die Tage rechnet die App aus dem Ablaufdatum (abgerundet),
+     * innerhalb der Grenzen der Stufe (d30: 8 bis 30, d7: 2 bis 7). Ohne Namen oder bei fremdem Status bzw. fremder
+     * Art: allgemeiner Text.
+     */
+    fun renderCert(notice: PushNotice, name: String?, details: CertDetails?, locale: Locale, now: Instant = Instant.now()): Pair<String, String> {
+        val de = locale.language == "de"
+        val fallback = genericNotice(locale) to ""
+        if (!notice.status.isNotice || notice.kind != "cert") return fallback
+        val n = name?.let { sanitise(it, MAX_NAME) }?.takeIf { it.isNotEmpty() } ?: return fallback
+        val title = "Cluster $n"
+        val count = maxOf(1, notice.count)
+        val what = details?.let { listOf(it.kind, it.name).filter { s -> s.isNotEmpty() }.joinToString(" ") }
+        if (notice.status == PushStatus.NOTICE_RESOLVED) {
+            if (count > 1) return title to (if (de) "$count Zertifikate erneuert" else "$count certificates renewed")
+            val head = if (de) "Zertifikat erneuert" else "Certificate renewed"
+            return title to (what?.let { "$head: $it" } ?: head)
+        }
+        if (count > 1) return title to (if (de) "$count Zertifikate laufen bald ab" else "$count certificates expire soon")
+        val level = CertLevel.parse(notice.level)
+        if (details == null || what == null || level == null) {
+            return title to (if (de) "Ein Zertifikat läuft bald ab" else "A certificate expires soon")
+        }
+        if (level == CertLevel.EXPIRED) return title to (if (de) "Zertifikat abgelaufen: $what" else "Certificate expired: $what")
+        val days = certDays(level, details.notAfter, now)
+        val unit = if (de) (if (days == 1) "Tag" else "Tagen") else (if (days == 1) "day" else "days")
+        return title to (if (de) "Zertifikat läuft in $days $unit ab: $what" else "Certificate expires in $days $unit: $what")
+    }
+
+    /** Ganze Tage bis zum Ablauf (abgerundet, wie in der App), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze. */
+    internal fun certDays(level: CertLevel, notAfter: Instant?, now: Instant): Int {
+        val range = when (level) {
+            CertLevel.D30 -> 8..30
+            CertLevel.D7 -> 2..7
+            CertLevel.D1, CertLevel.EXPIRED -> 1..1
+        }
+        if (notAfter == null) return range.last
+        val days = Math.floorDiv(java.time.Duration.between(now, notAfter).seconds, 86_400L)
+        return days.coerceIn(range.first.toLong(), range.last.toLong()).toInt()
     }
 
     /** „niedrig“, „mittel“, „hoch“, „kritisch“ (en: low … critical); dieselben Wörter wie `cve_level_*` in der App. */

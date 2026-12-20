@@ -55,3 +55,44 @@ public struct CVEDetails: Equatable, Sendable {
       fixed: text("f"))
   }
 }
+
+/// Klartext eines Hinweises der Art `cert` (`pushproto.CertDetails`): `k` (Art des Zertifikats, z. B. "kubelet"),
+/// `n` (Fundort), `cn` (Common Name), `na` (Ablaufdatum `2006-01-02`, UTC). Gesäubert.
+public struct CertDetails: Equatable, Sendable {
+  public let kind: String
+  public let name: String
+  /// `nil` ohne gültiges Datum.
+  public let notAfter: Date?
+
+  static let maxField = 128
+
+  public init(kind: String, name: String, notAfter: Date?) {
+    self.kind = kind
+    self.name = name
+    self.notAfter = notAfter
+  }
+
+  /// Wirft, wenn es kein JSON-Objekt ist oder die Art fehlt.
+  public init(json: Data) throws {
+    guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
+      throw NoticeCipher.NoticeError(reason: "not json")
+    }
+    func text(_ k: String) -> String { PushText.sanitise((o[k] as? String) ?? "", max: Self.maxField) }
+    let kind = text("k")
+    guard !kind.isEmpty else { throw NoticeCipher.NoticeError(reason: "no kind") }
+    self.init(kind: kind, name: text("n"), notAfter: Self.date(text("na")))
+  }
+
+  /// `2006-01-02` als Mitternacht UTC; sonst `nil`.
+  static func date(_ s: String) -> Date? {
+    let parts = s.split(separator: "-", omittingEmptySubsequences: false)
+    guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+      let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2])
+    else { return nil }
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+    let c = DateComponents(year: y, month: m, day: d)
+    guard let date = cal.date(from: c), cal.dateComponents([.year, .month, .day], from: date) == c else { return nil }
+    return date
+  }
+}

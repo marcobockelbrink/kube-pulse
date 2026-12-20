@@ -324,6 +324,9 @@ class FakeRelay : RelayApi {
     /** Relay ohne Hinweise: kennt „Nicht erreichbar“, lehnt aber eine Schwelle für Sicherheitslücken ab. */
     var noNotices = false
 
+    /** Relay, der nur `cve` kennt: lehnt die Schwelle für Zertifikate ab (die für Sicherheitslücken nimmt er an). */
+    var noCertNotices = false
+
     /** Antwort auf die Abfrage des Stands; [stateFailure] lässt sie scheitern. */
     var state = ClusterRelayState(null, Instant.EPOCH, null)
     var stateFailure: PushError? = null
@@ -337,8 +340,15 @@ class FakeRelay : RelayApi {
         ThreadMarks.record("network")
         devices += deviceId
         val noThreshold = switches.cveMin == io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF
+        val noCertThreshold = switches.certMin == io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF
         return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }
-            .map { RelaySupport(unreachable = !oldRelay, notices = noThreshold || !(oldRelay || noNotices)) }
+            .map {
+                RelaySupport(
+                    unreachable = !oldRelay,
+                    notices = noThreshold || !(oldRelay || noNotices),
+                    certNotices = noCertThreshold || !(oldRelay || noNotices || noCertNotices),
+                )
+            }
     }
 
     override suspend fun putSleep(cfg: PushClusterConfig, deviceId: String, schedule: SleepSchedule): Result<Unit> {

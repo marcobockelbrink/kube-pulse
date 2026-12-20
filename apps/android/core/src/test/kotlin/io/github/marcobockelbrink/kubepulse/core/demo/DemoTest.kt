@@ -1,6 +1,10 @@
 package io.github.marcobockelbrink.kubepulse.core.demo
 
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
+import io.github.marcobockelbrink.kubepulse.core.CertTone
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
@@ -22,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.URI
@@ -153,6 +158,36 @@ class DemoTest {
             assertEquals(emptyList<StuckRollout>(), p.stuckRollouts)
             assertEquals(0, p.rolloutsStuck)
         }
+    }
+
+    /**
+     * Zertifikate in der Demo (wie iOS): Staging mit kubelet node-3 in 5 Tagen, apiserver 10.0.0.10:6443 in 24 Tagen
+     * und cluster-ca in 9 Jahren (jeweils eine Stunde Spielraum, damit abgerundet 5/24/9 dasteht); Kubelet-Zustand OK.
+     * Alle anderen: geprüft, ohne Zertifikat in der Liste.
+     */
+    @Test
+    fun stagingShowsCertificates() {
+        val (prod, staging, lab) = DemoScenario.initial(now).take(3).map { live(it).pulse }
+        val certs = staging.certs!!
+        assertEquals(now.minusSeconds(120), certs.checkedTime)
+        assertEquals(KubeletCerts.Ok, certs.kubelet)
+        assertEquals(3, certs.total)
+        assertEquals(
+            listOf("kubelet" to "node-3", "apiserver" to "10.0.0.10:6443", "cluster-ca" to "cluster-ca"),
+            certs.certificates.map { it.kind to it.name },
+        )
+        assertEquals(listOf(5L, 24L, 9L * 365), certs.certificates.map { Duration.between(now, it.notAfter).toDays() })
+        assertEquals(listOf(CertTone.CRITICAL, CertTone.WARNING, CertTone.NEUTRAL), certs.certificates.map { it.tone(now) })
+        assertEquals(CertCheck.Badge(2, CertTone.CRITICAL), certs.badge(now))
+        assertTrue(certs.certificates.none { certs.isLastReadStale(it) })
+        for (p in listOf(prod, lab, DemoScenario.productionGreen(now), DemoScenario.labGreen(now))) {
+            val c = p.certs!!
+            assertEquals(now.minusSeconds(120), c.checkedTime)
+            assertEquals(emptyList<CertEntry>(), c.certificates)
+            assertEquals(0, c.total)
+            assertNull(c.badge(now))
+        }
+        assertEquals(certs.certificates.map { it.name }, DemoScenario.stagingGreen(now).certs!!.certificates.map { it.name })
     }
 
     /** Nach „Staging → grün“ ist nichts mehr übrig: keine hängenden Pods, kein Hinweis. */

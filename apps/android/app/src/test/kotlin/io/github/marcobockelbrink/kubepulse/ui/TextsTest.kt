@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.ProblemPod
@@ -626,5 +627,119 @@ class TextsTest {
     fun yellowWithoutKnownReasonShowsOnlyTheColour() {
         val s = ClusterSummary(ClusterState.Live(PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15), now), now)
         assertEquals("Gelb", s.reason(res))
+    }
+
+    private val certNow = Instant.parse("2026-12-20T12:00:00Z")
+    private fun left(d: java.time.Duration) = certNow.plus(d)
+    private fun remaining(d: java.time.Duration) = certRemaining(res, left(d), certNow)
+
+    /** Restlaufzeit: Tage abgerundet mit Einzahl, ab 2 Jahren Jahre, unter 24 Stunden „heute“, sonst „abgelaufen“. */
+    @Test
+    fun certRemainingEnglish() {
+        assertEquals("expires in 5 days", remaining(java.time.Duration.ofDays(5).plusHours(23)))
+        assertEquals("expires in 1 day", remaining(java.time.Duration.ofHours(24)))
+        assertEquals("expires in 30 days", remaining(java.time.Duration.ofDays(30)))
+        assertEquals("expires in 729 days", remaining(java.time.Duration.ofDays(729).plusHours(20)))
+        assertEquals("expires in 2 years", remaining(java.time.Duration.ofDays(730)))
+        assertEquals("expires in 9 years", remaining(java.time.Duration.ofDays(9 * 365L).plusHours(1)))
+        assertEquals("expires today", remaining(java.time.Duration.ofHours(23).plusMinutes(59)))
+        assertEquals("expires today", remaining(java.time.Duration.ofSeconds(1)))
+        assertEquals("expired", remaining(java.time.Duration.ZERO))
+        assertEquals("expired", remaining(java.time.Duration.ofDays(-3)))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun certRemainingGerman() {
+        assertEquals("läuft ab in 5 Tagen", remaining(java.time.Duration.ofDays(5).plusHours(23)))
+        assertEquals("läuft ab in 1 Tag", remaining(java.time.Duration.ofHours(24)))
+        assertEquals("läuft ab in 24 Tagen", remaining(java.time.Duration.ofDays(24).plusHours(1)))
+        assertEquals("läuft ab in 9 Jahren", remaining(java.time.Duration.ofDays(9 * 365L).plusHours(1)))
+        assertEquals("läuft heute ab", remaining(java.time.Duration.ofHours(5)))
+        assertEquals("abgelaufen", remaining(java.time.Duration.ZERO))
+    }
+
+    private fun certs(kubelet: io.github.marcobockelbrink.kubepulse.core.KubeletCerts?) =
+        io.github.marcobockelbrink.kubepulse.core.CertCheck(certNow, emptyList(), 0, kubelet)
+
+    @Test
+    fun certKubeletLinesEnglish() {
+        assertEquals("Kubelet: only the serving certificate is visible", certKubelet(res, certs(KubeletCerts.Ok)))
+        assertEquals("Kubelet certificates not reachable – set networkPolicy.nodeCIDRs", certKubelet(res, certs(KubeletCerts.NoAccess)))
+        assertEquals("1 kubelet not reachable", certKubelet(res, certs(KubeletCerts.Partial(1))))
+        assertEquals("3 kubelets not reachable", certKubelet(res, certs(KubeletCerts.Partial(3))))
+        assertEquals("Kubelet check switched off in the chart", certKubelet(res, certs(KubeletCerts.Off)))
+        assertNull("ältere Agenten: keine Zeile", certKubelet(res, certs(null)))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun certKubeletLinesGerman() {
+        assertEquals("Kubelet: nur Serving-Zertifikat sichtbar", certKubelet(res, certs(KubeletCerts.Ok)))
+        assertEquals("Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen", certKubelet(res, certs(KubeletCerts.NoAccess)))
+        assertEquals("1 Kubelet nicht erreichbar", certKubelet(res, certs(KubeletCerts.Partial(1))))
+        assertEquals("2 Kubelets nicht erreichbar", certKubelet(res, certs(KubeletCerts.Partial(2))))
+        assertEquals("Kubelet-Prüfung im Chart ausgeschaltet", certKubelet(res, certs(KubeletCerts.Off)))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun certKubeletLinesPartialAlsoShowsServingNoteGerman() {
+        assertEquals(
+            listOf("2 Kubelets nicht erreichbar", "Kubelet: nur Serving-Zertifikat sichtbar"),
+            certKubeletLines(res, certs(KubeletCerts.Partial(2))),
+        )
+        assertEquals(listOf("Kubelet: nur Serving-Zertifikat sichtbar"), certKubeletLines(res, certs(KubeletCerts.Ok)))
+        assertEquals(emptyList<String>(), certKubeletLines(res, certs(null)))
+    }
+
+    @Test
+    fun certKubeletLinesPartialAlsoShowsServingNoteEnglish() {
+        assertEquals(
+            listOf("1 kubelet not reachable", "Kubelet: only the serving certificate is visible"),
+            certKubeletLines(res, certs(KubeletCerts.Partial(1))),
+        )
+        assertEquals(listOf("Kubelet check switched off in the chart"), certKubeletLines(res, certs(KubeletCerts.Off)))
+        assertEquals(listOf("Kubelet certificates not reachable – set networkPolicy.nodeCIDRs"), certKubeletLines(res, certs(KubeletCerts.NoAccess)))
+    }
+
+    @Test
+    fun certLabelsEnglish() {
+        assertEquals("Certificates", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_title))
+        assertEquals("checked 2 min ago", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_checked, age(res, certNow.minusSeconds(120), certNow)))
+        assertEquals("last read 3 h ago", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_last_read, age(res, certNow.minusSeconds(3 * 3600), certNow)))
+        assertEquals("+2 more locations", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_more_locations, 2))
+        assertEquals("+3 more", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_more, 3))
+        assertEquals("1 certificate expires within 30 days", certBadge(res, 1))
+        assertEquals("2 certificates expire within 30 days", certBadge(res, 2))
+        assertEquals(listOf("Off", "All stages (30 days and less)", "Only 7 days and less"), io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.entries.map { certThreshold(res, it) })
+        assertEquals("Your relay does not support certificate notices yet", res.getString(io.github.marcobockelbrink.kubepulse.R.string.push_cert_unsupported))
+        assertEquals("Certificates", res.getString(io.github.marcobockelbrink.kubepulse.R.string.push_cert))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun certLabelsGerman() {
+        assertEquals("Zertifikate", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_title))
+        assertEquals("geprüft vor 2 min", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_checked, age(res, certNow.minusSeconds(120), certNow)))
+        assertEquals("zuletzt gelesen vor 3 h", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_last_read, age(res, certNow.minusSeconds(3 * 3600), certNow)))
+        assertEquals("+2 weitere Fundorte", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_more_locations, 2))
+        assertEquals("+3 weitere", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_more, 3))
+        assertEquals("1 Zertifikat läuft in 30 Tagen oder früher ab", certBadge(res, 1))
+        assertEquals("2 Zertifikate laufen in 30 Tagen oder früher ab", certBadge(res, 2))
+        assertEquals(listOf("Aus", "Alle Stufen (ab 30 Tagen)", "Nur 7 Tage und kürzer"), io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.entries.map { certThreshold(res, it) })
+        assertEquals("Dein Relay kennt Zertifikats-Hinweise noch nicht", res.getString(io.github.marcobockelbrink.kubepulse.R.string.push_cert_unsupported))
+        assertEquals("Zertifikate", res.getString(io.github.marcobockelbrink.kubepulse.R.string.push_cert))
+    }
+
+    /** Den Abschnitt „Zertifikate“ gibt es erst, wenn der Agent die Prüfung liefert und die erste durch ist. */
+    @Test
+    fun certSummaryShowsOnlyAfterTheFirstCheck() {
+        val pulse = PulseSnapshot(PulseStatus.GREEN, 15)
+        fun summary(c: io.github.marcobockelbrink.kubepulse.core.CertCheck?) = ClusterSummary(ClusterState.Live(pulse.copy(certs = c), now), now)
+        assertFalse("ohne Feld (älterer Agent)", summary(null).showsCerts)
+        assertFalse("erste Prüfung steht aus", summary(io.github.marcobockelbrink.kubepulse.core.CertCheck(null, emptyList(), 0, null)).showsCerts)
+        assertTrue(summary(certs(io.github.marcobockelbrink.kubepulse.core.KubeletCerts.Ok)).showsCerts)
+        assertFalse(ClusterSummary(ClusterState.NoConnection, now).showsCerts)
     }
 }

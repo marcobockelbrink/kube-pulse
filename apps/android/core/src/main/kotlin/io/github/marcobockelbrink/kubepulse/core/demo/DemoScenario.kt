@@ -1,11 +1,14 @@
 package io.github.marcobockelbrink.kubepulse.core.demo
 
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.CveLevel
 import io.github.marcobockelbrink.kubepulse.core.CveState
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
@@ -106,6 +109,8 @@ object DemoScenario {
         nodesReady = ready,
         agentVersion = "0.4.0",
         cve = CveCheck(CveState.OK, now.minus(CVE_LIST_AGE), emptyList(), 0),
+        // Die Zertifikatsprüfung läuft ebenfalls, ohne Fund (Staging bekommt welche, [stagingCerts]).
+        certs = certCheck(emptyList(), now),
     )
 
     private val CVE_LIST_AGE: Duration = Duration.ofHours(2)
@@ -130,6 +135,31 @@ object DemoScenario {
         ),
         total = 1,
     )
+
+    /**
+     * Zertifikate in Staging (wie iOS): kubelet node-3 in 5 Tagen (rot), apiserver in 24 Tagen (gelb), cluster-ca in
+     * 9 Jahren; Kubelet-Prüfung ohne Fehler. Die Stunde Spielraum sorgt dafür, dass abgerundet 5/24/9 dasteht. Ändern
+     * die Farbe nicht.
+     */
+    internal fun stagingCerts(now: Instant) = certCheck(
+        listOf(
+            Triple("kubelet", "node-3", Duration.ofDays(5).plusHours(1)),
+            Triple("apiserver", "10.0.0.10:6443", Duration.ofDays(24).plusHours(1)),
+            Triple("cluster-ca", "cluster-ca", Duration.ofDays(9 * 365L).plusHours(1)),
+        ),
+        now,
+    )
+
+    /** Zertifikatsprüfung von vor 2 Minuten mit den Zertifikaten (Art, Fundort, Restlaufzeit). */
+    private fun certCheck(list: List<Triple<String, String, Duration>>, now: Instant): CertCheck {
+        val checked = now.minusSeconds(120)
+        return CertCheck(
+            checkedTime = checked,
+            certificates = list.map { (kind, name, remaining) -> CertEntry(kind, name, 0, now.plus(remaining), checked) },
+            total = list.size,
+            kubelet = KubeletCerts.Ok,
+        )
+    }
 
     /** Nicht bereiter Node `worker-4` (Produktion rot). */
     internal fun worker4(since: Instant) = NotReadyNode(name = "worker-4", since = since, reason = "KubeletNotReady")
@@ -291,10 +321,12 @@ object DemoScenario {
             rolloutsStuck = rollouts.size,
             nodeNotices = notices,
             nodesNoticed = notices.size,
+            certs = stagingCerts(now),
         ).withLoad(stagingNodes())
     }
 
-    internal fun stagingGreen(now: Instant) = pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212, now).withLoad(stagingNodes())
+    internal fun stagingGreen(now: Instant) =
+        pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212, now).copy(certs = stagingCerts(now)).withLoad(stagingNodes())
 
     internal fun labGreen(now: Instant) = pulse(PulseStatus.GREEN, ready = 4, total = 4, running = 96, now).withLoad(labNodes())
 }

@@ -168,6 +168,8 @@ func TestRBACExactlyReadAndSAR(t *testing.T) {
 	want := []rbacv1.PolicyRule{
 		{APIGroups: []string{""}, Resources: []string{"pods", "nodes"}, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{"apps"}, Resources: []string{"deployments", "replicasets", "statefulsets", "daemonsets"}, Verbs: []string{"list", "watch"}},
+		{APIGroups: []string{"admissionregistration.k8s.io"}, Resources: []string{"validatingwebhookconfigurations", "mutatingwebhookconfigurations"}, Verbs: []string{"list"}},
+		{APIGroups: []string{"apiregistration.k8s.io"}, Resources: []string{"apiservices"}, Verbs: []string{"list"}},
 		{APIGroups: []string{"metrics.k8s.io"}, Resources: []string{"nodes"}, Verbs: []string{"list"}},
 		{APIGroups: []string{"authorization.k8s.io"}, Resources: []string{"subjectaccessreviews"}, Verbs: []string{"create"}},
 	}
@@ -945,5 +947,161 @@ func TestProxyProtocolTrustedCIDRs(t *testing.T) {
 	c := agentContainer(t, one[*appsv1.Deployment](t, render(t, v)))
 	if !slices.Contains(c.Args, "--proxy-protocol-from=10.244.0.0/16,fd00:10::/48") {
 		t.Errorf("want --proxy-protocol-from with both networks, got %v", c.Args)
+	}
+}
+
+// certRoles liefert die Roles der Zertifikatsprüfung nach Namespace.
+func certRoles(t *testing.T, objs []runtime.Object) map[string]*rbacv1.Role {
+	t.Helper()
+	out := map[string]*rbacv1.Role{}
+	for _, r := range find[*rbacv1.Role](objs) {
+		if strings.HasSuffix(r.Name, "-certs") {
+			out[r.Namespace] = r
+		}
+	}
+	return out
+}
+
+// Verhalten: Für die Zertifikatsprüfung darf der Agent genau das lesen, was
+// nötig ist: Listen der Webhooks und APIServices (ClusterRole), die
+// EndpointSlices in default und die eine ConfigMap in kube-system (je als Role).
+// Nichts schreibt, nichts liest Secrets.
+func TestCertificateRBACExact(t *testing.T) {
+	objs := render(t, minimalValues())
+	roles := certRoles(t, objs)
+	if len(roles) != 2 {
+		t.Fatalf("want 2 certificate roles (default, kube-system), got %d: %+v", len(roles), roles)
+	}
+	check := func(ns string, want rbacv1.PolicyRule) {
+		r := roles[ns]
+		if r == nil {
+			t.Fatalf("no certificate role in %s", ns)
+		}
+		if len(r.Rules) != 1 {
+			t.Fatalf("%s: want 1 rule, got %+v", ns, r.Rules)
+		}
+		g := r.Rules[0]
+		if !slices.Equal(g.APIGroups, want.APIGroups) || !slices.Equal(g.Resources, want.Resources) ||
+			!slices.Equal(g.Verbs, want.Verbs) || !slices.Equal(g.ResourceNames, want.ResourceNames) {
+			t.Errorf("%s: got %+v, want %+v", ns, g, want)
+		}
+	}
+	check("default", rbacv1.PolicyRule{APIGroups: []string{"discovery.k8s.io"}, Resources: []string{"endpointslices"}, Verbs: []string{"list"}})
+	check("kube-system", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get"},
+		ResourceNames: []string{"extension-apiserver-authentication"}})
+
+	sa := one[*corev1.ServiceAccount](t, objs)
+	bound := map[string]bool{}
+	for _, b := range find[*rbacv1.RoleBinding](objs) {
+		role := roles[b.Namespace]
+		if role == nil || b.RoleRef.Kind != "Role" || b.RoleRef.Name != role.Name {
+			continue
+		}
+		if len(b.Subjects) != 1 || b.Subjects[0].Kind != "ServiceAccount" || b.Subjects[0].Name != sa.Name || b.Subjects[0].Namespace != "kube-pulse" {
+			t.Errorf("binding in %s must bind only the agent service account: %+v", b.Namespace, b.Subjects)
+		}
+		bound[b.Namespace] = true
+	}
+	if !bound["default"] || !bound["kube-system"] {
+		t.Errorf("both certificate roles need a binding: %v", bound)
+	}
+	for _, r := range find[*rbacv1.Role](objs) {
+		for _, rule := range r.Rules {
+			if slices.Contains(rule.Resources, "secrets") {
+				t.Errorf("role %s/%s must not touch secrets", r.Namespace, r.Name)
+			}
+		}
+	}
+	for _, cr := range find[*rbacv1.ClusterRole](objs) {
+		for _, rule := range cr.Rules {
+			if slices.Contains(rule.Resources, "secrets") {
+				t.Errorf("clusterrole %s must not touch secrets", cr.Name)
+			}
+		}
+	}
+}
+
+func kubeletEnv(t *testing.T, objs []runtime.Object) string {
+	t.Helper()
+	c := agentContainer(t, one[*appsv1.Deployment](t, objs))
+	for _, e := range c.Env {
+		if e.Name == "KUBE_PULSE_KUBELET_CERTS" {
+			return e.Value
+		}
+	}
+	t.Fatal("KUBE_PULSE_KUBELET_CERTS missing")
+	return ""
+}
+
+func kubeletRules(np *networkingv1.NetworkPolicy, port string) []networkingv1.NetworkPolicyEgressRule {
+	var out []networkingv1.NetworkPolicyEgressRule
+	for _, r := range np.Spec.Egress {
+		if slices.Contains(portNums(r.Ports), port) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Verhalten: Schalter aus: Der Agent liest keine Kubelets und bekommt keine
+// Egress-Regel zu den Nodes, auch wenn nodeCIDRs gesetzt sind.
+func TestKubeletCertsSwitchOff(t *testing.T) {
+	v := minimalValues()
+	v["certificates"] = map[string]any{"kubelet": false}
+	v["networkPolicy"] = map[string]any{"apiServerCIDRs": []any{"10.0.0.1/32"}, "nodeCIDRs": []any{"10.1.0.0/24"}}
+	objs := render(t, v)
+	if got := kubeletEnv(t, objs); got != "off" {
+		t.Errorf("env = %q, want off", got)
+	}
+	if r := kubeletRules(one[*networkingv1.NetworkPolicy](t, objs), "TCP/10250"); len(r) != 0 {
+		t.Errorf("no kubelet egress rule expected: %+v", r)
+	}
+}
+
+// Verhalten: Mit NetworkPolicy, aber ohne nodeCIDRs rendert der Chart ohne
+// Fehler, es gibt keine Regel zu den Nodes, und der Agent weiß, dass er sie
+// nicht erreichen darf (no-egress).
+func TestKubeletCertsNoEgressWithoutNodeCIDRs(t *testing.T) {
+	objs := render(t, minimalValues())
+	if got := kubeletEnv(t, objs); got != "no-egress" {
+		t.Errorf("env = %q, want no-egress", got)
+	}
+	np := one[*networkingv1.NetworkPolicy](t, objs)
+	if r := kubeletRules(np, "TCP/10250"); len(r) != 0 {
+		t.Errorf("no kubelet egress rule expected: %+v", r)
+	}
+	for i, r := range np.Spec.Egress {
+		if len(r.To) == 0 {
+			t.Errorf("egress rule %d has no destination: %+v", i, r)
+		}
+	}
+}
+
+// Verhalten: Mit nodeCIDRs gibt es eine Regel nur zu diesen Adressen auf dem
+// Kubelet-Port, und der Agent liest die Kubelets (on).
+func TestKubeletCertsNodeCIDRsOpenEgress(t *testing.T) {
+	v := minimalValues()
+	v["networkPolicy"] = map[string]any{"apiServerCIDRs": []any{"10.0.0.1/32"}, "nodeCIDRs": []any{"10.1.0.0/24", "10.2.0.0/24"}}
+	objs := render(t, v)
+	if got := kubeletEnv(t, objs); got != "on" {
+		t.Errorf("env = %q, want on", got)
+	}
+	rules := kubeletRules(one[*networkingv1.NetworkPolicy](t, objs), "TCP/10250")
+	if len(rules) != 1 || len(rules[0].To) != 2 || rules[0].To[0].IPBlock == nil || rules[0].To[0].IPBlock.CIDR != "10.1.0.0/24" ||
+		rules[0].To[1].IPBlock == nil || rules[0].To[1].IPBlock.CIDR != "10.2.0.0/24" {
+		t.Errorf("kubelet egress = %+v", rules)
+	}
+	v["networkPolicy"].(map[string]any)["kubeletPort"] = 10251
+	np := one[*networkingv1.NetworkPolicy](t, render(t, v))
+	if r := kubeletRules(np, "TCP/10251"); len(r) != 1 {
+		t.Errorf("kubeletPort must be honored: %+v", np.Spec.Egress)
+	}
+}
+
+// Verhalten: Ohne NetworkPolicy ist nichts gesperrt: on.
+func TestKubeletCertsOnWithoutNetworkPolicy(t *testing.T) {
+	v := with(minimalValues(), "networkPolicy", map[string]any{"enabled": false})
+	if got := kubeletEnv(t, render(t, v)); got != "on" {
+		t.Errorf("env = %q, want on", got)
 	}
 }

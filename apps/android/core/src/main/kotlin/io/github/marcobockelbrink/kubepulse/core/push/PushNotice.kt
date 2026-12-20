@@ -47,8 +47,8 @@ data class PushNotice(
         /** Größte angezeigte Anzahl (`n`). */
         const val MAX_COUNT = 9999
 
-        /** Art und Stufe: Kleinbuchstaben und `_`, 1 bis 32 Zeichen. */
-        private val WORD = Regex("[a-z_]{1,32}")
+        /** Art und Stufe: Kleinbuchstaben, Ziffern und `_`, 1 bis 32 Zeichen (Stufen wie `d30`). */
+        private val WORD = Regex("[a-z0-9_]{1,32}")
 
         /** `null`, wenn `cid` keine cluster_id ist. Unbekannter `st` → [PushStatus.UNKNOWN] (allgemeiner Text). */
         fun from(data: Map<String, String>): PushNotice? {

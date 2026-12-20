@@ -114,7 +114,16 @@ Neustarts der neuen Pods und seit wann. Unbekannte Werte zeigen die Apps unverä
 hängender Rollout färbt die Ampel gelb. Ein crashender Pod eines hängenden Rollouts nennt ihn
 in `CrashingPod.rollout` (Feld 9) und zählt weiter in `pods_crashing`. Der Server säubert und
 kürzt die Texte, klemmt die Zahlen auf ≥ 0 (`internal/server/server.go` `rolloutsToProto`).
-Der Verlauf (`ListEvents`) enthält keine Rollouts. Feld 25 bleibt frei.
+Der Verlauf (`ListEvents`) enthält keine Rollouts.
+
+**Kern-Zertifikate.** Der Agent liest die Zertifikate des Clusters und legt sie in den Puls
+(`certs`, Feld 25: `CertCheck`). Je `Certificate`: Fundorte (`CertSource` mit Art und Name,
+höchstens 10, der erste ist der Hauptort), Subject, Ablauf, Fingerabdruck (SHA-256, Hex) und
+Lesezeit. `CertCheck` hat den Zeitpunkt der letzten vollen Prüfung, höchstens 50 Zertifikate (das
+nächste Ablaufende zuerst), die volle Zahl, den Kubelet-Zustand (`KubeletCertState`) und die Zahl
+nicht erreichter Kubelets. Fehlt `certs`, ist der Agent zu alt oder noch nichts geprüft. Der Wert
+ändert die Ampel nicht. Namen der Nodes und Zurückgezogenes bleiben im Agenten
+(`internal/server/server.go` `certsToProto`). Die CLI zeigt Zertifikate ab 30 Tagen vor Ablauf.
 
 **ListEvents** (Port 9090). Liefert den Verlauf der Farbwechsel dieser Replika, neueste
 zuerst, optional ab `since`, dazu `recording_since`. Der Verlauf liegt nur im Speicher,
@@ -446,7 +455,17 @@ new pods and since when. The apps show unknown values as they are. A stuck rollo
 light yellow. A crashing pod of a stuck rollout names it in `CrashingPod.rollout` (field 9) and
 still counts in `pods_crashing`. The server sanitises and shortens the texts and clamps the
 numbers to ≥ 0 (`internal/server/server.go` `rolloutsToProto`). The history (`ListEvents`)
-carries no rollouts. Field 25 stays free.
+carries no rollouts.
+
+**Core certificates.** The agent reads the cluster's certificates and puts them in the pulse
+(`certs`, field 25: `CertCheck`). Each `Certificate` has its places (`CertSource` with kind and
+name, at most 10, the first is the main location), subject, expiry, fingerprint (SHA-256, hex)
+and read time. `CertCheck` has the time of the last full check, at most 50 certificates (soonest
+to expire first), the full number, the kubelet state (`KubeletCertState`) and the number of
+kubelets not reached. If `certs` is unset the agent is too old or nothing was checked yet. It
+never changes the light. Node names and withdrawn entries stay in the agent
+(`internal/server/server.go` `certsToProto`). The CLI shows certificates from 30 days before
+expiry.
 
 **ListEvents** (port 9090). Returns this replica's colour-change history, newest first,
 optionally from `since`, plus `recording_since`. The history is in memory only, at most 200

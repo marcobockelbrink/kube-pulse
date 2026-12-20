@@ -25,6 +25,10 @@ type Config struct {
 	// NodeMetrics reads the current CPU and memory usage per node from the
 	// metrics API (needs list on nodes.metrics.k8s.io).
 	NodeMetrics bool
+	// KubeletCerts says how the certificate check treats the kubelets: "on"
+	// (read them), "no-egress" (the network policy blocks them: do not try)
+	// or "off". Default "on"; env KUBE_PULSE_KUBELET_CERTS.
+	KubeletCerts string
 	// Kubeconfig is the path to a kubeconfig file; empty means in-cluster config.
 	Kubeconfig string
 	// GRPCAddr is the listen address of the Protobuf/gRPC API.
@@ -98,7 +102,7 @@ func Load() (Config, error) {
 }
 
 func parseFlags(args []string) (Config, error) {
-	cfg := Config{}
+	cfg := Config{KubeletCerts: "on"}
 	fs := flag.NewFlagSet("kube-pulse", flag.ContinueOnError)
 	fs.StringVar(&cfg.LogLevel, "log-level", "info", "minimum log level (debug, info, warn, error)")
 	fs.DurationVar(&cfg.PulseInterval, "pulse-interval", 30*time.Second, "interval between pulse collection rounds")
@@ -166,6 +170,14 @@ func applyEnv(cfg *Config) error {
 			return fmt.Errorf("KUBE_PULSE_NODE_METRICS: %w", err)
 		}
 		cfg.NodeMetrics = b
+	}
+	if v := os.Getenv("KUBE_PULSE_KUBELET_CERTS"); v != "" {
+		switch v {
+		case "on", "no-egress", "off":
+			cfg.KubeletCerts = v
+		default:
+			return fmt.Errorf("KUBE_PULSE_KUBELET_CERTS: must be on, no-egress or off, got %q", v)
+		}
 	}
 	if v := os.Getenv("KUBE_PULSE_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)

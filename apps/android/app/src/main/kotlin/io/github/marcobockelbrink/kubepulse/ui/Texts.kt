@@ -6,10 +6,13 @@ import android.content.res.Resources
 import android.icu.text.DateFormat
 import android.icu.util.TimeZone
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.CveLevel
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
+import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
@@ -58,6 +61,12 @@ class ClusterSummary(
 
     /** Sicherheitslücken laut Puls; `null` ohne Puls. Ändern die Farbe nie. */
     val cve: CveCheck? get() = pulse?.cve
+
+    /** Kern-Zertifikate laut Puls; `null` ohne Puls oder bei einem Agenten ohne die Prüfung. Ändern die Farbe nie. */
+    val certs: CertCheck? get() = pulse?.certs
+
+    /** Ob es den Abschnitt „Zertifikate“ gibt: Der Agent liefert die Prüfung, und die erste ist durch. */
+    val showsCerts: Boolean get() = certs?.checkedTime != null
     val receivedAt: Instant? = (state as? ClusterState.Live)?.receivedAt
     val isStale: Boolean = (state as? ClusterState.Live)?.let { isStale(it.receivedAt, it.pulse.intervalSeconds, now) } ?: false
 
@@ -477,5 +486,54 @@ fun cveThreshold(res: Resources, t: CveThreshold): String = res.getString(
         CveThreshold.MEDIUM -> R.string.push_cve_medium
         CveThreshold.HIGH -> R.string.push_cve_high
         CveThreshold.CRITICAL -> R.string.push_cve_critical
+    },
+)
+
+/** Ab so vielen Tagen zählt die Restlaufzeit eines Zertifikats in Jahren. */
+const val CERT_YEARS_FROM_DAYS = 730
+
+/**
+ * „läuft ab in 5 Tagen“ (Tage abgerundet), ab 2 Jahren „läuft ab in 9 Jahren“, unter 24 Stunden „läuft heute ab“,
+ * „abgelaufen“ (wie iOS `CertText.remaining`).
+ */
+fun certRemaining(res: Resources, notAfter: Instant, now: Instant): String {
+    val r = Duration.between(now, notAfter)
+    if (r <= Duration.ZERO) return res.getString(R.string.cert_expired)
+    val days = r.toDays().toInt()
+    return when {
+        days < 1 -> res.getString(R.string.cert_expires_today)
+        days >= CERT_YEARS_FROM_DAYS -> res.getString(R.string.cert_expires_in_years, days / 365)
+        else -> res.getQuantityString(R.plurals.cert_expires_in_days, days, days)
+    }
+}
+
+/** Zeile zum Stand der Kubelet-Prüfung; `null`, wenn der Agent nichts dazu sagt. */
+fun certKubelet(res: Resources, c: CertCheck): String? = when (val k = c.kubelet) {
+    KubeletCerts.Ok -> res.getString(R.string.cert_kubelet_ok)
+    KubeletCerts.NoAccess -> res.getString(R.string.cert_kubelet_no_access)
+    is KubeletCerts.Partial -> res.getQuantityString(R.plurals.cert_kubelet_partial, k.unreachable, k.unreachable)
+    KubeletCerts.Off -> res.getString(R.string.cert_kubelet_off)
+    null -> null
+}
+
+/**
+ * Alle Zeilen zum Stand der Kubelet-Prüfung. Bei teils nicht erreichten Kubelets
+ * kommt zur Zahl auch der Hinweis „nur Serving-Zertifikat sichtbar“ hinzu, denn auch
+ * die erreichten Kubelets zeigen nur dieses. Leer, wenn der Agent nichts sagt.
+ */
+fun certKubeletLines(res: Resources, c: CertCheck): List<String> {
+    val line = certKubelet(res, c) ?: return emptyList()
+    return if (c.kubelet is KubeletCerts.Partial) listOf(line, res.getString(R.string.cert_kubelet_ok)) else listOf(line)
+}
+
+/** Ansage des Symbols: „2 Zertifikate laufen in 30 Tagen oder früher ab“. */
+fun certBadge(res: Resources, count: Int): String = res.getQuantityString(R.plurals.cert_badge, count, count)
+
+/** „Aus“, „Alle Stufen (ab 30 Tagen)“, „Nur 7 Tage und kürzer“. */
+fun certThreshold(res: Resources, t: CertThreshold): String = res.getString(
+    when (t) {
+        CertThreshold.OFF -> R.string.push_cert_off
+        CertThreshold.D30 -> R.string.push_cert_d30
+        CertThreshold.D7 -> R.string.push_cert_d7
     },
 )

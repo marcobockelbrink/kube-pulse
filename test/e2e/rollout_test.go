@@ -51,9 +51,35 @@ import (
 // chartRBAC renders the agent's ClusterRole and Role from the chart.
 func chartRBAC(t *testing.T) (*rbacv1.ClusterRole, *rbacv1.Role) {
 	t.Helper()
+	cr, role, _ := chartRBACWithCerts(t)
+	return cr, role
+}
+
+// chartRBACWithCerts also returns the two small Roles of role-certs.yaml
+// (default and kube-system) by namespace.
+func chartRBACWithCerts(t *testing.T) (*rbacv1.ClusterRole, *rbacv1.Role, map[string]*rbacv1.Role) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	if f := os.Getenv("KUBE_PULSE_E2E_RBAC_YAML"); f != "" {
+		// pre-rendered on the host (for runs where helm is not installed, e.g.
+		// inside a golang container): the output of the helm template below
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Write(raw)
+	} else {
+		renderChartRBAC(t, &out, &errb)
+	}
+	return decodeChartRBAC(t, out.String())
+}
+
+// renderChartRBAC runs helm template for the RBAC templates.
+func renderChartRBAC(t *testing.T, out, errb *bytes.Buffer) {
+	t.Helper()
 	bin, err := exec.LookPath("helm")
 	if err != nil {
-		t.Skip("helm not in PATH")
+		t.Skip("helm not in PATH (or set KUBE_PULSE_E2E_RBAC_YAML)")
 	}
 	values := filepath.Join(t.TempDir(), "values.yaml")
 	const minimal = `tls: {secretName: kp-tls}
@@ -68,16 +94,20 @@ networkPolicy: {apiServerCIDRs: ["10.0.0.1/32"]}
 	cmd := exec.CommandContext(t.Context(), bin, // nosemgrep
 		"template", "t", filepath.Join("..", "..", "deploy", "helm", "kube-pulse"),
 		"--namespace", "kube-pulse", "-f", values,
-		"--show-only", "templates/clusterrole.yaml", "--show-only", "templates/role-invite.yaml")
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
+		"--show-only", "templates/clusterrole.yaml", "--show-only", "templates/role-invite.yaml", "--show-only", "templates/role-certs.yaml")
+	cmd.Stdout, cmd.Stderr = out, errb
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("helm template: %v\n%s", err, errb.String())
 	}
+}
+
+func decodeChartRBAC(t *testing.T, rendered string) (*rbacv1.ClusterRole, *rbacv1.Role, map[string]*rbacv1.Role) {
+	t.Helper()
 	var cr *rbacv1.ClusterRole
 	var role *rbacv1.Role
+	certRoles := map[string]*rbacv1.Role{}
 	dec := scheme.Codecs.UniversalDeserializer()
-	for _, doc := range strings.Split(out.String(), "\n---") {
+	for _, doc := range strings.Split(rendered, "\n---") {
 		if strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(doc), "---")) == "" {
 			continue
 		}
@@ -89,13 +119,17 @@ networkPolicy: {apiServerCIDRs: ["10.0.0.1/32"]}
 		case *rbacv1.ClusterRole:
 			cr = o
 		case *rbacv1.Role:
-			role = o
+			if strings.HasSuffix(o.Name, "-certs") {
+				certRoles[o.Namespace] = o
+			} else {
+				role = o
+			}
 		}
 	}
-	if cr == nil || role == nil {
-		t.Fatalf("chart rendered no ClusterRole or Role:\n%s", out.String())
+	if cr == nil || role == nil || certRoles["default"] == nil || certRoles["kube-system"] == nil {
+		t.Fatalf("chart rendered no ClusterRole, Role or certificate Roles:\n%s", rendered)
 	}
-	return cr, role
+	return cr, role, certRoles
 }
 
 // impersonating writes a copy of the pinned kubeconfig that acts as user.

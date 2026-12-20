@@ -169,3 +169,61 @@ func TestFormatPulseStuckRollouts(t *testing.T) {
 		}
 	}
 }
+
+// Verhalten: Zertifikate ab d30 stehen je in einer Zeile mit Ablauf; der
+// Kubelet-Zustand erscheint, wenn er nicht OK ist. Ohne Prüfung bleibt die
+// Ausgabe leer.
+func TestFormatPulseCerts(t *testing.T) {
+	now := time.Now()
+	cert := func(kind, name string, in time.Duration) *kubepulsev1.Certificate {
+		return &kubepulsev1.Certificate{Sources: []*kubepulsev1.CertSource{{Kind: kind, Name: name}}, NotAfter: timestamppb.New(now.Add(in))}
+	}
+	p := &kubepulsev1.Pulse{Certs: &kubepulsev1.CertCheck{
+		CheckedTime: timestamppb.New(now),
+		Certificates: []*kubepulsev1.Certificate{
+			cert("kubelet", "node-3", -48*time.Hour-time.Minute),
+			cert("kubelet", "node-4", 5*24*time.Hour+time.Hour),
+			cert("apiserver", "x\x1b[2J", 12*time.Hour+time.Minute),
+			cert("cluster-ca", "ca", 200*24*time.Hour),
+		},
+		KubeletState:        kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_PARTIAL,
+		KubeletsUnreachable: 2,
+	}}
+	out := FormatPulse(p) + "\n"
+	for _, want := range []string{
+		"\n  certificate kubelet node-3 expired 2 days ago\n",
+		"\n  certificate kubelet node-4 expires in 5 days\n",
+		"\n  certificate apiserver x[2J expires in 12 hours\n",
+		"\n  kubelet certificates: 2 kubelets unreachable\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "cluster-ca") {
+		t.Errorf("certificate far from expiry must not be listed:\n%s", out)
+	}
+
+	p.Certs.KubeletState = kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OK
+	p.Certs.KubeletsUnreachable = 0
+	if strings.Contains(FormatPulse(p), "kubelet certificates") {
+		t.Errorf("state OK must print nothing")
+	}
+	p.Certs.KubeletState = kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_NO_ACCESS
+	if !strings.Contains(FormatPulse(p), "kubelet certificates: no access") {
+		t.Errorf("no access missing")
+	}
+	p.Certs.KubeletState = kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OFF
+	if !strings.Contains(FormatPulse(p), "kubelet certificates: not checked (switched off)") {
+		t.Errorf("off missing")
+	}
+
+	// nie geprüft: nichts ausgeben
+	p.Certs.CheckedTime = nil
+	if out := FormatPulse(p); strings.Contains(out, "certificate") || strings.Contains(out, "kubelet certificates") {
+		t.Errorf("never checked must print nothing:\n%s", out)
+	}
+	if out := FormatPulse(&kubepulsev1.Pulse{}); strings.Contains(out, "certificate") {
+		t.Errorf("old agent must print nothing:\n%s", out)
+	}
+}

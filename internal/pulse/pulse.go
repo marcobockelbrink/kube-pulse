@@ -178,6 +178,11 @@ type Pulse struct {
 	KubeletVersions map[string]int
 	// CVE is set by the agent after the collection (zero from CollectWith).
 	CVE CVECheck
+	// Certs is set by the agent after the collection (zero from CollectWith).
+	Certs CertCheck
+	// NodeNames lists every node of the round. It is for the agent only
+	// and is never sent.
+	NodeNames []string
 
 	// UsageError is why the usage is missing although Options.NodeUsage was
 	// set. It is for the agent's log and is never sent.
@@ -425,6 +430,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 	for i := range nodes.Items {
 		node := nodes.Items[i]
+		p.NodeNames = append(p.NodeNames, node.Name)
 		if v := truncate(node.Status.NodeInfo.KubeletVersion, maxVersionLen); v != "" {
 			p.KubeletVersions[v]++
 		}

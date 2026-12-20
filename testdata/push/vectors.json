@@ -41,6 +41,15 @@
     "nonce": "b0b1b2b3b4b5b6b7b8b9babb",
     "blob": "sLGys7S1tre4ubq7en88ItwymnQWNGYBXnaDNwwFDvJT3X0xVYfwezzWYosk5HloI/C7WeBZldw79skN95AdsiT+u0BX7z1KJw4cwHV0wQ5VYYISDCHKGmFaRpzKRp1QkuXi6VC9qb4="
   },
+  "notice_cert": {
+    "cluster_id": "66bd7e29306bc0837bebbf2b330fbb46",
+    "kind": "cert",
+    "key": "5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b5f2b",
+    "tag": "bea925ec9f3d34f00735fc0ba0a37879",
+    "plaintext": "{\"k\":\"kubelet\",\"n\":\"node-3\",\"cn\":\"node-3\",\"na\":\"2027-01-04\"}",
+    "nonce": "d0d1d2d3d4d5d6d7d8d9dadb",
+    "blob": "0NHS09TV1tfY2drbpjeA2NOr7XwJbsa155KEmhjO6ucWlNrFeYtBuzj4fJa4iMAJUsOmI5+YJApa/XM1N8jxDeW3d6JOhpPwPH4SqRyb6xT3kCxXM6hdRg=="
+  },
   "sleep": {
     "schedule": {
       "tz": "Europe/Berlin",
