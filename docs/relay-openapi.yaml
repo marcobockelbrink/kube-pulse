@@ -710,6 +710,13 @@ components:
                   withdrawn:
                     type: boolean
                     default: false
+                  renewed:
+                    type: boolean
+                    default: false
+                    description: >-
+                      Accepted by the relay (it resolves the notice, as for `cert`; invalid
+                      together with `withdrawn`), but never sent by the agent: a lost node
+                      has no "resolved" message.
           additionalProperties:
             description: Unknown kind (newer agent), ignored by this relay.
         keys:

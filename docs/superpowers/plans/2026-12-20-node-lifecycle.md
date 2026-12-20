@@ -4,7 +4,7 @@
 
 **Goal:** Ungeplant verschwundene Nodes kommen als Mitteilung (Hinweis-Art `node`, Stufe `lost`); beitretende und gesperrte Nodes färben die Ampel innerhalb einer Anlauf- bzw. Wartungsfrist nicht rot; beide Fristen sind je Cluster in der App einstellbar, nur von OIDC-Geräten.
 
-**Architecture:** Im Paket `pulse` vergleicht ein `NodeTracker` (Speicher im Agenten, wie `RolloutClock`) die Node-Liste jeder Runde mit der vorigen und ordnet Verschwundene nach dem letzten gesehenen Zustand ein; dieselbe Runde gibt nicht bereiten Nodes einen Zustand (`NotReady`/`Joining`/`Maintenance`) und färbt nur `NotReady` rot. Verlorene Nodes gehen über die vorhandene Hinweis-Quelle-Schnittstelle (`push.NoticeSource`) an den Relay; die Art `node` nutzt `explicitResolve` (nie „behoben“). Die Fristen liegen verschlüsselt beim Relay (`PUT/GET /v1/clusters/{c}/settings`, signiert mit dem Report-Schlüssel); der Agent bietet `Get/SetClusterSettings` per gRPC an.
+**Architecture:** Im Paket `pulse` vergleicht ein `NodeTracker` (Speicher im Agenten, wie `RolloutClock`) die Node-Liste per Watch (nicht je Runde) mit dem vorigen Stand und ordnet Verschwundene nach dem letzten gesehenen Zustand ein; dieselbe Runde gibt nicht bereiten Nodes einen Zustand (`NotReady`/`Joining`/`Maintenance`) und färbt nur `NotReady` rot. Verlorene Nodes gehen über die vorhandene Hinweis-Quelle-Schnittstelle (`push.NoticeSource`) an den Relay; die Art `node` nutzt `explicitResolve` (nie „behoben“). Die Fristen liegen verschlüsselt beim Relay (`PUT/GET /v1/clusters/{c}/settings`, signiert mit dem Report-Schlüssel); der Agent bietet `Get/SetClusterSettings` per gRPC an.
 
 **Tech Stack:** Go (client-go fake), SQLite im Relay, protobuf, Swift/SwiftUI, Kotlin/Compose.
 

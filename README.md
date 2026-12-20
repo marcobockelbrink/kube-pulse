@@ -30,8 +30,8 @@ wählbaren Stufe als Mitteilung. Die Ampel ändern sie nicht. Details:
 Der Agent merkt sich außerdem, welche **Nodes kommen und gehen**. Verschwindet ein Node, ohne
 dass ein Autoscaler ihn entfernt oder er vorher gesperrt wurde (abgestürzte VM, von Hand gelöscht),
 kommt mit Push eine Mitteilung „Node … ist verschwunden“ und ein Eintrag im Verlauf; geplantes
-Verkleinern und Wartung bleiben still (nur Verlaufseintrag). Anlaufzeit und Wartungsfrist stellt
-das Gerät ein, das den Cluster per Login eingerichtet hat (nicht ein Einladungs-Gerät). Die Ampel
+Verkleinern und Wartung bleiben still (nur Verlaufseintrag). Anlaufzeit und Wartungsfrist stellen
+Geräte mit Login (OIDC) ein, nicht Einladungs-Geräte. Die Ampel
 ändert die Mitteilung nie. Grenzen: Die Android-App hat keinen Verlauf, die Ereignisse sieht man
 auf iOS und in der CLI; ein Agent-Neustart vergisst, was währenddessen verschwand. Details:
 [docs/architecture.md](docs/architecture.md#nodes-kommen-und-gehen).
@@ -225,8 +225,8 @@ level up. They never change the light. Details: [docs/relay.md](docs/relay.md#cv
 The agent also tracks which **nodes come and go**. If a node vanishes without an autoscaler
 removing it or it having been cordoned first (crashed VM, deleted by hand), push sends a
 notification "node ... has vanished" and the history gets an entry; planned scale-down and
-maintenance stay silent (history entry only). The device that set the cluster up by login sets
-the join grace and the maintenance grace (not an invitation device). The notice never changes
+maintenance stay silent (history entry only). Devices with login (OIDC), not invitation devices, set
+the join grace and the maintenance grace. The notice never changes
 the light. Limits: the Android app has no history, so events show on iOS and in the CLI; an
 agent restart forgets what vanished meanwhile. Details:
 [docs/architecture.md](docs/architecture.md#nodes-come-and-go).

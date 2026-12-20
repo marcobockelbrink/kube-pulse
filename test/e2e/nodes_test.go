@@ -29,6 +29,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +71,11 @@ func TestNodeLifecycleEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Safety: this test cordons, deletes and restarts. Only ever against the
+	// local docker-lab, whatever the kubeconfig says.
+	if u, err := url.Parse(restCfg.Host); err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
+		t.Fatalf("refusing to write: API server %q is not on 127.0.0.1/localhost", restCfg.Host)
+	}
 	cs := kubernetes.NewForConfigOrDie(restCfg)
 	bg := context.Background()
 
@@ -89,6 +95,11 @@ func TestNodeLifecycleEndToEnd(t *testing.T) {
 		t.Skipf("need two worker nodes, have %v", workers)
 	}
 	restartTarget, deleteTarget := workers[0], workers[1]
+	for _, n := range []string{restartTarget, deleteTarget} {
+		if !strings.HasPrefix(n, "docker-lab-") {
+			t.Fatalf("refusing to write: node %q does not start with docker-lab-", n)
+		}
+	}
 	t.Logf("workers %v: restart %s, delete %s", workers, restartTarget, deleteTarget)
 
 	// temporary namespace with the agent's ServiceAccount and the chart's RBAC
