@@ -184,7 +184,7 @@ func (t *certTracker) fullCheck(ctx context.Context) {
 		return
 	}
 	readings, present, unreachable := t.reader.Read(ctx, nodes, nil)
-	list, withdrawn := t.mem.Apply(readings, present, t.now(), true)
+	list, withdrawn, _ := t.mem.Apply(readings, present, t.now(), true)
 
 	names := make(map[string]bool, len(nodes))
 	for _, n := range nodes {
@@ -217,7 +217,7 @@ func (t *certTracker) partialCheck(ctx context.Context) {
 		return // not marked as seen: the next pulse notes them again
 	}
 	readings, present, unreachable := t.reader.Read(ctx, nodes, only)
-	list, withdrawn := t.mem.Apply(readings, present, t.now(), false)
+	list, withdrawn, _ := t.mem.Apply(readings, present, t.now(), false)
 
 	t.mu.Lock()
 	defer t.mu.Unlock()

@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 )
@@ -107,7 +108,7 @@ func TestSubjectSanitized(t *testing.T) {
 	}
 	c := mkCert(t, "  ab\x01c"+long, t0.Add(time.Hour))
 	m := NewMemory()
-	out, _ := m.Apply([]Reading{{Source: Source{KindClusterCA, "ca"}, Certs: []*x509.Certificate{c}}},
+	out, _, _ := m.Apply([]Reading{{Source: Source{KindClusterCA, "ca"}, Certs: []*x509.Certificate{c}}},
 		map[Source]bool{{KindClusterCA, "ca"}: true}, t0, false)
 	if len(out) != 1 {
 		t.Fatalf("got %d", len(out))
@@ -117,7 +118,7 @@ func TestSubjectSanitized(t *testing.T) {
 		t.Errorf("subject %q (%d runes)", s, len([]rune(s)))
 	}
 	e := mkCert(t, "", t0.Add(time.Hour))
-	out, _ = NewMemory().Apply([]Reading{{Source: Source{KindClusterCA, "ca"}, Certs: []*x509.Certificate{e}}},
+	out, _, _ = NewMemory().Apply([]Reading{{Source: Source{KindClusterCA, "ca"}, Certs: []*x509.Certificate{e}}},
 		map[Source]bool{{KindClusterCA, "ca"}: true}, t0, false)
 	if out[0].Subject != "" {
 		t.Errorf("empty CN: %q", out[0].Subject)
@@ -151,7 +152,7 @@ func TestMergeByFingerprint(t *testing.T) {
 	c := mkCert(t, "ca", t0.Add(48*time.Hour))
 	m := NewMemory()
 	// absichtlich in umgekehrter Reihenfolge geliefert
-	out, _ := m.Apply([]Reading{rd(srcWebhook, c), rd(srcClient, c)}, present(srcClient, srcWebhook), t0, false)
+	out, _, _ := m.Apply([]Reading{rd(srcWebhook, c), rd(srcClient, c)}, present(srcClient, srcWebhook), t0, false)
 	if len(out) != 1 {
 		t.Fatalf("got %d entries, want 1", len(out))
 	}
@@ -166,7 +167,7 @@ func TestMergeByFingerprint(t *testing.T) {
 func TestSortedByNotAfterThenFingerprint(t *testing.T) {
 	late := mkCert(t, "late", t0.Add(72*time.Hour))
 	early := mkCert(t, "early", t0.Add(24*time.Hour))
-	out, _ := NewMemory().Apply([]Reading{rd(srcClient, late, early)}, present(srcClient), t0, false)
+	out, _, _ := NewMemory().Apply([]Reading{rd(srcClient, late, early)}, present(srcClient), t0, false)
 	if out[0].Subject != "early" || out[1].Subject != "late" {
 		t.Errorf("order: %v %v", out[0].Subject, out[1].Subject)
 	}
@@ -177,7 +178,7 @@ func TestLastReadIsNewestSource(t *testing.T) {
 	m := NewMemory()
 	m.Apply([]Reading{rd(srcClient, c), rd(srcWebhook, c)}, present(srcClient, srcWebhook), t0, false)
 	later := t0.Add(time.Hour)
-	out, _ := m.Apply([]Reading{rd(srcClient, c), errRd(srcWebhook)}, present(srcClient, srcWebhook), later, false)
+	out, _, _ := m.Apply([]Reading{rd(srcClient, c), errRd(srcWebhook)}, present(srcClient, srcWebhook), later, false)
 	if !out[0].LastRead.Equal(later) {
 		t.Errorf("LastRead %v, want %v", out[0].LastRead, later)
 	}
@@ -188,18 +189,46 @@ func TestUnreachableKeepsFor24h(t *testing.T) {
 	m := NewMemory()
 	m.Apply([]Reading{rd(srcNodeA, c)}, present(srcNodeA), t0, false)
 
-	out, w := m.Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0.Add(23*time.Hour), false)
+	out, w, _ := m.Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0.Add(23*time.Hour), false)
 	if len(out) != 1 || !out[0].LastRead.Equal(t0) || len(w) != 0 {
 		t.Fatalf("+23h: out=%v w=%v", out, w)
 	}
-	out, w = m.Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0.Add(25*time.Hour), false)
-	if len(out) != 0 || len(w) != 0 {
-		t.Fatalf("+25h: out=%v w=%v (must not be withdrawn)", out, w)
+	out, w, _ = m.Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0.Add(25*time.Hour), false)
+	if len(out) != 0 || len(w) != 1 {
+		t.Fatalf("+25h: out=%v w=%v (must be withdrawn, silently)", out, w)
+	}
+}
+
+// B2: genau 24 h bleibt der Stand, eine Sekunde mehr: wie entfernt (withdrawn,
+// nicht mehr gelistet, nie renewed).
+func TestUnreachableBoundary(t *testing.T) {
+	c := mkCert(t, "kubelet", t0.Add(48*time.Hour))
+	m := NewMemory()
+	m.Apply([]Reading{rd(srcNodeA, c)}, present(srcNodeA), t0, false)
+	out, w, r := m.Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0.Add(24*time.Hour), false)
+	if len(out) != 1 || len(w) != 0 || len(r) != 0 {
+		t.Fatalf("24h: out=%v w=%v r=%v", out, w, r)
+	}
+	out, w, r = m.Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0.Add(24*time.Hour+time.Second), false)
+	if len(out) != 0 || len(w) != 1 || w[0] != fingerprint(c) || len(r) != 0 {
+		t.Fatalf("24h+1s: out=%v w=%v r=%v", out, w, r)
+	}
+}
+
+// B2: unerreichbar >24 h, das Zertifikat liegt noch an einem anderen Fundort:
+// nicht withdrawn.
+func TestUnreachableExpiredButElsewhere(t *testing.T) {
+	c := mkCert(t, "ca", t0.Add(48*time.Hour))
+	m := NewMemory()
+	m.Apply([]Reading{rd(srcClient, c), rd(srcNodeA, c)}, present(srcClient, srcNodeA), t0, false)
+	out, w, _ := m.Apply([]Reading{rd(srcClient, c), errRd(srcNodeA)}, present(srcClient, srcNodeA), t0.Add(25*time.Hour), false)
+	if len(out) != 1 || len(w) != 0 {
+		t.Fatalf("out=%v w=%v", out, w)
 	}
 }
 
 func TestErrorWithoutPriorStateIsEmpty(t *testing.T) {
-	out, w := NewMemory().Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0, false)
+	out, w, _ := NewMemory().Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0, false)
 	if len(out) != 0 || len(w) != 0 {
 		t.Fatalf("out=%v w=%v", out, w)
 	}
@@ -211,7 +240,7 @@ func TestRemovedSourceWithdrawn(t *testing.T) {
 	m.Apply([]Reading{rd(srcNodeA, c)}, present(srcNodeA), t0, false)
 	fp := m.state[srcNodeA].certs[0].fp
 
-	out, w := m.Apply(nil, present(), t0.Add(time.Minute), false)
+	out, w, _ := m.Apply(nil, present(), t0.Add(time.Minute), false)
 	if len(out) != 0 || len(w) != 1 || w[0] != fp {
 		t.Fatalf("out=%v w=%v", out, w)
 	}
@@ -227,14 +256,14 @@ func TestWithdrawnRetainedFor24h(t *testing.T) {
 	m.Apply(nil, present(), removed, false)
 
 	for _, d := range []time.Duration{time.Minute, time.Hour, 23 * time.Hour} {
-		if _, w := m.Apply(nil, present(), removed.Add(d), false); len(w) != 1 || w[0] != fp {
+		if _, w, _ := m.Apply(nil, present(), removed.Add(d), false); len(w) != 1 || w[0] != fp {
 			t.Errorf("+%v: w=%v, want [%s]", d, w, fp)
 		}
 	}
-	if _, w := m.Apply(nil, present(), removed.Add(25*time.Hour), false); len(w) != 0 {
+	if _, w, _ := m.Apply(nil, present(), removed.Add(25*time.Hour), false); len(w) != 0 {
 		t.Errorf("+25h: w=%v, want empty", w)
 	}
-	if _, w := m.Apply(nil, present(), removed.Add(26*time.Hour), false); len(w) != 0 {
+	if _, w, _ := m.Apply(nil, present(), removed.Add(26*time.Hour), false); len(w) != 0 {
 		t.Errorf("forgotten, still %v", w)
 	}
 }
@@ -244,12 +273,12 @@ func TestWithdrawnDroppedWhenFingerprintReturns(t *testing.T) {
 	m := NewMemory()
 	m.Apply([]Reading{rd(srcNodeA, c)}, present(srcNodeA), t0, false)
 	m.Apply(nil, present(), t0.Add(time.Minute), false)
-	_, w := m.Apply([]Reading{rd(srcNodeB, c)}, present(srcNodeB), t0.Add(2*time.Minute), false)
+	_, w, _ := m.Apply([]Reading{rd(srcNodeB, c)}, present(srcNodeB), t0.Add(2*time.Minute), false)
 	if len(w) != 0 {
 		t.Fatalf("w=%v", w)
 	}
 	// und bleibt weg, auch wenn er wieder verschwindet und neu zählt
-	_, w = m.Apply(nil, present(), t0.Add(3*time.Minute), false)
+	_, w, _ = m.Apply(nil, present(), t0.Add(3*time.Minute), false)
 	if len(w) != 1 {
 		t.Fatalf("second removal should withdraw again, w=%v", w)
 	}
@@ -260,7 +289,7 @@ func TestRenewedAtSameSource(t *testing.T) {
 	renewed := mkCert(t, "kubelet", t0.Add(365*24*time.Hour))
 	m := NewMemory()
 	m.Apply([]Reading{rd(srcNodeA, old)}, present(srcNodeA), t0, false)
-	out, w := m.Apply([]Reading{rd(srcNodeA, renewed)}, present(srcNodeA), t0.Add(time.Hour), false)
+	out, w, _ := m.Apply([]Reading{rd(srcNodeA, renewed)}, present(srcNodeA), t0.Add(time.Hour), false)
 	if len(out) != 1 || out[0].Fingerprint == fingerprint(old) || len(w) != 0 {
 		t.Fatalf("out=%v w=%v", out, w)
 	}
@@ -271,7 +300,7 @@ func TestOldCertStillElsewhere(t *testing.T) {
 	renewed := mkCert(t, "ca", t0.Add(365*24*time.Hour))
 	m := NewMemory()
 	m.Apply([]Reading{rd(srcClient, old), rd(srcWebhook, old)}, present(srcClient, srcWebhook), t0, false)
-	out, w := m.Apply([]Reading{rd(srcClient, renewed), rd(srcWebhook, old)}, present(srcClient, srcWebhook), t0.Add(time.Hour), false)
+	out, w, _ := m.Apply([]Reading{rd(srcClient, renewed), rd(srcWebhook, old)}, present(srcClient, srcWebhook), t0.Add(time.Hour), false)
 	if len(w) != 0 || len(out) != 2 {
 		t.Fatalf("out=%v w=%v", out, w)
 	}
@@ -284,7 +313,7 @@ func TestRemovedSourceButCertElsewhereNotWithdrawn(t *testing.T) {
 	c := mkCert(t, "ca", t0.Add(48*time.Hour))
 	m := NewMemory()
 	m.Apply([]Reading{rd(srcClient, c), rd(srcNodeA, c)}, present(srcClient, srcNodeA), t0, false)
-	out, w := m.Apply([]Reading{rd(srcClient, c)}, present(srcClient), t0.Add(time.Minute), false)
+	out, w, _ := m.Apply([]Reading{rd(srcClient, c)}, present(srcClient), t0.Add(time.Minute), false)
 	if len(out) != 1 || len(w) != 0 {
 		t.Fatalf("out=%v w=%v", out, w)
 	}
@@ -322,5 +351,80 @@ func TestMemoryKnown(t *testing.T) {
 	}
 	if len(m.Known(KindKubelet)) != 0 {
 		t.Fatal("expected none for kubelet")
+	}
+}
+
+// Ruling H: eine erfolgreiche Lesung am selben Fundort ersetzt das Zertifikat:
+// der alte Fingerabdruck steht als renewed da, nicht als withdrawn.
+func TestRenewedReportedAtSameSource(t *testing.T) {
+	old := mkCert(t, "kubelet", t0.Add(24*time.Hour))
+	renewed := mkCert(t, "kubelet", t0.Add(365*24*time.Hour))
+	m := NewMemory()
+	m.Apply([]Reading{rd(srcNodeA, old)}, present(srcNodeA), t0, false)
+	_, w, r := m.Apply([]Reading{rd(srcNodeA, renewed)}, present(srcNodeA), t0.Add(time.Hour), false)
+	if len(r) != 1 || r[0] != fingerprint(old) || len(w) != 0 {
+		t.Fatalf("renewed=%v withdrawn=%v", r, w)
+	}
+}
+
+// Ruling H: liegt der alte Fingerabdruck noch an einem anderen Fundort, ist er
+// nicht erneuert.
+func TestRenewedSuppressedWhenOldElsewhere(t *testing.T) {
+	old := mkCert(t, "ca", t0.Add(24*time.Hour))
+	renewed := mkCert(t, "ca", t0.Add(365*24*time.Hour))
+	m := NewMemory()
+	m.Apply([]Reading{rd(srcClient, old), rd(srcWebhook, old)}, present(srcClient, srcWebhook), t0, false)
+	_, w, r := m.Apply([]Reading{rd(srcClient, renewed), rd(srcWebhook, old)}, present(srcClient, srcWebhook), t0.Add(time.Hour), false)
+	if len(r) != 0 || len(w) != 0 {
+		t.Fatalf("renewed=%v withdrawn=%v", r, w)
+	}
+}
+
+// Ruling H: renewed bleibt 24 h in jedem Ergebnis, danach vergessen; kommt der
+// Fingerabdruck zurück, fällt er früher weg.
+func TestRenewedKeptFor24hThenDropped(t *testing.T) {
+	old := mkCert(t, "kubelet", t0.Add(24*time.Hour))
+	renewed := mkCert(t, "kubelet", t0.Add(365*24*time.Hour))
+	m := NewMemory()
+	m.Apply([]Reading{rd(srcNodeA, old)}, present(srcNodeA), t0, false)
+	at := t0.Add(time.Hour)
+	m.Apply([]Reading{rd(srcNodeA, renewed)}, present(srcNodeA), at, false)
+	for _, d := range []time.Duration{time.Minute, 23 * time.Hour, 24 * time.Hour} {
+		if _, _, r := m.Apply([]Reading{rd(srcNodeA, renewed)}, present(srcNodeA), at.Add(d), false); len(r) != 1 {
+			t.Errorf("+%v: renewed=%v, want 1", d, r)
+		}
+	}
+	if _, _, r := m.Apply([]Reading{rd(srcNodeA, renewed)}, present(srcNodeA), at.Add(24*time.Hour+time.Second), false); len(r) != 0 {
+		t.Errorf("+24h1s: renewed=%v, want none", r)
+	}
+	// Rückkehr des alten Fingerabdrucks entfernt ihn früh
+	m2 := NewMemory()
+	m2.Apply([]Reading{rd(srcNodeA, old)}, present(srcNodeA), t0, false)
+	m2.Apply([]Reading{rd(srcNodeA, renewed)}, present(srcNodeA), at, false)
+	// (die Lesung des alten Zertifikats ersetzt ihrerseits das neue)
+	if _, _, r := m2.Apply([]Reading{rd(srcNodeA, old)}, present(srcNodeA), at.Add(time.Minute), false); slices.Contains(r, fingerprint(old)) {
+		t.Errorf("fingerprint back: renewed=%v", r)
+	}
+}
+
+// Ruling H: ein entfernter Fundort ergibt withdrawn, nie renewed.
+func TestRemovalNeverRenewed(t *testing.T) {
+	c := mkCert(t, "kubelet", t0.Add(48*time.Hour))
+	m := NewMemory()
+	m.Apply([]Reading{rd(srcNodeA, c)}, present(srcNodeA), t0, false)
+	_, w, r := m.Apply(nil, present(), t0.Add(time.Minute), false)
+	if len(w) != 1 || len(r) != 0 {
+		t.Fatalf("withdrawn=%v renewed=%v", w, r)
+	}
+}
+
+// Ruling H: ein Fehler ist keine Erneuerung.
+func TestErrorNeverRenewed(t *testing.T) {
+	c := mkCert(t, "kubelet", t0.Add(48*time.Hour))
+	m := NewMemory()
+	m.Apply([]Reading{rd(srcNodeA, c)}, present(srcNodeA), t0, false)
+	_, _, r := m.Apply([]Reading{errRd(srcNodeA)}, present(srcNodeA), t0.Add(time.Hour), false)
+	if len(r) != 0 {
+		t.Fatalf("renewed=%v", r)
 	}
 }

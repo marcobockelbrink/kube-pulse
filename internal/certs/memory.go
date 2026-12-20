@@ -28,6 +28,7 @@ type Memory struct {
 	mu        sync.Mutex
 	state     map[Source]*sourceState
 	withdrawn map[string]time.Time // Fingerabdruck -> Zeitpunkt des Verschwindens
+	renewed   map[string]time.Time // Fingerabdruck -> Zeitpunkt der Erneuerung
 	complete  bool
 }
 
@@ -35,6 +36,7 @@ func NewMemory() *Memory {
 	return &Memory{
 		state:     map[Source]*sourceState{},
 		withdrawn: map[string]time.Time{},
+		renewed:   map[string]time.Time{},
 	}
 }
 
@@ -65,8 +67,14 @@ func parseAll(cs []*x509.Certificate) []parsed {
 //
 // Eine erfolgreiche Lesung ersetzt den Stand ihres Fundorts. Ein Fehler hält
 // den alten Stand bis 24 h nach der letzten erfolgreichen Lesung; danach fällt
-// er still weg. Erneuerung am selben Fundort meldet nichts.
-func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Time, full bool) (certs []Cert, withdrawn []string) {
+// er wie ein entfernter Fundort weg (withdrawn).
+//
+// renewed (Ruling H) nennt Fingerabdrücke, die eine erfolgreiche Lesung an
+// ihrem Fundort ersetzt hat, wenn sie nach dem Zusammenführen an keinem
+// anderen Fundort mehr stehen. Wie withdrawn bleiben sie 24 h in jedem
+// Ergebnis. Ein Fingerabdruck steht nie in beiden Listen; kommt er aus einer
+// Lesung, gewinnt renewed.
+func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Time, full bool) (certs []Cert, withdrawn, renewed []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -74,11 +82,24 @@ func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Tim
 		m.complete = true
 	}
 
+	replaced := map[string]bool{} // von einer Lesung an ihrem Fundort ersetzt
 	for _, r := range readings {
 		if r.Err != nil || !present[r.Source] {
 			continue
 		}
-		m.state[r.Source] = &sourceState{certs: parseAll(r.Certs), lastRead: now}
+		next := parseAll(r.Certs)
+		if prev := m.state[r.Source]; prev != nil {
+			still := make(map[string]bool, len(next))
+			for _, c := range next {
+				still[c.fp] = true
+			}
+			for _, c := range prev.certs {
+				if !still[c.fp] {
+					replaced[c.fp] = true
+				}
+			}
+		}
+		m.state[r.Source] = &sourceState{certs: next, lastRead: now}
 	}
 
 	// Fundorte, die es nicht mehr gibt, und abgelaufene Unerreichbare.
@@ -91,6 +112,10 @@ func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Tim
 			}
 			delete(m.state, src)
 		case now.Sub(st.lastRead) > unreachableKeep:
+			// Zu lange unerreichbar: wie entfernt, still.
+			for _, c := range st.certs {
+				gone[c.fp] = true
+			}
 			delete(m.state, src)
 		}
 	}
@@ -110,8 +135,19 @@ func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Tim
 		}
 	}
 
+	for fp := range replaced {
+		if _, still := merged[fp]; !still {
+			if _, known := m.renewed[fp]; !known {
+				m.renewed[fp] = now
+			}
+			delete(m.withdrawn, fp)
+		}
+	}
 	for fp := range gone {
 		if _, still := merged[fp]; !still {
+			if _, isRenewed := m.renewed[fp]; isRenewed {
+				continue
+			}
 			if _, known := m.withdrawn[fp]; !known {
 				m.withdrawn[fp] = now
 			}
@@ -120,6 +156,11 @@ func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Tim
 	for fp, at := range m.withdrawn {
 		if _, back := merged[fp]; back || now.Sub(at) > withdrawnKeep {
 			delete(m.withdrawn, fp)
+		}
+	}
+	for fp, at := range m.renewed {
+		if _, back := merged[fp]; back || now.Sub(at) > withdrawnKeep {
+			delete(m.renewed, fp)
 		}
 	}
 
@@ -134,7 +175,11 @@ func (m *Memory) Apply(readings []Reading, present map[Source]bool, now time.Tim
 		withdrawn = append(withdrawn, fp)
 	}
 	sort.Strings(withdrawn)
-	return certs, withdrawn
+	for fp := range m.renewed {
+		renewed = append(renewed, fp)
+	}
+	sort.Strings(renewed)
+	return certs, withdrawn, renewed
 }
 
 // Known liefert die Fundorte einer Art, die gerade gehalten werden, sortiert.
