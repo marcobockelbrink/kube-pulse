@@ -362,14 +362,14 @@ private fun Screen(
                     onScanNewInvitation = onAdd,
                     refreshing = refreshing,
                     onRefresh = { onRefresh(listOf(row.id)) },
-                    events = events.filter { it.clusterId == row.id },
+                    events = remember(events, row.id) { events.filter { it.clusterId == row.id } },
                     onShowAllEvents = { push(Route.History(row.id)) },
                 )
             }
         }
         is Route.History -> EventLogScreen(
             entries = events,
-            names = rows.associate { it.id to it.name },
+            names = remember(rows) { rows.associate { it.id to it.name } },
             only = top.id,
             now = now,
             timeStyle = rememberTimeStyle(),

@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
@@ -1595,6 +1596,19 @@ class ScreensTest {
         compose.onNodeWithText("Wednesday, December 9", substring = true).assertExists()
         // Im Verlauf eines Clusters steht oben das Ereignis, nicht der Name.
         compose.onNode(hasRow("Connection lost, 13:00")).assertExists()
+    }
+
+    @Test
+    fun longLogComposesOnlyWhatIsVisibleAndStaysScrollable() {
+        // 400 Einträge über mehrere Tage: nur die sichtbaren Zeilen werden gebaut, die letzte bleibt erreichbar.
+        val many = (1..400).map { i ->
+            LogEntry("m$i", logCluster, logNow.minusSeconds(i * 600L), if (i == 400) LogKind.CLUSTER_ADDED else LogKind.CONNECTION_LOST)
+        }
+        showLog(many, mapOf(logCluster to "Produktion"), only = logCluster)
+        val built = compose.onAllNodes(hasRow("Connection lost")).fetchSemanticsNodes().size
+        assertTrue("nur sichtbare Zeilen: $built", built in 1..60)
+        compose.onNodeWithTag("eventLog").performScrollToNode(hasRow("Cluster added"))
+        compose.onNode(hasRow("Cluster added")).assertExists()
     }
 
     @Test

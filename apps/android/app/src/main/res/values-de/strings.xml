@@ -517,7 +517,6 @@
     <string name="history_explanation">Erklärung</string>
     <string name="history_removed_cluster">Entfernter Cluster</string>
     <string name="history_agent_since">Agent-Verlauf seit %s</string>
-    <string name="history_app_event">App-Ereignis</string>
     <string name="event_cluster_added">Cluster hinzugefügt</string>
     <string name="event_cluster_removed">Cluster entfernt</string>
     <string name="event_device_enrolled">Gerät registriert</string>

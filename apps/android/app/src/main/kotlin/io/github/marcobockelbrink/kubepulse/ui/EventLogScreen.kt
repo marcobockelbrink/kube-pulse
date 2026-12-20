@@ -6,15 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Info
@@ -26,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,6 +54,7 @@ import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import java.time.Instant
+import java.time.ZoneId
 import java.time.LocalDate
 import java.util.UUID
 
@@ -94,8 +99,9 @@ private fun EventDot(entry: LogEntry, size: Int = 28) {
 @Composable
 private fun InfoButton(text: String) {
     var shown by remember { mutableStateOf(false) }
+    // Sichtbar 28 dp (wie der Punkt), die Fläche zum Tippen bleibt 48 dp.
     IconButton(onClick = { shown = true }, modifier = Modifier.size(48.dp)) {
-        Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.history_explanation), tint = Kp.colors.secondary)
+        Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.history_explanation), tint = Kp.colors.secondary, modifier = Modifier.size(28.dp))
     }
     if (shown) {
         AlertDialog(
@@ -108,14 +114,15 @@ private fun InfoButton(text: String) {
 
 /**
  * Zeile eines Eintrags (iOS `EventRow`). Mit [clusterName] (Verlauf aller Cluster) steht der Name oben, sonst das
- * Ereignis. [showDay]: Datum mit anzeigen, wenn nicht heute. Für TalkBack ein einziger Eintrag: Cluster, Ereignis, Gründe, Zeit.
+ * Ereignis. [showDay]: Datum mit anzeigen, wenn nicht [today]. Bekommt nur den heutigen Tag, nicht die Uhrzeit: die Zeile soll
+ * nicht jede Sekunde neu gebaut werden. Für TalkBack ein einziger Eintrag: Cluster, Ereignis, Gründe, Zeit.
  */
 @Composable
-fun EventRow(entry: LogEntry, now: Instant, style: TimeStyle, clusterName: String? = null, showDay: Boolean = false) {
+fun EventRow(entry: LogEntry, today: LocalDate?, style: TimeStyle, clusterName: String? = null, showDay: Boolean = false) {
     val res = LocalResources.current
     val title = eventTitle(res, entry)
     val reasons = eventReasons(res, entry)
-    val time = eventTimeText(entry.time, localDate(now, style.zone), style, showDay)
+    val time = eventTimeText(entry.time, today, style, showDay)
     val spoken = listOfNotNull(clusterName, eventSpokenTitle(res, entry), reasons, time).filter { it.isNotEmpty() }.joinToString(", ")
     val help = eventHelp(res, entry)
     Row(
@@ -143,7 +150,7 @@ fun EventRow(entry: LogEntry, now: Instant, style: TimeStyle, clusterName: Strin
                 }
                 if (clusterName != null) Text(title, style = MaterialTheme.typography.bodyMedium, color = Kp.colors.text)
                 if (reasons.isNotEmpty()) {
-                    Text(reasons, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(reasons, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 3, overflow = TextOverflow.MiddleEllipsis)
                 }
             }
         }
@@ -153,12 +160,19 @@ fun EventRow(entry: LogEntry, now: Instant, style: TimeStyle, clusterName: Strin
 
 private data class Day(val day: LocalDate, val entries: List<LogEntry>)
 
-/** Einträge (neueste zuerst) nach Kalendertag; die Reihenfolge bleibt. */
-private fun days(entries: List<LogEntry>, style: TimeStyle): List<Day> {
+/** Einträge (neueste zuerst) nach Kalendertag; die Reihenfolge bleibt. Linear: je Tag eine Liste, die nur wächst. */
+private fun days(entries: List<LogEntry>, zone: ZoneId): List<Day> {
     val out = mutableListOf<Day>()
+    var current: MutableList<LogEntry>? = null
+    var currentDay: LocalDate? = null
     for (e in entries) {
-        val d = e.time.atZone(style.zone).toLocalDate()
-        if (out.lastOrNull()?.day == d) out[out.lastIndex] = out.last().copy(entries = out.last().entries + e) else out += Day(d, listOf(e))
+        val d = e.time.atZone(zone).toLocalDate()
+        if (d != currentDay) {
+            current = mutableListOf()
+            currentDay = d
+            out += Day(d, current)
+        }
+        current!!.add(e)
     }
     return out
 }
@@ -166,9 +180,20 @@ private fun days(entries: List<LogEntry>, style: TimeStyle): List<Day> {
 /** Name eines Clusters im Verlauf; ein unbekannter (entfernter) heißt „Entfernter Cluster“. */
 private fun clusterNameOf(names: Map<UUID, String>, res: android.content.res.Resources, id: UUID) = names[id] ?: res.getString(R.string.history_removed_cluster)
 
+/** Der heutige Tag, nur neu, wenn der Tag wechselt (nicht mit jeder Sekunde der Uhr), damit Zeilen nicht neu gebaut werden. */
+@Composable
+internal fun rememberToday(now: Instant, zone: ZoneId): LocalDate? {
+    val today = localDate(now, zone)
+    val key = today?.toEpochDay()
+    return remember(key, zone) { today }
+}
+
+private fun entryKey(e: LogEntry) = "${e.clusterId}/${e.id}"
+
 /**
  * Verlauf (iOS `EventLogView`): neueste oben, nach Tagen gruppiert. [only] `null`: alle Cluster (mit dem Namen in jeder Zeile),
  * sonst nur dieser. [entries] sind alle Einträge, neueste zuerst; die Marken „Agent-Verlauf beginnt“ stehen am Ende als Hinweis.
+ * Nimmt [now] nur, um den heutigen Tag zu bestimmen; die Liste darunter bekommt keine Uhrzeit und wird nicht jede Sekunde neu gebaut.
  */
 @Composable
 fun EventLogScreen(
@@ -179,32 +204,69 @@ fun EventLogScreen(
     timeStyle: TimeStyle,
     onBack: () -> Unit,
 ) {
+    EventLogList(entries, names, only, rememberToday(now, timeStyle.zone), timeStyle, onBack)
+}
+
+@Composable
+private fun EventLogList(
+    entries: List<LogEntry>,
+    names: Map<UUID, String>,
+    only: UUID?,
+    today: LocalDate?,
+    timeStyle: TimeStyle,
+    onBack: () -> Unit,
+) {
     val res = LocalResources.current
-    val all = if (only == null) entries else entries.filter { it.clusterId == only }
-    val rows = all.filter { it.kind != LogKind.AGENT_HISTORY_START }
-    val markers = all.filter { it.kind == LogKind.AGENT_HISTORY_START }
-    val today = localDate(now, timeStyle.zone)
+    val all = remember(entries, only) { if (only == null) entries else entries.filter { it.clusterId == only } }
+    val rows = remember(all) { all.filter { it.kind != LogKind.AGENT_HISTORY_START } }
+    val markers = remember(all) { all.filter { it.kind == LogKind.AGENT_HISTORY_START } }
+    val days = remember(rows, timeStyle.zone) { days(rows, timeStyle.zone) }
     val title = if (only != null && names[only] != null) res.getString(R.string.history_title_cluster, names.getValue(only)) else res.getString(R.string.history_title)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        BackButton(onBack)
-        Text(title, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Kp.colors.text, modifier = Modifier.semantics { heading() })
-        if (rows.isEmpty()) KpCard { Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyMedium, color = Kp.colors.secondary) }
-        for (day in days(rows, timeStyle)) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionTitle(eventDayTitle(res, day.day, today, timeStyle))
-                Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
-                    day.entries.forEachIndexed { i, e ->
-                        EventRow(e, now, timeStyle, clusterName = if (only == null) clusterNameOf(names, res, e.clusterId) else null)
-                        if (i < day.entries.lastIndex) HorizontalDivider(color = Kp.colors.separator)
+    val top = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    val bottom = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
+    LazyColumn(Modifier.fillMaxSize().testTag("eventLog"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
+        item(key = "back") { BackButton(onBack) }
+        item(key = "title") {
+            Text(
+                title,
+                Modifier.padding(bottom = 18.dp).semantics { heading() },
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold,
+                color = Kp.colors.text,
+            )
+        }
+        if (rows.isEmpty()) {
+            item(key = "empty") {
+                KpCard { Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyMedium, color = Kp.colors.secondary) }
+            }
+        }
+        for (day in days) {
+            item(key = "day/${day.day.toEpochDay()}") {
+                SectionTitle(eventDayTitle(res, day.day, today, timeStyle), Modifier.padding(bottom = 10.dp))
+            }
+            // Je Eintrag ein eigener Lazy-Eintrag; die Karte entsteht aus den Rundungen der ersten und der letzten Zeile.
+            itemsIndexed(day.entries, key = { _, e -> entryKey(e) }) { i, e ->
+                val first = i == 0
+                val last = i == day.entries.lastIndex
+                val shape = when {
+                    first && last -> CardShape
+                    first -> top
+                    last -> bottom
+                    else -> RoundedCornerShape(0.dp)
+                }
+                Column(Modifier.padding(bottom = if (last) 18.dp else 0.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(shape).background(Kp.colors.card)) {
+                        EventRow(e, today, timeStyle, clusterName = if (only == null) clusterNameOf(names, res, e.clusterId) else null)
+                        if (!last) HorizontalDivider(color = Kp.colors.separator)
                     }
                 }
             }
         }
-        for (m in markers) {
+        itemsIndexed(markers, key = { _, m -> "marker/${entryKey(m)}" }) { _, m ->
             val text = agentSinceText(res, m, timeStyle)
             Text(
                 if (only == null) "${clusterNameOf(names, res, m.clusterId)}: $text" else text,
-                Modifier.padding(horizontal = 4.dp),
+                Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = Kp.colors.secondary,
             )
@@ -242,8 +304,9 @@ const val HISTORY_PREVIEW_LIMIT = 5
 /** Abschnitt „Verlauf“ im Detail: die letzten Einträge und „Alle anzeigen“ (iOS `ClusterHistorySection`). [entries]: Einträge dieses Clusters. */
 @Composable
 fun ClusterHistorySection(entries: List<LogEntry>, now: Instant, timeStyle: TimeStyle, onShowAll: () -> Unit) {
-    val rows = entries.filter { it.kind != LogKind.AGENT_HISTORY_START }
-    val marker = entries.firstOrNull { it.kind == LogKind.AGENT_HISTORY_START }
+    val today = rememberToday(now, timeStyle.zone)
+    val rows = remember(entries) { entries.filter { it.kind != LogKind.AGENT_HISTORY_START } }
+    val marker = remember(entries) { entries.firstOrNull { it.kind == LogKind.AGENT_HISTORY_START } }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionTitle(stringResource(R.string.history_title))
         Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
@@ -257,7 +320,7 @@ fun ClusterHistorySection(entries: List<LogEntry>, now: Instant, timeStyle: Time
             } else {
                 val shown = rows.take(HISTORY_PREVIEW_LIMIT)
                 shown.forEachIndexed { i, e ->
-                    EventRow(e, now, timeStyle, showDay = true)
+                    key(entryKey(e)) { EventRow(e, today, timeStyle, showDay = true) }
                     if (i < shown.lastIndex || rows.size > HISTORY_PREVIEW_LIMIT) HorizontalDivider(color = Kp.colors.separator)
                 }
                 if (rows.size > HISTORY_PREVIEW_LIMIT) {

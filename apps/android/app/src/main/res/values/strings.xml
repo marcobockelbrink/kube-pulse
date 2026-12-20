@@ -522,7 +522,6 @@
     <string name="history_explanation">Explanation</string>
     <string name="history_removed_cluster">Removed cluster</string>
     <string name="history_agent_since">Agent history since %s</string>
-    <string name="history_app_event">App event</string>
     <string name="event_cluster_added">Cluster added</string>
     <string name="event_cluster_removed">Cluster removed</string>
     <string name="event_device_enrolled">Device enrolled</string>
