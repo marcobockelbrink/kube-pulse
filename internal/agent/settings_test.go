@@ -687,3 +687,16 @@ func TestSettingsBlobUnderRelayDerivableKeyIgnored(t *testing.T) {
 		t.Fatalf("Grace = %v, a relay-forgeable blob must be ignored", s.Grace())
 	}
 }
+
+// Verhalten: Ein unlesbarer Blob mit der höchsten Version sperrt das Setzen
+// nicht; nur ein echter (lesbarer) Stand hebt die bekannte Relay-Version.
+func TestSettingsUnreadableHugeVersionDoesNotLockSet(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	s := f.newReplica(nil)
+	f.setStored(push.MaxSettingsVersion, "YWJj") // kein gültiges Siegel
+	s.Sync(context.Background())
+	f.setStored(0, "")
+	if _, _, _, err := s.Set(context.Background(), grace(5, 60), 0); err != nil {
+		t.Fatalf("Set after an unreadable huge version: %v", err)
+	}
+}

@@ -136,7 +136,7 @@ func (c *SettingsClient) Get(ctx context.Context, known int64) (int64, string, e
 		Version int64  `json:"version"`
 		Blob    string `json:"blob"`
 	}
-	if err := json.Unmarshal(b, &out); err != nil || out.Version < 1 || out.Blob == "" {
+	if err := json.Unmarshal(b, &out); err != nil || out.Version < 1 || out.Version > MaxSettingsVersion || out.Blob == "" {
 		return 0, "", errors.New("push: settings answer not understood")
 	}
 	return out.Version, out.Blob, nil

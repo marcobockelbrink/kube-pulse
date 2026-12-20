@@ -302,7 +302,12 @@ func (s *Settings) fetch(ctx context.Context, known int64) {
 	g, ok := s.open(blob, v)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.relayVer = max(s.relayVer, v)
+	// Only a genuine blob (sealed for exactly this version) raises the known
+	// relay version; an unreadable one with a huge number must not lock Set.
+	// A higher unreadable stored version still surfaces as a 409 on PUT.
+	if ok {
+		s.relayVer = max(s.relayVer, v)
+	}
 	if v < s.version || (v == s.version && !s.pending) {
 		return
 	}

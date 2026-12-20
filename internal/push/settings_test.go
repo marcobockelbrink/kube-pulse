@@ -268,3 +268,13 @@ func TestSettingsGetTimestampBounded(t *testing.T) {
 		t.Fatalf("relay saw %d requests, %d failed; want 61 and 39", n, fails)
 	}
 }
+
+// Verhalten: Eine Version über 2^53 vom Relay ist ein Fehler, keine Antwort.
+func TestSettingsGetRejectsVersionAboveLimit(t *testing.T) {
+	f := newFakeSettingsRelay(t, [32]byte{1})
+	c := testSettingsClient(t, f)
+	f.ver, f.blob = MaxSettingsVersion+1, "YWJj"
+	if v, _, err := c.Get(context.Background(), 0); err == nil {
+		t.Fatalf("Get accepted version %d above the limit", v)
+	}
+}
