@@ -10,7 +10,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
@@ -192,26 +191,7 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 		return nil, nil, err
 	}
 	cands := stuckDeployments(deps.Items)
-	// ReplicaSets only matter for the new pods of stuck Deployments: list
-	// them per Deployment, in its namespace and with its selector.
-	for i := range cands {
-		c := &cands[i]
-		depUID := c.owner
-		c.owner = ""
-		sel := labels.Everything()
-		if c.selector != nil {
-			if sel, err = metav1.LabelSelectorAsSelector(c.selector); err != nil {
-				// The API server rejects such a selector; without one the
-				// new pods stay unknown and the reason is the deadline.
-				continue
-			}
-		}
-		rss, err := apps.ReplicaSets(c.namespace).List(ctx, metav1.ListOptions{ResourceVersion: "0", LabelSelector: sel.String()})
-		if err != nil {
-			return nil, nil, err
-		}
-		c.owner = newestReplicaSets(rss.Items)[depUID]
-	}
+	resolveNewReplicaSets(ctx, cs, cands)
 
 	// Pods per controller UID.
 	byOwner := make(map[types.UID][]*corev1.Pod)
@@ -288,6 +268,59 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 		stuck = append(stuck, r)
 	}
 	return stuck, podRollout, nil
+}
+
+// resolveNewReplicaSets replaces the owner of each stuck Deployment (its
+// UID) with the UID of its newest ReplicaSet, or "" when that stays unknown;
+// the reason is then the deadline. ReplicaSets are listed once per namespace
+// with stuck Deployments, with the selector if the namespace has only one;
+// beyond MaxListed namespaces one cluster-wide list replaces them, so the
+// number of requests stays bounded. A failed list is no round error: only
+// the new pods of its Deployments stay unknown.
+func resolveNewReplicaSets(ctx context.Context, cs kubernetes.Interface, cands []candidate) {
+	byNS := make(map[string][]*candidate)
+	var order []string
+	for i := range cands {
+		c := &cands[i]
+		if _, ok := byNS[c.namespace]; !ok {
+			order = append(order, c.namespace)
+		}
+		byNS[c.namespace] = append(byNS[c.namespace], c)
+	}
+	resolve := func(ns, selector string, group []*candidate) {
+		// ResourceVersion "0" lets the API server answer from its watch cache.
+		rss, err := cs.AppsV1().ReplicaSets(ns).List(ctx, metav1.ListOptions{ResourceVersion: "0", LabelSelector: selector})
+		newRS := map[types.UID]types.UID{}
+		if err == nil {
+			newRS = newestReplicaSets(rss.Items)
+		}
+		for _, c := range group {
+			c.owner = newRS[c.owner]
+		}
+	}
+	if len(order) > MaxListed {
+		all := make([]*candidate, 0, len(cands))
+		for i := range cands {
+			all = append(all, &cands[i])
+		}
+		resolve(metav1.NamespaceAll, "", all)
+		return
+	}
+	for _, ns := range order {
+		group := byNS[ns]
+		selector := ""
+		if len(group) == 1 && group[0].selector != nil {
+			sel, err := metav1.LabelSelectorAsSelector(group[0].selector)
+			if err != nil {
+				// The API server rejects such a selector; without one the
+				// new pods stay unknown.
+				group[0].owner = ""
+				continue
+			}
+			selector = sel.String()
+		}
+		resolve(ns, selector, group)
+	}
 }
 
 // newestReplicaSets maps a Deployment UID to the UID of its ReplicaSet with

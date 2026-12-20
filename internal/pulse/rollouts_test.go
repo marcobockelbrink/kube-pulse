@@ -619,27 +619,14 @@ func TestDaemonSetOnReadyNodeStillStuck(t *testing.T) {
 	}
 }
 
-// Verhalten: ReplicaSets werden nur im Namespace des hängenden Deployments
-// und mit dessen Selektor gelesen, nicht im ganzen Cluster; ein ungültiger
-// Selektor führt ohne Absturz zum Grund „Frist“.
-func TestReplicaSetsListedPerDeploymentSelector(t *testing.T) {
-	web := deployment("web", i32(1), deadlineExceeded(15*time.Minute))
-	webRS := replicaSet(web, "web-new", "2")
-	api := deployment("api", i32(1), deadlineExceeded(15*time.Minute))
-	api.Namespace, api.UID = "other", "dep-api-other"
-	apiRS := replicaSet(api, "api-new", "1")
-	broken := deployment("broken", i32(1), deadlineExceeded(15*time.Minute))
-	broken.Spec.Selector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
-		{Key: "app", Operator: "Bogus", Values: []string{"x"}}}}
-	brokenRS := replicaSet(broken, "broken-new", "1")
-	brokenPod := crashLoop(rsPod("broken-a", brokenRS, false), 3)
-	apiPod := crashLoop(rsPod("api-a", apiRS, false), 2)
-	apiPod.Namespace = "other"
-	cs := rolloutCluster(web, webRS, api, apiRS, rsPod("web-a", webRS, false), apiPod,
-		broken, brokenRS, brokenPod)
+// inNS moves a test object into namespace ns.
+func inNS[T metav1.Object](obj T, ns string) T {
+	obj.SetNamespace(ns)
+	return obj
+}
 
-	p := roundAt(t, cs, NewRolloutClock(), 0)
-
+func rsLists(t *testing.T, cs *fake.Clientset) string {
+	t.Helper()
 	var lists []string
 	for _, a := range cs.Actions() {
 		l, ok := a.(k8stesting.ListActionImpl)
@@ -652,16 +639,94 @@ func TestReplicaSetsListedPerDeploymentSelector(t *testing.T) {
 		}
 	}
 	sort.Strings(lists)
-	if got := strings.Join(lists, " "); got != "ns?app=web other?app=api" {
-		t.Errorf("replicaset lists: %s", got)
-	}
+	return strings.Join(lists, " ")
+}
+
+func rolloutReasons(p Pulse) string {
 	reasons := map[string]string{}
 	for _, r := range p.StuckRollouts {
 		reasons[r.Namespace+"/"+r.Name] = r.Reason
 	}
-	want := map[string]string{"ns/web": RolloutNotReady, "other/api": RolloutCrashing, "ns/broken": RolloutDeadline}
-	if fmt.Sprint(reasons) != fmt.Sprint(want) {
-		t.Errorf("reasons %v, want %v", reasons, want)
+	return fmt.Sprint(reasons)
+}
+
+// Verhalten: ReplicaSets werden je Namespace mit hängenden Deployments
+// gelesen, mit Selektor, wenn dort nur eines hängt; ein ungültiger Selektor
+// führt ohne Absturz zum Grund „Frist“.
+func TestReplicaSetsListedPerDeploymentSelector(t *testing.T) {
+	web := deployment("web", i32(1), deadlineExceeded(15*time.Minute))
+	webRS := replicaSet(web, "web-new", "2")
+	api := inNS(deployment("api", i32(1), deadlineExceeded(15*time.Minute)), "other")
+	apiRS := replicaSet(api, "api-new", "1")
+	jobs := inNS(deployment("jobs", i32(1), deadlineExceeded(15*time.Minute)), "other")
+	jobsRS := replicaSet(jobs, "jobs-new", "1")
+	broken := inNS(deployment("broken", i32(1), deadlineExceeded(15*time.Minute)), "bad")
+	broken.Spec.Selector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
+		{Key: "app", Operator: "Bogus", Values: []string{"x"}}}}
+	brokenRS := replicaSet(broken, "broken-new", "1")
+	cs := rolloutCluster(web, webRS, rsPod("web-a", webRS, false),
+		api, apiRS, inNS(crashLoop(rsPod("api-a", apiRS, false), 2), "other"),
+		jobs, jobsRS, inNS(rsPod("jobs-a", jobsRS, false), "other"),
+		broken, brokenRS, inNS(crashLoop(rsPod("broken-a", brokenRS, false), 3), "bad"))
+
+	p := roundAt(t, cs, NewRolloutClock(), 0)
+
+	if got := rsLists(t, cs); got != "ns?app=web other?" {
+		t.Errorf("replicaset lists: %s", got)
+	}
+	want := map[string]string{"ns/web": RolloutNotReady, "other/api": RolloutCrashing,
+		"other/jobs": RolloutNotReady, "bad/broken": RolloutDeadline}
+	if got := rolloutReasons(p); got != fmt.Sprint(want) {
+		t.Errorf("reasons %s, want %v", got, want)
+	}
+}
+
+// Verhalten: Hängen Deployments in mehr als MaxListed Namespaces, liest der
+// Agent die ReplicaSets einmal clusterweit statt je Namespace.
+func TestReplicaSetsClusterWideBeyondMaxListed(t *testing.T) {
+	var objs []runtime.Object
+	for i := range 25 {
+		d := inNS(deployment("web", i32(1), deadlineExceeded(15*time.Minute)), fmt.Sprintf("ns%02d", i))
+		d.UID = types.UID(fmt.Sprintf("dep-%d", i))
+		rs := replicaSet(d, "web-new", "1")
+		rs.UID = types.UID(fmt.Sprintf("rs-%d", i))
+		objs = append(objs, d, rs, inNS(crashLoop(rsPod("web-a", rs, false), 1), d.Namespace))
+	}
+	cs := rolloutCluster(objs...)
+	p := roundAt(t, cs, NewRolloutClock(), 0)
+	if got := rsLists(t, cs); got != "?" {
+		t.Errorf("replicaset lists: %s, want one cluster-wide list", got)
+	}
+	if p.RolloutsStuck != 25 {
+		t.Fatalf("stuck %d", p.RolloutsStuck)
+	}
+	for _, r := range p.StuckRollouts {
+		if r.Reason != RolloutCrashing {
+			t.Errorf("%s/%s: reason %s", r.Namespace, r.Name, r.Reason)
+		}
+	}
+}
+
+// Verhalten: Scheitert das Lesen der ReplicaSets, hängen die Deployments mit
+// Grund „Frist“; StatefulSets zählen weiter, die Runde gilt nicht als
+// Fehler.
+func TestReplicaSetListErrorKeepsRound(t *testing.T) {
+	d := deployment("web", i32(1), deadlineExceeded(15*time.Minute))
+	rs := replicaSet(d, "web-new", "1")
+	sts := statefulSet("db", 1, "db-1", "db-2", 0, 0)
+	cs := rolloutCluster(d, rs, crashLoop(rsPod("web-a", rs, false), 2), sts)
+	cs.PrependReactor("list", "replicasets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("etcd timeout")
+	})
+	clock := NewRolloutClock()
+	roundAt(t, cs, clock, 0)
+	p := roundAt(t, cs, clock, 10*time.Minute)
+	if p.RolloutError != nil {
+		t.Errorf("rollout error %v", p.RolloutError)
+	}
+	want := map[string]string{"ns/web": RolloutDeadline, "ns/db": RolloutDeadline}
+	if got := rolloutReasons(p); got != fmt.Sprint(want) {
+		t.Errorf("reasons %s, want %v", got, want)
 	}
 }
 
