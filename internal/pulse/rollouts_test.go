@@ -753,3 +753,58 @@ func TestRolloutFallbackKeepsPodMark(t *testing.T) {
 		}
 	}
 }
+
+// Verhalten: Ein ReplicaSet in einem fremden Namespace, das die UID eines
+// Deployments als Besitzer einträgt, wird diesem nicht zugeordnet – auch
+// nicht bei der clusterweiten Abfrage. (Besitzerverweise gelten nur im
+// eigenen Namespace.)
+func TestForeignNamespaceReplicaSetIgnored(t *testing.T) {
+	var objs []runtime.Object
+	for i := range 25 {
+		d := inNS(deployment("web", i32(1), deadlineExceeded(15*time.Minute)), fmt.Sprintf("ns%02d", i))
+		d.UID = types.UID(fmt.Sprintf("dep-%d", i))
+		rs := replicaSet(d, "web-new", "1")
+		rs.UID = types.UID(fmt.Sprintf("rs-%d", i))
+		objs = append(objs, d, rs, inNS(rsPod("web-a", rs, false), d.Namespace))
+	}
+	// In "evil": ein ReplicaSet mit höherer Revision, das dep-0 (ns00)
+	// beansprucht, und ein crashender Pod daran.
+	victim := inNS(deployment("web", i32(1)), "ns00")
+	victim.UID = "dep-0"
+	fake := replicaSet(victim, "fake", "99")
+	fake.Namespace, fake.UID = "evil", "rs-fake"
+	objs = append(objs, fake, inNS(crashLoop(rsPod("fake-a", fake, false), 7), "evil"))
+	cs := rolloutCluster(objs...)
+
+	p := roundAt(t, cs, NewRolloutClock(), 0)
+	for _, r := range p.StuckRollouts {
+		if r.Namespace == "ns00" && (r.Reason != RolloutNotReady || r.Restarts != 0) {
+			t.Errorf("ns00/web: %+v, want not_ready without the foreign crash", r)
+		}
+	}
+	for _, c := range p.CrashingPods {
+		if c.Rollout != "" {
+			t.Errorf("foreign pod %s/%s marked as part of rollout %q", c.Namespace, c.Name, c.Rollout)
+		}
+	}
+}
+
+// Verhalten: Ein Pod in einem fremden Namespace, der die UID eines
+// DaemonSets als Besitzer einträgt, zählt nicht zu dessen Pods.
+func TestForeignNamespacePodIgnoredForDaemonSet(t *testing.T) {
+	ds := daemonSet("agent", 2, 2, 1, 1, 1)
+	foreign := inNS(crashLoop(dsPod("agent-x", ds, 2, false), 4), "evil")
+	cs := rolloutCluster(ds, foreign)
+	clock := NewRolloutClock()
+	roundAt(t, cs, clock, 0)
+	p := roundAt(t, cs, clock, 11*time.Minute)
+	if len(p.StuckRollouts) != 1 {
+		t.Fatalf("stuck %+v", p.StuckRollouts)
+	}
+	if r := p.StuckRollouts[0]; r.Reason == RolloutCrashing || r.Restarts != 0 || r.Updated != 0 {
+		t.Errorf("foreign pod counted: %+v", r)
+	}
+	if p.CrashingPods[0].Rollout != "" {
+		t.Errorf("foreign pod marked: %q", p.CrashingPods[0].Rollout)
+	}
+}

@@ -155,12 +155,20 @@ func nonNegative(v int) int {
 	return v
 }
 
+// ownerKey names a controller by namespace and UID: owner references only
+// count within their own namespace (Kubernetes ignores others), so an object
+// in another namespace cannot attach itself to a rollout by naming its UID.
+type ownerKey struct {
+	namespace string
+	uid       types.UID
+}
+
 // candidate is a rollout that counts as stuck before its new pods are read.
 type candidate struct {
 	r StuckRollout
 	// newPod reports whether a pod controlled by the rollout's controller
 	// UID (the new ReplicaSet for a Deployment) is one of the new pods.
-	owner  types.UID
+	owner  ownerKey
 	newPod func(*corev1.Pod) bool
 	// namespace and selector of a stuck Deployment (untruncated), to list
 	// only its ReplicaSets.
@@ -194,14 +202,15 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 	resolveNewReplicaSets(ctx, cs, cands)
 
 	// Pods per controller UID.
-	byOwner := make(map[types.UID][]*corev1.Pod)
+	byOwner := make(map[ownerKey][]*corev1.Pod)
 	for i := range pods {
 		// A pod being deleted is no longer part of the rollout.
 		if pods[i].DeletionTimestamp != nil {
 			continue
 		}
 		if uid := controllerUID(&pods[i].ObjectMeta); uid != "" {
-			byOwner[uid] = append(byOwner[uid], &pods[i])
+			k := ownerKey{pods[i].Namespace, uid}
+			byOwner[k] = append(byOwner[k], &pods[i])
 		}
 	}
 
@@ -215,7 +224,7 @@ func collectRollouts(ctx context.Context, cs kubernetes.Interface, pods []corev1
 	}
 	for i := range dss.Items {
 		ds := &dss.Items[i]
-		if c, w, ok := waitingDaemonSet(ds, byOwner[ds.UID], notReadyNodes); ok {
+		if c, w, ok := waitingDaemonSet(ds, byOwner[ownerKey{ds.Namespace, ds.UID}], notReadyNodes); ok {
 			waiting = append(waiting, w)
 			timed = append(timed, c)
 		}
@@ -290,12 +299,12 @@ func resolveNewReplicaSets(ctx context.Context, cs kubernetes.Interface, cands [
 	resolve := func(ns, selector string, group []*candidate) {
 		// ResourceVersion "0" lets the API server answer from its watch cache.
 		rss, err := cs.AppsV1().ReplicaSets(ns).List(ctx, metav1.ListOptions{ResourceVersion: "0", LabelSelector: selector})
-		newRS := map[types.UID]types.UID{}
+		newRS := map[ownerKey]types.UID{}
 		if err == nil {
 			newRS = newestReplicaSets(rss.Items)
 		}
 		for _, c := range group {
-			c.owner = newRS[c.owner]
+			c.owner = ownerKey{c.namespace, newRS[c.owner]}
 		}
 	}
 	if len(order) > MaxListed {
@@ -314,7 +323,7 @@ func resolveNewReplicaSets(ctx context.Context, cs kubernetes.Interface, cands [
 			if err != nil {
 				// The API server rejects such a selector; without one the
 				// new pods stay unknown.
-				group[0].owner = ""
+				group[0].owner = ownerKey{}
 				continue
 			}
 			selector = sel.String()
@@ -323,29 +332,30 @@ func resolveNewReplicaSets(ctx context.Context, cs kubernetes.Interface, cands [
 	}
 }
 
-// newestReplicaSets maps a Deployment UID to the UID of its ReplicaSet with
+// newestReplicaSets maps a Deployment (namespace + UID) to the UID of its ReplicaSet with
 // the highest revision.
-func newestReplicaSets(rss []appsv1.ReplicaSet) map[types.UID]types.UID {
+func newestReplicaSets(rss []appsv1.ReplicaSet) map[ownerKey]types.UID {
 	type newest struct {
 		uid      types.UID
 		revision int64
 	}
-	newRS := make(map[types.UID]newest)
+	newRS := make(map[ownerKey]newest)
 	for i := range rss {
 		rs := &rss[i]
-		owner := controllerUID(&rs.ObjectMeta)
-		if owner == "" {
+		uid := controllerUID(&rs.ObjectMeta)
+		if uid == "" {
 			continue
 		}
 		rev, err := strconv.ParseInt(rs.Annotations[revisionAnnotation], 10, 64)
 		if err != nil {
 			continue
 		}
+		owner := ownerKey{rs.Namespace, uid}
 		if cur, ok := newRS[owner]; !ok || rev > cur.revision {
 			newRS[owner] = newest{uid: rs.UID, revision: rev}
 		}
 	}
-	out := make(map[types.UID]types.UID, len(newRS))
+	out := make(map[ownerKey]types.UID, len(newRS))
 	for dep, rs := range newRS {
 		out[dep] = rs.uid
 	}
@@ -381,7 +391,7 @@ func stuckDeployments(deps []appsv1.Deployment) []candidate {
 		out = append(out, candidate{
 			r: StuckRollout{Namespace: truncate(d.Namespace, maxNameLen), Name: truncate(d.Name, maxNameLen),
 				Kind: KindDeployment, Desired: desired, Since: since},
-			owner:     d.UID,
+			owner:     ownerKey{d.Namespace, d.UID},
 			namespace: d.Namespace,
 			selector:  d.Spec.Selector,
 		})
@@ -420,7 +430,7 @@ func waitingStatefulSet(s *appsv1.StatefulSet) (candidate, waitingObject, bool) 
 	c := candidate{
 		r: StuckRollout{Namespace: truncate(s.Namespace, maxNameLen), Name: truncate(s.Name, maxNameLen),
 			Kind: KindStatefulSet, Desired: nonNegative(int(replicas))},
-		owner:  s.UID,
+		owner:  ownerKey{s.Namespace, s.UID},
 		newPod: func(p *corev1.Pod) bool { return revision != "" && p.Labels[revisionHashLabel] == revision },
 	}
 	return c, waitingObject{key: KindStatefulSet + "/" + s.Namespace + "/" + s.Name, revision: revision,
@@ -450,7 +460,7 @@ func waitingDaemonSet(d *appsv1.DaemonSet, pods []*corev1.Pod, notReadyNodes map
 	c := candidate{
 		r: StuckRollout{Namespace: truncate(d.Namespace, maxNameLen), Name: truncate(d.Name, maxNameLen),
 			Kind: KindDaemonSet, Desired: nonNegative(int(st.DesiredNumberScheduled))},
-		owner:  d.UID,
+		owner:  ownerKey{d.Namespace, d.UID},
 		newPod: func(p *corev1.Pod) bool { return p.Labels[templateGenerationKey] == generation },
 	}
 	return c, waitingObject{key: KindDaemonSet + "/" + d.Namespace + "/" + d.Name, revision: generation,
