@@ -71,21 +71,31 @@ Hinweis-Weg (`2026-12-18-notices-design.md`), Art `cert`.
   Adressen schon (`apiServerCIDRs`). Name je Eintrag: die Adresse. *(mein Vorschlag nach
   Builder-Prüfung)*
 
-### Fund verschwindet: erneuert, entfernt oder nur nicht erreichbar *(mein Vorschlag nach Builder-Prüfung)*
+### Fund verschwindet: nur „erneuert“ ist ausdrücklich *(geändert 20.12.2026, Marco: Variante 1)*
 
 Der Agent merkt sich je **Fundort** (Art + Name, z. B. `kubelet/node-3`) das zuletzt gelesene
-Zertifikat.
+Zertifikat. „Erneuert“ wird **nicht** mehr aus dem Fehlen eines Tags geschlossen, denn Tags
+fehlen auch bei Kappung, Neustart, Wechsel des Kubelet-Modus, Unerreichbarkeit über 24 Stunden
+oder nicht lesbaren Bündeln. Stattdessen meldet der Agent Erneuerungen ausdrücklich.
 
-- **Gleicher Fundort, anderer Fingerabdruck** → erneuert: alter Tag fällt weg →
-  `notice_resolved` („erneuert“).
-- **Fundort nicht erreichbar** (Timeout, 403, Fehler): Der letzte bekannte Stand bleibt
-  bis zu 24 Stunden gültig und wird weiter gemeldet; die App zeigt beim Eintrag „zuletzt gelesen
-  vor …“. Danach fällt er weg wie „entfernt“.
-- **Fundort entfernt** (Node gelöscht, Webhook/APIService gelöscht): Der Tag wird einmal mit
-  `withdrawn` gemeldet → still entfernt, kein „erneuert“.
+- **Gleicher Fundort, anderer Fingerabdruck, alter Fingerabdruck sonst nirgends mehr**
+  (erfolgreiche Lesung) → `renewed`: Der Agent meldet den alten Tag 24 Stunden lang als
+  `renewed` (nur Tag). Nur das löst für benachrichtigte Geräte einmal `notice_resolved`
+  („erneuert“) aus.
+- **Alles andere ist still:** Ein Tag, der ohne `renewed` fehlt, löst keine Nachricht aus; der
+  Vermerk beim Gerät bleibt unverändert, kehrt der Tag auf derselben Stufe zurück, gibt es keine
+  neue Nachricht.
+- **Fundort nicht erreichbar** (Timeout, 403, Fehler, nicht lesbar, leere Lesung): Der letzte
+  bekannte Stand bleibt bis zu 24 Stunden gültig und wird weiter gemeldet; die App zeigt beim
+  Eintrag „zuletzt gelesen vor …“. Danach fällt er weg wie „entfernt“: `withdrawn`, still.
+- **Fundort entfernt** (Node gelöscht, Webhook/APIService gelöscht): Der Tag wird 24 Stunden lang
+  mit `withdrawn` gemeldet → still entfernt, kein „erneuert“. Nie beides für einen
+  Fingerabdruck; kommt er aus einer Lesung, gilt `renewed`.
+- Die Hinweisliste des Berichts wird bei 64 glatt gekürzt (offene zuerst, dann `renewed`, dann
+  `withdrawn`); ein abgeschnittener Eintrag ist harmlos, weil das bloße Fehlen still bleibt.
 - Der Speicher ist im Agenten-Prozess; nach einem Neustart gilt bis zur ersten vollständigen
   Prüfung die Regel „keine Aussage“: `notices.cert` fehlt im Bericht, der Relay behält seinen
-  Stand.
+  Stand. Eine Erneuerung vor einem Neustart geht dabei verloren; das ist still, nie falsch.
 
 ### Kubelet-Prüfung
 

@@ -172,7 +172,7 @@ message CertSource {
   // "cluster-ca", "apiserver", "client-ca", "front-proxy-ca", "webhook-ca",
   // "apiservice-ca" or "kubelet"; show unknown values as they are.
   string kind = 1;
-  // Name of the object (Secret, ConfigMap, webhook, node).
+  // Name of the object (ConfigMap, webhook, node, API server address).
   string name = 2;
 }
 

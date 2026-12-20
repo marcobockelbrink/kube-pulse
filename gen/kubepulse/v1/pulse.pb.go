@@ -930,7 +930,7 @@ type CertSource struct {
 	// "cluster-ca", "apiserver", "client-ca", "front-proxy-ca", "webhook-ca",
 	// "apiservice-ca" or "kubelet"; show unknown values as they are.
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Name of the object (Secret, ConfigMap, webhook, node).
+	// Name of the object (ConfigMap, webhook, node, API server address).
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -127,7 +127,7 @@ Clusternamen und kann die Details nicht lesen.
   ein still vermerkter Stand (Schalter aus) zählt nicht.
 - **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
   `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve` oder `cert` eine Liste
-  mit `tag` (32 Hex), `level`, `d` (Base64, ≤ 256 Zeichen), `withdrawn`; höchstens 64 je Art,
+  mit `tag` (32 Hex), `level`, `d` (Base64, ≤ 256 Zeichen), `withdrawn`, `renewed` (nur Tag, Stufe und `d` leer; nicht zugleich mit `withdrawn`); höchstens 64 je Art,
   Tags je Art eindeutig, bei `bye` nicht erlaubt; fehlt eine Art, bleibt sie unverändert, eine
   leere Liste heißt „keine offen“). Arten, die der Relay nicht kennt (neuerer Agent), werden
   ungeprüft verworfen, der Bericht gilt trotzdem; bekannte Arten werden streng geprüft. Größe des
@@ -165,8 +165,12 @@ Clusternamen und kann die Details nicht lesen.
   Aufstieg oberhalb der Geräteschwelle still vermerkt, bei `cert` meldet **jeder** Aufstieg
   (`d30` → `d7` → `d1` → `expired`) neu, solange er die Schwelle des Geräts erreicht oder
   übersteigt; so kommt jede Stufe einmal. Ein Gerät mit `notice_min` `{"cert":"d7"}` bekommt
-  `d30` nicht, aber `d7`, `d1` und `expired`. Wird ein Zertifikat erneuert, verschwindet sein Tag
-  und es kommt `notice_resolved` („erneuert“); ein entfernter Fundort (`withdrawn`, z. B. Node
+  `d30` nicht, aber `d7`, `d1` und `expired`. „Erneuert“ ist ausdrücklich (`explicitResolve`):
+  Nur ein Eintrag mit `renewed: true` (Tag, sonst leer) löst für Geräte, denen der Hinweis gemeldet
+  wurde, einmal `notice_resolved` („erneuert“) aus; der Agent meldet ihn 24 h lang. Ein Tag, der aus
+  anderem Grund fehlt (Kappung, Neustart des Agents, Moduswechsel Kubelet, unerreichbar, nicht lesbar),
+  bleibt still, und der Vermerk beim Gerät bleibt; kehrt er auf derselben Stufe zurück, kommt keine neue
+  Nachricht. Ein `renewed` bei `cve` wird ignoriert. Ein entfernter Fundort (`withdrawn`, z. B. Node
   gelöscht) wird still entfernt. Die Ampel bleibt unberührt. Bis zu 3 neue Funde gehen einzeln
   raus, mehr als Sammelmitteilung; Sperre und Startfenster wie bei `cve`.
 - **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
@@ -540,7 +544,7 @@ cannot read the details.
   silently recorded state (switch off) does not count.
 - **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
   `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve` or `cert` a list
-  of `tag` (32 hex), `level`, `d` (base64, ≤ 256 characters), `withdrawn`; at most 64 per kind,
+  of `tag` (32 hex), `level`, `d` (base64, ≤ 256 characters), `withdrawn`, `renewed` (tag only, level and `d` empty; not together with `withdrawn`); at most 64 per kind,
   tags unique per kind, not allowed with `bye`; an absent kind stays unchanged, an empty list
   means none open). Kinds the relay does not know (newer agent) are dropped unchecked and the
   report still counts; known kinds are validated strictly. Body size: 4 KiB base budget plus,
@@ -576,8 +580,12 @@ cannot read the details.
   The difference is `pushEveryRise`: for `cve` a rise above a device's threshold is recorded
   silently, for `cert` **every** rise (`d30` → `d7` → `d1` → `expired`) is notified again as long
   as it reaches or exceeds the device's threshold, so every level arrives once. A device with
-  `notice_min` `{"cert":"d7"}` does not get `d30` but gets `d7`, `d1` and `expired`. When a
-  certificate is renewed its tag disappears and `notice_resolved` follows ("renewed"); a removed
+  `notice_min` `{"cert":"d7"}` does not get `d30` but gets `d7`, `d1` and `expired`. "Renewed" is
+  explicit (`explicitResolve`): only an entry with `renewed: true` (tag, everything else empty)
+  triggers one `notice_resolved` ("renewed") for devices that were notified; the agent reports it
+  for 24 h. A tag that is missing for any other reason (cap, agent restart, kubelet mode switch,
+  unreachable, unreadable) stays silent and the device's record is kept; if it returns at the same
+  level there is no new message. A `renewed` entry of kind `cve` is ignored. A removed
   location (`withdrawn`, e.g. node deleted) is dropped silently. The light is untouched. Up to 3
   new findings are sent one by one, more as one summary; throttling and start window as for
   `cve`.

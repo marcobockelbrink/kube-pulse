@@ -558,7 +558,7 @@ public nonisolated struct Kubepulse_V1_CertSource: Sendable {
   /// "apiservice-ca" or "kubelet"; show unknown values as they are.
   public var kind: String = String()
 
-  /// Name of the object (Secret, ConfigMap, webhook, node).
+  /// Name of the object (ConfigMap, webhook, node, API server address).
   public var name: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()

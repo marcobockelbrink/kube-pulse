@@ -558,15 +558,23 @@ components:
                   level:
                     type: string
                     enum: [d30, d7, d1, expired]
-                    description: Required unless `withdrawn` is true.
+                    description: Required unless `withdrawn` or `renewed` is true; must be empty if `renewed`.
                   d:
                     type: string
                     contentEncoding: base64
                     maxLength: 256
-                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn` or `renewed`, and must be empty if `renewed`.
                   withdrawn:
                     type: boolean
                     default: false
+                  renewed:
+                    type: boolean
+                    default: false
+                    description: >-
+                      The certificate was replaced by a new one. Carries only the tag
+                      (level and `d` empty); invalid together with `withdrawn`. This is the
+                      only way a `cert` notice is reported as resolved ("renewed"): a tag
+                      that merely disappears from the list stays silent.
           additionalProperties:
             description: Unknown kind (newer agent), ignored by this relay.
         keys:
