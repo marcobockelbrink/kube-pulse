@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
+	"github.com/kubemobadmin/kube-pulse/internal/certs"
 )
 
 // FormatPulse renders a pulse as one summary line (with the traffic light)
@@ -81,7 +82,59 @@ func FormatPulse(p *kubepulsev1.Pulse) string {
 	if more := int(p.GetNodesNoticed()) - len(p.GetNodeNotices()); more > 0 {
 		fmt.Fprintf(&b, "\n  … and %d more nodes with notices", more)
 	}
+	formatCerts(&b, p.GetCerts(), time.Now())
 	return b.String()
+}
+
+// formatCerts lists the certificates at level d30 or worse, one line each,
+// and the kubelet state when it is not OK. Nothing before the first check.
+func formatCerts(b *strings.Builder, c *kubepulsev1.CertCheck, now time.Time) {
+	if c == nil || c.GetCheckedTime() == nil {
+		return
+	}
+	for _, ce := range c.GetCertificates() {
+		if ce.GetNotAfter() == nil {
+			continue
+		}
+		notAfter := ce.GetNotAfter().AsTime()
+		if certs.LevelAt(notAfter, now) == certs.LevelOK {
+			continue
+		}
+		where := "unknown"
+		if s := ce.GetSources(); len(s) > 0 {
+			where = clean(s[0].GetKind()) + " " + clean(s[0].GetName())
+		}
+		if left := notAfter.Sub(now); left <= 0 {
+			fmt.Fprintf(b, "\n  certificate %s expired %s ago", where, humanSpan(-left))
+		} else {
+			fmt.Fprintf(b, "\n  certificate %s expires in %s", where, humanSpan(left))
+		}
+	}
+	switch c.GetKubeletState() {
+	case kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OFF:
+		b.WriteString("\n  kubelet certificates: not checked (switched off)")
+	case kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_NO_ACCESS:
+		b.WriteString("\n  kubelet certificates: no access (network policy)")
+	case kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_PARTIAL:
+		fmt.Fprintf(b, "\n  kubelet certificates: %d kubelets unreachable", c.GetKubeletsUnreachable())
+	}
+}
+
+// humanSpan renders a duration as whole days, else hours, else minutes.
+func humanSpan(d time.Duration) string {
+	unit := func(n int, name string) string {
+		if n == 1 {
+			return fmt.Sprintf("1 %s", name)
+		}
+		return fmt.Sprintf("%d %ss", n, name)
+	}
+	switch {
+	case d >= 24*time.Hour:
+		return unit(int(d/(24*time.Hour)), "day")
+	case d >= time.Hour:
+		return unit(int(d/time.Hour), "hour")
+	}
+	return unit(int(d/time.Minute), "minute")
 }
 
 // formatResources renders CPU, memory and pod slots as shares of the capacity.

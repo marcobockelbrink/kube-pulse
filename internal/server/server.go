@@ -265,6 +265,7 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 	out.NotReadyNodes = notReadyNodesToProto(p.NotReadyNodes)
 	out.CrashingPods = crashingPodsToProto(p.CrashingPods, true)
 	out.Cve = cveToProto(p.CVE)
+	out.Certs = certsToProto(p.Certs)
 	return out
 }
 
@@ -400,6 +401,77 @@ func rolloutsToProto(rs []pulse.StuckRollout, total int) ([]*kubepulsev1.StuckRo
 		})
 	}
 	return out, count
+}
+
+// Limits for the certificate texts sent to the app.
+const (
+	certNameLen        = 253
+	certTextLen        = 64
+	certMaxSources     = 10
+	certFingerprintLen = 64
+)
+
+// certsToProto maps the core certificates. The agent keeps node names,
+// withdrawn fingerprints and its completeness flag to itself. Unset until a
+// check has run. Texts are sanitised again, sources and list capped, counters
+// clamped, and a fingerprint that is not 64 hex characters is dropped.
+func certsToProto(c pulse.CertCheck) *kubepulsev1.CertCheck {
+	if c.CheckedTime.IsZero() {
+		return nil
+	}
+	list := c.Certs
+	if len(list) > pulse.MaxCerts {
+		list = list[:pulse.MaxCerts]
+	}
+	out := &kubepulsev1.CertCheck{
+		CheckedTime:         timestamppb.New(c.CheckedTime),
+		KubeletState:        kubeletStateToProto(c.KubeletState),
+		KubeletsUnreachable: clampInt32(c.KubeletsUnreachable),
+		CertificatesTotal:   clampInt32(max(c.Total, len(list))),
+	}
+	for _, ce := range list {
+		srcs := ce.Sources
+		if len(srcs) > certMaxSources {
+			srcs = srcs[:certMaxSources]
+		}
+		pc := &kubepulsev1.Certificate{
+			Subject:     pulse.Truncate(ce.Subject, certTextLen),
+			NotAfter:    optTime(ce.NotAfter),
+			Fingerprint: hexFingerprint(ce.Fingerprint),
+			LastRead:    optTime(ce.LastRead),
+		}
+		for _, s := range srcs {
+			pc.Sources = append(pc.Sources, &kubepulsev1.CertSource{
+				Kind: pulse.Truncate(s.Kind, certTextLen),
+				Name: pulse.Truncate(s.Name, certNameLen),
+			})
+		}
+		out.Certificates = append(out.Certificates, pc)
+	}
+	return out
+}
+
+// hexFingerprint returns fp when it is a SHA-256 in lower-case hex, else "".
+func hexFingerprint(fp string) string {
+	if len(fp) != certFingerprintLen {
+		return ""
+	}
+	for _, r := range fp {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return ""
+		}
+	}
+	return fp
+}
+
+// kubeletStateToProto maps the agent's state; unknown values become
+// unspecified.
+func kubeletStateToProto(s pulse.KubeletState) kubepulsev1.KubeletCertState {
+	switch s {
+	case pulse.KubeletStateOff, pulse.KubeletStateNoAccess, pulse.KubeletStatePartial, pulse.KubeletStateOK:
+		return kubepulsev1.KubeletCertState(s)
+	}
+	return kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_UNSPECIFIED
 }
 
 // clampInt32 keeps n within 0..MaxInt32.

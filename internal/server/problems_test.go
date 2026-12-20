@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
+	"github.com/kubemobadmin/kube-pulse/internal/certs"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 )
 
@@ -199,5 +201,100 @@ func TestToProtoCarriesStuckRollouts(t *testing.T) {
 	g := toProto(many, time.Second)
 	if len(g.GetStuckRollouts()) != pulse.MaxListed || g.GetRolloutsStuck() != int32(pulse.MaxListed+5) {
 		t.Errorf("cap: %d entries, count %d", len(g.GetStuckRollouts()), g.GetRolloutsStuck())
+	}
+}
+
+// Verhalten: Ohne Prüfung (CheckedTime null) bleibt `certs` ungesetzt, der
+// Agent-interne Zustand (Namen, Zurückgezogenes, Complete) geht nie hinaus.
+func TestToProtoCertsUnsetWhenNeverChecked(t *testing.T) {
+	got := toProto(pulse.Pulse{Certs: pulse.CertCheck{KubeletState: pulse.KubeletStateOK, Total: 3}, NodeNames: []string{"secret-node"}}, time.Second)
+	if got.GetCerts() != nil {
+		t.Fatalf("certs must be unset when never checked: %v", got.GetCerts())
+	}
+	// Agent-interne Felder haben kein Gegenstück im Proto.
+	for _, n := range []string{"node_names", "withdrawn", "complete"} {
+		if (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields().ByName(protoreflect.Name(n)) != nil {
+			t.Errorf("proto Pulse must not carry %s", n)
+		}
+	}
+}
+
+// Verhalten: Zertifikate kommen mit allen Feldern an; Texte gesäubert und
+// gekürzt, Fingerabdruck nur als 64 Hex-Zeichen, höchstens 10 Fundorte, Zähler
+// geklemmt, Kubelet-Zustand als Enum.
+func TestToProtoCarriesCerts(t *testing.T) {
+	checked := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	notAfter := checked.Add(5 * 24 * time.Hour)
+	fp := strings.Repeat("ab", 32)
+	var many []certs.Source
+	for i := range 15 {
+		many = append(many, certs.Source{Kind: "kubelet", Name: strings.Repeat("n", 10) + string(rune('a'+i))})
+	}
+	p := pulse.Pulse{Certs: pulse.CertCheck{
+		CheckedTime: checked,
+		Certs: []certs.Cert{
+			{Sources: []certs.Source{{Kind: certs.KindKubelet, Name: "node-3"}}, Subject: "CN=node-3", NotAfter: notAfter, Fingerprint: fp, LastRead: checked},
+			{Sources: many, Subject: "CN=\x1b[31m" + strings.Repeat("s", 100), Fingerprint: fp + "zz\n"},
+			{Sources: []certs.Source{{Kind: "k\x07ind" + strings.Repeat("k", 100), Name: "na\nme" + strings.Repeat("x", 300)}}, Fingerprint: "not-hex"},
+		},
+		Total: -5, KubeletState: pulse.KubeletStatePartial, KubeletsUnreachable: -2,
+	}}
+	got := toProto(p, time.Second).GetCerts()
+	if got == nil || !got.GetCheckedTime().AsTime().Equal(checked) {
+		t.Fatalf("certs: %v", got)
+	}
+	if got.GetKubeletState() != kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_PARTIAL || got.GetKubeletsUnreachable() != 0 {
+		t.Errorf("state/unreachable: %v %d", got.GetKubeletState(), got.GetKubeletsUnreachable())
+	}
+	c := got.GetCertificates()
+	if len(c) != 3 || got.GetCertificatesTotal() != 3 {
+		t.Fatalf("certificates %d, total %d", len(c), got.GetCertificatesTotal())
+	}
+	if s := c[0].GetSources(); len(s) != 1 || s[0].GetKind() != "kubelet" || s[0].GetName() != "node-3" ||
+		c[0].GetSubject() != "CN=node-3" || !c[0].GetNotAfter().AsTime().Equal(notAfter) ||
+		c[0].GetFingerprint() != fp || !c[0].GetLastRead().AsTime().Equal(checked) {
+		t.Errorf("cert[0]: %v", c[0])
+	}
+	if len(c[1].GetSources()) != 10 {
+		t.Errorf("sources not capped: %d", len(c[1].GetSources()))
+	}
+	if len(c[1].GetSubject()) != 64 || strings.Contains(c[1].GetSubject(), "\x1b") || c[1].GetNotAfter() != nil || c[1].GetLastRead() != nil {
+		t.Errorf("cert[1] subject/times: %q %v", c[1].GetSubject(), c[1])
+	}
+	if c[1].GetFingerprint() != "" || c[2].GetFingerprint() != "" {
+		t.Errorf("invalid fingerprints must be dropped: %q %q", c[1].GetFingerprint(), c[2].GetFingerprint())
+	}
+	src := c[2].GetSources()[0]
+	if len(src.GetKind()) != 64 || len(src.GetName()) != 253 || strings.ContainsAny(src.GetKind()+src.GetName(), "\x07\n") {
+		t.Errorf("source texts: %q %q", src.GetKind(), src.GetName())
+	}
+
+	// Liste bei 50 gedeckelt, Gesamtzahl nie unter der Länge
+	var big pulse.Pulse
+	big.Certs.CheckedTime, big.Certs.Total = checked, 60
+	for range 60 {
+		big.Certs.Certs = append(big.Certs.Certs, certs.Cert{Sources: []certs.Source{{Kind: "kubelet", Name: "n"}}})
+	}
+	g := toProto(big, time.Second).GetCerts()
+	if len(g.GetCertificates()) != 50 || g.GetCertificatesTotal() != 60 {
+		t.Errorf("cap: %d / %d", len(g.GetCertificates()), g.GetCertificatesTotal())
+	}
+}
+
+// Verhalten: Die Kubelet-Zustände des Agenten entsprechen den Enum-Werten.
+func TestToProtoKubeletStates(t *testing.T) {
+	want := map[pulse.KubeletState]kubepulsev1.KubeletCertState{
+		pulse.KubeletStateOff:      kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OFF,
+		pulse.KubeletStateNoAccess: kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_NO_ACCESS,
+		pulse.KubeletStatePartial:  kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_PARTIAL,
+		pulse.KubeletStateOK:       kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OK,
+		0:                          kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_UNSPECIFIED,
+		99:                         kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_UNSPECIFIED,
+	}
+	for in, w := range want {
+		got := toProto(pulse.Pulse{Certs: pulse.CertCheck{CheckedTime: time.Now(), KubeletState: in}}, time.Second).GetCerts()
+		if got.GetKubeletState() != w {
+			t.Errorf("state %d: got %v want %v", in, got.GetKubeletState(), w)
+		}
 	}
 }
