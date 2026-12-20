@@ -570,6 +570,51 @@ func TestReporterDropsNoticesAfterRejection(t *testing.T) {
 	}
 }
 
+// Verhalten: Ein älteres Relay, das nur die Art „node“ nicht kennt (400), nimmt
+// den Bericht ohne diese Art an; cve und cert kommen an. Die angenommene Menge
+// gilt eine Stunde, ohne dass jeder Bericht neu abgelehnt wird.
+func TestReporterDropsOnlyNewestKindsOnRejection(t *testing.T) {
+	var rejected atomic.Int32
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if _, ok := g.report.Notices["node"]; ok {
+			rejected.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	fixed := func(kind string) NoticeSource {
+		return NoticeSource{Kind: kind,
+			Build: func(pulse.Pulse, pushproto.Keys, string) ([]pushproto.Notice, bool, error) {
+				return []pushproto.Notice{{Tag: kind, Level: "x", D: "d"}}, true, nil
+			},
+			Fingerprint: func(pulse.Pulse, pushproto.Keys) (string, bool) { return kind, true }}
+	}
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.Notices = []NoticeSource{fixed("cve"), fixed("cert"), fixed("node")}
+		c.Heartbeat = 50 * time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	first, second := r.next(t), r.next(t)
+	if _, ok := first.report.Notices["node"]; !ok {
+		t.Fatalf("first report should carry node: %s", first.body)
+	}
+	if _, ok := second.report.Notices["node"]; ok || len(second.report.Notices["cve"]) != 1 ||
+		len(second.report.Notices["cert"]) != 1 || second.report.Time != first.report.Time {
+		t.Fatalf("re-send must keep cve and cert, drop node: %s", second.body)
+	}
+	// Folgeberichte: weiter ohne node, kein neuer Fehlversuch.
+	for i := 0; i < 2; i++ {
+		g := r.next(t)
+		if _, ok := g.report.Notices["node"]; ok || len(g.report.Notices["cve"]) != 1 {
+			t.Fatalf("later report: %s", g.body)
+		}
+	}
+	if rejected.Load() != 1 {
+		t.Fatalf("relay rejected %d times, want 1", rejected.Load())
+	}
+}
+
 // Verhalten: Andere Fehler (etwa 503) lassen die Hinweise im Bericht; es
 // gilt der übliche Wiederholversuch.
 func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
