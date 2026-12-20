@@ -64,7 +64,9 @@ networkPolicy: {apiServerCIDRs: ["10.0.0.1/32"]}
 	if err := os.WriteFile(values, []byte(minimal), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), bin, "template", "t", filepath.Join("..", "..", "deploy", "helm", "kube-pulse"),
+	// bin comes from LookPath("helm"), every argument is a fixed string.
+	cmd := exec.CommandContext(t.Context(), bin, // nosemgrep
+		"template", "t", filepath.Join("..", "..", "deploy", "helm", "kube-pulse"),
 		"--namespace", "kube-pulse", "-f", values,
 		"--show-only", "templates/clusterrole.yaml", "--show-only", "templates/role-invite.yaml")
 	var out, errb bytes.Buffer
