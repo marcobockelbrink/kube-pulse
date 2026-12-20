@@ -586,7 +586,9 @@ func (a *Agent) watchNodes(ctx context.Context) {
 	if a.nodes == nil {
 		a.nodes = pulse.NewNodeTracker(a.now)
 	}
-	a.nodes.Watch(ctx, a.clientset())
+	if err := a.nodes.Watch(ctx, a.clientset()); err != nil {
+		a.logger.Warn(a.tr.T("agent.nodes_watch_failed"), slog.Any("error", err))
+	}
 }
 
 // nodeGrace returns the periods in which new and cordoned nodes do not turn

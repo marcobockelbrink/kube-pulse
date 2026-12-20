@@ -257,7 +257,8 @@ func TestEventsColorChangeAndNodeChangeInOneRound(t *testing.T) {
 	}
 }
 
-// Verhalten: Node-Einträge zählen zu den 200 Einträgen; die ältesten fallen weg.
+// Verhalten: Node-Einträge zählen zu den 200 Einträgen, höchstens aber 100
+// davon sind Node-Einträge; die ältesten fallen weg.
 func TestNodeEventsCountTowardsCap(t *testing.T) {
 	now := t0.Add(time.Hour)
 	s := storeAt(&now)
@@ -268,8 +269,8 @@ func TestNodeEventsCountTowardsCap(t *testing.T) {
 	}
 	s.Set(round)
 	ev, _ := eventsOf(s, time.Time{})
-	if len(ev) != MaxEvents {
-		t.Fatalf("got %d events, want %d", len(ev), MaxEvents)
+	if len(ev) != MaxNodeEvents+1 {
+		t.Fatalf("got %d events, want %d", len(ev), MaxNodeEvents+1)
 	}
 	if h := s.History(time.Time{}); h.TruncatedBefore.IsZero() {
 		t.Error("dropping node entries must be reported as truncation")

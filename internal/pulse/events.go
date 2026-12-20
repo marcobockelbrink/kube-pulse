@@ -11,6 +11,9 @@ import (
 const (
 	// MaxEvents caps the in-memory history of traffic-light changes.
 	MaxEvents = 200
+	// MaxNodeEvents caps how many of them are entries about the node list, so
+	// a flapping autoscaler cannot push out the traffic-light changes.
+	MaxNodeEvents = 100
 	// MaxEventAge is how long a change stays in the history.
 	MaxEventAge = 7 * 24 * time.Hour
 	// eventIDLen is the length of an event id in hex characters (128 bits).

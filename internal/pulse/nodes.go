@@ -226,8 +226,17 @@ func (t *NodeTracker) OnAdd(obj any) {
 	t.seen[k] = snap
 }
 
-// OnUpdate is the informer's update handler.
-func (t *NodeTracker) OnUpdate(_, obj any) { t.OnAdd(obj) }
+// OnUpdate is the informer's update handler. During a relist client-go
+// delivers a node that was deleted and recreated under the same name as one
+// update from the old to the new object; that is a departure plus a join.
+func (t *NodeTracker) OnUpdate(oldObj, obj any) {
+	o, okOld := oldObj.(*corev1.Node)
+	n, okNew := obj.(*corev1.Node)
+	if okOld && okNew && nodeKey(o) != nodeKey(n) {
+		t.OnDelete(o)
+	}
+	t.OnAdd(obj)
+}
 
 // OnDelete is the informer's delete handler. The node in the event is the
 // last state the watch knew and is newer than the remembered one; a
@@ -310,27 +319,38 @@ func (t *NodeTracker) Drain(now time.Time) (open, withdrawn []LostNode, changes 
 	}
 	byTimeThenName(open)
 	byTimeThenName(withdrawn)
-	sort.SliceStable(changes, func(i, j int) bool {
-		if !changes[i].At.Equal(changes[j].At) {
-			return changes[i].At.Before(changes[j].At)
-		}
-		if changes[i].Name != changes[j].Name {
-			return changes[i].Name < changes[j].Name
-		}
-		return changes[i].Kind < changes[j].Kind
-	})
+	// Stable on the time only: changes of one instant keep their order.
+	sort.SliceStable(changes, func(i, j int) bool { return changes[i].At.Before(changes[j].At) })
 	return open, withdrawn, changes
 }
 
 // Watch starts a node informer that feeds the tracker until ctx is
 // cancelled. It needs no more than list and watch on nodes; without them
-// the tracker stays silent.
-func (t *NodeTracker) Watch(ctx context.Context, cs kubernetes.Interface) {
+// the tracker stays silent. An error means the handler could not be
+// registered; the caller should log it.
+func (t *NodeTracker) Watch(ctx context.Context, cs kubernetes.Interface) error {
 	inf := informers.NewSharedInformerFactory(cs, 0).Core().V1().Nodes().Informer()
+	if err := inf.SetTransform(trimNode); err != nil {
+		return err
+	}
 	reg, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: t.OnAdd, UpdateFunc: t.OnUpdate, DeleteFunc: t.OnDelete})
 	if err != nil {
-		return
+		return err
 	}
 	t.SetSynced(reg.HasSynced)
 	go inf.Run(ctx.Done())
+	return nil
+}
+
+// trimNode keeps the informer cache small: the image list and the managed
+// fields are the bulk of a node and the tracker needs neither. Anything that
+// is not a node (a tombstone) passes unchanged.
+func trimNode(obj any) (any, error) {
+	n, ok := obj.(*corev1.Node)
+	if !ok {
+		return obj, nil
+	}
+	n.Status.Images = nil
+	n.ManagedFields = nil
+	return n, nil
 }

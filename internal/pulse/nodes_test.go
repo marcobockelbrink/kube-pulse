@@ -516,3 +516,105 @@ func TestCollectNodesSynced(t *testing.T) {
 		t.Fatal("nach dem Sync muss NodesSynced gesetzt sein")
 	}
 }
+
+// Verhalten: Ein Relist liefert Löschen und Neuanlegen unter gleichem Namen
+// als Update(alt, neu); das zählt als Verlust plus Beitritt.
+func TestTrackerUpdateWithNewUIDReplacesNode(t *testing.T) {
+	tr := newTr()
+	old := mkNode("n", day, true, 0)
+	tr.base(old)
+	repl := mkNode("n", time.Minute, false, time.Minute)
+	repl.UID = "uid-n-new"
+	tr.OnUpdate(old, repl)
+	open, _, ch := tr.drain()
+	kinds := map[string]int{}
+	for _, c := range ch {
+		kinds[c.Kind]++
+	}
+	if len(open) != 1 || kinds["lost"] != 1 || kinds["joined"] != 1 {
+		t.Fatalf("%+v %+v", open, ch)
+	}
+	if len(tr.seen) != 1 {
+		t.Fatalf("seen = %+v", tr.seen)
+	}
+	if _, ok := tr.seen["uid-n-new"]; !ok {
+		t.Fatalf("seen = %+v", tr.seen)
+	}
+}
+
+func TestTrackerUpdateWithNewUIDOfCordonedNodeIsRemoved(t *testing.T) {
+	tr := newTr()
+	old := mkNode("n", day, true, 0, cordoned)
+	tr.base(old)
+	repl := mkNode("n", time.Minute, true, 0)
+	repl.UID = "uid-n-new"
+	tr.OnUpdate(old, repl)
+	open, _, ch := tr.drain()
+	kinds := map[string]int{}
+	for _, c := range ch {
+		kinds[c.Kind]++
+	}
+	if len(open) != 0 || kinds["removed"] != 1 || kinds["joined"] != 1 {
+		t.Fatalf("%+v %+v", open, ch)
+	}
+}
+
+// Verhalten: Gleiche UID im Update bleibt ein normales Update.
+func TestTrackerUpdateSameUIDNoChange(t *testing.T) {
+	tr := newTr()
+	old := mkNode("n", day, true, 0)
+	tr.base(old)
+	tr.OnUpdate(old, mkNode("n", day, false, time.Minute))
+	_, _, ch := tr.drain()
+	if len(ch) != 0 {
+		t.Fatalf("%+v", ch)
+	}
+}
+
+// Verhalten: Der Informer-Cache hält keine Images und ManagedFields, aber
+// alles, was der Tracker braucht.
+func TestTrimNodeForCache(t *testing.T) {
+	n := mkNode("n", day, false, time.Minute, cordoned, tainted("ToBeDeletedByClusterAutoscaler"))
+	n.Status.Images = []corev1.ContainerImage{{Names: []string{"x"}}}
+	n.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "kubelet"}}
+	out, err := trimNode(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out.(*corev1.Node)
+	if len(got.Status.Images) != 0 || len(got.ManagedFields) != 0 {
+		t.Fatalf("not trimmed: %+v", got)
+	}
+	if got.Name != "n" || got.UID != n.UID || !got.Spec.Unschedulable || len(got.Spec.Taints) != 1 ||
+		len(got.Status.Conditions) != 1 || got.CreationTimestamp.IsZero() {
+		t.Fatalf("lost data: %+v", got)
+	}
+	// Other types (tombstones) pass through.
+	d := cache.DeletedFinalStateUnknown{Key: "k"}
+	if o, _ := trimNode(d); o != any(d) {
+		t.Fatalf("tombstone changed: %v", o)
+	}
+}
+
+// Verhalten: Ein Fehler beim Registrieren des Handlers kommt beim Aufrufer an.
+func TestWatchReturnsHandlerError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	tr := NewNodeTracker(nil)
+	if err := tr.Watch(ctx, fake.NewSimpleClientset()); err != nil {
+		t.Fatalf("unexpected: %v", err)
+	}
+}
+
+// Verhalten: Änderungen mit gleicher Zeit behalten ihre Einfügereihenfolge.
+func TestTrackerChangesKeepInsertionOrderAtSameTime(t *testing.T) {
+	tr := newTr()
+	a, b := mkNode("zeta", day, true, 0), mkNode("alpha", day, true, 0)
+	tr.base()
+	tr.OnAdd(a)
+	tr.OnAdd(b)
+	_, _, ch := tr.drain()
+	if len(ch) != 2 || ch[0].Name != "zeta" || ch[1].Name != "alpha" {
+		t.Fatalf("%+v", ch)
+	}
+}
