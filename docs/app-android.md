@@ -99,7 +99,24 @@ English version below: [English](#english).
   [docs/app-ios.md#ampel-regeln](app-ios.md#ampel-regeln). Die App beobachtet
   die Cluster nur im Vordergrund.
 
-Noch nicht in der Android-App (kommt mit Updates im Test): Verlauf, Feedback.
+- **Nodes kommen und gehen:** beitretende und gesperrte Nodes stehen grau mit „tritt bei“ bzw.
+  „in Wartung“ im Detail, die Kopfzeile zählt „4/5 Nodes · 1 tritt bei · 1 in Wartung“; sie
+  färben nicht rot, solange Anlaufzeit (Standard 10 min) bzw. Wartungsfrist (30 min) laufen
+  (Regel: [app-ios.md](app-ios.md#ampel-regeln)). Ein Zustand 0 (älterer Agent) gilt als „nicht
+  bereit“. Je Cluster der Schalter **Verschwundene Nodes** (aus / an, Standard an; stille
+  Umstellung bei bestehenden Clustern; fehlt dem Relay die Art, Rückfall Node, Zertifikat, CVE,
+  mit täglichem neuem Versuch). Die Mitteilung nennt den Node-Namen nur mit „Details mitsenden“
+  und ist nie ein „behoben“. In den Cluster-Einstellungen der Abschnitt **Nodes** mit Anlaufzeit
+  (2 bis 60 min, Schritt 1) und Wartungsfrist (5 bis 240 min, Schritt 5) über
+  `GetClusterSettings`/`SetClusterSettings`: nur mit OIDC-Anmeldung änderbar, Einladungs-Geräte
+  sehen sie gesperrt; ohne Push gelten sie nur bis zum Neustart des Agenten. Höchstens
+  10 Änderungen je Minute und Replika.
+
+Noch nicht in der Android-App (kommt mit Updates im Test): Verlauf, Feedback. **Weil es keinen
+Verlauf gibt, sind Node-Ereignisse („verschwunden“, „entfernt“, „beigetreten“) nur in der iOS-App
+und in der CLI sichtbar**; die Mitteilung und der Zustand im Detail kommen auch auf Android an.
+Weitere Grenzen dieser Funktion (Agent-Neustart, eine Replika, gleichzeitiger Abruf der
+Einstellungen): [app-ios.md](app-ios.md#bekannte-grenzen).
 
 ## Bauen und testen
 
@@ -384,6 +401,22 @@ details. Demo without a cluster: "Try the demo" on the welcome screen, three sam
 clusters that change about every 75 s, a "Demo · made-up data" banner with "Exit";
 the demo connects to nothing. German and English, light and dark. Not yet on
 Android: history and feedback.
+
+**Nodes come and go:** joining and cordoned nodes show grey as "joining" or "in maintenance" in
+the detail, the header counts "4/5 nodes · 1 joining · 1 in maintenance"; they do not turn red
+while the join grace (default 10 min) or the maintenance grace (30 min) runs (rule:
+[app-ios.md](app-ios.md#english)). A state of 0 (older agent) counts as "not ready". Per cluster
+the **Vanished nodes** switch (off / on, default on; silent migration for existing clusters; if
+the relay lacks the kind, fallback node, certificate, CVE, with a daily retry). The notification
+names the node only with "include details" and is never a "resolved". In the cluster settings
+the **Nodes** section sets the join grace (2 to 60 min, step 1) and the maintenance grace (5 to
+240 min, step 5) through `GetClusterSettings`/`SetClusterSettings`: changeable only with an
+OIDC sign-in, invitation devices see them locked; without push they hold only until the agent
+restarts. At most 10 changes per minute and replica. **Because there is no history, node events
+("vanished", "removed", "joined") are visible only in the iOS app and in the CLI**; the
+notification and the state in the detail arrive on Android too. Further limits of this feature
+(agent restart, single replica, simultaneous settings fetch): see
+[app-ios.md](app-ios.md#english).
 
 ### Build and test
 

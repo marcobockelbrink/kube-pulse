@@ -378,12 +378,14 @@ private fun Screen(
             } else {
                 val pushStates by model.pushStates.collectAsStateWithLifecycle()
                 val pushBusy by model.pushBusy.collectAsStateWithLifecycle()
+                val settingsStates by model.settingsStates.collectAsStateWithLifecycle()
                 val context = LocalContext.current
                 // Bei jedem Öffnen und Zurückkommen: Push-Zugang beim Agenten prüfen, Systemschalter lesen.
                 var blocked by remember { mutableStateOf(false) }
                 var renameError by remember { mutableStateOf<io.github.marcobockelbrink.kubepulse.core.ClusterRenameException?>(null) }
                 LifecycleResumeEffect(row.id) {
                     model.loadPush(row.id)
+                    model.loadSettings(row.id)
                     model.refreshRelayState(row.id, force = true) // Schlafzeit, wie sie jetzt beim Relay steht
                     blocked = !isDemo && !model.notificationsAllowed()
                     onPauseOrDispose {}
@@ -415,6 +417,8 @@ private fun Screen(
                         model.restoreOriginalName(row.id) { e -> renameError = e; ok = false }
                         ok
                     },
+                    nodeSettings = settingsStates[row.id],
+                    onSaveNodeSettings = { model.saveSettings(row.id, it) },
                     onPushChange = { model.setPush(row.id, it) },
                     onSleepChange = { model.setSleep(row.id, it) },
                     onRetryPush = { model.loadPush(row.id) },

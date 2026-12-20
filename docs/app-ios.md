@@ -90,6 +90,18 @@ English version below: [English](#english).
   VoiceOver. Veraltete Daten sind gedimmt. Agenten ohne diese Felder: beide
   Abschnitte fehlen. Rechnen und Prüfen der Zahlen: `KubePulseKit/Load.swift`,
   Texte: `Support/ResourceText.swift`, Ansicht: `Views/ResourceViews.swift`.
+- **Verschwundene Nodes** (je Cluster, Benachrichtigungen): Schalter an/aus, Standard an. Eine
+  Mitteilung „Node node-3 ist verschwunden (nicht vom Autoscaler entfernt)“, mehr als drei auf
+  einmal als Sammelmitteilung; nie eine „behoben“-Mitteilung. Fehlt dem Relay die Art, fällt die
+  App Stufe für Stufe zurück (Node, Zertifikat, CVE). Im **Verlauf** stehen die Ereignisse
+  „Node verschwunden“, „Node entfernt (Autoscaler/Wartung)“ und „Node beigetreten“.
+- **Anlaufzeit und Wartungsfrist** (Cluster-Einstellungen, Abschnitt „Nodes“): Anlaufzeit 2 bis
+  60 min (Schritt 1), Wartungsfrist 5 bis 240 min (Schritt 5), je Cluster, nicht je Gerät. Ändern
+  darf nur ein Gerät, das den Cluster per Login (OIDC) eingerichtet hat; ein Einladungs-Gerät
+  sieht die Werte gesperrt mit „nur die Einrichtung kann das ändern“. Der Agent legt sie
+  verschlüsselt beim Relay ab; ohne Push gelten sie nur bis zum Neustart des Agenten (die App sagt
+  das). Wurde der Wert inzwischen von anderer Stelle geändert, lädt die App neu und sagt es.
+  Höchstens 10 Änderungen je Minute und Replika.
 - **Einstellungen** (Zahnrad): Sicherheit (App-Sperre); Cluster mit Unterseite
   (Name, Anmeldedienst, Agent-Version, Entfernen); Über (nur lesend,
   Datenschutz, Impressum, Quellcode auf GitHub – Links auf Deutsch oder
@@ -104,11 +116,19 @@ Die Farbe rechnet der **Agent** (eine Regel für App und CLI):
 
 | Farbe | Bedingung |
 |---|---|
-| **Rot** | mindestens ein Node nicht bereit (`nodes_ready < nodes_total`) oder der Cluster hat keine Nodes |
+| **Rot** | der Cluster hat keine Nodes, oder mindestens ein Node ist nicht bereit und weder „tritt bei“ noch „in Wartung“ (siehe unten) |
 | **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff` oder ist aktuell mit Exit-Code ungleich 0 beendet und wurde mindestens einmal neu gestartet; nur Pods in Running/Pending mit `restartPolicy` ungleich `Never`) – oder wenn ein Pod seit fünf Minuten nicht startet (passt auf keinen Node, oder ein Container wartet mit `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` oder – nur solange der Pod noch nie lief – `ContainerCreating`; Pods in Löschung, fertige Pods und Pods mit Scheduling Gates zählen nicht) – oder wenn ein Rollout hängt (Deployment über seiner Fortschrittsfrist `progressDeadlineSeconds`, nicht pausiert; StatefulSet oder DaemonSet mit `RollingUpdate` seit 10 Minuten ohne Fortschritt auf derselben Revision, ein gewollt gestaffeltes StatefulSet mit `partition` zählt nicht) |
 | **Grün** | sonst |
 
 Alte beendete Pods (Failed/Succeeded) zählen nicht.
+
+**Nodes kommen und gehen.** Ein nicht bereiter Node färbt nicht rot, solange er *tritt bei*
+(`creationTimestamp` jünger als die Anlaufzeit, Standard 10 min) oder *in Wartung* ist (gesperrt
+oder mit Autoscaler-Taint, NotReady seit weniger als der Wartungsfrist, Standard 30 min). In der
+Liste stehen sie grau mit „tritt bei · 3 min“ bzw. „in Wartung · 3 min“, die Kopfzeile zählt
+„4/5 Nodes bereit · 1 tritt bei · 1 in Wartung“. Danach zählt der Node wie bisher: rot. Ein
+Agent ohne diese Angaben (Zustand unbekannt) wird als „nicht bereit“ gelesen. Mehr in
+[architecture.md](architecture.md#nodes-kommen-und-gehen).
 
 Die App ergänzt:
 
@@ -561,6 +581,13 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
 
 ## Bekannte Grenzen
 
+- **Nodes kommen und gehen:** Ein Agent-Neustart vergisst, was währenddessen verschwand; mit
+  nur einer Replika geht ein Verlust verloren, wenn der Agent auf dem verlorenen Host lief. Ein
+  Node, der zwischen zwei Beobachtungen angelegt und gelöscht wird, bleibt unsichtbar. Holen
+  beide Replikas die Einstellungen in derselben Sekunde ab, holt die zweite sie beim nächsten
+  Bericht nach (Relay nimmt jede Unterschrift nur einmal). Der Verlauf zeigt Node-Einträge
+  höchstens zur Hälfte (100 von 200). Die Android-App hat keinen Verlauf.
+
 - Kein Widget, keine Aktualisierung im Hintergrund (eigene Schritte danach).
 - Keine Eingabe von Hand, nur Einrichtungs-Link.
 - Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
@@ -652,6 +679,18 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   without these fields: both sections are missing. Numbers and validation:
   `KubePulseKit/Load.swift`, text: `Support/ResourceText.swift`, view:
   `Views/ResourceViews.swift`.
+- **Vanished nodes** (per cluster, notifications): switch on/off, default on. A notification
+  "Node node-3 has vanished (not removed by the autoscaler)", more than three at once as one
+  summary; never a "resolved" notification. If the relay lacks the kind, the app falls back
+  step by step (node, certificate, CVE). The **history** shows "node vanished", "node removed
+  (autoscaler/maintenance)" and "node joined".
+- **Join grace and maintenance grace** (cluster settings, "Nodes" section): join grace 2 to
+  60 min (step 1), maintenance grace 5 to 240 min (step 5), per cluster, not per device. Only a
+  device that set the cluster up by login (OIDC) may change them; an invitation device sees the
+  values locked with "only the setup can change this". The agent stores them encrypted at the
+  relay; without push they hold only until the agent restarts (the app says so). If the value
+  was changed elsewhere meanwhile, the app reloads and says so. At most 10 changes per minute
+  and replica.
 - **Settings** (gear): security (app lock); clusters with a page each (name,
   sign-in service, agent version, remove); about (read-only, privacy, legal
   notice, source code on GitHub – links in German or English by device
@@ -665,11 +704,19 @@ The **agent** computes the colour (one rule for app and CLI):
 
 | Colour | Condition |
 |---|---|
-| **Red** | at least one node not ready (`nodes_ready < nodes_total`), or the cluster has no nodes |
+| **Red** | the cluster has no nodes, or at least one node is not ready and neither "joining" nor "in maintenance" (see below) |
 | **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff` or currently terminated with a non-zero exit code after at least one restart; only pods in Running/Pending whose `restartPolicy` is not `Never`) – or if a pod has not been able to start for five minutes (it fits on no node, or a container waits with `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` or – only while the pod has never run – `ContainerCreating`; pods being deleted, finished pods and pods with scheduling gates do not count) – or if a rollout is stuck (a Deployment past its progress deadline `progressDeadlineSeconds`, not paused; a StatefulSet or DaemonSet with `RollingUpdate` without progress on the same revision for 10 minutes, a deliberately staged StatefulSet with `partition` does not count) |
 | **Green** | otherwise |
 
 Old terminated pods (Failed/Succeeded) do not count.
+
+**Nodes come and go.** A node that is not ready does not turn red while it is *joining*
+(`creationTimestamp` younger than the join grace, default 10 min) or *in maintenance* (cordoned
+or autoscaler-tainted, not ready for less than the maintenance grace, default 30 min). The list
+shows them grey as "joining · 3 min" or "in maintenance · 3 min"; the header counts "4/5 nodes
+ready · 1 joining · 1 in maintenance". After that the node counts as before: red. An agent
+without these fields (state unknown) is read as "not ready". More in
+[architecture.md](architecture.md#nodes-come-and-go).
 
 The app adds:
 
@@ -1046,6 +1093,11 @@ identity, no tracking.
 
 ### Known limits
 
+- **Nodes come and go:** an agent restart forgets what vanished meanwhile; with a single
+  replica a loss is missed if the agent ran on the lost host. A node created and deleted between
+  two observations stays invisible. If both replicas fetch the settings in the same second, the
+  second catches up at its next report (the relay accepts each signature once). The history
+  shows node entries for at most half (100 of 200). The Android app has no history.
 - No widget, no background refresh (separate steps later).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.

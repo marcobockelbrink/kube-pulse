@@ -19,11 +19,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PulseService_GetPulse_FullMethodName      = "/kubepulse.v1.PulseService/GetPulse"
-	PulseService_WatchPulse_FullMethodName    = "/kubepulse.v1.PulseService/WatchPulse"
-	PulseService_ListEvents_FullMethodName    = "/kubepulse.v1.PulseService/ListEvents"
-	PulseService_GetPushConfig_FullMethodName = "/kubepulse.v1.PulseService/GetPushConfig"
-	PulseService_RenewDevice_FullMethodName   = "/kubepulse.v1.PulseService/RenewDevice"
+	PulseService_GetPulse_FullMethodName           = "/kubepulse.v1.PulseService/GetPulse"
+	PulseService_WatchPulse_FullMethodName         = "/kubepulse.v1.PulseService/WatchPulse"
+	PulseService_ListEvents_FullMethodName         = "/kubepulse.v1.PulseService/ListEvents"
+	PulseService_GetPushConfig_FullMethodName      = "/kubepulse.v1.PulseService/GetPushConfig"
+	PulseService_RenewDevice_FullMethodName        = "/kubepulse.v1.PulseService/RenewDevice"
+	PulseService_GetClusterSettings_FullMethodName = "/kubepulse.v1.PulseService/GetClusterSettings"
+	PulseService_SetClusterSettings_FullMethodName = "/kubepulse.v1.PulseService/SetClusterSettings"
 )
 
 // PulseServiceClient is the client API for PulseService service.
@@ -57,6 +59,17 @@ type PulseServiceClient interface {
 	// than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
 	// current certificate's key. UNIMPLEMENTED from agents without renewal.
 	RenewDevice(ctx context.Context, in *RenewDeviceRequest, opts ...grpc.CallOption) (*RenewDeviceResponse, error)
+	// GetClusterSettings returns the join and maintenance periods of this
+	// cluster (defaults while version is 0). editable tells whether the
+	// calling device may change them. UNIMPLEMENTED from older agents.
+	GetClusterSettings(ctx context.Context, in *GetClusterSettingsRequest, opts ...grpc.CallOption) (*ClusterSettings, error)
+	// SetClusterSettings changes the periods; they apply at once. Only OIDC
+	// devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+	// outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+	// current version (reload and retry). persisted tells whether the values
+	// are stored at the relay (false: this replica only, until restart).
+	// UNIMPLEMENTED from older agents.
+	SetClusterSettings(ctx context.Context, in *SetClusterSettingsRequest, opts ...grpc.CallOption) (*ClusterSettings, error)
 }
 
 type pulseServiceClient struct {
@@ -126,6 +139,26 @@ func (c *pulseServiceClient) RenewDevice(ctx context.Context, in *RenewDeviceReq
 	return out, nil
 }
 
+func (c *pulseServiceClient) GetClusterSettings(ctx context.Context, in *GetClusterSettingsRequest, opts ...grpc.CallOption) (*ClusterSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClusterSettings)
+	err := c.cc.Invoke(ctx, PulseService_GetClusterSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *pulseServiceClient) SetClusterSettings(ctx context.Context, in *SetClusterSettingsRequest, opts ...grpc.CallOption) (*ClusterSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClusterSettings)
+	err := c.cc.Invoke(ctx, PulseService_SetClusterSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PulseServiceServer is the server API for PulseService service.
 // All implementations must embed UnimplementedPulseServiceServer
 // for forward compatibility.
@@ -157,6 +190,17 @@ type PulseServiceServer interface {
 	// than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
 	// current certificate's key. UNIMPLEMENTED from agents without renewal.
 	RenewDevice(context.Context, *RenewDeviceRequest) (*RenewDeviceResponse, error)
+	// GetClusterSettings returns the join and maintenance periods of this
+	// cluster (defaults while version is 0). editable tells whether the
+	// calling device may change them. UNIMPLEMENTED from older agents.
+	GetClusterSettings(context.Context, *GetClusterSettingsRequest) (*ClusterSettings, error)
+	// SetClusterSettings changes the periods; they apply at once. Only OIDC
+	// devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+	// outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+	// current version (reload and retry). persisted tells whether the values
+	// are stored at the relay (false: this replica only, until restart).
+	// UNIMPLEMENTED from older agents.
+	SetClusterSettings(context.Context, *SetClusterSettingsRequest) (*ClusterSettings, error)
 	mustEmbedUnimplementedPulseServiceServer()
 }
 
@@ -181,6 +225,12 @@ func (UnimplementedPulseServiceServer) GetPushConfig(context.Context, *GetPushCo
 }
 func (UnimplementedPulseServiceServer) RenewDevice(context.Context, *RenewDeviceRequest) (*RenewDeviceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RenewDevice not implemented")
+}
+func (UnimplementedPulseServiceServer) GetClusterSettings(context.Context, *GetClusterSettingsRequest) (*ClusterSettings, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetClusterSettings not implemented")
+}
+func (UnimplementedPulseServiceServer) SetClusterSettings(context.Context, *SetClusterSettingsRequest) (*ClusterSettings, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetClusterSettings not implemented")
 }
 func (UnimplementedPulseServiceServer) mustEmbedUnimplementedPulseServiceServer() {}
 func (UnimplementedPulseServiceServer) testEmbeddedByValue()                      {}
@@ -286,6 +336,42 @@ func _PulseService_RenewDevice_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PulseService_GetClusterSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetClusterSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PulseServiceServer).GetClusterSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PulseService_GetClusterSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PulseServiceServer).GetClusterSettings(ctx, req.(*GetClusterSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PulseService_SetClusterSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetClusterSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PulseServiceServer).SetClusterSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PulseService_SetClusterSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PulseServiceServer).SetClusterSettings(ctx, req.(*SetClusterSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PulseService_ServiceDesc is the grpc.ServiceDesc for PulseService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -308,6 +394,14 @@ var PulseService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RenewDevice",
 			Handler:    _PulseService_RenewDevice_Handler,
+		},
+		{
+			MethodName: "GetClusterSettings",
+			Handler:    _PulseService_GetClusterSettings_Handler,
+		},
+		{
+			MethodName: "SetClusterSettings",
+			Handler:    _PulseService_SetClusterSettings_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

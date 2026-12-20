@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.R
@@ -585,7 +586,7 @@ class ScreensTest {
 
         compose.onNodeWithText("docker-lab").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("CPU: 50 percent requested, 8 of 16 cores, no metrics").assertExists()
+        compose.onNodeWithContentDescription("CPU: 40 percent requested, 8 of 20 cores, no metrics").assertExists()
     }
 
     /** Demo: Staging zeigt den hängenden Rollout `web` (1 von 3 bereit). */
@@ -923,7 +924,7 @@ class ScreensTest {
             compose.onNodeWithText(s(R.string.push_yellow)).performScrollTo().performClick()
             compose.waitForIdle()
 
-            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D30)
+            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D30, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.LOST)
             assertEquals(expected, model.pushDefaults.value)
             val reread = ClusterRepository(SecureFile(env.file, env.sealer)) {}
             assertTrue(reread.open())
@@ -1342,5 +1343,139 @@ class ScreensTest {
             }
         }
         compose.onNodeWithTag(RENAME_PENCIL_TAG, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    // ---- Nodes kommen und gehen ----
+
+    /** docker-lab in der Demo: ein Node tritt bei (grau, nicht rot), Kopf und Liste sagen es. */
+    @Test
+    fun detailShowsAJoiningNode() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("docker-lab").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("worker-5").assertExists()
+        compose.onNodeWithText("joining · ", substring = true).assertExists()
+        compose.onNodeWithText(s(R.string.detail_not_ready_for).substringBefore("%"), substring = true).assertDoesNotExist()
+        compose.onNodeWithText("4/5 nodes · 1 joining", substring = true).assertExists()
+    }
+
+    private fun nodeRow(base: ClusterRow = row(ClusterState.NoConnection), nodeNotices: Boolean = true) =
+        base.copy(record = base.record.copy(push = PushSwitches.DEFAULT_NEW), nodeNoticesSupported = nodeNotices)
+
+    /** Schalter „Verschwundene Nodes“: an/aus, gesperrt bei einem Relay ohne `node`, Hilfe zum Fall mit einer Replika. */
+    @Test
+    fun lostNodesSwitchChangesAndLocksForAnOlderRelay() {
+        var r by mutableStateOf(nodeRow())
+        val changes = mutableListOf<PushSwitches>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onPushChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.push_node)).performScrollTo().assertIsOn()
+        compose.onNodeWithText(s(R.string.push_node_footer), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_node)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(PushSwitches.DEFAULT_NEW.copy(nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF)), changes)
+
+        r = nodeRow(r, nodeNotices = false).let { it.copy(record = it.record.copy(push = PushSwitches.DEFAULT_NEW.copy(nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF))) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_node_unsupported), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_node)).performScrollTo().assertIsNotEnabled()
+        // Die anderen Arten bleiben frei.
+        compose.onNodeWithText(s(R.string.push_cve_unsupported), substring = true).assertDoesNotExist()
+    }
+
+    private fun settings(
+        editable: Boolean = true, persisted: Boolean = true, join: Int = 10, maint: Int = 30, changed: Boolean = false, saving: Boolean = false,
+        version: Long = 3, loadError: io.github.marcobockelbrink.kubepulse.model.Problem? = null,
+    ) =
+        io.github.marcobockelbrink.kubepulse.model.SettingsState.Ready(
+            io.github.marcobockelbrink.kubepulse.core.ClusterSettings(io.github.marcobockelbrink.kubepulse.core.NodeGrace(join, maint), version, editable, persisted),
+            saving = saving, changedMeanwhile = changed, loadError = loadError,
+        )
+
+    private fun setSettings(state: io.github.marcobockelbrink.kubepulse.model.SettingsState?, saved: MutableList<io.github.marcobockelbrink.kubepulse.core.NodeGrace> = mutableListOf()) {
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(
+                    row(ClusterState.NoConnection), isDemo = false, busy = false, push = PushState.Ready,
+                    nodeSettings = state, onSaveNodeSettings = { saved += it }, onBack = {}, onRemove = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun nodeSettingsAreEditableAndSaveBothValues() {
+        val saved = mutableListOf<io.github.marcobockelbrink.kubepulse.core.NodeGrace>()
+        setSettings(settings(), saved)
+        compose.onNodeWithText(s(R.string.nodes_title)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.nodes_join_grace)).assertExists()
+        compose.onNodeWithText(s(R.string.nodes_maintenance_grace)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 10)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 30)).assertExists()
+        // Ohne Änderung nichts zu speichern.
+        compose.onNodeWithText(s(R.string.nodes_save)).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag(JOIN_PLUS_TAG).performScrollTo().performClick()
+        compose.onNodeWithTag(MAINT_PLUS_TAG).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 11)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 35)).assertExists()
+        compose.onNodeWithText(s(R.string.nodes_save)).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(io.github.marcobockelbrink.kubepulse.core.NodeGrace(11, 35)), saved)
+    }
+
+    @Test
+    fun nodeSettingsStayInsideTheRanges() {
+        setSettings(settings(join = 60, maint = 5))
+        compose.onNodeWithTag(JOIN_PLUS_TAG).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag(MAINT_MINUS_TAG).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag(JOIN_MINUS_TAG).assertIsEnabled()
+        compose.onNodeWithTag(MAINT_PLUS_TAG).assertIsEnabled()
+    }
+
+    /** Gerät aus einer Einladung: gesperrt, mit Hinweis, ohne „Speichern“. */
+    @Test
+    fun nodeSettingsAreReadOnlyForInvitedDevices() {
+        setSettings(settings(editable = false))
+        compose.onNodeWithText(s(R.string.nodes_readonly_hint), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithTag(JOIN_PLUS_TAG).assertIsNotEnabled()
+        compose.onNodeWithTag(MAINT_MINUS_TAG).assertIsNotEnabled()
+        compose.onNodeWithText(s(R.string.nodes_save)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 10)).assertExists()
+    }
+
+    @Test
+    fun nodeSettingsExplainNotPersistedAndChangedMeanwhile() {
+        setSettings(settings(persisted = false, changed = true))
+        compose.onNodeWithText(s(R.string.nodes_not_persisted_hint), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.nodes_changed_hint), substring = true).performScrollTo().assertExists()
+    }
+
+    /** Version 0: noch nie gespeichert, also gibt es nichts, was „nur bis zum Neustart“ gälte. */
+    @Test
+    fun nodeSettingsNoNotPersistedHintBeforeTheFirstSave() {
+        setSettings(settings(persisted = false, version = 0))
+        compose.onNodeWithText(s(R.string.nodes_title)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.nodes_not_persisted_hint), substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun nodeSettingsShowALoadErrorNextToTheLoadedValues() {
+        setSettings(settings(loadError = io.github.marcobockelbrink.kubepulse.model.Problem.AGENT))
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 10)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.problem_agent), substring = true).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun nodeSettingsHiddenForOldAgentsAndWhileLoading() {
+        setSettings(io.github.marcobockelbrink.kubepulse.model.SettingsState.Unsupported)
+        compose.onNodeWithText(s(R.string.nodes_title)).assertDoesNotExist()
     }
 }

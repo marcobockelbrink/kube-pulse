@@ -254,6 +254,8 @@
     <string name="problem_rate_limited">Too many registrations right now. Try again in a few minutes.</string>
     <string name="problem_app_too_old">This cluster needs a newer version of Kube Pulse. Update the app in the Play Store.</string>
     <string name="problem_no_secure_hardware">This device has no secure hardware (StrongBox or TEE) for the device key.</string>
+    <string name="problem_settings_too_many">Too many changes, please try again shortly.</string>
+    <string name="problem_settings_range">Value outside the allowed range.</string>
     <string name="problem_agent">The agent cannot be reached or could not be verified.</string>
     <string name="problem_unknown">An unexpected error occurred.</string>
 
@@ -484,4 +486,29 @@
         <item>Nov</item>
         <item>Dec</item>
     </string-array>
+
+    <!-- Nodes kommen und gehen -->
+    <string name="detail_node_joining">joining</string>
+    <string name="detail_node_joining_for">joining · %s</string>
+    <string name="detail_node_maintenance">in maintenance</string>
+    <string name="detail_node_maintenance_for">in maintenance · %s</string>
+    <plurals name="reason_nodes_joining">
+        <item quantity="one">%d joining</item>
+        <item quantity="other">%d joining</item>
+    </plurals>
+    <string name="reason_nodes_maintenance">%d in maintenance</string>
+    <string name="push_node">Disappeared nodes</string>
+    <string name="push_node_footer">Disappeared nodes: notifies when a node vanishes without an autoscaler or maintenance having removed it. With “Include details” it names the node. If the agent runs as a single replica on the lost host, the notification can be missing.</string>
+    <string name="push_node_unsupported">Your relay does not support notices about disappeared nodes yet</string>
+    <string name="nodes_title">Nodes</string>
+    <string name="nodes_join_grace">Join grace for new nodes</string>
+    <string name="nodes_maintenance_grace">Maintenance grace for cordoned nodes</string>
+    <string name="nodes_minutes">%d min</string>
+    <string name="nodes_more">Increase</string>
+    <string name="nodes_less">Decrease</string>
+    <string name="nodes_save">Save</string>
+    <string name="nodes_footer">A node that is not ready does not turn the light red while it joins (join grace) or while it is cordoned (maintenance grace).</string>
+    <string name="nodes_readonly_hint">Only the setup via sign-in can change this</string>
+    <string name="nodes_not_persisted_hint">Applies until the agent restarts (push off)</string>
+    <string name="nodes_changed_hint">Changed in the meantime, please check</string>
 </resources>

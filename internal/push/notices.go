@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/kubemobadmin/kube-pulse/internal/certs"
 	"github.com/kubemobadmin/kube-pulse/internal/cve"
@@ -309,6 +310,137 @@ func certNotices(log *slog.Logger, now func() time.Time) NoticeSource {
 		tags := make([]string, 0, len(items))
 		for _, it := range items {
 			tags = append(tags, fmt.Sprintf("%s/%s/%t/%t", pushproto.NoticeTag(keys.Detail, kind, it.fp), it.level, it.withdrawn, it.renewed))
+		}
+		sort.Strings(tags)
+		return strings.Join(tags, ","), true
+	}
+	return NoticeSource{Kind: kind, Build: build, Fingerprint: fingerprint}
+}
+
+// sealNode is a variable so tests can force a seal error.
+var sealNode = pushproto.SealNode
+
+// maxNodeName bounds the node name in a notice (runes); SealNode cuts more if
+// the blob does not fit.
+const maxNodeName = 63
+
+// nodeTagKey is the tag key of a lost node: name and creation time, so a node
+// of the same name that is replaced counts as a new one.
+func nodeTagKey(n pulse.LostNode) string {
+	return n.Name + ":" + n.Created.UTC().Format(time.RFC3339)
+}
+
+// sanitizeNodeName drops invalid UTF-8 and control characters and cuts the
+// name to maxNodeName runes (foreign text, as for cert subjects).
+func sanitizeNodeName(s string) string {
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > maxNodeName {
+		s = string(r[:maxNodeName])
+	}
+	return s
+}
+
+// nodeItem is one node notice before sealing.
+type nodeItem struct {
+	node      pulse.LostNode
+	withdrawn bool
+}
+
+// nodeItems returns the node notices: open nodes (newest first), then
+// withdrawn ones (newest first), at most MaxNoticesPerKind, cut plainly from
+// the end. The kind is explicitResolve at the relay, so a cut or vanished tag
+// stays silent there. ok=false while the tracker has no base.
+func nodeItems(p pulse.Pulse) ([]nodeItem, bool) {
+	if !p.NodesSynced {
+		return nil, false
+	}
+	newestFirst := func(l []pulse.LostNode) []pulse.LostNode {
+		l = append([]pulse.LostNode(nil), l...)
+		sort.SliceStable(l, func(i, j int) bool {
+			if !l[i].At.Equal(l[j].At) {
+				return l[i].At.After(l[j].At)
+			}
+			return l[i].Name < l[j].Name
+		})
+		return l
+	}
+	var items []nodeItem
+	seen := map[string]bool{}
+	for _, n := range newestFirst(p.LostNodes) {
+		seen[nodeTagKey(n)] = true
+		items = append(items, nodeItem{node: n})
+	}
+	for _, n := range newestFirst(p.LostWithdrawn) {
+		if !seen[nodeTagKey(n)] {
+			items = append(items, nodeItem{node: n, withdrawn: true})
+		}
+	}
+	if len(items) > pushproto.MaxNoticesPerKind {
+		items = items[:pushproto.MaxNoticesPerKind]
+	}
+	return items, true
+}
+
+// nodeNotices builds the node notices (kind "node", level "lost"). A seal
+// error leaves the kind out (no statement), logged once per node, class only.
+func nodeNotices(log *slog.Logger) NoticeSource {
+	const kind = "node"
+	var mu sync.Mutex
+	logged := map[string]bool{}
+	note := func(key string) {
+		mu.Lock()
+		first := !logged[key]
+		logged[key] = true
+		mu.Unlock()
+		if first && log != nil {
+			log.Warn("node notices left out of the report", slog.String("error_class", "seal"))
+		}
+	}
+	build := func(p pulse.Pulse, keys pushproto.Keys, clusterID string) ([]pushproto.Notice, bool, error) {
+		items, ok := nodeItems(p)
+		if !ok {
+			return nil, false, nil
+		}
+		list := make([]pushproto.Notice, 0, len(items))
+		for _, it := range items {
+			n := pushproto.Notice{Tag: pushproto.NoticeTag(keys.Detail, kind, nodeTagKey(it.node)), Withdrawn: it.withdrawn}
+			if !it.withdrawn {
+				n.Level = "lost"
+				d := pushproto.NodeDetails{
+					Name: sanitizeNodeName(it.node.Name), At: it.node.At.UTC().Format(time.RFC3339),
+					State: "notready", Unplanned: true,
+				}
+				if it.node.WasReady {
+					d.State = "ready"
+				} else {
+					d.Minutes = int(it.node.NotReadyFor / time.Minute)
+				}
+				blob, err := sealNode(keys.Detail, clusterID, d)
+				if err != nil {
+					note(nodeTagKey(it.node))
+					return nil, false, nil
+				}
+				n.D = blob
+			}
+			list = append(list, n)
+		}
+		return list, true, nil
+	}
+	fingerprint := func(p pulse.Pulse, keys pushproto.Keys) (string, bool) {
+		items, ok := nodeItems(p)
+		if !ok {
+			return "", false
+		}
+		tags := make([]string, 0, len(items))
+		for _, it := range items {
+			tags = append(tags, fmt.Sprintf("%s/%t", pushproto.NoticeTag(keys.Detail, kind, nodeTagKey(it.node)), it.withdrawn))
 		}
 		sort.Strings(tags)
 		return strings.Join(tags, ","), true

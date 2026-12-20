@@ -43,6 +43,8 @@ type noticeRule struct {
 var noticeRules = map[string]noticeRule{
 	"cve":  {},
 	"cert": {pushEveryRise: true, explicitResolve: pushproto.ExplicitResolveKinds["cert"]},
+	// node: eine Stufe (lost); Auflösung nie („behoben“ gibt es nicht).
+	"node": {explicitResolve: pushproto.ExplicitResolveKinds["node"]},
 }
 
 // maxSingleNew: Bis zu so vielen neuen Funden geht je Sperrzeit einer einzeln

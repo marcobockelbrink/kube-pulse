@@ -58,6 +58,8 @@ struct PushSection: View {
               Task { await model.setPush(next, for: id) }
             }))
             .disabled(!model.certNoticesSupported(id))
+          // Relay ohne `node`: Schalter gesperrt (die App fragt täglich neu), Grund im Fußtext.
+          toggle("push.node", s, \.nodeLost).disabled(!model.nodeNoticesSupported(id))
         }
       } header: {
         Text("push.title")
@@ -66,6 +68,7 @@ struct PushSection: View {
           let parts = ["push.footer"] + (model.silenceSupported(id) ? ["push.unreachableFooter"] : [])
             + [model.noticesSupported(id) ? "push.cveFooter" : "push.cveUnsupported"]
             + (model.certNoticesSupported(id) ? [] : ["push.certUnsupported"])
+            + ["push.nodeFooter"] + (model.nodeNoticesSupported(id) ? [] : ["push.nodeUnsupported"])
           Text(verbatim: parts.map { L10n.string($0) }.joined(separator: "\n\n"))
         }
       }
@@ -98,6 +101,7 @@ struct PushDefaultsSection: View {
       Toggle("push.unreachable", isOn: $model.pushDefaults.unreachable)
       CVEThresholdPicker(threshold: $model.pushDefaults.cveMin)
       CertThresholdPicker(threshold: $model.pushDefaults.certMin)
+      Toggle("push.node", isOn: $model.pushDefaults.nodeLost)
     } header: {
       Text("settings.push.defaults")
     } footer: {

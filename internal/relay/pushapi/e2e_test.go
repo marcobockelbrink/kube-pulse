@@ -97,7 +97,7 @@ func TestEndToEndAgentToPush(t *testing.T) {
 	t.Cleanup(func() { cancel(); <-done })
 
 	rep.Observe(pulse.Pulse{Status: pulse.StatusRed, NodesTotal: 3, NodesReady: 2,
-		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a"}}})
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a", State: pulse.NodeNotReady}}})
 	if c := rec.next(t); c != http.StatusNotFound {
 		t.Fatalf("first report: %d, want 404 unknown_cluster", c)
 	}

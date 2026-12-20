@@ -243,6 +243,7 @@ struct AgentConnectionTests {
     #expect(got.coveredSince == nil)
     #expect(got.truncatedBefore == nil)
     #expect(agent.eventRequests.with { $0 }.map(\.hasSince) == [false])
+    #expect(agent.eventRequests.with { $0 }.map(\.includeNodeEvents) == [true], "Node-Einträge nur auf Wunsch des Clients")
   }
 
   @Test func listEventsMapsCoverageFields() async throws {

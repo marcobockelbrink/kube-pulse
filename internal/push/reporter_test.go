@@ -301,7 +301,7 @@ func TestReporterDetailsEncrypted(t *testing.T) {
 	rep, id := startReporter(t, r, nil)
 	rep.Observe(pulse.Pulse{
 		Status:        pulse.StatusRed,
-		NotReadyNodes: []pulse.NotReadyNode{{Name: "secret-node-1"}, {Name: "secret-node-2"}},
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "secret-node-1", State: pulse.NodeNotReady}, {Name: "secret-node-2", State: pulse.NodeNotReady}},
 		CrashingPods:  []pulse.CrashingPod{{Namespace: "prod", Name: "billing-0"}},
 		PodsCrashing:  7,
 	})
@@ -570,6 +570,51 @@ func TestReporterDropsNoticesAfterRejection(t *testing.T) {
 	}
 }
 
+// Verhalten: Ein älteres Relay, das nur die Art „node“ nicht kennt (400), nimmt
+// den Bericht ohne diese Art an; cve und cert kommen an. Die angenommene Menge
+// gilt eine Stunde, ohne dass jeder Bericht neu abgelehnt wird.
+func TestReporterDropsOnlyNewestKindsOnRejection(t *testing.T) {
+	var rejected atomic.Int32
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if _, ok := g.report.Notices["node"]; ok {
+			rejected.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	fixed := func(kind string) NoticeSource {
+		return NoticeSource{Kind: kind,
+			Build: func(pulse.Pulse, pushproto.Keys, string) ([]pushproto.Notice, bool, error) {
+				return []pushproto.Notice{{Tag: kind, Level: "x", D: "d"}}, true, nil
+			},
+			Fingerprint: func(pulse.Pulse, pushproto.Keys) (string, bool) { return kind, true }}
+	}
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.Notices = []NoticeSource{fixed("cve"), fixed("cert"), fixed("node")}
+		c.Heartbeat = 50 * time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	first, second := r.next(t), r.next(t)
+	if _, ok := first.report.Notices["node"]; !ok {
+		t.Fatalf("first report should carry node: %s", first.body)
+	}
+	if _, ok := second.report.Notices["node"]; ok || len(second.report.Notices["cve"]) != 1 ||
+		len(second.report.Notices["cert"]) != 1 || second.report.Time != first.report.Time {
+		t.Fatalf("re-send must keep cve and cert, drop node: %s", second.body)
+	}
+	// Folgeberichte: weiter ohne node, kein neuer Fehlversuch.
+	for i := 0; i < 2; i++ {
+		g := r.next(t)
+		if _, ok := g.report.Notices["node"]; ok || len(g.report.Notices["cve"]) != 1 {
+			t.Fatalf("later report: %s", g.body)
+		}
+	}
+	if rejected.Load() != 1 {
+		t.Fatalf("relay rejected %d times, want 1", rejected.Load())
+	}
+}
+
 // Verhalten: Andere Fehler (etwa 503) lassen die Hinweise im Bericht; es
 // gilt der übliche Wiederholversuch.
 func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
@@ -594,7 +639,7 @@ func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
 func TestDetailsRolloutsFirst(t *testing.T) {
 	d := details(pulse.Pulse{
 		Status:        pulse.StatusYellow,
-		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a"}},
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a", State: pulse.NodeNotReady}},
 		StuckRollouts: []pulse.StuckRollout{{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutCrashing}},
 		RolloutsStuck: 1,
 		CrashingPods:  []pulse.CrashingPod{{Namespace: "shop", Name: "web-7d9f-abcde", Rollout: "web"}},
@@ -622,7 +667,7 @@ func TestDetailsRolloutsFirst(t *testing.T) {
 func TestDetailsRedRolloutsLast(t *testing.T) {
 	d := details(pulse.Pulse{
 		Status:        pulse.StatusRed,
-		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a"}},
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a", State: pulse.NodeNotReady}},
 		StuckRollouts: []pulse.StuckRollout{
 			{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment},
 			{Namespace: "shop", Name: "db", Kind: pulse.KindStatefulSet},
@@ -691,5 +736,59 @@ func TestReporterNewStuckRolloutWaitsForHeartbeat(t *testing.T) {
 	}
 	if g.report.Status != "yellow" || d.RolloutsStuck != 1 || d.Names[0] != "shop/web" {
 		t.Fatalf("heartbeat = %s, details = %+v", g.report.Status, d)
+	}
+}
+
+// Verhalten: Im Statustext zählen und heißen nur wirklich nicht bereite Nodes;
+// beitretende und in Wartung zählen nicht, auch nicht über NodesTotal-NodesReady.
+func TestDetailsCountOnlyNotReadyNodes(t *testing.T) {
+	p := pulse.Pulse{
+		Status: pulse.StatusRed, NodesTotal: 5, NodesReady: 2, NodesJoining: 1, NodesMaintenance: 1,
+		NotReadyNodes: []pulse.NotReadyNode{
+			{Name: "joining", State: pulse.NodeJoining},
+			{Name: "broken", State: pulse.NodeNotReady},
+			{Name: "drained", State: pulse.NodeMaintenance},
+		},
+	}
+	d := details(p)
+	if d.NodesNotReady != 1 || len(d.Names) != 1 || d.Names[0] != "broken" {
+		t.Fatalf("details = %+v", d)
+	}
+	// Nur beitretende: keine nicht bereiten Nodes.
+	p = pulse.Pulse{Status: pulse.StatusYellow, NodesTotal: 3, NodesReady: 2, NodesJoining: 1,
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "joining", State: pulse.NodeJoining}}}
+	if d := details(p); d.NodesNotReady != 0 || len(d.Names) != 0 {
+		t.Fatalf("joining only: %+v", d)
+	}
+}
+
+// Verhalten: Nach jeder vom Relay angenommenen Meldung wird OnReported
+// gerufen, nach einer abgelehnten nicht.
+func TestReporterCallsOnReportedAfterAck(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, _ got) {
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	var calls atomic.Int32
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.OnReported = func() { calls.Add(1) }
+		c.MinBackoff, c.MaxBackoff = 300*time.Millisecond, 300*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t) // rejected; the retry follows after 300 ms
+	time.Sleep(50 * time.Millisecond)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("OnReported after a failed report: %d calls", n)
+	}
+	r.next(t) // retry accepted
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("OnReported calls = %d, want 1", n)
 	}
 }

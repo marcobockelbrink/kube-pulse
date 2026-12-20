@@ -1,7 +1,9 @@
 package io.github.marcobockelbrink.kubepulse.agent
 
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.NodeGrace
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
+import io.github.marcobockelbrink.kubepulse.model.ClusterSettingsSource
 import io.github.marcobockelbrink.kubepulse.push.PushConfigSource
 import io.grpc.ManagedChannel
 
@@ -19,4 +21,14 @@ object AgentWiring {
 
     fun pushConfigs(open: (String, ByteArray, ClientIdentity?) -> ManagedChannel = AgentChannel::open): PushConfigSource =
         PushConfigSource { config, identity, token -> PushConfigFetcher(config, { open(config.addr, config.serverCaDer, identity) }).fetch(token) }
+
+    /** `GetClusterSettings` und `SetClusterSettings` mit der Geräte-Identität (mTLS). */
+    fun clusterSettings(open: (String, ByteArray, ClientIdentity?) -> ManagedChannel = AgentChannel::open): ClusterSettingsSource =
+        object : ClusterSettingsSource {
+            override suspend fun get(config: ClusterConfig, identity: ClientIdentity, accessToken: String?) =
+                ClusterSettingsFetcher(config, { open(config.addr, config.serverCaDer, identity) }).get(accessToken)
+
+            override suspend fun set(config: ClusterConfig, identity: ClientIdentity, accessToken: String?, grace: NodeGrace, baseVersion: Long) =
+                ClusterSettingsFetcher(config, { open(config.addr, config.serverCaDer, identity) }).set(accessToken, grace, baseVersion)
+        }
 }

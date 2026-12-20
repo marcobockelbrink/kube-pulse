@@ -22,3 +22,6 @@ func (a *Agent) SetCVEEveryForE2E(d time.Duration) { a.cveEvery = d }
 
 // PulseForE2E returns the latest pulse the agent collected.
 func (a *Agent) PulseForE2E() (pulse.Pulse, bool) { return a.store.Get() }
+
+// HistoryForE2E returns the event log of this replica, newest first.
+func (a *Agent) HistoryForE2E() pulse.History { return a.store.History(time.Time{}) }

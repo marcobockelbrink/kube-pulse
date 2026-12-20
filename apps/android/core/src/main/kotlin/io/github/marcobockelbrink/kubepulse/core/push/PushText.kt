@@ -87,6 +87,7 @@ object PushText {
      */
     fun renderNotice(notice: PushNotice, name: String?, details: CveDetails?, locale: Locale): Pair<String, String> {
         if (notice.status.isNotice && notice.kind == "cert") return renderCert(notice, name, null, locale)
+        if (notice.status.isNotice && notice.kind == "node") return renderNode(notice, name, null, locale)
         val de = locale.language == "de"
         val fallback = genericNotice(locale) to ""
         if (!notice.status.isNotice || notice.kind != "cve") return fallback
@@ -152,6 +153,28 @@ object PushText {
         val days = certDays(level, details.notAfter, now)
         val unit = if (de) (if (days == 1) "Tag" else "Tagen") else (if (days == 1) "day" else "days")
         return title to (if (de) "Zertifikat läuft in $days $unit ab: $what" else "Certificate expires in $days $unit: $what")
+    }
+
+    /**
+     * Hinweis zu verschwundenen Nodes (wie iOS `PushText.render(_:name:node:)`): Titel „Cluster {name}“. Ein Node mit
+     * Kurztext nennt ihn („Node node-3 ist verschwunden (nicht vom Autoscaler entfernt)“); mehrere: Sammeltext; ohne
+     * Kurztext der allgemeine Satz. Die Art wird nie „behoben“: Ohne Namen oder bei fremdem Status (auch
+     * `notice_resolved`) bzw. fremder Art gibt es den allgemeinen Text.
+     */
+    fun renderNode(notice: PushNotice, name: String?, details: NodeDetails?, locale: Locale): Pair<String, String> {
+        val de = locale.language == "de"
+        val fallback = genericNotice(locale) to ""
+        if (notice.status != PushStatus.NOTICE_NEW || notice.kind != "node") return fallback
+        val n = name?.let { sanitise(it, MAX_NAME) }?.takeIf { it.isNotEmpty() } ?: return fallback
+        val title = "Cluster $n"
+        val count = maxOf(1, notice.count)
+        if (count > 1) return title to (if (de) "$count Nodes verschwunden" else "$count nodes disappeared")
+        if (details == null) return title to (if (de) "Ein Node ist verschwunden" else "A node disappeared")
+        val node = sanitise(details.name, MAX_DETAIL_NAME)
+        return title to (
+            if (de) "Node $node ist verschwunden (nicht vom Autoscaler entfernt)"
+            else "Node $node disappeared (not removed by an autoscaler)"
+            )
     }
 
     /** Ganze Tage bis zum Ablauf (abgerundet, wie in der App), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze. */

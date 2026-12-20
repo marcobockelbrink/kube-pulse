@@ -143,7 +143,7 @@ public enum PushText {
   static let maxName = 80
   static let maxDetailName = 64
 
-  /// Fremde Zeichenketten für die Anzeige: Steuer-, Zeilen-/Absatztrenner- und Bidi-Formatzeichen
+  /// Fremde Zeichenketten für die Anzeige: Steuer-, Zeilen-/Absatztrenner- und alle Formatzeichen (Unicode Cf, u. a. Bidi, Zero-Width, BOM)
   /// werden zu Leerzeichen, Leerraum zusammengezogen, auf `max` Zeichen gekürzt.
   public static func sanitise(_ s: String, max: Int) -> String {
     var out = String.UnicodeScalarView()
@@ -151,7 +151,7 @@ public enum PushText {
       let v = u.value
       let bad =
         u.properties.generalCategory == .control || u.properties.generalCategory == .lineSeparator
-        || u.properties.generalCategory == .paragraphSeparator
+        || u.properties.generalCategory == .paragraphSeparator || u.properties.generalCategory == .format
         || v == 0x200E || v == 0x200F || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v)
       out.append(bad ? " " : u)
     }
@@ -249,6 +249,25 @@ public enum PushText {
     let days = certDays(level, notAfter: d.notAfter, now: now)
     let unit = de ? (days == 1 ? "Tag" : "Tagen") : (days == 1 ? "day" : "days")
     return (title, de ? "Zertifikat läuft in \(days) \(unit) ab: \(what)" : "Certificate expires in \(days) \(unit): \(what)")
+  }
+
+  /// Hinweis zu verschwundenen Nodes: Titel „Cluster {name}“. Ein Node mit Kurztext: „Node {name} ist verschwunden
+  /// (nicht vom Autoscaler entfernt)“; mehrere: Sammeltext; ohne Kurztext der allgemeine Satz. Den Hinweis löst der
+  /// Agent nie auf; andere Status gelten als allgemeiner Text.
+  public static func render(_ n: PushNotice, name: String?, node d: NodeDetails?, language: String)
+    -> (title: String, body: String)
+  {
+    let de = Locale.Language(identifier: language).languageCode == .german
+    let fallback = (title: genericNotice(language: language), body: "")
+    guard n.status == .noticeNew, n.kind == "node", let raw = name else { return fallback }
+    let name = sanitise(raw, max: maxName)
+    guard !name.isEmpty else { return fallback }
+    let title = "Cluster \(name)"
+    if n.count > 1 { return (title, de ? "\(n.count) Nodes verschwunden" : "\(n.count) nodes disappeared") }
+    guard let d else { return (title, de ? "Ein Node ist verschwunden" : "A node disappeared") }
+    return (title, de
+      ? "Node \(d.name) ist verschwunden (nicht vom Autoscaler entfernt)"
+      : "Node \(d.name) disappeared (not removed by an autoscaler)")
   }
 
   /// Ganze Tage bis zum Ablauf (abgerundet, wie in der App), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze.

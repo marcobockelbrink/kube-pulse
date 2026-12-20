@@ -61,6 +61,7 @@ extension AppEnvironment {
       wipeSecrets: { try KeychainWipe.wipe(accessGroup: group) },
       eventLog: EventLog(store: eventStore),
       eventSource: { AgentConnection(config: $0, device: $1) },
+      settings: { AgentConnection(config: $0, device: $1) },
       push: PushBuild.isEnabled(Bundle.main.infoDictionary)
         ? PushEnvironment(
           vault: PushVault(store: SecureStore(accessGroup: group)),

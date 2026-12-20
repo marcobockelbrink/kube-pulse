@@ -918,3 +918,46 @@ func TestDeleteClusterRemovesNoticeRows(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsOnlyHigherVersion(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	if err := s.CreateCluster(ctx, newCluster("a", time.Now()), 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadSettings(ctx, "a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty: err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.SaveSettings(ctx, "a", 3, "YWJj"); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	for _, v := range []int64{3, 2} {
+		stored, err := s.SaveSettings(ctx, "a", v, "ZGVm")
+		if !errors.Is(err, ErrStale) || stored != 3 {
+			t.Fatalf("save v%d = %d, %v; want 3, ErrStale", v, stored, err)
+		}
+	}
+	if _, err := s.SaveSettings(ctx, "a", 4, "ZGVm"); err != nil {
+		t.Fatalf("higher save: %v", err)
+	}
+	if v, b, err := s.LoadSettings(ctx, "a"); err != nil || v != 4 || b != "ZGVm" {
+		t.Fatalf("load = %d %q %v; want 4 ZGVm", v, b, err)
+	}
+}
+
+func TestDeleteClusterRemovesSettings(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	old := time.Now().Add(-48 * time.Hour)
+	if err := s.CreateCluster(ctx, newCluster("a", old), 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveSettings(ctx, "a", 1, "YWJj"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteStaleClusters(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var cnt int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM cluster_settings`).Scan(&cnt); err != nil || cnt != 0 {
+		t.Fatalf("cluster_settings rows = %d, %v; want 0", cnt, err)
+	}
+}

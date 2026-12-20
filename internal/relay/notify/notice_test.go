@@ -600,3 +600,61 @@ func TestNoticeCertWithdrawnKeepsNotified(t *testing.T) {
 	e.wantMsgs(newMsg("tok1", "cert", 1, "d7", "blob-a")) // nur die erste
 	e.wantNotified("d1", "cert", "a=d7")
 }
+
+// Verhalten (Art node): Zwei Replikas melden denselben Tag, daraus wird eine
+// Mitteilung; ohne Kurztext-Verlust und ohne „behoben“ später.
+func TestNoticeNodeTwoReplicasOneMessage(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "node", "lost"))
+	n := []pushproto.Notice{nt("a", "lost")}
+	e.n.ReportNotices(cid, "r1", map[string][]pushproto.Notice{"node": n})
+	e.n.ReportNotices(cid, "r2", map[string][]pushproto.Notice{"node": n})
+	e.n.Tick(e.ctx)
+	e.wantMsgs(newMsg("tok1", "node", 1, "lost", "blob-a"))
+	e.wantOpen("node", "a=lost")
+}
+
+// Verhalten (Art node): Vier auf einmal ergeben eine Sammelmitteilung.
+func TestNoticeNodeFourAtOnceSummary(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "node", "lost"))
+	e.reportNotices("r1", "node", nt("a", "lost"), nt("b", "lost"), nt("c", "lost"), nt("d", "lost"))
+	e.wantMsgs(newMsg("tok1", "node", 4, "lost", ""))
+}
+
+// Verhalten (Art node, explicitResolve): Fällt der Tag weg, kommt nie eine
+// „behoben“-Mitteilung, und der Vermerk beim Gerät bleibt.
+func TestNoticeNodeVanishedIsSilent(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "node", "lost"))
+	e.reportNotices("r1", "node", nt("a", "lost"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "node")
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "node")
+	e.wantMsgs(newMsg("tok1", "node", 1, "lost", "blob-a"))
+	e.wantNotified("d1", "node", "a=lost")
+}
+
+// Verhalten (Art node): Ein zurückgezogener Tag (nach 24 h) ist still und
+// meldet nichts; kommt er mit derselben Stufe zurück, gibt es keine zweite
+// Mitteilung.
+func TestNoticeNodeWithdrawnSilent(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "node", "lost"))
+	e.reportNotices("r1", "node", nt("a", "lost"))
+	e.clock.Add(21 * time.Minute)
+	w := pushproto.Notice{Tag: "a", Withdrawn: true}
+	e.reportNotices("r1", "node", w)
+	e.wantMsgs(newMsg("tok1", "node", 1, "lost", "blob-a"))
+	e.wantNotified("d1", "node", "a=lost")
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "node", nt("a", "lost"))
+	e.wantMsgs(newMsg("tok1", "node", 1, "lost", "blob-a"))
+}
+
+// Verhalten (Art node): Es gibt nur die Stufe lost; wiederholte Berichte
+// desselben Tags lösen keine zweite Mitteilung aus.
+func TestNoticeNodeNoRiseNoSecondPush(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "node", "lost"))
+	e.reportNotices("r1", "node", nt("a", "lost"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "node", nt("a", "lost"))
+	e.wantMsgs(newMsg("tok1", "node", 1, "lost", "blob-a"))
+}

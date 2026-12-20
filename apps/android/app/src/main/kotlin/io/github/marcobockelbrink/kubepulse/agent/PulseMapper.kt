@@ -9,6 +9,7 @@ import io.github.marcobockelbrink.kubepulse.core.CveLevel
 import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
@@ -72,8 +73,10 @@ object PulseMapper {
         nodesTotal = count(p.nodesTotal),
         nodesReady = count(p.nodesReady),
         notReadyNodes = p.notReadyNodesList.take(MAX_ENTRIES).map {
-            NotReadyNode(name(it.name), if (it.hasSince()) instant(it.since) else null, reason(it.reason))
+            NotReadyNode(name(it.name), if (it.hasSince()) instant(it.since) else null, reason(it.reason), nodeState(it.state))
         },
+        nodesJoining = count(p.nodesJoining),
+        nodesMaintenance = count(p.nodesMaintenance),
         crashingPods = p.crashingPodsList.take(MAX_ENTRIES).map {
             CrashingPod(
                 namespace = name(it.namespace),
@@ -124,6 +127,13 @@ object PulseMapper {
         cve = cve(p),
         certs = certs(p),
     )
+
+    /** „Tritt bei“ und „in Wartung“ nur, wenn der Agent es sagt; Wert 0 (älterer Agent) und Unbekanntes gelten als nicht bereit. */
+    private fun nodeState(s: PulseOuterClass.NodeState): NodeState = when (s) {
+        PulseOuterClass.NodeState.NODE_STATE_JOINING -> NodeState.JOINING
+        PulseOuterClass.NodeState.NODE_STATE_MAINTENANCE -> NodeState.MAINTENANCE
+        else -> NodeState.NOT_READY
+    }
 
     /** So viele Funde, Versionen und Fixes listet der Agent höchstens; mehr übernimmt die App nicht. */
     private const val MAX_VULNERABILITIES = 50

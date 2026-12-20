@@ -209,8 +209,8 @@ private let cid = "66bd7e29306bc0837bebbf2b330fbb46"
     let stub = HTTPStub { _ in .init(status: 200) }
     let r = try await RelayClient(session: stub.session).subscribe(
       try config(v), deviceID: Self.device, apnsToken: Self.token, switches: .defaultNew)
-    #expect(r == RelaySupport(unreachable: true, notices: true, certNotices: true))
-    #expect(String(decoding: stub.requests[0].body, as: UTF8.self).hasSuffix(#""unreachable":true,"notice_min":{"cve":"high","cert":"d30"}}"#))
+    #expect(r == RelaySupport(unreachable: true, notices: true, certNotices: true, nodeNotices: true))
+    #expect(String(decoding: stub.requests[0].body, as: UTF8.self).hasSuffix(#""unreachable":true,"notice_min":{"cve":"high","cert":"d30","node":"lost"}}"#))
   }
 
   @Test func thresholdOffLeavesTheFieldOut() async throws {
@@ -231,9 +231,9 @@ private let cid = "66bd7e29306bc0837bebbf2b330fbb46"
     }
     let r = try await RelayClient(session: stub.session).subscribe(
       try config(v), deviceID: Self.device, apnsToken: Self.token, switches: .defaultNew)
-    #expect(r == RelaySupport(unreachable: true, notices: false, certNotices: false))
-    #expect(stub.requests.count == 3, "mit beiden Schwellen, nur mit `cve`, ohne Schwelle")
-    #expect(String(decoding: stub.requests[2].body, as: UTF8.self).hasSuffix(#""unreachable":true}"#))
+    #expect(r == RelaySupport(unreachable: true, notices: false, certNotices: false, nodeNotices: false))
+    #expect(stub.requests.count == 4, "mit allen Arten, ohne `node`, nur mit `cve`, ohne Schwelle")
+    #expect(String(decoding: stub.requests[3].body, as: UTF8.self).hasSuffix(#""unreachable":true}"#))
   }
 
   /// Noch älter: kennt weder Hinweise noch „Nicht erreichbar“.

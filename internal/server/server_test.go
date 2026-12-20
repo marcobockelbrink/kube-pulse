@@ -214,7 +214,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"protocol_level": 16, "min_app_level": 17,
 		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
 		"resources": 22, "node_resources": 23, "cve": 24, "certs": 25,
-		"stuck_rollouts": 26, "rollouts_stuck": 27,
+		"stuck_rollouts": 26, "rollouts_stuck": 27, "nodes_joining": 28, "nodes_maintenance": 29,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {
@@ -233,6 +233,12 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 			if f := fs.ByName(protoreflect.Name(name)); f == nil || int(f.Number()) != num {
 				t.Errorf("%s.%s: want number %d, got %v", msg.ProtoReflect().Descriptor().Name(), name, num, f)
 			}
+		}
+	}
+	for name, num := range map[string]int{"NOT_READY": 1, "JOINING": 2, "MAINTENANCE": 3} {
+		v := kubepulsev1.NodeState(0).Descriptor().Values().ByName(protoreflect.Name("NODE_STATE_" + name))
+		if v == nil || int(v.Number()) != num {
+			t.Errorf("enum NodeState %s: want %d, got %v", name, num, v)
 		}
 	}
 	for name, num := range map[string]int{"OFF": 1, "NO_ACCESS": 2, "PARTIAL": 3, "OK": 4} {
@@ -346,11 +352,12 @@ func TestListEventsErrors(t *testing.T) {
 // Verhalten: Die Feldnummern der Verlauf-Nachrichten bleiben stabil.
 func TestEventProtoFieldNumbersStable(t *testing.T) {
 	for msg, want := range map[protoreflect.ProtoMessage]map[string]int{
-		&kubepulsev1.ListEventsRequest{}:  {"since": 1},
+		&kubepulsev1.ListEventsRequest{}:  {"since": 1, "include_node_events": 2},
 		&kubepulsev1.ListEventsResponse{}: {"events": 1, "recording_since": 2, "covered_since": 3, "truncated_before": 4},
 		&kubepulsev1.PulseEvent{}: {"id": 1, "time": 2, "from": 3, "to": 4, "not_ready_nodes": 5,
-			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9},
-		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3},
+			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9, "node_event": 10},
+		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3, "state": 4},
+		&kubepulsev1.NodeEvent{}:    {"kind": 1, "name": 2, "reason": 3},
 		&kubepulsev1.CrashingPod{}: {"namespace": 1, "name": 2, "restarts": 3, "since": 4,
 			"reason": 5, "exit_code": 6, "container": 7, "image": 8, "rollout": 9},
 		&kubepulsev1.StuckRollout{}: {"namespace": 1, "name": 2, "kind": 3, "reason": 4, "ready": 5,
@@ -1076,5 +1083,31 @@ func TestCVEURLRejectsUserinfo(t *testing.T) {
 	}
 	if got := cveURL("https://example.org/x"); got == "" {
 		t.Error("plain https dropped")
+	}
+}
+
+// Verhalten: Node-Einträge im Verlauf bekommen nur Apps zu sehen, die sie
+// ausdrücklich anfordern; ältere Apps (ohne Feld) sehen nur Ampel-Wechsel.
+func TestListEventsNodeEntriesOnlyOnRequest(t *testing.T) {
+	store := &pulse.Store{}
+	t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	store.Set(pulse.Pulse{Timestamp: t0, Status: pulse.StatusGreen})
+	store.Set(pulse.Pulse{Timestamp: t0.Add(time.Minute), Status: pulse.StatusGreen,
+		NodeChanges: []pulse.NodeChange{{Kind: "joined", Name: "node-3", At: t0.Add(time.Minute)}}})
+	client := startTestServer(t, store)
+
+	resp, err := client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(resp.GetEvents()) != 1 || resp.GetEvents()[0].GetNodeEvent() != nil {
+		t.Fatalf("without the flag want only the start entry, got %v", resp.GetEvents())
+	}
+	resp, err = client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{IncludeNodeEvents: true})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(resp.GetEvents()) != 2 || resp.GetEvents()[0].GetNodeEvent().GetName() != "node-3" {
+		t.Fatalf("with the flag want the node entry too, got %v", resp.GetEvents())
 	}
 }

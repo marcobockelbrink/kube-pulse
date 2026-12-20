@@ -106,15 +106,21 @@ CREATE TABLE IF NOT EXISTS notice_notified (
   PRIMARY KEY (cluster_id, device_id, kind, tag),
   FOREIGN KEY (cluster_id, device_id) REFERENCES subscription(cluster_id, device_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS cluster_settings (
+  cluster_id TEXT PRIMARY KEY REFERENCES cluster(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  blob TEXT NOT NULL
+);
 `
 
 // schemaVersion: 3 = subscription.last_pushed; 4 = cluster.sleep,
 // cluster.signed_off_at, subscription.unreachable; 5 = Tabelle cve_list (legt
 // schema selbst an, kein eigener Migrationsschritt nötig); 6 = Tabellen notice
 // und notice_notified (legt schema an), subscription.notice_min und
-// subscription.last_notice_push_at. Löschen von Cluster oder Anmeldung räumt
+// subscription.last_notice_push_at; 7 = Tabelle cluster_settings (legt schema
+// an, kein eigener Migrationsschritt nötig). Löschen von Cluster oder Anmeldung räumt
 // die Zeilen per ON DELETE CASCADE mit ab (foreign_keys ist an).
-const schemaVersion = 6
+const schemaVersion = 7
 
 // Open öffnet (oder legt an) die Datenbank unter path. Die Datei ist nur
 // für den Eigentümer lesbar (0600).
@@ -819,4 +825,38 @@ func (s *Store) ForgetNotice(ctx context.Context, clusterID, kind, tag string) e
 		}
 	}
 	return tx.Commit()
+}
+
+// ErrStale: Die Version der Einstellungen ist nicht höher als die gespeicherte.
+var ErrStale = errors.New("version not higher than stored")
+
+// SaveSettings legt den (für den Relay undurchsichtigen) Einstellungs-Blob
+// eines Clusters ab, aber nur mit höherer Version als gespeichert. Sonst
+// ErrStale und die gespeicherte Version in stored.
+func (s *Store) SaveSettings(ctx context.Context, clusterID string, version int64, blob string) (stored int64, err error) {
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO cluster_settings (cluster_id, version, blob) VALUES (?, ?, ?)
+		 ON CONFLICT(cluster_id) DO UPDATE SET version = excluded.version, blob = excluded.blob
+		 WHERE excluded.version > cluster_settings.version`,
+		clusterID, version, blob)
+	if err != nil {
+		return 0, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return version, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT version FROM cluster_settings WHERE cluster_id = ?`, clusterID).Scan(&stored)
+	if err != nil {
+		return 0, err
+	}
+	return stored, ErrStale
+}
+
+// LoadSettings liefert Version und Blob; ErrNotFound, wenn nichts gespeichert ist.
+func (s *Store) LoadSettings(ctx context.Context, clusterID string) (version int64, blob string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT version, blob FROM cluster_settings WHERE cluster_id = ?`, clusterID).Scan(&version, &blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", ErrNotFound
+	}
+	return version, blob, err
 }

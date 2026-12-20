@@ -24,6 +24,8 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit des Clusters setzen (JSON, unterschrieben mit `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit entfernen (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
 | `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung und Abmeldung lesen (unterschrieben mit `subscribe_key`) |
+| `PUT /v1/clusters/{cluster_id}/settings` | Verschlüsselte Cluster-Einstellungen des Agents ablegen (JSON, unterschrieben mit `report_key`) |
+| `GET /v1/clusters/{cluster_id}/settings` | Sie abholen (unterschrieben mit `report_key`, leerer Body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Öffentliche CVE-Liste zum Kubernetes-Kern für die Agents (JSON, mit `ETag`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
@@ -111,6 +113,22 @@ Clusternamen und kann die Details nicht lesen.
   begrenzt (`429` mit `Retry-After`; gezählt erst nach geprüfter Unterschrift). Das Lesen des
   Stands hat ein eigenes Kontingent; auch dort gilt jede Unterschrift einmal (`409 replayed`, ohne das Kontingent zu belasten), eine App fragt also höchstens einmal je Sekunde und Gerät. Fehler, die der Go-HTTP-Server selbst vor dem Relay-Code erzeugt (kaputte
   Anfrage, zu große Header), sind schlichte `400`/`431` ohne Problem-Dokument.
+- **Cluster-Einstellungen (Agent):** `PUT /v1/clusters/{cluster_id}/settings` mit
+  `{"version": <ganze Zahl von 1 bis 2^53>, "blob": "<kanonisches Base64, 1–512 Zeichen>"}`, unterschrieben mit dem
+  `report_key` des Clusters wie die Statusmeldung (Methode, Pfad, Zeit und Body gehen in die
+  Unterschrift ein; beim `GET` ist der Body leer). Der Blob ist für den Relay undurchsichtig
+  (AES-GCM des Agents mit einem eigenen Schlüssel, per HKDF-SHA256 aus `push_key` abgeleitet, Info `kube-pulse/v1/settings`; der Relay kennt `push_key` nicht und kann den Blob weder lesen noch fälschen, Geräte ebenso wenig; der Relay entschlüsselt nie): geprüft werden nur Base64 und Länge. Der
+  Relay speichert je Cluster genau einen Stand und nimmt nur eine **höhere** `version` an;
+  eine gleiche oder niedrigere ergibt `409 conflict` mit der gespeicherten `version` im
+  Problem-Dokument. `GET` liefert `200 {"version","blob"}` mit `ETag: "<version>"`; passt
+  `If-None-Match`, antwortet er `304`. Ist nichts gespeichert oder der Cluster unbekannt:
+  `404 not_found` (ein älterer Relay ohne diese Routen antwortet ebenso). Geräte
+  (`subscribe_key`) können hier weder schreiben noch lesen (`401 bad_signature`). Body über
+  1 KB: `413 too_large`. Das Ablegen hat ein eigenes Kontingent (60 je Cluster und Stunde, `429`),
+  das Abholen zählt bei den Abfragen des Stands (1200). Mit dem Cluster verschwinden auch die
+  Einstellungen (`ON DELETE CASCADE`). Fragen beide Replikas in derselben Sekunde ab, tragen die
+  `GET`-Anfragen dieselbe Unterschrift (kein Body, gleicher Pfad): die zweite bekommt
+  `409 replayed` und holt den Stand beim nächsten Bericht nach. Das ist gewollt und kein Fehler.
 - **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
   der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
   Relay legt den Cluster nur an, wenn SHA-256(`report_key` ‖ `subscribe_key`) die
@@ -119,14 +137,14 @@ Clusternamen und kann die Details nicht lesen.
 - **Anmeldung:** `platform` = `ios`, `token` Hex (64–200 Zeichen), `environment` nur
   `production` (TestFlight und App Store; sonst `400 unsupported_environment`), Schalter
   `red`, `yellow`, `green`, `details`, optional `notice_min` (je Hinweisart die niedrigste
-  Stufe, z. B. `{"cve":"high"}` oder `{"cert":"d7"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
+  Stufe, z. B. `{"cve":"high"}`, `{"cert":"d7"}` oder `{"node":"lost"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
   der Push sofort raus, ohne auf die nächste Meldung zu warten – sofern der Relay seit seinem
   Start schon eine Meldung dieses Clusters bekommen hat (der Replika-Stand liegt nur im
   Speicher). Sonst kommt der Push mit dem nächsten Herzschlag des Agents (spätestens 15 min).
 - **„Wieder grün“** geht nur an Geräte, denen vorher Rot oder Gelb tatsächlich gepusht wurde;
   ein still vermerkter Stand (Schalter aus) zählt nicht.
 - **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve` oder `cert` eine Liste
+  `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve`, `cert` oder `node` eine Liste
   mit `tag` (32 Hex), `level`, `d` (Base64, ≤ 256 Zeichen), `withdrawn`, `renewed` (nur Tag, Stufe und `d` leer; nicht zugleich mit `withdrawn`); höchstens 64 je Art,
   Tags je Art eindeutig, bei `bye` nicht erlaubt; fehlt eine Art, bleibt sie unverändert, eine
   leere Liste heißt „keine offen“). Arten, die der Relay nicht kennt (neuerer Agent), werden
@@ -170,9 +188,20 @@ Clusternamen und kann die Details nicht lesen.
   wurde, einmal `notice_resolved` („erneuert“) aus; der Agent meldet ihn 24 h lang. Ein Tag, der aus
   anderem Grund fehlt (Kappung, Neustart des Agents, Moduswechsel Kubelet, unerreichbar, nicht lesbar),
   bleibt still, und der Vermerk beim Gerät bleibt; kehrt er auf derselben Stufe zurück, kommt keine neue
-  Nachricht. `renewed` ist nur bei `cert` erlaubt (sonst 400). Ein entfernter Fundort (`withdrawn`,
+  Nachricht. `renewed` ist nur bei Arten mit `explicitResolve` (`cert`, `node`) erlaubt (sonst 400). Ein entfernter Fundort (`withdrawn`,
   z. B. Node gelöscht) wird still entfernt; der Vermerk beim Gerät bleibt auch dann. Die Ampel bleibt unberührt. Bis zu 3 neue Funde gehen einzeln
   raus, mehr als Sammelmitteilung; Sperre und Startfenster wie bei `cve`.
+- **Hinweise (Art `node`, ungeplant verschwundene Nodes):** Eine Stufe: `lost`. `tag` wird aus
+  Node-Name und `creationTimestamp` gebildet (32 Hex; ein ersetzter Node gleichen Namens ist ein
+  neuer Fund, beide Replikas melden denselben Tag und ergeben eine Mitteilung), `d` ist der
+  Kurztext (Name, Zeitpunkt, letzter Zustand `ready`/`notready`, Minuten NotReady, ohne
+  vorheriges Sperren). Auflösung wie bei `cert` (`explicitResolve`), aber der Agent sendet nie
+  `renewed`: Es gibt keine „behoben“-Mitteilung, auch nicht, wenn ein Ersatz-Node kommt. Der
+  Fund bleibt 24 h offen und geht danach 24 h lang als `withdrawn` (still, Vermerk beim Gerät
+  bleibt), dann wird er vergessen. Der Agent meldet die Art erst, wenn er die Node-Liste per
+  Watch kennt (sonst fehlt sie im Bericht und der Stand bleibt unverändert). Es gibt keinen
+  Aufstieg (nur `lost`). Bis zu 3 neue Funde gehen einzeln raus, mehr als Sammelmitteilung;
+  Sperre und Startfenster wie bei `cve`. Die Ampel bleibt unberührt.
 - **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
   Sonntag, `time` `HH:MM`; Beginn eingeschlossen, Ende nicht; über Mitternacht und über das
   Wochenende erlaubt). Sie gehört zum Cluster und gilt für alle Geräte; jedes Gerät mit dem
@@ -225,6 +254,8 @@ Clusternamen und kann die Details nicht lesen.
 | `401 bad_signature` | Unterschrift fehlt, falsch, älter/neuer als 300 s, oder `keys` passen nicht zur `cluster_id` |
 | `404 unknown_cluster` | Cluster unbekannt (Anmeldung; Statusmeldung ohne `keys`) |
 | `409 too_many_devices` | schon 50 Geräte für diesen Cluster |
+| `404 not_found` | Einstellungen: Cluster unbekannt oder nichts gespeichert |
+| `409 conflict` | Einstellungen: `version` nicht höher als die gespeicherte (diese steht im Body) |
 | `409 replayed` | genau diese unterschriebene Anfrage hat schon gewirkt |
 | `413 too_large` | Body über 4 KB |
 | `429 rate_limited` | Grenze erreicht (siehe unten) |
@@ -236,6 +267,7 @@ Clusternamen und kann die Details nicht lesen.
 |---|---|
 | Statusmeldungen und Abmeldungen je Cluster | 60 je rollierende Stunde (Überschuss gezählt, Sammel-Log höchstens einmal je Minute) |
 | An- und Abmeldungen, Schlafzeit setzen/entfernen je Cluster | zusammen 120 je rollierende Stunde |
+| Einstellungen ablegen je Cluster | 60 je rollierende Stunde |
 | Stand lesen je Cluster | 1200 je rollierende Stunde |
 | Neue Cluster je IP-Adresse (IPv6: je /56) | 10 je Tag |
 | Cluster insgesamt | 100 000 |
@@ -441,6 +473,8 @@ app@bockelbrink.net" and keeps the input.
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Set the cluster's sleep schedule (JSON, signed with `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Remove the sleep schedule (signed with `subscribe_key`; `200` even if already gone) |
 | `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report and sign-off (signed with `subscribe_key`) |
+| `PUT /v1/clusters/{cluster_id}/settings` | Store the agent's encrypted cluster settings (JSON, signed with `report_key`) |
+| `GET /v1/clusters/{cluster_id}/settings` | Fetch them (signed with `report_key`, empty body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Public CVE list for the Kubernetes core, fetched by agents (JSON, with `ETag`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
@@ -528,6 +562,20 @@ cannot read the details.
   the quota), so an app asks at most once per second and device. Errors produced by the Go
   HTTP server itself before relay code runs (malformed request, oversized headers) are plain
   `400`/`431` without a problem document.
+- **Cluster settings (agent):** `PUT /v1/clusters/{cluster_id}/settings` with
+  `{"version": <integer from 1 to 2^53>, "blob": "<canonical base64, 1-512 characters>"}`, signed with the cluster's
+  `report_key` like the status report (method, path, time and body are part of the signature;
+  the body of `GET` is empty). The blob is opaque to the relay (AES-GCM sealed by the agent with its own key, derived from `push_key` with HKDF-SHA256, info `kube-pulse/v1/settings`; the relay does not know `push_key` and can neither read nor forge the blob, and neither can devices; the relay never decrypts it): only base64 and length are checked. The relay keeps exactly
+  one state per cluster and accepts only a **higher** `version`; an equal or lower one yields
+  `409 conflict` with the stored `version` in the problem document. `GET` returns
+  `200 {"version","blob"}` with `ETag: "<version>"`; a matching `If-None-Match` gets `304`.
+  Nothing stored or unknown cluster: `404 not_found` (an older relay without these routes
+  answers the same). Devices (`subscribe_key`) can neither write nor read here
+  (`401 bad_signature`). Body over 1 KB: `413 too_large`. Storing has its own quota (60 per
+  cluster and hour, `429`); fetching counts with the state reads (1200). The settings go away
+  with the cluster (`ON DELETE CASCADE`). If both replicas fetch in the same second, their
+  `GET` requests carry the same signature (no body, same path): the second gets
+  `409 replayed` and catches up at its next report. This is intended, not an error.
 - **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the
   agent then sends the report once more with `keys` (`report_key`, `subscribe_key`). The relay
   only creates the cluster if SHA-256(`report_key` ‖ `subscribe_key`) yields the `cluster_id`
@@ -536,14 +584,14 @@ cannot read the details.
 - **Subscription:** `platform` = `ios`, `token` hex (64–200 characters), `environment` only
   `production` (TestFlight and App Store; otherwise `400 unsupported_environment`), switches
   `red`, `yellow`, `green`, `details`, optional `notice_min` (per notice kind the lowest level,
-  e.g. `{"cve":"high"}` or `{"cert":"d7"}`; absent means no notices). Subscribing to a cluster that is already red sends the
+  e.g. `{"cve":"high"}`, `{"cert":"d7"}` or `{"node":"lost"}`; absent means no notices). Subscribing to a cluster that is already red sends the
   push right away instead of waiting for the next report – provided the relay has received a
   report from that cluster since it started (replica state is kept in memory only). Otherwise
   the push comes with the agent's next heartbeat (at most 15 min).
 - **"Green again"** only goes to devices that were actually pushed red or yellow before; a
   silently recorded state (switch off) does not count.
 - **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve` or `cert` a list
+  `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve`, `cert` or `node` a list
   of `tag` (32 hex), `level`, `d` (base64, ≤ 256 characters), `withdrawn`, `renewed` (tag only, level and `d` empty; not together with `withdrawn`); at most 64 per kind,
   tags unique per kind, not allowed with `bye`; an absent kind stays unchanged, an empty list
   means none open). Kinds the relay does not know (newer agent) are dropped unchecked and the
@@ -585,10 +633,21 @@ cannot read the details.
   triggers one `notice_resolved` ("renewed") for devices that were notified; the agent reports it
   for 24 h. A tag that is missing for any other reason (cap, agent restart, kubelet mode switch,
   unreachable, unreadable) stays silent and the device's record is kept; if it returns at the same
-  level there is no new message. `renewed` is only allowed for `cert` (400 otherwise). A removed
+  level there is no new message. `renewed` is only allowed for kinds with `explicitResolve` (`cert`, `node`; 400 otherwise). A removed
   location (`withdrawn`, e.g. node deleted) is dropped silently; the device's record is kept here too. The light is untouched. Up to 3
   new findings are sent one by one, more as one summary; throttling and start window as for
   `cve`.
+- **Notices (kind `node`, nodes that vanished unplanned):** one level: `lost`. `tag` is derived
+  from node name and `creationTimestamp` (32 hex; a replaced node of the same name is a new
+  finding, both replicas report the same tag and yield one message), `d` is the short text
+  (name, time, last state `ready`/`notready`, minutes NotReady, without prior cordon).
+  Resolution as for `cert` (`explicitResolve`), but the agent never sends `renewed`: there is no
+  "resolved" message, not even when a replacement node arrives. A finding stays open for 24 h,
+  then goes out as `withdrawn` for 24 h (silent, the device's record is kept), then it is
+  forgotten. The agent only reports the kind once it knows the node list through a watch
+  (otherwise it is absent from the report and the state stays unchanged). There is no rise
+  (only `lost`). Up to 3 new findings are sent one by one, more as one summary; throttling and
+  start window as for `cve`. The light is untouched.
 - **Sleep schedule:** time zone (IANA name) and 1 to 14 weekly windows (`day` 1 = Monday to
   7 = Sunday, `time` `HH:MM`; start inclusive, end exclusive; may cross midnight and the
   weekend). It belongs to the cluster and applies to all devices; any device holding the
@@ -639,6 +698,8 @@ cannot read the details.
 | `401 bad_signature` | signature missing, wrong, older/newer than 300 s, or `keys` do not match the `cluster_id` |
 | `404 unknown_cluster` | cluster unknown (subscription; status report without `keys`) |
 | `409 too_many_devices` | already 50 devices for this cluster |
+| `404 not_found` | settings: cluster unknown or nothing stored |
+| `409 conflict` | settings: `version` not higher than the stored one (which is in the body) |
 | `409 replayed` | this exact signed request has already taken effect |
 | `413 too_large` | body over 4 KB |
 | `429 rate_limited` | limit reached (see below) |
@@ -650,6 +711,7 @@ cannot read the details.
 |---|---|
 | Status reports and sign-offs per cluster | 60 per rolling hour (excess counted, summary log at most once a minute) |
 | Subscribe, unsubscribe, set/remove sleep schedule per cluster | 120 per rolling hour in total |
+| Store settings per cluster | 60 per rolling hour |
 | State reads per cluster | 1200 per rolling hour |
 | New clusters per IP address (IPv6: per /56) | 10 per day |
 | Clusters in total | 100,000 |

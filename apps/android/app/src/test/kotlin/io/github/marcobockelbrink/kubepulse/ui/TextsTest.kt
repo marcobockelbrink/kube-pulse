@@ -742,4 +742,68 @@ class TextsTest {
         assertTrue(summary(certs(io.github.marcobockelbrink.kubepulse.core.KubeletCerts.Ok)).showsCerts)
         assertFalse(ClusterSummary(ClusterState.NoConnection, now).showsCerts)
     }
+
+    private fun summary(p: PulseSnapshot) = ClusterSummary(ClusterState.Live(p, now), now)
+
+    private val nodeBase = PulseSnapshot(PulseStatus.GREEN, 15, nodesTotal = 5, nodesReady = 4)
+
+    /** Beitretende und gesperrte Nodes stehen in der Grünzeile; rot zählt nur, was wirklich nicht bereit ist. */
+    @Test
+    fun reasonNamesJoiningAndMaintenanceNodes() {
+        assertEquals("5/5 nodes", summary(nodeBase.copy(nodesReady = 5)).reason(res))
+        assertEquals("4/5 nodes · 1 joining", summary(nodeBase.copy(nodesJoining = 1)).reason(res))
+        assertEquals("4/5 nodes · 1 in maintenance", summary(nodeBase.copy(nodesMaintenance = 1)).reason(res))
+        assertEquals("3/5 nodes · 1 joining · 1 in maintenance", summary(nodeBase.copy(nodesReady = 3, nodesJoining = 1, nodesMaintenance = 1)).reason(res))
+        // Rot: nur die wirklich nicht bereiten Nodes.
+        val red = nodeBase.copy(status = PulseStatus.RED, nodesReady = 3, nodesJoining = 1)
+        assertEquals("1 node not ready", summary(red).reason(res))
+        assertEquals("2 nodes not ready", summary(red.copy(nodesJoining = 0)).reason(res))
+    }
+
+    /** Die Zählungen des Agenten werden auf die nicht bereiten Nodes begrenzt (wie iOS `NodeCounts`). */
+    @Test
+    fun reasonClampsJoiningAndMaintenanceToTheNotReadyNodes() {
+        assertEquals("5/5 nodes", summary(nodeBase.copy(nodesReady = 5, nodesJoining = 1)).reason(res))
+        assertEquals("5/5 nodes", summary(nodeBase.copy(nodesReady = 5, nodesMaintenance = 2)).reason(res))
+        assertEquals("4/5 nodes · 1 joining", summary(nodeBase.copy(nodesJoining = 3, nodesMaintenance = 3)).reason(res))
+        assertEquals("3/5 nodes · 1 joining · 1 in maintenance", summary(nodeBase.copy(nodesReady = 3, nodesJoining = 1, nodesMaintenance = 9)).reason(res))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun reasonNamesJoiningAndMaintenanceNodesInGerman() {
+        assertEquals("4/5 Nodes · 1 tritt bei", summary(nodeBase.copy(nodesJoining = 1)).reason(res))
+        assertEquals("4/5 Nodes · 1 in Wartung", summary(nodeBase.copy(nodesMaintenance = 1)).reason(res))
+        assertEquals("1 Node nicht bereit", summary(nodeBase.copy(status = PulseStatus.RED, nodesReady = 3, nodesJoining = 1)).reason(res))
+    }
+
+    /** Die Liste des Agenten enthält alle nicht bereiten Nodes, auch beitretende und gesperrte; „+N weitere“ zählt den Rest. */
+    @Test
+    fun hiddenNotReadyNodesCountsWhatTheListLacks() {
+        val states = io.github.marcobockelbrink.kubepulse.core.NodeState.entries
+        val listed = states.mapIndexed { i, st -> io.github.marcobockelbrink.kubepulse.core.NotReadyNode("n$i", null, "", st) }
+        val p = nodeBase.copy(nodesReady = 2, nodesJoining = 1, nodesMaintenance = 1, notReadyNodes = listed)
+        assertEquals(0, summary(p).hiddenNotReadyNodes)
+        assertEquals(1, summary(p.copy(nodesReady = 1)).hiddenNotReadyNodes)
+    }
+
+    private fun nodeLine(state: io.github.marcobockelbrink.kubepulse.core.NodeState, since: Instant? = now.minusSeconds(180)) =
+        nodeStateText(res, io.github.marcobockelbrink.kubepulse.core.NotReadyNode("n", since, "KubeletNotReady", state), now)
+
+    @Test
+    fun nodeStateTexts() {
+        assertEquals("not ready · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.NOT_READY))
+        assertEquals("joining · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.JOINING))
+        assertEquals("in maintenance · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.MAINTENANCE))
+        assertEquals("not ready", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.NOT_READY, since = null))
+        assertEquals("joining", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.JOINING, since = null))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun nodeStateTextsInGerman() {
+        assertEquals("nicht bereit · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.NOT_READY))
+        assertEquals("tritt bei · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.JOINING))
+        assertEquals("in Wartung · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.MAINTENANCE))
+    }
 }

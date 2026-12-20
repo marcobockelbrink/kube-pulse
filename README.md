@@ -15,7 +15,9 @@ die Farbe. Die iOS-App **Kube Pulse** und die CLI `kubepulse` zeigen sie an.
   hängt (Deployment über seiner Fortschrittsfrist, StatefulSet oder DaemonSet seit zehn
   Minuten ohne Fortschritt). Die Apps nennen den Grund: crasht, nicht bereit oder Frist
   überschritten.
-- **Rot:** mindestens ein Node ist nicht bereit, oder der Cluster hat keine Nodes.
+- **Rot:** mindestens ein Node ist nicht bereit, oder der Cluster hat keine Nodes. Ausgenommen sind
+  Nodes, die gerade **beitreten** (jünger als die Anlaufzeit, Standard 10 min) oder **in Wartung**
+  sind (gesperrt oder vom Autoscaler markiert, Standard 30 min): Sie bleiben grau, nicht rot.
 - **Grau** (nur App): keine frischen Daten. Die App zeigt nie Grün, ohne den Cluster
   wirklich gesehen zu haben.
 
@@ -24,6 +26,15 @@ CVE-Liste ab, die der Relay aus OSV und dem offiziellen Kubernetes-CVE-Feed baut
 zeigen die **Sicherheitslücken** im Cluster-Detail und melden neue und behobene CVEs ab einer
 wählbaren Stufe als Mitteilung. Die Ampel ändern sie nicht. Details:
 [docs/relay.md](docs/relay.md#cve-liste).
+
+Der Agent merkt sich außerdem, welche **Nodes kommen und gehen**. Verschwindet ein Node, ohne
+dass ein Autoscaler ihn entfernt oder er vorher gesperrt wurde (abgestürzte VM, von Hand gelöscht),
+kommt mit Push eine Mitteilung „Node … ist verschwunden“ und ein Eintrag im Verlauf; geplantes
+Verkleinern und Wartung bleiben still (nur Verlaufseintrag). Anlaufzeit und Wartungsfrist stellen
+Geräte mit Login (OIDC) ein, nicht Einladungs-Geräte. Die Ampel
+ändert die Mitteilung nie. Grenzen: Die Android-App hat keinen Verlauf, die Ereignisse sieht man
+auf iOS und in der CLI; ein Agent-Neustart vergisst, was währenddessen verschwand. Details:
+[docs/architecture.md](docs/architecture.md#nodes-kommen-und-gehen).
 
 Der Agent liest außerdem das Ablaufdatum der **Kern-Zertifikate** des Clusters: Cluster-CA,
 API-Server (jede Adresse), Client- und Front-Proxy-CA, die CA-Bündel der Webhooks und
@@ -201,13 +212,24 @@ nodes, rollouts) and computes the colour. The iOS app **Kube Pulse** and the CLI
 - **Yellow:** at least one pod is crashing or has not been able to start for five minutes, or a
   rollout is stuck (a Deployment past its progress deadline, a StatefulSet or DaemonSet
   without progress for ten minutes). The apps name the reason: crashing, not ready or deadline exceeded.
-- **Red:** at least one node is not ready, or the cluster has no nodes.
+- **Red:** at least one node is not ready, or the cluster has no nodes. Nodes that are currently
+  **joining** (younger than the join grace, default 10 min) or **in maintenance** (cordoned or
+  marked by an autoscaler, default 30 min) are exempt: they show grey, not red.
 - **Grey** (app only): no fresh data. The app never shows green unless it actually saw the cluster.
 
 With push, the agent also matches the Kubernetes versions (API server, kubelets) against a CVE
 list the relay builds from OSV and the official Kubernetes CVE feed. The apps show the
 **vulnerabilities** in the cluster detail and notify about new and fixed CVEs from a chosen
 level up. They never change the light. Details: [docs/relay.md](docs/relay.md#cve-list).
+
+The agent also tracks which **nodes come and go**. If a node vanishes without an autoscaler
+removing it or it having been cordoned first (crashed VM, deleted by hand), push sends a
+notification "node ... has vanished" and the history gets an entry; planned scale-down and
+maintenance stay silent (history entry only). Devices with login (OIDC), not invitation devices, set
+the join grace and the maintenance grace. The notice never changes
+the light. Limits: the Android app has no history, so events show on iOS and in the CLI; an
+agent restart forgets what vanished meanwhile. Details:
+[docs/architecture.md](docs/architecture.md#nodes-come-and-go).
 
 The agent also reads the expiry of the cluster's **core certificates**: cluster CA, API server
 (every address), client and front-proxy CA, the CA bundles of webhooks and APIServices, and the

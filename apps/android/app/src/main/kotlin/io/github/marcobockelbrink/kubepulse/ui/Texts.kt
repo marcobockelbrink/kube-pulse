@@ -16,6 +16,8 @@ import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeState
+import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.RolloutReason
@@ -107,14 +109,15 @@ class ClusterSummary(
                     Light.RED -> if (p.nodesTotal <= 0) {
                         res.getString(R.string.reason_no_nodes)
                     } else {
-                        val n = maxOf(1, p.nodesTotal - p.nodesReady)
+                        // Nur die wirklich nicht bereiten; beitretende und gesperrte Nodes färben nicht rot.
+                        val n = maxOf(1, p.nodesNotReady)
                         res.getQuantityString(R.plurals.reason_nodes_not_ready, n, n)
                     }
                     // Auch gelb nur wegen hängender Pods oder Rollouts hat einen Grund. Ohne jeden bekannten
                     // Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“ (wie iOS).
                     Light.YELLOW -> podProblems(res, p.crashingCount, p.stuckCount, p.rolloutCount)
                         ?: lightName(res, light)
-                    Light.GREEN -> res.getString(R.string.reason_nodes_ready, p.nodesReady, p.nodesTotal)
+                    Light.GREEN -> nodesLine(res, p)
                     Light.GREY -> res.getString(R.string.state_unknown)
                 }
             }
@@ -132,6 +135,24 @@ class ClusterSummary(
         ClusterState.LoginRequired -> null
         is ClusterState.Live -> if (isStale) res.getString(R.string.note_stale) else null
     }
+}
+
+/** „4/5 Nodes · 1 tritt bei · 1 in Wartung“: die Nodes mit den beitretenden und den gesperrten, die die Ampel nicht färben. */
+fun nodesLine(res: Resources, p: PulseSnapshot): String = listOfNotNull(
+    res.getString(R.string.reason_nodes_ready, p.nodesReady, p.nodesTotal),
+    p.joiningShown.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_nodes_joining, it, it) },
+    p.maintenanceShown.takeIf { it > 0 }?.let { res.getString(R.string.reason_nodes_maintenance, it) },
+).joinToString(" · ")
+
+/** „nicht bereit · 3 min“, „tritt bei · 3 min“ oder „in Wartung · 3 min“; ohne Zeit nur der Zustand. */
+fun nodeStateText(res: Resources, n: NotReadyNode, now: Instant): String {
+    val since = n.since
+    val (plain, withTime) = when (n.state) {
+        NodeState.NOT_READY -> R.string.detail_not_ready to R.string.detail_not_ready_for
+        NodeState.JOINING -> R.string.detail_node_joining to R.string.detail_node_joining_for
+        NodeState.MAINTENANCE -> R.string.detail_node_maintenance to R.string.detail_node_maintenance_for
+    }
+    return if (since == null) res.getString(plain) else res.getString(withTime, duration(res, since, now))
 }
 
 /**
@@ -453,6 +474,8 @@ fun problemText(res: Resources, p: Problem): String = res.getString(
         Problem.INVITE_UNREACHABLE -> R.string.problem_invite_unreachable
         Problem.INVITE_AGENT_TOO_OLD -> R.string.problem_invite_agent_too_old
         Problem.INVITE_RATE_LIMITED -> R.string.problem_invite_rate_limited
+        Problem.SETTINGS_TOO_MANY -> R.string.problem_settings_too_many
+        Problem.SETTINGS_RANGE -> R.string.problem_settings_range
         Problem.UNKNOWN -> R.string.problem_unknown
     },
 )

@@ -9,7 +9,9 @@ import io.github.marcobockelbrink.kubepulse.core.Invite
 import io.github.marcobockelbrink.kubepulse.agent.ServerCaFetcher
 import io.github.marcobockelbrink.kubepulse.agent.TlsServerCaFetcher
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.ClusterSettings
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.NodeGrace
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
@@ -53,6 +55,7 @@ import kotlin.time.TimeSource
  * @property silenceSupported Der Relay kennt „Nicht erreichbar“ (ältere, selbst betriebene nicht).
  * @property noticesSupported Der Relay kennt Hinweise (Schwelle für Sicherheitslücken); sonst ist die Auswahl gesperrt.
  * @property certNoticesSupported Der Relay kennt Zertifikats-Hinweise (ein Relay nur mit `cve` nicht); sonst ist die Auswahl gesperrt.
+ * @property nodeNoticesSupported Der Relay kennt Hinweise zu verschwundenen Nodes (ein Relay ohne `node` nicht); sonst ist der Schalter gesperrt.
  */
 data class ClusterRow(
     val record: ClusterRecord,
@@ -64,6 +67,7 @@ data class ClusterRow(
     val silenceSupported: Boolean = true,
     val noticesSupported: Boolean = true,
     val certNoticesSupported: Boolean = true,
+    val nodeNoticesSupported: Boolean = true,
 ) {
     val id: UUID get() = record.id
 
@@ -128,7 +132,38 @@ class AppEnvironment(
     val invitations: InvitationApi = NoInvitations,
     /** Vermerk „Einlösung läuft“ (synchron gespeichert); in der App `SharedPreferences`. */
     val inviteMarker: InviteMarker = MemoryInviteMarker(),
+    /** Einstellungen eines Clusters beim Agenten (Anlaufzeit, Wartungsfrist); ohne: keine Einstellungen. */
+    val settings: ClusterSettingsSource? = null,
 )
+
+/** `GetClusterSettings`/`SetClusterSettings` beim Agenten (mTLS-Identität und Access-Token des Clusters; eingeladen: `null`). */
+interface ClusterSettingsSource {
+    suspend fun get(config: ClusterConfig, identity: ClientIdentity, accessToken: String?): ClusterSettings
+
+    suspend fun set(config: ClusterConfig, identity: ClientIdentity, accessToken: String?, grace: NodeGrace, baseVersion: Long): ClusterSettings
+}
+
+/** Zustand der Einstellungen „Nodes“ eines Clusters für die Cluster-Seite. */
+sealed interface SettingsState {
+    data object Loading : SettingsState
+
+    /** Der Agent kennt die Einstellungen nicht (älter): der Abschnitt entfällt. */
+    data object Unsupported : SettingsState
+
+    data class Failed(val problem: Problem) : SettingsState
+
+    /**
+     * @property saving Ein Speichern läuft.
+     * @property changedMeanwhile Beim Speichern war schon ein anderer Stand da (`ABORTED`): neu geladen, die Anzeige sagt es.
+     * @property loadError Das (Neu-)Laden ist gescheitert; der zuletzt gelesene Stand bleibt sichtbar, der Fehler steht dabei.
+     */
+    data class Ready(
+        val settings: ClusterSettings,
+        val saving: Boolean = false,
+        val changedMeanwhile: Boolean = false,
+        val loadError: Problem? = null,
+    ) : SettingsState
+}
 
 /** Ohne Keystore für Einladungen (Vorschau, ältere Tests): jedes Anlegen scheitert, es gibt keine Schlüssel. */
 object NoInviteKeys : InviteKeys {
@@ -282,6 +317,10 @@ enum class Problem {
     INVITE_AGENT_TOO_OLD,
     /** Zu viele Einlöseversuche. */
     INVITE_RATE_LIMITED,
+    /** Einstellungen „Nodes“: zu viele Änderungen in kurzer Zeit (`RESOURCE_EXHAUSTED`). */
+    SETTINGS_TOO_MANY,
+    /** Einstellungen „Nodes“: Wert außerhalb des erlaubten Bereichs (`INVALID_ARGUMENT`). */
+    SETTINGS_RANGE,
     UNKNOWN,
     ;
 
@@ -314,6 +353,8 @@ enum class Problem {
                 PushError.INVALID_FIELD, PushError.REPLAYED,
                 -> PUSH_UNAVAILABLE
             }
+            is io.github.marcobockelbrink.kubepulse.agent.SettingsException.Exhausted -> SETTINGS_TOO_MANY
+            is io.github.marcobockelbrink.kubepulse.agent.SettingsException.Invalid -> SETTINGS_RANGE
             is PulseSourceException.AppTooOld -> APP_TOO_OLD
             is PulseSourceException.PermissionDenied -> NOT_AUTHORIZED
             is PulseSourceException.Unauthenticated, is DeviceKeyLost -> LOGIN

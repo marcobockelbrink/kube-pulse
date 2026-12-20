@@ -200,6 +200,10 @@ fun PushDefaultsScreen(defaults: PushSwitches, onChange: (PushSwitches) -> Unit,
             CveThresholdRow(defaults.cveMin, true) { onChange(defaults.copy(cveMin = it)) }
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             CertThresholdRow(defaults.certMin, true) { onChange(defaults.copy(certMin = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            SwitchRow(stringResource(R.string.push_node), defaults.nodeMin != io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF, true) {
+                onChange(defaults.copy(nodeMin = if (it) io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.LOST else io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF))
+            }
         }
     }
 }

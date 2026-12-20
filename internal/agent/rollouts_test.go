@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,5 +98,51 @@ func TestCollectLogsRolloutErrorOncePerChange(t *testing.T) {
 	a.collect(context.Background())
 	if n := strings.Count(logs.String(), "rollouts readable again"); n != 1 {
 		t.Errorf("want one recovery line, got %d:\n%s", n, logs.String())
+	}
+}
+
+// Verhalten: Der Agent behält den Node-Beobachter über die Runden; verschwindet
+// ein vom Autoscaler markierter Node, steht das im Ereignis-Log und die Ampel
+// bleibt grün.
+func TestCollectKeepsNodeTrackerAcrossRounds(t *testing.T) {
+	ready := []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+	keep := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1", UID: "u1"}, Status: corev1.NodeStatus{Conditions: ready}}
+	gone := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n2", UID: "u2"},
+		Spec:   corev1.NodeSpec{Taints: []corev1.Taint{{Key: "ToBeDeletedByClusterAutoscaler"}}},
+		Status: corev1.NodeStatus{Conditions: ready}}
+	cs := fake.NewSimpleClientset(keep, gone)
+	a := peerAgent(t, cs, config.Config{}, &bytes.Buffer{})
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	// The watch goroutine reads the clock too.
+	var offset atomic.Int64
+	a.clock = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.watchNodes(ctx)
+	for deadline := time.Now().Add(5 * time.Second); !a.nodes.Synced(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("node watch did not sync")
+		}
+	}
+
+	a.collect(ctx)
+	if err := cs.CoreV1().Nodes().Delete(ctx, "n2", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	offset.Store(int64(time.Minute))
+	var found bool
+	for deadline := time.Now().Add(5 * time.Second); !found && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		a.collect(ctx)
+		for _, e := range a.store.History(time.Time{}).Events {
+			if e.Node != nil && e.Node.Kind == "removed" && e.Node.Name == "n2" && e.Node.Reason == pulse.NodeLeftAutoscaler {
+				found = true
+			}
+		}
+	}
+	if p, _ := a.store.Get(); p.Status != pulse.StatusGreen {
+		t.Errorf("status %v, want green", p.Status)
+	}
+	if !found {
+		t.Errorf("no removed entry for n2 in %+v", a.store.History(time.Time{}).Events)
 	}
 }

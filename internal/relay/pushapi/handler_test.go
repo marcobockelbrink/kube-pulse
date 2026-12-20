@@ -101,6 +101,7 @@ type req struct {
 	ts           time.Time
 	ip           string
 	contentType  string
+	headers      map[string]string // zusätzliche Kopfzeilen (nicht unterschrieben)
 }
 
 func (e *env) do(r req) *httptest.ResponseRecorder {
@@ -110,6 +111,9 @@ func (e *env) do(r req) *httptest.ResponseRecorder {
 		r.contentType = "application/json"
 	}
 	hr.Header.Set("Content-Type", r.contentType)
+	for k, v := range r.headers {
+		hr.Header.Set(k, v)
+	}
 	if r.ip == "" {
 		r.ip = "192.0.2.1"
 	}

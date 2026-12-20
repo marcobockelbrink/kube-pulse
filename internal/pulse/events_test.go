@@ -187,3 +187,142 @@ func eventsOf(s *Store, since time.Time) ([]Event, time.Time) {
 	h := s.History(since)
 	return h.Events, h.RecordingSince
 }
+
+// Verhalten: Jede Node-Änderung einer Runde ergibt einen eigenen Eintrag,
+// auch ohne Ampelwechsel; der Eintrag trägt die aktuelle Farbe als Von und Nach.
+func TestEventsOneEntryPerNodeChange(t *testing.T) {
+	now := t0.Add(time.Hour)
+	s := storeAt(&now)
+	s.Set(at(0, StatusGreen))
+	round := at(time.Minute, StatusGreen)
+	round.NodeChanges = []NodeChange{
+		{Kind: "removed", Name: "node-1", Reason: NodeLeftAutoscaler, At: round.Timestamp},
+		{Kind: "lost", Name: "node-2", Reason: NodeLeftUnplanned, At: round.Timestamp},
+		{Kind: "joined", Name: "node-3", At: round.Timestamp},
+	}
+	s.Set(round)
+	ev, _ := eventsOf(s, time.Time{})
+	if len(ev) != 4 { // start entry + three node entries
+		t.Fatalf("got %d events, want 4: %+v", len(ev), ev)
+	}
+	got := map[string]bool{}
+	for _, e := range ev[:3] {
+		if e.Node == nil {
+			t.Fatalf("want node entries newest first, got %+v", e)
+		}
+		if e.From != StatusGreen || e.To != StatusGreen || !e.Time.Equal(round.Timestamp) {
+			t.Errorf("node entry %+v must be green→green at the round time", e)
+		}
+		got[e.Node.Kind+"/"+e.Node.Name] = true
+	}
+	for _, k := range []string{"removed/node-1", "lost/node-2", "joined/node-3"} {
+		if !got[k] {
+			t.Errorf("missing node entry %s in %v", k, got)
+		}
+	}
+	if ev[3].Node != nil {
+		t.Errorf("oldest entry must be the start entry: %+v", ev[3])
+	}
+}
+
+// Verhalten: Wechselt die Ampel und ändert sich die Node-Liste in derselben
+// Runde, entstehen beide Einträge; der Node-Eintrag trägt die neue Farbe.
+func TestEventsColorChangeAndNodeChangeInOneRound(t *testing.T) {
+	now := t0.Add(time.Hour)
+	s := storeAt(&now)
+	s.Set(at(0, StatusGreen))
+	round := at(time.Minute, StatusRed)
+	round.NodeChanges = []NodeChange{{Kind: "lost", Name: "node-2", Reason: NodeLeftUnplanned, At: round.Timestamp}}
+	s.Set(round)
+	ev, _ := eventsOf(s, time.Time{})
+	if len(ev) != 3 {
+		t.Fatalf("got %d events, want 3: %+v", len(ev), ev)
+	}
+	var color, node *Event
+	for i := range ev[:2] {
+		if ev[i].Node != nil {
+			node = &ev[i]
+		} else {
+			color = &ev[i]
+		}
+	}
+	if color == nil || node == nil {
+		t.Fatalf("want one color entry and one node entry: %+v", ev[:2])
+	}
+	if color.From != StatusGreen || color.To != StatusRed {
+		t.Errorf("color entry = %v→%v, want green→red", color.From, color.To)
+	}
+	if node.From != StatusRed || node.To != StatusRed || node.Node.Name != "node-2" {
+		t.Errorf("node entry = %v→%v %+v, want red→red node-2", node.From, node.To, node.Node)
+	}
+}
+
+// Verhalten: Node-Einträge zählen zu den 200 Einträgen, höchstens aber 100
+// davon sind Node-Einträge; die ältesten fallen weg.
+func TestNodeEventsCountTowardsCap(t *testing.T) {
+	now := t0.Add(time.Hour)
+	s := storeAt(&now)
+	s.Set(at(0, StatusGreen))
+	round := at(time.Minute, StatusGreen)
+	for i := 0; i < MaxEvents+50; i++ {
+		round.NodeChanges = append(round.NodeChanges, NodeChange{Kind: "joined", Name: "n" + time.Duration(i).String(), At: round.Timestamp})
+	}
+	s.Set(round)
+	ev, _ := eventsOf(s, time.Time{})
+	if len(ev) != MaxNodeEvents+1 {
+		t.Fatalf("got %d events, want %d", len(ev), MaxNodeEvents+1)
+	}
+	if h := s.History(time.Time{}); h.TruncatedBefore.IsZero() {
+		t.Error("dropping node entries must be reported as truncation")
+	}
+}
+
+// Verhalten: Node-Einträge sind Kopien, und Art, Name und Grund gehören zur ID.
+func TestNodeEventIDAndCopy(t *testing.T) {
+	now := t0.Add(time.Hour)
+	idOf := func(c NodeChange) string {
+		s := storeAt(&now)
+		s.Set(at(0, StatusGreen))
+		p := at(time.Minute, StatusGreen)
+		c.At = p.Timestamp
+		p.NodeChanges = []NodeChange{c}
+		s.Set(p)
+		ev, _ := eventsOf(s, time.Time{})
+		ev[0].Node.Name = "changed from outside"
+		again, _ := eventsOf(s, time.Time{})
+		if again[0].Node.Name == "changed from outside" {
+			t.Fatal("node entry shares memory with the history")
+		}
+		return ev[0].ID
+	}
+	base := NodeChange{Kind: "removed", Name: "n1", Reason: NodeLeftAutoscaler}
+	id := idOf(base)
+	for name, c := range map[string]NodeChange{
+		"kind":   {Kind: "lost", Name: "n1", Reason: NodeLeftAutoscaler},
+		"name":   {Kind: "removed", Name: "n2", Reason: NodeLeftAutoscaler},
+		"reason": {Kind: "removed", Name: "n1", Reason: NodeLeftMaintenance},
+	} {
+		if idOf(c) == id {
+			t.Errorf("%s change must change the id", name)
+		}
+	}
+	if idOf(base) != id {
+		t.Error("same change must give the same id")
+	}
+}
+
+// Verhalten: Der Zustand eines Nodes (nicht bereit, Anlauf, Wartung) gehört
+// zum Inhalt des Eintrags und damit zur ID.
+func TestEventIDCoversNodeState(t *testing.T) {
+	now := t0.Add(time.Hour)
+	idOf := func(st NodeState) string {
+		s := storeAt(&now)
+		s.Set(Pulse{Timestamp: t0, Status: StatusRed,
+			NotReadyNodes: []NotReadyNode{{Name: "n1", Reason: "KubeletNotReady", State: st}}})
+		ev, _ := eventsOf(s, time.Time{})
+		return ev[0].ID
+	}
+	if idOf(NodeNotReady) == idOf(NodeJoining) {
+		t.Error("node state must change the id")
+	}
+}

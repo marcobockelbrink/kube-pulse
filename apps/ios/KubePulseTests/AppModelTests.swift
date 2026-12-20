@@ -536,10 +536,13 @@ final class AppModelTests: XCTestCase {
   func makeModel(
     now: @escaping @Sendable () -> Date = { Date() }, owner: any OwnerAuthenticator = AlwaysOwner(),
     source: (@Sendable (ClusterConfig, DeviceIdentity) -> any PulseSource)? = nil,
-    history: FakeHistory? = nil, push: PushEnvironment? = nil, invitations: FakeInviteAgent? = nil
+    history: FakeHistory? = nil, settings: FakeSettings? = nil, push: PushEnvironment? = nil,
+    invitations: FakeInviteAgent? = nil
   ) -> AppModel {
     var eventSource: (@Sendable (ClusterConfig, DeviceIdentity) -> any EventHistorySource)?
     if let history { eventSource = { _, _ in history } }
+    var settingsSource: (@Sendable (ClusterConfig, DeviceIdentity) -> any ClusterSettingsSource)?
+    if let settings { settingsSource = { _, _ in settings } }
     var source = source
     if let invitations, source == nil { source = { _, device in invitations.source(device) } }
     let inviteAPI: @Sendable (ClusterConfig, DeviceIdentity?) -> any InvitationAPI = { _, device in
@@ -556,7 +559,8 @@ final class AppModelTests: XCTestCase {
       oidcClient: { issuer, clientID in OIDCClient(issuer: issuer, clientID: clientID, session: StubIdP.session) },
       ownerAuth: owner, defaults: defaults, now: now, wipeSecrets: { [wiper] in try wiper!.wipe() },
       eventLog: EventLog(store: eventStore, now: now),
-      eventSource: eventSource, push: push, serverCAFetcher: caFetcher, invitations: inviteAPI))
+      eventSource: eventSource, settings: settingsSource, push: push, serverCAFetcher: caFetcher,
+      invitations: inviteAPI))
   }
 
   func addCluster(_ model: AppModel, name: String, issuer: String) async throws -> UUID {

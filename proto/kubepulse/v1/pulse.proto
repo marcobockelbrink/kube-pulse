@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package kubepulse.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1";
@@ -37,6 +38,40 @@ service PulseService {
   // than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
   // current certificate's key. UNIMPLEMENTED from agents without renewal.
   rpc RenewDevice(RenewDeviceRequest) returns (RenewDeviceResponse);
+
+  // GetClusterSettings returns the join and maintenance periods of this
+  // cluster (defaults while version is 0). editable tells whether the
+  // calling device may change them. UNIMPLEMENTED from older agents.
+  rpc GetClusterSettings(GetClusterSettingsRequest) returns (ClusterSettings);
+
+  // SetClusterSettings changes the periods; they apply at once. Only OIDC
+  // devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+  // outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+  // current version (reload and retry). persisted tells whether the values
+  // are stored at the relay (false: this replica only, until restart).
+  // UNIMPLEMENTED from older agents.
+  rpc SetClusterSettings(SetClusterSettingsRequest) returns (ClusterSettings);
+}
+
+message ClusterSettings {
+  // Time a new node may be not ready before the traffic light turns red.
+  google.protobuf.Duration join_grace = 1;
+  // Time a cordoned node may be not ready before the traffic light turns red.
+  google.protobuf.Duration maintenance_grace = 2;
+  // 0 = defaults, never saved.
+  int64 version = 3;
+  // The calling device may change the settings.
+  bool editable = 4;
+  // Stored at the relay (false: this replica only, until restart).
+  bool persisted = 5;
+}
+
+message GetClusterSettingsRequest {}
+
+message SetClusterSettingsRequest {
+  google.protobuf.Duration join_grace = 1;
+  google.protobuf.Duration maintenance_grace = 2;
+  int64 base_version = 3;
 }
 
 message RenewDeviceRequest {
@@ -131,6 +166,11 @@ message Pulse {
   repeated StuckRollout stuck_rollouts = 26;
   // Full number of stuck rollouts, also above the list limit.
   int32 rollouts_stuck = 27;
+
+  // Nodes that are not ready but within their grace period; they do not turn
+  // the traffic light red. nodes_total - nodes_ready includes both.
+  int32 nodes_joining = 28;
+  int32 nodes_maintenance = 29;
 }
 
 // A rollout that does not finish (see docs/superpowers/specs/2026-12-18-rollouts-design.md).
@@ -289,6 +329,29 @@ message NotReadyNode {
   string name = 1;
   google.protobuf.Timestamp since = 2;
   string reason = 3;
+  // Why the node is listed. Older agents leave it unset: treat as NOT_READY.
+  NodeState state = 4;
+}
+
+// NodeState says why a node that is not ready is listed.
+enum NodeState {
+  NODE_STATE_UNSPECIFIED = 0;
+  NODE_STATE_NOT_READY = 1;
+  // New node within its join grace period.
+  NODE_STATE_JOINING = 2;
+  // Cordoned or autoscaler-marked node within its maintenance grace period.
+  NODE_STATE_MAINTENANCE = 3;
+}
+
+// NodeEvent is a change of the node list (event log entry). Such a PulseEvent
+// has from == to (the traffic light at that time).
+message NodeEvent {
+  // "lost" (vanished unplanned), "removed" or "joined". Unknown values must
+  // be shown neutrally.
+  string kind = 1;
+  string name = 2;
+  // For "removed": "autoscaler" or "maintenance"; for "lost": "unplanned".
+  string reason = 3;
 }
 
 // CrashingPod is a pod with a crash-looping container: phase Running or
@@ -348,6 +411,9 @@ message NodeNotice {
 message ListEventsRequest {
   // Only events at or after this time; unset = all.
   google.protobuf.Timestamp since = 1;
+  // Also return entries about the node list (lost, removed, joined). Apps that
+  // do not set it get only traffic-light changes, as before node entries existed.
+  bool include_node_events = 2;
 }
 
 message ListEventsResponse {
@@ -381,4 +447,6 @@ message PulseEvent {
   int32 pods_crashing = 7;
   repeated StuckPod stuck_pods = 8;
   int32 pods_stuck = 9;
+  // Set for an entry about the node list instead of a traffic-light change.
+  NodeEvent node_event = 10;
 }

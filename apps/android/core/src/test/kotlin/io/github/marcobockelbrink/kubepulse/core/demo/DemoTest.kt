@@ -140,7 +140,9 @@ class DemoTest {
         }
 
         assertEquals(PulseStatus.GREEN, lab.pulse.status)
-        assertEquals(4 to 4, lab.pulse.nodesReady to lab.pulse.nodesTotal)
+        assertEquals("docker-lab: worker-5 tritt bei", 4 to 5, lab.pulse.nodesReady to lab.pulse.nodesTotal)
+        assertEquals(listOf("worker-5"), lab.pulse.notReadyNodes.map { it.name })
+        assertEquals(1, lab.pulse.nodesJoining)
         assertEquals(96, lab.pulse.podsRunning)
         assertEquals(now.minusSeconds(8), lab.receivedAt)
     }
@@ -257,7 +259,7 @@ class DemoTest {
     @Test
     fun labHasNoMetrics() {
         val lab = DemoScenario.labGreen(now)
-        assertEquals(listOf(Share(50, false, 50), Share(48, false, 48), Share(22, true)), shares(lab))
+        assertEquals(listOf(Share(40, false, 40), Share(38, false, 38), Share(17, true)), shares(lab))
         assertTrue(lab.nodeResources.none { it.resources.cpuShare().measured || it.resources.memoryShare().measured })
     }
 

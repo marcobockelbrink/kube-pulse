@@ -26,8 +26,20 @@ public struct LogEntry: Codable, Sendable, Identifiable, Equatable {
     /// Zeit = `truncated_before`.
     case historyTruncated
 
+    /// Änderungen der Node-Liste vom Agenten (Name in `reasons`): verschwunden (nicht geplant), entfernt vom
+    /// Autoscaler oder wegen Wartung, entfernt aus anderem Grund, beigetreten, unbekannte Art (neutral).
+    case nodeLost, nodeRemovedAutoscaler, nodeRemovedMaintenance, nodeRemoved, nodeJoined, nodeChanged
+
     /// Vom Agenten stammende Arten; alle anderen erzeugt die App.
-    var isAgent: Bool { self == .colorChange || self == .agentHistoryStart }
+    var isAgent: Bool { self == .colorChange || self == .agentHistoryStart || isNode }
+
+    /// Eintrag zu einer Änderung der Node-Liste.
+    public var isNode: Bool {
+      switch self {
+      case .nodeLost, .nodeRemovedAutoscaler, .nodeRemovedMaintenance, .nodeRemoved, .nodeJoined, .nodeChanged: true
+      default: false
+      }
+    }
   }
 
   public var id: String
@@ -81,6 +93,8 @@ public actor EventLog {
   public static let defaultMaxAgentEntries = 200
   /// App-Ereignisse je Cluster.
   public static let defaultMaxAppEntries = 100
+  /// Änderungen der Node-Liste je Cluster (wie beim Agenten); sie verdrängen keine Farbwechsel.
+  public static let maxNodeEntries = 100
   public static let defaultMaxAge: TimeInterval = 7 * 86400
   /// Feste ID der Marke „Verlauf vollständig ab“ (eine je Cluster).
   static let historyStartID = "agent-history-start"
@@ -192,6 +206,15 @@ public actor EventLog {
       .sorted { $0.time < $1.time }
     for entry in incoming {
       if all.contains(where: { $0.clusterID == clusterID && $0.id == entry.id }) { continue }
+      if entry.kind.isNode {
+        // Dieselbe Änderung, von einer anderen Replika gesehen: die frühere Meldung bleibt.
+        if let i = all.firstIndex(where: { Self.sameNodeChange($0, entry, in: all) }) {
+          if entry.time < all[i].time { all[i] = entry }
+        } else {
+          all.append(entry)
+        }
+        continue
+      }
       if let i = all.firstIndex(where: { Self.sameChange($0, entry, in: all) }) {
         // Die frühere Meldung bleibt; Gründe, die nur die andere Replika sah, kommen dazu.
         var kept = entry.time < all[i].time ? entry : all[i]
@@ -249,6 +272,18 @@ public actor EventLog {
     let lo = min(x.time, y.time), hi = max(x.time, y.time)
     return !all.contains { e in
       e.kind == .colorChange && e.clusterID == x.clusterID && e.time > lo && e.time < hi
+    }
+  }
+
+  /// Dieselbe Änderung der Node-Liste, von verschiedenen Replikas gemeldet: gleiche Art, gleicher Name, höchstens
+  /// 120 s Abstand und keine andere Änderung dieses Nodes dazwischen.
+  static func sameNodeChange(_ x: LogEntry, _ y: LogEntry, in all: [LogEntry]) -> Bool {
+    guard x.kind.isNode, x.kind == y.kind, x.clusterID == y.clusterID, x.reasons == y.reasons,
+      abs(x.time.timeIntervalSince(y.time)) <= replicaWindow
+    else { return false }
+    let lo = min(x.time, y.time), hi = max(x.time, y.time)
+    return !all.contains { e in
+      e.kind.isNode && e.clusterID == x.clusterID && e.reasons == x.reasons && e.kind != x.kind && e.time > lo && e.time < hi
     }
   }
 
@@ -388,7 +423,7 @@ public actor EventLog {
       $0.time != $1.time ? $0.time > $1.time : $0.id > $1.id
     }
     // Neueste zuerst: je Cluster und Gruppe die ersten behalten.
-    var agent: [UUID: Int] = [:], app: [UUID: Int] = [:]
+    var agent: [UUID: Int] = [:], app: [UUID: Int] = [:], nodes: [UUID: Int] = [:]
     return sorted.filter { e in
       switch e.kind {
       // Höchstens eine je Cluster; bleibt, solange zuletzt innerhalb von
@@ -398,6 +433,9 @@ public actor EventLog {
       case .colorChange:
         agent[e.clusterID, default: 0] += 1
         return agent[e.clusterID]! <= maxAgentEntries
+      case let k where k.isNode:
+        nodes[e.clusterID, default: 0] += 1
+        return nodes[e.clusterID]! <= Self.maxNodeEntries
       default:
         app[e.clusterID, default: 0] += 1
         return app[e.clusterID]! <= maxAppEntries
@@ -411,11 +449,28 @@ public actor EventLog {
     let id = event.id
     guard !id.isEmpty, id.utf8.count <= maxAgentIDLength,
       id.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }),
-      event.hasTime, let from = light(of: event.from)
+      event.hasTime
     else { return nil }
+    if event.hasNodeEvent {
+      // Ereignis zur Node-Liste (die Ampel bleibt, wie sie ist): nur der Name steht in `reasons`.
+      return LogEntry(
+        id: id, clusterID: clusterID, time: event.time.date, kind: nodeKind(event.nodeEvent), reasons: [cleanName(event.nodeEvent.name)])
+    }
+    guard let from = light(of: event.from) else { return nil }
     return LogEntry(
       id: id, clusterID: clusterID, time: event.time.date, kind: .colorChange,
       from: from, to: light(of: event.to) ?? .grey, reasons: reasons(of: event))
+  }
+
+  private static func nodeKind(_ e: Kubepulse_V1_NodeEvent) -> LogEntry.Kind {
+    switch (e.kind, e.reason) {
+    case ("lost", _): .nodeLost
+    case ("removed", "autoscaler"): .nodeRemovedAutoscaler
+    case ("removed", "maintenance"): .nodeRemovedMaintenance
+    case ("removed", _): .nodeRemoved
+    case ("joined", _): .nodeJoined
+    default: .nodeChanged
+    }
   }
 
   /// Gründe wie in der CLI (`kubepulse events`), aber sprachneutral.

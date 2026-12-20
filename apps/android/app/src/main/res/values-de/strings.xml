@@ -250,6 +250,8 @@
     <string name="problem_rate_limited">Gerade zu viele Registrierungen. Versuche es in ein paar Minuten noch einmal.</string>
     <string name="problem_app_too_old">Dieser Cluster braucht eine neuere Version von Kube Pulse. Aktualisiere die App im Play Store.</string>
     <string name="problem_no_secure_hardware">Dieses Gerät hat keinen gesicherten Hardware-Speicher (StrongBox oder TEE) für den Geräteschlüssel.</string>
+    <string name="problem_settings_too_many">Zu viele Änderungen, bitte gleich noch einmal versuchen.</string>
+    <string name="problem_settings_range">Wert außerhalb des erlaubten Bereichs.</string>
     <string name="problem_agent">Der Agent ist nicht erreichbar oder ließ sich nicht prüfen.</string>
     <string name="problem_unknown">Ein unerwarteter Fehler ist aufgetreten.</string>
 
@@ -479,4 +481,29 @@
         <item>Nov</item>
         <item>Dez</item>
     </string-array>
+
+    <!-- Nodes kommen und gehen -->
+    <string name="detail_node_joining">tritt bei</string>
+    <string name="detail_node_joining_for">tritt bei · %s</string>
+    <string name="detail_node_maintenance">in Wartung</string>
+    <string name="detail_node_maintenance_for">in Wartung · %s</string>
+    <plurals name="reason_nodes_joining">
+        <item quantity="one">%d tritt bei</item>
+        <item quantity="other">%d treten bei</item>
+    </plurals>
+    <string name="reason_nodes_maintenance">%d in Wartung</string>
+    <string name="push_node">Verschwundene Nodes</string>
+    <string name="push_node_footer">Verschwundene Nodes: Mitteilung, wenn ein Node verschwindet, ohne dass ein Autoscaler oder eine Wartung ihn entfernt hat. Mit „Details mitsenden“ nennt sie den Node. Läuft der Agent nur mit einer Replika auf dem verlorenen Host, kann die Meldung fehlen.</string>
+    <string name="push_node_unsupported">Dein Relay kennt Hinweise zu verschwundenen Nodes noch nicht</string>
+    <string name="nodes_title">Nodes</string>
+    <string name="nodes_join_grace">Anlaufzeit neuer Nodes</string>
+    <string name="nodes_maintenance_grace">Wartungsfrist gesperrter Nodes</string>
+    <string name="nodes_minutes">%d min</string>
+    <string name="nodes_more">Erhöhen</string>
+    <string name="nodes_less">Verringern</string>
+    <string name="nodes_save">Speichern</string>
+    <string name="nodes_footer">Ein Node, der nicht bereit ist, färbt die Ampel nicht rot, solange er beitritt (Anlaufzeit) oder gesperrt ist (Wartungsfrist).</string>
+    <string name="nodes_readonly_hint">Nur die Einrichtung per Anmeldung kann das ändern</string>
+    <string name="nodes_not_persisted_hint">Gilt bis zum Neustart des Agents (Push aus)</string>
+    <string name="nodes_changed_hint">Inzwischen geändert, bitte prüfen</string>
 </resources>

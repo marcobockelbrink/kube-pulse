@@ -18,6 +18,7 @@ info:
     retried unchanged. Each cluster has its own quota of remembered requests
     (200 per 10 minutes); a cluster that exceeds it gets `503 busy`.
     Subscribe, unsubscribe and sleep schedule changes share a limit of 120
+    per cluster and hour; storing cluster settings has its own limit of 60
     per cluster and hour. Reading the cluster state is not replay-protected
     (it changes nothing) and has its own limit of 1200 per cluster and hour.
 
@@ -385,6 +386,110 @@ paths:
           $ref: "#/components/responses/Problem"
         "503":
           $ref: "#/components/responses/Busy"
+  /v1/clusters/{cluster}/settings:
+    parameters:
+      - $ref: "#/components/parameters/Cluster"
+      - $ref: "#/components/parameters/Timestamp"
+      - $ref: "#/components/parameters/Signature"
+    put:
+      tags: [push]
+      operationId: putClusterSettings
+      summary: Store the agent's encrypted cluster settings
+      description: |
+        Signed with the cluster's report key. The blob is opaque to the relay
+        (sealed by the agent, never decrypted); only base64 and length (1 to
+        512 characters) are checked. The relay keeps one state per cluster and
+        accepts only a higher `version` (`409 conflict`, with the stored
+        `version` in the problem document). Unknown cluster: `404 not_found`.
+        Body over 1 KB: `413 too_large`. At most 60 per cluster per rolling
+        hour. Devices cannot write here (a subscribe-key signature is
+        `401 bad_signature`).
+      security:
+        - reportSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClusterSettings"
+      responses:
+        "200":
+          $ref: "#/components/responses/OK"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          description: "`conflict` (version not higher; the problem document carries the stored `version`) or `replayed`."
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - type: object
+                    properties:
+                      version:
+                        type: integer
+                        format: int64
+                        description: Stored version (only with `conflict`).
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+    get:
+      tags: [push]
+      operationId: getClusterSettings
+      summary: Fetch the agent's encrypted cluster settings
+      description: |
+        Signed with the cluster's report key over an empty body. Returns the
+        stored version and blob with `ETag: "<version>"`; a matching
+        `If-None-Match` gets `304`. Unknown cluster or nothing stored:
+        `404 not_found`. Counts with the state reads (1200 per cluster per
+        rolling hour); each signature counts once (`409 replayed`).
+      security:
+        - reportSignature: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Stored settings.
+          headers:
+            ETag:
+              description: The version in quotes.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterSettings"
+        "304":
+          description: Unchanged (`If-None-Match` matches the version). No body.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
 components:
   securitySchemes:
     reportSignature:
@@ -471,13 +576,13 @@ components:
           description: >-
             Per notice kind the lowest level the device is notified about
             (kind `cve`: low, medium, high, critical; kind `cert`: d30, d7,
-            d1, expired). Absent kind or absent field (older apps) means no
+            d1, expired; kind `node`: lost). Absent kind or absent field (older apps) means no
             notices of that kind. Unknown kind or a level that does not belong
             to the kind is rejected with 400.
-          propertyNames: {enum: [cve, cert]}
+          propertyNames: {enum: [cve, cert, node]}
           additionalProperties:
             type: string
-            enum: [low, medium, high, critical, d30, d7, d1, expired]
+            enum: [low, medium, high, critical, d30, d7, d1, expired, lost]
       allOf:
         - if:
             properties: {platform: {const: ios}}
@@ -510,7 +615,7 @@ components:
         notices:
           type: object
           description: >-
-            Open notices per kind (`cve`, `cert`). A kind that is absent stays
+            Open notices per kind (`cve`, `cert`, `node`). A kind that is absent stays
             unchanged; an empty list means none open. At most 64 per kind, tags
             unique within a kind. Kinds the relay does not know are ignored
             unchecked (the report is still accepted); known kinds are validated
@@ -576,6 +681,42 @@ components:
                       other than `cert`. This is the
                       only way a `cert` notice is reported as resolved ("renewed"): a tag
                       that merely disappears from the list stays silent.
+            node:
+              type: array
+              maxItems: 64
+              description: >-
+                Nodes that vanished unplanned. The tag is derived from node name and
+                creation time. Resolution is explicit (as for `cert`), but the agent never
+                sends `renewed`, so there is no "resolved" message; an open finding is
+                withdrawn after 24 h.
+              items:
+                type: object
+                additionalProperties: false
+                required: [tag, d]
+                properties:
+                  tag:
+                    type: string
+                    pattern: "^[0-9a-f]{32}$"
+                    description: HMAC tag of the notice key; the relay cannot read the key.
+                  level:
+                    type: string
+                    enum: [lost]
+                    description: Required unless `withdrawn` is true.
+                  d:
+                    type: string
+                    contentEncoding: base64
+                    maxLength: 256
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                  withdrawn:
+                    type: boolean
+                    default: false
+                  renewed:
+                    type: boolean
+                    default: false
+                    description: >-
+                      Accepted by the relay (it resolves the notice, as for `cert`; invalid
+                      together with `withdrawn`), but never sent by the agent: a lost node
+                      has no "resolved" message.
           additionalProperties:
             description: Unknown kind (newer agent), ignored by this relay.
         keys:
@@ -627,6 +768,21 @@ components:
                 $ref: "#/components/schemas/WeekTime"
               to:
                 $ref: "#/components/schemas/WeekTime"
+    ClusterSettings:
+      type: object
+      required: [version, blob]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740992
+        blob:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Canonical base64 (no line breaks), AES-GCM sealed by the agent; opaque to the relay.
     ClusterState:
       type: object
       required: [last_report]
@@ -730,6 +886,7 @@ components:
             - unknown_cluster
             - too_many_devices
             - replayed
+            - conflict
             - too_large
             - timeout
             - rate_limited
