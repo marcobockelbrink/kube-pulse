@@ -40,6 +40,8 @@ type fakeSettingsRelay struct {
 	blob     string
 	notFound bool // older relay: every request 404
 	failPuts int  // answer this many PUTs with 503
+	failGets int  // answer this many GETs with failCode
+	failCode int  // status for failGets (default 503)
 	puts     int
 }
 
@@ -92,6 +94,14 @@ func (f *fakeSettingsRelay) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if f.failGets > 0 {
+		f.failGets--
+		if f.failCode == 0 {
+			f.failCode = http.StatusServiceUnavailable
+		}
+		w.WriteHeader(f.failCode)
+		return
+	}
 	if f.ver == 0 {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -109,6 +119,12 @@ func (f *fakeSettingsRelay) stored() (int64, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.ver, f.blob
+}
+
+func (f *fakeSettingsRelay) failNextGets(n, code int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failGets, f.failCode = n, code
 }
 
 func (f *fakeSettingsRelay) setStored(v int64, blob string) {
@@ -408,5 +424,137 @@ func TestSettingsReplayedOldBlobUnderHigherVersionIgnored(t *testing.T) {
 	a.Sync(context.Background())
 	if g, v, _ := a.Get(); g != grace(20, 120) || v != 2 {
 		t.Fatalf("A rolled back: %v %d", g, v)
+	}
+}
+
+// Verhalten: Zwei Replikas setzen bei gleicher Version verschiedene Werte (A
+// kam nicht durch, B schon); nach dem Abgleich haben beide den Wert des Relays,
+// A gilt als abgelegt und sendet nicht weiter.
+func TestSettingsPendingTieConvergesToRelay(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	a, b := f.newReplica(nil), f.newReplica(nil)
+	f.failPuts = 1
+	if _, _, p, err := a.Set(context.Background(), grace(5, 60), 0); err != nil || p {
+		t.Fatalf("a: %v %v", p, err)
+	}
+	if _, _, p, err := b.Set(context.Background(), grace(10, 120), 0); err != nil || !p {
+		t.Fatalf("b: %v %v", p, err)
+	}
+	for i := 0; i < 5; i++ {
+		a.Sync(context.Background())
+	}
+	ga, va, pa := a.Get()
+	gb, vb, _ := b.Get()
+	if ga != gb || va != vb || ga != grace(10, 120) || !pa {
+		t.Fatalf("a = %v v%d persisted=%v, b = %v v%d", ga, va, pa, gb, vb)
+	}
+	before := f.puts
+	for i := 0; i < 5; i++ {
+		a.Sync(context.Background())
+	}
+	if f.puts != before {
+		t.Fatalf("A kept putting: %d extra PUTs", f.puts-before)
+	}
+}
+
+// Verhalten: Kam die Antwort auf ein PUT nicht an (der Relay hat den Wert),
+// merkt der nächste Abgleich es: abgelegt, keine weiteren PUTs.
+func TestSettingsLostAckBecomesPersisted(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	a := f.newReplica(nil)
+	f.failPuts = 1
+	if _, _, p, err := a.Set(context.Background(), grace(5, 60), 0); err != nil || p {
+		t.Fatalf("Set: %v %v", p, err)
+	}
+	blob, err := a.seal(grace(5, 60), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setStored(1, blob) // the relay did store it, only the answer was lost
+	before := f.puts
+	for i := 0; i < 5; i++ {
+		a.Sync(context.Background())
+	}
+	g, v, p := a.Get()
+	if !p || v != 1 || g != grace(5, 60) {
+		t.Fatalf("a = %v v%d persisted=%v", g, v, p)
+	}
+	if n := f.puts - before; n > 1 {
+		t.Fatalf("%d PUTs after the lost ack, want at most 1", n)
+	}
+}
+
+// Verhalten: Ein App-Zeitlimit (abgebrochener Kontext) macht aus einer
+// angewendeten Änderung keine verlorene Antwort: das PUT läuft zu Ende.
+func TestSettingsSetPutSurvivesCanceledContext(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	s := f.newReplica(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, v, p, err := s.Set(ctx, grace(5, 60), 0)
+	if err != nil || v != 1 || !p {
+		t.Fatalf("Set = v%d persisted=%v err=%v, want stored at the relay", v, p, err)
+	}
+	if rv, _ := f.stored(); rv != 1 {
+		t.Fatalf("relay version = %d", rv)
+	}
+}
+
+// Verhalten: Fehler beim Relay werden je Art (401, 429, 5xx) einmal als Warnung
+// geloggt, ohne URL; nach einem Erfolg wieder.
+func TestSettingsRelayErrorsLoggedOncePerKind(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	var logs bytes.Buffer
+	s := f.newReplica(slog.New(slog.NewTextHandler(&logs, nil)))
+	warns := func() int { return strings.Count(logs.String(), "level=WARN") }
+	f.failNextGets(2, http.StatusServiceUnavailable)
+	s.Sync(context.Background())
+	s.Sync(context.Background())
+	if warns() != 1 {
+		t.Fatalf("two 503: %d warnings, want 1:\n%s", warns(), logs.String())
+	}
+	f.failNextGets(1, http.StatusTooManyRequests)
+	s.Sync(context.Background())
+	if warns() != 2 {
+		t.Fatalf("429 after 503: %d warnings, want 2:\n%s", warns(), logs.String())
+	}
+	f.failNextGets(1, http.StatusTooManyRequests)
+	s.Sync(context.Background())
+	if warns() != 2 {
+		t.Fatalf("429 again: %d warnings, want 2", warns())
+	}
+	f.setStored(1, "x")
+	s.Sync(context.Background()) // answer arrives (blob unreadable: its own warning)
+	base := warns()
+	f.failNextGets(1, http.StatusServiceUnavailable)
+	s.Sync(context.Background())
+	if warns() != base+1 {
+		t.Fatalf("503 after a success: %d warnings, want %d:\n%s", warns(), base+1, logs.String())
+	}
+	if strings.Contains(logs.String(), "https://") || strings.Contains(logs.String(), f.srv.URL) {
+		t.Fatalf("log shows the URL:\n%s", logs.String())
+	}
+}
+
+// Verhalten: Höchstens 10 Änderungen je Minute und Replika; danach
+// ErrSettingsRateLimited, ohne den Stand zu ändern, und nach der Minute wieder frei.
+func TestSettingsSetRateLimited(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	s := NewSettings(SettingsConfig{Now: func() time.Time { return now }})
+	var v int64
+	for i := 0; i < 10; i++ {
+		var err error
+		_, v, _, err = s.Set(context.Background(), grace(2+i, 60), v)
+		if err != nil {
+			t.Fatalf("set %d: %v", i, err)
+		}
+	}
+	_, v2, _, err := s.Set(context.Background(), grace(30, 60), v)
+	if !errors.Is(err, server.ErrSettingsRateLimited) || v2 != v || s.Grace() != grace(11, 60) {
+		t.Fatalf("11th set: err=%v version=%d grace=%v", err, v2, s.Grace())
+	}
+	now = now.Add(61 * time.Second)
+	if _, _, _, err := s.Set(context.Background(), grace(30, 60), v); err != nil {
+		t.Fatalf("after the minute: %v", err)
 	}
 }

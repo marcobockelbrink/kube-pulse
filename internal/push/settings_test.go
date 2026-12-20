@@ -208,3 +208,63 @@ func TestSettingsPut409DecidedByErrorCode(t *testing.T) {
 		t.Fatalf("err = %v, want ErrSettingsReplayed and no conflict", err)
 	}
 }
+
+// Verhalten: Meldet der Relay beim Versionsstreit eine Version über der Grenze
+// (2^53), ist das ein Fehler, kein Konflikt, dem der Agent folgen würde.
+func TestSettingsPutRejectsConflictVersionAboveLimit(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"conflict","version":` + strconv.FormatInt(MaxSettingsVersion+1, 10) + `}`))
+	}))
+	defer srv.Close()
+	c := NewSettingsClient(SettingsConfig{RelayURL: srv.URL, ClusterID: "c1", Client: srv.Client()})
+	err := c.Put(context.Background(), 1, "YWJj")
+	var ce *SettingsConflict
+	if err == nil || errors.As(err, &ce) {
+		t.Fatalf("err = %v, want a plain error and no conflict", err)
+	}
+}
+
+// Verhalten: Ein PUT trägt immer die aktuelle Uhrzeit (der Rumpf ist durch den
+// Zufall im Blob einmalig); nur GET weicht für eine neue Unterschrift aus.
+func TestSettingsPutKeepsWallClockTimestamp(t *testing.T) {
+	f := newFakeSettingsRelay(t, [32]byte{1})
+	frozen := time.Now()
+	c := NewSettingsClient(SettingsConfig{RelayURL: f.srv.URL, ClusterID: "c1", Report: f.key, Client: f.srv.Client(),
+		Now: func() time.Time { return frozen }})
+	for i := 1; i <= 3; i++ {
+		if err := c.Put(context.Background(), int64(i), "YWJj"+strconv.Itoa(i)); err != nil {
+			t.Fatalf("Put %d: %v", i, err)
+		}
+	}
+	for _, r := range f.requests() {
+		if r.ts != strconv.FormatInt(frozen.Unix(), 10) || !r.sigOK {
+			t.Fatalf("PUT timestamp %s (want %d), sigOK %v", r.ts, frozen.Unix(), r.sigOK)
+		}
+	}
+}
+
+// Verhalten: GET weicht bei gleicher Sekunde aus, aber höchstens 60 s vor die
+// Uhr; danach gibt es einen Fehler und nichts wird gesendet.
+func TestSettingsGetTimestampBounded(t *testing.T) {
+	f := newFakeSettingsRelay(t, [32]byte{1})
+	f.ver, f.blob = 2, "YWJj"
+	frozen := time.Now()
+	c := NewSettingsClient(SettingsConfig{RelayURL: f.srv.URL, ClusterID: "c1", Report: f.key, Client: f.srv.Client(),
+		Now: func() time.Time { return frozen }})
+	fails := 0
+	for range 100 {
+		if _, _, err := c.Get(context.Background(), 0); err != nil {
+			fails++
+		}
+	}
+	for _, r := range f.requests() {
+		ts, _ := strconv.ParseInt(r.ts, 10, 64)
+		if ts > frozen.Unix()+60 {
+			t.Fatalf("timestamp %d is more than 60 s ahead of %d", ts, frozen.Unix())
+		}
+	}
+	if n := len(f.requests()); n != 61 || fails != 39 {
+		t.Fatalf("relay saw %d requests, %d failed; want 61 and 39", n, fails)
+	}
+}

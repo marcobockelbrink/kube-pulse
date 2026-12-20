@@ -15,6 +15,14 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/server"
 )
 
+const (
+	// setsPerMinute is the local limit of Set calls per replica.
+	setsPerMinute = 10
+	// relayPutTimeout bounds the relay PUT of Set, which does not follow the
+	// caller's context (an applied change must not turn into a lost answer).
+	relayPutTimeout = 10 * time.Second
+)
+
 var errSettingsVersionCap = errors.New("settings version at its limit")
 
 // settingsKind is the kind in the AAD of the sealed blob (clusterID + "/settings").
@@ -32,6 +40,7 @@ type SettingsConfig struct {
 	DetailKey [32]byte
 	ClusterID string
 	Log       *slog.Logger
+	Now       func() time.Time // default time.Now (for the Set limit)
 }
 
 // Settings holds the per-cluster grace periods of this replica. They live
@@ -46,11 +55,13 @@ type Settings struct {
 
 	mu        sync.Mutex
 	g         pulse.NodeGrace
-	version   int64 // 0 = defaults, never saved
-	persisted bool  // the current value is stored at the relay
-	relayVer  int64 // highest version seen at the relay
-	pending   bool  // the current value still has to be put at the relay
-	warned    bool  // the unreadable blob has been logged
+	version   int64           // 0 = defaults, never saved
+	persisted bool            // the current value is stored at the relay
+	relayVer  int64           // highest version seen at the relay
+	pending   bool            // the current value still has to be put at the relay
+	warned    bool            // the unreadable blob has been logged
+	sets      []time.Time     // times of recent Set calls (rate limit)
+	relayWarn map[string]bool // relay error kinds logged since the last success
 
 	trigger chan struct{}
 }
@@ -60,7 +71,10 @@ func NewSettings(cfg SettingsConfig) *Settings {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Settings{cfg: cfg, g: pulse.DefaultNodeGrace, trigger: make(chan struct{}, 1)}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Settings{cfg: cfg, relayWarn: map[string]bool{}, g: pulse.DefaultNodeGrace, trigger: make(chan struct{}, 1)}
 }
 
 // Grace is the current pair of periods (for the pulse round).
@@ -118,6 +132,10 @@ func (s *Settings) Set(ctx context.Context, g pulse.NodeGrace, baseVersion int64
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.mu.Lock()
+	if !s.allowSetLocked() {
+		defer s.mu.Unlock()
+		return s.g, s.version, s.persisted, server.ErrSettingsRateLimited
+	}
 	if baseVersion != s.version {
 		defer s.mu.Unlock()
 		return s.g, s.version, s.persisted, server.ErrSettingsConflict
@@ -135,7 +153,11 @@ func (s *Settings) Set(ctx context.Context, g pulse.NodeGrace, baseVersion int64
 			return pulse.NodeGrace{}, 0, false, err
 		}
 		var conflict *push.SettingsConflict
-		switch err := s.cfg.Remote.Put(ctx, next, blob); {
+		putCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relayPutTimeout)
+		err = s.cfg.Remote.Put(putCtx, next, blob)
+		cancel()
+		s.noteRelay(err)
+		switch {
 		case err == nil:
 			persisted = true
 		case errors.As(err, &conflict):
@@ -155,6 +177,23 @@ func (s *Settings) Set(ctx context.Context, g pulse.NodeGrace, baseVersion int64
 		s.relayVer = next
 	}
 	return s.g, s.version, s.persisted, nil
+}
+
+// allowSetLocked counts a Set call against the limit (s.mu held).
+func (s *Settings) allowSetLocked() bool {
+	now := s.cfg.Now()
+	keep := s.sets[:0]
+	for _, t := range s.sets {
+		if now.Sub(t) < time.Minute {
+			keep = append(keep, t)
+		}
+	}
+	s.sets = keep
+	if len(s.sets) >= setsPerMinute {
+		return false
+	}
+	s.sets = append(s.sets, now)
+	return true
 }
 
 func (s *Settings) stateErr(err error) (pulse.NodeGrace, int64, bool, error) {
@@ -178,7 +217,9 @@ func (s *Settings) Sync(ctx context.Context) {
 	if pending && version > 0 {
 		if blob, err := s.seal(g, version); err == nil {
 			var conflict *push.SettingsConflict
-			switch err := s.cfg.Remote.Put(ctx, version, blob); {
+			err := s.cfg.Remote.Put(ctx, version, blob)
+			s.noteRelay(err)
+			switch {
 			case err == nil:
 				s.mu.Lock()
 				if s.version == version {
@@ -202,10 +243,53 @@ func (s *Settings) Sync(ctx context.Context) {
 	s.fetch(ctx, known)
 }
 
+// noteRelay logs a relay error once per kind (401, 429, 5xx, network, other)
+// until the next answer that is not an error; it never logs the URL.
+func (s *Settings) noteRelay(err error) {
+	kind := relayErrKind(err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if kind == "" {
+		clear(s.relayWarn)
+		return
+	}
+	if s.relayWarn[kind] {
+		return
+	}
+	s.relayWarn[kind] = true
+	s.cfg.Log.Warn("relay does not take or give the cluster settings", "kind", kind)
+}
+
+// relayErrKind classifies a relay error; "" means the relay answered normally
+// (404, 304 and a version conflict are answers, not faults).
+func relayErrKind(err error) string {
+	var conflict *push.SettingsConflict
+	var hs interface{ StatusCode() int }
+	switch {
+	case err == nil, errors.Is(err, push.ErrSettingsNotFound), errors.Is(err, push.ErrSettingsNotModified),
+		errors.Is(err, push.ErrSettingsReplayed), errors.As(err, &conflict):
+		return ""
+	case errors.As(err, &hs):
+		switch c := hs.StatusCode(); {
+		case c == 401:
+			return "401"
+		case c == 429:
+			return "429"
+		case c >= 500:
+			return "5xx"
+		default:
+			return "http"
+		}
+	}
+	return "network"
+}
+
 // fetch reads the relay's settings (known = version already held, 0 = always
-// get the body) and takes them over if their version is higher.
+// get the body) and takes them over if their version is higher, or equal while
+// the own value is still only local (then the relay's value wins the tie).
 func (s *Settings) fetch(ctx context.Context, known int64) {
 	v, blob, err := s.cfg.Remote.Get(ctx, known)
+	s.noteRelay(err)
 	if err != nil {
 		return
 	}
@@ -213,7 +297,7 @@ func (s *Settings) fetch(ctx context.Context, known int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.relayVer = max(s.relayVer, v)
-	if v <= s.version {
+	if v < s.version || (v == s.version && !s.pending) {
 		return
 	}
 	if !ok {

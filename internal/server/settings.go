@@ -28,6 +28,9 @@ type ClusterSettings interface {
 // ErrSettingsConflict: Set was called with an outdated base version.
 var ErrSettingsConflict = errors.New("settings changed meanwhile")
 
+// ErrSettingsRateLimited: Set was called more often than the local limit allows.
+var ErrSettingsRateLimited = errors.New("too many settings changes")
+
 // EnableSettings switches GetClusterSettings and SetClusterSettings on. Call
 // it before serving.
 func (s *Server) EnableSettings(cs ClusterSettings) { s.settings = cs }
@@ -78,6 +81,9 @@ func (s *Server) SetClusterSettings(ctx context.Context, req *kubepulsev1.SetClu
 	if req.GetJoinGrace() == nil || req.GetMaintenanceGrace() == nil {
 		return nil, status.Error(codes.InvalidArgument, "join_grace and maintenance_grace are required")
 	}
+	if req.GetJoinGrace().CheckValid() != nil || req.GetMaintenanceGrace().CheckValid() != nil {
+		return nil, status.Error(codes.InvalidArgument, "join_grace and maintenance_grace are not valid durations")
+	}
 	g := pulse.NodeGrace{Join: req.GetJoinGrace().AsDuration(), Maintenance: req.GetMaintenanceGrace().AsDuration()}
 	if !wholeMinutesIn(g.Join, minJoinGrace, maxJoinGrace) {
 		return nil, status.Error(codes.InvalidArgument, "join_grace must be 2 to 60 whole minutes")
@@ -89,6 +95,8 @@ func (s *Server) SetClusterSettings(ctx context.Context, req *kubepulsev1.SetClu
 	switch {
 	case errors.Is(err, ErrSettingsConflict):
 		return nil, status.Error(codes.Aborted, "settings changed meanwhile, reload and try again")
+	case errors.Is(err, ErrSettingsRateLimited):
+		return nil, status.Error(codes.ResourceExhausted, "too many settings changes, try again later")
 	case err != nil:
 		return nil, status.Error(codes.Internal, "settings could not be saved")
 	}

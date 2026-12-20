@@ -259,6 +259,9 @@ type httpError struct {
 
 func (e httpError) Error() string { return "relay answered " + strconv.Itoa(e.code) }
 
+// StatusCode is the HTTP status the relay answered with.
+func (e httpError) StatusCode() int { return e.code }
+
 func (r *Reporter) shortID() string {
 	if len(r.cfg.ClusterID) > 8 {
 		return r.cfg.ClusterID[:8]

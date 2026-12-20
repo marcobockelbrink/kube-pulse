@@ -20,6 +20,7 @@ type memSettings struct {
 	version   int64
 	persisted bool
 	sets      int
+	limited   bool // Set answers ErrSettingsRateLimited
 }
 
 func newMemSettings() *memSettings { return &memSettings{g: pulse.DefaultNodeGrace} }
@@ -33,6 +34,9 @@ func (m *memSettings) Get() (pulse.NodeGrace, int64, bool) {
 func (m *memSettings) Set(_ context.Context, g pulse.NodeGrace, base int64) (pulse.NodeGrace, int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.limited {
+		return m.g, m.version, m.persisted, ErrSettingsRateLimited
+	}
 	if base != m.version {
 		return m.g, m.version, m.persisted, ErrSettingsConflict
 	}
@@ -96,6 +100,10 @@ func TestSetClusterSettingsRange(t *testing.T) {
 		"maint 241":   setReq(10, 241, 0),
 		"missing":     {BaseVersion: 0},
 		"fractional":  {JoinGrace: durationpb.New(150 * time.Second), MaintenanceGrace: minutes(30)},
+		"only join":   {JoinGrace: minutes(5)},
+		"only maint":  {MaintenanceGrace: minutes(30)},
+		"negative":    {JoinGrace: durationpb.New(-5 * time.Minute), MaintenanceGrace: minutes(30)},
+		"bad nanos":   {JoinGrace: &durationpb.Duration{Seconds: 118, Nanos: 2_000_000_000}, MaintenanceGrace: minutes(30)},
 		"upper edges": nil,
 	} {
 		if req == nil {
@@ -158,5 +166,18 @@ func TestGetClusterSettingsEditablePerKind(t *testing.T) {
 	}
 	if r.GetEditable() || r.GetVersion() != 4 {
 		t.Fatalf("invite: %v", r)
+	}
+}
+
+// Verhalten: Ist das lokale Set-Limit der Einstellungen erreicht, antwortet der
+// Server mit ResourceExhausted (nicht Internal).
+func TestSetClusterSettingsRateLimited(t *testing.T) {
+	m := newMemSettings()
+	m.limited = true
+	e := newSecureEnv(t, envOpts{settings: m})
+	c := e.pki.ClientCert(t, "kc", "alice")
+	_, err := e.client(t, &c).SetClusterSettings(withToken(e.token(t, "alice", time.Hour)), setReq(5, 60, 0))
+	if code(err) != codes.ResourceExhausted {
+		t.Fatalf("want ResourceExhausted, got %v", err)
 	}
 }

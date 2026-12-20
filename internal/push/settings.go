@@ -104,6 +104,8 @@ func (c *SettingsClient) Put(ctx context.Context, version int64, blob string) er
 			return httpError{code: resp.StatusCode}
 		}
 		switch {
+		case p.Error == "conflict" && p.Version > MaxSettingsVersion:
+			return errors.New("push: relay reports a settings version above the limit")
 		case p.Error == "conflict" && p.Version >= 1:
 			return &SettingsConflict{Version: p.Version}
 		case p.Error == "replayed":
@@ -140,16 +142,30 @@ func (c *SettingsClient) Get(ctx context.Context, known int64) (int64, string, e
 	return out.Version, out.Blob, nil
 }
 
-// nextTS returns a timestamp for method+path that was not used before.
-func (c *SettingsClient) nextTS(key string) int64 {
+// maxTSAhead is how far a bumped GET timestamp may run ahead of the clock.
+const maxTSAhead = 60
+
+// nextTS returns the timestamp of a request. A PUT carries the wall clock: its
+// body is unique (the sealed blob holds a random nonce), so its signature is
+// too. A GET has no body; its timestamp is bumped past the last one used for
+// the same method and path, but never more than maxTSAhead seconds ahead of
+// the clock (error: this GET is skipped).
+func (c *SettingsClient) nextTS(key string, bump bool) (int64, error) {
+	now := c.cfg.Now().Unix()
+	if !bump {
+		return now, nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ts := c.cfg.Now().Unix()
+	ts := now
 	if last, ok := c.lastTS[key]; ok && ts <= last {
 		ts = last + 1
 	}
+	if ts > now+maxTSAhead {
+		return 0, errors.New("push: too many settings requests in this second")
+	}
 	c.lastTS[key] = ts
-	return ts
+	return ts, nil
 }
 
 func (c *SettingsClient) do(ctx context.Context, method string, body []byte, known int64) (*http.Response, []byte, error) {
@@ -162,7 +178,10 @@ func (c *SettingsClient) do(ctx context.Context, method string, body []byte, kno
 		return nil, nil, fmt.Errorf("relay request: %w", err)
 	}
 	path := req.URL.EscapedPath()
-	ts := c.nextTS(method + " " + path)
+	ts, err := c.nextTS(method+" "+path, method == http.MethodGet)
+	if err != nil {
+		return nil, nil, err
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

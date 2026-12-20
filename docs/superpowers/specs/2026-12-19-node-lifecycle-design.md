@@ -62,6 +62,11 @@ merkt sich je Node den zuletzt gesehenen Zustand. Beim Löschen zählt dieser le
   verschwindet, wird nicht gemeldet. Läuft der Agent auf dem verlorenen Host, meldet die zweite
   Replika (Chart-Standard `replicaCount: 2`, ohne Leader Election); bei nur einer Replika kann
   dieser Fall verloren gehen. Die App sagt das in der Hilfe zum Abschnitt.
+- **Einstellungen, zwei Replikas:** Fragen beide Replikas den Relay in derselben Sekunde ab,
+  tragen die GET-Anfragen dieselbe Unterschrift (kein Rumpf, gleicher Pfad); der Relay nimmt jede
+  Unterschrift nur einmal, eine Replika bekommt „replayed“ und holt den Stand beim nächsten
+  Abgleich nach. Bei gleicher Version nach einem verlorenen PUT gilt der Wert des Relays.
+  Änderungen sind je Replika auf 10 pro Minute begrenzt (`ResourceExhausted`).
 
 ## Mitteilung: über den gemeinsamen Hinweis-Weg
 
