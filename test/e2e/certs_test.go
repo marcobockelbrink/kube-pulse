@@ -16,6 +16,26 @@ package e2e
 // kube-system, named after the namespace); everything is deleted at the end.
 // Needs helm in PATH.
 //
+// To really read the kubelets and API servers, run it inside the docker-lab
+// Docker network (10.5.0.x), with the chart RBAC rendered on the host first
+// (the golang image has no helm), the Go module cache mounted read-only and
+// no toolchain download:
+//
+//	helm template t deploy/helm/kube-pulse --namespace kube-pulse \
+//	  -f <values with tls/clientCA/issuers/networkPolicy.apiServerCIDRs> \
+//	  --show-only templates/clusterrole.yaml --show-only templates/role-invite.yaml \
+//	  --show-only templates/role-certs.yaml > /tmp/kp-rbac.yaml
+//	docker run --rm --network docker-lab -v "$PWD":/src:ro -w /src \
+//	  -v "$(go env GOMODCACHE)":/go/pkg/mod:ro \
+//	  -v ~/kube-pulse-dev/docker-lab.kubeconfig:/kc:ro -v /tmp/kp-rbac.yaml:/rbac.yaml:ro \
+//	  -e GOTOOLCHAIN=local -e GOPROXY=off \
+//	  -e KUBE_PULSE_E2E_KUBECONFIG=/kc -e KUBE_PULSE_E2E_RBAC_YAML=/rbac.yaml \
+//	  -e KUBE_PULSE_E2E_API=https://10.5.0.2:6443 \
+//	  golang:1.26.12 go test -count=1 -tags e2e ./test/e2e/ -run TestCert -v
+//
+// With KUBE_PULSE_E2E_API set, a kubelet or apiserver reading that fails is an
+// error, not a skip.
+//
 // Caveat: the nodes' InternalIPs and the API server's EndpointSlice address
 // live in Docker's network. From a Mac host they are usually not reachable;
 // then the kubelet and apiserver readings of the Reader fail with a dial
@@ -27,6 +47,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +75,13 @@ func TestCertReadEndToEnd(t *testing.T) {
 	restCfg, err := dockerLabConfig(kubeconfig)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Inside the docker-lab network the host-mapped address is wrong: use the
+	// control plane's own address (same CA; its certificate must name that IP).
+	inNetwork := false
+	if api := os.Getenv("KUBE_PULSE_E2E_API"); api != "" {
+		restCfg.Host = api
+		inNetwork = true
 	}
 	cs := kubernetes.NewForConfigOrDie(restCfg)
 
@@ -202,6 +230,10 @@ func TestCertReadEndToEnd(t *testing.T) {
 			t.Errorf("no %s reading at all", kind)
 			continue
 		}
+		if o.ok == 0 && inNetwork {
+			t.Errorf("%s: no reading worked from inside the docker-lab network: %s", kind, strings.Join(o.errs, "; "))
+			continue
+		}
 		if o.ok == 0 {
 			// the Docker network is not routable from here: say so, do not fake it
 			t.Logf("SKIPPED %s: no reading reachable from this host: %s", kind, strings.Join(o.errs, "; "))
@@ -218,11 +250,11 @@ func TestCertReadEndToEnd(t *testing.T) {
 	if u, err := url.Parse(restCfg.Host); err == nil && u.Host != "" {
 		chain, err := certs.TLSDial(5*time.Second)(ctx, u.Host, serverName)
 		if err != nil || len(chain) == 0 {
-			t.Errorf("TLSDial %s (host-mapped API server): %v", u.Host, err)
+			t.Errorf("TLSDial %s (configured API server address): %v", u.Host, err)
 		} else if na := chain[0].NotAfter; !na.After(time.Now()) || na.After(time.Now().AddDate(20, 0, 0)) {
-			t.Errorf("host-mapped API server certificate: implausible NotAfter %s", na)
+			t.Errorf("configured API server address certificate: implausible NotAfter %s", na)
 		} else {
-			t.Logf("VERIFIED TLSDial on host-mapped API server %s: NotAfter %s", u.Host, na.Format(time.RFC3339))
+			t.Logf("VERIFIED TLSDial on configured API server address %s: NotAfter %s", u.Host, na.Format(time.RFC3339))
 		}
 	}
 	// the ConfigMap and the webhook/APIService bundles came through the chart's RBAC
