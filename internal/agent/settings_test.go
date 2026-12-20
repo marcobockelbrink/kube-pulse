@@ -273,7 +273,7 @@ func TestSettingsBadBlobIgnoredLoggedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outOfRange, err := pushproto.SealNotice(testDetailKey, testSettingsCluster, "settings", []byte(`{"j":1,"m":9999}`))
+	outOfRange, err := pushproto.SealNotice(testDetailKey, testSettingsCluster, "settings", []byte(`{"v":3,"j":1,"m":9999}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestSettingsLowerRelayVersionIgnored(t *testing.T) {
 	if _, _, _, err := s.Set(context.Background(), grace(5, 60), 0); err != nil {
 		t.Fatal(err)
 	}
-	old, _ := pushproto.SealNotice(testDetailKey, testSettingsCluster, "settings", []byte(`{"j":3,"m":30}`))
+	old, _ := pushproto.SealNotice(testDetailKey, testSettingsCluster, "settings", []byte(`{"v":1,"j":3,"m":30}`))
 	f.setStored(0, "")
 	f.mu.Lock()
 	f.ver, f.blob = 1, old // same version, other content: not higher
@@ -327,7 +327,7 @@ func TestAgentTakesSettingsFromRelayAtStart(t *testing.T) {
 	id := pushproto.ClusterID(keys.Report, keys.Subscribe)
 	f := newFakeSettingsRelay(t)
 	f.key = keys.Report
-	blob, err := pushproto.SealNotice(keys.Detail, id, "settings", []byte(`{"j":4,"m":45}`))
+	blob, err := pushproto.SealNotice(keys.Detail, id, "settings", []byte(`{"v":3,"j":4,"m":45}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,5 +384,29 @@ func TestSettingsVersionCap(t *testing.T) {
 	}
 	if f.puts != 0 {
 		t.Fatalf("nothing may be sent, got %d PUTs", f.puts)
+	}
+}
+
+// Verhalten: Der Relay kann ein älteres, echtes Blob nicht unter einer
+// höheren Version wieder einspielen; die Version steckt im versiegelten Text.
+func TestSettingsReplayedOldBlobUnderHigherVersionIgnored(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	a := f.newReplica(nil)
+	if _, _, _, err := a.Set(context.Background(), grace(5, 60), 0); err != nil {
+		t.Fatal(err)
+	}
+	_, oldBlob := f.stored()
+	if _, _, _, err := a.Set(context.Background(), grace(20, 120), 1); err != nil {
+		t.Fatal(err)
+	}
+	f.setStored(3, oldBlob) // böswilliger Relay: altes Blob, neue Nummer
+	b := f.newReplica(nil)
+	b.Sync(context.Background())
+	if g, _, _ := b.Get(); g == grace(5, 60) {
+		t.Fatal("replica took over a replayed old blob")
+	}
+	a.Sync(context.Background())
+	if g, v, _ := a.Get(); g != grace(20, 120) || v != 2 {
+		t.Fatalf("A rolled back: %v %d", g, v)
 	}
 }

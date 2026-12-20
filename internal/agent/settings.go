@@ -77,26 +77,30 @@ func (s *Settings) Get() (pulse.NodeGrace, int64, bool) {
 	return s.g, s.version, s.persisted
 }
 
+// settingsPlain is the sealed content. V repeats the version the blob is
+// stored under, so a relay cannot replay an older genuine blob under a
+// higher version (rollback); open rejects a mismatch.
 type settingsPlain struct {
-	J int `json:"j"` // join grace, minutes
-	M int `json:"m"` // maintenance grace, minutes
+	V int64 `json:"v"` // version this blob was sealed for
+	J int   `json:"j"` // join grace, minutes
+	M int   `json:"m"` // maintenance grace, minutes
 }
 
-func (s *Settings) seal(g pulse.NodeGrace) (string, error) {
-	plain, err := json.Marshal(settingsPlain{J: int(g.Join / time.Minute), M: int(g.Maintenance / time.Minute)})
+func (s *Settings) seal(g pulse.NodeGrace, version int64) (string, error) {
+	plain, err := json.Marshal(settingsPlain{V: version, J: int(g.Join / time.Minute), M: int(g.Maintenance / time.Minute)})
 	if err != nil {
 		return "", err
 	}
 	return pushproto.SealNotice(s.cfg.DetailKey, s.cfg.ClusterID, settingsKind, plain)
 }
 
-func (s *Settings) open(blob string) (pulse.NodeGrace, bool) {
+func (s *Settings) open(blob string, version int64) (pulse.NodeGrace, bool) {
 	plain, err := pushproto.OpenNotice(s.cfg.DetailKey, s.cfg.ClusterID, settingsKind, blob)
 	if err != nil {
 		return pulse.NodeGrace{}, false
 	}
 	var p settingsPlain
-	if json.Unmarshal(plain, &p) != nil {
+	if json.Unmarshal(plain, &p) != nil || p.V != version {
 		return pulse.NodeGrace{}, false
 	}
 	g := pulse.NodeGrace{Join: time.Duration(p.J) * time.Minute, Maintenance: time.Duration(p.M) * time.Minute}
@@ -126,7 +130,7 @@ func (s *Settings) Set(ctx context.Context, g pulse.NodeGrace, baseVersion int64
 
 	persisted, pending := false, false
 	if s.cfg.Remote != nil {
-		blob, err := s.seal(g)
+		blob, err := s.seal(g, next)
 		if err != nil {
 			return pulse.NodeGrace{}, 0, false, err
 		}
@@ -172,7 +176,7 @@ func (s *Settings) Sync(ctx context.Context) {
 	pending, g, version := s.pending, s.g, s.version
 	s.mu.Unlock()
 	if pending && version > 0 {
-		if blob, err := s.seal(g); err == nil {
+		if blob, err := s.seal(g, version); err == nil {
 			var conflict *push.SettingsConflict
 			switch err := s.cfg.Remote.Put(ctx, version, blob); {
 			case err == nil:
@@ -205,7 +209,7 @@ func (s *Settings) fetch(ctx context.Context, known int64) {
 	if err != nil {
 		return
 	}
-	g, ok := s.open(blob)
+	g, ok := s.open(blob, v)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.relayVer = max(s.relayVer, v)
