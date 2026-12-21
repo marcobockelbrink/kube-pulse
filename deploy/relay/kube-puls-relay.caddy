@@ -1,4 +1,4 @@
-# Kube Puls relay (push + feedback). Imported by the shared Caddyfile via
+# Kube Puls relay (push, feedback, CVE list). Imported by the shared Caddyfile via
 # `import sites/*.caddy`. Deployed by deploy/relay/deploy.sh; edit here, never
 # on the server. No `log` directive on purpose: the privacy page promises no
 # access logs. Only the public paths are passed on, unchanged and without a
@@ -16,6 +16,14 @@ api.kube-puls.bockelbrink.net {
 	handle @push {
 		request_body {
 			max_size 4KiB
+		}
+		reverse_proxy kube-puls-relay:8080
+	}
+	# CVE list for the agents: GET/HEAD only (the relay answers 405 otherwise), no body.
+	@cve path /v1/cve/kubernetes
+	handle @cve {
+		request_body {
+			max_size 1KiB
 		}
 		reverse_proxy kube-puls-relay:8080
 	}

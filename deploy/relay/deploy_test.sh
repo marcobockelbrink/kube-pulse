@@ -42,6 +42,13 @@ grep -q 'RELAY_PUBLIC_URL: "https://[a-z0-9.-]*"$' <<<"$out" && ok "self-check p
 if grep -q "$tmp" <<<"$out"; then bad "no local path in output"; else ok "no local path in output"; fi
 grep -q 'reverse_proxy kube-puls-relay:8080' <<<"$out" && ok "block proxies to the relay container" || bad "block proxies to the relay container"
 if grep -qE '^[[:space:]]*log([[:space:]{]|$)' "$here/kube-puls-relay.caddy"; then bad "block has no log directive"; else ok "block has no log directive"; fi
+# Behaviour: the agents fetch the CVE list from the relay; Caddy must pass
+# GET /v1/cve/kubernetes on instead of answering its catch-all 404.
+for f in kube-puls-relay.caddy Caddyfile.example; do
+  m="$(sed -nE 's/^[[:space:]]*@([a-z]+) path .*\/v1\/cve\/kubernetes( .*)?$/\1/p' "$here/$f")"
+  [ -n "$m" ] && grep -qE 'reverse_proxy (kube-puls-relay|<container>):8080' <<<"$(sed -n "/handle @$m {/,/^	}/p" "$here/$f")" \
+    && ok "$f passes the CVE list on" || bad "$f passes the CVE list on"
+done
 
 # Behaviour: bad configuration is refused before anything is contacted.
 expect_refusal() { # $1 name, $2 env override, $3 expected text
