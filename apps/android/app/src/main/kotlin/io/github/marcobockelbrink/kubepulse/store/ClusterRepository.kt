@@ -256,6 +256,21 @@ class ClusterRepository(
         base.copy(records = records, chains = base.chains + (record.id to chain), pendingChains = base.pendingChains - record.id)
     }
 
+    /**
+     * Neue Kette für einen Cluster und seinen Datensatz mit [change] ändern, unter der Sperre und auf dem
+     * gespeicherten aktuellen Stand (wie [updateRecord]): So überschreibt ein erneutes Anmelden keine gleichzeitige
+     * Umbenennung. Ist der Cluster nicht (mehr) gespeichert, wird [fallback] mit [change] angelegt.
+     */
+    fun putCluster(id: UUID, chain: StoredChain, fallback: ClusterRecord, change: (ClusterRecord) -> ClusterRecord) = mutate { d ->
+        val current = d.records.firstOrNull { it.id == id }
+        val records = if (current != null) {
+            d.records.map { if (it.id == id) change(it) else it }
+        } else {
+            d.records + change(fallback)
+        }
+        d.copy(records = records, chains = d.chains + (id to chain), pendingChains = d.pendingChains - id)
+    }
+
     /** Nur die Schalter (Demo-freie Ablage ohne Push-Dienst); siehe [applyPush]. */
     fun setPush(id: UUID, switches: PushSwitches) = mutate { d ->
         if (d.records.none { it.id == id }) return@mutate d

@@ -153,7 +153,7 @@ fun ClusterSettingsScreen(
             info?.let {
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                 val date = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
-                    .withLocale(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
+                    .withLocale(appLocale(LocalResources.current))
                     .format(it.certificateExpiry.atZone(java.time.ZoneId.systemDefault()))
                 ValueRow(stringResource(R.string.cluster_certificate_expiry), date)
             }

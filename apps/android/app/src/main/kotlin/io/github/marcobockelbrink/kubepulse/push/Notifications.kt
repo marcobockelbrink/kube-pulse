@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.push
 
+import io.github.marcobockelbrink.kubepulse.ui.appLocale
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -200,6 +201,6 @@ object PushNotifications {
         notices.filter { it.id == ID && it.tag?.startsWith("$tag-") == true }.forEach { nm.cancel(it.tag, ID) }
     }
 
-    /** Sprache der App-Texte (Gerätesprache), für [PushText]. */
-    fun locale(context: Context): Locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
+    /** Sprache der App-Texte (wie Android sie gewählt hat, siehe [appLocale]), für [PushText]. */
+    fun locale(context: Context): Locale = appLocale(context.resources)
 }

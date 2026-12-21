@@ -200,6 +200,44 @@ class ClusterRepositoryTest {
         assertEquals(0, env.wipes)
     }
 
+
+
+    /**
+     * `putCluster(id, …, change)` wendet die Änderung auf den gespeicherten Stand an, nie auf die übergebene
+     * (womöglich ältere) Ersatzkopie; fehlt der Cluster, wird die Ersatzkopie angelegt. Kette neu, ausstehende weg.
+     */
+    @Test
+    fun putClusterWithChangeAppliesToStoredRecord() = runTest {
+        val env = TestEnv(this)
+        check(env.repo.open())
+        val id = java.util.UUID.randomUUID()
+        val config = io.github.marcobockelbrink.kubepulse.core.ClusterConfig(
+            id, "Alt", "kp.example.com:9090", "kp.example.com:9443",
+            io.github.marcobockelbrink.kubepulse.core.Access.Invite("anna-k", "0123456789abcdef0123456789abcdef"), byteArrayOf(4, 5),
+        )
+        val now = env.clock.instant()
+        val stale = ClusterRecord(config, now, now.plusSeconds(86_400), null, null)
+        env.repo.putCluster(stale, StoredChain(listOf(byteArrayOf(1)), now.plusSeconds(86_400), "kp.invite.$id.a"))
+        env.repo.setPendingChain(id, StoredChain(listOf(byteArrayOf(3)), now.plusSeconds(2 * 86_400), "kp.invite.$id.b", now))
+        env.repo.updateRecord(id) { it.copy(config = it.config.copy(name = "Neu")) }
+
+        val later = now.plusSeconds(40 * 86_400)
+        env.repo.putCluster(id, StoredChain(listOf(byteArrayOf(7)), later, "kp.invite.$id.c"), fallback = stale) {
+            it.copy(deviceNotAfter = later, signedInAs = "bob")
+        }
+        val again = env.reopen()
+        val r = again.record(id)!!
+        assertEquals("gespeicherter Name bleibt, nicht der aus der Ersatzkopie", "Neu", r.config.name)
+        assertEquals(later, r.deviceNotAfter)
+        assertEquals("bob", r.signedInAs)
+        assertEquals(later, again.chain(id)!!.notAfter)
+        assertNull("ausstehende Kette verworfen", again.pendingChain(id))
+
+        val other = java.util.UUID.randomUUID()
+        val fresh = ClusterRecord(config.copy(id = other, name = "Ersatz"), now, now.plusSeconds(86_400), null, null)
+        env.repo.putCluster(other, StoredChain(listOf(byteArrayOf(9)), later, null), fallback = fresh) { it.copy(signedInAs = "carol") }
+        assertEquals("fehlt der Cluster: Ersatzkopie mit Änderung", fresh.copy(signedInAs = "carol"), env.reopen().record(other))
+    }
 }
 
 private object TestEnvTokens {
