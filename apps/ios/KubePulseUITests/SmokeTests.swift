@@ -66,11 +66,8 @@ final class SmokeTests: XCTestCase {
     let app = launchDemo()
     openClusterSettings(app, "Produktion")
 
-    // Auf Name und Stift rechts tippen: Die Zeile reagiert nur dort, nicht in ihrer leeren Mitte.
-    let nameRow = app.buttons["kp.cluster.name"]
-    let ready = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: nameRow)
-    XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 10), .completed, "Namenszeile mit Stift antippbar")
-    nameRow.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+    // Die ganze Zeile ist antippbar: XCUITest tippt in ihre Mitte, dort steht weder Text noch Stift.
+    tap(app.buttons["kp.cluster.name"], "Namenszeile mit Stift")
     let field = app.textFields["kp.rename.field"]
     XCTAssertTrue(field.waitForExistence(timeout: 10), "Feld im Umbenennen-Blatt")
     // Feld zuverlässig leeren, ohne Bearbeiten-Menü: so oft löschen, wie der Text lang ist.
