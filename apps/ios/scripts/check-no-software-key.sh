@@ -16,16 +16,18 @@
 # Die Typen bleiben trotz Dead-Stripping im Binary, weil ihre Konformität zu
 # DeviceKeyProvider in __swift5_proto steht.
 #   3. Geräte-Build: Der Demo-Start (`-KPDemo`, nur `#if DEBUG` in Support/Demo.swift, genutzt vom
-#      UI-Rundgang) darf als Text in keinem Mach-O stehen. Gegenprobe: Der Text `kp.overview.settings`
-#      (eine Kennung für die Bedienungshilfen, im Release enthalten) MUSS sich finden, sonst würde die Suche
-#      nach Texten nicht wirken. So reicht derselbe Release-Build, ein Debug-Build ist nicht nötig.
+#      UI-Rundgang) darf nicht enthalten sein. Gesucht wird seine Markierung `Demo.startMarker`
+#      (`kp.debug.demo-start-marker`), nicht `-KPDemo` selbst: Der optimierte Build legt Texte bis 15 Byte
+#      nicht als Text ab, sie wären nie zu finden. Darum gilt für alle gesuchten Texte: mindestens 16 Byte
+#      (der Selbsttest prüft das). Gegenprobe: `kp.overview.settings` (Kennung für die Bedienungshilfen,
+#      im Release enthalten) MUSS sich finden. So reicht derselbe Release-Build.
 # Ohne Signatur (CODE_SIGNING_ALLOWED=NO), keine Geheimnisse nötig.
 # Aufruf: apps/ios/scripts/check-no-software-key.sh  (oder make -C apps/ios check-no-software-key)
 set -euo pipefail
 
 NEEDLE="SimulatorSoftwareKeyProvider"
 CONTROL="SecureEnclaveKeyProvider"
-DEMO_NEEDLE="${DEMO_NEEDLE:--KPDemo}"
+DEMO_NEEDLE="${DEMO_NEEDLE:-kp.debug.demo-start-marker}"
 DEMO_CONTROL="kp.overview.settings"
 CONFIG="${KEY_GUARD_CONFIG:-Release}"
 IOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -66,11 +68,13 @@ contains() { # $1 = Datei, $2 = Text
   grep -q -a -F -e "$2" "$1" || nm -a "$1" 2>/dev/null | grep -q -F -e "$2"
 }
 
-# Selbsttest der Suche: Jeder gesuchte Text muss in einer Datei, die ihn enthält, auch gefunden werden.
+# Selbsttest der Suche: Jeder gesuchte Text ist mindestens 16 Byte lang und wird in einer Datei, die ihn
+# enthält, auch gefunden.
 selftest() {
   local t needle
   t="$(mktemp)"
   for needle in "${NEEDLE}" "${CONTROL}" "${DEMO_NEEDLE}" "${DEMO_CONTROL}"; do
+    [ "${#needle}" -ge 16 ] || { rm -f "${t}"; echo "::error::${needle} ist kürzer als 16 Byte: steht im optimierten Build nicht als Text, die Suche wäre wirkungslos" >&2; exit 2; }
     printf 'x%sx' "${needle}" > "${t}"
     contains "${t}" "${needle}" || { rm -f "${t}"; echo "::error::Suche findet ${needle} nicht einmal in einer Testdatei" >&2; exit 2; }
   done
