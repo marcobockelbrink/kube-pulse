@@ -15,12 +15,18 @@
 #      Suche wirkungslos (z. B. nach Umbenennung oder anderem Linken).
 # Die Typen bleiben trotz Dead-Stripping im Binary, weil ihre Konformität zu
 # DeviceKeyProvider in __swift5_proto steht.
+#   3. Geräte-Build: Der Demo-Start (`-KPDemo`, nur `#if DEBUG` in Support/Demo.swift, genutzt vom
+#      UI-Rundgang) darf als Text in keinem Mach-O stehen. Gegenprobe: Der Text `kp.overview.settings`
+#      (eine Kennung für die Bedienungshilfen, im Release enthalten) MUSS sich finden, sonst würde die Suche
+#      nach Texten nicht wirken. So reicht derselbe Release-Build, ein Debug-Build ist nicht nötig.
 # Ohne Signatur (CODE_SIGNING_ALLOWED=NO), keine Geheimnisse nötig.
 # Aufruf: apps/ios/scripts/check-no-software-key.sh  (oder make -C apps/ios check-no-software-key)
 set -euo pipefail
 
 NEEDLE="SimulatorSoftwareKeyProvider"
 CONTROL="SecureEnclaveKeyProvider"
+DEMO_NEEDLE="${DEMO_NEEDLE:--KPDemo}"
+DEMO_CONTROL="kp.overview.settings"
 CONFIG="${KEY_GUARD_CONFIG:-Release}"
 IOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DERIVED="${IOS_DIR}/build/key-guard"
@@ -78,6 +84,17 @@ if [ -z "$(search iphoneos "${CONTROL}")" ]; then
   exit 1
 fi
 echo "ok: ${NEEDLE} fehlt in der Geräte-App, ${CONTROL} ist darin"
+found="$(search iphoneos "${DEMO_NEEDLE}")"
+if [ -n "${found}" ]; then
+  echo "::error::${DEMO_NEEDLE} im Geräte-Build gefunden:" >&2
+  echo "${found}" >&2
+  exit 1
+fi
+if [ -z "$(search iphoneos "${DEMO_CONTROL}")" ]; then
+  echo "::error::${DEMO_CONTROL} nicht in der Geräte-App gefunden - Textsuche wirkungslos?" >&2
+  exit 1
+fi
+echo "ok: ${DEMO_NEEDLE} fehlt in der Geräte-App, ${DEMO_CONTROL} ist darin"
 
 echo "== Gegenprobe (iphonesimulator, ${CONFIG})"
 build iphonesimulator "generic/platform=iOS Simulator"
