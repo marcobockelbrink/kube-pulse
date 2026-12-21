@@ -39,7 +39,7 @@
 #    8. write sites/kube-puls-relay.caddy, caddy validate, caddy reload
 #    9. host list after; a persisting difference is a failure
 #   10. smoke test: https://<host>/healthz = 200, another path = 404,
-#       /v1/cve/kubernetes = 200 or 503 (reaches the relay),
+#       /v1/cve/kubernetes = 200 or the relay's own 503 (reaches the relay),
 #       relay log has no "push disabled"
 #
 # Rollback (automatic on failure in steps 6-9, Ctrl-C included): the block file
@@ -404,20 +404,22 @@ do_dry_run() {
   say "DRY-RUN done: nothing changed."
 }
 
-relay_health() { # prints the HTTP code of /healthz, of an unknown path and of the CVE list, from the server
+relay_health() { # prints the HTTP code of /healthz, of an unknown path and of the CVE list (503-relay = the relay's own 503), from the server
   kp_answer "$(remote "a=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/healthz 2>/dev/null) || true
     b=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/kp-not-a-path 2>/dev/null) || true
     c=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/v1/cve/kubernetes 2>/dev/null) || true
+    if [ \"\$c\" = 503 ] && $KP_CURL -sS --max-time 10 https://$RELAY_HOST/v1/cve/kubernetes 2>/dev/null | grep -q cve_list_unavailable; then c=503-relay; fi
     echo \"KP: \${a:-000} \${b:-000} \${c:-000}\"" || true)" || printf '000 000 000'
 }
 
-# cve_reached: $1 = HTTP code of the CVE list. 200 = list, 503 = the relay has
-# none yet; both prove the request reached the relay. Anything else fails:
-# Caddy's catch-all 404 (route not passed on), 502 (relay down), 429 (rate
+# cve_reached: $1 = HTTP code of the CVE list. 200 = list, 503-relay = the
+# relay's own 503 (cve_list_unavailable: no list yet); both prove the request
+# reached the relay. Anything else fails: Caddy's catch-all 404 (route not
+# passed on), a bare 503 or 502 from Caddy (relay not reachable), 429 (rate
 # limit). The relay itself answers 404 only with RELAY_CVE_EVERY=0, which
 # render_compose never sets.
 cve_reached() {
-  [ "$1" = 200 ] || [ "$1" = 503 ]
+  [ "$1" = 200 ] || [ "$1" = 503-relay ]
 }
 
 push_log_state() { # PUSH-ON, PUSH-OFF or UNKNOWN from the relay's log

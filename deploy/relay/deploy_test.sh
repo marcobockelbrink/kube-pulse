@@ -86,7 +86,7 @@ grep -q "relay container: would be created" <<<"$out" && grep -q "would be attac
 # ---- --apply and --check against a stub server ------------------------------
 # The stub answers each remote script by its content and logs it (never stdin).
 # KP_STUB_MODE: ok | validate-fail | host-change | smoke-fail | cve-blocked |
-#               cve-loading | live | live-cve-blocked
+#               cve-loading | cve-proxy-503 | live | live-cve-blocked
 printf 'KEYMARKER-do-not-leak' >"$tmp/key.p8"
 cat >"$tmp/srv" <<'STUB'
 #!/usr/bin/env bash
@@ -99,7 +99,8 @@ case "$1" in
     case "$KP_STUB_MODE" in
       smoke-fail) echo "KP: 000 000 000" ;;
       cve-blocked|live-cve-blocked) echo "KP: 200 404 404" ;;
-      cve-loading) echo "KP: 200 404 503" ;;
+      cve-loading) echo "KP: 200 404 503-relay" ;;
+      cve-proxy-503) echo "KP: 200 404 503" ;;
       *) echo "KP: 200 404 200" ;;
     esac ;;
   *"wget"*) echo ok ;;
@@ -162,9 +163,14 @@ apply cve-blocked
 [ "$rc" = 3 ] && ok "smoke test: CVE list blocked -> exit 3" || bad "smoke test: CVE list blocked -> exit 3 (rc=$rc)"
 grep -q "/v1/cve/kubernetes -> 404" <<<"$out" && ok "smoke test names the CVE list answer" || bad "smoke test names the CVE list answer"
 if has "rm -f /srv/caddy/sites/kube-puls-relay.caddy" || has "network disconnect"; then bad "CVE list blocked: config kept"; else ok "CVE list blocked: config kept"; fi
-# Behaviour: 503 means the relay answered but has no list yet; that passes.
+# Behaviour: the relay's own 503 (cve_list_unavailable: no list yet) passes.
 apply cve-loading
 [ "$rc" = 0 ] && ok "smoke test: CVE list still loading (503) passes" || bad "smoke test: CVE list still loading (503) passes (rc=$rc): $out"
+
+# Behaviour: a 503 without the relay's answer comes from Caddy (relay not
+# reachable); the smoke test fails and the config is kept; exit 3.
+apply cve-proxy-503
+[ "$rc" = 3 ] && ok "smoke test: Caddy's 503 for the CVE list -> exit 3" || bad "smoke test: Caddy's 503 for the CVE list -> exit 3 (rc=$rc)"
 
 # Behaviour: --check reports a healthy deployment with exit 0 and sends only reading commands.
 rm -rf "$tmp/st"; mkdir "$tmp/st"; log="$tmp/st/log"
