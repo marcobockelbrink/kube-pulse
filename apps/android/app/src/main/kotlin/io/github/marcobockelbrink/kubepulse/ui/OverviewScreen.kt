@@ -89,14 +89,25 @@ fun OverviewScreen(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .readableColumn()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Header(onSettings, onAdd)
-            BigLight(overall)
-            Headline(res, overall, rows, now)
+            when (OverviewLayout.light()) {
+                LightSize.LARGE -> {
+                    BigLight(overall)
+                    Headline(res, overall, rows, now)
+                }
+                // Wenig Höhe (quer): Ampel klein neben dem Satz, die Liste bleibt sichtbar.
+                LightSize.SMALL -> Row(Modifier.fillMaxWidth().testTag("overview.smallLight"), verticalAlignment = Alignment.CenterVertically) {
+                    BigLight(overall, size = LightSize.SMALL)
+                    Spacer(Modifier.size(16.dp))
+                    Headline(res, overall, rows, now, alignStart = true)
+                }
+            }
             if (rows.any { it.state is ClusterState.UpdateRequired }) {
                 NoticeBox(stringResource(R.string.update_banner), Kp.colors.warningBackground, Kp.colors.warningText, icon = Icons.Filled.Warning)
             }
@@ -131,17 +142,21 @@ private fun Header(onSettings: () -> Unit, onAdd: () -> Unit) {
 }
 
 @Composable
-private fun Headline(res: Resources, light: Light, rows: List<ClusterRow>, now: Instant) {
-    Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Headline(res: Resources, light: Light, rows: List<ClusterRow>, now: Instant, alignStart: Boolean = false) {
+    val align = if (alignStart) TextAlign.Start else TextAlign.Center
+    Column(
+        Modifier.semantics(mergeDescendants = true) {},
+        horizontalAlignment = if (alignStart) Alignment.Start else Alignment.CenterHorizontally,
+    ) {
         Text(
             sentence(res, light, rows, now),
             fontSize = if (rows.isEmpty() || light == Light.GREEN) 30.sp else 24.sp,
             fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
+            textAlign = align,
             color = Kp.colors.text,
         )
         Spacer(Modifier.size(6.dp))
-        Text(subline(res, rows, now), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = Kp.colors.secondary)
+        Text(subline(res, rows, now), style = MaterialTheme.typography.bodyMedium, textAlign = align, color = Kp.colors.secondary)
     }
 }
 

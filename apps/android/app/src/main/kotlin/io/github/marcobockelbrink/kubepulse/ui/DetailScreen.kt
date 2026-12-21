@@ -121,6 +121,7 @@ fun ClusterDetail(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .readableColumn()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),

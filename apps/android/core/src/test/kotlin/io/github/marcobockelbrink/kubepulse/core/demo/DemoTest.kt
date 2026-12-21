@@ -51,14 +51,11 @@ class DemoTest {
     @Test
     fun scenarioHasThreeLiveClusters() {
         val clusters = DemoScenario.initial(now)
-        assertEquals(listOf("Produktion", "Staging", "docker-lab", "Testumgebung"), clusters.map { it.config.name })
-        assertTrue(clusters.take(3).all { it.state is ClusterState.Live && it.sleepsUntil == null })
-        // Der vierte schläft laut Schlafzeit bis zum nächsten Morgen und hat keine Daten.
-        val sleeping = clusters[3]
-        assertEquals(ClusterState.NoConnection, sleeping.state)
-        assertTrue(sleeping.sleepsUntil!!.isAfter(now) && !sleeping.sleepsUntil!!.isAfter(now.plusSeconds(86_400)))
+        // Genau drei, alle mit Daten (wie in Prüfhinweisen, Store-Texten und Website).
+        assertEquals(listOf("Produktion", "Staging", "docker-lab"), clusters.map { it.config.name })
+        assertTrue(clusters.all { it.state is ClusterState.Live })
         assertEquals(
-            mapOf("Produktion" to Light.RED, "Staging" to Light.YELLOW, "docker-lab" to Light.GREEN, "Testumgebung" to Light.GREY),
+            mapOf("Produktion" to Light.RED, "Staging" to Light.YELLOW, "docker-lab" to Light.GREEN),
             lights(clusters, now),
         )
     }
@@ -77,7 +74,7 @@ class DemoTest {
             assertEquals(c.enrolledAt.plus(Duration.ofDays(30)), c.deviceNotAfter)
         }
         assertEquals("feste IDs je Cluster", clusters.map { it.config.id }, DemoScenario.initial(now.plusSeconds(99)).map { it.config.id })
-        assertEquals(4, clusters.map { it.config.id }.toSet().size)
+        assertEquals(3, clusters.map { it.config.id }.toSet().size)
     }
 
     @Test
