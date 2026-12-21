@@ -60,11 +60,29 @@ machos() { # $1 = sdk
   [ "${found}" = 1 ] || { echo "FEHLER: kein Mach-O in ${app}" >&2; exit 2; }
 }
 
+# Enthält Datei $1 den Text $2 (Bytes oder Symboltabelle)? `-e`, damit ein Text mit führendem
+# Bindestrich (`-KPDemo`) nicht als grep-Option gelesen wird und die Suche still ins Leere läuft.
+contains() { # $1 = Datei, $2 = Text
+  grep -q -a -F -e "$2" "$1" || nm -a "$1" 2>/dev/null | grep -q -F -e "$2"
+}
+
+# Selbsttest der Suche: Jeder gesuchte Text muss in einer Datei, die ihn enthält, auch gefunden werden.
+selftest() {
+  local t needle
+  t="$(mktemp)"
+  for needle in "${NEEDLE}" "${CONTROL}" "${DEMO_NEEDLE}" "${DEMO_CONTROL}"; do
+    printf 'x%sx' "${needle}" > "${t}"
+    contains "${t}" "${needle}" || { rm -f "${t}"; echo "::error::Suche findet ${needle} nicht einmal in einer Testdatei" >&2; exit 2; }
+  done
+  rm -f "${t}"
+}
+selftest
+
 # Gibt die Mach-O-Dateien der App aus, die $2 enthalten (Bytes oder Symboltabelle).
 search() { # $1 = sdk, $2 = Name
   local f
   machos "$1" | while IFS= read -r f; do
-    if grep -q -a -F "$2" "${f}" || nm -a "${f}" 2>/dev/null | grep -q -F "$2"; then
+    if contains "${f}" "$2"; then
       printf '%s\n' "${f#"${DERIVED}/"}"
     fi
   done
