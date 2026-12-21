@@ -86,7 +86,8 @@ grep -q "relay container: would be created" <<<"$out" && grep -q "would be attac
 # ---- --apply and --check against a stub server ------------------------------
 # The stub answers each remote script by its content and logs it (never stdin).
 # KP_STUB_MODE: ok | validate-fail | host-change | smoke-fail | cve-blocked |
-#               cve-loading | cve-proxy-503 | live | live-cve-blocked
+#               cve-loading | cve-proxy-503 | exec-relay-503 | exec-caddy-503 |
+#               live | live-cve-blocked
 printf 'KEYMARKER-do-not-leak' >"$tmp/key.p8"
 cat >"$tmp/srv" <<'STUB'
 #!/usr/bin/env bash
@@ -97,6 +98,7 @@ case "$1" in
   *"KP-BEGIN"*) printf 'KP-BEGIN\nexample.org {\n}\nKP-END\n' ;;
   *"/healthz"*"kp-not-a-path"*"/v1/cve/kubernetes"*)
     case "$KP_STUB_MODE" in
+      exec-*) sh -c "$1" ;; # run the real probe script against the fake curl
       smoke-fail) echo "KP: 000 000 000" ;;
       cve-blocked|live-cve-blocked) echo "KP: 200 404 404" ;;
       cve-loading) echo "KP: 200 404 503-relay" ;;
@@ -171,6 +173,28 @@ apply cve-loading
 # reachable); the smoke test fails and the config is kept; exit 3.
 apply cve-proxy-503
 [ "$rc" = 3 ] && ok "smoke test: Caddy's 503 for the CVE list -> exit 3" || bad "smoke test: Caddy's 503 for the CVE list -> exit 3 (rc=$rc)"
+
+# Behaviour: the probe script itself tells the relay's 503 from Caddy's. It
+# runs for real here, against a fake curl that answers like the server would.
+cat >"$tmp/curl" <<'FAKE'
+#!/usr/bin/env sh
+for u; do :; done
+case "$u" in
+  */healthz) printf 200 ;;
+  */kp-not-a-path) printf 404 ;;
+  */v1/cve/kubernetes)
+    if [ "$KP_FAKE_CVE" = relay ]; then printf '{"status":503,"error":"cve_list_unavailable"}\n 503'; else printf ' 503'; fi ;;
+esac
+FAKE
+chmod +x "$tmp/curl"
+apply_exec() { # $1 = relay | caddy
+  rm -rf "$tmp/st"; mkdir "$tmp/st"; log="$tmp/st/log"; rc=0
+  out="$(KP_FAKE_CVE="$1" KP_CURL="$tmp/curl" KP_STUB_LOG="$log" KP_STUB_DIR="$tmp/st" KP_STUB_MODE="exec-$1-503" KP_RUN="$tmp/srv" KP_SMOKE_WAIT=0 run --apply --yes)" || rc=$?
+}
+apply_exec relay
+[ "$rc" = 0 ] && grep -q "/v1/cve/kubernetes -> 503-relay" <<<"$out" && ok "probe script: relay's 503 is recognised" || bad "probe script: relay's 503 is recognised (rc=$rc): $out"
+apply_exec caddy
+[ "$rc" = 3 ] && grep -q "/v1/cve/kubernetes -> 503$" <<<"$out" && ok "probe script: Caddy's bare 503 fails" || bad "probe script: Caddy's bare 503 fails (rc=$rc): $out"
 
 # Behaviour: --check reports a healthy deployment with exit 0 and sends only reading commands.
 rm -rf "$tmp/st"; mkdir "$tmp/st"; log="$tmp/st/log"

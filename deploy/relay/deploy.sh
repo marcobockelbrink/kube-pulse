@@ -407,8 +407,9 @@ do_dry_run() {
 relay_health() { # prints the HTTP code of /healthz, of an unknown path and of the CVE list (503-relay = the relay's own 503), from the server
   kp_answer "$(remote "a=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/healthz 2>/dev/null) || true
     b=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/kp-not-a-path 2>/dev/null) || true
-    c=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/v1/cve/kubernetes 2>/dev/null) || true
-    if [ \"\$c\" = 503 ] && $KP_CURL -sS --max-time 10 https://$RELAY_HOST/v1/cve/kubernetes 2>/dev/null | grep -q cve_list_unavailable; then c=503-relay; fi
+    r=\$($KP_CURL -sS -w ' %{http_code}' --max-time 10 https://$RELAY_HOST/v1/cve/kubernetes 2>/dev/null) || true
+    c=\${r##* }
+    case \"\$c:\$r\" in 503:*cve_list_unavailable*) c=503-relay ;; esac
     echo \"KP: \${a:-000} \${b:-000} \${c:-000}\"" || true)" || printf '000 000 000'
 }
 
