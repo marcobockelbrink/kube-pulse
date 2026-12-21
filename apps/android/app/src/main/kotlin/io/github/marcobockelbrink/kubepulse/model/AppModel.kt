@@ -747,13 +747,15 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 val old = io { tokens.store(issuer, t) }
                 fresh = null
                 old?.let { replaced = it to t }
-                val current = record(id) ?: target
-                val updated = current.copy(
-                    enrolledAt = env.clock.instant(),
-                    deviceNotAfter = chain.notAfter,
-                    signedInAs = IdTokenClaims.displayName(t.idToken) ?: current.signedInAs,
-                )
-                io { repo.putCluster(updated, StoredChain(chain.chainDer, chain.notAfter)) }
+                // Änderung je Feld auf den gespeicherten Stand: eine gleichzeitige Umbenennung bleibt erhalten.
+                val enrolledAt = env.clock.instant()
+                val signedInAs = IdTokenClaims.displayName(t.idToken)
+                val fallback = record(id) ?: target
+                io {
+                    repo.putCluster(id, StoredChain(chain.chainDer, chain.notAfter), fallback = fallback) {
+                        it.copy(enrolledAt = enrolledAt, deviceNotAfter = chain.notAfter, signedInAs = signedInAs ?: it.signedInAs)
+                    }
+                }
                 records.value = repo.records()
                 outcome = AddProgress.Done
                 recordEvents(listOf(LogKind.DEVICE_RENEWED), id)
