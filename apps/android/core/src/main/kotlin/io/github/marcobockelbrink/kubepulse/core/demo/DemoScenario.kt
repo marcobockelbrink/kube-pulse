@@ -37,8 +37,6 @@ data class DemoCluster(
     val deviceNotAfter: Instant,
     val signedInAs: String,
     val state: ClusterState,
-    /** Nur der schlafende Beispiel-Cluster: seine Weckzeit (die Demo zeigt „schläft bis …“). */
-    val sleepsUntil: Instant? = null,
 )
 
 /**
@@ -67,26 +65,7 @@ object DemoScenario {
                 state = state,
             )
         }
-        return live + sleeping(now)
-    }
-
-    /** Name des vierten Clusters: Er schläft laut Schlafzeit und hat keine Daten. */
-    const val SLEEPING = "Testumgebung"
-
-    /** „Testumgebung“ schläft bis zum nächsten Morgen um 07:00 (Uhr des Geräts). */
-    fun sleeping(now: Instant, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): DemoCluster {
-        val enrolled = now.minus(Duration.ofDays(12))
-        val local = now.atZone(zone)
-        val seven = local.toLocalDate().atTime(7, 0).atZone(zone)
-        val wake = if (seven.isAfter(local)) seven else seven.plusDays(1)
-        return DemoCluster(
-            config = config(SLEEPING),
-            enrolledAt = enrolled,
-            deviceNotAfter = enrolled.plus(Duration.ofDays(30)),
-            signedInAs = "alice",
-            state = ClusterState.NoConnection,
-            sleepsUntil = wake.toInstant(),
-        )
+        return live
     }
 
     private fun config(name: String): ClusterConfig {
