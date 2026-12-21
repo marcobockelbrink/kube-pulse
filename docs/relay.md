@@ -395,7 +395,7 @@ Reverse-Proxy; der Relay selbst spricht nur HTTP im internen Netz. Der Relay mus
 Wurzelpfad erreichbar sein, und der Proxy reicht den Pfad unverändert durch (kein Präfix, kein
 Abschneiden, kein Umschreiben): Die Unterschrift deckt den kodierten Pfad ab, ein veränderter
 Pfad ergibt `401 bad_signature`. Durchzureichen sind `/v1/feedback`, `/healthz`,
-`/v1/subscriptions/*` und `/v1/clusters/*`.
+`/v1/subscriptions/*`, `/v1/clusters/*` und `/v1/cve/kubernetes` (CVE-Liste für die Agenten).
 
 **Ausrollen hinter einem geteilten Caddy:** [`deploy/relay/deploy.sh`](../deploy/relay/deploy.sh)
 rollt den Relay auf einen Server aus, dessen Caddy auch andere Seiten bedient (so läuft

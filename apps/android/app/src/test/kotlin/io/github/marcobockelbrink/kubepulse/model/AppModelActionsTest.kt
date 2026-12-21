@@ -62,6 +62,29 @@ class AppModelActionsTest {
         assertEquals(1, model.clusters.value.size)
     }
 
+    /** Lässt sich ein neuer Name nicht speichern (z. B. Speicher voll), gibt es einen Hinweis, und der alte Name bleibt. */
+    @Test
+    fun renameThatCannotBeSavedIsReported() = runTest {
+        val env = TestEnv(this)
+        val a = testConfig("Produktion")
+        env.seed(a)
+        val model = env.model()
+        runCurrent()
+        model.rename(a.id, "Prod")?.join()
+        env.sealer.failSeal = true
+        model.rename(a.id, "Live")?.join()
+        runCurrent()
+        assertEquals("Umbenennen: nicht still", Problem.STORE_WRITE, model.problem.value)
+        assertEquals("alter Name bleibt", "Prod", model.clusters.value.single().record.config.name)
+        model.clearProblem()
+        model.restoreOriginalName(a.id)?.join()
+        runCurrent()
+        assertEquals("Wiederherstellen: nicht still", Problem.STORE_WRITE, model.problem.value)
+        assertEquals("alter Name bleibt", "Prod", model.clusters.value.single().record.config.name)
+        env.sealer.failSeal = false
+        assertEquals("auch nach dem Neustart", "Prod", env.reopen().records().single().config.name)
+    }
+
     /** „Originalname wiederherstellen“ darf keinen doppelten Namen erzeugen (PR #112). */
     @Test
     fun restoreOriginalNameRefusesNameOfAnotherCluster() = runTest {
