@@ -77,7 +77,7 @@ class AgentChannelTest {
             )
         })
         val identity = ClientIdentity(listOf(leaf.certificate.encoded, pki.enrollCa.certificate.encoded), keys.privateKey(issuer))
-        val source = GrpcPulseSource { AgentChannel.open("localhost:$port", pki.serverCa.certificate.encoded, identity) }
+        val source = GrpcPulseSource(oidcConfig()) { AgentChannel.open("localhost:$port", pki.serverCa.certificate.encoded, identity) }
         val pulse = source.open("tok-live").first()
         assertEquals(PulseStatus.YELLOW, pulse.status)
         assertEquals(1, pulse.protocolLevel)
@@ -112,4 +112,11 @@ class AgentChannelTest {
         assertEquals(listOf("Bearer tok-enroll"), header(md, "authorization"))
         assertEquals(listOf(Protocol.LEVEL.toString()), header(md, "kp-protocol"))
     }
+
+    /** OIDC-Cluster: der Puls schickt das Token mit (wie vor #69 ohne Konfiguration). */
+    private fun oidcConfig() = io.github.marcobockelbrink.kubepulse.core.ClusterConfig(
+        java.util.UUID.randomUUID(), "Test", "localhost:9090", "localhost:9443",
+        java.net.URI("https://login.example.org/realms/kube-pulse"), "kube-pulse", byteArrayOf(1),
+    )
+
 }
