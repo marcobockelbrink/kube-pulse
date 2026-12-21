@@ -541,4 +541,6 @@
     <string name="event_node_changed">%s changed</string>
     <string name="event_color_change_spoken">from %1$s to %2$s</string>
     <string name="event_reason_node_not_ready">%s not ready</string>
+    <!-- Sprache dieser Texte; Datums- und Zahlenformate folgen ihr (appLocale). -->
+    <string name="app_language">en</string>
 </resources>
