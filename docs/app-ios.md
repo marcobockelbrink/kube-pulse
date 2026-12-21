@@ -164,7 +164,7 @@ spätestens nach 5 s.
 
 ## Bauen
 
-Voraussetzungen: Mac mit Xcode 27.2 (Simulator iOS 27.2),
+Voraussetzungen: Mac mit Xcode 27.3 (Simulator iOS 27.3),
 [XcodeGen](https://github.com/yonaskolb/XcodeGen) und – nur für `proto` –
 `protoc` in Version 36.2 (`brew install protobuf`). Die App läuft ab iOS 26 und
 nur auf dem iPhone.
@@ -175,7 +175,7 @@ Alle Ziele aus dem Repo-Wurzelverzeichnis:
 |---|---|
 | `make -C apps/ios proto` | Swift-Code aus `proto/` erzeugen (Generatoren aus den gepinnten Paketen, nach `apps/ios/.tools/`). Das Ergebnis wird committet; die CI prüft, dass es zu `proto/` passt. |
 | `make -C apps/ios project` | Xcode-Projekt `apps/ios/KubePulse.xcodeproj` aus `project.yml` erzeugen (git-ignoriert). |
-| `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.2; legt ihn bei Bedarf an, ad hoc signiert). |
+| `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.3; legt ihn bei Bedarf an, ad hoc signiert). |
 | `make -C apps/ios check` | Alles, was die CI prüft: `test` und die Prüfung, dass der Geräte-Build keinen Software-Schlüssel enthält. |
 | `make -C apps/ios e2e` | Ende-zu-Ende im Simulator gegen docker-lab (nur mit Umgebungsvariablen, siehe unten). |
 
@@ -749,7 +749,7 @@ clusters have a pulse again, after 5 s at the latest.
 
 ### Build
 
-Requirements: a Mac with Xcode 27.2 (iOS 27.2 simulator),
+Requirements: a Mac with Xcode 27.3 (iOS 27.3 simulator),
 [XcodeGen](https://github.com/yonaskolb/XcodeGen) and – for `proto` only –
 `protoc` 36.2 (`brew install protobuf`). The app runs on iOS 26 and later, iPhone only.
 
@@ -759,7 +759,7 @@ All targets from the repository root:
 |---|---|
 | `make -C apps/ios proto` | Generate Swift code from `proto/` (generators built from the pinned packages into `apps/ios/.tools/`). The result is committed; CI checks that it matches `proto/`. |
 | `make -C apps/ios project` | Generate the Xcode project `apps/ios/KubePulse.xcodeproj` from `project.yml` (git-ignored). |
-| `make -C apps/ios test` | `KubePulseKit` via `swift test` (without the end-to-end test) and the app tests on the "iPhone 17 Pro" simulator (iOS 27.2; created if missing, ad-hoc signed). |
+| `make -C apps/ios test` | `KubePulseKit` via `swift test` (without the end-to-end test) and the app tests on the "iPhone 17 Pro" simulator (iOS 27.3; created if missing, ad-hoc signed). |
 | `make -C apps/ios check` | Everything CI checks: `test` plus the check that the device build contains no software key. |
 | `make -C apps/ios e2e` | End-to-end test on the simulator against docker-lab (only with environment variables, see below). |
 

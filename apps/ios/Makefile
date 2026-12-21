@@ -13,9 +13,9 @@ KIT := KubePulseKit
 GEN := $(KIT)/Sources/KubePulseKit/Generated
 TOOLS := .tools
 SIM_NAME ?= iPhone 17 Pro
-SIM_OS ?= 27.2
+SIM_OS ?= 27.3
 SIM_TYPE ?= com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
-SIM_RUNTIME ?= com.apple.CoreSimulator.SimRuntime.iOS-27-2
+SIM_RUNTIME ?= com.apple.CoreSimulator.SimRuntime.iOS-27-3
 DESTINATION ?= platform=iOS Simulator,name=$(SIM_NAME),OS=$(SIM_OS)
 
 # Generatoren aus den in Package.resolved gepinnten Paketen bauen (nicht
@@ -64,7 +64,7 @@ test-kit:
 	cd $(KIT) && swift test --force-resolved-versions --skip KubePulseKitE2ETests
 
 # Legt den Test-Simulator an, falls es ihn für die Laufzeit noch nicht gibt
-# (Xcode bringt für iOS 27.2 kein „iPhone 17 Pro“ von Haus aus mit).
+# (Xcode bringt für iOS 27.3 kein „iPhone 17 Pro“ von Haus aus mit).
 simulator:
 	@xcrun simctl list -j devices available | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"].get(sys.argv[1], []); sys.exit(0 if any(x["name"] == sys.argv[2] for x in d) else 1)' "$(SIM_RUNTIME)" "$(SIM_NAME)" \
 		|| xcrun simctl create "$(SIM_NAME)" "$(SIM_TYPE)" "$(SIM_RUNTIME)"
