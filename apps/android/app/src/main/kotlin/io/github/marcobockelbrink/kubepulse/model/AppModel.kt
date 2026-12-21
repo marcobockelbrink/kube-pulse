@@ -265,9 +265,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             sortRows(
                 list.map { c ->
                     val record = ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: mutablePushDefaults.value)
-                    // Der schlafende Beispiel-Cluster: bis zum nächsten Morgen um 07:00 (die Demo spricht mit keinem Relay).
-                    val silence = c.sleepsUntil?.takeIf { c.state == ClusterState.NoConnection }?.let { SilenceInfo.Sleeping(it) }
-                    ClusterRow(record, c.state, light(c.state, now), silence = silence)
+                    ClusterRow(record, c.state, light(c.state, now))
                 },
             )
         }

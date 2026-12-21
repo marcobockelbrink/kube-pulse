@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -224,52 +225,56 @@ private fun EventLogList(
     val title = if (only != null && names[only] != null) res.getString(R.string.history_title_cluster, names.getValue(only)) else res.getString(R.string.history_title)
     val top = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
     val bottom = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
-    LazyColumn(Modifier.fillMaxSize().testTag("eventLog"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
-        item(key = "back") { BackButton(onBack) }
-        item(key = "title") {
-            Text(
-                title,
-                Modifier.padding(bottom = 18.dp).semantics { heading() },
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
-                color = Kp.colors.text,
-            )
-        }
-        if (rows.isEmpty()) {
-            item(key = "empty") {
-                KpCard { Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyMedium, color = Kp.colors.secondary) }
+    // Rand aus der tatsächlichen Breite (nach Systemleisten), wie `readableColumn()`; Scrollen bleibt am Rand möglich.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val side = (20 + ReadableColumn.marginDp(maxWidth.value.toInt())).dp
+        LazyColumn(Modifier.fillMaxSize().testTag("eventLog"), contentPadding = PaddingValues(start = side, end = side, bottom = 28.dp)) {
+            item(key = "back") { BackButton(onBack) }
+            item(key = "title") {
+                Text(
+                    title,
+                    Modifier.padding(bottom = 18.dp).semantics { heading() },
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Kp.colors.text,
+                )
             }
-        }
-        for (day in days) {
-            item(key = "day/${day.day.toEpochDay()}") {
-                SectionTitle(eventDayTitle(res, day.day, today, timeStyle), Modifier.padding(bottom = 10.dp))
-            }
-            // Je Eintrag ein eigener Lazy-Eintrag; die Karte entsteht aus den Rundungen der ersten und der letzten Zeile.
-            itemsIndexed(day.entries, key = { _, e -> entryKey(e) }) { i, e ->
-                val first = i == 0
-                val last = i == day.entries.lastIndex
-                val shape = when {
-                    first && last -> CardShape
-                    first -> top
-                    last -> bottom
-                    else -> RoundedCornerShape(0.dp)
+            if (rows.isEmpty()) {
+                item(key = "empty") {
+                    KpCard { Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyMedium, color = Kp.colors.secondary) }
                 }
-                Column(Modifier.padding(bottom = if (last) 18.dp else 0.dp)) {
-                    Column(Modifier.fillMaxWidth().clip(shape).background(Kp.colors.card)) {
-                        EventRow(e, today, timeStyle, clusterName = if (only == null) clusterNameOf(names, res, e.clusterId) else null)
-                        if (!last) HorizontalDivider(color = Kp.colors.separator)
+            }
+            for (day in days) {
+                item(key = "day/${day.day.toEpochDay()}") {
+                    SectionTitle(eventDayTitle(res, day.day, today, timeStyle), Modifier.padding(bottom = 10.dp))
+                }
+                // Je Eintrag ein eigener Lazy-Eintrag; die Karte entsteht aus den Rundungen der ersten und der letzten Zeile.
+                itemsIndexed(day.entries, key = { _, e -> entryKey(e) }) { i, e ->
+                    val first = i == 0
+                    val last = i == day.entries.lastIndex
+                    val shape = when {
+                        first && last -> CardShape
+                        first -> top
+                        last -> bottom
+                        else -> RoundedCornerShape(0.dp)
+                    }
+                    Column(Modifier.padding(bottom = if (last) 18.dp else 0.dp)) {
+                        Column(Modifier.fillMaxWidth().clip(shape).background(Kp.colors.card)) {
+                            EventRow(e, today, timeStyle, clusterName = if (only == null) clusterNameOf(names, res, e.clusterId) else null)
+                            if (!last) HorizontalDivider(color = Kp.colors.separator)
+                        }
                     }
                 }
             }
-        }
-        itemsIndexed(markers, key = { _, m -> "marker/${entryKey(m)}" }) { _, m ->
-            val text = agentSinceText(res, m, timeStyle)
-            Text(
-                if (only == null) "${clusterNameOf(names, res, m.clusterId)}: $text" else text,
-                Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = Kp.colors.secondary,
-            )
+            itemsIndexed(markers, key = { _, m -> "marker/${entryKey(m)}" }) { _, m ->
+                val text = agentSinceText(res, m, timeStyle)
+                Text(
+                    if (only == null) "${clusterNameOf(names, res, m.clusterId)}: $text" else text,
+                    Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Kp.colors.secondary,
+                )
+            }
         }
     }
 }
