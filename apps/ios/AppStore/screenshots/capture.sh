@@ -59,8 +59,9 @@ shot() { # <sprache> <datei> <argumente…>
   local lang="$1" file="$2"; shift 2
   local locale=de_DE; [ "$lang" = en ] && locale=en_US
   local out="$RAW/$(subdir "$lang")/$file"
+  # Immer hochkant, auch wenn der Simulator zuletzt quer lag (Store-Bilder sind Hochformat).
   xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE" \
-    -AppleLanguages "($lang)" -AppleLocale "$locale" "$@" >/dev/null
+    -AppleLanguages "($lang)" -AppleLocale "$locale" -KPDemoOrientation portrait "$@" >/dev/null
   sleep "$WAIT"
   local try
   for try in 1 2 3; do
