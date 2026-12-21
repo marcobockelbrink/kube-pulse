@@ -1,5 +1,8 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -184,34 +187,67 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boo
     val s = r.summary(now)
     val at = s.receivedAt
     val detail = if (at != null && (s.light == Light.GREEN || s.isStale)) "${s.reason(res)} · ${age(res, at, now)}" else s.reason(res)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(CardShape)
-            .background(Kp.colors.card)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Dot(lightStyle(s).dot)
-        Text(r.name, fontWeight = FontWeight.SemiBold, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        val agentVersion = (r.state as? ClusterState.Live)?.pulse?.agentVersion
-        if (AgentUpdate.showHint(agentVersion, BuildConfig.VERSION_NAME, isDemo)) {
+    // Wie iOS (`layoutPriority(1)` am Namen): Name und Symbole bekommen zuerst ihre Breite, zusammen höchstens 60 % des
+    // Karteninhalts; darin wird nur der Name gekürzt, die Symbole behalten ihre Größe. Der Status füllt den Rest und
+    // wird gekürzt, der Pfeil bleibt immer. Vorher hatte der Name das Gewicht und wurde zuletzt gemessen: Ein langer
+    // Status ließ ihm die Breite 0.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val groupMax = (maxWidth - 32.dp) * 0.6f
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(CardShape)
+                .background(Kp.colors.card)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Dot(lightStyle(s).dot)
+            Row(
+                Modifier.widthIn(max = groupMax),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    r.name,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Kp.colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                val agentVersion = (r.state as? ClusterState.Live)?.pulse?.agentVersion
+                if (AgentUpdate.showHint(agentVersion, BuildConfig.VERSION_NAME, isDemo)) {
+                    Icon(
+                        Icons.Filled.Info,
+                        contentDescription = stringResource(R.string.overview_agent_update),
+                        tint = Kp.colors.warningText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                // Sicherheitslücken: Schild und Anzahl, gefärbt nach dem höchsten Schweregrad; ändern die Ampel nie.
+                s.cve?.badge?.let { CveBadge(res, it) }
+                // Zertifikate, die in 30 Tagen oder früher ablaufen: Schlüssel und Anzahl, gefärbt nach der schlimmsten Restlaufzeit.
+                s.certs?.badge(now)?.let { CertBadge(res, it) }
+            }
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = Kp.colors.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
             Icon(
-                Icons.Filled.Info,
-                contentDescription = stringResource(R.string.overview_agent_update),
-                tint = Kp.colors.warningText,
-                modifier = Modifier.size(18.dp),
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Kp.colors.secondary.copy(alpha = 0.6f),
+                modifier = Modifier.testTag("kp.overview.arrow"),
             )
         }
-        // Sicherheitslücken: Schild und Anzahl, gefärbt nach dem höchsten Schweregrad; ändern die Ampel nie.
-        s.cve?.badge?.let { CveBadge(res, it) }
-        // Zertifikate, die in 30 Tagen oder früher ablaufen: Schlüssel und Anzahl, gefärbt nach der schlimmsten Restlaufzeit.
-        s.certs?.badge(now)?.let { CertBadge(res, it) }
-        Text(detail, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary.copy(alpha = 0.6f))
     }
 }
 

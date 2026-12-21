@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import androidx.compose.ui.unit.dp
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import androidx.compose.ui.test.assertIsSelected
 import android.app.Application
@@ -290,6 +291,75 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("2 clusters · 2147483647 nodes ready · 2147483647 pods crashing, 2147483647 pods stuck · 2 not green").assertExists()
         compose.onNodeWithText(s(R.string.overview_no_crashes), substring = true).assertDoesNotExist()
+    }
+
+    /**
+     * Ein langer Status rechts verdrängt den Cluster-Namen nicht: Der Name bleibt sichtbar (im Emulator zeigte die
+     * Zeile von „Staging“ nur Punkt, Schlüssel und Status, der Name hatte die Breite 0).
+     */
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w411dp-h914dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // echte Textbreiten
+    fun overviewKeepsNameVisibleNextToLongStatus() {
+        // Wie „Staging“ in der Demo: viele Probleme und zwei bald ablaufende Zertifikate (Schlüssel mit Anzahl).
+        val certs = certCheck(
+            listOf(certEntry("apiserver", "10.0.0.10:6443", Duration.ofDays(5)), certEntry("webhook", "cert-manager", Duration.ofDays(20))),
+        )
+        val long = row(
+            ClusterState.Live(
+                // Riesige Zahlen: Der Status ist länger als die Zeile, egal wie breit die Schrift gemessen wird.
+                problemPulse().copy(podsCrashing = Int.MAX_VALUE, podsStuck = Int.MAX_VALUE, stuckRollouts = listOf(webRollout), certs = certs),
+                problemNow,
+            ),
+        )
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    listOf(long), Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val name = compose.onNodeWithText("Produktion", useUnmergedTree = true).fetchSemanticsNode()
+        val minPx = with(name.layoutInfo.density) { 48.dp.toPx() }
+        assertTrue("Name ist ${name.boundsInRoot.width} px breit, erwartet mindestens $minPx", name.boundsInRoot.width >= minPx)
+    }
+
+    /**
+     * Ein langer Name verdrängt weder die Symbole (Zertifikate mit Anzahl, Agent-Update) noch den Pfeil, auch auf einem
+     * schmalen Gerät; gekürzt wird der Name (Review des Fixes für den verdrängten Namen).
+     */
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w360dp-h780dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // echte Textbreiten
+    fun overviewLongNameKeepsBadgesVisible() {
+        val certs = certCheck(
+            listOf(certEntry("apiserver", "10.0.0.10:6443", Duration.ofDays(5)), certEntry("webhook", "cert-manager", Duration.ofDays(20))),
+        )
+        val now = Instant.now()
+        val record = ClusterRecord(testConfig("production-eu-central-1-gke-cluster"), now, now.plus(Duration.ofDays(30)), "alice", null)
+        val state = ClusterState.Live(problemPulse().copy(certs = certs, agentVersion = "0.0.1"), problemNow)
+        val r = ClusterRow(record, state, io.github.marcobockelbrink.kubepulse.core.light(state, now))
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    listOf(r), Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val density = compose.onNodeWithText("production-eu-central-1-gke-cluster", useUnmergedTree = true).fetchSemanticsNode().layoutInfo.density
+        fun widthDp(node: androidx.compose.ui.semantics.SemanticsNode) = with(density) { node.boundsInRoot.width.toDp() }
+        val cert = compose.onNodeWithContentDescription(certBadge(app.resources, 2), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("Zertifikats-Symbol samt Anzahl: ${widthDp(cert)}", widthDp(cert) >= 20.dp)
+        val update = compose.onNodeWithContentDescription(s(R.string.overview_agent_update), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("Agent-Update-Symbol: ${widthDp(update)}", widthDp(update) >= 18.dp)
+        val name = compose.onNodeWithText("production-eu-central-1-gke-cluster", useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("Name bleibt sichtbar: ${widthDp(name)}", widthDp(name) >= 48.dp)
+        val arrow = compose.onNodeWithTag("kp.overview.arrow", useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("Pfeil: ${widthDp(arrow)}", widthDp(arrow) >= 20.dp)
     }
 
     /** Namen, von denen nach dem Säubern nichts übrig ist: „–“ statt einer leeren Zeile, auch in der Ansage. */
