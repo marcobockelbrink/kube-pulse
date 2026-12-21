@@ -78,7 +78,7 @@ class R8SmokeTest {
         server = Tls13GrpcServer.start(pki.serverTls(), true, service, pass)
         val identity = ClientIdentity(listOf(leaf.certificate.encoded, pki.enrollCa.certificate.encoded), keys.privateKey(issuer))
 
-        val pulses = GrpcPulseSource { AgentChannel.open("localhost:${server!!.port}", pki.serverCa.certificate.encoded, identity) }
+        val pulses = GrpcPulseSource(oidcConfig()) { AgentChannel.open("localhost:${server!!.port}", pki.serverCa.certificate.encoded, identity) }
             .open("tok").toList()
 
         val p = pulses.single()
@@ -90,4 +90,11 @@ class R8SmokeTest {
         assertEquals(1, p.protocolLevel)
         assertEquals(1, p.minAppLevel)
     }
+
+    /** OIDC-Cluster: der Puls schickt das Token mit (wie vor #69 ohne Konfiguration). */
+    private fun oidcConfig() = io.github.marcobockelbrink.kubepulse.core.ClusterConfig(
+        java.util.UUID.randomUUID(), "Test", "localhost:9090", "localhost:9443",
+        java.net.URI("https://login.example.org/realms/kube-pulse"), "kube-pulse", byteArrayOf(1),
+    )
+
 }
