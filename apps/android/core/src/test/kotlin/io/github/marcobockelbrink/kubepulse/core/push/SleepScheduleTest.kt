@@ -152,4 +152,22 @@ class SleepScheduleTest {
         assertEquals(SilenceInfo.Unreachable(utc("2026-12-09T19:50:00Z")), SilenceInfo.of(state("2026-12-09T19:50:00Z", sleep = null), night))
         assertNull(SilenceInfo.of(null, noon))
     }
+
+    /**
+     * Die Uhrzeit für den Relay ist immer ASCII, auch wenn das Gerät eine Sprache mit eigenen Ziffern hat: Sonst wird
+     * aus 07:05 auf Arabisch „٠٧:٠٥“, und der Relay lehnt die Schlafzeit ab (nur 0–9 erlaubt).
+     */
+    @Test
+    fun clockTextIsAsciiOnAnyDevice() {
+        val before = java.util.Locale.getDefault()
+        try {
+            for (tag in listOf("ar-EG", "fa-IR", "de-DE")) {
+                java.util.Locale.setDefault(java.util.Locale.forLanguageTag(tag))
+                assertEquals("Gerätesprache $tag", "07:05", clockText(7, 5))
+            }
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
+
 }
