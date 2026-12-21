@@ -39,6 +39,7 @@ struct SettingsView: View {
                   .foregroundStyle(.secondary)
               }
             }
+            .accessibilityIdentifier("kp.settings.cluster")
             .swipeActions {
               if !isDemo {
                 Button("detail.remove", role: .destructive) { removing = c }

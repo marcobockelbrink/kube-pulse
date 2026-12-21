@@ -109,6 +109,7 @@ struct OverviewView: View {
         }
         if !rows.isEmpty || !model.events.isEmpty {
           HistoryButton(latest: model.events.first { $0.kind != .agentHistoryStart }, now: now) { showHistory = true }
+            .accessibilityIdentifier("kp.overview.history")
         }
         if rows.isEmpty {
           Button {
@@ -143,6 +144,7 @@ struct OverviewView: View {
       }
       Spacer()
       CircleButton(systemImage: "gearshape", label: "settings.title") { model.showSettings = true }
+        .accessibilityIdentifier("kp.overview.settings")
       // In der Demo führt Hinzufügen hinaus (Demo endet, echtes Hinzufügen öffnet).
       CircleButton(systemImage: "plus", label: "add.title") {
         if isDemo { session.endDemoAndAddCluster() } else { showAdd = true }
