@@ -753,7 +753,7 @@ private fun Info(res: Resources, row: ClusterRow, s: ClusterSummary, now: Instan
     val valid = if (!record.deviceNotAfter.isAfter(now)) {
         res.getString(R.string.detail_device_expired)
     } else {
-        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(res.configuration.locales[0])
+        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(appLocale(res))
             .format(record.deviceNotAfter.atZone(ZoneId.systemDefault()))
         val days = maxOf(0, Duration.between(now, record.deviceNotAfter).toDays().toInt())
         res.getQuantityString(R.plurals.detail_valid_until, days, date, days)
