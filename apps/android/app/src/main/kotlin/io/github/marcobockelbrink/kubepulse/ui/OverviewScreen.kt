@@ -1,5 +1,8 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -188,8 +191,8 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boo
     val at = s.receivedAt
     val detail = if (at != null && (s.light == Light.GREEN || s.isStale)) "${s.reason(res)} · ${age(res, at, now)}" else s.reason(res)
     // Wie iOS (`layoutPriority(1)` am Namen): Name und Symbole bekommen zuerst ihre Breite, zusammen höchstens 60 % des
-    // Karteninhalts; darin wird nur der Name gekürzt, die Symbole behalten ihre Größe. Der Status füllt den Rest und
-    // wird gekürzt, der Pfeil bleibt immer. Vorher hatte der Name das Gewicht und wurde zuletzt gemessen: Ein langer
+    // Karteninhalts (Aufteilung darin: [NameWithBadges]). Der Status füllt den Rest und wird gekürzt, der Pfeil bleibt
+    // immer. Vorher hatte der Name das Gewicht und wurde zuletzt gemessen: Ein langer
     // Status ließ ihm die Breite 0.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val groupMax = (maxWidth - 32.dp) * 0.6f
@@ -205,19 +208,18 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boo
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Dot(lightStyle(s).dot)
-            Row(
+            NameWithBadges(
                 Modifier.widthIn(max = groupMax),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                name = {
+                    Text(
+                        r.name,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Kp.colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
             ) {
-                Text(
-                    r.name,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Kp.colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
                 val agentVersion = (r.state as? ClusterState.Live)?.pulse?.agentVersion
                 if (AgentUpdate.showHint(agentVersion, BuildConfig.VERSION_NAME, isDemo)) {
                     Icon(
@@ -251,6 +253,51 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boo
     }
 }
 
+/**
+ * Name und Symbole einer Übersichtszeile: Der Name behält mindestens [nameMin] (oder seine eigene Breite, wenn er
+ * kürzer ist), die Symbole bekommen den Rest der Reihe nach; ein Symbol, das nicht ganz passt, wird weggelassen (nie
+ * gequetscht). Erst dann bekommt der Name allen übrigen Platz und wird gekürzt. So verdrängt weder ein langer Name die
+ * Symbole noch eine große Schrift mit vielen Symbolen den Namen. TalkBack sagt weiter alle Symbole an, auch weggelassene.
+ */
+@Composable
+private fun NameWithBadges(
+    modifier: Modifier,
+    nameMin: androidx.compose.ui.unit.Dp = 64.dp,
+    spacing: androidx.compose.ui.unit.Dp = 12.dp,
+    name: @Composable () -> Unit,
+    badges: @Composable () -> Unit,
+) {
+    Layout(
+        contents = listOf(name, badges),
+        modifier = modifier.clipToBounds(),
+    ) { (nameMeasurables, badgeMeasurables), constraints ->
+        require(constraints.hasBoundedWidth) { "NameWithBadges braucht eine begrenzte Breite" }
+        val gap = spacing.roundToPx()
+        val max = constraints.maxWidth
+        val nameMeasurable = nameMeasurables.single()
+        val reserved = minOf(nameMeasurable.maxIntrinsicWidth(constraints.maxHeight), nameMin.roundToPx(), max)
+        var left = max - reserved
+        // Nur ganz oder gar nicht: Ein Symbol, das nicht vollständig passt, wird nicht gemessen und nicht gezeigt.
+        val shown = badgeMeasurables.mapNotNull { m ->
+            val need = m.maxIntrinsicWidth(constraints.maxHeight)
+            if (need == 0 || gap + need > left) return@mapNotNull null
+            m.measure(Constraints(maxWidth = need, maxHeight = constraints.maxHeight)).also { left -= gap + it.width }
+        }
+        val namePlaceable = nameMeasurable.measure(Constraints(maxWidth = (left + reserved).coerceIn(0, max), maxHeight = constraints.maxHeight))
+        val width = (namePlaceable.width + shown.sumOf { gap + it.width }).coerceAtMost(max)
+        val height = (listOf(namePlaceable) + shown).maxOf { it.height }
+        layout(width, height) {
+            namePlaceable.placeRelative(0, (height - namePlaceable.height) / 2)
+            var x = namePlaceable.width
+            shown.forEach { p ->
+                x += gap
+                p.placeRelative(x, (height - p.height) / 2)
+                x += p.width
+            }
+        }
+    }
+}
+
 /** Schild mit Anzahl (wie iOS `CVEBadge`); TalkBack sagt „2 Sicherheitslücken, höchste: kritisch“. */
 @Composable
 private fun CveBadge(res: Resources, badge: CveCheck.Badge) {
@@ -262,7 +309,7 @@ private fun CveBadge(res: Resources, badge: CveCheck.Badge) {
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(painterResource(R.drawable.ic_shield), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color)
+        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color, maxLines = 1)
     }
 }
 
@@ -277,7 +324,7 @@ private fun CertBadge(res: Resources, badge: CertCheck.Badge) {
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(painterResource(R.drawable.ic_key), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color)
+        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color, maxLines = 1)
     }
 }
 
