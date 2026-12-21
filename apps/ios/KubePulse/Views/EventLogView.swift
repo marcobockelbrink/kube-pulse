@@ -260,6 +260,7 @@ struct EventLogView: View {
             VStack(spacing: 0) {
               ForEach(Array(day.entries.enumerated()), id: \.element.key) { i, e in
                 EventRow(entry: e, clusterName: clusterID == nil ? name(of: e) : nil)
+                  .accessibilityIdentifier("kp.event.row")
                 if i < day.entries.count - 1 { Divider().overlay(Theme.separator) }
               }
             }

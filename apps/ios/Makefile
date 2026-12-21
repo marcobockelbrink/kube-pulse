@@ -1,7 +1,7 @@
 # kube-pulse iOS: Codegen, Xcode-Projekt, Tests.
 # Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/ios <ziel>
 
-.PHONY: proto check-protoc tools project simulator test test-kit test-app e2e check check-no-software-key check-debug-only-logging clean
+.PHONY: proto check-protoc tools project simulator test test-kit test-app ui-test e2e check check-no-software-key check-debug-only-logging clean
 
 PROTOC ?= protoc
 # Erwartete protoc-Version: anderer protoc → anderer Code → Drift-Prüfung in CI
@@ -78,6 +78,15 @@ SIM_SIGNING := CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PRO
 test-app: project simulator
 	xcodebuild test -project KubePulse.xcodeproj -scheme KubePulse \
 		-destination '$(DESTINATION)' \
+		-skip-testing:KubePulseUITests \
+		-onlyUsePackageVersionsFromResolvedFile \
+		$(SIM_SIGNING)
+
+# UI-Rundgang (Rauchprobe) im Simulator: Demo-Daten per `-KPDemo mixed`, ohne Netz und Keychain.
+ui-test: project simulator
+	xcodebuild test -project KubePulse.xcodeproj -scheme KubePulse \
+		-destination '$(DESTINATION)' \
+		-only-testing:KubePulseUITests \
 		-onlyUsePackageVersionsFromResolvedFile \
 		$(SIM_SIGNING)
 
@@ -104,7 +113,7 @@ check-debug-only-logging:
 	scripts/check-debug-only-logging.sh
 
 # Alles, was CI prüft: Tests + Schlüssel-Schutz + Protokollierung nur in Debug.
-check: check-debug-only-logging test check-no-software-key
+check: check-debug-only-logging test ui-test check-no-software-key
 
 clean:
 	rm -rf $(TOOLS) build DerivedData $(KIT)/.build KubePulse.xcodeproj
