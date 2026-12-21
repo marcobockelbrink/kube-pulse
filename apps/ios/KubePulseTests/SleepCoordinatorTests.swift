@@ -272,13 +272,12 @@ extension AppModelTests {
     XCTAssertEqual(model.overall(at: now), .grey)
   }
 
-  func testDemoShowsASleepingCluster() {
+  /// Die Demo zeigt nur die drei Cluster aus den Texten, keiner schläft.
+  func testDemoHasNoSleepingCluster() {
     let now = Date()
     let model = DemoScenario.makeModel(now: now)
-    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab", "Testumgebung"])
-    let s = model.summary(of: model.clusters[3].id, now: now)
-    XCTAssertTrue(s.isSleeping)
-    XCTAssertTrue(s.reason(language: "de").hasPrefix("schläft bis "))
+    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab"])
+    XCTAssertFalse(model.clusters.contains { model.summary(of: $0.id, now: now).isSleeping })
     XCTAssertEqual(model.overall(at: now), .red, "die Demo beginnt mit Produktion rot")
   }
 

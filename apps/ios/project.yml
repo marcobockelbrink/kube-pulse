@@ -48,6 +48,16 @@ targets:
         KPPushEnabled: $(KP_PUSH_ENABLED)
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        # iPhone: hoch und quer (nicht kopfüber); iPad: alle vier Lagen (Pflicht für Multitasking).
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # Einrichtungs-Links (kubepulse://add) und OIDC-Redirect
         # (io.github.marcobockelbrink.kubepulse:/oauth/callback)
         CFBundleURLTypes:
@@ -59,7 +69,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse
         PRODUCT_NAME: KubePulse
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Rechte als feste Dateien: Debug nur Keychain-Gruppe, Release zusätzlich aps-environment.
         CODE_SIGN_ENTITLEMENTS: KubePulse/KubePulse.entitlements
@@ -97,7 +107,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.NotificationService
         PRODUCT_NAME: NotificationService
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
         SKIP_INSTALL: YES
   KubePulseTests:
