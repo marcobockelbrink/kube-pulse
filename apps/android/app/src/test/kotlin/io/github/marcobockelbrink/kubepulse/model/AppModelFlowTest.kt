@@ -287,6 +287,43 @@ class AppModelFlowTest {
         assertEquals(1, env.reopen().records().size)
     }
 
+    /**
+     * Benennt man einen Cluster um, während seine erneute Anmeldung gerade das Ergebnis speichert, bleibt der neue
+     * Name: `signIn` darf keine ältere Kopie des ganzen Datensatzes zurückschreiben (wie #151 für die Wartung).
+     */
+    @Test
+    fun renameDuringSignInKeepsNewName() = runTest {
+        val env = TestEnv(this, holdableIo = true)
+        val a = testConfig("Produktion")
+        val sid = idToken("alice", "s1")
+        env.seed(a, tokens = env.tokens(idToken = sid))
+        advanceTimeBy(60.seconds)
+        env.login = { _, _ -> env.tokens(access = "access-2", refresh = "refresh-2", idToken = idToken("bob", "s1")) }
+        agentEnrolls(env, notAfterDays = 40)
+        val model = env.model()
+        runCurrent()
+
+        // Hält den io-Aufruf von signIn an, der nach dem Speichern der neuen Tokens kommt: `repo.putCluster`.
+        // Die Umbenennung landet vorher in der Ablage; putCluster muss sie übernehmen. Dass die Änderung auf den
+        // gespeicherten Stand wirkt, prüft ClusterRepositoryTest.putClusterWithChangeAppliesToStoredRecord.
+        val issuer = a.oidc!!.issuer.toString()
+        env.ioHold.hold = { st -> st.any { it.className.contains("\$signIn\$") || it.methodName == "signIn" } && env.repo.tokens(issuer)?.accessToken == "access-2" }
+        val job = model.signIn(a.id)!!
+        runCurrent()
+        assertTrue("signIn steht vor dem Speichern", env.ioHold.holding)
+        model.rename(a.id, "Neuer Name")?.join()
+        assertEquals("umbenannt", "Neuer Name", env.repo.record(a.id)!!.config.name)
+        env.ioHold.release()
+        job.join()
+
+        assertEquals(RenewProgress(a.id, AddProgress.Done), model.renewProgress.value)
+        assertEquals("Liste", "Neuer Name", model.clusters.value.single().record.config.name)
+        val stored = env.reopen().record(a.id)!!
+        assertEquals("Ablage", "Neuer Name", stored.config.name)
+        assertEquals("Anmeldung trotzdem gespeichert", "bob", stored.signedInAs)
+        assertEquals(env.clock.instant().plus(Duration.ofDays(40)), stored.deviceNotAfter)
+    }
+
     @Test
     fun signInRenewsOnlyThatCluster() = runTest {
         val env = TestEnv(this)
