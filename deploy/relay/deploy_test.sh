@@ -85,7 +85,8 @@ grep -q "relay container: would be created" <<<"$out" && grep -q "would be attac
 
 # ---- --apply and --check against a stub server ------------------------------
 # The stub answers each remote script by its content and logs it (never stdin).
-# KP_STUB_MODE: ok | validate-fail | host-change | smoke-fail | live
+# KP_STUB_MODE: ok | validate-fail | host-change | smoke-fail | cve-blocked |
+#               cve-loading | live | live-cve-blocked
 printf 'KEYMARKER-do-not-leak' >"$tmp/key.p8"
 cat >"$tmp/srv" <<'STUB'
 #!/usr/bin/env bash
@@ -94,13 +95,19 @@ n() { local f="$KP_STUB_DIR/$1" c=0; [ -f "$f" ] && c=$(cat "$f"); c=$((c + 1));
 case "$1" in
   *"docker compose version"*) echo "KP: OK v2.0.0" ;;
   *"KP-BEGIN"*) printf 'KP-BEGIN\nexample.org {\n}\nKP-END\n' ;;
-  *"/healthz"*"kp-not-a-path"*) if [ "$KP_STUB_MODE" = smoke-fail ]; then echo "KP: 000 000"; else echo "KP: 200 404"; fi ;;
+  *"/healthz"*"kp-not-a-path"*"/v1/cve/kubernetes"*)
+    case "$KP_STUB_MODE" in
+      smoke-fail) echo "KP: 000 000 000" ;;
+      cve-blocked|live-cve-blocked) echo "KP: 200 404 404" ;;
+      cve-loading) echo "KP: 200 404 503" ;;
+      *) echo "KP: 200 404 200" ;;
+    esac ;;
   *"wget"*) echo ok ;;
   *"http_code"*)
     c=$(n hostcodes)
     if [ "$KP_STUB_MODE" = host-change ] && [ "$c" -gt 1 ]; then echo "KP: example.org 502"; else echo "KP: example.org 200"; fi ;;
   *"State.Running"*)
-    if [ "$KP_STUB_MODE" = live ]; then echo "KP: $KP_STUB_IMAGE true yes OURS $KP_STUB_BLOCKSHA"; else echo "KP: NONE false no NONE NONE"; fi ;;
+    if [ "${KP_STUB_MODE#live}" != "$KP_STUB_MODE" ]; then echo "KP: $KP_STUB_IMAGE true yes OURS $KP_STUB_BLOCKSHA"; else echo "KP: NONE false no NONE NONE"; fi ;;
   *"sha256sum .apns_key.p8.tmp"*|*"sha256sum .fcm_key.json.tmp"*) cat >/dev/null; echo "KP: CHANGED" ;;
   *".compose.yaml.tmp"*) cat >"$KP_STUB_DIR/compose.yaml" ;;
   *" validate "*) c=$(n validate); if [ "$KP_STUB_MODE" = validate-fail ] && [ "$c" -gt 1 ]; then exit 1; fi ;;
@@ -149,6 +156,16 @@ apply smoke-fail
 [ "$rc" = 3 ] && ok "smoke test fails: exit 3" || bad "smoke test fails: exit 3 (rc=$rc)"
 if has "rm -f /srv/caddy/sites/kube-puls-relay.caddy" || has "network disconnect"; then bad "smoke test fails: config kept"; else ok "smoke test fails: config kept"; fi
 
+# Behaviour: if Caddy answers 404 for the CVE list (the relay never sees the
+# request), the smoke test fails and the config is kept; exit 3.
+apply cve-blocked
+[ "$rc" = 3 ] && ok "smoke test: CVE list blocked -> exit 3" || bad "smoke test: CVE list blocked -> exit 3 (rc=$rc)"
+grep -q "/v1/cve/kubernetes -> 404" <<<"$out" && ok "smoke test names the CVE list answer" || bad "smoke test names the CVE list answer"
+if has "rm -f /srv/caddy/sites/kube-puls-relay.caddy" || has "network disconnect"; then bad "CVE list blocked: config kept"; else ok "CVE list blocked: config kept"; fi
+# Behaviour: 503 means the relay answered but has no list yet; that passes.
+apply cve-loading
+[ "$rc" = 0 ] && ok "smoke test: CVE list still loading (503) passes" || bad "smoke test: CVE list still loading (503) passes (rc=$rc): $out"
+
 # Behaviour: --check reports a healthy deployment with exit 0 and sends only reading commands.
 rm -rf "$tmp/st"; mkdir "$tmp/st"; log="$tmp/st/log"
 img="$(sed -n 's/^IMAGE="\(.*\)"$/\1/p' "$here/deploy.sh")"
@@ -158,5 +175,10 @@ rc=0; out="$(KP_STUB_LOG="$log" KP_STUB_DIR="$tmp/st" KP_STUB_MODE=live KP_STUB_
 changing='compose (up|pull|down)|network (connect|disconnect)|install |cat >|mv -f|cp -p|mkdir|chmod|reload|rm -f|truncate'
 if grep -qE "$changing" "$log"; then bad "check: sends no changing command"; else ok "check: sends no changing command"; fi
 
+
+# Behaviour: --check flags a CVE list that Caddy blocks (exit 1).
+rm -rf "$tmp/st"; mkdir "$tmp/st"; log="$tmp/st/log"
+rc=0; out="$(KP_STUB_LOG="$log" KP_STUB_DIR="$tmp/st" KP_STUB_MODE=live-cve-blocked KP_STUB_IMAGE="$img" KP_STUB_BLOCKSHA="$bsha" KP_RUN="$tmp/srv" run --check)" || rc=$?
+[ "$rc" = 1 ] && grep -q "CVE list: HTTP 404" <<<"$out" && ok "check: blocked CVE list exits 1" || bad "check: blocked CVE list exits 1 (rc=$rc): $out"
 
 [ "$fails" = 0 ] && echo "all relay deploy tests passed" || { echo "relay deploy tests FAILED"; exit 1; }

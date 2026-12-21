@@ -405,7 +405,7 @@ eingecheckten Datei `deploy/relay/deploy.env` (Vorlage: `deploy.env.example`).
 ```bash
 deploy/relay/deploy.sh             # Probelauf: zeigt, was passieren würde, ändert nichts
 deploy/relay/deploy.sh --apply     # ausrollen (fragt nach)
-deploy/relay/deploy.sh --check     # Zustand prüfen: Container, Netz, Caddy-Block, /healthz, Push
+deploy/relay/deploy.sh --check     # Zustand prüfen: Container, Netz, Caddy-Block, /healthz, CVE-Liste, Push
 ```
 
 Das Skript legt ein eigenes Verzeichnis an (`compose.yaml`, `data/`, `secrets/`), kopiert den
@@ -422,7 +422,8 @@ her. Dauerhaft wird sie, wenn das Netz in der Compose-Datei des Caddy steht.
   Skript erkennt den geänderten Schlüssel und erzeugt den Container neu (ein laufender
   Container behält sonst die alte Datei und den Schlüssel im Speicher).
 - **Exit-Codes:** `0` in Ordnung; `1` abgebrochen (nichts geändert oder zurückgenommen); `3`
-  Relay antwortet nach dem Ausrollen nicht wie erwartet oder Push ist aus, die anderen Seiten
+  Relay antwortet nach dem Ausrollen nicht wie erwartet (z. B. Caddy sperrt `/v1/cve/kubernetes`
+  mit 404) oder Push ist aus, die anderen Seiten
   sind unverändert, die Konfiguration bleibt; `4` Rücknahme unvollständig.
 - **Von Hand zurücknehmen** (bei `3` oder `4`): auf dem Server `sites/kube-puls-relay.caddy`
   löschen (oder die Sicherung `kube-puls-relay.caddy.vor-<stamp>` zurückkopieren), dann
@@ -831,8 +832,8 @@ Examples with placeholders: [`deploy/relay/compose.example.yaml`](../deploy/rela
 terminates TLS; the relay itself only speaks HTTP on the internal network. The relay must be
 served at the root path and the proxy must pass the path through unchanged (no prefix, no
 stripping, no rewriting): the signature covers the escaped path, so a changed path yields
-`401 bad_signature`. Forward `/v1/feedback`, `/healthz`, `/v1/subscriptions/*` and
-`/v1/clusters/*`.
+`401 bad_signature`. Forward `/v1/feedback`, `/healthz`, `/v1/subscriptions/*`,
+`/v1/clusters/*` and `/v1/cve/kubernetes` (CVE list for the agents).
 
 Reading feedback (the image has no shell, the command runs directly):
 

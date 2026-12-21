@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the Kube Pulse relay (push + feedback) behind the SHARED production Caddy.
+# Deploy the Kube Pulse relay (push, feedback, CVE list) behind the SHARED production Caddy.
 #
 #   deploy/relay/deploy.sh [--dry-run|--check|--apply|--render] [--yes]
 #
@@ -39,6 +39,7 @@
 #    8. write sites/kube-puls-relay.caddy, caddy validate, caddy reload
 #    9. host list after; a persisting difference is a failure
 #   10. smoke test: https://<host>/healthz = 200, another path = 404,
+#       /v1/cve/kubernetes = 200 or 503 (reaches the relay),
 #       relay log has no "push disabled"
 #
 # Rollback (automatic on failure in steps 6-9, Ctrl-C included): the block file
@@ -403,10 +404,20 @@ do_dry_run() {
   say "DRY-RUN done: nothing changed."
 }
 
-relay_health() { # prints the HTTP code of /healthz and of an unknown path, from the server
+relay_health() { # prints the HTTP code of /healthz, of an unknown path and of the CVE list, from the server
   kp_answer "$(remote "a=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/healthz 2>/dev/null) || true
     b=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/kp-not-a-path 2>/dev/null) || true
-    echo \"KP: \${a:-000} \${b:-000}\"" || true)" || printf '000 000'
+    c=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 https://$RELAY_HOST/v1/cve/kubernetes 2>/dev/null) || true
+    echo \"KP: \${a:-000} \${b:-000} \${c:-000}\"" || true)" || printf '000 000 000'
+}
+
+# cve_reached: $1 = HTTP code of the CVE list. 200 = list, 503 = the relay has
+# none yet; both prove the request reached the relay. Anything else fails:
+# Caddy's catch-all 404 (route not passed on), 502 (relay down), 429 (rate
+# limit). The relay itself answers 404 only with RELAY_CVE_EVERY=0, which
+# render_compose never sets.
+cve_reached() {
+  [ "$1" = 200 ] || [ "$1" = 503 ]
 }
 
 push_log_state() { # PUSH-ON, PUSH-OFF or UNKNOWN from the relay's log
@@ -416,7 +427,7 @@ push_log_state() { # PUSH-ON, PUSH-OFF or UNKNOWN from the relay's log
 }
 
 do_check() {
-  local okay=0 img run att net blk a b
+  local okay=0 img run att net blk a b c
   preflight check
   step 2 "live state"
   local st
@@ -428,9 +439,9 @@ do_check() {
   else say "Caddy on the relay network: NO (Caddy recreated? run --apply)"; okay=1; fi
   if [ "$blk" = "$(sha_local "$BLOCK")" ]; then say "block file: matches repo"
   else say "block file: MISSING or DIFFERS from repo"; okay=1; fi
-  read -r a b <<<"$(relay_health)"
-  say "https://$RELAY_HOST/healthz: HTTP $a; unknown path: HTTP $b"
-  [ "$a" = 200 ] && [ "$b" = 404 ] || okay=1
+  read -r a b c <<<"$(relay_health)"
+  say "https://$RELAY_HOST/healthz: HTTP $a; unknown path: HTTP $b; CVE list: HTTP $c"
+  [ "$a" = 200 ] && [ "$b" = 404 ] && cve_reached "$c" || okay=1
   case "$(push_log_state)" in
     PUSH-ON) say "push: configured" ;;
     PUSH-OFF) say "push: DISABLED (relay log says so)"; okay=1 ;;
@@ -458,7 +469,7 @@ put_secret() { # $1 local file, $2 remote name; content goes over stdin, never i
 }
 
 do_apply() {
-  local yes="$1" before ans att out a b waited=0 delay=3
+  local yes="$1" before ans att out a b c waited=0 delay=3
   preflight apply
   step 2 "host list before"
   read_hosts
@@ -543,9 +554,9 @@ do_apply() {
 
   step 10 "smoke test https://$RELAY_HOST (up to ${KP_SMOKE_WAIT}s; the first request issues the certificate)"
   while :; do
-    read -r a b <<<"$(relay_health)"
-    say "    /healthz -> $a, unknown path -> $b"
-    [ "$a" = 200 ] && [ "$b" = 404 ] && break
+    read -r a b c <<<"$(relay_health)"
+    say "    /healthz -> $a, unknown path -> $b, /v1/cve/kubernetes -> $c"
+    [ "$a" = 200 ] && [ "$b" = 404 ] && cve_reached "$c" && break
     if [ "$waited" -ge "$KP_SMOKE_WAIT" ]; then
       warn "SMOKE TEST FAILED after ${waited}s."
       hosts_unchanged "$before" || die "other sites answer differently"
