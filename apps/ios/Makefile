@@ -113,7 +113,7 @@ check-debug-only-logging:
 	scripts/check-debug-only-logging.sh
 
 # Alles, was CI prüft: Tests + Schlüssel-Schutz + Protokollierung nur in Debug.
-check: check-debug-only-logging test check-no-software-key
+check: check-debug-only-logging test ui-test check-no-software-key
 
 clean:
 	rm -rf $(TOOLS) build DerivedData $(KIT)/.build KubePulse.xcodeproj
