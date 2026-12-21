@@ -115,6 +115,7 @@ struct ClusterDetailView: View {
       .padding(.horizontal, 20)
       .padding(.bottom, 28)
     }
+    .readableColumn()
     #if DEBUG
       // Bildschirmfotos: `-KPDemoScrollCVE` springt zum Abschnitt „Sicherheitslücken“,
       // `-KPDemoScrollRollouts` zu „Rollouts“, `-KPDemoScrollCerts` zu „Zertifikate“.

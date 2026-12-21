@@ -22,9 +22,12 @@ Apple, Google und PlayTesterHub gibt es zu Demo und Querformat nichts mehr anzum
 - Die iOS-App läuft auf iPhone und iPad (alle aktuellen Größen, beide Ausrichtungen) und auf dem
   iPhone Duo zu- und aufgeklappt, ohne abgeschnittene oder überdehnte Inhalte.
 - Im App Store gibt es iPad-Screenshots 13" für Deutsch und Englisch.
-- Android verhält sich auf Telefon und Tablet gleich wie iOS (Funktionsgleichheit).
+- Android zieht später nach (Marco, 21.12.: „Android kann später passieren“): Demo mit drei
+  Clustern, kleine Ampel quer, mittige Spalte auf dem Tablet. Bis dahin offene Lücke zu iOS.
 
 ## Nicht-Ziele
+
+- Android in diesem Schritt (siehe Ziele, folgt als eigener PR).
 
 - Kein eigenes Zwei-Spalten- oder Split-View-Layout für das iPad (bewusst verworfen, siehe Wege).
 - Keine Play-Store-Tablet-Screenshots in diesem Schritt (Telefon-Screenshots reichen dort; kann

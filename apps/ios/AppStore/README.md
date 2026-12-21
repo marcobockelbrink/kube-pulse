@@ -18,6 +18,10 @@ Dazu `review_notes.txt` (nur Englisch, eine Datei für beide Sprachen):
 Hinweise für Apples Prüfer („Beta App Review“-Informationen bzw. „Notizen“ bei
 der Prüfung). Sie führen zum Demo-Modus, weil Prüfer keinen eigenen Cluster haben.
 
+Bildschirmfotos in `screenshots/`: iPhone gerahmt und hell (`capture.sh`, dann `render.sh`,
+1320 × 2868), iPad 13" ohne Rahmen und dunkel unter `screenshots/ipad/{de-DE,en-US}/`
+(2064 × 2752, direkt aus dem Simulator; Aufruf steht oben in `capture.sh`).
+
 Dazu `privacy.md`: Antworten für „App-Datenschutz“ und Text für die
 Datenschutzerklärung (URL nötig vor der Einreichung).
 

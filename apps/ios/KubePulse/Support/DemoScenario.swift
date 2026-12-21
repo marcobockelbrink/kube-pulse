@@ -9,7 +9,7 @@ import KubePulseKit
   /// Eigene Einstellungs-Ablage der Demo (wird bei jedem Start geleert).
   static let defaultsSuite = "KPDemo"
 
-  /// Drei Cluster im Startzustand des Drehbuchs (dazu „Testumgebung“, die schläft): Produktion rot (worker-4),
+  /// Drei Cluster im Startzustand des Drehbuchs: Produktion rot (worker-4),
   /// Staging gelb (crashende und hängende Pods, ein hängender Rollout, ein Node-Hinweis), docker-lab
   /// grün; dazu ein Verlauf. Jeder Cluster zeigt seine Auslastung: Produktion
   /// und Staging mit Messwerten, docker-lab ohne (kein Metrics-Server).
@@ -21,7 +21,6 @@ import KubePulseKit
     model.setState(.live(productionRed(now: now), receivedAt: now.addingTimeInterval(-6)), for: prod)
     model.setState(.live(stagingYellow(now: now), receivedAt: now.addingTimeInterval(-4)), for: staging)
     model.setState(.live(labGreen(), receivedAt: now.addingTimeInterval(-8)), for: lab)
-    putToSleep(model, records, now: now)
     return model
   }
 
@@ -52,17 +51,7 @@ import KubePulseKit
       record("Produktion", enrolledDaysAgo: 3, now: now),
       record("Staging", enrolledDaysAgo: 4, now: now),
       record("docker-lab", enrolledDaysAgo: 8, now: now),
-      record("Testumgebung", enrolledDaysAgo: 12, now: now),
     ]
-  }
-
-  /// „Testumgebung“ schläft laut Schlafzeit bis zum nächsten Morgen um 07:00.
-  static func putToSleep(_ model: AppModel, _ records: [ClusterRecord], now: Date) {
-    guard records.count > 3 else { return }
-    let cal = Calendar.current
-    let wake = cal.nextDate(after: now, matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(8 * 3600)
-    model.setState(.noConnection, for: records[3].id)
-    model.demoSilence[records[3].id] = .sleeping(until: wake)
   }
 
   // MARK: Bausteine (auch für `DemoDriver`)

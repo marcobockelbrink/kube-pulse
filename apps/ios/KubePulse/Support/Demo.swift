@@ -9,7 +9,8 @@
   /// Start: `-KPDemo green|mixed|grey|empty|add|locked` und optional
   /// `-KPDemoOpen <Clustername>` (öffnet das Detail) bzw. bei `add`
   /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten). `-KPDemoPush` zeigt bei Produktion den
-  /// Abschnitt „Benachrichtigungen“ mit der Voreinstellung (ohne Relay).
+  /// Abschnitt „Benachrichtigungen“ mit der Voreinstellung (ohne Relay). `-KPDemoOrientation portrait|landscape`
+  /// dreht hoch oder quer (`OverviewView`).
   @MainActor enum Demo {
     static func model(arguments: [String]) -> AppModel? {
       guard let i = arguments.firstIndex(of: "-KPDemo"), i + 1 < arguments.count else { return nil }
@@ -19,7 +20,6 @@
       let model = DemoScenario.model(
         records: records, events: DemoScenario.events(records, now: now), locked: scenario == "locked")
       guard records.count >= 3 else { return model }
-      DemoScenario.putToSleep(model, records, now: now)
       let (prod, staging, lab) = (records[0].id, records[1].id, records[2].id)
       switch scenario {
       case "green":
