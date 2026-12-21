@@ -1,1 +1,1 @@
-New in 1.2: rename clusters in the app (a small pencil next to the name shows you can), and restore the original name at any time. The app shows the agent version per cluster and tells you when the agent is older than the app, with a link to the update guide.
+New in 1.3.1: Kube Pulse now runs on iPad and iPhone Duo. On large screens everything sits in a calm column in the middle. In landscape the status light gets small and moves next to the headline, so the cluster list is visible right away. The demo now shows three sample clusters.

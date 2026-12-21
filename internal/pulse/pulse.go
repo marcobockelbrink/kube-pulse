@@ -9,7 +9,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 )
 
 // Status is the traffic-light state of a cluster. The values match the proto enum.
@@ -22,12 +25,15 @@ const (
 )
 
 const (
-	// MaxListed caps the number of listed not-ready nodes and crashing pods.
+	// MaxListed caps the number of listed not-ready nodes, crashing pods and
+	// other problem lists.
 	MaxListed = 20
 	// maxNameLen is the Kubernetes object name limit.
 	maxNameLen = 253
 	// maxReasonLen caps free-text reasons coming from the cluster.
 	maxReasonLen = 64
+	// maxVersionLen caps version strings coming from the cluster.
+	maxVersionLen = 64
 	// StuckAfter is how long a pod may fail to start before it counts as
 	// stuck: a normal rollout must not turn the light yellow.
 	StuckAfter = 5 * time.Minute
@@ -62,6 +68,16 @@ type Options struct {
 	NodeUsage func(context.Context) (map[string]NodeUsage, error)
 	// UsageTimeout bounds NodeUsage (default DefaultUsageTimeout).
 	UsageTimeout time.Duration
+	// Rollouts times waiting StatefulSets and DaemonSets across rounds; nil
+	// uses a fresh clock for this call only, so only Deployments can be
+	// stuck then.
+	Rollouts *RolloutClock
+	// NodeGrace returns the current join and maintenance periods; nil uses
+	// DefaultNodeGrace.
+	NodeGrace func() NodeGrace
+	// Nodes follows the nodes through a watch (see NodeTracker.Watch) to find
+	// vanished and joined nodes; nil reports none.
+	Nodes *NodeTracker
 }
 
 // NotReadyNode is a node whose Ready condition is not True.
@@ -69,6 +85,7 @@ type NotReadyNode struct {
 	Name   string
 	Since  time.Time
 	Reason string
+	State  NodeState
 }
 
 // CrashingPod is a pod with a crash-looping container (see crashLooping).
@@ -85,6 +102,9 @@ type CrashingPod struct {
 	HasExitCode bool
 	Container   string
 	Image       string
+	// Rollout is the name of the stuck rollout in the same namespace whose
+	// new pod this is, or "".
+	Rollout string
 }
 
 // StuckPod is a pod that has not been able to start for StuckAfter: it fits
@@ -108,6 +128,29 @@ type NodeNotice struct {
 	Unschedulable  bool
 }
 
+// CVEState says whether the CVE check of a pulse has a result.
+type CVEState int
+
+const (
+	// CVENoPush: push is not set up, so the agent has no CVE list.
+	CVENoPush CVEState = 1
+	// CVEPending: push is set up, the first list has not arrived yet.
+	CVEPending CVEState = 2
+	// CVEOK: the versions were matched against a list.
+	CVEOK CVEState = 3
+)
+
+// CVECheck is the result of matching the cluster's Kubernetes versions
+// against the relay's CVE list.
+type CVECheck struct {
+	State CVEState
+	// ListTime is the time stamp of the list (zero without a list). It
+	// stays when a later fetch fails, so the app can tell a stale list.
+	ListTime time.Time
+	// Findings is fresh for every pulse (never shared between pulses).
+	Findings []cve.Finding
+}
+
 // Pulse is one collection round of cluster state.
 type Pulse struct {
 	Timestamp time.Time
@@ -121,11 +164,26 @@ type Pulse struct {
 
 	NodesTotal int
 	NodesReady int
+	// NodesJoining and NodesMaintenance count the nodes that are not ready
+	// but within their grace period (see NodeState).
+	NodesJoining     int
+	NodesMaintenance int
 
 	Status        Status
 	NotReadyNodes []NotReadyNode
-	CrashingPods  []CrashingPod
-	PodsCrashing  int
+	// LostNodes are nodes that vanished unplanned less than 24 h ago,
+	// LostWithdrawn those 24 to 48 h ago, NodeChanges the changes of this
+	// round only. Agent-internal: they reach the app through notices and
+	// events.
+	LostNodes     []LostNode
+	LostWithdrawn []LostNode
+	// NodesSynced: the node tracker has a base to compare against, so empty
+	// LostNodes mean "nothing lost" (false: no statement, e.g. first round or
+	// no watch).
+	NodesSynced  bool
+	NodeChanges  []NodeChange
+	CrashingPods []CrashingPod
+	PodsCrashing int
 	// At most MaxListed entries, longest stuck first; PodsStuck is the full number.
 	StuckPods []StuckPod
 	PodsStuck int
@@ -137,10 +195,32 @@ type Pulse struct {
 	// loaded first.
 	Resources     Resources
 	NodeResources []NodeResources
+	// KubeletVersions counts the nodes per raw kubelet version; built fresh
+	// for every pulse and only read afterwards.
+	KubeletVersions map[string]int
+	// CVE is set by the agent after the collection (zero from CollectWith).
+	CVE CVECheck
+	// Certs is set by the agent after the collection (zero from CollectWith).
+	Certs CertCheck
+	// NodeNames lists every node of the round. It is for the agent only
+	// and is never sent.
+	NodeNames []string
+
 	// UsageError is why the usage is missing although Options.NodeUsage was
 	// set. It is for the agent's log and is never sent.
 	UsageError error
+
+	// At most MaxListed entries, longest stuck first; RolloutsStuck is the
+	// full number.
+	StuckRollouts []StuckRollout
+	RolloutsStuck int
+	// RolloutError is why the rollouts are missing (e.g. an older chart
+	// without the RBAC rule). It is for the agent's log and is never sent.
+	RolloutError error
 }
+
+// Truncate is truncate for cluster-supplied text outside this package.
+func Truncate(s string, max int) string { return truncate(s, max) }
 
 // truncate drops non-printable runes (ESC, other control characters,
 // newlines) from cluster-supplied text and limits it to max bytes.
@@ -334,8 +414,19 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	if err != nil {
 		return Pulse{}, err
 	}
+	grace := DefaultNodeGrace
+	if opts.NodeGrace != nil {
+		grace = opts.NodeGrace()
+	}
 
-	p := Pulse{Timestamp: now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items)}
+	p := Pulse{Timestamp: now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items),
+		KubeletVersions: map[string]int{}}
+	// UIDs of p.CrashingPods, index for index (the UID is never sent).
+	var crashUIDs []types.UID
+	// Full names of the nodes that are not ready (NotReadyNodes truncates).
+	notReady := make(map[string]bool)
+	// Not ready nodes that are neither joining nor in maintenance.
+	redNodes := 0
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		switch pod.Status.Phase {
@@ -356,6 +447,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 				c.Image = ""
 			}
 			p.CrashingPods = append(p.CrashingPods, c)
+			crashUIDs = append(crashUIDs, pod.UID)
 		} else if s, ok := stuck(pod, p.Timestamp); ok {
 			p.PodsStuck++
 			if opts.HideImages {
@@ -366,31 +458,60 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 	for i := range nodes.Items {
 		node := nodes.Items[i]
+		p.NodeNames = append(p.NodeNames, node.Name)
+		if v := truncate(node.Status.NodeInfo.KubeletVersion, maxVersionLen); v != "" {
+			p.KubeletVersions[v]++
+		}
 		if n, ok := notice(&node); ok {
 			p.NodesNoticed++
 			p.NodeNotices = append(p.NodeNotices, n)
 		}
-		ready := false
-		var cond corev1.NodeCondition
-		for _, c := range node.Status.Conditions {
-			if c.Type == corev1.NodeReady {
-				cond = c
-				ready = c.Status == corev1.ConditionTrue
-				break
-			}
-		}
-		if ready {
+		cond, _ := readyCondition(&node)
+		if nodeReady(&node) {
 			p.NodesReady++
 			continue
+		}
+		notReady[node.Name] = true
+		state := nodeState(&node, cond.LastTransitionTime.Time, p.Timestamp, grace)
+		switch state {
+		case NodeJoining:
+			p.NodesJoining++
+		case NodeMaintenance:
+			p.NodesMaintenance++
+		default:
+			redNodes++
 		}
 		p.NotReadyNodes = append(p.NotReadyNodes, NotReadyNode{
 			Name:   truncate(node.Name, maxNameLen),
 			Since:  cond.LastTransitionTime.Time,
 			Reason: truncate(cond.Reason, maxReasonLen),
+			State:  state,
 		})
+	}
+	if opts.Nodes != nil {
+		p.LostNodes, p.LostWithdrawn, p.NodeChanges = opts.Nodes.Drain(p.Timestamp)
+		p.NodesSynced = opts.Nodes.Synced()
 	}
 
 	collectResources(&p, pods.Items, nodes.Items, usage)
+
+	clock := opts.Rollouts
+	if clock == nil {
+		clock = NewRolloutClock()
+	}
+	// Without the RBAC rule (older chart) the round goes on without rollouts;
+	// after a single failed round the last result stands in.
+	stuckRollouts, podRollout, err := collectRollouts(ctx, cs, pods.Items, notReady, p.Timestamp, clock)
+	if err != nil {
+		p.RolloutError = err
+		stuckRollouts, podRollout = clock.fallback()
+	} else {
+		clock.remember(stuckRollouts, podRollout)
+	}
+	p.StuckRollouts, p.RolloutsStuck = stuckRollouts, len(stuckRollouts)
+	for i, uid := range crashUIDs {
+		p.CrashingPods[i].Rollout = podRollout[uid]
+	}
 
 	sort.SliceStable(p.CrashingPods, func(i, j int) bool {
 		a, b := p.CrashingPods[i], p.CrashingPods[j]
@@ -418,6 +539,22 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	if len(p.StuckPods) > MaxListed {
 		p.StuckPods = p.StuckPods[:MaxListed]
 	}
+	sort.SliceStable(p.StuckRollouts, func(i, j int) bool {
+		a, b := p.StuckRollouts[i], p.StuckRollouts[j]
+		if !a.Since.Equal(b.Since) {
+			return a.Since.Before(b.Since)
+		}
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Kind < b.Kind
+	})
+	if len(p.StuckRollouts) > MaxListed {
+		p.StuckRollouts = p.StuckRollouts[:MaxListed]
+	}
 	sort.SliceStable(p.NodeNotices, func(i, j int) bool { return p.NodeNotices[i].Name < p.NodeNotices[j].Name })
 	if len(p.NodeNotices) > MaxListed {
 		p.NodeNotices = p.NodeNotices[:MaxListed]
@@ -428,9 +565,9 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 
 	switch {
-	case p.NodesTotal == 0 || p.NodesReady < p.NodesTotal:
+	case p.NodesTotal == 0 || redNodes > 0:
 		p.Status = StatusRed
-	case p.PodsCrashing > 0 || p.PodsStuck > 0:
+	case p.PodsCrashing > 0 || p.PodsStuck > 0 || p.RolloutsStuck > 0:
 		p.Status = StatusYellow
 	default:
 		p.Status = StatusGreen

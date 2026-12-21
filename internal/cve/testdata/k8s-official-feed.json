@@ -1,0 +1,97 @@
+{
+ "_kubernetes_io": {
+  "feed_refresh_job": "https://testgrid.k8s.io/sig-security-cve-feed#auto-refreshing-official-cve-feed",
+  "updated_at": "2026-12-18T23:06:32Z"
+ },
+ "authors": [
+  {
+   "name": "Kubernetes Community",
+   "url": "https://www.kubernetes.dev"
+  }
+ ],
+ "description": "Auto-refreshing official CVE feed for Kubernetes repository",
+ "feed_url": "https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json",
+ "home_page_url": "https://kubernetes.io",
+ "items": [
+  {
+   "_kubernetes_io": {
+    "google_group_url": "https://groups.google.com/g/kubernetes-announce/search?q=CVE-2026-124275",
+    "issue_number": 144789
+   },
+   "content_text": "A security issue was discovered in Kubernetes where an authenticated user who can create or update a CustomResourceDefinition, and read its custom resources, may be able to execute arbitrary code as the kube-apiserver process.\n\nThis issue has been rated **High** ([CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:C/C:H/I:H/A:H](https://www.first.org/cvss/calculator/3.1#CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:C/C:H/I:H/A:H), 8.0), and assigned **CVE-2026-124275**.\n\nRemote code execution as the kube-apiserver process has been confirmed. Exploitation to code execution depends on the exact kube-apiserver binary and CPU architecture. The same issue may also crash kube-apiserver, causing a denial of service, on any build.\n\n### Am I vulnerable?\n\nA cluster is affected if it runs an affected version of kube-apiserver and any user who should not have kube-apiserver-level access can create or update CustomResourceDefinitions.\n\nThe vulnerable code path is reached only through a CustomResourceDefinition whose `additionalPrinterColumns[].jsonPath` uses the JSONPath `range` keyword. A field that happens to be named `range`, such as `.spec.range`, is not affected. This command lists existing CustomResourceDefinitions with such columns, but will produce false positives if a legitimate field is named \"range\".\n\n```\nkubectl get crd -o json | jq -r '.items[] | select(any(.spec.versions[].additionalPrinterColumns[]?; .jsonPath | test(\"range\"))) | .metadata.name'\n```\n\nComponents that use `k8s.io/client-go/util/jsonpath` and share a parsed JSONPath across goroutines may also be affected and should update client-go.\n\n#### Affected Versions\n\n- kube-apiserver v1.37.0 - v1.37.3\n- kube-apiserver v1.36.0 - v1.36.7\n- kube-apiserver <= v1.35.11\n- k8s.io/client-go v0.37.0 - v0.37.3, v0.36.0 - v0.36.7, <= v0.35.11\n\nThe affected code has been present since v1.11, so unsupported versions are also affected.\n\n### How do I mitigate this vulnerability?\n\nUpgrade kube-apiserver to a fixed version.\n\nPrior to upgrading, this vulnerability can be mitigated by rejecting CustomResourceDefinitions whose `additionalPrinterColumns[].jsonPath` uses the `range` keyword, using the ValidatingAdmissionPolicy below. The policy rejects creation or update of any CustomResourceDefinition with such a column, so run the \"Am I vulnerable?\" command first to find and fix or remove existing CustomResourceDefinitions that it would block from being updated. Like the detection above, the policy rejects harmless columns that include a field named \"ran",
+   "date_published": "2026-12-08T16:28:26Z",
+   "external_url": "https://www.cve.org/cverecord?id=CVE-2026-124275",
+   "id": "CVE-2026-124275",
+   "status": "fixed",
+   "summary": "kube-apiserver remote code execution via data race",
+   "url": "https://github.com/kubernetes/kubernetes/issues/144789"
+  },
+  {
+   "_kubernetes_io": {
+    "google_group_url": "https://groups.google.com/g/kubernetes-announce/search?q=CVE-2026-76654",
+    "issue_number": 142098
+   },
+   "content_text": "CVSS Rating: [CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:C/C:H/I:N/A:N](https://www.first.org/cvss/calculator/3.1#CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:C/C:H/I:N/A:N) - Medium (5.8)\n\nAn NTLM coercion vulnerability exists on Windows nodes when the subPath supplied in a pod's volumeMounts is set to a symbolic link that points to an attacker-controlled network share. When a kubelet resolves symlinks, it does not reject a target that resolves to a UNC path. As a result, the kubelet will transparently attempt to authenticate to the share using NTLM. \n\nThis allows an attacker to obtain the NetNTLMv2 hash of the account under which the kubelet is running. An attacker could then attempt to crack the hash to retrieve the corresponding password or relay it to impersonate the node, if the node is domain-joined.\n\n#### Affected Versions\n\nkubelet: <= v1.34.11\nkubelet: <= v1.35.8\nkubelet: <= v1.36.4\nkubelet: = v1.37.0\n\n### How do I mitigate this vulnerability?\n\nThis issue can be mitigated by upgrading to a fixed kubelet version. The fixed versions update kubelet to refuse UNC symlink targets on Windows.\n\n#### Fixed Versions\n\nkubelet: >= v1.34.12\nkubelet: >= v1.35.9\nkubelet: >= v1.36.5\nkubelet: >= v1.37.1\n\nIf you find evidence that this vulnerability has been exploited, please contact [security@kubernetes.io](mailto:security@kubernetes.io)\n\n#### Acknowledgements\n\nThis vulnerability was reported by the Kubernetes Third-Party Security Audit subproject, OSTIF, and Shielder.\n\nThe issue was fixed and coordinated by: \n\nYuanliang Zhang @zylxjtu\nVerónica López @Verolop\nJeremy Rickard @jeremyrickard\nNathan Herz @natherz97",
+   "date_published": "2026-09-14T16:42:26Z",
+   "external_url": "https://www.cve.org/cverecord?id=CVE-2026-76654",
+   "id": "CVE-2026-76654",
+   "status": "fixed",
+   "summary": "Subpath symlinking on Windows nodes permits NTLM coercion",
+   "url": "https://github.com/kubernetes/kubernetes/issues/142098"
+  },
+  {
+   "_kubernetes_io": {
+    "google_group_url": "https://groups.google.com/g/kubernetes-announce/search?q=CVE-2025-4563",
+    "issue_number": 132151
+   },
+   "content_text": "CVSS Rating:\n[CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:N/A:L](https://www.first.org/cvss/calculator/3-1#CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:N/A:L) - **Low** (2.7)\n\nA vulnerability exists in the NodeRestriction admission controller where nodes can bypass dynamic resource allocation authorization checks. When the DynamicResourceAllocation feature gate is enabled, the controller properly validates resource claim statuses during pod status updates but fails to perform equivalent validation during pod creation. This allows a compromised node to create mirror pods that access unauthorized dynamic resources, potentially leading to privilege escalation. In practice, sanity checks in the kubelet prevent starting those mirror pods after they have been created. Even if they were started, an attacker probably already has gained full access to the node and with most dynamic resources won’t be able to gain additional privileges.\n\n### Am I vulnerable?\n\nAll clusters that are using the DynamicResourceAllocation feature (disabled by default) and static pods together may be vulnerable.\n\n#### Affected Versions\n\nkube-apiserver: v1.32.0 - v1.32.5\nkube-apiserver: v1.33.0 - 1.33.1\n\n### How do I mitigate this vulnerability?\n\nThis issue can be mitigated by:\nIf you're not actively using the DynamicResourceAllocation features, the safest and simplest action is to turn off the feature on the API server.\n\n\n#### Fixed Versions\n\nkube-apiserver >= v1.32.6 \nkube-apiserver >= v1.33.2\n\n### Detection\n\nAll clusters that are using the DynamicResourceAllocation feature and static pods may be vulnerable.  Run the following command to see if the feature is in use:\n\n`kubectl get ResourceClaim --all-namespaces`\n\nand \n\n`kubectl get pods --all-namespaces -o json | jq -r '\n  .items[] \n  | select(.metadata.annotations[\"kubernetes.io/config.mirror\"] == \"true\") \n  | \"\\(.metadata.namespace)/\\(.metadata.name)\"'`\n\nIf you find evidence that this vulnerability has been exploited, please contact security@kubernetes.io\n\n#### Acknowledgements\n\nThis vulnerability was reported by Amit Schendel @amitschendel ARMO\n\nThe issue was fixed and coordinated by: \n\nPatrick Ohly @pohly\nJordan Liggitt @liggitt\nBalaji @SaranBalaji90\nRita Zhang @ritazh\nMarko Mudrinić @xmudrii\n\n\n/triage accepted\n/lifecycle frozen",
+   "date_published": "2025-06-06T15:48:26Z",
+   "external_url": "https://www.cve.org/cverecord?id=CVE-2025-4563",
+   "id": "CVE-2025-4563",
+   "status": "fixed",
+   "summary": "Nodes can bypass dynamic resource allocation authorization checks",
+   "url": "https://github.com/kubernetes/kubernetes/issues/132151"
+  },
+  {
+   "_kubernetes_io": {
+    "google_group_url": "https://groups.google.com/g/kubernetes-announce/search?q=CVE-2025-0426",
+    "issue_number": 130016
+   },
+   "content_text": "CVSS Rating: [CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H](https://www.first.org/cvss/calculator/3.1#CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H)\n\nA security issue was discovered in Kubernetes where a large number of container checkpoint requests made to the unauthenticated kubelet read-only HTTP endpoint may cause a Node Denial of Service by filling the Node's disk. \n\n### Am I vulnerable?\n\nAll clusters running an affected version listed below with the kubelet read-only HTTP port enabled and using a container runtime that supports the container checkpointing feature, such as CRI-O v1.25.0+ (with `enable_criu_support` set to true) or containerd v2.0+ with `criu` installed, are affected.\n\n#### Affected Versions\n\n- kubelet v1.32.0 to v1.32.1\n- kubelet v1.31.0 to v1.31.5\n- kubelet v1.30.0 to v1.30.9\n\n### How do I mitigate this vulnerability?\n\nThis issue can be mitigated by setting the `ContainerCheckpoint` feature gate to `false` in your kubelet configuration, disabling the kubelet read-only port, and limiting access to the kubelet API, or upgrading to a fixed version listed below, which enforces authentication for the kubelet Checkpoint API.\n\n#### Fixed Versions\n\n- kubelet master - fixed by #129739\n- kubelet v1.32.2 - fixed by #130010\n- kubelet v1.31.6 - fixed by #130011\n- kubelet v1.30.10 - fixed by #130012\n- kubelet v1.29.14 - fixed by #130014\n  - Note: Container checkpoint support was an off by default Alpha feature in v1.25-v1.29\n\n### Detection\n\nA large number of requests to the kubelet read-only HTTP server's `/checkpoint` endpoint, or a large number of checkpoints stored (by default) under `/var/lib/kubelet/checkpoints` on a Node may indicate an attempted Denial of Service attack using this bug.\n\nIf you find evidence that this vulnerability has been exploited, please contact security@kubernetes.io\n\n#### Acknowledgements\n\nThis vulnerability was reported and fixed by Tim Allclair @tallclair from Google.\n\nThe issue was coordinated by: \n\nTim Allclair @tallclair\nSascha Grunert saschagrunert@\nCraig Ingram @cji\nJordan Liggitt liggitt@\n\n/triage accepted\n/lifecycle frozen\n/area security\n/kind bug\n/committee security-response\n/label official-cve-feed\n/sig node\n/area kubelet",
+   "date_published": "2025-02-06T20:03:44Z",
+   "external_url": "https://www.cve.org/cverecord?id=CVE-2025-0426",
+   "id": "CVE-2025-0426",
+   "status": "fixed",
+   "summary": "Node Denial of Service via kubelet Checkpoint API",
+   "url": "https://github.com/kubernetes/kubernetes/issues/130016"
+  },
+  {
+   "_kubernetes_io": {
+    "google_group_url": "https://groups.google.com/g/kubernetes-announce/search?q=CVE-2024-9042",
+    "issue_number": 129654
+   },
+   "content_text": "Hello Kubernetes Community,\n\nA security vulnerability has been discovered in Kubernetes windows nodes that could allow a user with the ability to query a node's '/logs' endpoint to execute arbitrary commands on the host. \n \nThis issue has been rated Medium with a CVSS v3.1 score of 5.9 ([CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:U/C:H/I:H/A:N](https://www.first.org/cvss/calculator/3.1#CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:U/C:H/I:H/A:N)) and assigned CVE-2024-9042.\n \n### Am I vulnerable?\nThis CVE affects only Windows worker nodes. Your worker node is vulnerable to this issue if it is running one of the affected versions listed below.\n \n#### Affected Components\nKubelet\n \n#### Affected Versions\nv1.32.0\nv1.31.0 to v1.31.4\nv1.30.0 to v1.30.8\n<=v1.29.12\n \n### How do I mitigate this vulnerability?\nTo mitigate this vulnerability, you need to upgrade the Kubelet on your Windows worker nodes to one of the fixed versions listed below.\n \n### Fixed Versions\nv1.32.1\nv1.31.5\nv1.30.9\nv1.29.13\n \n### Detection\nTo detect whether this vulnerability has been exploited, you can examine your cluster's audit logs to search for node 'logs' queries with suspicious inputs.\n \nIf you find evidence that this vulnerability has been exploited, please contact [security@kubernetes.io](mailto:security@kubernetes.io) \n \n### Acknowledgements\nThis vulnerability was reported by Peled, Tomer and mitigated by Aravindh Puthiyaprambil.",
+   "date_published": "2025-01-15T22:28:29Z",
+   "external_url": "https://www.cve.org/cverecord?id=CVE-2024-9042",
+   "id": "CVE-2024-9042",
+   "status": "fixed",
+   "summary": "Command Injection affecting Windows nodes via nodes/*/logs/query API",
+   "url": "https://github.com/kubernetes/kubernetes/issues/129654"
+  },
+  {
+   "_kubernetes_io": {
+    "google_group_url": "https://groups.google.com/g/kubernetes-announce/search?q=CVE-2020-8554",
+    "issue_number": 97076
+   },
+   "content_text": "CVSS Rating: **Medium** ([CVSS:3.0/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:L](https://www.first.org/cvss/calculator/3.0#CVSS:3.0/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:L))\r\n \r\nThis issue affects multitenant clusters. If a potential attacker can already create or edit services and pods, then they may be able to intercept traffic from other pods (or nodes) in the cluster.\r\n \r\nAn attacker that is able to create a ClusterIP service and set the spec.externalIPs field can intercept traffic to that IP. An attacker that is able to patch the status (which is considered a privileged operation and should not typically be granted to users) of a LoadBalancer service can set the status.loadBalancer.ingress.ip to similar effect.\r\nThis issue is a design flaw that cannot be mitigated without user-facing changes.\r\n### Affected Components and Configurations\r\n\r\nAll Kubernetes versions are affected. Multi-tenant clusters that grant tenants the ability to create and update services and pods are most vulnerable.\r\n### Mitigations\r\n\r\nThere is no patch for this issue, and it can currently only be mitigated by restricting access to the vulnerable features. Because an in-tree fix would require a breaking change, we will open a conversation about a longer-term fix or built-in mitigation after the embargo is lifted\r\n\r\nTo restrict the use of external IPs we are providing an admission webhook container: k8s.gcr.io/multitenancy/externalip-webhook:v1.0.0. The source code and deployment instructions are published at https://github.com/kubernetes-sigs/externalip-webhook.\r\n\r\nAlternatively, external IPs can be restricted using [OPA Gatekeeper](https://github.com/open-policy-agent/gatekeeper). A sample ConstraintTemplate and Constraint can be found here: https://github.com/open-policy-agent/gatekeeper-library/tree/master/library/general/externalip.\r\n\r\nNo mitigations are provided for LoadBalancer IPs since we do not recommend granting users *patch service/status* permission. If LoadBalancer IP restrictions are required, the approach for the external IP mitigations can be copied.\r\n### Detection\r\n\r\nExternalIP services are not widely used, so we recommend manually auditing any external IP usage. Users should not patch service status, so audit events for patch service status requests authenticated to a user may be suspicious.\r\n \r\nIf you find evidence that this vulnerability has been exploited, please contact security@kubernetes.io\r\n#### Acknowledgements\r\n\r\nThis vulnerability was reported by Etienne Champetier ",
+   "date_published": "2020-12-04T20:02:15Z",
+   "external_url": "https://www.cve.org/cverecord?id=CVE-2020-8554",
+   "id": "CVE-2020-8554",
+   "status": "unknown",
+   "summary": "Man in the middle using LoadBalancer or ExternalIPs",
+   "url": "https://github.com/kubernetes/kubernetes/issues/97076"
+  }
+ ],
+ "title": "Kubernetes Vulnerability Announcements - CVE Feed",
+ "version": "https://jsonfeed.org/version/1.1"
+}

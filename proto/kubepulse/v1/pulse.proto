@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package kubepulse.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1;kubepulsev1";
@@ -37,6 +38,40 @@ service PulseService {
   // than 10 minutes ago. INVALID_ARGUMENT: the CSR is invalid or keeps the
   // current certificate's key. UNIMPLEMENTED from agents without renewal.
   rpc RenewDevice(RenewDeviceRequest) returns (RenewDeviceResponse);
+
+  // GetClusterSettings returns the join and maintenance periods of this
+  // cluster (defaults while version is 0). editable tells whether the
+  // calling device may change them. UNIMPLEMENTED from older agents.
+  rpc GetClusterSettings(GetClusterSettingsRequest) returns (ClusterSettings);
+
+  // SetClusterSettings changes the periods; they apply at once. Only OIDC
+  // devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+  // outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+  // current version (reload and retry). persisted tells whether the values
+  // are stored at the relay (false: this replica only, until restart).
+  // UNIMPLEMENTED from older agents.
+  rpc SetClusterSettings(SetClusterSettingsRequest) returns (ClusterSettings);
+}
+
+message ClusterSettings {
+  // Time a new node may be not ready before the traffic light turns red.
+  google.protobuf.Duration join_grace = 1;
+  // Time a cordoned node may be not ready before the traffic light turns red.
+  google.protobuf.Duration maintenance_grace = 2;
+  // 0 = defaults, never saved.
+  int64 version = 3;
+  // The calling device may change the settings.
+  bool editable = 4;
+  // Stored at the relay (false: this replica only, until restart).
+  bool persisted = 5;
+}
+
+message GetClusterSettingsRequest {}
+
+message SetClusterSettingsRequest {
+  google.protobuf.Duration join_grace = 1;
+  google.protobuf.Duration maintenance_grace = 2;
+  int64 base_version = 3;
 }
 
 message RenewDeviceRequest {
@@ -119,6 +154,144 @@ message Pulse {
   Resources resources = 22;
   // The same per node: at most 20 entries, most loaded first.
   repeated NodeResources node_resources = 23;
+  // Known CVEs of the Kubernetes core. Unset from agents older than this
+  // field. Never changes the light.
+  CveCheck cve = 24;
+  // Core certificates that run out soon. Unset from agents older than this
+  // field and until the first check has finished. Never changes the light.
+  CertCheck certs = 25;
+  // Rollouts that do not finish. At most 20 entries, longest stuck first.
+  // They turn the light yellow like crashing pods. Empty from agents older
+  // than this field.
+  repeated StuckRollout stuck_rollouts = 26;
+  // Full number of stuck rollouts, also above the list limit.
+  int32 rollouts_stuck = 27;
+
+  // Nodes that are not ready but within their grace period; they do not turn
+  // the traffic light red. nodes_total - nodes_ready includes both.
+  int32 nodes_joining = 28;
+  int32 nodes_maintenance = 29;
+}
+
+// A rollout that does not finish (see docs/superpowers/specs/2026-12-18-rollouts-design.md).
+message StuckRollout {
+  string namespace = 1;
+  string name = 2;
+  // "Deployment", "StatefulSet" or "DaemonSet"; show unknown values as they are.
+  string kind = 3;
+  // "crashing", "not_ready" or "deadline"; show unknown values as they are.
+  string reason = 4;
+  // Ready new pods.
+  int32 ready = 5;
+  // New pods (of the current revision).
+  int32 updated = 6;
+  // Desired pods.
+  int32 desired = 7;
+  // Container restarts of the new pods.
+  int32 restarts = 8;
+  // Since when the rollout has been stuck.
+  google.protobuf.Timestamp since = 9;
+}
+
+// How far the kubelet certificates are covered.
+enum KubeletCertState {
+  // Agent too old.
+  KUBELET_CERT_STATE_UNSPECIFIED = 0;
+  // The check of the kubelets is switched off.
+  KUBELET_CERT_STATE_OFF = 1;
+  // The network policy keeps the agent from the nodes.
+  KUBELET_CERT_STATE_NO_ACCESS = 2;
+  // Some kubelets were not reachable.
+  KUBELET_CERT_STATE_PARTIAL = 3;
+  // All kubelets were read.
+  KUBELET_CERT_STATE_OK = 4;
+}
+
+// Where a certificate was found.
+message CertSource {
+  // "cluster-ca", "apiserver", "client-ca", "front-proxy-ca", "webhook-ca",
+  // "apiservice-ca" or "kubelet"; show unknown values as they are.
+  string kind = 1;
+  // Name of the object (ConfigMap, webhook, node, API server address).
+  string name = 2;
+}
+
+// A certificate, merged over all places it was found in.
+message Certificate {
+  // At most 10 places; the first is the main location.
+  repeated CertSource sources = 1;
+  string subject = 2;
+  google.protobuf.Timestamp not_after = 3;
+  // SHA-256 of the DER, hex (64 characters); empty if invalid.
+  string fingerprint = 4;
+  google.protobuf.Timestamp last_read = 5;
+}
+
+// CertCheck is the state of the core certificates.
+message CertCheck {
+  // Time of the last full check. Unset = not checked yet.
+  google.protobuf.Timestamp checked_time = 1;
+  // At most 50 entries, the soonest to expire first.
+  repeated Certificate certificates = 2;
+  KubeletCertState kubelet_state = 3;
+  // Kubelets the agent could not reach.
+  int32 kubelets_unreachable = 4;
+  // Number of certificates before the cap on the list above.
+  int32 certificates_total = 5;
+}
+
+// CveCheck is the result of matching the cluster's Kubernetes versions
+// against the CVE list of the relay.
+message CveCheck {
+  CveState state = 1;
+  // Time stamp of the list. Unset without a list; stays when a later fetch
+  // fails, so the app can tell a stale list.
+  google.protobuf.Timestamp list_time = 2;
+  // Findings, withdrawn CVEs are left out. Capped: 50 findings, 20 current
+  // and 10 fixed versions each.
+  repeated Vulnerability vulnerabilities = 3;
+  // Number of non-withdrawn findings before the cap on the list above
+  // (at most 50 entries, most severe first), so the app can show "+N more".
+  int32 vulnerabilities_total = 4;
+}
+
+enum CveState {
+  CVE_STATE_UNSPECIFIED = 0;
+  // Push is not set up, so the agent has no CVE list.
+  CVE_STATE_NO_PUSH = 1;
+  // Push is set up, the first list has not arrived yet.
+  CVE_STATE_PENDING = 2;
+  // The versions were matched against a list.
+  CVE_STATE_OK = 3;
+}
+
+enum CveSeverity {
+  CVE_SEVERITY_UNSPECIFIED = 0;
+  CVE_SEVERITY_LOW = 1;
+  CVE_SEVERITY_MEDIUM = 2;
+  CVE_SEVERITY_HIGH = 3;
+  CVE_SEVERITY_CRITICAL = 4;
+}
+
+// Vulnerability is a CVE that affects the cluster.
+message Vulnerability {
+  string id = 1;
+  string component = 2;
+  CveSeverity severity = 3;
+  // Affected versions in use.
+  repeated VersionCount current = 4;
+  repeated string fixed_versions = 5;
+  // Only https links, else empty.
+  string url = 6;
+  // The control plane is run by a provider, not by the user.
+  bool managed = 7;
+}
+
+// VersionCount is a version and the number of nodes running it (0 for the
+// API server).
+message VersionCount {
+  string version = 1;
+  int32 nodes = 2;
 }
 
 // Resources are capacity, requests and usage. Capacity is what pods may use
@@ -156,6 +329,29 @@ message NotReadyNode {
   string name = 1;
   google.protobuf.Timestamp since = 2;
   string reason = 3;
+  // Why the node is listed. Older agents leave it unset: treat as NOT_READY.
+  NodeState state = 4;
+}
+
+// NodeState says why a node that is not ready is listed.
+enum NodeState {
+  NODE_STATE_UNSPECIFIED = 0;
+  NODE_STATE_NOT_READY = 1;
+  // New node within its join grace period.
+  NODE_STATE_JOINING = 2;
+  // Cordoned or autoscaler-marked node within its maintenance grace period.
+  NODE_STATE_MAINTENANCE = 3;
+}
+
+// NodeEvent is a change of the node list (event log entry). Such a PulseEvent
+// has from == to (the traffic light at that time).
+message NodeEvent {
+  // "lost" (vanished unplanned), "removed" or "joined". Unknown values must
+  // be shown neutrally.
+  string kind = 1;
+  string name = 2;
+  // For "removed": "autoscaler" or "maintenance"; for "lost": "unplanned".
+  string reason = 3;
 }
 
 // CrashingPod is a pod with a crash-looping container: phase Running or
@@ -178,6 +374,9 @@ message CrashingPod {
   string container = 7;
   // Container image; empty if the operator hides images.
   string image = 8;
+  // Name of the stuck rollout (same namespace) this pod belongs to; empty if
+  // none. The pod still counts in pods_crashing.
+  string rollout = 9;
 }
 
 // StuckPod is a pod that has not been able to start for five minutes. Pods
@@ -212,6 +411,9 @@ message NodeNotice {
 message ListEventsRequest {
   // Only events at or after this time; unset = all.
   google.protobuf.Timestamp since = 1;
+  // Also return entries about the node list (lost, removed, joined). Apps that
+  // do not set it get only traffic-light changes, as before node entries existed.
+  bool include_node_events = 2;
 }
 
 message ListEventsResponse {
@@ -245,4 +447,6 @@ message PulseEvent {
   int32 pods_crashing = 7;
   repeated StuckPod stuck_pods = 8;
   int32 pods_stuck = 9;
+  // Set for an entry about the node list instead of a traffic-light change.
+  NodeEvent node_event = 10;
 }

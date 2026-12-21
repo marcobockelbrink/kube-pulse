@@ -10,6 +10,12 @@ extension AppModel {
   static let relayStatesKey = "push.relayStates"
   /// Die Umstellung des Bestands auf „Nicht erreichbar“ ist erledigt.
   static let silenceMigratedKey = "push.unreachableMigrated"
+  /// Die Umstellung des Bestands auf die Schwelle für Sicherheitslücken („ab hoch“) ist erledigt.
+  static let noticesMigratedKey = "push.noticesMigrated"
+  /// Die Umstellung des Bestands auf die Schwelle für Zertifikate („ab 30 Tagen“) ist erledigt.
+  static let certsMigratedKey = "push.certsMigrated"
+  /// Die Umstellung des Bestands auf „Verschwundene Nodes“ (an) ist erledigt.
+  static let nodesMigratedKey = "push.nodesMigrated"
   /// Ohne Anlass fragt die App den Stand eines Clusters höchstens so oft ab.
   static let relayStateInterval: TimeInterval = 60
 
@@ -38,23 +44,122 @@ extension AppModel {
       var wanted = r.active
       wanted.unreachable = true
       pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
       pushRecords[id]?.attempts = 0
       changed = true
     }
     if changed { savePushRecords() }
   }
 
-  /// Der offene Wunsch ist nur die Umstellung auf „Nicht erreichbar“ (nicht vom Nutzer ausgelöst): Sie wird
-  /// still und ohne Aufgeben nachgeholt.
-  func isUnreachableMigration(_ r: PushRecord) -> Bool {
-    guard let w = r.wanted, w.unreachable, !r.active.unreachable, r.active.anyOn else { return false }
-    var same = w
-    same.unreachable = false
-    return same == r.active
+  /// Bestand vor den Hinweisen: Jeder Cluster mit einem Schalter an meldet sich einmal neu an, jetzt mit der
+  /// Schwelle „ab hoch“ für Sicherheitslücken (wie neue Cluster); auch die Voreinstellung bekommt sie. Angemeldet
+  /// (`active`) bleibt sie aus, bis der Relay die neue Anmeldung angenommen hat.
+  func migrateToNotices() {
+    guard !env.defaults.bool(forKey: Self.noticesMigratedKey) else { return }
+    env.defaults.set(true, forKey: Self.noticesMigratedKey)
+    if pushDefaults.anyOn, pushDefaults.cveMin == .off { pushDefaults.cveMin = .high }
+    var changed = false
+    // Auch auf eine noch offene Umstellung auf „Nicht erreichbar“ (beide Updates auf einmal).
+    for (id, r) in pushRecords where r.active.anyOn && r.active.cveMin == .off && (r.wanted == nil || isQuietMigration(r)) {
+      var wanted = r.wanted ?? r.active
+      wanted.cveMin = .high
+      pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
+      pushRecords[id]?.attempts = 0
+      changed = true
+    }
+    if changed { savePushRecords() }
+  }
+
+  /// Bestand vor den Zertifikats-Hinweisen: Jeder Cluster mit einem Schalter an meldet sich einmal neu an, jetzt mit
+  /// der Schwelle „ab 30 Tagen“ für Zertifikate (wie neue Cluster); auch die Voreinstellung bekommt sie. Angemeldet
+  /// (`active`) bleibt sie aus, bis der Relay die neue Anmeldung angenommen hat. Still, wie die Schwelle für
+  /// Sicherheitslücken (`quiet`).
+  func migrateToCerts() {
+    guard !env.defaults.bool(forKey: Self.certsMigratedKey) else { return }
+    env.defaults.set(true, forKey: Self.certsMigratedKey)
+    if pushDefaults.anyOn, pushDefaults.certMin == .off { pushDefaults.certMin = .d30 }
+    var changed = false
+    // Auch auf eine noch offene stille Umstellung (mehrere Updates auf einmal).
+    for (id, r) in pushRecords where r.active.anyOn && r.active.certMin == .off && (r.wanted == nil || isQuietMigration(r)) {
+      var wanted = r.wanted ?? r.active
+      wanted.certMin = .d30
+      pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
+      pushRecords[id]?.attempts = 0
+      changed = true
+    }
+    if changed { savePushRecords() }
+  }
+
+  /// Bestand vor den Hinweisen zu verschwundenen Nodes: Jeder Cluster mit einem Schalter an meldet sich einmal neu
+  /// an, jetzt mit „Verschwundene Nodes“ an (wie neue Cluster); auch die Voreinstellung bekommt den Schalter.
+  /// Angemeldet (`active`) bleibt er aus, bis der Relay die neue Anmeldung angenommen hat. Still (`quiet`).
+  func migrateToNodes() {
+    guard !env.defaults.bool(forKey: Self.nodesMigratedKey) else { return }
+    env.defaults.set(true, forKey: Self.nodesMigratedKey)
+    if pushDefaults.anyOn, !pushDefaults.nodeLost { pushDefaults.nodeLost = true }
+    var changed = false
+    // Auch auf eine noch offene stille Umstellung (mehrere Updates auf einmal).
+    for (id, r) in pushRecords where r.active.anyOn && !r.active.nodeLost && (r.wanted == nil || isQuietMigration(r)) {
+      var wanted = r.wanted ?? r.active
+      wanted.nodeLost = true
+      pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
+      pushRecords[id]?.attempts = 0
+      changed = true
+    }
+    if changed { savePushRecords() }
+  }
+
+  /// Der offene Wunsch hat der Nutzer nicht ausgelöst (Umstellung beim Update, nachgeholte Schwelle): Er wird
+  /// still und ohne Aufgeben nachgeholt. Eine eigene Wahl löscht den Vermerk (`setPush`).
+  func isQuietMigration(_ r: PushRecord) -> Bool { r.quiet == true && r.wanted != nil && r.active.anyOn }
+
+  /// Hat der Relay eines Clusters die Schwelle abgelehnt, fragt die App einmal am Tag still neu (der Relay kann
+  /// inzwischen aktualisiert sein). Nimmt er sie an, gilt die Schwelle wieder.
+  static let noticesRetryInterval: TimeInterval = 24 * 3600
+
+  func retryDeferredNotices() {
+    let now = env.now()
+    var changed = false
+    func due(_ since: Date?) -> Bool { since.map { now.timeIntervalSince($0) >= Self.noticesRetryInterval } ?? false }
+    for (id, r) in pushRecords where r.wanted == nil && r.active.anyOn {
+      var wanted = r.active
+      var retry = false
+      if due(r.noNoticesSince), let t = r.deferredCVE, t != .off {
+        wanted.cveMin = t
+        retry = true
+      }
+      if due(r.noCertNoticesSince), let t = r.deferredCert, t != .off {
+        wanted.certMin = t
+        retry = true
+      }
+      if due(r.noNodeNoticesSince), r.deferredNode == true {
+        wanted.nodeLost = true
+        retry = true
+      }
+      guard retry else { continue }
+      pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
+      pushRecords[id]?.attempts = 0
+      changed = true
+    }
+    if changed { savePushRecords() }
   }
 
   /// Der Relay dieses Clusters kennt „Nicht erreichbar“ und Schlafzeiten (ältere, selbst betriebene nicht).
   func silenceSupported(_ id: UUID) -> Bool { pushRecords[id]?.noSilence != true }
+
+  /// Der Relay dieses Clusters kennt Hinweise (Schwelle für Sicherheitslücken).
+  func noticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noNoticesSince == nil }
+
+  /// Der Relay dieses Clusters kennt Zertifikats-Hinweise (Schwelle für Zertifikate); ein Relay, der nur `cve`
+  /// kennt, lehnt sie ab.
+  func certNoticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noCertNoticesSince == nil }
+
+  /// Der Relay dieses Clusters kennt Hinweise zu verschwundenen Nodes (`notice_min.node`).
+  func nodeNoticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noNodeNoticesSince == nil }
 
   /// Die App spricht für diesen Cluster mit dem Relay: angemeldet, mindestens ein Schalter an.
   private func relayActive(_ id: UUID) -> Bool {
@@ -71,7 +176,6 @@ extension AppModel {
   /// Grund nicht lesbar ist oder die App den Relay für ihn nicht fragt.
   func silenceInfo(of id: UUID, now: Date) -> SilenceInfo? {
     guard case .noConnection = state(of: id) else { return nil }
-    if let demo = demoSilence[id] { return demo }
     guard relayActive(id) else { return nil }
     return SilenceInfo(state: relayStates[id], now: now)
   }

@@ -537,8 +537,7 @@ class AppModelInviteTest {
         assertEquals(1, env.agent.probes.size)
         model.onBackground()
         // Wie ein gescheitertes Speichern des Datensatzes nach dem Wechsel: das Listenfeld ist alt.
-        val stale = env.repo.record(id)!!.copy(deviceNotAfter = oldNotAfter, renewAttemptAt = null)
-        env.repo.updateRecord(stale)
+        env.repo.updateRecord(id) { it.copy(deviceNotAfter = oldNotAfter, renewAttemptAt = null) }
 
         val restarted = env.model()
         runCurrent()
@@ -551,6 +550,34 @@ class AppModelInviteTest {
         pulseAndWait(env, restarted)
         assertEquals("kein sinnloses Verlängern am nächsten Tag", 1, env.agent.renewCount)
         restarted.onBackground()
+    }
+
+    /**
+     * Läuft die Wartung (Verlängerung fällig) genau während einer Umbenennung, darf sie den neuen Namen nicht mit
+     * ihrer älteren Kopie des Datensatzes überschreiben (Merkposten aus PR #112).
+     */
+    @Test
+    fun maintenanceDuringRenameKeepsNewName() = runTest {
+        val env = TestEnv(this, holdableIo = true)
+        val (model, id) = renewRig(env)
+        env.days(11)
+        // Hält am ersten io-Aufruf von runInviteMaintenance außerhalb von refreshExpiry an, also an
+        // `identities.pending(id)` direkt nach `val r = record(id)`: Die Wartung hat den Datensatz gelesen und
+        // wartet. Kommt dort später ein weiterer io-Aufruf vor dem Lesen dazu, muss das Prädikat mitziehen.
+        env.ioHold.hold = { st -> st.any { it.methodName.contains("runInviteMaintenance") } && st.none { it.methodName.contains("refreshExpiry") } }
+        advanceTimeBy(1.seconds)
+        env.agent.pulseAll()
+        runCurrent()
+        assertTrue("Wartung steht an der Abfrage", env.ioHold.holding)
+        model.rename(id, "Neuer Name")?.join()
+        assertEquals("umbenannt", "Neuer Name", env.repo.record(id)!!.config.name)
+        env.ioHold.release()
+        runCurrent()
+        assertTrue("Wartung lief", model.inviteMaintenanceRuns.value > 0)
+        assertEquals("Verlängerung lief", 1, env.agent.renewCount)
+        assertEquals("Liste", "Neuer Name", model.clusters.value.single().record.config.name)
+        assertEquals("Ablage", "Neuer Name", env.repo.record(id)!!.config.name)
+        model.onBackground()
     }
 
     @Test

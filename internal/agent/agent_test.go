@@ -178,7 +178,10 @@ func TestRunCollectsWithoutLease(t *testing.T) {
 	cancel()
 	<-done
 	for _, act := range cs.Actions() {
-		if act.GetVerb() != "list" && act.GetResource().Resource != "subjectaccessreviews" {
+		// The node watch (tracker for vanished nodes) is the one read-only
+		// exception: it needs get/list/watch on nodes, which exist already.
+		nodeWatch := act.GetVerb() == "watch" && act.GetResource().Resource == "nodes"
+		if act.GetVerb() != "list" && act.GetResource().Resource != "subjectaccessreviews" && !nodeWatch {
 			t.Errorf("agent must only list resources (and ask RBAC), got %s %s", act.GetVerb(), act.GetResource().Resource)
 		}
 	}
@@ -567,6 +570,10 @@ func TestAgentReportsStatusToRelay(t *testing.T) {
 	}
 	reqs := make(chan seen, 4)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { // the CVE list fetch (GET) is not a status report
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		reqs <- seen{r.URL.EscapedPath(), r.Header.Get(pushproto.HeaderTimestamp), r.Header.Get(pushproto.HeaderSignature), b}
 		w.WriteHeader(http.StatusNoContent)
@@ -606,6 +613,10 @@ func TestAgentWaitsForSignOff(t *testing.T) {
 	}
 	statuses := make(chan string, 16)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { // the CVE list fetch (GET) is not a status report
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		var rep pushproto.StatusReport
 		_ = json.NewDecoder(r.Body).Decode(&rep)
 		if rep.Status == "bye" {

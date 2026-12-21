@@ -139,3 +139,153 @@ func TestFormatResources(t *testing.T) {
 		t.Errorf("an old agent sends no resources, so no line: %s", out)
 	}
 }
+
+// Verhalten: Hängende Rollouts stehen je mit Art, Grund und bereit/gewünscht
+// in der Ausgabe, der Rest als Zahl; ein crashender Pod nennt seinen Rollout.
+func TestFormatPulseStuckRollouts(t *testing.T) {
+	p := &kubepulsev1.Pulse{
+		Status: kubepulsev1.Status_STATUS_YELLOW,
+		CrashingPods: []*kubepulsev1.CrashingPod{
+			{Namespace: "shop", Name: "web-7d9f-abcde", Restarts: 5, Rollout: "web"},
+		},
+		PodsCrashing: 1,
+		StuckRollouts: []*kubepulsev1.StuckRollout{
+			{Namespace: "shop", Name: "web", Kind: "Deployment", Reason: "not_ready", Ready: 1, Updated: 3, Desired: 3},
+			{Namespace: "db", Name: "pg", Kind: "StatefulSet", Reason: "crashing", Ready: 0, Updated: 1, Desired: 3, Restarts: 7},
+			{Namespace: "x\x1b[2J", Name: "y\n", Kind: "Rollout", Reason: "odd", Desired: 2},
+		},
+		RolloutsStuck: 5,
+	}
+	out := FormatPulse(p)
+	for _, want := range []string{
+		"\n  shop/web-7d9f-abcde (5×): rollout web\n",
+		"\n  shop/web rollout stuck (Deployment): not_ready 1/3\n",
+		"\n  db/pg rollout stuck (StatefulSet): crashing 0/3, 7 restarts\n",
+		"\n  x[2J/y rollout stuck (Rollout): odd 0/2\n",
+		"\n  … and 2 more stuck rollouts",
+	} {
+		if !strings.Contains(out+"\n", want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// Verhalten: Zertifikate ab d30 stehen je in einer Zeile mit Ablauf; der
+// Kubelet-Zustand erscheint, wenn er nicht OK ist. Ohne Prüfung bleibt die
+// Ausgabe leer.
+func TestFormatPulseCerts(t *testing.T) {
+	now := time.Now()
+	cert := func(kind, name string, in time.Duration) *kubepulsev1.Certificate {
+		return &kubepulsev1.Certificate{Sources: []*kubepulsev1.CertSource{{Kind: kind, Name: name}}, NotAfter: timestamppb.New(now.Add(in))}
+	}
+	p := &kubepulsev1.Pulse{Certs: &kubepulsev1.CertCheck{
+		CheckedTime: timestamppb.New(now),
+		Certificates: []*kubepulsev1.Certificate{
+			cert("kubelet", "node-3", -48*time.Hour-time.Minute),
+			cert("kubelet", "node-4", 5*24*time.Hour+time.Hour),
+			cert("apiserver", "x\x1b[2J", 12*time.Hour+time.Minute),
+			cert("cluster-ca", "ca", 200*24*time.Hour),
+		},
+		KubeletState:        kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_PARTIAL,
+		KubeletsUnreachable: 2,
+	}}
+	out := FormatPulse(p) + "\n"
+	for _, want := range []string{
+		"\n  certificate kubelet node-3 expired 2 days ago\n",
+		"\n  certificate kubelet node-4 expires in 5 days\n",
+		"\n  certificate apiserver x[2J expires in 12 hours\n",
+		"\n  kubelet certificates: 2 kubelets unreachable\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "cluster-ca") {
+		t.Errorf("certificate far from expiry must not be listed:\n%s", out)
+	}
+
+	p.Certs.KubeletState = kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OK
+	p.Certs.KubeletsUnreachable = 0
+	if strings.Contains(FormatPulse(p), "kubelet certificates") {
+		t.Errorf("state OK must print nothing")
+	}
+	p.Certs.KubeletState = kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_NO_ACCESS
+	if !strings.Contains(FormatPulse(p), "kubelet certificates: no access") {
+		t.Errorf("no access missing")
+	}
+	p.Certs.KubeletState = kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OFF
+	if !strings.Contains(FormatPulse(p), "kubelet certificates: not checked (switched off)") {
+		t.Errorf("off missing")
+	}
+
+	// nie geprüft: nichts ausgeben
+	p.Certs.CheckedTime = nil
+	if out := FormatPulse(p); strings.Contains(out, "certificate") || strings.Contains(out, "kubelet certificates") {
+		t.Errorf("never checked must print nothing:\n%s", out)
+	}
+	if out := FormatPulse(&kubepulsev1.Pulse{}); strings.Contains(out, "certificate") {
+		t.Errorf("old agent must print nothing:\n%s", out)
+	}
+}
+
+// Verhalten: Beitretende und gewartete Nodes stehen hinter der Bereit-Zahl und
+// in ihrer eigenen Zeile, nur echte Ausfälle heißen "not ready".
+func TestFormatPulseNodeStates(t *testing.T) {
+	p := &kubepulsev1.Pulse{
+		NodesTotal: 5, NodesReady: 2, NodesJoining: 1, NodesMaintenance: 1,
+		NotReadyNodes: []*kubepulsev1.NotReadyNode{
+			{Name: "n3", State: kubepulsev1.NodeState_NODE_STATE_JOINING},
+			{Name: "n4", State: kubepulsev1.NodeState_NODE_STATE_MAINTENANCE},
+			{Name: "n5", State: kubepulsev1.NodeState_NODE_STATE_NOT_READY},
+		},
+	}
+	out := FormatPulse(p)
+	for _, want := range []string{
+		"Nodes: 2/5 ready, 1 joining, 1 in maintenance",
+		"\n  node n3 joining\n", "\n  node n4 in maintenance\n", "\n  node n5 not ready",
+	} {
+		if !strings.Contains(out+"\n", want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if got := FormatPulse(&kubepulsev1.Pulse{NodesTotal: 3, NodesReady: 3}); !strings.Contains(got, "Nodes: 3/3 ready ") {
+		t.Errorf("no suffix without joining/maintenance: %s", got)
+	}
+}
+
+// Verhalten: Node-Einträge im Verlauf sagen in Worten, was passiert ist.
+func TestFormatEventsNodeEntries(t *testing.T) {
+	at := timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local))
+	ev := func(kind, reason string) *kubepulsev1.PulseEvent {
+		return &kubepulsev1.PulseEvent{Time: at, From: kubepulsev1.Status_STATUS_GREEN, To: kubepulsev1.Status_STATUS_GREEN,
+			NodeEvent: &kubepulsev1.NodeEvent{Kind: kind, Name: "node-3\x1b[0m", Reason: reason}}
+	}
+	out := FormatEvents(&kubepulsev1.ListEventsResponse{RecordingSince: at, Events: []*kubepulsev1.PulseEvent{
+		ev("lost", "unplanned"), ev("removed", "autoscaler"), ev("removed", "maintenance"), ev("joined", ""), ev("neu", ""),
+	}})
+	for _, want := range []string{
+		"03:04:05  node-3[0m verschwunden (nicht vom Autoscaler entfernt)",
+		"03:04:05  node-3[0m entfernt (Autoscaler)",
+		"03:04:05  node-3[0m entfernt (Wartung)",
+		"03:04:05  node-3[0m beigetreten",
+		"03:04:05  node-3[0m: neu",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "grün → grün") || strings.ContainsAny(out, "\x1b") {
+		t.Errorf("node entries must not show a colour change or control chars:\n%q", out)
+	}
+}
+
+// Verhalten: Die CLI fordert Node-Einträge im Verlauf ausdrücklich an.
+func TestEventsRequestAsksForNodeEvents(t *testing.T) {
+	req := eventsRequest(time.Time{})
+	if !req.GetIncludeNodeEvents() || req.GetSince() != nil {
+		t.Fatalf("want node events and no since, got %v", req)
+	}
+	if req := eventsRequest(time.Unix(100, 0)); req.GetSince().AsTime().Unix() != 100 {
+		t.Fatalf("since not set: %v", req)
+	}
+}

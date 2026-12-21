@@ -32,7 +32,6 @@
       <p class="actions">
         <a data-umami-event="appstore" class="btn btn-ghost" href="https://apps.apple.com/app/kube-puls/id6844105474">Im App Store laden</a>
         <a class="btn btn-ghost" href="#android">Beta für Android</a>
-        <a class="btn btn-ghost" href="https://testflight.apple.com/join/3pMTPp48">iPhone-Beta (TestFlight)</a>
         <a class="btn btn-ghost" href="https://github.com/marcobockelbrink/kube-pulse">Quellcode auf GitHub</a>
       </p>
       <div class="qr-row">
@@ -47,7 +46,7 @@
       </div>
     </div>
     <figure class="hero-video">
-      <video class="video" controls autoplay muted loop playsinline preload="metadata" width="720" height="900" poster="assets/video/kube-pulse-de.jpg" aria-label="Video: Kube Pulse in 23 Sekunden">
+      <video class="video" controls autoplay muted loop playsinline preload="metadata" width="720" height="900" poster="assets/video/kube-pulse-de.jpg" aria-label="Video: Kube Pulse in 35 Sekunden">
         <source src="assets/video/kube-pulse-de.mp4" type="video/mp4">
       </video>
     </figure>
@@ -134,7 +133,7 @@
         </li>
         <li class="step">
           <h3>Am Test teilnehmen</h3>
-          <p>Auf dem Android-Gerät <a data-umami-event="google-play" href="https://play.google.com/apps/testing/io.github.marcobockelbrink.kubepulse">am Test bei Google Play teilnehmen</a> und die App installieren.</p>
+          <p>Mit demselben Google-Konto <a data-umami-event="google-play" href="https://play.google.com/apps/testing/io.github.marcobockelbrink.kubepulse">am Test bei Google Play teilnehmen</a>. Danach auf dem Android-Gerät <a data-umami-event="google-play-install" href="https://play.google.com/store/apps/details?id=io.github.marcobockelbrink.kubepulse">die App bei Google Play installieren</a>.</p>
           <figure class="qr">
             <img src="assets/qr/android-test.svg" alt="QR-Code zur Teilnahme am Android-Test" width="128" height="128" loading="lazy">
             <figcaption>Android: mit der Kamera scannen</figcaption>
@@ -153,7 +152,7 @@
           <h3>Agent per Helm installieren</h3>
           <p>Der <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">Chart liegt in der GitHub-Registry</a>, signiert wie die Images. Er erzeugt keine Schlüssel: Namespace und TLS-Secrets vorher anlegen.</p>
           <pre class="code" tabindex="0" aria-label="Befehl: Helm-Installation"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.2.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.3.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Anmeldedienst eintragen</h3>
@@ -171,10 +170,10 @@
       </ol>
       <h3 id="update" class="subsection">Agent aktualisieren</h3>
       <p>Zeigt die App „Agent aktualisieren“, ist der Agent älter als die App. Erst die beiden CRDs der neuen Version einspielen (<code>helm upgrade</code> aktualisiert sie nie), dann den Chart. Betreibst du einen eigenen Relay, aktualisiere ihn zuerst.</p>
-      <pre class="code" tabindex="0" aria-label="Befehl: Agent aktualisieren"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.2.0/deploy/helm/kube-pulse/crds
+      <pre class="code" tabindex="0" aria-label="Befehl: Agent aktualisieren"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.3.0/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.2.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.3.0 -n kube-pulse -f my-values.yaml</code></pre>
       <p>Danach zeigt die Cluster-Seite in der App die neue Agent-Version, der Hinweis verschwindet.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md">Ausführliche Anleitung</a></p>
     </div>
@@ -186,6 +185,18 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
       <p class="section-lead">Die wichtigsten Neuerungen je Release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">1.3.0</span> <span class="release-title">CVEs, Zertifikate, hängende Rollouts, Nodes</span> <time class="release-date" datetime="2026-12-20">20.12.2026</time></summary>
+          <ul class="release-list">
+            <li><strong>Sicherheitslücken:</strong> Mit Push gleicht der Agent die Kubernetes-Versionen von API-Server und Kubelets mit einer CVE-Liste aus OSV und dem offiziellen Kubernetes-Feed ab. Die Apps zeigen die CVEs im Cluster-Detail und melden neue und behobene ab einer wählbaren Stufe.</li>
+            <li><strong>Ablaufende Zertifikate:</strong> Cluster-CA, API-Server, Client- und Front-Proxy-CA, die CA-Bündel von Webhooks und APIServices und die Kubelets, ohne Leserecht auf Secrets. Mitteilung 30 Tage, 7 Tage und 1 Tag vorher und bei „abgelaufen“.</li>
+            <li><strong>Hängende Rollouts:</strong> Ein Deployment über seiner Frist oder ein StatefulSet bzw. DaemonSet, das seit zehn Minuten nicht weiterkommt, färbt den Cluster gelb. Die App nennt den Grund.</li>
+            <li><strong>Nodes kommen und gehen:</strong> Verschwindet ein Node ungeplant, kommt eine Mitteilung. Verkleinern durch den Autoscaler und Wartung bleiben still. Beitretende und gewartete Nodes färben die Ampel nicht mehr rot. Anlaufzeit und Wartungsfrist stellst du in der App ein.</li>
+            <li><strong>Verlauf auf Android</strong>, gleich wie auf iOS, mit Node-Ereignissen.</li>
+            <li>Zum Aktualisieren erst den eigenen Relay, dann die CRDs und den Chart (<a href="#update">Anleitung</a>). Neu im Chart ist der Schalter <code>certificates.kubelet</code>. Mit NetworkPolicy braucht er <code>networkPolicy.nodeCIDRs</code>.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v1.3.0">Alle Details zu 1.3.0 auf GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">1.2.1</span> <span class="release-title">Stift beim Cluster-Namen</span> <time class="release-date" datetime="2026-12-17">17.12.2026</time></summary>
           <ul class="release-list">
             <li>Nur die Apps: Ein kleiner Stift neben dem Cluster-Namen zeigt, dass man den Namen antippen und ändern kann. Agent, Chart und CLI bleiben bei 1.2.0, ein Update ist nicht nötig.</li>

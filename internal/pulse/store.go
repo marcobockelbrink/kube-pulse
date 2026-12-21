@@ -27,29 +27,58 @@ type Store struct {
 }
 
 // Set stores p as the latest pulse and records a history entry for the
-// first pulse and for every change of the traffic light.
+// first pulse, for every change of the traffic light and for every change of
+// the node list.
 func (s *Store) Set(p Pulse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.latest.Store(&p)
-	if s.started && p.Status == s.last {
-		s.prune()
-		return
+	if !s.started || p.Status != s.last {
+		var from Status
+		if s.started {
+			from = s.last
+		} else {
+			s.started, s.start = true, p.Timestamp
+		}
+		s.last = p.Status
+		s.events = append(s.events, newEvent(from, p))
 	}
-	var from Status
-	if s.started {
-		from = s.last
-	} else {
-		s.started, s.start = true, p.Timestamp
+	// Changes of the node list make their own entries, whatever the color.
+	for _, c := range p.NodeChanges {
+		s.events = append(s.events, newNodeEvent(p, c))
 	}
-	s.last = p.Status
-	s.events = append(s.events, newEvent(from, p))
+	s.capNodeEvents()
 	if over := len(s.events) - MaxEvents; over > 0 {
-		s.dropped = s.events[over-1].Time
+		s.markDropped(s.events[over-1].Time)
 		s.events = append(s.events[:0], s.events[over:]...)
 		s.capped = s.events[0].Time
 	}
 	s.prune()
+}
+
+// capNodeEvents drops the oldest node entries beyond MaxNodeEvents; status
+// entries stay. Callers hold s.mu.
+func (s *Store) capNodeEvents() {
+	n := 0
+	for _, e := range s.events {
+		if e.Node != nil {
+			n++
+		}
+	}
+	if n <= MaxNodeEvents {
+		return
+	}
+	drop := n - MaxNodeEvents
+	kept := s.events[:0]
+	for _, e := range s.events {
+		if e.Node != nil && drop > 0 {
+			drop--
+			s.markDropped(e.Time)
+			continue
+		}
+		kept = append(kept, e)
+	}
+	s.events = kept
 }
 
 // prune drops entries older than MaxEventAge. Callers hold s.mu.
@@ -60,8 +89,17 @@ func (s *Store) prune() {
 		i++
 	}
 	if i > 0 {
-		s.dropped = s.events[i-1].Time
+		s.markDropped(s.events[i-1].Time)
 		s.events = append(s.events[:0], s.events[i:]...)
+	}
+}
+
+// markDropped moves TruncatedBefore forward, never back: the node cap drops
+// entries from the middle, so a later prune can remove older ones.
+// Callers hold s.mu.
+func (s *Store) markDropped(t time.Time) {
+	if t.After(s.dropped) {
+		s.dropped = t
 	}
 }
 

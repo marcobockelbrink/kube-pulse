@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -59,11 +62,20 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
+import io.github.marcobockelbrink.kubepulse.core.CertTone
+import io.github.marcobockelbrink.kubepulse.core.CveCheck
+import io.github.marcobockelbrink.kubepulse.core.CveState
+import io.github.marcobockelbrink.kubepulse.core.Vulnerability
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.ProblemGroup
 import io.github.marcobockelbrink.kubepulse.core.ProblemPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import java.time.Duration
 import java.time.Instant
@@ -75,8 +87,8 @@ import java.time.format.FormatStyle
 /**
  * Detail eines Clusters (iOS `ClusterDetailView`): Farbe und Zahlen, Erklärung ohne Daten (inkl. App- bzw.
  * Agent-Update), Auslastung als Tachos ([LoadGauges]), nicht bereite Nodes und Hinweise an Nodes,
- * abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), letzter Puls, angemeldet
- * als, Gerät gültig bis.
+ * hängende Rollouts, abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), Sicherheitslücken, letzter Puls,
+ * angemeldet als, Gerät gültig bis.
  * In der Demo gibt es nichts zu erneuern oder zu entfernen. [timeStyle] legt fest, wie Uhrzeiten geschrieben
  * werden; ohne Angabe gilt, was das Gerät sagt ([rememberTimeStyle]).
  */
@@ -96,6 +108,9 @@ fun ClusterDetail(
     needsNewInvitation: Boolean = false,
     onScanNewInvitation: () -> Unit = {},
     timeStyle: TimeStyle? = null,
+    /** Der Verlauf dieses Clusters (neueste zuerst): die letzten Einträge und „Alle anzeigen“. */
+    events: List<LogEntry> = emptyList(),
+    onShowAllEvents: () -> Unit = {},
 ) {
     val res = LocalResources.current
     val time = timeStyle ?: rememberTimeStyle()
@@ -106,6 +121,7 @@ fun ClusterDetail(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .readableColumn()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -138,9 +154,14 @@ fun ClusterDetail(
             if (s.pulse != null) {
                 LoadGauges(res, s.pulse, s.isStale)
                 Nodes(res, s, now)
+                // Über den Pods: crashende Pods eines Rollouts verweisen auf ihn.
+                if (s.showsRollouts) Rollouts(res, s, localDate(now, time.zone), time)
                 Pods(res, s, localDate(now, time.zone), time)
                 NodeLoad(res, s.pulse, s.isStale)
+                s.cve?.let { Vulnerabilities(res, it, now) }
+                if (s.showsCerts) s.certs?.let { Certificates(res, it, now) }
             }
+            ClusterHistorySection(events, now, time, onShowAllEvents)
             Info(res, row, s, now)
             if (!isDemo) {
                 TextButton(
@@ -171,7 +192,7 @@ fun ClusterDetail(
  * wird in den Systemeinstellungen umgestellt) oder eine andere Zeitzone.
  */
 @Composable
-private fun rememberTimeStyle(): TimeStyle {
+fun rememberTimeStyle(): TimeStyle {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     var resumes by remember { mutableIntStateOf(0) }
@@ -284,7 +305,8 @@ private fun Nodes(res: Resources, s: ClusterSummary, now: Instant) {
 
 @Composable
 private fun NodeRow(res: Resources, n: NotReadyNode, now: Instant) {
-    val red = lightStyle(Light.RED).dot
+    // Nur „nicht bereit“ ist rot; „tritt bei“ und „in Wartung“ sind grau (die Ampel bleibt, wie sie ist).
+    val red = if (n.state == NodeState.NOT_READY) lightStyle(Light.RED).dot else Kp.colors.secondary
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
@@ -295,9 +317,8 @@ private fun NodeRow(res: Resources, n: NotReadyNode, now: Instant) {
             Text(shownName(n.name), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (n.reason.isNotEmpty()) Text(n.reason, style = MaterialTheme.typography.labelSmall, color = Kp.colors.secondary, maxLines = 1)
         }
-        val since = n.since
         Text(
-            if (since == null) res.getString(R.string.detail_not_ready) else res.getString(R.string.detail_not_ready_for, duration(res, since, now)),
+            nodeStateText(res, n, now),
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
             color = red,
         )
@@ -318,6 +339,52 @@ private fun NoticeRow(res: Resources, n: NodeNotice) {
             val texts = noticeTexts(res, n)
             if (texts.isNotEmpty()) Text(texts.joinToString(NOTICE_SEPARATOR), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
         }
+    }
+}
+
+/** Hängende Rollouts (der am längsten hängende zuerst), darunter „+N weitere“; nur, wenn einer hängt. */
+@Composable
+private fun Rollouts(res: Resources, s: ClusterSummary, today: LocalDate?, time: TimeStyle) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitle(stringResource(R.string.detail_rollouts))
+        val rollouts = s.pulse?.stuckRollouts.orEmpty()
+        Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+            rollouts.forEachIndexed { i, r ->
+                RolloutRow(res, r, today, time)
+                if (i < rollouts.size - 1 || s.hiddenRollouts > 0) HorizontalDivider(color = Kp.colors.separator)
+            }
+            if (s.hiddenRollouts > 0) MoreRow(res.getString(R.string.detail_more_crashing, s.hiddenRollouts))
+        }
+    }
+}
+
+/** Ein hängender Rollout: Name und Art, darunter der Grund, dann Namespace und seit wann. Texte schon gesäubert. */
+@Composable
+private fun RolloutRow(res: Resources, r: StuckRollout, today: LocalDate?, time: TimeStyle) {
+    val text = remember(res, r) { rolloutText(res, r) }
+    val place = remember(res, r, today, time) {
+        listOfNotNull(shownName(r.namespace), r.since?.let { sinceText(res, it, today, time) }).joinToString(SEPARATOR)
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                shownName(r.name),
+                Modifier.weight(1f),
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                color = Kp.colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (r.kind.isNotEmpty()) {
+                Text(r.kind, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = Kp.colors.warningText, maxLines = 1)
+            }
+        }
+        Text(text, style = MaterialTheme.typography.bodySmall, color = Kp.colors.text)
+        Text(place, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -394,6 +461,7 @@ internal fun problemTexts(res: Resources, pod: ProblemPod, today: LocalDate?, ti
                     p.reason.takeIf { it.isNotEmpty() },
                     p.exitCode?.let { res.getString(R.string.detail_exit_code, it) },
                     res.getQuantityString(R.plurals.detail_restarts, p.restarts, p.restarts),
+                    p.rollout.takeIf { it.isNotEmpty() }?.let { res.getString(R.string.rollout_part_of, it) },
                 ).joinToString(SEPARATOR),
                 more = lines(listOf(container(p.container), since(p.since)), listOf(image(p.image))),
             )
@@ -454,6 +522,199 @@ private fun ProblemRow(res: Resources, pod: ProblemPod, today: LocalDate?, time:
     }
 }
 
+/**
+ * Offene CVEs im Kubernetes-Kern (vom Agenten abgeglichen; wie iOS): „Stand: vor …“ (älter als 24 h gelb mit
+ * Warnsymbol), je Fund ID, Stufe, Komponente, Versionen und Fix, Managed-Hinweis, „Details“ nur bei geprüftem
+ * https-Link; „+N weitere“; Hinweise ohne Liste. Ändern die Farbe nie.
+ */
+@Composable
+private fun Vulnerabilities(res: Resources, cve: CveCheck, now: Instant) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle(stringResource(R.string.cve_title), Modifier.weight(1f))
+            val at = cve.listTime
+            if (cve.state == CveState.OK && at != null) {
+                val stale = cve.isStale(now)
+                val text = res.getString(R.string.cve_as_of, age(res, at, now))
+                val spoken = if (stale) text + ", " + res.getString(R.string.cve_stale_hint) else text
+                val color = if (stale) Kp.colors.warningText else Kp.colors.secondary
+                Row(
+                    Modifier.clearAndSetSemantics { contentDescription = spoken },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    // Veraltet: Stand in Gelb, damit niemand einer alten Lage traut.
+                    if (stale) Icon(Icons.Filled.Warning, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (stale) FontWeight.SemiBold else FontWeight.Normal),
+                        color = color,
+                    )
+                }
+            }
+        }
+        when (cve.state) {
+            CveState.AGENT_TOO_OLD -> CveNote(stringResource(R.string.cve_agent_too_old))
+            CveState.NO_PUSH -> CveNote(stringResource(R.string.cve_no_push))
+            CveState.PENDING -> CveNote(stringResource(R.string.cve_pending))
+            CveState.OK -> if (cve.total == 0) {
+                OkRow(stringResource(R.string.cve_none))
+            } else {
+                Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+                    cve.vulnerabilities.forEachIndexed { i, v ->
+                        VulnerabilityRow(res, v)
+                        if (i < cve.vulnerabilities.size - 1 || cve.hidden > 0) HorizontalDivider(color = Kp.colors.separator)
+                    }
+                    if (cve.hidden > 0) MoreRow(res.getString(R.string.cve_more, cve.hidden))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Ablaufende Kern-Zertifikate (vom Agenten ohne Secrets gelesen; wie iOS): „geprüft vor …“, je Zertifikat Art und
+ * Restlaufzeit in der Farbe der Stufe, darunter der Name; „+N weitere“; die Kubelet-Zeile. Ändern die Farbe nie.
+ */
+@Composable
+private fun Certificates(res: Resources, certs: CertCheck, now: Instant) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle(stringResource(R.string.cert_title), Modifier.weight(1f))
+            certs.checkedTime?.let {
+                Text(res.getString(R.string.cert_checked, age(res, it, now)), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+            }
+        }
+        if (certs.certificates.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+                certs.certificates.forEachIndexed { i, c ->
+                    CertificateRow(res, c, certs, now)
+                    if (i < certs.certificates.size - 1 || certs.hidden > 0) HorizontalDivider(color = Kp.colors.separator)
+                }
+                if (certs.hidden > 0) MoreRow(res.getString(R.string.cert_more, certs.hidden))
+            }
+        }
+        certKubeletLines(res, certs).forEach { line ->
+            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Info, contentDescription = null, tint = Kp.colors.secondary, modifier = Modifier.size(14.dp).padding(top = 2.dp))
+                Text(line, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+            }
+        }
+    }
+}
+
+/**
+ * Erste Zeile Art und Restlaufzeit, zweite der Name über die volle Breite: Er wird nur gekürzt (in der Mitte), wenn er
+ * auch dort nicht passt, nie wegen Art und Restlaufzeit. Darunter weitere Fundorte und „zuletzt gelesen“.
+ */
+@Composable
+private fun CertificateRow(res: Resources, c: CertEntry, certs: CertCheck, now: Instant) {
+    val tone = c.tone(now)
+    val notes = buildList {
+        if (c.moreLocations > 0) add(res.getString(R.string.cert_more_locations, c.moreLocations))
+        val read = c.lastRead
+        if (read != null && certs.isLastReadStale(c)) add(res.getString(R.string.cert_last_read, age(res, read, now)))
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                c.kind,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Kp.colors.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                certRemaining(res, c.notAfter, now),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (tone == CertTone.NEUTRAL) FontWeight.Normal else FontWeight.SemiBold),
+                color = certColor(tone),
+                maxLines = 1,
+            )
+        }
+        Text(
+            shownName(c.name),
+            Modifier.fillMaxWidth(),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            color = Kp.colors.text,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+        )
+        if (notes.isNotEmpty()) {
+            Text(notes.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+        }
+    }
+}
+
+@Composable
+private fun CveNote(text: String) {
+    KpCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Filled.Info, contentDescription = null, tint = Kp.colors.secondary)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = Kp.colors.secondary)
+        }
+    }
+}
+
+/** CVE-Nummer, Schweregrad, Komponente; darunter Versionen und Fix; Link nur bei geprüftem `https`. */
+@Composable
+private fun VulnerabilityRow(res: Resources, v: Vulnerability) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    shownName(v.id),
+                    Modifier.widthIn(max = 240.dp),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    color = Kp.colors.text,
+                    maxLines = 2,
+                )
+                Text(cveLevel(res, v.level), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = cveColor(v.level))
+                Text(
+                    v.component,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Kp.colors.secondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(cveVersions(res, v), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+            if (v.managed) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.Info, contentDescription = null, tint = Kp.colors.secondary, modifier = Modifier.size(14.dp))
+                    Text(stringResource(R.string.cve_managed), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+                }
+            }
+        }
+        v.url?.let { url ->
+            // Nur geprüfte https-Links (Vulnerability.safeUrl), geöffnet im Browser.
+            val context = LocalContext.current
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) { openUrl(context, url) }
+                    .heightIn(min = 32.dp)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(stringResource(R.string.cve_details), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = Kp.colors.accent)
+                Icon(painterResource(R.drawable.ic_open_in_new), contentDescription = null, tint = Kp.colors.accent, modifier = Modifier.size(14.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun OkRow(text: String) {
     KpCard {
@@ -493,7 +754,7 @@ private fun Info(res: Resources, row: ClusterRow, s: ClusterSummary, now: Instan
     val valid = if (!record.deviceNotAfter.isAfter(now)) {
         res.getString(R.string.detail_device_expired)
     } else {
-        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(res.configuration.locales[0])
+        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(appLocale(res))
             .format(record.deviceNotAfter.atZone(ZoneId.systemDefault()))
         val days = maxOf(0, Duration.between(now, record.deviceNotAfter).toDays().toInt())
         res.getQuantityString(R.plurals.detail_valid_until, days, date, days)

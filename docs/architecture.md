@@ -28,7 +28,7 @@ flowchart LR
   CLI -- "gRPC, mTLS + Token" --> Pulse
   Pulse --- Store
   Agent -- "Discovery, JWKS" --> IdP
-  Agent -- "list pods, nodes, node metrics<br/>create SubjectAccessReview" --> K8s
+  Agent -- "list pods, nodes, rollouts, node metrics<br/>create SubjectAccessReview" --> K8s
 ```
 
 ---
@@ -54,7 +54,7 @@ Code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004
 
 Die Farbe rechnet der Agent, eine Regel für App und CLI (`internal/pulse/pulse.go`):
 
-- **Rot:** Der Cluster hat keine Nodes, oder mindestens ein Node ist nicht bereit.
+- **Rot:** Der Cluster hat keine Nodes, oder mindestens ein Node ist nicht bereit und weder „tritt bei“ noch „in Wartung“ (siehe [Nodes kommen und gehen](#nodes-kommen-und-gehen)).
 - **Gelb:** sonst, wenn mindestens ein Pod crasht oder seit fünf Minuten nicht startet
   (Definition in [app-ios.md](app-ios.md#ampel-regeln)).
 - **Grün:** sonst.
@@ -74,6 +74,58 @@ Image-Namen lassen sich abschalten (`podDetails.images: false` im Chart, `--hide
 
 **Node-Hinweise.** Nodes mit Speicher-, Platten- oder PID-Druck und gesperrte Nodes
 (cordoned) stehen als Hinweis im Puls. Sie ändern die Farbe nicht.
+
+#### Nodes kommen und gehen
+
+Ein Cluster mit Autoscaler oder Node-Pool-Upgrades verliert und gewinnt laufend Nodes. Der Agent
+unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entwurf
+[2026-12-19-node-lifecycle-design.md](superpowers/specs/2026-12-19-node-lifecycle-design.md)):
+
+- **Beobachtung per Watch.** Ein Node-Informer (Recht `get/list/watch` auf `nodes` besteht
+  schon, kein neues RBAC) füttert einen `NodeTracker`. Er merkt sich je Node den zuletzt
+  gesehenen Zustand; beim Löschen zählt dieser. Was zwischen zwei 30-Sekunden-Runden passiert,
+  geht so nicht verloren. Vor dem ersten vollständigen Abgleich sagt der Tracker nichts.
+- **Geplant** (kein Hinweis, keine Farbe, nur ein Verlaufseintrag „entfernt (Autoscaler)“ oder
+  „entfernt (Wartung)“): letzter Zustand mit Taint `ToBeDeletedByClusterAutoscaler`,
+  `karpenter.sh/disrupted` oder `karpenter.sh/disruption`, oder `spec.unschedulable: true`.
+  `DeletionCandidateOfClusterAutoscaler` allein zählt nicht.
+- **Ungeplant** (alles andere, auch ein von Hand gelöschter, nicht vorher gesperrter Node):
+  Verlaufseintrag `lost` und ein Hinweis der Art `node` (Stufe `lost`) über den gemeinsamen
+  Hinweis-Weg: derselbe Tag auf beiden Replikas ergibt eine Mitteilung, 24 Stunden offen, dann
+  still zurückgezogen. Kein „behoben“, auch wenn ein Ersatz-Node kommt. Die Ampel bleibt
+  unberührt. Ein neuer Node ist ein Verlaufseintrag `joined`. Knoten-Einträge liefert
+  `ListEvents` nur, wenn die App `include_node_events` setzt; ältere Apps sehen den Verlauf wie
+  bisher, ohne leere Farbwechsel.
+- **Ampel.** Ein nicht bereiter Node färbt nicht rot, solange er *tritt bei* (jünger als die
+  Anlaufzeit, Standard 10 min) oder *in Wartung* ist (gesperrt oder Autoscaler-Taint, NotReady
+  kürzer als die Wartungsfrist, Standard 30 min, gemessen ab `Ready.lastTransitionTime`). Danach
+  zählt er wie bisher. `NotReadyNode.state` und `Pulse.nodes_joining`/`nodes_maintenance` tragen
+  das zu den Apps; `NodesReady/NodesTotal` bleibt unverändert.
+- **Einstellungen je Cluster.** Anlaufzeit (2 bis 60 min) und Wartungsfrist (5 bis 240 min)
+  stellt die App ein (RPC `GetClusterSettings`/`SetClusterSettings`, `internal/server/settings.go`).
+  Ändern darf nur ein Gerät mit OIDC-Zertifikat; Einladungs-Geräte sehen die Werte nur
+  (`editable = false`, `PermissionDenied`). Weil der Agent nicht in den Cluster schreibt, liegt
+  der Wert beim Relay: AES-GCM-versiegelt mit einem eigenen, aus `push_key` abgeleiteten Schlüssel (HKDF-SHA256, Info `kube-pulse/v1/settings`; weder Relay noch Geräte können ihn ableiten), Version im Blob, `PUT`/`GET
+  /v1/clusters/{c}/settings` ([relay.md](relay.md)). Jede Replika holt ihn beim Start und mit
+  jedem Bericht; vor der ersten Runde wartet der Agent bis zu 3 s auf diesen Abruf, damit ein
+  Node in langer Wartung nach einem Neustart nicht kurz rot wird. Ohne Relay (Push aus) gilt er nur im Speicher der angesprochenen Replika bis zum
+  Neustart.
+
+**Grenzen.**
+
+- Der Speicher des Trackers liegt im Prozess. Was während eines Agent-Neustarts verschwindet,
+  wird nicht gemeldet. Läuft der Agent auf dem verlorenen Host, meldet die zweite Replika; mit
+  nur einer Replika kann dieser Fall verloren gehen.
+- Die Ereignisse stehen im Verlauf (`ListEvents`) der iOS- und der Android-App und in der CLI.
+- Node-Einträge belegen höchstens 100 der 200 Verlaufsplätze, damit eine Pool-Rotation den
+  Verlauf der Ampelwechsel nicht verdrängt.
+- Fragen beide Replikas die Einstellungen in derselben Sekunde ab, trägt die `GET`-Anfrage
+  dieselbe Unterschrift; der Relay nimmt jede Unterschrift nur einmal, eine Replika bekommt
+  `replayed` und holt den Stand beim nächsten Bericht nach.
+- Änderungen der Einstellungen sind je Replika auf **10 pro Minute** begrenzt
+  (`ResourceExhausted`); das Ablegen beim Relay hat sein eigenes Kontingent (60 je Cluster
+  und Stunde).
+- Ein Node, der angelegt und gelöscht wird, bevor der Watch ihn sieht, bleibt unsichtbar.
 
 **Fünf-Minuten-Frist.** Sie zählt ab dem spätesten Zeitpunkt aus Anlegen, Einplanen, Ende
 der Init-Phase und letztem Ende des betroffenen Containers. Ein langer Init-Container macht
@@ -98,6 +150,32 @@ der Client „veraltet“ berechnen kann (`proto/kubepulse/v1/pulse.proto`). Au�
 Build-Version des Agenten (`agent_version`, beim Image-Build aus dem Git-Tag per
 `-ldflags` gesetzt, lokal `dev`). Die App beobachtet
 nur im Vordergrund ([app-ios.md](app-ios.md)).
+
+**CVE-Funde.** Der Agent gleicht die Kubernetes-Versionen (API-Server, Kubelets) mit der
+CVE-Liste des Relays ab und legt das Ergebnis in den Puls (`cve`, Feld 24:
+`CveState`, Zeitstempel der Liste, `Vulnerability`-Funde). Zurückgezogene Funde gibt er nicht
+an die App; Texte werden bereinigt und gekürzt, Links nur mit `https`. Der Wert ändert
+die Ampel nicht. Fehlt `cve` oder ist der Zustand unbestimmt, ist der Agent zu alt
+(`internal/server/server.go` `cveToProto`).
+
+**Hängende Rollouts.** Ein Deployment, StatefulSet oder DaemonSet, dessen Rollout nicht fertig
+wird, steht im Puls (`stuck_rollouts`, Feld 26: höchstens 20, am längsten hängende zuerst;
+`rollouts_stuck`, Feld 27: volle Zahl). Je Eintrag Art (`Deployment`, `StatefulSet`,
+`DaemonSet`), Grund (`crashing`, `not_ready`, `deadline`), bereite, neue und gewünschte Pods,
+Neustarts der neuen Pods und seit wann. Unbekannte Werte zeigen die Apps unverändert. Ein
+hängender Rollout färbt die Ampel gelb. Ein crashender Pod eines hängenden Rollouts nennt ihn
+in `CrashingPod.rollout` (Feld 9) und zählt weiter in `pods_crashing`. Der Server säubert und
+kürzt die Texte, klemmt die Zahlen auf ≥ 0 (`internal/server/server.go` `rolloutsToProto`).
+Der Verlauf (`ListEvents`) enthält keine Rollouts.
+
+**Kern-Zertifikate.** Der Agent liest die Zertifikate des Clusters und legt sie in den Puls
+(`certs`, Feld 25: `CertCheck`). Je `Certificate`: Fundorte (`CertSource` mit Art und Name,
+höchstens 10, der erste ist der Hauptort), Subject, Ablauf, Fingerabdruck (SHA-256, Hex) und
+Lesezeit. `CertCheck` hat den Zeitpunkt der letzten vollen Prüfung, höchstens 50 Zertifikate (das
+nächste Ablaufende zuerst), die volle Zahl, den Kubelet-Zustand (`KubeletCertState`) und die Zahl
+nicht erreichter Kubelets. Fehlt `certs`, ist der Agent zu alt oder noch nichts geprüft. Der Wert
+ändert die Ampel nicht. Namen der Nodes und Zurückgezogenes bleiben im Agenten
+(`internal/server/server.go` `certsToProto`). Die CLI zeigt Zertifikate ab 30 Tagen vor Ablauf.
 
 **ListEvents** (Port 9090). Liefert den Verlauf der Farbwechsel dieser Replika, neueste
 zuerst, optional ab `since`, dazu `recording_since`. Der Verlauf liegt nur im Speicher,
@@ -167,7 +245,7 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **(1) Statusmeldung.** Der Agent meldet bei jedem Farbwechsel sofort, sonst alle 15 min
   `green|yellow|red`, eine Replika-Kennung (Hash des Pod-Namens) und optional mit `detail_key`
   verschlüsselte Details (AES-256-GCM: Zahl nicht bereiter Nodes, abstürzender Pods, höchstens
-  drei Namen). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
+  drei Namen; bei Gelb hängende Rollouts zuerst, bei Rot Nodes und Pods zuerst). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
   und `subscribe_key` mit; der Relay prüft, dass sie die `cluster_id` ergeben.
 - **(2) Anmeldung.** Die App meldet je Cluster das Push-Token des Geräts, eine zufällige
   `device_id` und die Schalter (rot/gelb/grün/Details) an, unterschrieben mit `subscribe_key`.
@@ -224,6 +302,7 @@ gültigen Token genau dieser Person.
 | API-Gruppe | Ressourcen | Verben |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
+| `apps` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | `list`, `watch` |
 | `metrics.k8s.io` | `nodes` | `list` (nur mit `metrics.enabled`, Standard an) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
 
@@ -236,6 +315,11 @@ der Metrics-Server oder das Recht, fehlt nur der Verbrauch; der Agent meldet das
 Für den ganzen Cluster nennt der Agent den Verbrauch nur, wenn alle bereiten Nodes Messwerte liefern.
 Damit verlassen auch die Namen gesunder Nodes den Cluster (bisher nur die von Nodes mit Problemen).
 Die Werte ändern die Ampel nicht.
+
+Das Recht auf `apps` braucht der Agent, um hängende Rollouts zu erkennen (Deployment über der
+Fortschrittsfrist, StatefulSet oder DaemonSet seit 10 Minuten ohne Fortschritt; `internal/pulse/rollouts.go`).
+Er verwendet nur Status, Namen und Revisionen. Fehlt das Recht (älteres Chart),
+fehlen nur die Rollouts; der Agent meldet das einmal im Log.
 
 `create` auf `subjectaccessreviews` braucht der Agent, um bei jedem Aufruf die Rechte der
 Person zu prüfen ([ADR-002](adr/002-grpc-security.md)); das ändert nichts im Cluster.
@@ -266,6 +350,9 @@ passieren darf, und braucht so keine Leases. Standard sind 2 Replikas mit PDB
   jede trägt ihren eigenen Zeitstempel.
 - Verlauf und Anmelde-Limit je Person gelten je Replika. Die App führt die Verläufe mehrerer
   Replikas zusammen ([app-ios.md](app-ios.md#verlauf)).
+- Jede Replika führt ihre eigene Rollout-Uhr. Nach dem Neustart einer Replika können die
+  Replikas bis zu 10 Minuten uneins sein, ob ein StatefulSet oder DaemonSet hängt; für Pushes
+  nimmt der Relay den schlechtesten Status aller Replikas.
 
 ### Grenzen und Limits
 
@@ -285,6 +372,7 @@ passieren darf, und braucht so keine Leases. Standard sind 2 Replikas mit PDB
 | Enroll | 30 je IP und Minute, 10 je Person und Stunde (je Replika) | `internal/enroll/service.go` |
 | Puls-Inhalt | je 20 Nodes/Pods namentlich | `internal/pulse/pulse.go` |
 | Verlauf | 200 Einträge, 7 Tage, nur im Speicher | `internal/pulse/events.go` |
+| Node-Einstellungen ändern | 10 je Minute und Replika, dann `ResourceExhausted`; Bereiche 2 bis 60 min (Anlaufzeit), 5 bis 240 min (Wartungsfrist) | `internal/server/settings.go` |
 | Einrichtungs-Link | 4096 Bytes | `internal/setuplink/setuplink.go` |
 | Issuer | Discovery-Wiederholung frühestens nach 30 s, JWKS-Neuladen höchstens alle 30 s | `internal/auth/oidc.go`, `internal/auth/keyset.go` |
 
@@ -367,7 +455,7 @@ code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004
 
 The agent computes the colour, one rule for app and CLI (`internal/pulse/pulse.go`):
 
-- **Red:** the cluster has no nodes, or at least one node is not ready.
+- **Red:** the cluster has no nodes, or at least one node is not ready and neither "joining" nor "in maintenance" (see [Nodes come and go](#nodes-come-and-go)).
 - **Yellow:** otherwise, if at least one pod is crashing or has not been able to start for
   five minutes (definition in [app-ios.md](app-ios.md#english)).
 - **Green:** otherwise.
@@ -387,6 +475,55 @@ reason only.
 **Node notices.** Nodes under memory, disk or PID pressure and cordoned nodes are listed as
 notices. They never change the colour.
 
+#### Nodes come and go
+
+A cluster with an autoscaler or node-pool upgrades loses and gains nodes all the time, so the
+agent tells planned from unplanned (`internal/pulse/nodes.go`, design
+[2026-12-19-node-lifecycle-design.md](superpowers/specs/2026-12-19-node-lifecycle-design.md)):
+
+- **Observed through a watch.** A node informer (the `get/list/watch` right on `nodes` already
+  exists, no new RBAC) feeds a `NodeTracker`. It remembers each node's last seen state; on
+  deletion that state counts. Whatever happens between two 30-second rounds is not lost. Before
+  the first full sync the tracker says nothing.
+- **Planned** (no notice, no colour, only a log entry "removed (autoscaler)" or "removed
+  (maintenance)"): last state with the taint `ToBeDeletedByClusterAutoscaler`,
+  `karpenter.sh/disrupted` or `karpenter.sh/disruption`, or `spec.unschedulable: true`.
+  `DeletionCandidateOfClusterAutoscaler` alone does not count.
+- **Unplanned** (everything else, including a node deleted by hand without cordoning first): a
+  `lost` log entry and a notice of kind `node` (level `lost`) on the shared notice path: the
+  same tag from both replicas yields one notification, open for 24 hours, then silently
+  withdrawn. No "resolved", not even when a replacement node arrives. The light is untouched. A
+  new node is a `joined` log entry. `ListEvents` returns node entries only when the app sets `include_node_events`; older apps see the history as before, without empty colour changes.
+- **Light.** A node that is not ready does not turn red while it is *joining* (younger than the
+  join grace, default 10 min) or *in maintenance* (cordoned or autoscaler-tainted, not ready for
+  less than the maintenance grace, default 30 min, counted from `Ready.lastTransitionTime`).
+  After that it counts as before. `NotReadyNode.state` and `Pulse.nodes_joining`/
+  `nodes_maintenance` carry this to the apps; `NodesReady/NodesTotal` is unchanged.
+- **Settings per cluster.** The app sets the join grace (2 to 60 min) and the maintenance
+  grace (5 to 240 min) (RPCs `GetClusterSettings`/`SetClusterSettings`,
+  `internal/server/settings.go`). Only a device with an OIDC certificate may change them;
+  invitation devices only see the values (`editable = false`, `PermissionDenied`). Because the
+  agent does not write into the cluster, the value lives at the relay: sealed with AES-GCM
+  under its own key derived from `push_key` (HKDF-SHA256, info `kube-pulse/v1/settings`; neither the relay nor devices can derive it), version inside the blob, `PUT`/`GET /v1/clusters/{c}/settings`
+  ([relay.md](relay.md#english)). Each replica fetches it at start and with every report; before the first round the agent waits up to 3 s for that fetch, so a node in a long maintenance does not turn red briefly after a restart.
+  Without a relay (push off) it only holds in the memory of the replica that was asked, until
+  restart.
+
+**Limits.**
+
+- The tracker's memory lives in the process. What vanishes during an agent restart is not
+  reported. If the agent runs on the lost host, the second replica reports; with a single
+  replica this case can be lost.
+- The events are in the history (`ListEvents`) of the iOS and Android apps and in the CLI.
+- Node entries take at most 100 of the 200 history slots, so a pool rotation does not push
+  out the history of colour changes.
+- If both replicas fetch the settings in the same second, the `GET` request carries the same
+  signature; the relay accepts each signature once, one replica gets `replayed` and catches up
+  at its next report.
+- Changing the settings is limited to **10 per minute** per replica (`ResourceExhausted`);
+  storing at the relay has its own quota (60 per cluster and hour).
+- A node that is created and deleted before the watch sees it stays invisible.
+
 **Five-minute grace.** It counts from the latest of creation, scheduling, the end of the init
 phase and the last termination of the affected container, so a long init container never
 makes a pod stuck. An image pull or volume attach that takes longer than five minutes turns
@@ -405,6 +542,32 @@ the first one. `WatchPulse` sends the latest pulse right away and then once per 
 (`internal/server/server.go`). Every pulse carries `interval_seconds` so the client can compute
 staleness (`proto/kubepulse/v1/pulse.proto`). It also names the agent's
 build version (`agent_version`, set from the Git tag via `-ldflags` at image build, `dev` locally). The app only watches in the foreground ([app-ios.md](app-ios.md#english)).
+
+**CVE findings.** The agent matches the Kubernetes versions (API server, kubelets) against the
+relay's CVE list and puts the result in the pulse (`cve`, field 24: `CveState`, list time,
+`Vulnerability` findings). Withdrawn findings are not sent to the app; texts are sanitised and
+shortened, links only with `https`. It never changes the light. If `cve` is unset or the state
+is unspecified the agent is too old (`internal/server/server.go` `cveToProto`).
+
+**Stuck rollouts.** A Deployment, StatefulSet or DaemonSet whose rollout does not finish is in
+the pulse (`stuck_rollouts`, field 26: at most 20, longest stuck first; `rollouts_stuck`,
+field 27: full number). Each entry has the kind (`Deployment`, `StatefulSet`, `DaemonSet`),
+the reason (`crashing`, `not_ready`, `deadline`), ready, new and desired pods, restarts of the
+new pods and since when. The apps show unknown values as they are. A stuck rollout turns the
+light yellow. A crashing pod of a stuck rollout names it in `CrashingPod.rollout` (field 9) and
+still counts in `pods_crashing`. The server sanitises and shortens the texts and clamps the
+numbers to ≥ 0 (`internal/server/server.go` `rolloutsToProto`). The history (`ListEvents`)
+carries no rollouts.
+
+**Core certificates.** The agent reads the cluster's certificates and puts them in the pulse
+(`certs`, field 25: `CertCheck`). Each `Certificate` has its places (`CertSource` with kind and
+name, at most 10, the first is the main location), subject, expiry, fingerprint (SHA-256, hex)
+and read time. `CertCheck` has the time of the last full check, at most 50 certificates (soonest
+to expire first), the full number, the kubelet state (`KubeletCertState`) and the number of
+kubelets not reached. If `certs` is unset the agent is too old or nothing was checked yet. It
+never changes the light. Node names and withdrawn entries stay in the agent
+(`internal/server/server.go` `certsToProto`). The CLI shows certificates from 30 days before
+expiry.
 
 **ListEvents** (port 9090). Returns this replica's colour-change history, newest first,
 optionally from `since`, plus `recording_since`. The history is in memory only, at most 200
@@ -474,7 +637,7 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **(1) Status report.** On every color change right away, otherwise every 15 min, the agent
   reports `green|yellow|red`, a replica tag (hash of the pod name) and optional details
   encrypted with `detail_key` (AES-256-GCM: number of nodes not ready, crashing pods, at most
-  three names). Signed with `report_key`. On first contact it also sends `report_key` and
+  three names; on yellow stuck rollouts first, on red nodes and pods first). Signed with `report_key`. On first contact it also sends `report_key` and
   `subscribe_key`; the relay checks that they yield the `cluster_id`.
 - **(2) Subscription.** Per cluster the app registers the device's push token, a random
   `device_id` and the switches (red/yellow/green/details), signed with `subscribe_key`.
@@ -530,6 +693,7 @@ exactly that person.
 | API group | Resources | Verbs |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
+| `apps` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | `list`, `watch` |
 | `metrics.k8s.io` | `nodes` | `list` (only with `metrics.enabled`, on by default) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
 
@@ -541,6 +705,11 @@ carries at most 20 nodes, most loaded first. Without a metrics server or without
 only the usage is missing; the agent logs that once. The agent reports cluster-wide usage only when every ready node delivers metrics. The names of
 healthy nodes now leave the cluster too (before, only those of nodes with problems). The figures
 never change the light.
+
+The agent needs the permission on `apps` to detect stuck rollouts (a Deployment past its
+progress deadline, a StatefulSet or DaemonSet without progress for 10 minutes; `internal/pulse/rollouts.go`).
+It uses only status, names and revisions. Without the permission (older chart) only the rollouts
+are missing; the agent logs that once.
 
 The agent needs `create` on `subjectaccessreviews` to check the caller's permissions on every
 call ([ADR-002](adr/002-grpc-security.md)); it changes nothing in the cluster. No leases, no
@@ -568,6 +737,9 @@ Trade-offs:
 - Behind a Service, consecutive answers may come from different replicas; each carries its own timestamp.
 - History and the per-person enrollment limit are per replica. The app merges the histories of
   several replicas ([app-ios.md](app-ios.md#english)).
+- Every replica keeps its own rollout clock. After a replica restart the replicas may disagree
+  for up to 10 minutes about whether a StatefulSet or DaemonSet is stuck; for pushes the relay
+  uses the worst status of all replicas.
 
 ### Limits
 
@@ -587,6 +759,7 @@ Trade-offs:
 | Enrollment | 30 per IP and minute, 10 per person and hour (per replica) | `internal/enroll/service.go` |
 | Pulse content | 20 named nodes/pods each | `internal/pulse/pulse.go` |
 | History | 200 entries, 7 days, memory only | `internal/pulse/events.go` |
+| Changing node settings | 10 per minute and replica, then `ResourceExhausted`; ranges 2 to 60 min (join grace), 5 to 240 min (maintenance grace) | `internal/server/settings.go` |
 | Setup link | 4096 bytes | `internal/setuplink/setuplink.go` |
 | Issuers | discovery retry at most every 30 s, JWKS reload at most every 30 s | `internal/auth/oidc.go`, `internal/auth/keyset.go` |
 

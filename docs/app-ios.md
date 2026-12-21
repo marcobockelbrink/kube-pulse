@@ -24,6 +24,40 @@ English version below: [English](#english).
   Container, „seit …“ und Image (der Betreiber kann Images ausblenden).
   Agenten ohne diese Felder: nur Neustarts und Zeit, keine hängenden Pods,
   keine Hinweise.
+- **Rollouts** (im Detail, nur wenn einer hängt): Deployments, StatefulSets und DaemonSets, deren
+  Rollout nicht fertig wird, am längsten hängende zuerst (höchstens 20, der Rest als „+N
+  weitere“). Je Eintrag Name, Art und Grund, darunter Namespace und seit wann: „Rollout von web
+  hängt: neue Pods werden nicht bereit (0 von 3)“, „… neue Pods crashen (4 Neustarts)“ oder
+  „… Frist überschritten“; unbekannte Gründe künftiger Agents als „Rollout von web hängt“. Ein
+  crashender Pod eines hängenden Rollouts trägt in der Pod-Liste „gehört zu Rollout web“. In der
+  Kopfzeile des Details und in der Übersicht nennt Gelb die Rollouts mit („Gelb · 1 Rollout
+  hängt“, „2 Pods crashen, 1 Rollout hängt“); in der Pod-Kachel zählen sie nicht. Agenten ohne
+  diese Felder oder ohne das Leserecht auf `apps` (älteres Chart): kein Abschnitt.
+- **Sicherheitslücken** (im Detail, unter den Problemlisten): die CVEs im Kubernetes-Kern, die
+  der Agent für die Versionen des Clusters gefunden hat (API-Server, Kubelets), mit CVE-Nummer,
+  Stufe (niedrig bis kritisch), Komponente, betroffenen Versionen („1.36.2 · 3 Nodes“), Fix
+  („behoben in 1.36.3“ oder „noch kein Fix“) und einem „Details“-Link (nur `https`, öffnet den
+  Browser); höchstens 50, der Rest als „+N weitere“. Darüber „Stand: …“ (Alter der Liste des
+  Relays, älter als 24 h in Gelb). Statt der Liste steht da, wenn nötig: „Keine bekannten
+  Sicherheitslücken“, „Die CVE-Liste wird noch geladen“, „CVE-Prüfung braucht eingerichtete
+  Mitteilungen“ (Push am Agenten aus) oder „Agent kennt die CVE-Prüfung noch nicht“. Bei
+  Managed-Clustern (Anbieterkennung in der Version, etwa gke, eks, k3s) der Hinweis, das Bulletin des
+  Anbieters zu prüfen. In der Übersicht zeigt ein Schild mit Anzahl offene Funde. Die
+  Sicherheitslücken ändern die Ampel nie.
+- **Zertifikate** (im Detail): die Ablaufdaten der Kern-Zertifikate des Clusters, kürzeste
+  Restlaufzeit zuerst, auch wenn alles in Ordnung ist: Cluster-CA, API-Server (je Adresse),
+  Client- und Front-Proxy-CA, CA-Bündel der Webhooks und APIServices, Serving-Zertifikate der
+  Kubelets. Je Eintrag Art, Name, Subject und „läuft ab in 5 Tagen“; Gelb ab 30 Tagen, Rot ab
+  7 Tagen und bei abgelaufenen. Darüber „geprüft vor 2 h“; war ein Fundort zuletzt nicht
+  erreichbar, steht „zuletzt gelesen …“ (der Agent behält den letzten Stand bis zu 24 Stunden).
+  Ein Zertifikat, das an mehreren Orten liegt, erscheint einmal („+N weitere Fundorte“). Hinweise
+  unter der Liste: „Kubelet: nur Serving-Zertifikat sichtbar“ (das Client-Zertifikat des Kubelets
+  ist von außen nicht lesbar), „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs
+  setzen“, „N Kubelets nicht erreichbar“ und „Kubelet-Prüfung im Chart ausgeschaltet“ (siehe
+  [deploy.md](deploy.md#ablaufende-kern-zertifikate)). Die Kachel in der Übersicht zeigt ein
+  Symbol mit Anzahl, sobald mindestens ein Zertifikat in 30 Tagen oder früher abläuft. Ohne
+  Zertifikats-Feld im Puls (älterer Agent) gibt es keinen Abschnitt. Zertifikate ändern die
+  Ampel nie.
 - **Dem Agenten wird nicht blind getraut.** Alles, was er sendet, wird vor der
   Anzeige gesäubert (`EventLog.clean`): Steuerzeichen (auch Zeilenumbruch und
   Tabulator), Formatzeichen (Bidi-Overrides, Zeichen ohne Breite, weiches
@@ -56,6 +90,18 @@ English version below: [English](#english).
   VoiceOver. Veraltete Daten sind gedimmt. Agenten ohne diese Felder: beide
   Abschnitte fehlen. Rechnen und Prüfen der Zahlen: `KubePulseKit/Load.swift`,
   Texte: `Support/ResourceText.swift`, Ansicht: `Views/ResourceViews.swift`.
+- **Verschwundene Nodes** (je Cluster, Benachrichtigungen): Schalter an/aus, Standard an. Eine
+  Mitteilung „Node node-3 ist verschwunden (nicht vom Autoscaler entfernt)“, mehr als drei auf
+  einmal als Sammelmitteilung; nie eine „behoben“-Mitteilung. Fehlt dem Relay die Art, fällt die
+  App Stufe für Stufe zurück (Node, Zertifikat, CVE). Im **Verlauf** stehen die Ereignisse
+  „Node verschwunden“, „Node entfernt (Autoscaler/Wartung)“ und „Node beigetreten“.
+- **Anlaufzeit und Wartungsfrist** (Cluster-Einstellungen, Abschnitt „Nodes“): Anlaufzeit 2 bis
+  60 min (Schritt 1), Wartungsfrist 5 bis 240 min (Schritt 5), je Cluster, nicht je Gerät. Ändern
+  darf nur ein Gerät, das den Cluster per Login (OIDC) eingerichtet hat; ein Einladungs-Gerät
+  sieht die Werte gesperrt mit „nur die Einrichtung kann das ändern“. Der Agent legt sie
+  verschlüsselt beim Relay ab; ohne Push gelten sie nur bis zum Neustart des Agenten (die App sagt
+  das). Wurde der Wert inzwischen von anderer Stelle geändert, lädt die App neu und sagt es.
+  Höchstens 10 Änderungen je Minute und Replika.
 - **Einstellungen** (Zahnrad): Sicherheit (App-Sperre); Cluster mit Unterseite
   (Name, Anmeldedienst, Agent-Version, Entfernen); Über (nur lesend,
   Datenschutz, Impressum, Quellcode auf GitHub – Links auf Deutsch oder
@@ -70,11 +116,19 @@ Die Farbe rechnet der **Agent** (eine Regel für App und CLI):
 
 | Farbe | Bedingung |
 |---|---|
-| **Rot** | mindestens ein Node nicht bereit (`nodes_ready < nodes_total`) oder der Cluster hat keine Nodes |
-| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff` oder ist aktuell mit Exit-Code ungleich 0 beendet und wurde mindestens einmal neu gestartet; nur Pods in Running/Pending mit `restartPolicy` ungleich `Never`) – oder wenn ein Pod seit fünf Minuten nicht startet (passt auf keinen Node, oder ein Container wartet mit `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` oder – nur solange der Pod noch nie lief – `ContainerCreating`; Pods in Löschung, fertige Pods und Pods mit Scheduling Gates zählen nicht) |
+| **Rot** | der Cluster hat keine Nodes, oder mindestens ein Node ist nicht bereit und weder „tritt bei“ noch „in Wartung“ (siehe unten) |
+| **Gelb** | sonst, wenn mindestens ein Pod crasht (ein Container, auch Init-Container, wartet mit `CrashLoopBackOff` oder ist aktuell mit Exit-Code ungleich 0 beendet und wurde mindestens einmal neu gestartet; nur Pods in Running/Pending mit `restartPolicy` ungleich `Never`) – oder wenn ein Pod seit fünf Minuten nicht startet (passt auf keinen Node, oder ein Container wartet mit `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` oder – nur solange der Pod noch nie lief – `ContainerCreating`; Pods in Löschung, fertige Pods und Pods mit Scheduling Gates zählen nicht) – oder wenn ein Rollout hängt (Deployment über seiner Fortschrittsfrist `progressDeadlineSeconds`, nicht pausiert; StatefulSet oder DaemonSet mit `RollingUpdate` seit 10 Minuten ohne Fortschritt auf derselben Revision, ein gewollt gestaffeltes StatefulSet mit `partition` zählt nicht) |
 | **Grün** | sonst |
 
 Alte beendete Pods (Failed/Succeeded) zählen nicht.
+
+**Nodes kommen und gehen.** Ein nicht bereiter Node färbt nicht rot, solange er *tritt bei*
+(`creationTimestamp` jünger als die Anlaufzeit, Standard 10 min) oder *in Wartung* ist (gesperrt
+oder mit Autoscaler-Taint, NotReady seit weniger als der Wartungsfrist, Standard 30 min). In der
+Liste stehen sie grau mit „tritt bei · 3 min“ bzw. „in Wartung · 3 min“, die Kopfzeile zählt
+„4/5 Nodes bereit · 1 tritt bei · 1 in Wartung“. Danach zählt der Node wie bisher: rot. Ein
+Agent ohne diese Angaben (Zustand unbekannt) wird als „nicht bereit“ gelesen. Mehr in
+[architecture.md](architecture.md#nodes-kommen-und-gehen).
 
 Die App ergänzt:
 
@@ -110,10 +164,14 @@ spätestens nach 5 s.
 
 ## Bauen
 
-Voraussetzungen: Mac mit Xcode 27.2 (Simulator iOS 27.2),
+Voraussetzungen: Mac mit Xcode 27.3 (Simulator iOS 27.3),
 [XcodeGen](https://github.com/yonaskolb/XcodeGen) und – nur für `proto` –
-`protoc` in Version 36.2 (`brew install protobuf`). Die App läuft ab iOS 26 und
-nur auf dem iPhone.
+`protoc` in Version 36.2 (`brew install protobuf`). Die App läuft ab iOS 26 auf
+iPhone (auch iPhone Duo) und iPad. Auf dem iPad und auf breiten Bildschirmen steht der Inhalt
+von Übersicht, Detail und Verlauf in einer mittigen Spalte (höchstens 640 pt); bei wenig Höhe
+(iPhone quer) steht die Ampel klein neben der Überschrift (`Support/Layout.swift`). Im
+Debug-Build dreht `-KPDemoOrientation portrait|landscape` die Übersicht hoch oder quer (der
+Simulator läuft ohne Oberfläche).
 
 Alle Ziele aus dem Repo-Wurzelverzeichnis:
 
@@ -121,8 +179,9 @@ Alle Ziele aus dem Repo-Wurzelverzeichnis:
 |---|---|
 | `make -C apps/ios proto` | Swift-Code aus `proto/` erzeugen (Generatoren aus den gepinnten Paketen, nach `apps/ios/.tools/`). Das Ergebnis wird committet; die CI prüft, dass es zu `proto/` passt. |
 | `make -C apps/ios project` | Xcode-Projekt `apps/ios/KubePulse.xcodeproj` aus `project.yml` erzeugen (git-ignoriert). |
-| `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.2; legt ihn bei Bedarf an, ad hoc signiert). |
-| `make -C apps/ios check` | Alles, was die CI prüft: `test` und die Prüfung, dass der Geräte-Build keinen Software-Schlüssel enthält. |
+| `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.3; legt ihn bei Bedarf an, ad hoc signiert). |
+| `make -C apps/ios ui-test` | UI-Rundgang im Simulator (`KubePulseUITests`): startet die App mit Demo-Daten (`-KPDemo mixed -KPDemoPush`, nur in Debug-Builds, ohne Netz und Keychain) und öffnet Übersicht, Detail, Verlauf, App- und Cluster-Einstellungen; benennt einen Cluster über den Stift um und stellt den Originalnamen wieder her. Läuft in der CI als eigener Schritt. |
+| `make -C apps/ios check` | Alles, was die CI prüft: `test`, `ui-test` und die Prüfung, dass der Geräte-Build weder den Software-Schlüssel noch den Demo-Start (`-KPDemo`) enthält. |
 | `make -C apps/ios e2e` | Ende-zu-Ende im Simulator gegen docker-lab (nur mit Umgebungsvariablen, siehe unten). |
 
 Die Logik ohne Oberfläche liegt im Swift-Package `apps/ios/KubePulseKit`
@@ -423,7 +482,7 @@ So entsteht er:
 - Zustellung über APNs (nur Produktion, wie der Relay). Push nur nach Bestätigung: beim
   Hinzufügen mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus der
   Voreinstellung) und „Weiter zur Anmeldung“, oder später in den Einstellungen auf der Seite des
-  Clusters (Rot, Gelb, Wieder grün, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
+  Clusters (Rot, Gelb, Wieder grün, Sicherheitslücken, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
   die App holt das APNs-Token und meldet beim Relay an. Abgelehnt: Schalter bleiben aus, kein
   Relay. Scheitert die Anmeldung, bleibt die Wahl gespeichert und wird beim nächsten Vordergrund
   oder Öffnen der Cluster-Seite nachgeholt (höchstens 3 Versuche, dann mit Hinweis verworfen).
@@ -432,10 +491,30 @@ So entsteht er:
   (`platform: "ios"`, APNs-Token, Schalter), unterschrieben mit `subscribe_key`.
   Push aus → Hinweis „beim Agenten aus“; alter Agent → „Agent zu alt“.
 - Der Relay schickt `aps.alert.loc-key = "push.generic"`, `mutable-content: 1`, `cid`, `st`,
-  optional `d`. Die **Notification Service Extension** (`NotificationService`, gleiche
+  optional `d`. Hinweise (`st = notice_new|notice_resolved`) kommen mit
+  `loc-key = "push.notice"` sowie `k` (Art), `n` (Anzahl, Zahl), `lvl` (höchste Stufe) und `d`
+  nur bei genau einem Fund; Collapse-ID `<cluster_id>-<kind>`, damit sie Statusmitteilungen
+  nicht verdrängen (Android: gleiche Schlüssel als Strings, `n` als Text). Die **Notification Service Extension** (`NotificationService`, gleiche
   Keychain-Gruppe, kein Netz) setzt Namen, Status und, mit „Details mitsenden“, den
-  entschlüsselten Text ein (`PushRewrite` im Kit). Unbekannter Cluster, Schalter aus,
+  entschlüsselten Text ein (`PushRewrite` im Kit). Der Text zählt die Gründe auf, hängende
+  Rollouts zuletzt, dann die Namen (bei Gelb Rollouts vorn, bei Rot
+  Nodes und Pods vorn, Rollouts zuletzt): „1 Pod im Crash-Loop, 1 Rollout hängt:
+  shop/web, shop/web-7d4f9-x2k8p“. Hängende Rollouts lösen keine eigene Mitteilung aus, sie kommen mit der
+  Gelb-Mitteilung. Unbekannter Cluster, Schalter aus,
   ungültige Daten oder Zeitüberschreitung → allgemeiner Text. Gruppiert je Cluster.
+- **Sicherheitslücken:** Auswahl „Aus“, „ab mittel“, „ab hoch“ (ab Werk, für neue Cluster und
+  einmal still für bestehende mit einem Schalter an), „ab kritisch“; die App
+  meldet sie dem Relay als `notice_min` (`{"cve":"high"}`). Mitteilung bei einer neuen CVE ab der
+  Stufe und wenn sie behoben ist; mit „Details mitsenden“ nennt sie CVE-Nummer, Komponente und
+  Fix-Version, sonst steht ein allgemeiner Text da. Mehr als 3 neue auf einmal kommen als eine
+  Sammelmitteilung mit Anzahl. Kennt der Relay keine Hinweise (älter), ist die Auswahl gesperrt
+  mit „Dein Relay kennt Sicherheitslücken noch nicht“; die App fragt täglich neu.
+- **Zertifikate:** Auswahl je Cluster „Aus“, „Alle Stufen (ab 30 Tagen)“ (ab Werk) und „Nur
+  7 Tage und kürzer“; die App meldet sie dem Relay als `notice_min` (`{"cert":"d30"}` bzw.
+  `{"cert":"d7"}`). Mitteilung bei jeder Stufe, die ein Zertifikat erreicht (30 Tage, 7 Tage,
+  1 Tag, abgelaufen; jede Stufe einmal) und wenn es erneuert ist; mit „Details mitsenden“ mit
+  Art, Name und Ablaufdatum. Kennt der Relay keine Zertifikats-Hinweise (älter), ist die
+  Auswahl gesperrt mit „Dein Relay kennt Zertifikats-Hinweise noch nicht“.
 - Im Vordergrund erscheint die Mitteilung trotzdem als Banner. Antippen öffnet die
   Cluster-Seite (eine laufende Demo endet).
 - Voreinstellung für neue Cluster: Rot an, Rest aus. Alle Schalter aus oder Cluster entfernen
@@ -507,11 +586,18 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
 
 ## Bekannte Grenzen
 
+- **Nodes kommen und gehen:** Ein Agent-Neustart vergisst, was währenddessen verschwand; mit
+  nur einer Replika geht ein Verlust verloren, wenn der Agent auf dem verlorenen Host lief. Ein
+  Node, der zwischen zwei Beobachtungen angelegt und gelöscht wird, bleibt unsichtbar. Holen
+  beide Replikas die Einstellungen in derselben Sekunde ab, holt die zweite sie beim nächsten
+  Bericht nach (Relay nimmt jede Unterschrift nur einmal). Der Verlauf zeigt Node-Einträge
+  höchstens zur Hälfte (100 von 200).
+
 - Kein Widget, keine Aktualisierung im Hintergrund (eigene Schritte danach).
 - Keine Eingabe von Hand, nur Einrichtungs-Link.
 - Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
   und neu hinzufügen.
-- Nur iPhone (kein iPad-/Mac-Layout), keine Android-App (später nativ, ADR-004).
+- Kein eigenes iPad-Layout (mittige Spalte statt zwei Spalten), keine Mac-App.
 
 ## English
 
@@ -535,6 +621,38 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   Tapping a row shows what else the agent sends: container, "since …" and
   image (the operator can hide images). Agents without these fields: restarts
   and time only, no stuck pods, no notices.
+- **Rollouts** (in the detail, only when one is stuck): Deployments, StatefulSets and DaemonSets
+  whose rollout does not finish, longest stuck first (at most 20, the rest as "+N more"). Per
+  entry name, kind and reason, below it namespace and since when: "Rollout of web is stuck: new
+  pods do not become ready (0 of 3)", "… new pods crash (4 restarts)" or "… progress deadline
+  exceeded"; unknown reasons of future agents as "Rollout of web is stuck". A crashing pod of a
+  stuck rollout carries "part of rollout web" in the pod list. In the detail header and in the
+  overview, yellow names the rollouts too ("Yellow · 1 rollout stuck", "2 pods crashing, 1
+  rollout stuck"); they do not count in the pods tile. Agents without these fields or without
+  the read permission on `apps` (older chart): no section.
+- **Vulnerabilities** (in the detail, below the problem lists): the CVEs in the Kubernetes
+  core the agent found for the cluster's versions (API server, kubelets), with CVE number,
+  level (low to critical), component, affected versions ("1.36.2 · 3 nodes"), fix ("fixed in
+  1.36.3" or "no fix yet") and a "Details" link (`https` only, opens the browser); at most 50,
+  the rest as "+N more". Above it "As of …" (age of the relay's list, older than 24 h in
+  yellow). Instead of the list it may say "No known vulnerabilities", "The CVE list is still
+  loading", "The CVE check needs notifications to be set up" (push off at the agent) or "The
+  agent does not know the CVE check yet". For managed clusters (vendor tag in the version,
+  e.g. gke, eks, k3s) a hint to check the provider's bulletin. In the overview a shield with the count
+  shows open findings. Vulnerabilities never change the light.
+- **Certificates** (in the detail): the expiry dates of the cluster's core certificates,
+  shortest remaining time first, even when everything is fine: cluster CA, API server (per
+  address), client and front-proxy CA, CA bundles of webhooks and APIServices, kubelet serving
+  certificates. Per entry kind, name, subject and "expires in 5 days"; yellow from 30 days, red
+  from 7 days and when expired. Above it "checked 2 h ago"; if a location could not be read
+  last time it says "last read …" (the agent keeps the last state for up to 24 hours). A
+  certificate found in several places shows once ("+N more locations"). Hints below the list:
+  "Kubelet: only the serving certificate is visible" (the kubelet's client certificate cannot
+  be read from outside), "Kubelet certificates not reachable – set networkPolicy.nodeCIDRs",
+  "N kubelets not reachable" and "Kubelet check switched off in the chart" (see
+  [deploy.md](deploy.md#ablaufende-kern-zertifikate)). The overview tile shows an icon with a
+  count as soon as at least one certificate expires within 30 days. An older agent without the
+  certificate field: no section. Certificates never change the light.
 - **The agent is not trusted blindly.** Everything it sends is cleaned before
   it is shown (`EventLog.clean`): control characters (line breaks and tabs
   included), format characters (bidi overrides, zero-width characters, soft
@@ -566,6 +684,18 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   without these fields: both sections are missing. Numbers and validation:
   `KubePulseKit/Load.swift`, text: `Support/ResourceText.swift`, view:
   `Views/ResourceViews.swift`.
+- **Vanished nodes** (per cluster, notifications): switch on/off, default on. A notification
+  "Node node-3 has vanished (not removed by the autoscaler)", more than three at once as one
+  summary; never a "resolved" notification. If the relay lacks the kind, the app falls back
+  step by step (node, certificate, CVE). The **history** shows "node vanished", "node removed
+  (autoscaler/maintenance)" and "node joined".
+- **Join grace and maintenance grace** (cluster settings, "Nodes" section): join grace 2 to
+  60 min (step 1), maintenance grace 5 to 240 min (step 5), per cluster, not per device. Only a
+  device that set the cluster up by login (OIDC) may change them; an invitation device sees the
+  values locked with "only the setup can change this". The agent stores them encrypted at the
+  relay; without push they hold only until the agent restarts (the app says so). If the value
+  was changed elsewhere meanwhile, the app reloads and says so. At most 10 changes per minute
+  and replica.
 - **Settings** (gear): security (app lock); clusters with a page each (name,
   sign-in service, agent version, remove); about (read-only, privacy, legal
   notice, source code on GitHub – links in German or English by device
@@ -579,11 +709,19 @@ The **agent** computes the colour (one rule for app and CLI):
 
 | Colour | Condition |
 |---|---|
-| **Red** | at least one node not ready (`nodes_ready < nodes_total`), or the cluster has no nodes |
-| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff` or currently terminated with a non-zero exit code after at least one restart; only pods in Running/Pending whose `restartPolicy` is not `Never`) – or if a pod has not been able to start for five minutes (it fits on no node, or a container waits with `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` or – only while the pod has never run – `ContainerCreating`; pods being deleted, finished pods and pods with scheduling gates do not count) |
+| **Red** | the cluster has no nodes, or at least one node is not ready and neither "joining" nor "in maintenance" (see below) |
+| **Yellow** | otherwise, if at least one pod is crashing (a container, init containers included, waiting in `CrashLoopBackOff` or currently terminated with a non-zero exit code after at least one restart; only pods in Running/Pending whose `restartPolicy` is not `Never`) – or if a pod has not been able to start for five minutes (it fits on no node, or a container waits with `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`, `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` or – only while the pod has never run – `ContainerCreating`; pods being deleted, finished pods and pods with scheduling gates do not count) – or if a rollout is stuck (a Deployment past its progress deadline `progressDeadlineSeconds`, not paused; a StatefulSet or DaemonSet with `RollingUpdate` without progress on the same revision for 10 minutes, a deliberately staged StatefulSet with `partition` does not count) |
 | **Green** | otherwise |
 
 Old terminated pods (Failed/Succeeded) do not count.
+
+**Nodes come and go.** A node that is not ready does not turn red while it is *joining*
+(`creationTimestamp` younger than the join grace, default 10 min) or *in maintenance* (cordoned
+or autoscaler-tainted, not ready for less than the maintenance grace, default 30 min). The list
+shows them grey as "joining · 3 min" or "in maintenance · 3 min"; the header counts "4/5 nodes
+ready · 1 joining · 1 in maintenance". After that the node counts as before: red. An agent
+without these fields (state unknown) is read as "not ready". More in
+[architecture.md](architecture.md#nodes-come-and-go).
 
 The app adds:
 
@@ -616,9 +754,13 @@ clusters have a pulse again, after 5 s at the latest.
 
 ### Build
 
-Requirements: a Mac with Xcode 27.2 (iOS 27.2 simulator),
+Requirements: a Mac with Xcode 27.3 (iOS 27.3 simulator),
 [XcodeGen](https://github.com/yonaskolb/XcodeGen) and – for `proto` only –
-`protoc` 36.2 (`brew install protobuf`). The app runs on iOS 26 and later, iPhone only.
+`protoc` 36.2 (`brew install protobuf`). The app runs on iOS 26 and later on
+iPhone (including iPhone Duo) and iPad. On iPad and wide screens the overview, detail and history
+sit in a centred column (at most 640 pt); with little height (iPhone in landscape) the light is
+small next to the headline (`Support/Layout.swift`). In debug builds
+`-KPDemoOrientation portrait|landscape` turns the overview (the simulator runs headless).
 
 All targets from the repository root:
 
@@ -626,8 +768,9 @@ All targets from the repository root:
 |---|---|
 | `make -C apps/ios proto` | Generate Swift code from `proto/` (generators built from the pinned packages into `apps/ios/.tools/`). The result is committed; CI checks that it matches `proto/`. |
 | `make -C apps/ios project` | Generate the Xcode project `apps/ios/KubePulse.xcodeproj` from `project.yml` (git-ignored). |
-| `make -C apps/ios test` | `KubePulseKit` via `swift test` (without the end-to-end test) and the app tests on the "iPhone 17 Pro" simulator (iOS 27.2; created if missing, ad-hoc signed). |
-| `make -C apps/ios check` | Everything CI checks: `test` plus the check that the device build contains no software key. |
+| `make -C apps/ios test` | `KubePulseKit` via `swift test` (without the end-to-end test) and the app tests on the "iPhone 17 Pro" simulator (iOS 27.3; created if missing, ad-hoc signed). |
+| `make -C apps/ios ui-test` | UI tour on the simulator (`KubePulseUITests`): starts the app with demo data (`-KPDemo mixed -KPDemoPush`, debug builds only, no network, no keychain) and opens overview, detail, history, app and cluster settings; renames a cluster via the pencil and restores the original name. Runs as its own CI step. |
+| `make -C apps/ios check` | Everything CI checks: `test`, `ui-test` and the check that the device build contains neither the software key nor the demo start (`-KPDemo`). |
 | `make -C apps/ios e2e` | End-to-end test on the simulator against docker-lab (only with environment variables, see below). |
 
 The logic without UI lives in the Swift package `apps/ios/KubePulseKit`
@@ -910,13 +1053,30 @@ How it is built:
   update every cluster with a switch on subscribes once more, now with "Unreachable".
 Delivery via APNs (production only, like the relay). Push only after the user confirms it: on
 the add screen with "Notify me when the cluster turns red" plus "Continue to sign-in", or later
-in Settings on the cluster's page (red, yellow, green again, include details). Only then does iOS
+in Settings on the cluster's page (red, yellow, green again, vulnerabilities, include details). Only then does iOS
 ask for the permission and the app register with the relay; if declined, switches stay off. A
 failed registration is retried on the next foreground or cluster-page open (at most 3 attempts).
 The agent must have push enabled; the app fetches relay address, cluster ID and keys with
 `GetPushConfig` and registers (`platform: "ios"`). The relay sends `loc-key = "push.generic"`
-with `mutable-content`, `cid`, `st` and optional `d`; the **Notification Service Extension**
+with `mutable-content`, `cid`, `st` and optional `d`. Notices (`st = notice_new|notice_resolved`)
+come with `loc-key = "push.notice"` plus `k` (kind), `n` (count, a number), `lvl` (highest
+level) and `d` only for a single finding, collapse ID `<cluster_id>-<kind>` so they never
+replace status messages. **Vulnerabilities:** "Off", "Medium and up", "High and up" (default, for
+new clusters and, once and quietly, for existing ones with a switch on), "Critical only", sent to the relay as `notice_min` (`{"cve":"high"}`); one notification for a
+new CVE at or above the level and one when it is fixed, naming CVE, component and fix version
+with "Include details", more than 3 new ones at once as one summary with the count. An older
+relay without notices locks the picker ("Your relay does not support security notices yet");
+the app asks again daily. **Certificates:** per cluster "Off", "All levels (from 30 days)"
+(default) and "7 days and shorter only", sent to the relay as `notice_min` (`{"cert":"d30"}` or
+`{"cert":"d7"}`): one notification for every level a certificate reaches (30 days, 7 days, 1 day,
+expired; each level once) and one when it is renewed, with kind, name and expiry date if
+"Include details" is on. A relay without certificate notices locks the picker ("Your relay does
+not support certificate notices yet"). The **Notification Service Extension**
 (same keychain group, no network) fills in name, status and decrypted details (`PushRewrite`).
+The details list the reasons, stuck rollouts last, then the names (on yellow rollouts first, on red nodes
+and pods first, rollouts last): "1 pod
+crash-looping, 1 rollout stuck: shop/web, shop/web-7d4f9-x2k8p". Stuck rollouts trigger no
+notification of their own; they come with the yellow one.
 Unknown cluster, switch off, invalid data or timeout → generic text. Foreground notifications
 still show as a banner; tapping opens the cluster. Removing a cluster or turning all switches off
 unregisters it. Keys, device ID and token live only in the keychain and are wiped on reinstall.
@@ -943,7 +1103,12 @@ identity, no tracking.
 
 ### Known limits
 
+- **Nodes come and go:** an agent restart forgets what vanished meanwhile; with a single
+  replica a loss is missed if the agent ran on the lost host. A node created and deleted between
+  two observations stays invisible. If both replicas fetch the settings in the same second, the
+  second catches up at its next report (the relay accepts each signature once). The history
+  shows node entries for at most half (100 of 200).
 - No widget, no background refresh (separate steps later).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.
-- iPhone only (no iPad/Mac layout), no Android app yet (native later, ADR-004).
+- No dedicated iPad layout (a centred column instead of two columns), no Mac app.

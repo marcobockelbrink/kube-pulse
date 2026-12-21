@@ -6,6 +6,8 @@
 //	PUT    /v1/clusters/{cluster}/sleep/{device}  (Schlüssel subscribe_key)
 //	DELETE /v1/clusters/{cluster}/sleep/{device}  (Schlüssel subscribe_key)
 //	GET    /v1/clusters/{cluster}/state/{device}  (Schlüssel subscribe_key)
+//	PUT    /v1/clusters/{cluster}/settings        (Schlüssel report_key)
+//	GET    /v1/clusters/{cluster}/settings        (Schlüssel report_key)
 //
 // Jede Anfrage ist mit pushproto unterschrieben (Methode, Pfad, Zeitstempel,
 // Body). Grenzen werden erst nach gültiger Unterschrift gezählt, damit Fremde
@@ -27,6 +29,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,12 +44,23 @@ import (
 
 const (
 	maxBody = 4 << 10
+	// statusBaseBody ist das Budget eines Berichts ohne Hinweise (Details, Schlüssel).
+	statusBaseBody = 4 << 10
+	// noticeJSONOverhead deckt Tag, Stufe und Feldnamen eines Hinweises neben dem Kurztext.
+	noticeJSONOverhead = 128
 	// Statusmeldungen je Cluster in einer rollierenden Stunde.
 	reportsPerHour       = 60
 	subscriptionsPerHour = 120 // An- und Abmeldungen und Änderungen der Schlafzeit je Cluster
 	// Abfragen des Stands je Cluster; eigenes Kontingent, damit Lesen das
 	// Anmelden nicht aussperrt (50 Geräte, je alle paar Minuten).
 	stateReadsPerHour = 1200
+	// Einstellungen ablegen je Cluster und Stunde (eigenes Kontingent, damit
+	// sie die Statusberichte nicht verdrängen); Lesen zählt bei den Abfragen.
+	settingsPutsPerHour = 60
+	// Der Einstellungs-Blob (Base64) ist höchstens so lang; der Body hat Luft
+	// für Version und Feldnamen.
+	maxSettingsBlob = 512
+	maxSettingsBody = 1 << 10
 	// Größe der Tabelle gesehener Lese-Unterschriften. Ist sie voll, fällt
 	// der älteste Eintrag heraus (dessen Anfrage ließe sich dann wiederholen).
 	readReplayEntries = 50000
@@ -69,6 +83,9 @@ const (
 	routeSleep  = "PUT /v1/clusters/{cluster}/sleep/{device}"
 	routeWake   = "DELETE /v1/clusters/{cluster}/sleep/{device}"
 	routeState  = "GET /v1/clusters/{cluster}/state/{device}"
+
+	routeSettingsPut = "PUT /v1/clusters/{cluster}/settings"
+	routeSettingsGet = "GET /v1/clusters/{cluster}/settings"
 )
 
 // Notifier ist der Teil von notify.Notifier, den die Endpunkte brauchen.
@@ -77,6 +94,8 @@ type Notifier interface {
 	// SignOff meldet eine Replika ab; true, wenn keine lebende mehr bekannt ist.
 	SignOff(clusterID, replica string) bool
 	Wake(clusterID string)
+	// ReportNotices meldet die Hinweise einer Replika je Art.
+	ReportNotices(clusterID, replica string, rep map[string][]pushproto.Notice)
 }
 
 // Handler bedient die Push-Endpunkte. MaxClusters und MaxDevices müssen
@@ -108,6 +127,7 @@ type Handler struct {
 	subsRate   *hourly // An- und Abmeldungen, Schlafzeit je Cluster
 	reads      *hourly // Abfragen des Stands je Cluster
 	reports    *hourly
+	settings   *hourly // Ablage der Einstellungen je Cluster
 	drops      dropCounter
 	rejects    rejectLog
 
@@ -126,6 +146,8 @@ var (
 	errEnvironment = apiError{status: http.StatusBadRequest, code: "unsupported_environment"}
 	errSignature   = apiError{status: http.StatusUnauthorized, code: "bad_signature"}
 	errUnknown     = apiError{status: http.StatusNotFound, code: "unknown_cluster"}
+	errNotFound    = apiError{status: http.StatusNotFound, code: "not_found"}
+	errConflict    = apiError{status: http.StatusConflict, code: "conflict"}
 	errDevices     = apiError{status: http.StatusConflict, code: "too_many_devices"}
 	errTooLarge    = apiError{status: http.StatusRequestEntityTooLarge, code: "too_large"}
 	errRate        = apiError{status: http.StatusTooManyRequests, code: "rate_limited"}
@@ -140,6 +162,7 @@ func (h *Handler) init() {
 		h.reports = newHourly(reportsPerHour, reportWindow, h.MaxClusters)
 		h.subsRate = newHourly(subscriptionsPerHour, reportWindow, h.MaxClusters)
 		h.reads = newHourly(stateReadsPerHour, reportWindow, h.MaxClusters)
+		h.settings = newHourly(settingsPutsPerHour, reportWindow, h.MaxClusters)
 		h.replay = newReplayGuard(h.MaxReplayEntries, h.MaxReplayPerCluster)
 		// Quote je Cluster = Lese-Kontingent: Die Stundengrenze greift zuerst.
 		h.readReplay = newReplayGuard(readReplayEntries, stateReadsPerHour)
@@ -148,7 +171,7 @@ func (h *Handler) init() {
 
 // Routes sind die Muster, die Register einhängt (für den Abgleich mit der
 // OpenAPI-Beschreibung).
-var Routes = []string{routePut, routeDelete, routeStatus, routeSleep, routeWake, routeState}
+var Routes = []string{routePut, routeDelete, routeStatus, routeSleep, routeWake, routeState, routeSettingsPut, routeSettingsGet}
 
 // Register hängt die Routen in mux ein.
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -159,6 +182,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(routeSleep, h.putSleep)
 	mux.HandleFunc(routeWake, h.deleteSleep)
 	mux.HandleFunc(routeState, h.state)
+	mux.HandleFunc(routeSettingsPut, h.putSettings)
+	mux.HandleFunc(routeSettingsGet, h.getSettings)
 }
 
 // ServeHTTP bedient die Routen über einen eigenen Mux (Tests, Einbettung
@@ -205,9 +230,9 @@ func short(id string) string {
 	return id
 }
 
-// readBody liest höchstens maxBody Bytes.
-func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *apiError) {
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+// readBody liest höchstens limit Bytes.
+func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, *apiError) {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -259,7 +284,7 @@ func (h *Handler) deviceRequest(w http.ResponseWriter, r *http.Request) (c store
 	if !isHex(cluster, 32) || !isHex(device, 32) {
 		return store.Cluster{}, "", nil, &errField
 	}
-	body, aerr = readBody(w, r)
+	body, aerr = readBody(w, r, maxBody)
 	if aerr != nil {
 		return store.Cluster{}, "", nil, aerr
 	}
@@ -300,6 +325,8 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 		aerr = &errField
 	case !validToken(s.Platform, s.Token):
 		aerr = &errField
+	case !pushproto.ValidNoticeMin(s.NoticeMin):
+		aerr = &errField
 	case !h.platformReady(s.Platform):
 		aerr = &errUnavailable
 	case s.Environment != "production":
@@ -311,7 +338,7 @@ func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	err := h.Store.PutSubscription(r.Context(), store.Subscription{
 		ClusterID: cluster, DeviceID: device, Platform: s.Platform, Token: s.Token,
-		Red: s.Red, Yellow: s.Yellow, Green: s.Green, Details: s.Details, Unreachable: s.Unreachable,
+		Red: s.Red, Yellow: s.Yellow, Green: s.Green, Details: s.Details, Unreachable: s.Unreachable, NoticeMin: s.NoticeMin,
 	}, h.MaxDevices)
 	switch {
 	case errors.Is(err, store.ErrFull):
@@ -383,12 +410,48 @@ func (h *Handler) unsubscribe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// statusWire liest den Bericht mit den Hinweisen zunächst roh je Art: Eine
+// unbekannte Art (neuerer Agent) wird verworfen, ohne den Bericht zu kippen.
+type statusWire struct {
+	pushproto.StatusReport
+	Notices map[string]json.RawMessage `json:"notices,omitempty"`
+}
+
+// decodeStatus dekodiert den Bericht streng. Hinweise unbekannter Arten
+// fallen weg (ungeprüft); bekannte Arten werden streng dekodiert und danach
+// von validNotices geprüft. Bleibt keine bekannte Art übrig, ist Notices nil,
+// außer bei bye: Dort bleibt jede Hinweisangabe ein Fehler.
+func decodeStatus(body []byte) (pushproto.StatusReport, bool) {
+	var w statusWire
+	if !decodeStrict(body, &w) {
+		return pushproto.StatusReport{}, false
+	}
+	rep := w.StatusReport
+	if w.Notices != nil && rep.Status == pushproto.StatusBye {
+		return rep, false
+	}
+	for kind, raw := range w.Notices {
+		if _, known := pushproto.NoticeKinds[kind]; !known {
+			continue
+		}
+		var list []pushproto.Notice
+		if !decodeStrict(raw, &list) {
+			return rep, false
+		}
+		if rep.Notices == nil {
+			rep.Notices = map[string][]pushproto.Notice{}
+		}
+		rep.Notices[kind] = list
+	}
+	return rep, true
+}
+
 func validReport(rep *pushproto.StatusReport) bool {
 	switch rep.Status {
 	case "green", "yellow", "red":
 	case pushproto.StatusBye:
 		// Die Abmeldung trägt weder Details noch Schlüssel.
-		if rep.Details != "" || rep.Keys != nil {
+		if rep.Details != "" || rep.Keys != nil || rep.Notices != nil {
 			return false
 		}
 	default:
@@ -406,6 +469,49 @@ func validReport(rep *pushproto.StatusReport) bool {
 		}
 		if _, err := base64.StdEncoding.DecodeString(rep.Details); err != nil {
 			return false
+		}
+	}
+	return validNotices(rep.Notices)
+}
+
+// validNotices prüft die Hinweise je Art (unbekannte Arten hat decodeStatus
+// schon verworfen): Art bekannt, Tag 32 Hex (klein),
+// Stufe bekannt, Kurztext gültiges Base64 ≤ MaxNoticeBlob, höchstens
+// MaxNoticesPerKind je Art, kein Tag doppelt. Zurückgezogene Einträge dürfen
+// Stufe und Kurztext weglassen; erneuerte tragen nur den Tag (Stufe und
+// Kurztext leer) und dürfen nicht zugleich zurückgezogen sein.
+func validNotices(m map[string][]pushproto.Notice) bool {
+	for kind, list := range m {
+		if _, ok := pushproto.NoticeKinds[kind]; !ok || len(list) > pushproto.MaxNoticesPerKind {
+			return false
+		}
+		seen := make(map[string]bool, len(list))
+		for _, n := range list {
+			if !isHex(n.Tag, 32) || seen[n.Tag] {
+				return false
+			}
+			seen[n.Tag] = true
+			if n.Renewed && (n.Withdrawn || n.Level != "" || n.D != "" || !pushproto.ExplicitResolveKinds[kind]) {
+				return false // erneuert: nur der Tag, nie zugleich zurückgezogen
+			}
+			tagOnly := n.Withdrawn || n.Renewed
+			if n.Level != "" || !tagOnly {
+				if pushproto.LevelRank(kind, n.Level) == 0 {
+					return false
+				}
+			}
+			if n.D == "" {
+				if !tagOnly {
+					return false
+				}
+				continue
+			}
+			if len(n.D) > pushproto.MaxNoticeBlob {
+				return false
+			}
+			if _, err := base64.StdEncoding.DecodeString(n.D); err != nil {
+				return false
+			}
 		}
 	}
 	return true
@@ -431,13 +537,13 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, errField, "status", "")
 		return
 	}
-	body, aerr := readBody(w, r)
+	body, aerr := readBody(w, r, int64(statusBodyLimit()))
 	if aerr != nil {
 		h.fail(w, *aerr, "status", cluster)
 		return
 	}
-	var rep pushproto.StatusReport
-	if !jsonContent(r) || !decodeStrict(body, &rep) || !validReport(&rep) {
+	rep, ok := decodeStatus(body)
+	if !jsonContent(r) || !ok || !validReport(&rep) {
 		h.fail(w, errField, "status", cluster)
 		return
 	}
@@ -496,6 +602,9 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	}
 	done = true
 	h.Notifier.Report(cluster, rep.Replica, rep.Status, rep.Details)
+	if rep.Notices != nil {
+		h.Notifier.ReportNotices(cluster, rep.Replica, rep.Notices)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -586,6 +695,155 @@ func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 	}
 	done = true
 	writeJSON(w, http.StatusOK, out)
+}
+
+// settingsRequest prüft Pfad, liest den Body (höchstens limit Bytes), findet
+// den Cluster (unbekannt: 404 not_found) und prüft die Unterschrift mit dem
+// report_key. Beim GET ist der Body leer und geht so leer in die Unterschrift
+// ein, wie bei status Methode, Pfad, Zeit und Body.
+func (h *Handler) settingsRequest(w http.ResponseWriter, r *http.Request, limit int64) (c store.Cluster, body []byte, aerr *apiError) {
+	cluster := r.PathValue("cluster")
+	if !isHex(cluster, 32) {
+		return store.Cluster{}, nil, &errField
+	}
+	body, aerr = readBody(w, r, limit)
+	if aerr != nil {
+		return store.Cluster{}, nil, aerr
+	}
+	c, err := h.Store.GetCluster(r.Context(), cluster)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Cluster{}, nil, &errNotFound
+	}
+	if err != nil {
+		h.Log.Error("push: get cluster failed", "err", err)
+		return store.Cluster{}, nil, &errInternal
+	}
+	if !h.verify(c.ReportKey, r, body) {
+		return store.Cluster{}, nil, &errSignature
+	}
+	return c, body, nil
+}
+
+// settingsPut ist der Body von PUT .../settings.
+type settingsPut struct {
+	Version int64  `json:"version"`
+	Blob    string `json:"blob"`
+}
+
+// validSettingsBlob: Base64 (mit Auffüllung), nicht leer, höchstens 512 Zeichen.
+// Den Inhalt (AES-GCM des Agents) sieht der Relay nie.
+func validSettingsBlob(b string) bool {
+	if b == "" || len(b) > maxSettingsBlob {
+		return false
+	}
+	dec, err := base64.StdEncoding.DecodeString(b)
+	// Nur kanonisches Base64: DecodeString überspringt Zeilenumbrüche.
+	return err == nil && base64.StdEncoding.EncodeToString(dec) == b
+}
+
+// maxSettingsVersion begrenzt die Version auf 2^53, damit ein einzelner PUT
+// mit MaxInt64 spätere Änderungen nicht für immer sperrt und JSON-Leser
+// (JavaScript, Swift Double) die Zahl exakt sehen.
+const maxSettingsVersion = 1 << 53
+
+// putSettings legt die Einstellungen eines Clusters ab (nur mit höherer
+// Version als gespeichert). Nur der Agent (report_key) darf schreiben.
+func (h *Handler) putSettings(w http.ResponseWriter, r *http.Request) {
+	c, body, aerr := h.settingsRequest(w, r, maxSettingsBody)
+	if aerr != nil {
+		h.fail(w, *aerr, "settings-put", r.PathValue("cluster"))
+		return
+	}
+	key, aerr := h.claim(r, c.ID)
+	if aerr != nil {
+		h.fail(w, *aerr, "settings-put", c.ID)
+		return
+	}
+	done := false
+	defer func() { h.replay.finish(c.ID, key, done) }()
+	if ok, wait := h.settings.allow(c.ID, h.Now()); !ok {
+		e := errRate
+		e.retry = wait
+		h.fail(w, e, "settings-put", c.ID)
+		return
+	}
+	var in settingsPut
+	if !jsonContent(r) || !decodeStrict(body, &in) || in.Version < 1 || in.Version > maxSettingsVersion || !validSettingsBlob(in.Blob) {
+		h.fail(w, errField, "settings-put", c.ID)
+		return
+	}
+	stored, err := h.Store.SaveSettings(r.Context(), c.ID, in.Version, in.Blob)
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrStale):
+		h.rejects.add(h.Log, errConflict.code)
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(errConflict.status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type": "about:blank", "title": http.StatusText(errConflict.status),
+			"status": errConflict.status, "error": errConflict.code, "version": stored,
+		})
+		return
+	default:
+		h.Log.Error("push: save settings failed", "cluster", short(c.ID), "err", err)
+		h.fail(w, errInternal, "settings-put", c.ID)
+		return
+	}
+	done = true
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// getSettings liefert Version und Blob der Einstellungen (ETag = Version).
+func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
+	c, _, aerr := h.settingsRequest(w, r, maxBody)
+	if aerr != nil {
+		h.fail(w, *aerr, "settings-get", r.PathValue("cluster"))
+		return
+	}
+	key, aerr := h.claimIn(h.readReplay, r, c.ID)
+	if aerr != nil {
+		h.fail(w, *aerr, "settings-get", c.ID)
+		return
+	}
+	done := false
+	defer func() { h.readReplay.finish(c.ID, key, done) }()
+	if ok, wait := h.reads.allow(c.ID, h.Now()); !ok {
+		e := errRate
+		e.retry = wait
+		h.fail(w, e, "settings-get", c.ID)
+		return
+	}
+	version, blob, err := h.Store.LoadSettings(r.Context(), c.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		done = true
+		h.fail(w, errNotFound, "settings-get", c.ID)
+		return
+	case err != nil:
+		h.Log.Error("push: load settings failed", "cluster", short(c.ID), "err", err)
+		h.fail(w, errInternal, "settings-get", c.ID)
+		return
+	}
+	done = true
+	etag := `"` + strconv.FormatInt(version, 10) + `"`
+	w.Header().Set("ETag", etag)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeJSON(w, http.StatusOK, settingsPut{Version: version, Blob: blob})
+}
+
+// etagMatches: steht etag (auch als schwaches W/"…") in der If-None-Match-Liste?
+func etagMatches(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		if strings.TrimPrefix(strings.TrimSpace(t), "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 // firstContact legt einen unbekannten Cluster an, wenn die mitgeschickten
@@ -817,4 +1075,14 @@ func (l *rejectLog) flush(log *slog.Logger) {
 	for _, c := range codes {
 		log.Info("push rejected", "code", c, "count", counts[c], "period", rejectLogEvery.String())
 	}
+}
+
+// statusBodyLimit bemisst den Statusbericht nach den Hinweis-Arten: Grundbudget
+// plus je bekannter Art MaxNoticesPerKind Hinweise mit höchstens MaxNoticeBlob
+// Kurztext, plus ein allgemeiner Zuschlag in Größe einer Art für Arten, die
+// dieses Relay noch nicht kennt (sie werden verworfen). Was darüber liegt,
+// gibt 413; der Agent schickt den Bericht dann ohne Hinweise erneut.
+func statusBodyLimit() int {
+	perKind := pushproto.MaxNoticesPerKind * (pushproto.MaxNoticeBlob + noticeJSONOverhead)
+	return statusBaseBody + (len(pushproto.NoticeKinds)+1)*perKind
 }

@@ -6,11 +6,25 @@ import android.content.res.Resources
 import android.icu.text.DateFormat
 import android.icu.util.TimeZone
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.CveCheck
+import io.github.marcobockelbrink.kubepulse.core.CveLevel
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
+import io.github.marcobockelbrink.kubepulse.core.Vulnerability
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
+import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeState
+import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.Share
 import io.github.marcobockelbrink.kubepulse.core.ShownTime
@@ -49,6 +63,15 @@ class ClusterSummary(
     /** Der Cluster schläft laut Schlafzeit: ruhige Farbe statt Grau. */
     val isSleeping: Boolean get() = silence is SilenceInfo.Sleeping
     val pulse: PulseSnapshot? = (state as? ClusterState.Live)?.pulse
+
+    /** Sicherheitslücken laut Puls; `null` ohne Puls. Ändern die Farbe nie. */
+    val cve: CveCheck? get() = pulse?.cve
+
+    /** Kern-Zertifikate laut Puls; `null` ohne Puls oder bei einem Agenten ohne die Prüfung. Ändern die Farbe nie. */
+    val certs: CertCheck? get() = pulse?.certs
+
+    /** Ob es den Abschnitt „Zertifikate“ gibt: Der Agent liefert die Prüfung, und die erste ist durch. */
+    val showsCerts: Boolean get() = certs?.checkedTime != null
     val receivedAt: Instant? = (state as? ClusterState.Live)?.receivedAt
     val isStale: Boolean = (state as? ClusterState.Live)?.let { isStale(it.receivedAt, it.pulse.intervalSeconds, now) } ?: false
 
@@ -59,6 +82,11 @@ class ClusterSummary(
     val hiddenCrashingPods: Int get() = pulse?.let { it.crashingCount - it.crashingPods.size } ?: 0
     val hiddenStuckPods: Int get() = pulse?.let { it.stuckCount - it.stuckPods.size } ?: 0
     val hiddenProblemPods: Int get() = saturatedSum(hiddenCrashingPods, hiddenStuckPods)
+    /** Hängende Rollouts, die der Agent nur gezählt hat („+N weitere“); nie negativ. */
+    val hiddenRollouts: Int get() = pulse?.let { it.rolloutCount - it.stuckRollouts.size } ?: 0
+
+    /** Den Abschnitt „Rollouts“ gibt es nur, wenn einer hängt (ältere Agenten senden keine). */
+    val showsRollouts: Boolean get() = (pulse?.rolloutCount ?: 0) > 0
     val hiddenNodeNotices: Int get() = maxOf(0, (pulse?.nodesNoticed ?: 0) - (pulse?.nodeNotices?.size ?: 0))
 
     /** Hängende Pods gemeldet (nur neuere Agenten): das Detail spricht dann von „Pods mit Problemen“. */
@@ -84,13 +112,15 @@ class ClusterSummary(
                     Light.RED -> if (p.nodesTotal <= 0) {
                         res.getString(R.string.reason_no_nodes)
                     } else {
-                        val n = maxOf(1, p.nodesTotal - p.nodesReady)
+                        // Nur die wirklich nicht bereiten; beitretende und gesperrte Nodes färben nicht rot.
+                        val n = maxOf(1, p.nodesNotReady)
                         res.getQuantityString(R.plurals.reason_nodes_not_ready, n, n)
                     }
-                    // Gelb ohne Zahlen (unbekannter Grund eines neueren Agenten) bleibt bei „0 Pods crashen“ wie bisher.
-                    Light.YELLOW -> podProblems(res, p.crashingCount, p.stuckCount)
-                        ?: res.getQuantityString(R.plurals.reason_pods_crashing, 0, 0)
-                    Light.GREEN -> res.getString(R.string.reason_nodes_ready, p.nodesReady, p.nodesTotal)
+                    // Auch gelb nur wegen hängender Pods oder Rollouts hat einen Grund. Ohne jeden bekannten
+                    // Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“ (wie iOS).
+                    Light.YELLOW -> podProblems(res, p.crashingCount, p.stuckCount, p.rolloutCount)
+                        ?: lightName(res, light)
+                    Light.GREEN -> nodesLine(res, p)
                     Light.GREY -> res.getString(R.string.state_unknown)
                 }
             }
@@ -110,13 +140,33 @@ class ClusterSummary(
     }
 }
 
+/** „4/5 Nodes · 1 tritt bei · 1 in Wartung“: die Nodes mit den beitretenden und den gesperrten, die die Ampel nicht färben. */
+fun nodesLine(res: Resources, p: PulseSnapshot): String = listOfNotNull(
+    res.getString(R.string.reason_nodes_ready, p.nodesReady, p.nodesTotal),
+    p.joiningShown.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_nodes_joining, it, it) },
+    p.maintenanceShown.takeIf { it > 0 }?.let { res.getString(R.string.reason_nodes_maintenance, it) },
+).joinToString(" · ")
+
+/** „nicht bereit · 3 min“, „tritt bei · 3 min“ oder „in Wartung · 3 min“; ohne Zeit nur der Zustand. */
+fun nodeStateText(res: Resources, n: NotReadyNode, now: Instant): String {
+    val since = n.since
+    val (plain, withTime) = when (n.state) {
+        NodeState.NOT_READY -> R.string.detail_not_ready to R.string.detail_not_ready_for
+        NodeState.JOINING -> R.string.detail_node_joining to R.string.detail_node_joining_for
+        NodeState.MAINTENANCE -> R.string.detail_node_maintenance to R.string.detail_node_maintenance_for
+    }
+    return if (since == null) res.getString(plain) else res.getString(withTime, duration(res, since, now))
+}
+
 /**
- * „3 Pods crashen“, „2 Pods hängen“ oder, wenn beides vorkommt, „3 Pods crashen, 2 Pods hängen“ (wie iOS
- * `ProblemText.pods`); `null` ohne Probleme. Ohne hängende Pods (ältere Agenten) der Text wie bisher.
+ * „3 Pods crashen“, „2 Pods hängen“, „1 Rollout hängt“ oder, wenn mehreres vorkommt, alles mit Komma
+ * („3 Pods crashen, 2 Pods hängen, 1 Rollout hängt“; wie iOS `ProblemText.pods`, der Rollout-Teil wortgleich
+ * zum Push-Text); `null` ohne Probleme. Ohne hängende Pods und Rollouts (ältere Agenten) der Text wie bisher.
  */
-fun podProblems(res: Resources, crashing: Int, stuck: Int): String? = listOfNotNull(
+fun podProblems(res: Resources, crashing: Int, stuck: Int, rollouts: Int = 0): String? = listOfNotNull(
     crashing.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_pods_crashing, it, it) },
     stuck.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_pods_stuck, it, it) },
+    rollouts.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.reason_rollouts_stuck, it, it) },
 ).takeIf { it.isNotEmpty() }?.joinToString(", ")
 
 /** Grund eines hängenden Pods in Alltagssprache; unbekannte Werte bleiben, wie der Agent sie sendet. */
@@ -127,6 +177,20 @@ fun stuckReason(res: Resources, reason: String): String = when (reason) {
     "CreateContainerError", "RunContainerError" -> res.getString(R.string.stuck_container_start)
     "ContainerCreating" -> res.getString(R.string.stuck_container_creating)
     else -> reason
+}
+
+/**
+ * Warum ein Rollout hängt (wie iOS `ProblemText.rollout`): „Rollout von web hängt: neue Pods werden nicht bereit
+ * (1 von 3)“; unbekannter Grund (neuerer Agent): nur „Rollout von web hängt“.
+ */
+fun rolloutText(res: Resources, r: StuckRollout): String {
+    val name = shownName(r.name)
+    return when (r.reason) {
+        RolloutReason.NOT_READY -> res.getString(R.string.rollout_not_ready, name, r.ready, r.desired)
+        RolloutReason.CRASHING -> res.getString(R.string.rollout_crashing, name, res.getQuantityString(R.plurals.detail_restarts, r.restarts, r.restarts))
+        RolloutReason.DEADLINE -> res.getString(R.string.rollout_deadline, name)
+        RolloutReason.UNKNOWN -> res.getString(R.string.rollout_stuck, name)
+    }
 }
 
 /** Was statt eines leeren Namens dasteht. */
@@ -159,7 +223,7 @@ private const val GIB = 1024L * MIB
 
 /** Zahl mit höchstens einer Nachkommastelle in der Sprache der App („4,2“, „8“). */
 private fun amount(res: Resources, value: Double): String =
-    NumberFormat.getNumberInstance(res.configuration.locales[0]).apply {
+    NumberFormat.getNumberInstance(appLocale(res)).apply {
         maximumFractionDigits = 1
         isGroupingUsed = false
         roundingMode = RoundingMode.HALF_UP
@@ -272,12 +336,13 @@ fun silenceLine(res: Resources, info: SilenceInfo, now: Instant, zone: java.time
 /** „07:00“, an einem anderen Tag als heute „Mo 07:00“ (Uhrzeit des Telefons, 24 Stunden). */
 fun silenceTime(res: Resources, at: Instant, now: Instant, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
     val t = at.atZone(zone)
-    val clock = "%02d:%02d".format(t.hour, t.minute)
+    // Immer Ziffern 0–9 (Locale.ROOT), wie im Text daneben; mit der Gerätesprache wären es z. B. arabische.
+    val clock = String.format(Locale.ROOT, "%02d:%02d", t.hour, t.minute)
     if (t.toLocalDate() == now.atZone(zone).toLocalDate()) return clock
     // Mehr als sechs Tage entfernt: mit Datum, sonst wäre der Wochentag mehrdeutig.
     if (java.time.Duration.between(at, now).abs() > java.time.Duration.ofDays(6)) {
-        val date = if (res.configuration.locales[0].language == "de") {
-            "%02d.%02d.".format(t.dayOfMonth, t.monthValue)
+        val date = if (appLocale(res).language == "de") {
+            String.format(Locale.ROOT, "%02d.%02d.", t.dayOfMonth, t.monthValue)
         } else {
             "${t.dayOfMonth} ${res.getStringArray(R.array.months_short)[t.monthValue - 1]}"
         }
@@ -316,11 +381,24 @@ fun age(res: Resources, since: Instant, now: Instant): String {
     }
 }
 
+/**
+ * Sprache für Datums- und Zahlenformate: die Sprache, in der Android die App-Texte gewählt hat (`app_language`), mit
+ * der Region des Geräts. Auf einem französischen Gerät (keine französischen Texte, also Englisch) heißt ein Datum so
+ * „Saturday …“ statt „samedi …“ und passt zu den Texten darum herum.
+ */
+fun appLocale(res: Resources): Locale {
+    val device = res.configuration.locales[0] ?: Locale.getDefault()
+    val language = res.getString(R.string.app_language)
+    if (device.language == language) return device
+    return runCatching { Locale.Builder().setLanguage(language).setRegion(device.country).build() }
+        .getOrDefault(Locale.forLanguageTag(language))
+}
+
 /** Wie Uhrzeiten geschrieben werden: Sprache, Zeitzone und die 12-/24-Stunden-Einstellung des Geräts. */
 data class TimeStyle(val locale: Locale, val zone: ZoneId, val use24Hour: Boolean) {
     companion object {
         fun of(context: Context, zone: ZoneId = ZoneId.systemDefault()) = TimeStyle(
-            locale = context.resources.configuration.locales[0],
+            locale = appLocale(context.resources),
             zone = zone,
             use24Hour = android.text.format.DateFormat.is24HourFormat(context),
         )
@@ -413,6 +491,175 @@ fun problemText(res: Resources, p: Problem): String = res.getString(
         Problem.INVITE_UNREACHABLE -> R.string.problem_invite_unreachable
         Problem.INVITE_AGENT_TOO_OLD -> R.string.problem_invite_agent_too_old
         Problem.INVITE_RATE_LIMITED -> R.string.problem_invite_rate_limited
+        Problem.SETTINGS_TOO_MANY -> R.string.problem_settings_too_many
+        Problem.SETTINGS_RANGE -> R.string.problem_settings_range
         Problem.UNKNOWN -> R.string.problem_unknown
     },
 )
+
+/** „niedrig“, „mittel“, „hoch“, „kritisch“ (gleich `PushText.levelName`). */
+fun cveLevel(res: Resources, l: CveLevel): String = res.getString(
+    when (l) {
+        CveLevel.LOW -> R.string.cve_level_low
+        CveLevel.MEDIUM -> R.string.cve_level_medium
+        CveLevel.HIGH -> R.string.cve_level_high
+        CveLevel.CRITICAL -> R.string.cve_level_critical
+    },
+)
+
+/** „1.31.2 (3 Nodes), 1.31.4 (1 Node) → behoben in 1.31.6“; ohne Node-Zahl beim API-Server (wie iOS `CVEText.versions`). */
+fun cveVersions(res: Resources, v: Vulnerability): String {
+    val current = v.current.joinToString(", ") { c ->
+        if (c.nodes == 0) c.version else "${c.version} (${res.getQuantityString(R.plurals.cve_nodes, c.nodes, c.nodes)})"
+    }
+    val fix = if (v.fixed.isEmpty()) res.getString(R.string.cve_no_fix) else res.getString(R.string.cve_fixed_in, v.fixed.joinToString(", "))
+    return if (current.isEmpty()) fix else "$current → $fix"
+}
+
+/** Ansage des Schilds: „2 Sicherheitslücken, höchste: kritisch“. */
+fun cveBadge(res: Resources, b: CveCheck.Badge): String = res.getQuantityString(R.plurals.cve_badge, b.count, b.count, cveLevel(res, b.level))
+
+/** „Aus“, „ab mittel“, „ab hoch“, „ab kritisch“. */
+fun cveThreshold(res: Resources, t: CveThreshold): String = res.getString(
+    when (t) {
+        CveThreshold.OFF -> R.string.push_cve_off
+        CveThreshold.MEDIUM -> R.string.push_cve_medium
+        CveThreshold.HIGH -> R.string.push_cve_high
+        CveThreshold.CRITICAL -> R.string.push_cve_critical
+    },
+)
+
+/** Ab so vielen Tagen zählt die Restlaufzeit eines Zertifikats in Jahren. */
+const val CERT_YEARS_FROM_DAYS = 730
+
+/**
+ * „läuft ab in 5 Tagen“ (Tage abgerundet), ab 2 Jahren „läuft ab in 9 Jahren“, unter 24 Stunden „läuft heute ab“,
+ * „abgelaufen“ (wie iOS `CertText.remaining`).
+ */
+fun certRemaining(res: Resources, notAfter: Instant, now: Instant): String {
+    val r = Duration.between(now, notAfter)
+    if (r <= Duration.ZERO) return res.getString(R.string.cert_expired)
+    val days = r.toDays().toInt()
+    return when {
+        days < 1 -> res.getString(R.string.cert_expires_today)
+        days >= CERT_YEARS_FROM_DAYS -> res.getString(R.string.cert_expires_in_years, days / 365)
+        else -> res.getQuantityString(R.plurals.cert_expires_in_days, days, days)
+    }
+}
+
+/** Zeile zum Stand der Kubelet-Prüfung; `null`, wenn der Agent nichts dazu sagt. */
+fun certKubelet(res: Resources, c: CertCheck): String? = when (val k = c.kubelet) {
+    KubeletCerts.Ok -> res.getString(R.string.cert_kubelet_ok)
+    KubeletCerts.NoAccess -> res.getString(R.string.cert_kubelet_no_access)
+    is KubeletCerts.Partial -> res.getQuantityString(R.plurals.cert_kubelet_partial, k.unreachable, k.unreachable)
+    KubeletCerts.Off -> res.getString(R.string.cert_kubelet_off)
+    null -> null
+}
+
+/**
+ * Alle Zeilen zum Stand der Kubelet-Prüfung. Bei teils nicht erreichten Kubelets
+ * kommt zur Zahl auch der Hinweis „nur Serving-Zertifikat sichtbar“ hinzu, denn auch
+ * die erreichten Kubelets zeigen nur dieses. Leer, wenn der Agent nichts sagt.
+ */
+fun certKubeletLines(res: Resources, c: CertCheck): List<String> {
+    val line = certKubelet(res, c) ?: return emptyList()
+    return if (c.kubelet is KubeletCerts.Partial) listOf(line, res.getString(R.string.cert_kubelet_ok)) else listOf(line)
+}
+
+/** Ansage des Symbols: „2 Zertifikate laufen in 30 Tagen oder früher ab“. */
+fun certBadge(res: Resources, count: Int): String = res.getQuantityString(R.plurals.cert_badge, count, count)
+
+/** „Aus“, „Alle Stufen (ab 30 Tagen)“, „Nur 7 Tage und kürzer“. */
+fun certThreshold(res: Resources, t: CertThreshold): String = res.getString(
+    when (t) {
+        CertThreshold.OFF -> R.string.push_cert_off
+        CertThreshold.D30 -> R.string.push_cert_d30
+        CertThreshold.D7 -> R.string.push_cert_d7
+    },
+)
+
+// Verlauf (wie iOS `EventText`): Das Log speichert Gründe sprachneutral (Node-Name, `ns/pod (N×)`, `ns/pod [Grund]`, `+N`);
+// die Wörter kommen erst hier dazu.
+
+/** Titel eines Eintrags: „Grün → Rot“ bei Farbwechseln, sonst der Text der Art; Node-Arten nennen den Node. */
+fun eventTitle(res: Resources, e: LogEntry): String = when (e.kind) {
+    LogKind.COLOR_CHANGE -> "${eventLightName(res, e.from)} → ${eventLightName(res, e.to)}"
+    LogKind.CLUSTER_ADDED -> res.getString(R.string.event_cluster_added)
+    LogKind.CLUSTER_REMOVED -> res.getString(R.string.event_cluster_removed)
+    LogKind.DEVICE_ENROLLED -> res.getString(R.string.event_device_enrolled)
+    LogKind.DEVICE_RENEWED -> res.getString(R.string.event_device_renewed)
+    LogKind.LOGIN_REQUIRED -> res.getString(R.string.state_login_required)
+    LogKind.NOT_AUTHORIZED -> res.getString(R.string.state_not_authorized)
+    LogKind.CONNECTION_LOST -> res.getString(R.string.event_connection_lost)
+    LogKind.CONNECTION_RESTORED -> res.getString(R.string.event_connection_restored)
+    LogKind.AGENT_HISTORY_START -> res.getString(R.string.event_agent_history_start)
+    LogKind.HISTORY_GAP -> res.getString(R.string.event_history_gap)
+    LogKind.HISTORY_TRUNCATED -> res.getString(R.string.event_history_truncated)
+    LogKind.NODE_LOST -> res.getString(R.string.event_node_lost, eventNodeName(e))
+    LogKind.NODE_REMOVED_AUTOSCALER -> res.getString(R.string.event_node_removed_autoscaler, eventNodeName(e))
+    LogKind.NODE_REMOVED_MAINTENANCE -> res.getString(R.string.event_node_removed_maintenance, eventNodeName(e))
+    LogKind.NODE_REMOVED -> res.getString(R.string.event_node_removed, eventNodeName(e))
+    LogKind.NODE_JOINED -> res.getString(R.string.event_node_joined, eventNodeName(e))
+    LogKind.NODE_CHANGED -> res.getString(R.string.event_node_changed, eventNodeName(e))
+}
+
+/** Der Name steht im Titel (gesäubert, nie leer). */
+private fun eventNodeName(e: LogEntry): String = e.reasons.firstOrNull() ?: EventLog.EMPTY_NAME
+
+private fun eventLightName(res: Resources, light: Light?): String = lightName(res, light ?: Light.GREY)
+
+/** Erklärung für Zeilen, die Fragen aufwerfen (Lücke, Kürzung); sonst `null`. */
+fun eventHelp(res: Resources, e: LogEntry): String? = when (e.kind) {
+    LogKind.HISTORY_GAP -> res.getString(R.string.event_history_gap_help)
+    LogKind.HISTORY_TRUNCATED -> res.getString(R.string.event_history_truncated_help)
+    else -> null
+}
+
+/** Für TalkBack: „von Grün zu Gelb“ statt des Pfeils. */
+fun eventSpokenTitle(res: Resources, e: LogEntry): String =
+    if (e.kind != LogKind.COLOR_CHANGE) eventTitle(res, e) else res.getString(R.string.event_color_change_spoken, eventLightName(res, e.from), eventLightName(res, e.to))
+
+/**
+ * Ein Grund: `+N` → „+N weitere“, `ns/pod (N×)` unverändert, `ns/pod [Grund]` (Pod startet nicht) → „ns/pod (Image nicht ladbar)“,
+ * sonst Node → „… nicht bereit“.
+ */
+fun eventReason(res: Resources, raw: String): String {
+    if (raw.startsWith("+")) raw.drop(1).toIntOrNull()?.let { return res.getString(R.string.detail_more_crashing, it) }
+    if (raw.contains('/')) {
+        val stuck = EventLog.stuckParts(raw) ?: return raw
+        val why = if (stuck.second.isEmpty()) res.getString(R.string.detail_pod_stuck) else stuckReason(res, stuck.second)
+        return "${stuck.first} ($why)"
+    }
+    return res.getString(R.string.event_reason_node_not_ready, raw)
+}
+
+/** Gründe einer Zeile, durch Komma getrennt; bei Node-Einträgen leer (der Name steht schon im Titel). */
+fun eventReasons(res: Resources, e: LogEntry): String =
+    if (e.kind.isNode) "" else e.reasons.joinToString(", ") { eventReason(res, it) }
+
+/** Hinweis „Agent-Verlauf seit …“ zur Marke `agentHistoryStart` (Datum mit Jahr und Uhrzeit nach den Einstellungen des Geräts). */
+fun agentSinceText(res: Resources, marker: LogEntry, style: TimeStyle): String =
+    res.getString(R.string.history_agent_since, formatSkeleton(marker.time, style, "yMMMd" + if (style.use24Hour) "Hm" else "hm"))
+
+/** Uhrzeit einer Zeile; mit [showDay] an einem anderen Tag als [today] mit Tag und Monat. */
+fun eventTimeText(at: Instant, today: LocalDate?, style: TimeStyle, showDay: Boolean): String {
+    val time = if (style.use24Hour) "Hm" else "hm"
+    val other = showDay && at.atZone(style.zone).toLocalDate() != today
+    return formatSkeleton(at, style, if (other) "MMMd$time" else time)
+}
+
+/** Überschrift eines Tages: „Heute“, „Gestern“, sonst „Mittwoch, 9. Dezember“. */
+fun eventDayTitle(res: Resources, day: LocalDate, today: LocalDate?, style: TimeStyle): String = when (day) {
+    today -> res.getString(R.string.history_today)
+    today?.minusDays(1) -> res.getString(R.string.history_yesterday)
+    else -> formatSkeleton(day.atStartOfDay(style.zone).toInstant(), style, "EEEEMMMMd")
+}
+
+/** Zeit oder Datum nach ICU-Muster [skeleton] in der Zeitzone aus [style]. */
+private fun formatSkeleton(at: Instant, style: TimeStyle, skeleton: String): String {
+    val format = DateFormat.getInstanceForSkeleton(skeleton, style.locale)
+    // Wie in `sinceText`: die Ortszeit rechnet java.time aus, ICU schreibt sie nur hin (in GMT, um den Abstand verschoben).
+    format.timeZone = TimeZone.GMT_ZONE
+    val offset = at.atZone(style.zone).offset.totalSeconds
+    return format.format(Date(at.toEpochMilli() + offset * MILLIS_PER_SECOND))
+}

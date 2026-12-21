@@ -9,17 +9,30 @@ public struct PushSwitches: Codable, Equatable, Sendable {
   public var details: Bool
   /// „Nicht erreichbar“: meldet einen Cluster, der sich 20 Minuten nicht meldet oder nicht aufwacht.
   public var unreachable: Bool
+  /// Sicherheitslücken ab dieser Stufe (`notice_min.cve`); `off`: keine.
+  public var cveMin: CVEThreshold
+  /// Ablaufende Zertifikate ab dieser Stufe (`notice_min.cert`); `off`: keine.
+  public var certMin: CertThreshold
+  /// „Verschwundene Nodes“ (`notice_min.node = "lost"`); `false`: keine.
+  public var nodeLost: Bool
 
-  public init(red: Bool, yellow: Bool, green: Bool, details: Bool, unreachable: Bool = false) {
+  public init(
+    red: Bool, yellow: Bool, green: Bool, details: Bool, unreachable: Bool = false, cveMin: CVEThreshold = .off,
+    certMin: CertThreshold = .off, nodeLost: Bool = false
+  ) {
     self.red = red
     self.yellow = yellow
     self.green = green
     self.details = details
     self.unreachable = unreachable
+    self.cveMin = cveMin
+    self.certMin = certMin
+    self.nodeLost = nodeLost
   }
 
-  /// Ablagen der vorigen App-Version kennen `unreachable` nicht: Dort ist der Schalter aus, denn so kennt
-  /// ihn der Relay. Die neue Version meldet solche Cluster einmal neu an (`AppModel.migrateToUnreachable`).
+  /// Ablagen der vorigen App-Versionen kennen `unreachable`, `cveMin`, `certMin` und `nodeLost` nicht: Dort ist alles aus, denn
+  /// so kennt es der Relay. Die neue Version meldet solche Cluster einmal neu an (`AppModel.migrateToUnreachable`,
+  /// `AppModel.migrateToNotices`, `AppModel.migrateToCerts`, `AppModel.migrateToNodes`). Eine unbekannte Schwelle gilt als aus.
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     red = try c.decode(Bool.self, forKey: .red)
@@ -27,14 +40,45 @@ public struct PushSwitches: Codable, Equatable, Sendable {
     green = try c.decode(Bool.self, forKey: .green)
     details = try c.decode(Bool.self, forKey: .details)
     unreachable = try c.decodeIfPresent(Bool.self, forKey: .unreachable) ?? false
+    cveMin = ((try? c.decodeIfPresent(String.self, forKey: .cveMin)) ?? nil).flatMap(CVEThreshold.init(rawValue:)) ?? .off
+    certMin = ((try? c.decodeIfPresent(String.self, forKey: .certMin)) ?? nil).flatMap(CertThreshold.init(rawValue:)) ?? .off
+    nodeLost = try c.decodeIfPresent(Bool.self, forKey: .nodeLost) ?? false
   }
 
   /// Mindestens ein Schalter an, der eine Mitteilung auslöst (Details allein melden nichts).
-  public var anyOn: Bool { red || yellow || green || unreachable }
+  public var anyOn: Bool { red || yellow || green || unreachable || cveMin != .off || certMin != .off || nodeLost }
+
+  /// Ein Schalter an, zu dem es Details gibt (Rot, Gelb, Grün, Sicherheitslücken, Zertifikate oder Nodes).
+  public var hasDetails: Bool { red || yellow || green || cveMin != .off || certMin != .off || nodeLost }
 
   public static let off = PushSwitches(red: false, yellow: false, green: false, details: false)
-  /// Voreinstellung für neue Cluster: Rot und „Nicht erreichbar“.
-  public static let defaultNew = PushSwitches(red: true, yellow: false, green: false, details: false, unreachable: true)
+  /// Voreinstellung für neue Cluster: Rot, „Nicht erreichbar“, Sicherheitslücken ab hoch, Zertifikate ab 30 Tagen
+  /// und verschwundene Nodes.
+  public static let defaultNew = PushSwitches(
+    red: true, yellow: false, green: false, details: false, unreachable: true, cveMin: .high, certMin: .d30, nodeLost: true)
+}
+
+/// Was der Relay bei der Anmeldung angenommen hat (ältere, selbst betriebene Relays kennen nicht alles).
+public struct RelaySupport: Equatable, Sendable {
+  /// „Nicht erreichbar“ und Schlafzeiten.
+  public var unreachable: Bool
+  /// Hinweise (`notice_min`); `true` auch, wenn keine Schwelle verlangt war (dann ist nichts abgelehnt).
+  public var notices: Bool
+  /// Zertifikats-Hinweise (`notice_min.cert`); `true` auch, wenn keine Schwelle verlangt war. Ein Relay, der nur
+  /// `cve` kennt, lehnt `cert` ab: Dann gilt `notices` und `certNotices` ist `false`.
+  public var certNotices: Bool
+  /// Hinweise zu verschwundenen Nodes (`notice_min.node`); `true` auch, wenn kein Schalter verlangt war. Ein Relay
+  /// ohne `node` lehnt es ab: Dann bleiben `cert` und `cve` und `nodeNotices` ist `false`.
+  public var nodeNotices: Bool
+
+  public init(unreachable: Bool, notices: Bool, certNotices: Bool = true, nodeNotices: Bool = true) {
+    self.unreachable = unreachable
+    self.notices = notices
+    self.certNotices = certNotices
+    self.nodeNotices = nodeNotices
+  }
+
+  public static let all = RelaySupport(unreachable: true, notices: true, certNotices: true, nodeNotices: true)
 }
 
 /// Was die App vom Agenten (`GetPushConfig`) für den Relay braucht; geprüft.
@@ -100,27 +144,64 @@ public struct RelayClient: Sendable {
     self.pause = pause
   }
 
-  /// Meldet das Gerät an. `false`: Der Relay ist älter und kennt „Nicht erreichbar“ und Schlafzeiten nicht;
-  /// die Anmeldung gilt dann ohne diesen Schalter.
+  /// Meldet das Gerät an. Ein älterer Relay lehnt neue Felder ab (`400 invalid_field`): Ein Relay ohne `node`
+  /// lehnt es ab, dann gilt die Anmeldung ohne `node`; kennt er nur `cve`, auch ohne `cert`; `cve` bleibt. Kennt er gar keine Hinweise, gilt
+  /// sie ohne `notice_min`, beim noch älteren auch ohne „Nicht erreichbar“ (und ohne Schlafzeiten); das sagt das
+  /// Ergebnis.
   @discardableResult
   public func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError)
-    -> Bool
+    -> RelaySupport
   {
     guard Self.isTokenHex(apnsToken) else { throw .invalidConfig }
     // Feste Reihenfolge (die Unterschrift gilt über die Bytes).
     let old = #"{"platform":"ios","token":"\#(apnsToken)","environment":"production","red":\#(switches.red),"yellow":\#(switches.yellow),"green":\#(switches.green),"details":\#(switches.details)"#
+    let silence = old + #","unreachable":\#(switches.unreachable)"#
     let path = "/v1/subscriptions/\(c.clusterID)/\(deviceID)"
+    func put(_ body: String) async throws(PushError) {
+      try await call(c, deviceID: deviceID, method: "PUT", path: path, body: Data(body.utf8))
+    }
+    let cve = switches.cveMin != .off
+    let cert = switches.certMin != .off
+    let node = switches.nodeLost
+    func noticeMin(cve: Bool, cert: Bool, node: Bool) -> String {
+      var parts: [String] = []
+      if cve { parts.append(#""cve":"\#(switches.cveMin.rawValue)""#) }
+      if cert { parts.append(#""cert":"\#(switches.certMin.rawValue)""#) }
+      if node { parts.append(#""node":"lost""#) }
+      return silence + #","notice_min":{"# + parts.joined(separator: ",") + "}}"
+    }
+    if cve || cert || node {
+      // Rückfall bei älterem Relay: Arten einzeln weglassen (erst `node`, dann `cert`), `cve` bleibt zuletzt.
+      var steps = [(cve: cve, cert: cert, node: node)]
+      var cur = steps[0]
+      if cur.node {
+        cur.node = false
+        if cur.cve || cur.cert { steps.append(cur) }
+      }
+      if cur.cert {
+        cur.cert = false
+        if cur.cve { steps.append(cur) }
+      }
+      for step in steps {
+        do {
+          try await put(noticeMin(cve: step.cve, cert: step.cert, node: step.node))
+          return RelaySupport(unreachable: true, notices: true, certNotices: step.cert || !cert, nodeNotices: step.node || !node)
+        } catch .invalidField {
+          // Relay ohne Hinweise, oder einer, der diese Art nicht kennt: nächster Schritt.
+        }
+      }
+    }
     do {
-      try await call(c, deviceID: deviceID, method: "PUT", path: path, body: Data((old + #","unreachable":\#(switches.unreachable)}"#).utf8))
-      return true
+      try await put(silence + "}")
+      return RelaySupport(unreachable: true, notices: !cve, certNotices: !cert, nodeNotices: !node)
     } catch .invalidField {
-      // Älterer Relay: einmal ohne das neue Feld. Scheitert auch das, lag es nicht am Feld.
+      // Älterer Relay: einmal ohne die neuen Felder. Scheitert auch das, lag es nicht an ihnen.
       do {
-        try await call(c, deviceID: deviceID, method: "PUT", path: path, body: Data((old + "}").utf8))
+        try await put(old + "}")
       } catch .invalidField {
         throw .server
       }
-      return false
+      return RelaySupport(unreachable: false, notices: !cve, certNotices: !cert, nodeNotices: !node)
     }
   }
 

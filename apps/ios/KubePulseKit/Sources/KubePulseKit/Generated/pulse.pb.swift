@@ -25,6 +25,157 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
   typealias Version = _2
 }
 
+/// How far the kubelet certificates are covered.
+public nonisolated enum Kubepulse_V1_KubeletCertState: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+
+  /// Agent too old.
+  case unspecified // = 0
+
+  /// The check of the kubelets is switched off.
+  case off // = 1
+
+  /// The network policy keeps the agent from the nodes.
+  case noAccess // = 2
+
+  /// Some kubelets were not reachable.
+  case partial // = 3
+
+  /// All kubelets were read.
+  case ok // = 4
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .off
+    case 2: self = .noAccess
+    case 3: self = .partial
+    case 4: self = .ok
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .off: return 1
+    case .noAccess: return 2
+    case .partial: return 3
+    case .ok: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Kubepulse_V1_KubeletCertState] = [
+    .unspecified,
+    .off,
+    .noAccess,
+    .partial,
+    .ok,
+  ]
+
+}
+
+public nonisolated enum Kubepulse_V1_CveState: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// Push is not set up, so the agent has no CVE list.
+  case noPush // = 1
+
+  /// Push is set up, the first list has not arrived yet.
+  case pending // = 2
+
+  /// The versions were matched against a list.
+  case ok // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .noPush
+    case 2: self = .pending
+    case 3: self = .ok
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .noPush: return 1
+    case .pending: return 2
+    case .ok: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Kubepulse_V1_CveState] = [
+    .unspecified,
+    .noPush,
+    .pending,
+    .ok,
+  ]
+
+}
+
+public nonisolated enum Kubepulse_V1_CveSeverity: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case low // = 1
+  case medium // = 2
+  case high // = 3
+  case critical // = 4
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .low
+    case 2: self = .medium
+    case 3: self = .high
+    case 4: self = .critical
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .low: return 1
+    case .medium: return 2
+    case .high: return 3
+    case .critical: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Kubepulse_V1_CveSeverity] = [
+    .unspecified,
+    .low,
+    .medium,
+    .high,
+    .critical,
+  ]
+
+}
+
 public nonisolated enum Kubepulse_V1_Status: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -65,6 +216,138 @@ public nonisolated enum Kubepulse_V1_Status: SwiftProtobuf.Enum, Swift.CaseItera
     .red,
   ]
 
+}
+
+/// NodeState says why a node that is not ready is listed.
+public nonisolated enum Kubepulse_V1_NodeState: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case notReady // = 1
+
+  /// New node within its join grace period.
+  case joining // = 2
+
+  /// Cordoned or autoscaler-marked node within its maintenance grace period.
+  case maintenance // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .notReady
+    case 2: self = .joining
+    case 3: self = .maintenance
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .notReady: return 1
+    case .joining: return 2
+    case .maintenance: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Kubepulse_V1_NodeState] = [
+    .unspecified,
+    .notReady,
+    .joining,
+    .maintenance,
+  ]
+
+}
+
+public nonisolated struct Kubepulse_V1_ClusterSettings: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Time a new node may be not ready before the traffic light turns red.
+  public var joinGrace: SwiftProtobuf.Google_Protobuf_Duration {
+    get {_joinGrace ?? SwiftProtobuf.Google_Protobuf_Duration()}
+    set {_joinGrace = newValue}
+  }
+  /// Returns true if `joinGrace` has been explicitly set.
+  public var hasJoinGrace: Bool {self._joinGrace != nil}
+  /// Clears the value of `joinGrace`. Subsequent reads from it will return its default value.
+  public mutating func clearJoinGrace() {self._joinGrace = nil}
+
+  /// Time a cordoned node may be not ready before the traffic light turns red.
+  public var maintenanceGrace: SwiftProtobuf.Google_Protobuf_Duration {
+    get {_maintenanceGrace ?? SwiftProtobuf.Google_Protobuf_Duration()}
+    set {_maintenanceGrace = newValue}
+  }
+  /// Returns true if `maintenanceGrace` has been explicitly set.
+  public var hasMaintenanceGrace: Bool {self._maintenanceGrace != nil}
+  /// Clears the value of `maintenanceGrace`. Subsequent reads from it will return its default value.
+  public mutating func clearMaintenanceGrace() {self._maintenanceGrace = nil}
+
+  /// 0 = defaults, never saved.
+  public var version: Int64 = 0
+
+  /// The calling device may change the settings.
+  public var editable: Bool = false
+
+  /// Stored at the relay (false: this replica only, until restart).
+  public var persisted: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _joinGrace: SwiftProtobuf.Google_Protobuf_Duration? = nil
+  fileprivate var _maintenanceGrace: SwiftProtobuf.Google_Protobuf_Duration? = nil
+}
+
+public nonisolated struct Kubepulse_V1_GetClusterSettingsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Kubepulse_V1_SetClusterSettingsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var joinGrace: SwiftProtobuf.Google_Protobuf_Duration {
+    get {_joinGrace ?? SwiftProtobuf.Google_Protobuf_Duration()}
+    set {_joinGrace = newValue}
+  }
+  /// Returns true if `joinGrace` has been explicitly set.
+  public var hasJoinGrace: Bool {self._joinGrace != nil}
+  /// Clears the value of `joinGrace`. Subsequent reads from it will return its default value.
+  public mutating func clearJoinGrace() {self._joinGrace = nil}
+
+  public var maintenanceGrace: SwiftProtobuf.Google_Protobuf_Duration {
+    get {_maintenanceGrace ?? SwiftProtobuf.Google_Protobuf_Duration()}
+    set {_maintenanceGrace = newValue}
+  }
+  /// Returns true if `maintenanceGrace` has been explicitly set.
+  public var hasMaintenanceGrace: Bool {self._maintenanceGrace != nil}
+  /// Clears the value of `maintenanceGrace`. Subsequent reads from it will return its default value.
+  public mutating func clearMaintenanceGrace() {self._maintenanceGrace = nil}
+
+  public var baseVersion: Int64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _joinGrace: SwiftProtobuf.Google_Protobuf_Duration? = nil
+  fileprivate var _maintenanceGrace: SwiftProtobuf.Google_Protobuf_Duration? = nil
 }
 
 public nonisolated struct Kubepulse_V1_RenewDeviceRequest: Sendable {
@@ -309,11 +592,275 @@ public nonisolated struct Kubepulse_V1_Pulse: @unchecked Sendable {
     set {_uniqueStorage()._nodeResources = newValue}
   }
 
+  /// Known CVEs of the Kubernetes core. Unset from agents older than this
+  /// field. Never changes the light.
+  public var cve: Kubepulse_V1_CveCheck {
+    get {_storage._cve ?? Kubepulse_V1_CveCheck()}
+    set {_uniqueStorage()._cve = newValue}
+  }
+  /// Returns true if `cve` has been explicitly set.
+  public var hasCve: Bool {_storage._cve != nil}
+  /// Clears the value of `cve`. Subsequent reads from it will return its default value.
+  public mutating func clearCve() {_uniqueStorage()._cve = nil}
+
+  /// Core certificates that run out soon. Unset from agents older than this
+  /// field and until the first check has finished. Never changes the light.
+  public var certs: Kubepulse_V1_CertCheck {
+    get {_storage._certs ?? Kubepulse_V1_CertCheck()}
+    set {_uniqueStorage()._certs = newValue}
+  }
+  /// Returns true if `certs` has been explicitly set.
+  public var hasCerts: Bool {_storage._certs != nil}
+  /// Clears the value of `certs`. Subsequent reads from it will return its default value.
+  public mutating func clearCerts() {_uniqueStorage()._certs = nil}
+
+  /// Rollouts that do not finish. At most 20 entries, longest stuck first.
+  /// They turn the light yellow like crashing pods. Empty from agents older
+  /// than this field.
+  public var stuckRollouts: [Kubepulse_V1_StuckRollout] {
+    get {_storage._stuckRollouts}
+    set {_uniqueStorage()._stuckRollouts = newValue}
+  }
+
+  /// Full number of stuck rollouts, also above the list limit.
+  public var rolloutsStuck: Int32 {
+    get {_storage._rolloutsStuck}
+    set {_uniqueStorage()._rolloutsStuck = newValue}
+  }
+
+  /// Nodes that are not ready but within their grace period; they do not turn
+  /// the traffic light red. nodes_total - nodes_ready includes both.
+  public var nodesJoining: Int32 {
+    get {_storage._nodesJoining}
+    set {_uniqueStorage()._nodesJoining = newValue}
+  }
+
+  public var nodesMaintenance: Int32 {
+    get {_storage._nodesMaintenance}
+    set {_uniqueStorage()._nodesMaintenance = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// A rollout that does not finish (see docs/superpowers/specs/2026-12-18-rollouts-design.md).
+public nonisolated struct Kubepulse_V1_StuckRollout: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var namespace: String = String()
+
+  public var name: String = String()
+
+  /// "Deployment", "StatefulSet" or "DaemonSet"; show unknown values as they are.
+  public var kind: String = String()
+
+  /// "crashing", "not_ready" or "deadline"; show unknown values as they are.
+  public var reason: String = String()
+
+  /// Ready new pods.
+  public var ready: Int32 = 0
+
+  /// New pods (of the current revision).
+  public var updated: Int32 = 0
+
+  /// Desired pods.
+  public var desired: Int32 = 0
+
+  /// Container restarts of the new pods.
+  public var restarts: Int32 = 0
+
+  /// Since when the rollout has been stuck.
+  public var since: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_since ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_since = newValue}
+  }
+  /// Returns true if `since` has been explicitly set.
+  public var hasSince: Bool {self._since != nil}
+  /// Clears the value of `since`. Subsequent reads from it will return its default value.
+  public mutating func clearSince() {self._since = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _since: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// Where a certificate was found.
+public nonisolated struct Kubepulse_V1_CertSource: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "cluster-ca", "apiserver", "client-ca", "front-proxy-ca", "webhook-ca",
+  /// "apiservice-ca" or "kubelet"; show unknown values as they are.
+  public var kind: String = String()
+
+  /// Name of the object (ConfigMap, webhook, node, API server address).
+  public var name: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// A certificate, merged over all places it was found in.
+public nonisolated struct Kubepulse_V1_Certificate: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// At most 10 places; the first is the main location.
+  public var sources: [Kubepulse_V1_CertSource] = []
+
+  public var subject: String = String()
+
+  public var notAfter: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_notAfter ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_notAfter = newValue}
+  }
+  /// Returns true if `notAfter` has been explicitly set.
+  public var hasNotAfter: Bool {self._notAfter != nil}
+  /// Clears the value of `notAfter`. Subsequent reads from it will return its default value.
+  public mutating func clearNotAfter() {self._notAfter = nil}
+
+  /// SHA-256 of the DER, hex (64 characters); empty if invalid.
+  public var fingerprint: String = String()
+
+  public var lastRead: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_lastRead ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_lastRead = newValue}
+  }
+  /// Returns true if `lastRead` has been explicitly set.
+  public var hasLastRead: Bool {self._lastRead != nil}
+  /// Clears the value of `lastRead`. Subsequent reads from it will return its default value.
+  public mutating func clearLastRead() {self._lastRead = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _notAfter: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _lastRead: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// CertCheck is the state of the core certificates.
+public nonisolated struct Kubepulse_V1_CertCheck: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Time of the last full check. Unset = not checked yet.
+  public var checkedTime: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_checkedTime ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_checkedTime = newValue}
+  }
+  /// Returns true if `checkedTime` has been explicitly set.
+  public var hasCheckedTime: Bool {self._checkedTime != nil}
+  /// Clears the value of `checkedTime`. Subsequent reads from it will return its default value.
+  public mutating func clearCheckedTime() {self._checkedTime = nil}
+
+  /// At most 50 entries, the soonest to expire first.
+  public var certificates: [Kubepulse_V1_Certificate] = []
+
+  public var kubeletState: Kubepulse_V1_KubeletCertState = .unspecified
+
+  /// Kubelets the agent could not reach.
+  public var kubeletsUnreachable: Int32 = 0
+
+  /// Number of certificates before the cap on the list above.
+  public var certificatesTotal: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _checkedTime: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// CveCheck is the result of matching the cluster's Kubernetes versions
+/// against the CVE list of the relay.
+public nonisolated struct Kubepulse_V1_CveCheck: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var state: Kubepulse_V1_CveState = .unspecified
+
+  /// Time stamp of the list. Unset without a list; stays when a later fetch
+  /// fails, so the app can tell a stale list.
+  public var listTime: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_listTime ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_listTime = newValue}
+  }
+  /// Returns true if `listTime` has been explicitly set.
+  public var hasListTime: Bool {self._listTime != nil}
+  /// Clears the value of `listTime`. Subsequent reads from it will return its default value.
+  public mutating func clearListTime() {self._listTime = nil}
+
+  /// Findings, withdrawn CVEs are left out. Capped: 50 findings, 20 current
+  /// and 10 fixed versions each.
+  public var vulnerabilities: [Kubepulse_V1_Vulnerability] = []
+
+  /// Number of non-withdrawn findings before the cap on the list above
+  /// (at most 50 entries, most severe first), so the app can show "+N more".
+  public var vulnerabilitiesTotal: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _listTime: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// Vulnerability is a CVE that affects the cluster.
+public nonisolated struct Kubepulse_V1_Vulnerability: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var id: String = String()
+
+  public var component: String = String()
+
+  public var severity: Kubepulse_V1_CveSeverity = .unspecified
+
+  /// Affected versions in use.
+  public var current: [Kubepulse_V1_VersionCount] = []
+
+  public var fixedVersions: [String] = []
+
+  /// Only https links, else empty.
+  public var url: String = String()
+
+  /// The control plane is run by a provider, not by the user.
+  public var managed: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// VersionCount is a version and the number of nodes running it (0 for the
+/// API server).
+public nonisolated struct Kubepulse_V1_VersionCount: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var version: String = String()
+
+  public var nodes: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// Resources are capacity, requests and usage. Capacity is what pods may use
@@ -408,11 +955,35 @@ public nonisolated struct Kubepulse_V1_NotReadyNode: Sendable {
 
   public var reason: String = String()
 
+  /// Why the node is listed. Older agents leave it unset: treat as NOT_READY.
+  public var state: Kubepulse_V1_NodeState = .unspecified
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _since: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// NodeEvent is a change of the node list (event log entry). Such a PulseEvent
+/// has from == to (the traffic light at that time).
+public nonisolated struct Kubepulse_V1_NodeEvent: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "lost" (vanished unplanned), "removed" or "joined". Unknown values must
+  /// be shown neutrally.
+  public var kind: String = String()
+
+  public var name: String = String()
+
+  /// For "removed": "autoscaler" or "maintenance"; for "lost": "unplanned".
+  public var reason: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// CrashingPod is a pod with a crash-looping container: phase Running or
@@ -460,6 +1031,10 @@ public nonisolated struct Kubepulse_V1_CrashingPod: Sendable {
 
   /// Container image; empty if the operator hides images.
   public var image: String = String()
+
+  /// Name of the stuck rollout (same namespace) this pod belongs to; empty if
+  /// none. The pod still counts in pods_crashing.
+  public var rollout: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -546,6 +1121,10 @@ public nonisolated struct Kubepulse_V1_ListEventsRequest: Sendable {
   public var hasSince: Bool {self._since != nil}
   /// Clears the value of `since`. Subsequent reads from it will return its default value.
   public mutating func clearSince() {self._since = nil}
+
+  /// Also return entries about the node list (lost, removed, joined). Apps that
+  /// do not set it get only traffic-light changes, as before node entries existed.
+  public var includeNodeEvents: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -641,19 +1220,163 @@ public nonisolated struct Kubepulse_V1_PulseEvent: Sendable {
 
   public var podsStuck: Int32 = 0
 
+  /// Set for an entry about the node list instead of a traffic-light change.
+  public var nodeEvent: Kubepulse_V1_NodeEvent {
+    get {_nodeEvent ?? Kubepulse_V1_NodeEvent()}
+    set {_nodeEvent = newValue}
+  }
+  /// Returns true if `nodeEvent` has been explicitly set.
+  public var hasNodeEvent: Bool {self._nodeEvent != nil}
+  /// Clears the value of `nodeEvent`. Subsequent reads from it will return its default value.
+  public mutating func clearNodeEvent() {self._nodeEvent = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _time: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _nodeEvent: Kubepulse_V1_NodeEvent? = nil
 }
 
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "kubepulse.v1"
 
+nonisolated extension Kubepulse_V1_KubeletCertState: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0KUBELET_CERT_STATE_UNSPECIFIED\0\u{1}KUBELET_CERT_STATE_OFF\0\u{1}KUBELET_CERT_STATE_NO_ACCESS\0\u{1}KUBELET_CERT_STATE_PARTIAL\0\u{1}KUBELET_CERT_STATE_OK\0")
+}
+
+nonisolated extension Kubepulse_V1_CveState: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0CVE_STATE_UNSPECIFIED\0\u{1}CVE_STATE_NO_PUSH\0\u{1}CVE_STATE_PENDING\0\u{1}CVE_STATE_OK\0")
+}
+
+nonisolated extension Kubepulse_V1_CveSeverity: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0CVE_SEVERITY_UNSPECIFIED\0\u{1}CVE_SEVERITY_LOW\0\u{1}CVE_SEVERITY_MEDIUM\0\u{1}CVE_SEVERITY_HIGH\0\u{1}CVE_SEVERITY_CRITICAL\0")
+}
+
 nonisolated extension Kubepulse_V1_Status: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0STATUS_UNSPECIFIED\0\u{1}STATUS_GREEN\0\u{1}STATUS_YELLOW\0\u{1}STATUS_RED\0")
+}
+
+nonisolated extension Kubepulse_V1_NodeState: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_STATE_UNSPECIFIED\0\u{1}NODE_STATE_NOT_READY\0\u{1}NODE_STATE_JOINING\0\u{1}NODE_STATE_MAINTENANCE\0")
+}
+
+nonisolated extension Kubepulse_V1_ClusterSettings: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ClusterSettings"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}join_grace\0\u{3}maintenance_grace\0\u{1}version\0\u{1}editable\0\u{1}persisted\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._joinGrace) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._maintenanceGrace) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.version) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.editable) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.persisted) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._joinGrace {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._maintenanceGrace {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    if self.version != 0 {
+      try visitor.visitSingularInt64Field(value: self.version, fieldNumber: 3)
+    }
+    if self.editable != false {
+      try visitor.visitSingularBoolField(value: self.editable, fieldNumber: 4)
+    }
+    if self.persisted != false {
+      try visitor.visitSingularBoolField(value: self.persisted, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_ClusterSettings, rhs: Kubepulse_V1_ClusterSettings) -> Bool {
+    if lhs._joinGrace != rhs._joinGrace {return false}
+    if lhs._maintenanceGrace != rhs._maintenanceGrace {return false}
+    if lhs.version != rhs.version {return false}
+    if lhs.editable != rhs.editable {return false}
+    if lhs.persisted != rhs.persisted {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_GetClusterSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GetClusterSettingsRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_GetClusterSettingsRequest, rhs: Kubepulse_V1_GetClusterSettingsRequest) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_SetClusterSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetClusterSettingsRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}join_grace\0\u{3}maintenance_grace\0\u{3}base_version\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._joinGrace) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._maintenanceGrace) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.baseVersion) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._joinGrace {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._maintenanceGrace {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    if self.baseVersion != 0 {
+      try visitor.visitSingularInt64Field(value: self.baseVersion, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_SetClusterSettingsRequest, rhs: Kubepulse_V1_SetClusterSettingsRequest) -> Bool {
+    if lhs._joinGrace != rhs._joinGrace {return false}
+    if lhs._maintenanceGrace != rhs._maintenanceGrace {return false}
+    if lhs.baseVersion != rhs.baseVersion {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
 }
 
 nonisolated extension Kubepulse_V1_RenewDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -829,7 +1552,7 @@ nonisolated extension Kubepulse_V1_WatchPulseRequest: SwiftProtobuf.Message, Swi
 
 nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pulse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0\u{1}cve\0\u{1}certs\0\u{3}stuck_rollouts\0\u{3}rollouts_stuck\0\u{3}nodes_joining\0\u{3}nodes_maintenance\0")
 
   fileprivate class _StorageClass {
     var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
@@ -855,6 +1578,12 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
     var _nodesNoticed: Int32 = 0
     var _resources: Kubepulse_V1_Resources? = nil
     var _nodeResources: [Kubepulse_V1_NodeResources] = []
+    var _cve: Kubepulse_V1_CveCheck? = nil
+    var _certs: Kubepulse_V1_CertCheck? = nil
+    var _stuckRollouts: [Kubepulse_V1_StuckRollout] = []
+    var _rolloutsStuck: Int32 = 0
+    var _nodesJoining: Int32 = 0
+    var _nodesMaintenance: Int32 = 0
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -888,6 +1617,12 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       _nodesNoticed = source._nodesNoticed
       _resources = source._resources
       _nodeResources = source._nodeResources
+      _cve = source._cve
+      _certs = source._certs
+      _stuckRollouts = source._stuckRollouts
+      _rolloutsStuck = source._rolloutsStuck
+      _nodesJoining = source._nodesJoining
+      _nodesMaintenance = source._nodesMaintenance
     }
   }
 
@@ -929,6 +1664,12 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         case 21: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesNoticed) }()
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._resources) }()
         case 23: try { try decoder.decodeRepeatedMessageField(value: &_storage._nodeResources) }()
+        case 24: try { try decoder.decodeSingularMessageField(value: &_storage._cve) }()
+        case 25: try { try decoder.decodeSingularMessageField(value: &_storage._certs) }()
+        case 26: try { try decoder.decodeRepeatedMessageField(value: &_storage._stuckRollouts) }()
+        case 27: try { try decoder.decodeSingularInt32Field(value: &_storage._rolloutsStuck) }()
+        case 28: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesJoining) }()
+        case 29: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesMaintenance) }()
         default: break
         }
       }
@@ -1010,6 +1751,24 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       if !_storage._nodeResources.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._nodeResources, fieldNumber: 23)
       }
+      try { if let v = _storage._cve {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 24)
+      } }()
+      try { if let v = _storage._certs {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 25)
+      } }()
+      if !_storage._stuckRollouts.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._stuckRollouts, fieldNumber: 26)
+      }
+      if _storage._rolloutsStuck != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._rolloutsStuck, fieldNumber: 27)
+      }
+      if _storage._nodesJoining != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._nodesJoining, fieldNumber: 28)
+      }
+      if _storage._nodesMaintenance != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._nodesMaintenance, fieldNumber: 29)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1042,10 +1801,377 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         if _storage._nodesNoticed != rhs_storage._nodesNoticed {return false}
         if _storage._resources != rhs_storage._resources {return false}
         if _storage._nodeResources != rhs_storage._nodeResources {return false}
+        if _storage._cve != rhs_storage._cve {return false}
+        if _storage._certs != rhs_storage._certs {return false}
+        if _storage._stuckRollouts != rhs_storage._stuckRollouts {return false}
+        if _storage._rolloutsStuck != rhs_storage._rolloutsStuck {return false}
+        if _storage._nodesJoining != rhs_storage._nodesJoining {return false}
+        if _storage._nodesMaintenance != rhs_storage._nodesMaintenance {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_StuckRollout: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".StuckRollout"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}namespace\0\u{1}name\0\u{1}kind\0\u{1}reason\0\u{1}ready\0\u{1}updated\0\u{1}desired\0\u{1}restarts\0\u{1}since\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.namespace) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.kind) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.ready) }()
+      case 6: try { try decoder.decodeSingularInt32Field(value: &self.updated) }()
+      case 7: try { try decoder.decodeSingularInt32Field(value: &self.desired) }()
+      case 8: try { try decoder.decodeSingularInt32Field(value: &self.restarts) }()
+      case 9: try { try decoder.decodeSingularMessageField(value: &self._since) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.namespace.isEmpty {
+      try visitor.visitSingularStringField(value: self.namespace, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.kind.isEmpty {
+      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 3)
+    }
+    if !self.reason.isEmpty {
+      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 4)
+    }
+    if self.ready != 0 {
+      try visitor.visitSingularInt32Field(value: self.ready, fieldNumber: 5)
+    }
+    if self.updated != 0 {
+      try visitor.visitSingularInt32Field(value: self.updated, fieldNumber: 6)
+    }
+    if self.desired != 0 {
+      try visitor.visitSingularInt32Field(value: self.desired, fieldNumber: 7)
+    }
+    if self.restarts != 0 {
+      try visitor.visitSingularInt32Field(value: self.restarts, fieldNumber: 8)
+    }
+    try { if let v = self._since {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_StuckRollout, rhs: Kubepulse_V1_StuckRollout) -> Bool {
+    if lhs.namespace != rhs.namespace {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.kind != rhs.kind {return false}
+    if lhs.reason != rhs.reason {return false}
+    if lhs.ready != rhs.ready {return false}
+    if lhs.updated != rhs.updated {return false}
+    if lhs.desired != rhs.desired {return false}
+    if lhs.restarts != rhs.restarts {return false}
+    if lhs._since != rhs._since {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_CertSource: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CertSource"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}name\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.kind) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.kind.isEmpty {
+      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_CertSource, rhs: Kubepulse_V1_CertSource) -> Bool {
+    if lhs.kind != rhs.kind {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_Certificate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Certificate"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}sources\0\u{1}subject\0\u{3}not_after\0\u{1}fingerprint\0\u{3}last_read\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.sources) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.subject) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._notAfter) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.fingerprint) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._lastRead) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.sources.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.sources, fieldNumber: 1)
+    }
+    if !self.subject.isEmpty {
+      try visitor.visitSingularStringField(value: self.subject, fieldNumber: 2)
+    }
+    try { if let v = self._notAfter {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    if !self.fingerprint.isEmpty {
+      try visitor.visitSingularStringField(value: self.fingerprint, fieldNumber: 4)
+    }
+    try { if let v = self._lastRead {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_Certificate, rhs: Kubepulse_V1_Certificate) -> Bool {
+    if lhs.sources != rhs.sources {return false}
+    if lhs.subject != rhs.subject {return false}
+    if lhs._notAfter != rhs._notAfter {return false}
+    if lhs.fingerprint != rhs.fingerprint {return false}
+    if lhs._lastRead != rhs._lastRead {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_CertCheck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CertCheck"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}checked_time\0\u{1}certificates\0\u{3}kubelet_state\0\u{3}kubelets_unreachable\0\u{3}certificates_total\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._checkedTime) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.certificates) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self.kubeletState) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.kubeletsUnreachable) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.certificatesTotal) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._checkedTime {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.certificates.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.certificates, fieldNumber: 2)
+    }
+    if self.kubeletState != .unspecified {
+      try visitor.visitSingularEnumField(value: self.kubeletState, fieldNumber: 3)
+    }
+    if self.kubeletsUnreachable != 0 {
+      try visitor.visitSingularInt32Field(value: self.kubeletsUnreachable, fieldNumber: 4)
+    }
+    if self.certificatesTotal != 0 {
+      try visitor.visitSingularInt32Field(value: self.certificatesTotal, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_CertCheck, rhs: Kubepulse_V1_CertCheck) -> Bool {
+    if lhs._checkedTime != rhs._checkedTime {return false}
+    if lhs.certificates != rhs.certificates {return false}
+    if lhs.kubeletState != rhs.kubeletState {return false}
+    if lhs.kubeletsUnreachable != rhs.kubeletsUnreachable {return false}
+    if lhs.certificatesTotal != rhs.certificatesTotal {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_CveCheck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CveCheck"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}state\0\u{3}list_time\0\u{1}vulnerabilities\0\u{3}vulnerabilities_total\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.state) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._listTime) }()
+      case 3: try { try decoder.decodeRepeatedMessageField(value: &self.vulnerabilities) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.vulnerabilitiesTotal) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.state != .unspecified {
+      try visitor.visitSingularEnumField(value: self.state, fieldNumber: 1)
+    }
+    try { if let v = self._listTime {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    if !self.vulnerabilities.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.vulnerabilities, fieldNumber: 3)
+    }
+    if self.vulnerabilitiesTotal != 0 {
+      try visitor.visitSingularInt32Field(value: self.vulnerabilitiesTotal, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_CveCheck, rhs: Kubepulse_V1_CveCheck) -> Bool {
+    if lhs.state != rhs.state {return false}
+    if lhs._listTime != rhs._listTime {return false}
+    if lhs.vulnerabilities != rhs.vulnerabilities {return false}
+    if lhs.vulnerabilitiesTotal != rhs.vulnerabilitiesTotal {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_Vulnerability: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Vulnerability"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}component\0\u{1}severity\0\u{1}current\0\u{3}fixed_versions\0\u{1}url\0\u{1}managed\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.component) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self.severity) }()
+      case 4: try { try decoder.decodeRepeatedMessageField(value: &self.current) }()
+      case 5: try { try decoder.decodeRepeatedStringField(value: &self.fixedVersions) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.url) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.managed) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.component.isEmpty {
+      try visitor.visitSingularStringField(value: self.component, fieldNumber: 2)
+    }
+    if self.severity != .unspecified {
+      try visitor.visitSingularEnumField(value: self.severity, fieldNumber: 3)
+    }
+    if !self.current.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.current, fieldNumber: 4)
+    }
+    if !self.fixedVersions.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.fixedVersions, fieldNumber: 5)
+    }
+    if !self.url.isEmpty {
+      try visitor.visitSingularStringField(value: self.url, fieldNumber: 6)
+    }
+    if self.managed != false {
+      try visitor.visitSingularBoolField(value: self.managed, fieldNumber: 7)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_Vulnerability, rhs: Kubepulse_V1_Vulnerability) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.component != rhs.component {return false}
+    if lhs.severity != rhs.severity {return false}
+    if lhs.current != rhs.current {return false}
+    if lhs.fixedVersions != rhs.fixedVersions {return false}
+    if lhs.url != rhs.url {return false}
+    if lhs.managed != rhs.managed {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_VersionCount: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".VersionCount"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}nodes\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.version) }()
+      case 2: try { try decoder.decodeSingularInt32Field(value: &self.nodes) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.version.isEmpty {
+      try visitor.visitSingularStringField(value: self.version, fieldNumber: 1)
+    }
+    if self.nodes != 0 {
+      try visitor.visitSingularInt32Field(value: self.nodes, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_VersionCount, rhs: Kubepulse_V1_VersionCount) -> Bool {
+    if lhs.version != rhs.version {return false}
+    if lhs.nodes != rhs.nodes {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1161,7 +2287,7 @@ nonisolated extension Kubepulse_V1_NodeResources: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Kubepulse_V1_NotReadyNode: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".NotReadyNode"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}since\0\u{1}reason\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}since\0\u{1}reason\0\u{1}state\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1172,6 +2298,7 @@ nonisolated extension Kubepulse_V1_NotReadyNode: SwiftProtobuf.Message, SwiftPro
       case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
       case 2: try { try decoder.decodeSingularMessageField(value: &self._since) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      case 4: try { try decoder.decodeSingularEnumField(value: &self.state) }()
       default: break
       }
     }
@@ -1191,12 +2318,56 @@ nonisolated extension Kubepulse_V1_NotReadyNode: SwiftProtobuf.Message, SwiftPro
     if !self.reason.isEmpty {
       try visitor.visitSingularStringField(value: self.reason, fieldNumber: 3)
     }
+    if self.state != .unspecified {
+      try visitor.visitSingularEnumField(value: self.state, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Kubepulse_V1_NotReadyNode, rhs: Kubepulse_V1_NotReadyNode) -> Bool {
     if lhs.name != rhs.name {return false}
     if lhs._since != rhs._since {return false}
+    if lhs.reason != rhs.reason {return false}
+    if lhs.state != rhs.state {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_NodeEvent: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".NodeEvent"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}name\0\u{1}reason\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.kind) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.kind.isEmpty {
+      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.reason.isEmpty {
+      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_NodeEvent, rhs: Kubepulse_V1_NodeEvent) -> Bool {
+    if lhs.kind != rhs.kind {return false}
+    if lhs.name != rhs.name {return false}
     if lhs.reason != rhs.reason {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
@@ -1205,7 +2376,7 @@ nonisolated extension Kubepulse_V1_NotReadyNode: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Kubepulse_V1_CrashingPod: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".CrashingPod"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}namespace\0\u{1}name\0\u{1}restarts\0\u{1}since\0\u{1}reason\0\u{3}exit_code\0\u{1}container\0\u{1}image\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}namespace\0\u{1}name\0\u{1}restarts\0\u{1}since\0\u{1}reason\0\u{3}exit_code\0\u{1}container\0\u{1}image\0\u{1}rollout\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1221,6 +2392,7 @@ nonisolated extension Kubepulse_V1_CrashingPod: SwiftProtobuf.Message, SwiftProt
       case 6: try { try decoder.decodeSingularInt32Field(value: &self._exitCode) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.container) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.image) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.rollout) }()
       default: break
       }
     }
@@ -1255,6 +2427,9 @@ nonisolated extension Kubepulse_V1_CrashingPod: SwiftProtobuf.Message, SwiftProt
     if !self.image.isEmpty {
       try visitor.visitSingularStringField(value: self.image, fieldNumber: 8)
     }
+    if !self.rollout.isEmpty {
+      try visitor.visitSingularStringField(value: self.rollout, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1267,6 +2442,7 @@ nonisolated extension Kubepulse_V1_CrashingPod: SwiftProtobuf.Message, SwiftProt
     if lhs._exitCode != rhs._exitCode {return false}
     if lhs.container != rhs.container {return false}
     if lhs.image != rhs.image {return false}
+    if lhs.rollout != rhs.rollout {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1383,7 +2559,7 @@ nonisolated extension Kubepulse_V1_NodeNotice: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Kubepulse_V1_ListEventsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ListEventsRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}since\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}since\0\u{3}include_node_events\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1392,6 +2568,7 @@ nonisolated extension Kubepulse_V1_ListEventsRequest: SwiftProtobuf.Message, Swi
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._since) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.includeNodeEvents) }()
       default: break
       }
     }
@@ -1405,11 +2582,15 @@ nonisolated extension Kubepulse_V1_ListEventsRequest: SwiftProtobuf.Message, Swi
     try { if let v = self._since {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
     } }()
+    if self.includeNodeEvents != false {
+      try visitor.visitSingularBoolField(value: self.includeNodeEvents, fieldNumber: 2)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Kubepulse_V1_ListEventsRequest, rhs: Kubepulse_V1_ListEventsRequest) -> Bool {
     if lhs._since != rhs._since {return false}
+    if lhs.includeNodeEvents != rhs.includeNodeEvents {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1466,7 +2647,7 @@ nonisolated extension Kubepulse_V1_ListEventsResponse: SwiftProtobuf.Message, Sw
 
 nonisolated extension Kubepulse_V1_PulseEvent: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PulseEvent"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}time\0\u{1}from\0\u{1}to\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}stuck_pods\0\u{3}pods_stuck\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}time\0\u{1}from\0\u{1}to\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_event\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1483,6 +2664,7 @@ nonisolated extension Kubepulse_V1_PulseEvent: SwiftProtobuf.Message, SwiftProto
       case 7: try { try decoder.decodeSingularInt32Field(value: &self.podsCrashing) }()
       case 8: try { try decoder.decodeRepeatedMessageField(value: &self.stuckPods) }()
       case 9: try { try decoder.decodeSingularInt32Field(value: &self.podsStuck) }()
+      case 10: try { try decoder.decodeSingularMessageField(value: &self._nodeEvent) }()
       default: break
       }
     }
@@ -1520,6 +2702,9 @@ nonisolated extension Kubepulse_V1_PulseEvent: SwiftProtobuf.Message, SwiftProto
     if self.podsStuck != 0 {
       try visitor.visitSingularInt32Field(value: self.podsStuck, fieldNumber: 9)
     }
+    try { if let v = self._nodeEvent {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1533,6 +2718,7 @@ nonisolated extension Kubepulse_V1_PulseEvent: SwiftProtobuf.Message, SwiftProto
     if lhs.podsCrashing != rhs.podsCrashing {return false}
     if lhs.stuckPods != rhs.stuckPods {return false}
     if lhs.podsStuck != rhs.podsStuck {return false}
+    if lhs._nodeEvent != rhs._nodeEvent {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

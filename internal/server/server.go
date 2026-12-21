@@ -7,7 +7,9 @@ import (
 	"crypto/tls"
 	"errors"
 	"log/slog"
+	"math"
 	"net"
+	"net/url"
 	"time"
 
 	"google.golang.org/grpc"
@@ -19,6 +21,7 @@ import (
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 	"github.com/kubemobadmin/kube-pulse/internal/version"
@@ -31,7 +34,8 @@ type Server struct {
 	store    *pulse.Store
 	interval time.Duration
 	push     *PushInfo
-	renew    *Renewal // nil: RenewDevice answers Unimplemented (invitations off)
+	renew    *Renewal        // nil: RenewDevice answers Unimplemented (invitations off)
+	settings ClusterSettings // nil: cluster settings answer Unimplemented
 }
 
 // PushInfo is the push setup of the agent. The report key stays in Keys for
@@ -87,6 +91,15 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 	if h.RecordingSince.IsZero() {
 		return nil, status.Error(codes.Unavailable, "no pulse collected yet")
 	}
+	if !req.GetIncludeNodeEvents() { // apps from before node entries
+		kept := make([]pulse.Event, 0, len(events))
+		for _, e := range events {
+			if e.Node == nil {
+				kept = append(kept, e)
+			}
+		}
+		events = kept
+	}
 	if len(events) > pulse.MaxEvents {
 		events = events[:pulse.MaxEvents]
 	}
@@ -101,10 +114,11 @@ func (s *Server) ListEvents(_ context.Context, req *kubepulsev1.ListEventsReques
 			From:          kubepulsev1.Status(e.From),
 			To:            kubepulsev1.Status(e.To),
 			NotReadyNodes: notReadyNodesToProto(e.NotReadyNodes),
-			CrashingPods:  crashingPodsToProto(e.CrashingPods),
+			CrashingPods:  crashingPodsToProto(e.CrashingPods, false),
 			PodsCrashing:  int32(e.PodsCrashing),
 			StuckPods:     stuckPodsToProto(e.StuckPods),
 			PodsStuck:     int32(e.PodsStuck),
+			NodeEvent:     nodeEventToProto(e.Node),
 		})
 	}
 	return out, nil
@@ -230,53 +244,150 @@ func optTime(t time.Time) *timestamppb.Timestamp {
 
 func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 	out := &kubepulsev1.Pulse{
-		Timestamp:       timestamppb.New(p.Timestamp),
-		PodsTotal:       int32(p.PodsTotal),
-		PodsRunning:     int32(p.PodsRunning),
-		PodsPending:     int32(p.PodsPending),
-		PodsFailed:      int32(p.PodsFailed),
-		PodsSucceeded:   int32(p.PodsSucceeded),
-		PodsUnknown:     int32(p.PodsUnknown),
-		NodesTotal:      int32(p.NodesTotal),
-		NodesReady:      int32(p.NodesReady),
-		Status:          kubepulsev1.Status(p.Status),
-		PodsCrashing:    int32(p.PodsCrashing),
-		IntervalSeconds: int32(interval / time.Second),
-		AgentVersion:    version.Version,
-		ProtocolLevel:   version.ProtocolLevel,
-		MinAppLevel:     version.MinAppLevel,
-		PodsStuck:       int32(p.PodsStuck),
-		NodesNoticed:    int32(p.NodesNoticed),
+		Timestamp:        timestamppb.New(p.Timestamp),
+		PodsTotal:        int32(p.PodsTotal),
+		PodsRunning:      int32(p.PodsRunning),
+		PodsPending:      int32(p.PodsPending),
+		PodsFailed:       int32(p.PodsFailed),
+		PodsSucceeded:    int32(p.PodsSucceeded),
+		PodsUnknown:      int32(p.PodsUnknown),
+		NodesTotal:       int32(p.NodesTotal),
+		NodesReady:       int32(p.NodesReady),
+		NodesJoining:     int32(p.NodesJoining),
+		NodesMaintenance: int32(p.NodesMaintenance),
+		Status:           kubepulsev1.Status(p.Status),
+		PodsCrashing:     int32(p.PodsCrashing),
+		IntervalSeconds:  int32(interval / time.Second),
+		AgentVersion:     version.Version,
+		ProtocolLevel:    version.ProtocolLevel,
+		MinAppLevel:      version.MinAppLevel,
+		PodsStuck:        int32(p.PodsStuck),
+		NodesNoticed:     int32(p.NodesNoticed),
 	}
 	out.Resources = resourcesToProto(p.Resources)
 	for _, n := range p.NodeResources {
 		out.NodeResources = append(out.NodeResources, &kubepulsev1.NodeResources{Name: n.Name, Resources: resourcesToProto(n.Resources)})
 	}
 	out.StuckPods = stuckPodsToProto(p.StuckPods)
+	out.StuckRollouts, out.RolloutsStuck = rolloutsToProto(p.StuckRollouts, p.RolloutsStuck)
 	for _, n := range p.NodeNotices {
 		out.NodeNotices = append(out.NodeNotices, &kubepulsev1.NodeNotice{
 			Name: n.Name, MemoryPressure: n.MemoryPressure, DiskPressure: n.DiskPressure,
 			PidPressure: n.PIDPressure, Unschedulable: n.Unschedulable})
 	}
 	out.NotReadyNodes = notReadyNodesToProto(p.NotReadyNodes)
-	out.CrashingPods = crashingPodsToProto(p.CrashingPods)
+	out.CrashingPods = crashingPodsToProto(p.CrashingPods, true)
+	out.Cve = cveToProto(p.CVE)
+	out.Certs = certsToProto(p.Certs)
 	return out
+}
+
+// cveToProto maps the CVE check. A zero check stays unset. Withdrawn
+// findings stay with the agent. The list comes from the relay, so its text
+// gets the same limits and sanitising as cluster-supplied strings.
+func cveToProto(c pulse.CVECheck) *kubepulsev1.CveCheck {
+	if c.State == 0 {
+		return nil
+	}
+	out := &kubepulsev1.CveCheck{State: kubepulsev1.CveState(c.State), ListTime: optTime(c.ListTime)}
+	for _, f := range c.Findings {
+		if f.Withdrawn {
+			continue
+		}
+		out.VulnerabilitiesTotal++
+		if len(out.Vulnerabilities) >= maxCVEFindings {
+			continue
+		}
+		v := &kubepulsev1.Vulnerability{
+			Id:        pulse.Truncate(f.ID, cveTextLen),
+			Component: pulse.Truncate(f.Component, cveTextLen),
+			Severity:  cveSeverity(f.Severity),
+			Url:       cveURL(f.URL),
+			Managed:   f.Managed,
+		}
+		for i, cur := range f.Current {
+			if i >= maxCVECurrent {
+				break
+			}
+			v.Current = append(v.Current, &kubepulsev1.VersionCount{
+				Version: pulse.Truncate(cur.Version, cveTextLen), Nodes: int32(cur.Nodes)})
+		}
+		for i, fx := range f.Fixed {
+			if i >= maxCVEFixed {
+				break
+			}
+			v.FixedVersions = append(v.FixedVersions, pulse.Truncate(fx, cveTextLen))
+		}
+		out.Vulnerabilities = append(out.Vulnerabilities, v)
+	}
+	return out
+}
+
+// cveTextLen caps the CVE texts sent to the app.
+const cveTextLen = 64
+
+// Caps keep a large list from pushing the pulse past the message limit.
+const (
+	maxCVEFindings = 50
+	maxCVECurrent  = 20
+	maxCVEFixed    = 10
+)
+
+func cveSeverity(s cve.Severity) kubepulsev1.CveSeverity {
+	switch s {
+	case cve.Low:
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_LOW
+	case cve.Medium:
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_MEDIUM
+	case cve.High:
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_HIGH
+	case cve.Critical:
+		return kubepulsev1.CveSeverity_CVE_SEVERITY_CRITICAL
+	}
+	return kubepulsev1.CveSeverity_CVE_SEVERITY_UNSPECIFIED
+}
+
+// cveURL passes only plain https links (no credentials, max 256 bytes) on to the app.
+func cveURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(raw) > 256 {
+		return ""
+	}
+	return raw
 }
 
 func notReadyNodesToProto(nodes []pulse.NotReadyNode) []*kubepulsev1.NotReadyNode {
 	var out []*kubepulsev1.NotReadyNode
 	for _, n := range nodes {
-		out = append(out, &kubepulsev1.NotReadyNode{Name: n.Name, Since: optTime(n.Since), Reason: n.Reason})
+		out = append(out, &kubepulsev1.NotReadyNode{Name: n.Name, Since: optTime(n.Since), Reason: n.Reason, State: kubepulsev1.NodeState(n.State)})
 	}
 	return out
 }
 
-func crashingPodsToProto(pods []pulse.CrashingPod) []*kubepulsev1.CrashingPod {
+// nodeEventToProto maps an event-log entry about the node list; nil stays
+// nil. Texts are sanitised again, like all cluster-supplied strings.
+func nodeEventToProto(c *pulse.NodeChange) *kubepulsev1.NodeEvent {
+	if c == nil {
+		return nil
+	}
+	return &kubepulsev1.NodeEvent{
+		Kind:   pulse.Truncate(c.Kind, 32),
+		Name:   pulse.Truncate(c.Name, 253),
+		Reason: pulse.Truncate(string(c.Reason), 32),
+	}
+}
+
+// crashingPodsToProto maps crashing pods. withRollout is false for the
+// history: rollouts are not part of the event log.
+func crashingPodsToProto(pods []pulse.CrashingPod, withRollout bool) []*kubepulsev1.CrashingPod {
 	var out []*kubepulsev1.CrashingPod
 	for _, c := range pods {
 		pod := &kubepulsev1.CrashingPod{
 			Namespace: c.Namespace, Name: c.Name, Restarts: int32(c.Restarts), Since: optTime(c.Since),
 			Reason: c.Reason, Container: c.Container, Image: c.Image}
+		if withRollout {
+			pod.Rollout = pulse.Truncate(c.Rollout, rolloutNameLen)
+		}
 		if c.HasExitCode {
 			code := int32(c.ExitCode)
 			pod.ExitCode = &code
@@ -284,6 +395,114 @@ func crashingPodsToProto(pods []pulse.CrashingPod) []*kubepulsev1.CrashingPod {
 		out = append(out, pod)
 	}
 	return out
+}
+
+// Limits for the rollout texts sent to the app (Kubernetes names, reasons).
+const (
+	rolloutNameLen = 253
+	rolloutTextLen = 64
+)
+
+// rolloutsToProto maps the stuck rollouts. The pulse package already
+// sanitises them; the server does it again, caps the list at MaxListed and
+// clamps the counters, so the wire never carries negative or oversized values.
+// The returned count is the full number, never below the list length.
+func rolloutsToProto(rs []pulse.StuckRollout, total int) ([]*kubepulsev1.StuckRollout, int32) {
+	count := clampInt32(max(total, len(rs)))
+	if len(rs) > pulse.MaxListed {
+		rs = rs[:pulse.MaxListed]
+	}
+	var out []*kubepulsev1.StuckRollout
+	for _, r := range rs {
+		out = append(out, &kubepulsev1.StuckRollout{
+			Namespace: pulse.Truncate(r.Namespace, rolloutNameLen),
+			Name:      pulse.Truncate(r.Name, rolloutNameLen),
+			Kind:      pulse.Truncate(r.Kind, rolloutTextLen),
+			Reason:    pulse.Truncate(r.Reason, rolloutTextLen),
+			Ready:     clampInt32(r.Ready),
+			Updated:   clampInt32(r.Updated),
+			Desired:   clampInt32(r.Desired),
+			Restarts:  clampInt32(r.Restarts),
+			Since:     optTime(r.Since),
+		})
+	}
+	return out, count
+}
+
+// Limits for the certificate texts sent to the app.
+const (
+	certNameLen        = 253
+	certTextLen        = 64
+	certMaxSources     = 10
+	certFingerprintLen = 64
+)
+
+// certsToProto maps the core certificates. The agent keeps node names,
+// withdrawn fingerprints and its completeness flag to itself. Unset until a
+// check has run. Texts are sanitised again, sources and list capped, counters
+// clamped, and a fingerprint that is not 64 hex characters is dropped.
+func certsToProto(c pulse.CertCheck) *kubepulsev1.CertCheck {
+	if c.CheckedTime.IsZero() {
+		return nil
+	}
+	list := c.Certs
+	if len(list) > pulse.MaxCerts {
+		list = list[:pulse.MaxCerts]
+	}
+	out := &kubepulsev1.CertCheck{
+		CheckedTime:         timestamppb.New(c.CheckedTime),
+		KubeletState:        kubeletStateToProto(c.KubeletState),
+		KubeletsUnreachable: clampInt32(c.KubeletsUnreachable),
+		CertificatesTotal:   clampInt32(max(c.Total, len(list))),
+	}
+	for _, ce := range list {
+		srcs := ce.Sources
+		if len(srcs) > certMaxSources {
+			srcs = srcs[:certMaxSources]
+		}
+		pc := &kubepulsev1.Certificate{
+			Subject:     pulse.Truncate(ce.Subject, certTextLen),
+			NotAfter:    optTime(ce.NotAfter),
+			Fingerprint: hexFingerprint(ce.Fingerprint),
+			LastRead:    optTime(ce.LastRead),
+		}
+		for _, s := range srcs {
+			pc.Sources = append(pc.Sources, &kubepulsev1.CertSource{
+				Kind: pulse.Truncate(s.Kind, certTextLen),
+				Name: pulse.Truncate(s.Name, certNameLen),
+			})
+		}
+		out.Certificates = append(out.Certificates, pc)
+	}
+	return out
+}
+
+// hexFingerprint returns fp when it is a SHA-256 in lower-case hex, else "".
+func hexFingerprint(fp string) string {
+	if len(fp) != certFingerprintLen {
+		return ""
+	}
+	for _, r := range fp {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return ""
+		}
+	}
+	return fp
+}
+
+// kubeletStateToProto maps the agent's state; unknown values become
+// unspecified.
+func kubeletStateToProto(s pulse.KubeletState) kubepulsev1.KubeletCertState {
+	switch s {
+	case pulse.KubeletStateOff, pulse.KubeletStateNoAccess, pulse.KubeletStatePartial, pulse.KubeletStateOK:
+		return kubepulsev1.KubeletCertState(s)
+	}
+	return kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_UNSPECIFIED
+}
+
+// clampInt32 keeps n within 0..MaxInt32.
+func clampInt32(n int) int32 {
+	return int32(min(max(n, 0), math.MaxInt32))
 }
 
 func resourcesToProto(r pulse.Resources) *kubepulsev1.Resources {

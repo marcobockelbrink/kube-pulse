@@ -7,6 +7,7 @@ struct OverviewView: View {
   @EnvironmentObject private var model: AppModel
   @EnvironmentObject private var session: AppSession
   @Environment(\.isDemo) private var isDemo
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
   @Binding var path: [UUID]
   @State private var showAdd = false
   @State private var showHistory = false
@@ -29,7 +30,15 @@ struct OverviewView: View {
     .navigationDestination(isPresented: $showHistory) { EventLogView(clusterID: nil) }
     #if DEBUG
       .onAppear {
-        if ProcessInfo.processInfo.arguments.contains("-KPDemoHistory") { showHistory = true }
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-KPDemoHistory") { showHistory = true }
+        // Prüfung und Bildschirmfotos hoch oder quer (der Simulator läuft hier ohne Oberfläche).
+        if let i = arguments.firstIndex(of: "-KPDemoOrientation"), i + 1 < arguments.count,
+          let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        {
+          let mask: UIInterfaceOrientationMask = arguments[i + 1] == "landscape" ? .landscapeRight : .portrait
+          scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+        }
       }
     #endif
     // „Eigenen Cluster hinzufügen“ aus der Demo: hier im echten Modell öffnen.
@@ -88,9 +97,19 @@ struct OverviewView: View {
     return ScrollView {
       VStack(spacing: 20) {
         header
-        BigLight(light: light)
-          .padding(.top, 12)
-        headline(light: light, rows: rows, now: now)
+        switch OverviewLayout.light(verticalSizeClass: verticalSizeClass) {
+        case .large:
+          BigLight(light: light)
+            .padding(.top, 12)
+          headline(light: light, rows: rows, now: now, alignment: .center)
+        case .small:
+          // Wenig Höhe (quer): Ampel klein neben dem Satz, die Liste bleibt sichtbar.
+          HStack(spacing: 16) {
+            BigLight(light: light, size: .small)
+            headline(light: light, rows: rows, now: now, alignment: .leading)
+            Spacer(minLength: 0)
+          }
+        }
         if model.needsAppUpdate {
           UpdateBanner()
         }
@@ -109,6 +128,7 @@ struct OverviewView: View {
         }
         if !rows.isEmpty || !model.events.isEmpty {
           HistoryButton(latest: model.events.first { $0.kind != .agentHistoryStart }, now: now) { showHistory = true }
+            .accessibilityIdentifier("kp.overview.history")
         }
         if rows.isEmpty {
           Button {
@@ -127,6 +147,7 @@ struct OverviewView: View {
       .padding(.horizontal, 20)
       .padding(.bottom, 28)
     }
+    .readableColumn()
   }
 
   private var header: some View {
@@ -143,6 +164,7 @@ struct OverviewView: View {
       }
       Spacer()
       CircleButton(systemImage: "gearshape", label: "settings.title") { model.showSettings = true }
+        .accessibilityIdentifier("kp.overview.settings")
       // In der Demo führt Hinzufügen hinaus (Demo endet, echtes Hinzufügen öffnet).
       CircleButton(systemImage: "plus", label: "add.title") {
         if isDemo { session.endDemoAndAddCluster() } else { showAdd = true }
@@ -152,15 +174,15 @@ struct OverviewView: View {
   }
 
   @ViewBuilder
-  private func headline(light: Light, rows: [ClusterRecord], now: Date) -> some View {
-    VStack(spacing: 6) {
+  private func headline(light: Light, rows: [ClusterRecord], now: Date, alignment: TextAlignment) -> some View {
+    VStack(alignment: alignment == .leading ? .leading : .center, spacing: 6) {
       Text(verbatim: sentence(light: light, rows: rows, now: now))
         .font(.system(size: rows.isEmpty || light == .green ? 30 : 24, weight: .bold))
-        .multilineTextAlignment(.center)
+        .multilineTextAlignment(alignment)
         .foregroundStyle(Theme.text)
       Text(verbatim: subline(rows: rows, now: now))
         .font(.subheadline)
-        .multilineTextAlignment(.center)
+        .multilineTextAlignment(alignment)
         .foregroundStyle(Theme.secondary)
     }
     .accessibilityElement(children: .combine)
@@ -224,14 +246,17 @@ struct DemoStartButton: View {
 /// Großer Kreis mit zwei Ringen, Farbe und Symbol des Zustands.
 struct BigLight: View {
   let light: Light
+  /// Klein (quer auf dem iPhone): gleiche Ringe, auf ein Drittel verkleinert.
+  var size: OverviewLayout.LightSize = .large
   var body: some View {
     let style = LightStyle(light)
+    let k: CGFloat = size == .large ? 1 : 64.0 / 184.0
     ZStack {
-      Circle().fill(style.core.opacity(0.10)).frame(width: 184, height: 184)
-      Circle().fill(style.core.opacity(0.18)).frame(width: 136, height: 136)
-      Circle().fill(style.core).frame(width: 96, height: 96)
+      Circle().fill(style.core.opacity(0.10)).frame(width: 184 * k, height: 184 * k)
+      Circle().fill(style.core.opacity(0.18)).frame(width: 136 * k, height: 136 * k)
+      Circle().fill(style.core).frame(width: 96 * k, height: 96 * k)
       Image(systemName: style.symbol)
-        .font(.system(size: 44, weight: .bold))
+        .font(.system(size: 44 * k, weight: .bold))
         .foregroundStyle(style.symbolColor)
     }
     .accessibilityElement()
@@ -248,16 +273,22 @@ struct ClusterRow: View {
   var body: some View {
     HStack(spacing: 12) {
       Dot(color: LightStyle(summary).dot)
+      // Der Name geht vor: Wird es eng (iPhone Duo, große Schrift), kürzt zuerst der Grund rechts.
       Text(verbatim: record.config.name)
         .font(.body.weight(.semibold))
         .foregroundStyle(Theme.text)
         .lineLimit(1)
+        .layoutPriority(1)
       if AgentUpdate.showHint(agent: summary.pulse?.agentVersion, app: AgentUpdate.appVersion, isDemo: isDemo) {
         Image(systemName: "arrow.up.circle.fill")
           .font(.footnote.weight(.semibold))
           .foregroundStyle(Theme.warningText)
           .accessibilityLabel(Text(L10n.string("overview.agentUpdate")))
       }
+      // Sicherheitslücken: Schild und Anzahl, ändern die Ampel nie.
+      if let badge = summary.cve?.badge { CVEBadge(badge: badge) }
+      // Zertifikate, die in 30 Tagen oder früher ablaufen: Schlüssel und Anzahl, ändern die Ampel nie.
+      if let badge = summary.certs?.badge(now: now) { CertBadge(badge: badge) }
       Spacer(minLength: 8)
       Text(verbatim: detail)
         .font(.footnote)

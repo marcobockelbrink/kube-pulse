@@ -34,20 +34,42 @@ struct PushSection: View {
           toggle("push.red", s, \.red)
           toggle("push.yellow", s, \.yellow)
           toggle("push.green", s, \.green)
-          // Details gibt es nur zu Rot, Gelb und Grün.
-          toggle("push.details", s, \.details).disabled(!(s.red || s.yellow || s.green))
+          // Details gibt es nur zu Rot, Gelb, Grün und Sicherheitslücken.
+          toggle("push.details", s, \.details).disabled(!s.hasDetails)
           // Ältere, selbst betriebene Relays kennen den Schalter nicht.
           if model.silenceSupported(id) { toggle("push.unreachable", s, \.unreachable) }
+          // Älterer Relay ohne Hinweise: Auswahl gesperrt (die App fragt täglich neu), Grund im Fußtext.
+          CVEThresholdPicker(threshold: Binding(
+            get: { s.cveMin },
+            set: { t in
+              var next = s
+              next.cveMin = t
+              if !next.hasDetails { next.details = false }
+              Task { await model.setPush(next, for: id) }
+            }))
+            .disabled(!model.noticesSupported(id))
+          // Relay, der nur `cve` kennt: Auswahl gesperrt (die App fragt täglich neu), Grund im Fußtext.
+          CertThresholdPicker(threshold: Binding(
+            get: { s.certMin },
+            set: { t in
+              var next = s
+              next.certMin = t
+              if !next.hasDetails { next.details = false }
+              Task { await model.setPush(next, for: id) }
+            }))
+            .disabled(!model.certNoticesSupported(id))
+          // Relay ohne `node`: Schalter gesperrt (die App fragt täglich neu), Grund im Fußtext.
+          toggle("push.node", s, \.nodeLost).disabled(!model.nodeNoticesSupported(id))
         }
       } header: {
         Text("push.title")
       } footer: {
         if case .ready = state {
-          if model.silenceSupported(id) {
-            Text(verbatim: L10n.string("push.footer") + "\n\n" + L10n.string("push.unreachableFooter"))
-          } else {
-            Text("push.footer")
-          }
+          let parts = ["push.footer"] + (model.silenceSupported(id) ? ["push.unreachableFooter"] : [])
+            + [model.noticesSupported(id) ? "push.cveFooter" : "push.cveUnsupported"]
+            + (model.certNoticesSupported(id) ? [] : ["push.certUnsupported"])
+            + ["push.nodeFooter"] + (model.nodeNoticesSupported(id) ? [] : ["push.nodeUnsupported"])
+          Text(verbatim: parts.map { L10n.string($0) }.joined(separator: "\n\n"))
         }
       }
       .task { await model.loadPush(id) }
@@ -60,7 +82,7 @@ struct PushSection: View {
       set: { on in
         var next = s
         next[keyPath: path] = on
-        if !(next.red || next.yellow || next.green) { next.details = false }
+        if !next.hasDetails { next.details = false }
         Task { await model.setPush(next, for: id) }
       }))
   }
@@ -76,11 +98,40 @@ struct PushDefaultsSection: View {
       Toggle("push.yellow", isOn: $model.pushDefaults.yellow)
       Toggle("push.green", isOn: $model.pushDefaults.green)
       Toggle("push.details", isOn: $model.pushDefaults.details)
-        Toggle("push.unreachable", isOn: $model.pushDefaults.unreachable)
+      Toggle("push.unreachable", isOn: $model.pushDefaults.unreachable)
+      CVEThresholdPicker(threshold: $model.pushDefaults.cveMin)
+      CertThresholdPicker(threshold: $model.pushDefaults.certMin)
+      Toggle("push.node", isOn: $model.pushDefaults.nodeLost)
     } header: {
       Text("settings.push.defaults")
     } footer: {
       Text("push.defaultsFooter")
+    }
+  }
+}
+
+/// Auswahl „Sicherheitslücken: aus / ab mittel / ab hoch / ab kritisch“.
+struct CVEThresholdPicker: View {
+  @Binding var threshold: CVEThreshold
+
+  var body: some View {
+    Picker("push.cve", selection: $threshold) {
+      ForEach(CVEThreshold.allCases, id: \.self) { t in
+        Text(LocalizedStringKey(CVEText.thresholdKey(t))).tag(t)
+      }
+    }
+  }
+}
+
+/// Auswahl „Zertifikate: aus / alle Stufen (ab 30 Tagen) / nur 7 Tage und kürzer“.
+struct CertThresholdPicker: View {
+  @Binding var threshold: CertThreshold
+
+  var body: some View {
+    Picker("push.cert", selection: $threshold) {
+      ForEach(CertThreshold.allCases, id: \.self) { t in
+        Text(LocalizedStringKey(CertText.thresholdKey(t))).tag(t)
+      }
     }
   }
 }

@@ -110,6 +110,8 @@ type envOpts struct {
 	minApp int
 	// renew enables RenewDevice with a signer over the test PKI.
 	renew bool
+	// settings enables the cluster settings RPCs; nil = off.
+	settings ClusterSettings
 }
 
 func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
@@ -174,6 +176,9 @@ func newSecureEnv(t *testing.T, o envOpts) *secureEnv {
 		e.signer = enroll.NewSigner(caCert, caKey, nil)
 		srv.EnableRenew(Renewal{Signer: countingSigner{s: e.signer, n: &e.signs, gate: &e.signGate}, Entries: e.entries, Logger: logger,
 			Now: func() time.Time { return time.Now().Add(time.Duration(e.clockOffset.Load())) }})
+	}
+	if o.settings != nil {
+		srv.EnableSettings(o.settings)
 	}
 	go func() {
 		defer close(e.served)

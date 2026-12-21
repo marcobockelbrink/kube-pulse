@@ -13,6 +13,12 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
+/**
+ * Uhrzeit als "HH:MM", wie der Relay sie erwartet (`internal/pushproto/sleep.go`: nur 0–9). Immer mit `Locale.ROOT`:
+ * Mit der Gerätesprache schriebe Java auf Arabisch oder Persisch eigene Ziffern („٠٧:٠٥“).
+ */
+fun clockText(hour: Int, minute: Int): String = String.format(java.util.Locale.ROOT, "%02d:%02d", hour, minute)
+
 /** Zeitpunkt in der Woche, auf die Minute: [day] 1 = Montag … 7 = Sonntag, [time] "HH:MM". */
 data class WeekTime(val day: Int, val time: String) {
     internal val minuteOfDay: Int? get() = SleepSchedule.minutes(time)

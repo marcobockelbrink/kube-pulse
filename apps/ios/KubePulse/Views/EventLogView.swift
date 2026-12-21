@@ -19,7 +19,18 @@ enum EventText {
     case .agentHistoryStart: return L10n.string("event.agentHistoryStart", language: language)
     case .historyGap: return L10n.string("event.historyGap", language: language)
     case .historyTruncated: return L10n.string("event.historyTruncated", language: language)
+    case .nodeLost: return nodeTitle("event.nodeLost %@", e, language)
+    case .nodeRemovedAutoscaler: return nodeTitle("event.nodeRemovedAutoscaler %@", e, language)
+    case .nodeRemovedMaintenance: return nodeTitle("event.nodeRemovedMaintenance %@", e, language)
+    case .nodeRemoved: return nodeTitle("event.nodeRemoved %@", e, language)
+    case .nodeJoined: return nodeTitle("event.nodeJoined %@", e, language)
+    case .nodeChanged: return nodeTitle("event.nodeChanged %@", e, language)
     }
+  }
+
+  /// „node-3 verschwunden (…)“: Der Name steht im Titel (gesäubert, nie leer).
+  private static func nodeTitle(_ key: String, _ e: LogEntry, _ language: String?) -> String {
+    L10n.format(key, e.reasons.first ?? EventLog.emptyName, language: language)
   }
 
   /// Erklärung für Zeilen, die Fragen aufwerfen (Lücke, Kürzung); sonst nil.
@@ -54,7 +65,9 @@ enum EventText {
   }
 
   static func reasons(_ e: LogEntry, language: String? = nil) -> String {
-    e.reasons.map { reason($0, language: language) }.joined(separator: ", ")
+    // Bei Node-Einträgen steht der Name schon im Titel.
+    if e.kind.isNode { return "" }
+    return e.reasons.map { reason($0, language: language) }.joined(separator: ", ")
   }
 
   /// Hinweis „Agent-Verlauf seit …“ zur Marke `agentHistoryStart`.
@@ -73,6 +86,10 @@ enum EventText {
     case .connectionRestored: "wifi"
     case .colorChange, .agentHistoryStart: "clock"
     case .historyGap, .historyTruncated: "clock.badge.exclamationmark"
+    case .nodeLost: "exclamationmark.triangle"
+    case .nodeRemovedAutoscaler, .nodeRemovedMaintenance, .nodeRemoved: "minus.circle"
+    case .nodeJoined: "plus.circle"
+    case .nodeChanged: "square.stack.3d.up"
     }
   }
 
@@ -116,6 +133,7 @@ struct EventDot: View {
     switch entry.kind {
     case .colorChange: L10n.string((entry.to ?? .grey).nameKey)
     case .historyGap, .historyTruncated: EventText.title(entry)
+    case let k where k.isNode: EventText.title(entry)
     default: L10n.string("history.appEvent")
     }
   }
@@ -242,6 +260,7 @@ struct EventLogView: View {
             VStack(spacing: 0) {
               ForEach(Array(day.entries.enumerated()), id: \.element.key) { i, e in
                 EventRow(entry: e, clusterName: clusterID == nil ? name(of: e) : nil)
+                  .accessibilityIdentifier("kp.event.row")
                 if i < day.entries.count - 1 { Divider().overlay(Theme.separator) }
               }
             }
@@ -259,6 +278,7 @@ struct EventLogView: View {
       .padding(.top, 8)
       .padding(.bottom, 28)
     }
+    .readableColumn()
     .background(Theme.background.ignoresSafeArea())
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)

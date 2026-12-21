@@ -7,14 +7,42 @@
 ### Was ist das?
 
 **kube-pulse** zeigt, ob deine Kubernetes-Cluster gesund sind: eine Ampel je Cluster,
-**rein lesend**. Ein kleiner Agent im Cluster sammelt den „Puls“ (Pods, Nodes) und rechnet
+**rein lesend**. Ein kleiner Agent im Cluster sammelt den „Puls“ (Pods, Nodes, Rollouts) und rechnet
 die Farbe. Die iOS-App **Kube Pulse** und die CLI `kubepulse` zeigen sie an.
 
 - **Grün:** alle Nodes bereit, kein Pod crasht oder hängt.
-- **Gelb:** mindestens ein Pod crasht oder startet seit fünf Minuten nicht.
-- **Rot:** mindestens ein Node ist nicht bereit, oder der Cluster hat keine Nodes.
+- **Gelb:** mindestens ein Pod crasht oder startet seit fünf Minuten nicht, oder ein Rollout
+  hängt (Deployment über seiner Fortschrittsfrist, StatefulSet oder DaemonSet seit zehn
+  Minuten ohne Fortschritt). Die Apps nennen den Grund: crasht, nicht bereit oder Frist
+  überschritten.
+- **Rot:** mindestens ein Node ist nicht bereit, oder der Cluster hat keine Nodes. Ausgenommen sind
+  Nodes, die gerade **beitreten** (jünger als die Anlaufzeit, Standard 10 min) oder **in Wartung**
+  sind (gesperrt oder vom Autoscaler markiert, Standard 30 min): Sie bleiben grau, nicht rot.
 - **Grau** (nur App): keine frischen Daten. Die App zeigt nie Grün, ohne den Cluster
   wirklich gesehen zu haben.
+
+Mit Push gleicht der Agent außerdem die Kubernetes-Versionen (API-Server, Kubelets) mit einer
+CVE-Liste ab, die der Relay aus OSV und dem offiziellen Kubernetes-CVE-Feed baut. Die Apps
+zeigen die **Sicherheitslücken** im Cluster-Detail und melden neue und behobene CVEs ab einer
+wählbaren Stufe als Mitteilung. Die Ampel ändern sie nicht. Details:
+[docs/relay.md](docs/relay.md#cve-liste).
+
+Der Agent merkt sich außerdem, welche **Nodes kommen und gehen**. Verschwindet ein Node, ohne
+dass ein Autoscaler ihn entfernt oder er vorher gesperrt wurde (abgestürzte VM, von Hand gelöscht),
+kommt mit Push eine Mitteilung „Node … ist verschwunden“ und ein Eintrag im Verlauf; geplantes
+Verkleinern und Wartung bleiben still (nur Verlaufseintrag). Anlaufzeit und Wartungsfrist stellen
+Geräte mit Login (OIDC) ein, nicht Einladungs-Geräte. Die Ampel
+ändert die Mitteilung nie. Grenzen: Ein Agent-Neustart vergisst, was währenddessen verschwand. Details:
+[docs/architecture.md](docs/architecture.md#nodes-kommen-und-gehen).
+
+Der Agent liest außerdem das Ablaufdatum der **Kern-Zertifikate** des Clusters: Cluster-CA,
+API-Server (jede Adresse), Client- und Front-Proxy-CA, die CA-Bündel der Webhooks und
+APIServices und die Serving-Zertifikate der Kubelets. Er braucht dafür kein Leserecht auf
+Secrets. Die Apps zeigen sie im Cluster-Detail, kürzeste Restlaufzeit zuerst, und melden
+30 Tage, 7 Tage, 1 Tag vorher und „abgelaufen“ als Mitteilung (Schwelle je Cluster
+einstellbar). Die Ampel ändern sie nicht. Die Kubelet-Prüfung ist ein Chart-Schalter
+(`certificates.kubelet`) und braucht bei NetworkPolicy `networkPolicy.nodeCIDRs`, siehe
+[docs/deploy.md](docs/deploy.md#ablaufende-kern-zertifikate).
 
 <img src="site/public/assets/screens/overview-de.png" alt="Kube Pulse: Übersicht mit mehreren Clustern" width="280">
 
@@ -32,7 +60,7 @@ Webseite: [kube-pulse.app](https://kube-pulse.app) ·
 | **Android-App „Kube Pulse“** (Kotlin/Compose) | Ampel für mehrere Cluster, Push je Cluster, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
 | **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
-| **Relay** (Go, optional) | Feedback aus der App und Push über APNs; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
+| **Relay** (Go, optional) | Feedback aus der App, Push über APNs und FCM, CVE-Liste für die Agents; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
 
 Zusammenspiel, Datenflüsse und Schlüssel: [docs/architecture.md](docs/architecture.md).
 
@@ -59,7 +87,7 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
 
    ```sh
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-     --version 1.2.0 -n kube-pulse -f my-values.yaml
+     --version 1.3.0 -n kube-pulse -f my-values.yaml
    ```
 
 3. Wer den Puls sehen darf, regelt RBAC: Verb `get` auf `pulses` in der API-Gruppe
@@ -89,7 +117,7 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
    kubectl -n kube-pulse create secret generic kube-pulse-push \
      --from-literal=push_key=$(openssl rand -hex 32)
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-     --version 1.2.0 -n kube-pulse -f my-values.yaml \
+     --version 1.3.0 -n kube-pulse -f my-values.yaml \
      --set push.enabled=true --set push.secretName=kube-pulse-push \
      --set 'networkPolicy.relayCIDRs={<Relay-Adresse>/32}'
    ```
@@ -108,15 +136,19 @@ Farbwechsel (CLI: `kubepulse events`). Bauen, Installieren und Sicherheitsmodell
 [ADR-004](docs/adr/004-native-apps.md).
 
 Die Android-App (`apps/android/`, Kotlin/Jetpack Compose) zeigt dieselbe Ampel, mit
-Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün, Nicht erreichbar) über den Relay und Firebase Cloud
+Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken) über den Relay und Firebase Cloud
 Messaging; Clusternamen und Details sieht dabei nur das Telefon. Bauen (`make -C apps/android check`),
 Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 
 ### Sicherheit in Kürze
 
-- **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes, `list`
+- **Rein lesend:** Der Agent darf nur `get`/`list`/`watch` auf Pods und Nodes, `list`/`watch`
+  auf Deployments, ReplicaSets, StatefulSets und DaemonSets (hängende Rollouts), `list`
   auf die Messwerte der Nodes (`metrics.k8s.io`, abschaltbar mit `metrics.enabled: false`) und
-  `create` auf `subjectaccessreviews` (Rechteprüfung). Keine Schreibrechte. Einzige Ausnahme,
+  `create` auf `subjectaccessreviews` (Rechteprüfung), für die Zertifikate `list` auf
+  `validatingwebhookconfigurations`, `mutatingwebhookconfigurations` und `apiservices` (nur die
+  CA-Bündel), `list` auf `endpointslices` in `default` und `get` auf genau eine ConfigMap
+  (`extension-apiserver-authentication`) in `kube-system`. Kein Recht auf Secrets. Keine Schreibrechte. Einzige Ausnahme,
   nur mit eingeschalteten Einladungen (`invite.enabled`): `update` auf `invitations/status` im
   eigenen Namespace ([ADR-005](docs/adr/005-invitation-enrollment.md)). Eine Role im eigenen
   Namespace gibt dem Agenten immer `get`/`list`/`watch` auf `revocations` (Gerätesperren), mit
@@ -159,7 +191,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 ### Status
 
 Meilensteine M0 bis M8 sind umgesetzt: Agent, Puls, Protobuf-API, i18n, HA ohne Leader,
-gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v1.2.0; Server, Chart und CLI tragen seit 1.1.0 dieselbe Haupt- und
+gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v1.3.0; Server, Chart und CLI tragen seit 1.1.0 dieselbe Haupt- und
 Nebennummer wie die Apps. Seit v0.8.0 melden die Apps
 auch Cluster, die sich 20 Minuten nicht melden, und kennen Schlafzeiten je Cluster
 ([docs/relay.md](docs/relay.md)). Die iOS-App gibt es im [App Store](https://apps.apple.com/app/kube-puls/id6844105474), neue Stände
@@ -173,12 +205,37 @@ Liste aller Meilensteine: [docs/milestones.md](docs/milestones.md).
 
 **kube-pulse** shows whether your Kubernetes clusters are healthy: one traffic light per
 cluster, **strictly read-only**. A small agent in the cluster collects the "pulse" (pods,
-nodes) and computes the colour. The iOS app **Kube Pulse** and the CLI `kubepulse` display it.
+nodes, rollouts) and computes the colour. The iOS app **Kube Pulse** and the CLI `kubepulse` display it.
 
 - **Green:** all nodes ready, no pod crashing or stuck.
-- **Yellow:** at least one pod is crashing or has not been able to start for five minutes.
-- **Red:** at least one node is not ready, or the cluster has no nodes.
+- **Yellow:** at least one pod is crashing or has not been able to start for five minutes, or a
+  rollout is stuck (a Deployment past its progress deadline, a StatefulSet or DaemonSet
+  without progress for ten minutes). The apps name the reason: crashing, not ready or deadline exceeded.
+- **Red:** at least one node is not ready, or the cluster has no nodes. Nodes that are currently
+  **joining** (younger than the join grace, default 10 min) or **in maintenance** (cordoned or
+  marked by an autoscaler, default 30 min) are exempt: they show grey, not red.
 - **Grey** (app only): no fresh data. The app never shows green unless it actually saw the cluster.
+
+With push, the agent also matches the Kubernetes versions (API server, kubelets) against a CVE
+list the relay builds from OSV and the official Kubernetes CVE feed. The apps show the
+**vulnerabilities** in the cluster detail and notify about new and fixed CVEs from a chosen
+level up. They never change the light. Details: [docs/relay.md](docs/relay.md#cve-list).
+
+The agent also tracks which **nodes come and go**. If a node vanishes without an autoscaler
+removing it or it having been cordoned first (crashed VM, deleted by hand), push sends a
+notification "node ... has vanished" and the history gets an entry; planned scale-down and
+maintenance stay silent (history entry only). Devices with login (OIDC), not invitation devices, set
+the join grace and the maintenance grace. The notice never changes
+the light. Limits: an agent restart forgets what vanished meanwhile. Details:
+[docs/architecture.md](docs/architecture.md#nodes-come-and-go).
+
+The agent also reads the expiry of the cluster's **core certificates**: cluster CA, API server
+(every address), client and front-proxy CA, the CA bundles of webhooks and APIServices, and the
+kubelets' serving certificates. It needs no read access to Secrets. The apps list them in the
+cluster detail, shortest remaining time first, and notify 30 days, 7 days and 1 day before and
+on "expired" (threshold per cluster). They never change the light. The kubelet check is a chart
+switch (`certificates.kubelet`) and needs `networkPolicy.nodeCIDRs` with a NetworkPolicy, see
+[docs/deploy.md](docs/deploy.md#ablaufende-kern-zertifikate).
 
 <img src="site/public/assets/screens/overview-en.png" alt="Kube Pulse: overview with several clusters" width="280">
 
@@ -196,7 +253,7 @@ Website: [kube-pulse.app](https://kube-pulse.app/en/) ·
 | **Android app "Kube Pulse"** (Kotlin/Compose) | traffic light for several clusters, push per cluster, app lock; closed test on Google Play | `apps/android/` |
 | **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
 | **Helm chart** | installation in the cluster | `deploy/helm/kube-pulse/` |
-| **Relay** (Go, optional) | feedback from the app and push through APNs; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
+| **Relay** (Go, optional) | feedback from the app, push through APNs and FCM, CVE list for the agents; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
 
 How it fits together, data flows and keys: [docs/architecture.md](docs/architecture.md#english).
 
@@ -226,7 +283,7 @@ Full guide with all values, signature verification and NetworkPolicy notes:
 
    ```sh
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-     --version 1.2.0 -n kube-pulse -f my-values.yaml
+     --version 1.3.0 -n kube-pulse -f my-values.yaml
    ```
 
 3. RBAC decides who may see the pulse: verb `get` on `pulses` in the API group
@@ -256,7 +313,7 @@ Full guide with all values, signature verification and NetworkPolicy notes:
    kubectl -n kube-pulse create secret generic kube-pulse-push \
      --from-literal=push_key=$(openssl rand -hex 32)
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-     --version 1.2.0 -n kube-pulse -f my-values.yaml \
+     --version 1.3.0 -n kube-pulse -f my-values.yaml \
      --set push.enabled=true --set push.secretName=kube-pulse-push \
      --set 'networkPolicy.relayCIDRs={<relay-address>/32}'
    ```
@@ -275,15 +332,19 @@ it shows all values and the fingerprint of the server CA. Plus a history of colo
 [ADR-004](docs/adr/004-native-apps.md).
 
 The Android app (`apps/android/`, Kotlin/Jetpack Compose) shows the same traffic light with
-notifications per cluster (red, yellow, green again, unreachable) via the relay and Firebase Cloud
+notifications per cluster (red, yellow, green again, unreachable, vulnerabilities) via the relay and Firebase Cloud
 Messaging; only the phone sees cluster names and details. Build (`make -C apps/android check`),
 signing and security model: [docs/app-android.md](docs/app-android.md#english).
 
 ### Security in brief
 
-- **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes, `list` the node
+- **Read-only:** the agent may only `get`/`list`/`watch` pods and nodes, `list`/`watch`
+  deployments, replicasets, statefulsets and daemonsets (stuck rollouts), `list` the node
   metrics (`metrics.k8s.io`, can be switched off with `metrics.enabled: false`) and `create`
-  `subjectaccessreviews` (permission checks). No write access. The one exception, only with
+  `subjectaccessreviews` (permission checks); for the certificates `list` on
+  `validatingwebhookconfigurations`, `mutatingwebhookconfigurations` and `apiservices` (only the
+  CA bundles), `list` on `endpointslices` in `default` and `get` on exactly one ConfigMap
+  (`extension-apiserver-authentication`) in `kube-system`. No access to Secrets. No write access. The one exception, only with
   invitations enabled (`invite.enabled`): `update` on `invitations/status` in its own namespace
   ([ADR-005](docs/adr/005-invitation-enrollment.md)). A Role in its own namespace always grants
   `get`/`list`/`watch` on `revocations` (device blocks), with invitations also on `invitations`.
@@ -324,7 +385,7 @@ Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-gr
 ### Status
 
 Milestones M0 to M8 are implemented: agent, pulse, Protobuf API, i18n, HA without a leader,
-gRPC security and device enrollment. Current version: v1.2.0; since 1.1.0 server, chart and CLI share the major and minor
+gRPC security and device enrollment. Current version: v1.3.0; since 1.1.0 server, chart and CLI share the major and minor
 number with the apps. Since v0.8.0 the apps also
 report clusters that have been silent for 20 minutes and know sleep times per cluster
 ([docs/relay.md](docs/relay.md)). The iOS app is on the [App Store](https://apps.apple.com/app/kube-puls/id6844105474), new builds come

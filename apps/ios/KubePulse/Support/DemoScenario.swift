@@ -9,8 +9,8 @@ import KubePulseKit
   /// Eigene Einstellungs-Ablage der Demo (wird bei jedem Start geleert).
   static let defaultsSuite = "KPDemo"
 
-  /// Drei Cluster im Startzustand des Drehbuchs (dazu „Testumgebung“, die schläft): Produktion rot (worker-4),
-  /// Staging gelb (crashende und hängende Pods, ein Node-Hinweis), docker-lab
+  /// Drei Cluster im Startzustand des Drehbuchs: Produktion rot (worker-4),
+  /// Staging gelb (crashende und hängende Pods, ein hängender Rollout, ein Node-Hinweis), docker-lab
   /// grün; dazu ein Verlauf. Jeder Cluster zeigt seine Auslastung: Produktion
   /// und Staging mit Messwerten, docker-lab ohne (kein Metrics-Server).
   /// App-Sperre aus.
@@ -21,7 +21,6 @@ import KubePulseKit
     model.setState(.live(productionRed(now: now), receivedAt: now.addingTimeInterval(-6)), for: prod)
     model.setState(.live(stagingYellow(now: now), receivedAt: now.addingTimeInterval(-4)), for: staging)
     model.setState(.live(labGreen(), receivedAt: now.addingTimeInterval(-8)), for: lab)
-    putToSleep(model, records, now: now)
     return model
   }
 
@@ -36,12 +35,14 @@ import KubePulseKit
     // Nie auf `UserDefaults.standard` ausweichen: ohne eigene Ablage kein Start.
     let defaults = UserDefaults(suiteName: defaultsSuite)!
     defaults.set(locked, forKey: AppModel.lockKey)
-    return AppModel(environment: AppEnvironment(
+    let model = AppModel(environment: AppEnvironment(
       clusterStore: DemoStore(records: records), secrets: DemoSecrets(), keys: DemoKeys(),
       login: DemoLogin(), enroller: { _ in DemoEnroller() }, pulseSource: nil,
       oidcClient: { _, _ in throw URLError(.notConnectedToInternet) },
       ownerAuth: DemoOwner(), defaults: defaults, now: { Date() }, wipeSecrets: {},
       eventLog: EventLog(store: DemoEventStore(entries: events)), eventSource: nil))
+    model.demoSettings = DemoSettings()
+    return model
   }
 
   /// „Produktion“, „Staging“, „docker-lab“ (Adressen unter `example.org`).
@@ -50,17 +51,7 @@ import KubePulseKit
       record("Produktion", enrolledDaysAgo: 3, now: now),
       record("Staging", enrolledDaysAgo: 4, now: now),
       record("docker-lab", enrolledDaysAgo: 8, now: now),
-      record("Testumgebung", enrolledDaysAgo: 12, now: now),
     ]
-  }
-
-  /// „Testumgebung“ schläft laut Schlafzeit bis zum nächsten Morgen um 07:00.
-  static func putToSleep(_ model: AppModel, _ records: [ClusterRecord], now: Date) {
-    guard records.count > 3 else { return }
-    let cal = Calendar.current
-    let wake = cal.nextDate(after: now, matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(8 * 3600)
-    model.setState(.noConnection, for: records[3].id)
-    model.demoSilence[records[3].id] = .sleeping(until: wake)
   }
 
   // MARK: Bausteine (auch für `DemoDriver`)
@@ -74,6 +65,11 @@ import KubePulseKit
     p.podsTotal = running
     p.intervalSeconds = 15
     p.agentVersion = "0.4.0"
+    // CVE-Prüfung läuft, ohne Fund (Produktion bekommt einen, `productionCVE`).
+    p.cve.state = .ok
+    p.cve.listTime = .init(date: Date().addingTimeInterval(-2 * 3600))
+    // Zertifikatsprüfung läuft, ohne Fund (Staging bekommt welche, `stagingCerts`).
+    p.certs = certCheck([], now: Date())
     return p
   }
 
@@ -134,6 +130,21 @@ import KubePulseKit
 
   /// Gesamtzahl hängender Pods in Staging (alle gelistet).
   static let stagingStuck: Int32 = 2
+
+  /// Hängender Rollout in Staging: Deployment `web` in `shop`, neue Pods werden
+  /// nicht bereit (1 von 3), seit einer Viertelstunde.
+  static func stuckRollouts(now: Date) -> [Kubepulse_V1_StuckRollout] {
+    var web = Kubepulse_V1_StuckRollout()
+    web.namespace = "shop"
+    web.name = "web"
+    web.kind = "Deployment"
+    web.reason = "not_ready"
+    web.ready = 1
+    web.updated = 3
+    web.desired = 3
+    web.since = .init(date: now.addingTimeInterval(-15 * 60))
+    return [web]
+  }
 
   /// Hinweis zu einem Node in Staging; ändert die Farbe nicht (bleibt auch bei Grün).
   static func stagingNotices() -> [Kubepulse_V1_NodeNotice] {
@@ -242,7 +253,19 @@ import KubePulseKit
       node(s, "worker-2", pods: 26, cpu: 2_200, memory: 8.0),
       node(s, "worker-3", pods: 22, cpu: 1_800, memory: 7.2),
       node(s, "worker-4", pods: 19, cpu: 1_400, memory: 5.8),
+      // Der beitretende Node hat noch keine Pods.
+      node(s, "worker-5", pods: 0, cpu: 0, memory: 0),
     ]
+  }
+
+  /// Beitretender Node `worker-5` (docker-lab grün, „tritt bei“).
+  static func worker5(since: Date) -> Kubepulse_V1_NotReadyNode {
+    var node = Kubepulse_V1_NotReadyNode()
+    node.name = "worker-5"
+    node.reason = "KubeletNotReady"
+    node.state = .joining
+    node.since = .init(date: since)
+    return node
   }
 
   // MARK: Zustände
@@ -250,11 +273,65 @@ import KubePulseKit
   static func productionRed(now: Date) -> Kubepulse_V1_Pulse {
     var p = pulse(.red, ready: 5, total: 6, running: 487)
     p.notReadyNodes = [worker4(since: now.addingTimeInterval(-180))]
+    p.cve = productionCVE(now: now)
     return withLoad(p, productionNodes(worker4Measured: false))
   }
 
-  static func productionGreen() -> Kubepulse_V1_Pulse {
-    withLoad(pulse(.green, ready: 6, total: 6, running: 487), productionNodes(worker4Measured: true))
+  static func productionGreen(now: Date = Date()) -> Kubepulse_V1_Pulse {
+    var p = pulse(.green, ready: 6, total: 6, running: 487)
+    p.cve = productionCVE(now: now)
+    return withLoad(p, productionNodes(worker4Measured: true))
+  }
+
+  /// Ein Beispiel-Fund in Produktion: Kubelet auf 1.31.2 (alle 6 Nodes), behoben in 1.31.6; Liste von vor 2 h.
+  /// Ändert die Farbe nicht. Die anderen Cluster haben keinen Fund.
+  static func productionCVE(now: Date) -> Kubepulse_V1_CveCheck {
+    var c = Kubepulse_V1_CveCheck()
+    c.state = .ok
+    c.listTime = .init(date: now.addingTimeInterval(-2 * 3600))
+    var v = Kubepulse_V1_Vulnerability()
+    v.id = "CVE-2025-1767"
+    v.component = "kubelet"
+    v.severity = .high
+    var nodes = Kubepulse_V1_VersionCount()
+    nodes.version = "1.31.2"
+    nodes.nodes = 6
+    v.current = [nodes]
+    v.fixedVersions = ["1.31.6"]
+    v.url = "https://www.cve.org/CVERecord?id=CVE-2025-1767"
+    c.vulnerabilities = [v]
+    c.vulnerabilitiesTotal = 1
+    return c
+  }
+
+  /// Zertifikate in Staging: kubelet node-3 in 5 Tagen (rot), apiserver in 24 Tagen (gelb), cluster-ca in 9 Jahren;
+  /// Kubelet-Prüfung ohne Fehler. Ändern die Farbe nicht.
+  static func stagingCerts(now: Date) -> Kubepulse_V1_CertCheck {
+    certCheck([
+      ("kubelet", "node-3", 5 * 86_400 + 3_600), ("apiserver", "10.0.0.10:6443", 24 * 86_400 + 3_600),
+      ("cluster-ca", "cluster-ca", 9 * 365 * 86_400 + 3_600),
+    ], now: now)
+  }
+
+  /// Zertifikatsprüfung von vor 2 Minuten mit den Zertifikaten (Art, Fundort, Restlaufzeit in Sekunden).
+  static func certCheck(_ list: [(kind: String, name: String, remaining: TimeInterval)], now: Date) -> Kubepulse_V1_CertCheck {
+    var c = Kubepulse_V1_CertCheck()
+    c.checkedTime = .init(date: now.addingTimeInterval(-120))
+    c.kubeletState = .ok
+    c.certificates = list.map { e in
+      var x = Kubepulse_V1_Certificate()
+      var src = Kubepulse_V1_CertSource()
+      src.kind = e.kind
+      src.name = e.name
+      x.sources = [src]
+      x.subject = "CN=\(e.name)"
+      x.notAfter = .init(date: now.addingTimeInterval(e.remaining))
+      x.fingerprint = String(repeating: "ab", count: 32)
+      x.lastRead = c.checkedTime
+      return x
+    }
+    c.certificatesTotal = Int32(list.count)
+    return c
   }
 
   static func stagingYellow(now: Date) -> Kubepulse_V1_Pulse {
@@ -263,19 +340,29 @@ import KubePulseKit
     p.crashingPods = crashingPods(now: now)
     p.podsStuck = stagingStuck
     p.stuckPods = stuckPods(now: now)
+    p.stuckRollouts = stuckRollouts(now: now)
+    p.rolloutsStuck = Int32(p.stuckRollouts.count)
     p.nodeNotices = stagingNotices()
     p.nodesNoticed = Int32(p.nodeNotices.count)
+    p.certs = stagingCerts(now: now)
     return withLoad(p, stagingNodes())
   }
 
   static func stagingGreen() -> Kubepulse_V1_Pulse {
     var p = pulse(.green, ready: 3, total: 3, running: 212)
+    p.certs = stagingCerts(now: Date())
     p.nodeNotices = stagingNotices()
     p.nodesNoticed = Int32(p.nodeNotices.count)
     return withLoad(p, stagingNodes())
   }
 
-  static func labGreen() -> Kubepulse_V1_Pulse { withLoad(pulse(.green, ready: 4, total: 4, running: 96), labNodes()) }
+  /// docker-lab: grün mit einem Node, der noch beitritt (färbt die Ampel nicht).
+  static func labGreen() -> Kubepulse_V1_Pulse {
+    var p = pulse(.green, ready: 4, total: 5, running: 96)
+    p.nodesJoining = 1
+    p.notReadyNodes = [worker5(since: Date().addingTimeInterval(-150))]
+    return withLoad(p, labNodes())
+  }
 
   /// Erfundener Verlauf (heute, gestern, vor drei Tagen) für die drei Cluster.
   static func events(_ records: [ClusterRecord], now: Date) -> [LogEntry] {
@@ -286,6 +373,9 @@ import KubePulseKit
       LogEntry(id: "d1", clusterID: prod, time: ago(180), kind: .colorChange, from: .green, to: .red, reasons: ["worker-4"]),
       LogEntry(id: "d2", clusterID: staging, time: ago(22 * 60), kind: .colorChange, from: .green, to: .yellow,
                reasons: EventLog.reasons(of: stagingYellowEvent(now: now))),
+      LogEntry(id: "n1", clusterID: lab, time: ago(150), kind: .nodeJoined, reasons: ["worker-5"]),
+      LogEntry(id: "n2", clusterID: prod, time: ago(5 * 3600), kind: .nodeRemovedAutoscaler, reasons: ["worker-7"]),
+      LogEntry(id: "n3", clusterID: staging, time: ago(40 * 3600), kind: .nodeLost, reasons: ["worker-3"]),
       LogEntry(id: "a1", clusterID: lab, time: ago(40 * 60), kind: .connectionRestored),
       LogEntry(id: "a2", clusterID: lab, time: ago(52 * 60), kind: .connectionLost),
       LogEntry(id: "g1", clusterID: prod, time: ago(20 * 3600), kind: .historyGap),
@@ -361,4 +451,23 @@ private struct DemoEnroller: DeviceEnroller {
 
 private struct DemoOwner: OwnerAuthenticator {
   func authenticate(reason: String) async -> Bool { false }
+}
+
+/// Einstellungen der Demo: Standardwerte, änderbar, nur im Speicher.
+private final class DemoSettings: ClusterSettingsSource, @unchecked Sendable {
+  private let lock = NSLock()
+  private var grace = ClusterGrace(joinMinutes: 10, maintenanceMinutes: 30, version: 0, editable: true, persisted: true)
+
+  func clusterSettings(accessToken: String) async throws -> ClusterGrace {
+    lock.withLock { grace }
+  }
+
+  func setClusterSettings(joinMinutes: Int, maintenanceMinutes: Int, baseVersion: Int64, accessToken: String) async throws -> ClusterGrace {
+    lock.withLock {
+      grace.joinMinutes = joinMinutes
+      grace.maintenanceMinutes = maintenanceMinutes
+      grace.version += 1
+      return grace
+    }
+  }
 }

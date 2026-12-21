@@ -1,12 +1,19 @@
 package io.github.marcobockelbrink.kubepulse.core.demo
 
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
+import io.github.marcobockelbrink.kubepulse.core.CertTone
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import io.github.marcobockelbrink.kubepulse.core.Share
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.cpuShare
 import io.github.marcobockelbrink.kubepulse.core.light
 import io.github.marcobockelbrink.kubepulse.core.memoryShare
@@ -20,6 +27,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.URI
@@ -43,14 +51,11 @@ class DemoTest {
     @Test
     fun scenarioHasThreeLiveClusters() {
         val clusters = DemoScenario.initial(now)
-        assertEquals(listOf("Produktion", "Staging", "docker-lab", "Testumgebung"), clusters.map { it.config.name })
-        assertTrue(clusters.take(3).all { it.state is ClusterState.Live && it.sleepsUntil == null })
-        // Der vierte schläft laut Schlafzeit bis zum nächsten Morgen und hat keine Daten.
-        val sleeping = clusters[3]
-        assertEquals(ClusterState.NoConnection, sleeping.state)
-        assertTrue(sleeping.sleepsUntil!!.isAfter(now) && !sleeping.sleepsUntil!!.isAfter(now.plusSeconds(86_400)))
+        // Genau drei, alle mit Daten (wie in Prüfhinweisen, Store-Texten und Website).
+        assertEquals(listOf("Produktion", "Staging", "docker-lab"), clusters.map { it.config.name })
+        assertTrue(clusters.all { it.state is ClusterState.Live })
         assertEquals(
-            mapOf("Produktion" to Light.RED, "Staging" to Light.YELLOW, "docker-lab" to Light.GREEN, "Testumgebung" to Light.GREY),
+            mapOf("Produktion" to Light.RED, "Staging" to Light.YELLOW, "docker-lab" to Light.GREEN),
             lights(clusters, now),
         )
     }
@@ -69,7 +74,7 @@ class DemoTest {
             assertEquals(c.enrolledAt.plus(Duration.ofDays(30)), c.deviceNotAfter)
         }
         assertEquals("feste IDs je Cluster", clusters.map { it.config.id }, DemoScenario.initial(now.plusSeconds(99)).map { it.config.id })
-        assertEquals(4, clusters.map { it.config.id }.toSet().size)
+        assertEquals(3, clusters.map { it.config.id }.toSet().size)
     }
 
     @Test
@@ -114,11 +119,12 @@ class DemoTest {
         // Hängende Pods, der am längsten hängende zuerst; die Zahl passt zur Liste.
         assertEquals(
             listOf(
-                StuckPod("monitoring", "loki-0", "Unschedulable", "", "", now.minusSeconds(60L * 25)),
+                // Wie iOS (DemoScenario.swift stuckPods): erst das Image, dann der unplanbare Pod.
                 StuckPod(
-                    "payments", "checkout-6c5d8f7b9-h4tzn", "ImagePullBackOff", "checkout",
-                    "registry.example.org/payments/checkout:2.4.1", now.minusSeconds(60L * 11),
+                    "payments", "worker-6c8d5f7b9-hq4zt", "ImagePullBackOff", "worker",
+                    "registry.example.org/payments/worker:2.9.0", now.minusSeconds(60L * 34),
                 ),
+                StuckPod("monitoring", "loki-0", "Unschedulable", "", "", now.minusSeconds(60L * 18)),
             ),
             staging.pulse.stuckPods,
         )
@@ -133,15 +139,62 @@ class DemoTest {
         }
 
         assertEquals(PulseStatus.GREEN, lab.pulse.status)
-        assertEquals(4 to 4, lab.pulse.nodesReady to lab.pulse.nodesTotal)
+        assertEquals("docker-lab: worker-5 tritt bei", 4 to 5, lab.pulse.nodesReady to lab.pulse.nodesTotal)
+        assertEquals(listOf("worker-5"), lab.pulse.notReadyNodes.map { it.name })
+        assertEquals(1, lab.pulse.nodesJoining)
         assertEquals(96, lab.pulse.podsRunning)
         assertEquals(now.minusSeconds(8), lab.receivedAt)
+    }
+
+    /** Staging zeigt einen hängenden Rollout (wie iOS): Deployment `web`, neue Pods werden nicht bereit (1 von 3). */
+    @Test
+    fun stagingShowsAStuckRollout() {
+        val (prod, staging, lab) = DemoScenario.initial(now).take(3).map { live(it).pulse }
+        assertEquals(
+            listOf(StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = now.minusSeconds(60L * 15))),
+            staging.stuckRollouts,
+        )
+        assertEquals(1, staging.rolloutsStuck)
+        for (p in listOf(prod, lab, DemoScenario.stagingGreen(now))) {
+            assertEquals(emptyList<StuckRollout>(), p.stuckRollouts)
+            assertEquals(0, p.rolloutsStuck)
+        }
+    }
+
+    /**
+     * Zertifikate in der Demo (wie iOS): Staging mit kubelet node-3 in 5 Tagen, apiserver 10.0.0.10:6443 in 24 Tagen
+     * und cluster-ca in 9 Jahren (jeweils eine Stunde Spielraum, damit abgerundet 5/24/9 dasteht); Kubelet-Zustand OK.
+     * Alle anderen: geprüft, ohne Zertifikat in der Liste.
+     */
+    @Test
+    fun stagingShowsCertificates() {
+        val (prod, staging, lab) = DemoScenario.initial(now).take(3).map { live(it).pulse }
+        val certs = staging.certs!!
+        assertEquals(now.minusSeconds(120), certs.checkedTime)
+        assertEquals(KubeletCerts.Ok, certs.kubelet)
+        assertEquals(3, certs.total)
+        assertEquals(
+            listOf("kubelet" to "node-3", "apiserver" to "10.0.0.10:6443", "cluster-ca" to "cluster-ca"),
+            certs.certificates.map { it.kind to it.name },
+        )
+        assertEquals(listOf(5L, 24L, 9L * 365), certs.certificates.map { Duration.between(now, it.notAfter).toDays() })
+        assertEquals(listOf(CertTone.CRITICAL, CertTone.WARNING, CertTone.NEUTRAL), certs.certificates.map { it.tone(now) })
+        assertEquals(CertCheck.Badge(2, CertTone.CRITICAL), certs.badge(now))
+        assertTrue(certs.certificates.none { certs.isLastReadStale(it) })
+        for (p in listOf(prod, lab, DemoScenario.productionGreen(now), DemoScenario.labGreen(now))) {
+            val c = p.certs!!
+            assertEquals(now.minusSeconds(120), c.checkedTime)
+            assertEquals(emptyList<CertEntry>(), c.certificates)
+            assertEquals(0, c.total)
+            assertNull(c.badge(now))
+        }
+        assertEquals(certs.certificates.map { it.name }, DemoScenario.stagingGreen(now).certs!!.certificates.map { it.name })
     }
 
     /** Nach „Staging → grün“ ist nichts mehr übrig: keine hängenden Pods, kein Hinweis. */
     @Test
     fun stagingGreenHasNoProblems() {
-        val p = DemoScenario.stagingGreen()
+        val p = DemoScenario.stagingGreen(now)
         assertEquals(0 to 0, p.podsCrashing to p.podsStuck)
         assertTrue(p.crashingPods.isEmpty() && p.stuckPods.isEmpty() && p.nodeNotices.isEmpty())
     }
@@ -156,7 +209,7 @@ class DemoTest {
     @Test
     fun everyDemoClusterHasResources() {
         val (prod, staging, lab) = DemoScenario.initial(now).take(3).map { live(it).pulse }
-        for (p in listOf(prod, staging, lab, DemoScenario.productionGreen(), DemoScenario.stagingGreen(), DemoScenario.labGreen())) {
+        for (p in listOf(prod, staging, lab, DemoScenario.productionGreen(now), DemoScenario.stagingGreen(now), DemoScenario.labGreen(now))) {
             val r = p.resources
             assertTrue("Auslastung fehlt", r != null)
             r!!
@@ -186,14 +239,14 @@ class DemoTest {
         assertEquals(Share(65, true, 80), first.resources.cpuShare())
         assertEquals(Share(91, true, 85), first.resources.memoryShare())
         assertEquals(Light.RED, first.resources.memoryShare().light)
-        assertEquals(staging.resources to staging.nodeResources, DemoScenario.stagingGreen().let { it.resources to it.nodeResources })
+        assertEquals(staging.resources to staging.nodeResources, DemoScenario.stagingGreen(now).let { it.resources to it.nodeResources })
     }
 
     /** Produktion: solange worker-4 nicht bereit ist, gibt es von ihm keine Messwerte; danach wieder von allen. */
     @Test
     fun productionMeasuresAllNodesButTheOneNotReady() {
         val red = DemoScenario.productionRed(now)
-        val green = DemoScenario.productionGreen()
+        val green = DemoScenario.productionGreen(now)
         assertEquals(listOf(Share(43, true, 62), Share(52, true, 67), Share(74, true)), shares(red))
         assertEquals(listOf(Share(49, true, 62), Share(60, true, 67), Share(74, true)), shares(green))
         val unmeasured = red.nodeResources.filter { !it.resources.cpuShare().measured || !it.resources.memoryShare().measured }
@@ -204,8 +257,8 @@ class DemoTest {
     /** docker-lab hat keinen Metrics-Server: die Tachos zeigen die Reservierung. */
     @Test
     fun labHasNoMetrics() {
-        val lab = DemoScenario.labGreen()
-        assertEquals(listOf(Share(50, false, 50), Share(48, false, 48), Share(22, true)), shares(lab))
+        val lab = DemoScenario.labGreen(now)
+        assertEquals(listOf(Share(40, false, 40), Share(38, false, 38), Share(17, true)), shares(lab))
         assertTrue(lab.nodeResources.none { it.resources.cpuShare().measured || it.resources.memoryShare().measured })
     }
 
@@ -352,5 +405,75 @@ class DemoTest {
         assertEquals(clock.instant(), staging.receivedAt)
         assertEquals(clock.instant().minusSeconds(60L * 22), staging.pulse.crashingPods[0].since)
         assertNotEquals(now, staging.receivedAt)
+    }
+
+    /** Ein Beispiel-Fund in Produktion (wie iOS): CVE-2025-1767, hoch, kubelet 1.31.2 auf 6 Nodes, behoben in 1.31.6. */
+    @Test
+    fun productionShowsOneVulnerabilityWithoutChangingTheLight() {
+        val clusters = DemoScenario.initial(now)
+        val prod = live(clusters[0]).pulse.cve
+        assertEquals(io.github.marcobockelbrink.kubepulse.core.CveState.OK, prod.state)
+        assertEquals(now.minus(Duration.ofHours(2)), prod.listTime)
+        assertEquals(1, prod.total)
+        val v = prod.vulnerabilities.single()
+        assertEquals("CVE-2025-1767", v.id)
+        assertEquals("kubelet", v.component)
+        assertEquals(io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH, v.level)
+        assertEquals(listOf(io.github.marcobockelbrink.kubepulse.core.VersionCount("1.31.2", 6)), v.current)
+        assertEquals(listOf("1.31.6"), v.fixed)
+        assertEquals("https://www.cve.org/CVERecord?id=CVE-2025-1767", v.url)
+        assertFalse(v.managed)
+        // Die anderen: Prüfung läuft, nichts offen; die Ampel bleibt, wie sie war.
+        for (c in clusters.subList(1, 3)) {
+            val cve = live(c).pulse.cve
+            assertEquals(io.github.marcobockelbrink.kubepulse.core.CveState.OK, cve.state)
+            assertEquals(0, cve.total)
+        }
+        assertEquals(Light.RED, lights(clusters, now)["Produktion"])
+        assertEquals(1, DemoScenario.productionGreen(now).cve.total)
+        assertEquals(Light.GREEN, light(ClusterState.Live(DemoScenario.productionGreen(now), now), now))
+    }
+
+    // Der erfundene Verlauf (wie iOS `DemoScenario.events`): drei Cluster, Knoten-Ereignisse eingeschlossen.
+
+    private val demoNow: Instant = Instant.parse("2026-12-12T12:00:00Z")
+    private val demoIds = List(3) { java.util.UUID.randomUUID() }
+
+    @Test
+    fun demoHasNodeEvents() {
+        val events = DemoScenario.events(demoIds, demoNow)
+        val (prod, staging, lab) = demoIds
+        assertEquals(16, events.size)
+        assertEquals("neueste zuerst", events.sortedByDescending { it.time }.map { it.time }, events.map { it.time })
+        fun of(kind: LogKind) = events.filter { it.kind == kind }
+        assertEquals(listOf(lab to "worker-5"), of(LogKind.NODE_JOINED).map { it.clusterId to it.reasons.single() })
+        assertEquals(listOf(prod to "worker-7"), of(LogKind.NODE_REMOVED_AUTOSCALER).map { it.clusterId to it.reasons.single() })
+        assertEquals(listOf(staging to "worker-3"), of(LogKind.NODE_LOST).map { it.clusterId to it.reasons.single() })
+        assertEquals(demoIds.toSet(), events.map { it.clusterId }.toSet())
+        assertEquals(2, of(LogKind.AGENT_HISTORY_START).size)
+        assertEquals(events.size, events.map { it.clusterId to it.id }.toSet().size)
+    }
+
+    @Test
+    fun demoColorChangesAndAppEventsMatchIos() {
+        val events = DemoScenario.events(demoIds, demoNow).associateBy { it.id + "@" + demoIds.indexOf(it.clusterId) }
+        val d1 = events.getValue("d1@0")
+        assertEquals(demoNow.minusSeconds(180), d1.time)
+        assertEquals(Light.GREEN to Light.RED, d1.from to d1.to)
+        assertEquals(listOf("worker-4"), d1.reasons)
+        // Staging gelb: die zwei schlimmsten crashenden Pods, der am längsten hängende, der Rest als Zähler.
+        val d2 = events.getValue("d2@1")
+        assertEquals(Light.GREEN to Light.YELLOW, d2.from to d2.to)
+        assertEquals(
+            listOf("payments/api-7f9c4d8b6-x2kqp (14×)", "monitoring/metrics-exporter-5b7d9-1 (13×)", "payments/worker-6c8d5f7b9-hq4zt [ImagePullBackOff]", "+24"),
+            d2.reasons,
+        )
+        assertEquals(demoNow.minusSeconds(22 * 60), d2.time)
+        assertEquals(Light.RED to Light.GREEN, events.getValue("d3@0").let { it.from to it.to })
+        assertEquals(LogKind.HISTORY_GAP, events.getValue("g1@0").kind)
+        assertEquals(demoNow.minusSeconds(3 * 86_400 + 1), events.getValue("a5@0").time)
+        assertEquals(demoNow.minusSeconds(2 * 86_400), events.getValue("agent-history-start@0").time)
+        assertEquals(demoNow.minusSeconds(60 * 3600), events.getValue("agent-history-start@1").time)
+        assertEquals(emptyList<io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry>(), DemoScenario.events(demoIds.take(2), demoNow))
     }
 }

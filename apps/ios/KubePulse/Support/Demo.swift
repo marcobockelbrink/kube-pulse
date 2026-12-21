@@ -8,8 +8,15 @@
   ///
   /// Start: `-KPDemo green|mixed|grey|empty|add|locked` und optional
   /// `-KPDemoOpen <Clustername>` (öffnet das Detail) bzw. bei `add`
-  /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten).
+  /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten). `-KPDemoPush` zeigt bei Produktion den
+  /// Abschnitt „Benachrichtigungen“ mit der Voreinstellung (ohne Relay). `-KPDemoOrientation portrait|landscape`
+  /// dreht hoch oder quer (`OverviewView`).
   @MainActor enum Demo {
+    /// Markierung des Demo-Starts für `scripts/check-no-software-key.sh`: Der Text muss mindestens 16 Byte
+    /// lang sein, denn kürzere legt der optimierte Build nicht als Text ab (dann fände die Prüfung nichts).
+    /// Sie wird beim Start wirklich geschrieben, damit der Compiler sie nicht entfernt.
+    static let startMarker = "kp.debug.demo-start-marker"
+
     static func model(arguments: [String]) -> AppModel? {
       guard let i = arguments.firstIndex(of: "-KPDemo"), i + 1 < arguments.count else { return nil }
       let scenario = arguments[i + 1]
@@ -17,8 +24,8 @@
       let records = scenario == "empty" ? [] : DemoScenario.records(now: now)
       let model = DemoScenario.model(
         records: records, events: DemoScenario.events(records, now: now), locked: scenario == "locked")
+      UserDefaults(suiteName: DemoScenario.defaultsSuite)?.set(true, forKey: startMarker)
       guard records.count >= 3 else { return model }
-      DemoScenario.putToSleep(model, records, now: now)
       let (prod, staging, lab) = (records[0].id, records[1].id, records[2].id)
       switch scenario {
       case "green":
@@ -34,6 +41,7 @@
         model.setState(.live(DemoScenario.stagingYellow(now: now), receivedAt: now.addingTimeInterval(-4)), for: staging)
         model.setState(.live(DemoScenario.labGreen(), receivedAt: now.addingTimeInterval(-8)), for: lab)
       }
+      if arguments.contains("-KPDemoPush") { model.setPushStateForPreview(.ready(.defaultNew, blocked: false), for: prod) }
       if scenario == "add" {
         let ca = Data((0..<400).map { UInt8($0 & 0xFF) })
         model.setPendingForPreview(PendingCluster(config: ClusterConfig(

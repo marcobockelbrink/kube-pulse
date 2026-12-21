@@ -1,7 +1,7 @@
 # kube-pulse iOS: Codegen, Xcode-Projekt, Tests.
 # Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/ios <ziel>
 
-.PHONY: proto check-protoc tools project simulator test test-kit test-app e2e check check-no-software-key check-debug-only-logging clean
+.PHONY: proto check-protoc tools project simulator test test-kit test-app ui-test e2e check check-no-software-key check-debug-only-logging clean
 
 PROTOC ?= protoc
 # Erwartete protoc-Version: anderer protoc → anderer Code → Drift-Prüfung in CI
@@ -13,9 +13,9 @@ KIT := KubePulseKit
 GEN := $(KIT)/Sources/KubePulseKit/Generated
 TOOLS := .tools
 SIM_NAME ?= iPhone 17 Pro
-SIM_OS ?= 27.2
+SIM_OS ?= 27.3
 SIM_TYPE ?= com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
-SIM_RUNTIME ?= com.apple.CoreSimulator.SimRuntime.iOS-27-2
+SIM_RUNTIME ?= com.apple.CoreSimulator.SimRuntime.iOS-27-3
 DESTINATION ?= platform=iOS Simulator,name=$(SIM_NAME),OS=$(SIM_OS)
 
 # Generatoren aus den in Package.resolved gepinnten Paketen bauen (nicht
@@ -64,7 +64,7 @@ test-kit:
 	cd $(KIT) && swift test --force-resolved-versions --skip KubePulseKitE2ETests
 
 # Legt den Test-Simulator an, falls es ihn für die Laufzeit noch nicht gibt
-# (Xcode bringt für iOS 27.2 kein „iPhone 17 Pro“ von Haus aus mit).
+# (Xcode bringt für iOS 27.3 kein „iPhone 17 Pro“ von Haus aus mit).
 simulator:
 	@xcrun simctl list -j devices available | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"].get(sys.argv[1], []); sys.exit(0 if any(x["name"] == sys.argv[2] for x in d) else 1)' "$(SIM_RUNTIME)" "$(SIM_NAME)" \
 		|| xcrun simctl create "$(SIM_NAME)" "$(SIM_TYPE)" "$(SIM_RUNTIME)"
@@ -78,6 +78,15 @@ SIM_SIGNING := CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PRO
 test-app: project simulator
 	xcodebuild test -project KubePulse.xcodeproj -scheme KubePulse \
 		-destination '$(DESTINATION)' \
+		-skip-testing:KubePulseUITests \
+		-onlyUsePackageVersionsFromResolvedFile \
+		$(SIM_SIGNING)
+
+# UI-Rundgang (Rauchprobe) im Simulator: Demo-Daten per `-KPDemo mixed`, ohne Netz und Keychain.
+ui-test: project simulator
+	xcodebuild test -project KubePulse.xcodeproj -scheme KubePulse \
+		-destination '$(DESTINATION)' \
+		-only-testing:KubePulseUITests \
 		-onlyUsePackageVersionsFromResolvedFile \
 		$(SIM_SIGNING)
 
@@ -104,7 +113,7 @@ check-debug-only-logging:
 	scripts/check-debug-only-logging.sh
 
 # Alles, was CI prüft: Tests + Schlüssel-Schutz + Protokollierung nur in Debug.
-check: check-debug-only-logging test check-no-software-key
+check: check-debug-only-logging test ui-test check-no-software-key
 
 clean:
 	rm -rf $(TOOLS) build DerivedData $(KIT)/.build KubePulse.xcodeproj

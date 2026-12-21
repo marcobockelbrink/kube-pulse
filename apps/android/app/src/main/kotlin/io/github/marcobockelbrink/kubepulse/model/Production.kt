@@ -15,6 +15,7 @@ import okhttp3.OkHttpClient
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.security.DeviceKeys
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import io.github.marcobockelbrink.kubepulse.store.EventLogs
 import io.github.marcobockelbrink.kubepulse.store.KeystoreSealer
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
 import java.io.File
@@ -58,6 +59,9 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
         inviteKeys = deviceKeys,
         invitations = enroller,
         inviteMarker = PrefsInviteMarker(context.applicationContext),
+        settings = AgentWiring.clusterSettings(),
+        eventSource = AgentWiring.eventSource(),
+        eventLog = EventLogs.of(context),
     )
 }
 

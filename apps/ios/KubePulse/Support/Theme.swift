@@ -164,3 +164,58 @@ struct SectionTitle: View {
       .padding(.horizontal, 4)
   }
 }
+
+/// Farben der Schweregrade von Sicherheitslücken (unabhängig von der Ampel des Clusters).
+extension CVELevel {
+  var color: Color {
+    switch self {
+    case .critical: Color(light: 0xB91C1C, dark: 0xF87171)
+    case .high: Color(light: 0xC2410C, dark: 0xFB923C)
+    case .medium: Theme.warningText
+    case .low: Theme.secondary
+    }
+  }
+}
+
+/// Schild mit Anzahl, gefärbt nach dem höchsten Schweregrad.
+struct CVEBadge: View {
+  let badge: CVEList.Badge
+
+  var body: some View {
+    HStack(spacing: 3) {
+      Image(systemName: "shield.lefthalf.filled")
+      Text(verbatim: "\(badge.count)").monospacedDigit()
+    }
+    .font(.footnote.weight(.semibold))
+    .foregroundStyle(badge.level.color)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: L10n.format("cve.badge %lld %@", badge.count, CVEText.level(badge.level))))
+  }
+}
+
+/// Farben der Zertifikate nach Restlaufzeit (unabhängig von der Ampel des Clusters): gelb ab 30 Tagen, rot ab 7.
+extension CertTone {
+  var color: Color {
+    switch self {
+    case .critical: Color(light: 0xB91C1C, dark: 0xF87171)
+    case .warning: Theme.warningText
+    case .neutral: Theme.secondary
+    }
+  }
+}
+
+/// Zertifikats-Symbol mit Anzahl (30 Tage und weniger), gefärbt nach der schlimmsten Restlaufzeit.
+struct CertBadge: View {
+  let badge: CertList.Badge
+
+  var body: some View {
+    HStack(spacing: 3) {
+      Image(systemName: "key.horizontal.fill")
+      Text(verbatim: "\(badge.count)").monospacedDigit()
+    }
+    .font(.footnote.weight(.semibold))
+    .foregroundStyle(badge.tone.color)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: L10n.format("cert.badge %lld", badge.count)))
+  }
+}

@@ -1,16 +1,22 @@
 package io.github.marcobockelbrink.kubepulse.agent
 
 import com.google.protobuf.Timestamp
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.CveState
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
+import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.light
 import kubepulse.v1.PulseOuterClass
 import org.junit.Assert.assertEquals
@@ -290,6 +296,63 @@ class PulseMapperTest {
         assertEquals(6, PulseMapper.toSnapshot(pulse.toBuilder().setNodesNoticed(7).build()).nodesNoticed)
     }
 
+    private val rolloutSince = Instant.parse("2026-12-10T08:45:00Z")
+
+    /** Hängende Rollouts in der Reihenfolge des Agenten; ein crashender Pod nennt seinen Rollout. */
+    @Test
+    fun mapsStuckRollouts() {
+        val pulse = PulseOuterClass.Pulse.newBuilder()
+            .addStuckRollouts(
+                PulseOuterClass.StuckRollout.newBuilder().setNamespace("shop").setName("web").setKind("Deployment").setReason("not_ready")
+                    .setReady(1).setUpdated(3).setDesired(3).setSince(ts(rolloutSince)),
+            )
+            .addStuckRollouts(
+                PulseOuterClass.StuckRollout.newBuilder().setNamespace("db").setName("pg").setKind("StatefulSet").setReason("crashing").setRestarts(5),
+            )
+            .addStuckRollouts(PulseOuterClass.StuckRollout.newBuilder().setNamespace("a").setName("x").setKind("Rollout").setReason("paused"))
+            .setRolloutsStuck(4)
+            .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("db").setName("pg-0").setRestarts(5).setRollout("pg"))
+            .build()
+        val s = PulseMapper.toSnapshot(pulse)
+        assertEquals(
+            listOf(
+                StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = rolloutSince),
+                StuckRollout("db", "pg", "StatefulSet", RolloutReason.CRASHING, ready = 0, updated = 0, desired = 0, restarts = 5, since = null),
+                // Unbekannte Art bleibt, wie sie ist; unbekannter Grund wird UNKNOWN.
+                StuckRollout("a", "x", "Rollout", RolloutReason.UNKNOWN, ready = 0, updated = 0, desired = 0, restarts = 0, since = null),
+            ),
+            s.stuckRollouts,
+        )
+        assertEquals(4, s.rolloutsStuck)
+        assertEquals("pg", s.crashingPods.single().rollout)
+    }
+
+    /** Zahlen eines Rollouts: nie negativ, nie mehr als eine Million; Texte gesäubert und gekürzt; höchstens 20. */
+    @Test
+    fun untrustedRolloutsAreTamed() {
+        val evil = "a\nb\u202Ec\u0007d"
+        val long = "x".repeat(1000)
+        val b = PulseOuterClass.Pulse.newBuilder()
+            .addStuckRollouts(
+                PulseOuterClass.StuckRollout.newBuilder().setNamespace(evil).setName(long).setKind(long).setReason("not_ready")
+                    .setReady(-1).setUpdated(Int.MIN_VALUE).setDesired(Int.MAX_VALUE).setRestarts(-5),
+            )
+            .setRolloutsStuck(Int.MIN_VALUE)
+            .addCrashingPods(PulseOuterClass.CrashingPod.newBuilder().setNamespace("a").setName("b").setRollout(evil))
+        repeat(30) { n -> b.addStuckRollouts(PulseOuterClass.StuckRollout.newBuilder().setNamespace("a").setName("r-$n")) }
+        val s = PulseMapper.toSnapshot(b.build())
+        val r = s.stuckRollouts.first()
+        assertEquals("a b c d", r.namespace)
+        assertEquals("x".repeat(253), r.name)
+        assertEquals("x".repeat(64), r.kind)
+        assertEquals(listOf(0, 0, 1_000_000, 0), listOf(r.ready, r.updated, r.desired, r.restarts))
+        assertEquals("a b c d", s.crashingPods.single().rollout)
+        assertEquals(20, s.stuckRollouts.size)
+        assertEquals(0, s.rolloutsStuck)
+        // Die Anzeige zählt nie weniger, als gelistet ist.
+        assertEquals(20, s.rolloutCount)
+    }
+
     /** Älterer Agent: keine hängenden Pods, keine Hinweise, keine Angaben zum Absturz. */
     @Test
     fun oldAgentSendsNoProblemDetails() {
@@ -298,8 +361,10 @@ class PulseMapperTest {
         assertEquals(0, s.podsStuck)
         assertEquals(emptyList<NodeNotice>(), s.nodeNotices)
         assertEquals(0, s.nodesNoticed)
+        assertEquals(emptyList<StuckRollout>(), s.stuckRollouts)
+        assertEquals(0, s.rolloutsStuck)
         for (pod in s.crashingPods) {
-            assertEquals(listOf("", null, "", ""), listOf(pod.reason, pod.exitCode, pod.container, pod.image))
+            assertEquals(listOf("", null, "", "", ""), listOf(pod.reason, pod.exitCode, pod.container, pod.image, pod.rollout))
         }
     }
 
@@ -416,5 +481,171 @@ class PulseMapperTest {
         // Ein Node ohne Angaben bleibt in der Liste, mit leeren Zahlen.
         assertEquals(NodeResourceUse("x".repeat(253), ResourceUse()), s.nodeResources[1])
         assertEquals("node-17", s.nodeResources.last().name)
+    }
+
+    private fun vuln(id: String, sev: PulseOuterClass.CveSeverity = PulseOuterClass.CveSeverity.CVE_SEVERITY_HIGH) =
+        PulseOuterClass.Vulnerability.newBuilder().setId(id).setComponent("kubelet").setSeverity(sev)
+            .addCurrent(PulseOuterClass.VersionCount.newBuilder().setVersion("1.31.2").setNodes(6))
+            .addFixedVersions("1.31.6").setUrl("https://www.cve.org/CVERecord?id=$id")
+
+    private fun cve(b: PulseOuterClass.CveCheck.Builder) = PulseMapper.toSnapshot(fullPulse().setCve(b).build()).cve
+
+    /** Sicherheitslücken: Zustände, gesäubert, gekappt, nur sichere Links; die Ampel bleibt (wie iOS `CVEList`). */
+    @Test
+    fun mapsVulnerabilities() {
+        val listed = Instant.parse("2026-12-10T07:00:00Z")
+        val c = cve(
+            PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK).setListTime(ts(listed))
+                .addVulnerabilities(vuln("CVE-2025-1767"))
+                .addVulnerabilities(
+                    vuln("CVE-\u202E2025-2", PulseOuterClass.CveSeverity.CVE_SEVERITY_UNSPECIFIED).setUrl("http://evil.example/").setManaged(true)
+                        .addCurrent(PulseOuterClass.VersionCount.newBuilder().setVersion("1.31.4").setNodes(-5))
+                        .addCurrent(PulseOuterClass.VersionCount.newBuilder().setVersion(" ").setNodes(1)),
+                )
+                .setVulnerabilitiesTotal(7),
+        )
+        assertEquals(io.github.marcobockelbrink.kubepulse.core.CveState.OK, c.state)
+        assertEquals(listed, c.listTime)
+        assertEquals(7, c.total)
+        assertEquals(5, c.hidden)
+        val (a, b) = c.vulnerabilities
+        assertEquals(
+            io.github.marcobockelbrink.kubepulse.core.Vulnerability(
+                "CVE-2025-1767", "kubelet", io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH,
+                listOf(io.github.marcobockelbrink.kubepulse.core.VersionCount("1.31.2", 6)), listOf("1.31.6"),
+                "https://www.cve.org/CVERecord?id=CVE-2025-1767", false,
+            ),
+            a,
+        )
+        assertEquals("CVE- 2025-2", b.id)
+        assertEquals("ohne Stufe gilt mittel", io.github.marcobockelbrink.kubepulse.core.CveLevel.MEDIUM, b.level)
+        assertNull("kein https: kein Link", b.url)
+        assertEquals(true, b.managed)
+        assertEquals("leere Version fällt weg, negative Nodes 0", listOf("1.31.2" to 6, "1.31.4" to 0), b.current.map { it.version to it.nodes })
+        assertEquals(PulseStatus.RED, PulseMapper.toSnapshot(fullPulse().setCve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK)).build()).status)
+    }
+
+    @Test
+    fun vulnerabilityStatesAndCaps() {
+        assertEquals("ohne Feld: Agent zu alt", CveState.AGENT_TOO_OLD, PulseMapper.toSnapshot(fullPulse().build()).cve.state)
+        assertEquals(CveState.AGENT_TOO_OLD, cve(PulseOuterClass.CveCheck.newBuilder()).state)
+        assertEquals(CveState.NO_PUSH, cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_NO_PUSH)).state)
+        assertEquals(CveState.PENDING, cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_PENDING)).state)
+        assertEquals("unbekannter Zustand eines neueren Agenten: wie „noch keine Liste“", CveState.PENDING, cve(PulseOuterClass.CveCheck.newBuilder().setStateValue(42)).state)
+        // Ohne Liste keine Funde, auch wenn der Agent welche schickt.
+        val noPush = cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_NO_PUSH).addVulnerabilities(vuln("CVE-1")).setVulnerabilitiesTotal(3))
+        assertEquals(emptyList<Any>(), noPush.vulnerabilities)
+        assertEquals(0, noPush.total)
+        // Höchstens 50 Funde, 20 Versionen, 10 Fixes; Gesamtzahl nie kleiner als gelistet, gekappt.
+        val many = PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK).setVulnerabilitiesTotal(-1)
+        repeat(60) { n ->
+            many.addVulnerabilities(vuln("CVE-$n").apply {
+                repeat(25) { addCurrent(PulseOuterClass.VersionCount.newBuilder().setVersion("1.$it").setNodes(1)) }
+                repeat(15) { addFixedVersions("2.$it") }
+            })
+        }
+        val c = cve(many)
+        assertEquals(50, c.vulnerabilities.size)
+        assertEquals(50, c.total)
+        assertEquals(20, c.vulnerabilities[0].current.size)
+        assertEquals(10, c.vulnerabilities[0].fixed.size)
+        assertEquals(1_000_000, cve(PulseOuterClass.CveCheck.newBuilder().setState(PulseOuterClass.CveState.CVE_STATE_OK).setVulnerabilitiesTotal(Int.MAX_VALUE)).total)
+    }
+
+    private val certChecked = Instant.parse("2026-12-20T10:00:00Z")
+
+    private fun cert(vararg sources: Pair<String, String>, notAfter: Instant? = Instant.parse("2027-01-04T00:00:00Z"), lastRead: Instant? = certChecked) =
+        PulseOuterClass.Certificate.newBuilder().apply {
+            sources.forEach { (k, n) -> addSources(PulseOuterClass.CertSource.newBuilder().setKind(k).setName(n)) }
+            setSubject("CN=x")
+            notAfter?.let { setNotAfter(ts(it)) }
+            lastRead?.let { setLastRead(ts(it)) }
+        }
+
+    private fun certs(b: PulseOuterClass.CertCheck.Builder) = PulseMapper.toSnapshot(fullPulse().setCerts(b).build()).certs
+
+    /** Zertifikate: Hauptfundort, weitere Fundorte, Zeiten, Kubelet-Zustand; die Ampel bleibt. */
+    @Test
+    fun mapsCertificates() {
+        val c = certs(
+            PulseOuterClass.CertCheck.newBuilder().setCheckedTime(ts(certChecked))
+                .setKubeletState(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_OK)
+                .addCertificates(cert("kubelet" to "node-3"))
+                .addCertificates(cert("apiserver" to "10.0.0.10:6443", "webhook-ca" to "wh", "apiservice-ca" to "metrics", lastRead = certChecked.minusSeconds(300)))
+                .setCertificatesTotal(5),
+        )!!
+        assertEquals(certChecked, c.checkedTime)
+        assertEquals(KubeletCerts.Ok, c.kubelet)
+        assertEquals(5, c.total)
+        assertEquals(3, c.hidden)
+        val (a, b) = c.certificates
+        assertEquals(CertEntry("kubelet", "node-3", 0, Instant.parse("2027-01-04T00:00:00Z"), certChecked), a)
+        assertEquals("Hauptfundort zuerst, zwei weitere", listOf("apiserver", "10.0.0.10:6443", 2), listOf(b.kind, b.name, b.moreLocations))
+        assertEquals(true, c.isLastReadStale(b))
+        assertEquals(PulseStatus.RED, PulseMapper.toSnapshot(fullPulse().setCerts(PulseOuterClass.CertCheck.newBuilder()).build()).status)
+    }
+
+    @Test
+    fun certificatesStatesAndFallbacks() {
+        assertNull("ohne Feld: Agent ohne Prüfung", PulseMapper.toSnapshot(fullPulse().build()).certs)
+        val empty = certs(PulseOuterClass.CertCheck.newBuilder())!!
+        assertNull("noch nicht geprüft", empty.checkedTime)
+        assertNull("Zustand unbekannt: keine Angabe", empty.kubelet)
+        fun kubelet(st: PulseOuterClass.KubeletCertState, n: Int = 0) =
+            certs(PulseOuterClass.CertCheck.newBuilder().setKubeletState(st).setKubeletsUnreachable(n))!!.kubelet
+        assertEquals(KubeletCerts.Off, kubelet(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_OFF))
+        assertEquals(KubeletCerts.NoAccess, kubelet(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_NO_ACCESS))
+        assertEquals(KubeletCerts.Partial(2), kubelet(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_PARTIAL, 2))
+        assertEquals("negativ: 0", KubeletCerts.Partial(0), kubelet(PulseOuterClass.KubeletCertState.KUBELET_CERT_STATE_PARTIAL, -4))
+        assertEquals("neuerer Agent: keine Angabe", null, certs(PulseOuterClass.CertCheck.newBuilder().setKubeletStateValue(42))!!.kubelet)
+    }
+
+    /** Fremde Werte: gesäubert, gekürzt, gekappt; Einträge ohne Ablauf oder Fundort fallen weg. */
+    @Test
+    fun certificatesAreSanitisedAndCapped() {
+        val b = PulseOuterClass.CertCheck.newBuilder().setCheckedTime(ts(certChecked))
+        b.addCertificates(cert("ku\u202Eb\nelet" to "n".repeat(300)))
+        b.addCertificates(cert(notAfter = Instant.parse("2027-01-04T00:00:00Z")))
+        b.addCertificates(cert("kubelet" to "ohne-ablauf", notAfter = null))
+        b.addCertificates(cert("kubelet" to "x", notAfter = Instant.ofEpochSecond(0)))
+        b.addCertificates(cert(*Array(1500) { "kubelet" to "n-$it" }))
+        repeat(60) { n -> b.addCertificates(cert("kubelet" to "node-$n")) }
+        b.setCertificatesTotal(Int.MAX_VALUE)
+        val c = certs(b)!!
+        assertEquals("die ersten 50 der Liste, davon 47 brauchbar", 47, c.certificates.size)
+        assertEquals("ku b elet", c.certificates[0].kind)
+        assertEquals(128, c.certificates[0].name.length)
+        assertEquals("höchstens 1000 weitere Fundorte", 1_000, c.certificates.first { it.name == "n-0" }.moreLocations)
+        assertEquals("ohne Fundort, Ablauf oder gültige Zeit entfällt der Eintrag", 0, c.certificates.count { it.name in listOf("ohne-ablauf", "x") })
+        assertEquals(1_000_000, c.total)
+        // Gesamtzahl nie kleiner als gelistet.
+        val few = certs(PulseOuterClass.CertCheck.newBuilder().addCertificates(cert("kubelet" to "a")).addCertificates(cert("kubelet" to "b")).setCertificatesTotal(-1))!!
+        assertEquals(2, few.total)
+    }
+
+    private fun nodeState(st: PulseOuterClass.NodeState) = PulseMapper.toSnapshot(
+        fullPulse().clearNotReadyNodes().addNotReadyNodes(PulseOuterClass.NotReadyNode.newBuilder().setName("n").setState(st)).build(),
+    ).notReadyNodes.single().state
+
+    /** Zustände nicht bereiter Nodes: „tritt bei“, „in Wartung“; 0 (alter Agent) und Unbekanntes gelten als nicht bereit. */
+    @Test
+    fun mapsNodeStatesAndCounts() {
+        assertEquals(NodeState.NOT_READY, nodeState(PulseOuterClass.NodeState.NODE_STATE_NOT_READY))
+        assertEquals(NodeState.JOINING, nodeState(PulseOuterClass.NodeState.NODE_STATE_JOINING))
+        assertEquals(NodeState.MAINTENANCE, nodeState(PulseOuterClass.NodeState.NODE_STATE_MAINTENANCE))
+        assertEquals("alter Agent: nicht bereit", NodeState.NOT_READY, nodeState(PulseOuterClass.NodeState.NODE_STATE_UNSPECIFIED))
+        assertEquals(
+            "neuerer Agent: nicht bereit", NodeState.NOT_READY,
+            PulseMapper.toSnapshot(
+                fullPulse().clearNotReadyNodes().addNotReadyNodes(PulseOuterClass.NotReadyNode.newBuilder().setName("n").setStateValue(42)).build(),
+            ).notReadyNodes.single().state,
+        )
+        val s = PulseMapper.toSnapshot(fullPulse().setNodesJoining(1).setNodesMaintenance(2).build())
+        assertEquals(1 to 2, s.nodesJoining to s.nodesMaintenance)
+        assertEquals("die Ampel bleibt, wie der Agent sie sendet", PulseStatus.RED, s.status)
+        val none = PulseMapper.toSnapshot(fullPulse().build())
+        assertEquals(0 to 0, none.nodesJoining to none.nodesMaintenance)
+        val odd = PulseMapper.toSnapshot(fullPulse().setNodesJoining(-3).setNodesMaintenance(Int.MAX_VALUE).build())
+        assertEquals(0 to 1_000_000, odd.nodesJoining to odd.nodesMaintenance)
     }
 }

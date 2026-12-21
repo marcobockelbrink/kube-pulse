@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 )
@@ -299,7 +301,7 @@ func TestReporterDetailsEncrypted(t *testing.T) {
 	rep, id := startReporter(t, r, nil)
 	rep.Observe(pulse.Pulse{
 		Status:        pulse.StatusRed,
-		NotReadyNodes: []pulse.NotReadyNode{{Name: "secret-node-1"}, {Name: "secret-node-2"}},
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "secret-node-1", State: pulse.NodeNotReady}, {Name: "secret-node-2", State: pulse.NodeNotReady}},
 		CrashingPods:  []pulse.CrashingPod{{Namespace: "prod", Name: "billing-0"}},
 		PodsCrashing:  7,
 	})
@@ -407,5 +409,386 @@ func TestDetailsNameStuckPods(t *testing.T) {
 	}
 	if len(d.Names) != 1 || d.Names[0] != "mon/loki-0" {
 		t.Errorf("names: %v", d.Names)
+	}
+}
+
+func cveFinding(id string, sev cve.Severity) cve.Finding {
+	return cve.Finding{ID: id, Component: cve.ComponentKubernetes, Severity: sev,
+		Current: []cve.VersionCount{{Version: "1.31.2", Nodes: 3}}, Fixed: []string{"1.31.5"}}
+}
+
+func withCVE(p pulse.Pulse, st pulse.CVEState, fs ...cve.Finding) pulse.Pulse {
+	p.CVE = pulse.CVECheck{State: st, ListTime: time.Unix(1, 0), Findings: fs}
+	return p
+}
+
+// Verhalten: Mit CVE-Ergebnis steht jeder offene Fund als Hinweis im Bericht;
+// im Klartext steht keine CVE-Nummer.
+func TestReportIncludesCVEWhenOK(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, id := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-2026-1", cve.High)))
+	g := r.next(t)
+	if bytes.Contains(g.body, []byte("CVE-2026-1")) {
+		t.Fatal("body leaks the CVE id")
+	}
+	list := g.report.Notices["cve"]
+	if len(list) != 1 || list[0].Level != "high" || list[0].Withdrawn ||
+		list[0].Tag != pushproto.NoticeTag(testKeys.Detail, "cve", "CVE-2026-1") {
+		t.Fatalf("notices = %+v", g.report.Notices)
+	}
+	if _, err := pushproto.OpenNotice(testKeys.Detail, id, "cve", list[0].D); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Verhalten: Solange die Liste fehlt (Pending), sagt der Bericht nichts zu cve.
+func TestReportOmitsCVEWhenPending(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEPending))
+	g := r.next(t)
+	if bytes.Contains(g.body, []byte("notices")) {
+		t.Fatalf("body = %s", g.body)
+	}
+}
+
+// Verhalten: Ohne offene Funde steht eine leere Liste im Bericht (nichts offen).
+func TestReportCVEEmptyWhenNoneOpen(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK))
+	g := r.next(t)
+	if !bytes.Contains(g.body, []byte(`"notices":{"cve":[]}`)) {
+		t.Fatalf("body = %s", g.body)
+	}
+}
+
+// Verhalten: Hinweise werden auch bei grünem Status mitgeschickt.
+func TestReportNoticesOnGreen(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-1", cve.Low)))
+	g := r.next(t)
+	if g.report.Status != "green" || g.report.Details != "" || len(g.report.Notices["cve"]) != 1 {
+		t.Fatalf("report = %s", g.body)
+	}
+}
+
+// Verhalten: Ändert sich die Menge der Hinweise, wird neu gemeldet, auch bei
+// gleichem Ampelstatus; ohne Änderung nicht (die Blobs wechseln, die Menge nicht).
+func TestReporterResendsOnTagChange(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	a := cveFinding("CVE-1", cve.High)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a))
+	r.next(t)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a))
+	r.none(t, 100*time.Millisecond)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, cveFinding("CVE-2", cve.Low)))
+	if g := r.next(t); len(g.report.Notices["cve"]) != 2 {
+		t.Fatalf("second = %s", g.body)
+	}
+	b := cveFinding("CVE-2", cve.Medium) // Stufe geändert
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, b))
+	r.next(t)
+	b.Withdrawn = true // zurückgezogen
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, b))
+	if g := r.next(t); !g.report.Notices["cve"][1].Withdrawn {
+		t.Fatalf("withdrawn missing: %s", g.body)
+	}
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a, b))
+	r.none(t, 100*time.Millisecond)
+}
+
+// Verhalten: Kommt das Ergebnis erst nach „Pending“, wird neu gemeldet, auch bei
+// gleichem Ampelstatus und leerer Liste.
+func TestReporterResendsWhenPendingBecomesOK(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEPending))
+	if g := r.next(t); bytes.Contains(g.body, []byte("notices")) {
+		t.Fatalf("pending: %s", g.body)
+	}
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK))
+	if g := r.next(t); !bytes.Contains(g.body, []byte(`"notices":{"cve":[]}`)) {
+		t.Fatalf("ok: %s", g.body)
+	}
+}
+
+// Verhalten: Lehnt der Relay einen Bericht mit Hinweisen ab (400 oder 413,
+// etwa ein älteres Relay oder zu viele Hinweise), geht derselbe Bericht sofort
+// einmal ohne Hinweise raus; Status und Details kommen an. Eine Stunde lang
+// bleiben die Hinweise weg, danach werden sie wieder versucht.
+func TestReporterDropsNoticesAfterRejection(t *testing.T) {
+	for _, code := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var reject atomic.Bool
+			reject.Store(true)
+			r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+				if reject.Load() && g.report.Notices != nil {
+					w.WriteHeader(code)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			start := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+			var offset atomic.Int64
+			rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+				c.Now = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+				c.Heartbeat = 50 * time.Millisecond
+			})
+			rep.Observe(withCVE(pl(pulse.StatusRed), pulse.CVEOK, cveFinding("CVE-1", cve.High)))
+			first, second := r.next(t), r.next(t)
+			if first.report.Notices == nil {
+				t.Fatalf("first without notices: %s", first.body)
+			}
+			if second.report.Notices != nil || second.report.Status != "red" || second.report.Details == "" ||
+				second.report.Time != first.report.Time {
+				t.Fatalf("re-send = %s", second.body)
+			}
+			// Innerhalb der Stunde: Herzschläge ohne Hinweise, kein erneuter Fehlversuch.
+			offset.Store(int64(59 * time.Minute))
+			for i := 0; i < 2; i++ {
+				if g := r.next(t); g.report.Notices != nil {
+					t.Fatalf("notices within the hour: %s", g.body)
+				}
+			}
+			// Nach der Stunde: wieder mit Hinweisen (der Relay nimmt sie jetzt an).
+			reject.Store(false)
+			offset.Store(int64(61 * time.Minute))
+			for i := 0; ; i++ {
+				g := r.next(t)
+				if g.report.Notices != nil {
+					break
+				}
+				if i == 2 {
+					t.Fatal("notices not tried again after the hour")
+				}
+			}
+		})
+	}
+}
+
+// Verhalten: Ein älteres Relay, das nur die Art „node“ nicht kennt (400), nimmt
+// den Bericht ohne diese Art an; cve und cert kommen an. Die angenommene Menge
+// gilt eine Stunde, ohne dass jeder Bericht neu abgelehnt wird.
+func TestReporterDropsOnlyNewestKindsOnRejection(t *testing.T) {
+	var rejected atomic.Int32
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if _, ok := g.report.Notices["node"]; ok {
+			rejected.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	fixed := func(kind string) NoticeSource {
+		return NoticeSource{Kind: kind,
+			Build: func(pulse.Pulse, pushproto.Keys, string) ([]pushproto.Notice, bool, error) {
+				return []pushproto.Notice{{Tag: kind, Level: "x", D: "d"}}, true, nil
+			},
+			Fingerprint: func(pulse.Pulse, pushproto.Keys) (string, bool) { return kind, true }}
+	}
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.Notices = []NoticeSource{fixed("cve"), fixed("cert"), fixed("node")}
+		c.Heartbeat = 50 * time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	first, second := r.next(t), r.next(t)
+	if _, ok := first.report.Notices["node"]; !ok {
+		t.Fatalf("first report should carry node: %s", first.body)
+	}
+	if _, ok := second.report.Notices["node"]; ok || len(second.report.Notices["cve"]) != 1 ||
+		len(second.report.Notices["cert"]) != 1 || second.report.Time != first.report.Time {
+		t.Fatalf("re-send must keep cve and cert, drop node: %s", second.body)
+	}
+	// Folgeberichte: weiter ohne node, kein neuer Fehlversuch.
+	for i := 0; i < 2; i++ {
+		g := r.next(t)
+		if _, ok := g.report.Notices["node"]; ok || len(g.report.Notices["cve"]) != 1 {
+			t.Fatalf("later report: %s", g.body)
+		}
+	}
+	if rejected.Load() != 1 {
+		t.Fatalf("relay rejected %d times, want 1", rejected.Load())
+	}
+}
+
+// Verhalten: Andere Fehler (etwa 503) lassen die Hinweise im Bericht; es
+// gilt der übliche Wiederholversuch.
+func TestReporterKeepsNoticesOnOtherErrors(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-1", cve.High)))
+	for i := 0; i < 2; i++ {
+		if g := r.next(t); g.report.Notices == nil {
+			t.Fatalf("request %d without notices", i+1)
+		}
+	}
+}
+
+// Verhalten: Bei Gelb stehen hängende Rollouts als ns/name vor allen anderen
+// Namen, ihre volle Zahl kommt mit.
+func TestDetailsRolloutsFirst(t *testing.T) {
+	d := details(pulse.Pulse{
+		Status:        pulse.StatusYellow,
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a", State: pulse.NodeNotReady}},
+		StuckRollouts: []pulse.StuckRollout{{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutCrashing}},
+		RolloutsStuck: 1,
+		CrashingPods:  []pulse.CrashingPod{{Namespace: "shop", Name: "web-7d9f-abcde", Rollout: "web"}},
+		PodsCrashing:  1,
+	})
+	if d.RolloutsStuck != 1 {
+		t.Errorf("RolloutsStuck = %d", d.RolloutsStuck)
+	}
+	if len(d.Names) == 0 || d.Names[0] != "shop/web" {
+		t.Fatalf("names: %v", d.Names)
+	}
+	if strings.Join(d.Names, ",") != "shop/web,node-a,shop/web-7d9f-abcde" {
+		t.Errorf("names: %v", d.Names)
+	}
+	// die volle Zahl zählt, auch wenn die Liste gekürzt ist
+	if d := details(pulse.Pulse{Status: pulse.StatusYellow, RolloutsStuck: 25,
+		StuckRollouts: []pulse.StuckRollout{{Namespace: "a", Name: "b"}}}); d.RolloutsStuck != 25 {
+		t.Errorf("RolloutsStuck = %d, want 25", d.RolloutsStuck)
+	}
+}
+
+// Verhalten: Bei Rot bleibt die alte Reihenfolge (Knoten, crashende Pods,
+// hängende Pods, Rollouts zuletzt), damit der Grund für Rot unter den
+// ersten Namen steht.
+func TestDetailsRedRolloutsLast(t *testing.T) {
+	d := details(pulse.Pulse{
+		Status:        pulse.StatusRed,
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "node-a", State: pulse.NodeNotReady}},
+		StuckRollouts: []pulse.StuckRollout{
+			{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment},
+			{Namespace: "shop", Name: "db", Kind: pulse.KindStatefulSet},
+			{Namespace: "kube-system", Name: "cni", Kind: pulse.KindDaemonSet},
+		},
+		RolloutsStuck: 3,
+	})
+	if len(d.Names) == 0 || d.Names[0] != "node-a" {
+		t.Fatalf("names: %v, want node-a first", d.Names)
+	}
+	if strings.Join(d.Names, ",") != "node-a,shop/web,shop/db" {
+		t.Errorf("names: %v", d.Names)
+	}
+	if d.RolloutsStuck != 3 {
+		t.Errorf("RolloutsStuck = %d", d.RolloutsStuck)
+	}
+}
+
+// Verhalten: 20 hängende Rollouts mit 253 Zeichen langen Namen passen immer
+// in die Meldung; der erste Name bleibt ein Rollout, die Zahl bleibt voll.
+func TestDetailsManyRolloutsFit(t *testing.T) {
+	p := pulse.Pulse{Status: pulse.StatusYellow, RolloutsStuck: 20}
+	for i := range 20 {
+		p.StuckRollouts = append(p.StuckRollouts, pulse.StuckRollout{
+			Namespace: strings.Repeat("n", 63), Name: fmt.Sprintf("%02d", i) + strings.Repeat("r", 251),
+			Kind: pulse.KindStatefulSet, Reason: pulse.RolloutNotReady})
+	}
+	id := pushproto.ClusterID(testKeys.Report, testKeys.Subscribe)
+	blob, err := pushproto.SealDetails(testKeys.Detail, id, details(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blob) > pushproto.MaxDetails {
+		t.Fatalf("len = %d > %d", len(blob), pushproto.MaxDetails)
+	}
+	d, err := pushproto.OpenDetails(testKeys.Detail, id, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.RolloutsStuck != 20 || len(d.Names) == 0 || !strings.HasPrefix(d.Names[0], strings.Repeat("n", 8)) {
+		t.Errorf("details = %+v", d)
+	}
+}
+
+// Verhalten: Bleibt der Status gelb, löst ein neu hängender Rollout keinen
+// eigenen Bericht aus (das Relay meldet Gelb→Gelb nie, Extra-Berichte kosten
+// nur Ratenlimit). Der nächste Herzschlag trägt die neuen Details.
+func TestReporterNewStuckRolloutWaitsForHeartbeat(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, id := startReporter(t, r, func(c *ReporterConfig) { c.Heartbeat = 400 * time.Millisecond })
+	crash := pulse.Pulse{Status: pulse.StatusYellow, PodsCrashing: 1,
+		CrashingPods: []pulse.CrashingPod{{Namespace: "shop", Name: "api-0"}}}
+	rep.Observe(crash)
+	r.next(t)
+
+	stuck := crash
+	stuck.StuckRollouts = []pulse.StuckRollout{{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutDeadline}}
+	stuck.RolloutsStuck = 1
+	rep.Observe(stuck)
+	r.none(t, 200*time.Millisecond)
+
+	g := r.next(t) // heartbeat
+	d, err := pushproto.OpenDetails(testKeys.Detail, id, g.report.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.report.Status != "yellow" || d.RolloutsStuck != 1 || d.Names[0] != "shop/web" {
+		t.Fatalf("heartbeat = %s, details = %+v", g.report.Status, d)
+	}
+}
+
+// Verhalten: Im Statustext zählen und heißen nur wirklich nicht bereite Nodes;
+// beitretende und in Wartung zählen nicht, auch nicht über NodesTotal-NodesReady.
+func TestDetailsCountOnlyNotReadyNodes(t *testing.T) {
+	p := pulse.Pulse{
+		Status: pulse.StatusRed, NodesTotal: 5, NodesReady: 2, NodesJoining: 1, NodesMaintenance: 1,
+		NotReadyNodes: []pulse.NotReadyNode{
+			{Name: "joining", State: pulse.NodeJoining},
+			{Name: "broken", State: pulse.NodeNotReady},
+			{Name: "drained", State: pulse.NodeMaintenance},
+		},
+	}
+	d := details(p)
+	if d.NodesNotReady != 1 || len(d.Names) != 1 || d.Names[0] != "broken" {
+		t.Fatalf("details = %+v", d)
+	}
+	// Nur beitretende: keine nicht bereiten Nodes.
+	p = pulse.Pulse{Status: pulse.StatusYellow, NodesTotal: 3, NodesReady: 2, NodesJoining: 1,
+		NotReadyNodes: []pulse.NotReadyNode{{Name: "joining", State: pulse.NodeJoining}}}
+	if d := details(p); d.NodesNotReady != 0 || len(d.Names) != 0 {
+		t.Fatalf("joining only: %+v", d)
+	}
+}
+
+// Verhalten: Nach jeder vom Relay angenommenen Meldung wird OnReported
+// gerufen, nach einer abgelehnten nicht.
+func TestReporterCallsOnReportedAfterAck(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, _ got) {
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	var calls atomic.Int32
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.OnReported = func() { calls.Add(1) }
+		c.MinBackoff, c.MaxBackoff = 300*time.Millisecond, 300*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t) // rejected; the retry follows after 300 ms
+	time.Sleep(50 * time.Millisecond)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("OnReported after a failed report: %d calls", n)
+	}
+	r.next(t) // retry accepted
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("OnReported calls = %d, want 1", n)
 	}
 }

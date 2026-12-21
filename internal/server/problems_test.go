@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
+	"github.com/kubemobadmin/kube-pulse/internal/certs"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 )
 
@@ -67,9 +69,14 @@ func TestFullPulseStaysSmall(t *testing.T) {
 		p.CrashingPods = append(p.CrashingPods, pulse.CrashingPod{Namespace: long, Name: long, Reason: long[:64], ExitCode: 137, HasExitCode: true, Container: long, Image: long, Since: time.Now()})
 		p.StuckPods = append(p.StuckPods, pulse.StuckPod{Namespace: long, Name: long, Reason: long[:64], Container: long, Image: long, Since: time.Now()})
 		p.NodeNotices = append(p.NodeNotices, pulse.NodeNotice{Name: long, MemoryPressure: true})
+		p.StuckRollouts = append(p.StuckRollouts, pulse.StuckRollout{Namespace: long, Name: long, Kind: long[:64], Reason: long[:64],
+			Ready: 1 << 20, Updated: 1 << 20, Desired: 1 << 20, Restarts: 1 << 20, Since: time.Now()})
+		p.CrashingPods[i].Rollout = long
 	}
-	if size := proto.Size(toProto(p, time.Second)); size > 64<<10 {
-		t.Errorf("full pulse is %d bytes, want at most 64 KiB", size)
+	// 96 KiB: with 20 stuck rollouts and the rollout name on every crashing
+	// pod the worst case is about 75 KB, still a hundredth of maxSendMsgSize.
+	if size := proto.Size(toProto(p, time.Second)); size > 96<<10 {
+		t.Errorf("full pulse is %d bytes, want at most 96 KiB", size)
 	}
 }
 
@@ -82,7 +89,10 @@ func TestFullHistoryStaysBelowSendLimit(t *testing.T) {
 		p.NotReadyNodes = append(p.NotReadyNodes, pulse.NotReadyNode{Name: long, Reason: long[:64], Since: time.Now()})
 		p.CrashingPods = append(p.CrashingPods, pulse.CrashingPod{Namespace: long, Name: long, Reason: long[:64], ExitCode: 137, HasExitCode: true, Container: long, Image: long, Since: time.Now()})
 		p.StuckPods = append(p.StuckPods, pulse.StuckPod{Namespace: long, Name: long, Reason: long[:64], Container: long, Image: long, Since: time.Now()})
+		p.CrashingPods[i].Rollout = long
 	}
+	p.StuckRollouts = []pulse.StuckRollout{{Namespace: long, Name: long}}
+	p.RolloutsStuck = 1
 	store := &pulse.Store{}
 	for i := 0; i < pulse.MaxEvents+10; i++ {
 		p.Timestamp = time.Now().Add(time.Duration(i-pulse.MaxEvents-10) * time.Second)
@@ -98,6 +108,14 @@ func TestFullHistoryStaysBelowSendLimit(t *testing.T) {
 	}
 	if len(resp.GetEvents()) != pulse.MaxEvents {
 		t.Fatalf("events: %d", len(resp.GetEvents()))
+	}
+	// Rollouts are not part of the history.
+	for _, e := range resp.GetEvents() {
+		for _, c := range e.GetCrashingPods() {
+			if c.GetRollout() != "" {
+				t.Fatalf("history carries rollout %q", c.GetRollout())
+			}
+		}
 	}
 	if size := proto.Size(resp); size > maxSendMsgSize*3/4 {
 		t.Errorf("full history is %d bytes, want at most %d (three quarters of the send limit)", size, maxSendMsgSize*3/4)
@@ -126,5 +144,201 @@ func TestToProtoCarriesResources(t *testing.T) {
 	}
 	if n[1].GetResources().CpuUsedMilli != nil || n[1].GetResources().MemoryUsedBytes != nil {
 		t.Errorf("unknown usage must be unset: %v", n[1])
+	}
+}
+
+// Verhalten: Hängende Rollouts kommen mit allen Feldern an; Zähler werden nie
+// negativ, Texte aus dem Cluster gesäubert und gekürzt, die Liste höchstens
+// MaxListed lang. Ein crashender Pod nennt seinen Rollout.
+func TestToProtoCarriesStuckRollouts(t *testing.T) {
+	since := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	p := pulse.Pulse{
+		StuckRollouts: []pulse.StuckRollout{
+			{Namespace: "shop", Name: "web", Kind: pulse.KindDeployment, Reason: pulse.RolloutNotReady,
+				Ready: 1, Updated: 3, Desired: 3, Restarts: 5, Since: since},
+			{Namespace: "s\x1b[31mhop", Name: "db\n" + strings.Repeat("x", 300), Kind: "Odd\x07Kind" + strings.Repeat("k", 100),
+				Reason: "why\x1b]0;" + strings.Repeat("r", 100), Ready: -1, Updated: -2, Desired: -3, Restarts: -4},
+		},
+		RolloutsStuck: 2,
+		CrashingPods: []pulse.CrashingPod{
+			{Namespace: "shop", Name: "web-7d9f-abcde", Rollout: "web"},
+			{Namespace: "shop", Name: "api-0"},
+		},
+	}
+	got := toProto(p, time.Second)
+
+	r := got.GetStuckRollouts()
+	if len(r) != 2 || got.GetRolloutsStuck() != 2 {
+		t.Fatalf("rollouts: %v, count %d", r, got.GetRolloutsStuck())
+	}
+	if r[0].GetNamespace() != "shop" || r[0].GetName() != "web" || r[0].GetKind() != "Deployment" || r[0].GetReason() != "not_ready" ||
+		r[0].GetReady() != 1 || r[0].GetUpdated() != 3 || r[0].GetDesired() != 3 || r[0].GetRestarts() != 5 ||
+		!r[0].GetSince().AsTime().Equal(since) {
+		t.Errorf("rollout[0]: %v", r[0])
+	}
+	if r[1].GetReady() != 0 || r[1].GetUpdated() != 0 || r[1].GetDesired() != 0 || r[1].GetRestarts() != 0 {
+		t.Errorf("negative counters must clamp to 0: %v", r[1])
+	}
+	if r[1].GetSince() != nil {
+		t.Errorf("zero Since must be nil: %v", r[1])
+	}
+	if r[1].GetNamespace() != "s[31mhop" || strings.ContainsAny(r[1].GetName()+r[1].GetKind()+r[1].GetReason(), "\x1b\x07\n") {
+		t.Errorf("texts not sanitised: %q %q %q %q", r[1].GetNamespace(), r[1].GetName(), r[1].GetKind(), r[1].GetReason())
+	}
+	if len(r[1].GetName()) != 253 || len(r[1].GetKind()) != 64 || len(r[1].GetReason()) != 64 {
+		t.Errorf("lengths: name %d kind %d reason %d", len(r[1].GetName()), len(r[1].GetKind()), len(r[1].GetReason()))
+	}
+	if c := got.GetCrashingPods(); c[0].GetRollout() != "web" || c[1].GetRollout() != "" {
+		t.Errorf("crashing pod rollout: %v", c)
+	}
+
+	// Liste gedeckelt, Zahl geklemmt
+	var many pulse.Pulse
+	for range pulse.MaxListed + 5 {
+		many.StuckRollouts = append(many.StuckRollouts, pulse.StuckRollout{Namespace: "a", Name: "b"})
+	}
+	many.RolloutsStuck = -1
+	g := toProto(many, time.Second)
+	if len(g.GetStuckRollouts()) != pulse.MaxListed || g.GetRolloutsStuck() != int32(pulse.MaxListed+5) {
+		t.Errorf("cap: %d entries, count %d", len(g.GetStuckRollouts()), g.GetRolloutsStuck())
+	}
+}
+
+// Verhalten: Ohne Prüfung (CheckedTime null) bleibt `certs` ungesetzt, der
+// Agent-interne Zustand (Namen, Zurückgezogenes, Complete) geht nie hinaus.
+func TestToProtoCertsUnsetWhenNeverChecked(t *testing.T) {
+	got := toProto(pulse.Pulse{Certs: pulse.CertCheck{KubeletState: pulse.KubeletStateOK, Total: 3}, NodeNames: []string{"secret-node"}}, time.Second)
+	if got.GetCerts() != nil {
+		t.Fatalf("certs must be unset when never checked: %v", got.GetCerts())
+	}
+	// Agent-interne Felder haben kein Gegenstück im Proto.
+	for _, n := range []string{"node_names", "withdrawn", "complete"} {
+		if (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields().ByName(protoreflect.Name(n)) != nil {
+			t.Errorf("proto Pulse must not carry %s", n)
+		}
+	}
+}
+
+// Verhalten: Zertifikate kommen mit allen Feldern an; Texte gesäubert und
+// gekürzt, Fingerabdruck nur als 64 Hex-Zeichen, höchstens 10 Fundorte, Zähler
+// geklemmt, Kubelet-Zustand als Enum.
+func TestToProtoCarriesCerts(t *testing.T) {
+	checked := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	notAfter := checked.Add(5 * 24 * time.Hour)
+	fp := strings.Repeat("ab", 32)
+	var many []certs.Source
+	for i := range 15 {
+		many = append(many, certs.Source{Kind: "kubelet", Name: strings.Repeat("n", 10) + string(rune('a'+i))})
+	}
+	p := pulse.Pulse{Certs: pulse.CertCheck{
+		CheckedTime: checked,
+		Certs: []certs.Cert{
+			{Sources: []certs.Source{{Kind: certs.KindKubelet, Name: "node-3"}}, Subject: "CN=node-3", NotAfter: notAfter, Fingerprint: fp, LastRead: checked},
+			{Sources: many, Subject: "CN=\x1b[31m" + strings.Repeat("s", 100), Fingerprint: fp + "zz\n"},
+			{Sources: []certs.Source{{Kind: "k\x07ind" + strings.Repeat("k", 100), Name: "na\nme" + strings.Repeat("x", 300)}}, Fingerprint: "not-hex"},
+		},
+		Total: -5, KubeletState: pulse.KubeletStatePartial, KubeletsUnreachable: -2,
+	}}
+	got := toProto(p, time.Second).GetCerts()
+	if got == nil || !got.GetCheckedTime().AsTime().Equal(checked) {
+		t.Fatalf("certs: %v", got)
+	}
+	if got.GetKubeletState() != kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_PARTIAL || got.GetKubeletsUnreachable() != 0 {
+		t.Errorf("state/unreachable: %v %d", got.GetKubeletState(), got.GetKubeletsUnreachable())
+	}
+	c := got.GetCertificates()
+	if len(c) != 3 || got.GetCertificatesTotal() != 3 {
+		t.Fatalf("certificates %d, total %d", len(c), got.GetCertificatesTotal())
+	}
+	if s := c[0].GetSources(); len(s) != 1 || s[0].GetKind() != "kubelet" || s[0].GetName() != "node-3" ||
+		c[0].GetSubject() != "CN=node-3" || !c[0].GetNotAfter().AsTime().Equal(notAfter) ||
+		c[0].GetFingerprint() != fp || !c[0].GetLastRead().AsTime().Equal(checked) {
+		t.Errorf("cert[0]: %v", c[0])
+	}
+	if len(c[1].GetSources()) != 10 {
+		t.Errorf("sources not capped: %d", len(c[1].GetSources()))
+	}
+	if len(c[1].GetSubject()) != 64 || strings.Contains(c[1].GetSubject(), "\x1b") || c[1].GetNotAfter() != nil || c[1].GetLastRead() != nil {
+		t.Errorf("cert[1] subject/times: %q %v", c[1].GetSubject(), c[1])
+	}
+	if c[1].GetFingerprint() != "" || c[2].GetFingerprint() != "" {
+		t.Errorf("invalid fingerprints must be dropped: %q %q", c[1].GetFingerprint(), c[2].GetFingerprint())
+	}
+	src := c[2].GetSources()[0]
+	if len(src.GetKind()) != 64 || len(src.GetName()) != 253 || strings.ContainsAny(src.GetKind()+src.GetName(), "\x07\n") {
+		t.Errorf("source texts: %q %q", src.GetKind(), src.GetName())
+	}
+
+	// Liste bei 50 gedeckelt, Gesamtzahl nie unter der Länge
+	var big pulse.Pulse
+	big.Certs.CheckedTime, big.Certs.Total = checked, 60
+	for range 60 {
+		big.Certs.Certs = append(big.Certs.Certs, certs.Cert{Sources: []certs.Source{{Kind: "kubelet", Name: "n"}}})
+	}
+	g := toProto(big, time.Second).GetCerts()
+	if len(g.GetCertificates()) != 50 || g.GetCertificatesTotal() != 60 {
+		t.Errorf("cap: %d / %d", len(g.GetCertificates()), g.GetCertificatesTotal())
+	}
+}
+
+// Verhalten: Die Kubelet-Zustände des Agenten entsprechen den Enum-Werten.
+func TestToProtoKubeletStates(t *testing.T) {
+	want := map[pulse.KubeletState]kubepulsev1.KubeletCertState{
+		pulse.KubeletStateOff:      kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OFF,
+		pulse.KubeletStateNoAccess: kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_NO_ACCESS,
+		pulse.KubeletStatePartial:  kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_PARTIAL,
+		pulse.KubeletStateOK:       kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_OK,
+		0:                          kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_UNSPECIFIED,
+		99:                         kubepulsev1.KubeletCertState_KUBELET_CERT_STATE_UNSPECIFIED,
+	}
+	for in, w := range want {
+		got := toProto(pulse.Pulse{Certs: pulse.CertCheck{CheckedTime: time.Now(), KubeletState: in}}, time.Second).GetCerts()
+		if got.GetKubeletState() != w {
+			t.Errorf("state %d: got %v want %v", in, got.GetKubeletState(), w)
+		}
+	}
+}
+
+// Verhalten: Node-Einträge im Verlauf kommen mit Art, Name und Grund an; der
+// Start-Eintrag bleibt ohne node_event. Steuerzeichen werden gesäubert.
+func TestListEventsMapsNodeEntries(t *testing.T) {
+	store := &pulse.Store{}
+	now := time.Now()
+	store.Set(pulse.Pulse{Timestamp: now, Status: pulse.StatusGreen})
+	store.Set(pulse.Pulse{Timestamp: now.Add(time.Minute), Status: pulse.StatusGreen,
+		NodeChanges: []pulse.NodeChange{{Kind: "lost", Name: "n1\x1b[31m", Reason: pulse.NodeLeftUnplanned, At: now.Add(time.Minute)}}})
+	resp, err := (&Server{store: store}).ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{IncludeNodeEvents: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetEvents()) != 2 {
+		t.Fatalf("got %d events, want node entry + start entry: %v", len(resp.GetEvents()), resp.GetEvents())
+	}
+	ne := resp.GetEvents()[0].GetNodeEvent()
+	if ne == nil || ne.GetKind() != "lost" || ne.GetName() != "n1[31m" || ne.GetReason() != "unplanned" {
+		t.Errorf("node event = %v", ne)
+	}
+	if resp.GetEvents()[1].GetNodeEvent() != nil {
+		t.Errorf("start entry must not carry a node event")
+	}
+}
+
+// Verhalten: Beitretende und gewartete Nodes tragen ihren Zustand und werden
+// im Puls gezählt; nicht bereite ohne Zustand bleiben NOT_READY.
+func TestToProtoNodeStatesAndCounts(t *testing.T) {
+	p := toProto(pulse.Pulse{
+		NodesJoining: 1, NodesMaintenance: 2,
+		NotReadyNodes: []pulse.NotReadyNode{
+			{Name: "a", State: pulse.NodeJoining}, {Name: "b", State: pulse.NodeMaintenance}, {Name: "c", State: pulse.NodeNotReady},
+		},
+	}, time.Minute)
+	if p.GetNodesJoining() != 1 || p.GetNodesMaintenance() != 2 {
+		t.Errorf("counts = %d/%d", p.GetNodesJoining(), p.GetNodesMaintenance())
+	}
+	want := []kubepulsev1.NodeState{kubepulsev1.NodeState_NODE_STATE_JOINING, kubepulsev1.NodeState_NODE_STATE_MAINTENANCE, kubepulsev1.NodeState_NODE_STATE_NOT_READY}
+	for i, n := range p.GetNotReadyNodes() {
+		if n.GetState() != want[i] {
+			t.Errorf("node %s state = %v, want %v", n.GetName(), n.GetState(), want[i])
+		}
 	}
 }

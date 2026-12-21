@@ -34,6 +34,16 @@ English version below: [English](#english).
   Darunter letzter Puls, angemeldet als, Gerät gültig bis, „Neu anmelden“,
   „Cluster entfernen“. Bei Agenten, die diese Angaben noch nicht senden, stehen
   nur Name und Neustarts da.
+- **Rollouts** (im Detail, nur wenn einer hängt), wortgleich zu iOS
+  ([docs/app-ios.md](app-ios.md#was-die-app-zeigt)): Deployments, StatefulSets und DaemonSets,
+  deren Rollout nicht fertig wird, am längsten hängende zuerst (höchstens 20, der Rest als „+N
+  weitere“), je Eintrag Name, Art und Grund, darunter Namespace und seit wann: „Rollout von web
+  hängt: neue Pods werden nicht bereit (0 von 3)“, „… neue Pods crashen (4 Neustarts)“ oder „…
+  Frist überschritten“; unbekannte Gründe als „Rollout von web hängt“. Ein crashender Pod eines
+  hängenden Rollouts trägt „gehört zu Rollout web“. Gelb nennt die Rollouts im Kopf und in der
+  Übersicht mit („Gelb · 1 Rollout hängt“, „2 Pods crashen, 1 Rollout hängt“); die Kachel „mit
+  Problemen“ zählt nur Pods. Agenten ohne diese Felder oder ohne Leserecht auf `apps` (älteres
+  Chart): kein Abschnitt.
 - **Auslastung** (im Detail, über den Problemlisten): drei Tachos für den ganzen
   Cluster – CPU, RAM, Pods. Die große Zahl ist der Verbrauch in Prozent der
   Kapazität („genutzt“), darunter „reserviert N %“; bei Pods die belegten Plätze
@@ -58,22 +68,58 @@ English version below: [English](#english).
   Anzahlen (Pods, Nodes, Neustarts) übernimmt die App nur zwischen 0 und
   1 000 000, Listen bis 20 Einträge. Zeiten vor 1970-01-01T00:00:01Z oder nach
   dem Jahr 9999 gelten als unbekannt; die Zeile steht dann ohne „seit …“ da.
+- **Sicherheitslücken** (im Detail): die CVEs im Kubernetes-Kern, die der Agent
+  für die Versionen des Clusters gefunden hat, wie unter iOS
+  ([docs/app-ios.md](app-ios.md#was-die-app-zeigt)): CVE-Nummer, Stufe,
+  Komponente, betroffene Versionen, Fix, „Details“-Link (nur `https`), höchstens
+  50 und „+N weitere“, darüber „Stand: …“ (älter als 24 h in Gelb), sonst ein
+  Hinweis („Die CVE-Liste wird noch geladen“, „CVE-Prüfung braucht eingerichtete
+  Mitteilungen“, „Agent kennt die CVE-Prüfung noch nicht“). In der Übersicht ein
+  Schild mit Anzahl. Ändern die Ampel nie.
+- **Zertifikate** (im Detail): die Ablaufdaten der Kern-Zertifikate, kürzeste Restlaufzeit zuerst,
+  wie unter iOS ([docs/app-ios.md](app-ios.md#was-die-app-zeigt)): Art, Name, Subject,
+  „läuft ab in 5 Tagen“ (Gelb ab 30, Rot ab 7 Tagen und bei abgelaufenen), „geprüft …“ und
+  „zuletzt gelesen …“, dazu die Kubelet-Hinweise („Kubelet-Zertifikate nicht erreichbar –
+  networkPolicy.nodeCIDRs setzen“, „N Kubelets nicht erreichbar“, „Kubelet-Prüfung im Chart
+  ausgeschaltet“, siehe [deploy.md](deploy.md#ablaufende-kern-zertifikate)). In der Übersicht ein
+  Symbol mit Anzahl ab einem Zertifikat in 30 Tagen oder früher. Ändern die Ampel nie.
 - **Einstellungen** (Zahnrad): App-Sperre; Cluster mit Unterseite (Name,
   Anmeldedienst, Agent-Version, Benachrichtigungs-Schalter, Entfernen);
   Voreinstellung für neue Cluster; Demo; Über (nur lesend, Datenschutz,
   Impressum, Quellcode).
-- **Benachrichtigungen** je Cluster: Rot, Gelb, Wieder grün, Details mitsenden
+- **Benachrichtigungen** je Cluster: Rot, Gelb, Wieder grün, Nicht erreichbar,
+  Sicherheitslücken (aus / ab mittel / ab hoch / ab kritisch), Zertifikate (aus / alle Stufen / nur 7 Tage und kürzer), Details mitsenden
   (siehe [Push](#push)).
 - **Demo** ohne Cluster: auf dem Begrüßungsbildschirm „Demo ansehen“. Drei
   erfundene Cluster, deren Zustand sich etwa alle 75 s ändert; das Band
   „Demo · erfundene Daten“ mit „Beenden“ bleibt sichtbar. Die Demo verbindet
   sich mit nichts und mischt sich nie mit echten Clustern.
+- Telefon hoch und quer, Tablet: Bei wenig Höhe (Telefon quer) steht die Ampel klein neben der
+  Überschrift; auf breiten Bildschirmen stehen Übersicht, Detail und Verlauf in einer mittigen
+  Spalte (höchstens 640 dp, `ui/Layout.kt`, wie iOS). Der Clustername geht in der Liste vor,
+  gekürzt wird zuerst der Grund rechts.
 - Deutsch und Englisch nach Systemsprache, hell und dunkel nach Systemeinstellung.
 - Ampel-Regeln (rot/gelb/grün/grau, „nie grün ohne frische Daten“) wie iOS:
   [docs/app-ios.md#ampel-regeln](app-ios.md#ampel-regeln). Die App beobachtet
   die Cluster nur im Vordergrund.
 
-Noch nicht in der Android-App (kommt mit Updates im Test): Verlauf, Feedback.
+- **Nodes kommen und gehen:** beitretende und gesperrte Nodes stehen grau mit „tritt bei“ bzw.
+  „in Wartung“ im Detail, die Kopfzeile zählt „4/5 Nodes · 1 tritt bei · 1 in Wartung“; sie
+  färben nicht rot, solange Anlaufzeit (Standard 10 min) bzw. Wartungsfrist (30 min) laufen
+  (Regel: [app-ios.md](app-ios.md#ampel-regeln)). Ein Zustand 0 (älterer Agent) gilt als „nicht
+  bereit“. Je Cluster der Schalter **Verschwundene Nodes** (aus / an, Standard an; stille
+  Umstellung bei bestehenden Clustern; fehlt dem Relay die Art, Rückfall Node, Zertifikat, CVE,
+  mit täglichem neuem Versuch). Die Mitteilung nennt den Node-Namen nur mit „Details mitsenden“
+  und ist nie ein „behoben“. In den Cluster-Einstellungen der Abschnitt **Nodes** mit Anlaufzeit
+  (2 bis 60 min, Schritt 1) und Wartungsfrist (5 bis 240 min, Schritt 5) über
+  `GetClusterSettings`/`SetClusterSettings`: nur mit OIDC-Anmeldung änderbar, Einladungs-Geräte
+  sehen sie gesperrt; ohne Push gelten sie nur bis zum Neustart des Agenten. Höchstens
+  10 Änderungen je Minute und Replika.
+
+Noch nicht in der Android-App (kommt mit Updates im Test): Feedback. Node-Ereignisse
+(„verschwunden“, „entfernt“, „beigetreten“) stehen im [Verlauf](#verlauf).
+Weitere Grenzen dieser Funktion (Agent-Neustart, eine Replika, gleichzeitiger Abruf der
+Einstellungen): [app-ios.md](app-ios.md#bekannte-grenzen).
 
 ## Bauen und testen
 
@@ -206,6 +252,33 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   prüft das zusammengeführte Manifest gegen eine Erlaubt-Liste.
 - **Logs** nur in Debug-Builds, nie Tokens, Schlüssel oder Clusternamen.
 
+## Verlauf
+
+Gleich wie auf iOS: dieselben Einträge, Regeln und Grenzen, beschrieben im
+[Verlauf der iOS-App](app-ios.md#verlauf). Beide Apps prüfen das Zusammenführen gegen dieselben
+Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
+
+- **Inhalt:** Farbwechsel des Agenten mit Gründen, Node-Ereignisse (verschwunden, vom Autoscaler
+  oder nach Wartung entfernt, entfernt, beigetreten), App-Ereignisse (Cluster hinzugefügt/entfernt,
+  Gerät registriert/erneuert, Anmeldung nötig, keine Berechtigung, Verbindung
+  verloren/wiederhergestellt) und die Marken „Agent-Verlauf seit“, „Lücke“ und „gekürzt“.
+- **Wo:** in der Übersicht der Knopf „Verlauf“ (alle Cluster, nach Tagen, neueste oben), im Detail
+  eines Clusters die letzten 5 Einträge mit „Alle anzeigen“. TalkBack liest jede Zeile als einen
+  Eintrag.
+- **Abruf:** `ListEvents` mit Node-Ereignissen, höchstens einmal pro Minute und nur im Vordergrund.
+  Der erste Abruf nach jedem Öffnen holt alles, danach nur ab dem jüngsten gespeicherten Wechsel
+  (2 min Überlappung). Ziehen zum Aktualisieren holt alles. Fehler bleiben still.
+  Einladungs-Geräte fragen ohne Token.
+- **Ablage:** nur auf diesem Telefon, verschlüsselt mit einem Keystore-Schlüssel
+  (`files/event_log.bin`), vom Backup und von der Geräteübertragung ausgenommen. Je Cluster
+  höchstens 200 Farbwechsel, 100 App-Ereignisse und 100 Node-Einträge, 7 Tage. Ist die Datei
+  kaputt oder der Schlüssel weg, beginnt der Verlauf leer. Ist der Keystore nur gerade nicht
+  erreichbar, bleibt die Datei unangetastet. „Ablage zurücksetzen“ löscht auch den Verlauf (wie
+  eine Neuinstallation).
+- **Entfernen:** Der Verlauf des Clusters wird gelöscht bis auf „Cluster entfernt“ (ohne Namen,
+  7 Tage). Was dabei liegen blieb, räumt die App beim nächsten Start oder Öffnen weg.
+- **Demo:** zeigt einen eigenen Beispiel-Verlauf und lässt den echten unberührt.
+
 ## Push
 
 - **Nicht erreichbar und Schlafzeiten:** Der Schalter „Nicht erreichbar“ (ab Werk an) gilt für die
@@ -241,11 +314,31 @@ Gleich streng wie iOS ([docs/app-ios.md#sicherheitsmodell](app-ios.md#sicherheit
   `push.secretName`). Die App holt per `GetPushConfig` Relay-Adresse, Cluster-ID
   und Schlüssel und meldet das Telefon beim Relay an
   (`platform: "android"`, FCM-Token, Schalter), unterschrieben mit `subscribe_key`.
-- Der Relay schickt reine Datennachrichten (`cid`, `st`, optional `d`). Das
+- Der Relay schickt reine Datennachrichten (`cid`, `st`, optional `d`; bei
+  Hinweisen `st = notice_new|notice_resolved` dazu `k` = Art, `n` = Anzahl als
+  Text, `lvl` = höchste Stufe, `d` nur bei genau einem Fund). Collapse-Key ist
+  `<cid>` bzw. `<cid>-<kind>` bei Hinweisen; das Telefon zeigt Hinweise ebenso
+  unter dem Tag `<cid>-<kind>`, damit sie nie eine Statusmeldung ersetzen. Das
   Telefon setzt den Clusternamen aus seiner Ablage ein und entschlüsselt die
   Details; Google und der Relay sehen weder Namen noch Klartext. Meldungen für
   entfernte Cluster oder ausgeschaltete Schalter verwirft das Telefon; lässt sich
   ein Cluster nicht zuordnen, erscheint „Ein Cluster hat seinen Status geändert“.
+  Die entschlüsselten Details zählen die Gründe auf, hängende Rollouts zuletzt, dann die Namen
+  (bei Gelb Rollouts vorn, bei Rot Nodes und Pods vorn, Rollouts zuletzt): „1 Pod im Crash-Loop, 1 Rollout hängt: shop/web, shop/web-7d4f9-x2k8p“, wie
+  iOS. Hängende Rollouts lösen keine eigene Mitteilung aus, sie kommen mit der Gelb-Mitteilung.
+- **Sicherheitslücken:** Die Auswahl (ab Werk „ab hoch“, für neue Cluster und einmal still
+  für bestehende mit einem Schalter an) geht als `notice_min` an den Relay. Mitteilung bei einer neuen CVE ab der Stufe und wenn sie behoben ist;
+  mit „Details mitsenden“ mit CVE-Nummer, Komponente und Fix-Version, sonst
+  Anzahl und höchste Stufe. Schwelle aus: Hinweise verwirft das Telefon. Kennt
+  der Relay noch keine Hinweise, ist die Auswahl gesperrt („Dein Relay kennt
+  Sicherheitslücken noch nicht“). Entfernen eines Clusters nimmt auch seine
+  Hinweis-Benachrichtigungen weg.
+- **Zertifikate:** Auswahl je Cluster „Aus“, „Alle Stufen (ab 30 Tagen)“ (ab Werk), „Nur 7 Tage
+  und kürzer“; geht als `notice_min` (`{"cert":"d30"}` bzw. `{"cert":"d7"}`) an den Relay.
+  Mitteilung bei jeder erreichten Stufe (30 Tage, 7 Tage, 1 Tag, abgelaufen) und wenn das
+  Zertifikat erneuert ist; mit „Details mitsenden“ mit Art, Name und Ablaufdatum. Kennt der Relay
+  keine Zertifikats-Hinweise, ist die Auswahl gesperrt („Dein Relay kennt Zertifikats-Hinweise
+  noch nicht“).
 - Voreinstellung für neue Cluster: Rot an, Rest aus (änderbar); sie belegt den
   Schalter beim Hinzufügen vor. Alle Schalter aus oder Cluster entfernen →
   Abmeldung beim Relay; Entfernen nimmt auch die Benachrichtigung des Clusters
@@ -263,7 +356,7 @@ Developer API von Hand, nicht aus der CI.
 
 ## Bekannte Grenzen
 
-- Kein Verlauf und kein Feedback (kommen später).
+- Kein Feedback (kommt später).
 - Keine manuelle Eingabe: nur der Einrichtungs-Link bringt die Server-CA sicher mit.
 - Push braucht Internet (Relay und Google); ohne Internet läuft alles andere weiter.
 - Telefone ohne StrongBox/TEE für P-256 werden nicht unterstützt.
@@ -297,6 +390,13 @@ stuck", and the header tile shows the sum "with problems"; if an agent sends a
 list but a smaller number, the app counts the listed pods; a node notice of a kind
 the app does not know is neither shown nor counted; agents that do not send these details yet
 show name and restarts only);
+stuck rollouts, worded as on iOS (only when one is stuck: Deployments, StatefulSets and
+DaemonSets whose rollout does not finish, longest stuck first, at most 20 plus "+N more", with
+name, kind, reason, namespace and since when – "Rollout of web is stuck: new pods do not become
+ready (0 of 3)", "… new pods crash (4 restarts)" or "… progress deadline exceeded"; a crashing
+pod of a stuck rollout carries "part of rollout web"; yellow names them in the header and the
+overview, "Yellow · 1 rollout stuck", while the "with problems" tile counts pods only; agents
+without these fields or without read access to `apps` show no section);
 resource usage: three gauges for the whole cluster (CPU, RAM, pods) above the
 problem lists – the big number is the usage in percent of capacity ("used") with
 "requested N%" below, for pods the slots in use ("212 / 550"); without a metrics
@@ -316,11 +416,38 @@ capped) and an empty name is shown as "–"; counts are accepted between 0 and
 unknown and the row shows no "since …";
 settings with app lock, per-cluster page (name, identity
 provider, agent version, notification switches, remove), defaults for new clusters,
-demo and about links. Notifications per cluster: red, yellow, green again, include
+demo and about links. Vulnerabilities in the detail as on iOS (CVE number, level,
+component, affected versions, fix, `https`-only "Details" link, at most 50 plus "+N
+more", "As of …" in yellow when older than 24 h, otherwise a hint such as "The CVE
+list is still loading"), a shield with the count in the overview; the cluster's core
+certificates in the detail as on iOS (kind, name, subject, "expires in 5 days", yellow from 30 and
+red from 7 days, kubelet hints such as "Kubelet certificates not reachable – set
+networkPolicy.nodeCIDRs"), an icon with a count in the overview; per cluster a certificate
+threshold (off / all levels from 30 days / 7 days and shorter, sent as `notice_min`
+`{"cert":"d30"}` or `{"cert":"d7"}`); neither changes
+the light. Notifications per cluster: red, yellow, green again, unreachable,
+vulnerabilities (off / medium and up / high and up / critical only), certificates, include
 details. Demo without a cluster: "Try the demo" on the welcome screen, three sample
 clusters that change about every 75 s, a "Demo · made-up data" banner with "Exit";
-the demo connects to nothing. German and English, light and dark. Not yet on
-Android: history and feedback.
+the demo connects to nothing. Phone portrait and landscape and tablets: with little height
+the light is small next to the headline, on wide screens the overview, detail and history sit in
+a centred column (at most 640 dp, `ui/Layout.kt`, as on iOS). German and English, light and dark. Not yet on
+Android: feedback.
+
+**Nodes come and go:** joining and cordoned nodes show grey as "joining" or "in maintenance" in
+the detail, the header counts "4/5 nodes · 1 joining · 1 in maintenance"; they do not turn red
+while the join grace (default 10 min) or the maintenance grace (30 min) runs (rule:
+[app-ios.md](app-ios.md#english)). A state of 0 (older agent) counts as "not ready". Per cluster
+the **Vanished nodes** switch (off / on, default on; silent migration for existing clusters; if
+the relay lacks the kind, fallback node, certificate, CVE, with a daily retry). The notification
+names the node only with "include details" and is never a "resolved". In the cluster settings
+the **Nodes** section sets the join grace (2 to 60 min, step 1) and the maintenance grace (5 to
+240 min, step 5) through `GetClusterSettings`/`SetClusterSettings`: changeable only with an
+OIDC sign-in, invitation devices see them locked; without push they hold only until the agent
+restarts. At most 10 changes per minute and replica. Node events ("vanished", "removed",
+"joined") are in the [history](#history). Further limits of this feature
+(agent restart, single replica, simultaneous settings fetch): see
+[app-ios.md](app-ios.md#english).
 
 ### Build and test
 
@@ -393,6 +520,32 @@ app lock with biometrics or the screen lock; only the `INTERNET` and
 checked against an allow-list at build time; logs only in debug builds, never
 tokens, keys or cluster names.
 
+### History
+
+Same as on iOS: the same entries, rules and limits, described in the
+[iOS app's history](app-ios.md#history). Both apps test merging against the same cases in
+[`testdata/eventlog/`](../testdata/eventlog/).
+
+- **Content:** agent colour changes with reasons, node events (vanished, removed by the
+  autoscaler or after maintenance, removed, joined), app events (cluster added/removed, device
+  enrolled/renewed, login required, not authorized, connection lost/restored) and the markers
+  "agent history since", "gap" and "truncated".
+- **Where:** the "Verlauf" (history) button in the overview (all clusters, by day, newest
+  first); in a cluster's detail the last 5 entries plus "Alle anzeigen" (show all). TalkBack
+  reads each row as one item.
+- **Fetching:** `ListEvents` with node events, at most once per minute and only in the
+  foreground. The first fetch after each opening fetches everything, later ones only from the
+  newest stored change (2 min overlap). Pull to refresh fetches everything. Errors stay silent.
+  Invitation devices ask without a token.
+- **Storage:** only on this phone, encrypted with a Keystore key (`files/event_log.bin`),
+  excluded from backup and device transfer. Per cluster at most 200 colour changes, 100 app
+  events and 100 node entries, 7 days. If the file is corrupt or the key is gone, the history
+  starts empty; if the Keystore is only unavailable for a moment, the file is left untouched. "Ablage zurücksetzen" (reset storage) also clears the history
+  (like a fresh install).
+- **Removing:** the cluster's history is deleted except "Cluster entfernt" (cluster removed,
+  no name, 7 days). Anything left behind is cleaned up at the next start or opening.
+- **Demo:** shows its own sample history and leaves the real one untouched.
+
 ### Push
 
 - **Unreachable and sleep times:** the switch "Unreachable" (on by default) covers the relay's
@@ -420,8 +573,20 @@ retried on the next foreground or cluster-page open. The
 cluster's agent must have push enabled; the app fetches the relay address, cluster
 ID and keys with `GetPushConfig` and registers the phone with the relay
 (`platform: "android"`). The relay sends data-only messages (`cid`, `st`, optional
-`d`); the phone fills in the cluster name and decrypts the details, so neither
-Google nor the relay sees names or plain text. Notices for removed clusters or
+`d`; for notices, `st = notice_new|notice_resolved`, also `k` = kind, `n` = count as a
+string, `lvl` = highest level, `d` only for a single finding) with collapse key `<cid>`,
+or `<cid>-<kind>` for notices; the phone shows notices under the tag `<cid>-<kind>` too,
+so they never replace a status notification. The vulnerability level ("High and up" by default, for
+new clusters and, once and quietly, for existing ones with a switch on)
+goes to the relay as `notice_min`: one notification for a new CVE at or above it and one
+when it is fixed, with CVE number, component and fix version if "Include details" is on,
+otherwise count and highest level; an older relay without notices locks the picker. The
+phone fills in the cluster name and decrypts the details, so neither
+Google nor the relay sees names or plain text. The details list the reasons, stuck rollouts
+last, then the names (on yellow rollouts first, on red nodes and pods first, rollouts
+last): "1 pod crash-looping, 1 rollout stuck: shop/web,
+shop/web-7d4f9-x2k8p", as on iOS; stuck rollouts trigger no notification of their own, they
+come with the yellow one. Notices for removed clusters or
 switches that are off are dropped on the phone. Default for new clusters: red on.
 Turning all switches off or removing the cluster unregisters the phone; removing
 also clears the cluster's notification.
@@ -433,5 +598,5 @@ Listing texts, graphics, screenshots, Data safety answers and reviewer notes liv
 
 ### Known limits
 
-No history and no feedback yet; no manual entry; push needs internet; phones without
+No feedback yet; no manual entry; push needs internet; phones without
 StrongBox/TEE support for P-256 are not supported.

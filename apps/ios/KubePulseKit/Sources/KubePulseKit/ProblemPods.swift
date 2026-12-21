@@ -22,10 +22,13 @@ public struct ProblemPod: Equatable, Sendable {
   /// Leer, wenn unbekannt oder vom Betreiber ausgeblendet.
   public var image: String
   public var since: Date?
+  /// Nur crashend: Name des hängenden Rollouts im selben Namespace, zu dem der Pod
+  /// gehört (gesäubert); leer, wenn keiner (oder älterer Agent).
+  public var rollout: String
 
   public init(
     kind: Kind, namespace: String, name: String, reason: String, exitCode: Int32?, restarts: Int32,
-    container: String, image: String, since: Date?
+    container: String, image: String, since: Date?, rollout: String = ""
   ) {
     self.kind = kind
     self.namespace = namespace
@@ -36,6 +39,7 @@ public struct ProblemPod: Equatable, Sendable {
     self.container = container
     self.image = image
     self.since = since
+    self.rollout = rollout
   }
 }
 
@@ -75,7 +79,7 @@ public enum ProblemPods {
       reason: EventLog.clean(p.reason, max: EventLog.maxReasonLength),
       exitCode: p.hasExitCode ? p.exitCode : nil, restarts: max(p.restarts, 0),
       container: EventLog.clean(p.container), image: EventLog.clean(p.image),
-      since: p.hasSince ? p.since.date : nil)
+      since: p.hasSince ? p.since.date : nil, rollout: EventLog.clean(p.rollout))
   }
 
   static func pod(_ p: Kubepulse_V1_StuckPod) -> ProblemPod {

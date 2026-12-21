@@ -9,8 +9,14 @@ import io.github.marcobockelbrink.kubepulse.core.Invite
 import io.github.marcobockelbrink.kubepulse.agent.ServerCaFetcher
 import io.github.marcobockelbrink.kubepulse.agent.TlsServerCaFetcher
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.ClusterSettings
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.NodeGrace
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentHistory
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLogStore
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcException
@@ -51,6 +57,9 @@ import kotlin.time.TimeSource
  * @property sleep Schlafzeit des Clusters beim Relay; `null` = keine oder unbekannt.
  * @property sleepAvailable Die Cluster-Seite zeigt „Schlafzeiten“ (die App spricht für den Cluster mit dem Relay).
  * @property silenceSupported Der Relay kennt „Nicht erreichbar“ (ältere, selbst betriebene nicht).
+ * @property noticesSupported Der Relay kennt Hinweise (Schwelle für Sicherheitslücken); sonst ist die Auswahl gesperrt.
+ * @property certNoticesSupported Der Relay kennt Zertifikats-Hinweise (ein Relay nur mit `cve` nicht); sonst ist die Auswahl gesperrt.
+ * @property nodeNoticesSupported Der Relay kennt Hinweise zu verschwundenen Nodes (ein Relay ohne `node` nicht); sonst ist der Schalter gesperrt.
  */
 data class ClusterRow(
     val record: ClusterRecord,
@@ -60,6 +69,9 @@ data class ClusterRow(
     val sleep: SleepSchedule? = null,
     val sleepAvailable: Boolean = false,
     val silenceSupported: Boolean = true,
+    val noticesSupported: Boolean = true,
+    val certNoticesSupported: Boolean = true,
+    val nodeNoticesSupported: Boolean = true,
 ) {
     val id: UUID get() = record.id
 
@@ -104,6 +116,7 @@ fun interface PulseSources {
  * @property timeSource monotone Zeit für `PulseWatcher`; in der App `ElapsedRealtime` (läuft im
  *   Tiefschlaf weiter, `TimeSource.Monotonic` nicht).
  * @property io Dispatcher für Datei- und Keystore-Zugriffe.
+ * @property eventSource `null`: kein Abruf des Agent-Verlaufs (Tests, Vorschau).
  */
 class AppEnvironment(
     val repository: ClusterRepository,
@@ -124,7 +137,58 @@ class AppEnvironment(
     val invitations: InvitationApi = NoInvitations,
     /** Vermerk „Einlösung läuft“ (synchron gespeichert); in der App `SharedPreferences`. */
     val inviteMarker: InviteMarker = MemoryInviteMarker(),
+    /** Einstellungen eines Clusters beim Agenten (Anlaufzeit, Wartungsfrist); ohne: keine Einstellungen. */
+    val settings: ClusterSettingsSource? = null,
+    /** `ListEvents` beim Agenten (Agent-Verlauf); ohne: nur die Ereignisse der App. */
+    val eventSource: EventSource? = null,
+    /** Der Verlauf (in der App `EventLogs.of`, in Tests im Speicher). Nicht über den `AppGraph` holen. */
+    val eventLog: EventLog = EventLog(MemoryEventLogStore()),
 )
+
+/** `ListEvents` eines Clusters mit der Geräte-Identität (mTLS) und dem Access-Token (eingeladen: `null`, es geht keins mit). */
+fun interface EventSource {
+    suspend fun listEvents(config: ClusterConfig, identity: ClientIdentity, since: java.time.Instant?, accessToken: String?): AgentHistory
+}
+
+/** Verlauf ohne Datei (Vorschau, Tests). */
+class MemoryEventLogStore : EventLogStore {
+    private var entries: List<LogEntry> = emptyList()
+
+    override fun load(): List<LogEntry> = entries
+
+    override fun save(entries: List<LogEntry>) {
+        this.entries = entries
+    }
+}
+
+/** `GetClusterSettings`/`SetClusterSettings` beim Agenten (mTLS-Identität und Access-Token des Clusters; eingeladen: `null`). */
+interface ClusterSettingsSource {
+    suspend fun get(config: ClusterConfig, identity: ClientIdentity, accessToken: String?): ClusterSettings
+
+    suspend fun set(config: ClusterConfig, identity: ClientIdentity, accessToken: String?, grace: NodeGrace, baseVersion: Long): ClusterSettings
+}
+
+/** Zustand der Einstellungen „Nodes“ eines Clusters für die Cluster-Seite. */
+sealed interface SettingsState {
+    data object Loading : SettingsState
+
+    /** Der Agent kennt die Einstellungen nicht (älter): der Abschnitt entfällt. */
+    data object Unsupported : SettingsState
+
+    data class Failed(val problem: Problem) : SettingsState
+
+    /**
+     * @property saving Ein Speichern läuft.
+     * @property changedMeanwhile Beim Speichern war schon ein anderer Stand da (`ABORTED`): neu geladen, die Anzeige sagt es.
+     * @property loadError Das (Neu-)Laden ist gescheitert; der zuletzt gelesene Stand bleibt sichtbar, der Fehler steht dabei.
+     */
+    data class Ready(
+        val settings: ClusterSettings,
+        val saving: Boolean = false,
+        val changedMeanwhile: Boolean = false,
+        val loadError: Problem? = null,
+    ) : SettingsState
+}
 
 /** Ohne Keystore für Einladungen (Vorschau, ältere Tests): jedes Anlegen scheitert, es gibt keine Schlüssel. */
 object NoInviteKeys : InviteKeys {
@@ -278,6 +342,10 @@ enum class Problem {
     INVITE_AGENT_TOO_OLD,
     /** Zu viele Einlöseversuche. */
     INVITE_RATE_LIMITED,
+    /** Einstellungen „Nodes“: zu viele Änderungen in kurzer Zeit (`RESOURCE_EXHAUSTED`). */
+    SETTINGS_TOO_MANY,
+    /** Einstellungen „Nodes“: Wert außerhalb des erlaubten Bereichs (`INVALID_ARGUMENT`). */
+    SETTINGS_RANGE,
     UNKNOWN,
     ;
 
@@ -310,6 +378,8 @@ enum class Problem {
                 PushError.INVALID_FIELD, PushError.REPLAYED,
                 -> PUSH_UNAVAILABLE
             }
+            is io.github.marcobockelbrink.kubepulse.agent.SettingsException.Exhausted -> SETTINGS_TOO_MANY
+            is io.github.marcobockelbrink.kubepulse.agent.SettingsException.Invalid -> SETTINGS_RANGE
             is PulseSourceException.AppTooOld -> APP_TOO_OLD
             is PulseSourceException.PermissionDenied -> NOT_AUTHORIZED
             is PulseSourceException.Unauthenticated, is DeviceKeyLost -> LOGIN

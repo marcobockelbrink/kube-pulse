@@ -2,15 +2,16 @@ import KubePulseKit
 import SwiftUI
 
 /// Detail eines Clusters: Farbe, Zahlen, Auslastung als Tachos (`LoadGauges`),
-/// nicht bereite Nodes und Node-Hinweise, Pods mit Problemen (crashend,
-/// hängend) nach Namespace, Auslastung je Node (`NodeLoad`), Verlauf (letzte
-/// Einträge), letzter Puls, angemeldet als, Gerät gültig bis.
+/// nicht bereite Nodes und Node-Hinweise, hängende Rollouts, Pods mit Problemen
+/// (crashend, hängend) nach Namespace, Auslastung je Node (`NodeLoad`), Verlauf (letzte
+/// Einträge), Sicherheitslücken, Zertifikate, letzter Puls, angemeldet als, Gerät gültig bis.
 struct ClusterDetailView: View {
   @EnvironmentObject private var model: AppModel
   @EnvironmentObject private var session: AppSession
   @Environment(\.dismiss) private var dismiss
   @Environment(\.isDemo) private var isDemo
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.openURL) private var openURL
   let id: UUID
   @State private var confirmRemove = false
   /// Aufgeklappte Pod-Zeilen (`namespace/name/art`).
@@ -59,7 +60,7 @@ struct ClusterDetailView: View {
 
   private func content(record: ClusterRecord, now: Date) -> some View {
     let s = model.summary(of: id, now: now)
-    return ScrollView {
+    return ScrollViewReader { proxy in ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         header(record: record, summary: s)
         // In der Demo gibt es nichts zu erneuern oder zu entfernen.
@@ -85,12 +86,16 @@ struct ClusterDetailView: View {
             LoadGauges(resources: resources, isStale: s.isStale)
           }
           nodes(s, now: now)
+          // Über den Pods: crashende Pods eines Rollouts verweisen auf ihn.
+          if s.showsRollouts { rollouts(s, now: now).id("rollouts") }
           pods(s, now: now)
           // Unter den Problemen, damit bis zu 20 Zeilen sie nicht nach unten schieben.
           let nodeResources = s.nodeResources
           if !nodeResources.isEmpty {
             NodeLoad(nodes: nodeResources, note: s.nodesListedNote(), isStale: s.isStale)
           }
+          if let cve = s.cve { vulnerabilities(cve, now: now).id("cve") }
+          if s.showsCerts, let certs = s.certs { certificates(certs, now: now).id("certs") }
         }
         ClusterHistorySection(id: id)
         info(record: record, summary: s, now: now)
@@ -109,6 +114,18 @@ struct ClusterDetailView: View {
       }
       .padding(.horizontal, 20)
       .padding(.bottom, 28)
+    }
+    .readableColumn()
+    #if DEBUG
+      // Bildschirmfotos: `-KPDemoScrollCVE` springt zum Abschnitt „Sicherheitslücken“,
+      // `-KPDemoScrollRollouts` zu „Rollouts“, `-KPDemoScrollCerts` zu „Zertifikate“.
+      .onAppear {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-KPDemoScrollCVE") { proxy.scrollTo("cve", anchor: .top) }
+        if arguments.contains("-KPDemoScrollRollouts") { proxy.scrollTo("rollouts", anchor: .top) }
+        if arguments.contains("-KPDemoScrollCerts") { proxy.scrollTo("certs", anchor: .top) }
+      }
+    #endif
     }
   }
 
@@ -180,8 +197,11 @@ struct ClusterDetailView: View {
       } else {
         VStack(spacing: 0) {
           ForEach(Array(s.notReadyNodes.enumerated()), id: \.offset) { i, n in
+            // Nur „nicht bereit“ ist rot; beitretende und Nodes in Wartung sind grau (sie färben die Ampel nicht).
+            let kind = NodeKind(n.state)
+            let tone = LightStyle(kind == .notReady ? .red : .grey).dot
             HStack(spacing: 12) {
-              Dot(color: LightStyle(.red).dot)
+              Dot(color: tone)
               VStack(alignment: .leading, spacing: 2) {
                 // Name und Grund sind schon gesäubert (`PulseDetails`).
                 let reason = n.reason
@@ -195,9 +215,9 @@ struct ClusterDetailView: View {
                 }
               }
               Spacer(minLength: 8)
-              Text(verbatim: notReadyText(n, now: now))
+              Text(verbatim: NodeText.state(kind, since: n.hasSince ? n.since.date : nil, now: now))
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(LightStyle(.red).dot)
+                .foregroundStyle(tone)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -251,9 +271,58 @@ struct ClusterDetailView: View {
     }
   }
 
-  private func notReadyText(_ n: Kubepulse_V1_NotReadyNode, now: Date) -> String {
-    guard n.hasSince else { return L10n.string("detail.notReady") }
-    return L10n.format("detail.notReadyFor %@", L10n.duration(since: n.since.date, now: now))
+  /// Hängende Rollouts (längste zuerst): Name, Art, Grund; darunter Namespace und seit wann.
+  private func rollouts(_ s: ClusterSummary, now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      SectionTitle("detail.rollouts")
+      VStack(spacing: 0) {
+        ForEach(Array(s.stuckRollouts.enumerated()), id: \.offset) { i, r in
+          rolloutRow(r, now: now)
+          if i < s.stuckRollouts.count - 1 || s.hiddenRollouts > 0 {
+            Divider().overlay(Theme.separator)
+          }
+        }
+        if s.hiddenRollouts > 0 {
+          // Schlüssel der Pod-Liste wiederverwendet: der Text ist neutral („+N weitere“).
+          moreRow(L10n.format("detail.moreCrashing %lld", s.hiddenRollouts))
+        }
+      }
+      .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+  }
+
+  private func rolloutRow(_ r: ProblemRollout, now: Date) -> some View {
+    // Alles schon gesäubert (`Rollouts.list`).
+    let text = ProblemText.rollout(r)
+    var placeParts = [r.namespace]
+    if let since = r.since { placeParts.append(ProblemText.since(since, now: now)) }
+    let place = placeParts.joined(separator: " · ")
+    return VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Text(verbatim: r.name)
+          .font(.system(.subheadline, design: .monospaced).weight(.medium))
+          .foregroundStyle(Theme.text)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Spacer(minLength: 8)
+        if !r.kind.isEmpty {
+          Text(verbatim: r.kind)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.warningText)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 8))
+            .lineLimit(1)
+        }
+      }
+      Text(verbatim: text).font(.footnote).foregroundStyle(Theme.text)
+      Text(verbatim: place).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1).truncationMode(.middle)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: [r.kind, text, place].filter { !$0.isEmpty }.joined(separator: ", ")))
   }
 
   /// Crashende und hängende Pods, nach Namespace gruppiert (meiste Probleme zuerst).
@@ -363,6 +432,186 @@ struct ClusterDetailView: View {
       .accessibilityValue(Text(open ? "detail.podExpanded" : "detail.podCollapsed"))
       .accessibilityHint(Text("detail.podHint"))
     }
+  }
+
+  // MARK: Sicherheitslücken
+
+  /// Offene CVEs im Kubernetes-Kern (vom Agenten abgeglichen); ändern die Farbe nie.
+  @ViewBuilder
+  private func vulnerabilities(_ cve: CVEList, now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline) {
+        SectionTitle("cve.title")
+        Spacer(minLength: 8)
+        if cve.state == .ok, let at = cve.listTime {
+          let stale = cve.isStale(now: now)
+          // Veraltet (älter als 24 h): Stand in Gelb, damit niemand einer alten Lage traut.
+          Label {
+            Text(verbatim: L10n.format("cve.asOf %@", L10n.age(since: at, now: now)))
+          } icon: {
+            if stale { Image(systemName: "exclamationmark.triangle.fill") }
+          }
+          .labelStyle(.titleAndIcon)
+          .font(.caption.weight(stale ? .semibold : .regular))
+          .foregroundStyle(stale ? Theme.warningText : Theme.secondary)
+          .accessibilityLabel(Text(verbatim: L10n.format("cve.asOf %@", L10n.age(since: at, now: now))
+            + (stale ? ", " + L10n.string("cve.staleHint") : "")))
+        }
+      }
+      switch cve.state {
+      case .agentTooOld: cveNote("cve.agentTooOld")
+      case .noPush: cveNote("cve.noPush")
+      case .pending: cveNote("cve.pending")
+      case .ok:
+        if cve.total == 0 {
+          okRow("cve.none")
+        } else {
+          VStack(spacing: 0) {
+            ForEach(Array(cve.vulnerabilities.enumerated()), id: \.offset) { i, v in
+              vulnerabilityRow(v)
+              if i < cve.vulnerabilities.count - 1 || cve.hidden > 0 {
+                Divider().overlay(Theme.separator)
+              }
+            }
+            if cve.hidden > 0 {
+              moreRow(L10n.format("cve.more %lld", cve.hidden))
+            }
+          }
+          .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+      }
+    }
+  }
+
+  private func cveNote(_ key: LocalizedStringKey) -> some View {
+    Card {
+      Label { Text(key) } icon: { Image(systemName: "info.circle") }
+        .font(.subheadline)
+        .foregroundStyle(Theme.secondary)
+    }
+  }
+
+  /// CVE-Nummer, Schweregrad, Komponente; darunter Versionen und Fix, Link nur bei `https`.
+  private func vulnerabilityRow(_ v: Vulnerability) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Text(verbatim: v.id)
+          .font(.system(.subheadline, design: .monospaced).weight(.medium))
+          .foregroundStyle(Theme.text)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Text(verbatim: CVEText.level(v.level))
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(v.level.color)
+        Spacer(minLength: 8)
+        Text(verbatim: v.component)
+          .font(.caption)
+          .foregroundStyle(Theme.secondary)
+          .lineLimit(1)
+      }
+      Text(verbatim: CVEText.versions(v))
+        .font(.footnote)
+        .foregroundStyle(Theme.secondary)
+      if v.managed {
+        Label { Text("cve.managed") } icon: { Image(systemName: "info.circle") }
+          .font(.caption)
+          .foregroundStyle(Theme.secondary)
+      }
+      if let url = v.url {
+        // Nur geprüfte https-Links (`Vulnerability.safeURL`), geöffnet im Browser.
+        Button {
+          openURL(url)
+        } label: {
+          Label("cve.details", systemImage: "arrow.up.right.square")
+            .font(.footnote.weight(.semibold))
+        }
+        .buttonStyle(.borderless)
+        .tint(Theme.accent)
+        .accessibilityHint(Text(verbatim: url.host() ?? ""))
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  // MARK: Zertifikate
+
+  /// Ablaufende Kern-Zertifikate (vom Agenten ohne Secrets gelesen); ändern die Farbe nie.
+  @ViewBuilder
+  private func certificates(_ certs: CertList, now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline) {
+        SectionTitle("cert.title")
+        Spacer(minLength: 8)
+        if let at = certs.checkedTime {
+          Text(verbatim: L10n.format("cert.checked %@", L10n.age(since: at, now: now)))
+            .font(.caption)
+            .foregroundStyle(Theme.secondary)
+        }
+      }
+      if !certs.certificates.isEmpty {
+        VStack(spacing: 0) {
+          ForEach(Array(certs.certificates.enumerated()), id: \.offset) { i, c in
+            certificateRow(c, in: certs, now: now)
+            if i < certs.certificates.count - 1 || certs.hidden > 0 {
+              Divider().overlay(Theme.separator)
+            }
+          }
+          if certs.hidden > 0 {
+            moreRow(L10n.format("cert.more %lld", certs.hidden))
+          }
+        }
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+      }
+      ForEach(CertText.kubeletLines(certs), id: \.self) { line in
+        Label { Text(verbatim: line) } icon: { Image(systemName: "info.circle") }
+          .font(.footnote)
+          .foregroundStyle(Theme.secondary)
+          .padding(.horizontal, 4)
+      }
+    }
+  }
+
+  /// Art und Name des Hauptfundorts, Restlaufzeit in der Farbe der Stufe; darunter weitere Fundorte und der Stand.
+  private func certificateRow(_ c: CertEntry, in certs: CertList, now: Date) -> some View {
+    let tone = c.tone(now: now)
+    let remaining = CertText.remaining(c.notAfter, now: now)
+    var notes: [String] = []
+    if c.moreLocations > 0 { notes.append(L10n.format("cert.moreLocations %lld", c.moreLocations)) }
+    if certs.isLastReadStale(c), let at = c.lastRead {
+      notes.append(L10n.format("cert.lastRead %@", L10n.age(since: at, now: now)))
+    }
+    return VStack(alignment: .leading, spacing: 4) {
+      // Erste Zeile Art und Restlaufzeit, zweite der Name über die volle Breite: Er wird nur gekürzt (in der
+      // Mitte), wenn er auch dort nicht passt, nie wegen Art und Restlaufzeit.
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(verbatim: c.kind)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(Theme.secondary)
+          .lineLimit(1)
+        Spacer(minLength: 8)
+        Text(verbatim: remaining)
+          .font(.caption.weight(tone == .neutral ? .regular : .semibold))
+          .foregroundStyle(tone.color)
+          .lineLimit(1)
+          .fixedSize()
+      }
+      Text(verbatim: c.name)
+        .font(.system(.subheadline, design: .monospaced).weight(.medium))
+        .foregroundStyle(Theme.text)
+        .lineLimit(1)
+        .truncationMode(.middle)
+      if !notes.isEmpty {
+        Text(verbatim: notes.joined(separator: " · "))
+          .font(.footnote)
+          .foregroundStyle(Theme.secondary)
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
   }
 
   private func okRow(_ key: LocalizedStringKey) -> some View {

@@ -7,9 +7,18 @@ import Testing
 struct PushVectors: Decodable {
   struct Signature: Decodable { let key, method, path: String; let timestamp: Int64; let body, signature: String }
   struct Details: Decodable { let cluster_id, plaintext, nonce, blob: String }
+  /// Hinweis (`pushproto.SealCVE`): AAD = cluster_id "/" kind.
+  struct Notice: Decodable { let cluster_id, kind, key, tag, plaintext, nonce, blob: String }
   let report_key, subscribe_key, detail_key, cluster_id: String
   let status_signature, subscription_signature: Signature
   let details: Details
+  /// Hängender Rollout mit seinem crashenden Pod (`rollouts_stuck`).
+  let details_rollouts: Details
+  let notice: Notice
+  /// Zertifikats-Hinweis (`pushproto.SealCert`), Art `cert`.
+  let notice_cert: Notice
+  /// Hinweis zu einem verschwundenen Node (`pushproto.SealNode`), Art `node`.
+  let notice_node: Notice
 
   static func load() throws -> PushVectors {
     var url = URL(fileURLWithPath: #filePath)
@@ -81,6 +90,45 @@ func hexData(_ s: String) -> Data {
     let mixed = PushDetails(nodesNotReady: 0, podsCrashing: 1, podsStuck: 2, names: [])
     #expect(body(mixed, "de") == "1 Pod im Crash-Loop, 2 Pods hängen")
     #expect(body(mixed, "en") == "1 pod crash-looping, 2 pods stuck")
+  }
+
+  /// Gemeinsamer Vektor: hängender Rollout, Name des Rollouts vorn.
+  @Test func detailsRolloutsVector() throws {
+    let v = try PushVectors.load()
+    let d = try DetailCipher.open(
+      key: hexData(v.detail_key), clusterID: v.details_rollouts.cluster_id, blob: v.details_rollouts.blob)
+    #expect(d == PushDetails(nodesNotReady: 0, podsCrashing: 1, rolloutsStuck: 1, names: ["shop/web", "shop/web-7d9f-abcde"]))
+    let yellow = PushNotice(clusterID: v.details_rollouts.cluster_id, status: .yellow, details: nil)
+    #expect(PushText.render(yellow, name: "Staging", details: d, language: "de").body
+      == "1 Pod im Crash-Loop, 1 Rollout hängt: shop/web, shop/web-7d9f-abcde")
+    #expect(PushText.render(yellow, name: "Staging", details: d, language: "en").body
+      == "1 pod crash-looping, 1 rollout stuck: shop/web, shop/web-7d9f-abcde")
+  }
+
+  @Test func detailsCarryStuckRollouts() throws {
+    let cid = "66bd7e29306bc0837bebbf2b330fbb46"
+    let key = Data(repeating: 7, count: 32)
+    let old = try seal(#"{"nodes_not_ready":1,"pods_crashing":0,"names":[]}"#, key: key, clusterID: cid)
+    #expect(try DetailCipher.open(key: key, clusterID: cid, blob: old).rolloutsStuck == 0)
+    for bad in ["-3", "true", "\"2\"", "null"] {
+      let b = try seal("{\"rollouts_stuck\":\(bad)}", key: key, clusterID: cid)
+      #expect(try DetailCipher.open(key: key, clusterID: cid, blob: b).rolloutsStuck == 0, "\(bad)")
+    }
+  }
+
+  /// Rollouts nach den hängenden Pods, Einzahl und Mehrzahl.
+  @Test func textNamesStuckRollouts() {
+    let cid = "66bd7e29306bc0837bebbf2b330fbb46"
+    let yellow = PushNotice(clusterID: cid, status: .yellow, details: nil)
+    func body(_ d: PushDetails, _ language: String) -> String {
+      PushText.render(yellow, name: "Staging", details: d, language: language).body
+    }
+    let one = PushDetails(nodesNotReady: 0, podsCrashing: 0, rolloutsStuck: 1, names: ["shop/web"])
+    #expect(body(one, "de") == "1 Rollout hängt: shop/web")
+    #expect(body(one, "en") == "1 rollout stuck: shop/web")
+    let mixed = PushDetails(nodesNotReady: 0, podsCrashing: 0, podsStuck: 2, rolloutsStuck: 3, names: [])
+    #expect(body(mixed, "de") == "2 Pods hängen, 3 Rollouts hängen")
+    #expect(body(mixed, "en") == "2 pods stuck, 3 rollouts stuck")
   }
 
   @Test func noticeParsing() {

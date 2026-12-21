@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import androidx.compose.ui.unit.dp
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import androidx.compose.ui.test.assertIsSelected
 import android.app.Application
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,7 +22,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
@@ -31,6 +35,8 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.model.AppLock
@@ -63,6 +69,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
+import androidx.compose.ui.test.hasContentDescription
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 
 @RunWith(RobolectricTestRunner::class)
 class ScreensTest {
@@ -153,7 +163,7 @@ class ScreensTest {
         compose.onNodeWithText("loki-0").assertExists()
         // Uhrzeit statt Dauer (die Demo-Uhr läuft mit der echten Zeit, deshalb nur der Anfang)
         compose.onNodeWithText("fits on no node · since ", substring = true).assertExists()
-        compose.onNodeWithText("checkout-6c5d8f7b9-h4tzn").assertExists()
+        compose.onNodeWithText("worker-6c8d5f7b9-hq4zt").assertExists()
         compose.onNodeWithText("worker-2").assertExists()
         compose.onNodeWithText("memory pressure").assertExists()
         // 25 + 2 Pods mit Problemen, davon 20 + 2 gelistet
@@ -281,6 +291,99 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("2 clusters · 2147483647 nodes ready · 2147483647 pods crashing, 2147483647 pods stuck · 2 not green").assertExists()
         compose.onNodeWithText(s(R.string.overview_no_crashes), substring = true).assertDoesNotExist()
+    }
+
+    /** Zwei bald ablaufende Zertifikate (Schlüssel mit Anzahl in der Übersicht), oder [total] weitere. */
+    private fun soonExpiringCerts(total: Int = 2) = certCheck(
+        listOf(certEntry("apiserver", "10.0.0.10:6443", Duration.ofDays(5)), certEntry("webhook", "cert-manager", Duration.ofDays(20))),
+        total = total,
+    )
+
+    /** Übersicht mit genau dieser Zeile; gibt eine Breite in dp für einen Knoten zurück (für die Layout-Tests). */
+    private fun showOverviewLine(name: String, pulse: PulseSnapshot): (androidx.compose.ui.semantics.SemanticsNode) -> androidx.compose.ui.unit.Dp {
+        val now = Instant.now()
+        val record = ClusterRecord(testConfig(name), now, now.plus(Duration.ofDays(30)), "alice", null)
+        val state = ClusterState.Live(pulse, problemNow)
+        val r = ClusterRow(record, state, io.github.marcobockelbrink.kubepulse.core.light(state, now))
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    listOf(r), Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val density = compose.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode().layoutInfo.density
+        return { node -> with(density) { node.boundsInRoot.width.toDp() } }
+    }
+
+    private fun nameNode(name: String) = compose.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode()
+
+    /**
+     * Ein langer Status rechts verdrängt den Cluster-Namen nicht: Der Name bleibt sichtbar (im Emulator zeigte die
+     * Zeile von „Staging“ nur Punkt, Schlüssel und Status, der Name hatte die Breite 0).
+     */
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w411dp-h914dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // echte Textbreiten
+    fun overviewKeepsNameVisibleNextToLongStatus() {
+        // Riesige Zahlen: Der Status ist länger als die Zeile, egal wie breit die Schrift gemessen wird.
+        val width = showOverviewLine(
+            "Produktion",
+            problemPulse().copy(podsCrashing = Int.MAX_VALUE, podsStuck = Int.MAX_VALUE, stuckRollouts = listOf(webRollout), certs = soonExpiringCerts()),
+        )
+        val name = width(nameNode("Produktion"))
+        assertTrue("Name ist $name breit, erwartet mindestens 48 dp", name >= 48.dp)
+    }
+
+    /**
+     * Ein langer Name verdrängt weder die Symbole (Zertifikate mit Anzahl, Agent-Update) noch den Pfeil, auch auf einem
+     * schmalen Gerät; gekürzt wird der Name (Review des Fixes für den verdrängten Namen).
+     */
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w360dp-h780dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // echte Textbreiten
+    fun overviewLongNameKeepsBadgesVisible() {
+        val long = "production-eu-central-1-gke-cluster"
+        val width = showOverviewLine(long, problemPulse().copy(certs = soonExpiringCerts(), agentVersion = "0.0.1"))
+        val cert = width(compose.onNodeWithContentDescription(certBadge(app.resources, 2), useUnmergedTree = true).fetchSemanticsNode())
+        assertTrue("Zertifikats-Symbol samt Anzahl: $cert", cert >= 20.dp)
+        val update = width(compose.onNodeWithContentDescription(s(R.string.overview_agent_update), useUnmergedTree = true).fetchSemanticsNode())
+        assertTrue("Agent-Update-Symbol: $update", update >= 18.dp)
+        val name = width(nameNode(long))
+        assertTrue("Name bleibt sichtbar: $name", name >= 48.dp)
+        val arrow = width(compose.onNodeWithTag("kp.overview.arrow", useUnmergedTree = true).fetchSemanticsNode())
+        assertTrue("Pfeil: $arrow", arrow >= 20.dp)
+    }
+
+    /**
+     * Doppelte Schriftgröße, alle drei Symbole mit dreistelligen Zahlen auf einem schmalen Gerät: Der Name behält eine
+     * Mindestbreite und der Pfeil bleibt (Codacy-Hinweis auf PR #155).
+     */
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w380dp-h780dp", fontScale = 2.0f) // 380 dp: hier quetschte die erste Fassung das Zertifikats-Symbol auf 5 dp
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // echte Textbreiten
+    fun overviewLargeFontKeepsNameVisible() {
+        val vuln = io.github.marcobockelbrink.kubepulse.core.Vulnerability(
+            "CVE-2025-1767", "kubelet", io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH, emptyList(), emptyList(), null, managed = false,
+        )
+        val cve = io.github.marcobockelbrink.kubepulse.core.CveCheck(
+            io.github.marcobockelbrink.kubepulse.core.CveState.OK, problemNow, listOf(vuln), 999,
+        )
+        val width = showOverviewLine("Staging", problemPulse().copy(certs = soonExpiringCerts(total = 999), cve = cve, agentVersion = "0.0.1"))
+        val name = width(nameNode("Staging"))
+        assertTrue("Name bei großer Schrift: $name", name >= 48.dp)
+        val arrow = width(compose.onNodeWithTag("kp.overview.arrow", useUnmergedTree = true).fetchSemanticsNode())
+        assertTrue("Pfeil bei großer Schrift: $arrow", arrow >= 20.dp)
+        // Jedes Symbol ist ganz zu sehen oder fehlt ganz, keines gequetscht; die Zeile wird dadurch nicht höher.
+        val nameNode = nameNode("Staging")
+        for (badge in listOf("certificate", s(R.string.overview_agent_update))) {
+            val node = compose.onNodeWithContentDescription(badge, substring = true, useUnmergedTree = true).fetchSemanticsNode()
+            val w = width(node)
+            assertTrue("$badge: ganz oder gar nicht, ist $w", w == 0.dp || w >= 18.dp)
+            assertTrue("$badge: nicht höher als der Name", node.boundsInRoot.height <= nameNode.boundsInRoot.height)
+        }
     }
 
     /** Namen, von denen nach dem Säubern nichts übrig ist: „–“ statt einer leeren Zeile, auch in der Ansage. */
@@ -448,6 +551,39 @@ class ScreensTest {
         compose.onNodeWithText("Image", substring = true).assertDoesNotExist()
     }
 
+    private val webRollout = StuckRollout(
+        "owncloud", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = problemNow.minusSeconds(60 * 15),
+    )
+
+    /** Hängende Rollouts stehen in einem eigenen Abschnitt: Name, Art, Grund, darunter Namespace und seit wann. */
+    @Test
+    fun detailShowsStuckRollouts() {
+        showDetail(
+            problemPulse().copy(
+                stuckRollouts = listOf(webRollout),
+                rolloutsStuck = 3,
+                crashingPods = problemPulse().crashingPods.mapIndexed { i, p -> if (i == 0) p.copy(rollout = "web") else p },
+            ),
+        )
+        compose.onNodeWithText(s(R.string.detail_rollouts)).assertExists()
+        compose.onNodeWithText("web").assertExists()
+        compose.onNodeWithText("Deployment").assertExists()
+        compose.onNodeWithText("Rollout of web is stuck: new pods do not become ready (1 of 3)").assertExists()
+        compose.onNodeWithText("owncloud · ${since(60 * 15)}").assertExists()
+        compose.onNodeWithText("+2 more").assertExists()
+        // Der crashende Pod verweist auf seinen Rollout.
+        compose.onNodeWithText("OOMKilled · Exit 137 · 4 restarts · part of rollout web").assertExists()
+        // Der Grund nennt alle hängenden Rollouts (gelistete und weitere); die Pod-Kachel zählt sie nicht.
+        compose.onNodeWithText("Yellow · 2 pods crashing, 2 pods stuck, 3 rollouts stuck").assertExists()
+    }
+
+    /** Ohne hängende Rollouts (auch ältere Agenten) gibt es den Abschnitt nicht. */
+    @Test
+    fun detailWithoutRolloutsHasNoRolloutSection() {
+        showDetail(problemPulse())
+        compose.onNodeWithText(s(R.string.detail_rollouts)).assertDoesNotExist()
+    }
+
     /** Grüner Cluster: wie bisher „No crashing pods“. */
     @Test
     fun detailWithoutProblemsStaysAsBefore() {
@@ -550,7 +686,228 @@ class ScreensTest {
 
         compose.onNodeWithText("docker-lab").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("CPU: 50 percent requested, 8 of 16 cores, no metrics").assertExists()
+        compose.onNodeWithContentDescription("CPU: 40 percent requested, 8 of 20 cores, no metrics").assertExists()
+    }
+
+    /** Demo: Staging zeigt den hängenden Rollout `web` (1 von 3 bereit). */
+    @Test
+    fun demoShowsStuckRollout() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Staging").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.detail_rollouts)).performScrollTo().assertExists()
+        compose.onNodeWithText("Rollout of web is stuck: new pods do not become ready (1 of 3)").assertExists()
+    }
+
+    /** Demo: Produktion zeigt einen Fund (Schild in der Übersicht, Abschnitt im Detail, Link nur https). */
+    @Test
+    fun demoShowsVulnerabilities() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("1 vulnerability, highest: high", substring = true, useUnmergedTree = true).assertExists()
+
+        compose.onNodeWithText("Produktion").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.cve_title)).performScrollTo().assertExists()
+        compose.onNodeWithText("CVE-2025-1767").performScrollTo().assertExists()
+        compose.onNodeWithText("1.31.2 (6 nodes) → fixed in 1.31.6").assertExists()
+        compose.onNodeWithContentDescription("As of 2 h ago", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(s(R.string.cve_details)).performScrollTo().performClick()
+        val started: Intent = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals("https://www.cve.org/CVERecord?id=CVE-2025-1767", started.dataString)
+    }
+
+    /** Schwelle: veraltete Liste gelb, Auswahl gesperrt bei Relay ohne Hinweise (mit Fußtext). */
+    @Test
+    fun staleListAndThresholdPicker() {
+        val now = Instant.now()
+        val cve = io.github.marcobockelbrink.kubepulse.core.CveCheck(
+            io.github.marcobockelbrink.kubepulse.core.CveState.OK, now.minus(Duration.ofHours(30)), emptyList(), 0,
+        )
+        val r = row(ClusterState.Live(problemPulse().copy(cve = cve), now))
+        compose.setContent {
+            KubePulsTheme { ClusterDetail(r, now, isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {}) }
+        }
+        compose.onNodeWithText(s(R.string.cve_none)).performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("As of 1 day ago, " + s(R.string.cve_stale_hint), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun thresholdPickerChangesAndLocksForOldRelay() {
+        val base = row(ClusterState.NoConnection)
+        var r by mutableStateOf(base.copy(record = base.record.copy(push = PushSwitches.DEFAULT_NEW)))
+        val changes = mutableListOf<PushSwitches>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onPushChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.push_cve_footer), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_cve_high)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve_critical)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(PushSwitches.DEFAULT_NEW.copy(cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.CRITICAL)), changes)
+
+        // Relay ohne Hinweise: gesperrt, Grund im Fußtext.
+        r = r.copy(noticesSupported = false, record = r.record.copy(push = PushSwitches.DEFAULT_NEW.copy(cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF)))
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve_unsupported), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithTag(CVE_THRESHOLD_TAG).performScrollTo()
+        compose.onNodeWithText(s(R.string.push_cve_off)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve_critical)).assertDoesNotExist()
+        assertEquals(1, changes.size)
+    }
+
+    private fun certEntry(kind: String, name: String, remaining: Duration, more: Int = 0, lastRead: Instant? = problemNow.minusSeconds(120)) =
+        io.github.marcobockelbrink.kubepulse.core.CertEntry(kind, name, more, problemNow.plus(remaining), lastRead)
+
+    private fun certCheck(
+        list: List<io.github.marcobockelbrink.kubepulse.core.CertEntry>, total: Int = list.size,
+        checked: Instant? = problemNow.minusSeconds(120),
+        kubelet: io.github.marcobockelbrink.kubepulse.core.KubeletCerts? = io.github.marcobockelbrink.kubepulse.core.KubeletCerts.Ok,
+    ) = io.github.marcobockelbrink.kubepulse.core.CertCheck(checked, list, total, kubelet)
+
+    /** Abschnitt „Zertifikate“: Kopfzeile, je Eintrag Art, Name und Restlaufzeit, weitere Fundorte, Kubelet-Zeile, „+N weitere“. */
+    @Test
+    fun detailShowsCertificates() {
+        val list = listOf(
+            certEntry("kubelet", "node-3", Duration.ofDays(5).plusHours(1), more = 2, lastRead = problemNow.minusSeconds(3600)),
+            certEntry("apiserver", "10.0.0.10:6443", Duration.ofDays(24).plusHours(1)),
+            certEntry("cluster-ca", "cluster-ca", Duration.ofDays(9 * 365L).plusHours(1)),
+        )
+        showDetail(problemPulse().copy(certs = certCheck(list, total = 6, kubelet = io.github.marcobockelbrink.kubepulse.core.KubeletCerts.Partial(1))))
+
+        compose.onNodeWithText(s(R.string.cert_title)).performScrollTo().assertExists()
+        compose.onNodeWithText("checked 2 min ago").assertExists()
+        // Art und Name stehen getrennt (Name über die volle Breite in der zweiten Zeile).
+        compose.onNodeWithText("kubelet").performScrollTo().assertExists()
+        compose.onNodeWithText("node-3").assertExists()
+        compose.onNodeWithText("expires in 5 days").assertExists()
+        compose.onNodeWithText("10.0.0.10:6443").assertExists()
+        compose.onNodeWithText("expires in 24 days").assertExists()
+        compose.onNodeWithText("expires in 9 years").assertExists()
+        compose.onNodeWithText("+2 more locations · last read 1 h ago").assertExists()
+        compose.onNodeWithText("1 kubelet not reachable").performScrollTo().assertExists()
+        compose.onNodeWithText("+3 more").assertExists()
+    }
+
+    /** Ein Agent ohne die Prüfung (kein Feld): kein Abschnitt. */
+    @Test
+    fun detailHidesCertificatesForAnOldAgent() {
+        showDetail(problemPulse())
+        compose.onNodeWithText(s(R.string.cert_title)).assertDoesNotExist()
+    }
+
+    /** Vor der ersten Prüfung (kein `checked_time`): kein Abschnitt. */
+    @Test
+    fun detailHidesCertificatesBeforeTheFirstCheck() {
+        showDetail(problemPulse().copy(certs = certCheck(emptyList(), checked = null, kubelet = null)))
+        compose.onNodeWithText(s(R.string.cert_title)).assertDoesNotExist()
+    }
+
+    /** Geprüft, aber nichts zu zeigen: nur die Kopfzeile und die Kubelet-Zeile. */
+    @Test
+    fun detailWithCheckedEmptyListShowsOnlyTheHeader() {
+        showDetail(problemPulse().copy(certs = certCheck(emptyList(), kubelet = io.github.marcobockelbrink.kubepulse.core.KubeletCerts.NoAccess)))
+        compose.onNodeWithText(s(R.string.cert_title)).performScrollTo().assertExists()
+        compose.onNodeWithText("Kubelet certificates not reachable – set networkPolicy.nodeCIDRs").performScrollTo().assertExists()
+        compose.onNodeWithText("expires", substring = true).assertDoesNotExist()
+    }
+
+    private fun showOverview(rows: List<ClusterRow>) {
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    rows, Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    /** Kachel: Symbol mit der Anzahl der Zertifikate ab 30 Tagen; ohne solche kein Symbol. */
+    @Test
+    fun overviewCountsCertificatesAtThirtyDays() {
+        val due = certCheck(listOf(
+            certEntry("kubelet", "node-3", Duration.ofDays(5)),
+            certEntry("apiserver", "a", Duration.ofDays(24)),
+            certEntry("cluster-ca", "c", Duration.ofDays(900)),
+        ))
+        showOverview(listOf(row(ClusterState.Live(problemPulse().copy(certs = due), problemNow))))
+        compose.onNodeWithContentDescription("2 certificates expire within 30 days", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun overviewShowsNoCertSymbolWithoutDueCertificates() {
+        val far = certCheck(listOf(certEntry("cluster-ca", "c", Duration.ofDays(900))))
+        showOverview(listOf(row(ClusterState.Live(problemPulse().copy(certs = far), problemNow))))
+        assertEquals(0, compose.onAllNodes(hasContentDescription("expire within 30 days", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodes(hasContentDescription("expires within 30 days", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    /** Demo: Staging zeigt 5 Tage (rot), 24 Tage (gelb), 9 Jahre; Produktion nichts. */
+    @Test
+    fun demoShowsCertificates() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("2 certificates expire within 30 days", useUnmergedTree = true).assertExists()
+
+        compose.onNodeWithText("Staging").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.cert_title)).performScrollTo().assertExists()
+        compose.onNodeWithText("node-3").performScrollTo().assertExists()
+        compose.onNodeWithText("expires in 5 days").assertExists()
+        compose.onNodeWithText("10.0.0.10:6443").assertExists()
+        compose.onNodeWithText("expires in 24 days").assertExists()
+        compose.onNodeWithText("expires in 9 years").assertExists()
+        compose.onNodeWithText("Kubelet: only the serving certificate is visible").assertExists()
+    }
+
+    @Test
+    fun certThresholdPickerChangesAndLocksForACveOnlyRelay() {
+        val base = row(ClusterState.NoConnection)
+        var r by mutableStateOf(base.copy(record = base.record.copy(push = PushSwitches.DEFAULT_NEW)))
+        val changes = mutableListOf<PushSwitches>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onPushChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.push_cert_d30)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cert_d7)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(PushSwitches.DEFAULT_NEW.copy(certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D7)), changes)
+        assertEquals("Sicherheitslücken bleiben", io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, changes.single().cveMin)
+
+        // Relay, der nur cve kennt: gesperrt, Grund im Fußtext; die Auswahl für Sicherheitslücken bleibt frei.
+        r = r.copy(certNoticesSupported = false, record = r.record.copy(push = PushSwitches.DEFAULT_NEW.copy(certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF)))
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cert_unsupported), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_cve_unsupported), substring = true).assertDoesNotExist()
+        compose.onNodeWithTag(CERT_THRESHOLD_TAG).performScrollTo()
+        compose.onNodeWithText(s(R.string.push_cert_off)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cert_d7)).assertDoesNotExist()
+        assertEquals(1, changes.size)
+        compose.onNodeWithText(s(R.string.push_cve_high)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve_critical)).assertExists()
     }
 
     /** Übersicht: gelb nur wegen hängender Pods zeigt nie „no crashes“. */
@@ -586,6 +943,42 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("Produktion: 2 pods crashing, 2 pods stuck").assertExists()
         compose.onNodeWithText("1 cluster · 6 nodes ready · 2 pods crashing, 2 pods stuck").assertExists()
+    }
+
+    /** Gelb nur wegen eines hängenden Rollouts: Kopfzeile und Übersicht nennen ihn, die Pod-Kachel zählt ihn nicht. */
+    @Test
+    fun yellowOnlyBecauseOfRolloutNamesIt() {
+        val onlyRollout = PulseSnapshot(
+            status = PulseStatus.YELLOW, intervalSeconds = 15, podsTotal = 10, podsRunning = 10, nodesTotal = 6, nodesReady = 6,
+            stuckRollouts = listOf(StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = null)),
+            rolloutsStuck = 1,
+        )
+        val r = row(ClusterState.Live(onlyRollout, problemNow))
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    listOf(r), Light.YELLOW, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Produktion: 1 rollout stuck").assertExists()
+        compose.onNodeWithText("1 cluster · 6 nodes ready · 1 rollout stuck").assertExists()
+        compose.onNodeWithText(s(R.string.overview_no_crashes), substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun detailHeaderNamesStuckRollout() {
+        showDetail(
+            PulseSnapshot(
+                status = PulseStatus.YELLOW, intervalSeconds = 15, podsTotal = 10, podsRunning = 10, nodesTotal = 6, nodesReady = 6,
+                podsCrashing = 2,
+                stuckRollouts = listOf(StuckRollout("shop", "web", "Deployment", RolloutReason.NOT_READY, ready = 1, updated = 3, desired = 3, restarts = 0, since = null)),
+                rolloutsStuck = 1,
+            ),
+        )
+        compose.onNodeWithText("Yellow · 2 pods crashing, 1 rollout stuck").assertExists()
     }
 
     private fun row(state: ClusterState): ClusterRow {
@@ -631,7 +1024,7 @@ class ScreensTest {
             compose.onNodeWithText(s(R.string.push_yellow)).performScrollTo().performClick()
             compose.waitForIdle()
 
-            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true)
+            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D30, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.LOST)
             assertEquals(expected, model.pushDefaults.value)
             val reread = ClusterRepository(SecureFile(env.file, env.sealer)) {}
             assertTrue(reread.open())
@@ -1050,5 +1443,296 @@ class ScreensTest {
             }
         }
         compose.onNodeWithTag(RENAME_PENCIL_TAG, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    // ---- Nodes kommen und gehen ----
+
+    /** docker-lab in der Demo: ein Node tritt bei (grau, nicht rot), Kopf und Liste sagen es. */
+    @Test
+    fun detailShowsAJoiningNode() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("docker-lab").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("worker-5").assertExists()
+        compose.onNodeWithText("joining · ", substring = true).assertExists()
+        compose.onNodeWithText(s(R.string.detail_not_ready_for).substringBefore("%"), substring = true).assertDoesNotExist()
+        compose.onNodeWithText("4/5 nodes · 1 joining", substring = true).assertExists()
+    }
+
+    private fun nodeRow(base: ClusterRow = row(ClusterState.NoConnection), nodeNotices: Boolean = true) =
+        base.copy(record = base.record.copy(push = PushSwitches.DEFAULT_NEW), nodeNoticesSupported = nodeNotices)
+
+    /** Schalter „Verschwundene Nodes“: an/aus, gesperrt bei einem Relay ohne `node`, Hilfe zum Fall mit einer Replika. */
+    @Test
+    fun lostNodesSwitchChangesAndLocksForAnOlderRelay() {
+        var r by mutableStateOf(nodeRow())
+        val changes = mutableListOf<PushSwitches>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onPushChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.push_node)).performScrollTo().assertIsOn()
+        compose.onNodeWithText(s(R.string.push_node_footer), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_node)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(PushSwitches.DEFAULT_NEW.copy(nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF)), changes)
+
+        r = nodeRow(r, nodeNotices = false).let { it.copy(record = it.record.copy(push = PushSwitches.DEFAULT_NEW.copy(nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF))) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_node_unsupported), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_node)).performScrollTo().assertIsNotEnabled()
+        // Die anderen Arten bleiben frei.
+        compose.onNodeWithText(s(R.string.push_cve_unsupported), substring = true).assertDoesNotExist()
+    }
+
+    private fun settings(
+        editable: Boolean = true, persisted: Boolean = true, join: Int = 10, maint: Int = 30, changed: Boolean = false, saving: Boolean = false,
+        version: Long = 3, loadError: io.github.marcobockelbrink.kubepulse.model.Problem? = null,
+    ) =
+        io.github.marcobockelbrink.kubepulse.model.SettingsState.Ready(
+            io.github.marcobockelbrink.kubepulse.core.ClusterSettings(io.github.marcobockelbrink.kubepulse.core.NodeGrace(join, maint), version, editable, persisted),
+            saving = saving, changedMeanwhile = changed, loadError = loadError,
+        )
+
+    private fun setSettings(state: io.github.marcobockelbrink.kubepulse.model.SettingsState?, saved: MutableList<io.github.marcobockelbrink.kubepulse.core.NodeGrace> = mutableListOf()) {
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(
+                    row(ClusterState.NoConnection), isDemo = false, busy = false, push = PushState.Ready,
+                    nodeSettings = state, onSaveNodeSettings = { saved += it }, onBack = {}, onRemove = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun nodeSettingsAreEditableAndSaveBothValues() {
+        val saved = mutableListOf<io.github.marcobockelbrink.kubepulse.core.NodeGrace>()
+        setSettings(settings(), saved)
+        compose.onNodeWithText(s(R.string.nodes_title)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.nodes_join_grace)).assertExists()
+        compose.onNodeWithText(s(R.string.nodes_maintenance_grace)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 10)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 30)).assertExists()
+        // Ohne Änderung nichts zu speichern.
+        compose.onNodeWithText(s(R.string.nodes_save)).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag(JOIN_PLUS_TAG).performScrollTo().performClick()
+        compose.onNodeWithTag(MAINT_PLUS_TAG).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 11)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 35)).assertExists()
+        compose.onNodeWithText(s(R.string.nodes_save)).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(io.github.marcobockelbrink.kubepulse.core.NodeGrace(11, 35)), saved)
+    }
+
+    @Test
+    fun nodeSettingsStayInsideTheRanges() {
+        setSettings(settings(join = 60, maint = 5))
+        compose.onNodeWithTag(JOIN_PLUS_TAG).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag(MAINT_MINUS_TAG).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag(JOIN_MINUS_TAG).assertIsEnabled()
+        compose.onNodeWithTag(MAINT_PLUS_TAG).assertIsEnabled()
+    }
+
+    /** Gerät aus einer Einladung: gesperrt, mit Hinweis, ohne „Speichern“. */
+    @Test
+    fun nodeSettingsAreReadOnlyForInvitedDevices() {
+        setSettings(settings(editable = false))
+        compose.onNodeWithText(s(R.string.nodes_readonly_hint), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithTag(JOIN_PLUS_TAG).assertIsNotEnabled()
+        compose.onNodeWithTag(MAINT_MINUS_TAG).assertIsNotEnabled()
+        compose.onNodeWithText(s(R.string.nodes_save)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 10)).assertExists()
+    }
+
+    @Test
+    fun nodeSettingsExplainNotPersistedAndChangedMeanwhile() {
+        setSettings(settings(persisted = false, changed = true))
+        compose.onNodeWithText(s(R.string.nodes_not_persisted_hint), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.nodes_changed_hint), substring = true).performScrollTo().assertExists()
+    }
+
+    /** Version 0: noch nie gespeichert, also gibt es nichts, was „nur bis zum Neustart“ gälte. */
+    @Test
+    fun nodeSettingsNoNotPersistedHintBeforeTheFirstSave() {
+        setSettings(settings(persisted = false, version = 0))
+        compose.onNodeWithText(s(R.string.nodes_title)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.nodes_not_persisted_hint), substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun nodeSettingsShowALoadErrorNextToTheLoadedValues() {
+        setSettings(settings(loadError = io.github.marcobockelbrink.kubepulse.model.Problem.AGENT))
+        compose.onNodeWithText(app.getString(R.string.nodes_minutes, 10)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.problem_agent), substring = true).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun nodeSettingsHiddenForOldAgentsAndWhileLoading() {
+        setSettings(io.github.marcobockelbrink.kubepulse.model.SettingsState.Unsupported)
+        compose.onNodeWithText(s(R.string.nodes_title)).assertDoesNotExist()
+    }
+
+    // Verlauf (iOS `EventLogView`, `HistoryButton`, `ClusterHistorySection`)
+
+    private val logNow: Instant = Instant.parse("2026-12-12T12:00:00Z")
+    private val logCluster = UUID.randomUUID()
+
+    private fun logEntry(n: Int, kind: LogKind = LogKind.COLOR_CHANGE, reason: String = "worker-4", cluster: UUID = logCluster) = LogEntry(
+        id = "e$n", clusterId = cluster, time = logNow.minusSeconds(60L * n), kind = kind,
+        from = if (kind == LogKind.COLOR_CHANGE) Light.GREEN else null, to = if (kind == LogKind.COLOR_CHANGE) Light.RED else null,
+        reasons = if (kind == LogKind.COLOR_CHANGE || kind.isNode) listOf(reason) else emptyList(),
+    )
+
+    private fun hasRow(text: String) = hasContentDescription(text, substring = true)
+
+    @Test
+    fun historyButtonOpensAllClusters() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.demo_start)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.history_title)).performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(s(R.string.history_today)).assertExists()
+        // Ein Knoten-Ereignis von docker-lab, mit dem Namen des Clusters in der Ansage.
+        compose.onNode(hasRow("docker-lab, worker-5 joined")).assertExists()
+        compose.onNode(hasRow("Produktion, from Green to Red, worker-4 not ready")).assertExists()
+    }
+
+    @Test
+    fun historyButtonIsHiddenWithoutClustersAndEvents() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.history_title)).assertDoesNotExist()
+    }
+
+    private fun showClusterDetail(events: List<LogEntry>, onShowAll: () -> Unit = {}) {
+        val r = row(ClusterState.NoConnection)
+        compose.setContent {
+            KubePulsTheme {
+                ClusterDetail(
+                    r, logNow, isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {},
+                    timeStyle = berlin24, events = events, onShowAllEvents = onShowAll,
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun detailShowsLast5AndShowAll() {
+        var opened = 0
+        showClusterDetail((1..7).map { logEntry(it) }.reversed(), onShowAll = { opened++ })
+
+        compose.onAllNodes(hasRow("from Green to Red")).assertCountEquals(5)
+        compose.onNodeWithText(s(R.string.history_title)).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.history_show_all)).performScrollTo().performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun detailWithFiveEntriesHasNoShowAllAndWithNoneTheEmptyText() {
+        showClusterDetail((1..5).map { logEntry(it) })
+        compose.onAllNodes(hasRow("from Green to Red")).assertCountEquals(5)
+        compose.onNodeWithText(s(R.string.history_show_all)).assertDoesNotExist()
+    }
+
+    @Test
+    fun detailWithoutEntriesShowsTheEmptyText() {
+        showClusterDetail(emptyList())
+        compose.onNodeWithText("No events yet.").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun detailShowsTheAgentMarkerBelowTheRowsNotAsRow() {
+        val marker = logEntry(9, LogKind.AGENT_HISTORY_START)
+        showClusterDetail(listOf(logEntry(1), marker))
+        compose.onAllNodes(hasRow("from Green to Red")).assertCountEquals(1)
+        compose.onNode(hasText("Agent history since", substring = true)).performScrollTo().assertExists()
+        compose.onAllNodes(hasRow("Agent history starts")).assertCountEquals(0)
+    }
+
+    private fun showLog(entries: List<LogEntry>, names: Map<UUID, String>, only: UUID? = null) {
+        compose.setContent {
+            KubePulsTheme { EventLogScreen(entries, names, only, logNow, berlin24, onBack = {}) }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun rowIsOneAccessibilityNode() {
+        showLog(listOf(logEntry(1)), mapOf(logCluster to "Produktion"))
+        // Zeit, Cluster, Ereignis und Gründe in einem Eintrag; die Einzeltexte sind nicht noch einmal einzeln erreichbar.
+        compose.onAllNodes(hasContentDescription("Produktion, from Green to Red, worker-4 not ready, 12:59", substring = false)).assertCountEquals(1)
+        compose.onNodeWithText("worker-4 not ready").assertDoesNotExist()
+        compose.onNodeWithText("Green → Red").assertDoesNotExist()
+    }
+
+    @Test
+    fun logGroupsByDayAndTitlesTheOneClusterView() {
+        val older = LogEntry("x1", logCluster, logNow.minusSeconds(86_400 * 3), LogKind.CLUSTER_ADDED)
+        val yesterday = LogEntry("x2", logCluster, logNow.minusSeconds(86_400), LogKind.CONNECTION_LOST)
+        showLog(listOf(logEntry(1), yesterday, older), mapOf(logCluster to "Produktion"), only = logCluster)
+        compose.onNodeWithText("History · Produktion").assertExists()
+        compose.onNodeWithText(s(R.string.history_today)).assertExists()
+        compose.onNodeWithText(s(R.string.history_yesterday)).assertExists()
+        compose.onNodeWithText("Wednesday, December 9", substring = true).assertExists()
+        // Im Verlauf eines Clusters steht oben das Ereignis, nicht der Name.
+        compose.onNode(hasRow("Connection lost, 13:00")).assertExists()
+    }
+
+    @Test
+    fun longLogComposesOnlyWhatIsVisibleAndStaysScrollable() {
+        // 400 Einträge über mehrere Tage: nur die sichtbaren Zeilen werden gebaut, die letzte bleibt erreichbar.
+        val many = (1..400).map { i ->
+            LogEntry("m$i", logCluster, logNow.minusSeconds(i * 600L), if (i == 400) LogKind.CLUSTER_ADDED else LogKind.CONNECTION_LOST)
+        }
+        showLog(many, mapOf(logCluster to "Produktion"), only = logCluster)
+        val built = compose.onAllNodes(hasRow("Connection lost")).fetchSemanticsNodes().size
+        assertTrue("nur sichtbare Zeilen: $built", built in 1..60)
+        compose.onNodeWithTag("eventLog").performScrollToNode(hasRow("Cluster added"))
+        compose.onNode(hasRow("Cluster added")).assertExists()
+    }
+
+    @Test
+    fun logShowsEmptyTextAndNamesRemovedClusters() {
+        showLog(emptyList(), emptyMap())
+        compose.onNodeWithText("No events yet.").assertExists()
+    }
+
+    @Test
+    fun logNamesAnUnknownClusterAsRemoved() {
+        val gone = UUID.randomUUID()
+        showLog(listOf(LogEntry("r1", gone, logNow.minusSeconds(60), LogKind.CLUSTER_REMOVED)), emptyMap())
+        compose.onNode(hasRow("Removed cluster, Cluster removed")).assertExists()
+    }
+
+    @Test
+    fun logShowsMarkersPerClusterAtTheEndAndInfoForGaps() {
+        val gap = LogEntry("g1", logCluster, logNow.minusSeconds(120), LogKind.HISTORY_GAP)
+        val marker = logEntry(9, LogKind.AGENT_HISTORY_START)
+        showLog(listOf(gap, marker), mapOf(logCluster to "Produktion"))
+        compose.onNode(hasText("Produktion: Agent history since", substring = true)).assertExists()
+        compose.onNodeWithContentDescription(s(R.string.history_explanation)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("For this time no kube-pulse agent", substring = true).assertExists()
+    }
+
+    @Test
+    fun historyRoutesSurviveRestore() {
+        val id = UUID.randomUUID()
+        assertEquals(Route.History(null), Route.decode(Route.encode(Route.History(null))))
+        assertEquals(Route.History(id), Route.decode(Route.encode(Route.History(id))))
     }
 }

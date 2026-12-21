@@ -29,6 +29,7 @@ import (
 	kubepulsev1 "github.com/kubemobadmin/kube-pulse/gen/kubepulse/v1"
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
 	"github.com/kubemobadmin/kube-pulse/internal/auth/authtest"
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/invite"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
@@ -212,13 +213,38 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"status": 10, "not_ready_nodes": 11, "crashing_pods": 12, "pods_crashing": 13, "interval_seconds": 14, "agent_version": 15,
 		"protocol_level": 16, "min_app_level": 17,
 		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
-		"resources": 22, "node_resources": 23,
+		"resources": 22, "node_resources": 23, "cve": 24, "certs": 25,
+		"stuck_rollouts": 26, "rollouts_stuck": 27, "nodes_joining": 28, "nodes_maintenance": 29,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {
 		f := fields.ByName(protoreflect.Name(name))
 		if f == nil || int(f.Number()) != num {
 			t.Errorf("field %s: want number %d, got %v", name, num, f)
+		}
+	}
+	for msg, nums := range map[protoreflect.ProtoMessage]map[string]int{
+		&kubepulsev1.CertSource{}:  {"kind": 1, "name": 2},
+		&kubepulsev1.Certificate{}: {"sources": 1, "subject": 2, "not_after": 3, "fingerprint": 4, "last_read": 5},
+		&kubepulsev1.CertCheck{}:   {"checked_time": 1, "certificates": 2, "kubelet_state": 3, "kubelets_unreachable": 4, "certificates_total": 5},
+	} {
+		fs := msg.ProtoReflect().Descriptor().Fields()
+		for name, num := range nums {
+			if f := fs.ByName(protoreflect.Name(name)); f == nil || int(f.Number()) != num {
+				t.Errorf("%s.%s: want number %d, got %v", msg.ProtoReflect().Descriptor().Name(), name, num, f)
+			}
+		}
+	}
+	for name, num := range map[string]int{"NOT_READY": 1, "JOINING": 2, "MAINTENANCE": 3} {
+		v := kubepulsev1.NodeState(0).Descriptor().Values().ByName(protoreflect.Name("NODE_STATE_" + name))
+		if v == nil || int(v.Number()) != num {
+			t.Errorf("enum NodeState %s: want %d, got %v", name, num, v)
+		}
+	}
+	for name, num := range map[string]int{"OFF": 1, "NO_ACCESS": 2, "PARTIAL": 3, "OK": 4} {
+		v := kubepulsev1.KubeletCertState(0).Descriptor().Values().ByName(protoreflect.Name("KUBELET_CERT_STATE_" + name))
+		if v == nil || int(v.Number()) != num {
+			t.Errorf("enum %s: want %d, got %v", name, num, v)
 		}
 	}
 }
@@ -326,13 +352,16 @@ func TestListEventsErrors(t *testing.T) {
 // Verhalten: Die Feldnummern der Verlauf-Nachrichten bleiben stabil.
 func TestEventProtoFieldNumbersStable(t *testing.T) {
 	for msg, want := range map[protoreflect.ProtoMessage]map[string]int{
-		&kubepulsev1.ListEventsRequest{}:  {"since": 1},
+		&kubepulsev1.ListEventsRequest{}:  {"since": 1, "include_node_events": 2},
 		&kubepulsev1.ListEventsResponse{}: {"events": 1, "recording_since": 2, "covered_since": 3, "truncated_before": 4},
 		&kubepulsev1.PulseEvent{}: {"id": 1, "time": 2, "from": 3, "to": 4, "not_ready_nodes": 5,
-			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9},
-		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3},
+			"crashing_pods": 6, "pods_crashing": 7, "stuck_pods": 8, "pods_stuck": 9, "node_event": 10},
+		&kubepulsev1.NotReadyNode{}: {"name": 1, "since": 2, "reason": 3, "state": 4},
+		&kubepulsev1.NodeEvent{}:    {"kind": 1, "name": 2, "reason": 3},
 		&kubepulsev1.CrashingPod{}: {"namespace": 1, "name": 2, "restarts": 3, "since": 4,
-			"reason": 5, "exit_code": 6, "container": 7, "image": 8},
+			"reason": 5, "exit_code": 6, "container": 7, "image": 8, "rollout": 9},
+		&kubepulsev1.StuckRollout{}: {"namespace": 1, "name": 2, "kind": 3, "reason": 4, "ready": 5,
+			"updated": 6, "desired": 7, "restarts": 8, "since": 9},
 		&kubepulsev1.Resources{}: {"cpu_capacity_milli": 1, "cpu_requested_milli": 2, "cpu_used_milli": 3,
 			"memory_capacity_bytes": 4, "memory_requested_bytes": 5, "memory_used_bytes": 6, "pods": 7, "pods_capacity": 8},
 		&kubepulsev1.NodeResources{}: {"name": 1, "resources": 2},
@@ -960,4 +989,125 @@ func TestRenewWriteNotFoundReturnsNoCertificate(t *testing.T) {
 		t.Fatalf("entry deleted during renewal: want Unavailable, got %v", err)
 	}
 	wantNoCert(t, resp)
+}
+
+// Verhalten: Der Puls reicht die CVE-Funde an die App weiter. Zurückgezogene
+// Funde bleiben beim Agenten, der API-Server hat nodes=0, und nur https-Links
+// kommen an.
+func TestPulseMapsCVE(t *testing.T) {
+	listTime := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	p := pulse.Pulse{Timestamp: time.Now(), CVE: pulse.CVECheck{
+		State: pulse.CVEOK, ListTime: listTime,
+		Findings: []cve.Finding{
+			{ID: "CVE-2026-1", Component: "kubernetes", Severity: cve.High,
+				Current: []cve.VersionCount{{Version: "v1.30.1", Nodes: 0}, {Version: "v1.30.0", Nodes: 3}},
+				Fixed:   []string{"1.30.5"}, URL: "https://example.org/cve", Managed: true},
+			{ID: "CVE-2026-2", Component: "kubernetes", Severity: cve.Low, Withdrawn: true},
+			{ID: "CVE-2026-3\x1b[31m", Component: "kubernetes", Severity: cve.Critical,
+				URL: "javascript:alert(1)"},
+		},
+	}}
+	got := toProto(p, time.Second).Cve
+	if got == nil || got.State != kubepulsev1.CveState_CVE_STATE_OK || !got.ListTime.AsTime().Equal(listTime) {
+		t.Fatalf("cve header: %+v", got)
+	}
+	if len(got.Vulnerabilities) != 2 {
+		t.Fatalf("withdrawn must be dropped, got %d: %+v", len(got.Vulnerabilities), got.Vulnerabilities)
+	}
+	v := got.Vulnerabilities[0]
+	if v.Id != "CVE-2026-1" || v.Component != "kubernetes" || v.Severity != kubepulsev1.CveSeverity_CVE_SEVERITY_HIGH ||
+		v.Url != "https://example.org/cve" || !v.Managed || len(v.FixedVersions) != 1 || v.FixedVersions[0] != "1.30.5" {
+		t.Errorf("vulnerability: %+v", v)
+	}
+	if len(v.Current) != 2 || v.Current[0].Version != "v1.30.1" || v.Current[0].Nodes != 0 || v.Current[1].Nodes != 3 {
+		t.Errorf("current: %+v", v.Current)
+	}
+	w := got.Vulnerabilities[1]
+	if w.Id != "CVE-2026-3[31m" || w.Url != "" || w.Severity != kubepulsev1.CveSeverity_CVE_SEVERITY_CRITICAL {
+		t.Errorf("sanitising: %+v", w)
+	}
+}
+
+// Verhalten: Ohne Push kommt der Zustand an, ohne Liste und ohne Funde; ein
+// leerer CVE-Zustand (alter Puls) bleibt unset.
+func TestPulseCVEStates(t *testing.T) {
+	if toProto(pulse.Pulse{}, time.Second).Cve != nil {
+		t.Error("zero CVECheck must stay unset")
+	}
+	got := toProto(pulse.Pulse{CVE: pulse.CVECheck{State: pulse.CVENoPush}}, time.Second).Cve
+	if got == nil || got.State != kubepulsev1.CveState_CVE_STATE_NO_PUSH || got.ListTime != nil || len(got.Vulnerabilities) != 0 {
+		t.Errorf("no push: %+v", got)
+	}
+}
+
+// Verhalten: Eine riesige CVE-Liste sprengt den Puls nicht. Je Fund gelten
+// Obergrenzen, die Reihenfolge bleibt, und die Gesamtzahl nennt, was fehlt.
+func TestPulseCapsCVE(t *testing.T) {
+	long := strings.Repeat("x", 5000)
+	var fs []cve.Finding
+	for i := 0; i < 10000; i++ {
+		f := cve.Finding{ID: "CVE-" + long, Component: long, Severity: cve.High, URL: "https://example.org/" + long}
+		if i == 0 {
+			f.ID = "first"
+		}
+		if i%10 == 9 {
+			f.Withdrawn = true
+		}
+		for j := 0; j < 100; j++ {
+			f.Current = append(f.Current, cve.VersionCount{Version: long, Nodes: j})
+			f.Fixed = append(f.Fixed, long)
+		}
+		fs = append(fs, f)
+	}
+	got := toProto(pulse.Pulse{CVE: pulse.CVECheck{State: pulse.CVEOK, Findings: fs}}, time.Second)
+	if got.Cve.VulnerabilitiesTotal != 9000 {
+		t.Errorf("total: %d", got.Cve.VulnerabilitiesTotal)
+	}
+	if len(got.Cve.Vulnerabilities) != 50 || got.Cve.Vulnerabilities[0].Id != "first" {
+		t.Fatalf("findings: %d", len(got.Cve.Vulnerabilities))
+	}
+	v := got.Cve.Vulnerabilities[0]
+	if len(v.Current) != 20 || len(v.FixedVersions) != 10 {
+		t.Errorf("current %d fixed %d", len(v.Current), len(v.FixedVersions))
+	}
+	b, err := proto.Marshal(got)
+	if err != nil || len(b) > 1<<20 {
+		t.Errorf("size %d err %v", len(b), err)
+	}
+}
+
+// Verhalten: Links mit Zugangsdaten (user:pass@) kommen nicht an.
+func TestCVEURLRejectsUserinfo(t *testing.T) {
+	if got := cveURL("https://user:pw@example.org/x"); got != "" {
+		t.Errorf("got %q", got)
+	}
+	if got := cveURL("https://example.org/x"); got == "" {
+		t.Error("plain https dropped")
+	}
+}
+
+// Verhalten: Node-Einträge im Verlauf bekommen nur Apps zu sehen, die sie
+// ausdrücklich anfordern; ältere Apps (ohne Feld) sehen nur Ampel-Wechsel.
+func TestListEventsNodeEntriesOnlyOnRequest(t *testing.T) {
+	store := &pulse.Store{}
+	t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	store.Set(pulse.Pulse{Timestamp: t0, Status: pulse.StatusGreen})
+	store.Set(pulse.Pulse{Timestamp: t0.Add(time.Minute), Status: pulse.StatusGreen,
+		NodeChanges: []pulse.NodeChange{{Kind: "joined", Name: "node-3", At: t0.Add(time.Minute)}}})
+	client := startTestServer(t, store)
+
+	resp, err := client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(resp.GetEvents()) != 1 || resp.GetEvents()[0].GetNodeEvent() != nil {
+		t.Fatalf("without the flag want only the start entry, got %v", resp.GetEvents())
+	}
+	resp, err = client.ListEvents(context.Background(), &kubepulsev1.ListEventsRequest{IncludeNodeEvents: true})
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(resp.GetEvents()) != 2 || resp.GetEvents()[0].GetNodeEvent().GetName() != "node-3" {
+		t.Fatalf("with the flag want the node entry too, got %v", resp.GetEvents())
+	}
 }

@@ -171,7 +171,7 @@ fun SettingsScreen(
 }
 
 /**
- * Unterseite „Voreinstellung für neue Cluster“: dieselben vier Schalter wie je Cluster. Gilt nur für Cluster,
+ * Unterseite „Voreinstellung für neue Cluster“: dieselben Schalter und dieselbe Schwelle für Sicherheitslücken wie je Cluster. Gilt nur für Cluster,
  * die danach hinzukommen; kein Relay-Aufruf.
  */
 @Composable
@@ -196,6 +196,14 @@ fun PushDefaultsScreen(defaults: PushSwitches, onChange: (PushSwitches) -> Unit,
             SwitchRow(stringResource(R.string.push_details), defaults.details, true) { onChange(defaults.copy(details = it)) }
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             SwitchRow(stringResource(R.string.push_unreachable), defaults.unreachable, true) { onChange(defaults.copy(unreachable = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            CveThresholdRow(defaults.cveMin, true) { onChange(defaults.copy(cveMin = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            CertThresholdRow(defaults.certMin, true) { onChange(defaults.copy(certMin = it)) }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            SwitchRow(stringResource(R.string.push_node), defaults.nodeMin != io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF, true) {
+                onChange(defaults.copy(nodeMin = if (it) io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.LOST else io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF))
+            }
         }
     }
 }

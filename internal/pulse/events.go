@@ -11,6 +11,9 @@ import (
 const (
 	// MaxEvents caps the in-memory history of traffic-light changes.
 	MaxEvents = 200
+	// MaxNodeEvents caps how many of them are entries about the node list, so
+	// a flapping autoscaler cannot push out the traffic-light changes.
+	MaxNodeEvents = 100
 	// MaxEventAge is how long a change stays in the history.
 	MaxEventAge = 7 * 24 * time.Hour
 	// eventIDLen is the length of an event id in hex characters (128 bits).
@@ -29,6 +32,9 @@ type Event struct {
 	PodsCrashing  int
 	StuckPods     []StuckPod
 	PodsStuck     int
+	// Node is set for an entry about the node list (lost, removed, joined);
+	// such an entry has From == To == the status at that time.
+	Node *NodeChange
 }
 
 // newEvent builds the event for a change to p's status and copies the
@@ -60,6 +66,19 @@ func (e Event) clone() Event {
 	e.NotReadyNodes = append([]NotReadyNode(nil), e.NotReadyNodes...)
 	e.CrashingPods = append([]CrashingPod(nil), e.CrashingPods...)
 	e.StuckPods = append([]StuckPod(nil), e.StuckPods...)
+	if e.Node != nil {
+		n := *e.Node
+		e.Node = &n
+	}
+	return e
+}
+
+// newNodeEvent builds the entry for a change of the node list in the round of
+// p. The traffic light did not change because of it, so From and To both are
+// the status of p.
+func newNodeEvent(p Pulse, c NodeChange) Event {
+	e := Event{Time: p.Timestamp, From: p.Status, To: p.Status, Node: &c}
+	e.ID = eventID(e)
 	return e
 }
 
@@ -76,6 +95,7 @@ func eventID(e Event) string {
 		writeString(h, n.Name)
 		writeTime(h, n.Since)
 		writeString(h, n.Reason)
+		writeInt(h, int64(n.State))
 	}
 	writeInt(h, int64(len(e.CrashingPods)))
 	for _, c := range e.CrashingPods {
@@ -91,6 +111,14 @@ func eventID(e Event) string {
 		writeString(h, s.Name)
 		writeString(h, s.Reason)
 		writeTime(h, s.Since)
+	}
+	if e.Node != nil {
+		h.Write([]byte{1})
+		writeString(h, e.Node.Kind)
+		writeString(h, e.Node.Name)
+		writeString(h, string(e.Node.Reason))
+	} else {
+		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))[:eventIDLen]
 }

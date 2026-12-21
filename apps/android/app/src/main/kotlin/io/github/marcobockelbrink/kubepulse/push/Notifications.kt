@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.push
 
+import io.github.marcobockelbrink.kubepulse.ui.appLocale
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,12 +14,17 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.github.marcobockelbrink.kubepulse.MainActivity
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.DetailCipher
+import io.github.marcobockelbrink.kubepulse.core.push.NoticeCipher
 import io.github.marcobockelbrink.kubepulse.core.push.PushNotice
 import io.github.marcobockelbrink.kubepulse.core.push.PushStatus
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.PushText
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 
@@ -33,6 +39,10 @@ import java.util.UUID
  *   säubert und kürzt [PushText].
  * - Auf dem Sperrbildschirm erscheint nur die allgemeine Fassung (ohne Namen).
  * - Tippen öffnet die App beim Cluster-Detail ([EXTRA_CLUSTER]); App-Sperre und Abdeckung gelten wie immer.
+ * - Hinweise (`notice_new`, `notice_resolved`, Art in `k`) haben eine eigene Benachrichtigung je Cluster und Art
+ *   (Tag `<cid>-<kind>`), damit sie keine Statusmeldung ersetzen. Name nur bei bekanntem Cluster mit Schwelle,
+ *   Kurztext nur mit Details-Schalter und gültigem Blob (AAD `cid/kind`), sonst die Anzahl; fremde Art oder
+ *   unbekannter Cluster: allgemeiner Text. Schwelle aus: verworfen.
  */
 object PushNotifications {
     const val CHANNEL = "cluster_status"
@@ -42,8 +52,11 @@ object PushNotifications {
 
     private const val ID = 1
 
-    /** Inhalt einer Benachrichtigung. [tag] = cluster_id (eine je Cluster), [cluster] = lokale ID oder `null`. */
-    data class Content(val tag: String, val title: String, val text: String, val cluster: UUID?) {
+    /**
+     * Inhalt einer Benachrichtigung. [tag] = cluster_id (eine je Cluster) bzw. `<cid>-<kind>` bei Hinweisen,
+     * [cluster] = lokale ID oder `null`, [notice]: Hinweis (allgemeiner Text auf dem Sperrbildschirm passend dazu).
+     */
+    data class Content(val tag: String, val title: String, val text: String, val cluster: UUID?, val notice: Boolean = false) {
         override fun toString(): String = "Content(tag=$tag)" // nie Namen ins Log
     }
 
@@ -51,7 +64,7 @@ object PushNotifications {
      * Inhalt aus den FCM-Daten (`cid`, `st`, `d`). `null`, wenn es keine Nachricht unseres Relays ist (keine
      * cluster_id). [repo] `null`: Ablage nicht verfügbar (allgemeiner Text). Blockiert; nicht auf Main aufrufen.
      */
-    fun content(data: Map<String, String>, repo: ClusterRepository?, locale: Locale): Content? {
+    fun content(data: Map<String, String>, repo: ClusterRepository?, locale: Locale, now: Instant = Instant.now()): Content? {
         val notice = PushNotice.from(data) ?: return null
         val readable = try {
             repo != null && repo.open()
@@ -63,6 +76,7 @@ object PushNotifications {
         if (readable && record == null && repo!!.unsubscribePending(notice.clusterId)) {
             return null // vom Nutzer entfernt, Abmeldung beim Relay noch offen: nicht mehr melden
         }
+        if (notice.status.isNotice) return noticeContent(notice, record, record?.let { repo?.pushConfig(it.id) }, locale, now)
         if (record != null && !wanted(record.push, notice.status)) return null // Schalter dafür ist aus
         val cfg = record?.let { repo?.pushConfig(it.id) }
         val details = if (cfg != null && record.push?.details == true && notice.status != PushStatus.UNKNOWN && !notice.status.isSilence) {
@@ -74,6 +88,42 @@ object PushNotifications {
         return Content(notice.clusterId, title, text, record?.id)
     }
 
+    /**
+     * Hinweis: eigener Tag je Art; Name und Kurztext wie iOS `PushRewrite.noticeContent`. Bekannt sind die Arten `cve`,
+     * `cert` und `node`; eine andere bekommt den allgemeinen Text. [now] für die Tage bis zum Ablauf eines Zertifikats.
+     */
+    private fun noticeContent(
+        notice: PushNotice,
+        record: io.github.marcobockelbrink.kubepulse.store.ClusterRecord?,
+        cfg: io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig?,
+        locale: Locale,
+        now: Instant,
+    ): Content? {
+        val tag = noticeTag(notice.clusterId, notice.kind)
+        val push = record?.push
+        val known = record != null && (notice.kind == "cve" || notice.kind == "cert" || notice.kind == "node")
+        // Schwelle der jeweiligen Art aus: verworfen.
+        if (record != null && notice.kind == "cve" && (push == null || push.cveMin == CveThreshold.OFF)) return null
+        if (record != null && notice.kind == "cert" && (push == null || push.certMin == CertThreshold.OFF)) return null
+        if (record != null && notice.kind == "node" && (push == null || push.nodeMin == NodeThreshold.OFF)) return null
+        val sealed = known && push?.details == true && cfg != null
+        val name = record?.config?.name?.takeIf { known }
+        val (title, text) = if (notice.kind == "node") {
+            val details = if (sealed) NoticeCipher.openNodeDetailsOrNull(cfg!!.detailKey, notice.clusterId, notice.details) else null
+            PushText.renderNode(notice, name, details, locale)
+        } else if (notice.kind == "cert") {
+            val details = if (sealed) NoticeCipher.openCertDetailsOrNull(cfg!!.detailKey, notice.clusterId, notice.details) else null
+            PushText.renderCert(notice, name, details, locale, now)
+        } else {
+            val details = if (sealed) NoticeCipher.openDetailsOrNull(cfg!!.detailKey, notice.clusterId, "cve", notice.details) else null
+            PushText.renderNotice(notice, name, details, locale)
+        }
+        return Content(tag, title, text, record?.id, notice = true)
+    }
+
+    /** Tag der Benachrichtigung eines Hinweises: `<cid>-<kind>` (nie gleich dem Status-Tag `<cid>`). */
+    fun noticeTag(clusterId: String, kind: String?): String = "$clusterId-${kind ?: "notice"}"
+
     /** Gilt der Schalter für diesen Status? Unbekannter Status: allgemeiner Text (lässt sich keinem Schalter zuordnen). */
     private fun wanted(switches: PushSwitches?, status: PushStatus): Boolean {
         val s = switches ?: return false
@@ -82,7 +132,7 @@ object PushNotifications {
             PushStatus.YELLOW -> s.yellow
             PushStatus.GREEN -> s.green
             PushStatus.UNREACHABLE, PushStatus.NOT_AWAKE, PushStatus.REACHABLE -> s.unreachable
-            PushStatus.UNKNOWN -> s.anyOn
+            PushStatus.NOTICE_NEW, PushStatus.NOTICE_RESOLVED, PushStatus.UNKNOWN -> s.anyOn
         }
     }
 
@@ -108,7 +158,11 @@ object PushNotifications {
             .setIdentifier(content.tag) // eine PendingIntent je Cluster
         content.cluster?.let { open.putExtra(EXTRA_CLUSTER, it.toString()) }
         val tap = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val generic = PushText.render(PushNotice(content.tag, PushStatus.UNKNOWN, null), null, null, locale(context)).first
+        val generic = if (content.notice) {
+            PushText.genericNotice(locale(context))
+        } else {
+            PushText.render(PushNotice(content.tag, PushStatus.UNKNOWN, null), null, null, locale(context)).first
+        }
         val public = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(generic)
@@ -132,9 +186,21 @@ object PushNotifications {
         }
     }
 
-    /** Nimmt die Benachrichtigung des Clusters [tag] (`cluster_id`) weg (z. B. nach dem Entfernen). */
-    fun cancel(context: Context, tag: String) = NotificationManagerCompat.from(context).cancel(tag, ID)
+    /**
+     * Nimmt die Benachrichtigungen des Clusters [tag] (`cluster_id`) weg (z. B. nach dem Entfernen): die Statusmeldung
+     * und alle Hinweise (`<cid>-<kind>`).
+     */
+    fun cancel(context: Context, tag: String) {
+        val nm = NotificationManagerCompat.from(context)
+        nm.cancel(tag, ID)
+        val notices = try {
+            context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
+        } catch (_: RuntimeException) {
+            emptyArray()
+        }
+        notices.filter { it.id == ID && it.tag?.startsWith("$tag-") == true }.forEach { nm.cancel(it.tag, ID) }
+    }
 
-    /** Sprache der App-Texte (Gerätesprache), für [PushText]. */
-    fun locale(context: Context): Locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
+    /** Sprache der App-Texte (wie Android sie gewählt hat, siehe [appLocale]), für [PushText]. */
+    fun locale(context: Context): Locale = appLocale(context.resources)
 }

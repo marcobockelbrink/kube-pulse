@@ -13,7 +13,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "1.2.1"
+    MARKETING_VERSION: "1.3.1"
     CURRENT_PROJECT_VERSION: "2"
 packages:
   KubePulseKit:
@@ -48,6 +48,16 @@ targets:
         KPPushEnabled: $(KP_PUSH_ENABLED)
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        # iPhone: hoch und quer (nicht kopfüber); iPad: alle vier Lagen (Pflicht für Multitasking).
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # Einrichtungs-Links (kubepulse://add) und OIDC-Redirect
         # (io.github.marcobockelbrink.kubepulse:/oauth/callback)
         CFBundleURLTypes:
@@ -59,7 +69,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse
         PRODUCT_NAME: KubePulse
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Rechte als feste Dateien: Debug nur Keychain-Gruppe, Release zusätzlich aps-environment.
         CODE_SIGN_ENTITLEMENTS: KubePulse/KubePulse.entitlements
@@ -72,6 +82,7 @@ targets:
     scheme:
       testTargets:
         - KubePulseTests
+        - KubePulseUITests
   # Passt Mitteilungen an (Name, Status, Details); liest nur die geteilte Keychain.
   NotificationService:
     type: app-extension
@@ -96,7 +107,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.NotificationService
         PRODUCT_NAME: NotificationService
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
         SKIP_INSTALL: YES
   KubePulseTests:
@@ -110,3 +121,16 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.tests
         GENERATE_INFOPLIST_FILE: YES
+  # UI-Rundgang (Rauchprobe): startet die App mit `-KPDemo mixed` (nur Debug), ohne Netz und Keychain.
+  KubePulseUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - KubePulseUITests
+    dependencies:
+      - target: KubePulse
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: KubePulse

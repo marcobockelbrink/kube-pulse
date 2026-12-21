@@ -31,9 +31,12 @@ struct ClusterSettingsView: View {
                   }
                 }
               }
+              // Die ganze Zeile ist antippbar, auch die leere Mitte zwischen „Name“ und dem Wert.
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(isDemo)
+            .accessibilityIdentifier("kp.cluster.name")
             .accessibilityHint(isDemo ? Text(verbatim: "") : Text("cluster.renameAction"))
             if !isDemo, record.config.name != record.config.originalName {
               Button("cluster.restoreOriginalName") {
@@ -48,6 +51,7 @@ struct ClusterSettingsView: View {
                   }
                 }
               }
+              .accessibilityIdentifier("kp.cluster.restoreName")
             }
             LabeledContent(record.config.isInvite ? "cluster.access" : "cluster.issuer") { Text(verbatim: info.access) }
             if let device = info.deviceID {
@@ -77,6 +81,7 @@ struct ClusterSettingsView: View {
               Text("cluster.serialFooter")
             }
           }
+          NodeSettingsSection(id: id)
           if !isDemo {
             PushSection(id: id)
             SleepSection(id: id)
@@ -90,7 +95,10 @@ struct ClusterSettingsView: View {
           }
         }
         .navigationTitle(Text(verbatim: record.config.name))
-        .task(id: id) { await model.loadSettingsDetails(id) }
+        .task(id: id) {
+          await model.loadSettingsDetails(id)
+          await model.loadNodeSettings(id)
+        }
       } else {
         Color.clear.onAppear { dismiss() }
       }
@@ -144,6 +152,7 @@ private struct RenameClusterSheet: View {
             .autocorrectionDisabled()
             .submitLabel(.done)
             .onSubmit(save)
+            .accessibilityIdentifier("kp.rename.field")
         } footer: {
           switch problem {
           case .empty:
@@ -163,6 +172,7 @@ private struct RenameClusterSheet: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("cluster.renameSave", action: save).disabled(problem != nil || saving)
+            .accessibilityIdentifier("kp.rename.save")
         }
       }
     }
@@ -184,5 +194,73 @@ private struct RenameClusterSheet: View {
         dismiss()
       }
     }
+  }
+}
+
+/// Abschnitt „Nodes“: Anlaufzeit neuer Nodes (2–60 min) und Wartungsfrist gesperrter Nodes (5–240 min). Nur ein
+/// Gerät mit Anmeldung (`editable`) darf sie ändern; sonst stehen die Werte gesperrt da. Beim älteren Agenten ohne
+/// den Aufruf fehlt der Abschnitt.
+struct NodeSettingsSection: View {
+  @EnvironmentObject private var model: AppModel
+  let id: UUID
+  @State private var join = ClusterGrace.defaults.joinMinutes
+  @State private var maintenance = ClusterGrace.defaults.maintenanceMinutes
+  @State private var saving = false
+
+  /// Schritte der Stepper: Anlaufzeit 1 min, Wartungsfrist 5 min (wie Android).
+  static let joinStep = 1
+  static let maintenanceStep = 5
+
+  var body: some View {
+    Group {
+      if case .failed(let message)? = model.nodeSettings[id] {
+        Section {
+          Text(verbatim: message).foregroundStyle(.red)
+        } header: {
+          Text("nodes.title")
+        }
+      } else if case .ready(let grace, let note)? = model.nodeSettings[id] {
+        Section {
+          Stepper(value: $join, in: ClusterGrace.joinRange, step: Self.joinStep) {
+            LabeledContent("nodes.join") { Text(verbatim: L10n.format("nodes.minutes %lld", join)) }
+          }
+          .disabled(!grace.editable)
+          Stepper(value: $maintenance, in: ClusterGrace.maintenanceRange, step: Self.maintenanceStep) {
+            LabeledContent("nodes.maintenance") { Text(verbatim: L10n.format("nodes.minutes %lld", maintenance)) }
+          }
+          .disabled(!grace.editable)
+          if grace.editable, join != grace.joinMinutes || maintenance != grace.maintenanceMinutes {
+            Button("nodes.save") {
+              saving = true
+              Task {
+                await model.saveNodeSettings(id, joinMinutes: join, maintenanceMinutes: maintenance)
+                saving = false
+              }
+            }
+            .disabled(saving)
+          }
+        } header: {
+          Text("nodes.title")
+        } footer: {
+          Text(verbatim: footer(grace, note, loadError: model.nodeSettingsLoadError[id]).joined(separator: "\n\n"))
+        }
+        .onChange(of: grace) { _, g in adopt(g) }
+        .onAppear { adopt(grace) }
+      }
+    }
+  }
+
+  private func adopt(_ g: ClusterGrace) {
+    join = g.joinMinutes
+    maintenance = g.maintenanceMinutes
+  }
+
+  private func footer(_ g: ClusterGrace, _ note: AppModel.NodeSettingsNote?, loadError: String?) -> [String] {
+    var lines: [String] = [L10n.string("nodes.footer")]
+    if let loadError { lines.append(loadError) }
+    if note == .changed { lines.append(L10n.string("nodes.changed")) }
+    if !g.editable { lines.append(L10n.string("nodes.readOnly")) }
+    if g.version > 0, !g.persisted { lines.append(L10n.string("nodes.notPersisted")) }
+    return lines
   }
 }

@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.marcobockelbrink.kubepulse.BuildConfig
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.model.AddProgress
 import io.github.marcobockelbrink.kubepulse.model.AppLock
 import io.github.marcobockelbrink.kubepulse.model.AppModel
@@ -56,6 +57,9 @@ sealed interface Route {
     data class ClusterSettings(val id: UUID) : Route
     data object PushDefaults : Route
 
+    /** Verlauf aller Cluster ([id] `null`) oder eines Clusters. */
+    data class History(val id: UUID?) : Route
+
     companion object {
         fun encode(r: Route): String = when (r) {
             Overview -> "o"
@@ -63,12 +67,15 @@ sealed interface Route {
             is Detail -> "d:${r.id}"
             is ClusterSettings -> "c:${r.id}"
             PushDefaults -> "p"
+            is History -> if (r.id == null) "h" else "h:${r.id}"
         }
 
         fun decode(s: String): Route? = when {
             s == "o" -> Overview
             s == "s" -> Settings
             s == "p" -> PushDefaults
+            s == "h" -> History(null)
+            s.startsWith("h:") -> runCatching { History(UUID.fromString(s.substring(2))) }.getOrNull()
             s.startsWith("d:") -> runCatching { Detail(UUID.fromString(s.substring(2))) }.getOrNull()
             s.startsWith("c:") -> runCatching { ClusterSettings(UUID.fromString(s.substring(2))) }.getOrNull()
             else -> null
@@ -135,6 +142,7 @@ private fun Content(
     val addProgress by model.addProgress.collectAsStateWithLifecycle()
     val renewProgress by model.renewProgress.collectAsStateWithLifecycle()
     val tick by model.tickCount.collectAsStateWithLifecycle()
+    val events by model.events.collectAsStateWithLifecycle()
     val now = remember(tick, rows) { model.now() }
 
     // Sperre: bis der Schalter gelesen ist nichts zeigen; gesperrt nur außerhalb der Demo (wie iOS).
@@ -256,6 +264,7 @@ private fun Content(
                 else -> Screen(
                     top = top,
                     rows = rows,
+                    events = events,
                     now = now,
                     model = model,
                     lock = lock,
@@ -307,6 +316,7 @@ private fun Content(
 private fun Screen(
     top: Route,
     rows: List<ClusterRow>,
+    events: List<LogEntry>,
     now: java.time.Instant,
     model: AppModel,
     lock: AppLock?,
@@ -332,6 +342,8 @@ private fun Screen(
             onAdd = onAdd,
             onStartDemo = onStartDemo,
             isDemo = isDemo,
+            events = events,
+            onHistory = { push(Route.History(null)) },
         )
         is Route.Detail -> {
             val row = rows.firstOrNull { it.id == top.id }
@@ -350,9 +362,19 @@ private fun Screen(
                     onScanNewInvitation = onAdd,
                     refreshing = refreshing,
                     onRefresh = { onRefresh(listOf(row.id)) },
+                    events = remember(events, row.id) { events.filter { it.clusterId == row.id } },
+                    onShowAllEvents = { push(Route.History(row.id)) },
                 )
             }
         }
+        is Route.History -> EventLogScreen(
+            entries = events,
+            names = remember(rows) { rows.associate { it.id to it.name } },
+            only = top.id,
+            now = now,
+            timeStyle = rememberTimeStyle(),
+            onBack = pop,
+        )
         Route.Settings -> {
             val lockOption = lock?.let {
                 LockOption(it.enabled.collectAsStateWithLifecycle().value, it.available.collectAsStateWithLifecycle().value)
@@ -378,12 +400,14 @@ private fun Screen(
             } else {
                 val pushStates by model.pushStates.collectAsStateWithLifecycle()
                 val pushBusy by model.pushBusy.collectAsStateWithLifecycle()
+                val settingsStates by model.settingsStates.collectAsStateWithLifecycle()
                 val context = LocalContext.current
                 // Bei jedem Öffnen und Zurückkommen: Push-Zugang beim Agenten prüfen, Systemschalter lesen.
                 var blocked by remember { mutableStateOf(false) }
                 var renameError by remember { mutableStateOf<io.github.marcobockelbrink.kubepulse.core.ClusterRenameException?>(null) }
                 LifecycleResumeEffect(row.id) {
                     model.loadPush(row.id)
+                    model.loadSettings(row.id)
                     model.refreshRelayState(row.id, force = true) // Schlafzeit, wie sie jetzt beim Relay steht
                     blocked = !isDemo && !model.notificationsAllowed()
                     onPauseOrDispose {}
@@ -415,6 +439,8 @@ private fun Screen(
                         model.restoreOriginalName(row.id) { e -> renameError = e; ok = false }
                         ok
                     },
+                    nodeSettings = settingsStates[row.id],
+                    onSaveNodeSettings = { model.saveSettings(row.id, it) },
                     onPushChange = { model.setPush(row.id, it) },
                     onSleepChange = { model.setSleep(row.id, it) },
                     onRetryPush = { model.loadPush(row.id) },

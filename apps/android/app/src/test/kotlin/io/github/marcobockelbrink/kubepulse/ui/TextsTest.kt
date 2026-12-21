@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.ProblemPod
@@ -11,6 +12,12 @@ import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -301,6 +308,57 @@ class TextsTest {
         assertEquals(0 to 0, odd.hiddenProblemPods to odd.hiddenNodeNotices)
     }
 
+    private fun rollout(reason: RolloutReason, ready: Int = 1, desired: Int = 3, restarts: Int = 0) =
+        StuckRollout("shop", "web", "Deployment", reason, ready = ready, updated = 3, desired = desired, restarts = restarts, since = null)
+
+    /** Warum ein Rollout hängt, je Grund (Texte wortgleich zu iOS). */
+    @Test
+    fun rolloutTextsPerReason() {
+        assertEquals("Rollout of web is stuck: new pods do not become ready (1 of 3)", rolloutText(res, rollout(RolloutReason.NOT_READY)))
+        assertEquals("Rollout of web is stuck: new pods crash (1 restart)", rolloutText(res, rollout(RolloutReason.CRASHING, restarts = 1)))
+        assertEquals("Rollout of web is stuck: new pods crash (5 restarts)", rolloutText(res, rollout(RolloutReason.CRASHING, restarts = 5)))
+        assertEquals("Rollout of web is stuck: progress deadline exceeded", rolloutText(res, rollout(RolloutReason.DEADLINE)))
+        assertEquals("Rollout of web is stuck", rolloutText(res, rollout(RolloutReason.UNKNOWN)))
+        // Leerer Name (nur unsichtbare Zeichen vom Agenten): „–“.
+        assertEquals("Rollout of – is stuck", rolloutText(res, rollout(RolloutReason.UNKNOWN).copy(name = "")))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun rolloutTextsInGerman() {
+        assertEquals("Rollout von web hängt: neue Pods werden nicht bereit (1 von 3)", rolloutText(res, rollout(RolloutReason.NOT_READY)))
+        assertEquals("Rollout von web hängt: neue Pods crashen (1 Neustart)", rolloutText(res, rollout(RolloutReason.CRASHING, restarts = 1)))
+        assertEquals("Rollout von web hängt: neue Pods crashen (5 Neustarts)", rolloutText(res, rollout(RolloutReason.CRASHING, restarts = 5)))
+        assertEquals("Rollout von web hängt: Frist überschritten", rolloutText(res, rollout(RolloutReason.DEADLINE)))
+        assertEquals("Rollout von web hängt", rolloutText(res, rollout(RolloutReason.UNKNOWN)))
+        val pod = ProblemPod.Crashing(crashingPod.copy(rollout = "web"))
+        assertEquals("3 Neustarts · gehört zu Rollout web", problemTexts(res, pod, now, style).line)
+    }
+
+    /** Ein crashender Pod eines hängenden Rollouts nennt ihn; ohne Rollout bleibt die Zeile wie bisher. */
+    @Test
+    fun crashingPodNamesItsRollout() {
+        val pod = ProblemPod.Crashing(crashingPod.copy(reason = "Error", exitCode = 1, rollout = "web"))
+        assertEquals("Error · Exit 1 · 3 restarts · part of rollout web", problemTexts(res, pod, now, style).line)
+        assertEquals("3 restarts", problemTexts(res, ProblemPod.Crashing(crashingPod), now, style).line)
+    }
+
+    /** „+N weitere“ für Rollouts, die der Agent nur gezählt hat; nie negativ; ohne Rollouts kein Abschnitt. */
+    @Test
+    fun hiddenRolloutsAreCounted() {
+        val pulse = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15, stuckRollouts = listOf(rollout(RolloutReason.DEADLINE)), rolloutsStuck = 4)
+        val s = ClusterSummary(ClusterState.Live(pulse, now), now)
+        assertEquals(3, s.hiddenRollouts)
+        assertTrue(s.showsRollouts)
+        val odd = ClusterSummary(ClusterState.Live(pulse.copy(rolloutsStuck = 0), now), now)
+        assertEquals(0, odd.hiddenRollouts)
+        val onlyCounted = ClusterSummary(ClusterState.Live(pulse.copy(stuckRollouts = emptyList(), rolloutsStuck = 2), now), now)
+        assertEquals(2, onlyCounted.hiddenRollouts)
+        assertTrue(onlyCounted.showsRollouts)
+        val none = ClusterSummary(ClusterState.Live(PulseSnapshot(status = PulseStatus.GREEN, intervalSeconds = 15), now), now)
+        assertFalse(none.showsRollouts)
+    }
+
     /** Riesige Zahlen (kaputter Agent): „+N weitere“ bleibt stehen, statt durch einen Überlauf zu verschwinden. */
     @Test
     fun hiddenCountsNeverOverflow() {
@@ -490,4 +548,407 @@ class TextsTest {
         assertEquals(res.getString(io.github.marcobockelbrink.kubepulse.R.string.state_login_required), login.reason(res))
         assertEquals("Keine Verbindung", ClusterSummary(ClusterState.NoConnection, wed).reason(res))
     }
+
+    private fun vuln(current: List<io.github.marcobockelbrink.kubepulse.core.VersionCount>, fixed: List<String>) =
+        io.github.marcobockelbrink.kubepulse.core.Vulnerability("CVE-1", "kubelet", io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH, current, fixed, null, false)
+
+    /** Versionen und Fix wie iOS `CVEText.versions`: Nodes je Version, API-Server ohne Zahl. */
+    @Test
+    fun cveVersionsText() {
+        fun v(version: String, nodes: Int) = io.github.marcobockelbrink.kubepulse.core.VersionCount(version, nodes)
+        assertEquals("1.31.2 (3 nodes), 1.31.4 (1 node) → fixed in 1.31.6, 1.32.2", cveVersions(res, vuln(listOf(v("1.31.2", 3), v("1.31.4", 1)), listOf("1.31.6", "1.32.2"))))
+        assertEquals("1.31.2 → no fix yet", cveVersions(res, vuln(listOf(v("1.31.2", 0)), emptyList())))
+        assertEquals("fixed in 1.31.6", cveVersions(res, vuln(emptyList(), listOf("1.31.6"))))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun cveTextsGerman() {
+        fun v(version: String, nodes: Int) = io.github.marcobockelbrink.kubepulse.core.VersionCount(version, nodes)
+        assertEquals("1.31.2 (6 Nodes) → behoben in 1.31.6", cveVersions(res, vuln(listOf(v("1.31.2", 6)), listOf("1.31.6"))))
+        assertEquals("1.31.2 (1 Node) → noch kein Fix", cveVersions(res, vuln(listOf(v("1.31.2", 1)), emptyList())))
+        assertEquals("1 Sicherheitslücke, höchste: hoch", cveBadge(res, io.github.marcobockelbrink.kubepulse.core.CveCheck.Badge(1, io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH)))
+        assertEquals("2 Sicherheitslücken, höchste: kritisch", cveBadge(res, io.github.marcobockelbrink.kubepulse.core.CveCheck.Badge(2, io.github.marcobockelbrink.kubepulse.core.CveLevel.CRITICAL)))
+        assertEquals("Stand: vor 2 h", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cve_as_of, age(res, now.minusSeconds(7200), now)))
+        assertEquals("+3 weitere", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cve_more, 3))
+        assertEquals(listOf("Aus", "ab mittel", "ab hoch", "ab kritisch"), io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.entries.map { cveThreshold(res, it) })
+    }
+
+    @Test
+    fun cveBadgeEnglish() {
+        assertEquals("1 vulnerability, highest: high", cveBadge(res, io.github.marcobockelbrink.kubepulse.core.CveCheck.Badge(1, io.github.marcobockelbrink.kubepulse.core.CveLevel.HIGH)))
+        assertEquals("2 vulnerabilities, highest: critical", cveBadge(res, io.github.marcobockelbrink.kubepulse.core.CveCheck.Badge(2, io.github.marcobockelbrink.kubepulse.core.CveLevel.CRITICAL)))
+        assertEquals(listOf("Off", "Medium and up", "High and up", "Critical only"), io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.entries.map { cveThreshold(res, it) })
+    }
+
+    /** Stufennamen der App gleich denen der Mitteilung (beide Sprachen). */
+    @Test
+    fun cveLevelNamesMatchThePushTexts() {
+        for (l in io.github.marcobockelbrink.kubepulse.core.CveLevel.entries) {
+            assertEquals(io.github.marcobockelbrink.kubepulse.core.push.PushText.levelName(l, false), cveLevel(res, l))
+        }
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun cveLevelNamesMatchThePushTextsGerman() {
+        for (l in io.github.marcobockelbrink.kubepulse.core.CveLevel.entries) {
+            assertEquals(io.github.marcobockelbrink.kubepulse.core.push.PushText.levelName(l, true), cveLevel(res, l))
+        }
+    }
+
+    /** Kopfzeile im Detail: Farbe und Grund, so wie die Detailansicht sie zusammensetzt. */
+    private fun header(pulse: PulseSnapshot): String {
+        val s = ClusterSummary(ClusterState.Live(pulse, now), now)
+        return "${lightName(res, s.light)} · ${s.reason(res)}"
+    }
+
+    /** Gelb nur wegen hängender Rollouts nennt sie (wortgleich zum Push-Text), gezählt wird alles, auch Ungelistetes. */
+    @Test
+    @Config(qualifiers = "de")
+    fun yellowNamesStuckRollouts() {
+        val yellow = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15)
+        assertEquals("Gelb · 1 Rollout hängt", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)))
+        assertEquals("Gelb · 3 Rollouts hängen", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 3)))
+        assertEquals(
+            "Gelb · 2 Pods crashen, 1 Rollout hängt",
+            header(yellow.copy(podsCrashing = 2, stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)),
+        )
+        assertEquals("1 Rollout hängt", podProblems(res, 0, 0, 1))
+        assertEquals("2 Pods crashen, 1 Pod hängt, 2 Rollouts hängen", podProblems(res, 2, 1, 2))
+    }
+
+    @Test
+    fun yellowNamesStuckRolloutsInEnglish() {
+        val yellow = PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15)
+        assertEquals("Yellow · 1 rollout stuck", header(yellow.copy(stuckRollouts = listOf(rollout(RolloutReason.NOT_READY)), rolloutsStuck = 1)))
+        assertEquals("2 rollouts stuck", podProblems(res, 0, 0, 2))
+    }
+
+    /** Gelb ohne jeden bekannten Grund (z. B. künftige Ursache): nur die Farbe, nie „0 Pods crashen“ (wie iOS). */
+    @Test
+    @Config(qualifiers = "de")
+    fun yellowWithoutKnownReasonShowsOnlyTheColour() {
+        val s = ClusterSummary(ClusterState.Live(PulseSnapshot(status = PulseStatus.YELLOW, intervalSeconds = 15), now), now)
+        assertEquals("Gelb", s.reason(res))
+    }
+
+    private val certNow = Instant.parse("2026-12-20T12:00:00Z")
+    private fun left(d: java.time.Duration) = certNow.plus(d)
+    private fun remaining(d: java.time.Duration) = certRemaining(res, left(d), certNow)
+
+    /** Restlaufzeit: Tage abgerundet mit Einzahl, ab 2 Jahren Jahre, unter 24 Stunden „heute“, sonst „abgelaufen“. */
+    @Test
+    fun certRemainingEnglish() {
+        assertEquals("expires in 5 days", remaining(java.time.Duration.ofDays(5).plusHours(23)))
+        assertEquals("expires in 1 day", remaining(java.time.Duration.ofHours(24)))
+        assertEquals("expires in 30 days", remaining(java.time.Duration.ofDays(30)))
+        assertEquals("expires in 729 days", remaining(java.time.Duration.ofDays(729).plusHours(20)))
+        assertEquals("expires in 2 years", remaining(java.time.Duration.ofDays(730)))
+        assertEquals("expires in 9 years", remaining(java.time.Duration.ofDays(9 * 365L).plusHours(1)))
+        assertEquals("expires today", remaining(java.time.Duration.ofHours(23).plusMinutes(59)))
+        assertEquals("expires today", remaining(java.time.Duration.ofSeconds(1)))
+        assertEquals("expired", remaining(java.time.Duration.ZERO))
+        assertEquals("expired", remaining(java.time.Duration.ofDays(-3)))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun certRemainingGerman() {
+        assertEquals("läuft ab in 5 Tagen", remaining(java.time.Duration.ofDays(5).plusHours(23)))
+        assertEquals("läuft ab in 1 Tag", remaining(java.time.Duration.ofHours(24)))
+        assertEquals("läuft ab in 24 Tagen", remaining(java.time.Duration.ofDays(24).plusHours(1)))
+        assertEquals("läuft ab in 9 Jahren", remaining(java.time.Duration.ofDays(9 * 365L).plusHours(1)))
+        assertEquals("läuft heute ab", remaining(java.time.Duration.ofHours(5)))
+        assertEquals("abgelaufen", remaining(java.time.Duration.ZERO))
+    }
+
+    private fun certs(kubelet: io.github.marcobockelbrink.kubepulse.core.KubeletCerts?) =
+        io.github.marcobockelbrink.kubepulse.core.CertCheck(certNow, emptyList(), 0, kubelet)
+
+    @Test
+    fun certKubeletLinesEnglish() {
+        assertEquals("Kubelet: only the serving certificate is visible", certKubelet(res, certs(KubeletCerts.Ok)))
+        assertEquals("Kubelet certificates not reachable – set networkPolicy.nodeCIDRs", certKubelet(res, certs(KubeletCerts.NoAccess)))
+        assertEquals("1 kubelet not reachable", certKubelet(res, certs(KubeletCerts.Partial(1))))
+        assertEquals("3 kubelets not reachable", certKubelet(res, certs(KubeletCerts.Partial(3))))
+        assertEquals("Kubelet check switched off in the chart", certKubelet(res, certs(KubeletCerts.Off)))
+        assertNull("ältere Agenten: keine Zeile", certKubelet(res, certs(null)))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun certKubeletLinesGerman() {
+        assertEquals("Kubelet: nur Serving-Zertifikat sichtbar", certKubelet(res, certs(KubeletCerts.Ok)))
+        assertEquals("Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen", certKubelet(res, certs(KubeletCerts.NoAccess)))
+        assertEquals("1 Kubelet nicht erreichbar", certKubelet(res, certs(KubeletCerts.Partial(1))))
+        assertEquals("2 Kubelets nicht erreichbar", certKubelet(res, certs(KubeletCerts.Partial(2))))
+        assertEquals("Kubelet-Prüfung im Chart ausgeschaltet", certKubelet(res, certs(KubeletCerts.Off)))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun certKubeletLinesPartialAlsoShowsServingNoteGerman() {
+        assertEquals(
+            listOf("2 Kubelets nicht erreichbar", "Kubelet: nur Serving-Zertifikat sichtbar"),
+            certKubeletLines(res, certs(KubeletCerts.Partial(2))),
+        )
+        assertEquals(listOf("Kubelet: nur Serving-Zertifikat sichtbar"), certKubeletLines(res, certs(KubeletCerts.Ok)))
+        assertEquals(emptyList<String>(), certKubeletLines(res, certs(null)))
+    }
+
+    @Test
+    fun certKubeletLinesPartialAlsoShowsServingNoteEnglish() {
+        assertEquals(
+            listOf("1 kubelet not reachable", "Kubelet: only the serving certificate is visible"),
+            certKubeletLines(res, certs(KubeletCerts.Partial(1))),
+        )
+        assertEquals(listOf("Kubelet check switched off in the chart"), certKubeletLines(res, certs(KubeletCerts.Off)))
+        assertEquals(listOf("Kubelet certificates not reachable – set networkPolicy.nodeCIDRs"), certKubeletLines(res, certs(KubeletCerts.NoAccess)))
+    }
+
+    @Test
+    fun certLabelsEnglish() {
+        assertEquals("Certificates", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_title))
+        assertEquals("checked 2 min ago", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_checked, age(res, certNow.minusSeconds(120), certNow)))
+        assertEquals("last read 3 h ago", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_last_read, age(res, certNow.minusSeconds(3 * 3600), certNow)))
+        assertEquals("+2 more locations", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_more_locations, 2))
+        assertEquals("+3 more", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_more, 3))
+        assertEquals("1 certificate expires within 30 days", certBadge(res, 1))
+        assertEquals("2 certificates expire within 30 days", certBadge(res, 2))
+        assertEquals(listOf("Off", "All stages (30 days and less)", "Only 7 days and less"), io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.entries.map { certThreshold(res, it) })
+        assertEquals("Your relay does not support certificate notices yet", res.getString(io.github.marcobockelbrink.kubepulse.R.string.push_cert_unsupported))
+        assertEquals("Certificates", res.getString(io.github.marcobockelbrink.kubepulse.R.string.push_cert))
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun certLabelsGerman() {
+        assertEquals("Zertifikate", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_title))
+        assertEquals("geprüft vor 2 min", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_checked, age(res, certNow.minusSeconds(120), certNow)))
+        assertEquals("zuletzt gelesen vor 3 h", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_last_read, age(res, certNow.minusSeconds(3 * 3600), certNow)))
+        assertEquals("+2 weitere Fundorte", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_more_locations, 2))
+        assertEquals("+3 weitere", res.getString(io.github.marcobockelbrink.kubepulse.R.string.cert_more, 3))
+        assertEquals("1 Zertifikat läuft in 30 Tagen oder früher ab", certBadge(res, 1))
+        assertEquals("2 Zertifikate laufen in 30 Tagen oder früher ab", certBadge(res, 2))
+        assertEquals(listOf("Aus", "Alle Stufen (ab 30 Tagen)", "Nur 7 Tage und kürzer"), io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.entries.map { certThreshold(res, it) })
+        assertEquals("Dein Relay kennt Zertifikats-Hinweise noch nicht", res.getString(io.github.marcobockelbrink.kubepulse.R.string.push_cert_unsupported))
+        assertEquals("Zertifikate", res.getString(io.github.marcobockelbrink.kubepulse.R.string.push_cert))
+    }
+
+    /** Den Abschnitt „Zertifikate“ gibt es erst, wenn der Agent die Prüfung liefert und die erste durch ist. */
+    @Test
+    fun certSummaryShowsOnlyAfterTheFirstCheck() {
+        val pulse = PulseSnapshot(PulseStatus.GREEN, 15)
+        fun summary(c: io.github.marcobockelbrink.kubepulse.core.CertCheck?) = ClusterSummary(ClusterState.Live(pulse.copy(certs = c), now), now)
+        assertFalse("ohne Feld (älterer Agent)", summary(null).showsCerts)
+        assertFalse("erste Prüfung steht aus", summary(io.github.marcobockelbrink.kubepulse.core.CertCheck(null, emptyList(), 0, null)).showsCerts)
+        assertTrue(summary(certs(io.github.marcobockelbrink.kubepulse.core.KubeletCerts.Ok)).showsCerts)
+        assertFalse(ClusterSummary(ClusterState.NoConnection, now).showsCerts)
+    }
+
+    private fun summary(p: PulseSnapshot) = ClusterSummary(ClusterState.Live(p, now), now)
+
+    private val nodeBase = PulseSnapshot(PulseStatus.GREEN, 15, nodesTotal = 5, nodesReady = 4)
+
+    /** Beitretende und gesperrte Nodes stehen in der Grünzeile; rot zählt nur, was wirklich nicht bereit ist. */
+    @Test
+    fun reasonNamesJoiningAndMaintenanceNodes() {
+        assertEquals("5/5 nodes", summary(nodeBase.copy(nodesReady = 5)).reason(res))
+        assertEquals("4/5 nodes · 1 joining", summary(nodeBase.copy(nodesJoining = 1)).reason(res))
+        assertEquals("4/5 nodes · 1 in maintenance", summary(nodeBase.copy(nodesMaintenance = 1)).reason(res))
+        assertEquals("3/5 nodes · 1 joining · 1 in maintenance", summary(nodeBase.copy(nodesReady = 3, nodesJoining = 1, nodesMaintenance = 1)).reason(res))
+        // Rot: nur die wirklich nicht bereiten Nodes.
+        val red = nodeBase.copy(status = PulseStatus.RED, nodesReady = 3, nodesJoining = 1)
+        assertEquals("1 node not ready", summary(red).reason(res))
+        assertEquals("2 nodes not ready", summary(red.copy(nodesJoining = 0)).reason(res))
+    }
+
+    /** Die Zählungen des Agenten werden auf die nicht bereiten Nodes begrenzt (wie iOS `NodeCounts`). */
+    @Test
+    fun reasonClampsJoiningAndMaintenanceToTheNotReadyNodes() {
+        assertEquals("5/5 nodes", summary(nodeBase.copy(nodesReady = 5, nodesJoining = 1)).reason(res))
+        assertEquals("5/5 nodes", summary(nodeBase.copy(nodesReady = 5, nodesMaintenance = 2)).reason(res))
+        assertEquals("4/5 nodes · 1 joining", summary(nodeBase.copy(nodesJoining = 3, nodesMaintenance = 3)).reason(res))
+        assertEquals("3/5 nodes · 1 joining · 1 in maintenance", summary(nodeBase.copy(nodesReady = 3, nodesJoining = 1, nodesMaintenance = 9)).reason(res))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun reasonNamesJoiningAndMaintenanceNodesInGerman() {
+        assertEquals("4/5 Nodes · 1 tritt bei", summary(nodeBase.copy(nodesJoining = 1)).reason(res))
+        assertEquals("4/5 Nodes · 1 in Wartung", summary(nodeBase.copy(nodesMaintenance = 1)).reason(res))
+        assertEquals("1 Node nicht bereit", summary(nodeBase.copy(status = PulseStatus.RED, nodesReady = 3, nodesJoining = 1)).reason(res))
+    }
+
+    /** Die Liste des Agenten enthält alle nicht bereiten Nodes, auch beitretende und gesperrte; „+N weitere“ zählt den Rest. */
+    @Test
+    fun hiddenNotReadyNodesCountsWhatTheListLacks() {
+        val states = io.github.marcobockelbrink.kubepulse.core.NodeState.entries
+        val listed = states.mapIndexed { i, st -> io.github.marcobockelbrink.kubepulse.core.NotReadyNode("n$i", null, "", st) }
+        val p = nodeBase.copy(nodesReady = 2, nodesJoining = 1, nodesMaintenance = 1, notReadyNodes = listed)
+        assertEquals(0, summary(p).hiddenNotReadyNodes)
+        assertEquals(1, summary(p.copy(nodesReady = 1)).hiddenNotReadyNodes)
+    }
+
+    private fun nodeLine(state: io.github.marcobockelbrink.kubepulse.core.NodeState, since: Instant? = now.minusSeconds(180)) =
+        nodeStateText(res, io.github.marcobockelbrink.kubepulse.core.NotReadyNode("n", since, "KubeletNotReady", state), now)
+
+    @Test
+    fun nodeStateTexts() {
+        assertEquals("not ready · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.NOT_READY))
+        assertEquals("joining · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.JOINING))
+        assertEquals("in maintenance · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.MAINTENANCE))
+        assertEquals("not ready", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.NOT_READY, since = null))
+        assertEquals("joining", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.JOINING, since = null))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun nodeStateTextsInGerman() {
+        assertEquals("nicht bereit · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.NOT_READY))
+        assertEquals("tritt bei · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.JOINING))
+        assertEquals("in Wartung · 3 min", nodeLine(io.github.marcobockelbrink.kubepulse.core.NodeState.MAINTENANCE))
+    }
+
+    // Verlauf: Texte wortgleich zu apps/ios/KubePulse/Localizable.xcstrings (Schlüssel je Zeile genannt).
+
+    private fun entry(kind: LogKind, from: Light? = null, to: Light? = null, vararg reasons: String) =
+        LogEntry("id", UUID.randomUUID(), now, kind, from, to, reasons.toList())
+
+    /** (Art, Schlüssel der iOS-Texte, EN, DE); Node-Arten mit dem Namen „worker-4“ als `%@`. */
+    private val eventTexts = listOf(
+        listOf(LogKind.CLUSTER_ADDED, "event.clusterAdded", "Cluster added", "Cluster hinzugefügt"),
+        listOf(LogKind.CLUSTER_REMOVED, "event.clusterRemoved", "Cluster removed", "Cluster entfernt"),
+        listOf(LogKind.DEVICE_ENROLLED, "event.deviceEnrolled", "Device enrolled", "Gerät registriert"),
+        listOf(LogKind.DEVICE_RENEWED, "event.deviceRenewed", "Device renewed", "Gerät erneuert"),
+        listOf(LogKind.LOGIN_REQUIRED, "state.loginRequired", "Sign-in required", "Anmeldung nötig"),
+        listOf(LogKind.NOT_AUTHORIZED, "state.notAuthorized", "Not authorized", "Keine Berechtigung"),
+        listOf(LogKind.CONNECTION_LOST, "event.connectionLost", "Connection lost", "Verbindung verloren"),
+        listOf(LogKind.CONNECTION_RESTORED, "event.connectionRestored", "Connection restored", "Verbindung wiederhergestellt"),
+        listOf(LogKind.AGENT_HISTORY_START, "event.agentHistoryStart", "Agent history starts", "Agent-Verlauf beginnt"),
+        listOf(LogKind.HISTORY_GAP, "event.historyGap", "Gap in agent history (agent restarted)", "Lücke im Agent-Verlauf (Agent neu gestartet)"),
+        listOf(LogKind.HISTORY_TRUNCATED, "event.historyTruncated", "Older entries no longer available", "Ältere Einträge nicht mehr verfügbar"),
+        listOf(LogKind.NODE_LOST, "event.nodeLost %@", "worker-4 disappeared (not removed by an autoscaler)", "worker-4 verschwunden (nicht vom Autoscaler entfernt)"),
+        listOf(LogKind.NODE_REMOVED_AUTOSCALER, "event.nodeRemovedAutoscaler %@", "worker-4 removed (autoscaler)", "worker-4 entfernt (Autoscaler)"),
+        listOf(LogKind.NODE_REMOVED_MAINTENANCE, "event.nodeRemovedMaintenance %@", "worker-4 removed (maintenance)", "worker-4 entfernt (Wartung)"),
+        listOf(LogKind.NODE_REMOVED, "event.nodeRemoved %@", "worker-4 removed", "worker-4 entfernt"),
+        listOf(LogKind.NODE_JOINED, "event.nodeJoined %@", "worker-4 joined", "worker-4 beigetreten"),
+        listOf(LogKind.NODE_CHANGED, "event.nodeChanged %@", "worker-4 changed", "worker-4 geändert"),
+    )
+
+    private fun titles() = eventTexts.map { (k, _, _, _) ->
+        val kind = k as LogKind
+        eventTitle(res, entry(kind, reasons = if (kind.isNode) arrayOf("worker-4") else emptyArray()))
+    }
+
+    @Test
+    fun everyKindHasDeAndEnText() {
+        assertEquals(LogKind.entries.size - 1, eventTexts.size) // alle Arten außer dem Farbwechsel
+        assertEquals(LogKind.entries.toSet() - LogKind.COLOR_CHANGE, eventTexts.map { it[0] as LogKind }.toSet())
+        assertEquals(eventTexts.map { it[2] }, titles())
+        assertEquals("Green → Red", eventTitle(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+        assertEquals("No data → Yellow", eventTitle(res, entry(LogKind.COLOR_CHANGE, null, Light.YELLOW)))
+        assertEquals("from Green to Red", eventSpokenTitle(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+        assertEquals("Cluster added", eventSpokenTitle(res, entry(LogKind.CLUSTER_ADDED)))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun everyKindHasDeAndEnTextGerman() {
+        assertEquals(eventTexts.map { it[3] }, titles())
+        assertEquals("Grün → Rot", eventTitle(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+        assertEquals("von Grün zu Rot", eventSpokenTitle(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+    }
+
+    @Test
+    fun nodeTitleUsesDashForAnEmptyName() {
+        assertEquals("– joined", eventTitle(res, entry(LogKind.NODE_JOINED)))
+    }
+
+    @Test
+    fun gapAndTruncationHaveHelpTexts() {
+        assertEquals(
+            "For this time no kube-pulse agent in the cluster could show a continuous recording – usually because all replicas restarted. " +
+                "Color changes before it that the app had not fetched yet were not recorded. The history may be incomplete here.",
+            eventHelp(res, entry(LogKind.HISTORY_GAP)),
+        )
+        assertEquals(
+            "The agent keeps at most 200 entries and 7 days. Older entries dropped out before the app could fetch them. The history before this may be incomplete.",
+            eventHelp(res, entry(LogKind.HISTORY_TRUNCATED)),
+        )
+        assertNull(eventHelp(res, entry(LogKind.CLUSTER_ADDED)))
+        assertNull(eventHelp(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED)))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun gapAndTruncationHelpGerman() {
+        assertEquals(
+            "Für diese Zeit konnte kein kube-pulse-Agent im Cluster eine durchgehende Aufzeichnung nachweisen – meist, weil alle Replikas neu gestartet wurden. " +
+                "Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein.",
+            eventHelp(res, entry(LogKind.HISTORY_GAP)),
+        )
+        assertEquals(
+            "Der Agent behält höchstens 200 Einträge und 7 Tage. Ältere Einträge sind herausgefallen, bevor die App sie abholen konnte. Der Verlauf davor kann unvollständig sein.",
+            eventHelp(res, entry(LogKind.HISTORY_TRUNCATED)),
+        )
+    }
+
+    /** Gründe wie iOS `EventText.reason`: `+N`, `ns/pod (N×)`, `ns/pod [Grund]`, Node. */
+    @Test
+    fun reasonsReadLikeOnIos() {
+        assertEquals("+3 more", eventReason(res, "+3"))
+        assertEquals("payments/api (14×)", eventReason(res, "payments/api (14×)"))
+        assertEquals("shop/web (image cannot be pulled)", eventReason(res, "shop/web [ImagePullBackOff]"))
+        assertEquals("shop/web (stuck)", eventReason(res, "shop/web []"))
+        assertEquals("shop/web (Odd)", eventReason(res, "shop/web [Odd]"))
+        assertEquals("worker-4 not ready", eventReason(res, "worker-4"))
+        assertEquals(
+            "worker-4 not ready, +2 more",
+            eventReasons(res, entry(LogKind.COLOR_CHANGE, Light.GREEN, Light.RED, "worker-4", "+2")),
+        )
+        assertEquals("", eventReasons(res, entry(LogKind.NODE_LOST, reasons = arrayOf("worker-4"))))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun reasonsReadLikeOnIosGerman() {
+        assertEquals("+3 weitere", eventReason(res, "+3"))
+        assertEquals("shop/web (Image nicht ladbar)", eventReason(res, "shop/web [ImagePullBackOff]"))
+        assertEquals("shop/web (hängt)", eventReason(res, "shop/web []"))
+        assertEquals("worker-4 nicht bereit", eventReason(res, "worker-4"))
+    }
+
+    @Test
+    fun agentSinceNamesTheDay() {
+        val berlin24 = TimeStyle(Locale.US, ZoneId.of("Europe/Berlin"), use24Hour = true)
+        val text = agentSinceText(res, entry(LogKind.AGENT_HISTORY_START).copy(time = Instant.parse("2026-12-09T12:00:00Z")), berlin24)
+        assertTrue(text, text.startsWith("Agent history since ") && "Dec 9" in text && "2026" in text && "13:00" in text)
+    }
+
+    /**
+     * Gerät auf Französisch: Die App hat keine französischen Texte und zeigt Englisch. Datumsangaben müssen dann
+     * ebenfalls Englisch sein, sonst steht „samedi 19 décembre“ zwischen englischen Texten (gefunden im Emulator).
+     */
+    @Test
+    @Config(qualifiers = "fr-rFR")
+    fun datesFollowTheTextLanguageNotTheDevice() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val style = TimeStyle.of(context, java.time.ZoneId.of("Europe/Paris"))
+        assertEquals("Sprache der Datumsangaben = Sprache der Texte", "en", style.locale.language)
+        val day = java.time.LocalDate.of(2026, 12, 19)
+        val title = eventDayTitle(res, day, java.time.LocalDate.of(2026, 12, 25), style)
+        assertTrue("englisch: $title", title.contains("Saturday") && title.contains("December"))
+    }
+
+
+    /** Passt die Gerätesprache zu den Texten, bleibt die Gerätesprache samt Region (Österreich: eigene Formate). */
+    @Test
+    @Config(qualifiers = "de-rAT")
+    fun matchingLanguageKeepsTheDeviceRegion() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals(Locale.forLanguageTag("de-AT"), TimeStyle.of(context, java.time.ZoneId.of("Europe/Vienna")).locale)
+    }
+
 }

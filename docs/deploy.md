@@ -60,7 +60,7 @@ Die Root-CA der Geräte bleibt offline; im Cluster liegt nur die Zwischen-CA
 
 ```sh
 helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.2.0 -n kube-pulse -f my-values.yaml
+  --version 1.3.0 -n kube-pulse -f my-values.yaml
 ```
 
 Der Chart liegt ab 0.8.0 als OCI-Paket in der GitHub-Registry
@@ -68,7 +68,7 @@ Der Chart liegt ab 0.8.0 als OCI-Paket in der GitHub-Registry
 ein Klonen des Repos ist nicht nötig. Er ist wie die Images per cosign keyless signiert:
 
 ```sh
-cosign verify ghcr.io/marcobockelbrink/charts/kube-pulse:1.2.0 \
+cosign verify ghcr.io/marcobockelbrink/charts/kube-pulse:1.3.0 \
   --certificate-identity-regexp '^https://github.com/marcobockelbrink/kube-pulse/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9.]+)$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -79,16 +79,16 @@ Windows; amd64 und arm64), dazu `kubepulse_<version>_SHA256SUMS`. Herkunft prüf
 entpacken, zum Beispiel für macOS auf Apple-Chips:
 
 ```sh
-gh attestation verify kubepulse_1.2.0_darwin_arm64.tar.gz --repo marcobockelbrink/kube-pulse
-tar -xzf kubepulse_1.2.0_darwin_arm64.tar.gz
-sudo install kubepulse_1.2.0_darwin_arm64/kubepulse /usr/local/bin/
+gh attestation verify kubepulse_1.3.0_darwin_arm64.tar.gz --repo marcobockelbrink/kube-pulse
+tar -xzf kubepulse_1.3.0_darwin_arm64.tar.gz
+sudo install kubepulse_1.3.0_darwin_arm64/kubepulse /usr/local/bin/
 ```
 
 `kubepulse --version` zeigt die Version des Programms (ab 1.1.0; selbst gebaut: `dev`).
 
 Die Programme sind nicht von Apple notarisiert: Wer das Archiv im Browser lädt, gibt es
 unter macOS vor dem Entpacken einmal frei
-(`xattr -d com.apple.quarantine kubepulse_1.2.0_darwin_arm64.tar.gz`); mit `curl` oder
+(`xattr -d com.apple.quarantine kubepulse_1.3.0_darwin_arm64.tar.gz`); mit `curl` oder
 `gh release download` geladen entfällt das. Aus dem Quelltext (im geklonten Repo):
 `go install ./cmd/kubepulse`.
 
@@ -121,6 +121,9 @@ version (from 1.1.0; `dev` for own builds). From source (in a clone):
 | `networkPolicy.dnsPorts` | `[53]` | Zielports von CoreDNS (Gardener: `[53, 8053]`) |
 | `networkPolicy.idpCIDRs` / `idpPorts` | leer / `[443]` | Ziele der OIDC-Issuer; leer = kein Zugriff auf Issuer |
 | `networkPolicy.ingressFrom` | leer (= überall) | NetworkPolicyPeer-Liste |
+| `certificates.kubelet` | `true` | Kubelet-Zertifikate lesen (nur TLS-Verbindung, nichts wird gesendet), siehe [Ablaufende Kern-Zertifikate](#ablaufende-kern-zertifikate); `false` wählt nie einen Kubelet an |
+| `networkPolicy.nodeCIDRs` | leer | Adressen der Nodes für die Kubelet-Prüfung; leer = keine Egress-Regel, die App zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“ |
+| `networkPolicy.kubeletPort` | `10250` | Port der Kubelets für diese Egress-Regel |
 
 Die Replikas finden einander über die Pod-Liste im eigenen Namespace
 (Selector aus den Chart-Labels, `POD_NAMESPACE` per Downward API); dafür ist
@@ -235,10 +238,10 @@ Das Skript verlangt mindestens einen Issuer-Namen. Wer gar keinen OIDC-Anbieter 
 Der Chart bringt zwei CRDs mit: `deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml` und `crds/revocations.kubepulse.io.yaml`. **Helm installiert CRDs nur bei der Erstinstallation und aktualisiert sie bei `helm upgrade` nie** (`--skip-crds` überspringt sie auch bei der Installation). Bei einem bestehenden Release also beide Dateien **vor** dem Upgrade des Agenten anwenden:
 
 ```sh
-base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.2.0/deploy/helm/kube-pulse/crds
+base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.3.0/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.2.0 -n kube-pulse -f my-values.yaml
+  --version 1.3.0 -n kube-pulse -f my-values.yaml
 ```
 
 **Reihenfolge für eine bestehende Installation:** (1) die beiden CRD-Dateien anwenden (siehe oben), (2) die Enrollment-CA mit `hack/issue-enrollment-ca.sh` neu ausstellen, sodass sie `invite` erlaubt, und das Secret `enrollCA.secretName` aktualisieren, (3) Chart und Agent aktualisieren, (4) erst danach `invite.enabled: true` setzen und erneut `helm upgrade` ausführen. Der Agent liest die Zwischen-CA nur beim Start: Pods nach dem Austausch des Secrets neu starten (`kubectl -n kube-pulse rollout restart deployment/kube-pulse`, falls Schritt 3 sie nicht ohnehin neu startet).
@@ -419,7 +422,7 @@ networkPolicy:
 ```sh
 # 3. ausrollen
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.2.0 -n kube-pulse -f my-values.yaml
+  --version 1.3.0 -n kube-pulse -f my-values.yaml
 ```
 
 | Value | Default | Bedeutung |
@@ -498,6 +501,86 @@ usage per node and for the cluster. `metrics.enabled` (default `true`) grants th
 requests only. `podDetails.images` (default `true`) controls whether image names are sent. Both
 switches accept real booleans only. No new network access is needed. Older apps show no reason for a
 yellow caused by a stuck pod.
+
+## Ablaufende Kern-Zertifikate
+
+Der Agent liest das Ablaufdatum der Zertifikate, an denen der Cluster hängt, und meldet sie in
+der App (Cluster-Detail, Mitteilungen 30 Tage, 7 Tage, 1 Tag vorher und „abgelaufen“). Die Ampel
+ändert sich nie dadurch. Gelesen werden: die Cluster-CA, das Zertifikat jedes API-Servers (Adressen
+aus den EndpointSlices von `default/kubernetes`), die Client- und Front-Proxy-CA der ConfigMap
+`kube-system/extension-apiserver-authentication`, die `caBundle`-Felder der Webhooks und
+APIServices und das Serving-Zertifikat jedes Kubelets (TLS-Handshake auf Port 10250, ohne
+Client-Zertifikat, nichts wird gesendet). Der Agent prüft die Kette gegen eine leere CA-Liste und bricht den Handshake
+nach dem Server-Zertifikat ab; Kubelet und API-Server vermerken das evtl. als `TLS handshake error … bad
+certificate` (wenige Zeilen alle 6 Stunden, kein Fehler). Das Client-Zertifikat des Kubelets ist von außen nicht
+sichtbar. Alle 6 Stunden, neue Nodes beim nächsten Puls. **Keine Secrets**: der Agent bekommt kein
+Leserecht darauf.
+
+Neue Rechte (rein lesend, alle vom Chart):
+
+| Wo | Recht |
+|---|---|
+| ClusterRole | `list` auf `validatingwebhookconfigurations` und `mutatingwebhookconfigurations` (`admissionregistration.k8s.io`), `list` auf `apiservices` (`apiregistration.k8s.io`) |
+| Role in `default` (`templates/role-certs.yaml`) | `list` auf `endpointslices` (`discovery.k8s.io`) |
+| Role in `kube-system` (`templates/role-certs.yaml`) | `get` auf die ConfigMap `extension-apiserver-authentication` (per `resourceNames`) |
+
+Wer den Agenten ohne das Chart aktualisiert, bekommt die übrigen Zertifikate weiter; was das
+Recht nicht deckt, meldet der Agent einmal im Log und hält den letzten Stand bis zu 24 Stunden.
+
+**Kubelets und NetworkPolicy.** `certificates.kubelet` ist standardmäßig `true`. Mit eingeschalteter
+NetworkPolicy darf der Agent die Nodes nur erreichen, wenn `networkPolicy.nodeCIDRs` gesetzt ist
+(Port `networkPolicy.kubeletPort`, Standard `10250`). Ohne `nodeCIDRs` rendert das Chart ohne Fehler,
+ohne Egress-Regel, und der Agent wählt keinen Kubelet an (kein Warten auf Zeitüberschreitungen).
+
+**Bestandsinstallationen mit NetworkPolicy:** Nach dem Upgrade ist `nodeCIDRs` leer, und die App
+zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“, bis es gesetzt ist.
+Das ist gewollt, weil der Schalter standardmäßig an ist; die übrigen Zertifikate erscheinen sofort.
+Wer die Kubelets nicht prüfen will, setzt `certificates.kubelet: false` (dann zeigt die App
+„Kubelet-Prüfung im Chart ausgeschaltet“).
+
+Die Adressen der Nodes finden (die InternalIPs, die der Agent anwählt):
+
+```sh
+kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'
+```
+
+Daraus ein oder mehrere CIDRs bilden, die alle Nodes abdecken (z. B. das Node-Subnetz
+`10.0.0.0/24`, oder je Node `/32`), und eintragen:
+
+```yaml
+networkPolicy:
+  nodeCIDRs: ["10.0.0.0/24"]
+  kubeletPort: 10250        # nur ändern, wenn die Kubelets anders lauschen
+```
+
+Das Netz der Nodes muss den Port erreichbar machen (Firewall der Nodes, bei Cilium
+`policy-cidr-match-mode: nodes`, siehe oben). Teilweise erreichbar zeigt die App als „N Kubelets
+nicht erreichbar“.
+
+*English:* The agent reads the expiry of the certificates the cluster depends on and shows them in
+the app (cluster detail; notifications 30 days, 7 days, 1 day before and on "expired"). The light
+never changes because of them. Read: the cluster CA, the certificate of every API server (addresses
+from the EndpointSlices of `default/kubernetes`), the client and front-proxy CA from the ConfigMap
+`kube-system/extension-apiserver-authentication`, the `caBundle` fields of webhooks and APIServices
+and each kubelet's serving certificate (TLS handshake on port 10250, no client certificate, nothing
+is sent). The agent verifies the chain against an empty CA list and aborts the handshake after the
+server certificate; kubelets and API servers may log this as `TLS handshake error … bad certificate`
+(a few lines every 6 hours, not an error). The kubelet's client certificate is not visible from outside. Every 6 hours, new nodes at
+the next pulse. **No Secrets**: the agent gets no read access to them. New rights (read-only, all
+from the chart): ClusterRole `list` on `validatingwebhookconfigurations`, `mutatingwebhookconfigurations`
+and `apiservices`; Role in `default` `list` on `endpointslices`; Role in `kube-system` `get` on the
+ConfigMap `extension-apiserver-authentication` (by `resourceNames`). With a new agent and an old chart
+the other certificates keep working; what a missing right does not cover is logged once and the last
+state is kept for up to 24 hours. `certificates.kubelet` defaults to `true`. With the NetworkPolicy on,
+the agent can reach the nodes only if `networkPolicy.nodeCIDRs` is set (port `networkPolicy.kubeletPort`,
+default `10250`); with it empty the chart renders without error and without an egress rule, and the
+agent does not dial any kubelet. **Existing installs with a NetworkPolicy:** after the upgrade
+`nodeCIDRs` is empty and the app shows "Kubelet certificates not reachable – set
+networkPolicy.nodeCIDRs" until it is set; this is intended because the switch is on by default.
+Set `certificates.kubelet: false` to skip kubelets. Find the node addresses with
+`kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'`
+and enter a CIDR that covers all nodes (the node subnet, or one `/32` per node). The nodes' firewall
+must allow the port (Cilium: `policy-cidr-match-mode: nodes`).
 
 ## Updates und Renovate
 

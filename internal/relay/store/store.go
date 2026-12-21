@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -76,14 +77,50 @@ CREATE TABLE IF NOT EXISTS subscription (
   last_pushed TEXT NOT NULL DEFAULT '',
   last_push_at INTEGER NOT NULL DEFAULT 0,
   unreachable INTEGER NOT NULL DEFAULT 0,
+  notice_min TEXT NOT NULL DEFAULT '',
+  last_notice_push_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (cluster_id, device_id)
 );
 CREATE INDEX IF NOT EXISTS subscription_token ON subscription(token);
+CREATE TABLE IF NOT EXISTS cve_list (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  body BLOB NOT NULL,
+  etag TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notice (
+  cluster_id TEXT NOT NULL REFERENCES cluster(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  level TEXT NOT NULL,
+  blob TEXT NOT NULL,
+  PRIMARY KEY (cluster_id, kind, tag)
+);
+CREATE TABLE IF NOT EXISTS notice_notified (
+  cluster_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  level TEXT NOT NULL,
+  blob TEXT NOT NULL,
+  PRIMARY KEY (cluster_id, device_id, kind, tag),
+  FOREIGN KEY (cluster_id, device_id) REFERENCES subscription(cluster_id, device_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS cluster_settings (
+  cluster_id TEXT PRIMARY KEY REFERENCES cluster(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  blob TEXT NOT NULL
+);
 `
 
 // schemaVersion: 3 = subscription.last_pushed; 4 = cluster.sleep,
-// cluster.signed_off_at, subscription.unreachable.
-const schemaVersion = 4
+// cluster.signed_off_at, subscription.unreachable; 5 = Tabelle cve_list (legt
+// schema selbst an, kein eigener Migrationsschritt nötig); 6 = Tabellen notice
+// und notice_notified (legt schema an), subscription.notice_min und
+// subscription.last_notice_push_at; 7 = Tabelle cluster_settings (legt schema
+// an, kein eigener Migrationsschritt nötig). Löschen von Cluster oder Anmeldung räumt
+// die Zeilen per ON DELETE CASCADE mit ab (foreign_keys ist an).
+const schemaVersion = 7
 
 // Open öffnet (oder legt an) die Datenbank unter path. Die Datei ist nur
 // für den Eigentümer lesbar (0600).
@@ -144,6 +181,8 @@ func migrate(db *sql.DB) error {
 		{"cluster", "sleep", `ALTER TABLE cluster ADD COLUMN sleep TEXT NOT NULL DEFAULT ''`},
 		{"cluster", "signed_off_at", `ALTER TABLE cluster ADD COLUMN signed_off_at INTEGER NOT NULL DEFAULT 0`},
 		{"subscription", "unreachable", `ALTER TABLE subscription ADD COLUMN unreachable INTEGER NOT NULL DEFAULT 0`},
+		{"subscription", "notice_min", `ALTER TABLE subscription ADD COLUMN notice_min TEXT NOT NULL DEFAULT ''`},
+		{"subscription", "last_notice_push_at", `ALTER TABLE subscription ADD COLUMN last_notice_push_at INTEGER NOT NULL DEFAULT 0`},
 	} {
 		has, err := hasColumn(db, c.table, c.column)
 		if err != nil {
@@ -382,6 +421,10 @@ type Subscription struct {
 	LastNotified                         string
 	LastPushed                           string
 	LastPushAt                           time.Time
+	// NoticeMin: Schwelle je Hinweisart (kind -> Stufe), nil = keine.
+	NoticeMin map[string]string
+	// LastNoticePushAt: letzter Push für Hinweise (eigene Sperrzeit).
+	LastNoticePushAt time.Time
 }
 
 func nanos(t time.Time) int64 {
@@ -527,6 +570,14 @@ func (s *Store) CountClusters(ctx context.Context) (int, error) {
 // gegen maxPerCluster; ein neues Gerät bei vollem Cluster ergibt ErrFull,
 // ein unbekannter Cluster ErrNotFound.
 func (s *Store) PutSubscription(ctx context.Context, sub Subscription, maxPerCluster int) error {
+	noticeMin := ""
+	if len(sub.NoticeMin) > 0 {
+		b, err := json.Marshal(sub.NoticeMin)
+		if err != nil {
+			return err
+		}
+		noticeMin = string(b)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -546,9 +597,9 @@ func (s *Store) PutSubscription(ctx context.Context, sub Subscription, maxPerClu
 	}
 	if exists {
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE subscription SET platform = ?, token = ?, red = ?, yellow = ?, green = ?, details = ?, unreachable = ?
+			`UPDATE subscription SET platform = ?, token = ?, red = ?, yellow = ?, green = ?, details = ?, unreachable = ?, notice_min = ?
 			 WHERE cluster_id = ? AND device_id = ?`,
-			sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details, sub.Unreachable, sub.ClusterID, sub.DeviceID); err != nil {
+			sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details, sub.Unreachable, noticeMin, sub.ClusterID, sub.DeviceID); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -561,9 +612,9 @@ func (s *Store) PutSubscription(ctx context.Context, sub Subscription, maxPerClu
 		return ErrFull
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO subscription (cluster_id, device_id, platform, token, red, yellow, green, details, unreachable, last_notified, last_push_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0)`,
-		sub.ClusterID, sub.DeviceID, sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details, sub.Unreachable); err != nil {
+		`INSERT INTO subscription (cluster_id, device_id, platform, token, red, yellow, green, details, unreachable, notice_min, last_notified, last_push_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0)`,
+		sub.ClusterID, sub.DeviceID, sub.Platform, sub.Token, sub.Red, sub.Yellow, sub.Green, sub.Details, sub.Unreachable, noticeMin); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -578,7 +629,7 @@ func (s *Store) DeleteSubscription(ctx context.Context, clusterID, deviceID stri
 // ListSubscriptions liefert alle Anmeldungen eines Clusters.
 func (s *Store) ListSubscriptions(ctx context.Context, clusterID string) ([]Subscription, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cluster_id, device_id, platform, token, red, yellow, green, details, unreachable, last_notified, last_pushed, last_push_at
+		`SELECT cluster_id, device_id, platform, token, red, yellow, green, details, unreachable, last_notified, last_pushed, last_push_at, notice_min, last_notice_push_at
 		 FROM subscription WHERE cluster_id = ? ORDER BY device_id`, clusterID)
 	if err != nil {
 		return nil, err
@@ -587,12 +638,18 @@ func (s *Store) ListSubscriptions(ctx context.Context, clusterID string) ([]Subs
 	var out []Subscription
 	for rows.Next() {
 		var sub Subscription
-		var ns int64
+		var ns, nns int64
+		var min string
 		if err := rows.Scan(&sub.ClusterID, &sub.DeviceID, &sub.Platform, &sub.Token, &sub.Red, &sub.Yellow,
-			&sub.Green, &sub.Details, &sub.Unreachable, &sub.LastNotified, &sub.LastPushed, &ns); err != nil {
+			&sub.Green, &sub.Details, &sub.Unreachable, &sub.LastNotified, &sub.LastPushed, &ns, &min, &nns); err != nil {
 			return nil, err
 		}
-		sub.LastPushAt = fromNanos(ns)
+		sub.LastPushAt, sub.LastNoticePushAt = fromNanos(ns), fromNanos(nns)
+		if min != "" {
+			if err := json.Unmarshal([]byte(min), &sub.NoticeMin); err != nil {
+				return nil, fmt.Errorf("notice_min of %s/%s: %w", sub.ClusterID, sub.DeviceID, err)
+			}
+		}
 		out = append(out, sub)
 	}
 	return out, rows.Err()
@@ -634,4 +691,172 @@ func (s *Store) DeleteStaleClusters(ctx context.Context, before time.Time) (int,
 	}
 	n, err := res.RowsAffected()
 	return int(n), err
+}
+
+// SaveCVEList ersetzt die gespeicherte CVE-Liste (es gibt immer höchstens eine).
+func (s *Store) SaveCVEList(ctx context.Context, body []byte, etag string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO cve_list (id, body, etag, fetched_at) VALUES (1, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET body = excluded.body, etag = excluded.etag, fetched_at = excluded.fetched_at`,
+		body, etag, at.UTC().UnixNano())
+	return err
+}
+
+// LoadCVEList liefert die gespeicherte CVE-Liste; ErrNotFound, wenn es noch
+// keine gibt.
+func (s *Store) LoadCVEList(ctx context.Context) (body []byte, etag string, at time.Time, err error) {
+	var ns int64
+	err = s.db.QueryRowContext(ctx, `SELECT body, etag, fetched_at FROM cve_list WHERE id = 1`).Scan(&body, &etag, &ns)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, "", time.Time{}, err
+	}
+	return body, etag, time.Unix(0, ns).UTC(), nil
+}
+
+// Notice ist ein Hinweis, wie ihn das Relay sieht: nur Art, Tag, Stufe und
+// verschlüsselter Text, nie Klartext.
+type Notice struct{ Kind, Tag, Level, Blob string }
+
+// Notices liefert die offenen Hinweise eines Clusters einer Art, nach Tag sortiert.
+func (s *Store) Notices(ctx context.Context, clusterID, kind string) ([]Notice, error) {
+	return queryNotices(ctx, s.db,
+		`SELECT kind, tag, level, blob FROM notice WHERE cluster_id = ? AND kind = ? ORDER BY tag`, clusterID, kind)
+}
+
+// NoticesNotified liefert die Hinweise einer Art, die dem Gerät schon gemeldet wurden.
+func (s *Store) NoticesNotified(ctx context.Context, clusterID, deviceID, kind string) ([]Notice, error) {
+	return queryNotices(ctx, s.db,
+		`SELECT kind, tag, level, blob FROM notice_notified WHERE cluster_id = ? AND device_id = ? AND kind = ? ORDER BY tag`,
+		clusterID, deviceID, kind)
+}
+
+func queryNotices(ctx context.Context, db *sql.DB, q string, args ...any) ([]Notice, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Notice
+	for rows.Next() {
+		var n Notice
+		if err := rows.Scan(&n.Kind, &n.Tag, &n.Level, &n.Blob); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ReplaceNotices entfernt die Tags in remove und legt add an (ein vorhandener
+// Tag wird überschrieben), alles in einer Transaktion. Die Art kommt aus
+// kind, nicht aus add.
+func (s *Store) ReplaceNotices(ctx context.Context, clusterID, kind string, add []Notice, remove []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, tag := range remove {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM notice WHERE cluster_id = ? AND kind = ? AND tag = ?`, clusterID, kind, tag); err != nil {
+			return err
+		}
+	}
+	for _, n := range add {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO notice (cluster_id, kind, tag, level, blob) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT(cluster_id, kind, tag) DO UPDATE SET level = excluded.level, blob = excluded.blob`,
+			clusterID, kind, n.Tag, n.Level, n.Blob); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// MarkNoticesNotified vermerkt für das Gerät die neu gemeldeten Hinweise (add,
+// überschreibt Stufe und Text) und streicht die in remove; at wird zur Zeit
+// des letzten Hinweis-Pushs der Anmeldung. Gibt es die Anmeldung nicht, ist
+// das ein Fehler (Fremdschlüssel).
+func (s *Store) MarkNoticesNotified(ctx context.Context, clusterID, deviceID, kind string, add []Notice, remove []string, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, tag := range remove {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM notice_notified WHERE cluster_id = ? AND device_id = ? AND kind = ? AND tag = ?`,
+			clusterID, deviceID, kind, tag); err != nil {
+			return err
+		}
+	}
+	for _, n := range add {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO notice_notified (cluster_id, device_id, kind, tag, level, blob) VALUES (?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(cluster_id, device_id, kind, tag) DO UPDATE SET level = excluded.level, blob = excluded.blob`,
+			clusterID, deviceID, kind, n.Tag, n.Level, n.Blob); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE subscription SET last_notice_push_at = ? WHERE cluster_id = ? AND device_id = ?`,
+		nanos(at), clusterID, deviceID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ForgetNotice entfernt den Tag still: den offenen Hinweis und alle
+// Gerätevermerke dazu (zurückgezogen, ohne Mitteilung).
+func (s *Store) ForgetNotice(ctx context.Context, clusterID, kind, tag string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range []string{
+		`DELETE FROM notice_notified WHERE cluster_id = ? AND kind = ? AND tag = ?`,
+		`DELETE FROM notice WHERE cluster_id = ? AND kind = ? AND tag = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, clusterID, kind, tag); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ErrStale: Die Version der Einstellungen ist nicht höher als die gespeicherte.
+var ErrStale = errors.New("version not higher than stored")
+
+// SaveSettings legt den (für den Relay undurchsichtigen) Einstellungs-Blob
+// eines Clusters ab, aber nur mit höherer Version als gespeichert. Sonst
+// ErrStale und die gespeicherte Version in stored.
+func (s *Store) SaveSettings(ctx context.Context, clusterID string, version int64, blob string) (stored int64, err error) {
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO cluster_settings (cluster_id, version, blob) VALUES (?, ?, ?)
+		 ON CONFLICT(cluster_id) DO UPDATE SET version = excluded.version, blob = excluded.blob
+		 WHERE excluded.version > cluster_settings.version`,
+		clusterID, version, blob)
+	if err != nil {
+		return 0, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return version, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT version FROM cluster_settings WHERE cluster_id = ?`, clusterID).Scan(&stored)
+	if err != nil {
+		return 0, err
+	}
+	return stored, ErrStale
+}
+
+// LoadSettings liefert Version und Blob; ErrNotFound, wenn nichts gespeichert ist.
+func (s *Store) LoadSettings(ctx context.Context, clusterID string) (version int64, blob string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT version, blob FROM cluster_settings WHERE cluster_id = ?`, clusterID).Scan(&version, &blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", ErrNotFound
+	}
+	return version, blob, err
 }

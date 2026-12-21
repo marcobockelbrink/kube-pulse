@@ -85,13 +85,41 @@ public enum Kubepulse_V1_PulseService: Sendable {
                 type: .unary
             )
         }
+        /// Namespace for "GetClusterSettings" metadata.
+        public enum GetClusterSettings: Sendable {
+            /// Request type for "GetClusterSettings".
+            public typealias Input = Kubepulse_V1_GetClusterSettingsRequest
+            /// Response type for "GetClusterSettings".
+            public typealias Output = Kubepulse_V1_ClusterSettings
+            /// Descriptor for "GetClusterSettings".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "kubepulse.v1.PulseService"),
+                method: "GetClusterSettings",
+                type: .unary
+            )
+        }
+        /// Namespace for "SetClusterSettings" metadata.
+        public enum SetClusterSettings: Sendable {
+            /// Request type for "SetClusterSettings".
+            public typealias Input = Kubepulse_V1_SetClusterSettingsRequest
+            /// Response type for "SetClusterSettings".
+            public typealias Output = Kubepulse_V1_ClusterSettings
+            /// Descriptor for "SetClusterSettings".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "kubepulse.v1.PulseService"),
+                method: "SetClusterSettings",
+                type: .unary
+            )
+        }
         /// Descriptors for all methods in the "kubepulse.v1.PulseService" service.
         public static let descriptors: [GRPCCore.MethodDescriptor] = [
             GetPulse.descriptor,
             WatchPulse.descriptor,
             ListEvents.descriptor,
             GetPushConfig.descriptor,
-            RenewDevice.descriptor
+            RenewDevice.descriptor,
+            GetClusterSettings.descriptor,
+            SetClusterSettings.descriptor
         ]
     }
 }
@@ -243,6 +271,59 @@ extension Kubepulse_V1_PulseService {
             deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_RenewDeviceResponse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_RenewDeviceResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "GetClusterSettings" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > GetClusterSettings returns the join and maintenance periods of this
+        /// > cluster (defaults while version is 0). editable tells whether the
+        /// > calling device may change them. UNIMPLEMENTED from older agents.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_GetClusterSettingsRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_GetClusterSettingsRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_ClusterSettings` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func getClusterSettings<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_GetClusterSettingsRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_GetClusterSettingsRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_ClusterSettings>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ClusterSettings>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "SetClusterSettings" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > SetClusterSettings changes the periods; they apply at once. Only OIDC
+        /// > devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+        /// > outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+        /// > current version (reload and retry). persisted tells whether the values
+        /// > are stored at the relay (false: this replica only, until restart).
+        /// > UNIMPLEMENTED from older agents.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_SetClusterSettingsRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_SetClusterSettingsRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_ClusterSettings` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func setClusterSettings<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_SetClusterSettingsRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_SetClusterSettingsRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_ClusterSettings>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ClusterSettings>) async throws -> Result
         ) async throws -> Result where Result: Sendable
     }
 
@@ -448,6 +529,81 @@ extension Kubepulse_V1_PulseService {
                 onResponse: handleResponse
             )
         }
+
+        /// Call the "GetClusterSettings" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > GetClusterSettings returns the join and maintenance periods of this
+        /// > cluster (defaults while version is 0). editable tells whether the
+        /// > calling device may change them. UNIMPLEMENTED from older agents.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_GetClusterSettingsRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_GetClusterSettingsRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_ClusterSettings` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func getClusterSettings<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_GetClusterSettingsRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_GetClusterSettingsRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_ClusterSettings>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ClusterSettings>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Kubepulse_V1_PulseService.Method.GetClusterSettings.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "SetClusterSettings" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > SetClusterSettings changes the periods; they apply at once. Only OIDC
+        /// > devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+        /// > outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+        /// > current version (reload and retry). persisted tells whether the values
+        /// > are stored at the relay (false: this replica only, until restart).
+        /// > UNIMPLEMENTED from older agents.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Kubepulse_V1_SetClusterSettingsRequest` message.
+        ///   - serializer: A serializer for `Kubepulse_V1_SetClusterSettingsRequest` messages.
+        ///   - deserializer: A deserializer for `Kubepulse_V1_ClusterSettings` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func setClusterSettings<Result>(
+            request: GRPCCore.ClientRequest<Kubepulse_V1_SetClusterSettingsRequest>,
+            serializer: some GRPCCore.MessageSerializer<Kubepulse_V1_SetClusterSettingsRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Kubepulse_V1_ClusterSettings>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ClusterSettings>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Kubepulse_V1_PulseService.Method.SetClusterSettings.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
     }
 }
 
@@ -606,6 +762,71 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_RenewDeviceRequest>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_RenewDeviceResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "GetClusterSettings" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > GetClusterSettings returns the join and maintenance periods of this
+    /// > cluster (defaults while version is 0). editable tells whether the
+    /// > calling device may change them. UNIMPLEMENTED from older agents.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Kubepulse_V1_GetClusterSettingsRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func getClusterSettings<Result>(
+        request: GRPCCore.ClientRequest<Kubepulse_V1_GetClusterSettingsRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ClusterSettings>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.getClusterSettings(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_GetClusterSettingsRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_ClusterSettings>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "SetClusterSettings" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > SetClusterSettings changes the periods; they apply at once. Only OIDC
+    /// > devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+    /// > outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+    /// > current version (reload and retry). persisted tells whether the values
+    /// > are stored at the relay (false: this replica only, until restart).
+    /// > UNIMPLEMENTED from older agents.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Kubepulse_V1_SetClusterSettingsRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func setClusterSettings<Result>(
+        request: GRPCCore.ClientRequest<Kubepulse_V1_SetClusterSettingsRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ClusterSettings>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.setClusterSettings(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Kubepulse_V1_SetClusterSettingsRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Kubepulse_V1_ClusterSettings>(),
             options: options,
             onResponse: handleResponse
         )
@@ -786,6 +1007,79 @@ extension Kubepulse_V1_PulseService.ClientProtocol {
             metadata: metadata
         )
         return try await self.renewDevice(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "GetClusterSettings" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > GetClusterSettings returns the join and maintenance periods of this
+    /// > cluster (defaults while version is 0). editable tells whether the
+    /// > calling device may change them. UNIMPLEMENTED from older agents.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func getClusterSettings<Result>(
+        _ message: Kubepulse_V1_GetClusterSettingsRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ClusterSettings>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Kubepulse_V1_GetClusterSettingsRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.getClusterSettings(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "SetClusterSettings" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > SetClusterSettings changes the periods; they apply at once. Only OIDC
+    /// > devices may (PERMISSION_DENIED for invited devices); INVALID_ARGUMENT
+    /// > outside 2-60 / 5-240 whole minutes; ABORTED when base_version is not the
+    /// > current version (reload and retry). persisted tells whether the values
+    /// > are stored at the relay (false: this replica only, until restart).
+    /// > UNIMPLEMENTED from older agents.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func setClusterSettings<Result>(
+        _ message: Kubepulse_V1_SetClusterSettingsRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Kubepulse_V1_ClusterSettings>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Kubepulse_V1_SetClusterSettingsRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.setClusterSettings(
             request: request,
             options: options,
             onResponse: handleResponse

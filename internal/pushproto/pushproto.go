@@ -46,6 +46,10 @@ type Keys struct {
 	Report    [32]byte // Statusmeldungen unterschreiben
 	Subscribe [32]byte // Anmeldungen unterschreiben
 	Detail    [32]byte // Details verschlüsseln
+	// Settings versiegelt den Einstellungs-Blob beim Relay. Er bleibt beim
+	// Agenten: weder Relay (kennt report_key) noch Geräte (kennen detail_key)
+	// können ihn ableiten, also auch keinen gültigen Blob fälschen.
+	Settings [32]byte
 }
 
 // ParsePushKey liest genau 64 Hex-Zeichen; Leerraum am Rand ist erlaubt.
@@ -73,6 +77,7 @@ func Derive(pushKey [32]byte) Keys {
 		{"kube-pulse/v1/report", &k.Report},
 		{"kube-pulse/v1/subscribe", &k.Subscribe},
 		{"kube-pulse/v1/detail", &k.Detail},
+		{"kube-pulse/v1/settings", &k.Settings},
 	} {
 		// Länge 32 ist weit unter dem HKDF-Limit; ein Fehler ist ausgeschlossen.
 		b, err := hkdf.Key(sha256.New, pushKey[:], nil, e.info, 32)
@@ -125,8 +130,12 @@ type Details struct {
 	NodesNotReady int `json:"nodes_not_ready"`
 	PodsCrashing  int `json:"pods_crashing"`
 	// Hängende Pods; fehlt bei 0, damit ältere Meldungen unverändert bleiben.
-	PodsStuck int      `json:"pods_stuck,omitempty"`
-	Names     []string `json:"names"`
+	PodsStuck int `json:"pods_stuck,omitempty"`
+	// Hängende Rollouts (volle Zahl); fehlt bei 0 wie PodsStuck.
+	RolloutsStuck int `json:"rollouts_stuck,omitempty"`
+	// Namen: erst hängende Rollouts, dann Knoten, crashende und hängende Pods
+	// (Pods und Rollouts als ns/name, Knoten nur mit Namen).
+	Names []string `json:"names"`
 }
 
 // SealDetails verschlüsselt d mit AES-256-GCM (AAD = cluster_id) und liefert
@@ -228,6 +237,9 @@ type StatusReport struct {
 	Time    string      `json:"time"`    // RFC 3339
 	Details string      `json:"details,omitempty"`
 	Keys    *ReportKeys `json:"keys,omitempty"` // nur beim Erstkontakt
+	// Hinweise je Art. Fehlt das Feld oder die Art: keine Aussage; leere
+	// Liste: nichts offen.
+	Notices map[string][]Notice `json:"notices,omitempty"`
 }
 
 // ReportKeys sind report_key und subscribe_key, jeweils Base64 (StdEncoding).
@@ -248,4 +260,7 @@ type Subscription struct {
 	// Mitteilungen „nicht erreichbar“, „nicht aufgewacht“, „wieder erreichbar“.
 	// Fehlt das Feld (ältere App), gilt aus.
 	Unreachable bool `json:"unreachable,omitempty"`
+	// NoticeMin ist je Art die niedrigste Stufe, ab der gemeldet wird. Fehlende
+	// Art oder fehlendes Feld: keine Mitteilungen dieser Art.
+	NoticeMin map[string]string `json:"notice_min,omitempty"`
 }

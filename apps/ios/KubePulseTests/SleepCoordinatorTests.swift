@@ -83,7 +83,9 @@ extension AppModelTests {
     defaults.removeObject(forKey: AppModel.silenceMigratedKey)
     let rig = pushRig(.available(try pushConfig(1)))
     let model = makeModel(push: rig.env)
-    XCTAssertEqual(model.pushDefaults, PushSwitches(red: true, yellow: true, green: false, details: false, unreachable: true))
+    // Dazu kommen die Schwellen für Sicherheitslücken und Zertifikate (eigene Umstellungen, `migrateToNotices`, `migrateToCerts`, `migrateToNodes`).
+    XCTAssertEqual(
+      model.pushDefaults, PushSwitches(red: true, yellow: true, green: false, details: false, unreachable: true, cveMin: .high, certMin: .d30, nodeLost: true))
   }
 
   /// Wer eine bestehende Schlafzeit bearbeitet, verschiebt sie nicht stillschweigend in die eigene Zeitzone.
@@ -270,13 +272,12 @@ extension AppModelTests {
     XCTAssertEqual(model.overall(at: now), .grey)
   }
 
-  func testDemoShowsASleepingCluster() {
+  /// Die Demo zeigt nur die drei Cluster aus den Texten, keiner schläft.
+  func testDemoHasNoSleepingCluster() {
     let now = Date()
     let model = DemoScenario.makeModel(now: now)
-    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab", "Testumgebung"])
-    let s = model.summary(of: model.clusters[3].id, now: now)
-    XCTAssertTrue(s.isSleeping)
-    XCTAssertTrue(s.reason(language: "de").hasPrefix("schläft bis "))
+    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab"])
+    XCTAssertFalse(model.clusters.contains { model.summary(of: $0.id, now: now).isSleeping })
     XCTAssertEqual(model.overall(at: now), .red, "die Demo beginnt mit Produktion rot")
   }
 

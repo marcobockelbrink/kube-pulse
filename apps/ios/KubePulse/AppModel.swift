@@ -87,6 +87,8 @@ struct AppEnvironment {
   var eventLog: EventLog
   /// Agent-Verlauf (`ListEvents`); `nil`: kein Abruf (Tests, Vorschau).
   var eventSource: (@Sendable (ClusterConfig, DeviceIdentity) -> any EventHistorySource)?
+  /// Anlaufzeit und Wartungsfrist (`GetClusterSettings`, `SetClusterSettings`); `nil`: kein Abruf (Tests, Vorschau).
+  var settings: (@Sendable (ClusterConfig, DeviceIdentity) -> any ClusterSettingsSource)? = nil
   /// Push; `nil`: Build ohne Push (Debug), Demo, Tests ohne Push.
   var push: PushEnvironment? = nil
   /// Holt die Server-CA für v2-Einrichtungs-Links (nur bei der Einrichtung).
@@ -327,8 +329,10 @@ final class AppModel: ObservableObject {
   @Published var pushAvailability: [UUID: PushAvailState] = [:]
   /// Letzter Stand je Cluster beim Relay: Schlafzeit, letzte Meldung, Abmeldung (Logik in SleepCoordinator.swift).
   @Published var relayStates: [UUID: ClusterRelayState] = [:]
-  /// Nur Demo-Modus: fester Stand für Beispiel-Cluster (die Demo spricht mit keinem Relay).
-  var demoSilence: [UUID: SilenceInfo] = [:]
+  #if DEBUG
+    /// Nur Vorschau: fester Zustand des Benachrichtigungs-Abschnitts (`setPushStateForPreview`).
+    @Published var pushPreview: [UUID: PushUIState] = [:]
+  #endif
   var relayStateReadAt: [UUID: Date] = [:]
   /// Zähler der gespeicherten Schlafzeit-Änderungen je Cluster (ein älteres Lesen zählt danach nicht mehr).
   var sleepWrites: [UUID: Int] = [:]
@@ -375,6 +379,8 @@ final class AppModel: ObservableObject {
   /// Verlauf zur Anzeige, neueste zuerst: Einträge bekannter Cluster und
   /// „Cluster entfernt“ (ohne Namen). Spiegel des `EventLog`, nach jeder Änderung neu.
   @Published private(set) var events: [LogEntry] = []
+  /// Anlaufzeit und Wartungsfrist je Cluster (`loadNodeSettings`).
+  @Published private(set) var nodeSettings: [UUID: NodeSettingsState] = [:]
   /// Letzter eingereihter Vorgang am Verlauf (strikt nacheinander, siehe `logOp`).
   private var logOps: Task<Void, Never>?
   /// Neuinstallation erkannt, Verlauf noch nicht geleert.
@@ -634,6 +640,93 @@ final class AppModel: ObservableObject {
       return ClusterSettingsInfo(
         access: L10n.format("cluster.viaInvite %@", person), deviceID: String(deviceID.prefix(8)),
         certificateExpiry: r.deviceNotAfter, serial: nil)
+    }
+  }
+
+  // MARK: Anlaufzeit und Wartungsfrist
+
+  /// Hinweis neben den Werten: Der Stand wurde beim Speichern neu geladen, weil er sich inzwischen geändert hatte.
+  enum NodeSettingsNote: Equatable { case changed }
+
+  enum NodeSettingsState: Equatable {
+    /// Älterer Agent ohne die Aufrufe (UNIMPLEMENTED) oder keine Quelle: kein Abschnitt.
+    case unavailable
+    /// Noch nichts geladen und das Laden schlug fehl: der Abschnitt zeigt diesen kurzen Fehlertext.
+    case failed(String)
+    case ready(ClusterGrace, note: NodeSettingsNote?)
+
+    var grace: ClusterGrace? {
+      if case .ready(let g, _) = self { g } else { nil }
+    }
+
+    var note: NodeSettingsNote? {
+      if case .ready(_, let n) = self { n } else { nil }
+    }
+  }
+
+  /// Kurzer Fehlertext, wenn das (erneute) Laden fehlschlug, obwohl schon ein Stand da ist.
+  @Published private(set) var nodeSettingsLoadError: [UUID: String] = [:]
+
+  /// Liest Anlaufzeit und Wartungsfrist beim Agenten. Nur UNIMPLEMENTED (älterer Agent) blendet den Abschnitt aus.
+  /// Bei anderen Fehlern bleibt ein schon geladener Stand stehen (Fehlertext daneben); ohne Stand zeigt der
+  /// Abschnitt den Fehlertext.
+  func loadNodeSettings(_ id: UUID) async {
+    do {
+      guard let r = record(id), let call = try await settingsCall(r) else {
+        if record(id) != nil { nodeSettings[id] = .unavailable }
+        return
+      }
+      let grace = try await call.source.clusterSettings(accessToken: call.token)
+      guard record(id) != nil else { return }
+      nodeSettings[id] = .ready(grace, note: nil)
+      nodeSettingsLoadError[id] = nil
+    } catch ClusterSettingsError.unsupported {
+      if record(id) != nil { nodeSettings[id] = .unavailable; nodeSettingsLoadError[id] = nil }
+    } catch {
+      guard record(id) != nil else { return }
+      let text = UserMessage.text(for: error)
+      if case .ready? = nodeSettings[id] { nodeSettingsLoadError[id] = text } else { nodeSettings[id] = .failed(text) }
+    }
+  }
+
+  /// Attrappe der Demo (nur im Speicher; die Demo hat weder Gerätezertifikat noch Token).
+  var demoSettings: (any ClusterSettingsSource)?
+
+  /// Quelle und Token für einen Aufruf der Einstellungen; `nil` ohne Quelle oder Anmeldung.
+  private func settingsCall(_ r: ClusterRecord) async throws -> (source: any ClusterSettingsSource, token: String)? {
+    if let demoSettings { return (demoSettings, "") }
+    guard let make = env.settings, let token = await Self.callToken(r.config, tokens: tokens) else { return nil }
+    return (make(r.config, try await enrollment.identity(for: r.config)), token)
+  }
+
+  /// Speichert Anlaufzeit und Wartungsfrist. Hat sich der Stand inzwischen geändert, wird neu geladen und der Hinweis
+  /// „Inzwischen geändert“ gezeigt; verweigert der Agent es dem Gerät, gilt der neu geladene Stand (gesperrt).
+  /// Schlägt das Neuladen fehl, bleibt der alte Stand (mit dem Hinweis bei „geändert“) und der Fehler wird gezeigt.
+  func saveNodeSettings(_ id: UUID, joinMinutes: Int, maintenanceMinutes: Int) async {
+    guard let r = record(id), case .ready(let current, _)? = nodeSettings[id] else { return }
+    do {
+      guard let call = try await settingsCall(r) else { throw URLError(.userAuthenticationRequired) }
+      let saved = try await call.source.setClusterSettings(
+        joinMinutes: joinMinutes, maintenanceMinutes: maintenanceMinutes, baseVersion: current.version, accessToken: call.token)
+      guard record(id) != nil else { return }
+      nodeSettings[id] = .ready(saved, note: nil)
+      nodeSettingsLoadError[id] = nil
+    } catch let e as ClusterSettingsError where e == .changed || e == .notAllowed {
+      let note: NodeSettingsNote? = e == .changed ? .changed : nil
+      do {
+        guard let call = try await settingsCall(r) else { throw URLError(.userAuthenticationRequired) }
+        let grace = try await call.source.clusterSettings(accessToken: call.token)
+        guard record(id) != nil else { return }
+        nodeSettings[id] = .ready(grace, note: note)
+        nodeSettingsLoadError[id] = nil
+      } catch {
+        guard record(id) != nil else { return }
+        nodeSettings[id] = .ready(current, note: note)
+        errorMessage = UserMessage.text(for: error)
+      }
+    } catch {
+      guard record(id) != nil else { return }
+      errorMessage = UserMessage.text(for: error)
     }
   }
 
@@ -1395,6 +1488,8 @@ final class AppModel: ObservableObject {
     states[id] = nil
     lastFetch[id] = nil
     deviceSerials[id] = nil
+    nodeSettings[id] = nil
+    nodeSettingsLoadError[id] = nil
     await forgetPush(id)
     do {
       try saveClusters(remaining)
@@ -1825,6 +1920,8 @@ final class AppModel: ObservableObject {
   #if DEBUG
     func setPendingForPreview(_ p: PendingCluster?) { pendingAdd = p.map { PendingCluster(config: $0.config, existing: clusters) } }
     func setAddProgressForPreview(_ p: AddProgress?) { addProgress = p }
+    /// Benachrichtigungs-Abschnitt ohne Relay zeigen (Bildschirmfotos, `-KPDemoPush`).
+    func setPushStateForPreview(_ s: PushUIState, for id: UUID) { pushPreview[id] = s }
   #endif
 }
 
@@ -1885,6 +1982,16 @@ struct ClusterSummary {
   /// Pods mit Problemen, die nicht in `problemGroups` stehen („+N weitere“).
   var hiddenProblemPods: Int { details?.hiddenProblemPods ?? 0 }
 
+  /// Hängende Rollouts, gesäubert, höchstens 20, längste zuerst; leer bei älteren Agenten.
+  var stuckRollouts: [ProblemRollout] { details?.stuckRollouts ?? [] }
+  /// Hängende Rollouts, die nicht in `stuckRollouts` stehen („+N weitere“).
+  var hiddenRollouts: Int { details?.hiddenRollouts ?? 0 }
+  /// Alle hängenden Rollouts (gelistet + „+N weitere“) für Kopfzeile und Übersicht;
+  /// nie in der Pod-Kachel, Rollouts sind keine Pods.
+  private var rolloutsStuck: Int { stuckRollouts.count + hiddenRollouts }
+  /// Ob es den Abschnitt „Rollouts“ gibt (nur, wenn einer hängt).
+  var showsRollouts: Bool { !stuckRollouts.isEmpty || hiddenRollouts > 0 }
+
   /// Nodes, die arbeiten, aber Aufmerksamkeit brauchen (Druck, gesperrt); Namen
   /// gesäubert, höchstens 20. Hinweise ohne bekannte Angabe (künftige Arten)
   /// fehlen. Ändern die Farbe nie. Leer bei älteren Agenten.
@@ -1892,6 +1999,14 @@ struct ClusterSummary {
   var hiddenNodeNotices: Int { details?.hiddenNodeNotices ?? 0 }
   /// Ob es die Karte mit den Hinweisen gibt.
   var showsNodeNotices: Bool { !nodeNotices.isEmpty || hiddenNodeNotices > 0 }
+
+  /// Sicherheitslücken laut Puls; `nil` ohne Puls. Ändern die Farbe nie.
+  var cve: CVEList? { details?.cve }
+
+  /// Kern-Zertifikate laut Puls; `nil` ohne Puls oder bei einem Agenten ohne die Prüfung. Ändern die Farbe nie.
+  var certs: CertList? { details?.certs }
+  /// Ob es den Abschnitt „Zertifikate“ gibt: Der Agent liefert die Prüfung, und die erste ist durch.
+  var showsCerts: Bool { certs?.checkedTime != nil }
 
   /// Auslastung des Clusters; `nil` bei älteren Agenten (dann gibt es keine Tachos).
   /// Ändert die Farbe nie.
@@ -1914,15 +2029,17 @@ struct ClusterSummary {
   }
 
   /// Pod-Teil der Zeile unter der großen Ampel über alle Cluster: „2 Pods
-  /// crashen, 1 Pod hängt“ oder „keine Crashes“. Veraltete Daten zählen nicht.
-  /// Je Cluster höchstens `PulseDetails.maxCount`, die Summe läuft nie über.
+  /// crashen, 1 Pod hängt, 1 Rollout hängt“ oder „keine Crashes“. Veraltete
+  /// Daten zählen nicht. Je Cluster höchstens `PulseDetails.maxCount`, die
+  /// Summe läuft nie über.
   static func overviewPods(_ summaries: [ClusterSummary], language: String? = nil) -> String {
-    var crashing = 0, stuck = 0
+    var crashing = 0, stuck = 0, rollouts = 0
     for s in summaries where !s.isStale {
       crashing += s.podsCrashing
       stuck += s.podsStuck
+      rollouts += s.rolloutsStuck
     }
-    return ProblemText.pods(crashing: crashing, stuck: stuck, language: language)
+    return ProblemText.pods(crashing: crashing, stuck: stuck, rollouts: rollouts, language: language)
       ?? L10n.string("overview.noCrashes", language: language)
   }
 
@@ -1955,15 +2072,17 @@ struct ClusterSummary {
       case .red:
         if p.nodesTotal <= 0 { return L10n.string("reason.noNodes", language: language) }
         // Als Int gerechnet: Int32-Grenzwerte vom Agenten dürfen nicht überlaufen.
-        let notReady = min(max(1, Int(p.nodesTotal) - Int(p.nodesReady)), PulseDetails.maxCount)
+        // Nur die wirklich nicht bereiten: beitretende und Nodes in Wartung färben die Ampel nicht rot.
+        let notReady = min(max(1, NodeCounts(p).notReady), PulseDetails.maxCount)
         return L10n.format("reason.nodesNotReady %lld", notReady, language: language)
       case .yellow:
-        // Auch gelb nur wegen hängender Pods hat einen Grund. Ohne jeden bekannten
-        // Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“.
-        return ProblemText.pods(crashing: podsCrashing, stuck: podsStuck, language: language)
+        // Auch gelb nur wegen hängender Pods oder Rollouts hat einen Grund. Ohne jeden
+        // bekannten Grund (z. B. künftige Ursache) nur die Farbe, nie „0 Pods crashen“.
+        return ProblemText.pods(crashing: podsCrashing, stuck: podsStuck, rollouts: rolloutsStuck, language: language)
           ?? L10n.string(light.nameKey, language: language)
       case .green:
-        return L10n.format("reason.nodesReady %lld %lld", Int(p.nodesReady), Int(p.nodesTotal), language: language)
+        let line = L10n.format("reason.nodesReady %lld %lld", Int(p.nodesReady), Int(p.nodesTotal), language: language)
+        return ([line] + NodeText.groups(NodeCounts(p), language: language)).joined(separator: " · ")
       case .grey:
         return L10n.string("state.unknown", language: language)
       }
@@ -1986,13 +2105,21 @@ final class PulseDetails: Sendable {
   let podsStuck: Int
   let problemGroups: [ProblemGroup]
   let hiddenProblemPods: Int
+  let stuckRollouts: [ProblemRollout]
+  let hiddenRollouts: Int
   let nodeNotices: [Kubepulse_V1_NodeNotice]
   let hiddenNodeNotices: Int
   let resources: ResourceUse?
   let nodeResources: [NodeResourceUse]
+  /// Sicherheitslücken (gesäubert, gekappt); ändern die Farbe nie.
+  let cve: CVEList
+  /// Kern-Zertifikate (gesäubert, gekappt); `nil` bei einem Agenten ohne die Prüfung. Ändern die Farbe nie.
+  let certs: CertList?
 
   init(_ p: Kubepulse_V1_Pulse) {
     pulse = p
+    cve = CVEList(p)
+    certs = CertList(p)
     notReadyNodes = p.notReadyNodes.prefix(ProblemPods.maxListed).map {
       var n = $0
       n.name = EventLog.cleanName(n.name)
@@ -2008,6 +2135,9 @@ final class PulseDetails: Sendable {
     hiddenProblemPods =
       podsCrashing - min(p.crashingPods.count, ProblemPods.maxListed)
       + podsStuck - min(p.stuckPods.count, ProblemPods.maxListed)
+
+    stuckRollouts = Rollouts.list(p.stuckRollouts)
+    hiddenRollouts = Self.count(Int(p.rolloutsStuck), listed: p.stuckRollouts.count) - stuckRollouts.count
 
     // Erst kappen, dann aussortieren: ein Hinweis ohne bekannte Angabe (künftige
     // Art) steht nicht da und zählt auch nicht zu „+N weitere“.

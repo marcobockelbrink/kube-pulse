@@ -137,6 +137,8 @@ final class TestAgent: Sendable {
   let authorizations = Locked<[String]>([])
   /// Empfangene ListEvents-Anfragen.
   let eventRequests = Locked<[Kubepulse_V1_ListEventsRequest]>([])
+  /// Empfangene SetClusterSettings-Anfragen.
+  let settingsRequests = Locked<[Kubepulse_V1_SetClusterSettingsRequest]>([])
   /// Empfangene `kp-protocol`-Werte, ein Eintrag je Aufruf ("" = fehlte).
   let protocolHeaders = Locked<[String]>([])
   /// Empfangene `id_token`-Felder der EnrollDevice-Anfragen ("" = leer).
@@ -170,6 +172,7 @@ final class TestAgent: Sendable {
     pushConfig: Result<Kubepulse_V1_PushConfig, RPCError> = .failure(RPCError(code: .unimplemented, message: "unimplemented")),
     redeemReject: RPCError? = nil,
     renewReject: RPCError? = nil,
+    settings: Result<Kubepulse_V1_ClusterSettings, RPCError> = .failure(RPCError(code: .unimplemented, message: "unimplemented")),
     recordClientCerts: Bool = false
   ) async throws {
     let auths = authorizations
@@ -201,7 +204,8 @@ final class TestAgent: Sendable {
       script: watch, events: events, enrollCA: enrollCA, authorizations: auths, eventRequests: eventRequests,
       protocolHeaders: protocolHeaders, enrollIDTokens: enrollIDTokens, enrollReject: enrollReject,
       pushConfig: pushConfig, shutdown: shutdown, authorizationCounts: authorizationCounts, methods: methods,
-      redeemRequests: redeemRequests, redeemReject: redeemReject, renewCSRKeys: renewCSRKeys, renewReject: renewReject)])
+      redeemRequests: redeemRequests, redeemReject: redeemReject, renewCSRKeys: renewCSRKeys, renewReject: renewReject,
+      settings: settings, settingsRequests: settingsRequests)])
     let server = server
     serveTask = Task { try? await server.serve() }
     let listening = try await server.listeningAddress
@@ -276,6 +280,8 @@ private struct AgentService: RegistrableRPCService {
   let redeemReject: RPCError?
   let renewCSRKeys: Locked<[Certificate.PublicKey]>
   let renewReject: RPCError?
+  let settings: Result<Kubepulse_V1_ClusterSettings, RPCError>
+  let settingsRequests: Locked<[Kubepulse_V1_SetClusterSettingsRequest]>
 
   /// Zählt die `authorization`-Werte und merkt sich die Methode (für alle Aufrufe).
   private static func note(_ metadata: Metadata, _ method: String, _ counts: Locked<[Int]>, _ methods: Locked<[String]>) {
@@ -347,6 +353,35 @@ private struct AgentService: RegistrableRPCService {
       return StreamingServerResponse { writer in
         for try await _ in request.messages {}
         try await writer.write(try pushConfig.get())
+        return [:]
+      }
+    }
+    let settings = settings, settingsRequests = settingsRequests
+    router.registerHandler(
+      forMethod: Kubepulse_V1_PulseService.Method.GetClusterSettings.descriptor,
+      deserializer: ProtobufDeserializer<Kubepulse_V1_GetClusterSettingsRequest>(),
+      serializer: ProtobufSerializer<Kubepulse_V1_ClusterSettings>()
+    ) { request, _ in
+      Self.note(request.metadata, "GetClusterSettings", counts, methods)
+      let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
+      auths.with { $0.append(auth) }
+      return StreamingServerResponse { writer in
+        for try await _ in request.messages {}
+        try await writer.write(try settings.get())
+        return [:]
+      }
+    }
+    router.registerHandler(
+      forMethod: Kubepulse_V1_PulseService.Method.SetClusterSettings.descriptor,
+      deserializer: ProtobufDeserializer<Kubepulse_V1_SetClusterSettingsRequest>(),
+      serializer: ProtobufSerializer<Kubepulse_V1_ClusterSettings>()
+    ) { request, _ in
+      Self.note(request.metadata, "SetClusterSettings", counts, methods)
+      let auth = request.metadata[stringValues: "authorization"].first(where: { _ in true }) ?? ""
+      auths.with { $0.append(auth) }
+      return StreamingServerResponse { writer in
+        for try await m in request.messages { settingsRequests.with { $0.append(m) } }
+        try await writer.write(try settings.get())
         return [:]
       }
     }

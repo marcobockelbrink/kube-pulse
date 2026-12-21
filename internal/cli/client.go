@@ -108,11 +108,16 @@ func ListEvents(ctx context.Context, addr string, tlsCfg *tls.Config, accessToke
 		return nil, err
 	}
 	defer closeFn()
-	req := &kubepulsev1.ListEventsRequest{}
+	return c.ListEvents(withBearer(ctx, accessToken), eventsRequest(since))
+}
+
+// eventsRequest asks for node entries too; agents before them ignore the flag.
+func eventsRequest(since time.Time) *kubepulsev1.ListEventsRequest {
+	req := &kubepulsev1.ListEventsRequest{IncludeNodeEvents: true}
 	if !since.IsZero() {
 		req.Since = timestamppb.New(since)
 	}
-	return c.ListEvents(withBearer(ctx, accessToken), req)
+	return req
 }
 
 // WatchPulse streams pulses to fn until ctx ends or the stream fails.

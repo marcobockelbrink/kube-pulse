@@ -5,8 +5,8 @@ import KubePulseKit
 
 /// An- und Abmeldung beim Relay sowie Schlafzeit und Stand eines Clusters (`RelayClient`).
 protocol RelayAPI: Sendable {
-  /// `false`: älterer Relay, die Anmeldung gilt ohne „Nicht erreichbar“.
-  func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) -> Bool
+  /// Was der Relay angenommen hat: Ältere gelten ohne Hinweise bzw. ohne „Nicht erreichbar“.
+  func subscribe(_ c: PushClusterConfig, deviceID: String, apnsToken: String, switches: PushSwitches) async throws(PushError) -> RelaySupport
   func unsubscribe(_ c: PushClusterConfig, deviceID: String) async throws(PushError)
   func putSleep(_ c: PushClusterConfig, deviceID: String, schedule: SleepSchedule) async throws(PushError)
   func deleteSleep(_ c: PushClusterConfig, deviceID: String) async throws(PushError)
@@ -74,6 +74,24 @@ struct PushRecord: Codable, Equatable {
   var attempts = 0
   /// `true`: Der Relay dieses Clusters ist älter und kennt „Nicht erreichbar“ und Schlafzeiten nicht.
   var noSilence: Bool?
+  /// Seit wann der Relay dieses Clusters eine Schwelle für Sicherheitslücken abgelehnt hat (älterer Relay);
+  /// `nil`: kennt Hinweise oder wurde noch nicht mit Schwelle gefragt.
+  var noNoticesSince: Date?
+  /// Vom Relay abgelehnte Schwelle: wird einmal am Tag still neu versucht (`retryDeferredNotices`).
+  var deferredCVE: CVEThreshold?
+  /// Seit wann der Relay dieses Clusters `cert` in `notice_min` abgelehnt hat (kennt nur `cve`); `nil`: kennt es
+  /// oder wurde noch nicht mit Schwelle gefragt.
+  var noCertNoticesSince: Date?
+  /// Vom Relay abgelehnte Zertifikats-Schwelle: wird einmal am Tag still neu versucht (`retryDeferredNotices`).
+  var deferredCert: CertThreshold?
+  /// Seit wann der Relay dieses Clusters `node` in `notice_min` abgelehnt hat; `nil`: kennt es oder wurde noch
+  /// nicht mit dem Schalter gefragt.
+  var noNodeNoticesSince: Date?
+  /// `true`: Der Relay hat „Verschwundene Nodes“ abgelehnt; der Schalter wird einmal am Tag still neu versucht.
+  var deferredNode: Bool?
+  /// `true`: Der offene Wunsch ist eine Umstellung, die der Nutzer nicht ausgelöst hat (Update, Nachholen der
+  /// Schwelle). Sie läuft still und gibt nie auf.
+  var quiet: Bool?
 }
 
 // MARK: Ablauf (wie Android `AppModel.setPush`, `PushRegistrar`)
@@ -99,6 +117,9 @@ extension AppModel {
     loadRelayStates()
     guard env.push != nil else { return }
     migrateToUnreachable()
+    migrateToNotices()
+    migrateToCerts()
+    migrateToNodes()
     // Neue Installation (keine Cluster): jeder neue Cluster kommt mit der Push-Frage.
     // Update mit vorhandenen Clustern: einmal den Hinweis zeigen.
     if clusters.isEmpty {
@@ -114,6 +135,9 @@ extension AppModel {
   }
 
   func pushState(of id: UUID) -> PushUIState {
+    #if DEBUG
+      if let preview = pushPreview[id] { return preview }
+    #endif
     guard env.push != nil, record(id) != nil else { return .unavailable }
     switch pushAvailability[id] {
     case .loading?: return .loading
@@ -136,11 +160,18 @@ extension AppModel {
 
   /// Schalter ändern. Einschalten fragt (einmal) nach der Erlaubnis; abgelehnt → nichts angemeldet.
   func setPush(_ s: PushSwitches, for id: UUID) async {
+    #if DEBUG
+      if pushPreview[id] != nil {
+        pushPreview[id] = .ready(s, blocked: false)
+        return
+      }
+    #endif
     guard let push = env.push, record(id) != nil else { return }
     let before = pushRecords[id].map { $0.wanted ?? $0.active } ?? .off
     let turningOn =
       (s.red && !before.red) || (s.yellow && !before.yellow) || (s.green && !before.green)
-      || (s.unreachable && !before.unreachable)
+      || (s.unreachable && !before.unreachable) || (s.cveMin != .off && before.cveMin == .off)
+      || (s.certMin != .off && before.certMin == .off) || (s.nodeLost && !before.nodeLost)
     if turningOn, !(await ensureNotifications(push)) {
       pushProblem = .notificationsOff
       return
@@ -149,6 +180,11 @@ extension AppModel {
     var r = pushRecords[id] ?? PushRecord()
     r.wanted = s
     r.attempts = 0
+    // Eigene Wahl: nichts mehr still, eine geänderte Schwelle ersetzt die vorgemerkte.
+    r.quiet = nil
+    if s.cveMin != before.cveMin { r.deferredCVE = nil }
+    if s.certMin != before.certMin { r.deferredCert = nil }
+    if s.nodeLost != before.nodeLost { r.deferredNode = nil }
     pushRecords[id] = r
     savePushRecords()
     if s.anyOn { await push.access.registerForRemote() }
@@ -179,6 +215,7 @@ extension AppModel {
   func syncPush(askForToken: Bool = true) async {
     guard let push = env.push else { return }
     await retryPendingUnsubscribes(push)
+    retryDeferredNotices()
     if askForToken, pushRecords.values.contains(where: { ($0.wanted ?? $0.active).anyOn }) {
       await push.access.registerForRemote()
     }
@@ -312,15 +349,18 @@ extension AppModel {
           return
         }
         guard record(id) != nil else { return }
-        let silence = try await push.relay.subscribe(cfg, deviceID: device, apnsToken: token, switches: wanted)
+        let support = try await push.relay.subscribe(cfg, deviceID: device, apnsToken: token, switches: wanted)
         guard record(id) != nil, pushRecords[id] != nil else {
           // Inzwischen entfernt: Anmeldung zurücknehmen.
           try? await push.relay.unsubscribe(cfg, deviceID: device)
           return
         }
-        // Älterer Relay: angemeldet ohne „Nicht erreichbar“; so wird es auch vermerkt.
+        // Älterer Relay: angemeldet ohne „Nicht erreichbar“ bzw. ohne Hinweise; so wird es auch vermerkt.
         var applied = wanted
-        if !silence { applied.unreachable = false }
+        if !support.unreachable { applied.unreachable = false }
+        if !support.notices { applied.cveMin = .off }
+        if !support.certNotices { applied.certMin = .off }
+        if !support.nodeNotices { applied.nodeLost = false }
         // Name erst jetzt lesen: Wurde während des Anmeldens umbenannt, gilt der neue.
         try await push.vault.put(PushEntry(name: record(id)?.config.name ?? cluster.config.name, config: cfg, switches: applied))
         guard record(id) != nil, pushRecords[id] != nil else {
@@ -332,8 +372,36 @@ extension AppModel {
         if let old = pushRecords[id]?.clusterID, old != cfg.clusterID { try? await push.vault.remove(clusterID: old) }
         pushRecords[id]?.clusterID = cfg.clusterID
         pushRecords[id]?.active = applied
-        pushRecords[id]?.noSilence = silence ? nil : true
-        if !silence { forgetRelayState(id) }
+        pushRecords[id]?.noSilence = support.unreachable ? nil : true
+        // Nur eine gesendete Schwelle sagt etwas darüber, ob der Relay Hinweise kann.
+        if wanted.cveMin != .off {
+          if support.notices {
+            pushRecords[id]?.noNoticesSince = nil
+            pushRecords[id]?.deferredCVE = nil
+          } else {
+            pushRecords[id]?.noNoticesSince = env.now()
+            pushRecords[id]?.deferredCVE = wanted.cveMin
+          }
+        }
+        if wanted.certMin != .off {
+          if support.certNotices {
+            pushRecords[id]?.noCertNoticesSince = nil
+            pushRecords[id]?.deferredCert = nil
+          } else {
+            pushRecords[id]?.noCertNoticesSince = env.now()
+            pushRecords[id]?.deferredCert = wanted.certMin
+          }
+        }
+        if wanted.nodeLost {
+          if support.nodeNotices {
+            pushRecords[id]?.noNodeNoticesSince = nil
+            pushRecords[id]?.deferredNode = nil
+          } else {
+            pushRecords[id]?.noNodeNoticesSince = env.now()
+            pushRecords[id]?.deferredNode = true
+          }
+        }
+        if !support.unreachable { forgetRelayState(id) }
       } else {
         if let cid = rec.clusterID, let entry = try await push.vault.entry(clusterID: cid) {
           do {
@@ -346,17 +414,21 @@ extension AppModel {
         pushRecords[id]?.active = .off
         forgetRelayState(id)
       }
-      if pushRecords[id]?.wanted == wanted { pushRecords[id]?.wanted = nil }
+      if pushRecords[id]?.wanted == wanted {
+        pushRecords[id]?.wanted = nil
+        pushRecords[id]?.quiet = nil
+      }
       pushRecords[id]?.attempts = 0
       savePushRecords()
     } catch {
       guard let failed = pushRecords[id] else { return }
-      // Die Umstellung auf „Nicht erreichbar“ hat der Nutzer nicht ausgelöst: still weiter versuchen.
-      if isUnreachableMigration(failed) { return }
+      // Die Umstellung beim Update (Nicht erreichbar, Schwelle) hat der Nutzer nicht ausgelöst: still weiter versuchen.
+      if isQuietMigration(failed) { return }
       let attempts = failed.attempts + 1
       pushRecords[id]?.attempts = attempts
       if attempts >= Self.pushMaxAttempts {
         pushRecords[id]?.wanted = nil
+        pushRecords[id]?.quiet = nil
         pushRecords[id]?.attempts = 0
         pushProblem = .gaveUp
       } else if !quiet, !(error is NoAPNsToken) {

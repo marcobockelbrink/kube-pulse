@@ -18,6 +18,7 @@ info:
     retried unchanged. Each cluster has its own quota of remembered requests
     (200 per 10 minutes); a cluster that exceeds it gets `503 busy`.
     Subscribe, unsubscribe and sleep schedule changes share a limit of 120
+    per cluster and hour; storing cluster settings has its own limit of 60
     per cluster and hour. Reading the cluster state is not replay-protected
     (it changes nothing) and has its own limit of 1200 per cluster and hour.
 
@@ -35,6 +36,8 @@ tags:
     description: In-app feedback from the iOS app.
   - name: push
     description: Signed routes for agents (status, sign-off) and apps (subscriptions, sleep schedule, cluster state).
+  - name: cve
+    description: Public list of CVEs in the Kubernetes core, fetched by agents.
   - name: health
     description: Liveness for the container runtime.
 paths:
@@ -52,6 +55,56 @@ paths:
               schema:
                 type: string
                 const: "ok\n"
+  /v1/cve/kubernetes:
+    get:
+      tags: [cve]
+      operationId: getKubernetesCVEs
+      summary: CVE list for the Kubernetes core
+      security: []
+      description: |
+        Unauthenticated; limited to 500 per address (/56 for IPv6) per UTC
+        day. The relay merges OSV (k8s.io/kubernetes) and the official
+        Kubernetes CVE feed every 6 hours (`--cve-every`), keeps only
+        kube-apiserver, kubelet and kube-proxy, and serves the last good list.
+        Send the `ETag` back in `If-None-Match` to get `304`. With
+        `--cve-every 0` the route is off and answers `404 not_found`.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The current list.
+          headers:
+            ETag:
+              description: Quoted hex of the first 16 bytes of SHA-256 of the body.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=3600
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CVEList"
+        "304":
+          description: The list matches `If-None-Match`.
+        "405":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: "`cve_list_unavailable`: no list fetched yet."
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /v1/feedback:
     post:
       tags: [feedback]
@@ -333,6 +386,110 @@ paths:
           $ref: "#/components/responses/Problem"
         "503":
           $ref: "#/components/responses/Busy"
+  /v1/clusters/{cluster}/settings:
+    parameters:
+      - $ref: "#/components/parameters/Cluster"
+      - $ref: "#/components/parameters/Timestamp"
+      - $ref: "#/components/parameters/Signature"
+    put:
+      tags: [push]
+      operationId: putClusterSettings
+      summary: Store the agent's encrypted cluster settings
+      description: |
+        Signed with the cluster's report key. The blob is opaque to the relay
+        (sealed by the agent, never decrypted); only base64 and length (1 to
+        512 characters) are checked. The relay keeps one state per cluster and
+        accepts only a higher `version` (`409 conflict`, with the stored
+        `version` in the problem document). Unknown cluster: `404 not_found`.
+        Body over 1 KB: `413 too_large`. At most 60 per cluster per rolling
+        hour. Devices cannot write here (a subscribe-key signature is
+        `401 bad_signature`).
+      security:
+        - reportSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClusterSettings"
+      responses:
+        "200":
+          $ref: "#/components/responses/OK"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          description: "`conflict` (version not higher; the problem document carries the stored `version`) or `replayed`."
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - type: object
+                    properties:
+                      version:
+                        type: integer
+                        format: int64
+                        description: Stored version (only with `conflict`).
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
+    get:
+      tags: [push]
+      operationId: getClusterSettings
+      summary: Fetch the agent's encrypted cluster settings
+      description: |
+        Signed with the cluster's report key over an empty body. Returns the
+        stored version and blob with `ETag: "<version>"`; a matching
+        `If-None-Match` gets `304`. Unknown cluster or nothing stored:
+        `404 not_found`. Counts with the state reads (1200 per cluster per
+        rolling hour); each signature counts once (`409 replayed`).
+      security:
+        - reportSignature: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Stored settings.
+          headers:
+            ETag:
+              description: The version in quotes.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterSettings"
+        "304":
+          description: Unchanged (`If-None-Match` matches the version). No body.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Busy"
 components:
   securitySchemes:
     reportSignature:
@@ -414,6 +571,18 @@ components:
             Notify when the cluster stops reporting (`unreachable`), does not
             wake up after its sleep schedule (`not_awake`) and when it is back
             (`reachable`). Optional; absent means false.
+        notice_min:
+          type: object
+          description: >-
+            Per notice kind the lowest level the device is notified about
+            (kind `cve`: low, medium, high, critical; kind `cert`: d30, d7,
+            d1, expired; kind `node`: lost). Absent kind or absent field (older apps) means no
+            notices of that kind. Unknown kind or a level that does not belong
+            to the kind is rejected with 400.
+          propertyNames: {enum: [cve, cert, node]}
+          additionalProperties:
+            type: string
+            enum: [low, medium, high, critical, d30, d7, d1, expired, lost]
       allOf:
         - if:
             properties: {platform: {const: ios}}
@@ -443,6 +612,113 @@ components:
           contentEncoding: base64
           maxLength: 2048
           description: AES-256-GCM sealed details (nonce‖ciphertext); the relay cannot read them.
+        notices:
+          type: object
+          description: >-
+            Open notices per kind (`cve`, `cert`, `node`). A kind that is absent stays
+            unchanged; an empty list means none open. At most 64 per kind, tags
+            unique within a kind. Kinds the relay does not know are ignored
+            unchecked (the report is still accepted); known kinds are validated
+            strictly (400 invalid_field). Forbidden with status `bye`. The
+            request body limit is 4 KiB plus, per known notice kind and once
+            more as an allowance for unknown kinds, 64 × (256 + 128) bytes
+            (413 too_large above).
+          properties:
+            cve:
+              type: array
+              maxItems: 64
+              items:
+                type: object
+                additionalProperties: false
+                required: [tag, d]
+                properties:
+                  tag:
+                    type: string
+                    pattern: "^[0-9a-f]{32}$"
+                    description: HMAC tag of the notice key; the relay cannot read the key.
+                  level:
+                    type: string
+                    enum: [low, medium, high, critical]
+                    description: Required unless `withdrawn` is true.
+                  d:
+                    type: string
+                    contentEncoding: base64
+                    maxLength: 256
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                  withdrawn:
+                    type: boolean
+                    default: false
+            cert:
+              type: array
+              maxItems: 64
+              items:
+                type: object
+                additionalProperties: false
+                required: [tag, d]
+                properties:
+                  tag:
+                    type: string
+                    pattern: "^[0-9a-f]{32}$"
+                    description: HMAC tag of the notice key; the relay cannot read the key.
+                  level:
+                    type: string
+                    enum: [d30, d7, d1, expired]
+                    description: Required unless `withdrawn` or `renewed` is true; must be empty if `renewed`.
+                  d:
+                    type: string
+                    contentEncoding: base64
+                    maxLength: 256
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn` or `renewed`, and must be empty if `renewed`.
+                  withdrawn:
+                    type: boolean
+                    default: false
+                  renewed:
+                    type: boolean
+                    default: false
+                    description: >-
+                      The certificate was replaced by a new one. Carries only the tag
+                      (level and `d` empty); invalid together with `withdrawn` and for kinds
+                      other than `cert`. This is the
+                      only way a `cert` notice is reported as resolved ("renewed"): a tag
+                      that merely disappears from the list stays silent.
+            node:
+              type: array
+              maxItems: 64
+              description: >-
+                Nodes that vanished unplanned. The tag is derived from node name and
+                creation time. Resolution is explicit (as for `cert`), but the agent never
+                sends `renewed`, so there is no "resolved" message; an open finding is
+                withdrawn after 24 h.
+              items:
+                type: object
+                additionalProperties: false
+                required: [tag, d]
+                properties:
+                  tag:
+                    type: string
+                    pattern: "^[0-9a-f]{32}$"
+                    description: HMAC tag of the notice key; the relay cannot read the key.
+                  level:
+                    type: string
+                    enum: [lost]
+                    description: Required unless `withdrawn` is true.
+                  d:
+                    type: string
+                    contentEncoding: base64
+                    maxLength: 256
+                    description: Sealed short text (AES-256-GCM); may be empty only if `withdrawn`.
+                  withdrawn:
+                    type: boolean
+                    default: false
+                  renewed:
+                    type: boolean
+                    default: false
+                    description: >-
+                      Accepted by the relay (it resolves the notice, as for `cert`; invalid
+                      together with `withdrawn`), but never sent by the agent: a lost node
+                      has no "resolved" message.
+          additionalProperties:
+            description: Unknown kind (newer agent), ignored by this relay.
         keys:
           type: object
           additionalProperties: false
@@ -492,6 +768,21 @@ components:
                 $ref: "#/components/schemas/WeekTime"
               to:
                 $ref: "#/components/schemas/WeekTime"
+    ClusterSettings:
+      type: object
+      required: [version, blob]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740992
+        blob:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Canonical base64 (no line breaks), AES-GCM sealed by the agent; opaque to the relay.
     ClusterState:
       type: object
       required: [last_report]
@@ -505,6 +796,60 @@ components:
           type: string
           format: date-time
           description: Present while the cluster is signed off.
+    CVEList:
+      type: object
+      required: [generated, entries]
+      properties:
+        generated:
+          type: string
+          format: date-time
+          description: When the relay built this list.
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/CVEEntry"
+    CVEEntry:
+      type: object
+      required: [id, component, severity, ranges, published]
+      properties:
+        id:
+          type: string
+          example: CVE-2025-0426
+        component:
+          type: string
+          enum: [kube-apiserver, kubelet, kube-proxy, kubernetes]
+          description: kubernetes = several core components, check all.
+        severity:
+          type: string
+          enum: [low, medium, high, critical]
+        ranges:
+          type: array
+          description: Affected versions; empty = not readable, never matches.
+          items:
+            $ref: "#/components/schemas/CVERange"
+        url:
+          type: string
+          format: uri
+        published:
+          type: string
+          format: date-time
+        withdrawn:
+          type: boolean
+          description: Present and true when the advisory was withdrawn.
+    CVERange:
+      type: object
+      required: [introduced]
+      description: >-
+        A version is affected if it is >= introduced ("0" = from the start)
+        and < fixed, or <= last_affected; without both the range is open.
+        Versions without "v".
+      properties:
+        introduced:
+          type: string
+        fixed:
+          type: string
+        last_affected:
+          type: string
     OK:
       type: object
       required: [ok]
@@ -541,11 +886,13 @@ components:
             - unknown_cluster
             - too_many_devices
             - replayed
+            - conflict
             - too_large
             - timeout
             - rate_limited
             - busy
             - push_unavailable
+            - cve_list_unavailable
             - internal
   headers:
     RetryAfter:

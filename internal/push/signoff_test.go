@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 	"github.com/kubemobadmin/kube-pulse/internal/pushproto"
 )
@@ -150,5 +151,24 @@ func TestReporterSignOffErrorNotLoggedNotRetried(t *testing.T) {
 	r.none(t, 100*time.Millisecond) // kein zweiter Versuch, auch nicht mit Schlüsseln
 	if logs.String() != "" {
 		t.Fatalf("sign-off failure was logged: %s", logs.String())
+	}
+}
+
+// Verhalten: Die Abmeldung trägt nie Hinweise, auch wenn zuvor welche gemeldet wurden.
+func TestSignOffWithoutNotices(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _, stop, done := runReporter(t, r, nil)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-1", cve.High)))
+	if g := r.next(t); len(g.report.Notices["cve"]) != 1 {
+		t.Fatalf("first = %s", g.body)
+	}
+	// a second report: once it arrives, the answer to the first was processed
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK))
+	r.next(t)
+	stop()
+	g := r.next(t)
+	waitDone(t, done, 3*time.Second)
+	if g.report.Status != pushproto.StatusBye || g.report.Notices != nil || bytes.Contains(g.body, []byte("notices")) {
+		t.Fatalf("sign-off = %s", g.body)
 	}
 }

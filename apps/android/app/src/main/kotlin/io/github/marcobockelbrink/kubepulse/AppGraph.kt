@@ -1,9 +1,12 @@
 package io.github.marcobockelbrink.kubepulse
 
+import android.content.Context
 import androidx.fragment.app.FragmentActivity
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
 import io.github.marcobockelbrink.kubepulse.model.AppLock
 import io.github.marcobockelbrink.kubepulse.model.AppModel
 import io.github.marcobockelbrink.kubepulse.model.LockReason
+import io.github.marcobockelbrink.kubepulse.store.EventLogs
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -25,3 +28,11 @@ interface Prompter {
     fun show(reason: LockReason)
     fun cancel()
 }
+
+/**
+ * Der Verlauf dieses Prozesses (eine Instanz, Datei `filesDir/event_log.bin`). Der Graph ist in der App die
+ * `Application`; die Instanz entsteht erst beim ersten Aufruf und ist nicht blockierend (gelesen wird beim
+ * ersten Zugriff auf [EventLog]).
+ */
+fun AppGraph.eventLog(): EventLog =
+    EventLogs.of((this as? Context ?: error("AppGraph ohne Context")).applicationContext)

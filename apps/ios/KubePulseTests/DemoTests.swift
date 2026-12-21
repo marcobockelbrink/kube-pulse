@@ -14,11 +14,11 @@ final class DemoTests: XCTestCase {
 
   // MARK: Szenario
 
-  /// Drei Cluster mit Daten; der vierte („Testumgebung“) schläft und hat keine.
+  /// Genau drei Cluster, alle mit Daten (wie in Prüfhinweisen, Store-Texten und Website).
   func testScenarioHasThreeLiveClusters() {
     let model = DemoScenario.makeModel()
-    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab", "Testumgebung"])
-    for c in model.clusters.prefix(3) {
+    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab"])
+    for c in model.clusters {
       guard case .live = model.state(of: c.id) else { return XCTFail("\(c.config.name) nicht live") }
     }
   }
@@ -53,7 +53,7 @@ final class DemoTests: XCTestCase {
     XCTAssertTrue(stuck.contains { $0.reason == "Unschedulable" })
     XCTAssertTrue(stuck.allSatisfy { $0.since != nil })
     XCTAssertEqual(s.hiddenProblemPods, 5)
-    XCTAssertEqual(s.reason(language: "de"), "25 Pods crashen, 2 Pods hängen")
+    XCTAssertEqual(s.reason(language: "de"), "25 Pods crashen, 2 Pods hängen, 1 Rollout hängt")
     XCTAssertEqual(s.nodeNotices.map { ProblemText.notice($0, language: "de") }, ["Speicher knapp"])
     XCTAssertEqual(s.nodeNotices.map(\.name), ["worker-2"])
     XCTAssertEqual(s.nodeResources.map(\.name), ["worker-2", "worker-1", "worker-3"])
@@ -65,6 +65,27 @@ final class DemoTests: XCTestCase {
     XCTAssertEqual(green.light, .green)
     XCTAssertTrue(green.problemGroups.isEmpty)
     XCTAssertEqual(green.nodeNotices.count, 1)
+  }
+
+  /// Staging zeigt einen hängenden Rollout: Deployment `web`, neue Pods werden nicht bereit (1 von 3).
+  func testStagingShowsAStuckRollout() throws {
+    let model = DemoScenario.makeModel()
+    let s = model.summary(of: try id(model, "Staging"), now: Date())
+    let web = try XCTUnwrap(s.stuckRollouts.first)
+    XCTAssertEqual(s.stuckRollouts.count, 1)
+    XCTAssertEqual(web.name, "web")
+    XCTAssertEqual(web.namespace, "shop")
+    XCTAssertEqual(web.kind, "Deployment")
+    XCTAssertEqual(web.reason, .notReady)
+    XCTAssertEqual(web.ready, 1)
+    XCTAssertEqual(web.desired, 3)
+    XCTAssertNotNil(web.since)
+    XCTAssertEqual(s.hiddenRollouts, 0)
+    XCTAssertEqual(
+      ProblemText.rollout(web, language: "de"), "Rollout von web hängt: neue Pods werden nicht bereit (1 von 3)")
+    // Nach dem Wechsel auf Grün ist der Rollout fertig.
+    DemoDriver(model: model).step()
+    XCTAssertTrue(model.summary(of: try id(model, "Staging"), now: Date()).stuckRollouts.isEmpty)
   }
 
   /// Säubern und Gruppieren laufen einmal je Puls, nicht bei jedem Zeichnen

@@ -44,6 +44,10 @@
         <item quantity="one">%d Pod hängt</item>
         <item quantity="other">%d Pods hängen</item>
     </plurals>
+    <plurals name="reason_rollouts_stuck">
+        <item quantity="one">%d Rollout hängt</item>
+        <item quantity="other">%d Rollouts hängen</item>
+    </plurals>
 
     <!-- Zeit -->
     <string name="age_just_now">gerade eben</string>
@@ -102,6 +106,13 @@
     <string name="detail_since">seit %s</string>
     <string name="detail_more_nodes">+%d weitere</string>
     <string name="detail_more_crashing">+%d weitere</string>
+    <!-- Hängende Rollouts (Detail); wortgleich zu iOS -->
+    <string name="detail_rollouts">Rollouts</string>
+    <string name="rollout_not_ready">Rollout von %1$s hängt: neue Pods werden nicht bereit (%2$d von %3$d)</string>
+    <string name="rollout_crashing">Rollout von %1$s hängt: neue Pods crashen (%2$s)</string>
+    <string name="rollout_deadline">Rollout von %1$s hängt: Frist überschritten</string>
+    <string name="rollout_stuck">Rollout von %1$s hängt</string>
+    <string name="rollout_part_of">gehört zu Rollout %1$s</string>
     <string name="detail_problem_pods">Pods mit Problemen</string>
     <string name="detail_pods_problems">mit Problemen</string>
     <string name="detail_pod_stuck">hängt</string>
@@ -239,6 +250,8 @@
     <string name="problem_rate_limited">Gerade zu viele Registrierungen. Versuche es in ein paar Minuten noch einmal.</string>
     <string name="problem_app_too_old">Dieser Cluster braucht eine neuere Version von Kube Pulse. Aktualisiere die App im Play Store.</string>
     <string name="problem_no_secure_hardware">Dieses Gerät hat keinen gesicherten Hardware-Speicher (StrongBox oder TEE) für den Geräteschlüssel.</string>
+    <string name="problem_settings_too_many">Zu viele Änderungen, bitte gleich noch einmal versuchen.</string>
+    <string name="problem_settings_range">Wert außerhalb des erlaubten Bereichs.</string>
     <string name="problem_agent">Der Agent ist nicht erreichbar oder ließ sich nicht prüfen.</string>
     <string name="problem_unknown">Ein unerwarteter Fehler ist aufgetreten.</string>
 
@@ -362,6 +375,68 @@
     <!-- Schlafzeit, Abmeldung und Stille -->
     <string name="push_unreachable">Nicht erreichbar</string>
     <string name="push_unreachable_footer">„Nicht erreichbar“ meldet, wenn sich der Cluster 20 Minuten nicht meldet oder nach der Schlafzeit nicht aufwacht.</string>
+    <!-- Sicherheitslücken (wie iOS cve.* / push.cve*) -->
+    <string name="cve_title">Sicherheitslücken</string>
+    <string name="cve_as_of">Stand: %s</string>
+    <string name="cve_stale_hint">Liste älter als 24 h</string>
+    <string name="cve_no_push">CVE-Prüfung braucht eingerichtete Mitteilungen</string>
+    <string name="cve_agent_too_old">Agent kennt die CVE-Prüfung noch nicht, bitte aktualisieren</string>
+    <string name="cve_pending">Die CVE-Liste wird noch geladen</string>
+    <string name="cve_none">Keine bekannten Sicherheitslücken</string>
+    <string name="cve_managed">Managed-Cluster: Bulletin des Anbieters prüfen</string>
+    <string name="cve_fixed_in">behoben in %s</string>
+    <string name="cve_no_fix">noch kein Fix</string>
+    <plurals name="cve_nodes">
+        <item quantity="one">%d Node</item>
+        <item quantity="other">%d Nodes</item>
+    </plurals>
+    <string name="cve_details">Details</string>
+    <string name="cve_more">+%d weitere</string>
+    <plurals name="cve_badge">
+        <item quantity="one">%1$d Sicherheitslücke, höchste: %2$s</item>
+        <item quantity="other">%1$d Sicherheitslücken, höchste: %2$s</item>
+    </plurals>
+    <string name="cve_level_low">niedrig</string>
+    <string name="cve_level_medium">mittel</string>
+    <string name="cve_level_high">hoch</string>
+    <string name="cve_level_critical">kritisch</string>
+    <string name="push_cve">Sicherheitslücken</string>
+    <string name="push_cve_off">Aus</string>
+    <string name="push_cve_medium">ab mittel</string>
+    <string name="push_cve_high">ab hoch</string>
+    <string name="push_cve_critical">ab kritisch</string>
+    <string name="push_cve_footer">Sicherheitslücken: Mitteilung bei neuen und behobenen CVEs im Kubernetes-Kern ab der gewählten Stufe. Mit „Details mitsenden“ nennt sie die CVE-Nummer.</string>
+    <string name="push_cve_unsupported">Dein Relay kennt Sicherheitslücken noch nicht</string>
+
+    <!-- Zertifikate (wie iOS cert.* / push.cert*) -->
+    <string name="cert_title">Zertifikate</string>
+    <string name="cert_checked">geprüft %s</string>
+    <string name="cert_last_read">zuletzt gelesen %s</string>
+    <string name="cert_more_locations">+%d weitere Fundorte</string>
+    <string name="cert_more">+%d weitere</string>
+    <string name="cert_expired">abgelaufen</string>
+    <string name="cert_expires_today">läuft heute ab</string>
+    <plurals name="cert_expires_in_days">
+        <item quantity="one">läuft ab in %d Tag</item>
+        <item quantity="other">läuft ab in %d Tagen</item>
+    </plurals>
+    <string name="cert_expires_in_years">läuft ab in %d Jahren</string>
+    <string name="cert_kubelet_ok">Kubelet: nur Serving-Zertifikat sichtbar</string>
+    <string name="cert_kubelet_no_access">Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen</string>
+    <plurals name="cert_kubelet_partial">
+        <item quantity="one">%d Kubelet nicht erreichbar</item>
+        <item quantity="other">%d Kubelets nicht erreichbar</item>
+    </plurals>
+    <string name="cert_kubelet_off">Kubelet-Prüfung im Chart ausgeschaltet</string>
+    <plurals name="cert_badge">
+        <item quantity="one">%d Zertifikat läuft in 30 Tagen oder früher ab</item>
+        <item quantity="other">%d Zertifikate laufen in 30 Tagen oder früher ab</item>
+    </plurals>
+    <string name="push_cert">Zertifikate</string>
+    <string name="push_cert_off">Aus</string>
+    <string name="push_cert_d30">Alle Stufen (ab 30 Tagen)</string>
+    <string name="push_cert_d7">Nur 7 Tage und kürzer</string>
+    <string name="push_cert_unsupported">Dein Relay kennt Zertifikats-Hinweise noch nicht</string>
     <string name="silence_sleeping">schläft bis %1$s</string>
     <string name="silence_signed_off">abgemeldet seit %1$s</string>
     <string name="silence_unreachable">nicht erreichbar seit %1$s</string>
@@ -406,4 +481,60 @@
         <item>Nov</item>
         <item>Dez</item>
     </string-array>
+
+    <!-- Nodes kommen und gehen -->
+    <string name="detail_node_joining">tritt bei</string>
+    <string name="detail_node_joining_for">tritt bei · %s</string>
+    <string name="detail_node_maintenance">in Wartung</string>
+    <string name="detail_node_maintenance_for">in Wartung · %s</string>
+    <plurals name="reason_nodes_joining">
+        <item quantity="one">%d tritt bei</item>
+        <item quantity="other">%d treten bei</item>
+    </plurals>
+    <string name="reason_nodes_maintenance">%d in Wartung</string>
+    <string name="push_node">Verschwundene Nodes</string>
+    <string name="push_node_footer">Verschwundene Nodes: Mitteilung, wenn ein Node verschwindet, ohne dass ein Autoscaler oder eine Wartung ihn entfernt hat. Mit „Details mitsenden“ nennt sie den Node. Läuft der Agent nur mit einer Replika auf dem verlorenen Host, kann die Meldung fehlen.</string>
+    <string name="push_node_unsupported">Dein Relay kennt Hinweise zu verschwundenen Nodes noch nicht</string>
+    <string name="nodes_title">Nodes</string>
+    <string name="nodes_join_grace">Anlaufzeit neuer Nodes</string>
+    <string name="nodes_maintenance_grace">Wartungsfrist gesperrter Nodes</string>
+    <string name="nodes_minutes">%d min</string>
+    <string name="nodes_more">Erhöhen</string>
+    <string name="nodes_less">Verringern</string>
+    <string name="nodes_save">Speichern</string>
+    <string name="nodes_footer">Ein Node, der nicht bereit ist, färbt die Ampel nicht rot, solange er beitritt (Anlaufzeit) oder gesperrt ist (Wartungsfrist).</string>
+    <string name="nodes_readonly_hint">Nur die Einrichtung per Anmeldung kann das ändern</string>
+    <string name="nodes_not_persisted_hint">Gilt bis zum Neustart des Agents (Push aus)</string>
+    <string name="nodes_changed_hint">Inzwischen geändert, bitte prüfen</string>
+
+    <!-- Verlauf: Texte wortgleich zu iOS (Localizable.xcstrings, Schlüssel in Klammern). -->
+    <string name="history_title">Verlauf</string>
+    <string name="history_title_cluster">Verlauf · %s</string>
+    <string name="history_today">Heute</string>
+    <string name="history_yesterday">Gestern</string>
+    <string name="history_empty">Noch keine Ereignisse.</string>
+    <string name="history_show_all">Alle anzeigen</string>
+    <string name="history_explanation">Erklärung</string>
+    <string name="history_removed_cluster">Entfernter Cluster</string>
+    <string name="history_agent_since">Agent-Verlauf seit %s</string>
+    <string name="event_cluster_added">Cluster hinzugefügt</string>
+    <string name="event_cluster_removed">Cluster entfernt</string>
+    <string name="event_device_enrolled">Gerät registriert</string>
+    <string name="event_device_renewed">Gerät erneuert</string>
+    <string name="event_connection_lost">Verbindung verloren</string>
+    <string name="event_connection_restored">Verbindung wiederhergestellt</string>
+    <string name="event_agent_history_start">Agent-Verlauf beginnt</string>
+    <string name="event_history_gap">Lücke im Agent-Verlauf (Agent neu gestartet)</string>
+    <string name="event_history_gap_help">Für diese Zeit konnte kein kube-pulse-Agent im Cluster eine durchgehende Aufzeichnung nachweisen – meist, weil alle Replikas neu gestartet wurden. Farbwechsel davor, die die App noch nicht abgeholt hatte, sind nicht erfasst. Der Verlauf kann hier unvollständig sein.</string>
+    <string name="event_history_truncated">Ältere Einträge nicht mehr verfügbar</string>
+    <string name="event_history_truncated_help">Der Agent behält höchstens 200 Einträge und 7 Tage. Ältere Einträge sind herausgefallen, bevor die App sie abholen konnte. Der Verlauf davor kann unvollständig sein.</string>
+    <string name="event_node_lost">%s verschwunden (nicht vom Autoscaler entfernt)</string>
+    <string name="event_node_removed_autoscaler">%s entfernt (Autoscaler)</string>
+    <string name="event_node_removed_maintenance">%s entfernt (Wartung)</string>
+    <string name="event_node_removed">%s entfernt</string>
+    <string name="event_node_joined">%s beigetreten</string>
+    <string name="event_node_changed">%s geändert</string>
+    <string name="event_color_change_spoken">von %1$s zu %2$s</string>
+    <string name="event_reason_node_not_ready">%s nicht bereit</string>
+    <string name="app_language">de</string>
 </resources>

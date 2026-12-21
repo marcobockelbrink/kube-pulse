@@ -241,3 +241,22 @@ func TestBadPublicURLRefusesStart(t *testing.T) {
 		t.Fatalf("stderr %q", s)
 	}
 }
+
+func TestBadCVEEveryRefusesStart(t *testing.T) {
+	clearPushEnv(t)
+	for _, v := range []string{"abc", "-1h"} {
+		t.Setenv("RELAY_CVE_EVERY", v)
+		var out, errb bytes.Buffer
+		if rc := Run([]string{"serve", "--data", t.TempDir(), "--listen", "127.0.0.1:0"}, &out, &errb); rc != 1 || !strings.Contains(errb.String(), "cve-every") {
+			t.Fatalf("%s: rc=%d stderr=%s", v, rc, errb.String())
+		}
+	}
+}
+
+func TestBadCVEURLRefusesStart(t *testing.T) {
+	clearPushEnv(t)
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"serve", "--data", t.TempDir(), "--listen", "127.0.0.1:0", "--cve-osv-url", "ftp://x"}, &out, &errb); rc != 1 || !strings.Contains(errb.String(), "cve") {
+		t.Fatalf("rc=%d stderr=%s", rc, errb.String())
+	}
+}

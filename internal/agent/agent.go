@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -21,7 +22,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/kubemobadmin/kube-pulse/internal/auth"
+	"github.com/kubemobadmin/kube-pulse/internal/certs"
 	"github.com/kubemobadmin/kube-pulse/internal/config"
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/enroll"
 	"github.com/kubemobadmin/kube-pulse/internal/i18n"
 	"github.com/kubemobadmin/kube-pulse/internal/invite"
@@ -42,6 +45,15 @@ type Agent struct {
 
 	usageFailed atomic.Bool // last state of the node metrics, see logUsage
 
+	// Rollout clock for the agent's lifetime (StatefulSet/DaemonSet wait
+	// times across rounds) and the last state of the rollout lists, see
+	// logRollouts; only touched by collect.
+	rollouts       *pulse.RolloutClock
+	rolloutsFailed bool
+	// Node tracker for the agent's lifetime, fed by a node watch (see
+	// watchNodes); created before the first round, read by collect.
+	nodes *pulse.NodeTracker
+
 	mu sync.RWMutex         // guards cs (read by the gRPC server goroutine)
 	cs kubernetes.Interface // nil until the first successful connect
 
@@ -51,15 +63,28 @@ type Agent struct {
 
 	inviteWarnGrace, inviteWarnEvery time.Duration // unreadable-invitations warning; 0 = defaults
 
+	settingsWait    time.Duration // bound of the wait for the first settings sync before the first round; 0 = default
 	revocationsWait time.Duration // bound of the startup wait for the first revocation list; 0 = default
 
-	reporter    *push.Reporter // nil while push is off
-	relayClient *http.Client   // test override for the relay HTTP client (nil = system roots)
+	reporter    *push.Reporter           // nil while push is off
+	settings    atomic.Pointer[Settings] // per-cluster grace periods; set by Run before the first round
+	cve         *cveTracker              // CVE list from the relay; nil while push is off
+	cveEvery    time.Duration            // test override for the CVE list interval (0 = cveFetchEvery)
+	relayClient *http.Client             // test override for the relay HTTP client (nil = system roots)
 
 	clock func() time.Time // test override for the clock of invite authentication and RenewDevice (nil = time.Now)
 
 	apiTimeout   time.Duration // per-call limit for pulse and peer lookups; 0 = max(minAPITimeout, 2/3 pulse interval)
 	peersFailing bool          // last sibling lookup failed; only touched by collect
+
+	// Certificate check of the core certificates; nil until Run has started
+	// it (or when its client could not be built). Own goroutine, see certTracker.
+	certs *certTracker
+
+	// Cached API-server version for the CVE check; only touched by collect.
+	serverVersion        string
+	serverVersionAt      time.Time // last query (also a failed one); zero = never
+	serverVersionFailing bool
 }
 
 // clientset returns the current Kubernetes client (nil while disconnected).
@@ -142,6 +167,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	pushInfo, reporter, err := a.setupPush()
 	if err != nil {
 		return err
+	}
+	if a.settings.Load() == nil { // push off: the settings live in this replica's memory
+		a.settings.Store(NewSettings(SettingsConfig{Log: a.logger}))
 	}
 
 	// Bind the gRPC port first so a taken port fails the agent right away
@@ -233,6 +261,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	go a.warnRevocationsUnreadable(ctx, rev)
 	a.awaitRevocations(ctx, rev)
 	srv := server.New(a.store, a.cfg.PulseInterval, pushInfo)
+	srv.EnableSettings(a.settings.Load())
 	if invites != nil {
 		// Deleting a device's entry ends its open streams on this replica at
 		// once, and so does a promoted renewal for the streams of the old
@@ -265,6 +294,20 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}()
 
+	a.startCerts(ctx)
+
+	if a.cfg.RelayURL != "" && a.cfg.PushKeyFile != "" {
+		go a.settings.Load().Run(ctx) // start and after every report
+	}
+
+	if a.cve != nil {
+		every := cveFetchEvery
+		if a.cveEvery > 0 {
+			every = a.cveEvery
+		}
+		go a.cve.Run(ctx, every)
+	}
+
 	var reported chan struct{} // closed when the reporter has signed off
 	if reporter != nil {
 		a.reporter = reporter
@@ -277,6 +320,14 @@ func (a *Agent) Run(ctx context.Context) error {
 
 	// Every replica collects on its own: the agent only reads, so there is
 	// nothing that must happen exactly once (no leader election, ADR-001).
+	if a.cfg.RelayURL != "" && a.cfg.PushKeyFile != "" {
+		wait := a.settingsWait
+		if wait <= 0 {
+			wait = defaultSettingsWait
+		}
+		a.settings.Load().WaitFirstSync(ctx, wait)
+	}
+	a.watchNodes(ctx)
 	a.pulseLoop(ctx)
 
 	// Wait for the reporter's sign-off (bounded by its own timeout), so the
@@ -294,6 +345,34 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
+// startCerts starts the certificate check on its own goroutine. Without a
+// usable connection configuration the check stays off and pulses carry no
+// certificate state; the rest of the agent is not affected.
+func (a *Agent) startCerts(ctx context.Context) {
+	if a.certs == nil {
+		mode := certs.KubeletMode(a.cfg.KubeletCerts)
+		if mode == "" {
+			mode = certs.KubeletOn
+		}
+		cfg, err := kube.RESTConfig(a.cfg.Kubeconfig)
+		if err != nil {
+			a.logger.Warn(a.tr.T("agent.certs_disabled"), slog.Any("error", err))
+			return
+		}
+		cs := a.clientset()
+		// The reader asks the tracker's memory which sources it holds.
+		var tr *certTracker
+		r, err := certReaderFor(cfg, cs, func(kind string) []certs.Source { return tr.mem.Known(kind) }, mode, a.logger)
+		if err != nil {
+			a.logger.Warn(a.tr.T("agent.certs_disabled"), slog.Any("error", err))
+			return
+		}
+		tr = newCertTracker(cs, r, mode, a.logger)
+		a.certs = tr
+	}
+	go a.certs.Run(ctx)
+}
+
 // revocations starts the revocation store over the agent's namespace.
 func (a *Agent) revocations(ctx context.Context) (invite.Revocations, error) {
 	dyn := a.dyn
@@ -309,6 +388,10 @@ func (a *Agent) revocations(ctx context.Context) (invite.Revocations, error) {
 // defaultRevocationsWait bounds the startup wait for the first revocation
 // list, so a slow or failing API does not keep the agent from serving.
 const defaultRevocationsWait = 5 * time.Second
+
+// defaultSettingsWait bounds the wait for the first settings sync, so the
+// first pulse round already runs with the stored grace periods.
+const defaultSettingsWait = 3 * time.Second
 
 // awaitRevocations waits until the revocation store's first list has an
 // answer (loaded, or the CRD is absent), at most revocationsWait, so calls
@@ -421,14 +504,25 @@ func (a *Agent) setupPush() (*server.PushInfo, *push.Reporter, error) {
 	if err != nil {
 		a.logger.Warn("push: cannot determine hostname, replica id is derived from an empty name")
 	}
-	rep := push.NewReporter(push.ReporterConfig{
-		RelayURL:  a.cfg.RelayURL,
-		ClusterID: id,
-		Keys:      keys,
-		Replica:   push.Replica(host),
-		Client:    a.relayClient,
-		Log:       a.logger,
+	settings := NewSettings(SettingsConfig{
+		Remote:      push.NewSettingsClient(push.SettingsConfig{RelayURL: a.cfg.RelayURL, ClusterID: id, Report: keys.Report, Client: a.relayClient}),
+		SettingsKey: keys.Settings, ClusterID: id, Log: a.logger,
 	})
+	a.settings.Store(settings)
+	rep := push.NewReporter(push.ReporterConfig{
+		RelayURL:   a.cfg.RelayURL,
+		ClusterID:  id,
+		Keys:       keys,
+		Replica:    push.Replica(host),
+		Client:     a.relayClient,
+		Log:        a.logger,
+		OnReported: settings.Trigger, // settings of the other replicas follow every report
+	})
+	listURL, err := url.JoinPath(a.cfg.RelayURL, cveListPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("relay-url: %w", err)
+	}
+	a.cve = newCVETracker(listURL, a.relayClient, a.clock, a.logger)
 	return &server.PushInfo{RelayURL: a.cfg.RelayURL, ClusterID: id, Keys: keys}, rep, nil
 }
 
@@ -497,10 +591,54 @@ func (a *Agent) logUsage(err error) {
 	a.logger.Info(a.tr.T("agent.node_metrics_available"))
 }
 
+// logRollouts reports a change in the readability of the rollouts once, not
+// on every round: an older chart without the apps rule keeps failing.
+func (a *Agent) logRollouts(err error) {
+	failed := err != nil
+	if a.rolloutsFailed == failed {
+		return
+	}
+	a.rolloutsFailed = failed
+	if failed {
+		a.logger.Warn(a.tr.T("agent.rollouts_unavailable"), slog.Any("error", err))
+		return
+	}
+	a.logger.Info(a.tr.T("agent.rollouts_available"))
+}
+
+// watchNodes starts the node watch that feeds the tracker until ctx is
+// cancelled. Needs get/list/watch on nodes, which the agent already has;
+// without them the tracker reports nothing.
+func (a *Agent) watchNodes(ctx context.Context) {
+	if a.nodes == nil {
+		a.nodes = pulse.NewNodeTracker(a.now)
+	}
+	if err := a.nodes.Watch(ctx, a.clientset()); err != nil {
+		a.logger.Warn(a.tr.T("agent.nodes_watch_failed"), slog.Any("error", err))
+	}
+}
+
+// nodeGrace returns the periods in which new and cordoned nodes do not turn
+// the traffic light red: the cluster settings, the defaults until they exist.
+func (a *Agent) nodeGrace() pulse.NodeGrace {
+	st := a.settings.Load()
+	if st == nil {
+		return pulse.DefaultNodeGrace
+	}
+	return st.Grace()
+}
+
 // collect performs one collection round and stores the result.
 func (a *Agent) collect(ctx context.Context) {
+	if a.rollouts == nil {
+		a.rollouts = pulse.NewRolloutClock()
+	}
+	if a.nodes == nil {
+		a.nodes = pulse.NewNodeTracker(a.now)
+	}
 	cctx, cancel := a.apiContext(ctx)
-	opts := pulse.Options{HideImages: a.cfg.HideImages}
+	opts := pulse.Options{HideImages: a.cfg.HideImages, Now: a.now, Rollouts: a.rollouts,
+		Nodes: a.nodes, NodeGrace: a.nodeGrace}
 	if a.cfg.NodeMetrics {
 		opts.NodeUsage = pulse.MetricsAPIUsage(a.clientset())
 	}
@@ -511,6 +649,21 @@ func (a *Agent) collect(ctx context.Context) {
 		return
 	}
 	a.logUsage(p.UsageError)
+	a.logRollouts(p.RolloutError)
+	p.CVE = pulse.CVECheck{State: pulse.CVENoPush}
+	if a.cve != nil {
+		if v := a.apiServerVersion(ctx); v != "" {
+			p.CVE = a.cve.Check(cve.Versions{APIServer: v, Kubelets: p.KubeletVersions})
+		} else {
+			// Without the API-server version its findings would drop out and
+			// count as fixed: no statement this round.
+			p.CVE = pulse.CVECheck{State: pulse.CVEPending}
+		}
+	}
+	if a.certs != nil {
+		a.certs.NoteNodes(p.NodeNames)
+		p.Certs = a.certs.Latest()
+	}
 	a.store.Set(p)
 	if a.reporter != nil {
 		a.reporter.Observe(p)

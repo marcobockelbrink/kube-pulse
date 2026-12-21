@@ -1,15 +1,30 @@
 package io.github.marcobockelbrink.kubepulse.core.demo
 
+import io.github.marcobockelbrink.kubepulse.core.CertCheck
+import io.github.marcobockelbrink.kubepulse.core.CertEntry
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
+import io.github.marcobockelbrink.kubepulse.core.CveCheck
+import io.github.marcobockelbrink.kubepulse.core.CveLevel
+import io.github.marcobockelbrink.kubepulse.core.CveState
+import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
+import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
+import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
+import io.github.marcobockelbrink.kubepulse.core.StuckRollout
+import io.github.marcobockelbrink.kubepulse.core.VersionCount
+import io.github.marcobockelbrink.kubepulse.core.Vulnerability
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
+import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
@@ -22,8 +37,6 @@ data class DemoCluster(
     val deviceNotAfter: Instant,
     val signedInAs: String,
     val state: ClusterState,
-    /** Nur der schlafende Beispiel-Cluster: seine Weckzeit (die Demo zeigt „schläft bis …“). */
-    val sleepsUntil: Instant? = null,
 )
 
 /**
@@ -33,14 +46,14 @@ data class DemoCluster(
 object DemoScenario {
     /**
      * Drei Cluster im Startzustand des Drehbuchs: Produktion rot (worker-4), Staging gelb (abstürzende
-     * und hängende Pods, ein Node mit Hinweis), docker-lab grün. Jeder Cluster zeigt seine Auslastung:
+     * und hängende Pods, ein hängender Rollout, ein Node mit Hinweis), docker-lab grün. Jeder Cluster zeigt seine Auslastung:
      * Produktion und Staging mit Messwerten, docker-lab ohne (kein Metrics-Server).
      */
     fun initial(now: Instant): List<DemoCluster> {
         val states = listOf(
             ClusterState.Live(productionRed(now), now.minusSeconds(6)),
             ClusterState.Live(stagingYellow(now), now.minusSeconds(4)),
-            ClusterState.Live(labGreen(), now.minusSeconds(8)),
+            ClusterState.Live(labGreen(now), now.minusSeconds(8)),
         )
         val live = listOf("Produktion" to 3L, "Staging" to 4L, "docker-lab" to 8L).zip(states) { (name, days), state ->
             val enrolled = now.minus(Duration.ofDays(days))
@@ -52,26 +65,7 @@ object DemoScenario {
                 state = state,
             )
         }
-        return live + sleeping(now)
-    }
-
-    /** Name des vierten Clusters: Er schläft laut Schlafzeit und hat keine Daten. */
-    const val SLEEPING = "Testumgebung"
-
-    /** „Testumgebung“ schläft bis zum nächsten Morgen um 07:00 (Uhr des Geräts). */
-    fun sleeping(now: Instant, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): DemoCluster {
-        val enrolled = now.minus(Duration.ofDays(12))
-        val local = now.atZone(zone)
-        val seven = local.toLocalDate().atTime(7, 0).atZone(zone)
-        val wake = if (seven.isAfter(local)) seven else seven.plusDays(1)
-        return DemoCluster(
-            config = config(SLEEPING),
-            enrolledAt = enrolled,
-            deviceNotAfter = enrolled.plus(Duration.ofDays(30)),
-            signedInAs = "alice",
-            state = ClusterState.NoConnection,
-            sleepsUntil = wake.toInstant(),
-        )
+        return live
     }
 
     private fun config(name: String): ClusterConfig {
@@ -89,7 +83,8 @@ object DemoScenario {
 
     // Bausteine (auch für DemoDriver)
 
-    internal fun pulse(status: PulseStatus, ready: Int, total: Int, running: Int) = PulseSnapshot(
+    /** Die CVE-Prüfung läuft überall, ohne Fund (Produktion bekommt einen, [productionCve]); Liste von vor 2 h. */
+    internal fun pulse(status: PulseStatus, ready: Int, total: Int, running: Int, now: Instant) = PulseSnapshot(
         status = status,
         intervalSeconds = 15,
         podsTotal = running,
@@ -97,10 +92,68 @@ object DemoScenario {
         nodesTotal = total,
         nodesReady = ready,
         agentVersion = "0.4.0",
+        cve = CveCheck(CveState.OK, now.minus(CVE_LIST_AGE), emptyList(), 0),
+        // Die Zertifikatsprüfung läuft ebenfalls, ohne Fund (Staging bekommt welche, [stagingCerts]).
+        certs = certCheck(emptyList(), now),
     )
+
+    private val CVE_LIST_AGE: Duration = Duration.ofHours(2)
+
+    /**
+     * Ein Beispiel-Fund in Produktion (wie iOS): Kubelet auf 1.31.2 (alle 6 Nodes), behoben in 1.31.6; Liste von
+     * vor 2 h. Ändert die Farbe nicht.
+     */
+    internal fun productionCve(now: Instant) = CveCheck(
+        CveState.OK,
+        now.minus(CVE_LIST_AGE),
+        listOf(
+            Vulnerability(
+                id = "CVE-2025-1767",
+                component = "kubelet",
+                level = CveLevel.HIGH,
+                current = listOf(VersionCount("1.31.2", 6)),
+                fixed = listOf("1.31.6"),
+                url = "https://www.cve.org/CVERecord?id=CVE-2025-1767",
+                managed = false,
+            ),
+        ),
+        total = 1,
+    )
+
+    /**
+     * Zertifikate in Staging (wie iOS): kubelet node-3 in 5 Tagen (rot), apiserver in 24 Tagen (gelb), cluster-ca in
+     * 9 Jahren; Kubelet-Prüfung ohne Fehler. Die Stunde Spielraum sorgt dafür, dass abgerundet 5/24/9 dasteht. Ändern
+     * die Farbe nicht.
+     */
+    internal fun stagingCerts(now: Instant) = certCheck(
+        listOf(
+            Triple("kubelet", "node-3", Duration.ofDays(5).plusHours(1)),
+            Triple("apiserver", "10.0.0.10:6443", Duration.ofDays(24).plusHours(1)),
+            Triple("cluster-ca", "cluster-ca", Duration.ofDays(9 * 365L).plusHours(1)),
+        ),
+        now,
+    )
+
+    /** Zertifikatsprüfung von vor 2 Minuten mit den Zertifikaten (Art, Fundort, Restlaufzeit). */
+    private fun certCheck(list: List<Triple<String, String, Duration>>, now: Instant): CertCheck {
+        val checked = now.minusSeconds(120)
+        return CertCheck(
+            checkedTime = checked,
+            certificates = list.map { (kind, name, remaining) -> CertEntry(kind, name, 0, now.plus(remaining), checked) },
+            total = list.size,
+            kubelet = KubeletCerts.Ok,
+        )
+    }
 
     /** Nicht bereiter Node `worker-4` (Produktion rot). */
     internal fun worker4(since: Instant) = NotReadyNode(name = "worker-4", since = since, reason = "KubeletNotReady")
+
+    /** Neuer Node `worker-5` im docker-lab, der gerade beitritt (nicht bereit, aber nicht rot): 4 von 5 bereit, 1 tritt bei. */
+    private fun PulseSnapshot.withJoining(now: Instant) = copy(
+        nodesReady = nodesTotal - 1,
+        nodesJoining = 1,
+        notReadyNodes = listOf(NotReadyNode("worker-5", now.minusSeconds(120), "KubeletNotReady", NodeState.JOINING)),
+    )
 
     /** Crashende Pods in Staging (payments/api zuerst, die meisten Neustarts). */
     internal fun crashingPods(now: Instant): List<CrashingPod> = (0 until 20).map { n ->
@@ -119,16 +172,31 @@ object DemoScenario {
     /** Exit-Code eines wegen Speicher beendeten Containers (128 + SIGKILL). */
     private const val OOM_EXIT_CODE = 137
 
-    /** Hängende Pods in Staging: einer passt auf keinen Node, bei einem lässt sich das Image nicht laden. */
+    /** Hängende Pods in Staging wie iOS: bei einem lässt sich das Image nicht laden, einer passt auf keinen Node. */
     internal fun stuckPods(now: Instant): List<StuckPod> = listOf(
-        StuckPod("monitoring", "loki-0", "Unschedulable", container = "", image = "", since = now.minusSeconds(60L * 25)),
         StuckPod(
             namespace = "payments",
-            name = "checkout-6c5d8f7b9-h4tzn",
+            name = "worker-6c8d5f7b9-hq4zt",
             reason = "ImagePullBackOff",
-            container = "checkout",
-            image = "registry.example.org/payments/checkout:2.4.1",
-            since = now.minusSeconds(60L * 11),
+            container = "worker",
+            image = "registry.example.org/payments/worker:2.9.0",
+            since = now.minusSeconds(60L * 34),
+        ),
+        StuckPod("monitoring", "loki-0", "Unschedulable", container = "", image = "", since = now.minusSeconds(60L * 18)),
+    )
+
+    /** Hängender Rollout in Staging (wie iOS): Deployment `web`, neue Pods werden nicht bereit (1 von 3), seit 15 min. */
+    internal fun stuckRollouts(now: Instant): List<StuckRollout> = listOf(
+        StuckRollout(
+            namespace = "shop",
+            name = "web",
+            kind = "Deployment",
+            reason = RolloutReason.NOT_READY,
+            ready = 1,
+            updated = 3,
+            desired = 3,
+            restarts = 0,
+            since = now.minusSeconds(60L * 15),
         ),
     )
 
@@ -219,31 +287,78 @@ object DemoScenario {
             node(s, "worker-2", pods = 26, cpu = 2_200, memory = 8.0),
             node(s, "worker-3", pods = 22, cpu = 1_800, memory = 7.2),
             node(s, "worker-4", pods = 19, cpu = 1_400, memory = 5.8),
+            // Der beitretende Node hat noch keine Pods.
+            node(s, "worker-5", pods = 0, cpu = 0, memory = 0.0),
         )
     }
 
     internal fun productionRed(now: Instant) =
-        pulse(PulseStatus.RED, ready = 5, total = 6, running = 487)
-            .copy(notReadyNodes = listOf(worker4(now.minusSeconds(180))))
+        pulse(PulseStatus.RED, ready = 5, total = 6, running = 487, now)
+            .copy(notReadyNodes = listOf(worker4(now.minusSeconds(180))), cve = productionCve(now))
             .withLoad(productionNodes(worker4Measured = false))
 
-    internal fun productionGreen() =
-        pulse(PulseStatus.GREEN, ready = 6, total = 6, running = 487).withLoad(productionNodes(worker4Measured = true))
+    internal fun productionGreen(now: Instant) =
+        pulse(PulseStatus.GREEN, ready = 6, total = 6, running = 487, now).copy(cve = productionCve(now))
+            .withLoad(productionNodes(worker4Measured = true))
 
     internal fun stagingYellow(now: Instant): PulseSnapshot {
         val stuck = stuckPods(now)
+        val rollouts = stuckRollouts(now)
         val notices = nodeNotices()
-        return pulse(PulseStatus.YELLOW, ready = 3, total = 3, running = 212).copy(
+        return pulse(PulseStatus.YELLOW, ready = 3, total = 3, running = 212, now).copy(
             podsCrashing = STAGING_CRASHING,
             crashingPods = crashingPods(now),
             stuckPods = stuck,
             podsStuck = stuck.size,
+            stuckRollouts = rollouts,
+            rolloutsStuck = rollouts.size,
             nodeNotices = notices,
             nodesNoticed = notices.size,
+            certs = stagingCerts(now),
         ).withLoad(stagingNodes())
     }
 
-    internal fun stagingGreen() = pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212).withLoad(stagingNodes())
+    /**
+     * Erfundener Verlauf (heute, gestern, vor drei Tagen) für die drei Demo-Cluster [ids] (Produktion, Staging, docker-lab);
+     * Knoten-Ereignisse und Marken eingeschlossen, wie iOS `DemoScenario.events`; neueste zuerst. Leer, wenn es nicht drei Cluster sind.
+     */
+    fun events(ids: List<UUID>, now: Instant): List<LogEntry> {
+        if (ids.size < 3) return emptyList()
+        val (prod, staging, lab) = ids
+        fun ago(seconds: Long) = now.minusSeconds(seconds)
+        fun e(id: String, cluster: UUID, seconds: Long, kind: LogKind, from: Light? = null, to: Light? = null, reasons: List<String> = emptyList()) =
+            LogEntry(id, cluster, ago(seconds), kind, from, to, reasons)
+        val stuck = stuckPods(now)
+        val stagingReasons = EventLog.reasons(
+            emptyList(),
+            crashingPods(now).take(2).map { io.github.marcobockelbrink.kubepulse.core.eventlog.CrashingPod(it.namespace, it.name, it.restarts) },
+            stuck.take(1).map { io.github.marcobockelbrink.kubepulse.core.eventlog.StuckPod(it.namespace, it.name, it.reason) },
+            STAGING_CRASHING,
+            stuck.size,
+        )
+        return listOf(
+            e("d1", prod, 180, LogKind.COLOR_CHANGE, Light.GREEN, Light.RED, listOf("worker-4")),
+            LogEntry("d2", staging, ago(22 * 60), LogKind.COLOR_CHANGE, Light.GREEN, Light.YELLOW, stagingReasons),
+            e("n1", lab, 150, LogKind.NODE_JOINED, reasons = listOf("worker-5")),
+            e("n2", prod, 5 * 3600, LogKind.NODE_REMOVED_AUTOSCALER, reasons = listOf("worker-7")),
+            e("n3", staging, 40 * 3600, LogKind.NODE_LOST, reasons = listOf("worker-3")),
+            e("a1", lab, 40 * 60, LogKind.CONNECTION_RESTORED),
+            e("a2", lab, 52 * 60, LogKind.CONNECTION_LOST),
+            e("g1", prod, 20 * 3600, LogKind.HISTORY_GAP),
+            e("d3", prod, 26 * 3600, LogKind.COLOR_CHANGE, Light.RED, Light.GREEN),
+            e("d4", prod, 27 * 3600, LogKind.COLOR_CHANGE, Light.GREEN, Light.RED, listOf("worker-2")),
+            e("a3", staging, 30 * 3600, LogKind.LOGIN_REQUIRED),
+            e("d5", staging, 50 * 3600, LogKind.COLOR_CHANGE, Light.YELLOW, Light.GREEN),
+            e("a4", prod, 3 * 86_400, LogKind.DEVICE_ENROLLED),
+            e("a5", prod, 3 * 86_400 + 1, LogKind.CLUSTER_ADDED),
+            e("agent-history-start", prod, 2 * 86_400, LogKind.AGENT_HISTORY_START),
+            e("agent-history-start", staging, 60 * 3600, LogKind.AGENT_HISTORY_START),
+        ).sortedWith(compareByDescending<LogEntry> { it.time }.thenByDescending { it.id }) // wie das echte Log: neueste zuerst
+    }
 
-    internal fun labGreen() = pulse(PulseStatus.GREEN, ready = 4, total = 4, running = 96).withLoad(labNodes())
+    internal fun stagingGreen(now: Instant) =
+        pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212, now).copy(certs = stagingCerts(now)).withLoad(stagingNodes())
+
+    internal fun labGreen(now: Instant) =
+        pulse(PulseStatus.GREEN, ready = 4, total = 5, running = 96, now).withJoining(now).withLoad(labNodes())
 }

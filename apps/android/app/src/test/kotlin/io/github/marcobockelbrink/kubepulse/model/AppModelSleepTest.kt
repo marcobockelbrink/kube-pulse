@@ -123,7 +123,11 @@ class AppModelSleepTest {
         env.relay.oldRelay = true
         val (model, id) = subscribed(env)
         val row = model.row(id)
-        assertEquals(PushSwitches.DEFAULT_NEW.copy(unreachable = false), row.record.push)
+        assertEquals(PushSwitches.DEFAULT_NEW.copy(
+            unreachable = false, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF,
+            certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF,
+            nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF,
+        ), row.record.push)
         assertFalse(row.silenceSupported)
         assertFalse(row.sleepAvailable)
         assertNull(model.refreshRelayState(id, force = true))
@@ -215,18 +219,18 @@ class AppModelSleepTest {
         assertFalse(env.reopen().relayStates().containsKey(id))
     }
 
+    /** Die Demo zeigt nur die drei Cluster aus den Texten, keiner schläft. */
     @Test
-    fun demoShowsASleepingCluster() = runTest {
+    fun demoHasNoSleepingCluster() = runTest {
         val env = TestEnv(this)
         val model = env.model()
         runCurrent()
         model.startDemo()
         runCurrent()
         val rows = model.clusters.value
-        assertEquals(4, rows.size)
-        val sleeping = rows.single { it.name == "Testumgebung" }
-        assertTrue(sleeping.isSleeping)
-        assertEquals("schlafende stehen hinten", "Testumgebung", rows.last().name)
+        assertEquals(setOf("Produktion", "Staging", "docker-lab"), rows.map { it.name }.toSet())
+        assertEquals(3, rows.size)
+        assertFalse(rows.any { it.isSleeping })
         assertEquals("die Demo beginnt mit Produktion rot", Light.RED, model.overall.value)
     }
 }

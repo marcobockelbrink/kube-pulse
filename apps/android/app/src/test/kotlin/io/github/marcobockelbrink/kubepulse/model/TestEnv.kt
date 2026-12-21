@@ -5,6 +5,11 @@ import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
 import io.github.marcobockelbrink.kubepulse.agent.ClientIdentity
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentHistory
+import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import io.github.marcobockelbrink.kubepulse.core.crypto.DeviceKeyMaterial
 import io.github.marcobockelbrink.kubepulse.core.oidc.OidcClient
 import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
@@ -15,10 +20,12 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.RelaySupport
 import io.github.marcobockelbrink.kubepulse.push.NotificationAccess
 import io.github.marcobockelbrink.kubepulse.push.PushServices
 import io.github.marcobockelbrink.kubepulse.push.RelayApi
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSource
+import io.github.marcobockelbrink.kubepulse.core.watch.PulseSourceException
 import io.github.marcobockelbrink.kubepulse.security.DeviceKeyMissing
 import io.github.marcobockelbrink.kubepulse.security.InviteKeys
 import io.github.marcobockelbrink.kubepulse.security.IssuerKeys
@@ -86,6 +93,34 @@ object ThreadMarks {
     fun reset() {
         onMain.clear()
         recorded = 0
+    }
+}
+
+/**
+ * Hält einen Block auf „io“ an, wenn [hold] für die Aufrufstelle `true` liefert (danach nicht mehr), bis [release].
+ * So legt ein Test eine Nutzeraktion genau zwischen zwei Schritte einer laufenden Hintergrundarbeit.
+ */
+class HoldingDispatcher(private val delegate: CoroutineDispatcher, private val active: Boolean) : CoroutineDispatcher() {
+    var hold: ((Array<StackTraceElement>) -> Boolean)? = null
+        set(value) {
+            require(active) { "TestEnv(holdableIo = true) setzen, sonst läuft io nicht über diese Hülle" }
+            field = value
+        }
+    private var held: Pair<CoroutineContext, Runnable>? = null
+    val holding: Boolean get() = held != null
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        val h = hold
+        if (h != null && h(Throwable().stackTrace)) {
+            hold = null
+            held = context to block
+        } else {
+            delegate.dispatch(context, block)
+        }
+    }
+
+    fun release() {
+        held?.let { (c, b) -> held = null; delegate.dispatch(c, b) }
     }
 }
 
@@ -317,8 +352,17 @@ class FakeRelay : RelayApi {
     val devices = mutableListOf<String>()
     var failure: PushError? = null
 
-    /** Älterer Relay: kennt „Nicht erreichbar“ nicht (die Anmeldung gilt ohne den Schalter). */
+    /** Älterer Relay: kennt „Nicht erreichbar“ und Hinweise nicht (die Anmeldung gilt ohne beides). */
     var oldRelay = false
+
+    /** Relay ohne Hinweise: kennt „Nicht erreichbar“, lehnt aber eine Schwelle für Sicherheitslücken ab. */
+    var noNotices = false
+
+    /** Relay, der nur `cve` kennt: lehnt die Schwelle für Zertifikate ab (die für Sicherheitslücken nimmt er an). */
+    var noCertNotices = false
+
+    /** Relay mit `cve` und `cert`, aber ohne `node`: lehnt die Schwelle für verschwundene Nodes ab. */
+    var noNodeNotices = false
 
     /** Antwort auf die Abfrage des Stands; [stateFailure] lässt sie scheitern. */
     var state = ClusterRelayState(null, Instant.EPOCH, null)
@@ -329,10 +373,21 @@ class FakeRelay : RelayApi {
 
     private fun result(): Result<Unit> = failure?.let { Result.failure(PushException(it)) } ?: Result.success(Unit)
 
-    override suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<Boolean> {
+    override suspend fun subscribe(cfg: PushClusterConfig, deviceId: String, fcmToken: String, switches: PushSwitches): Result<RelaySupport> {
         ThreadMarks.record("network")
         devices += deviceId
-        return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }.map { !oldRelay }
+        val noThreshold = switches.cveMin == io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF
+        val noCertThreshold = switches.certMin == io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF
+        val noNodeThreshold = switches.nodeMin == io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF
+        return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }
+            .map {
+                RelaySupport(
+                    unreachable = !oldRelay,
+                    notices = noThreshold || !(oldRelay || noNotices),
+                    certNotices = noCertThreshold || !(oldRelay || noNotices || noCertNotices),
+                    nodeNotices = noNodeThreshold || !(oldRelay || noNotices || noCertNotices || noNodeNotices),
+                )
+            }
     }
 
     override suspend fun putSleep(cfg: PushClusterConfig, deviceId: String, schedule: SleepSchedule): Result<Unit> {
@@ -387,10 +442,20 @@ object DeviceChains {
 
 /** Echte Ablage in einer temporären Datei, alles andere als zählende Attrappen. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class TestEnv(private val test: TestScope, marked: Boolean = false) {
+class TestEnv(
+    private val test: TestScope,
+    marked: Boolean = false,
+    withSettings: Boolean = true,
+    eventStore: io.github.marcobockelbrink.kubepulse.core.eventlog.EventLogStore = MemoryEventLogStore(),
+    /** `true`: „io“ läuft über [ioHold] (ein Aufruf lässt sich anhalten). Nur wo nötig: Die Hülle reicht keine
+     *  Wartezeiten (`delay`) an den Testdispatcher weiter. */
+    holdableIo: Boolean = false,
+) {
     /** `marked`: Modell auf „main“, Arbeit auf „io“ (beide markiert, siehe [ThreadMarks]). */
     val main: CoroutineDispatcher? = if (marked) MarkedDispatcher(StandardTestDispatcher(test.testScheduler), "main") else null
-    val io: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler).let { if (marked) MarkedDispatcher(it, "io") else it }
+    val ioHold = HoldingDispatcher(StandardTestDispatcher(test.testScheduler), active = holdableIo)
+    val io: CoroutineDispatcher = (if (holdableIo) ioHold else StandardTestDispatcher(test.testScheduler))
+        .let { if (marked) MarkedDispatcher(it, "io") else it }
 
     /** Anmeldung im Browser (Standard: abgebrochen). */
     var login: suspend (ClusterConfig, DeviceKeyMaterial) -> Tokens = { _, _ -> throw LoginCancelled() }
@@ -407,6 +472,9 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     var dnsCalls = 0
     val relay = FakeRelay()
     val notifications = FakeNotifications()
+
+    /** Einstellungen eines Clusters beim Agenten (Anlaufzeit, Wartungsfrist). */
+    val settings = FakeSettings()
 
     /** Aktuelles FCM-Token (`null`: kein Push-Dienst). */
     var fcmToken: String? = TOKEN_A
@@ -429,6 +497,23 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
     /** `idToken` je Registrierung, in Reihenfolge. */
     val enrolledIdTokens = mutableListOf<String?>()
     var sourceOpens = 0
+
+    /** Offene Puls-Ströme der OIDC-Cluster (der jüngste je Cluster). */
+    private val streams = HashMap<UUID, Channel<Throwable?>>()
+
+    /** Ein Puls (grün) auf dem Strom des Clusters. */
+    fun pulse(id: UUID) {
+        streams.getValue(id).trySend(null)
+    }
+
+    /** Der Strom des Clusters endet mit [e] (Verbindung weg). */
+    fun breakStream(id: UUID, e: Throwable = PulseSourceException.Other()) {
+        streams.getValue(id).trySend(e)
+    }
+
+    /** Agent-Verlauf (`ListEvents`) und der Verlauf der App, im Speicher. */
+    val events = FakeEvents()
+    val eventLog = EventLog(eventStore, now = { clock.instant() }, ioDispatcher = io)
 
     /** Sprung der Wanduhr ohne virtuelle Zeit (Tage vorspulen, ohne dass Watcher-Fristen ablaufen). */
     var clockOffset: Duration = Duration.ZERO
@@ -468,10 +553,20 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
             if (config.isInvite) agent.source(identity) else object : PulseSource {
                 override suspend fun open(token: String): Flow<PulseSnapshot> {
                     sourceOpens++
-                    return flow { awaitCancellation() }
+                    val stream = Channel<Throwable?>(Channel.UNLIMITED)
+                    streams[config.id] = stream
+                    // Ohne [pulse] bleibt der Strom still (wie bisher); [breakStream] beendet ihn mit Fehler.
+                    return flow {
+                        for (x in stream) {
+                            if (x != null) throw x
+                            emit(PulseSnapshot(PulseStatus.GREEN, 15, nodesTotal = 1, nodesReady = 1))
+                        }
+                    }
                 }
             }
         },
+        eventSource = events,
+        eventLog = eventLog,
         timeSource = test.testScheduler.timeSource,
         clock = clock,
         io = io,
@@ -487,6 +582,7 @@ class TestEnv(private val test: TestScope, marked: Boolean = false) {
         inviteKeys = keys,
         invitations = agent,
         inviteMarker = marker,
+        settings = if (withSettings) settings else null,
     )
 
     fun model() = AppModel(env, main?.let { test.backgroundScope + it } ?: test.backgroundScope)
@@ -540,4 +636,76 @@ fun inviteLink(name: String = "Prod Cluster", person: String = "anna", host: Str
     val caf = b64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(ca))
     return "kubepulse://add?v=3&name=${esc(name)}&as=$person&addr=${esc("$host:9090")}&enroll=${esc("$host:9443")}" +
         "&caf=$caf&inv=inv-7k2m9x.${b64.encodeToString(ByteArray(32) { 0x11 })}"
+}
+
+/** Agent für `GetClusterSettings`/`SetClusterSettings`: hält den Stand, prüft die Basisversion wie der echte. */
+class FakeSettings : io.github.marcobockelbrink.kubepulse.model.ClusterSettingsSource {
+    var current = io.github.marcobockelbrink.kubepulse.core.ClusterSettings(
+        io.github.marcobockelbrink.kubepulse.core.NodeGrace.DEFAULT, version = 0, editable = true, persisted = true,
+    )
+
+    /** Scheitert jeder Abruf bzw. jedes Speichern mit diesem Fehler. */
+    var failure: Throwable? = null
+    var setFailure: Throwable? = null
+
+    /** Scheitert nur jeder Abruf (nicht das Speichern) mit diesem Fehler. */
+    var getFailure: Throwable? = null
+
+    /** Ob nach dem Speichern `persisted` gilt (Push an). */
+    var persistedAfterSet = true
+    var gets = 0
+
+    /** Gespeichert: (Werte, Basisversion, Token). */
+    val sets = mutableListOf<Triple<io.github.marcobockelbrink.kubepulse.core.NodeGrace, Long, String?>>()
+
+    /** Token je Abruf. */
+    val tokens = mutableListOf<String?>()
+
+    override suspend fun get(config: ClusterConfig, identity: ClientIdentity, accessToken: String?): io.github.marcobockelbrink.kubepulse.core.ClusterSettings {
+        gets++
+        tokens += accessToken
+        failure?.let { throw it }
+        getFailure?.let { throw it }
+        return current
+    }
+
+    override suspend fun set(
+        config: ClusterConfig, identity: ClientIdentity, accessToken: String?,
+        grace: io.github.marcobockelbrink.kubepulse.core.NodeGrace, baseVersion: Long,
+    ): io.github.marcobockelbrink.kubepulse.core.ClusterSettings {
+        sets += Triple(grace, baseVersion, accessToken)
+        failure?.let { throw it }
+        setFailure?.let { f -> setFailure = null; throw f }
+        if (baseVersion != current.version) throw io.github.marcobockelbrink.kubepulse.agent.SettingsException.Aborted()
+        current = current.copy(grace = grace, version = current.version + 1, persisted = persistedAfterSet)
+        return current
+    }
+}
+
+/** Ein Aufruf von `ListEvents`. */
+data class EventCall(val cluster: UUID, val since: Instant?, val token: String?)
+
+/** Agent-Attrappe für `ListEvents`: [history] als Antwort, [failure] und [gate] steuern den Ablauf, [maxActive] zeigt Parallelität. */
+class FakeEvents : EventSource {
+    var history = AgentHistory(emptyList(), null, null, null)
+    var failure: Throwable? = null
+
+    /** Hält den nächsten Aufruf an, bis es abgeschlossen wird. */
+    var gate: CompletableDeferred<Unit>? = null
+    val calls = mutableListOf<EventCall>()
+    private var active = 0
+    var maxActive = 0
+
+    override suspend fun listEvents(config: ClusterConfig, identity: ClientIdentity, since: Instant?, accessToken: String?): AgentHistory {
+        calls += EventCall(config.id, since, accessToken)
+        active++
+        maxActive = maxOf(maxActive, active)
+        try {
+            gate?.let { gate = null; it.await() }
+            failure?.let { throw it }
+            return history
+        } finally {
+            active--
+        }
+    }
 }

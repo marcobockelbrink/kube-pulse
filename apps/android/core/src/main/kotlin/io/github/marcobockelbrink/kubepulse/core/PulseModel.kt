@@ -5,7 +5,7 @@ import java.time.Instant
 /** Spiegel von `kubepulse.v1.Status` (proto: UNSPECIFIED=0, GREEN=1, YELLOW=2, RED=3). */
 enum class PulseStatus { UNSPECIFIED, GREEN, YELLOW, RED }
 
-data class NotReadyNode(val name: String, val since: Instant?, val reason: String)
+data class NotReadyNode(val name: String, val since: Instant?, val reason: String, val state: NodeState = NodeState.NOT_READY)
 
 /**
  * Abstürzender Pod. [reason] (z. B. „OOMKilled“), [exitCode], [container] und [image] gehören zum ersten
@@ -21,6 +21,8 @@ data class CrashingPod(
     val exitCode: Int? = null,
     val container: String = "",
     val image: String = "",
+    /** Name des hängenden Rollouts im selben Namespace, zu dem der Pod gehört; leer, wenn keiner (oder älterer Agent). */
+    val rollout: String = "",
 )
 
 /**
@@ -33,6 +35,37 @@ data class StuckPod(
     val reason: String,
     val container: String,
     val image: String,
+    val since: Instant?,
+)
+
+/** Warum ein Rollout hängt (Wire-Werte `crashing`, `not_ready`, `deadline`); was die App nicht kennt, ist [UNKNOWN]. */
+enum class RolloutReason {
+    CRASHING, NOT_READY, DEADLINE, UNKNOWN;
+
+    companion object {
+        fun fromWire(raw: String): RolloutReason = when (raw) {
+            "crashing" -> CRASHING
+            "not_ready" -> NOT_READY
+            "deadline" -> DEADLINE
+            else -> UNKNOWN
+        }
+    }
+}
+
+/**
+ * Rollout (Deployment, StatefulSet, DaemonSet), der nicht fertig wird. [kind] wie vom Agenten („Deployment“ …),
+ * unbekannte Arten unverändert. [ready] bereite neue Pods, [updated] neue Pods, [desired] gewünschte Pods,
+ * [restarts] Neustarts der neuen Pods.
+ */
+data class StuckRollout(
+    val namespace: String,
+    val name: String,
+    val kind: String,
+    val reason: RolloutReason,
+    val ready: Int,
+    val updated: Int,
+    val desired: Int,
+    val restarts: Int,
     val since: Instant?,
 )
 
@@ -117,12 +150,20 @@ data class PulseSnapshot(
     val nodesTotal: Int = 0,
     val nodesReady: Int = 0,
     val notReadyNodes: List<NotReadyNode> = emptyList(),
+    /** Nicht bereite Nodes, die beitreten (jünger als die Anlaufzeit); 0 bei älteren Agenten. Färben nicht rot. */
+    val nodesJoining: Int = 0,
+    /** Nicht bereite Nodes in Wartung (gesperrt, innerhalb der Wartungsfrist); 0 bei älteren Agenten. Färben nicht rot. */
+    val nodesMaintenance: Int = 0,
     val crashingPods: List<CrashingPod> = emptyList(),
     val podsCrashing: Int = 0,
     /** Hängende Pods (höchstens 20, der am längsten hängende zuerst); leer bei älteren Agenten. */
     val stuckPods: List<StuckPod> = emptyList(),
     /** Gesamtzahl hängender Pods, auch über die Liste hinaus. */
     val podsStuck: Int = 0,
+    /** Hängende Rollouts (höchstens 20, der am längsten hängende zuerst); leer bei älteren Agenten. */
+    val stuckRollouts: List<StuckRollout> = emptyList(),
+    /** Gesamtzahl hängender Rollouts, auch über die Liste hinaus. */
+    val rolloutsStuck: Int = 0,
     /** Hinweise an Nodes (höchstens 20); sie ändern die Ampel nie. */
     val nodeNotices: List<NodeNotice> = emptyList(),
     /** Gesamtzahl der Nodes mit Hinweis, auch über die Liste hinaus. */
@@ -136,6 +177,9 @@ data class PulseSnapshot(
     val protocolLevel: Int = 0,
     /** Niedrigste App-Stufe, die der Agent bedient; 0 = Feld fehlt = Stufe 1. */
     val minAppLevel: Int = 0,
+    val cve: CveCheck = CveCheck.AGENT_TOO_OLD,
+    /** Kern-Zertifikate; `null` bei einem Agenten ohne die Prüfung. Sie ändern die Ampel nie. */
+    val certs: CertCheck? = null,
 ) {
     /**
      * Abstürzende bzw. hängende Pods für jede Anzeige: nie weniger, als gelistet sind (ein Agent, der eine
@@ -143,6 +187,18 @@ data class PulseSnapshot(
      */
     val crashingCount: Int get() = maxOf(podsCrashing, crashingPods.size)
     val stuckCount: Int get() = maxOf(podsStuck, stuckPods.size)
+
+    /** Nodes, die wirklich nicht bereit sind (rot): ohne die beitretenden und die in Wartung; nie negativ. */
+    val nodesNotReady: Int get() = maxOf(0, nodesTotal - nodesReady - joiningShown - maintenanceShown)
+
+    /** Beitretende Nodes für jede Anzeige: nie mehr, als nicht bereit sind (wie iOS `NodeCounts`). */
+    val joiningShown: Int get() = nodesJoining.coerceIn(0, maxOf(0, nodesTotal - nodesReady))
+
+    /** Nodes in Wartung für jede Anzeige: nie mehr, als nach den beitretenden noch nicht bereit sind. */
+    val maintenanceShown: Int get() = nodesMaintenance.coerceIn(0, maxOf(0, nodesTotal - nodesReady - joiningShown))
+
+    /** Hängende Rollouts für jede Anzeige: nie weniger, als gelistet sind. Rollouts zählen nicht zu [problemCount]. */
+    val rolloutCount: Int get() = maxOf(rolloutsStuck, stuckRollouts.size)
 
     /** Alle Pods mit Problemen. Die Summe läuft nie über (riesige Zahlen eines kaputten Agenten). */
     val problemCount: Int get() = saturatedSum(crashingCount, stuckCount)
