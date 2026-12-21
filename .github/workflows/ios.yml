@@ -59,6 +59,12 @@ jobs:
       - name: test (KubePulseKit + App im Simulator)
         run: make -C apps/ios test
 
+      # UI-Rundgang (Rauchprobe) mit Demo-Daten (-KPDemo, nur Debug): eigener Schritt, damit die
+      # schnellen Unit-Tests nicht darauf warten und ein Fehler hier sofort zuzuordnen ist.
+      - name: UI-Rundgang im Simulator
+        timeout-minutes: 20
+        run: make -C apps/ios ui-test
+
       # Software-Schluessel nur im Simulator: im Geraete-Build (iphoneos) darf
       # SimulatorSoftwareKeyProvider nicht vorkommen; Gegenprobe im Simulator-Build.
       - name: kein Software-Schluessel im Geraete-Build

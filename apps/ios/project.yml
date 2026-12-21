@@ -82,6 +82,7 @@ targets:
     scheme:
       testTargets:
         - KubePulseTests
+        - KubePulseUITests
   # Passt Mitteilungen an (Name, Status, Details); liest nur die geteilte Keychain.
   NotificationService:
     type: app-extension
@@ -120,3 +121,16 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.tests
         GENERATE_INFOPLIST_FILE: YES
+  # UI-Rundgang (Rauchprobe): startet die App mit `-KPDemo mixed` (nur Debug), ohne Netz und Keychain.
+  KubePulseUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - KubePulseUITests
+    dependencies:
+      - target: KubePulse
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: KubePulse
