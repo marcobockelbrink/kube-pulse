@@ -9,7 +9,8 @@
   /// Start: `-KPDemo green|mixed|grey|empty|add|locked` und optional
   /// `-KPDemoOpen <Clustername>` (öffnet das Detail) bzw. bei `add`
   /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten). `-KPDemoPush` zeigt bei Produktion den
-  /// Abschnitt „Benachrichtigungen“ mit der Voreinstellung (ohne Relay).
+  /// Abschnitt „Benachrichtigungen“ mit der Voreinstellung (ohne Relay). `-KPDemoOrientation portrait|landscape`
+  /// dreht hoch oder quer (`OverviewView`).
   @MainActor enum Demo {
     /// Markierung des Demo-Starts für `scripts/check-no-software-key.sh`: Der Text muss mindestens 16 Byte
     /// lang sein, denn kürzere legt der optimierte Build nicht als Text ab (dann fände die Prüfung nichts).
@@ -25,7 +26,6 @@
         records: records, events: DemoScenario.events(records, now: now), locked: scenario == "locked")
       UserDefaults(suiteName: DemoScenario.defaultsSuite)?.set(true, forKey: startMarker)
       guard records.count >= 3 else { return model }
-      DemoScenario.putToSleep(model, records, now: now)
       let (prod, staging, lab) = (records[0].id, records[1].id, records[2].id)
       switch scenario {
       case "green":

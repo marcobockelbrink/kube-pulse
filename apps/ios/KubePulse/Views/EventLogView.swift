@@ -278,6 +278,7 @@ struct EventLogView: View {
       .padding(.top, 8)
       .padding(.bottom, 28)
     }
+    .readableColumn()
     .background(Theme.background.ignoresSafeArea())
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)

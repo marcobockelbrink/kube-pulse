@@ -329,8 +329,6 @@ final class AppModel: ObservableObject {
   @Published var pushAvailability: [UUID: PushAvailState] = [:]
   /// Letzter Stand je Cluster beim Relay: Schlafzeit, letzte Meldung, Abmeldung (Logik in SleepCoordinator.swift).
   @Published var relayStates: [UUID: ClusterRelayState] = [:]
-  /// Nur Demo-Modus: fester Stand für Beispiel-Cluster (die Demo spricht mit keinem Relay).
-  var demoSilence: [UUID: SilenceInfo] = [:]
   #if DEBUG
     /// Nur Vorschau: fester Zustand des Benachrichtigungs-Abschnitts (`setPushStateForPreview`).
     @Published var pushPreview: [UUID: PushUIState] = [:]
