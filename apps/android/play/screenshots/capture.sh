@@ -20,16 +20,28 @@ WAIT="${WAIT:-12}"
   || { echo "FEHLER: kein Emulator (für ein echtes Gerät ANDROID_SERIAL setzen)" >&2; exit 1; }
 [ "${SKIP_INSTALL:-0}" = 1 ] || "$ADB" install -r "$APK" >/dev/null
 
+# Willkommen und Hinzufügen laufen ohne Demo: Echte Cluster auf dem Gerät dürfen nie in Store-Bilder.
+# Debug-Build, daher per run-as lesbar; gibt es einen Cluster-Speicher, brechen wir ab.
+if "$ADB" shell run-as "$PKG" ls no_backup/kube-puls-store.bin >/dev/null 2>&1; then
+  echo "FEHLER: Auf dem Gerät sind Cluster eingerichtet (kube-puls-store.bin). Erst App-Daten löschen" >&2
+  echo "        (adb shell pm clear $PKG) oder einen frischen Emulator nehmen." >&2
+  exit 1
+fi
+
 # Feste Bildschirmgröße und Lage, helle Darstellung, ruhige Statusleiste (Demo-Modus von SystemUI).
 OLD_ACCEL="$("$ADB" shell settings get system accelerometer_rotation | tr -d '\r')"
 OLD_ROT="$("$ADB" shell settings get system user_rotation | tr -d '\r')"
 OLD_DEMO="$("$ADB" shell settings get global sysui_demo_allowed | tr -d '\r')"
 OLD_NIGHT="$("$ADB" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p')"
+# Vorherige Überschreibungen (leer, wenn keine gesetzt war) und App-Sprache genau wiederherstellen.
+OLD_SIZE="$("$ADB" shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')"
+OLD_DENSITY="$("$ADB" shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')"
+OLD_LOCALES="$("$ADB" shell cmd locale get-app-locales "$PKG" 2>/dev/null | tr -d '\r' | sed -n 's/.* are \[\(.*\)\]$/\1/p')"
 cleanup() {
   "$ADB" shell am broadcast -a com.android.systemui.demo -e command exit >/dev/null || true
-  "$ADB" shell cmd locale set-app-locales "$PKG" --locales "" >/dev/null 2>&1 || true
-  "$ADB" shell wm size reset >/dev/null || true
-  "$ADB" shell wm density reset >/dev/null || true
+  "$ADB" shell cmd locale set-app-locales "$PKG" --locales "${OLD_LOCALES:-}" >/dev/null 2>&1 || true
+  if [ -n "$OLD_SIZE" ]; then "$ADB" shell wm size "$OLD_SIZE" >/dev/null || true; else "$ADB" shell wm size reset >/dev/null || true; fi
+  if [ -n "$OLD_DENSITY" ]; then "$ADB" shell wm density "$OLD_DENSITY" >/dev/null || true; else "$ADB" shell wm density reset >/dev/null || true; fi
   "$ADB" shell settings put system accelerometer_rotation "${OLD_ACCEL:-1}" >/dev/null || true
   "$ADB" shell settings put system user_rotation "${OLD_ROT:-0}" >/dev/null || true
   [ "$OLD_DEMO" = null ] && "$ADB" shell settings delete global sysui_demo_allowed >/dev/null 2>&1 \
