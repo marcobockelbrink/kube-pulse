@@ -94,6 +94,10 @@ English version below: [English](#english).
   erfundene Cluster, deren Zustand sich etwa alle 75 s ändert; das Band
   „Demo · erfundene Daten“ mit „Beenden“ bleibt sichtbar. Die Demo verbindet
   sich mit nichts und mischt sich nie mit echten Clustern.
+- Telefon hoch und quer, Tablet: Bei wenig Höhe (Telefon quer) steht die Ampel klein neben der
+  Überschrift; auf breiten Bildschirmen stehen Übersicht, Detail und Verlauf in einer mittigen
+  Spalte (höchstens 640 dp, `ui/Layout.kt`, wie iOS). Der Clustername geht in der Liste vor,
+  gekürzt wird zuerst der Grund rechts.
 - Deutsch und Englisch nach Systemsprache, hell und dunkel nach Systemeinstellung.
 - Ampel-Regeln (rot/gelb/grün/grau, „nie grün ohne frische Daten“) wie iOS:
   [docs/app-ios.md#ampel-regeln](app-ios.md#ampel-regeln). Die App beobachtet
@@ -425,8 +429,10 @@ the light. Notifications per cluster: red, yellow, green again, unreachable,
 vulnerabilities (off / medium and up / high and up / critical only), certificates, include
 details. Demo without a cluster: "Try the demo" on the welcome screen, three sample
 clusters that change about every 75 s, a "Demo · made-up data" banner with "Exit";
-the demo connects to nothing. German and English, light and dark. Not yet on
-Android: history and feedback.
+the demo connects to nothing. Phone portrait and landscape and tablets: with little height
+the light is small next to the headline, on wide screens the overview, detail and history sit in
+a centred column (at most 640 dp, `ui/Layout.kt`, as on iOS). German and English, light and dark. Not yet on
+Android: feedback.
 
 **Nodes come and go:** joining and cordoned nodes show grey as "joining" or "in maintenance" in
 the detail, the header counts "4/5 nodes · 1 joining · 1 in maintenance"; they do not turn red

@@ -122,6 +122,14 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private val records = MutableStateFlow<List<ClusterRecord>>(emptyList())
     private val states = MutableStateFlow<Map<UUID, ClusterState>>(emptyMap())
     private val ticks = MutableStateFlow(0L)
+
+    /**
+     * Zuletzt gelesener Stand je Cluster beim Relay (auch vorgehalten in der Ablage). Steht hier oben, weil [realRows]
+     * es kombiniert und [clusters] schon im Konstruktor sammelt (`stateIn(Eagerly)`): Weiter unten wäre es dann noch
+     * `null`: Absturz, wenn das Modell auf Main.immediate entsteht, und ein Wettlauf, wenn es auf IO entsteht
+     * (`ModelHost`) und der erste Sammler schon auf Main läuft.
+     */
+    private val relayStates = MutableStateFlow<Map<UUID, ClusterRelayState>>(emptyMap())
     private val demo = MutableStateFlow<DemoSession?>(null)
 
     private val mutableLoadFailed = MutableStateFlow(false)
@@ -169,6 +177,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     /** Letzte Meldung für einen Hinweis; [clearProblem] nach dem Anzeigen. */
     val problem: StateFlow<Problem?> = mutableProblem.asStateFlow()
 
+    /** Steht vor [clusters]: [realRows] liest es schon beim ersten Sammeln (siehe [relayStates]). */
+    private val registrar: PushRegistrar? = env.push?.let { PushRegistrar(env.repository, it.relay, it.fcm, env.clock) }
+
     val isDemo: StateFlow<Boolean> = demo.map { it != null }.stateIn(this.scope, SharingStarted.Eagerly, false)
 
     /** Angezeigte Cluster (echt oder Demo), schlimmster zuerst, dann nach Name. */
@@ -184,7 +195,6 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     // Push
 
-    private val registrar: PushRegistrar? = env.push?.let { PushRegistrar(env.repository, it.relay, it.fcm, env.clock) }
     private val fetchedPush = MutableStateFlow<Map<UUID, PushState>>(emptyMap())
     private val mutablePushBusy = MutableStateFlow<Set<UUID>>(emptySet())
     private val mutableNotificationRequest = MutableStateFlow(false)
@@ -253,7 +263,6 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private var active = false
     private var ticker: Job? = null
 
-    private val opened: Job = this.scope.launch { if (withContext(env.io) { openStore() }) afterOpen() }
 
     private class Watching(val watcher: PulseWatcher, val collector: Job)
 
@@ -265,9 +274,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             sortRows(
                 list.map { c ->
                     val record = ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: mutablePushDefaults.value)
-                    // Der schlafende Beispiel-Cluster: bis zum nächsten Morgen um 07:00 (die Demo spricht mit keinem Relay).
-                    val silence = c.sleepsUntil?.takeIf { c.state == ClusterState.NoConnection }?.let { SilenceInfo.Sleeping(it) }
-                    ClusterRow(record, c.state, light(c.state, now), silence = silence)
+                    ClusterRow(record, c.state, light(c.state, now))
                 },
             )
         }
@@ -747,13 +754,15 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 val old = io { tokens.store(issuer, t) }
                 fresh = null
                 old?.let { replaced = it to t }
-                val current = record(id) ?: target
-                val updated = current.copy(
-                    enrolledAt = env.clock.instant(),
-                    deviceNotAfter = chain.notAfter,
-                    signedInAs = IdTokenClaims.displayName(t.idToken) ?: current.signedInAs,
-                )
-                io { repo.putCluster(updated, StoredChain(chain.chainDer, chain.notAfter)) }
+                // Änderung je Feld auf den gespeicherten Stand: eine gleichzeitige Umbenennung bleibt erhalten.
+                val enrolledAt = env.clock.instant()
+                val signedInAs = IdTokenClaims.displayName(t.idToken)
+                val fallback = record(id) ?: target
+                io {
+                    repo.putCluster(id, StoredChain(chain.chainDer, chain.notAfter), fallback = fallback) {
+                        it.copy(enrolledAt = enrolledAt, deviceNotAfter = chain.notAfter, signedInAs = signedInAs ?: it.signedInAs)
+                    }
+                }
                 records.value = repo.records()
                 outcome = AddProgress.Done
                 recordEvents(listOf(LogKind.DEVICE_RENEWED), id)
@@ -954,8 +963,6 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     // Schlafzeit, Abmeldung und Stille: was die App beim Relay über einen Cluster liest und setzt
 
-    /** Zuletzt gelesener Stand je Cluster beim Relay (auch vorgehalten in der Ablage). */
-    private val relayStates = MutableStateFlow<Map<UUID, ClusterRelayState>>(emptyMap())
     private val relayReadAt = HashMap<UUID, java.time.Instant>()
 
     /**
@@ -1959,18 +1966,20 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             null
         } ?: return null
         val r = record(id) ?: return notAfter
-        if (r.deviceNotAfter != notAfter) saveRecord(r.copy(deviceNotAfter = notAfter))
+        if (r.deviceNotAfter != notAfter) saveRecord(id) { it.copy(deviceNotAfter = notAfter) }
         return notAfter
     }
 
     /**
-     * Datensatz speichern (bestmöglich) und die Liste im Speicher erneuern. `false`: nicht gespeichert, die Liste
-     * zeigt weiter den alten Stand. Hintergrund-Daten (Ablauf, Versuchszeit) kommen beim nächsten Vorgang wieder;
-     * was die Nutzerin selbst ändert, meldet der Aufrufer ([saveNameChange]).
+     * Datensatz von [id] mit [change] ändern und speichern (bestmöglich), dann die Liste im Speicher erneuern.
+     * [change] wirkt auf den gespeicherten aktuellen Stand, nie auf eine ältere Kopie: So überschreibt die Wartung
+     * keine gleichzeitige Umbenennung und umgekehrt. `false`: nicht gespeichert, die Liste zeigt weiter den alten
+     * Stand. Hintergrund-Daten (Ablauf, Versuchszeit) kommen beim nächsten Vorgang wieder; was die Nutzerin selbst
+     * ändert, meldet der Aufrufer ([saveNameChange]).
      */
-    private suspend fun saveRecord(r: ClusterRecord): Boolean {
+    private suspend fun saveRecord(id: UUID, change: (ClusterRecord) -> ClusterRecord): Boolean {
         val saved = try {
-            io { repo.updateRecord(r) }
+            io { repo.updateRecord(id, change) }
             true
         } catch (e: CancellationException) {
             throw e
@@ -1983,7 +1992,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     /** Neuen Namen speichern; scheitert das, bleibt der alte Name und es gibt einen Hinweis (wie iOS). */
     private suspend fun saveNameChange(target: ClusterRecord, name: String) {
-        if (!saveRecord(target.copy(config = target.config.copy(name = name)))) mutableProblem.value = Problem.STORE_WRITE
+        if (!saveRecord(target.id) { it.copy(config = it.config.copy(name = name)) }) mutableProblem.value = Problem.STORE_WRITE
     }
 
     /**
@@ -2054,7 +2063,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         // Erst den Versuch vermerken, im Speicher vor dem Schreiben (auch wenn die Antwort verloren geht oder das
         // Speichern scheitert: morgen wieder).
         renewAttempts[id] = now
-        saveRecord(r.copy(renewAttemptAt = now))
+        saveRecord(id) { it.copy(renewAttemptAt = now) }
         try {
             io { identities.renew(id) }
         } catch (e: CancellationException) {
@@ -2115,7 +2124,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         } catch (_: Exception) {
             return PendingSwitch.KEPT
         }
-        record(id)?.let { saveRecord(it.copy(deviceNotAfter = notAfter, enrolledAt = env.clock.instant(), renewAttemptAt = null)) }
+        val enrolledAt = env.clock.instant()
+        saveRecord(id) { it.copy(deviceNotAfter = notAfter, enrolledAt = enrolledAt, renewAttemptAt = null) }
         recordEvents(listOf(LogKind.DEVICE_RENEWED), id)
         renewAttempts -= id
         lastPendingTry -= id
@@ -2175,6 +2185,14 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         watchers.values.forEach { it.watcher.stop() }
         demo.value?.driver?.stop()
     }
+
+
+    /**
+     * Öffnet die Ablage. Steht als letzte Eigenschaft der Klasse: `openStore` und `afterOpen` laufen sonst womöglich
+     * (auf IO bzw. Main, parallel zum Konstruktor, siehe `ModelHost`) los, bevor weiter unten deklarierte Felder gesetzt
+     * sind, und ein späterer Initialisierer überschriebe dann z. B. einen schon gestarteten Job mit `null`.
+     */
+    private val opened: Job = this.scope.launch { if (withContext(env.io) { openStore() }) afterOpen() }
 
     internal companion object {
         /** Ohne Anlass fragt die App den Stand eines Clusters beim Relay höchstens so oft ab. */

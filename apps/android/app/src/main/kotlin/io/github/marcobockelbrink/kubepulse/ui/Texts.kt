@@ -223,7 +223,7 @@ private const val GIB = 1024L * MIB
 
 /** Zahl mit höchstens einer Nachkommastelle in der Sprache der App („4,2“, „8“). */
 private fun amount(res: Resources, value: Double): String =
-    NumberFormat.getNumberInstance(res.configuration.locales[0]).apply {
+    NumberFormat.getNumberInstance(appLocale(res)).apply {
         maximumFractionDigits = 1
         isGroupingUsed = false
         roundingMode = RoundingMode.HALF_UP
@@ -336,12 +336,13 @@ fun silenceLine(res: Resources, info: SilenceInfo, now: Instant, zone: java.time
 /** „07:00“, an einem anderen Tag als heute „Mo 07:00“ (Uhrzeit des Telefons, 24 Stunden). */
 fun silenceTime(res: Resources, at: Instant, now: Instant, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
     val t = at.atZone(zone)
-    val clock = "%02d:%02d".format(t.hour, t.minute)
+    // Immer Ziffern 0–9 (Locale.ROOT), wie im Text daneben; mit der Gerätesprache wären es z. B. arabische.
+    val clock = String.format(Locale.ROOT, "%02d:%02d", t.hour, t.minute)
     if (t.toLocalDate() == now.atZone(zone).toLocalDate()) return clock
     // Mehr als sechs Tage entfernt: mit Datum, sonst wäre der Wochentag mehrdeutig.
     if (java.time.Duration.between(at, now).abs() > java.time.Duration.ofDays(6)) {
-        val date = if (res.configuration.locales[0].language == "de") {
-            "%02d.%02d.".format(t.dayOfMonth, t.monthValue)
+        val date = if (appLocale(res).language == "de") {
+            String.format(Locale.ROOT, "%02d.%02d.", t.dayOfMonth, t.monthValue)
         } else {
             "${t.dayOfMonth} ${res.getStringArray(R.array.months_short)[t.monthValue - 1]}"
         }
@@ -380,11 +381,24 @@ fun age(res: Resources, since: Instant, now: Instant): String {
     }
 }
 
+/**
+ * Sprache für Datums- und Zahlenformate: die Sprache, in der Android die App-Texte gewählt hat (`app_language`), mit
+ * der Region des Geräts. Auf einem französischen Gerät (keine französischen Texte, also Englisch) heißt ein Datum so
+ * „Saturday …“ statt „samedi …“ und passt zu den Texten darum herum.
+ */
+fun appLocale(res: Resources): Locale {
+    val device = res.configuration.locales[0] ?: Locale.getDefault()
+    val language = res.getString(R.string.app_language)
+    if (device.language == language) return device
+    return runCatching { Locale.Builder().setLanguage(language).setRegion(device.country).build() }
+        .getOrDefault(Locale.forLanguageTag(language))
+}
+
 /** Wie Uhrzeiten geschrieben werden: Sprache, Zeitzone und die 12-/24-Stunden-Einstellung des Geräts. */
 data class TimeStyle(val locale: Locale, val zone: ZoneId, val use24Hour: Boolean) {
     companion object {
         fun of(context: Context, zone: ZoneId = ZoneId.systemDefault()) = TimeStyle(
-            locale = context.resources.configuration.locales[0],
+            locale = appLocale(context.resources),
             zone = zone,
             use24Hour = android.text.format.DateFormat.is24HourFormat(context),
         )

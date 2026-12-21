@@ -231,9 +231,13 @@ class ClusterRepository(
         return promoted!!
     }
 
-    /** Nur den Datensatz ersetzen (Ablauf, Versuchszeit); ohne gespeicherten Cluster geschieht nichts. */
-    fun updateRecord(record: ClusterRecord) = mutate { d ->
-        if (d.records.none { it.id == record.id }) d else d.copy(records = d.records.map { if (it.id == record.id) record else it })
+    /**
+     * Den gespeicherten Datensatz von [id] mit [change] ändern, unter der Sperre und auf dem aktuellen Stand: Wer
+     * nur ein Feld setzt, überschreibt so nie eine gleichzeitige Änderung eines anderen Felds (z. B. Wartung und
+     * Umbenennen). Ohne gespeicherten Cluster geschieht nichts.
+     */
+    fun updateRecord(id: UUID, change: (ClusterRecord) -> ClusterRecord) = mutate { d ->
+        if (d.records.none { it.id == id }) d else d.copy(records = d.records.map { if (it.id == id) change(it) else it })
     }
 
     fun pushConfig(id: UUID): PushClusterConfig? = data?.push?.get(id)
@@ -250,6 +254,21 @@ class ClusterRepository(
             base.records + record
         }
         base.copy(records = records, chains = base.chains + (record.id to chain), pendingChains = base.pendingChains - record.id)
+    }
+
+    /**
+     * Neue Kette für einen Cluster und seinen Datensatz mit [change] ändern, unter der Sperre und auf dem
+     * gespeicherten aktuellen Stand (wie [updateRecord]): So überschreibt ein erneutes Anmelden keine gleichzeitige
+     * Umbenennung. Ist der Cluster nicht (mehr) gespeichert, wird [fallback] mit [change] angelegt.
+     */
+    fun putCluster(id: UUID, chain: StoredChain, fallback: ClusterRecord, change: (ClusterRecord) -> ClusterRecord) = mutate { d ->
+        val current = d.records.firstOrNull { it.id == id }
+        val records = if (current != null) {
+            d.records.map { if (it.id == id) change(it) else it }
+        } else {
+            d.records + change(fallback)
+        }
+        d.copy(records = records, chains = d.chains + (id to chain), pendingChains = d.pendingChains - id)
     }
 
     /** Nur die Schalter (Demo-freie Ablage ohne Push-Dienst); siehe [applyPush]. */

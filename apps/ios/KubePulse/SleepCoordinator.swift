@@ -176,7 +176,6 @@ extension AppModel {
   /// Grund nicht lesbar ist oder die App den Relay für ihn nicht fragt.
   func silenceInfo(of id: UUID, now: Date) -> SilenceInfo? {
     guard case .noConnection = state(of: id) else { return nil }
-    if let demo = demoSilence[id] { return demo }
     guard relayActive(id) else { return nil }
     return SilenceInfo(state: relayStates[id], now: now)
   }

@@ -25,6 +25,33 @@ final class SmokeTests: XCTestCase {
     element.tap()
   }
 
+  /// Eine Ebene zurück. Normal über den Zurück-Knopf; beim zugeklappten iPhone Duo liegt er in der Systemleiste
+  /// neben der App und gilt für XCUITest nicht als antippbar – dann wie von Hand vom linken Rand wischen.
+  func goBack(_ app: XCUIApplication) {
+    // Auf dem Duo gehört der Knopf nicht zur App (XCUITest sieht ihn gar nicht), daher nur kurz warten.
+    let button = app.navigationBars.buttons.firstMatch
+    let ready = expectation(for: NSPredicate(format: "exists == true AND hittable == true"), evaluatedWith: button)
+    if XCTWaiter().wait(for: [ready], timeout: 5) == .completed {
+      button.tap()
+    } else {
+      let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+      edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+    }
+  }
+
+  /// Schließt das Einstellungs-Blatt. Normal über „Fertig“; beim zugeklappten iPhone Duo liegen die Knöpfe der
+  /// Leiste neben der App – dann das Blatt wie von Hand nach unten ziehen.
+  func closeSettings(_ app: XCUIApplication) {
+    let done = app.buttons["kp.settings.done"]
+    let ready = expectation(for: NSPredicate(format: "exists == true AND hittable == true"), evaluatedWith: done)
+    if XCTWaiter().wait(for: [ready], timeout: 5) == .completed {
+      done.tap()
+    } else {
+      let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+      top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+    }
+  }
+
   /// Öffnet über das Zahnrad die App-Einstellungen und darin die Cluster-Einstellungen von [name].
   func openClusterSettings(_ app: XCUIApplication, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
     tap(app.buttons["kp.overview.settings"], "Knopf Einstellungen", file: file, line: line)
@@ -45,12 +72,12 @@ final class SmokeTests: XCTestCase {
     // Detail: Produktion ist rot, weil worker-4 nicht bereit ist.
     tap(app.staticTexts["Produktion"].firstMatch, "Produktion in der Übersicht")
     XCTAssertTrue(app.staticTexts["worker-4"].firstMatch.waitForExistence(timeout: 10), "Detail zeigt den Node worker-4")
-    tap(app.navigationBars.buttons.firstMatch, "Zurück")
+    goBack(app)
 
     // Verlauf: mindestens ein Eintrag.
     tap(app.buttons["kp.overview.history"], "Knopf Verlauf")
     XCTAssertTrue(app.descendants(matching: .any)["kp.event.row"].firstMatch.waitForExistence(timeout: 10), "Verlauf zeigt Einträge")
-    tap(app.navigationBars.buttons.firstMatch, "Zurück")
+    goBack(app)
 
     // App-Einstellungen mit der Zeile Produktion, dann die Cluster-Einstellungen.
     openClusterSettings(app, "Produktion")
@@ -66,11 +93,8 @@ final class SmokeTests: XCTestCase {
     let app = launchDemo()
     openClusterSettings(app, "Produktion")
 
-    // Auf Name und Stift rechts tippen: Die Zeile reagiert nur dort, nicht in ihrer leeren Mitte.
-    let nameRow = app.buttons["kp.cluster.name"]
-    let ready = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: nameRow)
-    XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 10), .completed, "Namenszeile mit Stift antippbar")
-    nameRow.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+    // Die ganze Zeile ist antippbar: XCUITest tippt in ihre Mitte, dort steht weder Text noch Stift.
+    tap(app.buttons["kp.cluster.name"], "Namenszeile mit Stift")
     let field = app.textFields["kp.rename.field"]
     XCTAssertTrue(field.waitForExistence(timeout: 10), "Feld im Umbenennen-Blatt")
     // Feld zuverlässig leeren, ohne Bearbeiten-Menü: so oft löschen, wie der Text lang ist.
@@ -88,8 +112,8 @@ final class SmokeTests: XCTestCase {
     XCTAssertTrue(restore.waitForExistence(timeout: 10), "Originalnamen wiederherstellen")
 
     // Übersicht zeigt den neuen Namen.
-    tap(app.navigationBars.buttons.firstMatch, "Zurück")
-    tap(app.buttons["kp.settings.done"], "Fertig")
+    goBack(app)
+    closeSettings(app)
     XCTAssertTrue(app.staticTexts["Live"].firstMatch.waitForExistence(timeout: 10), "Übersicht zeigt Live")
     XCTAssertFalse(app.staticTexts["Produktion"].exists, "Übersicht zeigt nicht mehr Produktion")
 

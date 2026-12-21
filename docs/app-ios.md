@@ -166,8 +166,12 @@ spätestens nach 5 s.
 
 Voraussetzungen: Mac mit Xcode 27.3 (Simulator iOS 27.3),
 [XcodeGen](https://github.com/yonaskolb/XcodeGen) und – nur für `proto` –
-`protoc` in Version 36.2 (`brew install protobuf`). Die App läuft ab iOS 26 und
-nur auf dem iPhone.
+`protoc` in Version 36.2 (`brew install protobuf`). Die App läuft ab iOS 26 auf
+iPhone (auch iPhone Duo) und iPad. Auf dem iPad und auf breiten Bildschirmen steht der Inhalt
+von Übersicht, Detail und Verlauf in einer mittigen Spalte (höchstens 640 pt); bei wenig Höhe
+(iPhone quer) steht die Ampel klein neben der Überschrift (`Support/Layout.swift`). Im
+Debug-Build dreht `-KPDemoOrientation portrait|landscape` die Übersicht hoch oder quer (der
+Simulator läuft ohne Oberfläche).
 
 Alle Ziele aus dem Repo-Wurzelverzeichnis:
 
@@ -593,7 +597,7 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
 - Keine Eingabe von Hand, nur Einrichtungs-Link.
 - Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
   und neu hinzufügen.
-- Nur iPhone (kein iPad-/Mac-Layout), keine Android-App (später nativ, ADR-004).
+- Kein eigenes iPad-Layout (mittige Spalte statt zwei Spalten), keine Mac-App.
 
 ## English
 
@@ -752,7 +756,11 @@ clusters have a pulse again, after 5 s at the latest.
 
 Requirements: a Mac with Xcode 27.3 (iOS 27.3 simulator),
 [XcodeGen](https://github.com/yonaskolb/XcodeGen) and – for `proto` only –
-`protoc` 36.2 (`brew install protobuf`). The app runs on iOS 26 and later, iPhone only.
+`protoc` 36.2 (`brew install protobuf`). The app runs on iOS 26 and later on
+iPhone (including iPhone Duo) and iPad. On iPad and wide screens the overview, detail and history
+sit in a centred column (at most 640 pt); with little height (iPhone in landscape) the light is
+small next to the headline (`Support/Layout.swift`). In debug builds
+`-KPDemoOrientation portrait|landscape` turns the overview (the simulator runs headless).
 
 All targets from the repository root:
 
@@ -1103,4 +1111,4 @@ identity, no tracking.
 - No widget, no background refresh (separate steps later).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.
-- iPhone only (no iPad/Mac layout), no Android app yet (native later, ADR-004).
+- No dedicated iPad layout (a centred column instead of two columns), no Mac app.

@@ -87,7 +87,7 @@ class AppModelTest {
         model.startDemo()
         runCurrent()
         assertTrue(model.isDemo.value)
-        assertEquals("drei mit Daten und die schlafende Testumgebung", 4, model.clusters.value.size)
+        assertEquals("drei Beispiel-Cluster", 3, model.clusters.value.size)
         assertFalse(model.clusters.value.any { it.id == real.id })
         val demoId = model.clusters.value.first().id
 
@@ -201,4 +201,18 @@ class AppModelTest {
         assertEquals("alte Kette passt nicht zum neuen Schlüssel", ClusterState.DeviceExpired, state(b.id))
         model.onBackground()
     }
+
+    /**
+     * Das Modell lässt sich auf einem Dispatcher bauen, der sofort startet (wie `Dispatchers.Main.immediate` auf dem
+     * Hauptthread): Die Flows, die schon im Konstruktor gesammelt werden (`stateIn(Eagerly)`), dürfen keine Eigenschaft
+     * nutzen, die erst weiter unten im Konstruktor gesetzt wird. Gefunden in den Gerätetests (NPE in `combine`).
+     */
+    @Test
+    fun modelBuildsOnImmediateDispatcher() = runTest {
+        val env = TestEnv(this)
+        val model = AppModel(env.env, kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)))
+        runCurrent()
+        assertEquals(emptyList<ClusterRow>(), model.clusters.value)
+    }
+
 }

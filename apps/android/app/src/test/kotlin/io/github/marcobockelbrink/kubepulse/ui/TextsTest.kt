@@ -926,4 +926,29 @@ class TextsTest {
         val text = agentSinceText(res, entry(LogKind.AGENT_HISTORY_START).copy(time = Instant.parse("2026-12-09T12:00:00Z")), berlin24)
         assertTrue(text, text.startsWith("Agent history since ") && "Dec 9" in text && "2026" in text && "13:00" in text)
     }
+
+    /**
+     * Gerät auf Französisch: Die App hat keine französischen Texte und zeigt Englisch. Datumsangaben müssen dann
+     * ebenfalls Englisch sein, sonst steht „samedi 19 décembre“ zwischen englischen Texten (gefunden im Emulator).
+     */
+    @Test
+    @Config(qualifiers = "fr-rFR")
+    fun datesFollowTheTextLanguageNotTheDevice() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val style = TimeStyle.of(context, java.time.ZoneId.of("Europe/Paris"))
+        assertEquals("Sprache der Datumsangaben = Sprache der Texte", "en", style.locale.language)
+        val day = java.time.LocalDate.of(2026, 12, 19)
+        val title = eventDayTitle(res, day, java.time.LocalDate.of(2026, 12, 25), style)
+        assertTrue("englisch: $title", title.contains("Saturday") && title.contains("December"))
+    }
+
+
+    /** Passt die Gerätesprache zu den Texten, bleibt die Gerätesprache samt Region (Österreich: eigene Formate). */
+    @Test
+    @Config(qualifiers = "de-rAT")
+    fun matchingLanguageKeepsTheDeviceRegion() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals(Locale.forLanguageTag("de-AT"), TimeStyle.of(context, java.time.ZoneId.of("Europe/Vienna")).locale)
+    }
+
 }

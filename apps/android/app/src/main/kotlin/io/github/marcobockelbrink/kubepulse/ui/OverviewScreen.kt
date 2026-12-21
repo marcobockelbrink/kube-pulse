@@ -1,5 +1,11 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,14 +89,25 @@ fun OverviewScreen(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .readableColumn()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Header(onSettings, onAdd)
-            BigLight(overall)
-            Headline(res, overall, rows, now)
+            when (OverviewLayout.light()) {
+                LightSize.LARGE -> {
+                    BigLight(overall)
+                    Headline(res, overall, rows, now)
+                }
+                // Wenig Höhe (quer): Ampel klein neben dem Satz, die Liste bleibt sichtbar.
+                LightSize.SMALL -> Row(Modifier.fillMaxWidth().testTag("overview.smallLight"), verticalAlignment = Alignment.CenterVertically) {
+                    BigLight(overall, size = LightSize.SMALL)
+                    Spacer(Modifier.size(16.dp))
+                    Headline(res, overall, rows, now, alignStart = true)
+                }
+            }
             if (rows.any { it.state is ClusterState.UpdateRequired }) {
                 NoticeBox(stringResource(R.string.update_banner), Kp.colors.warningBackground, Kp.colors.warningText, icon = Icons.Filled.Warning)
             }
@@ -125,17 +142,21 @@ private fun Header(onSettings: () -> Unit, onAdd: () -> Unit) {
 }
 
 @Composable
-private fun Headline(res: Resources, light: Light, rows: List<ClusterRow>, now: Instant) {
-    Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Headline(res: Resources, light: Light, rows: List<ClusterRow>, now: Instant, alignStart: Boolean = false) {
+    val align = if (alignStart) TextAlign.Start else TextAlign.Center
+    Column(
+        Modifier.semantics(mergeDescendants = true) {},
+        horizontalAlignment = if (alignStart) Alignment.Start else Alignment.CenterHorizontally,
+    ) {
         Text(
             sentence(res, light, rows, now),
             fontSize = if (rows.isEmpty() || light == Light.GREEN) 30.sp else 24.sp,
             fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
+            textAlign = align,
             color = Kp.colors.text,
         )
         Spacer(Modifier.size(6.dp))
-        Text(subline(res, rows, now), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = Kp.colors.secondary)
+        Text(subline(res, rows, now), style = MaterialTheme.typography.bodyMedium, textAlign = align, color = Kp.colors.secondary)
     }
 }
 
@@ -184,34 +205,111 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boo
     val s = r.summary(now)
     val at = s.receivedAt
     val detail = if (at != null && (s.light == Light.GREEN || s.isStale)) "${s.reason(res)} · ${age(res, at, now)}" else s.reason(res)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(CardShape)
-            .background(Kp.colors.card)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Dot(lightStyle(s).dot)
-        Text(r.name, fontWeight = FontWeight.SemiBold, color = Kp.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        val agentVersion = (r.state as? ClusterState.Live)?.pulse?.agentVersion
-        if (AgentUpdate.showHint(agentVersion, BuildConfig.VERSION_NAME, isDemo)) {
+    // Wie iOS (`layoutPriority(1)` am Namen): Name und Symbole bekommen zuerst ihre Breite, zusammen höchstens 60 % des
+    // Karteninhalts (Aufteilung darin: [NameWithBadges]). Der Status füllt den Rest und wird gekürzt, der Pfeil bleibt
+    // immer. Vorher hatte der Name das Gewicht und wurde zuletzt gemessen: Ein langer
+    // Status ließ ihm die Breite 0.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val groupMax = (maxWidth - 32.dp) * 0.6f
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(CardShape)
+                .background(Kp.colors.card)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Dot(lightStyle(s).dot)
+            NameWithBadges(
+                Modifier.widthIn(max = groupMax),
+                name = {
+                    Text(
+                        r.name,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Kp.colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            ) {
+                val agentVersion = (r.state as? ClusterState.Live)?.pulse?.agentVersion
+                if (AgentUpdate.showHint(agentVersion, BuildConfig.VERSION_NAME, isDemo)) {
+                    Icon(
+                        Icons.Filled.Info,
+                        contentDescription = stringResource(R.string.overview_agent_update),
+                        tint = Kp.colors.warningText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                // Sicherheitslücken: Schild und Anzahl, gefärbt nach dem höchsten Schweregrad; ändern die Ampel nie.
+                s.cve?.badge?.let { CveBadge(res, it) }
+                // Zertifikate, die in 30 Tagen oder früher ablaufen: Schlüssel und Anzahl, gefärbt nach der schlimmsten Restlaufzeit.
+                s.certs?.badge(now)?.let { CertBadge(res, it) }
+            }
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = Kp.colors.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
             Icon(
-                Icons.Filled.Info,
-                contentDescription = stringResource(R.string.overview_agent_update),
-                tint = Kp.colors.warningText,
-                modifier = Modifier.size(18.dp),
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Kp.colors.secondary.copy(alpha = 0.6f),
+                modifier = Modifier.testTag("kp.overview.arrow"),
             )
         }
-        // Sicherheitslücken: Schild und Anzahl, gefärbt nach dem höchsten Schweregrad; ändern die Ampel nie.
-        s.cve?.badge?.let { CveBadge(res, it) }
-        // Zertifikate, die in 30 Tagen oder früher ablaufen: Schlüssel und Anzahl, gefärbt nach der schlimmsten Restlaufzeit.
-        s.certs?.badge(now)?.let { CertBadge(res, it) }
-        Text(detail, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary.copy(alpha = 0.6f))
+    }
+}
+
+/**
+ * Name und Symbole einer Übersichtszeile: Der Name behält mindestens [nameMin] (oder seine eigene Breite, wenn er
+ * kürzer ist), die Symbole bekommen den Rest der Reihe nach; ein Symbol, das nicht ganz passt, wird weggelassen (nie
+ * gequetscht). Erst dann bekommt der Name allen übrigen Platz und wird gekürzt. So verdrängt weder ein langer Name die
+ * Symbole noch eine große Schrift mit vielen Symbolen den Namen. TalkBack sagt weiter alle Symbole an, auch weggelassene.
+ */
+@Composable
+private fun NameWithBadges(
+    modifier: Modifier,
+    nameMin: androidx.compose.ui.unit.Dp = 64.dp,
+    spacing: androidx.compose.ui.unit.Dp = 12.dp,
+    name: @Composable () -> Unit,
+    badges: @Composable () -> Unit,
+) {
+    Layout(
+        contents = listOf(name, badges),
+        modifier = modifier.clipToBounds(),
+    ) { (nameMeasurables, badgeMeasurables), constraints ->
+        require(constraints.hasBoundedWidth) { "NameWithBadges braucht eine begrenzte Breite" }
+        val gap = spacing.roundToPx()
+        val max = constraints.maxWidth
+        val nameMeasurable = nameMeasurables.single()
+        val reserved = minOf(nameMeasurable.maxIntrinsicWidth(constraints.maxHeight), nameMin.roundToPx(), max)
+        var left = max - reserved
+        // Nur ganz oder gar nicht: Ein Symbol, das nicht vollständig passt, wird nicht gemessen und nicht gezeigt.
+        val shown = badgeMeasurables.mapNotNull { m ->
+            val need = m.maxIntrinsicWidth(constraints.maxHeight)
+            if (need == 0 || gap + need > left) return@mapNotNull null
+            m.measure(Constraints(maxWidth = need, maxHeight = constraints.maxHeight)).also { left -= gap + it.width }
+        }
+        val namePlaceable = nameMeasurable.measure(Constraints(maxWidth = (left + reserved).coerceIn(0, max), maxHeight = constraints.maxHeight))
+        val width = (namePlaceable.width + shown.sumOf { gap + it.width }).coerceAtMost(max)
+        val height = (listOf(namePlaceable) + shown).maxOf { it.height }
+        layout(width, height) {
+            namePlaceable.placeRelative(0, (height - namePlaceable.height) / 2)
+            var x = namePlaceable.width
+            shown.forEach { p ->
+                x += gap
+                p.placeRelative(x, (height - p.height) / 2)
+                x += p.width
+            }
+        }
     }
 }
 
@@ -226,7 +324,7 @@ private fun CveBadge(res: Resources, badge: CveCheck.Badge) {
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(painterResource(R.drawable.ic_shield), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color)
+        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color, maxLines = 1)
     }
 }
 
@@ -241,7 +339,7 @@ private fun CertBadge(res: Resources, badge: CertCheck.Badge) {
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(painterResource(R.drawable.ic_key), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color)
+        Text("${badge.count}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = color, maxLines = 1)
     }
 }
 
