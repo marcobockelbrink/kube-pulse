@@ -34,6 +34,7 @@ struct ClusterSettingsView: View {
             }
             .buttonStyle(.plain)
             .disabled(isDemo)
+            .accessibilityIdentifier("kp.cluster.name")
             .accessibilityHint(isDemo ? Text(verbatim: "") : Text("cluster.renameAction"))
             if !isDemo, record.config.name != record.config.originalName {
               Button("cluster.restoreOriginalName") {
@@ -48,6 +49,7 @@ struct ClusterSettingsView: View {
                   }
                 }
               }
+              .accessibilityIdentifier("kp.cluster.restoreName")
             }
             LabeledContent(record.config.isInvite ? "cluster.access" : "cluster.issuer") { Text(verbatim: info.access) }
             if let device = info.deviceID {
@@ -148,6 +150,7 @@ private struct RenameClusterSheet: View {
             .autocorrectionDisabled()
             .submitLabel(.done)
             .onSubmit(save)
+            .accessibilityIdentifier("kp.rename.field")
         } footer: {
           switch problem {
           case .empty:
@@ -167,6 +170,7 @@ private struct RenameClusterSheet: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("cluster.renameSave", action: save).disabled(problem != nil || saving)
+            .accessibilityIdentifier("kp.rename.save")
         }
       }
     }

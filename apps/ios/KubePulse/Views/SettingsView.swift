@@ -101,7 +101,7 @@ struct SettingsView: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button("settings.done") { dismiss() }
+          Button("settings.done") { dismiss() }.accessibilityIdentifier("kp.settings.done")
         }
       }
       #if DEBUG
