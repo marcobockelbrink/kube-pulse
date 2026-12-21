@@ -336,12 +336,13 @@ fun silenceLine(res: Resources, info: SilenceInfo, now: Instant, zone: java.time
 /** „07:00“, an einem anderen Tag als heute „Mo 07:00“ (Uhrzeit des Telefons, 24 Stunden). */
 fun silenceTime(res: Resources, at: Instant, now: Instant, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
     val t = at.atZone(zone)
-    val clock = "%02d:%02d".format(t.hour, t.minute)
+    // Immer Ziffern 0–9 (Locale.ROOT), wie im Text daneben; mit der Gerätesprache wären es z. B. arabische.
+    val clock = String.format(Locale.ROOT, "%02d:%02d", t.hour, t.minute)
     if (t.toLocalDate() == now.atZone(zone).toLocalDate()) return clock
     // Mehr als sechs Tage entfernt: mit Datum, sonst wäre der Wochentag mehrdeutig.
     if (java.time.Duration.between(at, now).abs() > java.time.Duration.ofDays(6)) {
         val date = if (appLocale(res).language == "de") {
-            "%02d.%02d.".format(t.dayOfMonth, t.monthValue)
+            String.format(Locale.ROOT, "%02d.%02d.", t.dayOfMonth, t.monthValue)
         } else {
             "${t.dayOfMonth} ${res.getStringArray(R.array.months_short)[t.monthValue - 1]}"
         }

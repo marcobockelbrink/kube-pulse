@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import io.github.marcobockelbrink.kubepulse.core.push.clockText
 import android.app.TimePickerDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -138,7 +139,7 @@ private fun TimeRow(label: String, clock: String, enabled: Boolean, onChange: (S
             .heightIn(min = 52.dp)
             .clickable(enabled = enabled, role = Role.Button) {
                 val (h, m) = clock.split(":").map { it.toIntOrNull() ?: 0 }.let { (it.getOrElse(0) { 0 }) to (it.getOrElse(1) { 0 }) }
-                TimePickerDialog(context, { _, hour, minute -> onChange("%02d:%02d".format(hour, minute)) }, h, m, true).show()
+                TimePickerDialog(context, { _, hour, minute -> onChange(clockText(hour, minute)) }, h, m, true).show()
             }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
