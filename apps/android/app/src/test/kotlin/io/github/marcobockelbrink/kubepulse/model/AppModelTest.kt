@@ -87,7 +87,7 @@ class AppModelTest {
         model.startDemo()
         runCurrent()
         assertTrue(model.isDemo.value)
-        assertEquals("drei mit Daten und die schlafende Testumgebung", 4, model.clusters.value.size)
+        assertEquals("drei Beispiel-Cluster", 3, model.clusters.value.size)
         assertFalse(model.clusters.value.any { it.id == real.id })
         val demoId = model.clusters.value.first().id
 
