@@ -231,9 +231,13 @@ class ClusterRepository(
         return promoted!!
     }
 
-    /** Nur den Datensatz ersetzen (Ablauf, Versuchszeit); ohne gespeicherten Cluster geschieht nichts. */
-    fun updateRecord(record: ClusterRecord) = mutate { d ->
-        if (d.records.none { it.id == record.id }) d else d.copy(records = d.records.map { if (it.id == record.id) record else it })
+    /**
+     * Den gespeicherten Datensatz von [id] mit [change] ändern, unter der Sperre und auf dem aktuellen Stand: Wer
+     * nur ein Feld setzt, überschreibt so nie eine gleichzeitige Änderung eines anderen Felds (z. B. Wartung und
+     * Umbenennen). Ohne gespeicherten Cluster geschieht nichts.
+     */
+    fun updateRecord(id: UUID, change: (ClusterRecord) -> ClusterRecord) = mutate { d ->
+        if (d.records.none { it.id == id }) d else d.copy(records = d.records.map { if (it.id == id) change(it) else it })
     }
 
     fun pushConfig(id: UUID): PushClusterConfig? = data?.push?.get(id)

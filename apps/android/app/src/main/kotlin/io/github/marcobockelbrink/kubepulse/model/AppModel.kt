@@ -1959,18 +1959,20 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             null
         } ?: return null
         val r = record(id) ?: return notAfter
-        if (r.deviceNotAfter != notAfter) saveRecord(r.copy(deviceNotAfter = notAfter))
+        if (r.deviceNotAfter != notAfter) saveRecord(id) { it.copy(deviceNotAfter = notAfter) }
         return notAfter
     }
 
     /**
-     * Datensatz speichern (bestmöglich) und die Liste im Speicher erneuern. `false`: nicht gespeichert, die Liste
-     * zeigt weiter den alten Stand. Hintergrund-Daten (Ablauf, Versuchszeit) kommen beim nächsten Vorgang wieder;
-     * was die Nutzerin selbst ändert, meldet der Aufrufer ([saveNameChange]).
+     * Datensatz von [id] mit [change] ändern und speichern (bestmöglich), dann die Liste im Speicher erneuern.
+     * [change] wirkt auf den gespeicherten aktuellen Stand, nie auf eine ältere Kopie: So überschreibt die Wartung
+     * keine gleichzeitige Umbenennung und umgekehrt. `false`: nicht gespeichert, die Liste zeigt weiter den alten
+     * Stand. Hintergrund-Daten (Ablauf, Versuchszeit) kommen beim nächsten Vorgang wieder; was die Nutzerin selbst
+     * ändert, meldet der Aufrufer ([saveNameChange]).
      */
-    private suspend fun saveRecord(r: ClusterRecord): Boolean {
+    private suspend fun saveRecord(id: UUID, change: (ClusterRecord) -> ClusterRecord): Boolean {
         val saved = try {
-            io { repo.updateRecord(r) }
+            io { repo.updateRecord(id, change) }
             true
         } catch (e: CancellationException) {
             throw e
@@ -1983,7 +1985,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     /** Neuen Namen speichern; scheitert das, bleibt der alte Name und es gibt einen Hinweis (wie iOS). */
     private suspend fun saveNameChange(target: ClusterRecord, name: String) {
-        if (!saveRecord(target.copy(config = target.config.copy(name = name)))) mutableProblem.value = Problem.STORE_WRITE
+        if (!saveRecord(target.id) { it.copy(config = it.config.copy(name = name)) }) mutableProblem.value = Problem.STORE_WRITE
     }
 
     /**
@@ -2054,7 +2056,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         // Erst den Versuch vermerken, im Speicher vor dem Schreiben (auch wenn die Antwort verloren geht oder das
         // Speichern scheitert: morgen wieder).
         renewAttempts[id] = now
-        saveRecord(r.copy(renewAttemptAt = now))
+        saveRecord(id) { it.copy(renewAttemptAt = now) }
         try {
             io { identities.renew(id) }
         } catch (e: CancellationException) {
@@ -2115,7 +2117,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         } catch (_: Exception) {
             return PendingSwitch.KEPT
         }
-        record(id)?.let { saveRecord(it.copy(deviceNotAfter = notAfter, enrolledAt = env.clock.instant(), renewAttemptAt = null)) }
+        val enrolledAt = env.clock.instant()
+        saveRecord(id) { it.copy(deviceNotAfter = notAfter, enrolledAt = enrolledAt, renewAttemptAt = null) }
         recordEvents(listOf(LogKind.DEVICE_RENEWED), id)
         renewAttempts -= id
         lastPendingTry -= id
