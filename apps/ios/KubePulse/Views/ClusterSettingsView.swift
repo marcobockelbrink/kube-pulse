@@ -31,6 +31,8 @@ struct ClusterSettingsView: View {
                   }
                 }
               }
+              // Die ganze Zeile ist antippbar, auch die leere Mitte zwischen „Name“ und dem Wert.
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(isDemo)
