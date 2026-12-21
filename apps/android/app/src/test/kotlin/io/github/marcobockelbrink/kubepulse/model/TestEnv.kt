@@ -96,6 +96,34 @@ object ThreadMarks {
     }
 }
 
+/**
+ * Hält einen Block auf „io“ an, wenn [hold] für die Aufrufstelle `true` liefert (danach nicht mehr), bis [release].
+ * So legt ein Test eine Nutzeraktion genau zwischen zwei Schritte einer laufenden Hintergrundarbeit.
+ */
+class HoldingDispatcher(private val delegate: CoroutineDispatcher, private val active: Boolean) : CoroutineDispatcher() {
+    var hold: ((Array<StackTraceElement>) -> Boolean)? = null
+        set(value) {
+            require(active) { "TestEnv(holdableIo = true) setzen, sonst läuft io nicht über diese Hülle" }
+            field = value
+        }
+    private var held: Pair<CoroutineContext, Runnable>? = null
+    val holding: Boolean get() = held != null
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        val h = hold
+        if (h != null && h(Throwable().stackTrace)) {
+            hold = null
+            held = context to block
+        } else {
+            delegate.dispatch(context, block)
+        }
+    }
+
+    fun release() {
+        held?.let { (c, b) -> held = null; delegate.dispatch(c, b) }
+    }
+}
+
 /** Testdispatcher mit Namen: setzt [ThreadMarks.current], solange ein Block darauf läuft. */
 class MarkedDispatcher(private val delegate: CoroutineDispatcher, private val name: String) : CoroutineDispatcher() {
     override fun dispatch(context: CoroutineContext, block: Runnable) = delegate.dispatch(context) {
@@ -419,10 +447,15 @@ class TestEnv(
     marked: Boolean = false,
     withSettings: Boolean = true,
     eventStore: io.github.marcobockelbrink.kubepulse.core.eventlog.EventLogStore = MemoryEventLogStore(),
+    /** `true`: „io“ läuft über [ioHold] (ein Aufruf lässt sich anhalten). Nur wo nötig: Die Hülle reicht keine
+     *  Wartezeiten (`delay`) an den Testdispatcher weiter. */
+    holdableIo: Boolean = false,
 ) {
     /** `marked`: Modell auf „main“, Arbeit auf „io“ (beide markiert, siehe [ThreadMarks]). */
     val main: CoroutineDispatcher? = if (marked) MarkedDispatcher(StandardTestDispatcher(test.testScheduler), "main") else null
-    val io: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler).let { if (marked) MarkedDispatcher(it, "io") else it }
+    val ioHold = HoldingDispatcher(StandardTestDispatcher(test.testScheduler), active = holdableIo)
+    val io: CoroutineDispatcher = (if (holdableIo) ioHold else StandardTestDispatcher(test.testScheduler))
+        .let { if (marked) MarkedDispatcher(it, "io") else it }
 
     /** Anmeldung im Browser (Standard: abgebrochen). */
     var login: suspend (ClusterConfig, DeviceKeyMaterial) -> Tokens = { _, _ -> throw LoginCancelled() }
