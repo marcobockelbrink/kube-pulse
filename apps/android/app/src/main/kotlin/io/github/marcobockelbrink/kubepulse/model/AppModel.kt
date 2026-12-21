@@ -122,6 +122,14 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private val records = MutableStateFlow<List<ClusterRecord>>(emptyList())
     private val states = MutableStateFlow<Map<UUID, ClusterState>>(emptyMap())
     private val ticks = MutableStateFlow(0L)
+
+    /**
+     * Zuletzt gelesener Stand je Cluster beim Relay (auch vorgehalten in der Ablage). Steht hier oben, weil [realRows]
+     * es kombiniert und [clusters] schon im Konstruktor sammelt (`stateIn(Eagerly)`): Weiter unten wäre es dann noch
+     * `null`: Absturz, wenn das Modell auf Main.immediate entsteht, und ein Wettlauf, wenn es auf IO entsteht
+     * (`ModelHost`) und der erste Sammler schon auf Main läuft.
+     */
+    private val relayStates = MutableStateFlow<Map<UUID, ClusterRelayState>>(emptyMap())
     private val demo = MutableStateFlow<DemoSession?>(null)
 
     private val mutableLoadFailed = MutableStateFlow(false)
@@ -169,6 +177,9 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     /** Letzte Meldung für einen Hinweis; [clearProblem] nach dem Anzeigen. */
     val problem: StateFlow<Problem?> = mutableProblem.asStateFlow()
 
+    /** Steht vor [clusters]: [realRows] liest es schon beim ersten Sammeln (siehe [relayStates]). */
+    private val registrar: PushRegistrar? = env.push?.let { PushRegistrar(env.repository, it.relay, it.fcm, env.clock) }
+
     val isDemo: StateFlow<Boolean> = demo.map { it != null }.stateIn(this.scope, SharingStarted.Eagerly, false)
 
     /** Angezeigte Cluster (echt oder Demo), schlimmster zuerst, dann nach Name. */
@@ -184,7 +195,6 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     // Push
 
-    private val registrar: PushRegistrar? = env.push?.let { PushRegistrar(env.repository, it.relay, it.fcm, env.clock) }
     private val fetchedPush = MutableStateFlow<Map<UUID, PushState>>(emptyMap())
     private val mutablePushBusy = MutableStateFlow<Set<UUID>>(emptySet())
     private val mutableNotificationRequest = MutableStateFlow(false)
@@ -253,7 +263,6 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private var active = false
     private var ticker: Job? = null
 
-    private val opened: Job = this.scope.launch { if (withContext(env.io) { openStore() }) afterOpen() }
 
     private class Watching(val watcher: PulseWatcher, val collector: Job)
 
@@ -954,8 +963,6 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
 
     // Schlafzeit, Abmeldung und Stille: was die App beim Relay über einen Cluster liest und setzt
 
-    /** Zuletzt gelesener Stand je Cluster beim Relay (auch vorgehalten in der Ablage). */
-    private val relayStates = MutableStateFlow<Map<UUID, ClusterRelayState>>(emptyMap())
     private val relayReadAt = HashMap<UUID, java.time.Instant>()
 
     /**
@@ -2178,6 +2185,14 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         watchers.values.forEach { it.watcher.stop() }
         demo.value?.driver?.stop()
     }
+
+
+    /**
+     * Öffnet die Ablage. Steht als letzte Eigenschaft der Klasse: `openStore` und `afterOpen` laufen sonst womöglich
+     * (auf IO bzw. Main, parallel zum Konstruktor, siehe `ModelHost`) los, bevor weiter unten deklarierte Felder gesetzt
+     * sind, und ein späterer Initialisierer überschriebe dann z. B. einen schon gestarteten Job mit `null`.
+     */
+    private val opened: Job = this.scope.launch { if (withContext(env.io) { openStore() }) afterOpen() }
 
     internal companion object {
         /** Ohne Anlass fragt die App den Stand eines Clusters beim Relay höchstens so oft ab. */
