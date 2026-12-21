@@ -796,7 +796,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             onError(e)
             return null
         }
-        return scope.launch { saveRecord(target.copy(config = target.config.copy(name = name))) }
+        return scope.launch { saveNameChange(target, name) }
     }
 
     /**
@@ -814,7 +814,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             onError(e)
             return null
         }
-        return scope.launch { saveRecord(target.copy(config = target.config.copy(name = name))) }
+        return scope.launch { saveNameChange(target, name) }
     }
 
     /**
@@ -1963,16 +1963,27 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         return notAfter
     }
 
-    /** Datensatz speichern (bestmöglich) und die Liste im Speicher erneuern. */
-    private suspend fun saveRecord(r: ClusterRecord) {
-        try {
+    /**
+     * Datensatz speichern (bestmöglich) und die Liste im Speicher erneuern. `false`: nicht gespeichert, die Liste
+     * zeigt weiter den alten Stand. Hintergrund-Daten (Ablauf, Versuchszeit) kommen beim nächsten Vorgang wieder;
+     * was die Nutzerin selbst ändert, meldet der Aufrufer ([saveNameChange]).
+     */
+    private suspend fun saveRecord(r: ClusterRecord): Boolean {
+        val saved = try {
             io { repo.updateRecord(r) }
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Nächster Versuch beim nächsten Vorgang; der Ablauf kommt ohnehin aus der Kette.
+            false
         }
         records.value = repo.records()
+        return saved
+    }
+
+    /** Neuen Namen speichern; scheitert das, bleibt der alte Name und es gibt einen Hinweis (wie iOS). */
+    private suspend fun saveNameChange(target: ClusterRecord, name: String) {
+        if (!saveRecord(target.copy(config = target.config.copy(name = name)))) mutableProblem.value = Problem.STORE_WRITE
     }
 
     /**
