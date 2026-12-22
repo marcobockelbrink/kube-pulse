@@ -1,6 +1,6 @@
 # Plattform-Update: blaue Anzeige „Update läuft, 3 von 14 Knoten fertig“
 
-Stand: 22.12.2026 · Entwurf, auf Lücken gegengelesen, wartet auf Marcos Freigabe · ergänzt `2026-12-19-node-lifecycle-design.md`
+Stand: 22.12.2026 · von Marco freigegeben (22.12.2026) · ergänzt `2026-12-19-node-lifecycle-design.md`
 und `2026-12-22-node-reboot-gap-design.md` (dort als Weg C angekündigt)
 
 ## Warum
