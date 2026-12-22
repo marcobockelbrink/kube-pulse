@@ -132,6 +132,11 @@ Agent ohne diese Angaben (Zustand unbekannt) wird als „nicht bereit“ gelesen
 
 Die App ergänzt:
 
+- **Blau** heißt „Plattform-Update läuft“: Die Nodes werden nacheinander neu gestartet oder
+  ersetzt. Übersicht und Detail nennen den Stand („Update läuft · 3 von 14“), das Detail zeigt dazu
+  eine Karte mit Beginn und Balken. Blau steht anstelle von Grün oder Gelb; Rot bleibt rot (die Karte
+  steht auch dann da), veraltete Daten bleiben grau. Ein älterer Agent meldet kein Update, dann
+  bleibt die normale Ampel.
 - **Grau** heißt „keine frischen Daten“: keine Verbindung, Anmeldung nötig, Gerät
   abgelaufen, keine Berechtigung, unbekannter Status – **nie grün ohne frische Daten**.
 - Ein Puls ist **veraltet** (grau), wenn er vor mehr als 2 × Intervall + 10 s
@@ -140,7 +145,7 @@ Die App ergänzt:
   mit dem Zeitstempel im Puls. Liegt die Empfangszeit mehr als 5 s in der
   Zukunft (Uhr zurückgestellt), gilt der Puls ebenfalls als veraltet.
 - **Gesamtergebnis:** der schlimmste Zustand gewinnt, Reihenfolge rot > gelb >
-  grau > grün; ohne Cluster grau.
+  grau > blau > grün; ohne Cluster grau.
 - **App-Update nötig / Agent zu alt** (grau): App und Agent haben eine
   Protokollstufe (siehe [Betrieb](deploy.md)). Verlangt der Agent eine neuere App,
   zeigt die App „App-Update nötig“, oben in der Übersicht einen Sammelhinweis und
@@ -725,14 +730,19 @@ without these fields (state unknown) is read as "not ready". More in
 
 The app adds:
 
+- **Blue** means "platform update in progress": the nodes are restarted or replaced one after
+  the other. Overview and detail give the progress ("Updating · 3 of 14"), the detail adds a card
+  with the start time and a bar. Blue takes the place of green or yellow; red stays red (the card is
+  there then too), stale data stays grey. An older agent reports no update, so the normal light
+  stays.
 - **Grey** means "no fresh data": no connection, sign-in required, device
   expired, not authorized, unknown status – **never green without fresh data**.
 - A pulse is **stale** (grey) if it was received more than 2 × interval + 10 s
   ago (the agent reports its interval; if missing: 30 s, i.e. 70 s; interval
   capped at 300 s). The local receive time counts, not the timestamp in the
   pulse. A receive time more than 5 s in the future (clock set back) also counts as stale.
-- **Overall result:** the worst state wins, order red > yellow > grey > green;
-  grey without clusters.
+- **Overall result:** the worst state wins, order red > yellow > grey > blue >
+  green; grey without clusters.
 - **App update needed / Agent too old** (grey): app and agent carry a protocol
   level (see [operations](deploy.md)). If the agent needs a newer app, the app shows
   "App update needed", a notice at the top of the overview and an "Open in the

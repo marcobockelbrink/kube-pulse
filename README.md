@@ -18,6 +18,10 @@ die Farbe. Die iOS-App **Kube Pulse** und die CLI `kubepulse` zeigen sie an.
 - **Rot:** mindestens ein Node ist nicht bereit, oder der Cluster hat keine Nodes. Ausgenommen sind
   Nodes, die gerade **beitreten** (jünger als die Anlaufzeit, Standard 10 min) oder **in Wartung**
   sind (gesperrt oder vom Autoscaler markiert, Standard 30 min): Sie bleiben grau, nicht rot.
+- **Blau** (nur App): ein **Plattform-Update** läuft, die Nodes werden nacheinander neu gestartet
+  oder ersetzt. Die App zeigt, wie viele Nodes fertig sind („3 von 14“). Blau steht anstelle von
+  Grün oder Gelb, Rot geht immer vor. Es braucht einen Agenten, der das Update meldet; mit einem
+  älteren bleibt es bei der normalen Ampel.
 - **Grau** (nur App): keine frischen Daten. Die App zeigt nie Grün, ohne den Cluster
   wirklich gesehen zu haben.
 
@@ -214,6 +218,10 @@ nodes, rollouts) and computes the colour. The iOS app **Kube Pulse** and the CLI
 - **Red:** at least one node is not ready, or the cluster has no nodes. Nodes that are currently
   **joining** (younger than the join grace, default 10 min) or **in maintenance** (cordoned or
   marked by an autoscaler, default 30 min) are exempt: they show grey, not red.
+- **Blue** (app only): a **platform update** is running, the nodes are restarted or replaced one
+  after the other. The app shows how many nodes are done ("3 of 14"). Blue takes the place of
+  green or yellow, red always wins. It needs an agent that reports the update; with an older one
+  the normal light stays.
 - **Grey** (app only): no fresh data. The app never shows green unless it actually saw the cluster.
 
 With push, the agent also matches the Kubernetes versions (API server, kubelets) against a CVE

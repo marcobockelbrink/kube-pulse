@@ -1024,7 +1024,7 @@ func (m *movable) move(d time.Duration) {
 }
 
 // Verhalten: Nach Gelb oder Rot zählt Grün erst als letzte Meldung, wenn der
-// Relay es 2 Minuten durchgehend bestätigt hat. Bis dahin wird Gelb auch im
+// Relay es 6 Minuten durchgehend bestätigt hat. Bis dahin wird Gelb auch im
 // Update gemeldet, sonst käme „wieder grün“, obwohl Pods hängen.
 func TestReporterShortGreenDoesNotHideYellow(t *testing.T) {
 	for _, alarm := range []pulse.Status{pulse.StatusYellow, pulse.StatusRed} {

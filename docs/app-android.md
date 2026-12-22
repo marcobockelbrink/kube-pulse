@@ -102,6 +102,10 @@ English version below: [English](#english).
 - Ampel-Regeln (rot/gelb/grün/grau, „nie grün ohne frische Daten“) wie iOS:
   [docs/app-ios.md#ampel-regeln](app-ios.md#ampel-regeln). Die App beobachtet
   die Cluster nur im Vordergrund.
+- **Plattform-Update (blau):** Werden die Nodes nacheinander neu gestartet oder ersetzt, ist der
+  Cluster blau und zeigt den Stand („Update läuft · 3 von 14“), im Detail eine Karte mit Beginn und
+  Balken. Blau steht anstelle von Grün oder Gelb, Rot geht immer vor. Ein älterer Agent meldet kein
+  Update, dann bleibt die normale Ampel.
 
 - **Nodes kommen und gehen:** beitretende und gesperrte Nodes stehen grau mit „tritt bei“ bzw.
   „in Wartung“ im Detail, die Kopfzeile zählt „4/5 Nodes · 1 tritt bei · 1 in Wartung“; sie
@@ -433,6 +437,11 @@ the demo connects to nothing. Phone portrait and landscape and tablets: with lit
 the light is small next to the headline, on wide screens the overview, detail and history sit in
 a centred column (at most 640 dp, `ui/Layout.kt`, as on iOS). German and English, light and dark. Not yet on
 Android: feedback.
+
+**Platform update (blue):** while the nodes are restarted or replaced one after the other, the
+cluster is blue and shows the progress ("Updating · 3 of 14"), in the detail a card with the start
+time and a bar. Blue takes the place of green or yellow, red always wins. An older agent reports no
+update, so the normal light stays.
 
 **Nodes come and go:** joining and cordoned nodes show grey as "joining" or "in maintenance" in
 the detail, the header counts "4/5 nodes · 1 joining · 1 in maintenance"; they do not turn red

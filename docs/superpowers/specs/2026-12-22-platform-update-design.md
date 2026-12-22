@@ -181,8 +181,8 @@ Cluster-Seite, Kopf in Blau mit kreisenden Pfeilen (Symbol steht still, keine An
   Kern `0x0EA5E9`, Symbolfarbe `0x082F49`, Punkt `0x0284C7`/`0x38BDF8`, Kopf `0xE0F2FE`/`0x082F49`,
   Zweitschrift `0x0369A1`/`0x7DD3FC`. Beide Apps nutzen dieselben Werte.
 - Symbol: kreisende Pfeile, iOS `arrow.triangle.2.circlepath`, Android das passende Material-Symbol.
-  Die Farbe ist nie das einzige Zeichen; VoiceOver und TalkBack lesen „Plattform-Update läuft, 3 von 14 Knoten
-  fertig“.
+  Die Farbe ist nie das einzige Zeichen; VoiceOver und TalkBack lesen im Kopf der Cluster-Seite
+  „Plattform-Update läuft, 3 von 14 Knoten fertig“, in der Übersicht den sichtbaren, kürzeren Text.
 - Werte vom Agenten werden begrenzt: fertig zwischen 0 und gesamt; bei gesamt ≤ 0 nur „Plattform-Update läuft“.
 - Texte Deutsch und Englisch („Platform update in progress · 3 of 14 nodes done“).
 
@@ -203,6 +203,8 @@ CLI: eine Zeile `platform update: 3/14 nodes done, since 17:21` in der Puls-Ausg
   kommen, obwohl noch Pods hängen. Nach dem Update folgt dann wieder Gelb.
 - Fällt ein gesperrter Knoten vor seinem eigentlichen Neustart schon einmal kurz aus, zählt nur dieser kurze Ausfall.
   Blau kann dann bis zum nächsten Knoten fehlen. Rot ist nicht betroffen.
+- Startet der Relay neu, bevor er „wieder grün“ gemeldet hat, kann diese Mitteilung verspätet kommen, wenn während des
+  Updates schon wieder Pods hängen.
 - Karpenter ersetzt Knoten bei Updates mit demselben Taint wie beim Abbau; das wird nicht blau.
 - Wird nur ein Teil der Knoten aktualisiert, erreicht die Anzeige nicht „14 von 14“ und endet nach
   15 Minuten Ruhe.
