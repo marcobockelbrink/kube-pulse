@@ -120,9 +120,11 @@ func nodeReady(n *corev1.Node) bool {
 // younger than the join period (a creation time in the future, from clock
 // skew, counts as age 0), in maintenance while it is cordoned or marked by
 // an autoscaler and has been not ready for less than the maintenance period,
-// else not ready. Joining wins over maintenance. Unknown times (zero) never
-// count as within grace.
-func nodeState(n *corev1.Node, since, now time.Time, g NodeGrace) NodeState {
+// else not ready. The period counts from plannedSince, the start of a planned
+// outage (see NodeTracker.plannedSince), which also covers a mark that is gone
+// by now; if it is zero, a marked node counts from since. Joining wins over
+// maintenance. Unknown times (zero) never count as within grace.
+func nodeState(n *corev1.Node, plannedSince, since, now time.Time, g NodeGrace) NodeState {
 	created := n.CreationTimestamp.Time
 	if !created.IsZero() {
 		age := now.Sub(created)
@@ -133,7 +135,10 @@ func nodeState(n *corev1.Node, since, now time.Time, g NodeGrace) NodeState {
 			return NodeJoining
 		}
 	}
-	if (n.Spec.Unschedulable || hasAutoscalerTaint(n)) && !since.IsZero() && now.Sub(since) < g.Maintenance {
+	if leaveReason(n) == NodeLeftUnplanned || !plannedSince.IsZero() {
+		since = plannedSince
+	}
+	if !since.IsZero() && now.Sub(since) < g.Maintenance {
 		return NodeMaintenance
 	}
 	return NodeNotReady
@@ -146,6 +151,12 @@ type nodeSnap struct {
 	reason  NodeLeaveReason
 	ready   bool
 	since   time.Time
+	// planned: the node is not ready and was cordoned or marked by an
+	// autoscaler at some point of this outage or right before it.
+	planned bool
+	// downSince is the start of the outage. Unlike since it does not move
+	// when Ready changes between False and Unknown.
+	downSince time.Time
 }
 
 func snapOf(n *corev1.Node) nodeSnap {
@@ -220,10 +231,40 @@ func (t *NodeTracker) OnAdd(obj any) {
 	defer t.mu.Unlock()
 	k := nodeKey(n)
 	snap := snapOf(n)
-	if _, known := t.seen[k]; !known && t.isSynced() {
+	old, known := t.seen[k]
+	// Talos lifts the cordon seconds before the node is ready again, so the
+	// mark is kept until then.
+	snap.planned = !snap.ready && (snap.reason != NodeLeftUnplanned ||
+		known && (old.planned || old.reason != NodeLeftUnplanned))
+	snap.downSince = snap.since
+	if known && !old.ready && !old.downSince.IsZero() {
+		snap.downSince = old.downSince
+	}
+	if !known && t.isSynced() {
 		t.pending = append(t.pending, NodeChange{Kind: "joined", Name: snap.name, At: t.clock()})
 	}
 	t.seen[k] = snap
+}
+
+// plannedSince returns the start of the outage of a node that is not ready if
+// it was cordoned or marked by an autoscaler during the outage or right
+// before it, even if the mark is gone by now; else, and before the watch has
+// synced, zero.
+func (t *NodeTracker) plannedSince(n *corev1.Node) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, known := t.seen[nodeKey(n)]
+	switch {
+	case !known || !t.isSynced():
+		return time.Time{}
+	case s.planned:
+		return s.downSince
+	case s.ready && s.reason != NodeLeftUnplanned:
+		// The watch has not seen the outage yet.
+		c, _ := readyCondition(n)
+		return c.LastTransitionTime.Time
+	}
+	return time.Time{}
 }
 
 // OnUpdate is the informer's update handler. During a relist client-go

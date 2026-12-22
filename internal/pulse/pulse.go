@@ -472,7 +472,11 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 			continue
 		}
 		notReady[node.Name] = true
-		state := nodeState(&node, cond.LastTransitionTime.Time, p.Timestamp, grace)
+		var plannedSince time.Time
+		if opts.Nodes != nil {
+			plannedSince = opts.Nodes.plannedSince(&node)
+		}
+		state := nodeState(&node, plannedSince, cond.LastTransitionTime.Time, p.Timestamp, grace)
 		switch state {
 		case NodeJoining:
 			p.NodesJoining++
