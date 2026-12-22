@@ -1,0 +1,58 @@
+# Knoten-Neustart: Sperre merken, bis der Knoten wieder bereit ist
+
+Stand: 22.12.2026 · Entwurf, wartet auf Freigabe · ergänzt `2026-12-19-node-lifecycle-design.md`
+
+## Warum
+
+Bei einem Talos-Upgrade (22.12.2026, 14 Knoten nacheinander) wurde die Ampel rot, obwohl alles
+geplant war. Talos sperrt den Knoten, räumt ihn leer und startet ihn neu. Danach hebt es die Sperre
+auf, sobald der Kubelet wieder läuft, der Knoten wird aber erst rund 8 Sekunden später bereit.
+In dieser Lücke ist er „nicht bereit und nicht gesperrt“, also für `nodeState`
+(`internal/pulse/nodes.go`) ein Ausfall. Eine Messung (alle 30 s) in der Lücke genügt für Rot.
+
+Beleg: Knoten-Ereignisse (`NodeSchedulable` 16:42:36Z, `NodeReady` 16:42:45Z) und
+Agent-Messungen in oder am Rand einer Lücke (16:55:23Z, 16:55:27Z, 17:05:23Z). Die Farbe steht nicht im Log;
+der Zusammenhang mit dem gemeldeten Rot ist sehr wahrscheinlich, nicht bewiesen.
+
+## Ziele / Nicht-Ziele / Anti-Ziele
+
+- Ziel: Ein geplanter Neustart färbt nicht rot, auch wenn die Sperre vor „bereit“ wegfällt.
+- Nicht-Ziel: „Upgrade läuft, 3 von 14 fertig“ anzeigen (eigener Entwurf danach).
+- Anti-Ziel: Ein Ausfall ohne vorherige Sperre wird später oder gar nicht rot.
+
+## Wege
+
+- **A (gewählt, Marco 22.12.2026): Sperre merken.** Trifft genau den Fall, echte Ausfälle bleiben
+  sofort rot. Braucht Gedächtnis im Agenten.
+- B: Rot erst nach zwei Messungen. Einfach, verzögert aber jeden echten Alarm um 30 s.
+- C: A plus Upgrade-Anzeige. Agent, iOS und Android; folgt danach.
+
+## Regel
+
+- Der `NodeTracker` (beobachtet die Knoten schon per Watch) merkt sich je Knoten „geplant“, wenn
+  er während des Nicht-bereit-Seins oder direkt davor gesperrt war oder einen Autoscaler-Taint hatte.
+- Das Merkmal bleibt, bis der Knoten wieder bereit ist, und wird dann gelöscht.
+- `nodeState` wertet „geplant“ wie eine bestehende Sperre: „in Wartung“ innerhalb der
+  eingestellten Wartungsfrist (Standard 30 min, gemessen wie heute), danach rot.
+- Der nächste Ausfall ohne Sperre ist wieder sofort rot.
+
+## Grenzen
+
+- Das Gedächtnis liegt im Prozess. Startet der Agent genau in der Lücke, kann er rot melden.
+  Jede Replika merkt es sich selbst.
+- Fällt ein Knoten nach einem geplanten Neustart wirklich aus, bevor er bereit war, wird das erst
+  nach der Wartungsfrist rot. Das gilt heute schon, solange er gesperrt bleibt.
+- Ohne synchronen Watch gilt die heutige Regel.
+- Verschwundene Knoten werden unverändert eingeordnet.
+
+## Umfang
+
+Nur der Agent (`internal/pulse/nodes.go`, `pulse.go`). Keine neuen Rechte, kein neues
+Protokollfeld, keine App-Änderung: die Apps kennen „in Wartung“ schon.
+
+## Tests
+
+1. Gesperrt → nicht bereit → Sperre weg, noch nicht bereit → grün, „in Wartung“.
+2. Danach bereit, später nicht bereit ohne Sperre → sofort rot.
+3. Sperre weg, aber über die Wartungsfrist hinaus nicht bereit → rot.
+4. Nie gesperrt, nicht bereit → sofort rot (besteht: `TestPlainNotReadyRed`).
