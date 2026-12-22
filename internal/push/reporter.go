@@ -42,6 +42,17 @@ const (
 	// rejected a report carrying them (400 or 413).
 	noticesOff = time.Hour
 
+	// syncWait is how long a yellow first report waits for the node watch to
+	// sync; until then it is unknown whether a platform update is running.
+	syncWait = 2 * time.Minute
+
+	// greenSettle is how long the relay must have acknowledged green after
+	// yellow or red until green counts as the last report. The relay sends
+	// "green again" after its GreenDelay (2 min), but not before its Cooldown
+	// (5 min) since the last push; see internal/relay/notify. Holding back
+	// yellow before both are over would make it send a false one.
+	greenSettle = 6 * time.Minute
+
 	requestTimeout = 10 * time.Second
 	maxResponse    = 4 << 10 // response bytes read at most
 	maxNames       = 3
@@ -163,6 +174,59 @@ func statusString(s pulse.Status) string {
 	return ""
 }
 
+// reportStatus returns the status to report for p, empty if there is nothing
+// to report yet. sent is the last status that counts as reported (see
+// reported), waited the time since the first pulse of this process. Pods that hang while a node is
+// drained are part of a platform update, so yellow waits for its end. After
+// yellow or red it is reported nevertheless: green would read as "green
+// again".
+func reportStatus(p pulse.Pulse, sent string, waited time.Duration) string {
+	if p.Status == pulse.StatusYellow {
+		switch {
+		case p.PlatformUpdate != nil && (sent == "" || sent == "green"):
+			return "green"
+		case !p.NodesSynced && sent == "" && waited < syncWait:
+			return ""
+		}
+	}
+	return statusString(p.Status)
+}
+
+// reported is what the relay knows from this replica.
+type reported struct {
+	acked string // last status the relay acknowledged
+	// alarm is the last yellow or red the relay acknowledged or may have got.
+	alarm string
+	// greenSince is since when the relay has acknowledged nothing but green.
+	greenSince time.Time
+}
+
+// ack records that the relay acknowledged status.
+func (s *reported) ack(status string, now time.Time) {
+	s.acked = status
+	if status != "green" {
+		s.maybe(status)
+	} else if s.greenSince.IsZero() {
+		s.greenSince = now
+	}
+}
+
+// maybe records a report whose answer got lost: the relay may have it.
+func (s *reported) maybe(status string) {
+	if status != "green" {
+		s.alarm, s.greenSince = status, time.Time{}
+	}
+}
+
+// last is the status that counts as the last report. After yellow or red,
+// green has to settle first; the first green of the process counts at once.
+func (s *reported) last(now time.Time) string {
+	if s.alarm != "" && (s.greenSince.IsZero() || now.Sub(s.greenSince) < greenSettle) {
+		return s.alarm
+	}
+	return s.acked
+}
+
 // Run reports until ctx is cancelled, then signs off once if the relay has
 // acknowledged at least one report, and returns after that attempt.
 func (r *Reporter) Run(ctx context.Context) {
@@ -182,27 +246,52 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 	}()
 
-	var sent string   // last status the relay acknowledged
+	var sent reported
 	var sentFP string // fingerprint of the notices the relay acknowledged
 	dirty := false    // newest state still has to be sent
 	backoff := r.cfg.MinBackoff
+	var first time.Time // when the first pulse was seen
+	// hold runs while a first report is held back: without it only the next
+	// pulse would release it, and there is none while listing fails.
+	hold := time.NewTimer(syncWait)
+	hold.Stop()
+	defer hold.Stop()
+
+	// toReport is the status to report for p as of now.
+	toReport := func(p *pulse.Pulse) string {
+		now := r.cfg.Now()
+		if first.IsZero() {
+			first = now
+		}
+		waited := now.Sub(first)
+		st := reportStatus(*p, sent.last(now), waited)
+		if st == "" && p.Status == pulse.StatusYellow {
+			hold.Reset(syncWait - waited)
+		}
+		return st
+	}
+	// changed reports whether p has something the relay has not acknowledged.
+	changed := func(p *pulse.Pulse) bool {
+		st := toReport(p)
+		return st != "" && (st != sent.acked || r.fingerprint(*p) != sentFP)
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.wake:
-			if p := r.newest(); p != nil {
-				// only ever set: a pending report (e.g. a failed heartbeat)
-				// must survive a later pulse with the same status
-				if st := statusString(p.Status); st != "" {
-					if st != sent || r.fingerprint(*p) != sentFP {
-						dirty = true
-					}
-				}
+			// only ever set: a pending report (e.g. a failed heartbeat)
+			// must survive a later pulse with the same status
+			if p := r.newest(); p != nil && changed(p) {
+				dirty = true
+			}
+		case <-hold.C:
+			if p := r.newest(); p != nil && changed(p) {
+				dirty = true
 			}
 		case <-hb.C:
-			if p := r.newest(); p != nil && statusString(p.Status) != "" {
+			if p := r.newest(); p != nil && toReport(p) != "" {
 				dirty = true
 			}
 			hb.Reset(r.cfg.Heartbeat)
@@ -217,13 +306,21 @@ func (r *Reporter) Run(ctx context.Context) {
 			dirty = false
 			continue
 		}
-		status := statusString(p.Status)
+		status := toReport(p)
+		if status == "" {
+			// Held back since dirty was set; hold or a later pulse sets it again.
+			dirty = false
+			continue
+		}
 		notices, fp := r.buildNotices(*p), r.fingerprint(*p)
 		if err := r.send(ctx, *p, status, notices); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			r.noteFailure(err)
+			if maybeDelivered(err) {
+				sent.maybe(status)
+			}
 			if retry == nil {
 				retry = time.NewTimer(backoff)
 			} else {
@@ -238,7 +335,8 @@ func (r *Reporter) Run(ctx context.Context) {
 		if r.cfg.OnReported != nil {
 			r.cfg.OnReported()
 		}
-		sent, sentFP, dirty, backoff = status, fp, false, r.cfg.MinBackoff
+		sent.ack(status, r.cfg.Now())
+		sentFP, dirty, backoff = fp, false, r.cfg.MinBackoff
 		if !hb.Stop() {
 			select {
 			case <-hb.C:
@@ -247,13 +345,11 @@ func (r *Reporter) Run(ctx context.Context) {
 		}
 		hb.Reset(r.cfg.Heartbeat)
 		// a newer, different state may have arrived meanwhile
-		if n := r.newest(); n != nil && statusString(n.Status) != "" {
-			if statusString(n.Status) != sent || r.fingerprint(*n) != sentFP {
-				dirty = true
-				select {
-				case r.wake <- struct{}{}:
-				default:
-				}
+		if n := r.newest(); n != nil && changed(n) {
+			dirty = true
+			select {
+			case r.wake <- struct{}{}:
+			default:
 			}
 		}
 	}
@@ -366,12 +462,15 @@ func (r *Reporter) signOff() {
 	})
 }
 
-// send reports one state; on 404 unknown_cluster it repeats once with keys.
-// Notices must never take the status down: if the relay rejects a report that
-// carries notices with 400 or 413 (an older relay, too many notices), the same
-// report goes out once more right away, first without the newest kind (node),
-// then without cert, then without cve, until the relay accepts it; the kinds
-// left out stay out for noticesOff, so an older relay still gets the rest. A missing kind tells the relay nothing, so nothing is resolved.
+// send reports p with the given status, which may be a held back green (see
+// reportStatus) and then carries no details; on 404 unknown_cluster it
+// repeats once with keys. Notices must never take the status down: if the
+// relay rejects a report that carries notices with 400 or 413 (an older
+// relay, too many notices), the same report goes out once more right away,
+// first without the newest kind (node), then without cert, then without cve,
+// until the relay accepts it; the kinds left out stay out for noticesOff, so
+// an older relay still gets the rest. A missing kind tells the relay
+// nothing, so nothing is resolved.
 func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notices map[string][]pushproto.Notice) error {
 	now := r.cfg.Now()
 	if now.Before(r.noticesOffUntil) {
@@ -394,7 +493,7 @@ func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notic
 		Time:    now.UTC().Format(time.RFC3339),
 		Notices: notices,
 	}
-	if p.Status != pulse.StatusGreen {
+	if status != "green" {
 		sealed, err := pushproto.SealDetails(r.cfg.Keys.Detail, r.cfg.ClusterID, details(p))
 		if err != nil {
 			return fmt.Errorf("seal details: %w", err)
@@ -437,6 +536,14 @@ func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notic
 		err = r.postWithKeys(ctx, &rep)
 	}
 	return err
+}
+
+// maybeDelivered reports whether the relay may have processed a report that
+// failed with err. Without an answer it is unknown; 502 and 504 come from a
+// proxy in front of the relay that got no usable answer from it either.
+func maybeDelivered(err error) bool {
+	var he httpError
+	return !errors.As(err, &he) || he.code == http.StatusBadGateway || he.code == http.StatusGatewayTimeout
 }
 
 // isRejection reports a 400 or 413 of the relay.

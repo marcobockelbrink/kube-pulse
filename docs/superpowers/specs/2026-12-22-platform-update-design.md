@@ -137,6 +137,10 @@ Der Relay bleibt unverändert. Der Agent entscheidet, welchen Status er ihm meld
   er weiter grün. Das gilt auch, wenn die Replika noch nichts gemeldet hat (sie ist gerade umgezogen).
 - War die letzte Meldung gelb oder rot, meldet er Gelb wie heute. So behauptet keine Mitteilung „wieder
   grün“, solange Pods hängen.
+- Nach Gelb oder Rot zählt Grün erst wieder als letzte Meldung, wenn der Relay es 6 Minuten durchgehend bestätigt
+  hat (so lange kann der Relay mit „wieder grün“ warten: 2 min Grün, 5 min Abstand zur letzten Mitteilung). Eine einzelne grüne Messung zwischen zwei Knoten löst
+  so keine falsche Entwarnung aus. Bleibt die Antwort des Relays auf Gelb oder Rot aus, gilt die Meldung als
+  möglicherweise zugestellt. (Nachtrag aus dem Review, 22.12.2026)
 - Solange der Watch nach dem Start noch nicht synchron ist, weiß der Agent nicht, ob ein Update läuft. Eine gelbe
   erste Meldung hält er so lange zurück, höchstens 2 Minuten. Danach gilt die normale Regel, auch wenn der Watch
   nie synchron wird. Grün und Rot gehen sofort raus.
