@@ -154,6 +154,132 @@ func (c *clockTracker) at(d time.Duration) { c.now = nt0.Add(d) }
 
 func (c *clockTracker) drain() ([]LostNode, []LostNode, []NodeChange) { return c.Drain(c.now) }
 
+// Verhalten: Ein geplanter Neustart färbt nicht rot, auch wenn die Sperre
+// (oder die Autoscaler-Markierung) wegfällt, bevor der Node wieder bereit
+// ist; so macht es Talos beim Upgrade.
+func TestPlannedRebootStaysMaintenanceUntilReady(t *testing.T) {
+	for name, mark := range map[string]nodeOpt{"cordon": cordoned, "autoscaler": tainted("ToBeDeletedByClusterAutoscaler")} {
+		t.Run(name, func(t *testing.T) {
+			tr := newTr()
+			up := mkNode("n", 100*day, true, 0, mark)
+			down := mkNode("n", 100*day, false, 2*time.Minute, mark)
+			gap := mkNode("n", 100*day, false, 2*time.Minute)
+			tr.base(up)
+			tr.OnUpdate(up, down)
+			tr.OnUpdate(down, gap)
+			tr.OnUpdate(gap, gap) // a kubelet status update within the gap
+			p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), gap)
+			if p.Status != StatusGreen || p.NodesMaintenance != 1 || p.NotReadyNodes[0].State != NodeMaintenance {
+				t.Fatalf("status %v maint %d %+v", p.Status, p.NodesMaintenance, p.NotReadyNodes)
+			}
+		})
+	}
+}
+
+// Verhalten: Fasst der Watch Ausfall und Aufheben der Sperre zu einem
+// Ereignis zusammen, zählt die Sperre direkt davor.
+func TestPlannedRebootCordonJustBefore(t *testing.T) {
+	tr := newTr()
+	up := mkNode("n", 100*day, true, 0, cordoned)
+	gap := mkNode("n", 100*day, false, time.Minute)
+	tr.base(up)
+	tr.OnUpdate(up, gap)
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), gap)
+	if p.Status != StatusGreen || p.NodesMaintenance != 1 {
+		t.Fatalf("status %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
+// Verhalten: Kommt der Node innerhalb der Wartungsfrist nicht zurück, wird
+// es rot, auch wenn der Neustart geplant war.
+func TestPlannedRebootRedAfterGrace(t *testing.T) {
+	tr := newTr()
+	down := mkNode("n", 100*day, false, 31*time.Minute, cordoned)
+	gap := mkNode("n", 100*day, false, 31*time.Minute)
+	tr.base(down)
+	tr.OnUpdate(down, gap)
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), gap)
+	if p.Status != StatusRed || p.NodesMaintenance != 0 {
+		t.Fatalf("status %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
+// Verhalten: Wechselt Ready nach dem Neustart nur zwischen False und Unknown,
+// beginnt die Frist nicht von vorn; sie zählt ab Beginn des Ausfalls.
+func TestPlannedRebootGraceCountsFromOutageStart(t *testing.T) {
+	tr := newTr()
+	down := mkNode("n", 100*day, false, 31*time.Minute, cordoned)
+	gap := mkNode("n", 100*day, false, 20*time.Minute)
+	flip := mkNode("n", 100*day, false, time.Minute)
+	tr.base(down)
+	tr.OnUpdate(down, gap)
+	tr.OnUpdate(gap, flip)
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), flip)
+	if p.Status != StatusRed || p.NodesMaintenance != 0 {
+		t.Fatalf("status %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
+// Verhalten: Hinkt der Watch der Liste hinterher und kennt den Node noch als
+// gesperrt und bereit, gilt der Ausfall als geplant.
+func TestPlannedRebootWatchBehindList(t *testing.T) {
+	tr := newTr()
+	tr.base(mkNode("n", 100*day, true, 0, cordoned))
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), mkNode("n", 100*day, false, time.Minute))
+	if p.Status != StatusGreen || p.NodesMaintenance != 1 {
+		t.Fatalf("status %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
+// Verhalten: Ohne synchronen Watch zählt das Gedächtnis nicht, es gilt die
+// Regel nach dem aktuellen Zustand.
+func TestPlannedRebootNeedsSyncedWatch(t *testing.T) {
+	tr := newTr()
+	down := mkNode("n", 100*day, false, 2*time.Minute, cordoned)
+	gap := mkNode("n", 100*day, false, 2*time.Minute)
+	tr.OnAdd(down)
+	tr.OnUpdate(down, gap)
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), gap)
+	if p.Status != StatusRed || p.NodesMaintenance != 0 {
+		t.Fatalf("status %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
+// Verhalten: Ein neu angelegter Node gleichen Namens erbt die Sperre nicht,
+// und ein in der Lücke gelöschter Node gilt weiter als verloren.
+func TestPlannedRebootMemoryIsPerNodeAndNotForRemovals(t *testing.T) {
+	tr := newTr()
+	down := mkNode("n", 100*day, false, 2*time.Minute, cordoned)
+	gap := mkNode("n", 100*day, false, 2*time.Minute)
+	again := mkNode("n", 20*time.Minute, false, time.Minute)
+	again.UID = "uid-new"
+	tr.base(down)
+	tr.OnUpdate(down, gap)
+	tr.OnUpdate(gap, again)
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), again)
+	if p.Status != StatusRed || p.NodesMaintenance != 0 || len(p.LostNodes) != 1 {
+		t.Fatalf("status %v maint %d lost %+v", p.Status, p.NodesMaintenance, p.LostNodes)
+	}
+}
+
+// Verhalten: Sobald der Node wieder bereit und entsperrt ist, ist die Sperre
+// vergessen; der nächste Ausfall ohne Sperre ist sofort rot.
+func TestPlannedRebootForgottenOnceReady(t *testing.T) {
+	tr := newTr()
+	down := mkNode("n", 100*day, false, 2*time.Minute, cordoned)
+	gap := mkNode("n", 100*day, false, 2*time.Minute)
+	up := mkNode("n", 100*day, true, 0)
+	crash := mkNode("n", 100*day, false, 10*time.Second)
+	tr.base(down)
+	tr.OnUpdate(down, gap)
+	tr.OnUpdate(gap, up)
+	tr.OnUpdate(up, crash)
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), crash)
+	if p.Status != StatusRed || p.NodesMaintenance != 0 {
+		t.Fatalf("status %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
 // Verhalten: Ein Node, der nach Absperren oder Autoscaler-Markierung
 // verschwindet, ist "removed", nicht "lost".
 func TestTrackerAutoscalerRemoval(t *testing.T) {

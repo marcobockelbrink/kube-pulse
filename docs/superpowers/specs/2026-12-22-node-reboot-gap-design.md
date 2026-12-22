@@ -1,6 +1,6 @@
 # Knoten-Neustart: Sperre merken, bis der Knoten wieder bereit ist
 
-Stand: 22.12.2026 · Entwurf, wartet auf Freigabe · ergänzt `2026-12-19-node-lifecycle-design.md`
+Stand: 22.12.2026 · von Marco freigegeben (22.12.2026) · ergänzt `2026-12-19-node-lifecycle-design.md`
 
 ## Warum
 
@@ -33,7 +33,9 @@ der Zusammenhang mit dem gemeldeten Rot ist sehr wahrscheinlich, nicht bewiesen.
   er während des Nicht-bereit-Seins oder direkt davor gesperrt war oder einen Autoscaler-Taint hatte.
 - Das Merkmal bleibt, bis der Knoten wieder bereit ist, und wird dann gelöscht.
 - `nodeState` wertet „geplant“ wie eine bestehende Sperre: „in Wartung“ innerhalb der
-  eingestellten Wartungsfrist (Standard 30 min, gemessen wie heute), danach rot.
+  eingestellten Wartungsfrist (Standard 30 min), danach rot. Ist die Sperre weg, zählt die Frist
+  ab Beginn des Ausfalls; ein Wechsel zwischen `False` und `Unknown` startet sie nicht neu
+  (Befund aus dem Review).
 - Der nächste Ausfall ohne Sperre ist wieder sofort rot.
 
 ## Grenzen
@@ -43,6 +45,10 @@ der Zusammenhang mit dem gemeldeten Rot ist sehr wahrscheinlich, nicht bewiesen.
 - Fällt ein Knoten nach einem geplanten Neustart wirklich aus, bevor er bereit war, wird das erst
   nach der Wartungsfrist rot. Das gilt heute schon, solange er gesperrt bleibt.
 - Ohne synchronen Watch gilt die heutige Regel.
+- Wird der Knoten in den Millisekunden zwischen Abruf und Auswertung der Liste bereit, kann eine
+  Runde noch rot werden. Bewusst in Kauf genommen.
+- Verpasst der Watch durch eine Unterbrechung das „bereit“ zwischen zwei Ausfällen, gelten Sperre
+  und Beginn des alten Ausfalls weiter, höchstens bis zum Ende der alten Frist.
 - Verschwundene Knoten werden unverändert eingeordnet.
 
 ## Umfang
