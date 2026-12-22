@@ -3,6 +3,15 @@ package io.github.marcobockelbrink.kubepulse.model
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import io.github.marcobockelbrink.kubepulse.agent.EnrolledChain
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
+import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
+import io.github.marcobockelbrink.kubepulse.core.PulseStatus
+import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
+import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
+import io.github.marcobockelbrink.kubepulse.core.push.SleepWindow
+import io.github.marcobockelbrink.kubepulse.core.push.WeekTime
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -215,4 +224,153 @@ class AppModelTest {
         assertEquals(emptyList<ClusterRow>(), model.clusters.value)
     }
 
+
+    // Plattform-Update: Blau ist ein Anzeigezustand neben der Ampel (Entwurf `2026-12-22-platform-update-design.md`).
+
+    private fun pulseOf(status: PulseStatus, update: PlatformUpdate? = null) =
+        PulseSnapshot(status, 15, nodesTotal = 14, nodesReady = if (status == PulseStatus.RED) 13 else 14, platformUpdate = update)
+
+    private val rollingUpdate = PlatformUpdate(null, 3, 14)
+
+    /** Modell im Vordergrund mit je einem Cluster pro Name; [pulses] schickt jedem seinen Puls (`null` = keine Verbindung). */
+    private suspend fun kotlinx.coroutines.test.TestScope.liveModel(env: TestEnv, pulses: Map<String, PulseSnapshot?>): Pair<AppModel, Map<String, java.util.UUID>> {
+        val ids = pulses.keys.associateWith { name -> testConfig(name).also { env.seed(it) }.id }
+        val model = env.model()
+        runCurrent()
+        model.onForeground()
+        runCurrent()
+        for ((name, snap) in pulses) {
+            if (snap == null) continue
+            env.pulse(ids.getValue(name), snap)
+            runCurrent()
+        }
+        return model to ids
+    }
+
+    private fun AppModel.row(id: java.util.UUID) = clusters.value.first { it.id == id }
+
+    @Test
+    fun overallBlueAndGreenIsBlue() = runTest {
+        val env = TestEnv(this)
+        val (model, _) = liveModel(env, mapOf("Alpha" to pulseOf(PulseStatus.GREEN, rollingUpdate), "Beta" to pulseOf(PulseStatus.GREEN)))
+        assertEquals(DisplayLight.UPDATING, model.overall.value)
+        model.onBackground()
+    }
+
+    /** Ein gelber Cluster mit Update ist blau, nicht gelb. */
+    @Test
+    fun overallYellowWithUpdateIsBlue() = runTest {
+        val env = TestEnv(this)
+        val (model, ids) = liveModel(env, mapOf("Alpha" to pulseOf(PulseStatus.YELLOW, rollingUpdate)))
+        assertEquals(DisplayLight.UPDATING, model.overall.value)
+        assertEquals(Light.YELLOW, model.row(ids.getValue("Alpha")).light)
+        model.onBackground()
+    }
+
+    /** Blau verdeckt keinen Cluster ohne Verbindung. */
+    @Test
+    fun overallBlueDoesNotHideNoConnection() = runTest {
+        val env = TestEnv(this)
+        val (model, _) = liveModel(env, mapOf("Alpha" to pulseOf(PulseStatus.GREEN, rollingUpdate), "Beta" to null))
+        assertEquals(DisplayLight.GREY, model.overall.value)
+        model.onBackground()
+    }
+
+    /** Blau verdeckt keine Probleme in einem anderen Cluster. */
+    @Test
+    fun overallBlueDoesNotHideYellowElsewhere() = runTest {
+        val env = TestEnv(this)
+        val (model, _) = liveModel(env, mapOf("Alpha" to pulseOf(PulseStatus.GREEN, rollingUpdate), "Beta" to pulseOf(PulseStatus.YELLOW)))
+        assertEquals(DisplayLight.YELLOW, model.overall.value)
+        model.onBackground()
+    }
+
+    /** Rot bleibt rot; das Update ist trotzdem da (die Karte steht auch bei Rot im Detail). */
+    @Test
+    fun redWithUpdateStaysRedButKeepsTheUpdate() = runTest {
+        val env = TestEnv(this)
+        val (model, ids) = liveModel(env, mapOf("Alpha" to pulseOf(PulseStatus.RED, rollingUpdate)))
+        val row = model.row(ids.getValue("Alpha"))
+        assertEquals(DisplayLight.RED, row.display)
+        assertEquals(DisplayLight.RED, model.overall.value)
+        assertEquals(rollingUpdate, row.update)
+        model.onBackground()
+    }
+
+    /** Veraltete Daten bleiben grau, ein altes Update macht nicht blau. */
+    @Test
+    fun staleWithUpdateIsGrey() = runTest {
+        val env = TestEnv(this)
+        val (model, ids) = liveModel(env, mapOf("Alpha" to pulseOf(PulseStatus.GREEN, rollingUpdate)))
+        assertEquals(DisplayLight.UPDATING, model.row(ids.getValue("Alpha")).display)
+        env.clockOffset = java.time.Duration.ofHours(1)
+        model.tick()
+        runCurrent()
+        assertEquals(DisplayLight.GREY, model.row(ids.getValue("Alpha")).display)
+        assertNull("veraltet: kein Update mehr", model.row(ids.getValue("Alpha")).update)
+        assertEquals(DisplayLight.GREY, model.overall.value)
+        model.onBackground()
+    }
+
+    /** Ohne das Feld wie heute. */
+    @Test
+    fun withoutUpdateOverallIsAsToday() = runTest {
+        val env = TestEnv(this)
+        val (model, _) = liveModel(env, mapOf("Alpha" to pulseOf(PulseStatus.GREEN), "Beta" to pulseOf(PulseStatus.RED)))
+        assertEquals(DisplayLight.RED, model.overall.value)
+        model.onBackground()
+    }
+
+    /** Reihenfolge der Liste: rot, gelb, grau, blau, grün, schlafend. */
+    @Test
+    fun listIsSortedRedYellowGreyBlueGreenSleeping() = runTest {
+        val env = TestEnv(this)
+        val sleeper = testConfig("Schlaf")
+        val relayConfig = PushClusterConfig("https://relay.example.org", "%032x".format(1), ByteArray(32) { 1 }, ByteArray(32) { 101 })
+        env.seed(sleeper, push = relayConfig)
+        env.notifications.allowed = true
+        val (model, ids) = liveModel(
+            env,
+            mapOf(
+                "Gruen" to pulseOf(PulseStatus.GREEN), "Blau" to pulseOf(PulseStatus.GREEN, rollingUpdate), "Grau" to null,
+                "Gelb" to pulseOf(PulseStatus.YELLOW), "Rot" to pulseOf(PulseStatus.RED),
+            ),
+        )
+        model.setPush(sleeper.id, PushSwitches.DEFAULT_NEW)!!.join()
+        runCurrent()
+        val always = SleepSchedule(
+            "UTC",
+            listOf(SleepWindow(WeekTime(1, "00:00"), WeekTime(4, "00:00")), SleepWindow(WeekTime(4, "00:00"), WeekTime(1, "00:00"))),
+        )
+        env.relay.state = ClusterRelayState(always, env.clock.instant().minusSeconds(1800), null)
+        model.refreshRelayState(sleeper.id, force = true)!!.join()
+        runCurrent()
+        assertTrue(model.row(sleeper.id).isSleeping)
+        assertEquals(listOf("Rot", "Gelb", "Grau", "Blau", "Gruen", "Schlaf"), model.clusters.value.map { it.name })
+        assertEquals(5, ids.size)
+        model.onBackground()
+    }
+
+    /** Zwei Cluster blau, einer schläft: Das Gesamtlicht ist blau (Schlafende zählen nicht mit). */
+    @Test
+    fun overallTwoBlueAndOneSleepingIsBlue() = runTest {
+        val env = TestEnv(this)
+        val sleeper = testConfig("Schlaf")
+        val relayConfig = PushClusterConfig("https://relay.example.org", "%032x".format(1), ByteArray(32) { 1 }, ByteArray(32) { 101 })
+        env.seed(sleeper, push = relayConfig)
+        env.notifications.allowed = true
+        val (model, _) = liveModel(env, mapOf("A" to pulseOf(PulseStatus.GREEN, rollingUpdate), "B" to pulseOf(PulseStatus.YELLOW, rollingUpdate)))
+        model.setPush(sleeper.id, PushSwitches.DEFAULT_NEW)!!.join()
+        runCurrent()
+        val always = SleepSchedule(
+            "UTC",
+            listOf(SleepWindow(WeekTime(1, "00:00"), WeekTime(4, "00:00")), SleepWindow(WeekTime(4, "00:00"), WeekTime(1, "00:00"))),
+        )
+        env.relay.state = ClusterRelayState(always, env.clock.instant().minusSeconds(1800), null)
+        model.refreshRelayState(sleeper.id, force = true)!!.join()
+        runCurrent()
+        assertTrue(model.row(sleeper.id).isSleeping)
+        assertEquals(DisplayLight.UPDATING, model.overall.value)
+        model.onBackground()
+    }
 }

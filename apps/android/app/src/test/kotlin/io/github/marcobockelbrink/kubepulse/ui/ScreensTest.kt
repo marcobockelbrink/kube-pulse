@@ -283,7 +283,7 @@ class ScreensTest {
         compose.setContent {
             KubePulsTheme {
                 OverviewScreen(
-                    listOf(huge, huge), Light.YELLOW, problemNow,
+                    listOf(huge, huge), io.github.marcobockelbrink.kubepulse.core.DisplayLight.YELLOW, problemNow,
                     refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
                 )
             }
@@ -308,7 +308,7 @@ class ScreensTest {
         compose.setContent {
             KubePulsTheme {
                 OverviewScreen(
-                    listOf(r), Light.YELLOW, problemNow,
+                    listOf(r), io.github.marcobockelbrink.kubepulse.core.DisplayLight.YELLOW, problemNow,
                     refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
                 )
             }
@@ -829,7 +829,7 @@ class ScreensTest {
         compose.setContent {
             KubePulsTheme {
                 OverviewScreen(
-                    rows, Light.YELLOW, problemNow,
+                    rows, io.github.marcobockelbrink.kubepulse.core.DisplayLight.YELLOW, problemNow,
                     refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
                 )
             }
@@ -917,7 +917,7 @@ class ScreensTest {
         compose.setContent {
             KubePulsTheme {
                 OverviewScreen(
-                    listOf(stuckOnly), Light.YELLOW, problemNow,
+                    listOf(stuckOnly), io.github.marcobockelbrink.kubepulse.core.DisplayLight.YELLOW, problemNow,
                     refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
                 )
             }
@@ -935,7 +935,7 @@ class ScreensTest {
         compose.setContent {
             KubePulsTheme {
                 OverviewScreen(
-                    listOf(both), Light.YELLOW, problemNow,
+                    listOf(both), io.github.marcobockelbrink.kubepulse.core.DisplayLight.YELLOW, problemNow,
                     refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
                 )
             }
@@ -957,7 +957,7 @@ class ScreensTest {
         compose.setContent {
             KubePulsTheme {
                 OverviewScreen(
-                    listOf(r), Light.YELLOW, problemNow,
+                    listOf(r), io.github.marcobockelbrink.kubepulse.core.DisplayLight.YELLOW, problemNow,
                     refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
                 )
             }
@@ -984,7 +984,7 @@ class ScreensTest {
     private fun row(state: ClusterState): ClusterRow {
         val now = Instant.now()
         val record = ClusterRecord(testConfig("Produktion"), now, now.plus(Duration.ofDays(30)), "alice", null)
-        return ClusterRow(record, state, io.github.marcobockelbrink.kubepulse.core.light(state, now))
+        return ClusterRow(record, state, io.github.marcobockelbrink.kubepulse.core.light(state, now), update = io.github.marcobockelbrink.kubepulse.core.shownUpdate(state, now))
     }
 
     @Test
@@ -1734,5 +1734,145 @@ class ScreensTest {
         val id = UUID.randomUUID()
         assertEquals(Route.History(null), Route.decode(Route.encode(Route.History(null))))
         assertEquals(Route.History(id), Route.decode(Route.encode(Route.History(id))))
+    }
+
+    // Plattform-Update (Entwurf `2026-12-22-platform-update-design.md`, Abschnitt „Apps“): Karte im Detail, Satz in der Übersicht.
+
+    private fun updatingPulse(status: PulseStatus, update: io.github.marcobockelbrink.kubepulse.core.PlatformUpdate? = io.github.marcobockelbrink.kubepulse.core.PlatformUpdate(problemNow.minusSeconds(600), 3, 14)) =
+        PulseSnapshot(status, 15, podsTotal = 40, podsRunning = 40, nodesTotal = 14, nodesReady = 14, platformUpdate = update)
+
+    private fun cardSince() = sinceText(app.resources, problemNow.minusSeconds(600), problemNow, TimeStyle.of(app))!!.replace('\u202F', ' ').replace('\u00A0', ' ')
+
+    /** Blau: Titel, Stand und Beginn der Karte, im Kopf der Satz zum Update statt „Green · …“. */
+    @Test
+    fun detailShowsTheUpdateCardWhenBlue() {
+        showDetail(updatingPulse(PulseStatus.GREEN))
+        compose.onNodeWithText("Platform update", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(unbreakable("3 of 14 done"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(cardSince(), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(unbreakable("Platform update in progress · 3 of 14 nodes done"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("platformUpdate.bar", useUnmergedTree = true).assertExists()
+    }
+
+    /** Gelb mit Update ist ebenfalls Blau. */
+    @Test
+    fun detailShowsTheUpdateCardWhenYellowWithUpdate() {
+        showDetail(updatingPulse(PulseStatus.YELLOW))
+        compose.onNodeWithText("Platform update", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(unbreakable("Platform update in progress · 3 of 14 nodes done"), useUnmergedTree = true).assertExists()
+    }
+
+    /** Rot: die Karte steht trotzdem da, der Kopf bleibt rot. */
+    @Test
+    fun detailShowsTheUpdateCardWhenRedButStaysRed() {
+        showDetail(updatingPulse(PulseStatus.RED))
+        compose.onNodeWithText("Platform update", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(unbreakable("3 of 14 done"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(unbreakable("Platform update in progress · 3 of 14 nodes done"), useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Red", substring = true).assertExists()
+    }
+
+    /** Ohne das Feld keine Karte und der Kopf wie bisher. */
+    @Test
+    fun detailShowsNoCardWithoutTheField() {
+        showDetail(updatingPulse(PulseStatus.GREEN, update = null))
+        compose.onNodeWithText("Platform update", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("platformUpdate.card").assertDoesNotExist()
+        compose.onNodeWithText("Green", substring = true).assertExists()
+    }
+
+    /** Veraltete Daten: grau, ohne Karte. */
+    @Test
+    fun detailShowsNoCardWhenStale() {
+        val r = row(ClusterState.Live(updatingPulse(PulseStatus.GREEN), problemNow.minusSeconds(3600)))
+        compose.setContent {
+            KubePulsTheme { ClusterDetail(r, problemNow, isDemo = false, busy = false, onBack = {}, onRenew = {}, onRemove = {}) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Platform update", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /** Ohne brauchbare Gesamtzahl: keine Zahlen, kein Balken, der Stand der Karte ist leer. */
+    @Test
+    fun detailWithoutTotalShowsNoNumbersAndNoBar() {
+        showDetail(updatingPulse(PulseStatus.GREEN, io.github.marcobockelbrink.kubepulse.core.PlatformUpdate(problemNow.minusSeconds(600), 0, 0)))
+        compose.onNodeWithText("Platform update", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Platform update in progress", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("platformUpdate.bar", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(" of ", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /** TalkBack liest Kopf und Karte mit Komma statt Mittelpunkt, die Karte als ein Element. */
+    @Test
+    fun detailIsReadAloudWithCommas() {
+        showDetail(updatingPulse(PulseStatus.GREEN))
+        compose.onNodeWithContentDescription("Produktion, Platform update in progress, 3 of 14 nodes done").assertExists()
+        compose.onNodeWithContentDescription("Platform update, 3 of 14 done, ${cardSince()}").assertExists()
+    }
+
+    /** Bei normaler Schrift stehen die drei Kacheln nebeneinander, bei sehr großer Schrift untereinander. */
+    private fun tileTops(): Triple<Float, Float, Float> {
+        fun top(label: String) = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        return Triple(top("Nodes ready"), top("Pods running"), top("with problems"))
+    }
+
+    @Test
+    fun tilesSitSideBySideAtNormalFontScale() {
+        showDetail(updatingPulse(PulseStatus.GREEN).copy(stuckPods = listOf(StuckPod("a", "b", "Unschedulable", "", "", problemNow)), podsStuck = 1))
+        val (nodes, pods, problems) = tileTops()
+        assertEquals(nodes, pods, 0.5f)
+        assertEquals(nodes, problems, 0.5f)
+    }
+
+    @Test
+    fun tilesAreStackedAtLargeFontScale() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2.0f)
+        showDetail(updatingPulse(PulseStatus.GREEN).copy(stuckPods = listOf(StuckPod("a", "b", "Unschedulable", "", "", problemNow)), podsStuck = 1))
+        val (nodes, pods, problems) = tileTops()
+        assertTrue("Pods unter Nodes", pods > nodes + 1f)
+        assertTrue("Probleme unter Pods", problems > pods + 1f)
+    }
+
+    private fun showOverview(rows: List<ClusterRow>, overall: io.github.marcobockelbrink.kubepulse.core.DisplayLight) {
+        compose.setContent {
+            KubePulsTheme {
+                OverviewScreen(
+                    rows, overall, problemNow,
+                    refreshing = false, onRefresh = {}, onOpen = {}, onSettings = {}, onAdd = {}, onStartDemo = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    /** Ist Blau das Schlimmste, steht „Name: Plattform-Update läuft · 3 von 14 Knoten fertig“, die Zeile „Updating · 3 of 14“. */
+    @Test
+    fun overviewReadsThePlatformUpdate() {
+        val r = row(ClusterState.Live(updatingPulse(PulseStatus.GREEN), problemNow))
+        showOverview(listOf(r), r.display)
+        assertEquals(io.github.marcobockelbrink.kubepulse.core.DisplayLight.UPDATING, r.display)
+        compose.onNodeWithText(unbreakable("Produktion: Platform update in progress · 3 of 14 nodes done")).assertExists()
+        compose.onNodeWithText(unbreakable("Updating · 3 of 14"), substring = true).assertExists()
+        // Das große Licht liest „Plattform-Update läuft“ vor (kein Farbname).
+        compose.onNodeWithContentDescription("Platform update in progress").assertExists()
+    }
+
+    /** Ohne Gesamtzahl nur „Plattform-Update läuft“ bzw. „Updating“. */
+    @Test
+    fun overviewWithoutTotal() {
+        val r = row(ClusterState.Live(updatingPulse(PulseStatus.GREEN, io.github.marcobockelbrink.kubepulse.core.PlatformUpdate(null, 0, 0)), problemNow))
+        showOverview(listOf(r), r.display)
+        compose.onNodeWithText("Produktion: Platform update in progress").assertExists()
+        compose.onNodeWithText("Updating", substring = true).assertExists()
+    }
+
+    /** „N nicht grün“ zählt blaue Cluster nicht mit. */
+    @Test
+    fun notGreenDoesNotCountBlueClusters() {
+        val blue = row(ClusterState.Live(updatingPulse(PulseStatus.YELLOW), problemNow))
+        val red = row(ClusterState.Live(updatingPulse(PulseStatus.RED, null), problemNow))
+        val grey = row(ClusterState.NoConnection)
+        showOverview(listOf(red, grey, blue, blue), red.display)
+        compose.onNodeWithText("2 not green", substring = true).assertExists()
     }
 }

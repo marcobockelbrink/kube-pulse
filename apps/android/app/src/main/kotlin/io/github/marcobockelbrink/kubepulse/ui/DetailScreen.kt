@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,7 +46,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -68,7 +71,9 @@ import io.github.marcobockelbrink.kubepulse.core.CertTone
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.CveState
 import io.github.marcobockelbrink.kubepulse.core.Vulnerability
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
@@ -128,6 +133,8 @@ fun ClusterDetail(
         ) {
             BackButton(onBack)
             Header(res, row, s)
+            // Direkt unter dem Kopf, auch bei Rot; die Listen darunter bleiben, wie sie sind.
+            s.update?.let { PlatformUpdateCard(res, it, now, time) }
             val invite = row.record.config.isInvite
             // Eingeladen: nie anmelden (verlängert selbst); entzogen oder abgelaufen → neue Einladung scannen.
             if (!isDemo && !invite && (row.record.needsRenewal(now) || s.state == ClusterState.LoginRequired || s.state == ClusterState.DeviceExpired)) {
@@ -235,41 +242,64 @@ private fun Header(res: Resources, row: ClusterRow, s: ClusterSummary) {
             ) {
                 LightSymbol(style, if (red) Color.White else style.symbolColor, 24)
             }
-            Column(Modifier.semantics(mergeDescendants = true) {}) {
+            val update = s.update.takeIf { s.isUpdating }
+            // Blau: vorgelesen mit Komma statt Mittelpunkt („Produktion, Plattform-Update läuft, 3 von 14 Knoten fertig“).
+            val spoken = update?.let { "${row.name}, ${platformUpdateSpoken(res, it)}" }
+            Column(if (spoken != null) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier.semantics(mergeDescendants = true) {}) {
                 Text(row.name, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = style.headerText, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    // „Schläft bis …“, „Abgemeldet seit …“ stehen für sich, ohne „Grau“.
-                    if (s.silence != null) s.reason(res).replaceFirstChar { it.uppercase() } else "${lightName(res, s.light)} · ${s.reason(res)}",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = style.headerSecondary,
-                )
+                if (update != null) {
+                    // Blau: statt „Grün · …“ der Satz zum Update.
+                    Text(
+                        unbreakable(platformUpdateHeadline(res, update)),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = style.headerSecondary,
+                    )
+                } else {
+                    Text(
+                        // „Schläft bis …“, „Abgemeldet seit …“ stehen für sich, ohne „Grau“.
+                        if (s.silence != null) s.reason(res).replaceFirstChar { it.uppercase() } else "${lightName(res, s.light)} · ${s.reason(res)}",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = style.headerSecondary,
+                    )
+                }
             }
         }
         s.pulse?.let { p ->
-            Row(Modifier.alpha(if (s.isStale) 0.55f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Tile("${p.nodesReady}/${p.nodesTotal}", stringResource(R.string.detail_nodes_ready), style)
-                Tile("${p.podsRunning}", stringResource(R.string.detail_pods_running), style)
-                // Mit hängenden Pods zählt die dritte Kachel alle Pods mit Problemen; sonst wie bisher die crashenden.
-                val problems = p.problemCount
-                val label = if (p.stuckCount > 0) R.string.detail_pods_problems else R.string.detail_pods_crashing
-                Tile("$problems", stringResource(label), style, if (problems > 0) style.headerSecondary else null)
+            // Mit hängenden Pods zählt die dritte Kachel alle Pods mit Problemen; sonst wie bisher die crashenden.
+            val problems = p.problemCount
+            val label = if (p.stuckCount > 0) R.string.detail_pods_problems else R.string.detail_pods_crashing
+            val nodesLabel = stringResource(R.string.detail_nodes_ready)
+            val podsLabel = stringResource(R.string.detail_pods_running)
+            val problemsLabel = stringResource(label)
+            // Bei sehr großer Schrift untereinander, sonst bricht „13/14“ mitten in der Zahl um (wie iOS).
+            if (LocalDensity.current.fontScale > 1.3f) {
+                Column(Modifier.alpha(if (s.isStale) 0.55f else 1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile(Modifier.fillMaxWidth(), "${p.nodesReady}/${p.nodesTotal}", nodesLabel, style)
+                    Tile(Modifier.fillMaxWidth(), "${p.podsRunning}", podsLabel, style)
+                    Tile(Modifier.fillMaxWidth(), "$problems", problemsLabel, style, if (problems > 0) style.headerSecondary else null)
+                }
+            } else {
+                Row(Modifier.alpha(if (s.isStale) 0.55f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile(Modifier.weight(1f), "${p.nodesReady}/${p.nodesTotal}", nodesLabel, style)
+                    Tile(Modifier.weight(1f), "${p.podsRunning}", podsLabel, style)
+                    Tile(Modifier.weight(1f), "$problems", problemsLabel, style, if (problems > 0) style.headerSecondary else null)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.Tile(value: String, label: String, style: LightStyle, highlight: Color? = null) {
+private fun Tile(modifier: Modifier, value: String, label: String, style: LightStyle, highlight: Color? = null) {
     Column(
-        Modifier
-            .weight(1f)
+        modifier
             .clip(RoundedCornerShape(14.dp))
             .background(style.tileBackground)
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .semantics(mergeDescendants = true) {},
     ) {
         Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = highlight ?: style.headerText)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = style.headerText.copy(alpha = 0.85f), maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = style.headerText.copy(alpha = 0.85f))
     }
 }
 
@@ -780,5 +810,51 @@ private fun InfoRow(label: String, value: String) {
             color = Kp.colors.text,
             textAlign = TextAlign.End,
         )
+    }
+}
+
+/**
+ * Karte „Plattform-Update“ (wie iOS `platformUpdateCard`): Titel mit Symbol links, Beginn rechts, Balken und Stand.
+ * Ohne Gesamtzahl kein Balken und kein Stand. Ein Element für TalkBack („Plattform-Update, 3 von 14 fertig, seit 17:21“);
+ * das Symbol steht still, die Farbe ist nie das einzige Zeichen (Titel und Symbol stehen da). Bei großer Schrift stehen
+ * Titel und Beginn untereinander.
+ */
+@Composable
+private fun PlatformUpdateCard(res: Resources, u: PlatformUpdate, now: Instant, time: TimeStyle) {
+    val style = lightStyle(DisplayLight.UPDATING)
+    val title = platformUpdateCardTitle(res)
+    val progress = platformUpdateCardProgress(res, u)
+    val since = platformUpdateCardSince(res, u, now, time)
+    val spoken = listOf(title, progress, since).filter { it.isNotEmpty() }.joinToString(", ")
+    val large = LocalDensity.current.fontScale > 1.3f
+    KpCard(Modifier.testTag("platformUpdate.card").clearAndSetSemantics { contentDescription = spoken }) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            @Composable
+            fun TitleText() = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LightSymbol(style, style.dot, 18)
+                Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Kp.colors.text)
+            }
+            @Composable
+            fun SinceText() = Text(since, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+            if (large) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TitleText()
+                    if (since.isNotEmpty()) SinceText()
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { TitleText() }
+                    if (since.isNotEmpty()) SinceText()
+                }
+            }
+            if (u.total > 0) {
+                Box(
+                    Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Kp.colors.control).testTag("platformUpdate.bar"),
+                ) {
+                    Box(Modifier.fillMaxWidth(u.done.toFloat() / u.total).height(8.dp).clip(CircleShape).background(style.dot))
+                }
+                Text(unbreakable(progress), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+            }
+        }
     }
 }

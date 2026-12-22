@@ -180,6 +180,8 @@ data class PulseSnapshot(
     val cve: CveCheck = CveCheck.AGENT_TOO_OLD,
     /** Kern-Zertifikate; `null` bei einem Agenten ohne die Prüfung. Sie ändern die Ampel nie. */
     val certs: CertCheck? = null,
+    /** Laufendes rollendes Plattform-Update; `null` ohne Update und bei Agenten ohne das Feld. Es ändert die Ampel nie. */
+    val platformUpdate: PlatformUpdate? = null,
 ) {
     /**
      * Abstürzende bzw. hängende Pods für jede Anzeige: nie weniger, als gelistet sind (ein Agent, der eine

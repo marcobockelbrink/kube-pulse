@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.Light
 
 val CardShape = RoundedCornerShape(18.dp)
@@ -89,16 +90,16 @@ fun LightSymbol(style: LightStyle, color: Color, size: Int) {
 
 /** Großer Kreis mit zwei Ringen, Farbe und Symbol des Zustands (iOS `BigLight`). */
 @Composable
-fun BigLight(light: Light, size: LightSize = LightSize.LARGE) {
-    val style = lightStyle(light)
-    val name = lightName(androidx.compose.ui.platform.LocalResources.current, light)
+fun BigLight(display: DisplayLight, size: LightSize = LightSize.LARGE) {
+    val style = lightStyle(display)
+    val name = displayName(androidx.compose.ui.platform.LocalResources.current, display)
     // Klein (Telefon quer): gleiche Ringe, auf ein Drittel verkleinert.
     val k = if (size == LightSize.LARGE) 1f else 64f / 184f
     Box(Modifier.size((184 * k).dp).semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
         Box(Modifier.size((184 * k).dp).clip(CircleShape).background(style.core.copy(alpha = 0.10f)))
         Box(Modifier.size((136 * k).dp).clip(CircleShape).background(style.core.copy(alpha = 0.18f)))
         Box(Modifier.size((96 * k).dp).clip(CircleShape).background(style.core), contentAlignment = Alignment.Center) {
-            LightSymbol(light, style.symbolColor, (44 * k).toInt())
+            LightSymbol(style, style.symbolColor, (44 * k).toInt())
         }
     }
 }

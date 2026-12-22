@@ -21,11 +21,18 @@ import kotlin.time.Duration.Companion.seconds
  * Cluster), alle `freshEvery` frische Empfangszeiten, damit nichts als veraltet gilt. Startet mit
  * [DemoScenario.initial]; berührt nur den eigenen Zustand.
  */
-class DemoDriver(private val scope: CoroutineScope, private val clock: Clock) {
+class DemoDriver(
+    private val scope: CoroutineScope,
+    private val clock: Clock,
+    /** Start-Cluster; ohne Angabe das Drehbuch. */
+    initial: List<DemoCluster> = DemoScenario.initial(clock.instant()),
+    /** `false` (Vorschau für Bildschirmfotos): nur frische Empfangszeiten, keine Wechsel des Drehbuchs. */
+    private val scripted: Boolean = true,
+) {
     /** Schritte ab dem Startzustand (danach von vorn). */
     enum class Step { STAGING_GREEN, PRODUCTION_GREEN, LAB_LOST, LAB_BACK, STAGING_YELLOW, PRODUCTION_RED }
 
-    private val mutableClusters = MutableStateFlow(DemoScenario.initial(clock.instant()))
+    private val mutableClusters = MutableStateFlow(initial)
 
     /** Produktion, Staging, docker-lab (in dieser Reihenfolge). */
     val clusters: StateFlow<List<DemoCluster>> = mutableClusters.asStateFlow()
@@ -71,7 +78,10 @@ class DemoDriver(private val scope: CoroutineScope, private val clock: Clock) {
             cancelLocked()
             val gen = generation
             refreshTimestamps()
-            jobs = listOf(repeating(stepEvery, gen) { step() }, repeating(freshEvery, gen) { refreshTimestamps() })
+            jobs = listOfNotNull(
+                if (scripted) repeating(stepEvery, gen) { step() } else null,
+                repeating(freshEvery, gen) { refreshTimestamps() },
+            )
         }
     }
 

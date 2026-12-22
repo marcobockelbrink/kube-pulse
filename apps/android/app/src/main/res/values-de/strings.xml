@@ -537,4 +537,13 @@
     <string name="event_color_change_spoken">von %1$s zu %2$s</string>
     <string name="event_reason_node_not_ready">%s nicht bereit</string>
     <string name="app_language">de</string>
+
+    <!-- Rollendes Plattform-Update (blau); Wortlaut wie iOS. Keine Mehrzahlregel: „1 von 1 Knoten fertig“ -->
+    <string name="platform_update_headline">Plattform-Update läuft</string>
+    <string name="platform_update_headline_total">Plattform-Update läuft · %1$d von %2$d Knoten fertig</string>
+    <string name="platform_update_spoken_total">Plattform-Update läuft, %1$d von %2$d Knoten fertig</string>
+    <string name="platform_update_row">Update läuft</string>
+    <string name="platform_update_row_total">Update läuft · %1$d von %2$d</string>
+    <string name="platform_update_card_title">Plattform-Update</string>
+    <string name="platform_update_card_progress">%1$d von %2$d fertig</string>
 </resources>

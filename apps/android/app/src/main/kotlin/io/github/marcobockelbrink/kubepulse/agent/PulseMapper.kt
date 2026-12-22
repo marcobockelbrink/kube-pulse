@@ -12,6 +12,7 @@ import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
+import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
@@ -132,7 +133,24 @@ object PulseMapper {
         minAppLevel = p.minAppLevel,
         cve = cve(p),
         certs = certs(p),
+        platformUpdate = platformUpdate(p),
     )
+
+    /**
+     * Laufendes Plattform-Update (wie iOS `PlatformUpdate.init?`): ohne Feld `null`. Die Gesamtzahl liegt in 0 bis
+     * [MAX_COUNT], „fertig“ in 0 bis zur Gesamtzahl; ein fehlender oder unsinniger Beginn ([ShownTime]) ist unbekannt.
+     * Ändert die Ampel nie.
+     */
+    private fun platformUpdate(p: PulseOuterClass.Pulse): PlatformUpdate? {
+        if (!p.hasPlatformUpdate()) return null
+        val u = p.platformUpdate
+        val total = count(u.nodesTotal)
+        return PlatformUpdate(
+            since = if (u.hasSince()) instant(u.since) else null,
+            done = u.nodesDone.coerceIn(0, total),
+            total = total,
+        )
+    }
 
     /** „Tritt bei“ und „in Wartung“ nur, wenn der Agent es sagt; Wert 0 (älterer Agent) und Unbekanntes gelten als nicht bereit. */
     private fun nodeState(s: PulseOuterClass.NodeState): NodeState = when (s) {

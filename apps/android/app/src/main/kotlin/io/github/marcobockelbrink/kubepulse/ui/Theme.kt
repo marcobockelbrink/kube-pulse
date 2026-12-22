@@ -13,7 +13,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.Light
 
 private fun c(hex: Long) = Color(0xFF000000 or hex)
@@ -127,6 +132,24 @@ data class LightStyle(
             symbolText = "\u263E",
         )
 
+        /** Laufendes Plattform-Update: klares Himmelblau mit zwei kreisenden Pfeilen (iOS `LightStyle.updating`). */
+        fun updating(dark: Boolean) = LightStyle(
+            core = c(0x0EA5E9), symbolColor = c(0x082F49), dot = if (dark) c(0x38BDF8) else c(0x0284C7),
+            symbol = PlatformUpdateIcon,
+            headerBackground = if (dark) c(0x082F49) else c(0xE0F2FE),
+            headerText = if (dark) c(0xE0F2FE) else c(0x0F172A),
+            headerSecondary = if (dark) c(0x7DD3FC) else c(0x0369A1),
+            tileBackground = if (dark) c(0x0C4A6E) else c(0xFFFFFF),
+        )
+
+        fun of(display: DisplayLight, dark: Boolean): LightStyle = when (display) {
+            DisplayLight.UPDATING -> updating(dark)
+            DisplayLight.GREEN -> of(Light.GREEN, dark)
+            DisplayLight.GREY -> of(Light.GREY, dark)
+            DisplayLight.YELLOW -> of(Light.YELLOW, dark)
+            DisplayLight.RED -> of(Light.RED, dark)
+        }
+
         fun of(light: Light, dark: Boolean): LightStyle = when (light) {
             Light.GREEN -> LightStyle(
                 core = c(0x22C55E), symbolColor = c(0x052E16), dot = if (dark) c(0x22C55E) else c(0x16A34A),
@@ -167,7 +190,10 @@ fun lightStyle(light: Light): LightStyle = LightStyle.of(light, Kp.colors.dark)
 
 /** Darstellung eines Clusters: seine Ampelfarbe, schlafend die ruhige. */
 @Composable
-fun lightStyle(summary: ClusterSummary): LightStyle = if (summary.isSleeping) LightStyle.sleeping(Kp.colors.dark) else lightStyle(summary.light)
+fun lightStyle(summary: ClusterSummary): LightStyle = if (summary.isSleeping) LightStyle.sleeping(Kp.colors.dark) else LightStyle.of(summary.display, Kp.colors.dark)
+
+@Composable
+fun lightStyle(display: DisplayLight): LightStyle = LightStyle.of(display, Kp.colors.dark)
 
 /** Farben der Schweregrade von Sicherheitslücken (wie iOS `CVELevel.color`; unabhängig von der Ampel). */
 @Composable
@@ -191,3 +217,31 @@ fun certColor(tone: io.github.marcobockelbrink.kubepulse.core.CertTone): Color {
         io.github.marcobockelbrink.kubepulse.core.CertTone.NEUTRAL -> k.secondary
     }
 }
+
+/**
+ * Zwei kreisende Pfeile (iOS `arrow.triangle.2.circlepath`) als eigener [ImageVector]: `material-icons-core` hat nur
+ * `Refresh` mit einem Pfeil, eine zusätzliche Abhängigkeit kommt nicht infrage. Zwei Halbkreis-Bögen um (12, 12) mit
+ * Radius 7, der zweite um 180° gedreht, am Ende je eine Pfeilspitze; steht still, ohne Animation.
+ */
+val PlatformUpdateIcon: ImageVector = ImageVector.Builder(
+    name = "PlatformUpdate", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
+).apply {
+    // Bogen oben von links nach rechts im Uhrzeigersinn, Bogen unten von rechts nach links.
+    path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+        moveTo(5.1f, 10.8f)
+        arcTo(7f, 7f, 0f, false, true, 18.06f, 8.5f)
+        moveTo(18.9f, 13.2f)
+        arcTo(7f, 7f, 0f, false, true, 5.94f, 15.5f)
+    }
+    // Pfeilspitzen an den Bogenenden, in Laufrichtung.
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(20.14f, 7.3f)
+        lineTo(15.98f, 9.7f)
+        lineTo(19.36f, 10.75f)
+        close()
+        moveTo(3.86f, 16.7f)
+        lineTo(8.02f, 14.3f)
+        lineTo(4.64f, 13.25f)
+        close()
+    }
+}.build()

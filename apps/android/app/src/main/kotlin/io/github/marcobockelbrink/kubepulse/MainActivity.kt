@@ -21,6 +21,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import io.github.marcobockelbrink.kubepulse.core.demo.DemoPreview
 import io.github.marcobockelbrink.kubepulse.model.LockReason
 import io.github.marcobockelbrink.kubepulse.push.PushNotifications
 import io.github.marcobockelbrink.kubepulse.ui.Kp
@@ -186,7 +187,13 @@ class MainActivity : FragmentActivity() {
     private fun debugLaunch(intent: Intent?, saved: Bundle?): String? {
         if (saved != null || intent == null) return null
         if (intent.getBooleanExtra("kp.demo", false)) {
-            lifecycleScope.launch { graph.model.filterNotNull().first().startDemo() }
+            // `kp.preview`: fester Zustand für Bildschirmfotos, z. B. „updating“ oder „updating-sleeping“ (Plattform-Update).
+            val preview = when (intent.getStringExtra("kp.preview")) {
+                "updating" -> DemoPreview.UPDATING
+                "updating-sleeping" -> DemoPreview.UPDATING_WITH_SLEEPING
+                else -> null
+            }
+            lifecycleScope.launch { graph.model.filterNotNull().first().startDemo(preview) }
         }
         return intent.getStringExtra("kp.screen")
     }
