@@ -543,4 +543,13 @@
     <string name="event_reason_node_not_ready">%s not ready</string>
     <!-- Sprache dieser Texte; Datums- und Zahlenformate folgen ihr (appLocale). -->
     <string name="app_language">en</string>
+
+    <!-- Rolling platform update (blue); same wording as iOS. No plural rule: "1 of 1 nodes done" -->
+    <string name="platform_update_headline">Platform update in progress</string>
+    <string name="platform_update_headline_total">Platform update in progress · %1$d of %2$d nodes done</string>
+    <string name="platform_update_spoken_total">Platform update in progress, %1$d of %2$d nodes done</string>
+    <string name="platform_update_row">Updating</string>
+    <string name="platform_update_row_total">Updating · %1$d of %2$d</string>
+    <string name="platform_update_card_title">Platform update</string>
+    <string name="platform_update_card_progress">%1$d of %2$d done</string>
 </resources>

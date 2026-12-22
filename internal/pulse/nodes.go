@@ -157,10 +157,24 @@ type nodeSnap struct {
 	// downSince is the start of the outage. Unlike since it does not move
 	// when Ready changes between False and Unknown.
 	downSince time.Time
+	// cordonDown: the node was cordoned when it stopped being ready. Unlike
+	// planned this leaves out autoscaler nodes and nodes that were cordoned
+	// only after they had failed; neither is a platform update.
+	cordonDown bool
+	// cordonSpent: an outage under this cordon has counted. A broken node that
+	// stays cordoned and fails again and again is no platform update.
+	cordonSpent bool
+	// versions are the current ones, before those from before the outage. The
+	// new versions show up while the node is still not ready.
+	versions, before nodeVersions
+	// cordonSeen is when the agent first saw the cordon, zero without one and
+	// for autoscaler nodes. Kubernetes times have whole seconds, so it is cut
+	// to them to compare with those.
+	cordonSeen time.Time
 }
 
 func snapOf(n *corev1.Node) nodeSnap {
-	s := nodeSnap{name: truncate(n.Name, maxNameLen), created: n.CreationTimestamp.Time, reason: leaveReason(n)}
+	s := nodeSnap{name: truncate(n.Name, maxNameLen), created: n.CreationTimestamp.Time, reason: leaveReason(n), versions: versionsOf(n)}
 	c, _ := readyCondition(n)
 	s.ready = nodeReady(n)
 	s.since = c.LastTransitionTime.Time
@@ -185,6 +199,7 @@ type NodeTracker struct {
 	// pending are the changes not yet drained by a round.
 	pending []NodeChange
 	lost    []LostNode
+	upd     updateState
 }
 
 // NewNodeTracker returns an empty tracker; now stamps events (nil uses
@@ -193,7 +208,8 @@ func NewNodeTracker(now func() time.Time) *NodeTracker {
 	if now == nil {
 		now = time.Now
 	}
-	return &NodeTracker{clock: now, seen: map[string]nodeSnap{}}
+	return &NodeTracker{clock: now, seen: map[string]nodeSnap{},
+		upd: updateState{grace: DefaultNodeGrace}}
 }
 
 // SetSynced sets the function that tells whether the watch has delivered its
@@ -240,10 +256,45 @@ func (t *NodeTracker) OnAdd(obj any) {
 	if known && !old.ready && !old.downSince.IsZero() {
 		snap.downSince = old.downSince
 	}
-	if !known && t.isSynced() {
-		t.pending = append(t.pending, NodeChange{Kind: "joined", Name: snap.name, At: t.clock()})
+	at, synced := t.clock(), t.isSynced()
+	if synced {
+		t.advanceUpdate(at)
+	}
+	snap.cordonSpent = old.cordonSpent && (!snap.ready || snap.reason != NodeLeftUnplanned)
+	switch {
+	case snap.ready || snap.reason == NodeLeftAutoscaler:
+	case !known:
+		// A node that joins cordoned was never ready; only in the initial list
+		// it is one that went down.
+		snap.cordonDown = !synced && snap.reason == NodeLeftMaintenance
+	case old.ready:
+		snap.cordonDown = !old.cordonSpent && !t.upd.beforeEnd(snap.downSince) &&
+			(snap.reason == NodeLeftMaintenance || old.reason == NodeLeftMaintenance)
+	default:
+		snap.cordonDown = old.cordonDown
+	}
+	if snap.cordonDown {
+		snap.cordonSpent = true
+	}
+	snap.before = snap.versions
+	if known && !snap.ready {
+		snap.before = old.before
+	}
+	if snap.reason == NodeLeftMaintenance {
+		snap.cordonSeen = old.cordonSeen
+		if snap.cordonSeen.IsZero() {
+			snap.cordonSeen = at.Truncate(time.Second)
+		}
+	}
+	if !synced {
+		t.seen[k] = snap
+		return
+	}
+	if !known {
+		t.pending = append(t.pending, NodeChange{Kind: "joined", Name: snap.name, At: at})
 	}
 	t.seen[k] = snap
+	t.updateOnAdd(k, old, known, at)
 }
 
 // plannedSince returns the start of the outage of a node that is not ready if
@@ -299,7 +350,9 @@ func (t *NodeTracker) OnDelete(obj any) {
 		old, known = t.seen[k]
 		if known {
 			// The object in the event beats the snapshot.
+			cordonSeen := old.cordonSeen
 			old = snapOf(n)
+			old.cordonSeen = cordonSeen
 		}
 	} else {
 		for sk, sn := range t.seen {
@@ -309,11 +362,17 @@ func (t *NodeTracker) OnDelete(obj any) {
 			}
 		}
 	}
-	delete(t.seen, k)
 	if !known || !t.isSynced() {
+		delete(t.seen, k)
 		return
 	}
 	at := t.clock()
+	t.advanceUpdate(at)
+	delete(t.seen, k)
+	if old.reason == NodeLeftMaintenance {
+		t.updateOnDelete(k, old, at)
+	}
+	t.settleUpdate(at)
 	if old.reason != NodeLeftUnplanned {
 		t.pending = append(t.pending, NodeChange{Kind: "removed", Name: old.name, Reason: old.reason, At: at})
 		return

@@ -103,6 +103,24 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
   Sekunden vorher auf. Das Gedächtnis liegt im Prozess, ein Agent-Neustart verliert es. Nach der Frist
   zählt er wie bisher. `NotReadyNode.state` und `Pulse.nodes_joining`/`nodes_maintenance` tragen
   das zu den Apps; `NodesReady/NodesTotal` bleibt unverändert.
+- **Plattform-Update.** Werden Nodes nacheinander neu gestartet oder ersetzt, meldet der Agent das
+  als `Pulse.platform_update` (Beginn, fertig, gesamt) neben der Ampel; deren Farbe ändert es nie
+  (`internal/pulse/update.go`, Entwurf
+  [2026-12-22-platform-update-design.md](superpowers/specs/2026-12-22-platform-update-design.md)).
+  - *Beginn.* Ein gesperrter Node, der nicht bereit wird oder verschwindet, ist nur vorgemerkt.
+    Ein Update wird daraus, wenn er oder sein Ersatz eine andere Version hat (OS-Image, Kernel,
+    Kubelet, Container-Runtime) oder ein zweiter Node folgt. Es zählt ab dem Ausfall des ersten
+    Nodes, beim Ersatz ab seiner Sperre oder einem bis zu 15 min vorher erstellten Ersatz-Node.
+    Von einer älteren Sperre zählt höchstens die Wartungsfrist vor dem Verschwinden. Nodes, die
+    der Autoscaler abbaut, zählen nicht.
+  - *Fertig* ist ein Node, der bereit und nicht gesperrt ist und seit dem Beginn bereit wurde oder
+    neu dazukam. Gezählt wird je Runde aus der Node-Liste.
+  - *Ende:* alle Nodes sind fertig und entfernte ersetzt, oder 15 min lang ist kein geplanter Wechsel passiert. Die 15 min
+    ruhen, solange ein Node geplant ausgefallen ist oder leergeräumt wird, je Node höchstens für
+    die Wartungsfrist. Je Sperre zählt nur der erste Ausfall; ein dauerhaft gesperrter, defekter
+    Node löst so kein Update aus und hält keines fest.
+  - *Neustart des Agenten.* Beim Leerräumen zieht auch er um. Er leitet das Update dann einmal aus
+    den Zeiten ab, zu denen die Nodes zuletzt bereit wurden.
 - **Einstellungen je Cluster.** Anlaufzeit (2 bis 60 min) und Wartungsfrist (5 bis 240 min)
   stellt die App ein (RPC `GetClusterSettings`/`SetClusterSettings`, `internal/server/settings.go`).
   Ändern darf nur ein Gerät mit OIDC-Zertifikat; Einladungs-Geräte sehen die Werte nur
@@ -128,6 +146,14 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
   (`ResourceExhausted`); das Ablegen beim Relay hat sein eigenes Kontingent (60 je Cluster
   und Stunde).
 - Ein Node, der angelegt und gelöscht wird, bevor der Watch ihn sieht, bleibt unsichtbar.
+- Ein Plattform-Update erscheint erst, wenn der erste Node mit neuer Version zurück ist, ohne neue
+  Version erst beim zweiten Node; bis dahin kann eine gelbe Mitteilung kommen. Zwei kurz
+  nacheinander geplant neu gestartete Nodes sehen auch ohne neue Version wie ein Update aus.
+- Wird nur ein Teil der Nodes aktualisiert, endet die Anzeige nach 15 min Ruhe, ohne dass alle
+  fertig sind. Karpenter ersetzt Nodes mit demselben Taint wie beim Abbau; das zählt nicht.
+- Nach einem Neustart des Agenten kann ein Update bis zum nächsten geplanten Node fehlen, etwa wenn
+  Nodes ersetzt werden. Umgekehrt kann er zwei ungeplante Neustarts kurz davor für ein Update
+  halten, ebenso einen einzelnen neben einem dauerhaft gesperrten Node. Rot verdeckt das nie.
 
 **Fünf-Minuten-Frist.** Sie zählt ab dem spätesten Zeitpunkt aus Anlegen, Einplanen, Ende
 der Init-Phase und letztem Ende des betroffenen Containers. Ein langer Init-Container macht
@@ -249,6 +275,14 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
   verschlüsselte Details (AES-256-GCM: Zahl nicht bereiter Nodes, abstürzender Pods, höchstens
   drei Namen; bei Gelb hängende Rollouts zuerst, bei Rot Nodes und Pods zuerst). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
   und `subscribe_key` mit; der Relay prüft, dass sie die `cluster_id` ergeben.
+- **Gelb zurückhalten.** Ist die Ampel während eines Plattform-Updates gelb, meldet der Agent weiter
+  Grün ohne Details, wenn der Relay zuletzt Grün oder noch nichts bestätigt hat; nach dem Update
+  geht Gelb mit der nächsten Runde raus. War die letzte bestätigte Meldung gelb oder rot, meldet er
+  Gelb. Grün zählt danach erst wieder, wenn der Relay es 6 min durchgehend bestätigt hat; so lange
+  kann der Relay mit „wieder grün“ warten (2 min Grün, 5 min Abstand zur letzten Mitteilung). Geht die Antwort auf Gelb oder Rot verloren (auch 502/504), gilt die
+  Meldung als möglicherweise zugestellt. Eine gelbe erste Meldung wartet höchstens 2 min auf den
+  Node-Watch. Rot geht immer sofort raus. Ist der Agent umgezogen und war der Cluster schon vorher
+  gelb, kann trotzdem „wieder grün“ kommen, obwohl noch Pods hängen.
 - **(2) Anmeldung.** Die App meldet je Cluster das Push-Token des Geräts, eine zufällige
   `device_id` und die Schalter (rot/gelb/grün/Details) an, unterschrieben mit `subscribe_key`.
 - **(3) Entscheidung und Push.** Der Relay nimmt den schlechtesten Status aller Replikas der
@@ -503,6 +537,24 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
   earlier during an upgrade. This memory lives in the process, an agent restart loses it.
   After that it counts as before. `NotReadyNode.state` and `Pulse.nodes_joining`/
   `nodes_maintenance` carry this to the apps; `NodesReady/NodesTotal` is unchanged.
+- **Platform update.** When nodes are restarted or replaced one after the other, the agent
+  reports this as `Pulse.platform_update` (start, done, total) next to the light; it never
+  changes the colour (`internal/pulse/update.go`, design
+  [2026-12-22-platform-update-design.md](superpowers/specs/2026-12-22-platform-update-design.md)).
+  - *Start.* A cordoned node that stops being ready or vanishes is only noted. It becomes an
+    update when that node or its replacement has a different version (OS image, kernel, kubelet,
+    container runtime) or when a second node follows. It counts from the outage of the first
+    node, for a replacement from its cordon or from a replacement node created up to 15 min
+    earlier. Of an older cordon at most the maintenance grace before the node vanished counts.
+    Nodes removed by the autoscaler do not count.
+  - *Done* is a node that is ready and not cordoned and became ready or was added since the start.
+    It is counted from the node list in every round.
+  - *End:* all nodes are done and removed ones replaced, or there was no planned change for 15 min. The 15 min pause while
+    a node is down as planned or being drained, per node at most for the maintenance grace. Per
+    cordon only the first outage counts, so a broken node that stays cordoned neither starts an
+    update nor keeps one going.
+  - *Agent restart.* Draining moves the agent as well. It then derives the update once from the
+    times at which the nodes last became ready.
 - **Settings per cluster.** The app sets the join grace (2 to 60 min) and the maintenance
   grace (5 to 240 min) (RPCs `GetClusterSettings`/`SetClusterSettings`,
   `internal/server/settings.go`). Only a device with an OIDC certificate may change them;
@@ -527,6 +579,14 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
 - Changing the settings is limited to **10 per minute** per replica (`ResourceExhausted`);
   storing at the relay has its own quota (60 per cluster and hour).
 - A node that is created and deleted before the watch sees it stays invisible.
+- A platform update only shows once the first node is back with a new version, without a new
+  version only at the second node; until then a yellow notification is possible. Two nodes
+  restarted as planned shortly after each other look like an update even without a new version.
+- If only some of the nodes are updated, the update ends after 15 quiet minutes without all being
+  done. Karpenter replaces nodes with the same taint it uses for removal; that does not count.
+- After an agent restart an update can be missing until the next planned node, e.g. when nodes are
+  replaced. Conversely the agent may take two unplanned restarts shortly before for an update, or
+  a single one next to a permanently cordoned node. This never hides red.
 
 **Five-minute grace.** It counts from the latest of creation, scheduling, the end of the init
 phase and the last termination of the affected container, so a long init container never
@@ -643,6 +703,15 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
   encrypted with `detail_key` (AES-256-GCM: number of nodes not ready, crashing pods, at most
   three names; on yellow stuck rollouts first, on red nodes and pods first). Signed with `report_key`. On first contact it also sends `report_key` and
   `subscribe_key`; the relay checks that they yield the `cluster_id`.
+- **Holding back yellow.** If the light is yellow during a platform update, the agent keeps
+  reporting green without details if the relay last acknowledged green or nothing yet; after the
+  update yellow goes out with the next round. If the last report the relay acknowledged was yellow
+  or red, it reports yellow. After that green only counts again once the relay has acknowledged it
+  continuously for 6 min, which is how long the relay may wait with "green again" (2 min of
+  green, 5 min since the last push). If the answer
+  to yellow or red gets lost (502/504 included), the report counts as possibly delivered. A yellow first report waits
+  at most 2 min for the node watch. Red always goes out right away. If the agent has moved and the
+  cluster was yellow before, "green again" can still arrive while pods hang.
 - **(2) Subscription.** Per cluster the app registers the device's push token, a random
   `device_id` and the switches (red/yellow/green/details), signed with `subscribe_key`.
 - **(3) Decision and push.** The relay takes the worst status of all replicas from the last

@@ -279,6 +279,9 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 	out.CrashingPods = crashingPodsToProto(p.CrashingPods, true)
 	out.Cve = cveToProto(p.CVE)
 	out.Certs = certsToProto(p.Certs)
+	if u := p.PlatformUpdate; u != nil {
+		out.PlatformUpdate = &kubepulsev1.PlatformUpdate{Since: optTime(u.Since), NodesDone: clampInt32(u.Done), NodesTotal: clampInt32(u.Total)}
+	}
 	return out
 }
 

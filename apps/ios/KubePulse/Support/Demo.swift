@@ -6,7 +6,7 @@
   /// Debug-Builds (Release enthält diesen Code nicht), ohne Netz und Keychain.
   /// Daten und Attrappen kommen aus `DemoScenario` (wie im Demo-Modus).
   ///
-  /// Start: `-KPDemo green|mixed|grey|empty|add|locked` und optional
+  /// Start: `-KPDemo green|mixed|grey|updating|empty|add|locked` und optional
   /// `-KPDemoOpen <Clustername>` (öffnet das Detail) bzw. bei `add`
   /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten). `-KPDemoPush` zeigt bei Produktion den
   /// Abschnitt „Benachrichtigungen“ mit der Voreinstellung (ohne Relay). `-KPDemoOrientation portrait|landscape`
@@ -32,6 +32,17 @@
         model.setState(.live(DemoScenario.productionGreen(), receivedAt: now.addingTimeInterval(-5)), for: prod)
         model.setState(.live(DemoScenario.stagingGreen(), receivedAt: now.addingTimeInterval(-3)), for: staging)
         model.setState(.live(DemoScenario.labGreen(), receivedAt: now.addingTimeInterval(-8)), for: lab)
+      case "updating":
+        // Produktion: Plattform-Update (blau), die anderen grün. `-KPDemoSleeping`: docker-lab ohne Verbindung
+        // und „schläft“ (nur Vorschau, ohne Relay), für den Vergleich Blau gegen Blauviolett.
+        model.setState(.live(DemoScenario.productionUpdating(now: now), receivedAt: now.addingTimeInterval(-5)), for: prod)
+        model.setState(.live(DemoScenario.stagingGreen(), receivedAt: now.addingTimeInterval(-3)), for: staging)
+        if arguments.contains("-KPDemoSleeping") {
+          model.setState(.noConnection, for: lab)
+          model.setSleepingForPreview(until: now.addingTimeInterval(8 * 3600), for: lab)
+        } else {
+          model.setState(.live(DemoScenario.labGreen(), receivedAt: now.addingTimeInterval(-8)), for: lab)
+        }
       case "grey":
         model.setState(.live(DemoScenario.productionGreen(), receivedAt: now.addingTimeInterval(-5)), for: prod)
         model.setState(.live(DemoScenario.stagingGreen(), receivedAt: now.addingTimeInterval(-95)), for: staging)

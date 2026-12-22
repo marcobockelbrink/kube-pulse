@@ -132,6 +132,8 @@ type clockTracker struct {
 	*NodeTracker
 	now    time.Time
 	synced bool
+	// last is the last state fed per node name (see feed in update_test.go).
+	last map[string]*corev1.Node
 }
 
 // newTr returns a tracker whose watch has not synced yet; base adds the nodes

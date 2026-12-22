@@ -289,3 +289,30 @@ func TestEventsRequestAsksForNodeEvents(t *testing.T) {
 		t.Fatalf("since not set: %v", req)
 	}
 }
+
+// Verhalten: Die Puls-Ausgabe nennt ein laufendes Plattform-Update in einer
+// Zeile direkt nach der Zusammenfassung; ohne Beginn entfällt die Uhrzeit.
+func TestFormatPulsePlatformUpdate(t *testing.T) {
+	since := time.Date(2026, 12, 22, 17, 21, 0, 0, time.Local)
+	p := &kubepulsev1.Pulse{NodesTotal: 14, NodesReady: 14, PlatformUpdate: &kubepulsev1.PlatformUpdate{
+		Since: timestamppb.New(since), NodesDone: 3, NodesTotal: 14}}
+	lines := strings.Split(FormatPulse(p), "\n")
+	if len(lines) < 2 || lines[1] != "  platform update: 3/14 nodes done, since 17:21" {
+		t.Errorf("want platform line right after summary, got %q", lines)
+	}
+	p.PlatformUpdate.Since = nil
+	lines = strings.Split(FormatPulse(p), "\n")
+	if len(lines) < 2 || lines[1] != "  platform update: 3/14 nodes done" {
+		t.Errorf("without since: got %q", lines)
+	}
+	for _, zero := range []*timestamppb.Timestamp{{}, timestamppb.New(time.Time{})} {
+		p.PlatformUpdate.Since = zero
+		lines = strings.Split(FormatPulse(p), "\n")
+		if len(lines) < 2 || lines[1] != "  platform update: 3/14 nodes done" {
+			t.Errorf("zero since %v must not print a time: %q", zero, lines)
+		}
+	}
+	if got := FormatPulse(&kubepulsev1.Pulse{NodesTotal: 3, NodesReady: 3}); strings.Contains(got, "platform update") {
+		t.Errorf("no line without the field: %s", got)
+	}
+}

@@ -17,6 +17,13 @@ func FormatPulse(p *kubepulsev1.Pulse) string {
 	fmt.Fprintf(&b, "%s  Pods: %d (running %d, pending %d, failed %d, succeeded %d, unknown %d)  Nodes: %d/%d ready%s  status=%s",
 		p.GetTimestamp().AsTime().Local().Format(time.TimeOnly), p.GetPodsTotal(), p.GetPodsRunning(), p.GetPodsPending(),
 		p.GetPodsFailed(), p.GetPodsSucceeded(), p.GetPodsUnknown(), p.GetNodesReady(), p.GetNodesTotal(), nodeCounts(p), statusName(p.GetStatus()))
+	if u := p.GetPlatformUpdate(); u != nil {
+		fmt.Fprintf(&b, "\n  platform update: %d/%d nodes done", u.GetNodesDone(), u.GetNodesTotal())
+		// The server sends the value as it is; a zero time is never shown.
+		if t := u.GetSince().AsTime(); u.GetSince() != nil && t.Unix() > 0 {
+			b.WriteString(", since " + t.Local().Format("15:04"))
+		}
+	}
 	if r := p.GetResources(); r != nil {
 		b.WriteString("\n  " + formatResources(r))
 	}

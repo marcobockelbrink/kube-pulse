@@ -92,20 +92,20 @@ struct OverviewView: View {
   }
 
   private func content(now: Date) -> some View {
-    let light = model.overall(at: now)
+    let light = model.overallDisplay(at: now)
     let rows = model.rows(now: now)
     return ScrollView {
       VStack(spacing: 20) {
         header
         switch OverviewLayout.light(verticalSizeClass: verticalSizeClass) {
         case .large:
-          BigLight(light: light)
+          BigLight(display: light)
             .padding(.top, 12)
           headline(light: light, rows: rows, now: now, alignment: .center)
         case .small:
           // Wenig Höhe (quer): Ampel klein neben dem Satz, die Liste bleibt sichtbar.
           HStack(spacing: 16) {
-            BigLight(light: light, size: .small)
+            BigLight(display: light, size: .small)
             headline(light: light, rows: rows, now: now, alignment: .leading)
             Spacer(minLength: 0)
           }
@@ -174,10 +174,10 @@ struct OverviewView: View {
   }
 
   @ViewBuilder
-  private func headline(light: Light, rows: [ClusterRecord], now: Date, alignment: TextAlignment) -> some View {
+  private func headline(light: DisplayLight, rows: [ClusterRecord], now: Date, alignment: TextAlignment) -> some View {
     VStack(alignment: alignment == .leading ? .leading : .center, spacing: 6) {
       Text(verbatim: sentence(light: light, rows: rows, now: now))
-        .font(.system(size: rows.isEmpty || light == .green ? 30 : 24, weight: .bold))
+        .font(.system(size: rows.isEmpty || light == .light(.green) ? 30 : 24, weight: .bold))
         .multilineTextAlignment(alignment)
         .foregroundStyle(Theme.text)
       Text(verbatim: subline(rows: rows, now: now))
@@ -189,25 +189,15 @@ struct OverviewView: View {
   }
 
   /// „Alles grün“ bzw. „Produktion: 1 Node nicht bereit“ (schlimmster Cluster).
-  private func sentence(light: Light, rows: [ClusterRecord], now: Date) -> String {
-    guard let worst = rows.first else { return L10n.string("overview.noClusters") }
-    if light == .green { return L10n.string("overview.allGreen") }
-    return "\(worst.config.name): \(model.summary(of: worst.id, now: now).reason())"
+  private func sentence(light: DisplayLight, rows: [ClusterRecord], now: Date) -> String {
+    PlatformUpdateText.unbreakable(
+      ClusterSummary.overviewSentence(
+        display: light,
+        worst: rows.first.map { ($0.config.name, model.summary(of: $0.id, now: now)) }))
   }
 
   private func subline(rows: [ClusterRecord], now: Date) -> String {
-    if rows.isEmpty { return L10n.string("overview.noClustersHint") }
-    var ready = 0, others = 0
-    let summaries = rows.map { model.summary(of: $0.id, now: now) }
-    for s in summaries {
-      if let p = s.pulse, !s.isStale { ready += Int(p.nodesReady) }
-      if s.light != .green, !s.isSleeping { others += 1 }
-    }
-    var parts = [L10n.format("overview.clusters %lld", rows.count)]
-    parts.append(L10n.format("overview.nodesReady %lld", ready))
-    parts.append(ClusterSummary.overviewPods(summaries))
-    if others > 1 { parts.append(L10n.format("overview.notGreen %lld", others)) }
-    return parts.joined(separator: " · ")
+    ClusterSummary.overviewSubline(rows.map { model.summary(of: $0.id, now: now) })
   }
 
   private var footer: some View {
@@ -245,11 +235,11 @@ struct DemoStartButton: View {
 
 /// Großer Kreis mit zwei Ringen, Farbe und Symbol des Zustands.
 struct BigLight: View {
-  let light: Light
+  let display: DisplayLight
   /// Klein (quer auf dem iPhone): gleiche Ringe, auf ein Drittel verkleinert.
   var size: OverviewLayout.LightSize = .large
   var body: some View {
-    let style = LightStyle(light)
+    let style = LightStyle(display)
     let k: CGFloat = size == .large ? 1 : 64.0 / 184.0
     ZStack {
       Circle().fill(style.core.opacity(0.10)).frame(width: 184 * k, height: 184 * k)
@@ -260,7 +250,7 @@ struct BigLight: View {
         .foregroundStyle(style.symbolColor)
     }
     .accessibilityElement()
-    .accessibilityLabel(Text(LocalizedStringKey(light.nameKey)))
+    .accessibilityLabel(Text(LocalizedStringKey(display.nameKey)))
   }
 }
 
@@ -293,7 +283,9 @@ struct ClusterRow: View {
       Text(verbatim: detail)
         .font(.footnote)
         .foregroundStyle(Theme.secondary)
-        .lineLimit(1)
+        // Blau: bei Platzmangel lieber zwei Zeilen als „Update läuft ·…“ ohne den Stand.
+        .lineLimit(summary.isUpdating ? 2 : 1)
+        .multilineTextAlignment(.trailing)
       Image(systemName: "chevron.right")
         .font(.footnote.weight(.semibold))
         .foregroundStyle(Theme.secondary.opacity(0.6))
@@ -308,6 +300,10 @@ struct ClusterRow: View {
 
   /// „6/6 Nodes · vor 5 s“ bzw. Grund ohne Daten.
   private var detail: String {
+    // Blau: nur der Stand, ohne Alter des Pulses („Update läuft · 3 von 14“).
+    if summary.isUpdating, let update = summary.update {
+      return PlatformUpdateText.unbreakable(PlatformUpdateText.row(update))
+    }
     if let at = summary.receivedAt, summary.light == .green {
       return "\(summary.reason()) · \(L10n.age(since: at, now: now))"
     }

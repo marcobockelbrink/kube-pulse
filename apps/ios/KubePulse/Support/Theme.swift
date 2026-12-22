@@ -56,6 +56,14 @@ struct LightStyle {
     headerText: Color(light: 0x0F172A, dark: 0xE0E7FF), headerSecondary: Color(light: 0x3730A3, dark: 0xA5B4FC),
     tileBackground: Color(light: 0xFFFFFF, dark: 0x0F172A).opacity(0.7))
 
+  /// Ein Cluster mit laufendem Plattform-Update: klares Himmelblau mit kreisenden Pfeilen, deutlich anders als
+  /// das Blauviolett von `sleeping`. Dieselben Werte nutzt Android.
+  static let updating = LightStyle(
+    core: Color(hex: 0x0EA5E9), symbolColor: Color(hex: 0x082F49), dot: Color(light: 0x0284C7, dark: 0x38BDF8),
+    symbol: "arrow.triangle.2.circlepath", headerBackground: Color(light: 0xE0F2FE, dark: 0x082F49),
+    headerText: Color(light: 0x0F172A, dark: 0xE0F2FE), headerSecondary: Color(light: 0x0369A1, dark: 0x7DD3FC),
+    tileBackground: Color(light: 0xFFFFFF, dark: 0x0C4A6E))
+
   private init(
     core: Color, symbolColor: Color, dot: Color, symbol: String, headerBackground: Color, headerText: Color,
     headerSecondary: Color, tileBackground: Color
@@ -70,9 +78,16 @@ struct LightStyle {
     self.tileBackground = tileBackground
   }
 
-  /// Darstellung eines Clusters: seine Ampelfarbe, schlafend die ruhige.
+  /// Darstellung eines Clusters: seine Ampelfarbe, schlafend die ruhige, bei laufendem Update blau.
   init(_ summary: ClusterSummary) {
-    self = summary.isSleeping ? .sleeping : LightStyle(summary.light)
+    self = summary.isSleeping ? .sleeping : LightStyle(summary.display)
+  }
+
+  init(_ display: DisplayLight) {
+    switch display {
+    case .light(let l): self.init(l)
+    case .updating: self = .updating
+    }
   }
 
   init(_ light: Light) {

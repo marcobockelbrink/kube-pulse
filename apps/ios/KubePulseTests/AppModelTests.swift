@@ -704,17 +704,17 @@ final class AppModelTests: XCTestCase {
 
     model.setState(.live(pulse(status: .green), receivedAt: now.addingTimeInterval(-2)), for: a)
     model.setState(.live(pulse(status: .green), receivedAt: now.addingTimeInterval(-3)), for: b)
-    XCTAssertEqual(model.overall, .green)
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.green))
 
     // 15-s-Intervall: veraltet nach 2 × 15 + 10 = 40 s.
     model.setState(.live(pulse(status: .green), receivedAt: now.addingTimeInterval(-41)), for: b)
-    XCTAssertEqual(model.overall, .grey)
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.grey))
     XCTAssertEqual(model.rows(now: now).first?.id, b, "schlimmster zuerst")
 
     model.setState(.notAuthorized, for: b)
-    XCTAssertEqual(model.overall, .grey)
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.grey))
     model.setState(.live(pulse(status: .red, nodesReady: 2), receivedAt: now), for: a)
-    XCTAssertEqual(model.overall, .red)
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.red))
   }
 
   func testKeychainAccessGroupFailsClosed() {
@@ -1300,7 +1300,7 @@ final class AppModelTests: XCTestCase {
     model.setState(.updateRequired(minAppLevel: 2), for: a)
     XCTAssertEqual(ClusterSummary(state: .updateRequired(minAppLevel: 2), now: now).reason(language: "de"), "App-Update nötig")
     XCTAssertTrue(model.needsAppUpdate, "Sammelhinweis in der Übersicht")
-    XCTAssertEqual(model.overall, .grey)
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.grey))
 
     model.setState(.live(pulse(status: .green), receivedAt: now), for: a)
     model.setState(.agentTooOld, for: b)

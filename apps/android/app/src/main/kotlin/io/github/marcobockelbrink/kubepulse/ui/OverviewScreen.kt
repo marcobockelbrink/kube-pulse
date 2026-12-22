@@ -54,6 +54,7 @@ import io.github.marcobockelbrink.kubepulse.core.AgentUpdate
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CertCheck
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
@@ -70,7 +71,7 @@ import java.util.UUID
 @Composable
 fun OverviewScreen(
     rows: List<ClusterRow>,
-    overall: Light,
+    overall: DisplayLight,
     now: Instant,
     refreshing: Boolean,
     onRefresh: () -> Unit,
@@ -142,7 +143,7 @@ private fun Header(onSettings: () -> Unit, onAdd: () -> Unit) {
 }
 
 @Composable
-private fun Headline(res: Resources, light: Light, rows: List<ClusterRow>, now: Instant, alignStart: Boolean = false) {
+private fun Headline(res: Resources, light: DisplayLight, rows: List<ClusterRow>, now: Instant, alignStart: Boolean = false) {
     val align = if (alignStart) TextAlign.Start else TextAlign.Center
     Column(
         Modifier.semantics(mergeDescendants = true) {},
@@ -150,7 +151,7 @@ private fun Headline(res: Resources, light: Light, rows: List<ClusterRow>, now: 
     ) {
         Text(
             sentence(res, light, rows, now),
-            fontSize = if (rows.isEmpty() || light == Light.GREEN) 30.sp else 24.sp,
+            fontSize = if (rows.isEmpty() || light == DisplayLight.GREEN) 30.sp else 24.sp,
             fontWeight = FontWeight.Bold,
             textAlign = align,
             color = Kp.colors.text,
@@ -161,10 +162,13 @@ private fun Headline(res: Resources, light: Light, rows: List<ClusterRow>, now: 
 }
 
 /** „Alles grün“ bzw. „Produktion: 1 Node nicht bereit“ (schlimmster Cluster). */
-private fun sentence(res: Resources, light: Light, rows: List<ClusterRow>, now: Instant): String {
+private fun sentence(res: Resources, light: DisplayLight, rows: List<ClusterRow>, now: Instant): String {
     val worst = rows.firstOrNull() ?: return res.getString(R.string.overview_no_clusters)
-    if (light == Light.GREEN) return res.getString(R.string.overview_all_green)
-    return "${worst.name}: ${worst.summary(now).reason(res)}"
+    if (light == DisplayLight.GREEN) return res.getString(R.string.overview_all_green)
+    val s = worst.summary(now)
+    // Blau: der Satz zum Update („Hetzner Prod: Plattform-Update läuft · 3 von 14 Knoten fertig“).
+    val update = s.update.takeIf { light == DisplayLight.UPDATING }
+    return unbreakable("${worst.name}: ${if (update != null) platformUpdateHeadline(res, update) else s.reason(res)}")
 }
 
 private fun subline(res: Resources, rows: List<ClusterRow>, now: Instant): String {
@@ -184,7 +188,8 @@ private fun subline(res: Resources, rows: List<ClusterRow>, now: Instant): Strin
             stuck += p.stuckCount
             rollouts += p.rolloutCount
         }
-        if (s.light != Light.GREEN && !s.isSleeping) others++
+        // Blaue Cluster (Plattform-Update) zählen nicht mit.
+        if (s.display > DisplayLight.UPDATING && !s.isSleeping) others++
     }
     val nodes = shownCount(ready)
     val parts = mutableListOf(
@@ -204,7 +209,13 @@ private fun shownCount(sum: Long): Int = sum.coerceIn(0L, Int.MAX_VALUE.toLong()
 private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boolean, onClick: () -> Unit) {
     val s = r.summary(now)
     val at = s.receivedAt
-    val detail = if (at != null && (s.light == Light.GREEN || s.isStale)) "${s.reason(res)} · ${age(res, at, now)}" else s.reason(res)
+    val update = s.update.takeIf { s.isUpdating }
+    // Blau: nur der Stand, ohne Alter des Pulses („Update läuft · 3 von 14“).
+    val detail = when {
+        update != null -> unbreakable(platformUpdateRow(res, update))
+        at != null && (s.light == Light.GREEN || s.isStale) -> "${s.reason(res)} · ${age(res, at, now)}"
+        else -> s.reason(res)
+    }
     // Wie iOS (`layoutPriority(1)` am Namen): Name und Symbole bekommen zuerst ihre Breite, zusammen höchstens 60 % des
     // Karteninhalts (Aufteilung darin: [NameWithBadges]). Der Status füllt den Rest und wird gekürzt, der Pfeil bleibt
     // immer. Vorher hatte der Name das Gewicht und wurde zuletzt gemessen: Ein langer
@@ -253,7 +264,8 @@ private fun ClusterLine(res: Resources, r: ClusterRow, now: Instant, isDemo: Boo
                 detail,
                 style = MaterialTheme.typography.bodySmall,
                 color = Kp.colors.secondary,
-                maxLines = 1,
+                // Blau: bei Platzmangel lieber zwei Zeilen als „Update läuft ·…“ ohne den Stand.
+                maxLines = if (update != null) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.End,
                 modifier = Modifier.weight(1f),

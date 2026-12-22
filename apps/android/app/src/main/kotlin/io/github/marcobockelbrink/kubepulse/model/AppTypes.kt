@@ -12,7 +12,10 @@ import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.ClusterSettings
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.NodeGrace
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
+import io.github.marcobockelbrink.kubepulse.core.displayLight
 import io.github.marcobockelbrink.kubepulse.core.eventlog.AgentHistory
 import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
 import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLogStore
@@ -53,6 +56,7 @@ import kotlin.time.TimeSource
 /**
  * Ein Cluster in der Übersicht. [light] gilt zum Zeitpunkt der Berechnung (siehe [AppModel.tick]).
  *
+ * @property update Das Update, das die Übersicht zeigt (frischer Puls, auch bei Rot; [shownUpdate]); sonst `null`.
  * @property silence Ohne Verbindung: was der Relay über den Cluster weiß (schläft, abgemeldet …); sonst `null`.
  * @property sleep Schlafzeit des Clusters beim Relay; `null` = keine oder unbekannt.
  * @property sleepAvailable Die Cluster-Seite zeigt „Schlafzeiten“ (die App spricht für den Cluster mit dem Relay).
@@ -72,8 +76,12 @@ data class ClusterRow(
     val noticesSupported: Boolean = true,
     val certNoticesSupported: Boolean = true,
     val nodeNoticesSupported: Boolean = true,
+    val update: PlatformUpdate? = null,
 ) {
     val id: UUID get() = record.id
+
+    /** Was die Übersicht zeigt: die Ampel, bei laufendem Plattform-Update Blau (Rot bleibt rot). */
+    val display: DisplayLight get() = displayLight(light, update)
 
     /** Der Cluster schläft laut Schlafzeit: ruhige Farbe, zählt nicht in die große Ampel. */
     val isSleeping: Boolean get() = silence is SilenceInfo.Sleeping

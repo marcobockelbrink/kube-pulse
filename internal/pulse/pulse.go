@@ -168,6 +168,9 @@ type Pulse struct {
 	// but within their grace period (see NodeState).
 	NodesJoining     int
 	NodesMaintenance int
+	// PlatformUpdate is the rolling platform update that is running, nil if
+	// there is none. It never changes Status.
+	PlatformUpdate *PlatformUpdate
 
 	Status        Status
 	NotReadyNodes []NotReadyNode
@@ -495,6 +498,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	if opts.Nodes != nil {
 		p.LostNodes, p.LostWithdrawn, p.NodeChanges = opts.Nodes.Drain(p.Timestamp)
 		p.NodesSynced = opts.Nodes.Synced()
+		p.PlatformUpdate = opts.Nodes.platformUpdate(nodes.Items, p.Timestamp, grace)
 	}
 
 	collectResources(&p, pods.Items, nodes.Items, usage)

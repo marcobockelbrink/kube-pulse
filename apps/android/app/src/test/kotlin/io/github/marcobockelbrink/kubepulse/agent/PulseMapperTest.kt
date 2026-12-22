@@ -11,6 +11,7 @@ import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
+import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
@@ -59,6 +60,67 @@ class PulseMapperTest {
         assertEquals("0.6.0", s.agentVersion)
         assertEquals(2, s.protocolLevel)
         assertEquals(1, s.minAppLevel)
+    }
+
+    private fun withUpdate(f: PulseOuterClass.PlatformUpdate.Builder.() -> Unit): PulseSnapshot =
+        PulseMapper.toSnapshot(fullPulse().setPlatformUpdate(PulseOuterClass.PlatformUpdate.newBuilder().apply(f)).build())
+
+    private val updateSince = Instant.parse("2026-12-22T17:21:00Z")
+
+    /** Ohne das Feld (älterer Agent, kein Update) verhält sich der Puls wie bisher: kein Update. */
+    @Test
+    fun pulseWithoutPlatformUpdateHasNone() {
+        val s = PulseMapper.toSnapshot(fullPulse().build())
+        assertNull(s.platformUpdate)
+        assertEquals(PulseStatus.RED, s.status)
+    }
+
+    @Test
+    fun mapsPlatformUpdate() {
+        val u = withUpdate { since = ts(updateSince); nodesDone = 3; nodesTotal = 14 }.platformUpdate
+        assertEquals(PlatformUpdate(updateSince, 3, 14), u)
+    }
+
+    /** Das Feld ändert die Ampel des Pulses nie. */
+    @Test
+    fun platformUpdateNeverChangesTheStatus() {
+        val s = withUpdate { since = ts(updateSince); nodesDone = 3; nodesTotal = 14 }
+        assertEquals(PulseStatus.RED, s.status)
+    }
+
+    /** 20 von 14 wird 14 von 14. */
+    @Test
+    fun doneIsCappedAtTotal() {
+        assertEquals(PlatformUpdate(updateSince, 14, 14), withUpdate { since = ts(updateSince); nodesDone = 20; nodesTotal = 14 }.platformUpdate)
+    }
+
+    /** Negative Zahlen eines kaputten Agenten: 0 von 0. */
+    @Test
+    fun negativeNumbersBecomeZero() {
+        assertEquals(PlatformUpdate(updateSince, 0, 0), withUpdate { since = ts(updateSince); nodesDone = -1; nodesTotal = -5 }.platformUpdate)
+        assertEquals(PlatformUpdate(updateSince, 0, 14), withUpdate { since = ts(updateSince); nodesDone = -3; nodesTotal = 14 }.platformUpdate)
+    }
+
+    /** Eine riesige Gesamtzahl wird wie alle Anzahlen begrenzt. */
+    @Test
+    fun hugeTotalIsCapped() {
+        val u = withUpdate { since = ts(updateSince); nodesDone = Int.MAX_VALUE; nodesTotal = Int.MAX_VALUE }.platformUpdate
+        assertEquals(PlatformUpdate(updateSince, PulseMapper.MAX_COUNT, PulseMapper.MAX_COUNT), u)
+    }
+
+    /** Ohne Beginn (Feld fehlt, 0) und nach dem Jahr 9999 ist der Beginn unbekannt, das Update bleibt. */
+    @Test
+    fun missingOrSillySinceIsUnknown() {
+        val afterYear9999 = Timestamp.newBuilder().setSeconds(253_402_300_800L).build()
+        assertEquals(PlatformUpdate(null, 3, 14), withUpdate { nodesDone = 3; nodesTotal = 14 }.platformUpdate)
+        assertEquals(PlatformUpdate(null, 3, 14), withUpdate { since = Timestamp.newBuilder().setSeconds(0).build(); nodesDone = 3; nodesTotal = 14 }.platformUpdate)
+        assertEquals(PlatformUpdate(null, 3, 14), withUpdate { since = afterYear9999; nodesDone = 3; nodesTotal = 14 }.platformUpdate)
+    }
+
+    /** Ein leeres, aber gesetztes Feld ist ein Update ohne Zahlen: 0 von 0. */
+    @Test
+    fun emptyButPresentFieldIsAnUpdateWithoutNumbers() {
+        assertEquals(PlatformUpdate(null, 0, 0), withUpdate { }.platformUpdate)
     }
 
     @Test

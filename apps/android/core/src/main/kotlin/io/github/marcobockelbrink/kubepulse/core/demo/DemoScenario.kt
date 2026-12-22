@@ -13,6 +13,7 @@ import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeResourceUse
 import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
+import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.PulseStatus
 import io.github.marcobockelbrink.kubepulse.core.ResourceUse
@@ -37,7 +38,15 @@ data class DemoCluster(
     val deviceNotAfter: Instant,
     val signedInAs: String,
     val state: ClusterState,
+    /** Nur für Vorschauen ([DemoPreview]): ohne Verbindung und „schläft“ bis dahin (kein Relay nötig). */
+    val sleepingUntil: Instant? = null,
 )
+
+/**
+ * Feste Zustände nur für Bildschirmfotos (Debug-Builds, siehe `MainActivity`); die Demo für Nutzer zeigt immer das
+ * Drehbuch. Wie iOS `-KPDemo updating` und `-KPDemoSleeping`.
+ */
+enum class DemoPreview { UPDATING, UPDATING_WITH_SLEEPING }
 
 /**
  * Erfundene Cluster für den Demo-Modus (wie `DemoScenario.swift`, Protokoll-Notizen §6). Nur Daten:
@@ -66,6 +75,47 @@ object DemoScenario {
             )
         }
         return live
+    }
+
+    /**
+     * Produktion mitten im Plattform-Update (blau), Staging grün, docker-lab grün; mit [DemoPreview.UPDATING_WITH_SLEEPING]
+     * schläft docker-lab (blau gegen das Blauviolett von „schläft“).
+     */
+    fun preview(kind: DemoPreview, now: Instant): List<DemoCluster> = initial(now).map { c ->
+        when (c.config.name) {
+            "Produktion" -> c.copy(state = ClusterState.Live(productionUpdating(now), now.minusSeconds(5)))
+            "Staging" -> c.copy(state = ClusterState.Live(stagingGreen(now), now.minusSeconds(3)))
+            "docker-lab" ->
+                if (kind == DemoPreview.UPDATING_WITH_SLEEPING) {
+                    c.copy(state = ClusterState.NoConnection, sleepingUntil = now.plus(Duration.ofHours(8)))
+                } else {
+                    c
+                }
+            else -> c
+        }
+    }
+
+    /**
+     * Produktion mit 14 Nodes mitten im Plattform-Update (wie iOS): 3 fertig, `worker-2` in Wartung, 2 Pods hängen
+     * (deshalb gelb, mit dem Update blau).
+     */
+    internal fun productionUpdating(now: Instant): PulseSnapshot {
+        val stuck = stuckPods(now)
+        val nodes = (1..14).map { n ->
+            val k = (n % 4).toLong()
+            node(
+                productionSize, "worker-$n", pods = 70 + (n % 5) * 4, cpu = 8_000 + k * 700, memory = 34 + k * 2.5,
+                cpuUsed = 6_000 + k * 600, memoryUsed = 30 + k * 2.0,
+            )
+        }
+        return pulse(PulseStatus.YELLOW, ready = 13, total = 14, running = 1_040, now).copy(
+            nodesMaintenance = 1,
+            notReadyNodes = listOf(NotReadyNode("worker-2", now.minusSeconds(120), "NodeUnschedulable", NodeState.MAINTENANCE)),
+            stuckPods = stuck,
+            podsStuck = stuck.size,
+            platformUpdate = PlatformUpdate(now.minusSeconds(17 * 60), done = 3, total = 14),
+            cve = productionCve(now),
+        ).withLoad(nodes)
     }
 
     private fun config(name: String): ClusterConfig {

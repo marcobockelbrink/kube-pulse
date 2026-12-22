@@ -277,6 +277,41 @@ import KubePulseKit
     return withLoad(p, productionNodes(worker4Measured: false))
   }
 
+  #if DEBUG
+    /// Produktion mit 14 Nodes mitten im Plattform-Update: 3 fertig, `worker-2` in Wartung, 2 Pods hängen
+    /// (deshalb gelb, mit dem Update blau).
+    static func productionUpdating(now: Date) -> Kubepulse_V1_Pulse {
+      var p = pulse(.yellow, ready: 13, total: 14, running: 1_040)
+      p.nodesMaintenance = 1
+      var node = Kubepulse_V1_NotReadyNode()
+      node.name = "worker-2"
+      node.reason = "NodeUnschedulable"
+      node.state = .maintenance
+      node.since = .init(date: now.addingTimeInterval(-2 * 60))
+      p.notReadyNodes = [node]
+      p.stuckPods = stuckPods(now: now)
+      p.podsStuck = stagingStuck
+      var u = Kubepulse_V1_PlatformUpdate()
+      u.since = .init(date: now.addingTimeInterval(-17 * 60))
+      u.nodesDone = 3
+      u.nodesTotal = 14
+      p.platformUpdate = u
+      p.cve = productionCVE(now: now)
+      let s = productionSize
+      var nodes: [Kubepulse_V1_NodeResources] = []
+      for n in 1...14 {
+        let k = Int64(n % 4)
+        let pods: Int32 = 70 + Int32(n % 5) * 4
+        let cpu: Int64 = 8_000 + k * 700
+        let memory: Double = 34 + Double(k) * 2.5
+        let cpuUsed: Int64 = 6_000 + k * 600
+        let memoryUsed: Double = 30 + Double(k) * 2
+        nodes.append(self.node(s, "worker-\(n)", pods: pods, cpu: cpu, memory: memory, cpuUsed: cpuUsed, memoryUsed: memoryUsed))
+      }
+      return withLoad(p, nodes)
+    }
+  #endif
+
   static func productionGreen(now: Date = Date()) -> Kubepulse_V1_Pulse {
     var p = pulse(.green, ready: 6, total: 6, running: 487)
     p.cve = productionCVE(now: now)

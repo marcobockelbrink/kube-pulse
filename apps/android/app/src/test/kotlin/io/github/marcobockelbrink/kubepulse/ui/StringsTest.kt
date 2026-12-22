@@ -53,4 +53,22 @@ class StringsTest {
             }
         }
     }
+
+    /** Texte des Plattform-Updates: jeder Schlüssel in beiden Sprachen, mit den Platzhaltern für „fertig“ und „gesamt“. */
+    @Test
+    fun platformUpdateStringsInBothLanguages() {
+        val keys = mapOf(
+            "string:platform_update_headline" to emptySet(),
+            "string:platform_update_headline_total" to setOf("%1\$d", "%2\$d"),
+            "string:platform_update_spoken_total" to setOf("%1\$d", "%2\$d"),
+            "string:platform_update_row" to emptySet(),
+            "string:platform_update_row_total" to setOf("%1\$d", "%2\$d"),
+            "string:platform_update_card_title" to emptySet(),
+            "string:platform_update_card_progress" to setOf("%1\$d", "%2\$d"),
+        )
+        for (dir in listOf("values", "values-de")) {
+            val strings = read(dir)
+            for ((key, placeholders) in keys) assertEquals("$dir: $key", placeholders, strings[key])
+        }
+    }
 }

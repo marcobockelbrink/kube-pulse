@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.model
 
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
@@ -203,7 +204,7 @@ class AppModelSleepTest {
         model.refreshRelayState(asleep, force = true)!!.join()
         runCurrent()
         // Der einzige Cluster schläft: Es gibt nichts Grünes zu zeigen.
-        assertEquals(Light.GREY, model.overall.value)
+        assertEquals(DisplayLight.GREY, model.overall.value)
         assertTrue(model.row(asleep).isSleeping)
     }
 
@@ -231,6 +232,6 @@ class AppModelSleepTest {
         assertEquals(setOf("Produktion", "Staging", "docker-lab"), rows.map { it.name }.toSet())
         assertEquals(3, rows.size)
         assertFalse(rows.any { it.isSleeping })
-        assertEquals("die Demo beginnt mit Produktion rot", Light.RED, model.overall.value)
+        assertEquals("die Demo beginnt mit Produktion rot", DisplayLight.RED, model.overall.value)
     }
 }

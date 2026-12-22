@@ -112,7 +112,16 @@ func startReporter(t *testing.T, r *relay, mod func(c *ReporterConfig)) (*Report
 	return rep, id
 }
 
-func pl(s pulse.Status) pulse.Pulse { return pulse.Pulse{Status: s} }
+// pl is a pulse as the agent sends it in normal operation: the node watch has
+// synced.
+func pl(s pulse.Status) pulse.Pulse { return pulse.Pulse{Status: s, NodesSynced: true} }
+
+// plUpdate is pl while a platform update is running.
+func plUpdate(s pulse.Status) pulse.Pulse {
+	p := pl(s)
+	p.PlatformUpdate = &pulse.PlatformUpdate{Done: 1, Total: 3}
+	return p
+}
 
 // Verhalten: Nur ein Statuswechsel löst eine Meldung aus.
 func TestReporterSendsOnChangeOnly(t *testing.T) {
@@ -417,7 +426,10 @@ func cveFinding(id string, sev cve.Severity) cve.Finding {
 		Current: []cve.VersionCount{{Version: "1.31.2", Nodes: 3}}, Fixed: []string{"1.31.5"}}
 }
 
+// withCVE leaves the node watch out (not synced), so that the report carries
+// no node notices and the tests see the cve kind alone.
 func withCVE(p pulse.Pulse, st pulse.CVEState, fs ...cve.Finding) pulse.Pulse {
+	p.NodesSynced = false
 	p.CVE = pulse.CVECheck{State: st, ListTime: time.Unix(1, 0), Findings: fs}
 	return p
 }
@@ -718,7 +730,7 @@ func TestDetailsManyRolloutsFit(t *testing.T) {
 func TestReporterNewStuckRolloutWaitsForHeartbeat(t *testing.T) {
 	r := newRelay(t, nil)
 	rep, id := startReporter(t, r, func(c *ReporterConfig) { c.Heartbeat = 400 * time.Millisecond })
-	crash := pulse.Pulse{Status: pulse.StatusYellow, PodsCrashing: 1,
+	crash := pulse.Pulse{Status: pulse.StatusYellow, NodesSynced: true, PodsCrashing: 1,
 		CrashingPods: []pulse.CrashingPod{{Namespace: "shop", Name: "api-0"}}}
 	rep.Observe(crash)
 	r.next(t)
@@ -790,5 +802,351 @@ func TestReporterCallsOnReportedAfterAck(t *testing.T) {
 	}
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("OnReported calls = %d, want 1", n)
+	}
+}
+
+// Verhalten: Gelb während eines Updates wird nur dann als Grün gemeldet, wenn
+// zuletzt Grün oder noch nichts bestätigt war. Rot geht immer sofort raus.
+// Ohne synchronen Watch wartet eine gelbe erste Meldung höchstens 2 Minuten.
+func TestReportStatus(t *testing.T) {
+	up := &pulse.PlatformUpdate{Done: 1, Total: 3}
+	for _, c := range []struct {
+		name   string
+		p      pulse.Pulse
+		sent   string
+		waited time.Duration
+		want   string
+	}{
+		{"gelb im Update nach grün", pulse.Pulse{Status: pulse.StatusYellow, NodesSynced: true, PlatformUpdate: up}, "green", time.Hour, "green"},
+		{"gelb im Update, noch nichts gemeldet", pulse.Pulse{Status: pulse.StatusYellow, NodesSynced: true, PlatformUpdate: up}, "", 0, "green"},
+		{"gelb im Update nach gelb", pulse.Pulse{Status: pulse.StatusYellow, NodesSynced: true, PlatformUpdate: up}, "yellow", time.Hour, "yellow"},
+		{"gelb im Update nach rot", pulse.Pulse{Status: pulse.StatusYellow, NodesSynced: true, PlatformUpdate: up}, "red", time.Hour, "yellow"},
+		{"rot im Update", pulse.Pulse{Status: pulse.StatusRed, NodesSynced: true, PlatformUpdate: up}, "green", time.Hour, "red"},
+		{"gelb nach dem Update", pulse.Pulse{Status: pulse.StatusYellow, NodesSynced: true}, "green", time.Hour, "yellow"},
+		{"erste Messung gelb, Watch nicht synchron", pulse.Pulse{Status: pulse.StatusYellow}, "", 119 * time.Second, ""},
+		{"nach 2 min doch gelb", pulse.Pulse{Status: pulse.StatusYellow}, "", 2 * time.Minute, "yellow"},
+		{"rot wartet nie", pulse.Pulse{Status: pulse.StatusRed}, "", 0, "red"},
+		{"grün wartet nie", pulse.Pulse{Status: pulse.StatusGreen}, "", 0, "green"},
+	} {
+		if got := reportStatus(c.p, c.sent, c.waited); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Verhalten: Gelb während eines Updates löst nach Grün keine Meldung aus; ist
+// das Update vorbei und die Ampel noch gelb, geht Gelb mit Details raus.
+func TestReporterHoldsYellowDuringUpdate(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(pl(pulse.StatusGreen))
+	if g := r.next(t); g.report.Status != "green" {
+		t.Fatalf("first = %q", g.report.Status)
+	}
+	rep.Observe(plUpdate(pulse.StatusYellow))
+	r.none(t, 100*time.Millisecond)
+	rep.Observe(pl(pulse.StatusYellow))
+	if g := r.next(t); g.report.Status != "yellow" || g.report.Details == "" {
+		t.Fatalf("after the update: status %q, details %q; want yellow with details", g.report.Status, g.report.Details)
+	}
+}
+
+// Verhalten: Ist schon die erste Messung gelb und läuft ein Update, meldet der
+// Agent Grün, und zwar ohne Details.
+func TestReporterHeldYellowHasNoDetails(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(plUpdate(pulse.StatusYellow))
+	if g := r.next(t); g.report.Status != "green" || g.report.Details != "" {
+		t.Fatalf("status %q, details %q; want green without details", g.report.Status, g.report.Details)
+	}
+}
+
+// Verhalten: Es zählt der zuletzt bestätigte Status. Hat der Relay Gelb nicht
+// angenommen und beginnt dann ein Update, wird Grün gemeldet.
+func TestReporterUsesAcknowledgedStatus(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		if g.report.Status == "yellow" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.MinBackoff, c.MaxBackoff = 200*time.Millisecond, 200*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t)
+	rep.Observe(pl(pulse.StatusYellow))
+	if g := r.next(t); g.report.Status != "yellow" {
+		t.Fatalf("before the update: %q, want yellow", g.report.Status)
+	}
+	rep.Observe(plUpdate(pulse.StatusYellow)) // the retry follows after 200 ms
+	if g := r.next(t); g.report.Status != "green" {
+		t.Fatalf("yellow was never acknowledged: got %q, want green", g.report.Status)
+	}
+}
+
+// Verhalten: Bleibt der Watch nach dem Start ohne Stand, wartet eine gelbe
+// erste Meldung 2 Minuten und geht dann mit Details raus.
+func TestReporterSendsHeldYellowAfterSyncWait(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	})
+	p := pulse.Pulse{Status: pulse.StatusYellow}
+	rep.Observe(p)
+	r.none(t, 100*time.Millisecond)
+	mu.Lock()
+	now = now.Add(2 * time.Minute)
+	mu.Unlock()
+	rep.Observe(p)
+	if g := r.next(t); g.report.Status != "yellow" || g.report.Details == "" {
+		t.Fatalf("after 2 min: status %q, details %q; want yellow with details", g.report.Status, g.report.Details)
+	}
+}
+
+// Verhalten: Ändern sich während eines Updates die Hinweise, gehen sie raus,
+// mit dem zurückgehaltenen Status Grün und ohne Details.
+func TestReporterSendsNoticesDuringUpdate(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	a := cveFinding("CVE-1", cve.High)
+	rep.Observe(withCVE(pl(pulse.StatusGreen), pulse.CVEOK, a))
+	r.next(t)
+	rep.Observe(withCVE(plUpdate(pulse.StatusYellow), pulse.CVEOK, a, cveFinding("CVE-2", cve.Low)))
+	g := r.next(t)
+	if g.report.Status != "green" || g.report.Details != "" || len(g.report.Notices["cve"]) != 2 {
+		t.Fatalf("report = %s, want green without details and with two notices", g.body)
+	}
+	r.none(t, 100*time.Millisecond)
+}
+
+// Verhalten: Auch der Herzschlag meldet während eines Updates weiter Grün.
+func TestReporterHeartbeatDuringUpdate(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) { c.Heartbeat = 150 * time.Millisecond })
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t)
+	rep.Observe(plUpdate(pulse.StatusYellow))
+	r.none(t, 75*time.Millisecond)
+	for i := 0; i < 2; i++ {
+		if g := r.next(t); g.report.Status != "green" || g.report.Details != "" {
+			t.Fatalf("heartbeat %d: status %q, details %q; want green without details", i+1, g.report.Status, g.report.Details)
+		}
+	}
+}
+
+// Verhalten: Trifft Gelb im Update ein, während noch Grün gesendet wird, folgt
+// danach keine weitere Meldung.
+func TestReporterHoldsYellowArrivingDuringSend(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	r := newRelay(t, func(n int, w http.ResponseWriter, _ got) {
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(pl(pulse.StatusGreen))
+	<-started
+	rep.Observe(plUpdate(pulse.StatusYellow))
+	close(release)
+	r.next(t)
+	r.none(t, 100*time.Millisecond)
+}
+
+// Verhalten: Eine zurückgehaltene erste Meldung geht weder mit dem Herzschlag
+// noch als Wiederholung einer gescheiterten Meldung vorzeitig raus.
+func TestReporterHeldFirstYellowStaysHeld(t *testing.T) {
+	t.Run("heartbeat", func(t *testing.T) {
+		r := newRelay(t, nil)
+		rep, _ := startReporter(t, r, func(c *ReporterConfig) { c.Heartbeat = 30 * time.Millisecond })
+		rep.Observe(pulse.Pulse{Status: pulse.StatusYellow})
+		r.none(t, 150*time.Millisecond)
+	})
+	t.Run("retry", func(t *testing.T) {
+		r := newRelay(t, func(n int, w http.ResponseWriter, _ got) {
+			if n == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+			c.MinBackoff, c.MaxBackoff = 100*time.Millisecond, 100*time.Millisecond
+		})
+		rep.Observe(pulse.Pulse{Status: pulse.StatusRed})
+		r.next(t) // fails
+		rep.Observe(pulse.Pulse{Status: pulse.StatusYellow})
+		r.none(t, 300*time.Millisecond)
+		p := pl(pulse.StatusYellow) // the watch has synced, no update
+		rep.Observe(p)
+		if g := r.next(t); g.report.Status != "yellow" {
+			t.Fatalf("after the sync: %q, want yellow", g.report.Status)
+		}
+	})
+}
+
+// Verhalten: Nur die erste Meldung wartet auf den Watch. Ist Grün schon
+// bestätigt, geht Gelb sofort raus.
+func TestReporterWaitsForWatchOnlyBeforeFirstReport(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(pulse.Pulse{Status: pulse.StatusGreen})
+	r.next(t)
+	rep.Observe(pulse.Pulse{Status: pulse.StatusYellow})
+	if g := r.next(t); g.report.Status != "yellow" {
+		t.Fatalf("second = %q, want yellow", g.report.Status)
+	}
+}
+
+// movable is a clock that runs on its own and can be moved forward.
+type movable struct {
+	mu    sync.Mutex
+	start time.Time
+	moved time.Duration
+}
+
+func (m *movable) Now() time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC).Add(time.Since(m.start) + m.moved)
+}
+
+func (m *movable) move(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.moved += d
+}
+
+// Verhalten: Nach Gelb oder Rot zählt Grün erst als letzte Meldung, wenn der
+// Relay es 6 Minuten durchgehend bestätigt hat. Bis dahin wird Gelb auch im
+// Update gemeldet, sonst käme „wieder grün“, obwohl Pods hängen.
+func TestReporterShortGreenDoesNotHideYellow(t *testing.T) {
+	for _, alarm := range []pulse.Status{pulse.StatusYellow, pulse.StatusRed} {
+		t.Run(statusString(alarm), func(t *testing.T) {
+			r := newRelay(t, nil)
+			clock := &movable{start: time.Now()}
+			rep, _ := startReporter(t, r, func(c *ReporterConfig) { c.Now = clock.Now })
+			rep.Observe(pl(alarm))
+			r.next(t)
+			// The second green starts the 6 minutes over.
+			for i, green := range []time.Duration{30 * time.Second, 5*time.Minute + 30*time.Second} {
+				rep.Observe(plUpdate(pulse.StatusGreen))
+				if g := r.next(t); g.report.Status != "green" {
+					t.Fatalf("green %d: %q", i+1, g.report.Status)
+				}
+				r.none(t, 50*time.Millisecond) // the answer has arrived
+				clock.move(green)
+				rep.Observe(plUpdate(pulse.StatusYellow))
+				if g := r.next(t); g.report.Status != "yellow" || g.report.Details == "" {
+					t.Fatalf("after %s of green: status %q, details %q; want yellow with details", green, g.report.Status, g.report.Details)
+				}
+			}
+		})
+	}
+}
+
+// Verhalten: War es 6 Minuten durchgehend grün, wird Gelb im Update wieder
+// zurückgehalten.
+func TestReporterSettledGreenHoldsYellow(t *testing.T) {
+	r := newRelay(t, nil)
+	clock := &movable{start: time.Now()}
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) { c.Now = clock.Now })
+	rep.Observe(pl(pulse.StatusYellow))
+	r.next(t)
+	rep.Observe(plUpdate(pulse.StatusGreen))
+	if g := r.next(t); g.report.Status != "green" {
+		t.Fatalf("green: %q", g.report.Status)
+	}
+	r.none(t, 50*time.Millisecond) // the answer has arrived
+	clock.move(6 * time.Minute)
+	rep.Observe(plUpdate(pulse.StatusYellow))
+	r.none(t, 100*time.Millisecond)
+}
+
+// Verhalten: Geht die Antwort auf Rot verloren, kann die Meldung trotzdem
+// angekommen sein. Gelb im Update wird danach nicht zurückgehalten.
+func TestReporterLostAnswerCountsAsDelivered(t *testing.T) {
+	r := newRelay(t, func(n int, w http.ResponseWriter, _ got) {
+		if n == 2 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	clock := &movable{start: time.Now()}
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.Now = clock.Now
+		c.MinBackoff, c.MaxBackoff = 100*time.Millisecond, 100*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t)
+	r.none(t, 50*time.Millisecond) // the answer has arrived
+	clock.move(time.Hour)          // the green before does not count
+	rep.Observe(pl(pulse.StatusRed))
+	r.next(t) // the answer gets lost
+	rep.Observe(plUpdate(pulse.StatusYellow))
+	if g := r.next(t); g.report.Status != "yellow" {
+		t.Fatalf("after the lost answer: %q, want yellow", g.report.Status)
+	}
+}
+
+// Verhalten: Eine zurückgehaltene erste Meldung geht nach der Wartezeit von
+// selbst raus, auch wenn keine neue Messung mehr kommt.
+func TestReporterReleasesHeldYellowWithoutNewPulse(t *testing.T) {
+	r := newRelay(t, nil)
+	clock := &movable{start: time.Now()}
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) { c.Now = clock.Now })
+	p := pulse.Pulse{Status: pulse.StatusYellow}
+	rep.Observe(p)
+	r.none(t, 50*time.Millisecond)
+	clock.move(syncWait - 300*time.Millisecond)
+	rep.Observe(p) // the last pulse, still within the wait
+	r.none(t, 100*time.Millisecond)
+	if g := r.next(t); g.report.Status != "yellow" || g.report.Details == "" {
+		t.Fatalf("status %q, details %q; want yellow with details", g.report.Status, g.report.Details)
+	}
+}
+
+// Verhalten: Bei 502 und 504 kann der Relay die Meldung trotzdem bekommen
+// haben; Gelb wird danach im Update weiter gemeldet. Bei 500 und 503 gilt sie
+// als nicht zugestellt, und Gelb wird zurückgehalten.
+func TestReporterGatewayErrorCountsAsDelivered(t *testing.T) {
+	for code, want := range map[int]string{
+		http.StatusBadGateway:          "yellow",
+		http.StatusGatewayTimeout:      "yellow",
+		http.StatusInternalServerError: "green",
+		http.StatusServiceUnavailable:  "green",
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			r := newRelay(t, func(n int, w http.ResponseWriter, _ got) {
+				if n == 2 {
+					w.WriteHeader(code)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+				c.MinBackoff, c.MaxBackoff = 100*time.Millisecond, 100*time.Millisecond
+			})
+			rep.Observe(pl(pulse.StatusGreen))
+			r.next(t)
+			rep.Observe(pl(pulse.StatusYellow))
+			r.next(t) // answered with code
+			rep.Observe(plUpdate(pulse.StatusYellow))
+			if g := r.next(t); g.report.Status != want {
+				t.Fatalf("after %d: %q, want %s", code, g.report.Status, want)
+			}
+		})
 	}
 }

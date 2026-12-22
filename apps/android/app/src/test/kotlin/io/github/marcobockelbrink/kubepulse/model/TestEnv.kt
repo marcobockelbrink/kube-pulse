@@ -501,8 +501,12 @@ class TestEnv(
     /** Offene Puls-Ströme der OIDC-Cluster (der jüngste je Cluster). */
     private val streams = HashMap<UUID, Channel<Throwable?>>()
 
-    /** Ein Puls (grün) auf dem Strom des Clusters. */
-    fun pulse(id: UUID) {
+    /** Der Puls, den [pulse] als Nächstes für den Cluster sendet (Standard: grün, ein Node). */
+    private val nextSnapshot = HashMap<UUID, PulseSnapshot>()
+
+    /** Ein Puls auf dem Strom des Clusters, ohne Angabe grün. */
+    fun pulse(id: UUID, snapshot: PulseSnapshot? = null) {
+        if (snapshot != null) nextSnapshot[id] = snapshot else nextSnapshot.remove(id)
         streams.getValue(id).trySend(null)
     }
 
@@ -559,7 +563,7 @@ class TestEnv(
                     return flow {
                         for (x in stream) {
                             if (x != null) throw x
-                            emit(PulseSnapshot(PulseStatus.GREEN, 15, nodesTotal = 1, nodesReady = 1))
+                            emit(nextSnapshot[config.id] ?: PulseSnapshot(PulseStatus.GREEN, 15, nodesTotal = 1, nodesReady = 1))
                         }
                     }
                 }

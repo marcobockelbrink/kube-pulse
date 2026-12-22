@@ -3,6 +3,11 @@ package io.github.marcobockelbrink.kubepulse.ui
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
+import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
+import androidx.compose.ui.graphics.toArgb
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
 import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
@@ -951,4 +956,211 @@ class TextsTest {
         assertEquals(Locale.forLanguageTag("de-AT"), TimeStyle.of(context, java.time.ZoneId.of("Europe/Vienna")).locale)
     }
 
+
+    // Plattform-Update: Texte, Anzeigezustand und Farben (Entwurf `2026-12-22-platform-update-design.md`, Abschnitt „Apps“).
+
+    private val sinceUtc = Instant.parse("2026-12-22T17:21:00Z")
+    private val updateNow = sinceUtc.plusSeconds(3600)
+    private fun update(done: Int = 3, total: Int = 14, since: Instant? = sinceUtc) = PlatformUpdate(since, done, total)
+
+    private fun summaryOf(status: PulseStatus, update: PlatformUpdate? = update(), receivedAt: Instant = updateNow) =
+        ClusterSummary(ClusterState.Live(PulseSnapshot(status, 15, nodesTotal = 14, nodesReady = 14, platformUpdate = update), receivedAt), updateNow)
+
+    @Test
+    fun greenWithUpdateIsBlue() {
+        val s = summaryOf(PulseStatus.GREEN)
+        assertEquals(DisplayLight.UPDATING, s.display)
+        assertTrue(s.isUpdating)
+        assertEquals(update(), s.update)
+    }
+
+    @Test
+    fun yellowWithUpdateIsBlue() {
+        val s = summaryOf(PulseStatus.YELLOW)
+        assertEquals(DisplayLight.UPDATING, s.display)
+        assertTrue(s.isUpdating)
+    }
+
+    /** Rot bleibt rot; das Update ist trotzdem da (die Karte steht auch bei Rot im Detail). */
+    @Test
+    fun redWithUpdateStaysRedButKeepsTheUpdate() {
+        val s = summaryOf(PulseStatus.RED)
+        assertEquals(DisplayLight.RED, s.display)
+        assertFalse(s.isUpdating)
+        assertEquals(3, s.update?.done)
+    }
+
+    /** Veraltete Daten bleiben grau, ein altes Update wird nicht mehr gezeigt. */
+    @Test
+    fun staleWithUpdateIsGreyWithoutUpdate() {
+        val s = summaryOf(PulseStatus.GREEN, receivedAt = updateNow.minusSeconds(3600))
+        assertTrue(s.isStale)
+        assertEquals(DisplayLight.GREY, s.display)
+        assertNull(s.update)
+        assertFalse(s.isUpdating)
+    }
+
+    /** Ohne das Feld wie heute: die Ampelfarbe, kein Update. */
+    @Test
+    fun withoutUpdateEverythingIsAsToday() {
+        for ((status, expected) in listOf(PulseStatus.GREEN to DisplayLight.GREEN, PulseStatus.YELLOW to DisplayLight.YELLOW, PulseStatus.RED to DisplayLight.RED)) {
+            val s = summaryOf(status, update = null)
+            assertEquals(expected, s.display)
+            assertNull(s.update)
+            assertFalse(s.isUpdating)
+        }
+    }
+
+    @Test
+    fun noConnectionIsGreyNeverBlue() {
+        val s = ClusterSummary(ClusterState.NoConnection, updateNow)
+        assertEquals(DisplayLight.GREY, s.display)
+        assertNull(s.update)
+        assertFalse(s.isUpdating)
+    }
+
+    /** Ein Puls ohne bekannte Ampel (grau) mit Update bleibt grau. */
+    @Test
+    fun unknownStatusWithUpdateIsGrey() {
+        val s = summaryOf(PulseStatus.UNSPECIFIED)
+        assertEquals(DisplayLight.GREY, s.display)
+        assertFalse(s.isUpdating)
+    }
+
+    /** Die Ampel selbst bleibt, was sie war: Blau ändert `light` nie (der Verlauf speichert nur diese Werte). */
+    @Test
+    fun lightItselfIsUnchangedByTheUpdate() {
+        assertEquals(Light.GREEN, summaryOf(PulseStatus.GREEN).light)
+        assertEquals(Light.YELLOW, summaryOf(PulseStatus.YELLOW).light)
+    }
+
+    @Test
+    fun headlineEnglishAndGerman() {
+        assertEquals("Platform update in progress · 3 of 14 nodes done", platformUpdateHeadline(res, update()))
+        assertEquals("Platform update in progress", platformUpdateHeadline(res, update(0, 0)))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun headlineGerman() {
+        assertEquals("Plattform-Update läuft · 3 von 14 Knoten fertig", platformUpdateHeadline(res, update()))
+        assertEquals("Plattform-Update läuft", platformUpdateHeadline(res, update(0, 0)))
+    }
+
+    /** Vorlesen (TalkBack): mit Komma statt Mittelpunkt. */
+    @Test
+    fun spokenEnglishAndGerman() {
+        assertEquals("Platform update in progress, 3 of 14 nodes done", platformUpdateSpoken(res, update()))
+        assertEquals("Platform update in progress", platformUpdateSpoken(res, update(0, 0)))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun spokenGerman() {
+        assertEquals("Plattform-Update läuft, 3 von 14 Knoten fertig", platformUpdateSpoken(res, update()))
+        assertEquals("Plattform-Update läuft", platformUpdateSpoken(res, update(0, 0)))
+    }
+
+    @Test
+    fun rowEnglish() {
+        assertEquals("Updating · 3 of 14", platformUpdateRow(res, update()))
+        assertEquals("Updating", platformUpdateRow(res, update(0, 0)))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun rowGerman() {
+        assertEquals("Update läuft · 3 von 14", platformUpdateRow(res, update()))
+        assertEquals("Update läuft", platformUpdateRow(res, update(0, 0)))
+    }
+
+    /** Keine Mehrzahlregel: „1 of 1 nodes done“. */
+    @Test
+    fun noPluralRule() {
+        assertEquals("Platform update in progress · 1 of 1 nodes done", platformUpdateHeadline(res, update(1, 1)))
+        assertEquals("1 of 1 done", platformUpdateCardProgress(res, update(1, 1)))
+    }
+
+    @Test
+    fun cardTitleAndProgress() {
+        assertEquals("Platform update", platformUpdateCardTitle(res))
+        assertEquals("3 of 14 done", platformUpdateCardProgress(res, update()))
+        assertEquals("", platformUpdateCardProgress(res, update(0, 0)))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun cardTitleAndProgressGerman() {
+        assertEquals("Plattform-Update", platformUpdateCardTitle(res))
+        assertEquals("3 von 14 fertig", platformUpdateCardProgress(res, update()))
+        assertEquals("", platformUpdateCardProgress(res, update(0, 0)))
+    }
+
+    /** Beginn wie an den Pods („since 5:21 PM“, deutsch „seit 17:21“); ohne Beginn leer. */
+    @Test
+    fun cardSince() {
+        val en = TimeStyle(Locale.US, ZoneOffset.UTC, use24Hour = false)
+        assertEquals("since 5:21 PM", platformUpdateCardSince(res, update(), updateNow, en))
+        assertEquals("", platformUpdateCardSince(res, update(since = null), updateNow, en))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun cardSinceGerman() {
+        val de = TimeStyle(Locale.GERMANY, ZoneOffset.UTC, use24Hour = true)
+        assertEquals("seit 17:21", platformUpdateCardSince(res, update(), updateNow, de))
+        assertEquals("", platformUpdateCardSince(res, update(since = null), updateNow, de))
+    }
+
+    /** TalkBack am großen Licht: Blau heißt „Plattform-Update läuft“, die anderen wie bisher. */
+    @Test
+    fun displayNames() {
+        assertEquals("Platform update in progress", displayName(res, DisplayLight.UPDATING))
+        assertEquals(lightName(res, Light.RED), displayName(res, DisplayLight.RED))
+        assertEquals(lightName(res, Light.GREEN), displayName(res, DisplayLight.GREEN))
+    }
+
+    private fun argb(c: androidx.compose.ui.graphics.Color) = c.toArgb().toLong() and 0xFFFFFFFFL
+    private fun hex(rgb: Long) = 0xFF000000L or rgb
+
+    /** Startwerte aus dem Entwurf, hell und dunkel (iOS: dieselben): Himmelblau, nicht das Blauviolett von „schläft“. */
+    @Test
+    fun skyBlueValuesFromTheDesign() {
+        for (dark in listOf(false, true)) {
+            val st = LightStyle.updating(dark)
+            assertEquals("Kern", hex(0x0EA5E9), argb(st.core))
+            assertEquals("Symbolfarbe", hex(0x082F49), argb(st.symbolColor))
+            assertEquals("Kopf", hex(if (dark) 0x082F49 else 0xE0F2FE), argb(st.headerBackground))
+            assertEquals("Kopfschrift", hex(if (dark) 0xE0F2FE else 0x0F172A), argb(st.headerText))
+            assertEquals("Zweitschrift", hex(if (dark) 0x7DD3FC else 0x0369A1), argb(st.headerSecondary))
+            assertEquals("Kachel", hex(if (dark) 0x0C4A6E else 0xFFFFFF), argb(st.tileBackground))
+            assertEquals("Punkt", hex(if (dark) 0x38BDF8 else 0x0284C7), argb(st.dot))
+            assertNotEquals(argb(LightStyle.sleeping(dark).core), argb(st.core))
+            assertNotEquals(argb(LightStyle.sleeping(dark).dot), argb(st.dot))
+        }
+    }
+
+    /** Zwei kreisende Pfeile als eigenes Symbol, die Farbe ist nie das einzige Zeichen. */
+    @Test
+    fun updatingStyleHasACirclingArrowsSymbol() {
+        assertNotNull(LightStyle.updating(false).symbol)
+        assertEquals("PlatformUpdate", LightStyle.updating(false).symbol?.name)
+    }
+
+    /** Blau gilt als Darstellung nur für den Anzeigezustand; Rot mit Update bleibt rot. */
+    @Test
+    fun styleFollowsTheDisplay() {
+        assertEquals(LightStyle.updating(false), LightStyle.of(DisplayLight.UPDATING, false))
+        assertEquals(LightStyle.of(Light.RED, true), LightStyle.of(DisplayLight.RED, true))
+        assertEquals(LightStyle.of(Light.GREY, false), LightStyle.of(DisplayLight.GREY, false))
+    }
+
+    /** In der Anzeige bleibt „3 von 14“ zusammen (geschützte Leerzeichen); sonst ändert sich nichts (wie iOS). */
+    @Test
+    fun unbreakableKeepsTheNumberGroupTogether() {
+        val nb = "\u00A0"
+        assertEquals("Update läuft · 3${nb}von${nb}14", unbreakable("Update läuft · 3 von 14"))
+        assertEquals("Updating · 3${nb}of${nb}14", unbreakable("Updating · 3 of 14"))
+        assertEquals("Plattform-Update läuft", unbreakable("Plattform-Update läuft"))
+    }
 }

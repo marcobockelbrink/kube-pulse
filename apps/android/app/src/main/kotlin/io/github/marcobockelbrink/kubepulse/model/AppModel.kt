@@ -12,11 +12,14 @@ import io.github.marcobockelbrink.kubepulse.agent.SettingsException
 import io.github.marcobockelbrink.kubepulse.core.ClusterRename
 import io.github.marcobockelbrink.kubepulse.core.ClusterRenameException
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.shownUpdate
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
 import io.github.marcobockelbrink.kubepulse.core.SetupLink
 import io.github.marcobockelbrink.kubepulse.core.demo.DemoDriver
+import io.github.marcobockelbrink.kubepulse.core.demo.DemoPreview
 import io.github.marcobockelbrink.kubepulse.core.demo.DemoScenario
 import io.github.marcobockelbrink.kubepulse.core.eventlog.EventLog
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
@@ -187,11 +190,11 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         .stateIn(this.scope, SharingStarted.Eagerly, emptyList())
 
     /** Gesamtampel der angezeigten Cluster; ohne Cluster grau. */
-    val overall: StateFlow<Light> = clusters.map { rows ->
+    val overall: StateFlow<DisplayLight> = clusters.map { rows ->
         // Wer planmäßig schläft, zählt nicht mit (sonst wäre die Ampel jedes Wochenende grau); schlafen alle, bleibt Grau.
-        rows.filterNot { it.isSleeping }.ifEmpty { rows }.maxOfOrNull { it.light } ?: Light.GREY
+        rows.filterNot { it.isSleeping }.ifEmpty { rows }.maxOfOrNull { it.display } ?: DisplayLight.GREY
     }
-        .stateIn(this.scope, SharingStarted.Eagerly, Light.GREY)
+        .stateIn(this.scope, SharingStarted.Eagerly, DisplayLight.GREY)
 
     // Push
 
@@ -274,7 +277,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
             sortRows(
                 list.map { c ->
                     val record = ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: mutablePushDefaults.value)
-                    ClusterRow(record, c.state, light(c.state, now))
+                    ClusterRow(record, c.state, light(c.state, now), update = shownUpdate(c.state, now), silence = c.sleepingUntil?.let { SilenceInfo.Sleeping(it) })
                 },
             )
         }
@@ -288,6 +291,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 val active = registrar?.relayActive(r.id) == true && env.push?.enabled == true
                 ClusterRow(
                     r, state, light(state, now),
+                    update = shownUpdate(state, now),
                     // Nur ohne Verbindung; jeder andere Grund (Anmeldung nötig …) bleibt stehen.
                     silence = if (active && state == ClusterState.NoConnection) SilenceInfo.of(relay[r.id], now) else null,
                     sleep = if (active) relay[r.id]?.sleep else null,
@@ -304,7 +308,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     /** Schlimmster zuerst; schlafende Cluster stehen hinter den grünen. */
     private fun sortRows(items: List<ClusterRow>): List<ClusterRow> =
         items.sortedWith(
-            compareByDescending<ClusterRow> { if (it.isSleeping) -1 else it.light.ordinal }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+            compareByDescending<ClusterRow> { if (it.isSleeping) -1 else it.display.ordinal }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
         )
 
     /** Ampel neu berechnen (Veraltung hängt an der Zeit); im Vordergrund jede Sekunde von selbst. */
@@ -403,9 +407,19 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     // Demo
 
     /** Startet die Demo (läuft sie schon, bleibt es bei der einen): frische erfundene Daten, nur im Speicher. */
-    fun startDemo() {
+    fun startDemo() = startDemo(null)
+
+    /**
+     * Wie [startDemo]; [preview] (nur Debug-Builds für Bildschirmfotos, siehe `MainActivity`) zeigt einen festen Zustand
+     * statt des Drehbuchs.
+     */
+    fun startDemo(preview: DemoPreview?) {
         if (demo.value != null) return
-        val driver = DemoDriver(scope, env.clock)
+        val driver = if (preview == null) {
+            DemoDriver(scope, env.clock)
+        } else {
+            DemoDriver(scope, env.clock, DemoScenario.preview(preview, env.clock.instant()), scripted = false)
+        }
         driver.start()
         demo.value = DemoSession(driver)
         // Der Verlauf der Demo (erfunden, nur im Speicher) ersetzt die Anzeige, solange sie läuft; der echte bleibt unberührt.

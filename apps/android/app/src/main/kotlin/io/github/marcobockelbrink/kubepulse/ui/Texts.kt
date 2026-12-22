@@ -17,7 +17,11 @@ import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
+import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
+import io.github.marcobockelbrink.kubepulse.core.displayLight
+import io.github.marcobockelbrink.kubepulse.core.shownUpdate
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeState
 import io.github.marcobockelbrink.kubepulse.core.NotReadyNode
@@ -63,6 +67,15 @@ class ClusterSummary(
     /** Der Cluster schläft laut Schlafzeit: ruhige Farbe statt Grau. */
     val isSleeping: Boolean get() = silence is SilenceInfo.Sleeping
     val pulse: PulseSnapshot? = (state as? ClusterState.Live)?.pulse
+
+    /** Laufendes Plattform-Update bei frischem Puls (auch bei Rot); veraltet, ohne Verbindung oder ohne Feld `null`. */
+    val update: PlatformUpdate? get() = shownUpdate(state, now)
+
+    /** Was Übersicht und Kopf zeigen: die Ampel, bei laufendem Update Blau (Rot bleibt rot). */
+    val display: DisplayLight get() = displayLight(light, update)
+
+    /** Blau: laufendes Update bei grüner oder gelber Ampel. */
+    val isUpdating: Boolean get() = display == DisplayLight.UPDATING
 
     /** Sicherheitslücken laut Puls; `null` ohne Puls. Ändern die Farbe nie. */
     val cve: CveCheck? get() = pulse?.cve
@@ -138,6 +151,37 @@ class ClusterSummary(
         ClusterState.LoginRequired -> null
         is ClusterState.Live -> if (isStale) res.getString(R.string.note_stale) else null
     }
+}
+
+/** Für die Anzeige: „3 von 14“ / „3 of 14“ bricht nie mitten in der Zahlengruppe um (geschützte Leerzeichen). */
+fun unbreakable(text: String): String = UNBREAKABLE.replace(text, "$1\u00A0$2\u00A0$3")
+
+private val UNBREAKABLE = Regex("""(\d+) (von|of) (\d+)""")
+
+/** Kopf und großer Satz: „Plattform-Update läuft · 3 von 14 Knoten fertig“; ohne Gesamtzahl nur „Plattform-Update läuft“. */
+fun platformUpdateHeadline(res: Resources, u: PlatformUpdate): String =
+    if (u.total > 0) res.getString(R.string.platform_update_headline_total, u.done, u.total) else res.getString(R.string.platform_update_headline)
+
+/** Vorlesen (TalkBack): „Plattform-Update läuft, 3 von 14 Knoten fertig“ (Komma statt Mittelpunkt). */
+fun platformUpdateSpoken(res: Resources, u: PlatformUpdate): String =
+    if (u.total > 0) res.getString(R.string.platform_update_spoken_total, u.done, u.total) else res.getString(R.string.platform_update_headline)
+
+/** Zeile in der Übersicht: „Update läuft · 3 von 14“; ohne Gesamtzahl „Update läuft“. */
+fun platformUpdateRow(res: Resources, u: PlatformUpdate): String =
+    if (u.total > 0) res.getString(R.string.platform_update_row_total, u.done, u.total) else res.getString(R.string.platform_update_row)
+
+/** Titel der Karte: „Plattform-Update“. */
+fun platformUpdateCardTitle(res: Resources): String = res.getString(R.string.platform_update_card_title)
+
+/** Stand der Karte: „3 von 14 fertig“; ohne Gesamtzahl leer. */
+fun platformUpdateCardProgress(res: Resources, u: PlatformUpdate): String =
+    if (u.total > 0) res.getString(R.string.platform_update_card_progress, u.done, u.total) else ""
+
+/** Beginn der Karte: „seit 17:21“ (wie an den Pods); ohne Beginn leer. */
+fun platformUpdateCardSince(res: Resources, u: PlatformUpdate, now: Instant, style: TimeStyle): String {
+    val since = u.since ?: return ""
+    // Wie iOS: ICU setzt vor „PM“ ein schmales geschütztes Leerzeichen (U+202F); die Karte zeigt ein gewöhnliches.
+    return sinceText(res, since, now, style)?.replace('\u202F', ' ')?.replace('\u00A0', ' ') ?: ""
 }
 
 /** „4/5 Nodes · 1 tritt bei · 1 in Wartung“: die Nodes mit den beitretenden und den gesperrten, die die Ampel nicht färben. */
@@ -365,6 +409,15 @@ fun lightName(res: Resources, light: Light): String = res.getString(
         Light.GREY -> R.string.light_grey
     },
 )
+
+/** Name der Anzeige (Vorlesen am großen Licht): die Ampelfarbe, bei Blau „Plattform-Update läuft“. */
+fun displayName(res: Resources, display: DisplayLight): String = when (display) {
+    DisplayLight.GREEN -> lightName(res, Light.GREEN)
+    DisplayLight.GREY -> lightName(res, Light.GREY)
+    DisplayLight.YELLOW -> lightName(res, Light.YELLOW)
+    DisplayLight.RED -> lightName(res, Light.RED)
+    DisplayLight.UPDATING -> res.getString(R.string.platform_update_headline)
+}
 
 /** „vor 5 s“, „vor 3 min“ … */
 /** Bis hierhin (Sekunden) heißt ein Puls „gerade eben“ statt „vor 0 s“. */
