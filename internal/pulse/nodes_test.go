@@ -220,6 +220,19 @@ func TestPlannedRebootGraceCountsFromOutageStart(t *testing.T) {
 	}
 }
 
+// Verhalten: Dasselbe gilt, solange der Node noch gesperrt ist.
+func TestCordonedNodeGraceCountsFromOutageStart(t *testing.T) {
+	tr := newTr()
+	down := mkNode("n", 100*day, false, 31*time.Minute, cordoned)
+	flip := mkNode("n", 100*day, false, time.Minute, cordoned)
+	tr.base(down)
+	tr.OnUpdate(down, flip)
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), flip)
+	if p.Status != StatusRed || p.NodesMaintenance != 0 {
+		t.Fatalf("status %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
 // Verhalten: Hinkt der Watch der Liste hinterher und kennt den Node noch als
 // gesperrt und bereit, gilt der Ausfall als geplant.
 func TestPlannedRebootWatchBehindList(t *testing.T) {

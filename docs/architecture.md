@@ -98,10 +98,9 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
   bisher, ohne leere Farbwechsel.
 - **Ampel.** Ein nicht bereiter Node färbt nicht rot, solange er *tritt bei* (jünger als die
   Anlaufzeit, Standard 10 min) oder *in Wartung* ist (gesperrt oder Autoscaler-Taint, NotReady
-  kürzer als die Wartungsfrist, Standard 30 min, gemessen ab `Ready.lastTransitionTime`). Die
+  kürzer als die Wartungsfrist, Standard 30 min, gemessen ab Beginn des Ausfalls). Die
   Sperre merkt sich der Agent, bis der Node wieder bereit ist: Talos hebt sie beim Upgrade schon
-  Sekunden vorher auf. Ist die Sperre weg, zählt die Frist ab Beginn des Ausfalls. Das Gedächtnis
-  liegt im Prozess, ein Agent-Neustart verliert es. Nach der Frist
+  Sekunden vorher auf. Das Gedächtnis liegt im Prozess, ein Agent-Neustart verliert es. Nach der Frist
   zählt er wie bisher. `NotReadyNode.state` und `Pulse.nodes_joining`/`nodes_maintenance` tragen
   das zu den Apps; `NodesReady/NodesTotal` bleibt unverändert.
 - **Einstellungen je Cluster.** Anlaufzeit (2 bis 60 min) und Wartungsfrist (5 bis 240 min)
@@ -499,10 +498,9 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
   new node is a `joined` log entry. `ListEvents` returns node entries only when the app sets `include_node_events`; older apps see the history as before, without empty colour changes.
 - **Light.** A node that is not ready does not turn red while it is *joining* (younger than the
   join grace, default 10 min) or *in maintenance* (cordoned or autoscaler-tainted, not ready for
-  less than the maintenance grace, default 30 min, counted from `Ready.lastTransitionTime`).
+  less than the maintenance grace, default 30 min, counted from the start of the outage).
   The agent remembers the cordon until the node is ready again, because Talos lifts it seconds
-  earlier during an upgrade; once the cordon is gone, the grace counts from the start of the
-  outage. This memory lives in the process, an agent restart loses it.
+  earlier during an upgrade. This memory lives in the process, an agent restart loses it.
   After that it counts as before. `NotReadyNode.state` and `Pulse.nodes_joining`/
   `nodes_maintenance` carry this to the apps; `NodesReady/NodesTotal` is unchanged.
 - **Settings per cluster.** The app sets the join grace (2 to 60 min) and the maintenance

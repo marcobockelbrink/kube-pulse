@@ -120,10 +120,10 @@ func nodeReady(n *corev1.Node) bool {
 // younger than the join period (a creation time in the future, from clock
 // skew, counts as age 0), in maintenance while it is cordoned or marked by
 // an autoscaler and has been not ready for less than the maintenance period,
-// else not ready. If the mark is gone, the period counts from plannedSince,
-// the start of a planned outage (see NodeTracker.plannedSince; zero = not
-// planned). Joining wins over maintenance. Unknown times (zero) never count
-// as within grace.
+// else not ready. The period counts from plannedSince, the start of a planned
+// outage (see NodeTracker.plannedSince), which also covers a mark that is gone
+// by now; if it is zero, a marked node counts from since. Joining wins over
+// maintenance. Unknown times (zero) never count as within grace.
 func nodeState(n *corev1.Node, plannedSince, since, now time.Time, g NodeGrace) NodeState {
 	created := n.CreationTimestamp.Time
 	if !created.IsZero() {
@@ -135,7 +135,7 @@ func nodeState(n *corev1.Node, plannedSince, since, now time.Time, g NodeGrace) 
 			return NodeJoining
 		}
 	}
-	if leaveReason(n) == NodeLeftUnplanned {
+	if leaveReason(n) == NodeLeftUnplanned || !plannedSince.IsZero() {
 		since = plannedSince
 	}
 	if !since.IsZero() && now.Sub(since) < g.Maintenance {

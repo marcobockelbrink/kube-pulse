@@ -33,9 +33,9 @@ der Zusammenhang mit dem gemeldeten Rot ist sehr wahrscheinlich, nicht bewiesen.
   er während des Nicht-bereit-Seins oder direkt davor gesperrt war oder einen Autoscaler-Taint hatte.
 - Das Merkmal bleibt, bis der Knoten wieder bereit ist, und wird dann gelöscht.
 - `nodeState` wertet „geplant“ wie eine bestehende Sperre: „in Wartung“ innerhalb der
-  eingestellten Wartungsfrist (Standard 30 min), danach rot. Ist die Sperre weg, zählt die Frist
-  ab Beginn des Ausfalls; ein Wechsel zwischen `False` und `Unknown` startet sie nicht neu
-  (Befund aus dem Review).
+  eingestellten Wartungsfrist (Standard 30 min), danach rot. Die Frist zählt ab Beginn des
+  Ausfalls, auch solange der Knoten gesperrt ist; ein Wechsel zwischen `False` und
+  `Unknown` startet sie nicht neu (Befunde aus Review und Codacy).
 - Der nächste Ausfall ohne Sperre ist wieder sofort rot.
 
 ## Grenzen
@@ -48,7 +48,8 @@ der Zusammenhang mit dem gemeldeten Rot ist sehr wahrscheinlich, nicht bewiesen.
 - Wird der Knoten in den Millisekunden zwischen Abruf und Auswertung der Liste bereit, kann eine
   Runde noch rot werden. Bewusst in Kauf genommen.
 - Verpasst der Watch durch eine Unterbrechung das „bereit“ zwischen zwei Ausfällen, gelten Sperre
-  und Beginn des alten Ausfalls weiter, höchstens bis zum Ende der alten Frist.
+  und Beginn des alten Ausfalls weiter, höchstens bis zum Ende der alten Frist. Ein
+  zweiter geplanter Neustart kann dann zu früh rot werden.
 - Verschwundene Knoten werden unverändert eingeordnet.
 
 ## Umfang
