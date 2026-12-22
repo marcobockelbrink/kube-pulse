@@ -215,6 +215,7 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		"stuck_pods": 18, "pods_stuck": 19, "node_notices": 20, "nodes_noticed": 21,
 		"resources": 22, "node_resources": 23, "cve": 24, "certs": 25,
 		"stuck_rollouts": 26, "rollouts_stuck": 27, "nodes_joining": 28, "nodes_maintenance": 29,
+		"platform_update": 30,
 	}
 	fields := (&kubepulsev1.Pulse{}).ProtoReflect().Descriptor().Fields()
 	for name, num := range want {
@@ -224,9 +225,10 @@ func TestProtoFieldNumbersStable(t *testing.T) {
 		}
 	}
 	for msg, nums := range map[protoreflect.ProtoMessage]map[string]int{
-		&kubepulsev1.CertSource{}:  {"kind": 1, "name": 2},
-		&kubepulsev1.Certificate{}: {"sources": 1, "subject": 2, "not_after": 3, "fingerprint": 4, "last_read": 5},
-		&kubepulsev1.CertCheck{}:   {"checked_time": 1, "certificates": 2, "kubelet_state": 3, "kubelets_unreachable": 4, "certificates_total": 5},
+		&kubepulsev1.PlatformUpdate{}: {"since": 1, "nodes_done": 2, "nodes_total": 3},
+		&kubepulsev1.CertSource{}:     {"kind": 1, "name": 2},
+		&kubepulsev1.Certificate{}:    {"sources": 1, "subject": 2, "not_after": 3, "fingerprint": 4, "last_read": 5},
+		&kubepulsev1.CertCheck{}:      {"checked_time": 1, "certificates": 2, "kubelet_state": 3, "kubelets_unreachable": 4, "certificates_total": 5},
 	} {
 		fs := msg.ProtoReflect().Descriptor().Fields()
 		for name, num := range nums {
@@ -1109,5 +1111,21 @@ func TestListEventsNodeEntriesOnlyOnRequest(t *testing.T) {
 	}
 	if len(resp.GetEvents()) != 2 || resp.GetEvents()[0].GetNodeEvent().GetName() != "node-3" {
 		t.Fatalf("with the flag want the node entry too, got %v", resp.GetEvents())
+	}
+}
+
+// Verhalten: Ein laufendes Plattform-Update kommt mit Beginn und Zählern im
+// Puls an; ohne Update bleibt das Feld ungesetzt.
+func TestPlatformUpdateToProto(t *testing.T) {
+	if got := toProto(pulse.Pulse{}, time.Second).GetPlatformUpdate(); got != nil {
+		t.Errorf("without update: want nil, got %v", got)
+	}
+	nt := time.Date(2026, 12, 22, 17, 21, 0, 0, time.UTC)
+	got := toProto(pulse.Pulse{PlatformUpdate: &pulse.PlatformUpdate{Since: nt, Done: 3, Total: 14}}, time.Second).GetPlatformUpdate()
+	if got == nil {
+		t.Fatal("platform update missing")
+	}
+	if !got.GetSince().AsTime().Equal(nt) || got.GetNodesDone() != 3 || got.GetNodesTotal() != 14 {
+		t.Errorf("got %v, want since %v 3/14", got, nt)
 	}
 }

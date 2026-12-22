@@ -640,11 +640,48 @@ public nonisolated struct Kubepulse_V1_Pulse: @unchecked Sendable {
     set {_uniqueStorage()._nodesMaintenance = newValue}
   }
 
+  /// Rolling platform update: nodes are restarted or replaced one after the
+  /// other. Unset while none is running and from agents older than this field.
+  /// Never changes the light.
+  public var platformUpdate: Kubepulse_V1_PlatformUpdate {
+    get {_storage._platformUpdate ?? Kubepulse_V1_PlatformUpdate()}
+    set {_uniqueStorage()._platformUpdate = newValue}
+  }
+  /// Returns true if `platformUpdate` has been explicitly set.
+  public var hasPlatformUpdate: Bool {_storage._platformUpdate != nil}
+  /// Clears the value of `platformUpdate`. Subsequent reads from it will return its default value.
+  public mutating func clearPlatformUpdate() {_uniqueStorage()._platformUpdate = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+public nonisolated struct Kubepulse_V1_PlatformUpdate: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var since: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_since ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_since = newValue}
+  }
+  /// Returns true if `since` has been explicitly set.
+  public var hasSince: Bool {self._since != nil}
+  /// Clears the value of `since`. Subsequent reads from it will return its default value.
+  public mutating func clearSince() {self._since = nil}
+
+  public var nodesDone: Int32 = 0
+
+  public var nodesTotal: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _since: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// A rollout that does not finish (see docs/superpowers/specs/2026-12-18-rollouts-design.md).
@@ -1552,7 +1589,7 @@ nonisolated extension Kubepulse_V1_WatchPulseRequest: SwiftProtobuf.Message, Swi
 
 nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pulse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0\u{1}cve\0\u{1}certs\0\u{3}stuck_rollouts\0\u{3}rollouts_stuck\0\u{3}nodes_joining\0\u{3}nodes_maintenance\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0\u{1}cve\0\u{1}certs\0\u{3}stuck_rollouts\0\u{3}rollouts_stuck\0\u{3}nodes_joining\0\u{3}nodes_maintenance\0\u{3}platform_update\0")
 
   fileprivate class _StorageClass {
     var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
@@ -1584,6 +1621,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
     var _rolloutsStuck: Int32 = 0
     var _nodesJoining: Int32 = 0
     var _nodesMaintenance: Int32 = 0
+    var _platformUpdate: Kubepulse_V1_PlatformUpdate? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1623,6 +1661,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       _rolloutsStuck = source._rolloutsStuck
       _nodesJoining = source._nodesJoining
       _nodesMaintenance = source._nodesMaintenance
+      _platformUpdate = source._platformUpdate
     }
   }
 
@@ -1670,6 +1709,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         case 27: try { try decoder.decodeSingularInt32Field(value: &_storage._rolloutsStuck) }()
         case 28: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesJoining) }()
         case 29: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesMaintenance) }()
+        case 30: try { try decoder.decodeSingularMessageField(value: &_storage._platformUpdate) }()
         default: break
         }
       }
@@ -1769,6 +1809,9 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       if _storage._nodesMaintenance != 0 {
         try visitor.visitSingularInt32Field(value: _storage._nodesMaintenance, fieldNumber: 29)
       }
+      try { if let v = _storage._platformUpdate {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 30)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1807,10 +1850,55 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         if _storage._rolloutsStuck != rhs_storage._rolloutsStuck {return false}
         if _storage._nodesJoining != rhs_storage._nodesJoining {return false}
         if _storage._nodesMaintenance != rhs_storage._nodesMaintenance {return false}
+        if _storage._platformUpdate != rhs_storage._platformUpdate {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_PlatformUpdate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PlatformUpdate"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}since\0\u{3}nodes_done\0\u{3}nodes_total\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._since) }()
+      case 2: try { try decoder.decodeSingularInt32Field(value: &self.nodesDone) }()
+      case 3: try { try decoder.decodeSingularInt32Field(value: &self.nodesTotal) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._since {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if self.nodesDone != 0 {
+      try visitor.visitSingularInt32Field(value: self.nodesDone, fieldNumber: 2)
+    }
+    if self.nodesTotal != 0 {
+      try visitor.visitSingularInt32Field(value: self.nodesTotal, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_PlatformUpdate, rhs: Kubepulse_V1_PlatformUpdate) -> Bool {
+    if lhs._since != rhs._since {return false}
+    if lhs.nodesDone != rhs.nodesDone {return false}
+    if lhs.nodesTotal != rhs.nodesTotal {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

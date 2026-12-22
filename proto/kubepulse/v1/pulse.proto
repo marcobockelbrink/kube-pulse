@@ -171,6 +171,17 @@ message Pulse {
   // the traffic light red. nodes_total - nodes_ready includes both.
   int32 nodes_joining = 28;
   int32 nodes_maintenance = 29;
+
+  // Rolling platform update: nodes are restarted or replaced one after the
+  // other. Unset while none is running and from agents older than this field.
+  // Never changes the light.
+  PlatformUpdate platform_update = 30;
+}
+
+message PlatformUpdate {
+  google.protobuf.Timestamp since = 1;
+  int32 nodes_done = 2;
+  int32 nodes_total = 3;
 }
 
 // A rollout that does not finish (see docs/superpowers/specs/2026-12-18-rollouts-design.md).
