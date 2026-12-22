@@ -275,6 +275,106 @@ func TestUpdateReplacement(t *testing.T) {
 	})
 }
 
+// Verhalten: Wird der letzte alte Node gelöscht, bevor sein Ersatz da ist,
+// läuft das Update weiter, bis der Ersatz bereit ist. Kommt keiner, endet es
+// nach der Ruhezeit.
+func TestUpdateWaitsForLastReplacement(t *testing.T) {
+	start := func(t *testing.T) (*clockTracker, *corev1.Node, *corev1.Node) {
+		tr, _, b, c := threeNodes(t)
+		tr.change("a", 0, cordoned)
+		tr.remove("a", time.Minute)
+		tr.at(3 * time.Minute)
+		d := mkNode("d", -2*time.Minute, true, 0, versioned("v2"), readySince(after(3*time.Minute)))
+		wantUpdate(t, "d is ready", tr.update(b, c, d), nt0, 1, 3)
+		tr.change("b", 4*time.Minute, cordoned)
+		tr.remove("b", 5*time.Minute)
+		tr.at(7 * time.Minute)
+		e := mkNode("e", -6*time.Minute, true, 0, versioned("v2"), readySince(after(7*time.Minute)))
+		wantUpdate(t, "e is ready", tr.update(c, d, e), nt0, 2, 3)
+		tr.change("c", 8*time.Minute, cordoned)
+		tr.remove("c", 9*time.Minute)
+		wantUpdate(t, "c gone, no replacement yet", tr.update(d, e), nt0, 2, 2)
+		return tr, d, e
+	}
+	t.Run("replacement joins", func(t *testing.T) {
+		tr, d, e := start(t)
+		tr.at(11 * time.Minute)
+		f := mkNode("f", -10*time.Minute, false, -10*time.Minute, versioned("v2"))
+		wantUpdate(t, "f is joining", tr.update(d, e, f), nt0, 2, 3)
+		tr.at(12 * time.Minute)
+		f = mkNode("f", -10*time.Minute, true, 0, versioned("v2"), readySince(after(12*time.Minute)))
+		wantNoUpdate(t, "f is ready", tr.update(d, e, f))
+	})
+	t.Run("replacement is replaced", func(t *testing.T) {
+		tr, d, _ := start(t)
+		tr.change("e", 10*time.Minute, cordoned)
+		tr.remove("e", 11*time.Minute)
+		tr.at(13 * time.Minute)
+		f := mkNode("f", -12*time.Minute, true, 0, versioned("v2"), readySince(after(13*time.Minute)))
+		wantUpdate(t, "one is still missing", tr.update(d, f), nt0, 2, 2)
+		tr.at(14 * time.Minute)
+		g := mkNode("g", -13*time.Minute, true, 0, versioned("v2"), readySince(after(14*time.Minute)))
+		wantNoUpdate(t, "all three replaced", tr.update(d, f, g))
+	})
+	t.Run("no replacement", func(t *testing.T) {
+		tr, d, e := start(t)
+		tr.at(23 * time.Minute)
+		wantUpdate(t, "14 min quiet", tr.update(d, e), nt0, 2, 2)
+		tr.at(24*time.Minute + time.Second)
+		wantNoUpdate(t, "15 min quiet", tr.update(d, e))
+	})
+}
+
+// Verhalten: Findet der Agent beim Start ein schon fertiges Update vor, ist es
+// zu Ende; ein einzelner Neustart kurz danach gehört nicht mehr dazu.
+func TestUpdateRestartAllDoneThenSingleReboot(t *testing.T) {
+	tr := newTr()
+	a, b := oldNode("a", readySince(after(-8*time.Minute))), oldNode("b", readySince(after(-4*time.Minute)))
+	c := oldNode("c", readySince(after(-time.Minute)))
+	tr.feed(a)
+	tr.feed(b)
+	tr.feed(c)
+	tr.synced = true
+	wantNoUpdate(t, "all done", tr.update(a, b, c))
+	wantNoUpdate(t, "a down", tr.update(tr.down("a", 5*time.Minute), b, c))
+	wantNoUpdate(t, "a back, same version", tr.update(tr.up("a", 7*time.Minute, "v1"), b, c))
+}
+
+// Verhalten: Eine Node-Liste, die älter ist als der Watch, beendet das Update
+// nicht: Sie zeigt alle Nodes fertig, der Watch kennt schon den nächsten
+// Ausfall oder den Ersatz, der noch beitritt. Die nächste Runde zeigt es wieder.
+func TestUpdateOldListDoesNotEndIt(t *testing.T) {
+	t.Run("replacement joins", func(t *testing.T) {
+		tr, _, b, c := threeNodes(t)
+		a := tr.reboot("a", 0, 2*time.Minute, "v2")
+		tr.update(a, b, c)
+		b = tr.reboot("b", 3*time.Minute, 5*time.Minute, "v2")
+		tr.update(a, b, c)
+		tr.change("c", 6*time.Minute, cordoned)
+		tr.remove("c", 7*time.Minute)
+		d := mkNode("d", -8*time.Minute, false, -8*time.Minute, versioned("v2"))
+		tr.at(8 * time.Minute)
+		tr.feed(d)
+		tr.platformUpdate([]corev1.Node{*a, *b}, tr.now, DefaultNodeGrace)
+		tr.at(8*time.Minute + 30*time.Second)
+		wantUpdate(t, "next round", tr.update(a, b, d), nt0, 2, 3)
+	})
+	t.Run("second node goes down", func(t *testing.T) {
+		tr, _, _, _ := threeNodes(t)
+		a := tr.reboot("a", 0, 2*time.Minute, "v1")
+		unplanned := func(name string, d time.Duration) *corev1.Node {
+			tr.change(name, d, notReadySince(after(d)))
+			return tr.up(name, d+time.Minute, "v1")
+		}
+		b, c := unplanned("b", 3*time.Minute), unplanned("c", 5*time.Minute)
+		wantNoUpdate(t, "only noted", tr.update(a, b, c))
+		down := tr.down("b", 8*time.Minute)
+		tr.platformUpdate([]corev1.Node{*a, *b, *c}, tr.now, DefaultNodeGrace)
+		tr.at(8*time.Minute + 30*time.Second)
+		wantUpdate(t, "next round", tr.update(a, down, c), nt0, 2, 3)
+	})
+}
+
 // Verhalten: Steht der neue Node schon vor der Sperre des alten bereit (GKE,
 // Gardener), beginnt das Update mit seiner Erstellung, und er zählt als fertig.
 func TestUpdateSurgeNodeCounts(t *testing.T) {

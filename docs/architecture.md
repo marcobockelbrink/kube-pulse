@@ -115,7 +115,7 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
     der Autoscaler abbaut, zählen nicht.
   - *Fertig* ist ein Node, der bereit und nicht gesperrt ist und seit dem Beginn bereit wurde oder
     neu dazukam. Gezählt wird je Runde aus der Node-Liste.
-  - *Ende:* alle Nodes sind fertig, oder 15 min lang ist kein geplanter Wechsel passiert. Die 15 min
+  - *Ende:* alle Nodes sind fertig und entfernte ersetzt, oder 15 min lang ist kein geplanter Wechsel passiert. Die 15 min
     ruhen, solange ein Node geplant ausgefallen ist oder leergeräumt wird, je Node höchstens für
     die Wartungsfrist. Je Sperre zählt nur der erste Ausfall; ein dauerhaft gesperrter, defekter
     Node löst so kein Update aus und hält keines fest.
@@ -549,7 +549,7 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
     Nodes removed by the autoscaler do not count.
   - *Done* is a node that is ready and not cordoned and became ready or was added since the start.
     It is counted from the node list in every round.
-  - *End:* all nodes are done, or there was no planned change for 15 min. The 15 min pause while
+  - *End:* all nodes are done and removed ones replaced, or there was no planned change for 15 min. The 15 min pause while
     a node is down as planned or being drained, per node at most for the maintenance grace. Per
     cordon only the first outage counts, so a broken node that stays cordoned neither starts an
     update nor keeps one going.

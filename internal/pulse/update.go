@@ -62,6 +62,9 @@ type updateState struct {
 	// gone are the versions of the noted node if it vanished, to compare its
 	// replacement with.
 	gone nodeVersions
+	// removed counts the cordoned nodes from before since that vanished; see
+	// replacementsOwed.
+	removed int
 	// derived: the state found at the agent's start has been used.
 	derived bool
 	// seenEnd: this process saw an update end, so nodes that became ready
@@ -89,6 +92,7 @@ func (t *NodeTracker) platformUpdate(nodes []corev1.Node, now time.Time, g NodeG
 	if !u.derived {
 		u.derived = true
 		t.deriveUpdate(now)
+		t.settleUpdate(now)
 	}
 	if u.phase != updateRunning {
 		return nil
@@ -99,8 +103,9 @@ func (t *NodeTracker) platformUpdate(nodes []corev1.Node, now time.Time, g NodeG
 			p.Done++
 		}
 	}
-	if p.Done == p.Total {
-		u.end(now, true)
+	// Only the tracker's own nodes end the update: this list may be older than
+	// they are, or newer, and then the watch is about to show the end.
+	if p.Done == p.Total && !t.replacementsOwed() {
 		return nil
 	}
 	return p
@@ -116,7 +121,7 @@ func (u *updateState) end(at time.Time, allDone bool) {
 	if u.phase == updateRunning {
 		u.seenEnd, u.ended, u.allDone = true, at, allDone
 	}
-	u.phase, u.first, u.gone = updateNone, "", nodeVersions{}
+	u.phase, u.first, u.gone, u.removed = updateNone, "", nodeVersions{}, 0
 }
 
 // beforeEnd reports whether something that began at start belongs to the last
@@ -256,6 +261,10 @@ func (t *NodeTracker) updateOnDelete(k string, last nodeSnap, at time.Time) {
 		}
 	}
 	t.plannedChange(k, begin, at)
+	// A replacement that vanishes is no longer counted as added either.
+	if last.created.Before(t.upd.since) {
+		t.upd.removed++
+	}
 	if t.upd.phase == updateNoted {
 		t.upd.gone = last.versions
 	}
@@ -283,7 +292,23 @@ func (t *NodeTracker) settleUpdate(at time.Time) {
 			return
 		}
 	}
-	u.end(at, true)
+	if !t.replacementsOwed() {
+		u.end(at, true)
+	}
+}
+
+// replacementsOwed reports whether more cordoned nodes vanished than nodes
+// were added since the begin. A cluster that removes the old node first is
+// not done before the last replacement has joined; if none comes, the quiet
+// time ends the update.
+func (t *NodeTracker) replacementsOwed() bool {
+	added := 0
+	for _, s := range t.seen {
+		if !s.created.Before(t.upd.since) {
+			added++
+		}
+	}
+	return t.upd.removed > added
 }
 
 // readyAgain is a node and when it became ready after a restart.

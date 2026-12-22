@@ -249,7 +249,10 @@ func (l *nodeLab) restartWorker(name string) {
 	if !slices.Contains(l.workers[:], name) {
 		l.t.Fatalf("refusing to restart %q", name)
 	}
-	if out, err := exec.CommandContext(context.Background(), "docker", "--context", "default", "restart", name).CombinedOutput(); err != nil { // nosemgrep
+	// Also used in the cleanup, so not with the test's context, but bounded.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "docker", "--context", "default", "restart", name).CombinedOutput(); err != nil { // nosemgrep
 		l.t.Fatalf("docker restart %s: %v\n%s", name, err, out)
 	}
 }

@@ -75,7 +75,7 @@ Knotenliste gerechnet, nicht mitgezählt; so stimmt es auch nach einem Neustart 
 Beim Ersetzen kann die Gesamtzahl vorübergehend um die Zusatzknoten steigen.
 
 **Ende.** Das Update endet, sobald eines gilt:
-- alle Knoten sind fertig, oder
+- alle Knoten sind fertig und für jeden entfernten Knoten ist Ersatz da (Nachtrag aus Codacy, 23.12.2026), oder
 - 15 Minuten lang gab es keine Aktivität. Aktivität sind: ein gesperrter Knoten wird nicht bereit, ein
   Knoten wird nach geplantem Ausfall wieder bereit, ein gesperrter Knoten verschwindet.
 
@@ -205,6 +205,9 @@ CLI: eine Zeile `platform update: 3/14 nodes done, since 17:21` in der Puls-Ausg
   Blau kann dann bis zum nächsten Knoten fehlen. Rot ist nicht betroffen.
 - Startet der Relay neu, bevor er „wieder grün“ gemeldet hat, kann diese Mitteilung verspätet kommen, wenn während des
   Updates schon wieder Pods hängen.
+- Fehlt am Ende noch ein Ersatzknoten oder wurde ein Knoten ersatzlos entfernt, steht dort bis zu 15 Minuten
+  „14 von 14 fertig“ in Blau.
+- Ein währenddessen vom Autoscaler ergänzter Knoten zählt als Ersatz. Blau kann dann vor dem letzten Ersatz enden.
 - Karpenter ersetzt Knoten bei Updates mit demselben Taint wie beim Abbau; das wird nicht blau.
 - Wird nur ein Teil der Knoten aktualisiert, erreicht die Anzeige nicht „14 von 14“ und endet nach
   15 Minuten Ruhe.
