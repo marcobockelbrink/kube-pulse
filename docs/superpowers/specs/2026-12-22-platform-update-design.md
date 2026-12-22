@@ -42,12 +42,20 @@ Betreiber soll auf einen Blick sehen, dass ein Update läuft und wie weit es ist
 „Autoscaler-Knoten“ heißt: `leaveReason` ergibt `autoscaler` (Taint des Cluster-Autoscalers oder von
 Karpenter). „Gesperrt“ meint unten immer: gesperrt und kein Autoscaler-Knoten.
 
-**Beginn.** Ein Update beginnt, wenn der Watch synchron ist und
-- ein gesperrter Knoten nicht bereit wird (Neustart, z. B. Talos), oder
+**Beginn.** Ein *geplanter Knotenwechsel* ist, bei synchronem Watch:
+- ein gesperrter Knoten wird nicht bereit (Neustart, z. B. Talos), oder
 - ein gesperrter Knoten verschwindet (Ersatz, z. B. GKE, Gardener).
 
-Eine Sperre allein beginnt kein Update. Ein einzelner geplanter Neustart genügt („0 von 14“): Beim ersten
-Knoten lässt sich nicht erkennen, ob weitere folgen.
+Ein Wechsel allein ist noch kein Update, sondern nur vorgemerkt: Der Knoten ist „in Wartung“, die Ampel bleibt
+wie sie ist (Marco, 22.12.2026: ein einfacher Neustart soll kein Update anzeigen). Ein Update läuft, sobald
+eines dazukommt:
+- **Neue Version:** Der Knoten kommt mit anderen Versionsangaben zurück als vor dem Neustart, oder es gibt
+  einen seit dem Beginn erstellten Knoten mit anderen Angaben als der verschwundene. Verglichen werden
+  `osImage`, `kernelVersion`, `kubeletVersion` und `containerRuntimeVersion` aus `status.nodeInfo`.
+- **Zweiter Knoten:** Für einen weiteren Knoten beginnt ein geplanter Wechsel, bevor die Vormerkung abläuft.
+
+Die Vormerkung läuft nach denselben Regeln ab wie ein Update (siehe Ende, 15 Minuten Ruhe). Wird sie zum
+Update, zählt der erste Knoten mit, auch beim Beginn. Eine Sperre allein merkt nichts vor.
 
 Als Beginn gilt beim Neustart der Anfang dieses Ausfalls. Beim Ersatz ist es der Zeitpunkt, zu dem der Agent die
 Sperre des verschwundenen Knotens zuerst gesehen hat. GKE und Gardener stellen den neuen Knoten oft schon vor
@@ -77,12 +85,14 @@ der Normalfall, nicht die Ausnahme. Nach dem ersten synchronen Stand leitet er d
    solange höchstens 15 Minuten dazwischen liegen (auch zwischen jetzt und der jüngsten).
 2. Für die Kette zählen nur Neustarts: Knoten, die mehr als die Anlaufzeit nach ihrer Erstellung bereit
    wurden. Neue Knoten (Autoscaler) beginnen kein Update.
-3. Umfasst die Kette mindestens zwei Knoten, läuft ein Update. Beginn ist die früheste Zeit der Kette.
+3. Umfasst die Kette mindestens zwei Knoten, läuft ein Update. Beginn ist die früheste Zeit der Kette. Bei
+   genau einem Knoten ist er vorgemerkt; der nächste geplante Wechsel macht daraus ein Update.
 4. Sind damit schon alle Knoten fertig, ist das Update zu Ende.
 
 Ist in diesem ersten Stand ein Knoten gesperrt, gilt zusätzlich:
-- Gesperrt und nicht bereit, noch in der Wartungsfrist: Das Update läuft, auch ohne Kette. Die Kette wird ab dem
-  Anfang dieses Ausfalls gebildet statt ab jetzt.
+- Gesperrt und nicht bereit, noch in der Wartungsfrist: Ein Knoten in der Kette genügt, denn dieser ist der
+  zweite. Die Kette wird ab dem Anfang dieses Ausfalls gebildet statt ab jetzt. Ist sie leer, ist der Knoten
+  nur vorgemerkt.
 - Gesperrt und bereit (wird leergeräumt): Ein Knoten in der Kette genügt, und die Lücke zwischen jetzt und der
   jüngsten Zeit darf bis zur Wartungsfrist reichen. Ist die Kette leer, läuft kein Update.
 - Wann eine vorgefundene Sperre gesetzt wurde, ist unbekannt; sie zählt ab dem Start des Agenten.
@@ -170,9 +180,10 @@ CLI: eine Zeile `platform update: 3/14 nodes done, since 17:21` in der Puls-Ausg
 
 ## Grenzen
 
-- Beim ersten Knoten ist Blau erst da, wenn er neu startet, nicht schon beim Leerräumen.
-- Ein einzelner von Hand gesperrter und neu gestarteter oder gelöschter Knoten zeigt bis 15 Minuten danach
-  „Plattform-Update“.
+- Blau kommt erst, wenn der erste Knoten mit neuer Version zurück ist, ohne Versionswechsel erst beim zweiten
+  Knoten. Bis dahin kann auch eine gelbe Mitteilung kommen.
+- Startet jemand zwei oder mehr Knoten kurz nacheinander geplant neu, zeigt die App „Plattform-Update“, auch ohne
+  neue Version.
 - Startet der Agent neu, kurz nachdem zwei oder mehr Knoten ungeplant ausgefallen und zurück sind, hält
   er das für ein Update. Das verdeckt höchstens Gelb für 15 Minuten, nie Rot.
 - Startet der Agent neu, bevor zwei Knoten durch sind, oder werden Knoten ersetzt statt neu gestartet,
@@ -196,17 +207,21 @@ Agent und Apps sind unabhängig auslieferbar. Release und Ausrollen nur auf Marc
 ## Tests
 
 Agent, mit gestellter Uhr:
-1. Gesperrt → nicht bereit → Update läuft, 0 von 3; bereit und entsperrt → 1 von 3.
+1. Ein Knoten gesperrt, neu gestartet, gleiche Version → kein Update, auch nicht danach. Kommt er mit
+   neuer Version zurück → Update läuft, 1 von 3. Gleiche Version, aber ein zweiter folgt nach 8 min → Update
+   läuft, 1 von 3, Beginn beim ersten. Zweiter erst nach 20 min → kein Update.
 2. Zwischen zwei Knoten (8 min Pause) läuft das Update weiter; nach 15 min Ruhe ist es zu Ende.
 3. Alle Knoten fertig → sofort zu Ende.
 4. Nur gesperrt, ohne Neustart → kein Update. Autoscaler-Taint, Knoten verschwindet → kein Update.
-5. Gesperrter Knoten verschwindet, neuer kommt dazu → Update läuft, neuer Knoten zählt als fertig;
-   ebenso, wenn der neue vor der Sperre des alten da war.
+5. Gesperrter Knoten verschwindet, neuer mit anderer Version kommt dazu → Update läuft, neuer Knoten zählt als
+   fertig; gleiche Version → kein Update;
+   ebenso läuft es, wenn der neue mit anderer Version vor der Sperre des alten da war.
 6. Ausfall ohne Sperre während des Updates → Ampel rot, Update weiter gemeldet.
 7. Dauerhaft gesperrter Knoten hält das Update nicht über die Wartungsfrist hinaus fest.
 8. Neuer Tracker mitten im Update (zwei Knoten durch) → Update läuft mit richtigem Beginn und Stand.
    Neuer Tracker nach Skalierung nach oben → kein Update. Neuer Tracker, während ein Knoten seit 20 min
-   leergeräumt wird oder gerade neu startet → Update läuft.
+   leergeräumt wird oder gerade neu startet, mit einem schon fertigen Knoten → Update läuft; ohne
+   fertigen Knoten → kein Update.
 9. Mitteilung: Gelb im Update nach Grün → nicht gemeldet; Ende und noch gelb → gemeldet; Rot → sofort;
    letzte Meldung gelb → Gelb bleibt; erste Messung gelb ohne synchronen Watch → zurückgehalten, nach
    2 min gemeldet.
