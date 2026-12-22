@@ -55,12 +55,18 @@ eines dazukommt:
 - **Zweiter Knoten:** Für einen weiteren Knoten beginnt ein geplanter Wechsel, bevor die Vormerkung abläuft.
 
 Die Vormerkung läuft nach denselben Regeln ab wie ein Update (siehe Ende, 15 Minuten Ruhe). Wird sie zum
-Update, zählt der erste Knoten mit, auch beim Beginn. Eine Sperre allein merkt nichts vor.
+Update, zählt der erste Knoten mit; sein Beginn bleibt der Beginn. Eine Sperre allein merkt nichts vor.
+
+Je Sperre zählt nur der erste Ausfall eines Knotens, als Wechsel, als Aktivität und als Pause. Ein dauerhaft
+gesperrter, defekter Knoten, der immer wieder ausfällt, macht so weder aus einem einzelnen Neustart ein Update,
+noch hält er Blau fest. (Nachtrag aus dem Review, 22.12.2026)
 
 Als Beginn gilt beim Neustart der Anfang dieses Ausfalls. Beim Ersatz ist es der Zeitpunkt, zu dem der Agent die
 Sperre des verschwundenen Knotens zuerst gesehen hat. GKE und Gardener stellen den neuen Knoten oft schon vor
 der Sperre bereit; wurden Knoten höchstens 15 Minuten vor diesem Zeitpunkt erstellt, rückt der Beginn auf die
-früheste dieser Erstellungen vor. So zählt auch der erste Ersatzknoten als fertig.
+früheste dieser Erstellungen vor. So zählt auch der erste Ersatzknoten als fertig. War der Knoten beim Verschwinden
+länger als die Wartungsfrist gesperrt, zählt nur diese Frist; eine tagealte Sperre verschiebt den Beginn nicht
+um Tage. (Nachtrag aus dem Review, 22.12.2026)
 
 **Fertig.** Ein Knoten zählt als fertig, wenn er bereit und nicht gesperrt ist und seit dem Beginn wieder
 bereit wurde (`Ready.lastTransitionTime` ≥ Beginn) oder seit dem Beginn neu dazukam
@@ -191,6 +197,8 @@ CLI: eine Zeile `platform update: 3/14 nodes done, since 17:21` in der Puls-Ausg
 - Nach jedem Start des Agenten kann eine gelbe Mitteilung bis zu 2 Minuten später kommen als heute.
 - War der Cluster schon vor dem Update gelb und zieht der Agent um, kann eine Mitteilung „wieder grün“
   kommen, obwohl noch Pods hängen. Nach dem Update folgt dann wieder Gelb.
+- Fällt ein gesperrter Knoten vor seinem eigentlichen Neustart schon einmal kurz aus, zählt nur dieser kurze Ausfall.
+  Blau kann dann bis zum nächsten Knoten fehlen. Rot ist nicht betroffen.
 - Karpenter ersetzt Knoten bei Updates mit demselben Taint wie beim Abbau; das wird nicht blau.
 - Wird nur ein Teil der Knoten aktualisiert, erreicht die Anzeige nicht „14 von 14“ und endet nach
   15 Minuten Ruhe.
