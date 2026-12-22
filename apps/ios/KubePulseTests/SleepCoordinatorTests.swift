@@ -260,16 +260,16 @@ extension AppModelTests {
     await model.refreshRelayState(asleep, force: true)
     model.setState(.noConnection, for: asleep)
     model.setState(.live(pulse(status: .green), receivedAt: now), for: awake)
-    XCTAssertEqual(model.overall(at: now), .green)
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.green))
     XCTAssertEqual(model.rows(now: now).map(\.id), [awake, asleep])
     // Nicht schlafend und ohne Verbindung zählt weiter als grau und steht vorn.
     rig.relay.state = ClusterRelayState(sleep: nil, lastReport: at("2026-12-09T19:50:00Z"), signedOff: nil)
     await model.setSleep(nil, for: asleep)
-    XCTAssertEqual(model.overall(at: now), .grey)
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.grey))
     XCTAssertEqual(model.rows(now: now).map(\.id), [asleep, awake])
     // Schlafen alle, gibt es nichts Grünes zu zeigen.
     model.setState(.noConnection, for: awake)
-    XCTAssertEqual(model.overall(at: now), .grey)
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.grey))
   }
 
   /// Die Demo zeigt nur die drei Cluster aus den Texten, keiner schläft.
@@ -278,7 +278,7 @@ extension AppModelTests {
     let model = DemoScenario.makeModel(now: now)
     XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab"])
     XCTAssertFalse(model.clusters.contains { model.summary(of: $0.id, now: now).isSleeping })
-    XCTAssertEqual(model.overall(at: now), .red, "die Demo beginnt mit Produktion rot")
+    XCTAssertEqual(model.overallDisplay(at: now), .light(.red), "die Demo beginnt mit Produktion rot")
   }
 
   func testSilenceTexts() {

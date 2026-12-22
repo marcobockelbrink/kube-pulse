@@ -269,8 +269,6 @@ final class SentFlag: @unchecked Sendable {
 /// sonst überschriebe das Speichern die echte Liste.
 struct ClusterListUnavailable: Error {}
 
-private func overallLight(_ states: [ClusterState], now: Date) -> Light { overall(states, now: now) }
-
 // MARK: AppModel
 
 @MainActor
@@ -332,6 +330,9 @@ final class AppModel: ObservableObject {
   #if DEBUG
     /// Nur Vorschau: fester Zustand des Benachrichtigungs-Abschnitts (`setPushStateForPreview`).
     @Published var pushPreview: [UUID: PushUIState] = [:]
+    /// Nur Vorschau: Cluster ohne Verbindung, die bis dahin „schlafen“ (`-KPDemoSleeping`, Bildschirmfotos); die
+    /// Demo hat keinen Relay, der das sonst meldet.
+    var sleepingPreview: [UUID: Date] = [:]
   #endif
   var relayStateReadAt: [UUID: Date] = [:]
   /// Zähler der gespeicherten Schlafzeit-Änderungen je Cluster (ein älteres Lesen zählt danach nicht mehr).
@@ -567,13 +568,13 @@ final class AppModel: ObservableObject {
 
   // MARK: Ampel
 
-  var overall: Light { overall(at: env.now()) }
-
-  /// Schlimmster Zustand über alle Cluster. Wer planmäßig schläft, zählt nicht mit (sonst wäre die Ampel
-  /// jedes Wochenende grau); schlafen alle, bleibt Grau.
-  func overall(at now: Date) -> Light {
+  /// Schlimmster Anzeigezustand über alle Cluster für die Übersicht (Reihenfolge `DisplayLight.rank`: grün,
+  /// blau, grau, gelb, rot). Blau verdeckt also weder einen Cluster ohne Verbindung noch Probleme anderswo.
+  /// Wer planmäßig schläft, zählt nicht mit; schlafen alle, bleibt Grau.
+  func overallDisplay(at now: Date) -> DisplayLight {
     let awake = clusters.filter { !isSleeping($0.id, now: now) }
-    return overallLight((awake.isEmpty ? clusters : awake).map { state(of: $0.id) }, now: now)
+    let shown = (awake.isEmpty ? clusters : awake).map { summary(of: $0.id, now: now).display }
+    return shown.max { $0.rank < $1.rank } ?? .light(.grey)
   }
 
   /// Der Cluster hat keine Verbindung und schläft laut Schlafzeit.
@@ -607,8 +608,8 @@ final class AppModel: ObservableObject {
 
   /// Cluster, schlimmster zuerst (dann nach Name).
   func rows(now: Date) -> [ClusterRecord] {
-    // Schlafende Cluster stehen hinter den grünen.
-    func rank(_ id: UUID) -> Int { isSleeping(id, now: now) ? -1 : light(of: state(of: id), now: now).rawValue }
+    // Schlafende Cluster stehen hinter den grünen, blaue (Plattform-Update) zwischen grau und grün.
+    func rank(_ id: UUID) -> Int { isSleeping(id, now: now) ? -1 : summary(of: id, now: now).display.rank }
     return clusters.sorted { a, b in
       let la = rank(a.id), lb = rank(b.id)
       if la != lb { return la > lb }
@@ -1922,10 +1923,37 @@ final class AppModel: ObservableObject {
     func setAddProgressForPreview(_ p: AddProgress?) { addProgress = p }
     /// Benachrichtigungs-Abschnitt ohne Relay zeigen (Bildschirmfotos, `-KPDemoPush`).
     func setPushStateForPreview(_ s: PushUIState, for id: UUID) { pushPreview[id] = s }
+    func setSleepingForPreview(until: Date, for id: UUID) { sleepingPreview[id] = until }
   #endif
 }
 
 // MARK: Anzeige eines Clusters
+
+/// Wie ein Cluster oder die Übersicht aussieht: eine Ampelfarbe oder Blau („Plattform-Update läuft“).
+/// Blau ist ein Anzeigezustand neben der Ampel, kein neuer Wert in `Light` (die Werte stehen im Verlauf).
+enum DisplayLight: Equatable {
+  case light(Light)
+  case updating
+
+  /// Schwere für Übersicht und Liste: grün 0, blau 1, grau 2, gelb 3, rot 4.
+  var rank: Int {
+    switch self {
+    case .light(.green): 0
+    case .updating: 1
+    case .light(.grey): 2
+    case .light(.yellow): 3
+    case .light(.red): 4
+    }
+  }
+
+  /// Schlüssel des Namens (Vorlesen der großen Ampel).
+  var nameKey: String {
+    switch self {
+    case .light(let l): l.nameKey
+    case .updating: "platformUpdate.headline"
+    }
+  }
+}
 
 /// Aufbereiteter Zustand eines Clusters für Übersicht und Detail.
 struct ClusterSummary {
@@ -1941,6 +1969,12 @@ struct ClusterSummary {
   /// Ohne Verbindung: was der Relay über den Cluster weiß (schläft, abgemeldet …); sonst `nil`.
   let silence: SilenceInfo?
   private let now: Date
+  /// Laufendes Plattform-Update laut frischem Puls (auch bei Rot); sonst `nil`.
+  let update: PlatformUpdate?
+  /// Blau: Update läuft und die Ampel ist grün oder gelb. Rot bleibt rot, Grau (veraltet) bleibt grau.
+  var isUpdating: Bool { update != nil && (light == .green || light == .yellow) }
+  /// Anzeigezustand: Blau oder die Ampelfarbe.
+  var display: DisplayLight { isUpdating ? .updating : .light(light) }
   /// Der Cluster schläft laut Schlafzeit: ruhige Farbe statt Grau.
   var isSleeping: Bool { if case .sleeping = silence { true } else { false } }
 
@@ -1956,11 +1990,13 @@ struct ClusterSummary {
       pulse = p
       receivedAt = at
       isStale = KubePulseKitLight.stale(p, at, now)
+      update = isStale ? nil : PlatformUpdate(p)
       self.details = details ?? PulseDetails(p)
     } else {
       pulse = nil
       receivedAt = nil
       isStale = false
+      update = nil
       self.details = nil
     }
   }
@@ -2041,6 +2077,37 @@ struct ClusterSummary {
     }
     return ProblemText.pods(crashing: crashing, stuck: stuck, rollouts: rollouts, language: language)
       ?? L10n.string("overview.noCrashes", language: language)
+  }
+
+  /// Zeile unter der großen Ampel über alle Cluster: „3 Cluster · 9 Nodes bereit · keine Crashes · 2 nicht grün“.
+  /// Ohne Cluster der Hinweis zum Hinzufügen. „N nicht grün“ steht erst ab zwei und zählt weder Schlafende
+  /// noch Blau mit. (Aus `OverviewView` hierher gezogen, damit es ohne Oberfläche prüfbar ist.)
+  static func overviewSubline(_ summaries: [ClusterSummary], language: String? = nil) -> String {
+    if summaries.isEmpty { return L10n.string("overview.noClustersHint", language: language) }
+    var ready = 0, others = 0
+    for s in summaries {
+      if let p = s.pulse, !s.isStale { ready += Int(p.nodesReady) }
+      // Blaue (Plattform-Update) und schlafende Cluster zählen nicht mit.
+      if s.display != .light(.green), !s.isUpdating, !s.isSleeping { others += 1 }
+    }
+    var parts = [L10n.format("overview.clusters %lld", summaries.count, language: language)]
+    parts.append(L10n.format("overview.nodesReady %lld", ready, language: language))
+    parts.append(overviewPods(summaries, language: language))
+    if others > 1 { parts.append(L10n.format("overview.notGreen %lld", others, language: language)) }
+    return parts.joined(separator: " · ")
+  }
+
+  /// Großer Satz der Übersicht: „Alles grün“ bzw. „Produktion: 1 Node nicht bereit“ (schlimmster Cluster,
+  /// `worst`; `nil` ohne Cluster). (Aus `OverviewView` hierher gezogen, damit es ohne Oberfläche prüfbar ist.)
+  static func overviewSentence(
+    display: DisplayLight, worst: (name: String, summary: ClusterSummary)?, language: String? = nil
+  ) -> String {
+    guard let worst else { return L10n.string("overview.noClusters", language: language) }
+    if display == .light(.green) { return L10n.string("overview.allGreen", language: language) }
+    if display == .updating, let update = worst.summary.update {
+      return "\(worst.name): \(PlatformUpdateText.headline(update, language: language))"
+    }
+    return "\(worst.name): \(worst.summary.reason(language: language))"
   }
 
   /// Zeile unter dem Namen im Detail: „Gelb · 3 Pods crashen“. Nennt der Grund

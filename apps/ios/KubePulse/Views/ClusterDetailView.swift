@@ -63,6 +63,8 @@ struct ClusterDetailView: View {
     return ScrollViewReader { proxy in ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         header(record: record, summary: s)
+        // Direkt unter dem Kopf, auch bei Rot; Listen darunter bleiben wie sie sind.
+        if let update = s.update { platformUpdateCard(update, now: now) }
         // In der Demo gibt es nichts zu erneuern oder zu entfernen.
         if !isDemo, needsAction(record: record, summary: s, now: now) {
           renewCard(record: record, summary: s)
@@ -147,13 +149,23 @@ struct ClusterDetailView: View {
             .font(.system(size: 28, weight: .bold))
             .foregroundStyle(style.headerText)
             .lineLimit(2)
-          Text(verbatim: s.statusLine())
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(style.headerSecondary)
+          if s.isUpdating, let update = s.update {
+            // Blau: statt „Grün · …“ der Satz zum Update; vorgelesen mit Komma.
+            Text(verbatim: PlatformUpdateText.unbreakable(PlatformUpdateText.headline(update)))
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(style.headerSecondary)
+              .accessibilityLabel(Text(verbatim: PlatformUpdateText.spoken(update)))
+          } else {
+            Text(verbatim: s.statusLine())
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(style.headerSecondary)
+          }
         }
       }
       if let p = s.pulse {
-        HStack(spacing: 8) {
+        // Bei sehr großer Schrift untereinander, sonst bricht „13/14“ mitten in der Zahl um.
+        let tiles = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        tiles {
           tile("\(p.nodesReady)/\(p.nodesTotal)", "detail.nodesReady", style: style)
           tile("\(p.podsRunning)", "detail.podsRunning", style: style)
           let pods = s.podsTile
@@ -166,6 +178,44 @@ struct ClusterDetailView: View {
     .padding(20)
     .background(style.headerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     .accessibilityElement(children: .combine)
+  }
+
+  /// Karte „Plattform-Update“: Titel links, Beginn rechts, Balken und Stand. Ohne Gesamtzahl kein Balken und
+  /// kein Stand. Ein Element für VoiceOver; das Symbol steht still (keine Animation), die Farbe ist nie das
+  /// einzige Zeichen (Titel und Symbol stehen da).
+  private func platformUpdateCard(_ u: PlatformUpdate, now: Date) -> some View {
+    let style = LightStyle.updating
+    let since = PlatformUpdateText.cardSince(u, now: now)
+    let progress = PlatformUpdateText.unbreakable(PlatformUpdateText.cardProgress(u))
+    let title = PlatformUpdateText.cardTitle()
+    let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+    return Card {
+      VStack(alignment: .leading, spacing: 10) {
+        layout {
+          Label {
+            Text(verbatim: title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+          } icon: {
+            Image(systemName: style.symbol).foregroundStyle(style.dot)
+          }
+          if !since.isEmpty {
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
+            Text(verbatim: since).font(.footnote).foregroundStyle(Theme.secondary)
+          }
+        }
+        if u.total > 0 {
+          GeometryReader { geo in
+            ZStack(alignment: .leading) {
+              Capsule().fill(Theme.control)
+              Capsule().fill(style.dot).frame(width: geo.size.width * CGFloat(u.done) / CGFloat(u.total))
+            }
+          }
+          .frame(height: 8)
+          Text(verbatim: progress).font(.footnote).foregroundStyle(Theme.secondary)
+        }
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: [title, progress, since].filter { !$0.isEmpty }.joined(separator: ", ")))
   }
 
   private func tile(_ value: String, _ label: LocalizedStringKey, style: LightStyle, highlight: Color? = nil) -> some View {
