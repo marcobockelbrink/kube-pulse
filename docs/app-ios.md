@@ -540,7 +540,7 @@ So entsteht er:
 ### Widgets
 
 - **Inhalt:** Ampel der gewählten Cluster (je Widget einstellbar, ohne Auswahl alle), schlimmster zuerst, dazu
-  „Stand 14:32“. Passt nicht alles hinein, steht „+3 weitere“ da. Größen: klein, mittel, groß; auf dem Sperrbildschirm rund, rechteckig und einzeilig.
+  „Stand 14:32“. Passt nicht alles hinein, steht „+3 weitere“ da. Größen: klein, mittel, groß; auf dem Sperrbildschirm rund, rechteckig und einzeilig, auf dem iPad dort auch klein.
 - **Woher der Stand kommt:** Zwei Quellen, die jüngere gilt: was die App zuletzt selbst sah, und die Farbe vom
   Relay (`status` in `GET …/state/…`). Eine Status-Mitteilung lässt die Widgets sofort beim Relay nachfragen. Den Relay fragt ein Widget nur für
   Cluster, bei denen ein Mitteilungs-Schalter an ist; andere zeigen nur, was die App sah.
@@ -549,7 +549,7 @@ So entsteht er:
   die alte Farbe zeigen. „Nicht erreichbar“ steht nur da, wenn der Relay es beim Lesen so sah. Schlafende Cluster erscheinen ruhig.
 - **Plattform-Update:** Blau zeigt das Widget nur, wenn die App es selbst sah; der Agent meldet dem Relay in
   dieser Zeit Grün statt Gelb.
-- **Datenschutz:** Die Widgets des Sperrbildschirms nennen nie Clusternamen, nur Farbe und Anzahl. In den anderen Größen sind Namen als vertraulich markiert (`privacySensitive`); ob iOS sie in StandBy und der Heute-Ansicht bei gesperrtem Gerät verbirgt, hängt von den Einstellungen des iPhones ab. Antippen öffnet die Cluster-Seite (`kubepulse://cluster/<id>`) hinter der App-Sperre.
+- **Datenschutz:** Die Widgets des Sperrbildschirms nennen nie Clusternamen, nur Farbe und Anzahl; das gilt auch für das kleine Widget auf dem iPad-Sperrbildschirm. Sonst (kleines Widget auf dem Home-Bildschirm und in StandBy, mittel, groß) sind Namen als vertraulich markiert (`privacySensitive`); ob iOS sie in StandBy und der Heute-Ansicht bei gesperrtem Gerät verbirgt, hängt von den Einstellungen des iPhones ab. Antippen öffnet die Cluster-Seite (`kubepulse://cluster/<id>`) hinter der App-Sperre.
 - **Ablage:** Geteilte Keychain (`WidgetVault`), geschrieben von der App und der Notification Service Extension. Regeln: `WidgetStatus` (Kit). Vor dem ersten Build mit Widgets die App-ID `io.github.marcobockelbrink.kubepulse.Widgets` anlegen. Die Demo schreibt nie in die Widgets.
 
 ### Prüfliste TestFlight (Push)

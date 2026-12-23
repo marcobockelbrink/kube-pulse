@@ -99,6 +99,20 @@ private actor MemoryStore: TokenStorage {
     #expect(WidgetText.counts(board.rows, language: "de") == "1 rot · 1 gelb · 1 veraltet · 1 im Update · 1 grün")
   }
 
+  /// Auch das kleine Widget nennt auf dem iPad-Sperrbildschirm (dort zeichnet iOS es `vibrant`) keine Clusternamen:
+  /// Zwei Boards, die sich nur im Namen unterscheiden, sehen gleich aus. Auf dem Home-Bildschirm steht der Name da.
+  @Test(arguments: [[WidgetLight.red], [.green], [.red, .yellow, .green]])
+  func smallHasNoNamesOnLockScreen(lights: [WidgetLight]) throws {
+    func png(_ name: String, _ mode: WidgetRenderingMode) throws -> Data {
+      let clusters = lights.map { WidgetCluster(id: UUID(), name: name, app: WidgetReading(light: $0, at: now), relay: nil) }
+      let view = StatusWidgetView(entry: BoardEntry(date: now, board: WidgetBoard(clusters, chosen: nil, at: now)), family: .systemSmall)
+        .frame(width: 170, height: 170).environment(\.widgetRenderingMode, mode)
+      return try #require(ImageRenderer(content: view).uiImage?.pngData())
+    }
+    #expect(try png("Produktion", .vibrant) == png("Staging", .vibrant))
+    #expect(try png("Produktion", .fullColor) != png("Staging", .fullColor))
+  }
+
   /// Zeichnet jede Größe (Absturz- und Sichtprobe); mit `KP_WIDGET_SHOTS` landen die Bilder dort.
   @Test func rendersEverySize() throws {
     let sizes: [(WidgetFamily, CGSize, String)] = [

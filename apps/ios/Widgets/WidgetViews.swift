@@ -33,6 +33,7 @@ struct WidgetStyle {
 struct StatusWidgetView: View {
   let entry: BoardEntry
   let family: WidgetFamily
+  @Environment(\.widgetRenderingMode) private var renderingMode
 
   var body: some View {
     switch family {
@@ -90,6 +91,7 @@ struct StatusWidgetView: View {
 
   // MARK: Home-Bildschirm
 
+  /// Das kleine Widget geht auf dem iPad auch auf den Sperrbildschirm; dort zeichnet iOS es `vibrant`, dann ohne Namen.
   private var small: some View {
     VStack(alignment: .leading, spacing: 4) {
       Image(systemName: style.symbol).font(.system(size: 34)).foregroundStyle(style.color).widgetAccentable()
@@ -97,10 +99,10 @@ struct StatusWidgetView: View {
       Text(verbatim: headline).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
       if let first = rows.first {
         Group {
-          if rows.count == 1 || entry.board.worst != .green {
+          if renderingMode != .vibrant, rows.count == 1 || entry.board.worst != .green {
             Text(verbatim: first.name).privacySensitive()
           } else {
-            Text(verbatim: WidgetText.counts(rows))
+            Text(verbatim: WidgetText.counts(rows, limit: 3)).minimumScaleFactor(0.75)
           }
         }
         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
