@@ -1,5 +1,8 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import io.github.marcobockelbrink.kubepulse.core.ClusterInfo
+import io.github.marcobockelbrink.kubepulse.core.PatchState
+import io.github.marcobockelbrink.kubepulse.core.VersionCount
 import io.github.marcobockelbrink.kubepulse.core.push.SilenceInfo
 import android.content.Context
 import android.content.res.Resources
@@ -46,6 +49,9 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Date
 import java.util.Locale
 
@@ -79,6 +85,9 @@ class ClusterSummary(
 
     /** Sicherheitslücken laut Puls; `null` ohne Puls. Ändern die Farbe nie. */
     val cve: CveCheck? get() = pulse?.cve
+
+    /** Versionen im Cluster; `null` ohne Puls oder bei älteren Agenten. Ändern die Farbe nie. */
+    val clusterInfo: ClusterInfo? get() = pulse?.clusterInfo
 
     /** Kern-Zertifikate laut Puls; `null` ohne Puls oder bei einem Agenten ohne die Prüfung. Ändern die Farbe nie. */
     val certs: CertCheck? get() = pulse?.certs
@@ -581,6 +590,35 @@ fun cveThreshold(res: Resources, t: CveThreshold): String = res.getString(
         CveThreshold.CRITICAL -> R.string.push_cve_critical
     },
 )
+
+/** „Neuer Patch: v1.35.12“ oder „Aktueller Patch“; `null`, wenn nichts dazu bekannt ist (wie iOS `ClusterInfoText.patch`). */
+fun versionPatch(res: Resources, info: ClusterInfo, now: Instant): String? = when (val p = info.patch(now)) {
+    is PatchState.Newer -> res.getString(R.string.versions_newer_patch, "v" + p.version.removePrefix("v"))
+    PatchState.Current -> res.getString(R.string.versions_current_patch)
+    null -> null
+}
+
+/** „Support bis 28.02.2027“, danach „Support endete am …“; bei Anbieter-Versionen als Angabe des Projekts. */
+fun versionSupport(res: Resources, info: ClusterInfo, now: Instant): String? {
+    // Der Tag ist als Mitternacht UTC gemeint, sonst stünde westlich davon der Vortag da.
+    val day = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(appLocale(res))
+        .format((info.supportEnds ?: return null).atZone(ZoneOffset.UTC))
+    val ended = info.supportEnded(now)
+    val text = when {
+        info.managed -> if (ended) R.string.versions_project_support_ended else R.string.versions_project_support_until
+        else -> if (ended) R.string.versions_support_ended else R.string.versions_support_until
+    }
+    return res.getString(text, day)
+}
+
+/** Je Version eine Zeile „12 × v1.35.6“, am Ende „+2 weitere“. */
+fun versionLines(res: Resources, counts: List<VersionCount>, hidden: Int): List<String> =
+    counts.map { "${it.nodes} × ${it.version}" } + listOfNotNull(if (hidden > 0) res.getString(R.string.versions_more, hidden) else null)
+
+/** Dasselbe zum Vorlesen: „12 Nodes: v1.35.6“. */
+fun versionLinesSpoken(res: Resources, counts: List<VersionCount>, hidden: Int): String =
+    (counts.map { "${res.getQuantityString(R.plurals.cve_nodes, it.nodes, it.nodes)}: ${it.version}" } +
+        listOfNotNull(if (hidden > 0) res.getString(R.string.versions_more, hidden) else null)).joinToString(", ")
 
 /** Ab so vielen Tagen zählt die Restlaufzeit eines Zertifikats in Jahren. */
 const val CERT_YEARS_FROM_DAYS = 730

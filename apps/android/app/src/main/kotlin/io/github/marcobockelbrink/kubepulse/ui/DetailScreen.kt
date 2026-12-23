@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.marcobockelbrink.kubepulse.R
+import io.github.marcobockelbrink.kubepulse.core.ClusterInfo
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CertCheck
 import io.github.marcobockelbrink.kubepulse.core.CertEntry
@@ -92,8 +93,8 @@ import java.time.format.FormatStyle
 /**
  * Detail eines Clusters (iOS `ClusterDetailView`): Farbe und Zahlen, Erklärung ohne Daten (inkl. App- bzw.
  * Agent-Update), Auslastung als Tachos ([LoadGauges]), nicht bereite Nodes und Hinweise an Nodes,
- * hängende Rollouts, abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), Sicherheitslücken, letzter Puls,
- * angemeldet als, Gerät gültig bis.
+ * hängende Rollouts, abstürzende und hängende Pods je Namespace, Auslastung je Node ([NodeLoad]), Versionen im Cluster
+ * ([Versions]), Sicherheitslücken, letzter Puls, angemeldet als, Gerät gültig bis.
  * In der Demo gibt es nichts zu erneuern oder zu entfernen. [timeStyle] legt fest, wie Uhrzeiten geschrieben
  * werden; ohne Angabe gilt, was das Gerät sagt ([rememberTimeStyle]).
  */
@@ -165,6 +166,7 @@ fun ClusterDetail(
                 if (s.showsRollouts) Rollouts(res, s, localDate(now, time.zone), time)
                 Pods(res, s, localDate(now, time.zone), time)
                 NodeLoad(res, s.pulse, s.isStale)
+                s.clusterInfo?.let { Versions(res, it, now) }
                 s.cve?.let { Vulnerabilities(res, it, now) }
                 if (s.showsCerts) s.certs?.let { Certificates(res, it, now) }
             }
@@ -599,6 +601,87 @@ private fun Vulnerabilities(res: Resources, cve: CveCheck, now: Instant) {
                 }
             }
         }
+    }
+}
+
+/** Was im Cluster läuft, neuerer Patch und Ende des Supports (wie iOS); ändert die Farbe nie. */
+@Composable
+private fun Versions(res: Resources, info: ClusterInfo, now: Instant) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitle(stringResource(R.string.versions_title))
+        KpCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                info.apiServer?.let { api ->
+                    VersionRow(stringResource(R.string.versions_kubernetes)) {
+                        VersionValue(api)
+                        versionPatch(res, info, now)?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary, textAlign = versionAlign())
+                        }
+                        versionSupport(res, info, now)?.let { SupportLine(it, info.supportTone(now)) }
+                    }
+                }
+                if (info.kubelets.isNotEmpty()) {
+                    VersionRow(stringResource(R.string.versions_nodes), versionLinesSpoken(res, info.kubelets, info.hiddenKubelets)) {
+                        versionLines(res, info.kubelets, info.hiddenKubelets).forEach { VersionValue(it) }
+                    }
+                }
+                if (info.systems.isNotEmpty()) {
+                    VersionRow(stringResource(R.string.versions_system), versionLinesSpoken(res, info.systems, info.hiddenSystems)) {
+                        versionLines(res, info.systems, info.hiddenSystems).forEach { VersionValue(it) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Bei sehr großer Schrift stehen die Werte unter der Beschriftung, sonst bricht „12 × v1.35.6“ mitten in der Version um. */
+@Composable
+private fun versionsStacked() = LocalDensity.current.fontScale > 1.3f
+
+@Composable
+private fun versionAlign() = if (versionsStacked()) TextAlign.Start else TextAlign.End
+
+/** Beschriftung links, Werte rechts (bei sehr großer Schrift darunter); [spoken] ersetzt beim Vorlesen die Zeilen („12 Nodes: …“ statt „12 ×“). */
+@Composable
+private fun VersionRow(label: String, spoken: String? = null, values: @Composable () -> Unit) {
+    val semantics = if (spoken == null) {
+        Modifier.semantics(mergeDescendants = true) {}
+    } else {
+        Modifier.clearAndSetSemantics { contentDescription = "$label, $spoken" }
+    }
+    if (versionsStacked()) {
+        Column(Modifier.fillMaxWidth().then(semantics), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = Kp.colors.secondary)
+            values()
+        }
+        return
+    }
+    Row(Modifier.fillMaxWidth().then(semantics), verticalAlignment = Alignment.Top) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = Kp.colors.secondary)
+        Spacer(Modifier.size(12.dp))
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) { values() }
+    }
+}
+
+@Composable
+private fun VersionValue(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = Kp.colors.text, textAlign = versionAlign())
+}
+
+/** Support-Ende; gelb und rot immer auch mit Symbol. */
+@Composable
+private fun SupportLine(text: String, tone: CertTone) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (tone != CertTone.NEUTRAL) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = certColor(tone), modifier = Modifier.size(14.dp).testTag("kp.versions.warning"))
+        }
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (tone == CertTone.NEUTRAL) FontWeight.Normal else FontWeight.SemiBold),
+            color = certColor(tone),
+            textAlign = versionAlign(),
+        )
     }
 }
 

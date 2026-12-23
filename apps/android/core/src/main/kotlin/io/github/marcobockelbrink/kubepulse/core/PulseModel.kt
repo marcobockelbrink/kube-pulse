@@ -182,6 +182,8 @@ data class PulseSnapshot(
     val certs: CertCheck? = null,
     /** Laufendes rollendes Plattform-Update; `null` ohne Update und bei Agenten ohne das Feld. Es ändert die Ampel nie. */
     val platformUpdate: PlatformUpdate? = null,
+    /** Versionen im Cluster; `null` bei älteren Agenten. Sie ändern die Ampel nie. */
+    val clusterInfo: ClusterInfo? = null,
 ) {
     /**
      * Abstürzende bzw. hängende Pods für jede Anzeige: nie weniger, als gelistet sind (ein Agent, der eine

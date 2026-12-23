@@ -68,6 +68,8 @@ English version below: [English](#english).
   Anzahlen (Pods, Nodes, Neustarts) übernimmt die App nur zwischen 0 und
   1 000 000, Listen bis 20 Einträge. Zeiten vor 1970-01-01T00:00:01Z oder nach
   dem Jahr 9999 gelten als unbekannt; die Zeile steht dann ohne „seit …“ da.
+- **Cluster** (im Detail, vor den Sicherheitslücken): Kubernetes-Version mit „Neuer Patch“ und „Support bis …“, Versionen der Nodes
+  und Betriebssysteme, wie unter iOS ([docs/app-ios.md](app-ios.md#was-die-app-zeigt)).
 - **Sicherheitslücken** (im Detail): die CVEs im Kubernetes-Kern, die der Agent
   für die Versionen des Clusters gefunden hat, wie unter iOS
   ([docs/app-ios.md](app-ios.md#was-die-app-zeigt)): CVE-Nummer, Stufe,
@@ -438,7 +440,8 @@ unknown and the row shows no "since …";
 settings with app lock, per-cluster page (name with a pencil to
 rename and "Restore original name", access, certificate expiry, agent version with a hint when the agent is older than
 the app, nodes, notifications, sleep times, remove), defaults for new clusters,
-demo and about links. Vulnerabilities in the detail as on iOS (CVE number, level,
+demo and about links. A "Cluster" section in the detail with the Kubernetes version, "New patch" and "Supported until …", node
+versions and operating systems, as on iOS. Vulnerabilities in the detail as on iOS (CVE number, level,
 component, affected versions, fix, `https`-only "Details" link, at most 50 plus "+N
 more", "As of …" in yellow when older than 24 h, otherwise a hint such as "The CVE
 list is still loading"), a shield with the count in the overview; the cluster's core

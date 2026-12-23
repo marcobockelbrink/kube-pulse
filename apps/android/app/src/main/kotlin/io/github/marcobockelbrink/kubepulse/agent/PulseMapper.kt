@@ -7,6 +7,7 @@ import io.github.marcobockelbrink.kubepulse.core.CrashingPod
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
 import io.github.marcobockelbrink.kubepulse.core.CveLevel
 import io.github.marcobockelbrink.kubepulse.core.CveState
+import io.github.marcobockelbrink.kubepulse.core.ClusterInfo
 import io.github.marcobockelbrink.kubepulse.core.KubeletCerts
 import io.github.marcobockelbrink.kubepulse.core.NodeNotice
 import io.github.marcobockelbrink.kubepulse.core.NodeState
@@ -134,6 +135,7 @@ object PulseMapper {
         cve = cve(p),
         certs = certs(p),
         platformUpdate = platformUpdate(p),
+        clusterInfo = clusterInfo(p),
     )
 
     /**
@@ -151,6 +153,41 @@ object PulseMapper {
             total = total,
         )
     }
+
+    private const val MAX_SYSTEM = 96
+
+    /** So viele Versionen nennt der Agent höchstens je Liste; mehr übernimmt die App nicht. */
+    private const val MAX_VERSIONS = 10
+
+    /**
+     * Versionen im Cluster (wie iOS `ClusterInfo.init?`): `null` bei einem älteren Agenten oder ohne eine einzige
+     * brauchbare Angabe. Texte gesäubert, je Liste höchstens [ClusterInfo.MAX_SHOWN], Zeiten außerhalb von [ShownTime]
+     * unbekannt. Ändern die Ampel nie.
+     */
+    private fun clusterInfo(p: PulseOuterClass.Pulse): ClusterInfo? {
+        if (!p.hasClusterInfo()) return null
+        val c = p.clusterInfo
+        val api = PushText.sanitise(c.apiServerVersion, MAX_VERSION).ifEmpty { null }
+        val kubelets = versions(c.kubeletsList.take(MAX_VERSIONS), MAX_VERSION)
+        val systems = versions(c.systemsList.take(MAX_VERSIONS), MAX_SYSTEM)
+        if (api == null && kubelets.isEmpty() && systems.isEmpty()) return null
+        return ClusterInfo(
+            apiServer = api,
+            kubelets = kubelets.take(ClusterInfo.MAX_SHOWN),
+            hiddenKubelets = hidden(kubelets.size, maxOf(c.kubeletsTotal, c.kubeletsCount)),
+            systems = systems.take(ClusterInfo.MAX_SHOWN),
+            hiddenSystems = hidden(systems.size, maxOf(c.systemsTotal, c.systemsCount)),
+            newerPatch = PushText.sanitise(c.newerPatch, MAX_VERSION).ifEmpty { null },
+            supportEnds = if (c.hasSupportEnds()) instant(c.supportEnds) else null,
+            managed = c.managed,
+            listTime = if (c.hasListTime()) instant(c.listTime) else null,
+        )
+    }
+
+    private fun versions(list: List<PulseOuterClass.VersionCount>, max: Int): List<VersionCount> =
+        list.mapNotNull { v -> PushText.sanitise(v.version, max).ifEmpty { null }?.let { VersionCount(it, count(v.nodes)) } }
+
+    private fun hidden(listed: Int, total: Int): Int = maxOf(count(total), listed) - minOf(listed, ClusterInfo.MAX_SHOWN)
 
     /** „Tritt bei“ und „in Wartung“ nur, wenn der Agent es sagt; Wert 0 (älterer Agent) und Unbekanntes gelten als nicht bereit. */
     private fun nodeState(s: PulseOuterClass.NodeState): NodeState = when (s) {

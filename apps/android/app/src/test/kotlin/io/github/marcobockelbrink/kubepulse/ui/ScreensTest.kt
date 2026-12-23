@@ -1875,4 +1875,60 @@ class ScreensTest {
         showOverview(listOf(red, grey, blue, blue), red.display)
         compose.onNodeWithText("2 not green", substring = true).assertExists()
     }
+
+    /** Abschnitt „Cluster“: Version, neuer Patch, Support, Versionen der Nodes (vorgelesen mit „Nodes“ statt „×“). */
+    @Test
+    fun detailShowsVersions() {
+        val info = io.github.marcobockelbrink.kubepulse.core.ClusterInfo(
+            "v1.35.6",
+            kubelets = listOf(io.github.marcobockelbrink.kubepulse.core.VersionCount("v1.35.6", 2)),
+            newerPatch = "1.35.12", supportEnds = problemNow.minus(Duration.ofDays(3)),
+        )
+        showDetail(problemPulse().copy(clusterInfo = info))
+        compose.onNodeWithText("New patch: v1.35.12", substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText("Support ended on", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Nodes, 2 nodes: v1.35.6").assertExists()
+        compose.onNodeWithTag("kp.versions.warning", useUnmergedTree = true).assertExists()
+    }
+
+    /** Anbieter-Versionen haben eigene Fristen: Das Ende beim Projekt steht da, aber ohne Warnsymbol. */
+    @Test
+    fun detailManagedVersionHasNoWarning() {
+        val info = io.github.marcobockelbrink.kubepulse.core.ClusterInfo("v1.35.6-gke.100", supportEnds = problemNow.minus(Duration.ofDays(3)), managed = true)
+        showDetail(problemPulse().copy(clusterInfo = info))
+        compose.onNodeWithText("Kubernetes project support ended on", substring = true).performScrollTo().assertExists()
+        compose.onNodeWithTag("kp.versions.warning", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /** Beschriftung und Wert der Zeile „Kubernetes“. */
+    private fun versionRow(): Pair<androidx.compose.ui.semantics.SemanticsNode, androidx.compose.ui.semantics.SemanticsNode> {
+        showDetail(problemPulse().copy(clusterInfo = io.github.marcobockelbrink.kubepulse.core.ClusterInfo("v1.35.6")))
+        compose.onNodeWithText(s(R.string.versions_kubernetes), useUnmergedTree = true).performScrollTo()
+        return compose.onNodeWithText(s(R.string.versions_kubernetes), useUnmergedTree = true).fetchSemanticsNode() to
+            compose.onNodeWithText("v1.35.6", useUnmergedTree = true).fetchSemanticsNode()
+    }
+
+    /** Sehr große Schrift: Werte unter der Beschriftung, linksbündig; sonst daneben. */
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w360dp-h780dp", fontScale = 2.0f)
+    fun versionsStackWithLargeFont() {
+        val (label, value) = versionRow()
+        // Nicht boundsInRoot: Das schneidet am Bildschirmrand ab.
+        assertTrue(value.positionInRoot.y >= label.positionInRoot.y + label.size.height)
+        assertEquals(label.positionInRoot.x, value.positionInRoot.x)
+    }
+
+    @Test
+    fun versionsSideBySideWithNormalFont() {
+        val (label, value) = versionRow()
+        assertEquals(label.positionInRoot.y, value.positionInRoot.y)
+        assertTrue(value.positionInRoot.x >= label.positionInRoot.x + label.size.width)
+    }
+
+    /** Ältere Agenten: Der Abschnitt fehlt. */
+    @Test
+    fun detailWithoutVersions() {
+        showDetail(problemPulse())
+        compose.onNodeWithText(s(R.string.versions_kubernetes)).assertDoesNotExist()
+    }
 }
