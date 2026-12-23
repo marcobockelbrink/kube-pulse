@@ -235,6 +235,70 @@ func TestCordonedNodeGraceCountsFromOutageStart(t *testing.T) {
 	}
 }
 
+// Verhalten: „Nicht bereit seit“ nennt den Beginn des Ausfalls, auch wenn
+// Ready zwischendurch zwischen False und Unknown wechselt. War der Node
+// dazwischen bereit, zählt nur der neue Ausfall.
+func TestNotReadySinceIsOutageStart(t *testing.T) {
+	first := mkNode("n", 100*day, false, 40*time.Minute)
+	flip := mkNode("n", 100*day, false, time.Minute)
+	flip.Status.Conditions[0].Status = corev1.ConditionUnknown
+	for name, tc := range map[string]struct {
+		between []*corev1.Node
+		want    time.Duration
+	}{
+		"flip":             {nil, 40 * time.Minute},
+		"ready in between": {[]*corev1.Node{mkNode("n", 100*day, true, 0)}, time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := newTr()
+			tr.base(first)
+			prev := first
+			for _, n := range append(tc.between, flip) {
+				tr.OnUpdate(prev, n)
+				prev = n
+			}
+			p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), flip)
+			if p.Status != StatusRed || len(p.NotReadyNodes) != 1 {
+				t.Fatalf("status %v %+v", p.Status, p.NotReadyNodes)
+			}
+			if got := nt0.Sub(p.NotReadyNodes[0].Since); got != tc.want {
+				t.Errorf("not ready for %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Verhalten: Kennt der Watch den Ausfall noch nicht oder ist er nicht
+// synchron, gilt der Zeitpunkt aus der Liste.
+func TestNotReadySinceWithoutWatchKnowledge(t *testing.T) {
+	down := mkNode("n", 100*day, false, time.Minute)
+	ready := mkNode("n", 100*day, true, 0)
+	ready.Status.Conditions[0].LastTransitionTime = metav1.NewTime(nt0.Add(-50 * day))
+	behind := newTr()
+	behind.base(ready)
+	unsynced := newTr()
+	unsynced.OnAdd(mkNode("n", 100*day, false, 40*time.Minute))
+	for name, tr := range map[string]*clockTracker{"watch behind": behind, "not synced": unsynced} {
+		t.Run(name, func(t *testing.T) {
+			p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), down)
+			if got := nt0.Sub(p.NotReadyNodes[0].Since); got != time.Minute {
+				t.Errorf("not ready for %v, want 1m", got)
+			}
+		})
+	}
+}
+
+// Verhalten: Der angezeigte Beginn ändert die Farbe nicht. Der Watch kennt
+// noch einen alten Ausfall, die Liste schon den neuen, geplanten: grün.
+func TestNotReadySinceDoesNotChangeColour(t *testing.T) {
+	tr := newTr()
+	tr.base(mkNode("n", 100*day, false, 40*time.Minute))
+	p := collectNodes(t, Options{Nodes: tr.NodeTracker}, nt0, readyNode("a"), mkNode("n", 100*day, false, time.Minute, cordoned))
+	if p.Status != StatusGreen || p.NodesMaintenance != 1 {
+		t.Fatalf("status %v maint %d", p.Status, p.NodesMaintenance)
+	}
+}
+
 // Verhalten: Hinkt der Watch der Liste hinterher und kennt den Node noch als
 // gesperrt und bereit, gilt der Ausfall als geplant.
 func TestPlannedRebootWatchBehindList(t *testing.T) {

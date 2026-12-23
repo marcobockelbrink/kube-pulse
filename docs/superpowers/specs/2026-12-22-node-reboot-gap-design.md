@@ -51,6 +51,9 @@ der Zusammenhang mit dem gemeldeten Rot ist sehr wahrscheinlich, nicht bewiesen.
   und Beginn des alten Ausfalls weiter, höchstens bis zum Ende der alten Frist. Ein
   zweiter geplanter Neustart kann dann zu früh rot werden.
 - Verschwundene Knoten werden unverändert eingeordnet.
+- Nachtrag 23.12.2026: Die angezeigte Dauer „nicht bereit seit“ zählt ebenfalls ab Beginn des
+  Ausfalls (`outageStart`), nur für die Anzeige, nicht für die Farbe. Verpasst der Watch das
+  „bereit“ zwischen zwei Ausfällen, steht dort der ältere Beginn, bis der Knoten wieder bereit ist.
 
 ## Umfang
 
