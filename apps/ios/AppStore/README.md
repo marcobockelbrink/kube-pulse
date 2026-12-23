@@ -20,7 +20,8 @@ der Prüfung). Sie führen zum Demo-Modus, weil Prüfer keinen eigenen Cluster h
 
 Bildschirmfotos in `screenshots/`: iPhone gerahmt und hell (`capture.sh`, dann `render.sh`,
 1320 × 2868), iPad 13" ohne Rahmen und dunkel unter `screenshots/ipad/{de-DE,en-US}/`
-(2064 × 2752, direkt aus dem Simulator; Aufruf steht oben in `capture.sh`).
+(2064 × 2752, direkt aus dem Simulator; Aufruf steht oben in `capture.sh`). Die Widget-Bilder (`05-widgets`, `06-lockscreen`,
+auch `07-widgets` für Google Play) baut `screenshots/widgets.sh` aus den echten Widget-Ansichten.
 
 Dazu `privacy.md`: Antworten für „App-Datenschutz“ und Text für die
 Datenschutzerklärung (URL nötig vor der Einreichung).

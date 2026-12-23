@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import io.github.marcobockelbrink.kubepulse.R
@@ -244,15 +245,39 @@ class WidgetDataTest {
 
     private fun shots(suffix: String) {
         for ((name, h, v) in listOf(Triple("list", 170, Widgets.list(app, board(), Widgets.slots(170), now)), Triple("compact", 60, Widgets.compact(app, board(), now)))) {
-            val d = app.resources.displayMetrics.density
-            val view = v.apply(app, FrameLayout(app))
-            val w = (320 * d).toInt()
-            val hp = (h * d).toInt()
-            view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(hp, View.MeasureSpec.EXACTLY))
-            view.layout(0, 0, w, hp)
-            val bmp = Bitmap.createBitmap(w, hp, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(bmp))
-            System.getenv("KP_WIDGET_SHOTS")?.let { dir -> File(dir, "$name-$suffix.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            paint("KP_WIDGET_SHOTS", "$name-$suffix", 320, h, v)
         }
+    }
+
+    /** Widgets für die Store-Bilder (`apps/ios/AppStore/screenshots/widgets.sh`): echte Ansicht, erfundene Cluster, 9:41 Uhr. */
+    @Test @Config(qualifiers = "de-xxxhdpi")
+    fun `zeichnet Store-Bilder deutsch`() = storeShots("de", "Produktion", "Testlabor")
+
+    @Test @Config(qualifiers = "en-xxxhdpi")
+    fun `zeichnet Store-Bilder englisch`() = storeShots("en", "Production", "Test lab")
+
+    private fun storeShots(lang: String, production: String, lab: String) {
+        val at = Instant.now().atZone(ZoneId.systemDefault()).withHour(9).withMinute(41).toInstant()
+        val clusters = listOf(
+            production to WidgetLight.RED, "Staging" to WidgetLight.YELLOW, lab to WidgetLight.UPDATING, "Homelab" to WidgetLight.GREEN,
+            "GitLab" to WidgetLight.GREEN, "Monitoring" to WidgetLight.GREEN, "Edge" to WidgetLight.GREEN,
+        ).map { (n, l) -> WidgetCluster(UUID.randomUUID(), n, WidgetReading(l, at), null) }
+        fun board(vararg names: String) = WidgetBoard.of(clusters.filter { names.isEmpty() || it.name in names }, null, at)
+        paint("KP_STORE_SHOTS", "$lang-large", 364, 258, Widgets.list(app, board(), Widgets.slots(258), at))
+        paint("KP_STORE_SHOTS", "$lang-small", 364, 142, Widgets.list(app, board("Staging", lab, "Homelab"), Widgets.slots(142), at))
+        paint("KP_STORE_SHOTS", "$lang-compact", 364, 62, Widgets.compact(app, board(), at))
+    }
+
+    /** Zeichnet [v] in dp-Größe; mit gesetzter Umgebungsvariable [env] landet das Bild dort. */
+    private fun paint(env: String, name: String, width: Int, height: Int, v: RemoteViews) {
+        val d = app.resources.displayMetrics.density
+        val view = v.apply(app, FrameLayout(app))
+        val w = (width * d).toInt()
+        val hp = (height * d).toInt()
+        view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(hp, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, w, hp)
+        val bmp = Bitmap.createBitmap(w, hp, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bmp))
+        System.getenv(env)?.let { dir -> File(dir, "$name.png").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
     }
 }

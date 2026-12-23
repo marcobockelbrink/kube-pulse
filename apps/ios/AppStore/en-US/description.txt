@@ -15,6 +15,9 @@ WHEN IT ISN'T GREEN
 NOTIFICATIONS WHEN IT MATTERS
 Choose per cluster whether to be told when it turns red or yellow, or green again. Cluster names and details are end-to-end encrypted; neither Apple nor the push service can read them.
 
+WIDGETS
+Your clusters' traffic light on the home and lock screen, with the clusters you choose. The lock screen widget never shows cluster names.
+
 SAFE BECAUSE IT'S READ-ONLY
 • The app cannot change anything in your cluster. No kubeconfig on your phone, no admin access in your pocket.
 • The device key lives in the Secure Enclave and never leaves your iPhone.

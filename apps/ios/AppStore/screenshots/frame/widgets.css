@@ -1,0 +1,27 @@
+/* Widget-Bilder für App Store und Google Play (widgets.sh). Stil wie frame.css. Maße in Anteilen von --w (Seitenbreite). */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: var(--w); height: var(--h); overflow: hidden; background: #326ce5; }
+body { font-family: -apple-system, system-ui, sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
+.page { width: var(--w); height: var(--h); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.head { height: var(--head); display: flex; flex-direction: column; justify-content: center; }
+.brand { font-size: calc(var(--s) * 46); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.72; margin-bottom: calc(var(--s) * 30); }
+h1 { font-size: calc(var(--s) * 92); line-height: 1.08; font-weight: 800; letter-spacing: -0.02em; text-wrap: balance; max-width: calc(var(--s) * 1100); }
+.pad .page { justify-content: center; }
+.side { width: calc(var(--u) * 364); height: calc(var(--u) * 382); align-content: space-between; }
+/* --u: ein Punkt (pt/dp) des Widgets in Pixeln */
+.panel {
+  width: var(--pw); height: var(--ph); border-radius: calc(var(--u) * 48); position: relative;
+  background: linear-gradient(165deg, #0f1f4d 0%, #1b3a86 45%, #4b2f86 100%);
+  box-shadow: 0 40px 90px rgba(15, 23, 42, 0.35), 0 10px 24px rgba(15, 23, 42, 0.18);
+  padding: 0 calc(var(--u) * 38);
+}
+.time { height: calc(var(--u) * 78); display: flex; align-items: center; font-size: calc(var(--u) * 17); font-weight: 600; }
+.grid { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(var(--u) * 24); }
+.grid img { width: calc(var(--u) * var(--iw)); height: calc(var(--u) * var(--ih)); border-radius: calc(var(--u) * 24); }
+.pad .panel { padding-inline: calc(var(--u) * 28); border-radius: calc(var(--u) * 36); }
+.android .grid img { border-radius: 0; }
+.date { padding-top: calc(var(--u) * 90); font-size: calc(var(--u) * 20); font-weight: 600; opacity: 0.9; }
+.clock { font-size: calc(var(--u) * 96); font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; }
+.lock { display: flex; justify-content: center; gap: calc(var(--u) * 14); margin-top: calc(var(--u) * 14); }
+.lock img { width: calc(var(--u) * var(--iw)); height: calc(var(--u) * var(--ih)); }
+.lock .round { border-radius: 50%; background: rgba(255, 255, 255, 0.16); }

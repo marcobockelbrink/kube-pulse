@@ -21,5 +21,5 @@ PERMISSIONS
 REAL USE
 Real use needs your own Kubernetes cluster with the open-source kube-pulse agent installed (Helm chart) and an OpenID Connect login (for example Keycloak or Zitadel). The cluster admin creates a setup link (kubepulse://add?...) or QR code with "kubepulse setup-link". Opening that link in the app shows a confirmation with the server fingerprint; after signing in once in the browser, the phone registers its own device certificate (key in the hardware-backed Android Keystore) and connects to the agent over mutual TLS (TLS 1.3).
 
-Privacy policy: https://kube-puls.bockelbrink.net/en/privacy/
+Privacy policy: https://kube-pulse.app/en/privacy/
 Source code: https://github.com/marcobockelbrink/kube-pulse
