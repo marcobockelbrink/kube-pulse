@@ -1,8 +1,8 @@
 # Datensicherheit / Data safety (Google Play Console)
 
 Antworten für das Formular „Datensicherheit“ in der Play Console. Muss zur
-Datenschutzseite passen: [/datenschutz/](https://kube-puls.bockelbrink.net/datenschutz/)
-bzw. [/en/privacy/](https://kube-puls.bockelbrink.net/en/privacy/) (Abschnitt
+Datenschutzseite passen: [/datenschutz/](https://kube-pulse.app/datenschutz/)
+bzw. [/en/privacy/](https://kube-pulse.app/en/privacy/) (Abschnitt
 „Benachrichtigungen (Android)“). Ändert sich, was die App sendet, beides zusammen ändern.
 
 Stand: Version mit Push, ohne Feedback (Feedback kommt später, dann unten ergänzen).

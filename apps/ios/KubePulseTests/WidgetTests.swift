@@ -120,4 +120,37 @@ private actor MemoryStore: TokenStorage {
       }
     }
   }
+
+  /// Widgets für die Store-Bilder (`AppStore/screenshots/widgets.sh`): echte Ansicht, erfundene Cluster, 9:41 Uhr.
+  /// Die Sprache kommt vom Testlauf (`-testLanguage`). Ohne `KP_STORE_SHOTS` passiert nichts.
+  @Test func rendersStoreShots() throws {
+    guard let dir = ProcessInfo.processInfo.environment["KP_STORE_SHOTS"] else { return }
+    let en = Locale.current.language.languageCode == .english
+    let at = try #require(Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: Date()))
+    let clusters = [
+      (en ? "Production" : "Produktion", WidgetLight.red), ("Staging", .yellow), (en ? "Test lab" : "Testlabor", .updating),
+      ("Homelab", .green), ("GitLab", .green), ("Monitoring", .green), ("Edge", .green),
+    ].map { WidgetCluster(id: UUID(), name: $0.0, app: WidgetReading(light: $0.1, at: at), relay: nil) }
+    func board(_ names: Set<String>?) -> BoardEntry {
+      let picked = names.map { n in Set(clusters.filter { n.contains($0.name) }.map(\.id)) }
+      return BoardEntry(date: at, board: WidgetBoard(clusters, chosen: picked, at: at))
+    }
+    let shots: [(String, WidgetFamily, CGSize, BoardEntry)] = [
+      ("large", .systemLarge, CGSize(width: 364, height: 382), board(nil)),
+      ("medium", .systemMedium, CGSize(width: 364, height: 170), board(["Staging", clusters[2].name, "Homelab"])),
+      ("small-red", .systemSmall, CGSize(width: 170, height: 170), board([clusters[0].name])),
+      ("small-green", .systemSmall, CGSize(width: 170, height: 170), board(["Homelab", "GitLab", "Monitoring"])),
+      ("rect", .accessoryRectangular, CGSize(width: 172, height: 76), board(nil)),
+      ("circle", .accessoryCircular, CGSize(width: 76, height: 76), board(nil)),
+    ]
+    for (name, family, size, entry) in shots {
+      let lock = family == .accessoryRectangular || family == .accessoryCircular
+      let view = StatusWidgetView(entry: entry, family: family)
+        .padding(lock ? 4 : 16).frame(width: size.width, height: size.height)
+        .background(lock ? Color.clear : .white).environment(\.colorScheme, lock ? .dark : .light)
+      let r = ImageRenderer(content: view)
+      r.scale = 4
+      try #require(r.uiImage?.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+    }
+  }
 }

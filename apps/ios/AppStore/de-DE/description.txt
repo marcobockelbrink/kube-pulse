@@ -15,6 +15,9 @@ WENN ES NICHT GRÜN IST
 MITTEILUNGEN, WENN ES DRAUF ANKOMMT
 Lass dich je Cluster benachrichtigen, wenn er rot oder gelb wird oder wieder grün. Clusternamen und Details sind Ende-zu-Ende verschlüsselt; Apple und der Push-Dienst sehen sie nicht.
 
+WIDGETS
+Die Ampel deiner Cluster auf Home- und Sperrbildschirm, mit frei wählbaren Clustern. Das Widget für den Sperrbildschirm nennt keine Clusternamen.
+
 SICHER, WEIL NUR LESEND
 • Die App kann am Cluster nichts ändern. Keine kubeconfig auf dem Telefon, kein Admin-Zugang in der Hosentasche.
 • Der Geräteschlüssel liegt in der Secure Enclave und verlässt dein iPhone nie.
