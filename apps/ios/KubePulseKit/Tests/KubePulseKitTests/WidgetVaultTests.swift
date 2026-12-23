@@ -13,10 +13,13 @@ private actor MemoryStore: TokenStorage {
 /// Gibt zwischen Lesen und Schreiben andere Vorgänge frei.
 private actor SlowStore: TokenStorage {
   var items: [String: Data] = [:]
+  private var loads = 0
   func save(_ data: Data, account: String) async { await Task.yield(); items[account] = data }
   func load(account: String) async -> Data? {
     let d = items[account]
-    for _ in 0..<Int.random(in: 0...5) { await Task.yield() }
+    // Unterschiedlich lange, aber immer gleich: Der Test bleibt wiederholbar.
+    loads += 1
+    for _ in 0..<(loads * 7 % 6) { await Task.yield() }
     return d
   }
   func delete(account: String) { items[account] = nil }
@@ -148,7 +151,7 @@ struct WidgetVaultTests {
     for round in 0..<20 {
       let base = now.addingTimeInterval(Double(round) * 100)
       await withTaskGroup(of: Void.self) { g in
-        for i in (0..<8).shuffled() {
+        for i in (0..<8).map({ ($0 * 5 + round) % 8 }) {
           g.addTask {
             let at = base.addingTimeInterval(Double(i))
             let s = ClusterRelayState(sleep: nil, lastReport: at, signedOff: nil, status: .green)
