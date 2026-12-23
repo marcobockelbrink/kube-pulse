@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http/httptest"
 	"os"
@@ -84,7 +85,7 @@ func TestCaddyfileExampleCoversAllRoutes(t *testing.T) {
 // erste `max_size` nach dem Matcher, der auf den Pfad passt.
 func caddyLimit(t *testing.T, file, path string) int64 {
 	t.Helper()
-	b, err := os.ReadFile(file)
+	b, err := fs.ReadFile(os.DirFS("../../../deploy/relay"), file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func caddyLimit(t *testing.T, file, path string) int64 {
 func TestCaddyfilesAllowLargestStatusReport(t *testing.T) {
 	for _, file := range []string{"Caddyfile.example", "kube-puls-relay.caddy"} {
 		t.Run(file, func(t *testing.T) {
-			got := caddyLimit(t, "../../../deploy/relay/"+file, "/v1/clusters/"+testCID+"/status")
+			got := caddyLimit(t, file, "/v1/clusters/"+testCID+"/status")
 			if want := int64(pushapi.StatusBodyLimit()); got < want {
 				t.Errorf("max_size %d bytes, relay accepts %d", got, want)
 			}
