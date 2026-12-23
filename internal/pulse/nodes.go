@@ -318,6 +318,23 @@ func (t *NodeTracker) plannedSince(n *corev1.Node) time.Time {
 	return time.Time{}
 }
 
+// outageStart returns the start of the outage of a node that is not ready.
+// Unlike the transition time of the Ready condition it does not move when
+// Ready changes between False and Unknown. Without a synced watch, or if the
+// watch has not seen the outage yet, it is that transition time. If the watch
+// missed that the node was ready in between, the older start stays.
+func (t *NodeTracker) outageStart(n *corev1.Node) time.Time {
+	c, _ := readyCondition(n)
+	since := c.LastTransitionTime.Time
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, known := t.seen[nodeKey(n)]
+	if known && t.isSynced() && !s.ready && !s.downSince.IsZero() && s.downSince.Before(since) {
+		return s.downSince
+	}
+	return since
+}
+
 // OnUpdate is the informer's update handler. During a relist client-go
 // delivers a node that was deleted and recreated under the same name as one
 // update from the old to the new object; that is a departure plus a join.

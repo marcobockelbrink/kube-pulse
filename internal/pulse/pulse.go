@@ -82,7 +82,8 @@ type Options struct {
 
 // NotReadyNode is a node whose Ready condition is not True.
 type NotReadyNode struct {
-	Name   string
+	Name string
+	// Since is the start of the outage (see NodeTracker.outageStart).
 	Since  time.Time
 	Reason string
 	State  NodeState
@@ -475,8 +476,11 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 			continue
 		}
 		notReady[node.Name] = true
+		// since is only shown; the colour does not depend on it.
+		since := cond.LastTransitionTime.Time
 		var plannedSince time.Time
 		if opts.Nodes != nil {
+			since = opts.Nodes.outageStart(&node)
 			plannedSince = opts.Nodes.plannedSince(&node)
 		}
 		state := nodeState(&node, plannedSince, cond.LastTransitionTime.Time, p.Timestamp, grace)
@@ -490,7 +494,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 		}
 		p.NotReadyNodes = append(p.NotReadyNodes, NotReadyNode{
 			Name:   truncate(node.Name, maxNameLen),
-			Since:  cond.LastTransitionTime.Time,
+			Since:  since,
 			Reason: truncate(cond.Reason, maxReasonLen),
 			State:  state,
 		})
