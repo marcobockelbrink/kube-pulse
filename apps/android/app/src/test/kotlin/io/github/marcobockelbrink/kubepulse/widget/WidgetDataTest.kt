@@ -159,6 +159,21 @@ class WidgetDataTest {
         assertTrue(app.getSharedPreferences("t", Context.MODE_PRIVATE).all.keys.none { id.toString() in it })
     }
 
+    @Test fun `Mitteilung geht an den eigenen Empfänger, nur mit Widgets und nur bei Status`() {
+        fun sent() = shadowOf(app).broadcastIntents.filter { it.action == Widgets.ACTION_PUSHED }
+        val red = mapOf("cid" to cid, "st" to "red", "d" to "geheim")
+        Widgets.afterPush(app, red)
+        assertTrue(sent().isEmpty())
+        shadowOf(AppWidgetManager.getInstance(app)).createWidget(StatusWidgetProvider::class.java, R.layout.widget_status)
+        Widgets.afterPush(app, mapOf("cid" to cid, "st" to "notice_new", "k" to "cve"))
+        assertTrue(sent().isEmpty())
+        Widgets.afterPush(app, red)
+        val i = sent().single()
+        assertEquals(StatusWidgetProvider::class.java.name, i.component?.className)
+        assertEquals(cid, i.getStringExtra("cid"))
+        assertNull(i.getStringExtra("d"))
+    }
+
     @Test fun `Wecker nur mit Widgets, genau einer`() {
         val id = seed("Produktion")
         val d = data(null)

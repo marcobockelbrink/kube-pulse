@@ -50,9 +50,19 @@ abstract class WidgetProvider : AppWidgetProvider() {
         Widgets.schedule(app, data)
     }
 
-    /** Ein Stand läuft ab ([Widgets.schedule]): neu zeichnen, ohne Netz. */
+    /** Ein Stand läuft ab ([Widgets.schedule]): neu zeichnen, ohne Netz. Oder eine Mitteilung kam ([Widgets.afterPush]): nachfragen. */
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Widgets.ACTION_REDRAW) work(context) { app, data -> Widgets.drawAll(app, data) } else super.onReceive(context, intent)
+        when (intent.action) {
+            Widgets.ACTION_REDRAW -> work(context) { app, data -> Widgets.drawAll(app, data) }
+            Widgets.ACTION_PUSHED -> {
+                val notice = PushNotice.from(Widgets.PUSH_KEYS.mapNotNull { k -> intent.getStringExtra(k)?.let { k to it } }.toMap()) ?: return
+                work(context) { app, data ->
+                    withTimeoutOrNull(FETCH_MS) { data.refreshAfterPush(notice) }
+                    Widgets.drawAll(app, data)
+                }
+            }
+            else -> super.onReceive(context, intent)
+        }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) =
@@ -76,7 +86,7 @@ abstract class WidgetProvider : AppWidgetProvider() {
         }
     }
 
-    internal companion object {
+    private companion object {
         const val FETCH_MS = 7_000L
     }
 }
@@ -85,6 +95,10 @@ abstract class WidgetProvider : AppWidgetProvider() {
 object Widgets {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    const val ACTION_PUSHED = "io.github.marcobockelbrink.kubepulse.widget.PUSHED"
+
+    /** Cluster und Status aus der Mitteilung; mehr braucht die Nachfrage nicht. */
+    internal val PUSH_KEYS = listOf("cid", "st")
     const val ACTION_REDRAW = "io.github.marcobockelbrink.kubepulse.widget.REDRAW"
 
     /** Kleinstes Fenster, das Android für ungenaue Wecker zulässt. */
@@ -126,17 +140,14 @@ object Widgets {
     }
 
     /**
-     * Nach einer Statusmitteilung den Relay fragen und neu zeichnen, ohne den Aufrufer aufzuhalten. Beendet Android den Prozess
-     * vorher, holt der nächste Lauf den Stand.
+     * Nach einer Statusmitteilung den Relay fragen und neu zeichnen, ohne den Aufrufer aufzuhalten. Das übernimmt der eigene
+     * Empfänger: Solange er arbeitet (`goAsync`), hält Android den Prozess am Leben, auch wenn die App im Hintergrund ist.
      */
-    fun afterPush(context: Context, data: WidgetData, notice: PushNotice) {
-        scope.launch {
-            runCatching {
-                if (!hasWidgets(context)) return@launch
-                withTimeoutOrNull(WidgetProvider.FETCH_MS) { data.refreshAfterPush(notice) }
-                drawAll(context, data)
-            }
-        }
+    fun afterPush(context: Context, message: Map<String, String>) {
+        if (PushNotice.from(message)?.status?.isNotice != false || !hasWidgets(context)) return
+        val intent = Intent(context, StatusWidgetProvider::class.java).setAction(ACTION_PUSHED)
+        PUSH_KEYS.forEach { k -> message[k]?.let { intent.putExtra(k, it) } }
+        context.sendBroadcast(intent)
     }
 
     /** Lesen und Zeichnen unter einem Schloss: Ein langsamer Lauf mit älteren Daten zeichnet nie über einen neueren. */

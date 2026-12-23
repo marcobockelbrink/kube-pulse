@@ -10,6 +10,18 @@ private actor MemoryStore: TokenStorage {
   func delete(account: String) { items[account] = nil }
 }
 
+/// Gibt zwischen Lesen und Schreiben andere Vorgänge frei.
+private actor SlowStore: TokenStorage {
+  var items: [String: Data] = [:]
+  func save(_ data: Data, account: String) async { await Task.yield(); items[account] = data }
+  func load(account: String) async -> Data? {
+    let d = items[account]
+    for _ in 0..<Int.random(in: 0...5) { await Task.yield() }
+    return d
+  }
+  func delete(account: String) { items[account] = nil }
+}
+
 private actor Calls {
   var n = 0
   func add() { n += 1 }
@@ -128,6 +140,24 @@ struct WidgetVaultTests {
       throw PushError.server
     }, now: { now }, pause: { _ in })
     #expect(try await loader.load(chosen: nil).first?.status(at: now).light == .red)
+  }
+
+  /// Viele Widgets schreiben zugleich und in beliebiger Reihenfolge: Am Ende steht immer die jüngste Ablesung.
+  @Test func concurrentWritesKeepTheNewest() async throws {
+    let store = SlowStore(), now = now, cid = cid
+    for round in 0..<20 {
+      let base = now.addingTimeInterval(Double(round) * 100)
+      await withTaskGroup(of: Void.self) { g in
+        for i in (0..<8).shuffled() {
+          g.addTask {
+            let at = base.addingTimeInterval(Double(i))
+            let s = ClusterRelayState(sleep: nil, lastReport: at, signedOff: nil, status: .green)
+            try? await WidgetVault(store: store).put(WidgetRelayReading(state: s, at: at), relayID: cid)
+          }
+        }
+      }
+      #expect(try await WidgetVault(store: store).relayReading(cid)?.at == base.addingTimeInterval(7))
+    }
   }
 
   @Test func olderReadingNeverReplacesNewer() async throws {

@@ -73,7 +73,8 @@ data class WidgetCluster(val id: UUID, val name: String, val app: WidgetReading?
     /**
      * Welche Quelle gilt:
      * - Farbe des Relays: ab der letzten **Meldung** des Clusters gerechnet (sie kann beim Lesen 20 min alt sein). Sah die
-     *   App ihn danach selbst, gilt die App; der Agent meldet Wechsel sofort, ein neuerer hätte eine jüngere Meldung.
+     *   App ihn danach selbst, gilt die App (der Agent meldet Wechsel sofort, ein neuerer hätte eine jüngere Meldung), außer
+     *   der Relay nannte beim späteren Lesen eine schlimmere Farbe.
      * - Stille laut Relay: gilt, wenn sie nach der App gelesen wurde.
      */
     fun status(now: Instant): WidgetStatus {
@@ -82,8 +83,16 @@ data class WidgetCluster(val id: UUID, val name: String, val app: WidgetReading?
         if (relay != null) {
             val color = relay.state.status
             if (color != null) {
-                if (seen != null && seen.at > relay.state.lastReport && isFresh(seen.at, now)) return WidgetStatus(seen.light, seen.at)
                 val valid = isFresh(relay.state.lastReport, now) && isFresh(relay.at, now)
+                // Nach der App gelesen und schlimmer: vermutlich ein zweiter Agent, den die App nicht sieht. Im Zweifel gilt das
+                // Schlimmere; nur Blau verdeckt wie in der App ein Gelb.
+                val hides = if (seen?.light == WidgetLight.UPDATING) WidgetLight.YELLOW.rank else seen?.light?.rank ?: -1
+                // Auch abgelaufen: Dann ist der Stand grau, nicht wieder das ältere Grün der App.
+                val past = Duration.between(relay.at, now) >= SKEW
+                val worse = past && (seen == null || relay.at >= seen.at) && WidgetLight.of(color).rank > hides
+                if (seen != null && !worse && seen.at > relay.state.lastReport && isFresh(seen.at, now)) {
+                    return WidgetStatus(seen.light, seen.at)
+                }
                 return WidgetStatus(if (valid) WidgetLight.of(color) else WidgetLight.STALE, relay.at)
             }
             if (seen == null || relay.at >= seen.at) {

@@ -137,6 +137,25 @@ struct WidgetStatusTests {
     #expect(c.status(at: now) == WidgetStatus(light: .red, at: ago(5)))
   }
 
+  /// Zwei Agenten: Der eine meldete Rot, die App ist mit dem anderen verbunden und sieht Grün. Das Schlimmere gilt,
+  /// solange der Relay es nach der App noch so nannte.
+  @Test func worseReplicaIsNotHiddenByTheApp() {
+    let c = cluster("a", app: (.green, ago(5)), relay: (relay(.red, report: 6), ago(0)))
+    #expect(c.status(at: now) == WidgetStatus(light: .red, at: ago(0)))
+    // Läuft das Rot ab, wird es grau, nicht wieder das ältere Grün der App (die Ablesung der App ist dann 51 min alt).
+    let late = cluster("a", app: (.green, ago(5)), relay: (relay(.red, report: 15), ago(4)))
+    #expect(late.status(at: now.addingTimeInterval(46 * 60)).light == .stale)
+    // Uhr zurückgestellt: Eine Relay-Ablesung aus der Zukunft verdeckt keine frische der App.
+    let future = cluster("a", app: (.green, ago(1)), relay: (relay(.red, report: 6), now.addingTimeInterval(600)))
+    #expect(future.status(at: now).light == .green)
+    // Die App sah den Cluster nach der Relay-Ablesung: inzwischen erholt.
+    let healed = cluster("a", app: (.green, ago(1)), relay: (relay(.red, report: 9), ago(8)))
+    #expect(healed.status(at: now).light == .green)
+    // Blau verdeckt Gelb (wie in der App), nie Rot.
+    #expect(cluster("a", app: (.updating, ago(5)), relay: (relay(.yellow, report: 6), ago(0))).status(at: now).light == .updating)
+    #expect(cluster("a", app: (.updating, ago(5)), relay: (relay(.red, report: 6), ago(0))).status(at: now).light == .red)
+  }
+
   /// Eine Stunde ab der letzten Meldung, nicht ab dem Lesen: Ein ausgefallener Cluster bleibt nie länger grün.
   @Test func colorExpiresOneHourAfterTheReport() {
     let c = cluster("a", relay: (relay(.green, report: 19), ago(0)))

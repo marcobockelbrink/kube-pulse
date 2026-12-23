@@ -110,18 +110,24 @@ public struct WidgetCluster: Equatable, Sendable, Identifiable {
 
   /// Welche Quelle gilt:
   /// - Farbe des Relays: ab der letzten **Meldung** des Clusters gerechnet (sie kann beim Lesen 20 min alt sein).
-  ///   Sah die App ihn danach selbst, gilt die App; der Agent meldet Wechsel sofort, ein neuerer hätte eine
-  ///   jüngere Meldung.
+  ///   Sah die App ihn danach selbst, gilt die App (der Agent meldet Wechsel sofort, ein neuerer hätte eine jüngere
+  ///   Meldung), außer der Relay nannte beim späteren Lesen eine schlimmere Farbe.
   /// - Stille laut Relay: gilt, wenn sie nach der App gelesen wurde.
   public func status(at now: Date) -> WidgetStatus {
     // Uhr zurückgestellt: Eine Ablesung aus der Zukunft darf keine echte verdecken.
     let seen = app.flatMap { now.timeIntervalSince($0.at) >= -clockSkewToleranceSeconds ? $0 : nil }
     if let relay {
       if let s = relay.state.status {
-        if let seen, seen.at > relay.state.lastReport, Self.isFresh(seen.at, now) {
+        let valid = Self.isFresh(relay.state.lastReport, now) && Self.isFresh(relay.at, now)
+        // Nach der App gelesen und schlimmer: vermutlich ein zweiter Agent, den die App nicht sieht. Im Zweifel gilt das
+        // Schlimmere; nur Blau verdeckt wie in der App ein Gelb.
+        let hides = seen?.light == .updating ? WidgetLight.yellow.rank : seen?.light.rank ?? -1
+        // Auch abgelaufen: Dann ist der Stand grau, nicht wieder das ältere Grün der App.
+        let past = now.timeIntervalSince(relay.at) >= -clockSkewToleranceSeconds
+        let worse = past && relay.at >= (seen?.at ?? .distantPast) && WidgetLight(s).rank > hides
+        if let seen, !worse, seen.at > relay.state.lastReport, Self.isFresh(seen.at, now) {
           return WidgetStatus(light: seen.light, at: seen.at)
         }
-        let valid = Self.isFresh(relay.state.lastReport, now) && Self.isFresh(relay.at, now)
         return WidgetStatus(light: valid ? WidgetLight(s) : .stale, at: relay.at)
       }
       if relay.at >= (seen?.at ?? .distantPast) {

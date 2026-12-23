@@ -16,11 +16,29 @@ public struct WidgetEntry: Codable, Equatable, Sendable, Identifiable {
   }
 }
 
+/// Lässt Vorgänge aus mehreren Schritten im Prozess strikt nacheinander laufen (ein Actor allein gibt an jedem
+/// `await` andere frei).
+private actor Gate {
+  private var busy = false
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  func enter() async {
+    if !busy { busy = true; return }
+    await withCheckedContinuation { waiting.append($0) }
+  }
+
+  func leave() {
+    if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }
+  }
+}
+
 /// Daten der Widgets in der geteilten Keychain (App, Mitteilungsdienst, Widgets), also vom Löschen nach einer
 /// Neuinstallation (`KeychainWipe`) erfasst. Jedes Konto hat genau eine Sorte Schreiber: `widget.clusters` nur
 /// die App, `widget.relay.<cluster_id>` die Widgets, `widget.push.<cluster_id>` der Mitteilungsdienst.
 public actor WidgetVault {
   static let clustersAccount = "widget.clusters"
+  /// Für alle Instanzen im Prozess: Nur die Widget-Erweiterung schreibt Relay-Ablesungen, oft für mehrere Widgets zugleich.
+  private static let relayWrites = Gate()
   private let store: any TokenStorage
 
   public init(store: any TokenStorage) { self.store = store }
@@ -42,6 +60,15 @@ public actor WidgetVault {
   /// Übernimmt eine Ablesung, wenn sie nicht älter ist als die vorhandene.
   public func put(_ r: WidgetRelayReading, relayID: String) async throws {
     guard PushNotice.isClusterID(relayID) else { return }
+    await Self.relayWrites.enter()
+    do { try await replace(r, relayID: relayID) } catch {
+      await Self.relayWrites.leave()
+      throw error
+    }
+    await Self.relayWrites.leave()
+  }
+
+  private func replace(_ r: WidgetRelayReading, relayID: String) async throws {
     let old = try await relayReading(relayID)
     if let old, old.at > r.at, old.at <= Date().addingTimeInterval(clockSkewToleranceSeconds) { return }
     try await store.save(try JSONEncoder().encode(r.keepingColor(of: old)), account: Self.relayAccount(relayID))

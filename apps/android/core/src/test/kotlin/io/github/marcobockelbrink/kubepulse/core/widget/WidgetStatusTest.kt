@@ -94,6 +94,22 @@ class WidgetStatusTest {
         assertEquals(WidgetStatus(WidgetLight.RED, ago(5)), c.status(now))
     }
 
+    @Test fun `schlimmere Farbe eines zweiten Agenten wird nicht verdeckt`() {
+        val c = cluster("a", WidgetLight.GREEN to ago(5), relay(Light.RED, 6) to ago(0))
+        assertEquals(WidgetStatus(WidgetLight.RED, ago(0)), c.status(now))
+        // Läuft das Rot ab, wird es grau, nicht wieder das ältere Grün der App.
+        val late = cluster("a", WidgetLight.GREEN to ago(5), relay(Light.RED, 15) to ago(4))
+        assertEquals(WidgetLight.STALE, late.status(now.plusSeconds(46 * 60)).light)
+        // Uhr zurückgestellt: Eine Relay-Ablesung aus der Zukunft verdeckt keine frische der App.
+        val future = cluster("a", WidgetLight.GREEN to ago(1), relay(Light.RED, 6) to now.plusSeconds(600))
+        assertEquals(WidgetLight.GREEN, future.status(now).light)
+        // Die App sah den Cluster nach der Relay-Ablesung: inzwischen erholt.
+        assertEquals(WidgetLight.GREEN, cluster("a", WidgetLight.GREEN to ago(1), relay(Light.RED, 9) to ago(8)).status(now).light)
+        // Blau verdeckt Gelb (wie in der App), nie Rot.
+        assertEquals(WidgetLight.UPDATING, cluster("a", WidgetLight.UPDATING to ago(5), relay(Light.YELLOW, 6) to ago(0)).status(now).light)
+        assertEquals(WidgetLight.RED, cluster("a", WidgetLight.UPDATING to ago(5), relay(Light.RED, 6) to ago(0)).status(now).light)
+    }
+
     @Test fun `Farbe gilt eine Stunde ab der Meldung, nicht ab dem Lesen`() {
         val c = cluster("a", relay = relay(Light.GREEN, 19) to ago(0))
         assertEquals(WidgetLight.GREEN, c.status(now.plusSeconds(40 * 60)).light)
