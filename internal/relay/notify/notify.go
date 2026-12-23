@@ -177,6 +177,26 @@ func (n *Notifier) Report(clusterID, replicaID, status, details string) {
 	}
 }
 
+// Status liefert den wirksamen Status des Clusters: den schlechtesten aller
+// Replikas mit Meldung im Replika-Fenster, "" ohne eine solche (still,
+// abgemeldet, Relay eben erst gestartet). Ändert nichts am Stand.
+func (n *Notifier) Status(clusterID string) string {
+	cutoff := n.cfg.Now().Add(-n.cfg.ReplicaWindow)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := n.clusters[clusterID]
+	if c == nil {
+		return ""
+	}
+	worst := ""
+	for _, r := range c.replicas {
+		if !r.at.Before(cutoff) && rank(r.status) > rank(worst) {
+			worst = r.status
+		}
+	}
+	return worst
+}
+
 // refresh entfernt abgelaufene Replikas, berechnet den wirksamen Status und
 // führt die Grün-Uhr nach. Ohne lebende Replika mit Status liefert es false;
 // gibt es auch keine Hinweis-Meldung mehr, wird der Cluster vergessen. Aufruf

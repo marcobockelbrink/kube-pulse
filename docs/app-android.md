@@ -351,6 +351,21 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
 - Relay: [docs/relay.md](relay.md). Datenschutz:
   [Webseite, Abschnitt Benachrichtigungen](https://kube-pulse.app/datenschutz/#push).
 
+## Widgets
+
+- **Inhalt:** Ampel der gewählten Cluster (je Widget einstellbar, ohne Auswahl alle), schlimmster zuerst, dazu
+  „Stand 14:32“. Passt nicht alles hinein, steht „+3 weitere“ da. Zwei Widgets: „Cluster-Status“ (Liste, Größe änderbar) und „Ampel ohne Namen“.
+- **Woher der Stand kommt:** Zwei Quellen, die jüngere gilt: was die App zuletzt selbst sah, und die Farbe vom
+  Relay (`status` in `GET …/state/…`). Eine Status-Mitteilung lässt die Widgets sofort beim Relay nachfragen. Den Relay fragt ein Widget nur für
+  Cluster, bei denen ein Mitteilungs-Schalter an ist; andere zeigen nur, was die App sah.
+- **Alter:** Android lädt Widgets alle 30 min neu; grau zeichnet sie ein ungenauer Wecker, bis zu 10 min nach dem Ablauf. Ein Stand gilt eine Stunde ab der letzten Meldung des Clusters, danach wird er grau („Stand veraltet“), nie bleibt altes
+  Grün stehen. Fällt ein Cluster aus, ohne dass eine Mitteilung kommt, kann sein Widget also bis zu einer Stunde
+  die alte Farbe zeigen. „Nicht erreichbar“ steht nur da, wenn der Relay es beim Lesen so sah. Schlafende Cluster erscheinen ruhig.
+- **Plattform-Update:** Blau zeigt das Widget nur, wenn die App es selbst sah; der Agent meldet dem Relay in
+  dieser Zeit Grün statt Gelb.
+- **Datenschutz:** „Cluster-Status“ mit Namen ist vom Sperrbildschirm ausgenommen (`not_keyguard`, ab Android 16); dort gibt es nur „Ampel ohne Namen“. Antippen öffnet die Cluster-Seite hinter der App-Sperre.
+- **Ablage:** Farben, Zeiten, Schlafzeiten und Auswahl in SharedPreferences `kp.widgets`, Namen und Schlüssel nur in der verschlüsselten Ablage. Regeln: `core/widget/WidgetStatus.kt`. Ohne Glance und WorkManager, damit keine neuen Berechtigungen nötig sind. Die Demo schreibt nie in die Widgets.
+
 ## Google Play
 
 Store-Texte, Grafiken, Screenshots, Antworten „Datensicherheit“ und Hinweise für

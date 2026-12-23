@@ -792,6 +792,12 @@ components:
         last_report:
           type: string
           format: date-time
+        status:
+          type: string
+          enum: [green, yellow, red]
+          description: >-
+            Worst status of all replicas that reported within 20 minutes. Absent without such a
+            report, after the sign-off and until the first report after a relay start.
         signed_off:
           type: string
           format: date-time

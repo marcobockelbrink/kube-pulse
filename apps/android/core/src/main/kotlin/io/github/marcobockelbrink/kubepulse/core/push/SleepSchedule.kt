@@ -1,5 +1,7 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
+import java.util.Locale
+import io.github.marcobockelbrink.kubepulse.core.Light
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -190,15 +192,32 @@ sealed interface SleepTemplate {
     }
 }
 
-/** Antwort von `GET /v1/clusters/{cluster_id}/state/{device_id}`; die App hält die letzte je Cluster vor. */
-data class ClusterRelayState(val sleep: SleepSchedule?, val lastReport: Instant, val signedOff: Instant?) {
+/**
+ * Antwort von `GET /v1/clusters/{cluster_id}/state/{device_id}`; die App hält die letzte je Cluster vor.
+ *
+ * @property status Ampelfarbe laut Relay; `null` ohne aktuelle Meldung, nach der Abmeldung und bei einem älteren Relay.
+ */
+data class ClusterRelayState(val sleep: SleepSchedule?, val lastReport: Instant, val signedOff: Instant?, val status: Light? = null) {
     /** Form zum Vorhalten; [parse] liest sie wieder. */
     fun toJson(): String = buildString {
         append("{")
         sleep?.let { append("\"sleep\":").append(it.wireJson()).append(",") }
         append("\"last_report\":\"").append(lastReport).append("\"")
         signedOff?.let { append(",\"signed_off\":\"").append(it).append("\"") }
+        status?.takeIf { it != Light.GREY }?.let { append(",\"status\":\"").append(it.name.lowercase(Locale.ROOT)).append("\"") }
         append("}")
+    }
+
+    /**
+     * Zeiten des Relays in die Uhr des Telefons umgerechnet: [server] ist die Uhr des Relays zum Zeitpunkt [phone]. Der Relay
+     * nimmt bis zu 5 min Abweichung hin; ohne Umrechnung sähe eine frische Meldung alt oder künftig aus. Bis 2 s bleibt es
+     * beim Alten (der Zeitstempel ist auf Sekunden gerundet).
+     */
+    fun inPhoneTime(server: Instant?, phone: Instant): ClusterRelayState {
+        server ?: return this
+        val ahead = Duration.between(server, phone)
+        if (ahead.abs() <= Duration.ofSeconds(2)) return this
+        return copy(lastReport = lastReport.plus(ahead), signedOff = signedOff?.plus(ahead))
     }
 
     companion object {
@@ -212,7 +231,13 @@ data class ClusterRelayState(val sleep: SleepSchedule?, val lastReport: Instant,
                 ?.let { runCatching { Instant.parse(it.content) }.getOrNull() }
             val last = instant("last_report") ?: return null
             val sleep = o["sleep"]?.let { runCatching { SleepSchedule.fromJson(it) }.getOrNull() }?.takeIf { it.isValid }
-            return ClusterRelayState(sleep, last, instant("signed_off"))
+            val status = when ((o["status"] as? JsonPrimitive)?.takeIf { it.isString }?.content) {
+                "green" -> Light.GREEN
+                "yellow" -> Light.YELLOW
+                "red" -> Light.RED
+                else -> null
+            }
+            return ClusterRelayState(sleep, last, instant("signed_off"), status)
         }
     }
 }

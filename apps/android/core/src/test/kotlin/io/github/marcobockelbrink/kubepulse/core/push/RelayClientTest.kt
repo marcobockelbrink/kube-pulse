@@ -292,6 +292,19 @@ class RelayClientTest {
         assertEquals(RelaySignature.sign(key, "GET", req.path, ts, ByteArray(0)), req.header("KP-Signature"))
     }
 
+    /** Der Relay geht 1 min nach: Seine Zeiten kommen in Telefonzeit an. */
+    @Test
+    fun stateUsesTheDateHeaderOfTheRelay() {
+        val phone = java.time.Instant.parse("2026-12-10T12:00:00Z")
+        clock.now = phone
+        withRelay({
+            json("""{"last_report":"2026-12-10T11:59:00Z"}""").setHeader("Date", "Thu, 10 Dec 2026 11:59:00 GMT")
+        }) { idp, c ->
+            val st = runBlocking { c.state(cfg(idp), device) }.getOrThrow()
+            assertEquals(phone, st.lastReport)
+        }
+    }
+
     /** Jede Unterschrift gilt beim Lesen einmal: Bei `409 replayed` fragt die App eine Sekunde später neu. */
     @Test
     fun replayedStateReadIsRetriedOnceWithANewTimestamp() {

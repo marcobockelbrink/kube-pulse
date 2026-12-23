@@ -68,7 +68,8 @@ extension AppEnvironment {
           relay: RelayClient(),
           access: SystemNotifications(),
           configSource: { AgentConnection(config: $0, device: $1) })
-        : nil)
+        : nil,
+      widgets: WidgetPublisher(vault: WidgetVault(store: SecureStore(accessGroup: group))))
   }
 }
 

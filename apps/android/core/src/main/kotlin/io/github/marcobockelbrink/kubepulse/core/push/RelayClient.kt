@@ -19,6 +19,7 @@ import okhttp3.Response
 import java.io.IOException
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -163,13 +164,15 @@ class RelayClient internal constructor(
      */
     suspend fun state(cfg: PushClusterConfig, deviceId: String): Result<ClusterRelayState> {
         val path = "v1/clusters/${cfg.clusterId}/state/$deviceId"
-        var r = call(cfg, deviceId, "GET", path, null, replayIsSuccess = false)
+        var r = exchange(cfg, deviceId, "GET", path, null, replayIsSuccess = false)
         if (errorOf(r) == PushError.REPLAYED) {
             pause(Duration.ofSeconds(1))
-            r = call(cfg, deviceId, "GET", path, null, replayIsSuccess = false)
+            r = exchange(cfg, deviceId, "GET", path, null, replayIsSuccess = false)
             if (errorOf(r) == PushError.REPLAYED) return Result.failure(PushException(PushError.SERVER))
         }
-        return r.mapCatching { ClusterRelayState.parse(it) ?: throw PushException(PushError.SERVER) }
+        return r.mapCatching { a ->
+            ClusterRelayState.parse(a.body)?.inPhoneTime(a.date, clock.instant()) ?: throw PushException(PushError.SERVER)
+        }
     }
 
     private fun errorOf(r: Result<*>): PushError? = (r.exceptionOrNull() as? PushException)?.error
@@ -178,15 +181,21 @@ class RelayClient internal constructor(
     private fun <T> Result<T>.notInvalidField(): Result<T> =
         if (errorOf(this) == PushError.INVALID_FIELD) Result.failure(PushException(PushError.SERVER)) else this
 
-    /** Schickt eine unterschriebene Anfrage und liefert den Körper der Antwort. [body] `null`: kein Körper. */
-    private suspend fun call(
+    /** @property date Uhr des Relays (`Date`-Kopf), falls genannt. */
+    private class Answer(val body: String, val date: Instant?)
+
+    private suspend fun call(cfg: PushClusterConfig, deviceId: String, method: String, path: String, body: ByteArray?): Result<String> =
+        exchange(cfg, deviceId, method, path, body).map { it.body }
+
+    /** Schickt eine unterschriebene Anfrage und liefert die Antwort. [body] `null`: kein Körper. */
+    private suspend fun exchange(
         cfg: PushClusterConfig,
         deviceId: String,
         method: String,
         path: String,
         body: ByteArray?,
         replayIsSuccess: Boolean = true,
-    ): Result<String> {
+    ): Result<Answer> {
         // App-gelieferte Werte: Programmierfehler
         require(ID.matches(deviceId)) { "invalid device id" }
         // Aus der Konfiguration (Einrichtungslink): nie werfen, sondern als Ergebnis melden
@@ -210,8 +219,8 @@ class RelayClient internal constructor(
                 "GET" -> rb.get()
                 else -> rb.delete()
             }.build()
-            val (status, text) = (newCall?.invoke(http, req) ?: http.newCall(req)).awaitRead()
-            map(status, text, replayIsSuccess)
+            val (status, text, date) = (newCall?.invoke(http, req) ?: http.newCall(req)).awaitRead()
+            map(status, text, replayIsSuccess).map { Answer(it, date) }
         } catch (_: IOException) {
             Result.failure(PushException(PushError.OFFLINE))
         } catch (e: CancellationException) {
@@ -253,8 +262,8 @@ class RelayClient internal constructor(
     }
 }
 
-/** Main-safe: Senden und Lesen auf OkHttps Threads; Abbruch bricht den Aufruf ab. Liefert Status und Körper (begrenzt). */
-private suspend fun Call.awaitRead(): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+/** Main-safe: Senden und Lesen auf OkHttps Threads; Abbruch bricht den Aufruf ab. Liefert Status, Körper (begrenzt) und `Date`. */
+private suspend fun Call.awaitRead(): Triple<Int, String, Instant?> = suspendCancellableCoroutine { cont ->
     enqueue(object : Callback {
         override fun onResponse(call: Call, response: Response) {
             runCatching { response.use(::readBody) }.fold(cont::resume, cont::resumeWithException)
@@ -267,10 +276,10 @@ private suspend fun Call.awaitRead(): Pair<Int, String> = suspendCancellableCoro
     cont.invokeOnCancellation { cancel() }
 }
 
-private fun readBody(r: Response): Pair<Int, String> {
+private fun readBody(r: Response): Triple<Int, String, Instant?> {
     // 3xx und https-Verstoß nie folgen/auswerten: Status zählt, Körper nicht
     val limit = 64 * 1024
     val bytes = r.body?.byteStream()?.use { it.readNBytes(limit + 1) } ?: ByteArray(0)
     val text = if (bytes.size > limit || r.code in 300..399) "" else String(bytes, Charsets.UTF_8)
-    return r.code to text
+    return Triple(r.code, text, r.headers.getInstant("Date"))
 }

@@ -1,4 +1,5 @@
 import CryptoKit
+import Combine
 import Foundation
 import KubePulseKit
 import SwiftUI
@@ -91,6 +92,8 @@ struct AppEnvironment {
   var settings: (@Sendable (ClusterConfig, DeviceIdentity) -> any ClusterSettingsSource)? = nil
   /// Push; `nil`: Build ohne Push (Debug), Demo, Tests ohne Push.
   var push: PushEnvironment? = nil
+  /// Stand für die Widgets; `nil` in Demo und Tests.
+  var widgets: WidgetPublisher? = nil
   /// Holt die Server-CA für v2-Einrichtungs-Links (nur bei der Einrichtung).
   var serverCAFetcher: any ServerCAFetcher = TLSServerCAFetcher()
   /// Einlösen, Verlängern und Probeaufruf eingeladener Geräte.
@@ -359,6 +362,9 @@ final class AppModel: ObservableObject {
   /// ersten Entsperren). Bis ein erneutes Lesen gelingt, wird nichts
   /// hinzugefügt, erneuert, entfernt oder gespeichert (fail closed).
   private var loadFailed = false
+  /// Liste gelesen (sonst schriebe die App den Widgets eine leere).
+  var widgetsReadable: Bool { !loadFailed }
+  private var widgetFeed: AnyCancellable?
   private var watchers: [UUID: PulseWatcher] = [:]
   /// Letzter eingereihter Start/Stopp je Watcher (strikt nacheinander).
   private var watcherOps: [UUID: Task<Void, Never>] = [:]
@@ -466,6 +472,12 @@ final class AppModel: ObservableObject {
     sweepInviteLeftovers()
     loadPushState()
     Task { [weak self] in await self?.syncCertificateExpiry() }
+    if env.widgets != nil {
+      // `@Published` meldet vor der Änderung; die Pause fasst Wechsel zusammen und liest danach.
+      widgetFeed = Publishers.CombineLatest3($clusters, $states, $pushRecords)
+        .debounce(for: .seconds(1), scheduler: RunLoop.main)
+        .sink { [weak self] _ in self?.publishWidgets() }
+    }
   }
 
   /// Ablauf je Cluster aus dem gespeicherten Gerätezertifikat übernehmen (die Liste kann
@@ -1540,6 +1552,7 @@ final class AppModel: ObservableObject {
   }
 
   func sceneEnteredBackground() {
+    publishWidgets(force: true)  // vor dem Stoppen: danach ist kein Cluster mehr verbunden
     active = false
     resumed = true
     for id in watchers.keys {

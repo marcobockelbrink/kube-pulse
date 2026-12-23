@@ -330,7 +330,7 @@ Meldungen und was zu tun ist:
   Token ab, erneuert die App es höchstens zweimal je 60 s.
 - **Ablage:** Tokens, Zertifikatsketten und Zustimmungen liegen in der Keychain
   (nur dieses Gerät, ab erstem Entsperren, nicht synchronisiert, geteilte
-  Zugriffsgruppe für ein späteres Widget). Die Cluster-Liste (nichts Geheimes)
+  Zugriffsgruppe für Mitteilungen und Widgets). Die Cluster-Liste (nichts Geheimes)
   liegt in Application Support, nicht im Backup.
 - **Face-ID-Sperre, standardmäßig an:** Die Übersicht ist beim Kaltstart und
   nach 5 Minuten oder länger im Hintergrund gesperrt, bis Face ID bzw. der
@@ -537,6 +537,21 @@ So entsteht er:
   ([`AppStore/privacy.md`](../apps/ios/AppStore/privacy.md)).
 - Datenschutz: [Webseite](https://kube-pulse.app/datenschutz/#push-ios).
 
+### Widgets
+
+- **Inhalt:** Ampel der gewählten Cluster (je Widget einstellbar, ohne Auswahl alle), schlimmster zuerst, dazu
+  „Stand 14:32“. Passt nicht alles hinein, steht „+3 weitere“ da. Größen: klein, mittel, groß; auf dem Sperrbildschirm rund, rechteckig und einzeilig.
+- **Woher der Stand kommt:** Zwei Quellen, die jüngere gilt: was die App zuletzt selbst sah, und die Farbe vom
+  Relay (`status` in `GET …/state/…`). Eine Status-Mitteilung lässt die Widgets sofort beim Relay nachfragen. Den Relay fragt ein Widget nur für
+  Cluster, bei denen ein Mitteilungs-Schalter an ist; andere zeigen nur, was die App sah.
+- **Alter:** Das System lädt Widgets nach eigenem Ermessen neu (gewünscht alle 20 min). Ein Stand gilt eine Stunde ab der letzten Meldung des Clusters, danach wird er grau („Stand veraltet“), nie bleibt altes
+  Grün stehen. Fällt ein Cluster aus, ohne dass eine Mitteilung kommt, kann sein Widget also bis zu einer Stunde
+  die alte Farbe zeigen. „Nicht erreichbar“ steht nur da, wenn der Relay es beim Lesen so sah. Schlafende Cluster erscheinen ruhig.
+- **Plattform-Update:** Blau zeigt das Widget nur, wenn die App es selbst sah; der Agent meldet dem Relay in
+  dieser Zeit Grün statt Gelb.
+- **Datenschutz:** Die Widgets des Sperrbildschirms nennen nie Clusternamen, nur Farbe und Anzahl. In den anderen Größen sind Namen als vertraulich markiert (`privacySensitive`); ob iOS sie in StandBy und der Heute-Ansicht bei gesperrtem Gerät verbirgt, hängt von den Einstellungen des iPhones ab. Antippen öffnet die Cluster-Seite (`kubepulse://cluster/<id>`) hinter der App-Sperre.
+- **Ablage:** Geteilte Keychain (`WidgetVault`), geschrieben von der App und der Notification Service Extension. Regeln: `WidgetStatus` (Kit). Vor dem ersten Build mit Widgets die App-ID `io.github.marcobockelbrink.kubepulse.Widgets` anlegen. Die Demo schreibt nie in die Widgets.
+
 ### Prüfliste TestFlight (Push)
 
 1. Cluster mit Push-Agent hinzufügen, Schalter an → iOS fragt nach Erlaubnis, erlauben.
@@ -598,7 +613,7 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
   Bericht nach (Relay nimmt jede Unterschrift nur einmal). Der Verlauf zeigt Node-Einträge
   höchstens zur Hälfte (100 von 200).
 
-- Kein Widget, keine Aktualisierung im Hintergrund (eigene Schritte danach).
+- Keine Aktualisierung der App im Hintergrund (nur Mitteilungen und Widgets).
 - Keine Eingabe von Hand, nur Einrichtungs-Link.
 - Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
   und neu hinzufügen.
@@ -916,7 +931,7 @@ right after redeeming or renewing with several replicas) and the app keeps tryin
   refreshes it at most twice per 60 s.
 - **Storage:** tokens, certificate chains and consents live in the Keychain (this
   device only, after first unlock, not synchronised, shared access group for a
-  later widget). The cluster list (nothing secret) lives in Application Support,
+  notifications and widgets). The cluster list (nothing secret) lives in Application Support,
   excluded from backups.
 - **Face ID lock, on by default:** the overview is locked on cold start and after
   5 minutes or more in the background until Face ID or the device passcode
@@ -1118,7 +1133,7 @@ identity, no tracking.
   two observations stays invisible. If both replicas fetch the settings in the same second, the
   second catches up at its next report (the relay accepts each signature once). The history
   shows node entries for at most half (100 of 200).
-- No widget, no background refresh (separate steps later).
+- No background refresh of the app (only notifications and widgets).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.
 - No dedicated iPad layout (a centred column instead of two columns), no Mac app.

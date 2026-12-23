@@ -227,23 +227,38 @@ public struct RelayClient: Sendable {
   /// Bei `409 replayed` fragt die App eine Sekunde später einmal neu.
   public func state(_ c: PushClusterConfig, deviceID: String) async throws(PushError) -> ClusterRelayState {
     let path = "/v1/clusters/\(c.clusterID)/state/\(deviceID)"
-    var body: Data
+    var answer: Answer
     do {
-      body = try await call(c, deviceID: deviceID, method: "GET", path: path, body: nil, replayIsSuccess: false)
+      answer = try await call(c, deviceID: deviceID, method: "GET", path: path, body: nil, replayIsSuccess: false)
     } catch .replayed {
       await pause(.seconds(1))
       do {
-        body = try await call(c, deviceID: deviceID, method: "GET", path: path, body: nil, replayIsSuccess: false)
+        answer = try await call(c, deviceID: deviceID, method: "GET", path: path, body: nil, replayIsSuccess: false)
       } catch .replayed {
         throw .server
       }
     }
-    guard let state = ClusterRelayState(json: body) else { throw .server }
-    return state
+    guard let state = ClusterRelayState(json: answer.body) else { throw .server }
+    return state.inPhoneTime(server: answer.date, phone: now())
   }
 
   public static func isTokenHex(_ s: String) -> Bool {
     (64...200).contains(s.utf8.count) && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+  }
+
+  private struct Answer {
+    let body: Data
+    /// Uhr des Relays (`Date`-Kopf), falls genannt.
+    let date: Date?
+  }
+
+  private static func httpDate(_ s: String?) -> Date? {
+    guard let s else { return nil }
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone(identifier: "GMT")
+    f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+    return f.date(from: s)
   }
 
   /// Schickt eine unterschriebene Anfrage und liefert den Körper der Antwort. `body: nil` heißt: kein Körper
@@ -251,7 +266,7 @@ public struct RelayClient: Sendable {
   @discardableResult
   private func call(
     _ c: PushClusterConfig, deviceID: String, method: String, path: String, body: Data?, replayIsSuccess: Bool = true
-  ) async throws(PushError) -> Data {
+  ) async throws(PushError) -> Answer {
     guard PushNotice.isClusterID(deviceID) else { throw .invalidConfig }
     var comps = URLComponents(url: c.relayURL, resolvingAgainstBaseURL: false)
     comps?.path += path
@@ -271,10 +286,12 @@ public struct RelayClient: Sendable {
 
     let status: Int
     let text: Data
+    let date: Date?
     do {
       let (bytes, resp) = try await session.bytes(for: req, delegate: NoRedirect.shared)
       guard let http = resp as? HTTPURLResponse else { throw PushError.server }
       status = http.statusCode
+      date = Self.httpDate(http.value(forHTTPHeaderField: "Date"))
       var buf = Data()
       for try await b in bytes {
         buf.append(b)
@@ -287,7 +304,7 @@ public struct RelayClient: Sendable {
       throw .offline
     }
     try Self.map(status: status, body: text, replayIsSuccess: replayIsSuccess)
-    return text
+    return Answer(body: text, date: date)
   }
 
   static func map(status: Int, body: Data, replayIsSuccess: Bool = true) throws(PushError) {

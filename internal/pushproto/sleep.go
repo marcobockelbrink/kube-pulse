@@ -47,8 +47,11 @@ type SleepSchedule struct {
 // ClusterState ist die Antwort von GET /v1/clusters/{cluster_id}/state/{device_id}.
 type ClusterState struct {
 	Sleep      *SleepSchedule `json:"sleep,omitempty"`
-	LastReport string         `json:"last_report"`          // RFC 3339
-	SignedOff  string         `json:"signed_off,omitempty"` // RFC 3339; fehlt, wenn nicht abgemeldet
+	LastReport string         `json:"last_report"` // RFC 3339
+	// Status: green | yellow | red, wie für die Mitteilungen; fehlt ohne Meldung
+	// in den letzten 20 min, nach der Abmeldung und kurz nach einem Relay-Start.
+	Status    string `json:"status,omitempty"`
+	SignedOff string `json:"signed_off,omitempty"` // RFC 3339; fehlt, wenn nicht abgemeldet
 }
 
 // clock zerlegt "HH:MM".

@@ -3,4 +3,14 @@
     <color name="kp_background">#FF0B1120</color>
     <!-- Akzent der Benachrichtigungen (wie Kp.colors.accent) -->
     <color name="kp_notification">#FF60A5FA</color>
+    <!-- Widgets -->
+    <color name="kp_widget_background">#FF1E293B</color>
+    <color name="kp_widget_text">#FFF1F5F9</color>
+    <color name="kp_widget_secondary">#FFCBD5E1</color>
+    <color name="kp_widget_green">#FF22C55E</color>
+    <color name="kp_widget_yellow">#FFF59E0B</color>
+    <color name="kp_widget_red">#FFEF4444</color>
+    <color name="kp_widget_blue">#FF38BDF8</color>
+    <color name="kp_widget_sleeping">#FF818CF8</color>
+    <color name="kp_widget_grey">#FF94A3B8</color>
 </resources>

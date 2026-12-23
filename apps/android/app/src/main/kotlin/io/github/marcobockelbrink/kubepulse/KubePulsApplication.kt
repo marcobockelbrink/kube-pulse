@@ -33,13 +33,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import io.github.marcobockelbrink.kubepulse.core.ClusterState
+import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
+import io.github.marcobockelbrink.kubepulse.core.widget.WidgetReading
+import io.github.marcobockelbrink.kubepulse.widget.WidgetData
+import io.github.marcobockelbrink.kubepulse.widget.WidgetHost
+import io.github.marcobockelbrink.kubepulse.widget.Widgets
+import kotlinx.coroutines.flow.combine
+import java.util.UUID
 import okhttp3.OkHttpClient
 
 /**
  * Hält Modell, Anmeldung und Sperre für die ganze Prozess-Lebensdauer (sie überleben das Neuanlegen der
  * Activity, z. B. während der Custom Tab vorne ist). Vorder-/Hintergrund kommt vom Prozess-Lebenszyklus.
  */
-class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost {
+class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, WidgetHost {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** OkHttp richtet beim Bauen TLS und Vertrauensspeicher ein: nur auf IO anfassen. */
@@ -56,6 +64,27 @@ class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost {
      * Verzeichnis an), OkHttp und Keystore-Hüllen entstehen auf IO bzw. dem Firebase-Thread, nie auf Main.
      */
     private val environment by lazy { productionEnvironment(this, oidc, login) }
+
+    private val widgets by lazy {
+        WidgetData(environment.repository, environment.push?.takeIf { it.enabled }?.relay, getSharedPreferences(WidgetData.PREFS, Context.MODE_PRIVATE))
+    }
+
+    private var seenIds: Set<UUID>? = null
+
+    /** Schreiben und Zeichnen der Widgets strikt nacheinander. */
+    private val widgetWrites = Dispatchers.IO.limitedParallelism(1)
+
+    /** Letzte frische Ablesung je Cluster in diesem Prozess (für den Gang in den Hintergrund). */
+    @Volatile private var seen: Map<UUID, WidgetReading> = emptyMap()
+
+    override fun widgetData(): WidgetData = widgets
+
+    private fun publishWidgets(readings: Map<UUID, WidgetReading>, force: Boolean) {
+        appScope.launch(widgetWrites) {
+            // Ein Fehler beim Zeichnen oder Speichern darf nie die App beenden.
+            runCatching { if (widgets.publish(readings, force)) Widgets.drawAll(this@KubePulsApplication, widgets) }
+        }
+    }
 
     private lateinit var models: ModelHost<AppModel>
     override val model: StateFlow<AppModel?> get() = models.value
@@ -79,8 +108,25 @@ class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost {
             override fun onStop(owner: LifecycleOwner) {
                 lock.onBackground()
                 models.whenReady { it.onBackground() }
+                publishWidgets(seen, force = true)
             }
         })
+        // Stand für die Widgets; die Demo zählt nie (`publish` nimmt ohnehin nur gespeicherte Cluster).
+        appScope.launch {
+            val m = models.value.filterNotNull().first()
+            combine(m.clusters, m.isDemo) { rows, demo -> if (demo) null else rows }.filterNotNull().collect { rows ->
+                val fresh = rows.mapNotNull { r ->
+                    val at = (r.state as? ClusterState.Live)?.receivedAt ?: return@mapNotNull null
+                    WidgetLight.of(r.display)?.let { r.id to WidgetReading(it, at) }
+                }.toMap()
+                val ids = rows.map { it.id }.toSet()
+                val next = seen.filterKeys { it in ids } + fresh
+                if (next == seen && ids == seenIds) return@collect
+                seen = next
+                seenIds = ids
+                publishWidgets(next, force = false)
+            }
+        }
         // Rücksprung aus dem Browser nach einem Prozess-Tod: Anmeldung fortsetzen.
         appScope.launch {
             login.resumable.filterNotNull().collect { request ->

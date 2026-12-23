@@ -93,6 +93,8 @@ type Notifier interface {
 	Report(clusterID, replica, status, details string)
 	// SignOff meldet eine Replika ab; true, wenn keine lebende mehr bekannt ist.
 	SignOff(clusterID, replica string) bool
+	// Status liefert die Ampelfarbe des Clusters, "" ohne aktuelle Meldung.
+	Status(clusterID string) string
 	Wake(clusterID string)
 	// ReportNotices meldet die Hinweise einer Replika je Art.
 	ReportNotices(clusterID, replica string, rep map[string][]pushproto.Notice)
@@ -663,8 +665,8 @@ func (h *Handler) changeSleep(w http.ResponseWriter, r *http.Request, stage stri
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// state liefert Schlafzeit, letzte Meldung und Abmeldung des Clusters, sonst
-// nichts. Jede Unterschrift gilt einmal: Eine wiederholte Anfrage bekommt
+// state liefert Schlafzeit, letzte Meldung, Ampelfarbe und Abmeldung des
+// Clusters, sonst nichts. Jede Unterschrift gilt einmal: Eine wiederholte Anfrage bekommt
 // 409 replayed und verbraucht nichts vom Lese-Kontingent. Kein Log bei Erfolg.
 func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 	c, _, _, aerr := h.deviceRequest(w, r)
@@ -685,7 +687,8 @@ func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, e, "state", c.ID)
 		return
 	}
-	out := pushproto.ClusterState{LastReport: c.LastReport.UTC().Format(time.RFC3339)}
+	out := pushproto.ClusterState{LastReport: c.LastReport.UTC().Format(time.RFC3339),
+		Status: h.Notifier.Status(c.ID)}
 	if !c.SignedOff.IsZero() {
 		out.SignedOff = c.SignedOff.UTC().Format(time.RFC3339)
 	}

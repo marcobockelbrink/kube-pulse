@@ -244,8 +244,8 @@ func TestGetState(t *testing.T) {
 	e := newEnv(t)
 	k, cid := e.register(1, "")
 	m := e.state(k, cid)
-	if len(m) != 1 || m["last_report"] != "2026-12-09T10:00:00Z" {
-		t.Fatalf("state = %v, want only last_report", m)
+	if len(m) != 2 || m["last_report"] != "2026-12-09T10:00:00Z" || m["status"] == nil {
+		t.Fatalf("state = %v, want only last_report and status", m)
 	}
 	wantOK(t, e.do(req{method: "PUT", path: sleepPath(cid, device2), body: mustJSON(t, nights()), key: k.Subscribe[:]}))
 	e.clock.Add(time.Minute)

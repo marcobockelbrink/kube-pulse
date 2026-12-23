@@ -96,4 +96,10 @@ extension AppSession {
     endDemo()
     real.openFromPush(userInfo: userInfo)
   }
+
+  /// Angetipptes Widget: wie eine Mitteilung.
+  func openFromWidget(_ id: UUID) {
+    endDemo()
+    real.openFromWidget(id)
+  }
 }

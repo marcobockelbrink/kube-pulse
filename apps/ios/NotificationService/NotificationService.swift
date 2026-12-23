@@ -1,6 +1,7 @@
 import Foundation
 import KubePulseKit
 import UserNotifications
+import WidgetKit
 
 /// Setzt Name, Status und (falls an) Details in die Mitteilung, bei Hinweisen (Sicherheitslücken) Anzahl,
 /// Stufe und Kurztext. Liest nur die Keychain
@@ -33,7 +34,14 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     Task {
       var entry: PushEntry?
       if let cid = fields["cid"], PushNotice.isClusterID(cid), let group = Self.accessGroup() {
-        entry = try? await PushVault(store: SecureStore(accessGroup: group)).entry(clusterID: cid)
+        let store = SecureStore(accessGroup: group)
+        entry = try? await PushVault(store: store).entry(clusterID: cid)
+        // Statusmitteilung: Die Widgets fragen gleich selbst beim Relay nach (diese Erweiterung bleibt ohne Netz).
+        if let notice = PushNotice(userInfo: fields), notice.status?.isNotice != true,
+          (try? await WidgetVault(store: store).mark(pushFor: cid, at: Date())) == true
+        {
+          WidgetCenter.shared.reloadAllTimelines()
+        }
       }
       let r = PushRewrite.content(userInfo: fields, entry: entry, language: language)
       guard let out else { return serviceExtensionTimeWillExpire() }
