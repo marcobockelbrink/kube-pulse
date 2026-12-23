@@ -826,8 +826,11 @@ type Pulse struct {
 	// other. Unset while none is running and from agents older than this field.
 	// Never changes the light.
 	PlatformUpdate *PlatformUpdate `protobuf:"bytes,30,opt,name=platform_update,json=platformUpdate,proto3" json:"platform_update,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Versions running in the cluster and what the Kubernetes project says about
+	// them. Unset from agents older than this field. Never changes the light.
+	ClusterInfo   *ClusterInfo `protobuf:"bytes,31,opt,name=cluster_info,json=clusterInfo,proto3" json:"cluster_info,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Pulse) Reset() {
@@ -1070,6 +1073,134 @@ func (x *Pulse) GetPlatformUpdate() *PlatformUpdate {
 	return nil
 }
 
+func (x *Pulse) GetClusterInfo() *ClusterInfo {
+	if x != nil {
+		return x.ClusterInfo
+	}
+	return nil
+}
+
+// ClusterInfo tells what runs in the cluster.
+type ClusterInfo struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Version of the API server, e.g. "v1.35.6"; empty if it could not be read.
+	ApiServerVersion string `protobuf:"bytes,1,opt,name=api_server_version,json=apiServerVersion,proto3" json:"api_server_version,omitempty"`
+	// Kubelet versions and OS images with their number of nodes, most nodes
+	// first. At most 10 entries each; the totals count the different ones.
+	Kubelets      []*VersionCount `protobuf:"bytes,2,rep,name=kubelets,proto3" json:"kubelets,omitempty"`
+	KubeletsTotal int32           `protobuf:"varint,3,opt,name=kubelets_total,json=kubeletsTotal,proto3" json:"kubelets_total,omitempty"`
+	Systems       []*VersionCount `protobuf:"bytes,4,rep,name=systems,proto3" json:"systems,omitempty"`
+	SystemsTotal  int32           `protobuf:"varint,5,opt,name=systems_total,json=systemsTotal,proto3" json:"systems_total,omitempty"`
+	// Newest patch of the same minor version (e.g. "1.35.12") if it is newer than
+	// the API server. Empty if there is none, for managed versions and while
+	// support_ends is unset.
+	NewerPatch string `protobuf:"bytes,6,opt,name=newer_patch,json=newerPatch,proto3" json:"newer_patch,omitempty"`
+	// Day (UTC midnight) on which support by the Kubernetes project ends. Unset
+	// while the agent has no release list or the version is not in it.
+	SupportEnds *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=support_ends,json=supportEnds,proto3" json:"support_ends,omitempty"`
+	// The version is a build of a provider (GKE, EKS, k3s, ...) that has patches
+	// and support periods of its own.
+	Managed bool `protobuf:"varint,8,opt,name=managed,proto3" json:"managed,omitempty"`
+	// When the release list was built. Unset without a list. An empty
+	// newer_patch says little if the list is old.
+	ListTime      *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=list_time,json=listTime,proto3" json:"list_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClusterInfo) Reset() {
+	*x = ClusterInfo{}
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClusterInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClusterInfo) ProtoMessage() {}
+
+func (x *ClusterInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClusterInfo.ProtoReflect.Descriptor instead.
+func (*ClusterInfo) Descriptor() ([]byte, []int) {
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ClusterInfo) GetApiServerVersion() string {
+	if x != nil {
+		return x.ApiServerVersion
+	}
+	return ""
+}
+
+func (x *ClusterInfo) GetKubelets() []*VersionCount {
+	if x != nil {
+		return x.Kubelets
+	}
+	return nil
+}
+
+func (x *ClusterInfo) GetKubeletsTotal() int32 {
+	if x != nil {
+		return x.KubeletsTotal
+	}
+	return 0
+}
+
+func (x *ClusterInfo) GetSystems() []*VersionCount {
+	if x != nil {
+		return x.Systems
+	}
+	return nil
+}
+
+func (x *ClusterInfo) GetSystemsTotal() int32 {
+	if x != nil {
+		return x.SystemsTotal
+	}
+	return 0
+}
+
+func (x *ClusterInfo) GetNewerPatch() string {
+	if x != nil {
+		return x.NewerPatch
+	}
+	return ""
+}
+
+func (x *ClusterInfo) GetSupportEnds() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SupportEnds
+	}
+	return nil
+}
+
+func (x *ClusterInfo) GetManaged() bool {
+	if x != nil {
+		return x.Managed
+	}
+	return false
+}
+
+func (x *ClusterInfo) GetListTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ListTime
+	}
+	return nil
+}
+
 type PlatformUpdate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Since         *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=since,proto3" json:"since,omitempty"`
@@ -1081,7 +1212,7 @@ type PlatformUpdate struct {
 
 func (x *PlatformUpdate) Reset() {
 	*x = PlatformUpdate{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[10]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1093,7 +1224,7 @@ func (x *PlatformUpdate) String() string {
 func (*PlatformUpdate) ProtoMessage() {}
 
 func (x *PlatformUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[10]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1106,7 +1237,7 @@ func (x *PlatformUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlatformUpdate.ProtoReflect.Descriptor instead.
 func (*PlatformUpdate) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{10}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *PlatformUpdate) GetSince() *timestamppb.Timestamp {
@@ -1155,7 +1286,7 @@ type StuckRollout struct {
 
 func (x *StuckRollout) Reset() {
 	*x = StuckRollout{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[11]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1167,7 +1298,7 @@ func (x *StuckRollout) String() string {
 func (*StuckRollout) ProtoMessage() {}
 
 func (x *StuckRollout) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[11]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1180,7 +1311,7 @@ func (x *StuckRollout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StuckRollout.ProtoReflect.Descriptor instead.
 func (*StuckRollout) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{11}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StuckRollout) GetNamespace() string {
@@ -1260,7 +1391,7 @@ type CertSource struct {
 
 func (x *CertSource) Reset() {
 	*x = CertSource{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[12]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1272,7 +1403,7 @@ func (x *CertSource) String() string {
 func (*CertSource) ProtoMessage() {}
 
 func (x *CertSource) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[12]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1285,7 +1416,7 @@ func (x *CertSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertSource.ProtoReflect.Descriptor instead.
 func (*CertSource) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{12}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CertSource) GetKind() string {
@@ -1318,7 +1449,7 @@ type Certificate struct {
 
 func (x *Certificate) Reset() {
 	*x = Certificate{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[13]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1330,7 +1461,7 @@ func (x *Certificate) String() string {
 func (*Certificate) ProtoMessage() {}
 
 func (x *Certificate) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[13]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1343,7 +1474,7 @@ func (x *Certificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Certificate.ProtoReflect.Descriptor instead.
 func (*Certificate) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{13}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Certificate) GetSources() []*CertSource {
@@ -1399,7 +1530,7 @@ type CertCheck struct {
 
 func (x *CertCheck) Reset() {
 	*x = CertCheck{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[14]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1411,7 +1542,7 @@ func (x *CertCheck) String() string {
 func (*CertCheck) ProtoMessage() {}
 
 func (x *CertCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[14]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1424,7 +1555,7 @@ func (x *CertCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertCheck.ProtoReflect.Descriptor instead.
 func (*CertCheck) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{14}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CertCheck) GetCheckedTime() *timestamppb.Timestamp {
@@ -1482,7 +1613,7 @@ type CveCheck struct {
 
 func (x *CveCheck) Reset() {
 	*x = CveCheck{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[15]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1494,7 +1625,7 @@ func (x *CveCheck) String() string {
 func (*CveCheck) ProtoMessage() {}
 
 func (x *CveCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[15]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1507,7 +1638,7 @@ func (x *CveCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CveCheck.ProtoReflect.Descriptor instead.
 func (*CveCheck) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{15}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CveCheck) GetState() CveState {
@@ -1557,7 +1688,7 @@ type Vulnerability struct {
 
 func (x *Vulnerability) Reset() {
 	*x = Vulnerability{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[16]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1569,7 +1700,7 @@ func (x *Vulnerability) String() string {
 func (*Vulnerability) ProtoMessage() {}
 
 func (x *Vulnerability) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[16]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1582,7 +1713,7 @@ func (x *Vulnerability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vulnerability.ProtoReflect.Descriptor instead.
 func (*Vulnerability) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{16}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Vulnerability) GetId() string {
@@ -1646,7 +1777,7 @@ type VersionCount struct {
 
 func (x *VersionCount) Reset() {
 	*x = VersionCount{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[17]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1658,7 +1789,7 @@ func (x *VersionCount) String() string {
 func (*VersionCount) ProtoMessage() {}
 
 func (x *VersionCount) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[17]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1671,7 +1802,7 @@ func (x *VersionCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VersionCount.ProtoReflect.Descriptor instead.
 func (*VersionCount) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{17}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *VersionCount) GetVersion() string {
@@ -1711,7 +1842,7 @@ type Resources struct {
 
 func (x *Resources) Reset() {
 	*x = Resources{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[18]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1723,7 +1854,7 @@ func (x *Resources) String() string {
 func (*Resources) ProtoMessage() {}
 
 func (x *Resources) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[18]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1736,7 +1867,7 @@ func (x *Resources) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resources.ProtoReflect.Descriptor instead.
 func (*Resources) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{18}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Resources) GetCpuCapacityMilli() int64 {
@@ -1805,7 +1936,7 @@ type NodeResources struct {
 
 func (x *NodeResources) Reset() {
 	*x = NodeResources{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[19]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1817,7 +1948,7 @@ func (x *NodeResources) String() string {
 func (*NodeResources) ProtoMessage() {}
 
 func (x *NodeResources) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[19]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1830,7 +1961,7 @@ func (x *NodeResources) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeResources.ProtoReflect.Descriptor instead.
 func (*NodeResources) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{19}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *NodeResources) GetName() string {
@@ -1861,7 +1992,7 @@ type NotReadyNode struct {
 
 func (x *NotReadyNode) Reset() {
 	*x = NotReadyNode{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[20]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1873,7 +2004,7 @@ func (x *NotReadyNode) String() string {
 func (*NotReadyNode) ProtoMessage() {}
 
 func (x *NotReadyNode) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[20]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1886,7 +2017,7 @@ func (x *NotReadyNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotReadyNode.ProtoReflect.Descriptor instead.
 func (*NotReadyNode) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{20}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *NotReadyNode) GetName() string {
@@ -1933,7 +2064,7 @@ type NodeEvent struct {
 
 func (x *NodeEvent) Reset() {
 	*x = NodeEvent{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[21]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1945,7 +2076,7 @@ func (x *NodeEvent) String() string {
 func (*NodeEvent) ProtoMessage() {}
 
 func (x *NodeEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[21]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1958,7 +2089,7 @@ func (x *NodeEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeEvent.ProtoReflect.Descriptor instead.
 func (*NodeEvent) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{21}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *NodeEvent) GetKind() string {
@@ -2012,7 +2143,7 @@ type CrashingPod struct {
 
 func (x *CrashingPod) Reset() {
 	*x = CrashingPod{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[22]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2024,7 +2155,7 @@ func (x *CrashingPod) String() string {
 func (*CrashingPod) ProtoMessage() {}
 
 func (x *CrashingPod) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[22]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2037,7 +2168,7 @@ func (x *CrashingPod) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CrashingPod.ProtoReflect.Descriptor instead.
 func (*CrashingPod) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{22}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CrashingPod) GetNamespace() string {
@@ -2127,7 +2258,7 @@ type StuckPod struct {
 
 func (x *StuckPod) Reset() {
 	*x = StuckPod{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[23]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2139,7 +2270,7 @@ func (x *StuckPod) String() string {
 func (*StuckPod) ProtoMessage() {}
 
 func (x *StuckPod) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[23]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2152,7 +2283,7 @@ func (x *StuckPod) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StuckPod.ProtoReflect.Descriptor instead.
 func (*StuckPod) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{23}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *StuckPod) GetNamespace() string {
@@ -2212,7 +2343,7 @@ type NodeNotice struct {
 
 func (x *NodeNotice) Reset() {
 	*x = NodeNotice{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[24]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2224,7 +2355,7 @@ func (x *NodeNotice) String() string {
 func (*NodeNotice) ProtoMessage() {}
 
 func (x *NodeNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[24]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2237,7 +2368,7 @@ func (x *NodeNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeNotice.ProtoReflect.Descriptor instead.
 func (*NodeNotice) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{24}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *NodeNotice) GetName() string {
@@ -2288,7 +2419,7 @@ type ListEventsRequest struct {
 
 func (x *ListEventsRequest) Reset() {
 	*x = ListEventsRequest{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[25]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2300,7 +2431,7 @@ func (x *ListEventsRequest) String() string {
 func (*ListEventsRequest) ProtoMessage() {}
 
 func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[25]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2313,7 +2444,7 @@ func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListEventsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{25}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListEventsRequest) GetSince() *timestamppb.Timestamp {
@@ -2349,7 +2480,7 @@ type ListEventsResponse struct {
 
 func (x *ListEventsResponse) Reset() {
 	*x = ListEventsResponse{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[26]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2361,7 +2492,7 @@ func (x *ListEventsResponse) String() string {
 func (*ListEventsResponse) ProtoMessage() {}
 
 func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[26]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2374,7 +2505,7 @@ func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListEventsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{26}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ListEventsResponse) GetEvents() []*PulseEvent {
@@ -2431,7 +2562,7 @@ type PulseEvent struct {
 
 func (x *PulseEvent) Reset() {
 	*x = PulseEvent{}
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[27]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2443,7 +2574,7 @@ func (x *PulseEvent) String() string {
 func (*PulseEvent) ProtoMessage() {}
 
 func (x *PulseEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[27]
+	mi := &file_proto_kubepulse_v1_pulse_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2456,7 +2587,7 @@ func (x *PulseEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PulseEvent.ProtoReflect.Descriptor instead.
 func (*PulseEvent) Descriptor() ([]byte, []int) {
-	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{27}
+	return file_proto_kubepulse_v1_pulse_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *PulseEvent) GetId() string {
@@ -2562,8 +2693,7 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\n" +
 	"detail_key\x18\x04 \x01(\fR\tdetailKey\"\x11\n" +
 	"\x0fGetPulseRequest\"\x13\n" +
-	"\x11WatchPulseRequest\"\xd4\n" +
-	"\n" +
+	"\x11WatchPulseRequest\"\x92\v\n" +
 	"\x05Pulse\x128\n" +
 	"\ttimestamp\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x1d\n" +
 	"\n" +
@@ -2601,7 +2731,19 @@ const file_proto_kubepulse_v1_pulse_proto_rawDesc = "" +
 	"\x0erollouts_stuck\x18\x1b \x01(\x05R\rrolloutsStuck\x12#\n" +
 	"\rnodes_joining\x18\x1c \x01(\x05R\fnodesJoining\x12+\n" +
 	"\x11nodes_maintenance\x18\x1d \x01(\x05R\x10nodesMaintenance\x12E\n" +
-	"\x0fplatform_update\x18\x1e \x01(\v2\x1c.kubepulse.v1.PlatformUpdateR\x0eplatformUpdate\"\x82\x01\n" +
+	"\x0fplatform_update\x18\x1e \x01(\v2\x1c.kubepulse.v1.PlatformUpdateR\x0eplatformUpdate\x12<\n" +
+	"\fcluster_info\x18\x1f \x01(\v2\x19.kubepulse.v1.ClusterInfoR\vclusterInfo\"\xa8\x03\n" +
+	"\vClusterInfo\x12,\n" +
+	"\x12api_server_version\x18\x01 \x01(\tR\x10apiServerVersion\x126\n" +
+	"\bkubelets\x18\x02 \x03(\v2\x1a.kubepulse.v1.VersionCountR\bkubelets\x12%\n" +
+	"\x0ekubelets_total\x18\x03 \x01(\x05R\rkubeletsTotal\x124\n" +
+	"\asystems\x18\x04 \x03(\v2\x1a.kubepulse.v1.VersionCountR\asystems\x12#\n" +
+	"\rsystems_total\x18\x05 \x01(\x05R\fsystemsTotal\x12\x1f\n" +
+	"\vnewer_patch\x18\x06 \x01(\tR\n" +
+	"newerPatch\x12=\n" +
+	"\fsupport_ends\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\vsupportEnds\x12\x18\n" +
+	"\amanaged\x18\b \x01(\bR\amanaged\x127\n" +
+	"\tlist_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\blistTime\"\x82\x01\n" +
 	"\x0ePlatformUpdate\x120\n" +
 	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12\x1d\n" +
 	"\n" +
@@ -2775,7 +2917,7 @@ func file_proto_kubepulse_v1_pulse_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_kubepulse_v1_pulse_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_proto_kubepulse_v1_pulse_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_proto_kubepulse_v1_pulse_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_proto_kubepulse_v1_pulse_proto_goTypes = []any{
 	(KubeletCertState)(0),             // 0: kubepulse.v1.KubeletCertState
 	(CveState)(0),                     // 1: kubepulse.v1.CveState
@@ -2792,94 +2934,100 @@ var file_proto_kubepulse_v1_pulse_proto_goTypes = []any{
 	(*GetPulseRequest)(nil),           // 12: kubepulse.v1.GetPulseRequest
 	(*WatchPulseRequest)(nil),         // 13: kubepulse.v1.WatchPulseRequest
 	(*Pulse)(nil),                     // 14: kubepulse.v1.Pulse
-	(*PlatformUpdate)(nil),            // 15: kubepulse.v1.PlatformUpdate
-	(*StuckRollout)(nil),              // 16: kubepulse.v1.StuckRollout
-	(*CertSource)(nil),                // 17: kubepulse.v1.CertSource
-	(*Certificate)(nil),               // 18: kubepulse.v1.Certificate
-	(*CertCheck)(nil),                 // 19: kubepulse.v1.CertCheck
-	(*CveCheck)(nil),                  // 20: kubepulse.v1.CveCheck
-	(*Vulnerability)(nil),             // 21: kubepulse.v1.Vulnerability
-	(*VersionCount)(nil),              // 22: kubepulse.v1.VersionCount
-	(*Resources)(nil),                 // 23: kubepulse.v1.Resources
-	(*NodeResources)(nil),             // 24: kubepulse.v1.NodeResources
-	(*NotReadyNode)(nil),              // 25: kubepulse.v1.NotReadyNode
-	(*NodeEvent)(nil),                 // 26: kubepulse.v1.NodeEvent
-	(*CrashingPod)(nil),               // 27: kubepulse.v1.CrashingPod
-	(*StuckPod)(nil),                  // 28: kubepulse.v1.StuckPod
-	(*NodeNotice)(nil),                // 29: kubepulse.v1.NodeNotice
-	(*ListEventsRequest)(nil),         // 30: kubepulse.v1.ListEventsRequest
-	(*ListEventsResponse)(nil),        // 31: kubepulse.v1.ListEventsResponse
-	(*PulseEvent)(nil),                // 32: kubepulse.v1.PulseEvent
-	(*durationpb.Duration)(nil),       // 33: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),     // 34: google.protobuf.Timestamp
+	(*ClusterInfo)(nil),               // 15: kubepulse.v1.ClusterInfo
+	(*PlatformUpdate)(nil),            // 16: kubepulse.v1.PlatformUpdate
+	(*StuckRollout)(nil),              // 17: kubepulse.v1.StuckRollout
+	(*CertSource)(nil),                // 18: kubepulse.v1.CertSource
+	(*Certificate)(nil),               // 19: kubepulse.v1.Certificate
+	(*CertCheck)(nil),                 // 20: kubepulse.v1.CertCheck
+	(*CveCheck)(nil),                  // 21: kubepulse.v1.CveCheck
+	(*Vulnerability)(nil),             // 22: kubepulse.v1.Vulnerability
+	(*VersionCount)(nil),              // 23: kubepulse.v1.VersionCount
+	(*Resources)(nil),                 // 24: kubepulse.v1.Resources
+	(*NodeResources)(nil),             // 25: kubepulse.v1.NodeResources
+	(*NotReadyNode)(nil),              // 26: kubepulse.v1.NotReadyNode
+	(*NodeEvent)(nil),                 // 27: kubepulse.v1.NodeEvent
+	(*CrashingPod)(nil),               // 28: kubepulse.v1.CrashingPod
+	(*StuckPod)(nil),                  // 29: kubepulse.v1.StuckPod
+	(*NodeNotice)(nil),                // 30: kubepulse.v1.NodeNotice
+	(*ListEventsRequest)(nil),         // 31: kubepulse.v1.ListEventsRequest
+	(*ListEventsResponse)(nil),        // 32: kubepulse.v1.ListEventsResponse
+	(*PulseEvent)(nil),                // 33: kubepulse.v1.PulseEvent
+	(*durationpb.Duration)(nil),       // 34: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),     // 35: google.protobuf.Timestamp
 }
 var file_proto_kubepulse_v1_pulse_proto_depIdxs = []int32{
-	33, // 0: kubepulse.v1.ClusterSettings.join_grace:type_name -> google.protobuf.Duration
-	33, // 1: kubepulse.v1.ClusterSettings.maintenance_grace:type_name -> google.protobuf.Duration
-	33, // 2: kubepulse.v1.SetClusterSettingsRequest.join_grace:type_name -> google.protobuf.Duration
-	33, // 3: kubepulse.v1.SetClusterSettingsRequest.maintenance_grace:type_name -> google.protobuf.Duration
-	34, // 4: kubepulse.v1.RenewDeviceResponse.not_after:type_name -> google.protobuf.Timestamp
-	34, // 5: kubepulse.v1.Pulse.timestamp:type_name -> google.protobuf.Timestamp
+	34, // 0: kubepulse.v1.ClusterSettings.join_grace:type_name -> google.protobuf.Duration
+	34, // 1: kubepulse.v1.ClusterSettings.maintenance_grace:type_name -> google.protobuf.Duration
+	34, // 2: kubepulse.v1.SetClusterSettingsRequest.join_grace:type_name -> google.protobuf.Duration
+	34, // 3: kubepulse.v1.SetClusterSettingsRequest.maintenance_grace:type_name -> google.protobuf.Duration
+	35, // 4: kubepulse.v1.RenewDeviceResponse.not_after:type_name -> google.protobuf.Timestamp
+	35, // 5: kubepulse.v1.Pulse.timestamp:type_name -> google.protobuf.Timestamp
 	3,  // 6: kubepulse.v1.Pulse.status:type_name -> kubepulse.v1.Status
-	25, // 7: kubepulse.v1.Pulse.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
-	27, // 8: kubepulse.v1.Pulse.crashing_pods:type_name -> kubepulse.v1.CrashingPod
-	28, // 9: kubepulse.v1.Pulse.stuck_pods:type_name -> kubepulse.v1.StuckPod
-	29, // 10: kubepulse.v1.Pulse.node_notices:type_name -> kubepulse.v1.NodeNotice
-	23, // 11: kubepulse.v1.Pulse.resources:type_name -> kubepulse.v1.Resources
-	24, // 12: kubepulse.v1.Pulse.node_resources:type_name -> kubepulse.v1.NodeResources
-	20, // 13: kubepulse.v1.Pulse.cve:type_name -> kubepulse.v1.CveCheck
-	19, // 14: kubepulse.v1.Pulse.certs:type_name -> kubepulse.v1.CertCheck
-	16, // 15: kubepulse.v1.Pulse.stuck_rollouts:type_name -> kubepulse.v1.StuckRollout
-	15, // 16: kubepulse.v1.Pulse.platform_update:type_name -> kubepulse.v1.PlatformUpdate
-	34, // 17: kubepulse.v1.PlatformUpdate.since:type_name -> google.protobuf.Timestamp
-	34, // 18: kubepulse.v1.StuckRollout.since:type_name -> google.protobuf.Timestamp
-	17, // 19: kubepulse.v1.Certificate.sources:type_name -> kubepulse.v1.CertSource
-	34, // 20: kubepulse.v1.Certificate.not_after:type_name -> google.protobuf.Timestamp
-	34, // 21: kubepulse.v1.Certificate.last_read:type_name -> google.protobuf.Timestamp
-	34, // 22: kubepulse.v1.CertCheck.checked_time:type_name -> google.protobuf.Timestamp
-	18, // 23: kubepulse.v1.CertCheck.certificates:type_name -> kubepulse.v1.Certificate
-	0,  // 24: kubepulse.v1.CertCheck.kubelet_state:type_name -> kubepulse.v1.KubeletCertState
-	1,  // 25: kubepulse.v1.CveCheck.state:type_name -> kubepulse.v1.CveState
-	34, // 26: kubepulse.v1.CveCheck.list_time:type_name -> google.protobuf.Timestamp
-	21, // 27: kubepulse.v1.CveCheck.vulnerabilities:type_name -> kubepulse.v1.Vulnerability
-	2,  // 28: kubepulse.v1.Vulnerability.severity:type_name -> kubepulse.v1.CveSeverity
-	22, // 29: kubepulse.v1.Vulnerability.current:type_name -> kubepulse.v1.VersionCount
-	23, // 30: kubepulse.v1.NodeResources.resources:type_name -> kubepulse.v1.Resources
-	34, // 31: kubepulse.v1.NotReadyNode.since:type_name -> google.protobuf.Timestamp
-	4,  // 32: kubepulse.v1.NotReadyNode.state:type_name -> kubepulse.v1.NodeState
-	34, // 33: kubepulse.v1.CrashingPod.since:type_name -> google.protobuf.Timestamp
-	34, // 34: kubepulse.v1.StuckPod.since:type_name -> google.protobuf.Timestamp
-	34, // 35: kubepulse.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
-	32, // 36: kubepulse.v1.ListEventsResponse.events:type_name -> kubepulse.v1.PulseEvent
-	34, // 37: kubepulse.v1.ListEventsResponse.recording_since:type_name -> google.protobuf.Timestamp
-	34, // 38: kubepulse.v1.ListEventsResponse.covered_since:type_name -> google.protobuf.Timestamp
-	34, // 39: kubepulse.v1.ListEventsResponse.truncated_before:type_name -> google.protobuf.Timestamp
-	34, // 40: kubepulse.v1.PulseEvent.time:type_name -> google.protobuf.Timestamp
-	3,  // 41: kubepulse.v1.PulseEvent.from:type_name -> kubepulse.v1.Status
-	3,  // 42: kubepulse.v1.PulseEvent.to:type_name -> kubepulse.v1.Status
-	25, // 43: kubepulse.v1.PulseEvent.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
-	27, // 44: kubepulse.v1.PulseEvent.crashing_pods:type_name -> kubepulse.v1.CrashingPod
-	28, // 45: kubepulse.v1.PulseEvent.stuck_pods:type_name -> kubepulse.v1.StuckPod
-	26, // 46: kubepulse.v1.PulseEvent.node_event:type_name -> kubepulse.v1.NodeEvent
-	12, // 47: kubepulse.v1.PulseService.GetPulse:input_type -> kubepulse.v1.GetPulseRequest
-	13, // 48: kubepulse.v1.PulseService.WatchPulse:input_type -> kubepulse.v1.WatchPulseRequest
-	30, // 49: kubepulse.v1.PulseService.ListEvents:input_type -> kubepulse.v1.ListEventsRequest
-	10, // 50: kubepulse.v1.PulseService.GetPushConfig:input_type -> kubepulse.v1.GetPushConfigRequest
-	8,  // 51: kubepulse.v1.PulseService.RenewDevice:input_type -> kubepulse.v1.RenewDeviceRequest
-	6,  // 52: kubepulse.v1.PulseService.GetClusterSettings:input_type -> kubepulse.v1.GetClusterSettingsRequest
-	7,  // 53: kubepulse.v1.PulseService.SetClusterSettings:input_type -> kubepulse.v1.SetClusterSettingsRequest
-	14, // 54: kubepulse.v1.PulseService.GetPulse:output_type -> kubepulse.v1.Pulse
-	14, // 55: kubepulse.v1.PulseService.WatchPulse:output_type -> kubepulse.v1.Pulse
-	31, // 56: kubepulse.v1.PulseService.ListEvents:output_type -> kubepulse.v1.ListEventsResponse
-	11, // 57: kubepulse.v1.PulseService.GetPushConfig:output_type -> kubepulse.v1.PushConfig
-	9,  // 58: kubepulse.v1.PulseService.RenewDevice:output_type -> kubepulse.v1.RenewDeviceResponse
-	5,  // 59: kubepulse.v1.PulseService.GetClusterSettings:output_type -> kubepulse.v1.ClusterSettings
-	5,  // 60: kubepulse.v1.PulseService.SetClusterSettings:output_type -> kubepulse.v1.ClusterSettings
-	54, // [54:61] is the sub-list for method output_type
-	47, // [47:54] is the sub-list for method input_type
-	47, // [47:47] is the sub-list for extension type_name
-	47, // [47:47] is the sub-list for extension extendee
-	0,  // [0:47] is the sub-list for field type_name
+	26, // 7: kubepulse.v1.Pulse.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
+	28, // 8: kubepulse.v1.Pulse.crashing_pods:type_name -> kubepulse.v1.CrashingPod
+	29, // 9: kubepulse.v1.Pulse.stuck_pods:type_name -> kubepulse.v1.StuckPod
+	30, // 10: kubepulse.v1.Pulse.node_notices:type_name -> kubepulse.v1.NodeNotice
+	24, // 11: kubepulse.v1.Pulse.resources:type_name -> kubepulse.v1.Resources
+	25, // 12: kubepulse.v1.Pulse.node_resources:type_name -> kubepulse.v1.NodeResources
+	21, // 13: kubepulse.v1.Pulse.cve:type_name -> kubepulse.v1.CveCheck
+	20, // 14: kubepulse.v1.Pulse.certs:type_name -> kubepulse.v1.CertCheck
+	17, // 15: kubepulse.v1.Pulse.stuck_rollouts:type_name -> kubepulse.v1.StuckRollout
+	16, // 16: kubepulse.v1.Pulse.platform_update:type_name -> kubepulse.v1.PlatformUpdate
+	15, // 17: kubepulse.v1.Pulse.cluster_info:type_name -> kubepulse.v1.ClusterInfo
+	23, // 18: kubepulse.v1.ClusterInfo.kubelets:type_name -> kubepulse.v1.VersionCount
+	23, // 19: kubepulse.v1.ClusterInfo.systems:type_name -> kubepulse.v1.VersionCount
+	35, // 20: kubepulse.v1.ClusterInfo.support_ends:type_name -> google.protobuf.Timestamp
+	35, // 21: kubepulse.v1.ClusterInfo.list_time:type_name -> google.protobuf.Timestamp
+	35, // 22: kubepulse.v1.PlatformUpdate.since:type_name -> google.protobuf.Timestamp
+	35, // 23: kubepulse.v1.StuckRollout.since:type_name -> google.protobuf.Timestamp
+	18, // 24: kubepulse.v1.Certificate.sources:type_name -> kubepulse.v1.CertSource
+	35, // 25: kubepulse.v1.Certificate.not_after:type_name -> google.protobuf.Timestamp
+	35, // 26: kubepulse.v1.Certificate.last_read:type_name -> google.protobuf.Timestamp
+	35, // 27: kubepulse.v1.CertCheck.checked_time:type_name -> google.protobuf.Timestamp
+	19, // 28: kubepulse.v1.CertCheck.certificates:type_name -> kubepulse.v1.Certificate
+	0,  // 29: kubepulse.v1.CertCheck.kubelet_state:type_name -> kubepulse.v1.KubeletCertState
+	1,  // 30: kubepulse.v1.CveCheck.state:type_name -> kubepulse.v1.CveState
+	35, // 31: kubepulse.v1.CveCheck.list_time:type_name -> google.protobuf.Timestamp
+	22, // 32: kubepulse.v1.CveCheck.vulnerabilities:type_name -> kubepulse.v1.Vulnerability
+	2,  // 33: kubepulse.v1.Vulnerability.severity:type_name -> kubepulse.v1.CveSeverity
+	23, // 34: kubepulse.v1.Vulnerability.current:type_name -> kubepulse.v1.VersionCount
+	24, // 35: kubepulse.v1.NodeResources.resources:type_name -> kubepulse.v1.Resources
+	35, // 36: kubepulse.v1.NotReadyNode.since:type_name -> google.protobuf.Timestamp
+	4,  // 37: kubepulse.v1.NotReadyNode.state:type_name -> kubepulse.v1.NodeState
+	35, // 38: kubepulse.v1.CrashingPod.since:type_name -> google.protobuf.Timestamp
+	35, // 39: kubepulse.v1.StuckPod.since:type_name -> google.protobuf.Timestamp
+	35, // 40: kubepulse.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
+	33, // 41: kubepulse.v1.ListEventsResponse.events:type_name -> kubepulse.v1.PulseEvent
+	35, // 42: kubepulse.v1.ListEventsResponse.recording_since:type_name -> google.protobuf.Timestamp
+	35, // 43: kubepulse.v1.ListEventsResponse.covered_since:type_name -> google.protobuf.Timestamp
+	35, // 44: kubepulse.v1.ListEventsResponse.truncated_before:type_name -> google.protobuf.Timestamp
+	35, // 45: kubepulse.v1.PulseEvent.time:type_name -> google.protobuf.Timestamp
+	3,  // 46: kubepulse.v1.PulseEvent.from:type_name -> kubepulse.v1.Status
+	3,  // 47: kubepulse.v1.PulseEvent.to:type_name -> kubepulse.v1.Status
+	26, // 48: kubepulse.v1.PulseEvent.not_ready_nodes:type_name -> kubepulse.v1.NotReadyNode
+	28, // 49: kubepulse.v1.PulseEvent.crashing_pods:type_name -> kubepulse.v1.CrashingPod
+	29, // 50: kubepulse.v1.PulseEvent.stuck_pods:type_name -> kubepulse.v1.StuckPod
+	27, // 51: kubepulse.v1.PulseEvent.node_event:type_name -> kubepulse.v1.NodeEvent
+	12, // 52: kubepulse.v1.PulseService.GetPulse:input_type -> kubepulse.v1.GetPulseRequest
+	13, // 53: kubepulse.v1.PulseService.WatchPulse:input_type -> kubepulse.v1.WatchPulseRequest
+	31, // 54: kubepulse.v1.PulseService.ListEvents:input_type -> kubepulse.v1.ListEventsRequest
+	10, // 55: kubepulse.v1.PulseService.GetPushConfig:input_type -> kubepulse.v1.GetPushConfigRequest
+	8,  // 56: kubepulse.v1.PulseService.RenewDevice:input_type -> kubepulse.v1.RenewDeviceRequest
+	6,  // 57: kubepulse.v1.PulseService.GetClusterSettings:input_type -> kubepulse.v1.GetClusterSettingsRequest
+	7,  // 58: kubepulse.v1.PulseService.SetClusterSettings:input_type -> kubepulse.v1.SetClusterSettingsRequest
+	14, // 59: kubepulse.v1.PulseService.GetPulse:output_type -> kubepulse.v1.Pulse
+	14, // 60: kubepulse.v1.PulseService.WatchPulse:output_type -> kubepulse.v1.Pulse
+	32, // 61: kubepulse.v1.PulseService.ListEvents:output_type -> kubepulse.v1.ListEventsResponse
+	11, // 62: kubepulse.v1.PulseService.GetPushConfig:output_type -> kubepulse.v1.PushConfig
+	9,  // 63: kubepulse.v1.PulseService.RenewDevice:output_type -> kubepulse.v1.RenewDeviceResponse
+	5,  // 64: kubepulse.v1.PulseService.GetClusterSettings:output_type -> kubepulse.v1.ClusterSettings
+	5,  // 65: kubepulse.v1.PulseService.SetClusterSettings:output_type -> kubepulse.v1.ClusterSettings
+	59, // [59:66] is the sub-list for method output_type
+	52, // [52:59] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_proto_kubepulse_v1_pulse_proto_init() }
@@ -2887,15 +3035,15 @@ func file_proto_kubepulse_v1_pulse_proto_init() {
 	if File_proto_kubepulse_v1_pulse_proto != nil {
 		return
 	}
-	file_proto_kubepulse_v1_pulse_proto_msgTypes[18].OneofWrappers = []any{}
-	file_proto_kubepulse_v1_pulse_proto_msgTypes[22].OneofWrappers = []any{}
+	file_proto_kubepulse_v1_pulse_proto_msgTypes[19].OneofWrappers = []any{}
+	file_proto_kubepulse_v1_pulse_proto_msgTypes[23].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_kubepulse_v1_pulse_proto_rawDesc), len(file_proto_kubepulse_v1_pulse_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   28,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

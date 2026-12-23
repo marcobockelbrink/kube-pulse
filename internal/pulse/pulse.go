@@ -34,6 +34,8 @@ const (
 	maxReasonLen = 64
 	// maxVersionLen caps version strings coming from the cluster.
 	maxVersionLen = 64
+	// maxOSImageLen caps the OS image name of a node.
+	maxOSImageLen = 96
 	// StuckAfter is how long a pod may fail to start before it counts as
 	// stuck: a normal rollout must not turn the light yellow.
 	StuckAfter = 5 * time.Minute
@@ -152,6 +154,17 @@ type CVECheck struct {
 	Findings []cve.Finding
 }
 
+// ClusterInfo is what the agent knows about the version of the cluster beyond
+// the nodes. The release fields are zero without a release list or if the
+// version is not in it.
+type ClusterInfo struct {
+	APIServer   string // raw version, empty if unknown
+	NewerPatch  string
+	SupportEnds time.Time
+	Managed     bool
+	ListTime    time.Time // when the release list was built
+}
+
 // Pulse is one collection round of cluster state.
 type Pulse struct {
 	Timestamp time.Time
@@ -202,6 +215,11 @@ type Pulse struct {
 	// KubeletVersions counts the nodes per raw kubelet version; built fresh
 	// for every pulse and only read afterwards.
 	KubeletVersions map[string]int
+	// Systems counts the nodes per OS image, like KubeletVersions.
+	Systems map[string]int
+	// ClusterInfo is set by the agent after the collection (zero from
+	// CollectWith).
+	ClusterInfo ClusterInfo
 	// CVE is set by the agent after the collection (zero from CollectWith).
 	CVE CVECheck
 	// Certs is set by the agent after the collection (zero from CollectWith).
@@ -424,7 +442,7 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 	}
 
 	p := Pulse{Timestamp: now(), PodsTotal: len(pods.Items), NodesTotal: len(nodes.Items),
-		KubeletVersions: map[string]int{}}
+		KubeletVersions: map[string]int{}, Systems: map[string]int{}}
 	// UIDs of p.CrashingPods, index for index (the UID is never sent).
 	var crashUIDs []types.UID
 	// Full names of the nodes that are not ready (NotReadyNodes truncates).
@@ -465,6 +483,9 @@ func CollectWith(ctx context.Context, cs kubernetes.Interface, opts Options) (Pu
 		p.NodeNames = append(p.NodeNames, node.Name)
 		if v := truncate(node.Status.NodeInfo.KubeletVersion, maxVersionLen); v != "" {
 			p.KubeletVersions[v]++
+		}
+		if v := truncate(node.Status.NodeInfo.OSImage, maxOSImageLen); v != "" {
+			p.Systems[v]++
 		}
 		if n, ok := notice(&node); ok {
 			p.NodesNoticed++

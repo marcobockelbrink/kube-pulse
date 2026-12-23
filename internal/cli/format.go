@@ -27,6 +27,7 @@ func FormatPulse(p *kubepulsev1.Pulse) string {
 	if r := p.GetResources(); r != nil {
 		b.WriteString("\n  " + formatResources(r))
 	}
+	formatClusterInfo(&b, p.GetClusterInfo(), time.Now())
 	for _, n := range p.GetNotReadyNodes() {
 		switch n.GetState() {
 		case kubepulsev1.NodeState_NODE_STATE_JOINING:
@@ -98,6 +99,51 @@ func FormatPulse(p *kubepulsev1.Pulse) string {
 	}
 	formatCerts(&b, p.GetCerts(), time.Now())
 	return b.String()
+}
+
+// maxReleaseListAge is how old the release list may be for "newest patch";
+// patches come about once a month.
+const maxReleaseListAge = 14 * 24 * time.Hour
+
+// formatClusterInfo writes the versions of the cluster. The day support ends
+// still counts as supported.
+func formatClusterInfo(b *strings.Builder, c *kubepulsev1.ClusterInfo, now time.Time) {
+	if v := clean(c.GetApiServerVersion()); v != "" {
+		b.WriteString("\n  Kubernetes " + v)
+		if ends := c.GetSupportEnds(); ends != nil {
+			switch {
+			case c.GetNewerPatch() != "":
+				b.WriteString(", newer patch v" + clean(c.GetNewerPatch()))
+			case !c.GetManaged() && now.Sub(c.GetListTime().AsTime()) <= maxReleaseListAge:
+				b.WriteString(", newest patch")
+			}
+			project := ""
+			if c.GetManaged() {
+				project = "project "
+			}
+			verb := "until"
+			if !now.Before(ends.AsTime().AddDate(0, 0, 1)) {
+				verb = "ended"
+			}
+			fmt.Fprintf(b, ", %ssupport %s %s", project, verb, ends.AsTime().Format(time.DateOnly))
+		}
+	}
+	formatCounts(b, "node versions", c.GetKubelets(), int(c.GetKubeletsTotal()))
+	formatCounts(b, "systems", c.GetSystems(), int(c.GetSystemsTotal()))
+}
+
+func formatCounts(b *strings.Builder, label string, vs []*kubepulsev1.VersionCount, total int) {
+	if len(vs) == 0 {
+		return
+	}
+	parts := make([]string, len(vs), len(vs)+1)
+	for i, v := range vs {
+		parts[i] = fmt.Sprintf("%d × %s", v.GetNodes(), clean(v.GetVersion()))
+	}
+	if more := total - len(vs); more > 0 {
+		parts = append(parts, fmt.Sprintf("+%d more", more))
+	}
+	fmt.Fprintf(b, "\n  %s: %s", label, strings.Join(parts, ", "))
 }
 
 // formatCerts lists the certificates at level d30 or worse, one line each,

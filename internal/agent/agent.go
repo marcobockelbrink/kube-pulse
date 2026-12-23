@@ -69,6 +69,7 @@ type Agent struct {
 	reporter    *push.Reporter           // nil while push is off
 	settings    atomic.Pointer[Settings] // per-cluster grace periods; set by Run before the first round
 	cve         *cveTracker              // CVE list from the relay; nil while push is off
+	releases    *releaseTracker          // Kubernetes releases from the relay; nil while push is off
 	cveEvery    time.Duration            // test override for the CVE list interval (0 = cveFetchEvery)
 	relayClient *http.Client             // test override for the relay HTTP client (nil = system roots)
 
@@ -306,6 +307,9 @@ func (a *Agent) Run(ctx context.Context) error {
 			every = a.cveEvery
 		}
 		go a.cve.Run(ctx, every)
+		if a.releases != nil {
+			go a.releases.Run(ctx, every)
+		}
 	}
 
 	var reported chan struct{} // closed when the reporter has signed off
@@ -522,7 +526,12 @@ func (a *Agent) setupPush() (*server.PushInfo, *push.Reporter, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("relay-url: %w", err)
 	}
+	releasesURL, err := url.JoinPath(a.cfg.RelayURL, releaseListPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("relay-url: %w", err)
+	}
 	a.cve = newCVETracker(listURL, a.relayClient, a.clock, a.logger)
+	a.releases = newReleaseTracker(releasesURL, a.relayClient, a.clock, a.logger)
 	return &server.PushInfo{RelayURL: a.cfg.RelayURL, ClusterID: id, Keys: keys}, rep, nil
 }
 
@@ -650,9 +659,11 @@ func (a *Agent) collect(ctx context.Context) {
 	}
 	a.logUsage(p.UsageError)
 	a.logRollouts(p.RolloutError)
+	v := a.apiServerVersion(ctx)
+	p.ClusterInfo = a.releases.Info(v)
 	p.CVE = pulse.CVECheck{State: pulse.CVENoPush}
 	if a.cve != nil {
-		if v := a.apiServerVersion(ctx); v != "" {
+		if v != "" {
 			p.CVE = a.cve.Check(cve.Versions{APIServer: v, Kubelets: p.KubeletVersions})
 		} else {
 			// Without the API-server version its findings would drop out and

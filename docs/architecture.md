@@ -265,6 +265,13 @@ an die App; Texte werden bereinigt und gekürzt, Links nur mit `https`. Der Wert
 die Ampel nicht. Fehlt `cve` oder ist der Zustand unbestimmt, ist der Agent zu alt
 (`internal/server/server.go` `cveToProto`).
 
+**Versionen.** Der Puls nennt, was im Cluster läuft (`cluster_info`, Feld 31: `ClusterInfo`): Version des API-Servers
+(höchstens alle 10 min über `/version` gelesen, ohne eigenes Recht), Kubelet-Versionen und Betriebssysteme der Nodes mit Anzahl
+(je höchstens 10, häufigste zuerst, dazu die volle Zahl). Mit Push holt der Agent alle 6 Stunden die Liste der
+Kubernetes-Versionen vom Relay ([relay.md](relay.md#kubernetes-versionen)) und ergänzt einen neueren Patch und das Ende
+des Supports. Der Relay erfährt die Version des Clusters nicht. Bei Versionen eines Anbieters (`managed`, z. B. GKE) fehlt der
+Patch-Hinweis. Die Ampel ändert sich nie. Code: `internal/agent/releases.go`, `internal/k8srelease/`.
+
 **Hängende Rollouts.** Ein Deployment, StatefulSet oder DaemonSet, dessen Rollout nicht fertig
 wird, steht im Puls (`stuck_rollouts`, Feld 26: höchstens 20, am längsten hängende zuerst;
 `rollouts_stuck`, Feld 27: volle Zahl). Je Eintrag Art (`Deployment`, `StatefulSet`,
@@ -751,6 +758,13 @@ relay's CVE list and puts the result in the pulse (`cve`, field 24: `CveState`, 
 `Vulnerability` findings). Withdrawn findings are not sent to the app; texts are sanitised and
 shortened, links only with `https`. It never changes the light. If `cve` is unset or the state
 is unspecified the agent is too old (`internal/server/server.go` `cveToProto`).
+
+**Versions.** The pulse tells what runs in the cluster (`cluster_info`, field 31: `ClusterInfo`): the API server's version
+(read through `/version` at most every 10 min, without a permission of its own), kubelet versions and operating systems of the
+nodes with their number (at most 10 each, most nodes first, plus the full number). With push the agent fetches the list of
+Kubernetes releases from the relay every 6 hours ([relay.md](relay.md#kubernetes-releases)) and adds a newer patch and the end of
+support. The relay does not learn the cluster's version. For versions of a provider (`managed`, e.g. GKE) the patch hint is
+left out. The light never changes. Code: `internal/agent/releases.go`, `internal/k8srelease/`.
 
 **Stuck rollouts.** A Deployment, StatefulSet or DaemonSet whose rollout does not finish is in
 the pulse (`stuck_rollouts`, field 26: at most 20, longest stuck first; `rollouts_stuck`,

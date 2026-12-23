@@ -61,7 +61,7 @@ func ids(fs []cve.Finding) string {
 var kubelet1312 = cve.Versions{Kubelets: map[string]int{"v1.31.2": 3}}
 
 // Verhalten: Ohne Push-Einrichtung gibt es keine CVE-Prüfung: kein Tracker,
-// kein Abruf, keine Discovery-Abfrage, und der Puls sagt „kein Push“.
+// kein Abruf, und der Puls sagt „kein Push“.
 func TestTrackerNoPush(t *testing.T) {
 	cs := fake.NewSimpleClientset(readyNodeWithKubelet("n1", "v1.31.2"))
 	a := peerAgent(t, cs, config.Config{}, &bytes.Buffer{})
@@ -79,10 +79,8 @@ func TestTrackerNoPush(t *testing.T) {
 	if p.CVE.State != pulse.CVENoPush || !p.CVE.ListTime.IsZero() || len(p.CVE.Findings) != 0 {
 		t.Fatalf("CVE = %+v, want NoPush without list", p.CVE)
 	}
-	for _, act := range cs.Actions() {
-		if act.GetResource().Resource == "version" {
-			t.Fatal("push is off: the API-server version must not be queried")
-		}
+	if a.releases != nil {
+		t.Fatal("push is off: no release tracker may exist")
 	}
 }
 

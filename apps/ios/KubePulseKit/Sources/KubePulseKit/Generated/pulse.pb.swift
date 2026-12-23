@@ -652,11 +652,80 @@ public nonisolated struct Kubepulse_V1_Pulse: @unchecked Sendable {
   /// Clears the value of `platformUpdate`. Subsequent reads from it will return its default value.
   public mutating func clearPlatformUpdate() {_uniqueStorage()._platformUpdate = nil}
 
+  /// Versions running in the cluster and what the Kubernetes project says about
+  /// them. Unset from agents older than this field. Never changes the light.
+  public var clusterInfo: Kubepulse_V1_ClusterInfo {
+    get {_storage._clusterInfo ?? Kubepulse_V1_ClusterInfo()}
+    set {_uniqueStorage()._clusterInfo = newValue}
+  }
+  /// Returns true if `clusterInfo` has been explicitly set.
+  public var hasClusterInfo: Bool {_storage._clusterInfo != nil}
+  /// Clears the value of `clusterInfo`. Subsequent reads from it will return its default value.
+  public mutating func clearClusterInfo() {_uniqueStorage()._clusterInfo = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// ClusterInfo tells what runs in the cluster.
+public nonisolated struct Kubepulse_V1_ClusterInfo: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Version of the API server, e.g. "v1.35.6"; empty if it could not be read.
+  public var apiServerVersion: String = String()
+
+  /// Kubelet versions and OS images with their number of nodes, most nodes
+  /// first. At most 10 entries each; the totals count the different ones.
+  public var kubelets: [Kubepulse_V1_VersionCount] = []
+
+  public var kubeletsTotal: Int32 = 0
+
+  public var systems: [Kubepulse_V1_VersionCount] = []
+
+  public var systemsTotal: Int32 = 0
+
+  /// Newest patch of the same minor version (e.g. "1.35.12") if it is newer than
+  /// the API server. Empty if there is none, for managed versions and while
+  /// support_ends is unset.
+  public var newerPatch: String = String()
+
+  /// Day (UTC midnight) on which support by the Kubernetes project ends. Unset
+  /// while the agent has no release list or the version is not in it.
+  public var supportEnds: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_supportEnds ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_supportEnds = newValue}
+  }
+  /// Returns true if `supportEnds` has been explicitly set.
+  public var hasSupportEnds: Bool {self._supportEnds != nil}
+  /// Clears the value of `supportEnds`. Subsequent reads from it will return its default value.
+  public mutating func clearSupportEnds() {self._supportEnds = nil}
+
+  /// The version is a build of a provider (GKE, EKS, k3s, ...) that has patches
+  /// and support periods of its own.
+  public var managed: Bool = false
+
+  /// When the release list was built. Unset without a list. An empty
+  /// newer_patch says little if the list is old.
+  public var listTime: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_listTime ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_listTime = newValue}
+  }
+  /// Returns true if `listTime` has been explicitly set.
+  public var hasListTime: Bool {self._listTime != nil}
+  /// Clears the value of `listTime`. Subsequent reads from it will return its default value.
+  public mutating func clearListTime() {self._listTime = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _supportEnds: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _listTime: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 public nonisolated struct Kubepulse_V1_PlatformUpdate: Sendable {
@@ -1589,7 +1658,7 @@ nonisolated extension Kubepulse_V1_WatchPulseRequest: SwiftProtobuf.Message, Swi
 
 nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pulse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0\u{1}cve\0\u{1}certs\0\u{3}stuck_rollouts\0\u{3}rollouts_stuck\0\u{3}nodes_joining\0\u{3}nodes_maintenance\0\u{3}platform_update\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}timestamp\0\u{3}pods_total\0\u{3}pods_running\0\u{3}pods_pending\0\u{3}pods_failed\0\u{3}pods_succeeded\0\u{3}pods_unknown\0\u{3}nodes_total\0\u{3}nodes_ready\0\u{1}status\0\u{3}not_ready_nodes\0\u{3}crashing_pods\0\u{3}pods_crashing\0\u{3}interval_seconds\0\u{3}agent_version\0\u{3}protocol_level\0\u{3}min_app_level\0\u{3}stuck_pods\0\u{3}pods_stuck\0\u{3}node_notices\0\u{3}nodes_noticed\0\u{1}resources\0\u{3}node_resources\0\u{1}cve\0\u{1}certs\0\u{3}stuck_rollouts\0\u{3}rollouts_stuck\0\u{3}nodes_joining\0\u{3}nodes_maintenance\0\u{3}platform_update\0\u{3}cluster_info\0")
 
   fileprivate class _StorageClass {
     var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
@@ -1622,6 +1691,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
     var _nodesJoining: Int32 = 0
     var _nodesMaintenance: Int32 = 0
     var _platformUpdate: Kubepulse_V1_PlatformUpdate? = nil
+    var _clusterInfo: Kubepulse_V1_ClusterInfo? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1662,6 +1732,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       _nodesJoining = source._nodesJoining
       _nodesMaintenance = source._nodesMaintenance
       _platformUpdate = source._platformUpdate
+      _clusterInfo = source._clusterInfo
     }
   }
 
@@ -1710,6 +1781,7 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         case 28: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesJoining) }()
         case 29: try { try decoder.decodeSingularInt32Field(value: &_storage._nodesMaintenance) }()
         case 30: try { try decoder.decodeSingularMessageField(value: &_storage._platformUpdate) }()
+        case 31: try { try decoder.decodeSingularMessageField(value: &_storage._clusterInfo) }()
         default: break
         }
       }
@@ -1812,6 +1884,9 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
       try { if let v = _storage._platformUpdate {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 30)
       } }()
+      try { if let v = _storage._clusterInfo {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 31)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1851,10 +1926,85 @@ nonisolated extension Kubepulse_V1_Pulse: SwiftProtobuf.Message, SwiftProtobuf._
         if _storage._nodesJoining != rhs_storage._nodesJoining {return false}
         if _storage._nodesMaintenance != rhs_storage._nodesMaintenance {return false}
         if _storage._platformUpdate != rhs_storage._platformUpdate {return false}
+        if _storage._clusterInfo != rhs_storage._clusterInfo {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Kubepulse_V1_ClusterInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ClusterInfo"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}api_server_version\0\u{1}kubelets\0\u{3}kubelets_total\0\u{1}systems\0\u{3}systems_total\0\u{3}newer_patch\0\u{3}support_ends\0\u{1}managed\0\u{3}list_time\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.apiServerVersion) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.kubelets) }()
+      case 3: try { try decoder.decodeSingularInt32Field(value: &self.kubeletsTotal) }()
+      case 4: try { try decoder.decodeRepeatedMessageField(value: &self.systems) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.systemsTotal) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.newerPatch) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._supportEnds) }()
+      case 8: try { try decoder.decodeSingularBoolField(value: &self.managed) }()
+      case 9: try { try decoder.decodeSingularMessageField(value: &self._listTime) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.apiServerVersion.isEmpty {
+      try visitor.visitSingularStringField(value: self.apiServerVersion, fieldNumber: 1)
+    }
+    if !self.kubelets.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.kubelets, fieldNumber: 2)
+    }
+    if self.kubeletsTotal != 0 {
+      try visitor.visitSingularInt32Field(value: self.kubeletsTotal, fieldNumber: 3)
+    }
+    if !self.systems.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.systems, fieldNumber: 4)
+    }
+    if self.systemsTotal != 0 {
+      try visitor.visitSingularInt32Field(value: self.systemsTotal, fieldNumber: 5)
+    }
+    if !self.newerPatch.isEmpty {
+      try visitor.visitSingularStringField(value: self.newerPatch, fieldNumber: 6)
+    }
+    try { if let v = self._supportEnds {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
+    if self.managed != false {
+      try visitor.visitSingularBoolField(value: self.managed, fieldNumber: 8)
+    }
+    try { if let v = self._listTime {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Kubepulse_V1_ClusterInfo, rhs: Kubepulse_V1_ClusterInfo) -> Bool {
+    if lhs.apiServerVersion != rhs.apiServerVersion {return false}
+    if lhs.kubelets != rhs.kubelets {return false}
+    if lhs.kubeletsTotal != rhs.kubeletsTotal {return false}
+    if lhs.systems != rhs.systems {return false}
+    if lhs.systemsTotal != rhs.systemsTotal {return false}
+    if lhs.newerPatch != rhs.newerPatch {return false}
+    if lhs._supportEnds != rhs._supportEnds {return false}
+    if lhs.managed != rhs.managed {return false}
+    if lhs._listTime != rhs._listTime {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

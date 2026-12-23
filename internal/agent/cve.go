@@ -33,6 +33,8 @@ const (
 	// serverVersionTTL is how long collect reuses the API-server version
 	// before asking discovery again (upgrades show up within this time).
 	serverVersionTTL = 10 * time.Minute
+	// serverVersionTimeout bounds one query for the API-server version.
+	serverVersionTimeout = 3 * time.Second
 	// maxCVEListFuture is how far the list's time stamp may lie ahead of
 	// the agent's clock (clock skew).
 	maxCVEListFuture = time.Hour
@@ -40,25 +42,37 @@ const (
 	maxVersionLen = 64
 )
 
-// cveTracker fetches the relay's CVE list and matches versions against it.
-// Run is the only writer; Check is safe from any goroutine.
-type cveTracker struct {
-	url    string
-	client *http.Client
-	now    func() time.Time
-	log    *slog.Logger
+// cveTracker matches versions against the relay's CVE list.
+type cveTracker struct{ listTracker[cve.List] }
+
+// newCVETracker builds a tracker for url, see listTracker.init.
+func newCVETracker(url string, client *http.Client, now func() time.Time, log *slog.Logger) *cveTracker {
+	t := &cveTracker{}
+	t.init("CVE list", func(l cve.List) time.Time { return l.Generated }, url, client, now, log)
+	return t
+}
+
+// listTracker fetches a public JSON list of the relay and keeps the last good
+// one. Run is the only writer; reading is safe from any goroutine.
+type listTracker[T any] struct {
+	name      string // for the log
+	generated func(T) time.Time
+	url       string
+	client    *http.Client
+	now       func() time.Time
+	log       *slog.Logger
 
 	mu       sync.RWMutex
-	list     *cve.List // nil until the first list arrived; never mutated
+	list     *T // nil until the first list arrived; never mutated
 	listTime time.Time
 	etag     string
 
 	failing bool // only touched by refresh (Run's goroutine)
 }
 
-// newCVETracker builds a tracker for url. The client is copied: the copy gets
-// a timeout (if none) and does not follow redirects; nil means system roots.
-func newCVETracker(url string, client *http.Client, now func() time.Time, log *slog.Logger) *cveTracker {
+// init sets the tracker up for url. The client is copied: the copy gets a
+// timeout (if none) and does not follow redirects; nil means system roots.
+func (t *listTracker[T]) init(name string, generated func(T) time.Time, url string, client *http.Client, now func() time.Time, log *slog.Logger) {
 	var c http.Client
 	if client != nil {
 		c = *client
@@ -75,14 +89,14 @@ func newCVETracker(url string, client *http.Client, now func() time.Time, log *s
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &cveTracker{url: url, client: &c, now: now, log: log}
+	t.name, t.generated, t.url, t.client, t.now, t.log = name, generated, url, &c, now, log
 }
 
 // Run fetches the list right away and then every `every` until ctx ends.
 // After a failure it retries sooner (cveRetryMin, doubling up to every).
 // Every wait is spread by ±10 % (jitter), so agents do not hit the relay in
 // lockstep.
-func (t *cveTracker) Run(ctx context.Context, every time.Duration) {
+func (t *listTracker[T]) Run(ctx context.Context, every time.Duration) {
 	retry := min(cveRetryMin, every)
 	for {
 		wait := every
@@ -104,17 +118,17 @@ func (t *cveTracker) Run(ctx context.Context, every time.Duration) {
 
 // refresh fetches once and logs the first failure of a streak and the
 // recovery after it.
-func (t *cveTracker) refresh(ctx context.Context) bool {
+func (t *listTracker[T]) refresh(ctx context.Context) bool {
 	err := t.fetch(ctx)
 	if err != nil {
 		if ctx.Err() == nil && !t.failing {
-			t.log.Warn("CVE list: fetch from the relay failed, keeping the last list", slog.Any("error", err))
+			t.log.Warn(t.name+": fetch from the relay failed, trying again later", slog.Any("error", err))
 		}
 		t.failing = true
 		return false
 	}
 	if t.failing {
-		t.log.Info("CVE list: fetch from the relay works again")
+		t.log.Info(t.name + ": fetch from the relay works again")
 	}
 	t.failing = false
 	return true
@@ -122,7 +136,7 @@ func (t *cveTracker) refresh(ctx context.Context) bool {
 
 // fetch performs one conditional GET. 304 keeps the list; any error keeps
 // the last list and its time.
-func (t *cveTracker) fetch(ctx context.Context) error {
+func (t *listTracker[T]) fetch(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, cveRequestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.url, nil)
@@ -152,23 +166,24 @@ func (t *cveTracker) fetch(ctx context.Context) error {
 		return err
 	}
 	if len(body) > maxCVEListBytes {
-		return fmt.Errorf("CVE list larger than %d bytes", maxCVEListBytes)
+		return fmt.Errorf("%s larger than %d bytes", t.name, maxCVEListBytes)
 	}
-	var l cve.List
+	var l T
 	if err := json.Unmarshal(body, &l); err != nil {
-		return fmt.Errorf("decode CVE list: %w", err)
+		return fmt.Errorf("decode %s: %w", t.name, err)
 	}
 	// A list without its time stamp (`{}`, `null`, missing "generated") or
 	// from the future is broken: keep the good one instead of passing an
 	// empty list off as fresh.
-	if l.Generated.IsZero() {
-		return fmt.Errorf("CVE list without time stamp")
+	at := t.generated(l)
+	if at.IsZero() {
+		return fmt.Errorf("%s without time stamp", t.name)
 	}
-	if l.Generated.After(t.now().Add(maxCVEListFuture)) {
-		return fmt.Errorf("CVE list time stamp %s lies in the future", l.Generated.Format(time.RFC3339))
+	if at.After(t.now().Add(maxCVEListFuture)) {
+		return fmt.Errorf("%s time stamp %s lies in the future", t.name, at.Format(time.RFC3339))
 	}
 	t.mu.Lock()
-	t.list, t.listTime, t.etag = &l, l.Generated, resp.Header.Get("ETag")
+	t.list, t.listTime, t.etag = &l, at, resp.Header.Get("ETag")
 	t.mu.Unlock()
 	return nil
 }
@@ -205,7 +220,8 @@ func (a *Agent) apiServerVersion(ctx context.Context) string {
 	if !a.serverVersionAt.IsZero() && a.now().Sub(a.serverVersionAt) < serverVersionTTL {
 		return a.serverVersion
 	}
-	ctx, cancel := a.apiContext(ctx)
+	// The pulse waits for this call, so it gets less time than the lists.
+	ctx, cancel := context.WithTimeout(ctx, min(serverVersionTimeout, a.callTimeout()))
 	defer cancel()
 	info, err := discovery.ToServerVersionInterfaceWithContext(a.clientset().Discovery()).ServerVersionWithContext(ctx)
 	// With a known version, retry only after the cache time, also after a
@@ -219,7 +235,7 @@ func (a *Agent) apiServerVersion(ctx context.Context) string {
 	}()
 	if err != nil || info == nil {
 		if !a.serverVersionFailing {
-			a.logger.Warn("CVE check: cannot read the API-server version, keeping the last known", slog.Any("error", err))
+			a.logger.Warn("cannot read the API-server version, trying again later", slog.Any("error", err))
 		}
 		a.serverVersionFailing = true
 		return a.serverVersion

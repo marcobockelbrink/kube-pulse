@@ -3,13 +3,16 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/url"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc"
@@ -279,6 +282,7 @@ func toProto(p pulse.Pulse, interval time.Duration) *kubepulsev1.Pulse {
 	out.CrashingPods = crashingPodsToProto(p.CrashingPods, true)
 	out.Cve = cveToProto(p.CVE)
 	out.Certs = certsToProto(p.Certs)
+	out.ClusterInfo = clusterInfoToProto(p)
 	if u := p.PlatformUpdate; u != nil {
 		out.PlatformUpdate = &kubepulsev1.PlatformUpdate{Since: optTime(u.Since), NodesDone: clampInt32(u.Done), NodesTotal: clampInt32(u.Total)}
 	}
@@ -325,6 +329,45 @@ func cveToProto(c pulse.CVECheck) *kubepulsev1.CveCheck {
 	}
 	return out
 }
+
+// clusterInfoToProto maps the versions. It stays unset while none is known.
+func clusterInfoToProto(p pulse.Pulse) *kubepulsev1.ClusterInfo {
+	c := p.ClusterInfo
+	if c.APIServer == "" && len(p.KubeletVersions) == 0 && len(p.Systems) == 0 {
+		return nil
+	}
+	return &kubepulsev1.ClusterInfo{
+		ApiServerVersion: pulse.Truncate(c.APIServer, cveTextLen),
+		Kubelets:         versionCounts(p.KubeletVersions, cveTextLen),
+		KubeletsTotal:    clampInt32(len(p.KubeletVersions)),
+		Systems:          versionCounts(p.Systems, systemTextLen),
+		SystemsTotal:     clampInt32(len(p.Systems)),
+		NewerPatch:       pulse.Truncate(c.NewerPatch, cveTextLen),
+		SupportEnds:      optTime(c.SupportEnds),
+		Managed:          c.Managed,
+		ListTime:         optTime(c.ListTime),
+	}
+}
+
+// versionCounts lists the versions with their number of nodes: most nodes
+// first, then by name, at most maxVersionCounts.
+func versionCounts(m map[string]int, textLen int) []*kubepulsev1.VersionCount {
+	keys := slices.SortedFunc(maps.Keys(m), func(a, b string) int {
+		return cmp.Or(cmp.Compare(m[b], m[a]), cmp.Compare(a, b))
+	})
+	var out []*kubepulsev1.VersionCount
+	for _, k := range keys[:min(len(keys), maxVersionCounts)] {
+		out = append(out, &kubepulsev1.VersionCount{Version: pulse.Truncate(k, textLen), Nodes: clampInt32(m[k])})
+	}
+	return out
+}
+
+const (
+	// systemTextLen caps the OS image names sent to the app.
+	systemTextLen = 96
+	// maxVersionCounts caps the versions listed per kind.
+	maxVersionCounts = 10
+)
 
 // cveTextLen caps the CVE texts sent to the app.
 const cveTextLen = 64

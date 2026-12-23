@@ -316,3 +316,46 @@ func TestFormatPulsePlatformUpdate(t *testing.T) {
 		t.Errorf("no line without the field: %s", got)
 	}
 }
+
+// Verhalten: get zeigt Version, neueren Patch, Support-Ende und die Versionen
+// der Nodes; was der Agent nicht weiß, fehlt.
+func TestFormatClusterInfo(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	day := func(s string) *timestamppb.Timestamp {
+		d, err := time.Parse(time.DateOnly, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return timestamppb.New(d)
+	}
+	nodes := []*kubepulsev1.VersionCount{{Version: "v1.35.6", Nodes: 12}, {Version: "v1.35.4", Nodes: 3}}
+	for name, tc := range map[string]struct {
+		in   *kubepulsev1.ClusterInfo
+		want string
+	}{
+		"older agent": {nil, ""},
+		"no list":     {&kubepulsev1.ClusterInfo{ApiServerVersion: "v1.35.6"}, "\n  Kubernetes v1.35.6"},
+		"newer patch": {&kubepulsev1.ClusterInfo{ApiServerVersion: "v1.35.6", NewerPatch: "1.35.12", SupportEnds: day("2027-02-28"),
+			Kubelets: nodes, KubeletsTotal: 12, Systems: []*kubepulsev1.VersionCount{{Version: "Talos (v1.13.1)", Nodes: 15}}, SystemsTotal: 1},
+			"\n  Kubernetes v1.35.6, newer patch v1.35.12, support until 2027-02-28" +
+				"\n  node versions: 12 × v1.35.6, 3 × v1.35.4, +10 more\n  systems: 15 × Talos (v1.13.1)"},
+		"last day of support": {&kubepulsev1.ClusterInfo{ApiServerVersion: "v1.35.12", SupportEnds: day("2026-12-23"), ListTime: day("2026-12-23")},
+			"\n  Kubernetes v1.35.12, newest patch, support until 2026-12-23"},
+		"support over": {&kubepulsev1.ClusterInfo{ApiServerVersion: "v1.34.13", SupportEnds: day("2026-10-27"), ListTime: day("2026-12-23")},
+			"\n  Kubernetes v1.34.13, newest patch, support ended 2026-10-27"},
+		"old list": {&kubepulsev1.ClusterInfo{ApiServerVersion: "v1.35.12", SupportEnds: day("2027-02-28"), ListTime: day("2026-12-01")},
+			"\n  Kubernetes v1.35.12, support until 2027-02-28"},
+		"managed": {&kubepulsev1.ClusterInfo{ApiServerVersion: "v1.35.6-gke.1", SupportEnds: day("2027-02-28"), Managed: true},
+			"\n  Kubernetes v1.35.6-gke.1, project support until 2027-02-28"},
+		"control characters": {&kubepulsev1.ClusterInfo{ApiServerVersion: "v1\x1b[31m"}, "\n  Kubernetes v1[31m"},
+	} {
+		var b strings.Builder
+		formatClusterInfo(&b, tc.in, now)
+		if b.String() != tc.want {
+			t.Errorf("%s: %q, want %q", name, b.String(), tc.want)
+		}
+	}
+	if out := FormatPulse(&kubepulsev1.Pulse{ClusterInfo: &kubepulsev1.ClusterInfo{ApiServerVersion: "v1.35.6"}}); !strings.Contains(out, "Kubernetes v1.35.6") {
+		t.Errorf("get does not show the version: %q", out)
+	}
+}
