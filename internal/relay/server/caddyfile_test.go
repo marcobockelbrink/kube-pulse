@@ -6,10 +6,13 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/pushapi"
 )
 
 // caddyPaths liest alle Pfade aus `@name path …`-Matchern der Beispiel-Site.
@@ -74,5 +77,53 @@ func TestCaddyfileExampleCoversAllRoutes(t *testing.T) {
 		if !covered {
 			t.Errorf("Caddyfile.example does not forward %s %s (matcher paths %v)", r.method, r.path, paths)
 		}
+	}
+}
+
+// caddyLimit liest die Größengrenze, die eine Site für einen Pfad setzt: die
+// erste `max_size` nach dem Matcher, der auf den Pfad passt.
+func caddyLimit(t *testing.T, file, path string) int64 {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched := false
+	for line := range strings.Lines(string(b)) {
+		f := strings.Fields(line)
+		switch {
+		case len(f) >= 3 && strings.HasPrefix(f[0], "@") && f[1] == "path":
+			matched = slices.ContainsFunc(f[2:], func(p string) bool { return caddyMatch(p, path) })
+		case matched && len(f) == 2 && f[0] == "max_size":
+			num, unit := strings.TrimRight(f[1], "KMiB"), int64(1)
+			switch f[1][len(num):] {
+			case "KiB":
+				unit = 1 << 10
+			case "MiB":
+				unit = 1 << 20
+			default:
+				t.Fatalf("%s: unknown unit in %q", file, f[1])
+			}
+			n, err := strconv.ParseInt(num, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n * unit
+		}
+	}
+	t.Fatalf("%s: no max_size for %s", file, path)
+	return 0
+}
+
+// Verhalten: Caddy lässt jeden Statusbericht durch, den der Relay annimmt.
+// Sonst bekäme der Agent bei vielen Hinweisen 413 und ließe sie eine Stunde weg.
+func TestCaddyfilesAllowLargestStatusReport(t *testing.T) {
+	for _, file := range []string{"Caddyfile.example", "kube-puls-relay.caddy"} {
+		t.Run(file, func(t *testing.T) {
+			got := caddyLimit(t, "../../../deploy/relay/"+file, "/v1/clusters/"+testCID+"/status")
+			if want := int64(pushapi.StatusBodyLimit()); got < want {
+				t.Errorf("max_size %d bytes, relay accepts %d", got, want)
+			}
+		})
 	}
 }
