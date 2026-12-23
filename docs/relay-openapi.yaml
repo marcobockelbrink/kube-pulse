@@ -37,7 +37,7 @@ tags:
   - name: push
     description: Signed routes for agents (status, sign-off) and apps (subscriptions, sleep schedule, cluster state).
   - name: cve
-    description: Public list of CVEs in the Kubernetes core, fetched by agents.
+    description: Public lists of CVEs in the Kubernetes core and of Kubernetes releases, fetched by agents.
   - name: health
     description: Liveness for the container runtime.
 paths:
@@ -98,6 +98,56 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           description: "`cve_list_unavailable`: no list fetched yet."
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/kubernetes/releases:
+    get:
+      tags: [cve]
+      operationId: getKubernetesReleases
+      summary: Kubernetes releases with newest patch and end of support
+      security: []
+      description: |
+        Unauthenticated; limited to 500 per address (/56 for IPv6) per UTC
+        day. The relay reads the release schedule and the ended releases of
+        the Kubernetes project every 6 hours (`--releases-every`) and serves
+        the last good list. Releases dated in the future are left out. Send
+        the `ETag` back in `If-None-Match` to get `304`. With
+        `--releases-every 0` the route is off and answers `404 not_found`.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The current list.
+          headers:
+            ETag:
+              description: Quoted hex of the first 16 bytes of SHA-256 of the body.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=3600
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseList"
+        "304":
+          description: The list matches `If-None-Match`.
+        "405":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: "`release_list_unavailable`: no list fetched yet."
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -802,6 +852,31 @@ components:
           type: string
           format: date-time
           description: Present while the cluster is signed off.
+    ReleaseList:
+      type: object
+      required: [generated, releases]
+      properties:
+        generated:
+          type: string
+          format: date-time
+          description: When the relay built this list.
+        releases:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [release, latest, eol]
+            properties:
+              release:
+                type: string
+                description: Minor version, e.g. `1.35`.
+              latest:
+                type: string
+                description: Newest published patch, e.g. `1.35.12`.
+              eol:
+                type: string
+                format: date
+                description: Day on which support by the Kubernetes project ends.
     CVEList:
       type: object
       required: [generated, entries]
@@ -899,6 +974,7 @@ components:
             - busy
             - push_unavailable
             - cve_list_unavailable
+            - release_list_unavailable
             - internal
   headers:
     RetryAfter:

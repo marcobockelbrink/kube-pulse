@@ -15,6 +15,7 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/relay/cvefeed"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/pushapi"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/releasefeed"
 )
 
 // Jede Antwort trägt die Sicherheits-Header, auch Fehler und /healthz.
@@ -75,7 +76,7 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 	}
 	sort.Strings(got)
 	// Server-eigene Routen plus alles, was pushapi einhängt.
-	want := append([]string{"GET /healthz", "POST /v1/feedback", "GET " + cvefeed.Route}, pushapi.Routes...)
+	want := append([]string{"GET /healthz", "POST /v1/feedback", "GET " + cvefeed.Route, "GET " + releasefeed.Route}, pushapi.Routes...)
 	sort.Strings(want)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("spec routes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

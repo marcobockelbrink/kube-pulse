@@ -28,9 +28,10 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `PUT /v1/clusters/{cluster_id}/settings` | Verschlüsselte Cluster-Einstellungen des Agents ablegen (JSON, unterschrieben mit `report_key`) |
 | `GET /v1/clusters/{cluster_id}/settings` | Sie abholen (unterschrieben mit `report_key`, leerer Body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Öffentliche CVE-Liste zum Kubernetes-Kern für die Agents (JSON, mit `ETag`) |
+| `GET /v1/kubernetes/releases` | Öffentliche Liste der Kubernetes-Versionen für die Agents (JSON, mit `ETag`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
-Alles andere antwortet `404 not_found`; eine falsche Methode auf `/v1/feedback` und `/v1/cve/kubernetes` `405 method_not_allowed`. Die maschinenlesbare Beschreibung steht in
+Alles andere antwortet `404 not_found`; eine falsche Methode auf `/v1/feedback`, `/v1/cve/kubernetes` und `/v1/kubernetes/releases` `405 method_not_allowed`. Die maschinenlesbare Beschreibung steht in
 [relay-openapi.yaml](relay-openapi.yaml) (OpenAPI 3.1); ein Test hält sie mit den Routen
 des Servers gleich.
 
@@ -93,6 +94,20 @@ holen sie und gleichen sie mit den Versionen ihres Clusters ab; der Relay erfäh
 - **Abschalten:** `--cve-every 0`; die Route antwortet dann `404 not_found`, und der Relay
   baut keine Verbindung zu OSV oder kubernetes.io auf. Die Agents finden dann keine Liste;
   die App zeigt dauerhaft „Die CVE-Liste wird noch geladen“, Mitteilungen gibt es keine.
+
+### Kubernetes-Versionen
+
+`GET /v1/kubernetes/releases` nennt je Kubernetes-Version den neuesten Patch und das Ende des Supports. Die Agents holen die
+Liste und vergleichen selbst; der Relay erfährt nicht, welche Version ein Cluster hat.
+
+- **Quelle:** `schedule.yaml` und `eol.yaml` des Kubernetes-Projekts
+  ([`kubernetes/website`](https://github.com/kubernetes/website/tree/main/data/releases)), alle 6 Stunden
+  (`--releases-every`). Patches und Versionen mit Datum in der Zukunft zählen nicht. Ist ein Eintrag unlesbar oder eine
+  Datei nicht erreichbar, bleibt die letzte gute Liste stehen, auch über Neustarts.
+- **Antwort, Grenzen und Weiterleitungen** wie bei der CVE-Liste (`ETag`, 500 Abrufe je Adresse und Tag); vor dem ersten Abruf
+  `503 release_list_unavailable`. Jede Datei darf höchstens 1 MiB groß sein.
+- **Ausgehende Verbindung:** `raw.githubusercontent.com` auf Port 443. `--releases-every 0` schaltet die Liste ab (`404`);
+  die App zeigt dann nur die Versionen des Clusters, ohne Einordnung.
 
 ### Push
 
@@ -364,6 +379,8 @@ cosign verify ghcr.io/marcobockelbrink/kube-pulse-relay:<version> \
 | `--cve-every` | `RELAY_CVE_EVERY` | `6h`; Abstand der CVE-Abrufe, `0` schaltet die CVE-Liste ab |
 | `--cve-osv-url` | `RELAY_CVE_OSV_URL` | `https://api.osv.dev` |
 | `--cve-feed-url` | `RELAY_CVE_FEED_URL` | `https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` |
+| `--releases-every` | `RELAY_RELEASES_EVERY` | `6h`; Abstand der Abrufe der Kubernetes-Versionen, `0` schaltet die Liste ab |
+| `--releases-schedule-url`, `--releases-eol-url` | `RELAY_RELEASES_SCHEDULE_URL`, `RELAY_RELEASES_EOL_URL` | `schedule.yaml` und `eol.yaml` des Kubernetes-Projekts |
 
 **Push einschalten:** Für iPhones alle vier `RELAY_APNS_*` setzen, für Android
 `RELAY_FCM_CREDENTIALS_FILE`; jedes für sich oder beides. Fehlt beides, läuft der Relay ohne Push
@@ -399,8 +416,8 @@ Reverse-Proxy; der Relay selbst spricht nur HTTP im internen Netz. Der Relay mus
 Wurzelpfad erreichbar sein, und der Proxy reicht den Pfad unverändert durch (kein Präfix, kein
 Abschneiden, kein Umschreiben): Die Unterschrift deckt den kodierten Pfad ab, ein veränderter
 Pfad ergibt `401 bad_signature`. Durchzureichen sind `/v1/feedback`, `/healthz`,
-`/v1/subscriptions/*`, `/v1/clusters/*` und `/v1/cve/kubernetes` (CVE-Liste für die Agenten). Für `/v1/clusters/*`
-muss der Proxy Bodys bis 100 KiB durchlassen (Statusmeldungen mit Hinweisen).
+`/v1/subscriptions/*`, `/v1/clusters/*`, `/v1/cve/kubernetes` und `/v1/kubernetes/releases` (Listen für die Agenten).
+Für `/v1/clusters/*` muss der Proxy Bodys bis 100 KiB durchlassen (Statusmeldungen mit Hinweisen).
 
 **Ausrollen hinter einem geteilten Caddy:** [`deploy/relay/deploy.sh`](../deploy/relay/deploy.sh)
 rollt den Relay auf einen Server aus, dessen Caddy auch andere Seiten bedient (so läuft
@@ -483,9 +500,10 @@ app@bockelbrink.net" and keeps the input.
 | `PUT /v1/clusters/{cluster_id}/settings` | Store the agent's encrypted cluster settings (JSON, signed with `report_key`) |
 | `GET /v1/clusters/{cluster_id}/settings` | Fetch them (signed with `report_key`, empty body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Public CVE list for the Kubernetes core, fetched by agents (JSON, with `ETag`) |
+| `GET /v1/kubernetes/releases` | Public list of Kubernetes releases, fetched by agents (JSON, with `ETag`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
-Everything else returns `404 not_found`; a wrong method on `/v1/feedback` and `/v1/cve/kubernetes` returns `405 method_not_allowed`. The machine-readable description is
+Everything else returns `404 not_found`; a wrong method on `/v1/feedback`, `/v1/cve/kubernetes` and `/v1/kubernetes/releases` returns `405 method_not_allowed`. The machine-readable description is
 [relay-openapi.yaml](relay-openapi.yaml) (OpenAPI 3.1); a test keeps it in line with the
 server's routes.
 
@@ -546,6 +564,20 @@ their cluster's versions; the relay learns nothing about the clusters.
 - **Turning it off:** `--cve-every 0`; the route then answers `404 not_found` and the relay
   makes no connection to OSV or kubernetes.io. Agents then find no list; the app keeps showing
   "The CVE list is still loading" and there are no notifications.
+
+### Kubernetes releases
+
+`GET /v1/kubernetes/releases` lists the newest patch and the end of support of every Kubernetes version. The agents fetch the
+list and compare on their own; the relay does not learn which version a cluster runs.
+
+- **Source:** `schedule.yaml` and `eol.yaml` of the Kubernetes project
+  ([`kubernetes/website`](https://github.com/kubernetes/website/tree/main/data/releases)), every 6 hours
+  (`--releases-every`). Patches and versions dated in the future do not count. If an entry is unreadable or a file cannot be
+  reached, the last good list stays, also across restarts.
+- **Response, limits and redirects** as for the CVE list (`ETag`, 500 requests per address and day); before the first fetch
+  `503 release_list_unavailable`. Each file may be at most 1 MiB.
+- **Outbound connection:** `raw.githubusercontent.com` on port 443. `--releases-every 0` turns the list off (`404`); the app
+  then only shows the cluster's versions, without the assessment.
 
 ### Push
 
@@ -807,6 +839,8 @@ signed with cosign like the agent image).
 | `--cve-every` | `RELAY_CVE_EVERY` | `6h`; interval of CVE fetches, `0` turns the CVE list off |
 | `--cve-osv-url` | `RELAY_CVE_OSV_URL` | `https://api.osv.dev` |
 | `--cve-feed-url` | `RELAY_CVE_FEED_URL` | `https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json` |
+| `--releases-every` | `RELAY_RELEASES_EVERY` | `6h`; interval of Kubernetes release fetches, `0` turns the list off |
+| `--releases-schedule-url`, `--releases-eol-url` | `RELAY_RELEASES_SCHEDULE_URL`, `RELAY_RELEASES_EOL_URL` | `schedule.yaml` and `eol.yaml` of the Kubernetes project |
 
 **Enabling push:** for iPhones set all four `RELAY_APNS_*`, for Android set
 `RELAY_FCM_CREDENTIALS_FILE`; either or both. With neither the relay runs without push (one
@@ -842,8 +876,8 @@ terminates TLS; the relay itself only speaks HTTP on the internal network. The r
 served at the root path and the proxy must pass the path through unchanged (no prefix, no
 stripping, no rewriting): the signature covers the escaped path, so a changed path yields
 `401 bad_signature`. Forward `/v1/feedback`, `/healthz`, `/v1/subscriptions/*`,
-`/v1/clusters/*` and `/v1/cve/kubernetes` (CVE list for the agents). For `/v1/clusters/*` the proxy must allow
-bodies up to 100 KiB (status reports with notices).
+`/v1/clusters/*`, `/v1/cve/kubernetes` and `/v1/kubernetes/releases` (lists for the agents). For `/v1/clusters/*`
+the proxy must allow bodies up to 100 KiB (status reports with notices).
 
 Reading feedback (the image has no shell, the command runs directly):
 

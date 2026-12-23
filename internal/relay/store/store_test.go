@@ -961,3 +961,36 @@ func TestDeleteClusterRemovesSettings(t *testing.T) {
 		t.Fatalf("cluster_settings rows = %d, %v; want 0", cnt, err)
 	}
 }
+
+// Verhalten: Die Versionsliste übersteht einen Neustart und stört die
+// CVE-Liste nicht.
+func TestReleaseListIsStoredSeparately(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, at := context.Background(), time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)
+	if _, _, _, err := (ReleaseLists{S: s}).LoadCVEList(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty: %v", err)
+	}
+	if err := s.SaveCVEList(ctx, []byte("cve"), "c", at); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"alt", "neu"} {
+		if err := (ReleaseLists{S: s}).SaveCVEList(ctx, []byte(body), "r-"+body, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if b, e, got, err := (ReleaseLists{S: s}).LoadCVEList(ctx); err != nil || string(b) != "neu" || e != "r-neu" || !got.Equal(at) {
+		t.Fatalf("release list %q %q %v %v", b, e, got, err)
+	}
+	if b, e, _, err := s.LoadCVEList(ctx); err != nil || string(b) != "cve" || e != "c" {
+		t.Fatalf("cve list %q %q %v", b, e, err)
+	}
+}
