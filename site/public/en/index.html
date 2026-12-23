@@ -152,7 +152,7 @@
           <h3>Install the agent with Helm</h3>
           <p>The <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">chart is in the GitHub registry</a>, signed like the images. It does not create any keys: create the namespace and TLS secrets first.</p>
           <pre class="code" tabindex="0" aria-label="Command: Helm install"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.3.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.4.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Add your identity provider</h3>
@@ -170,10 +170,10 @@
       </ol>
       <h3 id="update" class="subsection">Update the agent</h3>
       <p>If the app shows “Update agent”, the agent is older than the app. First apply the two CRDs of the new version (<code>helm upgrade</code> never updates them), then the chart. If you run your own relay, update it first.</p>
-      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.3.0/deploy/helm/kube-pulse/crds
+      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.4.0/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.3.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.4.0 -n kube-pulse -f my-values.yaml</code></pre>
       <p>Afterwards the cluster page in the app shows the new agent version and the hint disappears.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md" hreflang="de">Full guide (in German)</a></p>
     </div>
@@ -185,6 +185,16 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
       <p class="section-lead">The main changes in each release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">1.4.0</span> <span class="release-title">Widgets, platform updates in blue</span> <time class="release-date" datetime="2026-12-23">23 Dec 2026</time></summary>
+          <ul class="release-list">
+            <li><strong>Widgets for iPhone, iPad and Android:</strong> your clusters' traffic light on the home screen and the lock screen. You choose which clusters are shown. The lock screen never shows cluster names. On Android the lock screen depends on the device.</li>
+            <li><strong>Platform updates in blue:</strong> while the nodes are updated one after another, the app shows “Platform update in progress · 3 of 14 nodes done”. If something is really broken, the cluster stays red.</li>
+            <li><strong>Planned reboot without a false alarm:</strong> a cordoned node that reboots no longer turns the light red while the maintenance grace runs.</li>
+            <li>To update, first your own relay, then the CRDs and the chart (<a href="#update">guide</a>). There are no new permissions or chart values.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v1.4.0">All details on 1.4.0 on GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">1.3.0</span> <span class="release-title">CVEs, certificates, stuck rollouts, nodes</span> <time class="release-date" datetime="2026-12-20">20 Dec 2026</time></summary>
           <ul class="release-list">
             <li><strong>Vulnerabilities:</strong> with push, the agent matches the Kubernetes versions of the API server and kubelets against a CVE list built from OSV and the official Kubernetes feed. The apps show the CVEs in the cluster detail and notify about new and fixed ones from a chosen severity.</li>
