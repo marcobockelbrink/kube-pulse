@@ -290,6 +290,8 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
   Push je Gerät und Cluster alle 5 min. Die Nutzlast enthält `cluster_id`, Status und – wenn
   eingeschaltet – den verschlüsselten Detail-Blob; die Notification Service Extension der
   App setzt Clustername und Details erst auf dem iPhone ein.
+- **Widgets.** Der Relay gibt angemeldeten Geräten die Ampelfarbe zurück (schlechteste Replika der letzten
+  20 min, nur im Speicher). Er erfährt dadurch nichts Neues.
 - **Was der Relay sieht:** `cluster_id`, `report_key`, `subscribe_key`, Status, Replika-
   Kennung, Zeitpunkte, Push-Tokens, `device_id`, Schalter und die IP-Adressen der Anfragen
   (nur im Speicher für Grenzen). **Nicht:** Clusternamen, Adressen, Pod- oder Node-Namen
@@ -431,7 +433,7 @@ siehe [security-grpc.md](security-grpc.md#grenzen) und [deploy.md](deploy.md)).
 - **Sperre einzelner Gerätezertifikate:** `kubepulse device revoke <seriennummer>` sperrt ein
   Zertifikat, nicht die Person ([ADR-005](adr/005-invitation-enrollment.md)). Die Person selbst sperrt
   man über den IdP oder RBAC.
-- **In der App noch nicht:** kein Push, kein Widget, keine Aktualisierung im Hintergrund,
+- **In der App noch nicht:** keine Aktualisierung im Hintergrund,
   keine Eingabe von Hand (nur Einrichtungs-Link), nur iPhone ([app-ios.md](app-ios.md#bekannte-grenzen)).
 - **Geplant / planned:** Android-App, nativ ([ADR-004](adr/004-native-apps.md)); Informer-Cache
   gegen die Last mehrerer Replikas ([ADR-001](adr/001-project-context.md#ha-design)).
@@ -854,7 +856,7 @@ Per-IP limits only work if the agent sees the real client IP (`externalTrafficPo
 - **Block list for single device certificates:** `kubepulse device revoke <serial>` blocks one
   certificate, not the person ([ADR-005](adr/005-invitation-enrollment.md)). To block the person,
   use the IdP or RBAC.
-- **Not yet in the app:** no push, no widget, no background refresh, no manual entry (setup link
+- **Not yet in the app:** no background refresh, no manual entry (setup link
   only), iPhone only ([app-ios.md](app-ios.md#english)).
 - **Planned:** a native Android app ([ADR-004](adr/004-native-apps.md)); an informer cache against
   the load of several replicas ([ADR-001](adr/001-project-context.md#ha-design)).

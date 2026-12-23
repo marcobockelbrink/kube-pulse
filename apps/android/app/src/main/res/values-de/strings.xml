@@ -546,4 +546,38 @@
     <string name="platform_update_row_total">Update läuft · %1$d von %2$d</string>
     <string name="platform_update_card_title">Plattform-Update</string>
     <string name="platform_update_card_progress">%1$d von %2$d fertig</string>
+
+    <!-- Widgets; gleiche Texte wie iOS -->
+    <string name="widget_title">Cluster-Status</string>
+    <string name="widget_compact_title">Ampel ohne Namen</string>
+    <string name="widget_description">Die Ampel deiner Cluster auf einen Blick.</string>
+    <string name="widget_compact_description">Nur Farbe und Anzahl, auch für den Sperrbildschirm.</string>
+    <string name="widget_choose">Cluster wählen</string>
+    <string name="widget_choose_hint">Ohne Auswahl zeigt das Widget alle Cluster.</string>
+    <string name="widget_choose_empty">Noch keine Cluster. Füge zuerst in der App einen hinzu.</string>
+    <string name="widget_save">Speichern</string>
+    <string name="widget_empty">Keine Cluster</string>
+    <string name="widget_locked">Gerät zuerst entsperren</string>
+    <string name="widget_all_green">Alles grün</string>
+    <string name="widget_stand">Stand %s</string>
+    <string name="widget_no_stand">Noch kein Stand</string>
+    <string name="widget_more">+%d weitere</string>
+    <string name="widget_light_green">Grün</string>
+    <string name="widget_light_yellow">Gelb</string>
+    <string name="widget_light_red">Rot</string>
+    <string name="widget_light_updating">Update läuft</string>
+    <string name="widget_light_stale">Stand veraltet</string>
+    <string name="widget_light_unreachable">Nicht erreichbar</string>
+    <string name="widget_light_sleeping">Schläft</string>
+    <string name="widget_count_green">grün</string>
+    <string name="widget_count_yellow">gelb</string>
+    <string name="widget_count_red">rot</string>
+    <string name="widget_count_updating">im Update</string>
+    <string name="widget_count_stale">veraltet</string>
+    <string name="widget_count_unreachable">nicht erreichbar</string>
+    <string name="widget_count_sleeping">schläft</string>
+    <string name="widget_preview_title">1 gelb · 1 grün</string>
+    <string name="widget_preview_stand">Stand 14:32</string>
+    <string name="widget_preview_staging">Staging</string>
+    <string name="widget_preview_production">Produktion</string>
 </resources>

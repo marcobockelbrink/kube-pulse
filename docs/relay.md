@@ -23,7 +23,7 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `POST /v1/clusters/{cluster_id}/status` | Statusmeldung des Agents, beim Beenden seine Abmeldung (JSON, unterschrieben mit `report_key`) |
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit des Clusters setzen (JSON, unterschrieben mit `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit entfernen (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
-| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung und Abmeldung lesen (unterschrieben mit `subscribe_key`) |
+| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung, Ampelfarbe (`status`, schlechteste Replika der letzten 20 min; fehlt ohne Meldung, nach der Abmeldung und bis zur ersten Meldung nach einem Relay-Start) und Abmeldung lesen (unterschrieben mit `subscribe_key`) |
 | `PUT /v1/clusters/{cluster_id}/settings` | Verschlüsselte Cluster-Einstellungen des Agents ablegen (JSON, unterschrieben mit `report_key`) |
 | `GET /v1/clusters/{cluster_id}/settings` | Sie abholen (unterschrieben mit `report_key`, leerer Body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Öffentliche CVE-Liste zum Kubernetes-Kern für die Agents (JSON, mit `ETag`) |
@@ -473,7 +473,7 @@ app@bockelbrink.net" and keeps the input.
 | `POST /v1/clusters/{cluster_id}/status` | Status report from the agent, on shutdown its sign-off (JSON, signed with `report_key`) |
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Set the cluster's sleep schedule (JSON, signed with `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Remove the sleep schedule (signed with `subscribe_key`; `200` even if already gone) |
-| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report and sign-off (signed with `subscribe_key`) |
+| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report, status colour (`status`, worst replica of the last 20 min; absent without a report, after the sign-off and until the first report after a relay start) and sign-off (signed with `subscribe_key`) |
 | `PUT /v1/clusters/{cluster_id}/settings` | Store the agent's encrypted cluster settings (JSON, signed with `report_key`) |
 | `GET /v1/clusters/{cluster_id}/settings` | Fetch them (signed with `report_key`, empty body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Public CVE list for the Kubernetes core, fetched by agents (JSON, with `ETag`) |

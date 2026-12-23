@@ -27,6 +27,7 @@ targets:
     dependencies:
       - package: KubePulseKit
       - target: NotificationService
+      - target: Widgets
     info:
       path: KubePulse/Info.plist
       properties:
@@ -110,11 +111,41 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
         SKIP_INSTALL: YES
+  # Widgets für Home- und Sperrbildschirm; lesen die geteilte Keychain und fragen den Relay nach der Ampelfarbe.
+  Widgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+    dependencies:
+      - package: KubePulseKit
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Kube Pulse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.Widgets
+        PRODUCT_NAME: Widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
+        SKIP_INSTALL: YES
   KubePulseTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - KubePulseTests
+      # Texte und Ansichten der Widgets auch hier, damit Tests sie prüfen und zeichnen können.
+      - Widgets/WidgetText.swift
+      - Widgets/WidgetViews.swift
+      - Widgets/Localizable.xcstrings
     dependencies:
       - target: KubePulse
     settings:

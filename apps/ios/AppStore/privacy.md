@@ -31,6 +31,9 @@ zusätzlich je Cluster-ID die Zeit der letzten Meldung und der Abmeldung des Age
 in der App gesetzten Schlafzeiten (Zeitzone, Wochenfenster). Das sind keine Daten über die
 Person oder das Gerät; an den Angaben in App Store Connect ändert sich nichts.
 
+Ab der Version mit Widgets fragen diese den Relay auch bei geschlossener App nach dem Status (nur Cluster mit einem
+Schalter an, gleiche zufällige Kennungen). Gespeichert wird dabei nichts Neues; an den Angaben ändert sich nichts.
+
 ## Datenschutzerklärung (Text für die Datenschutz-URL)
 
 ### Deutsch

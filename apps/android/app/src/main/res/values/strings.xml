@@ -552,4 +552,38 @@
     <string name="platform_update_row_total">Updating · %1$d of %2$d</string>
     <string name="platform_update_card_title">Platform update</string>
     <string name="platform_update_card_progress">%1$d of %2$d done</string>
+
+    <!-- Widgets; same wording as iOS -->
+    <string name="widget_title">Cluster status</string>
+    <string name="widget_compact_title">Traffic light without names</string>
+    <string name="widget_description">Your clusters\' traffic lights at a glance.</string>
+    <string name="widget_compact_description">Colour and count only, also for the lock screen.</string>
+    <string name="widget_choose">Choose clusters</string>
+    <string name="widget_choose_hint">With nothing chosen, the widget shows all clusters.</string>
+    <string name="widget_choose_empty">No clusters yet. Add one in the app first.</string>
+    <string name="widget_save">Save</string>
+    <string name="widget_empty">No clusters</string>
+    <string name="widget_locked">Unlock your device first</string>
+    <string name="widget_all_green">All green</string>
+    <string name="widget_stand">As of %s</string>
+    <string name="widget_no_stand">No data yet</string>
+    <string name="widget_more">+%d more</string>
+    <string name="widget_light_green">Green</string>
+    <string name="widget_light_yellow">Yellow</string>
+    <string name="widget_light_red">Red</string>
+    <string name="widget_light_updating">Updating</string>
+    <string name="widget_light_stale">Out of date</string>
+    <string name="widget_light_unreachable">Unreachable</string>
+    <string name="widget_light_sleeping">Asleep</string>
+    <string name="widget_count_green">green</string>
+    <string name="widget_count_yellow">yellow</string>
+    <string name="widget_count_red">red</string>
+    <string name="widget_count_updating">updating</string>
+    <string name="widget_count_stale">out of date</string>
+    <string name="widget_count_unreachable">unreachable</string>
+    <string name="widget_count_sleeping">asleep</string>
+    <string name="widget_preview_title">1 yellow · 1 green</string>
+    <string name="widget_preview_stand">As of 14:32</string>
+    <string name="widget_preview_staging">Staging</string>
+    <string name="widget_preview_production">Production</string>
 </resources>

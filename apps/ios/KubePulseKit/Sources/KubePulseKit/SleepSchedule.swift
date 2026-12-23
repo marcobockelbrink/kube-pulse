@@ -211,8 +211,11 @@ public struct ClusterRelayState: Codable, Equatable, Sendable {
   public var sleep: SleepSchedule?
   public var lastReport: Date
   public var signedOff: Date?
+  /// Ampelfarbe laut Relay; `nil` ohne aktuelle Meldung, nach der Abmeldung und bei einem älteren Relay.
+  public var status: Light?
 
-  public init(sleep: SleepSchedule?, lastReport: Date, signedOff: Date?) {
+  public init(sleep: SleepSchedule?, lastReport: Date, signedOff: Date?, status: Light? = nil) {
+    self.status = status
     self.sleep = sleep
     self.lastReport = lastReport
     self.signedOff = signedOff
@@ -226,6 +229,12 @@ public struct ClusterRelayState: Codable, Equatable, Sendable {
     else { return nil }
     lastReport = last
     signedOff = (o["signed_off"] as? String).flatMap(Self.date)
+    status = switch o["status"] as? String {
+    case "green": .green
+    case "yellow": .yellow
+    case "red": .red
+    default: nil
+    }
     if let s = o["sleep"], JSONSerialization.isValidJSONObject(s), let d = try? JSONSerialization.data(withJSONObject: s),
       let sched = try? JSONDecoder().decode(SleepSchedule.self, from: d), sched.isValid
     {
@@ -236,6 +245,18 @@ public struct ClusterRelayState: Codable, Equatable, Sendable {
   }
 
   private static func date(_ s: String) -> Date? { ISO8601DateFormatter().date(from: s) }
+
+  /// Zeiten des Relays in die Uhr des Telefons umgerechnet: `server` ist die Uhr des Relays zum Zeitpunkt `phone`.
+  /// Der Relay nimmt bis zu 5 min Abweichung hin; ohne Umrechnung sähe eine frische Meldung alt oder künftig aus.
+  /// Bis 2 s bleibt es beim Alten (der Zeitstempel ist auf Sekunden gerundet).
+  func inPhoneTime(server: Date?, phone: Date) -> ClusterRelayState {
+    guard let server else { return self }
+    let ahead = phone.timeIntervalSince(server)
+    guard abs(ahead) > 2 else { return self }
+    return ClusterRelayState(
+      sleep: sleep, lastReport: lastReport.addingTimeInterval(ahead), signedOff: signedOff?.addingTimeInterval(ahead),
+      status: status)
+  }
 }
 
 /// Was die App über einen Cluster ohne Verbindung sagen kann, statt nur „Keine Verbindung“.

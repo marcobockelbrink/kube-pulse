@@ -116,6 +116,17 @@ import Testing
       key: hexData(v.subscribe_key), method: "GET", path: path, timestamp: 1_797_000_000, body: Data()))
   }
 
+  /// 1_797_000_000 ist 2026-12-11T14:40:00Z; der Relay geht 1 min nach.
+  @Test func stateUsesTheDateHeaderOfTheRelay() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in
+      .init(status: 200, json: #"{"last_report":"2026-12-11T14:38:00Z"}"#, headers: ["Date": "Fri, 11 Dec 2026 14:39:00 GMT"])
+    }
+    let ts = Date(timeIntervalSince1970: 1_797_000_000)
+    let st = try await RelayClient(session: stub.session, now: { ts }).state(try config(v), deviceID: Self.device)
+    #expect(st.lastReport == ts.addingTimeInterval(-60))
+  }
+
   /// Jede Unterschrift gilt beim Lesen einmal: Bei `409 replayed` fragt die App eine Sekunde später neu.
   @Test func replayedStateReadIsRetriedOnceWithANewTimestamp() async throws {
     let v = try PushVectors.load()

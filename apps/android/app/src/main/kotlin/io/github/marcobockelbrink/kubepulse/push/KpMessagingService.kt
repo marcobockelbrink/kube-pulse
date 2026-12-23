@@ -2,7 +2,10 @@ package io.github.marcobockelbrink.kubepulse.push
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import io.github.marcobockelbrink.kubepulse.core.push.PushNotice
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import io.github.marcobockelbrink.kubepulse.widget.WidgetHost
+import io.github.marcobockelbrink.kubepulse.widget.Widgets
 
 /** Was der FCM-Dienst von der Application braucht. */
 interface PushHost {
@@ -28,8 +31,20 @@ class KpMessagingService : FirebaseMessagingService() {
         } catch (_: Exception) {
             null
         }
-        val content = PushNotifications.content(message.data, repo, PushNotifications.locale(this)) ?: return
-        PushNotifications.show(this, content)
+        // Erst die Mitteilung, dann die Widgets (die fragen den Relay, nebenher: Firebase stellt Mitteilungen nacheinander zu).
+        PushNotifications.content(message.data, repo, PushNotifications.locale(this))?.let { PushNotifications.show(this, it) }
+        updateWidgets(message.data)
+    }
+
+    /** Die Widgets den Stand frisch holen lassen; scheitert das, holt ihn der nächste Lauf. */
+    private fun updateWidgets(data: Map<String, String>) {
+        try {
+            val widgets = (application as? WidgetHost)?.widgetData() ?: return
+            val notice = PushNotice.from(data) ?: return
+            Widgets.afterPush(applicationContext, widgets, notice)
+        } catch (_: Exception) {
+            // Ablage nicht bereit: Das Widget holt den Stand beim nächsten Lauf.
+        }
     }
 
     override fun onNewToken(token: String) {

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nur Vorschau in der Widget-Auswahl: feste Beispiele, nie echte Cluster. android:tint statt app:tint:
+     Der Startbildschirm zeichnet das Layout selbst, ohne AppCompat. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:gravity="center_vertical"
+    tools:ignore="UseAppTint"
+    android:orientation="horizontal"
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="8dp">
+
+    <ImageView
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:importantForAccessibility="no"
+            android:src="@drawable/ic_event_warning"
+            android:tint="@color/kp_widget_yellow" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:text="@string/widget_preview_title"
+            android:maxLines="1"
+            android:textColor="@color/kp_widget_text"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/widget_preview_stand"
+            android:maxLines="1"
+            android:textColor="@color/kp_widget_secondary"
+            android:textSize="11sp" />
+    </LinearLayout>
+</LinearLayout>

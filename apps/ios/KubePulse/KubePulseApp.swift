@@ -57,6 +57,10 @@ struct RootView: View {
     .onOpenURL { url in
       // Nur Einrichtungs-Links; die OIDC-Rückkehr nimmt ASWebAuthenticationSession selbst an.
       guard url.scheme?.lowercased() == "kubepulse" else { return }
+      if WidgetLink.isWidget(url) {
+        if let id = WidgetLink.clusterID(url) { session.openFromWidget(id) }
+        return
+      }
       path = []
       session.handle(url: url)
     }
