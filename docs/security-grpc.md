@@ -21,6 +21,7 @@ Klartext oder einen Modus ohne Anmeldung gibt es nicht. Ohne Zertifikat, Client-
 | `PermissionDenied` | Zertifikat und Token passen nicht zusammen, RBAC verweigert, oder die Seriennummer ist gesperrt (`revoked`) | Hinweis anzeigen, **nicht** in Schleife wiederholen |
 | `Unavailable` | IdP oder Kubernetes-API nicht erreichbar, Gerätesperren nicht lesbar, oder Stream-Höchstdauer erreicht | später erneut versuchen, Zugangsdaten **behalten** |
 | `ResourceExhausted` | mehr als 10 Fehlversuche je Gerät pro Minute | 1 Minute warten |
+| `FailedPrecondition` (`app_too_old`) | App unter der Mindeststufe des Agenten, geprüft noch vor der Anmeldung ([Protokollstufe](architecture.md#protokollstufe)) | App-Update anbieten |
 
 Laufende Streams werden alle 5 Minuten neu geprüft. Sie enden beim Ablauf des Tokens und spätestens nach 1 Stunde.
 
@@ -65,7 +66,7 @@ Bei `dpop: required` funktioniert ein von Hand signiertes Geräte-Zertifikat an 
 
 *English:* With `dpop: required`, a hand-signed device certificate only works on the pulse API if the user's token is DPoP-bound to exactly that key. The CSR must therefore come from the same key the device's login is bound to (CLI: `<store>/device.key`). The `device.crt` from `hack/dev-certs.sh` (separate key) only works with `dpop: optional`.
 
-Das Skript akzeptiert nur eine Zwischen-CA. `<sub>` ist der **`sub`-Claim** der Person im IdP, nicht der Benutzername. Sofort sperren lässt sich ein Gerät nur über die Person: im IdP deaktivieren oder aus der RBAC-Gruppe nehmen. Einzelne Zertifikate sperrt seit v0.5.0 `kubepulse device revoke <seriennummer>` (Seriennummern stehen im Audit-Log, Feld `cert_serial`); das trifft nur dieses Zertifikat, nicht die Person: Ein OIDC-Nutzer kann sich mit gültiger Anmeldung neu registrieren.
+Das Skript akzeptiert nur eine Zwischen-CA. `<sub>` ist der **`sub`-Claim** der Person im IdP, nicht der Benutzername. Eine Person sperrt man im IdP oder nimmt sie aus der RBAC-Gruppe. Einzelne Zertifikate sperrt seit v0.5.0 `kubepulse device revoke <seriennummer>` (Seriennummern stehen im Audit-Log, Feld `cert_serial`); das trifft nur dieses Zertifikat, nicht die Person: Ein OIDC-Nutzer kann sich mit gültiger Anmeldung neu registrieren.
 
 **Vor dem Rollout prüfen:** Das Limit je IP (`--enroll-rate-per-ip`) ist nur wirksam, wenn der Agent die echte Client-IP sieht. Hinter einem Load Balancer ohne Client-IP-Erhalt (`externalTrafficPolicy: Cluster`) teilen sich alle Geräte ein Budget. Dann kann ein Einzelner die Anmeldung für alle blockieren. In dem Fall die Client-IP erhalten oder am Load Balancer je Client begrenzen. Hinter einem Reverse-Proxy, der TLS durchreicht, liest der Agent ab v0.7.0 die Client-IP aus dem PROXY-Protokoll (`--proxy-protocol-from`, [deploy.md](deploy.md#hinter-einem-reverse-proxy-proxy-protokoll)).
 
@@ -175,7 +176,7 @@ kubepulse watch  --addr localhost:9090 --server-ca ~/kube-pulse-dev/server-ca.cr
 
 ```sh
 hack/dev-certs.sh ~/kube-pulse-dev keycloak <sub>
-kube-pulse-agent --kubeconfig ~/.kube/docker-lab \
+POD_NAMESPACE=kube-pulse kube-pulse-agent --kubeconfig ~/.kube/docker-lab \
   --tls-cert ~/kube-pulse-dev/tls.crt --tls-key ~/kube-pulse-dev/tls.key \
   --client-ca ~/kube-pulse-dev/ca.crt --oidc-config ./issuers.yaml \
   --enroll-ca-cert ~/kube-pulse-dev/enroll-ca.crt --enroll-ca-key ~/kube-pulse-dev/enroll-ca.key \
@@ -188,11 +189,15 @@ Gegen Test-Cluster immer mit eigener kubeconfig bzw. ausdrücklichem Kontext arb
 
 ## Verlauf (`ListEvents`)
 
-`ListEvents` auf dem Puls-Port liefert den Verlauf der Farbwechsel dieser Replika (neueste zuerst, höchstens 200 Einträge, optional ab `since`). Absicherung wie `GetPulse`: mTLS, DPoP-Bindung, RBAC `get pulses` und eine Audit-Zeile je Aufruf. Rein lesend, keine neuen Rechte. Die Daten entsprechen den Gründen im Puls (nicht bereite Nodes, crashende Pods). Ohne ersten Puls antwortet der Agent mit `Unavailable`. *English:* `ListEvents` on the pulse port returns this replica's colour-change history (newest first, at most 200 entries) with the same protection as `GetPulse` (mTLS, DPoP binding, RBAC `get pulses`, audit line); read-only, no new permissions, same data as the pulse reasons.
+`ListEvents` auf dem Puls-Port liefert den Verlauf der Farbwechsel dieser Replika (neueste zuerst, höchstens 200 Einträge und 7 Tage, optional ab `since`; mit `include_node_events` auch Nodes, die kommen und gehen). Absicherung wie `GetPulse`: mTLS, DPoP-Bindung, RBAC `get pulses` und eine Audit-Zeile je Aufruf. Rein lesend, keine neuen Rechte. Die Daten entsprechen den Gründen im Puls (nicht bereite Nodes, crashende Pods). Ohne ersten Puls antwortet der Agent mit `Unavailable`. *English:* `ListEvents` on the pulse port returns this replica's colour-change history (newest first, at most 200 entries and 7 days; with `include_node_events` also nodes that come and go) with the same protection as `GetPulse` (mTLS, DPoP binding, RBAC `get pulses`, audit line); read-only, no new permissions, same data as the pulse reasons.
 
 ## Push-Einstellungen (`GetPushConfig`)
 
 `GetPushConfig` auf dem Puls-Port liefert, was die App für die Push-Anmeldung beim Relay braucht: `relay_url`, `cluster_id`, `subscribe_key` (unterschreibt An- und Abmeldungen) und `detail_key` (entschlüsselt die Details im Push). **Nie** `push_key` oder `report_key` – mit diesen ließe sich ein Status fälschen; sie verlassen den Agenten nicht. Absicherung wie `GetPulse`: mTLS, DPoP-Bindung, RBAC `get pulses` und eine Audit-Zeile je Aufruf; keine neuen Rechte. Push aus → `FailedPrecondition`; Agenten vor 0.5 → `Unimplemented`. Ablauf: [architecture.md → Push](architecture.md#push). *English:* `GetPushConfig` on the pulse port returns what the app needs to subscribe at the relay: `relay_url`, `cluster_id`, `subscribe_key` (signs subscribe/unsubscribe) and `detail_key` (decrypts push details) – never `push_key` or `report_key`, which never leave the agent. Same protection as `GetPulse` (mTLS, DPoP binding, RBAC `get pulses`, audit line), no new permissions. Push off → `FailedPrecondition`; agents older than 0.5 → `Unimplemented`.
+
+## Cluster-Einstellungen (`GetClusterSettings`, `SetClusterSettings`)
+
+Anlaufzeit und Wartungsfrist der Nodes. Lesen darf jedes zugelassene Gerät, ändern nur ein OIDC-Gerät (sonst `PermissionDenied`), höchstens 10-mal je Minute und Replika. Der Agent schreibt nichts in den Cluster; mit Push liegen die Werte versiegelt beim Relay ([architecture.md](architecture.md#nodes-kommen-und-gehen)). *English:* join and maintenance grace of nodes. Every admitted device may read them, only OIDC devices may change them (else `PermissionDenied`), at most 10 times per minute and replica. The agent writes nothing to the cluster; with push the values are sealed at the relay.
 
 ## Audit-Log
 

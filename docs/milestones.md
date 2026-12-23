@@ -1,9 +1,9 @@
 # Meilensteine / Milestones
 
-Verlauf der Meilensteine, unverändert aus der früheren README übernommen (Englisch).
+Verlauf der Meilensteine (Englisch).
 Aktueller Stand: [README](../README.md).
 
-*English:* milestone history, moved verbatim from the former README. Current status: [README](../README.md).
+*English:* milestone history. Current status: [README](../README.md).
 
 - **M0/1 — Agent skeleton:** done — runnable agent binary with config loading,
   structured logging, graceful shutdown.
@@ -50,5 +50,13 @@ Aktueller Stand: [README](../README.md).
   address and holds these notifications while it cannot reach itself. The apps add the switch
   "Unreachable", sleep times per cluster and the lines "sleeps until …", "signed off since …",
   "unreachable since …" and "should be awake since …" for clusters without a connection.
-- M9+: Helm chart / Deployment-Manifest, informer cache, iOS app (see [App](app-ios.md)).
+- **v1.1.0 — one version for everything:** the chart comes as a signed OCI package, CLI builds are attached to every
+  release, `kubepulse --version`; server, chart, CLI and apps share major and minor number.
+- **v1.2.0 — names and versions:** rename a cluster per device, a hint when the agent is older than the app.
+- **v1.3.0 — more reasons to look:** notices for vulnerabilities in the Kubernetes core, expiring core
+  certificates and vanished nodes, stuck rollouts turn the light yellow, nodes that come and go with adjustable
+  grace periods, history on Android.
+- **v1.4.0 — platform updates and widgets:** a running platform update is shown in blue, status widgets on iOS and
+  Android, a planned node restart no longer turns the light red.
+- Open: an informer cache for pods.
 

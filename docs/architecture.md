@@ -1,53 +1,132 @@
 # Architektur / Architecture
 
-Stand: 2026-12-08 · [Deutsch](#deutsch) · [English](#english)
+Stand: 2026-12-23 (1.4.0) · [Deutsch](#deutsch) · [English](#english)
 
 Jede Aussage hier verweist auf Code oder Doku im Repo. Im Zweifel gilt der Code.
 *Every statement links to code or docs in this repo; when in doubt, the code wins.*
 
+**Das ganze System / the whole system**
+
 ```mermaid
 flowchart LR
+  IdP["OIDC-Anmeldedienst / identity provider<br/>entfällt mit Einladung / not needed with invitations"]
   subgraph Clients["Geräte / devices"]
-    App["Kube Pulse (iOS)<br/>Schlüssel / key: Secure Enclave"]
-    CLI["kubepulse (CLI)<br/>device.key (0600)"]
+    CLI["kubepulse (CLI)"]
+    Apps["Apps: iOS, iPadOS, Android<br/>Schlüssel in Hardware / hardware key"]
+    Widgets["Widgets"]
   end
-  IdP["OIDC-Anmeldedienst / identity provider<br/>Keycloak, Zitadel"]
   subgraph Cluster["Kubernetes-Cluster"]
-    subgraph Agent["kube-pulse Agent (jede Replika / every replica)"]
-      Pulse[":9090 PulseService<br/>GetPulse, WatchPulse, ListEvents<br/>mTLS + OIDC + DPoP + RBAC"]
-      Enroll[":9443 EnrollService<br/>EnrollDevice, Server-TLS"]
-      Store[("Store + Verlauf / history<br/>im Speicher / in memory")]
-    end
+    Agent["kube-pulse Agent (2 Replikas / replicas)<br/>:9090 Puls / pulse<br/>:9443 Anmeldung / enrollment"]
     K8s["Kubernetes-API"]
+    Kubelets["Kubelets"]
   end
-  App -- "OIDC Code + PKCE, dpop_jkt" --> IdP
-  CLI -- "OIDC Code + PKCE, dpop_jkt" --> IdP
-  App -- "CSR + Token" --> Enroll
-  CLI -- "CSR + Token" --> Enroll
-  App -- "gRPC, mTLS + Token" --> Pulse
-  CLI -- "gRPC, mTLS + Token" --> Pulse
-  Pulse --- Store
-  Agent -- "Discovery, JWKS" --> IdP
-  Agent -- "list pods, nodes, rollouts, node metrics<br/>create SubjectAccessReview" --> K8s
+  subgraph Outside["Optional, außerhalb / outside"]
+    Relay["Relay (SQLite)"]
+    PushSvc["APNs / FCM"]
+    CVE["OSV, Kubernetes-CVE-Feed"]
+  end
+  IdP <-- "Login" --> CLI & Apps
+  CLI & Apps -- "gRPC, TLS 1.3" --> Agent
+  Agent -- "lesen / read" --> K8s
+  Agent -- "Zertifikat / certificate" --> Kubelets
+  Agent -- "Farbe / colour" --> Relay
+  Apps & Widgets --> Relay
+  Relay -- "Push" --> PushSvc
+  Relay --> CVE
+```
+
+Nicht eingezeichnet / not drawn: Der Agent holt beim Anmeldedienst die Prüfschlüssel (JWKS) und beim Relay die CVE-Liste;
+APNs und FCM liefern an die Geräte. / *The agent fetches the verification keys (JWKS) from the identity provider and the CVE
+list from the relay; APNs and FCM deliver to the devices.*
+
+**Ein Farbwechsel, vom Cluster bis aufs Handy / a colour change, from cluster to phone**
+
+```mermaid
+sequenceDiagram
+  participant K as Kubernetes-API
+  participant A as Agent
+  participant P as App
+  participant R as Relay
+  participant S as APNs / FCM
+  loop alle 30 s / every 30 s
+    A->>K: Pods, Nodes, Rollouts
+    A->>A: Farbe rechnen / compute colour
+  end
+  P->>A: WatchPulse (App im Vordergrund / in foreground)
+  A-->>P: Puls / pulse
+  opt Push eingeschaltet / push enabled
+    A->>R: Farbe, Details verschlüsselt / colour, encrypted details
+    R->>R: schlechteste Replika / worst replica
+    R->>S: Push ohne Clusternamen / without cluster name
+    S->>P: Mitteilung / notification
+    P->>P: Name und Details einsetzen / fill in name and details
+  end
+```
+
+**Zwei Wege aufs Gerät / two ways to enroll a device**
+
+```mermaid
+sequenceDiagram
+  participant O as Betreiber / operator
+  participant P as App
+  participant I as OIDC
+  participant A as Agent :9443
+  participant K as Kubernetes-API
+  alt Mit Anmeldedienst / with identity provider
+    O->>P: Einrichtungs-Link / setup link
+    P->>I: Login (PKCE, DPoP)
+    I-->>P: Token
+    P->>A: EnrollDevice (CSR, Token)
+    A-->>P: Zertifikat 30 Tage / certificate, 30 days
+  else Mit Einladung / with invitation
+    O->>K: kubepulse invite (nur SHA-256 des Codes / only its SHA-256)
+    O->>P: Link oder QR-Code, einmalig / one-time link or QR code
+    P->>A: RedeemInvitation (CSR, Code)
+    A->>K: update invitations/status
+    A-->>P: Zertifikat 30 Tage, kein Token / certificate, no token
+  end
 ```
 
 ---
 
 ## Deutsch
 
+### Überblick
+
+- **Zweck.** Kube Pulse zeigt auf dem Handy als Ampel, wie es Kubernetes-Clustern geht. Es ist
+  Überwachung, kein Werkzeug zum Eingreifen.
+- **Der Agent ist die Quelle.** Er läuft in jedem Cluster, liest nur und rechnet die Farbe. Apps und
+  CLI fragen ihn direkt; es gibt keine zentrale Datenbank und kein Konto bei kube-pulse.
+- **Jedes Gerät weist sich aus:** Zertifikat mit Schlüssel in der Geräte-Hardware, dazu entweder das
+  Token eines OIDC-Anmeldedienstes oder eine eingelöste Einladung. Was eine Person darf, entscheidet
+  das RBAC des Clusters.
+- **Der Relay ist optional.** Er wird nur für Push, Widget-Farben im Hintergrund, Schlafzeiten, die
+  CVE-Liste und Feedback gebraucht. Er kennt keine Clusternamen und kann nicht in den Cluster.
+- **Ein Vertrag.** Die Schnittstelle steht in Protobuf; iOS und Android sind getrennte native Apps.
+
+| Fällt aus | Folge |
+|---|---|
+| Eine Agent-Replika | Die andere antwortet weiter; der Verlauf der ausgefallenen ist weg. |
+| Alle Replikas | Die App zeigt Grau, nie Grün. Mit Push meldet der Relay nach 20 min „Nicht erreichbar“ an Geräte, die das eingeschaltet haben. |
+| Anmeldedienst | Neue Logins und Erneuerungen gehen nicht; laufende Tokens gelten bis zum Ablauf. Eingeladene Geräte merken nichts. |
+| Relay | Kein Push, keine neue CVE-Liste, Widgets werden nach einer Stunde grau. Die Apps zeigen weiter den Live-Stand. |
+
 ### Bestandteile
 
 | Teil | Aufgabe | Code |
 |---|---|---|
 | **Agent** (Go) | Läuft als Deployment im überwachten Cluster, sammelt in festen Abständen den Puls (Pods, Nodes), rechnet die Ampelfarbe und bedient zwei gRPC-Ports. | `cmd/agent/`, `internal/agent/agent.go`, `internal/pulse/`, `internal/server/`, `internal/auth/`, `internal/enroll/` |
-| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` und `setup-link` (Einrichtungs-Link/QR-Code für die App). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/` |
+| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` und `setup-link` (Einrichtungs-Link/QR-Code für die App). Mit der kubeconfig des Betreibers: `invite` (Einladungen) und `device revoke` (Zertifikat sperren). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/`, `internal/invite/` |
 | **iOS-App „Kube Pulse“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Anmeldung, Geräteschlüssel. Logik ohne Oberfläche im Swift-Package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md) |
-| **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
+| **iOS-Erweiterungen** | Widgets für Home- und Sperrbildschirm; die Notification Service Extension setzt Clustername und Details in Mitteilungen ein. | `apps/ios/Widgets/`, `apps/ios/NotificationService/` |
+| **Android-App „Kube Pulse“** (Kotlin/Compose) | Gleicher Funktionsumfang wie iOS, mit Widgets. Logik ohne Oberfläche im Modul `core`. | `apps/android/core/`, `apps/android/app/`, [app-android.md](app-android.md) |
+| **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. Nicht nötig, wenn nur mit Einladungen gearbeitet wird. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Vertrag** | Protobuf ist die einzige Schnittstelle: `PulseService` und `EnrollService`. Jede App erzeugt ihren Client-Code daraus. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
-| **Helm-Chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole. Erzeugt keine Schlüssel. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
-| **Relay** (Go, optional) | Eigener kleiner Dienst außerhalb der Cluster: nimmt Feedback aus der App an (SQLite) und reicht Push-Benachrichtigungen über APNs weiter. Für Überwachung, Anmeldung und Verlauf nie nötig; ohne Internet läuft alles ohne ihn. | `cmd/relay/`, `internal/relay/`, [relay.md](relay.md) |
+| **Helm-Chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole, Rollen und zwei CRDs (`invitations`, `revocations`). Erzeugt keine Schlüssel. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
+| **Relay** (Go, optional) | Eigener kleiner Dienst außerhalb der Cluster: reicht Push-Mitteilungen über APNs und FCM weiter, gibt Widgets die Ampelfarbe, hält Schlafzeiten und versiegelte Cluster-Einstellungen vor, liefert die CVE-Liste und nimmt Feedback an (SQLite). Für Überwachung, Anmeldung und Verlauf nie nötig; ohne Internet läuft all das ohne ihn. | `cmd/relay/`, `internal/relay/`, `deploy/relay/`, [relay.md](relay.md) |
+| **Website** | Statische Seiten von kube-pulse.app (Vorstellung, Hilfe, Datenschutz). Kein Teil des Betriebs. | `site/`, [site/README.md](../site/README.md) |
 
-Regeln, die Go und App gleich auslegen müssen, haben geteilte Testfälle statt geteilten
+Regeln, die Go und die Apps gleich auslegen müssen, haben geteilte Testfälle statt geteilten
 Code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004](adr/004-native-apps.md)).
 
 ### Ampel
@@ -55,7 +134,7 @@ Code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004
 Die Farbe rechnet der Agent, eine Regel für App und CLI (`internal/pulse/pulse.go`):
 
 - **Rot:** Der Cluster hat keine Nodes, oder mindestens ein Node ist nicht bereit und weder „tritt bei“ noch „in Wartung“ (siehe [Nodes kommen und gehen](#nodes-kommen-und-gehen)).
-- **Gelb:** sonst, wenn mindestens ein Pod crasht oder seit fünf Minuten nicht startet
+- **Gelb:** sonst, wenn mindestens ein Pod crasht, seit fünf Minuten nicht startet oder ein Rollout hängt
   (Definition in [app-ios.md](app-ios.md#ampel-regeln)).
 - **Grün:** sonst.
 
@@ -196,7 +275,8 @@ in `CrashingPod.rollout` (Feld 9) und zählt weiter in `pods_crashing`. Der Serv
 kürzt die Texte, klemmt die Zahlen auf ≥ 0 (`internal/server/server.go` `rolloutsToProto`).
 Der Verlauf (`ListEvents`) enthält keine Rollouts.
 
-**Kern-Zertifikate.** Der Agent liest die Zertifikate des Clusters und legt sie in den Puls
+**Kern-Zertifikate.** Der Agent liest beim Start und dann etwa alle 6 Stunden die Zertifikate des Clusters (`internal/agent/certs.go`,
+`internal/certs/sources.go`): API-Server und Kubelets per TLS-Handshake, dazu CA-Bündel aus der Kubernetes-API, nie Secrets. Er legt sie in den Puls
 (`certs`, Feld 25: `CertCheck`). Je `Certificate`: Fundorte (`CertSource` mit Art und Name,
 höchstens 10, der erste ist der Hauptort), Subject, Ablauf, Fingerabdruck (SHA-256, Hex) und
 Lesezeit. `CertCheck` hat den Zeitpunkt der letzten vollen Prüfung, höchstens 50 Zertifikate (das
@@ -235,7 +315,16 @@ Dann signiert die Enrollment-CA ein Gerätezertifikat: 30 Tage, nur `clientAuth`
 nur aus dem Token, Rest der CSR wird ignoriert (`internal/enroll/signer.go`). Jede
 Ausstellung landet im Audit-Log.
 
-**Puls-Aufruf (Port 9090).** Jeder Aufruf besteht diese Prüfungen
+**Geräte-Anmeldung per Einladung (Port 9443), ohne Anmeldedienst.** Nur mit `invite.enabled`
+([ADR-005](adr/005-invitation-enrollment.md)). `kubepulse invite` legt mit der kubeconfig des Betreibers ein
+Objekt `invitations.kubepulse.io` an; darin steht nur der SHA-256 des Codes, der Code steckt im Link. Der Link gilt
+einmal, standardmäßig 15 Minuten, höchstens 24 Stunden. `RedeemInvitation` prüft Limit, Ablauf, Code und RBAC für
+`invite:<person>`, schreibt den Fingerabdruck in `invitations/status` und gibt erst dann das Zertifikat heraus
+(`internal/enroll/redeem.go`, `internal/invite/`). Mit weniger als 20 Tagen Restlaufzeit verlängert die App
+es über `RenewDevice` (Port 9090, `internal/server/renew.go`); das alte gilt, bis das neue zum ersten Mal benutzt wird. Wird der Eintrag
+gelöscht (`kubepulse invite revoke`), enden offene Streams, und jeder weitere Aufruf wird abgelehnt.
+
+**Puls-Aufruf (Port 9090).** Jeder Aufruf eines OIDC-Geräts besteht diese Prüfungen
 (`internal/server/tls.go`, `internal/server/interceptors.go`, `internal/auth/authenticator.go`):
 
 1. mTLS mit TLS 1.3 und Gerätezertifikat der Kette Gerät → Enrollment-CA → Root,
@@ -243,6 +332,10 @@ Ausstellung landet im Audit-Log.
 3. Bindung: Person im Zertifikat (`kubepulse://<issuer>/<sub>`) = Person im Token,
 4. DPoP: `cnf.jkt` = Fingerabdruck des Schlüssels im Client-Zertifikat (bei `required`; bei `optional` nur, wenn ein `cnf` vorhanden ist),
 5. RBAC per `SubjectAccessReview`: `get` auf `pulses.kubepulse.io` (`internal/auth/rbac.go`).
+
+Eingeladene Geräte rufen ohne Token auf. Statt 2 bis 4 prüft der Agent, dass der Eintrag des Geräts besteht und genau
+dieses Zertifikat nennt; ein Aufruf mit Einladungs-Zertifikat und Token wird abgelehnt. Gesperrte Zertifikate
+(`revocations.kubepulse.io`, `kubepulse device revoke`) lehnt er für beide Arten ab.
 
 Offene Streams werden alle 5 Minuten neu geprüft und enden mit dem Token, spätestens nach
 1 Stunde ([security-grpc.md](security-grpc.md)).
@@ -259,9 +352,10 @@ Optional, im Chart standardmäßig aus (`push.enabled: false`); ohne Push baut d
 Verbindung nach außen auf ([deploy/helm/kube-pulse/README.md](../deploy/helm/kube-pulse/README.md#push)).
 
 ```text
-Agent ──(1) Statusmeldung──▶ Relay ──(3) Push──▶ APNs ──▶ iPhone
-                               ▲                          │
-                               └──(2) Anmeldung ──────────┘
+Agent ──(1) Statusmeldung──▶ Relay ──(3) Push──▶ APNs ──▶ iPhone, iPad
+                               │                 FCM ───▶ Android
+                               ▲
+App ──(2) Anmeldung────────────┘
 App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 ```
 
@@ -288,10 +382,12 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **(3) Entscheidung und Push.** Der Relay nimmt den schlechtesten Status aller Replikas der
   letzten 20 min; Rot/Gelb sofort, „wieder grün“ nach 2 min durchgehend Grün, höchstens ein
   Push je Gerät und Cluster alle 5 min. Die Nutzlast enthält `cluster_id`, Status und – wenn
-  eingeschaltet – den verschlüsselten Detail-Blob; die Notification Service Extension der
-  App setzt Clustername und Details erst auf dem iPhone ein.
+  eingeschaltet – den verschlüsselten Detail-Blob. Clustername und Details kommen erst auf dem
+  Gerät dazu: auf iOS durch die Notification Service Extension, auf Android durch die App selbst.
 - **Widgets.** Der Relay gibt angemeldeten Geräten die Ampelfarbe zurück (schlechteste Replika der letzten
   20 min, nur im Speicher). Er erfährt dadurch nichts Neues.
+- **Hinweise.** Neue Sicherheitslücken, ablaufende Zertifikate und ungeplant verschwundene Nodes
+  gehen auf demselben Weg als eigene Mitteilung hinaus, ohne die Ampel zu ändern (`internal/push/notices.go`).
 - **Was der Relay sieht:** `cluster_id`, `report_key`, `subscribe_key`, Status, Replika-
   Kennung, Zeitpunkte, Push-Tokens, `device_id`, Schalter und die IP-Adressen der Anfragen
   (nur im Speicher für Grenzen). **Nicht:** Clusternamen, Adressen, Pod- oder Node-Namen
@@ -309,8 +405,9 @@ Endpunkte, Grenzen und Betrieb: [relay.md](relay.md#push).
 | **Server-CA** | beim Betreiber; im Cluster nur das Server-Zertifikat (Secret `kube-pulse-tls`) | TLS beider Ports. Die App vertraut nur der Server-CA aus dem Einrichtungs-Link (Pinning). |
 | **Client-Root-CA** | Schlüssel offline; im Cluster nur `ca.crt` (`--client-ca`) | signiert nur Zwischen-CAs, getrennt von der Server-CA |
 | **Enrollment-CA** (Zwischen-CA) | Secret im Cluster (`--enroll-ca-cert`/`--enroll-ca-key`) | 90 Tage, pathlen 0, nur `clientAuth`, Name-Constraints auf die Issuer; signiert Gerätezertifikate (30 Tage). Ohne sie bleibt Port 9443 zu. |
-| **Geräteschlüssel** | App: Secure Enclave, einer je Issuer, nicht exportierbar. CLI: `device.key`, Datei 0600 | mTLS-Client-Schlüssel und DPoP-Schlüssel zugleich |
-| **OIDC-Tokens** | App: Keychain (nur dieses Gerät). CLI: Speicherverzeichnis | Identität der Person; per DPoP an den Geräteschlüssel gebunden, wenn der Anmeldedienst es unterstützt (`dpop: required`) |
+| **Geräteschlüssel** | iOS: Secure Enclave; Android: StrongBox, sonst TEE; je Issuer bzw. Einladung einer, nicht exportierbar. CLI: `device.key`, Datei 0600 | mTLS-Client-Schlüssel und DPoP-Schlüssel zugleich |
+| **OIDC-Tokens** | iOS: Keychain (nur dieses Gerät); Android: verschlüsselte Datei, Schlüssel im Keystore, nicht im Backup. CLI: Speicherverzeichnis | Identität der Person; per DPoP an den Geräteschlüssel gebunden, wenn der Anmeldedienst es unterstützt (`dpop: required`) |
+| **`push_key`** (nur mit Push) | Secret im Cluster; verlässt ihn nie | Wurzel der abgeleiteten Schlüssel für Relay und Geräte ([Push](#push)) |
 
 Belege: [security-grpc.md](security-grpc.md#2-client-pki-root-ca-und-zwischen-ca),
 [ADR-003](adr/003-device-enrollment.md), [app-ios.md](app-ios.md#sicherheitsmodell),
@@ -331,18 +428,34 @@ Gerätecode gesperrt (standardmäßig an).
 
 **Restrisiko** ([ADR-003](adr/003-device-enrollment.md)): Wer den Cluster kompromittiert,
 kann mit der Enrollment-CA Zertifikate ausstellen. Diese nützen nur zusammen mit einem
-gültigen Token genau dieser Person.
+gültigen Token genau dieser Person; mit Einladungen genügt statt des Tokens ein geänderter Eintrag
+in `invitations/status` ([ADR-005](adr/005-invitation-enrollment.md)).
 
 ### Kubernetes-RBAC des Agenten
 
-`deploy/helm/kube-pulse/templates/clusterrole.yaml`, vollständig:
+Clusterweit (`deploy/helm/kube-pulse/templates/clusterrole.yaml`, vollständig):
 
 | API-Gruppe | Ressourcen | Verben |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
 | `apps` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | `list`, `watch` |
+| `admissionregistration.k8s.io` | `validatingwebhookconfigurations`, `mutatingwebhookconfigurations` | `list` |
+| `apiregistration.k8s.io` | `apiservices` | `list` |
 | `metrics.k8s.io` | `nodes` | `list` (nur mit `metrics.enabled`, Standard an) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
+
+In einzelnen Namespaces (`role-certs.yaml`, `role-invite.yaml`):
+
+| Namespace | Ressource | Verben |
+|---|---|---|
+| `default` | `endpointslices` | `list` |
+| `kube-system` | nur die ConfigMap `extension-apiserver-authentication` | `get` |
+| eigener | `revocations` (Gerätesperren) | `get`, `list`, `watch` |
+| eigener, nur mit `invite.enabled` | `invitations` | `get`, `list`, `watch` |
+| eigener, nur mit `invite.enabled` | `invitations/status` | `update` |
+
+Webhooks, APIServices, EndpointSlices und die eine ConfigMap liest der Agent nur, um den Ablauf der
+Kern-Zertifikate zu prüfen: CA-Bündel und die Adressen des API-Servers.
 
 Das Recht auf `metrics.k8s.io` liefert nur Zahlen: den aktuellen CPU- und RAM-Verbrauch je
 Node vom Metrics-Server, abgefragt über den API-Server (keine zusätzliche Netzwerkfreigabe).
@@ -361,10 +474,8 @@ fehlen nur die Rollouts; der Agent meldet das einmal im Log.
 
 `create` auf `subjectaccessreviews` braucht der Agent, um bei jedem Aufruf die Rechte der
 Person zu prüfen ([ADR-002](adr/002-grpc-security.md)); das ändert nichts im Cluster.
-Keine Leases, keine Secrets, keine Schreibrechte auf Workloads. Dazu kommt immer eine Role im eigenen Namespace mit `get`/`list`/`watch` auf `revocations`
-(Gerätesperren); mit eingeschalteten Einladungen zusätzlich `get`/`list`/`watch` auf `invitations`
-und `update` auf `invitations/status` (siehe
-[ADR-005](adr/005-invitation-enrollment.md)). Nutzer brauchen nur `get`
+Keine Leases, keine Secrets, keine Schreibrechte auf Workloads; das einzige Schreibrecht ist `invitations/status`
+([ADR-005](adr/005-invitation-enrollment.md)). Nutzer brauchen nur `get`
 auf die virtuelle Ressource `pulses` in `kubepulse.io` (`deploy/examples/rbac.yaml`); das gibt
 ihnen keine echten Leserechte im Cluster ([security-grpc.md](security-grpc.md#5-rbac)).
 
@@ -372,8 +483,9 @@ Das Chart setzt außerdem `runAsNonRoot`, `readOnlyRootFilesystem`, keine
 Privilegien-Eskalation, alle Capabilities entfernt, Seccomp
 (`deploy/helm/kube-pulse/templates/deployment.yaml`). Die NetworkPolicy ist standardmäßig an
 (`networkPolicy.enabled`) und verlangt dann `networkPolicy.apiServerCIDRs`: Default-Deny,
-eingehend nur 9090, dazu 9443, wenn eine Enrollment-CA gesetzt ist; ausgehend nur DNS,
-API-Server und die OIDC-Issuer (`deploy/helm/kube-pulse/templates/networkpolicy.yaml`,
+eingehend nur 9090, dazu 9443, wenn eine Enrollment-CA gesetzt ist; ausgehend nur DNS und
+API-Server, dazu je nach Einstellung die OIDC-Issuer (`idpCIDRs`), die Kubelets (`nodeCIDRs`, für deren Zertifikate) und
+mit Push der Relay (`relayCIDRs`) (`deploy/helm/kube-pulse/templates/networkpolicy.yaml`,
 [deploy.md](deploy.md)).
 
 ### Hochverfügbarkeit
@@ -433,9 +545,10 @@ siehe [security-grpc.md](security-grpc.md#grenzen) und [deploy.md](deploy.md)).
 - **Sperre einzelner Gerätezertifikate:** `kubepulse device revoke <seriennummer>` sperrt ein
   Zertifikat, nicht die Person ([ADR-005](adr/005-invitation-enrollment.md)). Die Person selbst sperrt
   man über den IdP oder RBAC.
-- **In der App noch nicht:** keine Aktualisierung im Hintergrund,
-  keine Eingabe von Hand (nur Einrichtungs-Link), nur iPhone ([app-ios.md](app-ios.md#bekannte-grenzen)).
-- **Geplant / planned:** Android-App, nativ ([ADR-004](adr/004-native-apps.md)); Informer-Cache
+- **In den Apps noch nicht:** Den Live-Stand holen sie nur im Vordergrund; im Hintergrund gibt es
+  Mitteilungen und Widgets über den Relay. Keine Eingabe von Hand, nur Einrichtungs-Link oder
+  Einladung ([app-ios.md](app-ios.md#bekannte-grenzen)).
+- **Geplant:** Informer-Cache auch für Pods (Nodes beobachtet schon ein Watch)
   gegen die Last mehrerer Replikas ([ADR-001](adr/001-project-context.md#ha-design)).
 - **Keine Analyse, kein Tracking** in der App ([app-ios.md](app-ios.md#sicherheitsmodell)).
 
@@ -467,24 +580,48 @@ Die Konstanten `ProtocolLevel` und `MinAppLevel` stehen in `internal/version/ver
 - [ADR-002: gRPC-Absicherung, mTLS + OIDC + Bindung + RBAC](adr/002-grpc-security.md)
 - [ADR-003: Geräte-Anmeldung über eine Zwischen-CA, DPoP](adr/003-device-enrollment.md)
 - [ADR-004: Native Apps, gemeinsam nur Protobuf](adr/004-native-apps.md)
+- [ADR-005: Anmeldung per Einladung, ein enges Schreibrecht](adr/005-invitation-enrollment.md)
 
-Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md); App: [app-ios.md](app-ios.md).
+Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md), [relay.md](relay.md); Apps: [app-ios.md](app-ios.md), [app-android.md](app-android.md).
 
 ---
 
 ## English
+
+### Overview
+
+- **Purpose.** Kube Pulse shows the state of Kubernetes clusters on the phone as a traffic light. It
+  monitors; it is not a tool for making changes.
+- **The agent is the source.** It runs in every cluster, only reads and computes the colour. Apps and
+  CLI ask it directly; there is no central database and no kube-pulse account.
+- **Every device proves who it is:** a certificate whose key lives in the device hardware, plus either
+  a token from an OIDC provider or a redeemed invitation. The cluster's RBAC decides what a person
+  may see.
+- **The relay is optional.** It is only needed for push, widget colours in the background, sleep
+  times, the CVE list and feedback. It knows no cluster names and cannot reach into the cluster.
+- **One contract.** The interface is defined in Protobuf; iOS and Android are separate native apps.
+
+| Fails | Effect |
+|---|---|
+| One agent replica | The other keeps answering; the history of the failed one is gone. |
+| All replicas | The app shows grey, never green. With push, the relay reports "unreachable" after 20 min to devices that switched it on. |
+| Identity provider | No new logins or refreshes; current tokens stay valid until they expire. Invited devices notice nothing. |
+| Relay | No push, no new CVE list, widgets turn grey after an hour. The apps still show the live state. |
 
 ### Components
 
 | Part | Responsibility | Code |
 |---|---|---|
 | **Agent** (Go) | Runs as a Deployment in the cluster it monitors, collects the pulse (pods, nodes) at a fixed interval, computes the traffic-light colour and serves two gRPC ports. | `cmd/agent/`, `internal/agent/agent.go`, `internal/pulse/`, `internal/server/`, `internal/auth/`, `internal/enroll/` |
-| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` and `setup-link` (setup link/QR code for the app). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/` |
+| **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` and `setup-link` (setup link/QR code for the app). With the operator's kubeconfig: `invite` (invitations) and `device revoke` (block a certificate). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/`, `internal/invite/` |
 | **iOS app "Kube Pulse"** (Swift/SwiftUI) | Traffic light for several clusters, history, sign-in, device key. UI-free logic lives in the Swift package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md#english) |
-| **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
+| **iOS extensions** | Widgets for the home and lock screen; the Notification Service Extension fills cluster name and details into notifications. | `apps/ios/Widgets/`, `apps/ios/NotificationService/` |
+| **Android app "Kube Pulse"** (Kotlin/Compose) | Same features as iOS, including widgets. UI-free logic lives in the `core` module. | `apps/android/core/`, `apps/android/app/`, [app-android.md](app-android.md#english) |
+| **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. Not needed when only invitations are used. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Contract** | Protobuf is the only interface: `PulseService` and `EnrollService`. Each app generates its client code from it. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
-| **Helm chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole. Never creates keys. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
-| **Relay** (Go, optional) | Small separate service outside the clusters: accepts feedback from the app (SQLite) and forwards push notifications through APNs. Never needed for monitoring, sign-in or history; without internet everything works without it. | `cmd/relay/`, `internal/relay/`, [relay.md](relay.md#english) |
+| **Helm chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole, Roles and two CRDs (`invitations`, `revocations`). Never creates keys. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
+| **Relay** (Go, optional) | Small separate service outside the clusters: forwards push notifications through APNs and FCM, gives widgets the light's colour, keeps sleep times and sealed cluster settings, serves the CVE list and accepts feedback (SQLite). Never needed for monitoring, sign-in or history; without internet all of that works without it. | `cmd/relay/`, `internal/relay/`, `deploy/relay/`, [relay.md](relay.md#english) |
+| **Website** | Static pages of kube-pulse.app (introduction, help, privacy). Not part of operation. | `site/`, [site/README.md](../site/README.md) |
 
 Rules Go and the apps must interpret identically have shared test vectors instead of shared
 code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004](adr/004-native-apps.md)).
@@ -494,8 +631,8 @@ code: `testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json` ([ADR-004
 The agent computes the colour, one rule for app and CLI (`internal/pulse/pulse.go`):
 
 - **Red:** the cluster has no nodes, or at least one node is not ready and neither "joining" nor "in maintenance" (see [Nodes come and go](#nodes-come-and-go)).
-- **Yellow:** otherwise, if at least one pod is crashing or has not been able to start for
-  five minutes (definition in [app-ios.md](app-ios.md#english)).
+- **Yellow:** otherwise, if at least one pod is crashing, has not been able to start for
+  five minutes, or a rollout is stuck (definition in [app-ios.md](app-ios.md#english)).
 - **Green:** otherwise.
 
 Each pulse names at most 20 not-ready nodes, 20 crashing pods, 20 stuck pods and 20 node
@@ -625,7 +762,8 @@ still counts in `pods_crashing`. The server sanitises and shortens the texts and
 numbers to ≥ 0 (`internal/server/server.go` `rolloutsToProto`). The history (`ListEvents`)
 carries no rollouts.
 
-**Core certificates.** The agent reads the cluster's certificates and puts them in the pulse
+**Core certificates.** At start and then about every 6 hours the agent reads the cluster's certificates (`internal/agent/certs.go`,
+`internal/certs/sources.go`): API server and kubelets through a TLS handshake, plus CA bundles from the Kubernetes API, never Secrets. It puts them in the pulse
 (`certs`, field 25: `CertCheck`). Each `Certificate` has its places (`CertSource` with kind and
 name, at most 10, the first is the main location), subject, expiry, fingerprint (SHA-256, hex)
 and read time. `CertCheck` has the time of the last full check, at most 50 certificates (soonest
@@ -665,7 +803,16 @@ The enrollment CA then signs a device certificate: 30 days, `clientAuth` only, i
 only from the token, everything else in the CSR ignored (`internal/enroll/signer.go`). Every
 issuance is audit-logged.
 
-**Pulse call (port 9090).** Every call must pass these checks (`internal/server/tls.go`,
+**Device enrollment by invitation (port 9443), without an identity provider.** Only with `invite.enabled`
+([ADR-005](adr/005-invitation-enrollment.md)). `kubepulse invite` uses the operator's kubeconfig to create an
+`invitations.kubepulse.io` object; it holds only the SHA-256 of the code, the code itself is in the link. The link works
+once, for 15 minutes by default and 24 hours at most. `RedeemInvitation` checks limit, expiry, code and RBAC for
+`invite:<person>`, writes the fingerprint to `invitations/status` and only then hands out the certificate
+(`internal/enroll/redeem.go`, `internal/invite/`). With less than 20 days left the app renews it through
+`RenewDevice` (port 9090, `internal/server/renew.go`); the old one stays valid until the new one is first used. When the entry is deleted
+(`kubepulse invite revoke`), open streams end and every further call is refused.
+
+**Pulse call (port 9090).** Every call from an OIDC device must pass these checks (`internal/server/tls.go`,
 `internal/server/interceptors.go`, `internal/auth/authenticator.go`):
 
 1. mTLS with TLS 1.3 and a device certificate chaining device → enrollment CA → root,
@@ -673,6 +820,10 @@ issuance is audit-logged.
 3. binding: the person in the certificate (`kubepulse://<issuer>/<sub>`) is the person in the token,
 4. DPoP: `cnf.jkt` equals the thumbprint of the client-certificate key (with `required`; with `optional` only if a `cnf` is present),
 5. RBAC via `SubjectAccessReview`: `get` on `pulses.kubepulse.io` (`internal/auth/rbac.go`).
+
+Invited devices call without a token. Instead of 2 to 4 the agent checks that the device's entry exists and names exactly
+this certificate; a call with an invitation certificate and a token is refused. Blocked certificates
+(`revocations.kubepulse.io`, `kubepulse device revoke`) are refused for both kinds.
 
 Open streams are re-checked every 5 minutes and end when the token expires, after 1 hour at
 most ([security-grpc.md](security-grpc.md)).
@@ -689,9 +840,10 @@ Optional and off by default in the chart (`push.enabled: false`); without push t
 opens no outbound connection ([deploy/helm/kube-pulse/README.md](../deploy/helm/kube-pulse/README.md#push)).
 
 ```text
-Agent ──(1) status report──▶ Relay ──(3) push──▶ APNs ──▶ iPhone
-                               ▲                          │
-                               └──(2) subscription ───────┘
+Agent ──(1) status report──▶ Relay ──(3) push──▶ APNs ──▶ iPhone, iPad
+                               │                 FCM ───▶ Android
+                               ▲
+App ──(2) subscription─────────┘
 App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 ```
 
@@ -719,8 +871,12 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **(3) Decision and push.** The relay takes the worst status of all replicas from the last
   20 min; red/yellow right away, "green again" after 2 min of continuous green, at most one
   push per device and cluster every 5 min. The payload carries `cluster_id`, the status and –
-  if enabled – the encrypted details blob; the app's Notification Service Extension fills in
-  the cluster name and details only on the iPhone.
+  if enabled – the encrypted details blob. Cluster name and details are only filled in on the
+  device: on iOS by the Notification Service Extension, on Android by the app itself.
+- **Widgets.** The relay returns the light's colour to subscribed devices (worst replica of the last
+  20 min, in memory only). It learns nothing new from this.
+- **Notices.** New vulnerabilities, expiring certificates and nodes lost without a plan go out the same
+  way as notifications of their own, without changing the light (`internal/push/notices.go`).
 - **What the relay sees:** `cluster_id`, `report_key`, `subscribe_key`, status, replica tag,
   timestamps, push tokens, `device_id`, switches and request IP addresses (memory only, for
   limits). **Not:** cluster names, addresses, pod or node names (encrypted only), `push_key`,
@@ -738,8 +894,9 @@ Endpoints, limits and operation: [relay.md](relay.md#push-1).
 | **Server CA** | with the operator; the cluster only holds the server certificate (secret `kube-pulse-tls`) | TLS on both ports. The app trusts only the server CA from the setup link (pinning). |
 | **Client root CA** | key offline; the cluster only holds `ca.crt` (`--client-ca`) | signs intermediate CAs only, separate from the server CA |
 | **Enrollment CA** (intermediate) | secret in the cluster (`--enroll-ca-cert`/`--enroll-ca-key`) | 90 days, pathlen 0, `clientAuth` only, name constraints on the issuers; signs device certificates (30 days). Without it port 9443 stays closed. |
-| **Device key** | app: Secure Enclave, one per issuer, non-exportable. CLI: `device.key`, file mode 0600 | both the mTLS client key and the DPoP key |
-| **OIDC tokens** | app: Keychain (this device only). CLI: its store directory | the person's identity; DPoP-bound to the device key if the identity provider supports it (`dpop: required`) |
+| **Device key** | iOS: Secure Enclave; Android: StrongBox, else TEE; one per issuer or invitation, non-exportable. CLI: `device.key`, file mode 0600 | both the mTLS client key and the DPoP key |
+| **OIDC tokens** | iOS: Keychain (this device only); Android: encrypted file, key in the Keystore, excluded from backup. CLI: its store directory | the person's identity; DPoP-bound to the device key if the identity provider supports it (`dpop: required`) |
+| **`push_key`** (only with push) | secret in the cluster; never leaves it | root of the keys derived for relay and devices ([Push](#push-1)) |
 
 Sources: [security-grpc.md](security-grpc.md#2-client-pki-root-ca-und-zwischen-ca),
 [ADR-003](adr/003-device-enrollment.md), [app-ios.md](app-ios.md#english),
@@ -759,18 +916,34 @@ any token is sent. The overview is locked behind Face ID or the device passcode 
 
 **Residual risk** ([ADR-003](adr/003-device-enrollment.md)): whoever compromises the cluster can
 issue certificates with the enrollment CA. They are only useful together with a valid token of
-exactly that person.
+exactly that person; with invitations a changed entry in `invitations/status` takes the place of the
+token ([ADR-005](adr/005-invitation-enrollment.md)).
 
 ### Kubernetes RBAC of the agent
 
-`deploy/helm/kube-pulse/templates/clusterrole.yaml`, complete:
+Cluster-wide (`deploy/helm/kube-pulse/templates/clusterrole.yaml`, complete):
 
 | API group | Resources | Verbs |
 |---|---|---|
 | `""` (core) | `pods`, `nodes` | `get`, `list`, `watch` |
 | `apps` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | `list`, `watch` |
+| `admissionregistration.k8s.io` | `validatingwebhookconfigurations`, `mutatingwebhookconfigurations` | `list` |
+| `apiregistration.k8s.io` | `apiservices` | `list` |
 | `metrics.k8s.io` | `nodes` | `list` (only with `metrics.enabled`, on by default) |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` |
+
+In single namespaces (`role-certs.yaml`, `role-invite.yaml`):
+
+| Namespace | Resource | Verbs |
+|---|---|---|
+| `default` | `endpointslices` | `list` |
+| `kube-system` | only the ConfigMap `extension-apiserver-authentication` | `get` |
+| its own | `revocations` (device blocks) | `get`, `list`, `watch` |
+| its own, only with `invite.enabled` | `invitations` | `get`, `list`, `watch` |
+| its own, only with `invite.enabled` | `invitations/status` | `update` |
+
+The agent reads webhooks, APIServices, EndpointSlices and that one ConfigMap only to check when the core
+certificates expire: CA bundles and the addresses of the API server.
 
 The permission on `metrics.k8s.io` yields numbers only: the current CPU and memory usage per
 node from the metrics server, requested through the API server (no additional network access).
@@ -788,9 +961,7 @@ are missing; the agent logs that once.
 
 The agent needs `create` on `subjectaccessreviews` to check the caller's permissions on every
 call ([ADR-002](adr/002-grpc-security.md)); it changes nothing in the cluster. No leases, no
-secrets, no write access to workloads. A Role in its own namespace always grants `get`/`list`/`watch` on `revocations` (device blocks);
-with invitations enabled it additionally grants `get`/`list`/`watch` on `invitations` and `update`
-on `invitations/status` ([ADR-005](adr/005-invitation-enrollment.md)). Users only need `get` on the virtual resource `pulses` in
+secrets, no write access to workloads; the only write right is `invitations/status` ([ADR-005](adr/005-invitation-enrollment.md)). Users only need `get` on the virtual resource `pulses` in
 `kubepulse.io` (`deploy/examples/rbac.yaml`), which grants no real read access to the cluster
 ([security-grpc.md](security-grpc.md#5-rbac)).
 
@@ -798,7 +969,8 @@ The chart also sets `runAsNonRoot`, `readOnlyRootFilesystem`, no privilege escal
 capabilities dropped and a seccomp profile (`deploy/helm/kube-pulse/templates/deployment.yaml`).
 The NetworkPolicy is on by default (`networkPolicy.enabled`) and then requires
 `networkPolicy.apiServerCIDRs`: default deny, inbound only 9090, plus 9443 only when an
-enrollment CA is set; outbound only DNS, the API server and the OIDC issuers
+enrollment CA is set; outbound only DNS and the API server, plus, depending on the settings, the OIDC
+issuers (`idpCIDRs`), the kubelets (`nodeCIDRs`, for their certificates) and with push the relay (`relayCIDRs`)
 (`deploy/helm/kube-pulse/templates/networkpolicy.yaml`, [deploy.md](deploy.md)).
 
 ### High availability
@@ -856,9 +1028,10 @@ Per-IP limits only work if the agent sees the real client IP (`externalTrafficPo
 - **Block list for single device certificates:** `kubepulse device revoke <serial>` blocks one
   certificate, not the person ([ADR-005](adr/005-invitation-enrollment.md)). To block the person,
   use the IdP or RBAC.
-- **Not yet in the app:** no background refresh, no manual entry (setup link
-  only), iPhone only ([app-ios.md](app-ios.md#english)).
-- **Planned:** a native Android app ([ADR-004](adr/004-native-apps.md)); an informer cache against
+- **Not yet in the apps:** they fetch the live state only in the foreground; in the background there are
+  notifications and widgets through the relay. No manual entry, only a setup link or an invitation
+  ([app-ios.md](app-ios.md#english)).
+- **Planned:** an informer cache for pods as well (nodes already have a watch) against
   the load of several replicas ([ADR-001](adr/001-project-context.md#ha-design)).
 - **No analytics, no tracking** in the app ([app-ios.md](app-ios.md#english)).
 
@@ -890,5 +1063,6 @@ The constants `ProtocolLevel` and `MinAppLevel` live in `internal/version/versio
 - [ADR-002: gRPC security, mTLS + OIDC + binding + RBAC](adr/002-grpc-security.md)
 - [ADR-003: device enrollment via an intermediate CA, DPoP](adr/003-device-enrollment.md)
 - [ADR-004: native apps, only Protobuf shared](adr/004-native-apps.md)
+- [ADR-005: enrollment by invitation, one narrow write right](adr/005-invitation-enrollment.md)
 
-Operations: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md); app: [app-ios.md](app-ios.md#english).
+Operations: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md), [relay.md](relay.md#english); apps: [app-ios.md](app-ios.md#english), [app-android.md](app-android.md#english).

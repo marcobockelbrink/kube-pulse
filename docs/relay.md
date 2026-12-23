@@ -9,8 +9,9 @@ Der Relay ist ein kleiner, optionaler Go-Dienst außerhalb der Cluster. Er nimmt
 Google (Firebase Cloud Messaging, FCM) weiter
 (Entwurf: [Spec](superpowers/specs/2026-12-09-push-feedback-design.md)).
 
-Für Überwachung, Anmeldung und Verlauf ist er nie nötig. Die App spricht ihn nur an, wenn
-jemand Feedback absendet; ohne Internet zeigt sie „Ohne Internet nicht möglich – schreib an
+Für Überwachung, Anmeldung und Verlauf ist er nie nötig. Die Apps sprechen ihn nur an,
+wenn Push für einen Cluster an ist (Anmeldung, Schlafzeit, Stand, auch für die Widgets), und die iOS-App, wenn
+jemand Feedback absendet; ohne Internet zeigt sie dann „Ohne Internet nicht möglich – schreib an
 app@bockelbrink.net“ und behält die Eingaben.
 
 ### Endpunkte
@@ -18,7 +19,7 @@ app@bockelbrink.net“ und behält die Eingaben.
 | Endpunkt | Zweck |
 |---|---|
 | `POST /v1/feedback` | Feedback (multipart): `text`, `email` (optional), `app_version`, `os_version`, `install_id`, bis zu 3 × `image` |
-| `PUT /v1/subscriptions/{cluster_id}/{device_id}` | Push-Anmeldung eines iPhones (JSON, unterschrieben mit `subscribe_key`) |
+| `PUT /v1/subscriptions/{cluster_id}/{device_id}` | Push-Anmeldung eines Geräts (JSON, unterschrieben mit `subscribe_key`) |
 | `DELETE /v1/subscriptions/{cluster_id}/{device_id}` | Abmeldung (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
 | `POST /v1/clusters/{cluster_id}/status` | Statusmeldung des Agents, beim Beenden seine Abmeldung (JSON, unterschrieben mit `report_key`) |
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit des Clusters setzen (JSON, unterschrieben mit `subscribe_key`) |
@@ -29,7 +30,7 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `GET /v1/cve/kubernetes` | Öffentliche CVE-Liste zum Kubernetes-Kern für die Agents (JSON, mit `ETag`) |
 | `GET /healthz` | Lebenszeichen, liefert `ok` |
 
-Alles andere antwortet `404 not_found`. Die maschinenlesbare Beschreibung steht in
+Alles andere antwortet `404 not_found`; eine falsche Methode auf `/v1/feedback` und `/v1/cve/kubernetes` `405 method_not_allowed`. Die maschinenlesbare Beschreibung steht in
 [relay-openapi.yaml](relay-openapi.yaml) (OpenAPI 3.1); ein Test hält sie mit den Routen
 des Servers gleich.
 
@@ -39,7 +40,7 @@ des Servers gleich.
 `Retry-After` die Sekunden bis zum nächsten sinnvollen Versuch (Tageslimits: bis Mitternacht
 UTC; Statusmeldungen: bis die älteste Meldung aus dem Stundenfenster fällt).
 
-**Header auf jeder Antwort:** `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`,
+**Header auf jeder Antwort:** `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` (Ausnahme: CVE-Liste),
 `Strict-Transport-Security: max-age=31536000`,
 `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`,
 `Referrer-Policy: no-referrer`.
@@ -134,9 +135,9 @@ Clusternamen und kann die Details nicht lesen.
   Relay legt den Cluster nur an, wenn SHA-256(`report_key` ‖ `subscribe_key`) die
   `cluster_id` ergibt und die Unterschrift mit diesem `report_key` stimmt. Bei bekannten
   Clustern werden `keys` ignoriert – gespeicherte Schlüssel werden nie ersetzt.
-- **Anmeldung:** `platform` = `ios`, `token` Hex (64–200 Zeichen), `environment` nur
+- **Anmeldung:** `platform` = `ios` (`token` Hex, 64–200 Zeichen) oder `android` (FCM-Token, 100–1024 Zeichen), `environment` nur
   `production` (TestFlight und App Store; sonst `400 unsupported_environment`), Schalter
-  `red`, `yellow`, `green`, `details`, optional `notice_min` (je Hinweisart die niedrigste
+  `red`, `yellow`, `green`, `details`, optional `unreachable` und `notice_min` (je Hinweisart die niedrigste
   Stufe, z. B. `{"cve":"high"}`, `{"cert":"d7"}` oder `{"node":"lost"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
   der Push sofort raus, ohne auf die nächste Meldung zu warten – sofern der Relay seit seinem
   Start schon eine Meldung dieses Clusters bekommen hat (der Replika-Stand liegt nur im
@@ -150,7 +151,7 @@ Clusternamen und kann die Details nicht lesen.
   leere Liste heißt „keine offen“). Arten, die der Relay nicht kennt (neuerer Agent), werden
   ungeprüft verworfen, der Bericht gilt trotzdem; bekannte Arten werden streng geprüft. Größe des
   Bodys: 4 KiB Grundbudget plus je bekannter Hinweisart und einmal als Zuschlag für unbekannte
-  Arten 64 × (256 + 128) Byte (bei einer Art ca. 52 KiB); größere Berichte werden mit
+  Arten 64 × (256 + 128) Byte (derzeit 100 KiB); größere Berichte werden mit
   `413 too_large` abgelehnt. Lehnt der Relay einen Bericht mit Hinweisen mit 400 oder 413 ab,
   schickt der Agent ihn sofort einmal ohne `notices` und lässt die Hinweise eine Stunde weg.
 - **Abmeldung:** Beim Beenden (SIGTERM) schickt der Agent ab v0.8.0 einmal eine Meldung mit
@@ -244,7 +245,7 @@ Clusternamen und kann die Details nicht lesen.
   Relay seine eigene Adresse intern noch erreicht (etwa über den lokalen Proxy bei einer
   Störung der Zuleitung, solange der Name noch auflösbar ist), bleibt unentdeckt. Dort hilft
   weiter der Massenschutz.
-- Body je Anfrage ≤ 4 KB, `Content-Type: application/json`, genau ein Objekt ohne unbekannte
+- Body je Anfrage ≤ 4 KiB (Statusmeldung mit Hinweisen bis 100 KiB, Einstellungen 1 KiB), `Content-Type: application/json`, genau ein Objekt ohne unbekannte
   Felder; `cluster_id` und `device_id` je 32 Hex-Zeichen (klein).
 
 | Fehler | Bedeutung |
@@ -257,7 +258,7 @@ Clusternamen und kann die Details nicht lesen.
 | `404 not_found` | Einstellungen: Cluster unbekannt oder nichts gespeichert |
 | `409 conflict` | Einstellungen: `version` nicht höher als die gespeicherte (diese steht im Body) |
 | `409 replayed` | genau diese unterschriebene Anfrage hat schon gewirkt |
-| `413 too_large` | Body über 4 KB |
+| `413 too_large` | Body über der Grenze der Route |
 | `429 rate_limited` | Grenze erreicht (siehe unten) |
 | `500 internal` | Fehler im Relay (etwa Datenbank); der Agent versucht es später erneut |
 | `503 push_unavailable` | kein Push-Dienst eingerichtet, für Anmeldungen: der Dienst dieser Plattform (APNs für `ios`, FCM für `android`) fehlt, oder 100 000 Cluster erreicht |
@@ -292,15 +293,18 @@ nicht verbrauchen.
   Fehlercode („push rejected“, `code`, `count`). Wer zusätzlich drosseln will, kann am
   Reverse-Proxy (z. B. Caddy) eine Rate-Grenze ergänzen.
 - **Einrichtungsfehler** bei APNs (`BadTopic`, `TopicDisallowed`, `MissingTopic`, Zertifikat,
-  sonstige `403`) und FCM (`403` ohne `SENDER_ID_MISMATCH`, Ablehnung am Token-Endpunkt)
+  sonstige `403`) und FCM (jede `403`, auch `SENDER_ID_MISMATCH`, Ablehnung am Token-Endpunkt)
   verbrauchen keinen Alarm: Der Relay versucht es weiter und loggt höchstens
   einmal je Minute eine Error-Zeile, ohne Token.
 
 - Gespeichert je Cluster: `cluster_id`, `report_key`, `subscribe_key`, Zeit der letzten
   Meldung, Zeit der Abmeldung, Schlafzeit. Je Gerät: `device_id`, Push-Token, Schalter, zuletzt gemeldeter und zuletzt
-  gepushter Status, Zeit des letzten Pushes. Der Replika-Stand liegt nur im Speicher.
+  gepushter Status, Zeit des letzten Pushes. Außerdem je Cluster verschlüsselte Einstellungen mit Version und
+  offene Hinweise (Art, Kennzeichen, Stufe, verschlüsselter Kurztext), je Gerät Plattform, Schwelle je
+  Hinweisart und schon gemeldete Hinweise; dazu einmal die CVE-Liste. Der Replika-Stand liegt nur im Speicher.
 - Aufräumen: Cluster samt Anmeldungen nach 90 Tagen ohne Meldung (täglicher Lauf); Tokens, die
-  Apple als ungültig meldet (`400 BadDeviceToken`, `410`), sofort.
+  Apple (`400 BadDeviceToken`/`DeviceTokenNotForTopic`, `410`) oder Google (`404 UNREGISTERED`,
+  `400 INVALID_ARGUMENT`) als ungültig meldet, sofort.
 - Logs enthalten nie Token, Schlüssel, Unterschriften, Bodys, Details, Schlafzeiten oder
   Geräte-IDs; die `cluster_id` höchstens mit den ersten 8 Zeichen.
 
@@ -459,8 +463,9 @@ the app and forwards **push notifications** through Apple (APNs) and Google (Fir
 Messaging, FCM)
 ([spec](superpowers/specs/2026-12-09-push-feedback-design.md), German).
 
-It is never needed for monitoring, sign-in or history. The app only talks to it when someone
-sends feedback; without internet it shows "Not possible without internet – write to
+It is never needed for monitoring, sign-in or history. The apps only talk to it when push
+is on for a cluster (subscription, sleep schedule, state, also for the widgets), and the iOS app when someone sends
+feedback; without internet it then shows "Not possible without internet – write to
 app@bockelbrink.net" and keeps the input.
 
 ### Endpoints
@@ -468,7 +473,7 @@ app@bockelbrink.net" and keeps the input.
 | Endpoint | Purpose |
 |---|---|
 | `POST /v1/feedback` | Feedback (multipart): `text`, `email` (optional), `app_version`, `os_version`, `install_id`, up to 3 × `image` |
-| `PUT /v1/subscriptions/{cluster_id}/{device_id}` | Push subscription of an iPhone (JSON, signed with `subscribe_key`) |
+| `PUT /v1/subscriptions/{cluster_id}/{device_id}` | Push subscription of a device (JSON, signed with `subscribe_key`) |
 | `DELETE /v1/subscriptions/{cluster_id}/{device_id}` | Unsubscribe (signed with `subscribe_key`; `200` even if already gone) |
 | `POST /v1/clusters/{cluster_id}/status` | Status report from the agent, on shutdown its sign-off (JSON, signed with `report_key`) |
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Set the cluster's sleep schedule (JSON, signed with `subscribe_key`) |
@@ -479,7 +484,7 @@ app@bockelbrink.net" and keeps the input.
 | `GET /v1/cve/kubernetes` | Public CVE list for the Kubernetes core, fetched by agents (JSON, with `ETag`) |
 | `GET /healthz` | Liveness, returns `ok` |
 
-Everything else returns `404 not_found`. The machine-readable description is
+Everything else returns `404 not_found`; a wrong method on `/v1/feedback` and `/v1/cve/kubernetes` returns `405 method_not_allowed`. The machine-readable description is
 [relay-openapi.yaml](relay-openapi.yaml) (OpenAPI 3.1); a test keeps it in line with the
 server's routes.
 
@@ -489,7 +494,7 @@ server's routes.
 seconds until a retry makes sense in `Retry-After` (daily limits: until midnight UTC; status
 reports: until the oldest report leaves the one-hour window).
 
-**Headers on every response:** `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`,
+**Headers on every response:** `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` (except the CVE list),
 `Strict-Transport-Security: max-age=31536000`,
 `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`,
 `Referrer-Policy: no-referrer`.
@@ -558,7 +563,7 @@ cannot read the details.
   execution – other clusters are unaffected. When the overall limit (200,000) is reached, a new
   request evicts the oldest completed entry instead of being rejected. Subscribe,
   unsubscribe and sleep schedule changes share a limit of 120 per cluster and hour (`429` with
-  `Retry-After`; counted only after the signature verified). Reading the state changes nothing
+  `Retry-After`; counted only after the signature verified). Reading the state
   has its own quota; there, too, each signature counts once (`409 replayed`, without using up
   the quota), so an app asks at most once per second and device. Errors produced by the Go
   HTTP server itself before relay code runs (malformed request, oversized headers) are plain
@@ -582,9 +587,9 @@ cannot read the details.
   only creates the cluster if SHA-256(`report_key` ‖ `subscribe_key`) yields the `cluster_id`
   and the signature verifies with that `report_key`. For known clusters `keys` are ignored –
   stored keys are never replaced.
-- **Subscription:** `platform` = `ios`, `token` hex (64–200 characters), `environment` only
+- **Subscription:** `platform` = `ios` (`token` hex, 64–200 characters) or `android` (FCM token, 100–1024 characters), `environment` only
   `production` (TestFlight and App Store; otherwise `400 unsupported_environment`), switches
-  `red`, `yellow`, `green`, `details`, optional `notice_min` (per notice kind the lowest level,
+  `red`, `yellow`, `green`, `details`, optional `unreachable` and `notice_min` (per notice kind the lowest level,
   e.g. `{"cve":"high"}`, `{"cert":"d7"}` or `{"node":"lost"}`; absent means no notices). Subscribing to a cluster that is already red sends the
   push right away instead of waiting for the next report – provided the relay has received a
   report from that cluster since it started (replica state is kept in memory only). Otherwise
@@ -598,7 +603,7 @@ cannot read the details.
   means none open). Kinds the relay does not know (newer agent) are dropped unchecked and the
   report still counts; known kinds are validated strictly. Body size: 4 KiB base budget plus,
   per known notice kind and once more as an allowance for unknown kinds, 64 × (256 + 128) bytes
-  (about 52 KiB with one kind); larger reports are rejected with `413 too_large`. If the relay
+  (currently 100 KiB); larger reports are rejected with `413 too_large`. If the relay
   rejects a report carrying notices with 400 or 413, the agent re-sends it once right away
   without `notices` and leaves notices out for one hour.
 - **Sign-off:** on shutdown (SIGTERM) the agent, from v0.8.0, sends one report with
@@ -689,7 +694,7 @@ cannot read the details.
   outage in which the relay still reaches its own address internally (say through the local
   proxy during an uplink failure, as long as the name still resolves) goes unnoticed. The
   mass guard remains the fallback there.
-- Body ≤ 4 KB per request, `Content-Type: application/json`, exactly one object without
+- Body ≤ 4 KiB per request (status report with notices up to 100 KiB, settings 1 KiB), `Content-Type: application/json`, exactly one object without
   unknown fields; `cluster_id` and `device_id` 32 lowercase hex characters each.
 
 | Error | Meaning |
@@ -702,7 +707,7 @@ cannot read the details.
 | `404 not_found` | settings: cluster unknown or nothing stored |
 | `409 conflict` | settings: `version` not higher than the stored one (which is in the body) |
 | `409 replayed` | this exact signed request has already taken effect |
-| `413 too_large` | body over 4 KB |
+| `413 too_large` | body over the route's limit |
 | `429 rate_limited` | limit reached (see below) |
 | `500 internal` | relay error (e.g. database); the agent retries later |
 | `503 push_unavailable` | no push provider configured; for subscriptions: the provider of that platform (APNs for `ios`, FCM for `android`) is missing; or 100,000 clusters reached |
@@ -735,16 +740,19 @@ Limits only count after a valid signature, so strangers cannot use up a cluster'
   rejected", `code`, `count`). Operators who want extra throttling can add a rate limit at the
   reverse proxy (e.g. Caddy).
 - **Configuration errors** at APNs (`BadTopic`, `TopicDisallowed`, `MissingTopic`, certificate,
-  any other `403`) and FCM (`403` other than `SENDER_ID_MISMATCH`, refusal at the token
+  any other `403`) and FCM (any `403`, including `SENDER_ID_MISMATCH`, refusal at the token
   endpoint) do not consume an alert: the relay keeps retrying and logs an error line at
   most once a minute, without the token.
 
 - Stored per cluster: `cluster_id`, `report_key`, `subscribe_key`, time of the last report,
   time of the sign-off, sleep schedule.
   Per device: `device_id`, push token, switches, last reported and last pushed status, time
-  of the last push. Replica state is kept in memory only.
+  of the last push. Also per cluster encrypted settings with version and open notices (kind, tag, level,
+  encrypted short text), per device platform, threshold per notice kind and notices already sent; plus one
+  copy of the CVE list. Replica state is kept in memory only.
 - Cleanup: clusters and their subscriptions after 90 days without a report (daily run);
-  tokens Apple reports as invalid (`400 BadDeviceToken`, `410`) immediately.
+  tokens that Apple (`400 BadDeviceToken`/`DeviceTokenNotForTopic`, `410`) or Google (`404 UNREGISTERED`,
+  `400 INVALID_ARGUMENT`) reports as invalid immediately.
 - Logs never contain tokens, keys, signatures, bodies, details, sleep schedules or device
   IDs; the `cluster_id` at most with its first 8 characters.
 
