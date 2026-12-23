@@ -473,9 +473,9 @@ class AppModelPushTest {
         assertEquals(listOf(cfg.clusterId), env.notifications.cancelled)
     }
 
-    /** Voreinstellung ganz aus, Schalter auf der Bestätigung trotzdem an: Rot (wie die Beschriftung sagt). */
+    /** Voreinstellung ganz aus, Schalter auf der Bestätigung trotzdem an: die Voreinstellung ab Werk (wie der Hinweis sagt). */
     @Test
-    fun switchOnWithAllDefaultsOffSubscribesRed() = runTest {
+    fun switchOnWithAllDefaultsOffUsesFactoryDefault() = runTest {
         val env = TestEnv(this)
         env.notifications.allowed = true
         env.login = { _, _ -> env.tokens(access = "fresh") }
