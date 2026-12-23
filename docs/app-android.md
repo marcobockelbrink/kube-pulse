@@ -361,7 +361,7 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
   Relay (`status` in `GET …/state/…`). Eine Status-Mitteilung lässt die Widgets sofort beim Relay nachfragen. Den Relay fragt ein Widget nur für
   Cluster, bei denen ein Mitteilungs-Schalter an ist; andere zeigen nur, was die App sah.
 - **Alter:** Android lädt Widgets alle 30 min neu; grau zeichnet sie ein ungenauer Wecker, bis zu 10 min nach dem Ablauf. Ein Stand gilt eine Stunde ab der letzten Meldung des Clusters, danach wird er grau („Stand veraltet“), nie bleibt altes
-  Grün stehen. Fällt ein Cluster aus, ohne dass eine Mitteilung kommt, kann sein Widget also bis zu einer Stunde
+  Grün stehen. Fällt ein Cluster aus, ohne dass eine Mitteilung kommt, kann sein Widget also bis zu 70 min
   die alte Farbe zeigen. „Nicht erreichbar“ steht nur da, wenn der Relay es beim Lesen so sah. Schlafende Cluster erscheinen ruhig.
 - **Plattform-Update:** Blau zeigt das Widget nur, wenn die App es selbst sah; der Agent meldet dem Relay in
   dieser Zeit Grün statt Gelb.
@@ -627,7 +627,7 @@ also clears the cluster's notification.
   ask the relay at once. They ask it only for clusters with a notification switch on.
 - **Age:** Android reloads widgets every 30 min. A state is valid for one hour after the cluster's last report, then it
   turns grey, at most 10 min late. If a cluster fails without a notification arriving, its widget can show the old colour
-  for up to an hour.
+  for up to 70 min.
 - **Platform update:** blue only if the app saw it itself; during an update the agent reports green instead of yellow to
   the relay.
 - **Privacy:** "Cluster status" names clusters and is excluded from the lock screen (`not_keyguard`, Android 16 and
