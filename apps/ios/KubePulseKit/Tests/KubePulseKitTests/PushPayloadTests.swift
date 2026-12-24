@@ -19,6 +19,7 @@ struct PushVectors: Decodable {
   let notice_cert: Notice
   /// Hinweis zu einem verschwundenen Node (`pushproto.SealNode`), Art `node`.
   let notice_node: Notice
+  let notice_support: Notice
 
   static func load() throws -> PushVectors {
     var url = URL(fileURLWithPath: #filePath)

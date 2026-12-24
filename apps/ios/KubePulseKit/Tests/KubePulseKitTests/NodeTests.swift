@@ -141,7 +141,7 @@ private func sealNode(_ json: String, key: Data, clusterID: String = cid, kind: 
 
   private func body(_ r: HTTPStub.Request) -> String { String(decoding: r.body, as: UTF8.self) }
 
-  /// Relay ohne `node`: erst ohne `node`, dann gilt `cert` und `cve` weiter.
+  /// Relay ohne `node` (und damit auch ohne das neuere `support`): `cert` und `cve` gelten weiter.
   @Test func relayWithoutNodeKeepsCertAndCve() async throws {
     let v = try PushVectors.load()
     let stub = HTTPStub { r in
@@ -149,12 +149,12 @@ private func sealNode(_ json: String, key: Data, clusterID: String = cid, kind: 
     }
     let r = try await RelayClient(session: stub.session).subscribe(
       try config(v), deviceID: Self.device, apnsToken: Self.token, switches: .defaultNew)
-    #expect(r == RelaySupport(unreachable: true, notices: true, certNotices: true, nodeNotices: false))
-    #expect(stub.requests.count == 2)
-    #expect(body(stub.requests[1]).hasSuffix(#""notice_min":{"cve":"high","cert":"d30"}}"#))
+    #expect(r == RelaySupport(unreachable: true, notices: true, certNotices: true, nodeNotices: false, supportNotices: false))
+    #expect(stub.requests.count == 3)
+    #expect(body(stub.requests[2]).hasSuffix(#""notice_min":{"cve":"high","cert":"d30"}}"#))
   }
 
-  /// Relay, der nur `cve` kennt: `node` und `cert` fallen weg, `cve` bleibt.
+  /// Relay, der nur `cve` kennt: `support`, `node` und `cert` fallen weg, `cve` bleibt.
   @Test func relayWithOnlyCveKeepsCve() async throws {
     let v = try PushVectors.load()
     let stub = HTTPStub { r in
@@ -163,9 +163,9 @@ private func sealNode(_ json: String, key: Data, clusterID: String = cid, kind: 
     }
     let r = try await RelayClient(session: stub.session).subscribe(
       try config(v), deviceID: Self.device, apnsToken: Self.token, switches: .defaultNew)
-    #expect(r == RelaySupport(unreachable: true, notices: true, certNotices: false, nodeNotices: false))
-    #expect(stub.requests.count == 3, "alle Arten, ohne `node`, ohne `cert`")
-    #expect(body(stub.requests[2]).hasSuffix(#""notice_min":{"cve":"high"}}"#))
+    #expect(r == RelaySupport(unreachable: true, notices: true, certNotices: false, nodeNotices: false, supportNotices: false))
+    #expect(stub.requests.count == 4, "alle Arten, ohne `support`, ohne `node`, ohne `cert`")
+    #expect(body(stub.requests[3]).hasSuffix(#""notice_min":{"cve":"high"}}"#))
   }
 
   /// Nur `node` an (Rest aus): ein Relay ohne `node` bekommt die Anmeldung ohne `notice_min`.
