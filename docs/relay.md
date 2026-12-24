@@ -24,7 +24,7 @@ app@bockelbrink.net“ und behält die Eingaben.
 | `POST /v1/clusters/{cluster_id}/status` | Statusmeldung des Agents, beim Beenden seine Abmeldung (JSON, unterschrieben mit `report_key`) |
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit des Clusters setzen (JSON, unterschrieben mit `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Schlafzeit entfernen (unterschrieben mit `subscribe_key`; fehlt sie schon, trotzdem `200`) |
-| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung, Ampelfarbe (`status`, schlechteste Replika der letzten 20 min; fehlt ohne Meldung, nach der Abmeldung und bis zur ersten Meldung nach einem Relay-Start) und Abmeldung lesen (unterschrieben mit `subscribe_key`) |
+| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Schlafzeit, letzte Meldung, Ampelfarbe (`status`, schlechteste Replika der letzten 20 min; fehlt ohne Meldung, nach der Abmeldung und bis zur ersten Meldung nach einem Relay-Start), laufendes Update (`updating`) und Abmeldung lesen (unterschrieben mit `subscribe_key` oder dem Leseschlüssel des Geräts) |
 | `PUT /v1/clusters/{cluster_id}/settings` | Verschlüsselte Cluster-Einstellungen des Agents ablegen (JSON, unterschrieben mit `report_key`) |
 | `GET /v1/clusters/{cluster_id}/settings` | Sie abholen (unterschrieben mit `report_key`, leerer Body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Öffentliche CVE-Liste zum Kubernetes-Kern für die Agents (JSON, mit `ETag`) |
@@ -145,6 +145,15 @@ Clusternamen und kann die Details nicht lesen.
   Einstellungen (`ON DELETE CASCADE`). Fragen beide Replikas in derselben Sekunde ab, tragen die
   `GET`-Anfragen dieselbe Unterschrift (kein Body, gleicher Pfad): die zweite bekommt
   `409 replayed` und holt den Stand beim nächsten Bericht nach. Das ist gewollt und kein Fehler.
+- **Leseschlüssel für den Stand (Uhr):** `HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id)`,
+  32 Byte. Das Handy leitet ihn ab und gibt ihn der Uhr; der `subscribe_key` bleibt auf dem Handy. Der
+  Relay rechnet ihn nach und speichert nichts dazu. Er gilt nur für
+  `GET /v1/clusters/{cluster_id}/state/{device_id}` mit genau dieser Geräte-ID; An- und Abmelden,
+  Schlafzeit, andere Geräte und andere Cluster ergeben `401 bad_signature`. Wer ihn hat, sieht Ampelfarbe,
+  letzte Meldung, Abmeldung, Schlafzeit und ob ein Update läuft, sonst nichts. **Er lässt sich nicht einzeln sperren**, auch
+  nicht durch Abmelden des Geräts: Er gilt, bis der Agent einen neuen `push_key` bekommt (danach
+  zeigt er nur noch den letzten Stand der alten `cluster_id`, bis der Relay sie nach 90 Tagen löscht). Abfragen damit
+  zählen zum Kontingent des Stands (1200). Testvektor: `state_read_key` in `testdata/push/vectors.json`.
 - **Erstkontakt:** Kennt der Relay die `cluster_id` nicht, antwortet er `404 unknown_cluster`;
   der Agent schickt die Meldung dann einmal mit `keys` (`report_key`, `subscribe_key`). Der
   Relay legt den Cluster nur an, wenn SHA-256(`report_key` ‖ `subscribe_key`) die
@@ -169,6 +178,11 @@ Clusternamen und kann die Details nicht lesen.
   Arten 64 × (256 + 128) Byte (derzeit 124 KiB); größere Berichte werden mit
   `413 too_large` abgelehnt. Lehnt der Relay einen Bericht mit Hinweisen mit 400 oder 413 ab,
   schickt der Agent ihn sofort einmal ohne `notices` und lässt die Hinweise eine Stunde weg.
+- **Update läuft (`updating`):** Optionales Feld der Statusmeldung (Wahrheitswert), solange ein Plattform-Update
+  läuft. Der Stand nennt `updating: true`, solange mindestens eine Replika mit Meldung in den letzten 20 min es
+  meldet; sonst fehlt das Feld. Die Farbe `status` bleibt davon unberührt, Mitteilungen löst es weder aus noch
+  ändert es sie. Es liegt nur im Speicher; die Abmeldung einer Replika löscht es. Der Relay erfährt so, dass ein
+  Update läuft, nicht welches.
 - **Abmeldung:** Beim Beenden (SIGTERM) schickt der Agent ab v0.8.0 einmal eine Meldung mit
   `status: bye`, ohne `details` und `keys` (ein Versuch, höchstens 5 s). Sie zählt nicht als
   Meldung. Der Cluster gilt erst als abgemeldet, wenn sich die letzte dem Relay bekannte
@@ -504,7 +518,7 @@ app@bockelbrink.net" and keeps the input.
 | `POST /v1/clusters/{cluster_id}/status` | Status report from the agent, on shutdown its sign-off (JSON, signed with `report_key`) |
 | `PUT /v1/clusters/{cluster_id}/sleep/{device_id}` | Set the cluster's sleep schedule (JSON, signed with `subscribe_key`) |
 | `DELETE /v1/clusters/{cluster_id}/sleep/{device_id}` | Remove the sleep schedule (signed with `subscribe_key`; `200` even if already gone) |
-| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report, status colour (`status`, worst replica of the last 20 min; absent without a report, after the sign-off and until the first report after a relay start) and sign-off (signed with `subscribe_key`) |
+| `GET /v1/clusters/{cluster_id}/state/{device_id}` | Read sleep schedule, last report, status colour (`status`, worst replica of the last 20 min; absent without a report, after the sign-off and until the first report after a relay start), running update (`updating`) and sign-off (signed with `subscribe_key` or the device's read key) |
 | `PUT /v1/clusters/{cluster_id}/settings` | Store the agent's encrypted cluster settings (JSON, signed with `report_key`) |
 | `GET /v1/clusters/{cluster_id}/settings` | Fetch them (signed with `report_key`, empty body, `ETag`) |
 | `GET /v1/cve/kubernetes` | Public CVE list for the Kubernetes core, fetched by agents (JSON, with `ETag`) |
@@ -623,6 +637,15 @@ cannot read the details.
   with the cluster (`ON DELETE CASCADE`). If both replicas fetch in the same second, their
   `GET` requests carry the same signature (no body, same path): the second gets
   `409 replayed` and catches up at its next report. This is intended, not an error.
+- **Read key for the state (watch):** `HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id)`,
+  32 bytes. The phone derives it and hands it to the watch; the `subscribe_key` stays on the phone. The
+  relay recomputes it and stores nothing for it. It is only valid for
+  `GET /v1/clusters/{cluster_id}/state/{device_id}` with exactly that device id; subscribing,
+  unsubscribing, the sleep schedule, other devices and other clusters answer `401 bad_signature`. Whoever holds it sees the
+  status colour, last report, sign-off, sleep schedule and whether an update is running, nothing else. **It cannot be revoked on its
+  own**, not even by unsubscribing the device: it is valid until the agent gets a new `push_key` (after that it
+  only shows the last state of the old `cluster_id` until the relay deletes it after 90 days). Reads with it
+  count towards the state quota (1200). Test vector: `state_read_key` in `testdata/push/vectors.json`.
 - **First contact:** for an unknown `cluster_id` the relay answers `404 unknown_cluster`; the
   agent then sends the report once more with `keys` (`report_key`, `subscribe_key`). The relay
   only creates the cluster if SHA-256(`report_key` ‖ `subscribe_key`) yields the `cluster_id`
@@ -647,6 +670,11 @@ cannot read the details.
   (currently 124 KiB); larger reports are rejected with `413 too_large`. If the relay
   rejects a report carrying notices with 400 or 413, the agent re-sends it once right away
   without `notices` and leaves notices out for one hour.
+- **Update running (`updating`):** optional boolean of the status report while a platform update is
+  running. The state says `updating: true` as long as at least one replica that reported within the last 20 min
+  says so; otherwise the field is absent. The `status` colour is unaffected, and it neither triggers nor
+  changes a notification. It is kept in memory only; a replica's sign-off clears it. The relay thus learns that
+  an update is running, not which one.
 - **Sign-off:** on shutdown (SIGTERM) the agent, from v0.8.0, sends one report with
   `status: bye`, without `details` and `keys` (one attempt, at most 5 s). It does not count as
   a report. The cluster only counts as signed off once the last replica known to the relay has

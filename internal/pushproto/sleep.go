@@ -50,7 +50,10 @@ type ClusterState struct {
 	LastReport string         `json:"last_report"` // RFC 3339
 	// Status: green | yellow | red, wie für die Mitteilungen; fehlt ohne Meldung
 	// in den letzten 20 min, nach der Abmeldung und kurz nach einem Relay-Start.
-	Status    string `json:"status,omitempty"`
+	Status string `json:"status,omitempty"`
+	// Updating: Eine Replika hat in den letzten 20 min ein laufendes Update
+	// gemeldet; fehlt sonst.
+	Updating  bool   `json:"updating,omitempty"`
 	SignedOff string `json:"signed_off,omitempty"` // RFC 3339; fehlt, wenn nicht abgemeldet
 }
 

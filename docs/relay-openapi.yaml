@@ -404,15 +404,18 @@ paths:
     get:
       tags: [push]
       operationId: getClusterState
-      summary: Read sleep schedule, last report and sign-off of a cluster
+      summary: Read a cluster's state (colour, last report, update, sleep schedule, sign-off)
       description: |
-        Signed with the cluster's subscribe key over an empty body. Returns
-        nothing but the sleep schedule, the last report, the status colour and the sign-off. Each signature
+        Signed over an empty body with the cluster's subscribe key or with the
+        read key of the device in the path. Returns nothing but the sleep
+        schedule, the last report, the status colour, whether an update is
+        running and the sign-off. Each signature
         counts once (`409 replayed`, which does not use up the quota), so a
         device asks at most once per second; at most 1200 reads per cluster
         per rolling hour.
       security:
         - subscribeSignature: []
+        - stateReadSignature: []
       responses:
         "200":
           description: Cluster state.
@@ -552,6 +555,15 @@ components:
       in: header
       name: KP-Signature
       description: HMAC-SHA256 with the cluster's subscribe key (see top-level description).
+    stateReadSignature:
+      type: apiKey
+      in: header
+      name: KP-Signature
+      description: >-
+        HMAC-SHA256 with the device's read key, itself
+        HMAC-SHA256(subscribe key, "kube-pulse/state-read/v1|" + device id), raw 32 bytes.
+        Valid only for reading the state with exactly that device id. It cannot be revoked
+        on its own; it is valid until the agent gets a new push key.
   parameters:
     Cluster:
       name: cluster
@@ -662,6 +674,12 @@ components:
           contentEncoding: base64
           maxLength: 2048
           description: AES-256-GCM sealed details (nonce‖ciphertext); the relay cannot read them.
+        updating:
+          type: boolean
+          default: false
+          description: >-
+            A platform update is running. Never changes the status colour and never triggers a
+            notification. No effect with status `bye`.
         notices:
           type: object
           description: >-
@@ -885,6 +903,11 @@ components:
           description: >-
             Worst status of all replicas that reported within 20 minutes. Absent without such a
             report, after the sign-off and until the first report after a relay start.
+        updating:
+          type: boolean
+          description: >-
+            Present (true) while any replica that reported within 20 minutes says a platform
+            update is running.
         signed_off:
           type: string
           format: date-time
