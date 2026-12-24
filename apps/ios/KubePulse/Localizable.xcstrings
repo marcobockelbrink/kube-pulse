@@ -415,13 +415,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Es gilt deine Voreinstellung für neue Cluster (Einstellungen → Benachrichtigungen), ist sie ganz aus, nur „Rot“; ändern kannst du das jederzeit auf der Cluster-Seite."
+            "value": "Es gilt deine Voreinstellung für neue Cluster (Einstellungen → Benachrichtigungen), ist sie ganz aus, die ab Werk: Rot, Nicht erreichbar, Sicherheitslücken ab hoch, Zertifikate, Verschwundene Nodes; ändern kannst du das jederzeit auf der Cluster-Seite."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your default for new clusters applies (Settings → Notifications), or only “Red” if it is all off; you can change it any time on the cluster’s page."
+            "value": "Your default for new clusters applies (Settings → Notifications), or the factory default if it is all off: red, unreachable, vulnerabilities high and up, certificates, disappeared nodes; you can change it any time on the cluster’s page."
           }
         }
       }
