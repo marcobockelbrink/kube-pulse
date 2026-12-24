@@ -114,6 +114,7 @@ func nextPatch(t *testing.T, gitVersion string) string {
 // e2eRelay mirrors the wiring of internal/relay/server.New, with the short
 // notifier times the test needs (server.Config does not expose them).
 type e2eRelay struct {
+	mux    *http.ServeMux
 	st     *store.Store
 	sender *deliver.Fake
 	srv    *httptest.Server
@@ -143,15 +144,15 @@ func startRelay(ctx context.Context, t *testing.T, osvURL, feedURL string, log *
 	srv := httptest.NewUnstartedServer(mux)
 	srv.StartTLS()
 	t.Cleanup(func() { srv.Close(); wg.Wait(); _ = st.Close() })
-	return &e2eRelay{st: st, sender: sender, srv: srv}
+	return &e2eRelay{mux: mux, st: st, sender: sender, srv: srv}
 }
 
 // subscribe registers an iOS device like the app does (signed with the
-// subscribe key), for cve notices from level low on with their short text,
-// no status messages.
-func (r *e2eRelay) subscribe(ctx context.Context, keys pushproto.Keys, clusterID, deviceID string) (int, string) {
+// subscribe key), for the notices in noticeMin with their short text, no status
+// messages.
+func (r *e2eRelay) subscribe(ctx context.Context, keys pushproto.Keys, clusterID, deviceID string, noticeMin map[string]string) (int, string) {
 	body, _ := json.Marshal(pushproto.Subscription{Platform: "ios", Token: strings.Repeat("ab", 32), Environment: "production",
-		Details: true, NoticeMin: map[string]string{"cve": "low"}})
+		Details: true, NoticeMin: noticeMin})
 	path := "/v1/subscriptions/" + clusterID + "/" + deviceID
 	ts := time.Now().Unix()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPut, r.srv.URL+path, bytes.NewReader(body))
@@ -167,7 +168,7 @@ func (r *e2eRelay) subscribe(ctx context.Context, keys pushproto.Keys, clusterID
 	return resp.StatusCode, string(b)
 }
 
-// noticeCalls returns the fake sender's cve notice messages with status st.
+// noticeCalls returns the fake sender's notice messages with status st.
 func (r *e2eRelay) noticeCalls(st string) []deliver.Call {
 	var out []deliver.Call
 	for _, c := range r.sender.Calls() {
@@ -295,7 +296,7 @@ func TestCVENoticeEndToEnd(t *testing.T) {
 
 	// 3) a device subscribes (cve from low on) and gets notice_new
 	device := strings.Repeat("0d", 16)
-	if code, body := relay.subscribe(ctx, keys, clusterID, device); code != http.StatusOK {
+	if code, body := relay.subscribe(ctx, keys, clusterID, device, map[string]string{"cve": "low"}); code != http.StatusOK {
 		t.Fatalf("subscribe: %d %s", code, body)
 	}
 	waitFor(ctx, t, "notice_new", time.Minute, func() bool { return len(relay.noticeCalls(pushproto.PushNoticeNew)) > 0 })
