@@ -72,6 +72,7 @@ type Config struct {
 type replica struct {
 	status, details string
 	at              time.Time
+	updating        bool // Plattform-Update läuft; nur für den Stand
 }
 
 type cluster struct {
@@ -156,7 +157,7 @@ func short(id string) string {
 
 // Report merkt die Meldung einer Replika und weckt Run. Blockiert nie auf
 // Store oder Zustellung. Unbekannte Status werden ignoriert.
-func (n *Notifier) Report(clusterID, replicaID, status, details string) {
+func (n *Notifier) Report(clusterID, replicaID, status, details string, updating bool) {
 	if rank(status) == 0 {
 		return
 	}
@@ -167,7 +168,7 @@ func (n *Notifier) Report(clusterID, replicaID, status, details string) {
 		c = &cluster{replicas: map[string]replica{}}
 		n.clusters[clusterID] = c
 	}
-	c.replicas[replicaID] = replica{status, details, now}
+	c.replicas[replicaID] = replica{status, details, now, updating}
 	n.refresh(clusterID, c, now)
 	c.dirty = true
 	n.mu.Unlock()
@@ -195,6 +196,24 @@ func (n *Notifier) Status(clusterID string) string {
 		}
 	}
 	return worst
+}
+
+// Updating meldet, ob eine Replika im Replika-Fenster ein laufendes Update
+// gemeldet hat. Nur für den Stand: Mitteilungen hängen nie davon ab.
+func (n *Notifier) Updating(clusterID string) bool {
+	cutoff := n.cfg.Now().Add(-n.cfg.ReplicaWindow)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := n.clusters[clusterID]
+	if c == nil {
+		return false
+	}
+	for _, r := range c.replicas {
+		if r.updating && !r.at.Before(cutoff) {
+			return true
+		}
+	}
+	return false
 }
 
 // refresh entfernt abgelaufene Replikas, berechnet den wirksamen Status und

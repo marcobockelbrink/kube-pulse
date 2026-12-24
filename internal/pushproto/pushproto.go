@@ -97,6 +97,15 @@ func ClusterID(report, subscribe [32]byte) string {
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
+// StateReadKey leitet aus dem subscribe_key den Leseschlüssel eines Geräts ab:
+// HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id). Er gilt
+// nur für GET /v1/clusters/{cluster_id}/state/{device_id} dieses Geräts.
+func StateReadKey(subscribeKey []byte, deviceID string) []byte {
+	m := hmac.New(sha256.New, subscribeKey)
+	m.Write([]byte("kube-pulse/state-read/v1|" + deviceID))
+	return m.Sum(nil)
+}
+
 func mac(key []byte, method, path string, ts int64, body []byte) []byte {
 	sum := sha256.Sum256(body)
 	m := hmac.New(sha256.New, key)
@@ -237,6 +246,9 @@ type StatusReport struct {
 	Time    string      `json:"time"`    // RFC 3339
 	Details string      `json:"details,omitempty"`
 	Keys    *ReportKeys `json:"keys,omitempty"` // nur beim Erstkontakt
+	// Updating: Ein Plattform-Update läuft. Ändert die Farbe nicht und löst
+	// keine Mitteilung aus; bei bye ohne Wirkung.
+	Updating bool `json:"updating,omitempty"`
 	// Hinweise je Art. Fehlt das Feld oder die Art: keine Aussage; leere
 	// Liste: nichts offen.
 	Notices map[string][]Notice `json:"notices,omitempty"`

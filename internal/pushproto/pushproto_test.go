@@ -33,6 +33,8 @@ type vectors struct {
 
 	StatusSignature       signatureVector `json:"status_signature"`
 	SubscriptionSignature signatureVector `json:"subscription_signature"`
+	// StateReadKey: der Leseschlüssel eines Geräts für den Stand (Uhr).
+	StateReadKey stateReadKeyVector `json:"state_read_key"`
 
 	Details detailsVector `json:"details"`
 	// DetailsRollouts: Details mit einem hängenden Rollout (Name vorn).
@@ -108,6 +110,11 @@ type signatureVector struct {
 	Signature string `json:"signature"`
 }
 
+type stateReadKeyVector struct {
+	DeviceID string `json:"device_id"`
+	Key      string `json:"key"`
+}
+
 type detailsVector struct {
 	ClusterID string `json:"cluster_id"` // AAD
 	Plaintext string `json:"plaintext"`
@@ -142,7 +149,8 @@ func buildVectors(t *testing.T) vectors {
 	statusBody := `{"replica":"0011223344556677","status":"red","time":"2025-12-09T17:06:40Z"}`
 	statusPath := "/v1/clusters/" + cid + "/status"
 	subBody := `{"platform":"ios","token":"` + strings.Repeat("ab", 32) + `","environment":"production","red":true,"yellow":false,"green":false,"details":true}`
-	subPath := "/v1/subscriptions/" + cid + "/" + strings.Repeat("0123456789abcdef", 2)
+	deviceID := strings.Repeat("0123456789abcdef", 2)
+	subPath := "/v1/subscriptions/" + cid + "/" + deviceID
 
 	d := Details{NodesNotReady: 1, PodsCrashing: 2, Names: []string{"node-a", "web-7d9f"}}
 	var nonce [12]byte
@@ -206,6 +214,10 @@ func buildVectors(t *testing.T) vectors {
 		SubscriptionSignature: signatureVector{
 			Key: "subscribe_key", Method: "PUT", Path: subPath, Timestamp: vectorTimestamp, Body: subBody,
 			Signature: Sign(keys.Subscribe[:], "PUT", subPath, vectorTimestamp, []byte(subBody)),
+		},
+		StateReadKey: stateReadKeyVector{
+			DeviceID: deviceID,
+			Key:      hex.EncodeToString(StateReadKey(keys.Subscribe[:], deviceID)),
 		},
 		Details: detailsVector{
 			ClusterID: cid,
@@ -332,6 +344,20 @@ func TestVectorsAreUpToDate(t *testing.T) {
 	want := buildVectors(t)
 	if got := loadVectors(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("vectors.json veraltet, mit -update neu schreiben:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// Der erwartete Schlüssel ist außerhalb von Go berechnet (Python, hmac):
+// Er hält Kontext und Trennzeichen fest, auch wenn jemand -update aufruft.
+func TestStateReadKeyVector(t *testing.T) {
+	const want = "53cfc26a2572c438e42b0b22357dc3d8d04aa12a320a6e828358eebe2ec70097"
+	v := loadVectors(t)
+	sub := unhex32(t, v.SubscribeKey)
+	if v.StateReadKey.Key != want {
+		t.Errorf("vector state_read_key = %q, want %s", v.StateReadKey.Key, want)
+	}
+	if got := hex.EncodeToString(StateReadKey(sub[:], "0123456789abcdef0123456789abcdef")); got != want {
+		t.Errorf("StateReadKey = %q, want %s", got, want)
 	}
 }
 

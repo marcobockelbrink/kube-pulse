@@ -5,7 +5,7 @@
 //	POST   /v1/clusters/{cluster}/status          (Schlüssel report_key)
 //	PUT    /v1/clusters/{cluster}/sleep/{device}  (Schlüssel subscribe_key)
 //	DELETE /v1/clusters/{cluster}/sleep/{device}  (Schlüssel subscribe_key)
-//	GET    /v1/clusters/{cluster}/state/{device}  (Schlüssel subscribe_key)
+//	GET    /v1/clusters/{cluster}/state/{device}  (Schlüssel subscribe_key oder Leseschlüssel des Geräts)
 //	PUT    /v1/clusters/{cluster}/settings        (Schlüssel report_key)
 //	GET    /v1/clusters/{cluster}/settings        (Schlüssel report_key)
 //
@@ -90,11 +90,13 @@ const (
 
 // Notifier ist der Teil von notify.Notifier, den die Endpunkte brauchen.
 type Notifier interface {
-	Report(clusterID, replica, status, details string)
+	Report(clusterID, replica, status, details string, updating bool)
 	// SignOff meldet eine Replika ab; true, wenn keine lebende mehr bekannt ist.
 	SignOff(clusterID, replica string) bool
 	// Status liefert die Ampelfarbe des Clusters, "" ohne aktuelle Meldung.
 	Status(clusterID string) string
+	// Updating: Eine lebende Replika meldet ein laufendes Update.
+	Updating(clusterID string) bool
 	Wake(clusterID string)
 	// ReportNotices meldet die Hinweise einer Replika je Art.
 	ReportNotices(clusterID, replica string, rep map[string][]pushproto.Notice)
@@ -282,6 +284,37 @@ func (h *Handler) subscriptionRequest(w http.ResponseWriter, r *http.Request) (c
 
 // deviceRequest ist subscriptionRequest mit dem gespeicherten Cluster.
 func (h *Handler) deviceRequest(w http.ResponseWriter, r *http.Request) (c store.Cluster, device string, body []byte, aerr *apiError) {
+	c, device, body, aerr = h.loadDeviceRequest(w, r)
+	if aerr != nil {
+		return store.Cluster{}, "", nil, aerr
+	}
+	if !h.verify(c.SubscribeKey, r, body) {
+		return store.Cluster{}, "", nil, &errSignature
+	}
+	return c, device, body, nil
+}
+
+// stateRequest ist deviceRequest für den Stand: Hier gilt neben dem
+// subscribe_key auch der daraus abgeleitete Leseschlüssel des Geräts im Pfad.
+func (h *Handler) stateRequest(w http.ResponseWriter, r *http.Request) (store.Cluster, *apiError) {
+	c, device, body, aerr := h.loadDeviceRequest(w, r)
+	if aerr != nil {
+		return store.Cluster{}, aerr
+	}
+	if h.verify(c.SubscribeKey, r, body) {
+		return c, nil
+	}
+	// Aus einem zu kurzen subscribe_key wird nichts abgeleitet: verify sähe
+	// dem 32 Byte langen Ergebnis die schwache Herkunft nicht an.
+	if len(c.SubscribeKey) >= keyLen && h.verify(pushproto.StateReadKey(c.SubscribeKey, device), r, body) {
+		return c, nil
+	}
+	return store.Cluster{}, &errSignature
+}
+
+// loadDeviceRequest liest Pfad, Body und den gespeicherten Cluster. Die
+// Unterschrift ist danach noch ungeprüft.
+func (h *Handler) loadDeviceRequest(w http.ResponseWriter, r *http.Request) (c store.Cluster, device string, body []byte, aerr *apiError) {
 	cluster, device := r.PathValue("cluster"), r.PathValue("device")
 	if !isHex(cluster, 32) || !isHex(device, 32) {
 		return store.Cluster{}, "", nil, &errField
@@ -297,9 +330,6 @@ func (h *Handler) deviceRequest(w http.ResponseWriter, r *http.Request) (c store
 	if err != nil {
 		h.Log.Error("push: get cluster failed", "err", err)
 		return store.Cluster{}, "", nil, &errInternal
-	}
-	if !h.verify(c.SubscribeKey, r, body) {
-		return store.Cluster{}, "", nil, &errSignature
 	}
 	return c, device, body, nil
 }
@@ -603,7 +633,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	done = true
-	h.Notifier.Report(cluster, rep.Replica, rep.Status, rep.Details)
+	h.Notifier.Report(cluster, rep.Replica, rep.Status, rep.Details, rep.Updating)
 	if rep.Notices != nil {
 		h.Notifier.ReportNotices(cluster, rep.Replica, rep.Notices)
 	}
@@ -665,11 +695,12 @@ func (h *Handler) changeSleep(w http.ResponseWriter, r *http.Request, stage stri
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// state liefert Schlafzeit, letzte Meldung, Ampelfarbe und Abmeldung des
-// Clusters, sonst nichts. Jede Unterschrift gilt einmal: Eine wiederholte Anfrage bekommt
-// 409 replayed und verbraucht nichts vom Lese-Kontingent. Kein Log bei Erfolg.
+// state liefert Schlafzeit, letzte Meldung, Ampelfarbe, laufendes Update und
+// Abmeldung des Clusters, sonst nichts. Jede Unterschrift gilt einmal: Eine
+// wiederholte Anfrage bekommt 409 replayed und verbraucht nichts vom
+// Lese-Kontingent. Kein Log bei Erfolg.
 func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
-	c, _, _, aerr := h.deviceRequest(w, r)
+	c, aerr := h.stateRequest(w, r)
 	if aerr != nil {
 		h.fail(w, *aerr, "state", "")
 		return
@@ -688,7 +719,7 @@ func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := pushproto.ClusterState{LastReport: c.LastReport.UTC().Format(time.RFC3339),
-		Status: h.Notifier.Status(c.ID)}
+		Status: h.Notifier.Status(c.ID), Updating: h.Notifier.Updating(c.ID)}
 	if !c.SignedOff.IsZero() {
 		out.SignedOff = c.SignedOff.UTC().Format(time.RFC3339)
 	}
