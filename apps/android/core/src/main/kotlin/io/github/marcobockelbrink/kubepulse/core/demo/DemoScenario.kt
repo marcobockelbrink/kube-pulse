@@ -3,6 +3,7 @@ package io.github.marcobockelbrink.kubepulse.core.demo
 import io.github.marcobockelbrink.kubepulse.core.CertCheck
 import io.github.marcobockelbrink.kubepulse.core.CertEntry
 import io.github.marcobockelbrink.kubepulse.core.ClusterConfig
+import io.github.marcobockelbrink.kubepulse.core.ClusterInfo
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.CrashingPod
 import io.github.marcobockelbrink.kubepulse.core.CveCheck
@@ -29,6 +30,7 @@ import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** Ein erfundener Cluster des Demo-Modus mit seinem Zustand. */
@@ -115,6 +117,7 @@ object DemoScenario {
             podsStuck = stuck.size,
             platformUpdate = PlatformUpdate(now.minusSeconds(17 * 60), done = 3, total = 14),
             cve = productionCve(now),
+            clusterInfo = productionVersions(now, updating = true),
         ).withLoad(nodes)
     }
 
@@ -145,7 +148,32 @@ object DemoScenario {
         cve = CveCheck(CveState.OK, now.minus(CVE_LIST_AGE), emptyList(), 0),
         // Die Zertifikatsprüfung läuft ebenfalls, ohne Fund (Staging bekommt welche, [stagingCerts]).
         certs = certCheck(emptyList(), now),
+        clusterInfo = clusterInfo("v1.36.8", listOf(VersionCount("v1.36.8", total)), supportDays = 187, now = now),
     )
+
+    /** Versionen im Cluster; [patch] = neuerer Patch, [supportDays] = Tage bis zum Ende des Supports. */
+    private fun clusterInfo(version: String, nodes: List<VersionCount>, patch: String? = null, supportDays: Long, now: Instant) = ClusterInfo(
+        apiServer = version,
+        kubelets = nodes,
+        systems = listOf(VersionCount("Talos (v1.13.1)", nodes.sumOf { it.nodes })),
+        newerPatch = patch,
+        supportEnds = now.truncatedTo(ChronoUnit.DAYS).plus(Duration.ofDays(supportDays)),
+        listTime = now.minus(Duration.ofHours(3)),
+    )
+
+    /**
+     * Produktion passt zum Beispiel-Fund ([productionCve]): 1.31.2 auf 6 Nodes, der Support ist vorbei. Beim
+     * Plattform-Update (14 Nodes) laufen die übrigen 8 schon auf 1.31.6 (wie iOS).
+     */
+    private fun productionVersions(now: Instant, updating: Boolean = false) = clusterInfo(
+        if (updating) "v1.31.6" else "v1.31.2",
+        listOfNotNull(if (updating) VersionCount("v1.31.6", 8) else null, VersionCount("v1.31.2", 6)),
+        "1.31.14", supportDays = 0, now = now,
+    ).copy(supportEnds = Instant.parse("2025-11-11T00:00:00Z"))
+
+    /** Staging hinkt hinterher (wie iOS): ein Node älter, neuer Patch da, Support endet bald. */
+    private fun stagingVersions(now: Instant) =
+        clusterInfo("v1.35.6", listOf(VersionCount("v1.35.6", 2), VersionCount("v1.35.4", 1)), "1.35.12", supportDays = 45, now = now)
 
     private val CVE_LIST_AGE: Duration = Duration.ofHours(2)
 
@@ -344,11 +372,11 @@ object DemoScenario {
 
     internal fun productionRed(now: Instant) =
         pulse(PulseStatus.RED, ready = 5, total = 6, running = 487, now)
-            .copy(notReadyNodes = listOf(worker4(now.minusSeconds(180))), cve = productionCve(now))
+            .copy(notReadyNodes = listOf(worker4(now.minusSeconds(180))), cve = productionCve(now), clusterInfo = productionVersions(now))
             .withLoad(productionNodes(worker4Measured = false))
 
     internal fun productionGreen(now: Instant) =
-        pulse(PulseStatus.GREEN, ready = 6, total = 6, running = 487, now).copy(cve = productionCve(now))
+        pulse(PulseStatus.GREEN, ready = 6, total = 6, running = 487, now).copy(cve = productionCve(now), clusterInfo = productionVersions(now))
             .withLoad(productionNodes(worker4Measured = true))
 
     internal fun stagingYellow(now: Instant): PulseSnapshot {
@@ -365,6 +393,7 @@ object DemoScenario {
             nodeNotices = notices,
             nodesNoticed = notices.size,
             certs = stagingCerts(now),
+            clusterInfo = stagingVersions(now),
         ).withLoad(stagingNodes())
     }
 
@@ -407,7 +436,7 @@ object DemoScenario {
     }
 
     internal fun stagingGreen(now: Instant) =
-        pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212, now).copy(certs = stagingCerts(now)).withLoad(stagingNodes())
+        pulse(PulseStatus.GREEN, ready = 3, total = 3, running = 212, now).copy(certs = stagingCerts(now), clusterInfo = stagingVersions(now)).withLoad(stagingNodes())
 
     internal fun labGreen(now: Instant) =
         pulse(PulseStatus.GREEN, ready = 4, total = 5, running = 96, now).withJoining(now).withLoad(labNodes())

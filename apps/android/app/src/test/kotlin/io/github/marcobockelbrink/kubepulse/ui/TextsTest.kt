@@ -2,6 +2,7 @@ package io.github.marcobockelbrink.kubepulse.ui
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import io.github.marcobockelbrink.kubepulse.core.ClusterInfo
 import io.github.marcobockelbrink.kubepulse.core.ClusterState
 import io.github.marcobockelbrink.kubepulse.core.DisplayLight
 import io.github.marcobockelbrink.kubepulse.core.PlatformUpdate
@@ -20,6 +21,7 @@ import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.RolloutReason
 import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.VersionCount
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry
 import io.github.marcobockelbrink.kubepulse.core.eventlog.LogKind
 import java.util.UUID
@@ -1162,5 +1164,43 @@ class TextsTest {
         assertEquals("Update läuft · 3${nb}von${nb}14", unbreakable("Update läuft · 3 von 14"))
         assertEquals("Updating · 3${nb}of${nb}14", unbreakable("Updating · 3 of 14"))
         assertEquals("Plattform-Update läuft", unbreakable("Plattform-Update läuft"))
+    }
+
+    private val eol = Instant.parse("2027-02-28T00:00:00Z")
+    private val versions = ClusterInfo("v1.35.6", supportEnds = eol, listTime = eol)
+    private val versionCounts = listOf(VersionCount("v1.35.6", 12), VersionCount("v1.35.4", 1))
+
+    @Test
+    fun versionTextsEnglish() {
+        assertEquals("New patch: v1.35.12", versionPatch(res, versions.copy(newerPatch = "1.35.12"), eol))
+        assertEquals("Latest patch", versionPatch(res, versions, eol))
+        assertEquals("Supported until Feb 28, 2027", versionSupport(res, versions, eol))
+        assertEquals("Support ended on Feb 28, 2027", versionSupport(res, versions, eol.plusSeconds(86_400)))
+        assertEquals("12 nodes: v1.35.6, 1 node: v1.35.4", versionLinesSpoken(res, versionCounts, 0))
+    }
+
+    /** Der letzte Tag ist als UTC-Tag gemeint: Westlich davon steht nicht der Vortag da. */
+    @Test
+    fun supportDayWestOfUtc() {
+        val before = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Los_Angeles"))
+            assertEquals("Supported until Feb 28, 2027", versionSupport(res, versions, eol))
+        } finally {
+            java.util.TimeZone.setDefault(before)
+        }
+    }
+
+    @Config(qualifiers = "de")
+    @Test
+    fun versionTextsGerman() {
+        assertEquals("Neuer Patch: v1.35.12", versionPatch(res, versions.copy(newerPatch = "1.35.12"), eol))
+        assertEquals("Support bis 28.02.2027", versionSupport(res, versions, eol))
+        val gke = versions.copy(managed = true)
+        assertNull(versionPatch(res, gke, eol))
+        assertEquals("Support des Kubernetes-Projekts bis 28.02.2027", versionSupport(res, gke, eol))
+        assertEquals("Support des Kubernetes-Projekts endete am 28.02.2027", versionSupport(res, gke, eol.plusSeconds(86_400)))
+        assertNull("ohne Liste", versionSupport(res, versions.copy(supportEnds = null), eol))
+        assertEquals(listOf("12 × v1.35.6", "1 × v1.35.4", "+2 weitere"), versionLines(res, versionCounts, 2))
     }
 }

@@ -476,4 +476,12 @@ class DemoTest {
         assertEquals(demoNow.minusSeconds(60 * 3600), events.getValue("agent-history-start@1").time)
         assertEquals(emptyList<io.github.marcobockelbrink.kubepulse.core.eventlog.LogEntry>(), DemoScenario.events(demoIds.take(2), demoNow))
     }
+
+    /** Der Beispiel-Fund in „Produktion“ betrifft die Version, die der Abschnitt „Cluster“ nennt (wie iOS). */
+    @Test
+    fun findingMatchesTheVersion() {
+        val p = DemoScenario.productionGreen(Instant.parse("2026-12-23T12:00:00Z"))
+        val affected = p.cve.vulnerabilities.first().current.first()
+        assertEquals(listOf("v${affected.version}" to p.nodesTotal), p.clusterInfo!!.kubelets.map { it.version to it.nodes })
+    }
 }

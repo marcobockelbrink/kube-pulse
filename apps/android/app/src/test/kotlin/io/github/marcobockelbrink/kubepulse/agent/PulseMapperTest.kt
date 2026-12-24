@@ -18,11 +18,13 @@ import io.github.marcobockelbrink.kubepulse.core.ResourceUse
 import io.github.marcobockelbrink.kubepulse.core.StuckPod
 import io.github.marcobockelbrink.kubepulse.core.StuckRollout
 import io.github.marcobockelbrink.kubepulse.core.RolloutReason
+import io.github.marcobockelbrink.kubepulse.core.VersionCount
 import io.github.marcobockelbrink.kubepulse.core.light
 import kubepulse.v1.PulseOuterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -709,5 +711,74 @@ class PulseMapperTest {
         assertEquals(0 to 0, none.nodesJoining to none.nodesMaintenance)
         val odd = PulseMapper.toSnapshot(fullPulse().setNodesJoining(-3).setNodesMaintenance(Int.MAX_VALUE).build())
         assertEquals(0 to 1_000_000, odd.nodesJoining to odd.nodesMaintenance)
+    }
+
+    private fun withInfo(f: PulseOuterClass.ClusterInfo.Builder.() -> Unit) =
+        PulseMapper.toSnapshot(fullPulse().setClusterInfo(PulseOuterClass.ClusterInfo.newBuilder().apply(f)).build())
+
+    private fun versionCount(v: String, n: Int) = PulseOuterClass.VersionCount.newBuilder().setVersion(v).setNodes(n).build()
+
+    /** Versionen kommen gesäubert und gekappt an und ändern die Ampel nicht. */
+    @Test
+    fun mapsClusterInfo() {
+        val eol = Instant.parse("2027-02-28T00:00:00Z")
+        val s = withInfo {
+            apiServerVersion = "v1.35.6"
+            addKubelets(versionCount("v1.35.6", 12)).addKubelets(versionCount("v1.35.4\u202E\n", -3)).addKubelets(versionCount(" ", 1))
+            kubeletsTotal = 3
+            repeat(10) { addSystems(versionCount("OS $it", 1)) }
+            systemsTotal = 12
+            newerPatch = "1.35.12"
+            supportEnds = ts(eol)
+            listTime = ts(updateSince)
+        }
+        val c = s.clusterInfo!!
+        assertEquals("v1.35.6", c.apiServer)
+        assertEquals(listOf(VersionCount("v1.35.6", 12), VersionCount("v1.35.4", 0)), c.kubelets)
+        assertEquals(1, c.hiddenKubelets)
+        assertEquals(5 to 7, c.systems.size to c.hiddenSystems)
+        assertEquals("1.35.12", c.newerPatch)
+        assertEquals(eol to updateSince, c.supportEnds to c.listTime)
+        assertEquals(PulseStatus.RED, s.status)
+    }
+
+    /** Älterer Agent, leeres Feld, unsinniges Datum. */
+    @Test
+    fun clusterInfoWithoutUsableData() {
+        assertNull(PulseMapper.toSnapshot(fullPulse().build()).clusterInfo)
+        assertNull(withInfo { }.clusterInfo)
+        assertNull(withInfo { apiServerVersion = "v1.35.6"; supportEnds = Timestamp.newBuilder().setSeconds(-5).build() }.clusterInfo!!.supportEnds)
+        for (seconds in listOf(Long.MIN_VALUE, Long.MAX_VALUE)) {
+            val broken = Timestamp.newBuilder().setSeconds(seconds).build()
+            val c = withInfo { apiServerVersion = "v1.35.6"; supportEnds = broken; listTime = broken }.clusterInfo!!
+            assertEquals("$seconds", null to null, c.supportEnds to c.listTime)
+        }
+    }
+
+    /** Zu viele Einträge und unsinnige Summen: gekappt, nie negativ. */
+    @Test
+    fun clusterInfoCapsHugeNumbers() {
+        val c = withInfo {
+            repeat(500) { addKubelets(versionCount("v1.35.$it", Int.MAX_VALUE)) }
+            kubeletsTotal = Int.MIN_VALUE
+            addSystems(versionCount("x".repeat(5_000), 1))
+            systemsTotal = Int.MAX_VALUE
+        }.clusterInfo!!
+        assertEquals(5 to 495, c.kubelets.size to c.hiddenKubelets)
+        assertEquals(1_000_000, c.kubelets.first().nodes)
+        assertTrue(c.systems.single().version.length <= 96)
+        assertEquals(999_999, c.hiddenSystems)
+    }
+
+    /** Beendeter Support und ein neuer Patch lassen einen grünen Cluster grün. */
+    @Test
+    fun endedSupportKeepsGreen() {
+        val now = Instant.parse("2027-06-01T00:00:00Z")
+        val pulse = PulseOuterClass.Pulse.newBuilder().setTimestamp(ts(now)).setIntervalSeconds(15)
+            .setPodsTotal(3).setPodsRunning(3).setNodesTotal(1).setNodesReady(1).setStatus(PulseOuterClass.Status.STATUS_GREEN)
+            .setClusterInfo(PulseOuterClass.ClusterInfo.newBuilder().setApiServerVersion("v1.35.6").setNewerPatch("1.35.12").setSupportEnds(ts(Instant.parse("2027-02-28T00:00:00Z"))))
+        val s = PulseMapper.toSnapshot(pulse.build())
+        assertTrue(s.clusterInfo!!.supportEnded(now))
+        assertEquals(Light.GREEN, light(ClusterState.Live(s, now), now))
     }
 }

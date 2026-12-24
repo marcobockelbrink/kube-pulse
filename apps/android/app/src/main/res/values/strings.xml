@@ -380,6 +380,18 @@
     <!-- Schlafzeit, Abmeldung und Stille -->
     <string name="push_unreachable">Unreachable</string>
     <string name="push_unreachable_footer">“Unreachable” notifies you when the cluster has not reported for 20 minutes or does not wake up after its sleep time.</string>
+    <!-- Versionen im Cluster (wie iOS clusterInfo.*) -->
+    <string name="versions_title">Cluster</string>
+    <string name="versions_kubernetes">Kubernetes</string>
+    <string name="versions_nodes">Nodes</string>
+    <string name="versions_system">System</string>
+    <string name="versions_newer_patch">New patch: %s</string>
+    <string name="versions_current_patch">Latest patch</string>
+    <string name="versions_support_until">Supported until %s</string>
+    <string name="versions_support_ended">Support ended on %s</string>
+    <string name="versions_project_support_until">Kubernetes project support until %s</string>
+    <string name="versions_project_support_ended">Kubernetes project support ended on %s</string>
+    <string name="versions_more">+%d more</string>
     <!-- Sicherheitslücken (wie iOS cve.* / push.cve*) -->
     <string name="cve_title">Vulnerabilities</string>
     <string name="cve_as_of">As of %s</string>
