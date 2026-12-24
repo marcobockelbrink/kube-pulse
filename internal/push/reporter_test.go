@@ -595,15 +595,8 @@ func TestReporterDropsOnlyNewestKindsOnRejection(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	fixed := func(kind string) NoticeSource {
-		return NoticeSource{Kind: kind,
-			Build: func(pulse.Pulse, pushproto.Keys, string) ([]pushproto.Notice, bool, error) {
-				return []pushproto.Notice{{Tag: kind, Level: "x", D: "d"}}, true, nil
-			},
-			Fingerprint: func(pulse.Pulse, pushproto.Keys) (string, bool) { return kind, true }}
-	}
 	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
-		c.Notices = []NoticeSource{fixed("cve"), fixed("cert"), fixed("node")}
+		c.Notices = []NoticeSource{fixedNotice("cve"), fixedNotice("cert"), fixedNotice("node")}
 		c.Heartbeat = 50 * time.Millisecond
 	})
 	rep.Observe(pl(pulse.StatusGreen))
@@ -834,7 +827,7 @@ func TestReportStatus(t *testing.T) {
 	}
 }
 
-// Verhalten: Gelb während eines Updates löst nach Grün keine Meldung aus; ist
+// Verhalten: Gelb während eines Updates wird nach Grün nicht gemeldet; ist
 // das Update vorbei und die Ampel noch gelb, geht Gelb mit Details raus.
 func TestReporterHoldsYellowDuringUpdate(t *testing.T) {
 	r := newRelay(t, nil)
@@ -844,6 +837,9 @@ func TestReporterHoldsYellowDuringUpdate(t *testing.T) {
 		t.Fatalf("first = %q", g.report.Status)
 	}
 	rep.Observe(plUpdate(pulse.StatusYellow))
+	if g := r.next(t); g.report.Status != "green" || !g.report.Updating || g.report.Details != "" {
+		t.Fatalf("the update begins: %s, want green with updating and without details", g.body)
+	}
 	r.none(t, 100*time.Millisecond)
 	rep.Observe(pl(pulse.StatusYellow))
 	if g := r.next(t); g.report.Status != "yellow" || g.report.Details == "" {
@@ -931,6 +927,9 @@ func TestReporterHeartbeatDuringUpdate(t *testing.T) {
 	rep.Observe(pl(pulse.StatusGreen))
 	r.next(t)
 	rep.Observe(plUpdate(pulse.StatusYellow))
+	if g := r.next(t); g.report.Status != "green" || !g.report.Updating {
+		t.Fatalf("the update begins: %s, want green with updating", g.body)
+	}
 	r.none(t, 75*time.Millisecond)
 	for i := 0; i < 2; i++ {
 		if g := r.next(t); g.report.Status != "green" || g.report.Details != "" {
@@ -940,7 +939,7 @@ func TestReporterHeartbeatDuringUpdate(t *testing.T) {
 }
 
 // Verhalten: Trifft Gelb im Update ein, während noch Grün gesendet wird, folgt
-// danach keine weitere Meldung.
+// danach nur der Beginn des Updates, weiter mit Grün.
 func TestReporterHoldsYellowArrivingDuringSend(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	r := newRelay(t, func(n int, w http.ResponseWriter, _ got) {
@@ -956,6 +955,9 @@ func TestReporterHoldsYellowArrivingDuringSend(t *testing.T) {
 	rep.Observe(plUpdate(pulse.StatusYellow))
 	close(release)
 	r.next(t)
+	if g := r.next(t); g.report.Status != "green" || !g.report.Updating {
+		t.Fatalf("after the first report: %s, want green with updating", g.body)
+	}
 	r.none(t, 100*time.Millisecond)
 }
 
@@ -1147,6 +1149,204 @@ func TestReporterGatewayErrorCountsAsDelivered(t *testing.T) {
 			if g := r.next(t); g.report.Status != want {
 				t.Fatalf("after %d: %q, want %s", code, g.report.Status, want)
 			}
+		})
+	}
+}
+
+// Verhalten: Läuft ein Update und ist der Cluster nicht rot, steht `updating`
+// im Bericht, egal ob Grün oder Gelb gemeldet wird. Sonst fehlt das Feld.
+func TestReportCarriesUpdating(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		before pulse.Status // reported first, if set
+		p      pulse.Pulse
+		status string
+		want   bool
+	}{
+		{"grün im Update", 0, plUpdate(pulse.StatusGreen), "green", true},
+		{"gelb im Update, als Grün gemeldet", 0, plUpdate(pulse.StatusYellow), "green", true},
+		{"gelb im Update, als Gelb gemeldet", pulse.StatusRed, plUpdate(pulse.StatusYellow), "yellow", true},
+		{"rot im Update", 0, plUpdate(pulse.StatusRed), "red", false},
+		{"grün ohne Update", 0, pl(pulse.StatusGreen), "green", false},
+		{"gelb ohne Update", 0, pl(pulse.StatusYellow), "yellow", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRelay(t, nil)
+			rep, _ := startReporter(t, r, nil)
+			if tc.before != 0 {
+				rep.Observe(pl(tc.before))
+				r.next(t)
+				r.none(t, 50*time.Millisecond) // the answer has arrived
+			}
+			rep.Observe(tc.p)
+			g := r.next(t)
+			if g.report.Status != tc.status || g.report.Updating != tc.want {
+				t.Fatalf("report = %s, want %s with updating %v", g.body, tc.status, tc.want)
+			}
+			if !tc.want && bytes.Contains(g.body, []byte("updating")) {
+				t.Fatalf("updating must be absent: %s", g.body)
+			}
+		})
+	}
+}
+
+// Verhalten: Beginn und Ende eines Updates werden sofort gemeldet, auch bei
+// gleicher Farbe; dazwischen löst dasselbe Update nichts weiter aus.
+func TestUpdatingStartAndEndAreReported(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _ := startReporter(t, r, nil)
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t)
+	for _, running := range []bool{true, false} {
+		p := pl(pulse.StatusGreen)
+		if running {
+			p = plUpdate(pulse.StatusGreen)
+		}
+		rep.Observe(p)
+		if g := r.next(t); g.report.Status != "green" || g.report.Updating != running {
+			t.Fatalf("report = %s, want green with updating %v", g.body, running)
+		}
+		if running {
+			p.PlatformUpdate = &pulse.PlatformUpdate{Done: 2, Total: 3} // only progress
+		}
+		rep.Observe(p)
+		r.none(t, 100*time.Millisecond)
+	}
+}
+
+// Verhalten: Geht die Antwort auf den Beginn verloren (502) und endet das Update
+// vor der Wiederholung, trägt diese den neuesten Stand ohne `updating`. Der
+// Relay kann den Beginn schon haben und bliebe sonst bei „Update läuft“.
+func TestUpdatingBeginWithLostAnswer(t *testing.T) {
+	var relayUpdating atomic.Bool // what the relay has
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		relayUpdating.Store(g.report.Updating)
+		if n == 2 {
+			w.WriteHeader(http.StatusBadGateway) // processed, but the answer got lost
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.MinBackoff, c.MaxBackoff = 200*time.Millisecond, 200*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t)
+	rep.Observe(plUpdate(pulse.StatusGreen))
+	if g := r.next(t); !g.report.Updating {
+		t.Fatalf("the update begins: %s, want updating", g.body)
+	}
+	rep.Observe(pl(pulse.StatusGreen)) // ends before the retry after 200 ms
+	if g := r.next(t); g.report.Status != "green" || g.report.Updating {
+		t.Fatalf("retry = %s, want green without updating", g.body)
+	}
+	r.none(t, 300*time.Millisecond)
+	if relayUpdating.Load() {
+		t.Fatal("the relay still says updating")
+	}
+}
+
+// fixedNotice is a source with one notice that never changes.
+func fixedNotice(kind string) NoticeSource {
+	return NoticeSource{Kind: kind,
+		Build: func(pulse.Pulse, pushproto.Keys, string) ([]pushproto.Notice, bool, error) {
+			return []pushproto.Notice{{Tag: kind, Level: "x", D: "d"}}, true, nil
+		},
+		Fingerprint: func(pulse.Pulse, pushproto.Keys) (string, bool) { return kind, true }}
+}
+
+// Verhalten: Lehnt ein älterer Relay `updating` ab, geht derselbe Bericht
+// sofort ohne das Feld raus, mit Status und allen Hinweisen. Eine Stunde lang
+// bleibt es weg, danach wird es wieder versucht. Das gilt auch ohne Hinweise.
+func TestOldRelayRejectsUpdating(t *testing.T) {
+	for _, code := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		for _, kinds := range [][]string{{}, {"cve", "cert", "node", "support"}} {
+			t.Run(fmt.Sprintf("%d mit %d Hinweisarten", code, len(kinds)), func(t *testing.T) {
+				r := newRelay(t, func(_ int, w http.ResponseWriter, g got) {
+					if g.report.Updating {
+						w.WriteHeader(code)
+						return
+					}
+					w.WriteHeader(http.StatusNoContent)
+				})
+				clock := &movable{start: time.Now()}
+				rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+					c.Now = clock.Now
+					c.Notices = []NoticeSource{}
+					for _, k := range kinds {
+						c.Notices = append(c.Notices, fixedNotice(k))
+					}
+				})
+				// Yellow after red is reported as yellow, with details.
+				rep.Observe(pl(pulse.StatusRed))
+				r.next(t)
+				r.none(t, 50*time.Millisecond) // the answer has arrived
+				rejectedOnce := func(when string) {
+					t.Helper()
+					rep.Observe(plUpdate(pulse.StatusYellow))
+					first, second := r.next(t), r.next(t)
+					if !first.report.Updating {
+						t.Fatalf("%s: first without updating: %s", when, first.body)
+					}
+					if second.report.Updating || second.report.Status != "yellow" || second.report.Time != first.report.Time ||
+						second.report.Details != first.report.Details || len(second.report.Notices) != len(kinds) {
+						t.Fatalf("%s: re-send must only drop updating: %s", when, second.body)
+					}
+					rep.Observe(plUpdate(pulse.StatusYellow))
+					r.none(t, 100*time.Millisecond)
+				}
+				rejectedOnce("at the start")
+				clock.move(59 * time.Minute)
+				rep.Observe(plUpdate(pulse.StatusYellow))
+				r.none(t, 100*time.Millisecond)
+				clock.move(2 * time.Minute)
+				rejectedOnce("after the hour")
+			})
+		}
+	}
+}
+
+// Verhalten: Hilft das Weglassen von `updating` nicht, fällt wie bisher die
+// neueste Hinweisart weg. Der nächste Bericht folgt sofort und klärt, ob der
+// Relay `updating` kennt: Es gilt nur als abgelehnt, wenn es daran lag.
+func TestRejectedKindDoesNotBlameUpdating(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		knows bool // the relay knows updating
+		want  []string
+	}{
+		{"Relay kennt updating", true, []string{"updating cve support", "cve support", "cve", "updating cve"}},
+		{"Relay kennt beides nicht", false, []string{"updating cve support", "cve support", "cve", "updating cve", "cve"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRelay(t, func(_ int, w http.ResponseWriter, g got) {
+				if _, ok := g.report.Notices["support"]; ok || g.report.Updating && !tc.knows {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+				c.Notices = []NoticeSource{fixedNotice("cve"), fixedNotice("support")}
+			})
+			rep.Observe(plUpdate(pulse.StatusGreen))
+			for i, want := range tc.want {
+				g := r.next(t)
+				var parts []string
+				if g.report.Updating {
+					parts = append(parts, "updating")
+				}
+				for _, k := range []string{"cve", "support"} {
+					if len(g.report.Notices[k]) == 1 {
+						parts = append(parts, k)
+					}
+				}
+				if got := strings.Join(parts, " "); got != want || g.report.Status != "green" {
+					t.Fatalf("request %d carries %q, want green with %q: %s", i+1, got, want, g.body)
+				}
+			}
+			rep.Observe(plUpdate(pulse.StatusGreen))
+			r.none(t, 100*time.Millisecond)
 		})
 	}
 }

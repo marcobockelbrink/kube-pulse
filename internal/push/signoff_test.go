@@ -172,3 +172,19 @@ func TestSignOffWithoutNotices(t *testing.T) {
 		t.Fatalf("sign-off = %s", g.body)
 	}
 }
+
+// Verhalten: Auch während eines Updates trägt die Abmeldung kein `updating`.
+func TestSignOffWithoutUpdating(t *testing.T) {
+	r := newRelay(t, nil)
+	rep, _, stop, done := runReporter(t, r, nil)
+	rep.Observe(plUpdate(pulse.StatusGreen))
+	if g := r.next(t); !g.report.Updating {
+		t.Fatalf("report without updating: %s", g.body)
+	}
+	r.none(t, 50*time.Millisecond) // the answer has arrived
+	stop()
+	if g := r.next(t); g.report.Status != "bye" || bytes.Contains(g.body, []byte("updating")) {
+		t.Fatalf("sign-off = %s", g.body)
+	}
+	waitDone(t, done, 2*time.Second)
+}

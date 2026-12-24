@@ -564,4 +564,15 @@ func TestUpdatingNeverPushes(t *testing.T) {
 		e.advance(6 * time.Minute)
 	}
 	e.wantStatuses(Red)
+
+	// Auch wenn schon die erste rote Meldung es trägt: genau ein Push, Details unverändert.
+	s := all("d1", "tok1")
+	s.Details = true
+	e = newEnv(t, s)
+	e.n.Report(cid, "r1", Red, "blob", true)
+	e.n.Tick(e.ctx)
+	e.advance(6 * time.Minute)
+	if got := e.sent(); len(got) != 1 || got[0] != (sent{"tok1", Red, "blob"}) {
+		t.Fatalf("pushes = %+v, want one red push with its details", got)
+	}
 }

@@ -38,8 +38,8 @@ const (
 	// DefaultSignOffTimeout bounds the single sign-off attempt on shutdown.
 	DefaultSignOffTimeout = 5 * time.Second
 
-	// noticesOff is how long notices stay out of the reports after the relay
-	// rejected a report carrying them (400 or 413).
+	// noticesOff is how long notices and the updating flag stay out of the
+	// reports after the relay rejected a report carrying them (400 or 413).
 	noticesOff = time.Hour
 
 	// syncWait is how long a yellow first report waits for the node watch to
@@ -97,6 +97,9 @@ type Reporter struct {
 	// reports until droppedUntil (only touched by Run).
 	droppedKinds map[string]bool
 	droppedUntil time.Time
+	// updatingOffUntil: until then reports go without the updating flag,
+	// because an older relay refused it (only touched by Run).
+	updatingOffUntil time.Time
 }
 
 // dropOrder is the order in which kinds are left out after a rejection:
@@ -192,6 +195,13 @@ func reportStatus(p pulse.Pulse, sent string, waited time.Duration) string {
 	return statusString(p.Status)
 }
 
+// updating reports whether a report for p sent at now carries the updating
+// flag: a platform update is running, the cluster is not red (red beats the
+// update), and the relay has not refused the flag lately.
+func (r *Reporter) updating(p pulse.Pulse, now time.Time) bool {
+	return p.PlatformUpdate != nil && p.Status != pulse.StatusRed && !now.Before(r.updatingOffUntil)
+}
+
 // reported is what the relay knows from this replica.
 type reported struct {
 	acked string // last status the relay acknowledged
@@ -247,8 +257,9 @@ func (r *Reporter) Run(ctx context.Context) {
 	}()
 
 	var sent reported
-	var sentFP string // fingerprint of the notices the relay acknowledged
-	dirty := false    // newest state still has to be sent
+	var sentFP string     // fingerprint of the notices the relay acknowledged
+	sentUpdating := false // updating flag of the last acknowledged report
+	dirty := false        // newest state still has to be sent
 	backoff := r.cfg.MinBackoff
 	var first time.Time // when the first pulse was seen
 	// hold runs while a first report is held back: without it only the next
@@ -273,7 +284,7 @@ func (r *Reporter) Run(ctx context.Context) {
 	// changed reports whether p has something the relay has not acknowledged.
 	changed := func(p *pulse.Pulse) bool {
 		st := toReport(p)
-		return st != "" && (st != sent.acked || r.fingerprint(*p) != sentFP)
+		return st != "" && (st != sent.acked || r.updating(*p, r.cfg.Now()) != sentUpdating || r.fingerprint(*p) != sentFP)
 	}
 
 	for {
@@ -316,7 +327,8 @@ func (r *Reporter) Run(ctx context.Context) {
 		// one report too many, not a notice taken for acknowledged.
 		fp := r.fingerprint(*p)
 		notices := r.buildNotices(*p)
-		if err := r.send(ctx, *p, status, notices); err != nil {
+		updating, err := r.send(ctx, *p, status, notices)
+		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -339,7 +351,7 @@ func (r *Reporter) Run(ctx context.Context) {
 			r.cfg.OnReported()
 		}
 		sent.ack(status, r.cfg.Now())
-		sentFP, dirty, backoff = fp, false, r.cfg.MinBackoff
+		sentFP, sentUpdating, dirty, backoff = fp, updating, false, r.cfg.MinBackoff
 		if !hb.Stop() {
 			select {
 			case <-hb.C:
@@ -467,14 +479,19 @@ func (r *Reporter) signOff() {
 
 // send reports p with the given status, which may be a held back green (see
 // reportStatus) and then carries no details; on 404 unknown_cluster it
-// repeats once with keys. Notices must never take the status down: if the
-// relay rejects a report that carries notices with 400 or 413 (an older
-// relay, too many notices), the same report goes out once more right away,
-// first without the newest kind, then the next older one (see dropOrder),
-// until the relay accepts it; the kinds left out stay out for noticesOff, so
-// an older relay still gets the rest. A missing kind tells the relay
-// nothing, so nothing is resolved.
-func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notices map[string][]pushproto.Notice) error {
+// repeats once with keys. Neither the updating flag nor notices must ever
+// take the status down: if the relay rejects a report that carries them with
+// 400 or 413 (an older relay, too many notices), the same report goes out
+// once more right away, first without updating, then without the newest kind,
+// then the next older one (see dropOrder), until the relay accepts it; what
+// was left out stays out for noticesOff, so an older relay still gets the
+// rest. A missing kind tells the relay nothing, so nothing is resolved.
+//
+// updating only stays out if leaving it out was enough. If a kind had to go
+// too, the flag may be innocent, and the next report carries it again.
+//
+// The result says whether the acknowledged report carried updating.
+func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notices map[string][]pushproto.Notice) (updating bool, err error) {
 	now := r.cfg.Now()
 	if now.Before(r.noticesOffUntil) {
 		notices = nil
@@ -491,19 +508,28 @@ func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notic
 		}
 	}
 	rep := pushproto.StatusReport{
-		Replica: r.cfg.Replica,
-		Status:  status,
-		Time:    now.UTC().Format(time.RFC3339),
-		Notices: notices,
+		Replica:  r.cfg.Replica,
+		Status:   status,
+		Time:     now.UTC().Format(time.RFC3339),
+		Updating: r.updating(p, now),
+		Notices:  notices,
 	}
 	if status != "green" {
 		sealed, err := pushproto.SealDetails(r.cfg.Keys.Detail, r.cfg.ClusterID, details(p))
 		if err != nil {
-			return fmt.Errorf("seal details: %w", err)
+			return false, fmt.Errorf("seal details: %w", err)
 		}
 		rep.Details = sealed
 	}
-	err := r.postWithKeys(ctx, &rep)
+	err = r.postWithKeys(ctx, &rep)
+	if rep.Updating && isRejection(err) {
+		rep.Updating = false
+		if err = r.postWithKeys(ctx, &rep); err == nil {
+			r.updatingOffUntil = now.Add(noticesOff)
+			r.cfg.Log.Warn("push relay rejected the updating flag, leaving it out for a while",
+				slog.String("cluster_id", r.shortID()), slog.Duration("for", noticesOff))
+		}
+	}
 	for _, kind := range dropOrder {
 		if rep.Notices == nil || !isRejection(err) {
 			break
@@ -538,7 +564,7 @@ func (r *Reporter) send(ctx context.Context, p pulse.Pulse, status string, notic
 		rep.Notices = nil
 		err = r.postWithKeys(ctx, &rep)
 	}
-	return err
+	return rep.Updating, err
 }
 
 // maybeDelivered reports whether the relay may have processed a report that
