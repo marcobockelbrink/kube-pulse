@@ -44,6 +44,15 @@ public struct DeviceIdentity: @unchecked Sendable {
     self.intermediates = intermediates
   }
 
+  /// Ablauf des Gerätezertifikats: das frühere Datum aus dem Blatt und der Meldung des Agenten (wie Android). Ein zu
+  /// spät gemeldetes Datum ließe die App das Verlängern verpassen.
+  static func expiry(chainDER: [Data], reported: Date) throws -> Date {
+    guard let leaf = chainDER.first, let cert = try? Certificate(derEncoded: Array(leaf)) else {
+      throw DeviceIdentityError.invalidChain
+    }
+    return min(cert.notValidAfter, reported)
+  }
+
   static func publicKeyBytes(of cert: SecCertificate) -> Data? {
     SecCertificateCopyKey(cert).flatMap { SecKeyCopyExternalRepresentation($0, nil) } as Data?
   }
@@ -235,12 +244,13 @@ public actor DeviceEnrollment {
       let result = try await DebugTiming.measure("enroll.rpc") {
         try await enroller(config).enroll(csr: csr, accessToken: accessToken, idToken: idToken)
       }
-      try await DebugTiming.measure("enroll.saveChain") {
+      return try await DebugTiming.measure("enroll.saveChain") {
         _ = try DeviceIdentity(key: key, chainDER: result.chainDER)  // Kette passt zum Schlüssel
-        let stored = StoredChain(chainDER: result.chainDER, notAfter: result.notAfter)
+        let notAfter = try DeviceIdentity.expiry(chainDER: result.chainDER, reported: result.notAfter)
+        let stored = StoredChain(chainDER: result.chainDER, notAfter: notAfter)
         try await store.save(try stored.encoded(), account: Self.chainAccount(config.id))
+        return notAfter
       }
-      return result.notAfter
     }
   }
 
@@ -264,8 +274,9 @@ public actor DeviceEnrollment {
       do {
         let csr = try CSR.make(key: key)
         onSent()
-        let r = try await invitations(config, nil).redeem(csr: csr, invitationID: invitationID, code: code)
+        var r = try await invitations(config, nil).redeem(csr: csr, invitationID: invitationID, code: code)
         _ = try DeviceIdentity(key: key, chainDER: r.chainDER)  // Kette passt zum Schlüssel
+        r.notAfter = try DeviceIdentity.expiry(chainDER: r.chainDER, reported: r.notAfter)
         try await store.save(try StoredChain(chainDER: r.chainDER, notAfter: r.notAfter).encoded(),
                              account: Self.chainAccount(config.id))
         return r
@@ -297,9 +308,10 @@ public actor DeviceEnrollment {
       do {
         let r = try await invitations(config, current).renew(csr: try CSR.make(key: key))
         _ = try DeviceIdentity(key: key, chainDER: r.chainDER)
-        let stored = StoredChain(chainDER: r.chainDER, notAfter: r.notAfter, receivedAt: now())
+        let notAfter = try DeviceIdentity.expiry(chainDER: r.chainDER, reported: r.notAfter)
+        let stored = StoredChain(chainDER: r.chainDER, notAfter: notAfter, receivedAt: now())
         try await store.save(try stored.encoded(), account: pendingAccount)
-        return r.notAfter
+        return notAfter
       } catch {
         try? await store.delete(account: pendingAccount)
         try? Self.deletePendingKey(config, current: current, keys: keys)
