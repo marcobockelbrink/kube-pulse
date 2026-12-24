@@ -29,11 +29,14 @@ var NoticeKinds = map[string][]string{
 	"cve":  {"low", "medium", "high", "critical"},
 	"cert": {"d30", "d7", "d1", "expired"},
 	"node": {"lost"},
+	// support: Der Zeitpunkt (60, 14 Tage, Ende) steckt nur im Tag. Als Stufe
+	// ginge er im Klartext an Relay, Apple und Google und verriete die Version.
+	"support": {"due"},
 }
 
 // ExplicitResolveKinds: Arten, bei denen nur ein ausdrücklich erneuerter Tag
 // (Renewed) als behoben gilt; nur sie dürfen Renewed tragen.
-var ExplicitResolveKinds = map[string]bool{"cert": true, "node": true}
+var ExplicitResolveKinds = map[string]bool{"cert": true, "node": true, "support": true}
 
 // Notice ist ein Hinweis im Statusbericht. Der Relay sieht nur Tag und Stufe;
 // D ist der verschlüsselte Kurztext (SealNotice).
@@ -261,4 +264,30 @@ func sealNodeWithNonce(detailKey [32]byte, clusterID string, d NodeDetails, nonc
 		}
 		d.Name = dropLastRune(d.Name)
 	}
+}
+
+// SupportDetails ist der Klartext des Kurztexts der Art support. Version ist
+// die Nebenversion des API-Servers ("1.35"), Ends der letzte Tag mit Support
+// als 2006-01-02 (UTC).
+type SupportDetails struct {
+	Version string `json:"v"`
+	Ends    string `json:"e"`
+}
+
+// SealSupport verschlüsselt d als Hinweis der Art support. Gekürzt wird nie;
+// passt der Blob nicht in MaxNoticeBlob, gibt es einen Fehler.
+func SealSupport(detailKey [32]byte, clusterID string, d SupportDetails) (string, error) {
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	return sealSupportWithNonce(detailKey, clusterID, d, nonce)
+}
+
+func sealSupportWithNonce(detailKey [32]byte, clusterID string, d SupportDetails, nonce [12]byte) (string, error) {
+	plain, err := json.Marshal(d)
+	if err != nil {
+		return "", err
+	}
+	return sealNoticeWithNonce(detailKey, clusterID, "support", plain, nonce)
 }

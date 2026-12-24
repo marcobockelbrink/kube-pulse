@@ -153,20 +153,20 @@ Clusternamen und kann die Details nicht lesen.
 - **Anmeldung:** `platform` = `ios` (`token` Hex, 64–200 Zeichen) oder `android` (FCM-Token, 100–1024 Zeichen), `environment` nur
   `production` (TestFlight und App Store; sonst `400 unsupported_environment`), Schalter
   `red`, `yellow`, `green`, `details`, optional `unreachable` und `notice_min` (je Hinweisart die niedrigste
-  Stufe, z. B. `{"cve":"high"}`, `{"cert":"d7"}` oder `{"node":"lost"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
+  Stufe, z. B. `{"cve":"high"}`, `{"cert":"d7"}`, `{"node":"lost"}` oder `{"support":"due"}`; fehlt das Feld, gibt es keine Hinweise). Nach einer Anmeldung bei einem schon roten Cluster geht
   der Push sofort raus, ohne auf die nächste Meldung zu warten – sofern der Relay seit seinem
   Start schon eine Meldung dieses Clusters bekommen hat (der Replika-Stand liegt nur im
   Speicher). Sonst kommt der Push mit dem nächsten Herzschlag des Agents (spätestens 15 min).
 - **„Wieder grün“** geht nur an Geräte, denen vorher Rot oder Gelb tatsächlich gepusht wurde;
   ein still vermerkter Stand (Schalter aus) zählt nicht.
 - **Statusmeldung:** `replica` (16 Hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve`, `cert` oder `node` eine Liste
+  `details` (optional, Base64, ≤ 2048 Zeichen), `notices` (optional, je Art `cve`, `cert`, `node` oder `support` eine Liste
   mit `tag` (32 Hex), `level`, `d` (Base64, ≤ 256 Zeichen), `withdrawn`, `renewed` (nur Tag, Stufe und `d` leer; nicht zugleich mit `withdrawn`); höchstens 64 je Art,
   Tags je Art eindeutig, bei `bye` nicht erlaubt; fehlt eine Art, bleibt sie unverändert, eine
   leere Liste heißt „keine offen“). Arten, die der Relay nicht kennt (neuerer Agent), werden
   ungeprüft verworfen, der Bericht gilt trotzdem; bekannte Arten werden streng geprüft. Größe des
   Bodys: 4 KiB Grundbudget plus je bekannter Hinweisart und einmal als Zuschlag für unbekannte
-  Arten 64 × (256 + 128) Byte (derzeit 100 KiB); größere Berichte werden mit
+  Arten 64 × (256 + 128) Byte (derzeit 124 KiB); größere Berichte werden mit
   `413 too_large` abgelehnt. Lehnt der Relay einen Bericht mit Hinweisen mit 400 oder 413 ab,
   schickt der Agent ihn sofort einmal ohne `notices` und lässt die Hinweise eine Stunde weg.
 - **Abmeldung:** Beim Beenden (SIGTERM) schickt der Agent ab v0.8.0 einmal eine Meldung mit
@@ -204,7 +204,7 @@ Clusternamen und kann die Details nicht lesen.
   wurde, einmal `notice_resolved` („erneuert“) aus; der Agent meldet ihn 24 h lang. Ein Tag, der aus
   anderem Grund fehlt (Kappung, Neustart des Agents, Moduswechsel Kubelet, unerreichbar, nicht lesbar),
   bleibt still, und der Vermerk beim Gerät bleibt; kehrt er auf derselben Stufe zurück, kommt keine neue
-  Nachricht. `renewed` ist nur bei Arten mit `explicitResolve` (`cert`, `node`) erlaubt (sonst 400). Ein entfernter Fundort (`withdrawn`,
+  Nachricht. `renewed` ist nur bei Arten mit `explicitResolve` (`cert`, `node`, `support`) erlaubt (sonst 400). Ein entfernter Fundort (`withdrawn`,
   z. B. Node gelöscht) wird still entfernt; der Vermerk beim Gerät bleibt auch dann. Die Ampel bleibt unberührt. Bis zu 3 neue Funde gehen einzeln
   raus, mehr als Sammelmitteilung; Sperre und Startfenster wie bei `cve`.
 - **Hinweise (Art `node`, ungeplant verschwundene Nodes):** Eine Stufe: `lost`. `tag` wird aus
@@ -218,6 +218,14 @@ Clusternamen und kann die Details nicht lesen.
   Watch kennt (sonst fehlt sie im Bericht und der Stand bleibt unverändert). Es gibt keinen
   Aufstieg (nur `lost`). Bis zu 3 neue Funde gehen einzeln raus, mehr als Sammelmitteilung;
   Sperre und Startfenster wie bei `cve`. Die Ampel bleibt unberührt.
+- **Hinweise (Art `support`, Support-Ende der Kubernetes-Version):** Eine Stufe: `due`. Der Agent meldet 60 Tage
+  vorher, 14 Tage vorher und nach dem letzten Tag je einen Hinweis, immer nur den aktuellen und mit eigenem `tag` aus
+  Nebenversion und Zeitpunkt (32 Hex). `d` ist der Kurztext (Nebenversion, letzter Tag mit Support). Der Zeitpunkt steht
+  bewusst nicht in der Stufe: Sie geht im Klartext an Relay, Apple und Google, und „noch 60 Tage“ verriete die Version.
+  Auflösung wie bei `node`: Fehlt der Tag (Update, nächster Zeitpunkt), bleibt es still, der Vermerk beim Gerät bleibt,
+  und derselbe Tag meldet nicht erneut (außer das Gerät war zwischendurch ganz abgemeldet). Für Anbieter-Versionen (GKE, EKS, k3s …) meldet der Agent eine leere Liste. Was
+  bleibt: Der Relay sieht (ebenso Apple und Google am Push), **wann** ein solcher Hinweis zum ersten Mal kommt; fällt das genau auf 60 Tage vor einem
+  bekannten Support-Ende, lässt sich die Nebenversion vermuten. Die Ampel bleibt unberührt.
 - **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
   Sonntag, `time` `HH:MM`; Beginn eingeschlossen, Ende nicht; über Mitternacht und über das
   Wochenende erlaubt). Sie gehört zum Cluster und gilt für alle Geräte; jedes Gerät mit dem
@@ -260,7 +268,7 @@ Clusternamen und kann die Details nicht lesen.
   Relay seine eigene Adresse intern noch erreicht (etwa über den lokalen Proxy bei einer
   Störung der Zuleitung, solange der Name noch auflösbar ist), bleibt unentdeckt. Dort hilft
   weiter der Massenschutz.
-- Body je Anfrage ≤ 4 KiB (Statusmeldung mit Hinweisen bis 100 KiB, Einstellungen 1 KiB), `Content-Type: application/json`, genau ein Objekt ohne unbekannte
+- Body je Anfrage ≤ 4 KiB (Statusmeldung mit Hinweisen bis 124 KiB, Einstellungen 1 KiB), `Content-Type: application/json`, genau ein Objekt ohne unbekannte
   Felder; `cluster_id` und `device_id` je 32 Hex-Zeichen (klein).
 
 | Fehler | Bedeutung |
@@ -417,7 +425,7 @@ Wurzelpfad erreichbar sein, und der Proxy reicht den Pfad unverändert durch (ke
 Abschneiden, kein Umschreiben): Die Unterschrift deckt den kodierten Pfad ab, ein veränderter
 Pfad ergibt `401 bad_signature`. Durchzureichen sind `/v1/feedback`, `/healthz`,
 `/v1/subscriptions/*`, `/v1/clusters/*`, `/v1/cve/kubernetes` und `/v1/kubernetes/releases` (Listen für die Agenten).
-Für `/v1/clusters/*` muss der Proxy Bodys bis 100 KiB durchlassen (Statusmeldungen mit Hinweisen).
+Für `/v1/clusters/*` muss der Proxy Bodys bis 124 KiB durchlassen (Statusmeldungen mit Hinweisen; die Beispiele setzen 128 KiB).
 
 **Ausrollen hinter einem geteilten Caddy:** [`deploy/relay/deploy.sh`](../deploy/relay/deploy.sh)
 rollt den Relay auf einen Server aus, dessen Caddy auch andere Seiten bedient (so läuft
@@ -623,20 +631,20 @@ cannot read the details.
 - **Subscription:** `platform` = `ios` (`token` hex, 64–200 characters) or `android` (FCM token, 100–1024 characters), `environment` only
   `production` (TestFlight and App Store; otherwise `400 unsupported_environment`), switches
   `red`, `yellow`, `green`, `details`, optional `unreachable` and `notice_min` (per notice kind the lowest level,
-  e.g. `{"cve":"high"}`, `{"cert":"d7"}` or `{"node":"lost"}`; absent means no notices). Subscribing to a cluster that is already red sends the
+  e.g. `{"cve":"high"}`, `{"cert":"d7"}`, `{"node":"lost"}` or `{"support":"due"}`; absent means no notices). Subscribing to a cluster that is already red sends the
   push right away instead of waiting for the next report – provided the relay has received a
   report from that cluster since it started (replica state is kept in memory only). Otherwise
   the push comes with the agent's next heartbeat (at most 15 min).
 - **"Green again"** only goes to devices that were actually pushed red or yellow before; a
   silently recorded state (switch off) does not count.
 - **Status report:** `replica` (16 hex), `status` (`green|yellow|red`), `time` (RFC 3339),
-  `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve`, `cert` or `node` a list
+  `details` (optional, base64, ≤ 2048 characters), `notices` (optional, per kind `cve`, `cert`, `node` or `support` a list
   of `tag` (32 hex), `level`, `d` (base64, ≤ 256 characters), `withdrawn`, `renewed` (tag only, level and `d` empty; not together with `withdrawn`); at most 64 per kind,
   tags unique per kind, not allowed with `bye`; an absent kind stays unchanged, an empty list
   means none open). Kinds the relay does not know (newer agent) are dropped unchecked and the
   report still counts; known kinds are validated strictly. Body size: 4 KiB base budget plus,
   per known notice kind and once more as an allowance for unknown kinds, 64 × (256 + 128) bytes
-  (currently 100 KiB); larger reports are rejected with `413 too_large`. If the relay
+  (currently 124 KiB); larger reports are rejected with `413 too_large`. If the relay
   rejects a report carrying notices with 400 or 413, the agent re-sends it once right away
   without `notices` and leaves notices out for one hour.
 - **Sign-off:** on shutdown (SIGTERM) the agent, from v0.8.0, sends one report with
@@ -672,7 +680,7 @@ cannot read the details.
   triggers one `notice_resolved` ("renewed") for devices that were notified; the agent reports it
   for 24 h. A tag that is missing for any other reason (cap, agent restart, kubelet mode switch,
   unreachable, unreadable) stays silent and the device's record is kept; if it returns at the same
-  level there is no new message. `renewed` is only allowed for kinds with `explicitResolve` (`cert`, `node`; 400 otherwise). A removed
+  level there is no new message. `renewed` is only allowed for kinds with `explicitResolve` (`cert`, `node`, `support`; 400 otherwise). A removed
   location (`withdrawn`, e.g. node deleted) is dropped silently; the device's record is kept here too. The light is untouched. Up to 3
   new findings are sent one by one, more as one summary; throttling and start window as for
   `cve`.
@@ -687,6 +695,14 @@ cannot read the details.
   (otherwise it is absent from the report and the state stays unchanged). There is no rise
   (only `lost`). Up to 3 new findings are sent one by one, more as one summary; throttling and
   start window as for `cve`. The light is untouched.
+- **Notices (kind `support`, end of support for the Kubernetes version):** one level: `due`. The agent reports one notice
+  60 days before, 14 days before and after the last day, always only the current one, each with its own `tag` derived from
+  the minor version and the point in time (32 hex). `d` is the short text (minor version, last day with support). The point
+  in time is deliberately not the level: the level reaches the relay, Apple and Google in plain text, and "60 days left"
+  would give the version away. Resolution as for `node`: a missing tag (upgrade, next point in time) stays silent, the
+  device's record is kept, and the same tag does not notify again (unless the device was unsubscribed in between). For provider versions (GKE, EKS, k3s …) the agent reports
+  an empty list. What remains: the relay (and Apple and Google from the push) sees **when** such a notice first arrives; if that is exactly 60 days before a
+  known end of support, the minor version can be guessed. The light is untouched.
 - **Sleep schedule:** time zone (IANA name) and 1 to 14 weekly windows (`day` 1 = Monday to
   7 = Sunday, `time` `HH:MM`; start inclusive, end exclusive; may cross midnight and the
   weekend). It belongs to the cluster and applies to all devices; any device holding the
@@ -727,7 +743,7 @@ cannot read the details.
   outage in which the relay still reaches its own address internally (say through the local
   proxy during an uplink failure, as long as the name still resolves) goes unnoticed. The
   mass guard remains the fallback there.
-- Body ≤ 4 KiB per request (status report with notices up to 100 KiB, settings 1 KiB), `Content-Type: application/json`, exactly one object without
+- Body ≤ 4 KiB per request (status report with notices up to 124 KiB, settings 1 KiB), `Content-Type: application/json`, exactly one object without
   unknown fields; `cluster_id` and `device_id` 32 lowercase hex characters each.
 
 | Error | Meaning |
@@ -877,7 +893,7 @@ served at the root path and the proxy must pass the path through unchanged (no p
 stripping, no rewriting): the signature covers the escaped path, so a changed path yields
 `401 bad_signature`. Forward `/v1/feedback`, `/healthz`, `/v1/subscriptions/*`,
 `/v1/clusters/*`, `/v1/cve/kubernetes` and `/v1/kubernetes/releases` (lists for the agents). For `/v1/clusters/*`
-the proxy must allow bodies up to 100 KiB (status reports with notices).
+the proxy must allow bodies up to 124 KiB (status reports with notices; the examples set 128 KiB).
 
 Reading feedback (the image has no shell, the command runs directly):
 

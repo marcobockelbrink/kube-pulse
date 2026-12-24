@@ -14,7 +14,7 @@
 	handle @push {
 		# Statusmeldungen mit vielen Hinweisen; kleinere Grenzen je Route setzt der Relay.
 		request_body {
-			max_size 100KiB
+			max_size 128KiB
 		}
 		reverse_proxy <container>:8080
 	}
