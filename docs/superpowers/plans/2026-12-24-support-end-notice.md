@@ -15,6 +15,7 @@ wie `node`. Die Apps melden sich mit `notice_min.support` an und bauen den Text 
 ## Global Constraints
 
 - Reihenfolge Relay → Agent → iOS → Android, je ein PR. Nichts ausrollen ohne „roll aus“.
+- Beim Ausrollen: Relay mit Caddy-Datei zuerst, dann die Website mit der ergänzten Datenschutzseite, erst danach Agent und Apps.
 - Art `support`, einzige Stufe `due`. Tag = `NoticeTag(detail_key, "support", "<minor>/<60|14|end>")`.
 - Kurztext `{"v":"1.35","e":"2027-02-28"}`; Version und Datum nie im Klartext, auch nicht in Logs.
 - Zeitpunkte ab 08:00 UTC: `60` ab Ende−60 Tage, `14` ab Ende−14 Tage, `end` ab Ende+1 Tag.
