@@ -501,7 +501,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         if (p.invite != null) return confirmInvite(p)
         if (p.conflict != null || mutableBusy.value != null || mutableUnbound.value != null || !listReadable()) return null
         // Push-Wahl jetzt festhalten (Einwilligung mit „Weiter“): an = die ganze Voreinstellung; ist die ganz
-        // aus, Rot (wie die Beschriftung des Schalters).
+        // aus, die Voreinstellung ab Werk (wie der Hinweis unter dem Schalter sagt).
         val pushChoice = if (pushInBuild && mutableAddPush.value) {
             mutablePushDefaults.value.takeIf { it.anyOn } ?: PushSwitches.DEFAULT_NEW
         } else {
