@@ -1,6 +1,6 @@
 # Mitteilung vor dem Support-Ende
 
-Stand: 24.12.2026 · Entwurf, noch nicht freigegeben
+Stand: 24.12.2026 · von Marco freigegeben am 24.12.2026 („Ich nehme alle Vorschläge an“)
 
 Stufe C zu „Versionen im Cluster-Detail“ (`2026-12-23-cluster-versions-design.md`, Stufe B).
 
@@ -27,7 +27,8 @@ Titel „Cluster {Name}“ wie bei den anderen Hinweisen.
 | 14 Tage vorher | Kubernetes 1.35: Support endet in 14 Tagen (28.02.2027) |
 | danach | Kubernetes 1.35: Support endete am 28.02.2027 |
 
-Ohne Details steht bei allen drei: „Support-Ende der Kubernetes-Version: Näheres in der App“. **(offen, siehe unten)**
+Ohne Details steht bei allen drei: „Support-Ende der Kubernetes-Version: Näheres in der App“. Ein Zeitpunkt würde
+die Nebenversion verraten.
 
 - Die Tage rechnet die App aus dem Datum im Kurztext (0 = „heute“, 1 = „morgen“, vorbei = „endete am“). Das Datum ist
   ein UTC-Tag wie in Stufe B.
@@ -92,14 +93,8 @@ Ohne Details steht bei allen drei: „Support-Ende der Kubernetes-Version: Nähe
 ## Bestehende Cluster
 
 - Neue Cluster: an. Voreinstellung für neue Cluster: an, wenn dort überhaupt etwas an ist.
-- Bestehende Cluster: aus, bis man den Schalter umlegt. **(offen, siehe unten)**
-
-## Offen für Marco
-
-1. **Text ohne Details:** allgemein wie oben (Vorschlag), oder mit Zeitpunkt („endet in höchstens 60 Tagen“), dann können
-   Relay, Apple und Google die Nebenversion des Clusters ableiten.
-2. **Bestehende Cluster:** selbst einschalten, oder beim Update still mit einschalten wie bei Zertifikaten und Nodes
-   (Vorschlag).
+- Bestehende Cluster: Das Update der App schaltet still mit ein, wie bei Zertifikaten und Nodes, wenn für den Cluster
+  schon Mitteilungen an sind. Wer alles aus hat, bekommt nichts dazu.
 
 ## Tests (Verhalten)
 
@@ -112,7 +107,8 @@ Ohne Details steht bei allen drei: „Support-Ende der Kubernetes-Version: Nähe
 5. GKE-Version → nie; keine Liste → Stand bleibt.
 6. Bericht und Push enthalten weder Version noch Zeitpunkt im Klartext.
 7. Älterer Relay → Anmeldung klappt ohne `support`, die übrigen Schalter gelten, der neue ist gesperrt.
-8. Update der App → bestehende Cluster bleiben aus, ihre übrigen Schalter unverändert.
+8. Update der App → Cluster mit Mitteilungen bekommen `support` einmal still dazu, ihre übrigen Schalter bleiben; Cluster
+   ganz ohne Mitteilungen bleiben aus; wer danach ausschaltet, bleibt aus.
 9. Texte aller Zeitpunkte, mit und ohne Details, Deutsch und Englisch; Zeitzone westlich von UTC zeigt denselben Tag.
 10. Ampelfarbe unverändert.
 
