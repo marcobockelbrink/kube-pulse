@@ -1,7 +1,7 @@
 # kube-pulse iOS: Codegen, Xcode-Projekt, Tests.
 # Aufruf aus dem Repo-Wurzelverzeichnis: make -C apps/ios <ziel>
 
-.PHONY: proto check-protoc tools project simulator test test-kit test-app ui-test e2e check check-no-software-key check-debug-only-logging clean
+.PHONY: proto check-protoc tools project simulator test test-kit test-app test-watch watch-simulator ui-test e2e check check-no-software-key check-debug-only-logging clean
 
 PROTOC ?= protoc
 # Erwartete protoc-Version: anderer protoc → anderer Code → Drift-Prüfung in CI
@@ -82,6 +82,21 @@ test-app: project simulator
 		-onlyUsePackageVersionsFromResolvedFile \
 		$(SIM_SIGNING)
 
+# Uhr-App: eigener Simulator (anderer Name, andere Plattform als test-app), daher keine Überschneidung mit den
+# iPhone-Tests. Er wird bei Bedarf in der neuesten installierten watchOS-Laufzeit angelegt.
+WATCH_SIM_NAME ?= KP Watch Tests
+WATCH_SIM_TYPE ?= com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11-42mm
+WATCH_SIM = scripts/watch-simulator.sh '$(WATCH_SIM_NAME)' '$(WATCH_SIM_TYPE)'
+
+watch-simulator:
+	@$(WATCH_SIM)
+
+test-watch: project
+	id="$$($(WATCH_SIM))" && xcodebuild test -project KubePulse.xcodeproj -scheme Watch \
+		-destination "platform=watchOS Simulator,id=$$id" \
+		-onlyUsePackageVersionsFromResolvedFile \
+		$(SIM_SIGNING)
+
 # UI-Rundgang (Rauchprobe) im Simulator: Demo-Daten per `-KPDemo mixed`, ohne Netz und Keychain.
 ui-test: project simulator
 	xcodebuild test -project KubePulse.xcodeproj -scheme KubePulse \
@@ -114,7 +129,7 @@ check-debug-only-logging:
 	scripts/check-debug-only-logging.sh
 
 # Alles, was CI prüft: Tests + Schlüssel-Schutz + Protokollierung nur in Debug.
-check: check-debug-only-logging test ui-test check-no-software-key
+check: check-debug-only-logging test test-watch ui-test check-no-software-key
 
 clean:
 	rm -rf $(TOOLS) build DerivedData $(KIT)/.build KubePulse.xcodeproj

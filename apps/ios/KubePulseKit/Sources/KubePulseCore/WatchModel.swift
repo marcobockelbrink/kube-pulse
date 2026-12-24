@@ -65,6 +65,12 @@ public struct WatchCluster: Codable, Equatable, Sendable, Identifiable {
     else { return [] }
     return Array(faults.prefix(5))
   }
+
+  /// Fortschritt zum gezeigten Blau; auch er gilt nur, wenn das Handy das Update selbst sah, und eine Stunde lang.
+  public func visibleUpdate(status: WidgetStatus, now: Date) -> String? {
+    guard status.light == .updating, let reading, reading.light == .updating, WidgetCluster.isFresh(reading.at, now) else { return nil }
+    return updateText
+  }
 }
 
 /// Alles, was die Uhr vom Handy weiß; jedes Paket ersetzt das vorige ganz.

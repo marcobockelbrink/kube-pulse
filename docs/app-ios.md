@@ -202,8 +202,9 @@ Alle Ziele aus dem Repo-Wurzelverzeichnis:
 | `make -C apps/ios proto` | Swift-Code aus `proto/` erzeugen (Generatoren aus den gepinnten Paketen, nach `apps/ios/.tools/`). Das Ergebnis wird committet; die CI prüft, dass es zu `proto/` passt. |
 | `make -C apps/ios project` | Xcode-Projekt `apps/ios/KubePulse.xcodeproj` aus `project.yml` erzeugen (git-ignoriert). |
 | `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.3; legt ihn bei Bedarf an, ad hoc signiert). |
+| `make -C apps/ios test-watch` | Tests der Uhr-App in einem eigenen Uhren-Simulator (neueste installierte watchOS-Laufzeit, Name über `WATCH_SIM_NAME`; legt ihn bei Bedarf an). |
 | `make -C apps/ios ui-test` | UI-Rundgang im Simulator (`KubePulseUITests`): startet die App mit Demo-Daten (`-KPDemo mixed -KPDemoPush`, nur in Debug-Builds, ohne Netz und Keychain) und öffnet Übersicht, Detail, Verlauf, App- und Cluster-Einstellungen; benennt einen Cluster über den Stift um und stellt den Originalnamen wieder her. Läuft in der CI als eigener Schritt. |
-| `make -C apps/ios check` | `test`, `ui-test`, die Prüfung, dass nur Debug-Builds protokollieren, und die Prüfung, dass der Geräte-Build weder den Software-Schlüssel noch den Demo-Start (`-KPDemo`) enthält. Die CI prüft zusätzlich, dass der erzeugte Code zu `proto/` passt. |
+| `make -C apps/ios check` | `test`, `test-watch`, `ui-test`, die Prüfung, dass nur Debug-Builds protokollieren, und die Prüfung, dass der Geräte-Build weder den Software-Schlüssel noch den Demo-Start (`-KPDemo`) enthält. Die CI prüft zusätzlich, dass der erzeugte Code zu `proto/` passt. |
 | `make -C apps/ios e2e` | Ende-zu-Ende im Simulator gegen docker-lab (nur mit Umgebungsvariablen, siehe unten). |
 
 Die Logik ohne Oberfläche liegt im Swift-Package `apps/ios/KubePulseKit`
@@ -830,8 +831,9 @@ All targets from the repository root:
 | `make -C apps/ios proto` | Generate Swift code from `proto/` (generators built from the pinned packages into `apps/ios/.tools/`). The result is committed; CI checks that it matches `proto/`. |
 | `make -C apps/ios project` | Generate the Xcode project `apps/ios/KubePulse.xcodeproj` from `project.yml` (git-ignored). |
 | `make -C apps/ios test` | `KubePulseKit` via `swift test` (without the end-to-end test) and the app tests on the "iPhone 17 Pro" simulator (iOS 27.3; created if missing, ad-hoc signed). |
+| `make -C apps/ios test-watch` | Watch app tests on their own watch simulator (newest installed watchOS runtime, name via `WATCH_SIM_NAME`; created if missing). |
 | `make -C apps/ios ui-test` | UI tour on the simulator (`KubePulseUITests`): starts the app with demo data (`-KPDemo mixed -KPDemoPush`, debug builds only, no network, no keychain) and opens overview, detail, history, app and cluster settings; renames a cluster via the pencil and restores the original name. Runs as its own CI step. |
-| `make -C apps/ios check` | `test`, `ui-test`, the check that only debug builds log, and the check that the device build contains neither the software key nor the demo start (`-KPDemo`). CI also checks that the generated code matches `proto/`. |
+| `make -C apps/ios check` | `test`, `test-watch`, `ui-test`, the check that only debug builds log, and the check that the device build contains neither the software key nor the demo start (`-KPDemo`). CI also checks that the generated code matches `proto/`. |
 | `make -C apps/ios e2e` | End-to-end test on the simulator against docker-lab (only with environment variables, see below). |
 
 The logic without UI lives in the Swift package `apps/ios/KubePulseKit`

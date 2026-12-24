@@ -54,7 +54,7 @@ public struct WidgetRelayReading: Codable, Equatable, Sendable {
   }
 
   /// Farbe laut Relay. Läuft ein Plattform-Update, erscheinen Grün und Gelb wie am Handy als Blau; Rot geht vor.
-  var light: WidgetLight? {
+  public var light: WidgetLight? {
     guard let s = state.status else { return nil }
     return state.updating && (s == .green || s == .yellow) ? .updating : WidgetLight(s)
   }

@@ -1,0 +1,118 @@
+import Foundation
+import WatchConnectivity
+
+// Verbindung zum iPhone über WatchConnectivity; das Gegenstück ist `WatchLink` in der iPhone-App.
+//
+// iPhone → Uhr als Application Context: {"p": Data} (Paket) oder {"ackd": true} (bestätigt; die Uhr behält alles).
+// Uhr → iPhone: siehe `PhoneMessage`. Das iPhone nimmt nur genau diese Schlüssel an.
+
+enum PhoneMessage: Equatable, Sendable {
+  /// Paket gespeichert.
+  case ack(seq: Int, epoch: UUID)
+  /// Nichts da: bitte das ganze Paket schicken.
+  case need
+
+  var dictionary: [String: Any] {
+    switch self {
+    case .ack(let seq, let epoch): ["ack": seq, "epoch": epoch.uuidString]
+    case .need: ["need": true]
+    }
+  }
+
+  fileprivate var key: String {
+    switch self {
+    case .ack: "ack"
+    case .need: "need"
+    }
+  }
+}
+
+@MainActor protocol PhoneChannel: AnyObject {
+  func send(_ m: PhoneMessage)
+}
+
+#if DEBUG
+  final class SilentPhone: PhoneChannel { func send(_ m: PhoneMessage) {} }
+#endif
+
+enum WatchContext {
+  /// Das Paket aus einem Application Context; `nil` bei allem anderen, auch bei `{"ackd": true}`.
+  static func payload(_ context: [String: Any]) -> Data? { context["p"] as? Data }
+}
+
+@MainActor final class WatchSession: NSObject, PhoneChannel {
+  /// Verarbeitet ein Paket; die Pakete kommen der Reihe nach.
+  var onPayload: ((Data) async -> Void)?
+  /// Wartet auf die Aktivierung.
+  private var pending: [PhoneMessage] = []
+  private var last: Task<Void, Never>?
+
+  func start() {
+    WCSession.default.delegate = self
+    WCSession.default.activate()
+  }
+
+  func send(_ m: PhoneMessage) {
+    let session = WCSession.default
+    guard session.activationState == .activated else {
+      pending.removeAll { $0.key == m.key }
+      pending.append(m)
+      session.activate()
+      return
+    }
+    // Direkt weckt es das iPhone sofort; sonst stellt das System es später zu.
+    guard session.isReachable else { return Self.queue(m) }
+    session.sendMessage(m.dictionary, replyHandler: nil) { _ in Self.queue(m) }
+  }
+
+  /// Hält einen Start im Hintergrund wach, bis alles angenommen ist (höchstens 10 s).
+  func drain() async {
+    for _ in 0..<100 {
+      let session = WCSession.default
+      if session.activationState == .activated, !session.hasContentPending { break }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    // Der Rückruf stellt sich hinten an: ihn erst laufen lassen.
+    await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+    await last?.value
+  }
+
+  /// Nur die jeweils neueste Nachricht einer Art soll warten.
+  private nonisolated static func queue(_ m: PhoneMessage) {
+    let session = WCSession.default
+    for t in session.outstandingUserInfoTransfers where t.userInfo[m.key] != nil { t.cancel() }
+    session.transferUserInfo(m.dictionary)
+  }
+
+  private func activated(_ payload: Data?) {
+    if let payload {
+      pending.removeAll { $0 == .need }
+      receive(payload)
+    }
+    let waiting = pending
+    pending = []
+    waiting.forEach(send)
+  }
+
+  private func receive(_ payload: Data) {
+    let before = last
+    last = Task {
+      await before?.value
+      await onPayload?(payload)
+    }
+  }
+}
+
+/// Die Rückrufe kommen auf einem Hintergrundthread; weiter geht es der Reihe nach auf dem Hauptthread.
+extension WatchSession: WCSessionDelegate {
+  nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {
+    guard state == .activated else { return }
+    let payload = WatchContext.payload(session.receivedApplicationContext)
+    DispatchQueue.main.async { MainActor.assumeIsolated { self.activated(payload) } }
+  }
+
+  nonisolated func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
+    guard let payload = WatchContext.payload(context) else { return }
+    DispatchQueue.main.async { MainActor.assumeIsolated { self.receive(payload) } }
+  }
+}

@@ -21,6 +21,7 @@
 #      nicht als Text ab, sie wären nie zu finden. Darum gilt für alle gesuchten Texte: mindestens 16 Byte
 #      (der Selbsttest prüft das). Gegenprobe: `kp.overview.settings` (Kennung für die Bedienungshilfen,
 #      im Release enthalten) MUSS sich finden. So reicht derselbe Release-Build.
+#      Die Uhr-App (KubePulse.app/Watch) wird mit durchsucht; ihr Vorschau-Start trägt dieselbe Markierung.
 # Ohne Signatur (CODE_SIGNING_ALLOWED=NO), keine Geheimnisse nötig.
 # Aufruf: apps/ios/scripts/check-no-software-key.sh  (oder make -C apps/ios check-no-software-key)
 set -euo pipefail
@@ -39,10 +40,11 @@ rm -rf "${DERIVED}"
 # Projekt aus project.yml erzeugen (KubePulse.xcodeproj ist git-ignoriert).
 make -C "${IOS_DIR}" project >/dev/null
 
-build() { # $1 = sdk, $2 = generische Destination
+# Ohne `-sdk`: Das gälte für alle Ziele, auch für die eingebettete Uhr-App (watchOS). Die Destination reicht.
+build() { # $1 = sdk (nur Ordnername), $2 = generische Destination
   xcodebuild build -quiet \
     -project "${IOS_DIR}/KubePulse.xcodeproj" -scheme KubePulse \
-    -configuration "${CONFIG}" -sdk "$1" -destination "$2" \
+    -configuration "${CONFIG}" -destination "$2" \
     -derivedDataPath "${DERIVED}/$1" \
     -onlyUsePackageVersionsFromResolvedFile \
     CODE_SIGNING_ALLOWED=NO >/dev/null
@@ -106,6 +108,10 @@ if [ -z "$(search iphoneos "${CONTROL}")" ]; then
   exit 1
 fi
 echo "ok: ${NEEDLE} fehlt in der Geräte-App, ${CONTROL} ist darin"
+if ! machos iphoneos | grep -q '/KubePulse.app/Watch/KubePulseWatch.app/KubePulseWatch$'; then
+  echo "::error::Uhr-App fehlt in der Geräte-App - sie wurde nicht mit durchsucht" >&2
+  exit 1
+fi
 found="$(search iphoneos "${DEMO_NEEDLE}")"
 if [ -n "${found}" ]; then
   echo "::error::${DEMO_NEEDLE} im Geräte-Build gefunden:" >&2

@@ -1,7 +1,7 @@
 import Foundation
-import KubePulseKit
+import KubePulseCore
 
-/// Texte der Widgets (eigener Katalog: Eine Erweiterung sieht die Texte der App nicht).
+/// Texte der Widgets, auch für die Uhr (eigener Katalog: Eine Erweiterung sieht die Texte der App nicht).
 enum WidgetText {
   private final class Token {}
 

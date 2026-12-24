@@ -1,0 +1,71 @@
+import KubePulseCore
+import XCTest
+
+@testable import KubePulseWatch
+
+final class WatchTextTests: XCTestCase {
+  private let now = Date(timeIntervalSince1970: 1_766_500_000)
+
+  private func facts(_ c: WatchCluster) -> ClusterFacts {
+    ClusterFacts(c, WidgetCluster(id: c.id, name: c.name, app: c.reading, relay: nil), now: now)
+  }
+
+  func testAtMostFiveFaultsThenMore() {
+    let seven = (1...7).map { WatchFault(subject: "pod-\($0)", text: "hängt") }
+    let f = facts(watchCluster(at: now, faults: seven, more: 3))
+    XCTAssertEqual(f.faults.count, 5)
+    XCTAssertEqual(f.more, 5)
+    XCTAssertEqual(f.count, 10)
+    XCTAssertNil(f.details(language: "de"))
+    XCTAssertEqual(f.spoken(name: "prod-1", language: "de"), "prod-1, Gelb, 10 Fehler")
+  }
+
+  func testWithoutTextsPointsToThePhone() {
+    // Paket ohne Texte (zu groß) und veraltete Texte: gleich behandelt, ohne Zahl.
+    let f = facts(watchCluster(at: now, more: 4))
+    XCTAssertEqual(f.count, 0)
+    XCTAssertEqual(f.more, 0)
+    XCTAssertEqual(f.details(language: "de"), "Gelb. Details am iPhone")
+    XCTAssertEqual(facts(watchCluster(UUID(), "prod-1", .red, at: now)).details(language: "de"), "Rot. Details am iPhone")
+    XCTAssertNil(facts(watchCluster(UUID(), "prod-1", .green, at: now)).details())
+  }
+
+  func testUpdateProgressOnlyWithFreshBlue() {
+    XCTAssertEqual(facts(watchCluster(UUID(), "prod-1", .updating, at: now, update: "3 von 14 Nodes")).update, "3 von 14 Nodes")
+    XCTAssertNil(facts(watchCluster(UUID(), "prod-1", .updating, at: now.addingTimeInterval(-3601), update: "3 von 14 Nodes")).update)
+    XCTAssertNil(facts(watchCluster(UUID(), "prod-1", .red, at: now, update: "3 von 14 Nodes")).update)
+  }
+
+  func testTextsInBothLanguages() {
+    for lang in ["de", "en"] {
+      for key in ["watch.demo", "watch.empty", "watch.ok", "watch.details.red", "watch.details.yellow"] {
+        XCTAssertFalse(WatchText.string(key, language: lang).hasPrefix("watch."), "\(key) \(lang)")
+      }
+      for l in WidgetLight.allCases { XCTAssertFalse(WidgetText.light(l, language: lang).hasPrefix("widget.")) }
+    }
+    XCTAssertEqual(WatchText.string("watch.empty", language: "de"), "Kube Pulse am iPhone einrichten")
+    XCTAssertEqual(WatchText.faults(1, language: "en"), "1 problem")
+    XCTAssertEqual(WatchText.faults(2, language: "en"), "2 problems")
+  }
+
+  /// Jede Farbe hat ein eigenes Symbol (einfarbige Anzeige, Farbsehschwäche).
+  func testOwnSymbolPerColour() {
+    XCTAssertEqual(Set(WidgetLight.allCases.map { WidgetStyle($0).symbol }).count, WidgetLight.allCases.count)
+  }
+
+  func testNeedsThePhoneApp() {
+    let info = Bundle.main.infoDictionary ?? [:]
+    XCTAssertEqual(info["WKCompanionAppBundleIdentifier"] as? String, "io.github.marcobockelbrink.kubepulse")
+    XCTAssertEqual(info["WKRunsIndependentlyOfCompanionApp"] as? Bool, false)
+    XCTAssertNil(info["WKWatchOnly"])
+  }
+
+  /// Echte Keychain im Simulator: Gruppe aus der Info.plist passt zu den Rechten.
+  func testKeychainGroupWorks() async throws {
+    let store = try XCTUnwrap(WatchKeychain.storage())
+    try await store.save(Data([1, 2]), account: "watch.test")
+    let read = try await store.load(account: "watch.test")
+    XCTAssertEqual(read, Data([1, 2]))
+    try await store.delete(account: "watch.test")
+  }
+}
