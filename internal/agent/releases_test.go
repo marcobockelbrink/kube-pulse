@@ -58,7 +58,7 @@ func collectInfo(t *testing.T, apiServer string, tr *releaseTracker, nodes ...*c
 
 // Verhalten: Mit Liste nennt der Puls neueren Patch und Support-Ende, ohne
 // Liste (kein Relay, noch nicht geladen, Relay kennt sie nicht) nur die
-// eigenen Versionen. Die Ampel bleibt in jedem Fall grün.
+// eigenen Versionen und ob sie von einem Anbieter stammen. Die Ampel bleibt in jedem Fall grün.
 func TestCollectClusterInfo(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	list := k8srelease.List{Generated: time.Now(), Releases: []k8srelease.Release{{Release: "1.35", Latest: "1.35.12", EOL: "2020-02-28"}}}
@@ -71,6 +71,7 @@ func TestCollectClusterInfo(t *testing.T) {
 	if err := old.fetch(context.Background()); err == nil {
 		t.Fatal("404 accepted")
 	}
+	const gke, gkeNew = "v1.35.6-gke.100", "v1.36.0-gke.1"
 	eol := time.Date(2020, 2, 28, 0, 0, 0, 0, time.UTC)
 	node := readyNodeWithKubelet("n1", "v1.35.4")
 	node.Status.NodeInfo.OSImage = "Talos (v1.13.1)"
@@ -81,14 +82,16 @@ func TestCollectClusterInfo(t *testing.T) {
 	}{
 		"newer patch, support over": {"v1.35.6", loaded, pulse.ClusterInfo{APIServer: "v1.35.6", NewerPatch: "1.35.12", SupportEnds: eol}},
 		"newest patch":              {"v1.35.12", loaded, pulse.ClusterInfo{APIServer: "v1.35.12", SupportEnds: eol}},
-		"managed":                   {"v1.35.6-gke.100", loaded, pulse.ClusterInfo{APIServer: "v1.35.6-gke.100", SupportEnds: eol, Managed: true}},
+		"managed":                   {gke, loaded, pulse.ClusterInfo{APIServer: gke, SupportEnds: eol, Managed: true}},
+		"managed, no relay":         {gke, nil, pulse.ClusterInfo{APIServer: gke, Managed: true}},
 		"not in the list":           {"v1.36.0", loaded, pulse.ClusterInfo{APIServer: "v1.36.0"}},
+		"managed, not in the list":  {gkeNew, loaded, pulse.ClusterInfo{APIServer: gkeNew, Managed: true}},
 		"no relay":                  {"v1.35.6", nil, pulse.ClusterInfo{APIServer: "v1.35.6"}},
 		"older relay":               {"v1.35.6", old, pulse.ClusterInfo{APIServer: "v1.35.6"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := collectInfo(t, tc.version, tc.tr, node.DeepCopy())
-			if got := p.ClusterInfo.ListTime; got.IsZero() != tc.want.SupportEnds.IsZero() {
+			if got := p.ClusterInfo.ListTime; got.IsZero() != (tc.tr != loaded) {
 				t.Errorf("list time %v", got)
 			}
 			p.ClusterInfo.ListTime = time.Time{}

@@ -155,14 +155,14 @@ type CVECheck struct {
 }
 
 // ClusterInfo is what the agent knows about the version of the cluster beyond
-// the nodes. The release fields are zero without a release list or if the
-// version is not in it.
+// the nodes. NewerPatch and SupportEnds are zero without a release list or if
+// the version is not in it.
 type ClusterInfo struct {
 	APIServer   string // raw version, empty if unknown
 	NewerPatch  string
 	SupportEnds time.Time
 	Managed     bool
-	ListTime    time.Time // when the release list was built
+	ListTime    time.Time // when the release list was built, zero without one
 }
 
 // Pulse is one collection round of cluster state.

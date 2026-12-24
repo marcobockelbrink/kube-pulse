@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kubemobadmin/kube-pulse/internal/cve"
 	"github.com/kubemobadmin/kube-pulse/internal/k8srelease"
 	"github.com/kubemobadmin/kube-pulse/internal/pulse"
 )
@@ -23,10 +24,11 @@ func newReleaseTracker(url string, client *http.Client, now func() time.Time, lo
 }
 
 // Info says what is known about the API server's raw version. Without a relay
-// (nil tracker), without a list and for unlisted versions that is only the
-// version itself.
+// (nil tracker) or a list that is the version itself and whether it is a build
+// of a provider; for unlisted versions also the time of the list.
 func (t *releaseTracker) Info(apiServer string) pulse.ClusterInfo {
 	out := pulse.ClusterInfo{APIServer: apiServer}
+	_, out.Managed, _ = cve.CoreVersion(apiServer)
 	if t == nil {
 		return out
 	}
@@ -36,9 +38,9 @@ func (t *releaseTracker) Info(apiServer string) pulse.ClusterInfo {
 	if l == nil {
 		return out
 	}
+	out.ListTime = lt
 	if i, ok := l.Lookup(apiServer); ok {
-		out.NewerPatch, out.SupportEnds, out.Managed = i.NewerPatch, i.EOL, i.Managed
-		out.ListTime = lt
+		out.NewerPatch, out.SupportEnds = i.NewerPatch, i.EOL
 	}
 	return out
 }
