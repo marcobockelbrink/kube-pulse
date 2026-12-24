@@ -11,6 +11,8 @@ final class FakeInvitations: @unchecked Sendable {
   var redeemError: (any Error)?
   var renewError: (any Error)?
   var probeError: (any Error)?
+  /// Um so viel weicht das gemeldete Ablaufdatum vom Zertifikat ab.
+  var reportedOffset: TimeInterval = 0
   private(set) var csrKeys: [Certificate.PublicKey] = []
   /// Blatt (DER) der Identität, mit der ein Aufruf kam (nil = ohne Client-Zertifikat).
   private(set) var callers: [(method: String, leaf: Data?)] = []
@@ -39,14 +41,14 @@ final class FakeInvitations: @unchecked Sendable {
       if let e = fake.redeemError { throw e }
       let notAfter = Date().addingTimeInterval(30 * 86400)
       return InviteRedemption(
-        chainDER: try fake.chain(for: csr, notAfter: notAfter), notAfter: notAfter, person: "anna",
+        chainDER: try fake.chain(for: csr, notAfter: notAfter), notAfter: notAfter.addingTimeInterval(fake.reportedOffset), person: "anna",
         deviceID: "0123456789abcdef0123456789abcdef")
     }
     func renew(csr: Data) async throws -> (chainDER: [Data], notAfter: Date) {
       try fake.note("renew", leaf, csr: csr)
       if let e = fake.renewError { throw e }
       let notAfter = Date().addingTimeInterval(60 * 86400)
-      return (try fake.chain(for: csr, notAfter: notAfter), notAfter)
+      return (try fake.chain(for: csr, notAfter: notAfter), notAfter.addingTimeInterval(fake.reportedOffset))
     }
     func probe() async throws {
       try fake.note("probe", leaf, csr: nil)
@@ -143,6 +145,26 @@ func leafDER(_ identity: DeviceIdentity) -> Data? {
     let pending = try #require(try await e.pendingDevice(for: cfg))
     #expect(try publicKey(pending.identity) == publicBytes(keys.all(pendingTag)[0]))
     #expect(abs(pending.notAfter.timeIntervalSince(notAfter)) < 0.001, "gespeichert als Sekunden (Double)")
+  }
+
+  /// Einlösen und Verlängern: Es gilt das frühere Datum. Meldet der Agent ein zu spätes Ablaufdatum, zählt das Zertifikat (wie Android). Sonst hielte die App die
+  /// Verlängerung nie für fällig und der Zugang liefe unbemerkt ab.
+  @Test(arguments: [(365.0, 0.0), (-10, -10)])
+  func reportedExpiryNeverOutlivesTheCertificate(offsetDays: Double, expectedShift: Double) async throws {
+    invitations.reportedOffset = offsetDays * 86400
+    let e = enrollment()
+    let r = try await e.redeemInvitation(config: provisional, invitationID: "inv-1", code: Data(count: 32))
+    #expect(abs(r.notAfter.timeIntervalSinceNow - (30 + expectedShift) * 86400) < 60)
+    let stored = try StoredChain.decode(try #require(await storage.items[DeviceEnrollment.chainAccount(provisional.id)]))
+    #expect(abs(stored.notAfter.timeIntervalSince(r.notAfter)) < 0.001)
+
+    var cfg = provisional
+    cfg.access = .invite(person: r.person, deviceID: r.deviceID)
+    let renewed = try await e.renewInvite(config: cfg)
+    #expect(abs(renewed.timeIntervalSinceNow - (60 + expectedShift) * 86400) < 60)
+    let pending = try #require(try await e.pendingDevice(for: cfg))
+    #expect(abs(pending.notAfter.timeIntervalSince(renewed)) < 0.001)
+    #expect(abs(try await e.promotePending(config: cfg).timeIntervalSince(renewed)) < 0.001)
   }
 
   @Test func renewFailureKeepsCurrentAndDropsNewKey() async throws {
