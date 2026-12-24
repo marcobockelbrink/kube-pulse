@@ -223,9 +223,9 @@ Clusternamen und kann die Details nicht lesen.
   Nebenversion und Zeitpunkt (32 Hex). `d` ist der Kurztext (Nebenversion, letzter Tag mit Support). Der Zeitpunkt steht
   bewusst nicht in der Stufe: Sie geht im Klartext an Relay, Apple und Google, und „noch 60 Tage“ verriete die Version.
   Auflösung wie bei `node`: Fehlt der Tag (Update, nächster Zeitpunkt), bleibt es still, der Vermerk beim Gerät bleibt,
-  und derselbe Tag meldet nicht erneut. Für Anbieter-Versionen (GKE, EKS, k3s …) meldet der Agent eine leere Liste. Was
-  bleibt: Der Relay sieht, **wann** ein solcher Hinweis zum ersten Mal kommt; fällt das genau auf 60 Tage vor einem
-  bekannten Support-Ende, kann er die Nebenversion vermuten. Die Ampel bleibt unberührt.
+  und derselbe Tag meldet nicht erneut (außer das Gerät war zwischendurch ganz abgemeldet). Für Anbieter-Versionen (GKE, EKS, k3s …) meldet der Agent eine leere Liste. Was
+  bleibt: Der Relay sieht (ebenso Apple und Google am Push), **wann** ein solcher Hinweis zum ersten Mal kommt; fällt das genau auf 60 Tage vor einem
+  bekannten Support-Ende, lässt sich die Nebenversion vermuten. Die Ampel bleibt unberührt.
 - **Schlafzeit:** Zeitzone (IANA-Name) und 1 bis 14 Wochenfenster (`day` 1 = Montag bis 7 =
   Sonntag, `time` `HH:MM`; Beginn eingeschlossen, Ende nicht; über Mitternacht und über das
   Wochenende erlaubt). Sie gehört zum Cluster und gilt für alle Geräte; jedes Gerät mit dem
@@ -700,9 +700,9 @@ cannot read the details.
   the minor version and the point in time (32 hex). `d` is the short text (minor version, last day with support). The point
   in time is deliberately not the level: the level reaches the relay, Apple and Google in plain text, and "60 days left"
   would give the version away. Resolution as for `node`: a missing tag (upgrade, next point in time) stays silent, the
-  device's record is kept, and the same tag never notifies again. For provider versions (GKE, EKS, k3s …) the agent reports
-  an empty list. What remains: the relay sees **when** such a notice first arrives; if that is exactly 60 days before a
-  known end of support, it can guess the minor version. The light is untouched.
+  device's record is kept, and the same tag does not notify again (unless the device was unsubscribed in between). For provider versions (GKE, EKS, k3s …) the agent reports
+  an empty list. What remains: the relay (and Apple and Google from the push) sees **when** such a notice first arrives; if that is exactly 60 days before a
+  known end of support, the minor version can be guessed. The light is untouched.
 - **Sleep schedule:** time zone (IANA name) and 1 to 14 weekly windows (`day` 1 = Monday to
   7 = Sunday, `time` `HH:MM`; start inclusive, end exclusive; may cross midnight and the
   weekend). It belongs to the cluster and applies to all devices; any device holding the

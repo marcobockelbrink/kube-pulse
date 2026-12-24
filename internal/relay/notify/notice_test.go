@@ -704,3 +704,15 @@ func TestNoticeSupportReplicasStraddleSwitch(t *testing.T) {
 	e.reportNotices("r1", "support", nt("t14", "due"))
 	e.wantMsgs(newMsg("tok1", "support", 1, "due", "blob-t60"), newMsg("tok1", "support", 1, "due", "blob-t14"))
 }
+
+// Verhalten (Art support): Auch über einen Neustart des Relays am Wechsel
+// hinweg bekommt ein Gerät nur, was es noch nicht hat, einzeln mit Kurztext.
+func TestNoticeSupportRestartAtSwitch(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "support", "due"))
+	e.reportNotices("r1", "support", nt("t60", "due"))
+	e.clock.Add(21 * time.Minute)
+	e.n = e.newNotifier()
+	e.n.ReportNotices(cid, "r1", map[string][]pushproto.Notice{"support": {nt("t60", "due")}})
+	e.reportNotices("r2", "support", nt("t14", "due"))
+	e.wantMsgs(newMsg("tok1", "support", 1, "due", "blob-t60"), newMsg("tok1", "support", 1, "due", "blob-t14"))
+}

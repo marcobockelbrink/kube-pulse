@@ -1020,9 +1020,6 @@ func maxNoticeReport(t *testing.T) []byte {
 }
 
 func TestStatusLimitFitsAllNoticeKinds(t *testing.T) {
-	// zweite Art, wie sie später kommt (cert, node …)
-	pushproto.NoticeKinds["node"] = []string{"low", "critical"}
-	t.Cleanup(func() { delete(pushproto.NoticeKinds, "node") })
 	e := newEnv(t)
 	k, cid := e.register(1, "")
 	body := maxNoticeReport(t)
@@ -1054,7 +1051,7 @@ func TestStatusIgnoresUnknownNoticeKind(t *testing.T) {
 	// Die unbekannte Art hat eigene Stufen und ein Feld, das das Relay nicht kennt.
 	body := []byte(`{"replica":"` + replica + `","status":"red","time":"2026-12-09T10:00:00Z","notices":{` +
 		`"cve":[{"tag":"` + noticeTag + `","level":"high","d":"YWJj"}],` +
-		`"other":[{"tag":"xyz","level":"d7","d":"","future":1}],"node":{"x":1}}}`)
+		`"other":[{"tag":"xyz","level":"d7","d":"","future":1}],"another":{"x":1}}}`)
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
 	if len(rec.calls) != 1 || len(rec.calls[0]) != 1 || len(rec.calls[0]["cve"]) != 1 {
 		t.Fatalf("calls %+v", rec.calls)
