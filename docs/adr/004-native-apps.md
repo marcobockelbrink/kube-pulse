@@ -27,6 +27,7 @@ ADR-001 sah für die Clients SwiftUI (iOS), Compose (Android) und eine gemeinsam
 - Android wird eine eigene, native App mit eigenem Code für Verbindung, Anmeldung und Schlüssel (Android Keystore/StrongBox). Die Regeln stehen in der Doku und in den geteilten Testdaten.
 - Änderungen an der Schnittstelle bleiben additiv und abwärtskompatibel (Feldnummern nie wiederverwenden), damit ältere Apps und die CLI weiterlaufen.
 - ADR-001 ist angepasst (Clients).
+- **Ergänzt 2026-12-23:** Die Android-App gibt es inzwischen (`apps/android/`, [app-android.md](../app-android.md)). *English:* the Android app exists by now.
 
 ## English
 

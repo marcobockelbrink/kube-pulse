@@ -60,8 +60,8 @@ Webseite: [kube-pulse.app](https://kube-pulse.app) ·
 |---|---|---|
 | **Agent** (Go) | läuft im Cluster, liest Pods und Nodes, bedient die gRPC-API (`:9090`) und die Geräte-Anmeldung (`:9443`) | `cmd/agent/`, `internal/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link`, `invite`, `device` | `cmd/kubepulse/` |
-| **iOS-App „Kube Pulse“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Push je Cluster, Face-ID-Sperre; im [App Store](https://apps.apple.com/app/kube-puls/id6844105474) | `apps/ios/` |
-| **Android-App „Kube Pulse“** (Kotlin/Compose) | Ampel für mehrere Cluster, Push je Cluster, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
+| **iOS-App „Kube Pulse“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Push je Cluster, Widgets, Face-ID-Sperre; im [App Store](https://apps.apple.com/app/kube-puls/id6844105474) | `apps/ios/` |
+| **Android-App „Kube Pulse“** (Kotlin/Compose) | Ampel für mehrere Cluster, Verlauf, Push je Cluster, Widgets, App-Sperre; geschlossener Test bei Google Play | `apps/android/` |
 | **Schnittstelle** | Protobuf, einzige Quelle der Wahrheit | `proto/kubepulse/v1/` |
 | **Helm-Chart** | Installation im Cluster | `deploy/helm/kube-pulse/` |
 | **Relay** (Go, optional) | Feedback aus der App, Push über APNs und FCM, CVE-Liste für die Agents; läuft außerhalb der Cluster | `cmd/relay/`, [docs/relay.md](docs/relay.md) |
@@ -72,7 +72,7 @@ Zusammenspiel, Datenflüsse und Schlüssel: [docs/architecture.md](docs/architec
 
 Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hinweisen:
 [docs/deploy.md](docs/deploy.md). Das Image kommt von
-`ghcr.io/marcobockelbrink/kube-pulse`, das Chart aus dem Repo-Checkout.
+`ghcr.io/marcobockelbrink/kube-pulse`, das Chart von `oci://ghcr.io/marcobockelbrink/charts/kube-pulse`.
 
 1. Secrets anlegen (der Chart erzeugt **keine** Schlüssel):
 
@@ -140,7 +140,7 @@ Farbwechsel (CLI: `kubepulse events`). Bauen, Installieren und Sicherheitsmodell
 [ADR-004](docs/adr/004-native-apps.md).
 
 Die Android-App (`apps/android/`, Kotlin/Jetpack Compose) zeigt dieselbe Ampel, mit
-Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken) über den Relay und Firebase Cloud
+Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, verschwundene Nodes) über den Relay und Firebase Cloud
 Messaging; Clusternamen und Details sieht dabei nur das Telefon. Bauen (`make -C apps/android check`),
 Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 
@@ -171,8 +171,8 @@ Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
   Eintrag des Geräts und RBAC bei jedem Aufruf), Rechte regelt weiter RBAC;
   Entziehen je Person oder Gerät mit `kubepulse invite revoke`, einzelne Zertifikate mit
   `kubepulse device revoke`. Anleitung: [docs/deploy.md](docs/deploy.md#einladungen-anmeldung-ohne-oidc).
-- **App:** Geräteschlüssel in der Secure Enclave, TLS 1.3 nur mit der Server-CA des
-  Clusters (Pinning), Face-ID-Sperre, keine Analyse, kein Tracking.
+- **App:** Geräteschlüssel in der Secure Enclave (iOS) bzw. in StrongBox oder TEE (Android), TLS 1.3 nur
+  mit der Server-CA des Clusters (Pinning), App-Sperre (z. B. Face ID), keine Analyse, kein Tracking.
 - **Image:** distroless, nonroot, mit cosign signiert, SBOM angehängt.
 
 Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](docs/security-grpc.md),
@@ -182,7 +182,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 
 - [docs/architecture.md](docs/architecture.md): Architektur, Datenflüsse, Schlüssel, Grenzen
 - [docs/deploy.md](docs/deploy.md): Image, Secrets, Helm, NetworkPolicy, DPoP-Umstellung, Einladungen
-- [docs/relay.md](docs/relay.md): Relay-Server (Feedback), Betrieb und Grenzen
+- [docs/relay.md](docs/relay.md): Relay-Server (Push, CVE-Liste, Feedback), Betrieb und Grenzen
 - [docs/security-grpc.md](docs/security-grpc.md): Absicherung der gRPC-API im Betrieb
 - [docs/app-ios.md](docs/app-ios.md): iOS-App bauen, installieren, Sicherheitsmodell
 - [docs/app-android.md](docs/app-android.md): Android-App bauen, signieren, Sicherheitsmodell, Push
@@ -257,8 +257,8 @@ Website: [kube-pulse.app](https://kube-pulse.app/en/) ·
 |---|---|---|
 | **Agent** (Go) | runs in the cluster, reads pods and nodes, serves the gRPC API (`:9090`) and device enrollment (`:9443`) | `cmd/agent/`, `internal/` |
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events`, `setup-link`, `invite`, `device` | `cmd/kubepulse/` |
-| **iOS app "Kube Pulse"** (Swift/SwiftUI) | traffic light for several clusters, history, Face ID lock | `apps/ios/` |
-| **Android app "Kube Pulse"** (Kotlin/Compose) | traffic light for several clusters, push per cluster, app lock; closed test on Google Play | `apps/android/` |
+| **iOS app "Kube Pulse"** (Swift/SwiftUI) | traffic light for several clusters, history, push per cluster, widgets, Face ID lock; on the [App Store](https://apps.apple.com/app/kube-puls/id6844105474) | `apps/ios/` |
+| **Android app "Kube Pulse"** (Kotlin/Compose) | traffic light for several clusters, history, push per cluster, widgets, app lock; closed test on Google Play | `apps/android/` |
 | **Interface** | Protobuf, single source of truth | `proto/kubepulse/v1/` |
 | **Helm chart** | installation in the cluster | `deploy/helm/kube-pulse/` |
 | **Relay** (Go, optional) | feedback from the app, push through APNs and FCM, CVE list for the agents; runs outside the clusters | `cmd/relay/`, [docs/relay.md](docs/relay.md#english) |
@@ -269,7 +269,7 @@ How it fits together, data flows and keys: [docs/architecture.md](docs/architect
 
 Full guide with all values, signature verification and NetworkPolicy notes:
 [docs/deploy.md](docs/deploy.md) (German, with English notes). The image comes from
-`ghcr.io/marcobockelbrink/kube-pulse`, the chart from the repository checkout.
+`ghcr.io/marcobockelbrink/kube-pulse`, the chart from `oci://ghcr.io/marcobockelbrink/charts/kube-pulse`.
 
 1. Create the secrets (the chart never creates keys):
 
@@ -278,9 +278,9 @@ Full guide with all values, signature verification and NetworkPolicy notes:
    kubectl label namespace kube-pulse pod-security.kubernetes.io/enforce=restricted
    kubectl -n kube-pulse create secret tls kube-pulse-tls --cert=tls.crt --key=tls.key
    kubectl -n kube-pulse create secret generic kube-pulse-client-ca --from-file=ca.crt=client-root-ca.crt
-   # optional: Geräte-Anmeldung (Zwischen-CA, siehe hack/issue-enrollment-ca.sh)
+   # optional: device enrollment (intermediate CA, see hack/issue-enrollment-ca.sh)
    kubectl -n kube-pulse create secret tls kube-pulse-enroll-ca --cert=enroll-ca.crt --key=enroll-ca.key
-   # optional: private CA der OIDC-Issuer
+   # optional: private CA of the OIDC issuers
    kubectl -n kube-pulse create secret generic kube-pulse-oidc-ca --from-file=ca.crt=idp-ca.crt
    ```
 
@@ -340,7 +340,7 @@ it shows all values and the fingerprint of the server CA. Plus a history of colo
 [ADR-004](docs/adr/004-native-apps.md).
 
 The Android app (`apps/android/`, Kotlin/Jetpack Compose) shows the same traffic light with
-notifications per cluster (red, yellow, green again, unreachable, vulnerabilities) via the relay and Firebase Cloud
+notifications per cluster (red, yellow, green again, unreachable, vulnerabilities, certificates, vanished nodes) via the relay and Firebase Cloud
 Messaging; only the phone sees cluster names and details. Build (`make -C apps/android check`),
 signing and security model: [docs/app-android.md](docs/app-android.md#english).
 
@@ -369,8 +369,8 @@ signing and security model: [docs/app-android.md](docs/app-android.md#english).
   default, 24 hours at most). The phone gets a device certificate for `invite:<person>` (no token; the agent checks
   the device's entry and RBAC on every call), RBAC still decides access; revoke a person or device with `kubepulse invite revoke`, a single
   certificate with `kubepulse device revoke`. Guide: [docs/deploy.md](docs/deploy.md#einladungen-anmeldung-ohne-oidc).
-- **App:** device key in the Secure Enclave, TLS 1.3 trusting only the cluster's server CA
-  (pinning), Face ID lock, no analytics, no tracking.
+- **App:** device key in the Secure Enclave (iOS) or in StrongBox or the TEE (Android), TLS 1.3 trusting
+  only the cluster's server CA (pinning), app lock (e.g. Face ID), no analytics, no tracking.
 - **Image:** distroless, nonroot, cosign-signed, SBOM attested.
 
 Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-grpc.md](docs/security-grpc.md),
@@ -380,7 +380,7 @@ Details: [docs/architecture.md](docs/architecture.md#english), [docs/security-gr
 
 - [docs/architecture.md](docs/architecture.md#english): architecture, data flows, keys, limits
 - [docs/deploy.md](docs/deploy.md): image, secrets, Helm, NetworkPolicy, DPoP rollout, invitations
-- [docs/relay.md](docs/relay.md#english): relay server (feedback), operation and limits
+- [docs/relay.md](docs/relay.md#english): relay server (push, CVE list, feedback), operation and limits
 - [docs/security-grpc.md](docs/security-grpc.md): operating the gRPC security
 - [docs/app-ios.md](docs/app-ios.md#english): build, install and security model of the iOS app
 - [docs/app-android.md](docs/app-android.md#english): build, signing, security model and push of the Android app
@@ -416,7 +416,7 @@ Agent, CLI und Tests lokal; die iOS-App baut man mit `make -C apps/ios …`
 ```sh
 go build ./cmd/agent
 hack/dev-certs.sh ~/kube-pulse-dev            # local certificates (never inside the repo)
-./agent --log-level debug --pulse-interval 10s \
+POD_NAMESPACE=kube-pulse ./agent --log-level debug --pulse-interval 10s \
   --tls-cert ~/kube-pulse-dev/tls.crt --tls-key ~/kube-pulse-dev/tls.key \
   --client-ca ~/kube-pulse-dev/ca.crt --oidc-config ./issuers.yaml
 ```
@@ -442,6 +442,10 @@ Configuration (env overrides flags):
 | `--enroll-rate-per-ip` | `KUBE_PULSE_ENROLL_RATE_PER_IP` | `30` | enrollment calls per IP and minute |
 | `--proxy-protocol-from` | `KUBE_PULSE_PROXY_PROTOCOL_FROM` | (empty) | networks (CIDR, comma-separated) of the reverse proxies in front of the agent: their connections must start with a PROXY protocol line (v1 or v2), and the client address named there counts for the limits and the audit log; empty = off |
 | `--push-key-file`/`--relay-url` | `KUBE_PULSE_PUSH_KEY_FILE`/`KUBE_PULSE_RELAY_URL` | (empty) | push notifications: file with the push key and `https://` URL of the relay; both or neither, empty = push off |
+| `--invites`       | –                     | `false` | sign-in by invitation (needs the enrollment CA) |
+| `--peer-selector` | `KUBE_PULSE_PEER_SELECTOR` | (empty) | label selector of the sibling replicas |
+| –                 | `POD_NAMESPACE`       | (empty, required) | namespace of the agent (set by the chart) |
+| –                 | `KUBE_PULSE_KUBELET_CERTS` | `on` | kubelet certificate check: `on`, `no-egress`, `off` |
 | `--oidc-ca`       | `KUBE_PULSE_OIDC_CA`  | (empty) | PEM bundle for the OIDC issuers (dev); empty = system CAs |
 
 The gRPC API requires **mTLS + OIDC token + RBAC** on every call; there is no

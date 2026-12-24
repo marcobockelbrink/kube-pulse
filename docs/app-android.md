@@ -64,7 +64,7 @@ English version below: [English](#english).
   (Bidi, Zeichen ohne Breite, Tag-Zeichen), halbe Surrogatpaare, private und
   nicht vergebene Codepoints werden zu einem Leerzeichen, Leerraum jeder Art
   wird zusammengezogen, die Länge ist begrenzt (Namen 253, Gründe 64, Images
-  255, Version 64 Zeichen). Bleibt von einem Namen nichts übrig, steht „–“ da.
+  253, Version 64 Zeichen). Bleibt von einem Namen nichts übrig, steht „–“ da.
   Anzahlen (Pods, Nodes, Neustarts) übernimmt die App nur zwischen 0 und
   1 000 000, Listen bis 20 Einträge. Zeiten vor 1970-01-01T00:00:01Z oder nach
   dem Jahr 9999 gelten als unbekannt; die Zeile steht dann ohne „seit …“ da.
@@ -83,12 +83,13 @@ English version below: [English](#english).
   networkPolicy.nodeCIDRs setzen“, „N Kubelets nicht erreichbar“, „Kubelet-Prüfung im Chart
   ausgeschaltet“, siehe [deploy.md](deploy.md#ablaufende-kern-zertifikate)). In der Übersicht ein
   Symbol mit Anzahl ab einem Zertifikat in 30 Tagen oder früher. Ändern die Ampel nie.
-- **Einstellungen** (Zahnrad): App-Sperre; Cluster mit Unterseite (Name,
-  Anmeldedienst, Agent-Version, Benachrichtigungs-Schalter, Entfernen);
+- **Einstellungen** (Zahnrad): App-Sperre; Cluster mit Unterseite (Name mit Stift zum
+  Umbenennen und „Originalname wiederherstellen“, Zugang, Ablauf des Zertifikats, Agent-Version mit Hinweis, wenn der
+  Agent älter als die App ist, Nodes, Benachrichtigungen, Schlafzeiten, Entfernen);
   Voreinstellung für neue Cluster; Demo; Über (nur lesend, Datenschutz,
   Impressum, Quellcode).
 - **Benachrichtigungen** je Cluster: Rot, Gelb, Wieder grün, Nicht erreichbar,
-  Sicherheitslücken (aus / ab mittel / ab hoch / ab kritisch), Zertifikate (aus / alle Stufen / nur 7 Tage und kürzer), Details mitsenden
+  Sicherheitslücken (aus / ab mittel / ab hoch / ab kritisch), Zertifikate (aus / alle Stufen / nur 7 Tage und kürzer), Verschwundene Nodes, Details mitsenden
   (siehe [Push](#push)).
 - **Demo** ohne Cluster: auf dem Begrüßungsbildschirm „Demo ansehen“. Drei
   erfundene Cluster, deren Zustand sich etwa alle 75 s ändert; das Band
@@ -303,7 +304,7 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
 - Zustellung über Firebase Cloud Messaging (nur `firebase-messaging`; Analytics
   und Werbe-ID per Manifest aus). Push nur nach Bestätigung: beim Hinzufügen
   mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus
-  der Voreinstellung, an = die ganze Voreinstellung, ist sie ganz aus: Rot) und
+  der Voreinstellung, an = die ganze Voreinstellung, ist sie ganz aus: die Voreinstellung ab Werk) und
   „Weiter zur Anmeldung“,
   oder später mit einem Schalter auf der Cluster-Seite. Erst dann fragt die App
   nach der Erlaubnis (ab Android 13), holt das FCM-Token und meldet beim Relay an;
@@ -343,7 +344,8 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
   Zertifikat erneuert ist; mit „Details mitsenden“ mit Art, Name und Ablaufdatum. Kennt der Relay
   keine Zertifikats-Hinweise, ist die Auswahl gesperrt („Dein Relay kennt Zertifikats-Hinweise
   noch nicht“).
-- Voreinstellung für neue Cluster: Rot an, Rest aus (änderbar); sie belegt den
+- Voreinstellung für neue Cluster (änderbar): Rot, Nicht erreichbar, Sicherheitslücken ab hoch, Zertifikate (alle
+  Stufen) und Verschwundene Nodes an; Gelb, Wieder grün und Details aus. Sie belegt den
   Schalter beim Hinzufügen vor. Alle Schalter aus oder Cluster entfernen →
   Abmeldung beim Relay; Entfernen nimmt auch die Benachrichtigung des Clusters
   weg. Neues FCM-Token → alle
@@ -359,7 +361,7 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
   Relay (`status` in `GET …/state/…`). Eine Status-Mitteilung lässt die Widgets sofort beim Relay nachfragen. Den Relay fragt ein Widget nur für
   Cluster, bei denen ein Mitteilungs-Schalter an ist; andere zeigen nur, was die App sah.
 - **Alter:** Android lädt Widgets alle 30 min neu; grau zeichnet sie ein ungenauer Wecker, bis zu 10 min nach dem Ablauf. Ein Stand gilt eine Stunde ab der letzten Meldung des Clusters, danach wird er grau („Stand veraltet“), nie bleibt altes
-  Grün stehen. Fällt ein Cluster aus, ohne dass eine Mitteilung kommt, kann sein Widget also bis zu einer Stunde
+  Grün stehen. Fällt ein Cluster aus, ohne dass eine Mitteilung kommt, kann sein Widget also bis zu 70 min
   die alte Farbe zeigen. „Nicht erreichbar“ steht nur da, wenn der Relay es beim Lesen so sah. Schlafende Cluster erscheinen ruhig.
 - **Plattform-Update:** Blau zeigt das Widget nur, wenn die App es selbst sah; der Agent meldet dem Relay in
   dieser Zeit Grün statt Gelb.
@@ -376,7 +378,7 @@ Developer API von Hand, nicht aus der CI.
 ## Bekannte Grenzen
 
 - Kein Feedback (kommt später).
-- Keine manuelle Eingabe: nur der Einrichtungs-Link bringt die Server-CA sicher mit.
+- Keine manuelle Eingabe: nur der Einrichtungs-Link bringt den Fingerabdruck der Server-CA sicher mit.
 - Push braucht Internet (Relay und Google); ohne Internet läuft alles andere weiter.
 - Telefone ohne StrongBox/TEE für P-256 werden nicht unterstützt.
 
@@ -433,8 +435,9 @@ and unassigned code points become a space, whitespace is collapsed, lengths are
 capped) and an empty name is shown as "–"; counts are accepted between 0 and
 1,000,000; times before 1970-01-01T00:00:01Z or after the year 9999 count as
 unknown and the row shows no "since …";
-settings with app lock, per-cluster page (name, identity
-provider, agent version, notification switches, remove), defaults for new clusters,
+settings with app lock, per-cluster page (name with a pencil to
+rename and "Restore original name", access, certificate expiry, agent version with a hint when the agent is older than
+the app, nodes, notifications, sleep times, remove), defaults for new clusters,
 demo and about links. Vulnerabilities in the detail as on iOS (CVE number, level,
 component, affected versions, fix, `https`-only "Details" link, at most 50 plus "+N
 more", "As of …" in yellow when older than 24 h, otherwise a hint such as "The CVE
@@ -442,10 +445,10 @@ list is still loading"), a shield with the count in the overview; the cluster's 
 certificates in the detail as on iOS (kind, name, subject, "expires in 5 days", yellow from 30 and
 red from 7 days, kubelet hints such as "Kubelet certificates not reachable – set
 networkPolicy.nodeCIDRs"), an icon with a count in the overview; per cluster a certificate
-threshold (off / all levels from 30 days / 7 days and shorter, sent as `notice_min`
+threshold ("Off", "All stages (30 days and less)", "Only 7 days and less", sent as `notice_min`
 `{"cert":"d30"}` or `{"cert":"d7"}`); neither changes
 the light. Notifications per cluster: red, yellow, green again, unreachable,
-vulnerabilities (off / medium and up / high and up / critical only), certificates, include
+vulnerabilities (off / medium and up / high and up / critical only), certificates, disappeared nodes, include
 details. Demo without a cluster: "Try the demo" on the welcome screen, three sample
 clusters that change about every 75 s, a "Demo · made-up data" banner with "Exit";
 the demo connects to nothing. Phone portrait and landscape and tablets: with little height
@@ -462,7 +465,7 @@ update, so the normal light stays.
 the detail, the header counts "4/5 nodes · 1 joining · 1 in maintenance"; they do not turn red
 while the join grace (default 10 min) or the maintenance grace (30 min) runs (rule:
 [app-ios.md](app-ios.md#english)). A state of 0 (older agent) counts as "not ready". Per cluster
-the **Vanished nodes** switch (off / on, default on; silent migration for existing clusters; if
+the **Disappeared nodes** switch (off / on, default on; silent migration for existing clusters; if
 the relay lacks the kind, fallback node, certificate, CVE, with a daily retry). The notification
 names the node only with "include details" and is never a "resolved". In the cluster settings
 the **Nodes** section sets the join grace (2 to 60 min, step 1) and the maintenance grace (5 to
@@ -554,8 +557,8 @@ Same as on iOS: the same entries, rules and limits, described in the
   autoscaler or after maintenance, removed, joined), app events (cluster added/removed, device
   enrolled/renewed, login required, not authorized, connection lost/restored) and the markers
   "agent history since", "gap" and "truncated".
-- **Where:** the "Verlauf" (history) button in the overview (all clusters, by day, newest
-  first); in a cluster's detail the last 5 entries plus "Alle anzeigen" (show all). TalkBack
+- **Where:** the "History" button in the overview (all clusters, by day, newest
+  first); in a cluster's detail the last 5 entries plus "Show all". TalkBack
   reads each row as one item.
 - **Fetching:** `ListEvents` with node events, at most once per minute and only in the
   foreground. The first fetch after each opening fetches everything, later ones only from the
@@ -564,10 +567,10 @@ Same as on iOS: the same entries, rules and limits, described in the
 - **Storage:** only on this phone, encrypted with a Keystore key (`files/event_log.bin`),
   excluded from backup and device transfer. Per cluster at most 200 colour changes, 100 app
   events and 100 node entries, 7 days. If the file is corrupt or the key is gone, the history
-  starts empty; if the Keystore is only unavailable for a moment, the file is left untouched. "Ablage zurücksetzen" (reset storage) also clears the history
+  starts empty; if the Keystore is only unavailable for a moment, the file is left untouched. "Reset storage" also clears the history
   (like a fresh install).
-- **Removing:** the cluster's history is deleted except "Cluster entfernt" (cluster removed,
-  no name, 7 days). Anything left behind is cleaned up at the next start or opening.
+- **Removing:** the cluster's history is deleted except "Cluster removed"
+  (no name, 7 days). Anything left behind is cleaned up at the next start or opening.
 - **Demo:** shows its own sample history and leaves the real one untouched.
 
 ### Push
@@ -589,7 +592,7 @@ Same as on iOS: the same entries, rules and limits, described in the
 Delivery via Firebase Cloud Messaging (messaging only, analytics and advertising
 ID off). Push only after the user confirms it: on the add screen with the switch
 "Notify me when the cluster turns red" (preset from the default; on = the whole
-default set) plus "Continue to sign-in", or later with a switch on the cluster's
+default set, or the factory default if that is all off) plus "Continue to sign-in", or later with a switch on the cluster's
 page. Only then does the app ask for the permission (Android 13+), fetch the FCM
 token and register with the relay; with the switch off there is no push, no FCM and
 no relay call. If `GetPushConfig` fails while adding, the choice is stored and
@@ -611,9 +614,26 @@ last, then the names (on yellow rollouts first, on red nodes and pods first, rol
 last): "1 pod crash-looping, 1 rollout stuck: shop/web,
 shop/web-7d4f9-x2k8p", as on iOS; stuck rollouts trigger no notification of their own, they
 come with the yellow one. Notices for removed clusters or
-switches that are off are dropped on the phone. Default for new clusters: red on.
+switches that are off are dropped on the phone. Default for new clusters (changeable): red, unreachable,
+vulnerabilities high and up, certificates (all stages) and disappeared nodes on; yellow, green again and details off.
 Turning all switches off or removing the cluster unregisters the phone; removing
 also clears the cluster's notification.
+
+### Widgets
+
+- **Content:** the light of the chosen clusters (set per widget; none chosen means all), worst first, with the time of
+  the state. Two widgets: "Cluster status" (list, resizable) and "Traffic light without names".
+- **Source:** the newer of what the app last saw itself and the relay's colour. A status notification makes the widgets
+  ask the relay at once. They ask it only for clusters with a notification switch on.
+- **Age:** Android reloads widgets every 30 min. A state is valid for one hour after the cluster's last report, then it
+  turns grey, at most 10 min late. If a cluster fails without a notification arriving, its widget can show the old colour
+  for up to 70 min.
+- **Platform update:** blue only if the app saw it itself; during an update the agent reports green instead of yellow to
+  the relay.
+- **Privacy:** "Cluster status" names clusters and is excluded from the lock screen (`not_keyguard`, Android 16 and
+  later); only the widget without names is available there. Tapping opens the cluster page behind the app lock.
+- **Storage:** colours, times, sleep times and the selection in SharedPreferences `kp.widgets`, names and keys only in the
+  encrypted store. The demo never writes to the widgets.
 
 ### Google Play
 

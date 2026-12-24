@@ -1,6 +1,6 @@
 # iOS-App kube-pulse
 
-Die App zeigt auf dem iPhone auf einen Blick, ob alle eingerichteten Cluster grün
+Die App zeigt auf iPhone und iPad auf einen Blick, ob alle eingerichteten Cluster grün
 sind. Sie ist rein lesendes Monitoring: Sie ändert nie etwas am Cluster, und der
 Agent hat nur Leserechte (ADR-001; einzige Ausnahme mit Einladungen: sein Recht auf den
 Status der Einladungen, [ADR-005](adr/005-invitation-enrollment.md)). Code: [`apps/ios/`](../apps/ios/),
@@ -102,12 +102,16 @@ English version below: [English](#english).
   verschlüsselt beim Relay ab; ohne Push gelten sie nur bis zum Neustart des Agenten (die App sagt
   das). Wurde der Wert inzwischen von anderer Stelle geändert, lädt die App neu und sagt es.
   Höchstens 10 Änderungen je Minute und Replika.
-- **Einstellungen** (Zahnrad): Sicherheit (App-Sperre); Cluster mit Unterseite
-  (Name, Anmeldedienst, Agent-Version, Entfernen); Über (nur lesend,
+- **Einstellungen** (Zahnrad): Sicherheit (App-Sperre); Voreinstellung der Mitteilungen für neue Cluster; Cluster
+  mit Unterseite (Name mit Stift zum Umbenennen und „Originalname wiederherstellen“, Zugang, Ablauf des Zertifikats,
+  Agent-Version mit Hinweis, wenn der Agent älter als die App ist, Nodes, Mitteilungen, Schlafzeiten, Entfernen);
+  Feedback; Demo; Über (nur lesend,
   Datenschutz, Impressum, Quellcode auf GitHub – Links auf Deutsch oder
   Englisch je nach Gerätesprache); ganz unten die App-Version mit Build,
   antippen und halten zum Kopieren. Ältere Agents ohne Versionsangabe
   zeigen „unbekannt“.
+- **Demo** ohne Cluster: „Demo ansehen“ auf dem Begrüßungsbildschirm oder in den Einstellungen. Drei erfundene
+  Cluster ändern etwa alle 75 s ihren Zustand; ein Band mit „Beenden“ bleibt sichtbar. Sie verbindet sich mit keinem Cluster.
 - Sprache folgt dem System (Deutsch oder Englisch), hell und dunkel nach Systemeinstellung.
 
 ### Ampel-Regeln
@@ -126,7 +130,7 @@ Alte beendete Pods (Failed/Succeeded) zählen nicht.
 (`creationTimestamp` jünger als die Anlaufzeit, Standard 10 min) oder *in Wartung* ist (gesperrt
 oder mit Autoscaler-Taint, NotReady seit weniger als der Wartungsfrist, Standard 30 min). In der
 Liste stehen sie grau mit „tritt bei · 3 min“ bzw. „in Wartung · 3 min“, die Kopfzeile zählt
-„4/5 Nodes bereit · 1 tritt bei · 1 in Wartung“. Danach zählt der Node wie bisher: rot. Ein
+„4/5 Nodes · 1 tritt bei · 1 in Wartung“. Danach zählt der Node wie bisher: rot. Ein
 Agent ohne diese Angaben (Zustand unbekannt) wird als „nicht bereit“ gelesen. Mehr in
 [architecture.md](architecture.md#nodes-kommen-und-gehen).
 
@@ -158,7 +162,8 @@ Die App ergänzt:
 Die App beobachtet die Cluster nur im Vordergrund (`WatchPulse`). Bei jedem
 Fehler zeigt sie sofort „keine Verbindung“ und baut neu auf (1 s bis 30 s,
 ±20 %). Schweigt der Agent länger als 2 × Intervall + 10 s, gilt die Verbindung
-als verloren. Im Hintergrund läuft nichts.
+als verloren. Im Hintergrund beobachtet die App nichts; dann arbeiten nur
+die Widgets (Stand vom Relay) und die Mitteilungs-Erweiterung.
 
 **Ziehen zum Aktualisieren** (Übersicht: alle Cluster, Detail: dieser Cluster)
 verbindet graue Cluster sofort neu, ohne die Wartezeit abzuwarten; bestehende
@@ -186,7 +191,7 @@ Alle Ziele aus dem Repo-Wurzelverzeichnis:
 | `make -C apps/ios project` | Xcode-Projekt `apps/ios/KubePulse.xcodeproj` aus `project.yml` erzeugen (git-ignoriert). |
 | `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.3; legt ihn bei Bedarf an, ad hoc signiert). |
 | `make -C apps/ios ui-test` | UI-Rundgang im Simulator (`KubePulseUITests`): startet die App mit Demo-Daten (`-KPDemo mixed -KPDemoPush`, nur in Debug-Builds, ohne Netz und Keychain) und öffnet Übersicht, Detail, Verlauf, App- und Cluster-Einstellungen; benennt einen Cluster über den Stift um und stellt den Originalnamen wieder her. Läuft in der CI als eigener Schritt. |
-| `make -C apps/ios check` | Alles, was die CI prüft: `test`, `ui-test` und die Prüfung, dass der Geräte-Build weder den Software-Schlüssel noch den Demo-Start (`-KPDemo`) enthält. |
+| `make -C apps/ios check` | `test`, `ui-test`, die Prüfung, dass nur Debug-Builds protokollieren, und die Prüfung, dass der Geräte-Build weder den Software-Schlüssel noch den Demo-Start (`-KPDemo`) enthält. Die CI prüft zusätzlich, dass der erzeugte Code zu `proto/` passt. |
 | `make -C apps/ios e2e` | Ende-zu-Ende im Simulator gegen docker-lab (nur mit Umgebungsvariablen, siehe unten). |
 
 Die Logik ohne Oberfläche liegt im Swift-Package `apps/ios/KubePulseKit`
@@ -202,7 +207,7 @@ Die Logik ohne Oberfläche liegt im Swift-Package `apps/ios/KubePulseKit`
 3. Beim ersten Mal auf dem iPhone den Entwicklermodus einschalten und dem
    Entwicklerzertifikat vertrauen (Einstellungen, Allgemein, VPN & Geräteverwaltung).
 
-Die CI baut und testet nur für den Simulator, ohne Signatur. Verteilt wird über
+Die CI testet im Simulator und baut zusätzlich unsigniert für das Gerät (Prüfung ohne Software-Schlüssel). Verteilt wird über
 den [App Store](https://apps.apple.com/app/kube-puls/id6844105474); neue Stände gehen vorab an TestFlight.
 
 ## Cluster hinzufügen: Einrichtungs-Link
@@ -217,7 +222,8 @@ kubepulse setup-link --name prod --addr pulse.example.org:9090 \
 ```
 
 Der Link `kubepulse://add?…` enthält Name, Puls-Adresse, Enroll-Adresse,
-Issuer, Client-ID und die öffentliche Server-CA – **keine Geheimnisse**.
+Issuer, Client-ID und den SHA-256-Fingerabdruck der Server-CA – **keine Geheimnisse**. Die CA selbst holt die App
+nach der Bestätigung vom Agenten und vergleicht sie damit (`--embed-ca` bettet sie stattdessen ganz ein).
 `--qr` gibt ihn zusätzlich als QR-Code im Terminal aus. Auf dem iPhone: Link
 öffnen, QR-Code in der App scannen („QR-Code scannen“, Apples Scanner aus VisionKit;
 iOS fragt beim ersten Mal nach der Kamera, abgelehnt → Hinweis mit Weg in die Einstellungen;
@@ -246,7 +252,7 @@ Die Bestätigung **warnt** deutlich, wenn
 Sie **blockiert**, wenn derselbe Anmeldedienst schon mit einer anderen Client-ID
 eingerichtet ist (Tokens gelten je Anmeldedienst). Ein Cluster mit derselben
 Adresse und demselben Issuer wird nicht doppelt angelegt. Eine Eingabe von Hand
-gibt es nicht, weil nur der Link die Server-CA sicher mitbringt.
+gibt es nicht, weil nur der Link den Fingerabdruck der Server-CA sicher mitbringt.
 
 ## Cluster hinzufügen: Einladung
 
@@ -292,7 +298,8 @@ Meldungen und was zu tun ist:
   Issuers nutzen denselben Schlüssel; jeder Cluster stellt dafür sein **eigenes
   Gerätezertifikat** aus (`EnrollDevice`, 30 Tage). Der Schlüssel entsteht vor der
   ersten Anmeldung beim Issuer und wird nie still ersetzt; gelöscht wird er mit
-  dem letzten Cluster seines Issuers. Software-Schlüssel gibt es nur im
+  dem letzten Cluster seines Issuers. Eingeladene Cluster haben keinen Anmeldedienst und daher
+  je Cluster einen eigenen Schlüssel. Software-Schlüssel gibt es nur im
   Simulator; die CI prüft, dass der Geräte-Build diesen Pfad nicht enthält.
 - **DPoP-Bindung (RFC 9449):** Die Anmeldung trägt `dpop_jkt`, Code-Tausch,
   Erneuerung und Widerruf schicken einen DPoP-Nachweis mit diesem Schlüssel.
@@ -436,6 +443,7 @@ passiert ist:
 - **Farbwechsel des Agenten** mit den Gründen (nicht bereite Nodes, crashende Pods
   als `namespace/pod (N×)`, hängende Pods als `namespace/pod (Grund)`, z. B.
   „shop/cart-0 (Image nicht ladbar)“).
+- **Node-Ereignisse:** verschwunden, entfernt (Autoscaler/Wartung), beigetreten.
 - **App-Ereignisse:** Cluster hinzugefügt/entfernt, Gerät registriert/erneuert,
   Anmeldung nötig, keine Berechtigung, Verbindung verloren/wiederhergestellt
   (Wechsel des Zustands, nicht jeder Wiederholungsversuch).
@@ -458,8 +466,8 @@ So entsteht er:
   hängende Pods), weitere Pods als „+N“. Dieselbe Antwort noch einmal ändert
   nichts mehr (es wird nicht erneut gespeichert). Als Pod gilt nur, was ein `/`
   enthält (`namespace/pod`). Über Farbwechsel hinweg wird nicht zusammengelegt.
-- Gespeichert wird nur auf diesem iPhone: je Cluster höchstens 200 Agent-Wechsel
-  und 100 App-Ereignisse, 7 Tage, vom Backup ausgenommen. Beim Entfernen eines
+- Gespeichert wird nur auf diesem iPhone: je Cluster höchstens 200 Agent-Wechsel,
+  100 App-Ereignisse und 100 Node-Einträge, 7 Tage, vom Backup ausgenommen. Beim Entfernen eines
   Clusters wird sein Verlauf gelöscht bis auf den Eintrag „Cluster entfernt“
   (ohne Namen, bleibt 7 Tage); bei einer frischen Installation der ganze Verlauf.
 - Abgerufen wird, wenn die App verbunden ist, höchstens einmal pro Minute und
@@ -487,7 +495,7 @@ So entsteht er:
 - Zustellung über APNs (nur Produktion, wie der Relay). Push nur nach Bestätigung: beim
   Hinzufügen mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus der
   Voreinstellung) und „Weiter zur Anmeldung“, oder später in den Einstellungen auf der Seite des
-  Clusters (Rot, Gelb, Wieder grün, Sicherheitslücken, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
+  Clusters (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, Verschwundene Nodes, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
   die App holt das APNs-Token und meldet beim Relay an. Abgelehnt: Schalter bleiben aus, kein
   Relay. Scheitert die Anmeldung, bleibt die Wahl gespeichert und wird beim nächsten Vordergrund
   oder Öffnen der Cluster-Seite nachgeholt (höchstens 3 Versuche, dann mit Hinweis verworfen).
@@ -522,19 +530,17 @@ So entsteht er:
   Auswahl gesperrt mit „Dein Relay kennt Zertifikats-Hinweise noch nicht“.
 - Im Vordergrund erscheint die Mitteilung trotzdem als Banner. Antippen öffnet die
   Cluster-Seite (eine laufende Demo endet).
-- Voreinstellung für neue Cluster: Rot an, Rest aus. Alle Schalter aus oder Cluster entfernen
+- Voreinstellung für neue Cluster (änderbar): Rot, Nicht erreichbar, Sicherheitslücken ab hoch, Zertifikate (alle Stufen)
+  und Verschwundene Nodes an; Gelb, Wieder grün und Details aus. Alle Schalter aus oder Cluster entfernen
   → Abmeldung beim Relay; Entfernen nimmt auch seine Mitteilungen weg. Neues APNs-Token → alle
   Cluster mit Push werden neu angemeldet.
 - Schlüssel, Geräte-ID und Token nur im Schlüsselbund (dieses Gerät); Neuinstallation löscht
-  sie. Schalter und Cluster-ID (nicht geheim) in UserDefaults.
+  sie. Schalter, Cluster-ID und der letzte Stand vom Relay (nicht geheim) in UserDefaults.
 - Nur Release-Builds haben Push (`aps-environment: production`, `KP_PUSH_ENABLED=YES`);
   Debug-Builds und die Demo zeigen weder Schalter noch Hinweis.
 - Simulator: `xcrun simctl push` liefert direkt an die Mitteilungszentrale und überspringt die
   Extension; die Text-Anpassung prüfen daher Tests (`PushRewriteTests`) und das Gerät.
-- Vor dem ersten TestFlight-Build mit Push: App-ID der Extension
-  (`io.github.marcobockelbrink.kubepulse.NotificationService`) anlegen, Push-Fähigkeit der
-  App-ID prüfen, App-Datenschutz in App Store Connect anpassen
-  ([`AppStore/privacy.md`](../apps/ios/AppStore/privacy.md)).
+- App-Datenschutz in App Store Connect: [`AppStore/privacy.md`](../apps/ios/AppStore/privacy.md).
 - Datenschutz: [Webseite](https://kube-pulse.app/datenschutz/#push-ios).
 
 ### Widgets
@@ -600,9 +606,7 @@ Ziel ist der Relay-Server unter `https://api.kube-puls.bockelbrink.net`
 Ohne Internet erscheint „Ohne Internet nicht möglich – schreib an app@bockelbrink.net“; Text,
 E-Mail und Bilder bleiben erhalten. Vorschau im Simulator: `-KPDemo green -KPDemoSettings feedback`.
 
-App Store Connect: Mit der ersten Version, die Feedback enthält, die Datenschutzangaben
-ergänzen – „Kontaktinformationen: E-Mail-Adresse (optional)“ und „Nutzerinhalte: Feedback,
-Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
+Datenschutzangaben dazu in App Store Connect: [`AppStore/privacy.md`](../apps/ios/AppStore/privacy.md).
 
 ## Bekannte Grenzen
 
@@ -621,9 +625,10 @@ Fotos“, jeweils nicht mit der Identität verknüpft, kein Tracking.
 
 ## English
 
-The app shows on the iPhone at a glance whether all configured clusters are
+The app shows on iPhone and iPad at a glance whether all configured clusters are
 green. It is read-only monitoring: it never changes anything in a cluster, and
-the agent only has read permissions (ADR-001). Code: [`apps/ios/`](../apps/ios/);
+the agent only has read permissions (ADR-001; the only exception, with invitations: its right on the
+status of invitations, [ADR-005](adr/005-invitation-enrollment.md)). Code: [`apps/ios/`](../apps/ios/);
 decision for native apps: [ADR-004](adr/004-native-apps.md).
 
 ### What the app shows
@@ -704,8 +709,8 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   without these fields: both sections are missing. Numbers and validation:
   `KubePulseKit/Load.swift`, text: `Support/ResourceText.swift`, view:
   `Views/ResourceViews.swift`.
-- **Vanished nodes** (per cluster, notifications): switch on/off, default on. A notification
-  "Node node-3 has vanished (not removed by the autoscaler)", more than three at once as one
+- **Disappeared nodes** (per cluster, notifications): switch on/off, default on. A notification
+  "Node node-3 disappeared (not removed by an autoscaler)", more than three at once as one
   summary; never a "resolved" notification. If the relay lacks the kind, the app falls back
   step by step (node, certificate, CVE). The **history** shows "node vanished", "node removed
   (autoscaler/maintenance)" and "node joined".
@@ -716,11 +721,14 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   relay; without push they hold only until the agent restarts (the app says so). If the value
   was changed elsewhere meanwhile, the app reloads and says so. At most 10 changes per minute
   and replica.
-- **Settings** (gear): security (app lock); clusters with a page each (name,
-  sign-in service, agent version, remove); about (read-only, privacy, legal
+- **Settings** (gear): security (app lock); notification defaults for new clusters; clusters with a page each
+  (name with a pencil to rename and "Restore original name", access, certificate expiry, agent version with a hint
+  when the agent is older than the app, nodes, notifications, sleep times, remove); feedback; demo; about (read-only, privacy, legal
   notice, source code on GitHub – links in German or English by device
   language); at the very bottom the app version with build, long-press to copy.
   Older agents without a version show "unknown".
+- **Demo** without a cluster: "Try the demo" on the welcome screen or in Settings. Three sample clusters change state
+  about every 75 s; a banner with "Exit" stays visible. It connects to no cluster.
 - Language follows the system (German or English); light and dark mode follow the system.
 
 ### Traffic-light rules
@@ -739,7 +747,7 @@ Old terminated pods (Failed/Succeeded) do not count.
 (`creationTimestamp` younger than the join grace, default 10 min) or *in maintenance* (cordoned
 or autoscaler-tainted, not ready for less than the maintenance grace, default 30 min). The list
 shows them grey as "joining · 3 min" or "in maintenance · 3 min"; the header counts "4/5 nodes
-ready · 1 joining · 1 in maintenance". After that the node counts as before: red. An agent
+· 1 joining · 1 in maintenance". After that the node counts as before: red. An agent
 without these fields (state unknown) is read as "not ready". More in
 [architecture.md](architecture.md#nodes-come-and-go).
 
@@ -769,7 +777,8 @@ The app adds:
 The app watches clusters only in the foreground (`WatchPulse`). On any error it
 shows "no connection" at once and reconnects (1 s to 30 s, ±20 %). If the agent
 stays silent for longer than 2 × interval + 10 s, the connection counts as lost.
-Nothing runs in the background.
+The app watches nothing in the background; only the widgets (state from the relay) and the
+notification extension work then.
 
 **Pull to refresh** (overview: all clusters, detail: that cluster) reconnects
 grey clusters at once instead of waiting for the backoff; live connections stay.
@@ -795,7 +804,7 @@ All targets from the repository root:
 | `make -C apps/ios project` | Generate the Xcode project `apps/ios/KubePulse.xcodeproj` from `project.yml` (git-ignored). |
 | `make -C apps/ios test` | `KubePulseKit` via `swift test` (without the end-to-end test) and the app tests on the "iPhone 17 Pro" simulator (iOS 27.3; created if missing, ad-hoc signed). |
 | `make -C apps/ios ui-test` | UI tour on the simulator (`KubePulseUITests`): starts the app with demo data (`-KPDemo mixed -KPDemoPush`, debug builds only, no network, no keychain) and opens overview, detail, history, app and cluster settings; renames a cluster via the pencil and restores the original name. Runs as its own CI step. |
-| `make -C apps/ios check` | Everything CI checks: `test`, `ui-test` and the check that the device build contains neither the software key nor the demo start (`-KPDemo`). |
+| `make -C apps/ios check` | `test`, `ui-test`, the check that only debug builds log, and the check that the device build contains neither the software key nor the demo start (`-KPDemo`). CI also checks that the generated code matches `proto/`. |
 | `make -C apps/ios e2e` | End-to-end test on the simulator against docker-lab (only with environment variables, see below). |
 
 The logic without UI lives in the Swift package `apps/ios/KubePulseKit`
@@ -811,7 +820,7 @@ The logic without UI lives in the Swift package `apps/ios/KubePulseKit`
 3. The first time, enable Developer Mode on the iPhone and trust the developer
    certificate (Settings, General, VPN & Device Management).
 
-CI only builds and tests for the simulator, unsigned. Distribution is via the
+CI tests on the simulator and also makes an unsigned device build (check for software keys). Distribution is via the
 [App Store](https://apps.apple.com/app/kube-puls/id6844105474); new builds go to TestFlight first.
 
 ### Add a cluster: setup link
@@ -826,7 +835,8 @@ kubepulse setup-link --name prod --addr pulse.example.org:9090 \
 ```
 
 The link `kubepulse://add?…` carries name, pulse address, enrollment address,
-issuer, client ID and the public server CA – **no secrets**. `--qr` also prints
+issuer, client ID and the SHA-256 fingerprint of the server CA – **no secrets**. After confirmation the app fetches
+the CA from the agent and compares it (`--embed-ca` embeds the whole CA instead). `--qr` also prints
 it as a QR code in the terminal. On the iPhone: open the link, scan the QR code
 in the app ("Scan QR code", Apple's VisionKit scanner; iOS asks for the camera once, a
 denial shows a hint with a way to Settings; devices without a scanner and the simulator hide
@@ -852,7 +862,7 @@ The confirmation shows a clear **warning** if
 It **blocks** if the same identity provider is already configured with a
 different client ID (tokens are per identity provider). A cluster with the same
 address and issuer is not added twice. There is no manual entry, because only
-the link brings the server CA safely.
+the link brings the server CA's fingerprint safely.
 
 ### Add a cluster: invitation
 
@@ -894,7 +904,8 @@ right after redeeming or renewing with several replicas) and the app keeps tryin
   iCloud. All clusters of the same issuer share that key; each cluster issues its
   **own device certificate** for it (`EnrollDevice`, 30 days). The key is created
   before the first sign-in at the issuer and is never silently replaced; it is
-  deleted with the last cluster of its issuer. Software keys exist only in the
+  deleted with the last cluster of its issuer. Invited clusters have no identity provider and therefore
+  one key per cluster. Software keys exist only in the
   simulator; CI checks that the device build does not contain that code path.
 - **DPoP binding (RFC 9449):** the authorization request carries `dpop_jkt`; code
   exchange, refresh and revocation send a DPoP proof signed with that key, so
@@ -930,7 +941,7 @@ right after redeeming or renewing with several replicas) and the app keeps tryin
   required" or "device expired" (grey). If the agent rejects a token, the app
   refreshes it at most twice per 60 s.
 - **Storage:** tokens, certificate chains and consents live in the Keychain (this
-  device only, after first unlock, not synchronised, shared access group for a
+  device only, after first unlock, not synchronised, shared access group for
   notifications and widgets). The cluster list (nothing secret) lives in Application Support,
   excluded from backups.
 - **Face ID lock, on by default:** the overview is locked on cold start and after
@@ -1032,11 +1043,12 @@ The history shows when each cluster changed colour and what else happened:
 - **Agent colour changes** with the reasons (not-ready nodes, crashing pods as
   `namespace/pod (N×)`, stuck pods as `namespace/pod (reason)`, e.g.
   "shop/cart-0 (image cannot be pulled)").
+- **Node events:** disappeared, removed (autoscaler/maintenance), joined.
 - **App events:** cluster added/removed, device enrolled/renewed, login
   required, not authorized, connection lost/restored (state changes, not every retry).
 
-Where: the "Verlauf" (history) button in the overview (all clusters, newest
-first); in a cluster's detail the last 5 entries plus "Alle anzeigen" (show all).
+Where: the "History" button in the overview (all clusters, newest
+first); in a cluster's detail the last 5 entries plus "Show all".
 
 How it is built:
 
@@ -1052,9 +1064,9 @@ How it is built:
   20 crashing, 20 stuck pods), further pods as "+N". Merging the same answer
   again changes nothing (nothing is written again). Only names containing `/`
   (`namespace/pod`) count as pods. It never merges across flaps.
-- Stored only on this iPhone: per cluster at most 200 agent changes and 100 app
-  events, 7 days, excluded from backup. When a cluster is removed its history is
-  deleted except the "Cluster entfernt" (cluster removed) entry, which has no
+- Stored only on this iPhone: per cluster at most 200 agent changes, 100 app
+  events and 100 node entries, 7 days, excluded from backup. When a cluster is removed its history is
+  deleted except the "Cluster removed" entry, which has no
   name and is kept for 7 days; a fresh install deletes everything.
 - Fetched while connected, at most once per minute and only in the foreground;
   after the first fetch only changes since the newest stored one (2 min overlap).
@@ -1078,7 +1090,7 @@ How it is built:
   update every cluster with a switch on subscribes once more, now with "Unreachable".
 Delivery via APNs (production only, like the relay). Push only after the user confirms it: on
 the add screen with "Notify me when the cluster turns red" plus "Continue to sign-in", or later
-in Settings on the cluster's page (red, yellow, green again, vulnerabilities, include details). Only then does iOS
+in Settings on the cluster's page (red, yellow, green again, unreachable, vulnerabilities, certificates, disappeared nodes, include details). Only then does iOS
 ask for the permission and the app register with the relay; if declined, switches stay off. A
 failed registration is retried on the next foreground or cluster-page open (at most 3 attempts).
 The agent must have push enabled; the app fetches relay address, cluster ID and keys with
@@ -1091,8 +1103,8 @@ new clusters and, once and quietly, for existing ones with a switch on), "Critic
 new CVE at or above the level and one when it is fixed, naming CVE, component and fix version
 with "Include details", more than 3 new ones at once as one summary with the count. An older
 relay without notices locks the picker ("Your relay does not support security notices yet");
-the app asks again daily. **Certificates:** per cluster "Off", "All levels (from 30 days)"
-(default) and "7 days and shorter only", sent to the relay as `notice_min` (`{"cert":"d30"}` or
+the app asks again daily. **Certificates:** per cluster "Off", "All stages (30 days and less)"
+(default) and "Only 7 days and less", sent to the relay as `notice_min` (`{"cert":"d30"}` or
 `{"cert":"d7"}`): one notification for every level a certificate reaches (30 days, 7 days, 1 day,
 expired; each level once) and one when it is renewed, with kind, name and expiry date if
 "Include details" is on. A relay without certificate notices locks the picker ("Your relay does
@@ -1103,10 +1115,28 @@ and pods first, rollouts last): "1 pod
 crash-looping, 1 rollout stuck: shop/web, shop/web-7d4f9-x2k8p". Stuck rollouts trigger no
 notification of their own; they come with the yellow one.
 Unknown cluster, switch off, invalid data or timeout → generic text. Foreground notifications
-still show as a banner; tapping opens the cluster. Removing a cluster or turning all switches off
+still show as a banner; tapping opens the cluster. Default for new clusters (changeable): red, unreachable,
+vulnerabilities high and up, certificates (all stages) and disappeared nodes on; yellow, green again and details off. Removing a cluster or turning all switches off
 unregisters it. Keys, device ID and token live only in the keychain and are wiped on reinstall.
 Only Release builds have push; `simctl push` skips the extension, so the text rewrite is checked
 by tests and on a device (checklist in the German section).
+
+### Widgets
+
+- **Content:** the light of the chosen clusters (set per widget; none chosen means all), worst first, with the time of
+  the state; "+3 more" if they do not fit. Sizes: small, medium, large; on the lock screen circular, rectangular and
+  inline, on the iPad also small.
+- **Source:** the newer of what the app last saw itself and the relay's colour. A status notification makes the widgets
+  ask the relay at once. They ask it only for clusters with a notification switch on.
+- **Age:** the system reloads widgets at its own discretion (requested every 20 min). A state is valid for one hour
+  after the cluster's last report, then it turns grey. If a cluster fails without a notification arriving, its widget can
+  show the old colour for up to an hour.
+- **Platform update:** blue only if the app saw it itself; during an update the agent reports green instead of yellow to
+  the relay.
+- **Privacy:** lock screen widgets never name clusters, only colour and count. Elsewhere names are marked as private
+  (`privacySensitive`); whether iOS hides them on a locked device depends on its settings. Tapping opens the cluster page
+  behind the app lock.
+- **Storage:** shared keychain (`WidgetVault`). The demo never writes to the widgets.
 
 ### Feedback
 
@@ -1122,9 +1152,7 @@ sending. Without internet it shows "Not possible without internet – write to
 app@bockelbrink.net" and keeps text, email and images. Simulator preview:
 `-KPDemo green -KPDemoSettings feedback`.
 
-App Store Connect: with the first version that includes feedback, extend the privacy details –
-"Contact info: email address (optional)" and "User content: feedback, photos", not linked to
-identity, no tracking.
+Privacy details for App Store Connect: [`AppStore/privacy.md`](../apps/ios/AppStore/privacy.md) (German).
 
 ### Known limits
 

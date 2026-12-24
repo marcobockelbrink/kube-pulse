@@ -70,7 +70,7 @@ Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt `bundleRelease` unsigniert (CI). Ist das Pa
 heruntergeladene Datei ab, bricht der Build ab („Dependency verification failed“). Nach einem Versions-Bump
 die Datei in zwei Läufen neu schreiben und den Diff ansehen, bevor er committet wird. Gradle trägt nur die Builds des eigenen Systems ein; für `aapt2`,
 `protoc` und `protoc-gen-grpc-java` die Linux- (CI) und Intel-Mac-Varianten von Maven Central bzw. Google Maven
-laden, gegen die veröffentlichte `.sha1` prüfen und die SHA-256 von Hand ergänzen (oder die Läufe zusätzlich unter Linux ausführen)). Beide Läufe mit leerem Cache
+laden, gegen die veröffentlichte `.sha1` prüfen und die SHA-256 von Hand ergänzen (oder die Läufe zusätzlich unter Linux ausführen). Beide Läufe mit leerem Cache
 (`GRADLE_USER_HOME=$(mktemp -d)`), sonst fehlen Einträge, die lokal schon geprüft im Cache liegen:
 
 ```sh
