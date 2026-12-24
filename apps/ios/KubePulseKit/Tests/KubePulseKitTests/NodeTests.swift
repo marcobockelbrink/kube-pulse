@@ -439,6 +439,17 @@ extension AgentConnectionTests {
     #expect(d.name.count == 64)
   }
 
+  /// Die Länge zählt in Codepoints wie in Android (`SanitiseTest.lengthLimitCountsCodePoints`): Ein Buchstabe mit
+  /// Tausenden kombinierenden Akzenten ist sonst „ein Zeichen“ und kommt ungekürzt durch.
+  @Test func sanitiseLimitCountsCodePoints() {
+    let stacked = "a" + String(repeating: "\u{301}", count: 5000)
+    #expect(PushText.sanitise(stacked, max: 64).unicodeScalars.count == 64)
+    #expect(PushText.sanitise(String(repeating: "😀", count: 10), max: 3) == "😀😀😀")
+    #expect(PushText.sanitise("a\u{200B}  b c", max: 3) == "a b")
+    #expect(PushText.sanitise("ab cd", max: 3) == "ab")
+    #expect(PushText.sanitise("Cafe\u{301}", max: 5) == "Cafe\u{301}")
+  }
+
   @Test func sanitiseStripsAllFormatCharacters() {
     // U+061C (Arabic letter mark), U+200B-U+200D (zero width), U+FEFF (BOM), U+2060 (word joiner)
     let dirty = "a\u{061C}b\u{200B}c\u{200C}d\u{200D}e\u{FEFF}f\u{2060}g"

@@ -11,12 +11,19 @@ struct TestAgentTeardownTests {
     let serverCA = try TestCA(name: "test server CA")
     let enrollCA = try TestCA(name: "test enrollment CA")
     let cert = try serverCA.issueServer(ips: [loopbackV4])
-    for _ in 0..<15 {
-      let agent = try await TestAgent(serverCert: cert, serverCA: serverCA, enrollCA: enrollCA)
-      // Rohe TCP-Verbindungen (ohne TLS): der Server nimmt sie an und reiht sie ein.
-      let sockets = (0..<16).compactMap { _ in rawConnect(port: agent.port) }
-      await agent.stop()
-      sockets.forEach { close($0) }
+    // Nebeneinander: Die rohen Verbindungen werden nie fertig, jeder Stopp braucht also die ganze Frist.
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for _ in 0..<15 {
+        group.addTask {
+          let agent = try await TestAgent(serverCert: cert, serverCA: serverCA, enrollCA: enrollCA)
+          // Rohe TCP-Verbindungen (ohne TLS): der Server nimmt sie an und reiht sie ein.
+          let sockets = (0..<16).compactMap { _ in rawConnect(port: agent.port) }
+          #expect(sockets.count == 16, "ohne Verbindungen prüft der Test nichts")
+          await agent.stop()
+          sockets.forEach { close($0) }
+        }
+      }
+      try await group.waitForAll()
     }
     // Zeit für das Aufräumen verworfener Kanäle (dort schlug die Vorbedingung zu).
     try await Task.sleep(for: .milliseconds(300))
