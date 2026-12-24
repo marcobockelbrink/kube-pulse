@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS cve_list (
   etag TEXT NOT NULL,
   fetched_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS release_list (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  body BLOB NOT NULL,
+  etag TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notice (
   cluster_id TEXT NOT NULL REFERENCES cluster(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
@@ -118,9 +124,10 @@ CREATE TABLE IF NOT EXISTS cluster_settings (
 // schema selbst an, kein eigener Migrationsschritt nötig); 6 = Tabellen notice
 // und notice_notified (legt schema an), subscription.notice_min und
 // subscription.last_notice_push_at; 7 = Tabelle cluster_settings (legt schema
-// an, kein eigener Migrationsschritt nötig). Löschen von Cluster oder Anmeldung räumt
+// an, kein eigener Migrationsschritt nötig); 8 = Tabelle release_list (ebenso).
+// Löschen von Cluster oder Anmeldung räumt
 // die Zeilen per ON DELETE CASCADE mit ab (foreign_keys ist an).
-const schemaVersion = 7
+const schemaVersion = 8
 
 // Open öffnet (oder legt an) die Datenbank unter path. Die Datei ist nur
 // für den Eigentümer lesbar (0600).
@@ -705,8 +712,31 @@ func (s *Store) SaveCVEList(ctx context.Context, body []byte, etag string, at ti
 // LoadCVEList liefert die gespeicherte CVE-Liste; ErrNotFound, wenn es noch
 // keine gibt.
 func (s *Store) LoadCVEList(ctx context.Context) (body []byte, etag string, at time.Time, err error) {
+	return scanList(s.db.QueryRowContext(ctx, `SELECT body, etag, fetched_at FROM cve_list WHERE id = 1`))
+}
+
+// ReleaseLists hält die Liste der Kubernetes-Versionen; die Methoden heißen wie
+// bei der CVE-Liste, damit beide denselben Feed nutzen.
+type ReleaseLists struct{ S *Store }
+
+// SaveCVEList ersetzt die gespeicherte Versionsliste (höchstens eine).
+func (r ReleaseLists) SaveCVEList(ctx context.Context, body []byte, etag string, at time.Time) error {
+	_, err := r.S.db.ExecContext(ctx,
+		`INSERT INTO release_list (id, body, etag, fetched_at) VALUES (1, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET body = excluded.body, etag = excluded.etag, fetched_at = excluded.fetched_at`,
+		body, etag, at.UTC().UnixNano())
+	return err
+}
+
+// LoadCVEList liefert die gespeicherte Versionsliste; ErrNotFound, wenn es
+// noch keine gibt.
+func (r ReleaseLists) LoadCVEList(ctx context.Context) (body []byte, etag string, at time.Time, err error) {
+	return scanList(r.S.db.QueryRowContext(ctx, `SELECT body, etag, fetched_at FROM release_list WHERE id = 1`))
+}
+
+func scanList(row *sql.Row) (body []byte, etag string, at time.Time, err error) {
 	var ns int64
-	err = s.db.QueryRowContext(ctx, `SELECT body, etag, fetched_at FROM cve_list WHERE id = 1`).Scan(&body, &etag, &ns)
+	err = row.Scan(&body, &etag, &ns)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", time.Time{}, ErrNotFound
 	}

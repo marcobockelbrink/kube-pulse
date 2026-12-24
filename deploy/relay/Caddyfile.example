@@ -18,9 +18,9 @@
 		}
 		reverse_proxy <container>:8080
 	}
-	# CVE-Liste für die Agenten: nur GET/HEAD (sonst antwortet der Relay 405), ohne Inhalt.
-	@cve path /v1/cve/kubernetes
-	handle @cve {
+	# CVE- und Versionsliste für die Agenten: nur GET/HEAD (sonst antwortet der Relay 405), ohne Inhalt.
+	@lists path /v1/cve/kubernetes /v1/kubernetes/releases
+	handle @lists {
 		request_body {
 			max_size 1KiB
 		}

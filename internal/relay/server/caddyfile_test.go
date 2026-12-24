@@ -12,14 +12,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kubemobadmin/kube-pulse/internal/relay/cvefeed"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/pushapi"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/releasefeed"
 )
 
 // caddyPaths liest alle Pfade aus `@name path …`-Matchern der Beispiel-Site.
-func caddyPaths(t *testing.T) []string {
+func caddyPaths(t *testing.T, name string) []string {
 	t.Helper()
-	f, err := os.Open("../../../deploy/relay/Caddyfile.example")
+	f, err := os.DirFS("../../../deploy/relay").Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +57,7 @@ func TestCaddyfileExampleCoversAllRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(closeFn)
-	paths := caddyPaths(t)
+	paths := caddyPaths(t, "Caddyfile.example")
 	for _, r := range []struct{ method, path string }{
 		{"POST", "/v1/feedback"},
 		{"GET", "/healthz"},
@@ -126,5 +128,17 @@ func TestCaddyfilesAllowLargestStatusReport(t *testing.T) {
 				t.Errorf("max_size %d bytes, relay accepts %d", got, want)
 			}
 		})
+	}
+}
+
+// Verhalten: Beide Caddy-Dateien reichen auch die Listen für die Agenten durch.
+func TestCaddyfilesForwardLists(t *testing.T) {
+	for _, file := range []string{"Caddyfile.example", "kube-puls-relay.caddy"} {
+		paths := caddyPaths(t, file)
+		for _, route := range []string{cvefeed.Route, releasefeed.Route} {
+			if !slices.ContainsFunc(paths, func(p string) bool { return caddyMatch(p, route) }) {
+				t.Errorf("%s does not forward %s (matcher paths %v)", file, route, paths)
+			}
+		}
 	}
 }

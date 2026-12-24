@@ -23,7 +23,7 @@ flowchart LR
   subgraph Outside["Optional, außerhalb / outside"]
     Relay["Relay (SQLite)"]
     PushSvc["APNs / FCM"]
-    CVE["OSV, Kubernetes-CVE-Feed"]
+    CVE["OSV, Kubernetes-CVE-Feed, Kubernetes-Versionsplan"]
   end
   IdP <-- "Login" --> CLI & Apps
   CLI & Apps -- "gRPC, TLS 1.3" --> Agent
@@ -35,9 +35,9 @@ flowchart LR
   Relay --> CVE
 ```
 
-Nicht eingezeichnet / not drawn: Der Agent holt beim Anmeldedienst die Prüfschlüssel (JWKS) und beim Relay die CVE-Liste;
+Nicht eingezeichnet / not drawn: Der Agent holt beim Anmeldedienst die Prüfschlüssel (JWKS) und beim Relay die Listen der CVEs und der Kubernetes-Versionen;
 APNs und FCM liefern an die Geräte. / *The agent fetches the verification keys (JWKS) from the identity provider and the CVE
-list from the relay; APNs and FCM deliver to the devices.*
+and Kubernetes release lists from the relay; APNs and FCM deliver to the devices.*
 
 **Ein Farbwechsel, vom Cluster bis aufs Handy / a colour change, from cluster to phone**
 
@@ -101,7 +101,7 @@ sequenceDiagram
   Token eines OIDC-Anmeldedienstes oder eine eingelöste Einladung. Was eine Person darf, entscheidet
   das RBAC des Clusters.
 - **Der Relay ist optional.** Er wird nur für Push, Widget-Farben im Hintergrund, Schlafzeiten, die
-  CVE-Liste und Feedback gebraucht. Er kennt keine Clusternamen und kann nicht in den Cluster.
+  CVE-Liste, die Liste der Kubernetes-Versionen und Feedback gebraucht. Er kennt keine Clusternamen und kann nicht in den Cluster.
 - **Ein Vertrag.** Die Schnittstelle steht in Protobuf; iOS und Android sind getrennte native Apps.
 
 | Fällt aus | Folge |
@@ -109,7 +109,7 @@ sequenceDiagram
 | Eine Agent-Replika | Die andere antwortet weiter; der Verlauf der ausgefallenen ist weg. |
 | Alle Replikas | Die App zeigt Grau, nie Grün. Mit Push meldet der Relay nach 20 min „Nicht erreichbar“ an Geräte, die das eingeschaltet haben. |
 | Anmeldedienst | Neue Logins und Erneuerungen gehen nicht; laufende Tokens gelten bis zum Ablauf. Eingeladene Geräte merken nichts. |
-| Relay | Kein Push, keine neue CVE-Liste, Widgets werden nach einer Stunde grau. Die Apps zeigen weiter den Live-Stand. |
+| Relay | Kein Push, keine neue CVE- und Versionsliste, Widgets werden nach einer Stunde grau. Die Apps zeigen weiter den Live-Stand. |
 
 ### Bestandteile
 
@@ -123,7 +123,7 @@ sequenceDiagram
 | **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. Nicht nötig, wenn nur mit Einladungen gearbeitet wird. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Vertrag** | Protobuf ist die einzige Schnittstelle: `PulseService` und `EnrollService`. Jede App erzeugt ihren Client-Code daraus. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm-Chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole, Rollen und zwei CRDs (`invitations`, `revocations`). Erzeugt keine Schlüssel. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
-| **Relay** (Go, optional) | Eigener kleiner Dienst außerhalb der Cluster: reicht Push-Mitteilungen über APNs und FCM weiter, gibt Widgets die Ampelfarbe, hält Schlafzeiten und versiegelte Cluster-Einstellungen vor, liefert die CVE-Liste und nimmt Feedback an (SQLite). Für Überwachung, Anmeldung und Verlauf nie nötig; ohne Internet läuft all das ohne ihn. | `cmd/relay/`, `internal/relay/`, `deploy/relay/`, [relay.md](relay.md) |
+| **Relay** (Go, optional) | Eigener kleiner Dienst außerhalb der Cluster: reicht Push-Mitteilungen über APNs und FCM weiter, gibt Widgets die Ampelfarbe, hält Schlafzeiten und versiegelte Cluster-Einstellungen vor, liefert die CVE-Liste und die Liste der Kubernetes-Versionen und nimmt Feedback an (SQLite). Für Überwachung, Anmeldung und Verlauf nie nötig; ohne Internet läuft all das ohne ihn. | `cmd/relay/`, `internal/relay/`, `deploy/relay/`, [relay.md](relay.md) |
 | **Website** | Statische Seiten von kube-pulse.app (Vorstellung, Hilfe, Datenschutz). Kein Teil des Betriebs. | `site/`, [site/README.md](../site/README.md) |
 
 Regeln, die Go und die Apps gleich auslegen müssen, haben geteilte Testfälle statt geteilten
@@ -598,7 +598,7 @@ Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md), [relay.md
   a token from an OIDC provider or a redeemed invitation. The cluster's RBAC decides what a person
   may see.
 - **The relay is optional.** It is only needed for push, widget colours in the background, sleep
-  times, the CVE list and feedback. It knows no cluster names and cannot reach into the cluster.
+  times, the CVE list, the Kubernetes release list and feedback. It knows no cluster names and cannot reach into the cluster.
 - **One contract.** The interface is defined in Protobuf; iOS and Android are separate native apps.
 
 | Fails | Effect |
@@ -606,7 +606,7 @@ Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md), [relay.md
 | One agent replica | The other keeps answering; the history of the failed one is gone. |
 | All replicas | The app shows grey, never green. With push, the relay reports "unreachable" after 20 min to devices that switched it on. |
 | Identity provider | No new logins or refreshes; current tokens stay valid until they expire. Invited devices notice nothing. |
-| Relay | No push, no new CVE list, widgets turn grey after an hour. The apps still show the live state. |
+| Relay | No push, no new CVE or release list, widgets turn grey after an hour. The apps still show the live state. |
 
 ### Components
 
@@ -620,7 +620,7 @@ Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md), [relay.md
 | **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. Not needed when only invitations are used. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Contract** | Protobuf is the only interface: `PulseService` and `EnrollService`. Each app generates its client code from it. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole, Roles and two CRDs (`invitations`, `revocations`). Never creates keys. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
-| **Relay** (Go, optional) | Small separate service outside the clusters: forwards push notifications through APNs and FCM, gives widgets the light's colour, keeps sleep times and sealed cluster settings, serves the CVE list and accepts feedback (SQLite). Never needed for monitoring, sign-in or history; without internet all of that works without it. | `cmd/relay/`, `internal/relay/`, `deploy/relay/`, [relay.md](relay.md#english) |
+| **Relay** (Go, optional) | Small separate service outside the clusters: forwards push notifications through APNs and FCM, gives widgets the light's colour, keeps sleep times and sealed cluster settings, serves the CVE list and the Kubernetes release list and accepts feedback (SQLite). Never needed for monitoring, sign-in or history; without internet all of that works without it. | `cmd/relay/`, `internal/relay/`, `deploy/relay/`, [relay.md](relay.md#english) |
 | **Website** | Static pages of kube-pulse.app (introduction, help, privacy). Not part of operation. | `site/`, [site/README.md](../site/README.md) |
 
 Rules Go and the apps must interpret identically have shared test vectors instead of shared

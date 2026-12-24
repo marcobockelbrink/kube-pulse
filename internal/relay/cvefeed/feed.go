@@ -37,12 +37,17 @@ type ListStore interface {
 // fetchTimeout begrenzt einen ganzen Abruf (alle Quellen).
 const fetchTimeout = 2 * time.Minute
 
+// Build baut eine neue Liste (JSON) mit dem Zeitstempel at und nennt die Zahl
+// ihrer Einträge. Ohne Einträge oder mit Fehler bleibt die bisherige stehen.
+type Build func(ctx context.Context, at time.Time) (body []byte, entries int, err error)
+
 // Feed hält die aktuelle Liste im Speicher und erneuert sie.
 type Feed struct {
-	src Source
-	st  ListStore
-	now func() time.Time
-	log *slog.Logger
+	name  string // für das Log
+	build Build
+	st    ListStore
+	now   func() time.Time
+	log   *slog.Logger
 
 	mu      sync.RWMutex
 	body    []byte
@@ -50,10 +55,24 @@ type Feed struct {
 	fetched time.Time
 }
 
-// New legt den Feed an und übernimmt eine gespeicherte Liste, falls
-// vorhanden, damit die Route nach einem Neustart sofort antwortet.
+// New legt den Feed der CVE-Liste an.
 func New(src Source, st ListStore, now func() time.Time, log *slog.Logger) *Feed {
-	f := &Feed{src: src, st: st, now: now, log: log}
+	return NewList("cve list", func(ctx context.Context, at time.Time) ([]byte, int, error) {
+		entries, err := src.Fetch(ctx)
+		if err != nil {
+			return nil, 0, fmt.Errorf("fetch: %w", err)
+		}
+		sort.SliceStable(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+		body, err := json.Marshal(cve.List{Generated: at, Entries: entries})
+		return body, len(entries), err
+	}, st, now, log)
+}
+
+// NewList legt einen Feed für eine beliebige Liste an und übernimmt eine
+// gespeicherte, falls vorhanden, damit die Route nach einem Neustart sofort
+// antwortet. name steht im Log.
+func NewList(name string, build Build, st ListStore, now func() time.Time, log *slog.Logger) *Feed {
+	f := &Feed{name: name, build: build, st: st, now: now, log: log}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if body, etag, at, err := st.LoadCVEList(ctx); err == nil && len(body) > 0 && etag != "" {
@@ -81,7 +100,7 @@ func (f *Feed) Run(ctx context.Context, every time.Duration) {
 		case <-timer.C:
 		}
 		if err := f.Refresh(ctx); err != nil && ctx.Err() == nil {
-			f.log.Error("cve list refresh failed, keeping last good list", "err", err)
+			f.log.Error(f.name+" refresh failed, keeping last good list", "err", err)
 		}
 		timer.Reset(every)
 	}
@@ -104,18 +123,13 @@ func (f *Feed) firstDelay(every time.Duration) time.Duration {
 func (f *Feed) Refresh(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	entries, err := f.src.Fetch(ctx)
-	if err != nil {
-		return fmt.Errorf("fetch: %w", err)
-	}
-	if len(entries) == 0 {
-		return errors.New("fetch: no entries")
-	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	at := f.now().UTC()
-	body, err := json.Marshal(cve.List{Generated: at, Entries: entries})
+	body, entries, err := f.build(ctx, at)
 	if err != nil {
 		return err
+	}
+	if entries == 0 {
+		return errors.New("fetch: no entries")
 	}
 	etag := etagOf(body)
 	f.mu.Lock()
@@ -124,9 +138,9 @@ func (f *Feed) Refresh(ctx context.Context) error {
 	if err := f.st.SaveCVEList(ctx, body, etag, at); err != nil {
 		// Ausgeliefert wird die neue Liste trotzdem; nur ein Neustart fiele
 		// auf die ältere zurück.
-		f.log.Error("cve list: save failed", "err", err)
+		f.log.Error(f.name+": save failed", "err", err)
 	}
-	f.log.Info("cve list refreshed", "entries", len(entries))
+	f.log.Info(f.name+" refreshed", "entries", entries)
 	return nil
 }
 

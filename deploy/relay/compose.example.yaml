@@ -34,6 +34,9 @@ services:
       # CVE list for the agents: fetched every 6 h from api.osv.dev and
       # kubernetes.io (allow egress on 443); "0" turns it off.
       # RELAY_CVE_EVERY: "6h"
+      # Liste der Kubernetes-Versionen: ebenso, von raw.githubusercontent.com.
+      # Kubernetes release list: likewise, from raw.githubusercontent.com.
+      # RELAY_RELEASES_EVERY: "6h"
     secrets:
       # Schreibgeschützt unter /run/secrets/… eingehängt.
       # Mounted read-only at /run/secrets/….

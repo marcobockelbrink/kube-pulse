@@ -22,6 +22,7 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/relay/notify"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/pushapi"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/ratelimit"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/releasefeed"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/selfcheck"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
@@ -37,7 +38,7 @@ const (
 	maxClusters      = 100_000
 	maxDevices       = 50
 	newClustersPerIP = 10
-	// Abrufe der CVE-Liste je IP und Tag. Agents holen sie alle paar
+	// Abrufe je Liste (CVE, Kubernetes-Versionen), IP und Tag. Agents holen sie alle paar
 	// Stunden; viele Cluster hinter einer NAT-Adresse sollen trotzdem passen.
 	cveFetchesPerIP = 500
 )
@@ -63,6 +64,13 @@ type Config struct {
 	// Kubernetes-CVE-Feed (beide http/https, nur mit CVEEvery > 0 genutzt).
 	CVEOSVURL  string
 	CVEFeedURL string
+	// ReleasesEvery ist der Abstand, in dem der Relay die Liste der
+	// Kubernetes-Versionen neu lädt; 0 schaltet sie ab (404).
+	ReleasesEvery time.Duration
+	// ReleaseScheduleURL und ReleaseEOLURL sind die Dateien des
+	// Kubernetes-Projekts dazu (nur mit ReleasesEvery > 0 genutzt).
+	ReleaseScheduleURL string
+	ReleaseEOLURL      string
 	// selfCheckInterval verkürzt in Tests den Abstand der Selbstprüfung.
 	selfCheckInterval time.Duration
 }
@@ -104,6 +112,14 @@ func New(cfg Config) (*http.Server, func(), error) {
 		}
 		if err := checkSourceURL(cfg.CVEFeedURL); err != nil {
 			return nil, nil, fmt.Errorf("cve feed url: %w", err)
+		}
+	}
+	if cfg.ReleasesEvery > 0 {
+		if err := checkSourceURL(cfg.ReleaseScheduleURL); err != nil {
+			return nil, nil, fmt.Errorf("release schedule url: %w", err)
+		}
+		if err := checkSourceURL(cfg.ReleaseEOLURL); err != nil {
+			return nil, nil, fmt.Errorf("release eol url: %w", err)
 		}
 	}
 	st, err := store.Open(filepath.Join(cfg.DataDir, "relay.db"))
@@ -176,6 +192,24 @@ func New(cfg Config) (*http.Server, func(), error) {
 		}()
 	} else {
 		cfg.Log.Info("cve list disabled")
+	}
+	if cfg.ReleasesEvery > 0 {
+		feed := releasefeed.New(cvefeed.NewHTTPClient(), cfg.ReleaseScheduleURL, cfg.ReleaseEOLURL, store.ReleaseLists{S: st}, now, cfg.Log)
+		mux.Handle(releasefeed.Route, &cvefeed.Handler{
+			Feed:        feed,
+			PerIP:       ratelimit.NewDaily(cveFetchesPerIP, maxKeys, now),
+			Trusted:     cfg.TrustedProxies,
+			Now:         now,
+			Log:         cfg.Log,
+			Unavailable: releasefeed.ErrorCode,
+		})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			feed.Run(ctx, cfg.ReleasesEvery)
+		}()
+	} else {
+		cfg.Log.Info("release list disabled")
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if self != nil {

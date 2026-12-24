@@ -2,6 +2,7 @@
 //
 //	relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs] [--public-url URL]
 //	            [--cve-every 6h] [--cve-osv-url URL] [--cve-feed-url URL]
+//	            [--releases-every 6h] [--releases-schedule-url URL] [--releases-eol-url URL]
 //	relay feedback list [--data DIR]
 //	relay feedback show <nr> [--data DIR] [--out DIR]
 //	relay feedback delete <nr> [--data DIR]
@@ -9,7 +10,9 @@
 // Umgebung: RELAY_LISTEN, RELAY_DATA, RELAY_TRUSTED_PROXIES, RELAY_PUBLIC_URL
 // (öffentliche Adresse für die Selbstprüfung, siehe selfcheck),
 // RELAY_CVE_EVERY (Abstand der CVE-Abrufe, 0 = aus), RELAY_CVE_OSV_URL und
-// RELAY_CVE_FEED_URL (Quellen der CVE-Liste); für Push
+// RELAY_CVE_FEED_URL (Quellen der CVE-Liste), RELAY_RELEASES_EVERY,
+// RELAY_RELEASES_SCHEDULE_URL und RELAY_RELEASES_EOL_URL (dasselbe für die
+// Liste der Kubernetes-Versionen); für Push
 // RELAY_APNS_KEY_FILE, RELAY_APNS_KEY_ID, RELAY_APNS_TEAM_ID,
 // RELAY_APNS_TOPIC (alle vier oder keine) und RELAY_FCM_CREDENTIALS_FILE
 // (Dienstkonto-JSON für Android). Ohne beides antworten die Push-Endpunkte
@@ -38,6 +41,7 @@ import (
 	"github.com/kubemobadmin/kube-pulse/internal/relay/cvefeed"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/fcm"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/releasefeed"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/server"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
@@ -47,6 +51,7 @@ const prefix = "kube-pulse-relay: "
 const usage = `usage:
   relay serve [--listen :8080] [--data /data] [--trusted-proxies CIDRs] [--public-url URL]
               [--cve-every 6h] [--cve-osv-url URL] [--cve-feed-url URL]
+              [--releases-every 6h] [--releases-schedule-url URL] [--releases-eol-url URL]
   relay feedback list [--data DIR]
   relay feedback show <nr> [--data DIR] [--out DIR]
   relay feedback delete <nr> [--data DIR]
@@ -102,12 +107,19 @@ func serve(args []string, stderr io.Writer) int {
 	cveEvery := fs.String("cve-every", env("RELAY_CVE_EVERY", "6h"), "interval of CVE list refreshes (0 = off)")
 	cveOSV := fs.String("cve-osv-url", env("RELAY_CVE_OSV_URL", cvefeed.DefaultOSVURL), "base URL of the OSV API")
 	cveFeed := fs.String("cve-feed-url", env("RELAY_CVE_FEED_URL", cvefeed.DefaultFeedURL), "URL of the official Kubernetes CVE feed")
+	relEvery := fs.String("releases-every", env("RELAY_RELEASES_EVERY", "6h"), "interval of Kubernetes release list refreshes (0 = off)")
+	relSchedule := fs.String("releases-schedule-url", env("RELAY_RELEASES_SCHEDULE_URL", releasefeed.DefaultScheduleURL), "URL of the Kubernetes release schedule (YAML)")
+	relEOL := fs.String("releases-eol-url", env("RELAY_RELEASES_EOL_URL", releasefeed.DefaultEOLURL), "URL of the ended Kubernetes releases (YAML)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	every, err := time.ParseDuration(strings.TrimSpace(*cveEvery))
 	if err != nil || every < 0 {
 		return fail(stderr, errors.New("cve-every: want a duration >= 0, e.g. 6h or 0"))
+	}
+	releasesEvery, err := time.ParseDuration(strings.TrimSpace(*relEvery))
+	if err != nil || releasesEvery < 0 {
+		return fail(stderr, errors.New("releases-every: want a duration >= 0, e.g. 6h or 0"))
 	}
 	trusted, err := clientip.Parse(*proxies)
 	if err != nil {
@@ -123,6 +135,9 @@ func serve(args []string, stderr io.Writer) int {
 	cfg.CVEEvery = every
 	cfg.CVEOSVURL = strings.TrimSpace(*cveOSV)
 	cfg.CVEFeedURL = strings.TrimSpace(*cveFeed)
+	cfg.ReleasesEvery = releasesEvery
+	cfg.ReleaseScheduleURL = strings.TrimSpace(*relSchedule)
+	cfg.ReleaseEOLURL = strings.TrimSpace(*relEOL)
 	srv, closeFn, err := server.New(cfg)
 	if err != nil {
 		return fail(stderr, err)

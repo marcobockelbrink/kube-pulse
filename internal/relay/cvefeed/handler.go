@@ -15,15 +15,18 @@ import (
 // Route ist der öffentliche Pfad der Liste.
 const Route = "/v1/cve/kubernetes"
 
-// Handler bedient GET /v1/cve/kubernetes: die aktuelle Liste mit ETag, 304
-// bei passendem If-None-Match, 503 cve_list_unavailable vor der ersten
-// Liste. PerIP begrenzt Abrufe je Adresse und Tag.
+// Handler bedient die Route einer Liste (GET /v1/cve/kubernetes und die der
+// Kubernetes-Versionen): die aktuelle Liste mit ETag, 304 bei passendem
+// If-None-Match, 503 vor der ersten Liste mit dem Code Unavailable (leer =
+// cve_list_unavailable). PerIP begrenzt Abrufe je Adresse und Tag.
 type Handler struct {
 	Feed    *Feed
 	PerIP   *ratelimit.Daily
 	Trusted []netip.Prefix
 	Now     func() time.Time
 	Log     *slog.Logger
+	// Unavailable ist der Fehlercode, solange es noch keine Liste gibt.
+	Unavailable string
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +41,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, etag, ok := h.Feed.Current()
 	if !ok {
-		httpx.Problem(w, http.StatusServiceUnavailable, "cve_list_unavailable", time.Hour)
+		code := h.Unavailable
+		if code == "" {
+			code = "cve_list_unavailable"
+		}
+		httpx.Problem(w, http.StatusServiceUnavailable, code, time.Hour)
 		return
 	}
 	quoted := `"` + etag + `"`

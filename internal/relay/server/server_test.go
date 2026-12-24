@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kubemobadmin/kube-pulse/internal/relay/deliver"
+	"github.com/kubemobadmin/kube-pulse/internal/relay/releasefeed"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/selfcheck"
 	"github.com/kubemobadmin/kube-pulse/internal/relay/store"
 )
@@ -416,5 +417,56 @@ func TestCheckSourceURL(t *testing.T) {
 		if err := checkSourceURL(u); err == nil {
 			t.Errorf("%q accepted", u)
 		}
+	}
+}
+
+// Verhalten: Der Relay liefert die Versionsliste aus; ausgeschaltet 404, vor
+// dem ersten Abruf 503 mit eigenem Fehlercode.
+func TestReleasesRoute(t *testing.T) {
+	get := func(h http.Handler) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", releasefeed.Route, nil))
+		return w
+	}
+	off, _ := newTest(t)
+	if w := get(off.Handler); w.Code != 404 {
+		t.Fatalf("off: code=%d", w.Code)
+	}
+	var ready atomic.Bool
+	release := make(chan struct{})
+	open := sync.OnceFunc(func() { close(release) })
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ready.Load() {
+			<-release
+		}
+		http.ServeFile(w, r, "../releasefeed/testdata"+r.URL.Path)
+	}))
+	defer src.Close()
+	defer open() // sonst wartet src.Close nach einem Fehlschlag
+	srv, closeFn, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ReleasesEvery: time.Hour, ReleaseScheduleURL: src.URL + "/schedule.yaml", ReleaseEOLURL: src.URL + "/eol.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFn()
+	if w := get(srv.Handler); w.Code != 503 || !strings.Contains(w.Body.String(), releasefeed.ErrorCode) {
+		t.Fatalf("before the first list: code=%d body=%q", w.Code, w.Body.String())
+	}
+	ready.Store(true)
+	open()
+	deadline := time.Now().Add(5 * time.Second)
+	w := get(srv.Handler)
+	for ; w.Code == 503 && time.Now().Before(deadline); w = get(srv.Handler) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"release":"1.34","latest":"1.34.13","eol":"2026-10-27"`) || w.Header().Get("ETag") == "" {
+		t.Fatalf("code=%d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+func TestNewRejectsBadReleaseURL(t *testing.T) {
+	if _, _, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ReleasesEvery: time.Hour, ReleaseScheduleURL: "http://example.org/s.yaml", ReleaseEOLURL: releasefeed.DefaultEOLURL}); err == nil {
+		t.Fatal("http source accepted")
 	}
 }
