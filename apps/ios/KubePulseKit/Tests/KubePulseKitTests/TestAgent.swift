@@ -226,7 +226,10 @@ final class TestAgent: Sendable {
   /// dann alle schon angenommenen Verbindungen. Erst danach (`grace`) wird
   /// `serve()` abgebrochen, für Verbindungen, die nie fertig werden (z. B. ein
   /// TLS-Handshake, der nicht weiterkommt); übernommene schließt gRPC sauber.
-  func stop(grace: Duration = .milliseconds(300)) async {
+  /// Die Frist ist reichlich: Auf einem stark belasteten Rechner reichten 0,3 s
+  /// vermutlich nicht, der Abbruch traf wieder nicht übernommene Verbindungen
+  /// (CI-Lauf 51559672118, 1. Versuch). Sonst endet `serve()` lange vorher.
+  func stop(grace: Duration = .seconds(3)) async {
     server.beginGracefulShutdown()
     shutdown.fire()
     let serveTask = serveTask
