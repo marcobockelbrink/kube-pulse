@@ -33,6 +33,12 @@ English version below: [English](#english).
   Kopfzeile des Details und in der Übersicht nennt Gelb die Rollouts mit („Gelb · 1 Rollout
   hängt“, „2 Pods crashen, 1 Rollout hängt“); in der Pod-Kachel zählen sie nicht. Agenten ohne
   diese Felder oder ohne das Leserecht auf `apps` (älteres Chart): kein Abschnitt.
+- **Cluster** (im Detail, vor den Sicherheitslücken): Kubernetes-Version, Versionen der Nodes und Betriebssysteme mit
+  Anzahl (höchstens 5 Zeilen, dann „+N weitere“). Mit eingerichteten Mitteilungen dazu „Neuer Patch: …“ oder
+  „Aktueller Patch“ und „Support bis …“ (gelb ab 60 Tagen vorher, danach rot „Support endete am …“), nach dem
+  [Kalender des Kubernetes-Projekts](relay.md#kubernetes-versionen). Bei Versionen eines Anbieters (GKE, EKS, k3s) ohne
+  Patch-Hinweis und ohne Warnfarbe, denn dort gelten eigene Fristen. Ist die Liste älter als 14 Tage, entfällt „Aktueller Patch“.
+  Ändert die Ampel nie. Ältere Agenten: Der Abschnitt fehlt.
 - **Sicherheitslücken** (im Detail, unter den Problemlisten): die CVEs im Kubernetes-Kern, die
   der Agent für die Versionen des Clusters gefunden hat (API-Server, Kubelets), mit CVE-Nummer,
   Stufe (niedrig bis kritisch), Komponente, betroffenen Versionen („1.36.2 · 3 Nodes“), Fix
@@ -655,6 +661,12 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   overview, yellow names the rollouts too ("Yellow · 1 rollout stuck", "2 pods crashing, 1
   rollout stuck"); they do not count in the pods tile. Agents without these fields or without
   the read permission on `apps` (older chart): no section.
+- **Cluster** (in the detail, above the vulnerabilities): Kubernetes version, node versions and operating systems with their
+  number (at most 5 lines, then "+N more"). With notifications set up also "New patch: …" or "Latest patch" and "Supported
+  until …" (yellow from 60 days before, then red "Support ended on …"), following the
+  [Kubernetes project's calendar](relay.md#kubernetes-releases). For versions of a provider (GKE, EKS, k3s) without the patch hint
+  and without a warning colour, because they have periods of their own. If the list is older than 14 days, "Latest patch" is left
+  out. Never changes the light. Older agents: the section is missing.
 - **Vulnerabilities** (in the detail, below the problem lists): the CVEs in the Kubernetes
   core the agent found for the cluster's versions (API server, kubelets), with CVE number,
   level (low to critical), component, affected versions ("1.36.2 · 3 nodes"), fix ("fixed in

@@ -2052,6 +2052,9 @@ struct ClusterSummary {
   /// Sicherheitslücken laut Puls; `nil` ohne Puls. Ändern die Farbe nie.
   var cve: CVEList? { details?.cve }
 
+  /// Versionen im Cluster; `nil` ohne Puls oder bei älteren Agenten. Ändern die Farbe nie.
+  var clusterInfo: ClusterInfo? { details?.clusterInfo }
+
   /// Kern-Zertifikate laut Puls; `nil` ohne Puls oder bei einem Agenten ohne die Prüfung. Ändern die Farbe nie.
   var certs: CertList? { details?.certs }
   /// Ob es den Abschnitt „Zertifikate“ gibt: Der Agent liefert die Prüfung, und die erste ist durch.
@@ -2195,11 +2198,14 @@ final class PulseDetails: Sendable {
   let cve: CVEList
   /// Kern-Zertifikate (gesäubert, gekappt); `nil` bei einem Agenten ohne die Prüfung. Ändern die Farbe nie.
   let certs: CertList?
+  /// Versionen im Cluster (gesäubert, gekappt); `nil` bei einem älteren Agenten.
+  let clusterInfo: ClusterInfo?
 
   init(_ p: Kubepulse_V1_Pulse) {
     pulse = p
     cve = CVEList(p)
     certs = CertList(p)
+    clusterInfo = ClusterInfo(p)
     notReadyNodes = p.notReadyNodes.prefix(ProblemPods.maxListed).map {
       var n = $0
       n.name = EventLog.cleanName(n.name)

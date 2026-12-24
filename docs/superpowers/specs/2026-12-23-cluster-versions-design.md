@@ -1,6 +1,6 @@
 # Versionen im Cluster-Detail
 
-Stand: 23.12.2026 · Entwurf, wartet auf Marcos Freigabe
+Stand: 23.12.2026 · von Marco freigegeben (23.12.2026)
 
 ## Warum
 
@@ -26,8 +26,8 @@ Abschnitt „Cluster“ im Detail, direkt vor „Sicherheitslücken“ (iOS und 
     Nodes         12 × v1.35.6 · 3 × v1.35.4
     System        Talos (v1.13.1)
 
-- Neueste Patch-Version schon installiert: „Aktueller Patch“.
-- Support: ab 60 Tagen vor dem Ende gelb, danach rot „Support seit … beendet“, wie bei den Zertifikaten mit Symbol
+- Neueste Patch-Version schon installiert: „Aktueller Patch“, aber nur, solange die Liste höchstens 14 Tage alt ist.
+- Support: ab 60 Tagen vor dem Ende gelb, danach rot „Support endete am …“, wie bei den Zertifikaten mit Symbol
   und Text, nie nur Farbe.
 - Nodes und System: gruppiert, häufigste zuerst, höchstens 5 Zeilen, dann „+N weitere“.
 - Verwaltete Versionen mit Anhang (`-gke.…`): „Neuer Patch“ entfällt, der Support heißt „Support des
