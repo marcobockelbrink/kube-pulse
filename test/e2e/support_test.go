@@ -17,6 +17,7 @@ package e2e
 // docker-lab's own minor version is moved to ten days from today.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -106,9 +107,9 @@ func TestSupportNoticeEndToEnd(t *testing.T) {
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/schedule.yaml":
-			_, _ = w.Write(sched)
+			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(sched))
 		case "/eol.yaml":
-			_, _ = w.Write(eol)
+			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(eol))
 		case "/osv/v1/query":
 			osv.ServeHTTP(w, withPath(r, "/v1/query"))
 		case "/feed":
