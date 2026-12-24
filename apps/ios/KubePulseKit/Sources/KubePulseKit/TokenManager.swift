@@ -1,15 +1,5 @@
 import Foundation
 
-/// Ablage für Tokens; in der App die Keychain (`SecureStore`), in Tests ein
-/// Speicher-Ersatz.
-public protocol TokenStorage: Sendable {
-  func save(_ data: Data, account: String) async throws
-  func load(account: String) async throws -> Data?
-  func delete(account: String) async throws
-}
-
-extension SecureStore: TokenStorage {}
-
 /// Ergebnis der Abmeldung. Lokal gelöscht wird immer.
 public enum LogoutResult: Equatable, Sendable {
   /// Refresh-Token beim Anmeldedienst widerrufen und lokal gelöscht.

@@ -22,7 +22,7 @@ public enum SecureStorageError: Error, Equatable, Sendable {
   case csrFailed
   case unexpected(Int32)
 
-  init(status: OSStatus) {
+  package init(status: OSStatus) {
     switch status {
     case errSecMissingEntitlement: self = .missingEntitlement
     case errSecInteractionNotAllowed: self = .locked
@@ -31,12 +31,20 @@ public enum SecureStorageError: Error, Equatable, Sendable {
   }
 }
 
+/// Ablage für Tokens; in der App die Keychain (`SecureStore`), in Tests ein
+/// Speicher-Ersatz.
+public protocol TokenStorage: Sendable {
+  func save(_ data: Data, account: String) async throws
+  func load(account: String) async throws -> Data?
+  func delete(account: String) async throws
+}
+
 /// Ablage kleiner Geheimnisse in der iOS-Keychain (generic password).
 /// Konten: `token.<issuer>` (Access/Refresh-Token als JSON), `chain.<clusterID>`
 /// (Zertifikatskette des Geräts, DER). Nur auf diesem Gerät, erst nach dem
 /// ersten Entsperren lesbar, nie in iCloud, in der Data-Protection-Keychain.
-public actor SecureStore {
-  static let service = "io.github.marcobockelbrink.kubepulse"
+public actor SecureStore: TokenStorage {
+  package static let service = "io.github.marcobockelbrink.kubepulse"
 
   private let accessGroup: String?
 

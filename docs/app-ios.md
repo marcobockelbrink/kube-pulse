@@ -207,7 +207,9 @@ Alle Ziele aus dem Repo-Wurzelverzeichnis:
 | `make -C apps/ios e2e` | Ende-zu-Ende im Simulator gegen docker-lab (nur mit Umgebungsvariablen, siehe unten). |
 
 Die Logik ohne Oberfläche liegt im Swift-Package `apps/ios/KubePulseKit`
-(Verbindung, Anmeldung, Schlüssel, Ampel), die Oberfläche in `apps/ios/KubePulse`.
+(Verbindung, Anmeldung, Schlüssel, Ampel), die Oberfläche in `apps/ios/KubePulse`. Das Ziel
+`KubePulseCore` im selben Package enthält den Teil ohne gRPC (Widget-Farben, Stand beim Relay, Keychain) und
+baut auch für watchOS.
 
 ## Auf dem iPhone installieren
 
@@ -499,7 +501,7 @@ So entsteht er:
   eine eigene ruhige Farbe, steht hinter den grünen und zählt nicht in die große Ampel. Die
   Schlafzeiten (Vorlagen „Nie“, „Abends und am Wochenende“, „Nur Wochenende“, „Eigene Zeiten“)
   stehen auf der Cluster-Seite unter den Mitteilungen, gelten für alle Geräte und werden mit der
-  Zeitzone des Telefons gespeichert. Die Rechnung liegt in `SleepSchedule` (Kit) und ist über
+  Zeitzone des Telefons gespeichert. Die Rechnung liegt in `SleepSchedule` (`KubePulseCore`) und ist über
   `testdata/push/vectors.json` mit Relay und Android abgeglichen. Ein älterer Relay, der das neue
   Feld der Anmeldung ablehnt, bekommt die Anmeldung ohne das Feld; Schalter und Schlafzeiten
   fehlen dann für diesen Cluster. Nach dem Update meldet sich jeder Cluster mit einem Schalter an
@@ -568,7 +570,7 @@ So entsteht er:
 - **Plattform-Update:** Blau zeigt das Widget nur, wenn die App es selbst sah; der Agent meldet dem Relay in
   dieser Zeit Grün statt Gelb.
 - **Datenschutz:** Die Widgets des Sperrbildschirms nennen nie Clusternamen, nur Farbe und Anzahl; das gilt auch für das kleine Widget auf dem iPad-Sperrbildschirm. Sonst (kleines Widget auf dem Home-Bildschirm und in StandBy, mittel, groß) sind Namen als vertraulich markiert (`privacySensitive`); ob iOS sie in StandBy und der Heute-Ansicht bei gesperrtem Gerät verbirgt, hängt von den Einstellungen des iPhones ab. Antippen öffnet die Cluster-Seite (`kubepulse://cluster/<id>`) hinter der App-Sperre.
-- **Ablage:** Geteilte Keychain (`WidgetVault`), geschrieben von der App und der Notification Service Extension. Regeln: `WidgetStatus` (Kit). Vor dem ersten Build mit Widgets die App-ID `io.github.marcobockelbrink.kubepulse.Widgets` anlegen. Die Demo schreibt nie in die Widgets.
+- **Ablage:** Geteilte Keychain (`WidgetVault`), geschrieben von der App und der Notification Service Extension. Regeln: `WidgetStatus` (`KubePulseCore`). Vor dem ersten Build mit Widgets die App-ID `io.github.marcobockelbrink.kubepulse.Widgets` anlegen. Die Demo schreibt nie in die Widgets.
 
 ### Prüfliste TestFlight (Push)
 
@@ -832,7 +834,9 @@ All targets from the repository root:
 | `make -C apps/ios e2e` | End-to-end test on the simulator against docker-lab (only with environment variables, see below). |
 
 The logic without UI lives in the Swift package `apps/ios/KubePulseKit`
-(connection, sign-in, keys, traffic light); the UI lives in `apps/ios/KubePulse`.
+(connection, sign-in, keys, traffic light); the UI lives in `apps/ios/KubePulse`. The target
+`KubePulseCore` in the same package holds the part without gRPC (widget colours, relay state, keychain) and
+also builds for watchOS.
 
 ### Install on an iPhone
 
@@ -1108,7 +1112,7 @@ How it is built:
   own, sorts behind the green ones and does not count towards the big light. Sleep times
   (templates "Never", "Evenings and weekends", "Weekends only", "Custom") sit on the cluster
   page below the notifications, apply to all devices and are saved with the phone's time zone.
-  The calculation lives in `SleepSchedule` (Kit) and is checked against relay and Android through
+  The calculation lives in `SleepSchedule` (`KubePulseCore`) and is checked against relay and Android through
   `testdata/push/vectors.json`. An older relay that rejects the new subscription field gets the
   subscription without it; switch and sleep times are then missing for that cluster. After the
   update every cluster with a switch on subscribes once more, now with "Unreachable".

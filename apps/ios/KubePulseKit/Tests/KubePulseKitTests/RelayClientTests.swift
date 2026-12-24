@@ -148,6 +148,22 @@ import Testing
     #expect(always.requests.count == 2)
   }
 
+  /// Der Kern kennt nur Text: Eine falsche Kennung darf nicht in den Pfad geraten.
+  @Test func stateClientRejectsInvalidIDsLocally() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in .init(status: 200, json: #"{"last_report":"2026-12-09T10:00:00Z"}"#) }
+    let url = try #require(URL(string: "https://relay.example.test"))
+    let client = RelayStateClient(session: stub.session)
+    for (cluster, device) in [("../x", Self.device), (v.cluster_id, "../x")] {
+      await #expect(throws: PushError.invalidConfig) {
+        try await client.state(relayURL: url, clusterID: cluster, deviceID: device, key: hexData(v.subscribe_key))
+      }
+    }
+    #expect(stub.requests.isEmpty)
+    _ = try await client.state(relayURL: url, clusterID: v.cluster_id, deviceID: Self.device, key: hexData(v.subscribe_key))
+    #expect(stub.requests.count == 1)
+  }
+
   @Test func unreadableStateIsAnError() async throws {
     let v = try PushVectors.load()
     let stub = HTTPStub { _ in .init(status: 200, json: #"{"ok":true}"#) }

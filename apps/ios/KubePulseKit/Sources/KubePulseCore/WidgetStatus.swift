@@ -56,7 +56,7 @@ public struct WidgetRelayReading: Codable, Equatable, Sendable {
   /// Nach einem Neustart kennt der Relay die Farbe erst wieder mit der nächsten Meldung (bis 15 min). Fehlt sie bei
   /// unveränderter letzter Meldung und ist der Cluster nicht still, gilt die bisher gelesene weiter: Aus Rot würde sonst
   /// wieder ein älteres Grün der App.
-  func keepingColor(of old: WidgetRelayReading?) -> WidgetRelayReading {
+  package func keepingColor(of old: WidgetRelayReading?) -> WidgetRelayReading {
     guard state.status == nil, let old, let color = old.state.status, SilenceInfo(state: state, now: at) == nil,
       abs(state.lastReport.timeIntervalSince(old.state.lastReport)) <= clockSkewToleranceSeconds
     else { return self }

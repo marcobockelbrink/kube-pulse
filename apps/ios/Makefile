@@ -97,9 +97,10 @@ ui-test: project simulator
 E2E_VARS := KUBE_PULSE_E2E_ISSUER KUBE_PULSE_E2E_PULSE_ADDR KUBE_PULSE_E2E_ENROLL_ADDR \
 	KUBE_PULSE_E2E_SERVER_CA KUBE_PULSE_E2E_ALICE_PASSWORD KUBE_PULSE_E2E_BOB_PASSWORD
 
+# Das Schema mit den Tests heißt ab zwei Produkten im Paket KubePulseKit-Package.
 e2e: simulator
 	@$(foreach v,$(E2E_VARS),export TEST_RUNNER_$(v)="$${$(v)-}";) \
-	cd $(KIT) && xcodebuild test -scheme KubePulseKit \
+	cd $(KIT) && xcodebuild test -scheme KubePulseKit-Package \
 		-destination '$(DESTINATION)' \
 		-only-testing:KubePulseKitE2ETests \
 		-onlyUsePackageVersionsFromResolvedFile

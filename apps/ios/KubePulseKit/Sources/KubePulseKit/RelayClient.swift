@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// Schalter je Cluster: wofür das Gerät eine Mitteilung bekommt.
@@ -119,42 +118,18 @@ public struct PushClusterConfig: Codable, Equatable, Sendable {
   }
 }
 
-/// Fehler beim Relay, grob nach dem, was die App daraus macht.
-public enum PushError: Error, Equatable, Sendable {
-  case offline, unauthorized, tooManyDevices, rateLimited, unavailable, server, invalidConfig, unknownCluster
-  /// `400 invalid_field`: bei der Anmeldung meist ein älterer Relay, der ein neues Feld nicht kennt.
-  case invalidField
-  /// `409 replayed` beim Lesen: Diese Unterschrift galt schon einmal.
-  case replayed
-}
-
-/// Unterschrift wie `docs/relay.md`: Hex(HMAC-SHA256(key, METHOD\nPATH\nTS\nHex(SHA-256(body)))).
-public enum RelaySignature {
-  public static func sign(key: Data, method: String, path: String, timestamp: Int64, body: Data) -> String {
-    let bodyHash = hex(Data(SHA256.hash(data: body)))
-    let msg = Data("\(method)\n\(path)\n\(timestamp)\n\(bodyHash)".utf8)
-    return hex(Data(HMAC<SHA256>.authenticationCode(for: msg, using: SymmetricKey(data: key))))
-  }
-
-  static func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
-}
-
 /// An- und Abmeldung eines Geräts beim Relay sowie Schlafzeit und Stand eines Clusters, unterschrieben mit
 /// `subscribe_key`.
 public struct RelayClient: Sendable {
-  static let maxResponse = 64 * 1024
-
-  private let session: URLSession
-  private let now: @Sendable () -> Date
-  private let pause: @Sendable (Duration) async -> Void
+  private let transport: RelayTransport
+  private let states: RelayStateClient
 
   public init(
     session: URLSession = .shared, now: @escaping @Sendable () -> Date = { Date() },
     pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
   ) {
-    self.session = session
-    self.now = now
-    self.pause = pause
+    transport = RelayTransport(session: session, now: now)
+    states = RelayStateClient(session: session, now: now, pause: pause)
   }
 
   /// Meldet das Gerät an. Ein älterer Relay lehnt neue Felder ab (`400 invalid_field`): Dann fallen die Arten einzeln
@@ -226,114 +201,18 @@ public struct RelayClient: Sendable {
     try await call(c, deviceID: deviceID, method: "DELETE", path: "/v1/clusters/\(c.clusterID)/sleep/\(deviceID)", body: nil)
   }
 
-  /// Liest Schlafzeit, letzte Meldung und Abmeldung. Jede Unterschrift gilt dabei einmal (Sekundenraster):
-  /// Bei `409 replayed` fragt die App eine Sekunde später einmal neu.
+  /// Liest Schlafzeit, letzte Meldung und Abmeldung (`RelayStateClient`).
   public func state(_ c: PushClusterConfig, deviceID: String) async throws(PushError) -> ClusterRelayState {
-    let path = "/v1/clusters/\(c.clusterID)/state/\(deviceID)"
-    var answer: Answer
-    do {
-      answer = try await call(c, deviceID: deviceID, method: "GET", path: path, body: nil, replayIsSuccess: false)
-    } catch .replayed {
-      await pause(.seconds(1))
-      do {
-        answer = try await call(c, deviceID: deviceID, method: "GET", path: path, body: nil, replayIsSuccess: false)
-      } catch .replayed {
-        throw .server
-      }
-    }
-    guard let state = ClusterRelayState(json: answer.body) else { throw .server }
-    return state.inPhoneTime(server: answer.date, phone: now())
+    try await states.state(relayURL: c.relayURL, clusterID: c.clusterID, deviceID: deviceID, key: c.subscribeKey)
   }
 
   public static func isTokenHex(_ s: String) -> Bool {
     (64...200).contains(s.utf8.count) && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
   }
 
-  private struct Answer {
-    let body: Data
-    /// Uhr des Relays (`Date`-Kopf), falls genannt.
-    let date: Date?
-  }
-
-  private static func httpDate(_ s: String?) -> Date? {
-    guard let s else { return nil }
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "en_US_POSIX")
-    f.timeZone = TimeZone(identifier: "GMT")
-    f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-    return f.date(from: s)
-  }
-
-  /// Schickt eine unterschriebene Anfrage und liefert den Körper der Antwort. `body: nil` heißt: kein Körper
-  /// (unterschrieben wird dann der leere).
-  @discardableResult
   private func call(
-    _ c: PushClusterConfig, deviceID: String, method: String, path: String, body: Data?, replayIsSuccess: Bool = true
-  ) async throws(PushError) -> Answer {
-    guard PushNotice.isClusterID(deviceID) else { throw .invalidConfig }
-    var comps = URLComponents(url: c.relayURL, resolvingAgainstBaseURL: false)
-    comps?.path += path
-    guard let comps, let url = comps.url else { throw .invalidConfig }
-    let ts = Int64(now().timeIntervalSince1970)
-    var req = URLRequest(url: url)
-    req.httpMethod = method
-    req.timeoutInterval = 20
-    if let body {
-      req.httpBody = body
-      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    }
-    req.setValue(String(ts), forHTTPHeaderField: "KP-Timestamp")
-    req.setValue(
-      RelaySignature.sign(key: c.subscribeKey, method: method, path: comps.percentEncodedPath, timestamp: ts, body: body ?? Data()),
-      forHTTPHeaderField: "KP-Signature")
-
-    let status: Int
-    let text: Data
-    let date: Date?
-    do {
-      let (bytes, resp) = try await session.bytes(for: req, delegate: NoRedirect.shared)
-      guard let http = resp as? HTTPURLResponse else { throw PushError.server }
-      status = http.statusCode
-      date = Self.httpDate(http.value(forHTTPHeaderField: "Date"))
-      var buf = Data()
-      for try await b in bytes {
-        buf.append(b)
-        if buf.count > Self.maxResponse { break }
-      }
-      text = (buf.count > Self.maxResponse || (300...399).contains(status)) ? Data() : buf
-    } catch let e as PushError {
-      throw e
-    } catch {
-      throw .offline
-    }
-    try Self.map(status: status, body: text, replayIsSuccess: replayIsSuccess)
-    return Answer(body: text, date: date)
+    _ c: PushClusterConfig, deviceID: String, method: String, path: String, body: Data?
+  ) async throws(PushError) {
+    try await transport.call(c.relayURL, key: c.subscribeKey, deviceID: deviceID, method: method, path: path, body: body)
   }
-
-  static func map(status: Int, body: Data, replayIsSuccess: Bool = true) throws(PushError) {
-    let code = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["error"] as? String
-    switch (status, code) {
-    case (200, _): return
-    // Eine Änderung, die schon gewirkt hat, ist erledigt; eine Abfrage braucht eine neue Unterschrift.
-    case (409, "replayed"): if replayIsSuccess { return } else { throw .replayed }
-    case (400, "invalid_field"): throw .invalidField
-    case (409, "too_many_devices"): throw .tooManyDevices
-    case (401, _): throw .unauthorized
-    case (429, _): throw .rateLimited
-    // Relay kennt den Cluster nicht (noch nie gemeldet oder vergessen): beim Abmelden heißt das „schon weg“.
-    case (404, "unknown_cluster"): throw .unknownCluster
-    case (502, _), (503, _), (504, _): throw .unavailable
-    default: throw .server
-    }
-  }
-}
-
-/// Unterschriebene Anfragen nie an eine andere Adresse weitergeben.
-private final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable {
-  static let shared = NoRedirect()
-
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest
-  ) async -> URLRequest? { nil }
 }

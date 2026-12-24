@@ -249,7 +249,7 @@ public struct ClusterRelayState: Codable, Equatable, Sendable {
   /// Zeiten des Relays in die Uhr des Telefons umgerechnet: `server` ist die Uhr des Relays zum Zeitpunkt `phone`.
   /// Der Relay nimmt bis zu 5 min Abweichung hin; ohne Umrechnung sähe eine frische Meldung alt oder künftig aus.
   /// Bis 2 s bleibt es beim Alten (der Zeitstempel ist auf Sekunden gerundet).
-  func inPhoneTime(server: Date?, phone: Date) -> ClusterRelayState {
+  package func inPhoneTime(server: Date?, phone: Date) -> ClusterRelayState {
     guard let server else { return self }
     let ahead = phone.timeIntervalSince(server)
     guard abs(ahead) > 2 else { return self }
