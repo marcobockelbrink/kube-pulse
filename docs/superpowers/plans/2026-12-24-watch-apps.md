@@ -22,6 +22,7 @@ das Android-Widget sind danach schon vorbereitet.
 - Nie auf die Uhr: `subscribe_key`, `detail_key`, Zertifikate, Anmelde-Tokens. Kein Schlüssel und kein Fehlertext in Logs.
 - Ein Stand und ein Fehlertext gelten höchstens 3600 s. Danach Grau bzw. kein Text.
 - Problem = Rot oder Gelb. Blau, wenn ein Update läuft und der Cluster nicht rot ist. Das Zifferblatt nennt nie Namen und nie Beispiele der Demo.
+- Übertragenes trägt `epoch` (je Installation des iPhones) und `seq` (steigend).
 - Höchstens 5 Fehler je Cluster, danach „+N weitere“. Texte deutsch und englisch.
 - Mindestversion watchOS 26.0. Keine neuen Abhängigkeiten.
 - Je Verhalten erst ein Test, der fehlschlägt. Vor jedem PR `code-reviewer` und `sicherheits-review`, danach Codacy.
@@ -122,15 +123,16 @@ Braucht Marco mit iPhone und Apple Watch. Der Code liegt außerhalb des Repos in
 - `public struct WatchCluster: Codable, Equatable, Sendable, Identifiable` mit `id: UUID`, `name: String`, `reading: WidgetReading?`,
   `faults: [WatchFault]`, `moreFaults: Int`, `faultsAt: Date?`, `updateText: String?`, `relay: WatchRelayAccess?`
 - `public struct WatchRelayAccess: Codable, Equatable, Sendable { public var url: URL; public var clusterID, deviceID: String; public var readKey: Data }`
-- `public struct WatchPayload: Codable, Equatable, Sendable { public var version = 1; public var seq: Int; public var demo: Bool; public var clusters: [WatchCluster] }`
+- `public struct WatchPayload: Codable, Equatable, Sendable { public var version = 1; public var epoch: UUID; public var seq: Int; public var demo: Bool; public var clusters: [WatchCluster] }`
 - `public func stateReadKey(subscribeKey: Data, deviceID: String) -> Data`, in Kotlin `stateReadKey(ByteArray, String): ByteArray`
 - `WidgetBoard.problems: Int` (Zahl roter und gelber Zeilen)
 - `WatchCluster.visibleFaults(status: WidgetStatus, now: Date) -> [WatchFault]`
 
 - [ ] **Tests schreiben, Farbe (beide Plattformen):** Relay `green` oder `yellow` mit `updating` → blau; `red` mit `updating` → rot; `updating`
   mit abgelaufener Meldung → grau; `keepingColor` behält auch `updating`; Stand ohne das Feld → wie bisher.
-- [ ] **Tests schreiben, Kern:** `stateReadKey` gegen den Vektor aus Task 1 (Swift und Kotlin). `problems` = 2 bei rot, gelb, blau, grün.
-  `visibleFaults` ist leer bei Grün, Blau, Grau und Schlaf, wenn `faultsAt` fehlt oder älter als 3600 s ist, sonst höchstens 5.
+- [ ] **Tests schreiben, Kern:** `stateReadKey` gegen den Vektor aus Task 1 (Swift und Kotlin). `problems` bei je einer roten, gelben, blauen und grünen Zeile = 2 (nur Rot und Gelb zählen).
+  `visibleFaults` ist leer bei Grün, Blau, Grau und Schlaf, wenn `faultsAt` fehlt oder älter als 3600 s ist und wenn die gezeigte Farbe
+  nicht mehr die ist, mit der das Handy die Texte schickte (`reading.light`); sonst höchstens 5.
 - [ ] **Rot zeigen**, umsetzen, **grün:** `make -C apps/ios test`, `./gradlew test lint` in `apps/android`.
   Commit `feat(apps): Update in Blau auch bei geschlossener App`.
 
@@ -146,12 +148,14 @@ Braucht Marco mit iPhone und Apple Watch. Der Code liegt außerhalb des Repos in
 - Produces: `protocol WatchChannel: Sendable { func push(_ payload: Data) throws }`;
   `@MainActor final class WatchPublisher { init(channel: any WatchChannel, store: any TokenStorage); func update(_ clusters: [WatchCluster], demo: Bool); func acknowledged(seq: Int); func requested() }`;
   `static func WatchPublisher.faults(_ s: ClusterSummary) -> (shown: [WatchFault], more: Int)`.
-- Nachrichten Uhr → iPhone: `{"ack": seq}`, `{"need": true}`, `{"open": "<UUID>"}`. iPhone → Uhr: `updateApplicationContext(["p": Data])`.
+- Nachrichten Uhr → iPhone: `{"ack": seq, "epoch": "<UUID>"}`, `{"need": true}`, `{"open": "<UUID>"}`. iPhone → Uhr: `updateApplicationContext(["p": Data])`.
 
 - [ ] **Tests schreiben:**
   - `testPayloadHasNoForbiddenKeys`: Die kodierten Bytes enthalten weder `subscribe_key` noch `detail_key`, auch nicht als Base64 oder Hex.
   - `testDeselectedAndRemovedClustersAreGone`; `testNewClusterIsSelected`: gespeichert werden die abgewählten, nicht die gewählten.
   - `testAckClearsContext`: nach `ack` der letzten `seq` wird ein leerer Kontext gesendet; ein altes `ack` ändert nichts.
+  - `testEpochSurvivesRestartAndChangesOnReinstall`: `epoch` entsteht einmal je Installation, `seq` steigt über Neustarts weiter; ein
+    `ack` mit fremder `epoch` ändert nichts.
   - `testNeedSendsAgain`. `testClusterWithoutPushHasNoRelayAccess`.
   - `testFaults`: erst Nodes, dann abstürzende, dann hängende Pods, dann Rollouts; 7 Fehler → 5 und `more` 2; jeder Text höchstens 80
     Codepoints und gesäubert.
@@ -172,16 +176,20 @@ Braucht Marco mit iPhone und Apple Watch. Der Code liegt außerhalb des Repos in
 
 **Interfaces:**
 - Consumes: `WatchPayload`, `RelayStateClient`, `WidgetBoard`, `SecureStore`, Nachrichten aus Task 5.
-- Produces: `actor WatchStore { init(store: any TokenStorage, fetch: @escaping Fetch, now: @escaping @Sendable () -> Date); func accept(_ data: Data) async throws -> Int; func load() async -> [(WatchCluster, WidgetCluster)] }`
+- Produces: `actor WatchStore { init(store: any TokenStorage, fetch: @escaping Fetch, now: @escaping @Sendable () -> Date); func accept(_ data: Data) async throws -> (epoch: UUID, seq: Int); func load() async -> [(WatchCluster, WidgetCluster)] }`
   mit `typealias Fetch = @Sendable (WatchRelayAccess) async throws -> ClusterRelayState`.
 
 - [ ] **Tests schreiben:** `testAcceptReplacesAndDeletes`: fehlender Cluster → Schlüssel, Stand und Texte sind aus der Ablage weg.
-  `testOlderSeqIsIgnored`. `testUnknownVersionKeepsOldData`. `testUnauthorizedFallsBackToPhone`: 401 → Stand vom Handy und für diesen Cluster
+  `testOlderSeqIsIgnored` gilt nur bei gleicher `epoch`; `testNewEpochReplacesEverything`: iPhone neu installiert, `seq` beginnt wieder bei 1 →
+  wird angenommen, auch Löschungen. `testFetchDuringAcceptIsDropped`: Eine Abfrage läuft, inzwischen entfernt `accept` den Cluster → weder
+  Ablage noch Rückgabe enthalten ihn (Prüfung gegen `epoch` und `seq` vor dem Ablegen und vor der Rückgabe). `testGreenDeletesFaults`: Der Relay meldet
+  nach `faultsAt` Grün oder Blau → die Texte sind gelöscht und erscheinen bei einem späteren Gelb nicht wieder. `testUnknownVersionKeepsOldData`. `testUnauthorizedFallsBackToPhone`: 401 → Stand vom Handy und für diesen Cluster
   eine Stunde keine Anfrage. `testOfflineBecomesGrey`: nach 3601 s grau. `testEmptyStoreAsksPhone`: leere Ablage → `need`.
   `testReuseWithin60s`: zwei Ladevorgänge → eine Anfrage.
 - [ ] **Rot zeigen:** `make -C apps/ios test-watch`
 - [ ] **Umsetzen:** Liste und Cluster-Seite wie in der Skizze des Entwurfs. Eigene Symbole je Farbe, VoiceOver nennt den Zustand als Wort.
-  Leer: „Kube Pulse am iPhone einrichten“. Demo: Banner „Demo“. Ablage in der Keychain der Uhr, `AfterFirstUnlockThisDeviceOnly`.
+  Leer: „Kube Pulse am iPhone einrichten“. Demo: Banner „Demo“. Ablage in der Keychain der Uhr, `AfterFirstUnlockThisDeviceOnly`,
+  in der Gruppe `$(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.watch.shared`, eingetragen in `Watch.entitlements` und `WatchWidgets.entitlements`.
 - [ ] **Grün:** auch `make -C apps/ios test-kit test-app`. Commit `feat(watch): Uhr-App mit Clustern und Fehlern`.
 
 ### Task 7: Zifferblatt und „Auf dem Handy zeigen“ (gleicher PR)
@@ -195,7 +203,8 @@ Braucht Marco mit iPhone und Apple Watch. Der Code liegt außerhalb des Repos in
 - Consumes: `WatchStore.load()`, `WidgetBoard.{worst,problems,changes}`, `AppModel.openFromWidget(_:)`.
 - Produces: `struct ComplicationContent: Equatable { let light: WidgetLight?; let problems: Int }`, `init(board: WidgetBoard, demo: Bool)`.
 
-- [ ] **Tests schreiben:** `ComplicationContent`: eine rote und eine gelbe Zeile → rot, 2; blau und grün → blau, 0; Demo → `nil`; alles alt → grau, 0.
+- [ ] **Tests schreiben:** `testKeychainGroupMatches`: Uhr-App und Complication nennen in Entitlements und Info.plist dieselbe Gruppe; die Complication
+  liest darüber, was die App abgelegt hat (Simulator). `ComplicationContent`: eine rote und eine gelbe Zeile → rot, 2; blau und grün → blau, 0; Demo → `nil`; alles alt → grau, 0.
   Zeitplan enthält einen Eintrag für das Grauwerden. `testOpenPostsNotificationForKnownCluster`; `testOpenIgnoresUnknownAndMalformed`:
   unbekannte UUID, kein Text → nichts; `testRepeatedOpenReplaces`: dreimal → eine Mitteilung; `testTapOpensBehindLock`.
 - [ ] **Rot zeigen**, **umsetzen:** Formen `accessoryCircular`, `accessoryCorner`, `accessoryInline`, Wunsch alle 20 min neu. Knopf nach dem Ergebnis von
