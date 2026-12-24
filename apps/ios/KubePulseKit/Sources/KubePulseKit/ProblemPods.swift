@@ -79,7 +79,7 @@ public enum ProblemPods {
       reason: EventLog.clean(p.reason, max: EventLog.maxReasonLength),
       exitCode: p.hasExitCode ? p.exitCode : nil, restarts: max(p.restarts, 0),
       container: EventLog.clean(p.container), image: EventLog.clean(p.image),
-      since: p.hasSince ? p.since.date : nil, rollout: EventLog.clean(p.rollout))
+      since: p.hasSince ? p.since.agentDate : nil, rollout: EventLog.clean(p.rollout))
   }
 
   static func pod(_ p: Kubepulse_V1_StuckPod) -> ProblemPod {
@@ -87,7 +87,7 @@ public enum ProblemPods {
       kind: .stuck, namespace: EventLog.cleanName(p.namespace), name: EventLog.cleanName(p.name),
       reason: EventLog.clean(p.reason, max: EventLog.maxReasonLength), exitCode: nil, restarts: 0,
       container: EventLog.clean(p.container), image: EventLog.clean(p.image),
-      since: p.hasSince ? p.since.date : nil)
+      since: p.hasSince ? p.since.agentDate : nil)
   }
 }
 

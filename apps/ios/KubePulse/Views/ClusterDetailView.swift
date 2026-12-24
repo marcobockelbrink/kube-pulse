@@ -265,7 +265,7 @@ struct ClusterDetailView: View {
                 }
               }
               Spacer(minLength: 8)
-              Text(verbatim: NodeText.state(kind, since: n.hasSince ? n.since.date : nil, now: now))
+              Text(verbatim: NodeText.state(kind, since: n.hasSince ? n.since.agentDate : nil, now: now))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(tone)
             }

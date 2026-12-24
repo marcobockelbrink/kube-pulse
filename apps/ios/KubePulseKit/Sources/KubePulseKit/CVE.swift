@@ -122,7 +122,7 @@ public struct CVEList: Equatable, Sendable {
     // Unbekannter Zustand eines neueren Agenten: wie „noch keine Liste“.
     case .pending, .UNRECOGNIZED: state = .pending
     }
-    listTime = c.hasListTime ? c.listTime.date : nil
+    listTime = c.hasListTime ? c.listTime.agentDate : nil
     vulnerabilities = state == .ok ? c.vulnerabilities.prefix(Self.maxListed).map(Vulnerability.init) : []
     total = state == .ok ? min(max(Int(c.vulnerabilitiesTotal), vulnerabilities.count, 0), Self.maxTotal) : 0
   }

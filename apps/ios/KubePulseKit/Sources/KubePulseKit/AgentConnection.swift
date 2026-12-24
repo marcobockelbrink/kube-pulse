@@ -248,10 +248,10 @@ public struct AgentConnection: PulseSource, EventHistorySource, ClusterSettingsS
       if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { throw AgentConnectionError.appTooOld(minAppLevel: level) }
       throw e
     }
-    guard !response.certificateChainDer.isEmpty, response.hasNotAfter else {
+    guard !response.certificateChainDer.isEmpty, response.hasNotAfter, let notAfter = response.notAfter.agentDate else {
       throw AgentConnectionError.invalidResponse
     }
-    return (response.certificateChainDer, response.notAfter.date)
+    return (response.certificateChainDer, notAfter)
   }
 
   /// Löst eine Einladung ein (Anmelde-Port `enrollAddr`, TLS mit der Server-CA, ohne
@@ -276,10 +276,12 @@ public struct AgentConnection: PulseSource, EventHistorySource, ClusterSettingsS
       if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { throw AgentConnectionError.appTooOld(minAppLevel: level) }
       throw InviteError.redeem(e) ?? e
     }
-    guard !r.certificateChainDer.isEmpty, r.hasNotAfter, Self.validPerson(r.person), Self.validDeviceID(r.deviceID) else {
+    guard !r.certificateChainDer.isEmpty, r.hasNotAfter, let notAfter = r.notAfter.agentDate,
+      Self.validPerson(r.person), Self.validDeviceID(r.deviceID)
+    else {
       throw AgentConnectionError.invalidResponse
     }
-    return InviteRedemption(chainDER: r.certificateChainDer, notAfter: r.notAfter.date, person: r.person, deviceID: r.deviceID)
+    return InviteRedemption(chainDER: r.certificateChainDer, notAfter: notAfter, person: r.person, deviceID: r.deviceID)
   }
 
   /// Verlängert das Zertifikat eines eingeladenen Geräts: mTLS mit dem **aktuellen**
@@ -302,8 +304,8 @@ public struct AgentConnection: PulseSource, EventHistorySource, ClusterSettingsS
       if let level = ProtocolLevel.requiredLevel(rejectedBy: e) { throw AgentConnectionError.appTooOld(minAppLevel: level) }
       throw InviteError.device(e) ?? e
     }
-    guard !r.certificateChainDer.isEmpty, r.hasNotAfter else { throw AgentConnectionError.invalidResponse }
-    return (r.certificateChainDer, r.notAfter.date)
+    guard !r.certificateChainDer.isEmpty, r.hasNotAfter, let notAfter = r.notAfter.agentDate else { throw AgentConnectionError.invalidResponse }
+    return (r.certificateChainDer, notAfter)
   }
 
   /// Kurzer Aufruf mit dem Gerätezertifikat (`ListEvents` ab jetzt): beim ersten Aufruf mit
@@ -374,9 +376,9 @@ public struct AgentConnection: PulseSource, EventHistorySource, ClusterSettingsS
     }
     return AgentHistory(
       events: Array(response.events.prefix(Self.maxEvents)),
-      recordingSince: response.hasRecordingSince ? response.recordingSince.date : nil,
-      coveredSince: response.hasCoveredSince ? response.coveredSince.date : nil,
-      truncatedBefore: response.hasTruncatedBefore ? response.truncatedBefore.date : nil)
+      recordingSince: response.hasRecordingSince ? response.recordingSince.agentDate : nil,
+      coveredSince: response.hasCoveredSince ? response.coveredSince.agentDate : nil,
+      truncatedBefore: response.hasTruncatedBefore ? response.truncatedBefore.agentDate : nil)
   }
 
   /// Liest Anlaufzeit und Wartungsfrist des Clusters. Ältere Agenten kennen den Aufruf nicht:
