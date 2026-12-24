@@ -973,6 +973,20 @@ func TestSubscribeStoresNoticeMin(t *testing.T) {
 	}
 }
 
+// Verhalten: Eine App kann sich für Hinweise zum Support-Ende anmelden.
+func TestSubscribeAcceptsSupport(t *testing.T) {
+	e := newEnv(t)
+	k, cid := e.register(1, "")
+	put := func(level string) *httptest.ResponseRecorder {
+		body := mustJSON(t, pushproto.Subscription{Platform: "ios", Token: token, Environment: "production", NoticeMin: map[string]string{"support": level}})
+		return e.do(req{method: "PUT", path: subPath(cid, device), body: body, key: k.Subscribe[:]})
+	}
+	wantOK(t, put("due"))
+	if w := put("lost"); w.Code != 400 {
+		t.Errorf("support=lost: %d, want 400", w.Code)
+	}
+}
+
 func TestSubscribeRejectsBadNoticeMin(t *testing.T) {
 	e := newEnv(t)
 	k, cid := e.register(1, "")

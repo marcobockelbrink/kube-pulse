@@ -45,6 +45,8 @@ var noticeRules = map[string]noticeRule{
 	"cert": {pushEveryRise: true, explicitResolve: pushproto.ExplicitResolveKinds["cert"]},
 	// node: eine Stufe (lost); Auflösung nie („behoben“ gibt es nicht).
 	"node": {explicitResolve: pushproto.ExplicitResolveKinds["node"]},
+	// support: ein Tag je Version und Zeitpunkt; Auflösung nie.
+	"support": {explicitResolve: pushproto.ExplicitResolveKinds["support"]},
 }
 
 // maxSingleNew: Bis zu so vielen neuen Funden geht je Sperrzeit einer einzeln

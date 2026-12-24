@@ -658,3 +658,49 @@ func TestNoticeNodeNoRiseNoSecondPush(t *testing.T) {
 	e.reportNotices("r1", "node", nt("a", "lost"))
 	e.wantMsgs(newMsg("tok1", "node", 1, "lost", "blob-a"))
 }
+
+// Verhalten (Art support): Jeder Zeitpunkt hat einen eigenen Tag und meldet
+// genau einmal; der frühere Tag fällt dabei still weg.
+func TestNoticeSupportStepsPushOncePerTag(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "support", "due"))
+	var want []deliver.Call
+	for _, tag := range []string{"t60", "t14", "tend"} {
+		want = append(want, newMsg("tok1", "support", 1, "due", "blob-"+tag))
+		for range 3 {
+			e.reportNotices("r1", "support", nt(tag, "due"))
+			e.wantMsgs(want...)
+			e.clock.Add(21 * time.Minute)
+		}
+	}
+	e.wantOpen("support", "tend=due")
+}
+
+// Verhalten (Art support): Nach dem Update des Clusters ist der Hinweis still
+// weg; auch nach einem Rückschritt auf die alte Version meldet er nicht erneut.
+func TestNoticeSupportGoneIsSilent(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "support", "due"))
+	e.reportNotices("r1", "support", nt("t60", "due"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "support")
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "support")
+	e.wantOpen("support")
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "support", nt("t60", "due"))
+	e.wantMsgs(newMsg("tok1", "support", 1, "due", "blob-t60"))
+}
+
+// Verhalten (Art support): Gehen die Uhren zweier Replikas verschieden, melden
+// sie am Wechsel kurz beide Zeitpunkte. Wer den früheren schon hat, bekommt nur
+// den neuen, einzeln und mit Kurztext.
+func TestNoticeSupportReplicasStraddleSwitch(t *testing.T) {
+	e := newEnv(t, noticeSub("d1", "tok1", "support", "due"))
+	e.reportNotices("r1", "support", nt("t60", "due"))
+	e.clock.Add(21 * time.Minute)
+	e.reportNotices("r1", "support", nt("t60", "due"))
+	e.reportNotices("r2", "support", nt("t14", "due"))
+	e.clock.Add(6 * time.Minute)
+	e.reportNotices("r1", "support", nt("t60", "due"))
+	e.reportNotices("r1", "support", nt("t14", "due"))
+	e.wantMsgs(newMsg("tok1", "support", 1, "due", "blob-t60"), newMsg("tok1", "support", 1, "due", "blob-t14"))
+}

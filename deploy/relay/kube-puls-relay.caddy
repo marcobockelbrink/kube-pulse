@@ -16,7 +16,7 @@ api.kube-puls.bockelbrink.net {
 	handle @push {
 		# Status reports with many notices; the relay sets smaller limits per route.
 		request_body {
-			max_size 100KiB
+			max_size 128KiB
 		}
 		reverse_proxy kube-puls-relay:8080
 	}
