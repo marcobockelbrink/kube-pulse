@@ -181,7 +181,9 @@ func TestRunCollectsWithoutLease(t *testing.T) {
 		// The node watch (tracker for vanished nodes) is the one read-only
 		// exception: it needs get/list/watch on nodes, which exist already.
 		nodeWatch := act.GetVerb() == "watch" && act.GetResource().Resource == "nodes"
-		if act.GetVerb() != "list" && act.GetResource().Resource != "subjectaccessreviews" && !nodeWatch {
+		// /version is readable by every account and needs no RBAC.
+		version := act.GetVerb() == "get" && act.GetResource().Resource == "version"
+		if act.GetVerb() != "list" && act.GetResource().Resource != "subjectaccessreviews" && !nodeWatch && !version {
 			t.Errorf("agent must only list resources (and ask RBAC), got %s %s", act.GetVerb(), act.GetResource().Resource)
 		}
 	}

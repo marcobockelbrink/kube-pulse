@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -340,5 +341,37 @@ func TestToProtoNodeStatesAndCounts(t *testing.T) {
 		if n.GetState() != want[i] {
 			t.Errorf("node %s state = %v, want %v", n.GetName(), n.GetState(), want[i])
 		}
+	}
+}
+
+// Verhalten: Die Versionen kommen in der Antwort an, häufigste zuerst und
+// höchstens zehn je Liste; die Gesamtzahl bleibt vollständig. Ohne Angaben
+// fehlt das Feld.
+func TestToProtoCarriesClusterInfo(t *testing.T) {
+	if got := toProto(pulse.Pulse{}, time.Second).GetClusterInfo(); got != nil {
+		t.Fatalf("empty pulse: %v", got)
+	}
+	eol := time.Date(2027, 2, 28, 0, 0, 0, 0, time.UTC)
+	p := pulse.Pulse{
+		KubeletVersions: map[string]int{"v1.35.4": 3, "v1.35.6": 12, "v1.34.0": 3},
+		Systems:         map[string]int{},
+		ClusterInfo:     pulse.ClusterInfo{APIServer: "v1.35.6", NewerPatch: "1.35.12", SupportEnds: eol},
+	}
+	for i := range 12 {
+		p.Systems[fmt.Sprintf("OS %02d", i)] = 1
+	}
+	c := toProto(p, time.Second).GetClusterInfo()
+	if c.GetApiServerVersion() != "v1.35.6" || c.GetNewerPatch() != "1.35.12" || !c.GetSupportEnds().AsTime().Equal(eol) || c.GetManaged() {
+		t.Errorf("info: %v", c)
+	}
+	var got []string
+	for _, k := range c.GetKubelets() {
+		got = append(got, fmt.Sprintf("%d×%s", k.GetNodes(), k.GetVersion()))
+	}
+	if want := "12×v1.35.6 3×v1.34.0 3×v1.35.4"; strings.Join(got, " ") != want || c.GetKubeletsTotal() != 3 {
+		t.Errorf("kubelets %v (%d), want %s", got, c.GetKubeletsTotal(), want)
+	}
+	if len(c.GetSystems()) != 10 || c.GetSystemsTotal() != 12 || c.GetSystems()[0].GetVersion() != "OS 00" {
+		t.Errorf("systems %v (%d)", c.GetSystems(), c.GetSystemsTotal())
 	}
 }

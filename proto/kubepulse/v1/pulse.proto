@@ -176,6 +176,35 @@ message Pulse {
   // other. Unset while none is running and from agents older than this field.
   // Never changes the light.
   PlatformUpdate platform_update = 30;
+
+  // Versions running in the cluster and what the Kubernetes project says about
+  // them. Unset from agents older than this field. Never changes the light.
+  ClusterInfo cluster_info = 31;
+}
+
+// ClusterInfo tells what runs in the cluster.
+message ClusterInfo {
+  // Version of the API server, e.g. "v1.35.6"; empty if it could not be read.
+  string api_server_version = 1;
+  // Kubelet versions and OS images with their number of nodes, most nodes
+  // first. At most 10 entries each; the totals count the different ones.
+  repeated VersionCount kubelets = 2;
+  int32 kubelets_total = 3;
+  repeated VersionCount systems = 4;
+  int32 systems_total = 5;
+  // Newest patch of the same minor version (e.g. "1.35.12") if it is newer than
+  // the API server. Empty if there is none, for managed versions and while
+  // support_ends is unset.
+  string newer_patch = 6;
+  // Day (UTC midnight) on which support by the Kubernetes project ends. Unset
+  // while the agent has no release list or the version is not in it.
+  google.protobuf.Timestamp support_ends = 7;
+  // The version is a build of a provider (GKE, EKS, k3s, ...) that has patches
+  // and support periods of its own.
+  bool managed = 8;
+  // When the release list was built. Unset without a list. An empty
+  // newer_patch says little if the list is old.
+  google.protobuf.Timestamp list_time = 9;
 }
 
 message PlatformUpdate {
