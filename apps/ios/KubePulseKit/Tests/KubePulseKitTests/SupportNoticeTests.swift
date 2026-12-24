@@ -145,8 +145,9 @@ private func at(_ s: String) throws -> Date { try #require(ISO8601DateFormatter(
   /// Nur dieser Schalter an: Ein Relay ohne die Art bekommt die Anmeldung ohne `notice_min`.
   @Test func supportOnlyOnOldRelay() async throws {
     let (r, bodies) = try await subscribe(
-      refuse: ["notice_min"], PushSwitches(red: true, yellow: false, green: false, details: false, unreachable: true, supportEnd: true))
+      refuse: ["notice_min"], PushSwitches(red: false, yellow: false, green: false, details: false, supportEnd: true))
     #expect(r == RelaySupport(unreachable: true, notices: true, supportNotices: false))
     #expect(bodies.count == 2)
+    #expect(bodies.last?.contains("notice_min") == false)
   }
 }

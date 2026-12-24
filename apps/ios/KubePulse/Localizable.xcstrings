@@ -8136,13 +8136,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Support-Ende: Mitteilung 60 und 14 Tage bevor der Support der Kubernetes-Version endet und am Tag danach. Nicht bei Anbieter-Versionen wie GKE, EKS oder k3s."
+            "value": "Support-Ende: Mitteilung 60 und 14 Tage bevor der Support der Kubernetes-Version endet und am Tag danach. Mit „Details mitsenden“ nennt sie Version und Datum. Nicht bei Anbieter-Versionen wie GKE, EKS oder k3s."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "End of support: notifies 60 and 14 days before support for the Kubernetes version ends, and the day after. Not for provider versions such as GKE, EKS or k3s."
+            "value": "End of support: notifies 60 and 14 days before support for the Kubernetes version ends, and the day after. With “Include details” it names version and date. Not for provider versions such as GKE, EKS or k3s."
           }
         }
       }

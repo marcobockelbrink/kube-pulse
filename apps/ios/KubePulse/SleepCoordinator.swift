@@ -134,7 +134,7 @@ extension AppModel {
 
   /// Der offene Wunsch hat der Nutzer nicht ausgelöst (Umstellung beim Update, nachgeholte Schwelle): Er wird
   /// still und ohne Aufgeben nachgeholt. Eine eigene Wahl löscht den Vermerk (`setPush`).
-  func isQuietMigration(_ r: PushRecord) -> Bool { r.quiet == true && r.wanted != nil && r.active.anyOn }
+  func isQuietMigration(_ r: PushRecord) -> Bool { r.quiet == true && r.wanted != nil }
 
   /// Hat der Relay eines Clusters die Schwelle abgelehnt, fragt die App einmal am Tag still neu (der Relay kann
   /// inzwischen aktualisiert sein). Nimmt er sie an, gilt die Schwelle wieder.
@@ -144,7 +144,7 @@ extension AppModel {
     let now = env.now()
     var changed = false
     func due(_ since: Date?) -> Bool { since.map { now.timeIntervalSince($0) >= Self.noticesRetryInterval } ?? false }
-    for (id, r) in pushRecords where r.wanted == nil && r.active.anyOn {
+    for (id, r) in pushRecords where r.wanted == nil && (r.active.anyOn || r.hasDeferred) {
       var wanted = r.active
       var retry = false
       if due(r.noNoticesSince), let t = r.deferredCVE, t != .off {

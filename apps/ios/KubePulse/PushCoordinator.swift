@@ -97,6 +97,17 @@ struct PushRecord: Codable, Equatable {
   /// `true`: Der offene Wunsch ist eine Umstellung, die der Nutzer nicht ausgelöst hat (Update, Nachholen der
   /// Schwelle). Sie läuft still und gibt nie auf.
   var quiet: Bool?
+
+  /// Mindestens ein vom Relay abgelehnter Schalter ist vorgemerkt. Er zählt auch, wenn sonst nichts an ist.
+  var hasDeferred: Bool {
+    deferredCVE != nil || deferredCert != nil || deferredNode == true || deferredSupport == true
+  }
+
+  /// Alles ausgeschaltet: nichts mehr nachholen; ob der Relay eine Art kennt, zeigt der nächste Versuch.
+  mutating func forgetDeferred() {
+    (noNoticesSince, noCertNoticesSince, noNodeNoticesSince, noSupportNoticesSince) = (nil, nil, nil, nil)
+    (deferredCVE, deferredCert, deferredNode, deferredSupport) = (nil, nil, nil, nil)
+  }
 }
 
 // MARK: Ablauf (wie Android `AppModel.setPush`, `PushRegistrar`)
@@ -193,6 +204,7 @@ extension AppModel {
     if s.certMin != before.certMin { r.deferredCert = nil }
     if s.nodeLost != before.nodeLost { r.deferredNode = nil }
     if s.supportEnd != before.supportEnd { r.deferredSupport = nil }
+    if !s.anyOn { r.forgetDeferred() }
     pushRecords[id] = r
     savePushRecords()
     if s.anyOn { await push.access.registerForRemote() }

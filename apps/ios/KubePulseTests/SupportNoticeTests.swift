@@ -83,6 +83,64 @@ extension AppModelTests {
     XCTAssertEqual(again.pushState(of: on), .ready(without, blocked: false))
   }
 
+  /// Nur „Support-Ende“ an und der Relay kennt es nicht: Auch ohne einen anderen Schalter fragt die App am nächsten Tag neu.
+  func testOnlyADeferredSwitchIsRetriedToo() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    let clock = Clock(Date())
+    let model = makeModel(now: { clock.now }, push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    await model.didReceiveAPNsToken(apnsToken)
+    rig.relay.noSupportNotices = true
+    let only = PushSwitches(red: false, yellow: false, green: false, details: false, supportEnd: true)
+    var rest = PushSwitches.defaultNew
+    rest.supportEnd = false
+    await model.setPush(rest, for: id)
+    await model.setPush(only, for: id)
+    XCTAssertEqual(model.pushRecords[id]?.active, .off)
+    XCTAssertFalse(model.supportNoticesSupported(id))
+
+    rig.relay.noSupportNotices = false
+    rig.relay.fail(.unavailable, times: 4)
+    clock.advance(25 * 3600)
+    for _ in 0..<4 { await model.syncPush() }
+    XCTAssertNil(model.pushProblem, "still und ohne aufzugeben")
+    await model.syncPush()
+    XCTAssertEqual(rig.relay.calls.last, .put(cluster: cfg.clusterID, switches: only, token: apnsToken))
+    XCTAssertEqual(model.pushRecords[id]?.active, only)
+    XCTAssertTrue(model.supportNoticesSupported(id))
+  }
+
+  /// Wer alles ausschaltet, bekommt nichts nachgeholt; der Schalter ist wieder frei.
+  func testAllOffForgetsTheDeferral() async throws {
+    let cfg = try pushConfig(1)
+    let rig = pushRig(.available(cfg))
+    rig.relay.noSupportNotices = true
+    let clock = Clock(Date())
+    let model = makeModel(now: { clock.now }, push: rig.env)
+    let id = try await addCluster(model, name: "Produktion", push: true)
+    await model.didReceiveAPNsToken(apnsToken)
+    await model.setPush(.off, for: id)
+    let calls = rig.relay.calls.count
+    clock.advance(25 * 3600)
+    await model.syncPush()
+    XCTAssertEqual(rig.relay.calls.count, calls)
+    XCTAssertEqual(model.pushState(of: id), .ready(.off, blocked: false))
+    XCTAssertTrue(model.supportNoticesSupported(id))
+  }
+
+  /// Der letzte Tag gilt in UTC: Westlich davon steht nicht der Vortag da.
+  func testDayIsTheSameWestOfUTC() throws {
+    let before = NSTimeZone.default
+    defer { NSTimeZone.default = before }
+    NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+    let iso = ISO8601DateFormatter()
+    let d = SupportDetails(version: "1.35", ends: try XCTUnwrap(iso.date(from: "2027-02-28T00:00:00Z")))
+    let n = PushNotice(userInfo: ["cid": String(repeating: "a", count: 32), "st": "notice_new", "k": "support", "n": 1, "lvl": "due"])
+    let t = PushText.render(try XCTUnwrap(n), name: "P", support: d, language: "de", now: try XCTUnwrap(iso.date(from: "2027-02-14T08:00:00Z")))
+    XCTAssertEqual(t.body, "Kubernetes 1.35: Support endet in 14 Tagen (28.02.2027)")
+  }
+
   func testMigrationSetsTheSupportSwitchInTheDefaults() async throws {
     defaults.set(Data(#"{"red":true,"yellow":true,"green":false,"details":false,"unreachable":true,"cveMin":"high","certMin":"d30","nodeLost":true}"#.utf8), forKey: AppModel.pushDefaultsKey)
     for k in [AppModel.silenceMigratedKey, AppModel.noticesMigratedKey, AppModel.certsMigratedKey, AppModel.nodesMigratedKey] {
@@ -96,8 +154,8 @@ extension AppModelTests {
     for (key, de, en) in [
       ("push.support", "Support-Ende", "End of support"),
       ("push.supportFooter",
-        "Support-Ende: Mitteilung 60 und 14 Tage bevor der Support der Kubernetes-Version endet und am Tag danach. Nicht bei Anbieter-Versionen wie GKE, EKS oder k3s.",
-        "End of support: notifies 60 and 14 days before support for the Kubernetes version ends, and the day after. Not for provider versions such as GKE, EKS or k3s."),
+        "Support-Ende: Mitteilung 60 und 14 Tage bevor der Support der Kubernetes-Version endet und am Tag danach. Mit „Details mitsenden“ nennt sie Version und Datum. Nicht bei Anbieter-Versionen wie GKE, EKS oder k3s.",
+        "End of support: notifies 60 and 14 days before support for the Kubernetes version ends, and the day after. With “Include details” it names version and date. Not for provider versions such as GKE, EKS or k3s."),
       ("push.supportUnsupported", "Dein Relay kennt Hinweise zum Support-Ende noch nicht",
         "Your relay does not support notices about the end of support yet"),
     ] {
