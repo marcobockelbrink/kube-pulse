@@ -364,6 +364,8 @@ final class AppModel: ObservableObject {
   private var loadFailed = false
   /// Liste gelesen (sonst schriebe die App den Widgets eine leere).
   var widgetsReadable: Bool { !loadFailed }
+  /// Dazu die Keychain nach einer Neuinstallation geleert (sonst gälte für die Uhr noch der alte Stand).
+  var keychainReady: Bool { !loadFailed && !needsWipe }
   private var widgetFeed: AnyCancellable?
   private var watchers: [UUID: PulseWatcher] = [:]
   /// Letzter eingereihter Start/Stopp je Watcher (strikt nacheinander).

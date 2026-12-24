@@ -31,7 +31,9 @@ enum Boot {
       if let demo = Demo.model(arguments: ProcessInfo.processInfo.arguments) { return .ready(AppSession(real: demo)) }
     #endif
     do {
-      return .ready(AppSession(real: AppModel(environment: try AppEnvironment.production())))
+      let session = AppSession(real: AppModel(environment: try AppEnvironment.production()))
+      WatchLink.connect(session)
+      return .ready(session)
     } catch let e as AppConfigError {
       return .failed(e)
     } catch {

@@ -8350,6 +8350,159 @@
           }
         }
       }
+    },
+    "watch.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uhr"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watch"
+          }
+        }
+      }
+    },
+    "watch.clusters": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cluster auf der Uhr"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clusters on the watch"
+          }
+        }
+      }
+    },
+    "watch.clustersFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Cluster sind von selbst dabei. Für Cluster ohne Mitteilungen zeigt die Uhr nur den Stand, den dieses iPhone zuletzt gesehen hat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New clusters are included automatically. For clusters without notifications, the watch only shows the status this iPhone last saw."
+          }
+        }
+      }
+    },
+    "watch.phoneOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Stand vom iPhone"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone status only"
+          }
+        }
+      }
+    },
+    "watch.notifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitteilungen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications"
+          }
+        }
+      }
+    },
+    "watch.notificationsText": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitteilungen auf der Uhr verwaltest du in Apples Watch-App, und zwar für die ganze App. Auf die Uhr kommt nur, was auf dem iPhone eingeschaltet ist. Diese Seite ändert keine Schalter; die findest du beim jeweiligen Cluster."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You manage notifications on the watch in Apple’s Watch app, for the whole app. The watch only shows what is switched on on the iPhone. This page does not change any switches; you find them in each cluster."
+          }
+        }
+      }
+    },
+    "watch.face": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zifferblatt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watch face"
+          }
+        }
+      }
+    },
+    "watch.faceText": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Zifferblatt lädt nicht sofort neu, watchOS begrenzt das. Am schnellsten ist die Mitteilung."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The watch face does not update immediately because watchOS limits this. The notification is the fastest way."
+          }
+        }
+      }
+    },
+    "watch.updateNodes %lld %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld von %2$lld Nodes"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$lld nodes"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

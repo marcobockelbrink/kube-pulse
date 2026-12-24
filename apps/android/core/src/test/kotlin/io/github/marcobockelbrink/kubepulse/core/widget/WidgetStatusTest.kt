@@ -137,6 +137,14 @@ class WidgetStatusTest {
         assertEquals(WidgetLight.UPDATING, light(WidgetLight.RED, 10, Light.GREEN, 2, 1))
     }
 
+    /** Später gelesen, aber nicht schlimmer als das, was die App nach der Meldung selbst sah: Die App gilt. */
+    @Test fun `Update vom Relay ändert Gelb und Blau der App nicht`() {
+        val yellow = cluster("a", WidgetLight.YELLOW to ago(5), relay(Light.YELLOW, 6, updating = true) to ago(0))
+        assertEquals(WidgetStatus(WidgetLight.YELLOW, ago(5)), yellow.status(now))
+        val blue = cluster("a", WidgetLight.UPDATING to ago(5), relay(Light.GREEN, 6, updating = true) to ago(0))
+        assertEquals(WidgetStatus(WidgetLight.UPDATING, ago(5)), blue.status(now))
+    }
+
     @Test fun `Blau vom Relay läuft zu Grau ab`() {
         val c = cluster("a", relay = relay(Light.GREEN, 19, updating = true) to ago(0))
         assertEquals(WidgetLight.UPDATING, c.status(now.plusSeconds(40 * 60)).light)
