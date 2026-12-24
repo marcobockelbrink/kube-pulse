@@ -10,7 +10,8 @@ protocol WatchChannel: Sendable {
 }
 
 /// Schickt der Uhr den Stand der gewählten Cluster: bei jedem Wechsel (Farbe, Fehler, Name, Cluster dazu oder weg,
-/// Relay an oder aus, Demo), sonst höchstens alle `refreshAfter` und beim Gang in den Hintergrund.
+/// Relay an oder aus, Demo), sonst höchstens alle `refreshAfter`. Der Gang in den Hintergrund wartet diese Frist nicht
+/// ab (wie `WidgetPublisher`): Danach kommt so bald nichts Neues.
 ///
 /// `epoch`, `seq` und das zuletzt Gesendete liegen in der Keychain unter demselben Dienst wie alle Geheimnisse der App:
 /// Sie überstehen einen Neustart, und nach einer Neuinstallation löscht `KeychainWipe` sie mit. Dann entsteht eine
@@ -26,6 +27,8 @@ protocol WatchChannel: Sendable {
     var seq = 0
     /// Das letzte Paket ging hinaus; sonst schickt der nächste Anlass es auf jeden Fall.
     var sent = false
+    /// Bestätigt, aber das Leeren scheiterte: beim nächsten Anlass noch einmal.
+    var clearPending = false
     /// Zuletzt gesendete eigene Cluster; `nil`: noch keine. Bleiben während der Demo stehen.
     var real: [WatchCluster]?
     /// Beispiele, solange zuletzt die Demo gesendet wurde.
@@ -35,8 +38,6 @@ protocol WatchChannel: Sendable {
   private let channel: any WatchChannel
   private let store: any TokenStorage
   private var stored: Stored?
-  /// Bestätigt, aber das Leeren scheiterte: beim nächsten Anlass noch einmal.
-  private var clearPending = false
   private var last: Task<Void, Never>?
 
   init(channel: any WatchChannel, store: any TokenStorage) {
@@ -54,8 +55,9 @@ protocol WatchChannel: Sendable {
   @discardableResult
   func acknowledged(seq: Int, epoch: UUID) -> Task<Void, Never> {
     enqueue { p in
-      guard let s = await p.load(), s.sent, s.epoch == epoch, s.seq == seq else { return }
-      p.clear()
+      // Auch ohne `sent`: Wer das Paket bestätigt, hat es bekommen (App vor dem Vermerk beendet).
+      guard let s = await p.load(), s.epoch == epoch, s.seq == seq else { return }
+      await p.clear(s)
     }
   }
 
@@ -123,30 +125,32 @@ protocol WatchChannel: Sendable {
     }
     let old = demo ? s.demo : s.demo == nil ? s.real : nil
     if s.sent, let old, old == next || !(force || Self.matters(old, next)) {
-      if clearPending { clear() }
+      if s.clearPending { await clear(s) }
       return
     }
     if demo { s.demo = next } else { (s.real, s.demo) = (next, nil) }
     await send(s)
   }
 
-  /// Erst speichern, dann senden: Eine `seq` darf nach einem Neustart nie zweimal vorkommen.
+  /// Erst speichern, dann senden: Eine `seq` darf nach einem Neustart nie zweimal vorkommen. `sent` erst danach: Endet
+  /// die App dazwischen, geht das Paket beim nächsten Anlass noch einmal hinaus.
   private func send(_ stored: Stored) async {
     var s = stored
     s.seq += 1
-    s.sent = true
+    (s.sent, s.clearPending) = (false, false)
     guard await save(s) else { return }
-    clearPending = false
     do {
       try channel.push(try Self.encode(WatchPayload(epoch: s.epoch, seq: s.seq, demo: s.demo != nil, clusters: s.demo ?? s.real ?? [])))
-    } catch {
-      s.sent = false
-      await save(s)
-    }
+    } catch { return }
+    s.sent = true
+    await save(s)
   }
 
-  private func clear() {
-    clearPending = (try? channel.clear()) == nil
+  private func clear(_ stored: Stored) async {
+    var s = stored
+    s.sent = true
+    s.clearPending = (try? channel.clear()) == nil
+    if s.sent != stored.sent || s.clearPending != stored.clearPending { await save(s) }
   }
 
   private static func encode(_ payload: WatchPayload) throws -> Data {

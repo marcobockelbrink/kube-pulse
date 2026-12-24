@@ -20,6 +20,9 @@ import KubePulseKit
   private let publisher: WatchPublisher
   private let defaults: UserDefaults
   private var installed = false
+  /// Kamen, als die Keychain noch nicht gelesen werden durfte (`keychainReady`); `publish` holt sie nach.
+  private var needPending = false
+  private var forgetPending = false
   private var changes: AnyCancellable?
   private var last: Task<Void, Never>?
 
@@ -44,25 +47,35 @@ import KubePulseKit
     self.installed = installed
     if new {
       publish(force: true)
-    } else if !installed, session?.real.keychainReady == true {
-      publisher.forget()
+    } else if !installed {
+      (needPending, forgetPending) = (false, true)
+      publish()
     }
   }
 
   /// Eine andere Uhr ist jetzt aktiv: Sie kennt das zuletzt Gesendete nicht.
-  func watchSwitched() { received(.need) }
+  @discardableResult
+  func watchSwitched() -> Task<Void, Never> { received(.need) }
 
-  func received(_ m: WatchMessage) {
-    guard let session, session.real.keychainReady else { return }
+  @discardableResult
+  func received(_ m: WatchMessage) -> Task<Void, Never> {
+    guard let session else { return Task {} }
+    let ready = session.real.keychainReady
     switch m {
-    case .ack(let seq, let epoch): publisher.acknowledged(seq: seq, epoch: epoch)
-    case .need: publisher.requested()
+    // Vor dem Lesen der Liste entfällt nur das Leeren; das nächste Paket bestätigt die Uhr wieder.
+    case .ack(let seq, let epoch): if ready { return publisher.acknowledged(seq: seq, epoch: epoch) }
+    case .need: if ready { return publisher.requested() } else { needPending = true }
     case .open(let id): if session.shown.record(id) != nil { onOpen?(id) }
     }
+    return Task {}
   }
 
   func select(_ id: UUID, _ on: Bool) {
-    if on { deselected.remove(id) } else { deselected.insert(id) }
+    var ids = deselected
+    if on { ids.remove(id) } else { ids.insert(id) }
+    // Entfernte Cluster vergessen, aber nie anhand einer noch nicht gelesenen Liste: Sonst wären alle wieder gewählt.
+    if let real = session?.real, real.keychainReady { ids.formIntersection(real.clusters.map(\.id)) }
+    deselected = ids
     defaults.set(deselected.map(\.uuidString), forKey: Self.deselectedKey)
     publish()
   }
@@ -70,7 +83,17 @@ import KubePulseKit
   /// Liest den Stand sofort (vor dem Hintergrund sind die Cluster noch verbunden) und sendet ihn der Reihe nach.
   @discardableResult
   func publish(force: Bool = false) -> Task<Void, Never> {
-    guard installed, let session, session.real.keychainReady else { return Task {} }
+    guard let session, session.real.keychainReady else { return Task {} }
+    if forgetPending {
+      forgetPending = false
+      let forgotten = publisher.forget()
+      if !installed { return forgotten }
+    }
+    guard installed else { return Task {} }
+    if needPending {
+      needPending = false
+      publisher.requested()
+    }
     let model = session.shown, demo = session.isDemo, now = model.env.now()
     let clusters = model.clusters.filter { demo || !deselected.contains($0.id) }.map { model.watchCluster($0, now: now) }
     let relays = demo ? [:] : clusters.reduce(into: [UUID: String]()) { out, c in
@@ -80,11 +103,16 @@ import KubePulseKit
     let task = Task { [weak self] in
       await before?.value
       var ready = clusters
-      do {
-        for i in ready.indices {
-          if let vault, let cid = relays[ready[i].id] { ready[i].relay = try await Self.access(cid, vault) }
+      for i in ready.indices {
+        guard let vault, let cid = relays[ready[i].id] else { continue }
+        do {
+          ready[i].relay = try await Self.access(cid, vault)
+        } catch is SecureStorageError {
+          return  // Keychain gerade nicht lesbar: Der nächste Wechsel versucht es neu.
+        } catch {
+          // Eintrag dauerhaft unlesbar: Dieser Cluster geht ohne Lesezugang, die anderen dürfen nicht hängen bleiben.
         }
-      } catch { return }  // Keychain gerade nicht lesbar: Der nächste Wechsel versucht es neu.
+      }
       // Uhr-App inzwischen weg: nichts mehr aufheben (`forget`).
       guard self?.installed == true else { return }
       await publisher.update(ready, demo: demo, force: force).value

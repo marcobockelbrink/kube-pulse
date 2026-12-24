@@ -35,6 +35,24 @@ final class FakeWatchChannel: WatchChannel, @unchecked Sendable {
   }
 }
 
+/// Ablage, die jedes Schreiben aufhebt (für einen Abbruch mittendrin) und wie eine gesperrte Keychain scheitern kann.
+actor LoggedSecrets: TokenStorage {
+  private(set) var items: [String: Data] = [:]
+  private(set) var saves: [Data] = []
+  private var locked = false
+  func lock(_ on: Bool) { locked = on }
+  func save(_ data: Data, account: String) throws {
+    if locked { throw SecureStorageError.locked }
+    items[account] = data
+    saves.append(data)
+  }
+  func load(account: String) throws -> Data? {
+    if locked { throw SecureStorageError.locked }
+    return items[account]
+  }
+  func delete(account: String) { items[account] = nil }
+}
+
 @MainActor final class WatchPublisherTests: XCTestCase {
   let now = Date(timeIntervalSince1970: 1_766_500_000)
   let channel = FakeWatchChannel()
@@ -119,6 +137,23 @@ final class FakeWatchChannel: WatchChannel, @unchecked Sendable {
     XCTAssertEqual(channel.payloads.map(\.seq), [2])
   }
 
+  /// App zwischen Speichern und Senden beendet: Der entfernte Cluster geht beim nächsten Start doch noch hinaus.
+  func testRemovalIsSentAfterBeingKilledBeforeThePush() async throws {
+    let log = LoggedSecrets(), a = cluster("a"), b = cluster("b")
+    let p = WatchPublisher(channel: channel, store: log)
+    await p.update([a, b], demo: false).value
+    let before = await log.saves.count
+    await p.update([b], demo: false).value
+    let saves = await log.saves
+    let killed = LoggedSecrets()
+    try await killed.save(saves[before], account: WatchPublisher.account)
+    let count = channel.payloads.count
+    await WatchPublisher(channel: channel, store: killed).update([b], demo: false).value
+    XCTAssertEqual(channel.payloads.count, count + 1)
+    XCTAssertEqual(channel.payloads.last?.clusters.map(\.id), [b.id])
+    XCTAssertEqual(channel.payloads.last?.seq, 3)
+  }
+
   /// Zu groß für die Übertragung: lieber alle Farben ohne Einzelheiten als gar nichts.
   func testTooLargePayloadDropsFaultTexts() async {
     let text = String(repeating: "\u{1F4A5}", count: 80)
@@ -160,6 +195,19 @@ final class FakeWatchChannel: WatchChannel, @unchecked Sendable {
     await p.update([c], demo: false).value
     XCTAssertEqual(channel.calls.last, .clear)
     await p.update([c], demo: false).value
+    XCTAssertEqual(channel.calls.count, 2)
+  }
+
+  func testFailedClearIsRetriedAfterRestart() async throws {
+    let p = make(), c = cluster()
+    await p.update([c], demo: false).value
+    let sent = try XCTUnwrap(channel.payloads.last)
+    channel.fails = true
+    await p.acknowledged(seq: sent.seq, epoch: sent.epoch).value
+    channel.fails = false
+    await make().update([c], demo: false).value
+    XCTAssertEqual(channel.calls, [.push(sent), .clear])
+    await make().update([c], demo: false).value
     XCTAssertEqual(channel.calls.count, 2)
   }
 
@@ -326,8 +374,8 @@ extension AppModelTests {
     let store: MemorySecrets
   }
 
-  private func watchRig(_ model: AppModel, connected: Bool = true) throws -> WatchRig {
-    let channel = FakeWatchChannel(), store = MemorySecrets(), session = AppSession(real: model)
+  private func watchRig(_ model: AppModel, connected: Bool = true, store: MemorySecrets = MemorySecrets()) throws -> WatchRig {
+    let channel = FakeWatchChannel(), session = AppSession(real: model)
     session.connectWatch(WatchPublisher(channel: channel, store: store))
     let feed = try XCTUnwrap(session.watch)
     if connected { feed.linkChanged(paired: true, installed: true) }
@@ -463,20 +511,132 @@ extension AppModelTests {
     XCTAssertTrue(change)
   }
 
-  /// Liste nicht lesbar oder Keychain nach einer Neuinstallation noch nicht geleert: nichts senden, nichts lesen.
-  func testNothingIsSentBeforeTheListIsReadableOrTheKeychainIsWiped() async throws {
-    clusterStore.failLoad = true
-    let unreadable = try watchRig(makeModel())
-    await unreadable.feed.publish(force: true).value
-    XCTAssertEqual(unreadable.channel.calls, [])
+  /// Ein früherer Start der App, der einen Cluster gesendet hat; seine Ablage übernimmt der nächste.
+  private func sentBefore() async throws -> (id: UUID, store: MemorySecrets) {
+    let w = try watchRig(makeModel())
+    let id = try await addCluster(w.model, name: "Produktion", push: false)
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.clusters.map(\.id), [id])
+    return (id, w.store)
+  }
 
+  private func holds(_ store: MemorySecrets, _ id: UUID) async -> Bool {
+    await store.items.values.contains { String(decoding: $0, as: UTF8.self).contains(id.uuidString) }
+  }
+
+  /// Keychain nach einer Neuinstallation noch nicht geleert: Der alte Stand geht nicht hinaus, auch nicht auf Nachfrage.
+  func testNothingIsSentBeforeTheKeychainIsWiped() async throws {
+    let old = try await sentBefore()
     clusterStore = MemoryClusterStore(missing: true)
     wiper.fail = true
-    let unwiped = try watchRig(makeModel())
-    await unwiped.feed.publish(force: true).value
-    unwiped.feed.received(.need)
-    await unwiped.feed.publish(force: true).value
-    XCTAssertEqual(unwiped.channel.calls, [])
+    let w = try watchRig(makeModel(), store: old.store)
+    await w.feed.received(.need).value
+    await w.feed.publish(force: true).value
+    XCTAssertEqual(w.channel.calls, [])
+  }
+
+  func testNeedWaitsUntilTheListIsReadable() async throws {
+    let old = try await sentBefore()
+    clusterStore.failLoad = true
+    let w = try watchRig(makeModel(), store: old.store)
+    await w.feed.received(.need).value
+    await w.feed.publish(force: true).value
+    XCTAssertEqual(w.channel.calls, [])
+    clusterStore.failLoad = false
+    w.model.sceneBecameActive()
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.map { $0.clusters.map(\.id) }, [[old.id]], "unverändert, aber angefragt")
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.count, 1)
+  }
+
+  func testForgetWaitsUntilTheListIsReadable() async throws {
+    let old = try await sentBefore()
+    clusterStore.failLoad = true
+    let w = try watchRig(makeModel(), connected: false, store: old.store)
+    w.feed.linkChanged(paired: true, installed: false)
+    await w.feed.publish().value
+    var kept = await holds(old.store, old.id)
+    XCTAssertTrue(kept)
+    clusterStore.failLoad = false
+    w.model.sceneBecameActive()
+    await w.feed.publish().value
+    kept = await holds(old.store, old.id)
+    XCTAssertFalse(kept)
+    XCTAssertEqual(w.channel.calls, [])
+  }
+
+  /// Ein unlesbarer Push-Eintrag hält die Übertragung nicht auf; eine gesperrte Keychain schon.
+  func testBrokenPushEntryDoesNotBlockOtherClusters() async throws {
+    let cfg = try pushConfig(1), log = LoggedSecrets(), rig = pushRig(.available(cfg))
+    let w = try watchRig(makeModel(push: PushEnvironment(
+      vault: PushVault(store: log), relay: rig.relay, access: rig.access, configSource: { _, _ in rig.agent })))
+    await w.model.didReceiveAPNsToken(apnsToken)
+    let a = try await addCluster(w.model, name: "A", push: true)
+    let b = try await addCluster(w.model, name: "B", push: false)
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.clusters.map(\.id), [a, b])
+    XCTAssertNotNil(w.channel.payloads.last?.clusters.first?.relay)
+    await w.model.remove(b)
+    await log.lock(true)
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.clusters.map(\.id), [a, b], "gesperrt: später noch einmal")
+    await log.lock(false)
+    try await log.save(Data("kaputt".utf8), account: "push.entry." + cfg.clusterID)
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.clusters.map(\.id), [a])
+    XCTAssertNil(w.channel.payloads.last?.clusters.first?.relay)
+  }
+
+  func testSwitchedWatchGetsTheLastContent() async throws {
+    let w = try watchRig(makeModel())
+    let id = try await addCluster(w.model, name: "Produktion", push: false)
+    await w.feed.publish().value
+    let count = w.channel.payloads.count
+    await w.feed.watchSwitched().value
+    XCTAssertEqual(w.channel.payloads.count, count + 1)
+    XCTAssertEqual(w.channel.payloads.last?.clusters.map(\.id), [id])
+  }
+
+  func testAckThroughTheFeedClears() async throws {
+    let w = try watchRig(makeModel())
+    await w.feed.publish().value
+    let sent = try XCTUnwrap(w.channel.payloads.last)
+    await w.feed.received(.ack(seq: sent.seq, epoch: sent.epoch)).value
+    XCTAssertEqual(w.channel.calls.last, .clear)
+  }
+
+  /// Der Gang in den Hintergrund schickt den letzten Stand auch vor Ablauf der 5 Minuten.
+  func testBackgroundSendsTheLatestReading() async throws {
+    let w = try watchRig(makeModel())
+    let id = try await addCluster(w.model, name: "Produktion", push: false)
+    let at = Date().addingTimeInterval(-20)
+    w.model.setState(.live(pulse(status: .green), receivedAt: at), for: id)
+    await w.feed.publish().value
+    w.model.setState(.live(pulse(status: .green), receivedAt: at + 15), for: id)
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.clusters.first?.reading?.at, at)
+    w.session.sceneEnteredBackground()
+    await w.feed.publish().value  // läuft erst nach dem Senden aus dem Hintergrund
+    XCTAssertEqual(w.channel.payloads.last?.clusters.first?.reading?.at, at + 15)
+  }
+
+  /// Gespeichert bleiben nur bekannte Cluster, aber nie anhand einer noch nicht gelesenen Liste.
+  func testDeselectionForgetsRemovedClustersButNotWithAnUnreadableList() async throws {
+    let w = try watchRig(makeModel())
+    let a = try await addCluster(w.model, name: "A", push: false)
+    let b = try await addCluster(w.model, name: "B", push: false)
+    w.feed.select(a, false)
+    clusterStore.failLoad = true
+    let unreadable = try watchRig(makeModel())
+    unreadable.feed.select(b, false)
+    func saved() -> Set<String> { Set(defaults.stringArray(forKey: WatchFeed.deselectedKey) ?? []) }
+    XCTAssertEqual(saved(), [a.uuidString, b.uuidString])
+    clusterStore.failLoad = false
+    let again = try watchRig(makeModel())
+    await again.model.remove(a)
+    again.feed.select(b, false)
+    XCTAssertEqual(saved(), [b.uuidString])
   }
 
   func testOpenAcceptsOnlyKnownClusters() async throws {
