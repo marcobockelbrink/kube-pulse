@@ -239,9 +239,9 @@ func TestMarkFailureDoesNotRepeatNotice(t *testing.T) {
 // Eine Replika, deren letzte Meldung älter ist als das Fenster, zählt nicht mehr.
 func TestSignOffIgnoresExpiredReplica(t *testing.T) {
 	e := newEnv(t, unr("d1", "tok1"))
-	e.n.Report(cid, "old", "green", "")
+	e.n.Report(cid, "old", "green", "", false)
 	e.clock.Add(5 * time.Minute)
-	e.n.Report(cid, "new", "green", "")
+	e.n.Report(cid, "new", "green", "", false)
 	e.clock.Add(16 * time.Minute) // "old" ist 21 min alt, "new" 16
 	if !e.n.SignOff(cid, "new") {
 		t.Fatal("expired replica keeps the cluster signed on")

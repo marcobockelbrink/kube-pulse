@@ -258,7 +258,7 @@ func TestNoticeCooldownSeparateFromStatus(t *testing.T) {
 	sub := noticeSub("d1", "tok1", "cve", "medium")
 	sub.Red = true
 	e := newEnv(t, sub)
-	e.n.Report(cid, "r1", Red, "")
+	e.n.Report(cid, "r1", Red, "", false)
 	e.reportNotices("r1", "cve", nt("a", "high"))
 	red := deliver.Call{Token: "tok1", Message: deliver.Message{Status: Red}}
 	e.wantMsgs(red, newMsg("tok1", "cve", 1, "high", "blob-a"))

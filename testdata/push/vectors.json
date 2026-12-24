@@ -20,6 +20,10 @@
     "body": "{\"platform\":\"ios\",\"token\":\"abababababababababababababababababababababababababababababababab\",\"environment\":\"production\",\"red\":true,\"yellow\":false,\"green\":false,\"details\":true}",
     "signature": "86ffa29a5a3d3435c0df757b3872d4312a77afc4c65cc62b76c7f730e1b2f985"
   },
+  "state_read_key": {
+    "device_id": "0123456789abcdef0123456789abcdef",
+    "key": "53cfc26a2572c438e42b0b22357dc3d8d04aa12a320a6e828358eebe2ec70097"
+  },
   "details": {
     "cluster_id": "66bd7e29306bc0837bebbf2b330fbb46",
     "plaintext": "{\"nodes_not_ready\":1,\"pods_crashing\":2,\"names\":[\"node-a\",\"web-7d9f\"]}",

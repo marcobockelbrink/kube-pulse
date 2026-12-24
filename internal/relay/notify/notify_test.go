@@ -76,7 +76,7 @@ func (e *env) newNotifier() *Notifier {
 
 // report meldet und wertet sofort aus (wie Run nach dem Wecken).
 func (e *env) report(replica, status, details string) {
-	e.n.Report(cid, replica, status, details)
+	e.n.Report(cid, replica, status, details, false)
 	e.n.Tick(e.ctx)
 }
 
@@ -404,7 +404,7 @@ func TestRunEvaluatesAfterReport(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { n.Run(ctx); close(done) }()
-	n.Report(cid, "r1", "red", "")
+	n.Report(cid, "r1", "red", "", false)
 	select {
 	case <-snd.ch:
 	case <-time.After(5 * time.Second):
@@ -526,3 +526,53 @@ type syncBuf struct {
 
 func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// Ein Update läuft, solange es irgendeine lebende Replika meldet.
+func TestUpdatingAnyLiveReplica(t *testing.T) {
+	e := newEnv(t)
+	want := func(step string, want bool) {
+		t.Helper()
+		if got := e.n.Updating(cid); got != want {
+			t.Fatalf("%s: Updating = %v, want %v", step, got, want)
+		}
+	}
+	want("unknown cluster", false)
+	e.n.Report(cid, "a", Green, "", true)
+	e.clock.Add(time.Minute)
+	e.n.Report(cid, "b", Green, "", false)
+	want("a with, b without", true)
+	e.clock.Add(19*time.Minute + time.Second) // a ist abgelaufen, b lebt
+	want("a expired", false)
+	e.n.Report(cid, "a", Green, "", true)
+	want("a again", true)
+	e.n.SignOff(cid, "a")
+	want("a signed off", false)
+}
+
+// „Update läuft“ löst keinen Push aus und ändert keinen.
+func TestUpdatingNeverPushes(t *testing.T) {
+	e := newEnv(t, all("d1", "tok1"))
+	for _, updating := range []bool{false, true, false} {
+		e.n.Report(cid, "r1", Green, "", updating)
+		e.n.Tick(e.ctx)
+		e.advance(6 * time.Minute) // Grün-Wartezeit und Sperrzeit vorbei
+	}
+	e.wantStatuses()
+	for _, updating := range []bool{false, true, false} {
+		e.n.Report(cid, "r1", Red, "", updating)
+		e.n.Tick(e.ctx)
+		e.advance(6 * time.Minute)
+	}
+	e.wantStatuses(Red)
+
+	// Auch wenn schon die erste rote Meldung es trägt: genau ein Push, Details unverändert.
+	s := all("d1", "tok1")
+	s.Details = true
+	e = newEnv(t, s)
+	e.n.Report(cid, "r1", Red, "blob", true)
+	e.n.Tick(e.ctx)
+	e.advance(6 * time.Minute)
+	if got := e.sent(); len(got) != 1 || got[0] != (sent{"tok1", Red, "blob"}) {
+		t.Fatalf("pushes = %+v, want one red push with its details", got)
+	}
+}
