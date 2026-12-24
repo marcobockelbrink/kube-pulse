@@ -12,8 +12,9 @@
 	}
 	@push path /v1/subscriptions/* /v1/clusters/*
 	handle @push {
+		# Statusmeldungen mit vielen Hinweisen; kleinere Grenzen je Route setzt der Relay.
 		request_body {
-			max_size 4KiB
+			max_size 100KiB
 		}
 		reverse_proxy <container>:8080
 	}

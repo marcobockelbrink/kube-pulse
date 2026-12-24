@@ -1012,8 +1012,8 @@ func TestStatusLimitFitsAllNoticeKinds(t *testing.T) {
 	e := newEnv(t)
 	k, cid := e.register(1, "")
 	body := maxNoticeReport(t)
-	if len(body) > statusBodyLimit() {
-		t.Fatalf("largest valid report %d > limit %d", len(body), statusBodyLimit())
+	if len(body) > StatusBodyLimit() {
+		t.Fatalf("largest valid report %d > limit %d", len(body), StatusBodyLimit())
 	}
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: body, key: k.Report[:]}))
 }
@@ -1022,7 +1022,7 @@ func TestStatusBodyOneByteOverLimit(t *testing.T) {
 	e := newEnv(t)
 	k, cid := e.register(1, "")
 	base := statusBody(t, "green", nil)
-	at := append(append([]byte{}, base...), bytes.Repeat([]byte(" "), statusBodyLimit()-len(base))...)
+	at := append(append([]byte{}, base...), bytes.Repeat([]byte(" "), StatusBodyLimit()-len(base))...)
 	wantOK(t, e.do(req{method: "POST", path: statusPath(cid), body: at, key: k.Report[:]}))
 	wantErr(t, e.do(req{method: "POST", path: statusPath(cid), body: append(at, ' '), key: k.Report[:]}), 413, "too_large")
 }

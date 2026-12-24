@@ -14,8 +14,9 @@ api.kube-puls.bockelbrink.net {
 	}
 	@push path /v1/subscriptions/* /v1/clusters/*
 	handle @push {
+		# Status reports with many notices; the relay sets smaller limits per route.
 		request_body {
-			max_size 4KiB
+			max_size 100KiB
 		}
 		reverse_proxy kube-puls-relay:8080
 	}

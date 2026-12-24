@@ -399,7 +399,8 @@ Reverse-Proxy; der Relay selbst spricht nur HTTP im internen Netz. Der Relay mus
 Wurzelpfad erreichbar sein, und der Proxy reicht den Pfad unverändert durch (kein Präfix, kein
 Abschneiden, kein Umschreiben): Die Unterschrift deckt den kodierten Pfad ab, ein veränderter
 Pfad ergibt `401 bad_signature`. Durchzureichen sind `/v1/feedback`, `/healthz`,
-`/v1/subscriptions/*`, `/v1/clusters/*` und `/v1/cve/kubernetes` (CVE-Liste für die Agenten).
+`/v1/subscriptions/*`, `/v1/clusters/*` und `/v1/cve/kubernetes` (CVE-Liste für die Agenten). Für `/v1/clusters/*`
+muss der Proxy Bodys bis 100 KiB durchlassen (Statusmeldungen mit Hinweisen).
 
 **Ausrollen hinter einem geteilten Caddy:** [`deploy/relay/deploy.sh`](../deploy/relay/deploy.sh)
 rollt den Relay auf einen Server aus, dessen Caddy auch andere Seiten bedient (so läuft
@@ -841,7 +842,8 @@ terminates TLS; the relay itself only speaks HTTP on the internal network. The r
 served at the root path and the proxy must pass the path through unchanged (no prefix, no
 stripping, no rewriting): the signature covers the escaped path, so a changed path yields
 `401 bad_signature`. Forward `/v1/feedback`, `/healthz`, `/v1/subscriptions/*`,
-`/v1/clusters/*` and `/v1/cve/kubernetes` (CVE list for the agents).
+`/v1/clusters/*` and `/v1/cve/kubernetes` (CVE list for the agents). For `/v1/clusters/*` the proxy must allow
+bodies up to 100 KiB (status reports with notices).
 
 Reading feedback (the image has no shell, the command runs directly):
 

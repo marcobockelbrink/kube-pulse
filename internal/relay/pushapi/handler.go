@@ -539,7 +539,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, errField, "status", "")
 		return
 	}
-	body, aerr := readBody(w, r, int64(statusBodyLimit()))
+	body, aerr := readBody(w, r, int64(StatusBodyLimit()))
 	if aerr != nil {
 		h.fail(w, *aerr, "status", cluster)
 		return
@@ -1080,12 +1080,14 @@ func (l *rejectLog) flush(log *slog.Logger) {
 	}
 }
 
-// statusBodyLimit bemisst den Statusbericht nach den Hinweis-Arten: Grundbudget
+// StatusBodyLimit bemisst den Statusbericht nach den Hinweis-Arten: Grundbudget
 // plus je bekannter Art MaxNoticesPerKind Hinweise mit höchstens MaxNoticeBlob
 // Kurztext, plus ein allgemeiner Zuschlag in Größe einer Art für Arten, die
 // dieses Relay noch nicht kennt (sie werden verworfen). Was darüber liegt,
-// gibt 413; der Agent schickt den Bericht dann ohne Hinweise erneut.
-func statusBodyLimit() int {
+// gibt 413; der Agent schickt den Bericht dann ohne Hinweise erneut. Die
+// Caddy-Dateien in deploy/relay müssen mindestens so viel durchlassen (Test
+// TestCaddyfilesAllowLargestStatusReport).
+func StatusBodyLimit() int {
 	perKind := pushproto.MaxNoticesPerKind * (pushproto.MaxNoticeBlob + noticeJSONOverhead)
 	return statusBaseBody + (len(pushproto.NoticeKinds)+1)*perKind
 }
