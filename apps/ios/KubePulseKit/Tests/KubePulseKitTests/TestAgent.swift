@@ -162,6 +162,7 @@ final class TestAgent: Sendable {
   /// - Parameters:
   ///   - requireClientCert: mTLS (PulseService) oder nur TLS (EnrollService).
   ///   - sendCA: Server-CA im Handshake mitsenden.
+  ///   - reportedNotAfter: ersetzt das gemeldete Ablaufdatum in den Antworten mit Zertifikat.
   ///   - port: 0 = freier Port; sonst derselbe Port wie vorher (Neustart).
   init(
     serverCert: (certDER: Data, keyPEM: String), serverCA: TestCA, enrollCA: TestCA,
@@ -173,7 +174,8 @@ final class TestAgent: Sendable {
     redeemReject: RPCError? = nil,
     renewReject: RPCError? = nil,
     settings: Result<Kubepulse_V1_ClusterSettings, RPCError> = .failure(RPCError(code: .unimplemented, message: "unimplemented")),
-    recordClientCerts: Bool = false
+    recordClientCerts: Bool = false,
+    reportedNotAfter: Google_Protobuf_Timestamp? = nil
   ) async throws {
     let auths = authorizations
     // sendCA: Server-CA hinter dem Leaf (wie `tls.crt` für v2-Einrichtungs-Links).
@@ -205,7 +207,7 @@ final class TestAgent: Sendable {
       protocolHeaders: protocolHeaders, enrollIDTokens: enrollIDTokens, enrollReject: enrollReject,
       pushConfig: pushConfig, shutdown: shutdown, authorizationCounts: authorizationCounts, methods: methods,
       redeemRequests: redeemRequests, redeemReject: redeemReject, renewCSRKeys: renewCSRKeys, renewReject: renewReject,
-      settings: settings, settingsRequests: settingsRequests)])
+      settings: settings, settingsRequests: settingsRequests, reportedNotAfter: reportedNotAfter)])
     let server = server
     serveTask = Task { try? await server.serve() }
     let listening = try await server.listeningAddress
@@ -282,6 +284,7 @@ private struct AgentService: RegistrableRPCService {
   let renewReject: RPCError?
   let settings: Result<Kubepulse_V1_ClusterSettings, RPCError>
   let settingsRequests: Locked<[Kubepulse_V1_SetClusterSettingsRequest]>
+  let reportedNotAfter: Google_Protobuf_Timestamp?
 
   /// Zählt die `authorization`-Werte und merkt sich die Methode (für alle Aufrufe).
   private static func note(_ metadata: Metadata, _ method: String, _ counts: Locked<[Int]>, _ methods: Locked<[String]>) {
@@ -294,6 +297,7 @@ private struct AgentService: RegistrableRPCService {
     let shutdown = shutdown, protocolHeaders = protocolHeaders, enrollReject = enrollReject, pushConfig = pushConfig
     let enrollIDTokens = enrollIDTokens, counts = authorizationCounts, methods = methods
     let redeemRequests = redeemRequests, redeemReject = redeemReject, renewCSRKeys = renewCSRKeys, renewReject = renewReject
+    let reportedNotAfter = reportedNotAfter
     router.registerHandler(
       forMethod: Kubepulse_V1_EnrollService.Method.RedeemInvitation.descriptor,
       deserializer: ProtobufDeserializer<Kubepulse_V1_RedeemInvitationRequest>(),
@@ -313,7 +317,7 @@ private struct AgentService: RegistrableRPCService {
         let notAfter = Date(timeIntervalSince1970: 1_900_000_000)
         var resp = Kubepulse_V1_RedeemInvitationResponse()
         resp.certificateChainDer = [try enrollCA.issueClient(publicKey: csr.publicKey, notAfter: notAfter), enrollCA.der]
-        resp.notAfter = Google_Protobuf_Timestamp(date: notAfter)
+        resp.notAfter = reportedNotAfter ?? Google_Protobuf_Timestamp(date: notAfter)
         resp.person = "anna"
         resp.deviceID = testInviteDeviceID
         try await writer.write(resp)
@@ -336,7 +340,7 @@ private struct AgentService: RegistrableRPCService {
         let notAfter = Date(timeIntervalSince1970: 1_950_000_000)
         var resp = Kubepulse_V1_RenewDeviceResponse()
         resp.certificateChainDer = [try enrollCA.issueClient(publicKey: csr.publicKey, notAfter: notAfter), enrollCA.der]
-        resp.notAfter = Google_Protobuf_Timestamp(date: notAfter)
+        resp.notAfter = reportedNotAfter ?? Google_Protobuf_Timestamp(date: notAfter)
         try await writer.write(resp)
         return [:]
       }
@@ -456,7 +460,7 @@ private struct AgentService: RegistrableRPCService {
         let notAfter = Date(timeIntervalSince1970: 1_900_000_000)
         var resp = Kubepulse_V1_EnrollDeviceResponse()
         resp.certificateChainDer = [try enrollCA.issueClient(publicKey: csr.publicKey, notAfter: notAfter), enrollCA.der]
-        resp.notAfter = Google_Protobuf_Timestamp(date: notAfter)
+        resp.notAfter = reportedNotAfter ?? Google_Protobuf_Timestamp(date: notAfter)
         try await writer.write(resp)
         return [:]
       }

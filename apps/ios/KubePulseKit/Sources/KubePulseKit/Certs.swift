@@ -60,14 +60,14 @@ public struct CertEntry: Equatable, Sendable {
     self.lastRead = lastRead
   }
 
-  /// `nil` ohne Ablaufdatum oder ohne Fundort (nichts, was die App sinnvoll zeigen kann).
+  /// `nil` ohne brauchbares Ablaufdatum oder ohne Fundort (nichts, was die App sinnvoll zeigen kann).
   init?(_ c: Kubepulse_V1_Certificate) {
-    guard c.hasNotAfter, let main = c.sources.first else { return nil }
+    guard c.hasNotAfter, let end = c.notAfter.agentDate, let main = c.sources.first else { return nil }
     kind = PushText.sanitise(main.kind, max: Self.maxKind)
     name = PushText.sanitise(main.name, max: Self.maxName)
     moreLocations = min(c.sources.count - 1, Self.maxLocations)
-    notAfter = c.notAfter.date
-    lastRead = c.hasLastRead ? c.lastRead.date : nil
+    notAfter = end
+    lastRead = c.hasLastRead ? c.lastRead.agentDate : nil
   }
 
   public func remaining(now: Date) -> TimeInterval { notAfter.timeIntervalSince(now) }
@@ -116,7 +116,7 @@ public struct CertList: Equatable, Sendable {
   public init?(_ p: Kubepulse_V1_Pulse) {
     guard p.hasCerts else { return nil }
     let c = p.certs
-    checkedTime = c.hasCheckedTime ? c.checkedTime.date : nil
+    checkedTime = c.hasCheckedTime ? c.checkedTime.agentDate : nil
     certificates = c.certificates.prefix(Self.maxListed).compactMap(CertEntry.init)
     total = min(max(Int(c.certificatesTotal), certificates.count, 0), Self.maxTotal)
     switch c.kubeletState {
