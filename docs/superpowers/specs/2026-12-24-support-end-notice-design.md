@@ -15,7 +15,7 @@ Stufe B zeigt das Support-Ende nur dem, der ins Cluster-Detail schaut.
   mehr hat, auch bei geschlossener App.
 - Nicht-Ziel: Mitteilung über neue Patches (etwa monatlich; wichtige Lücken meldet der CVE-Hinweis).
 - Nicht-Ziel: Mitteilung über Kubelets, die hinter dem API-Server zurückliegen, oder über das Ende von Talos & Co.
-- Anti-Ziel: Relay, Apple oder Google bekommen Version oder Zeitpunkt genannt. Anti-Ziel: Die Ampel ändert sich.
+- Anti-Ziel: Relay, Apple oder Google bekommen Version oder Zeitpunkt genannt (was sich trotzdem schließen lässt: siehe Teile). Anti-Ziel: Die Ampel ändert sich.
 
 ## Was man sieht
 
@@ -75,9 +75,11 @@ die Nebenversion verraten.
 - **Warum nicht Stufen wie bei `cert`:** Die Stufe geht im Klartext an Relay, Apple und Google. Weil Support-Enden etwa
   vier Monate auseinanderliegen, verriete „noch 60 Tage“ die Version. Außerdem senkt der Relay den Vermerk, wenn die
   Stufe sinkt, und meldete dann doppelt.
-- **Was der Relay noch schließen kann:** Er sieht, wann ein Hinweis zum ersten Mal kommt. Fällt das genau auf 60 Tage vor
-  einem Support-Ende, kann er die Nebenversion vermuten. Ganz vermeiden ließe sich das nur ohne Mitteilung. Die
-  Datenschutzseite sagt es ehrlich.
+- **Was sich noch schließen lässt:** Der Relay sieht, wann ein Hinweis zum ersten Mal kommt, Apple und Google sehen Art und
+  Zeitpunkt des Pushs. Fällt das genau auf 60 Tage vor einem Support-Ende, lässt sich die Nebenversion vermuten. Ganz
+  vermeiden ließe sich das nur ohne Mitteilung. Die Datenschutzseite sagt es ehrlich.
+- **Bekannte Grenze:** Meldet sich ein Gerät genau dann neu an, wenn zwei Replikas am Wechsel verschiedene Zeitpunkte
+  melden, bekommt es beide Hinweise. Das Fenster dauert höchstens 20 Minuten.
 - **Relay (`internal/relay/notify`):** Regel wie `node` (`explicitResolve`, kein Aufstieg), nie `renewed` vom Agenten.
   Keine neue Tabelle, keine neue Adresse. OpenAPI und `relay.md` ergänzen.
 - **Caddy:** Eine Art mehr hebt die größte Statusmeldung von 100 auf 124 KiB. `max_size` für `@push` steigt in beiden
