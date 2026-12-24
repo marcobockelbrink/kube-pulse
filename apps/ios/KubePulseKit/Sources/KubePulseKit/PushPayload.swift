@@ -144,7 +144,8 @@ public enum PushText {
   static let maxDetailName = 64
 
   /// Fremde Zeichenketten für die Anzeige: Steuer-, Zeilen-/Absatztrenner- und alle Formatzeichen (Unicode Cf, u. a. Bidi, Zero-Width, BOM)
-  /// werden zu Leerzeichen, Leerraum zusammengezogen, auf `max` Zeichen gekürzt.
+  /// werden zu Leerzeichen, Leerraum zusammengezogen, auf `max` Codepoints gekürzt (wie Android; ein sichtbares Zeichen kann
+  /// aus beliebig vielen bestehen).
   public static func sanitise(_ s: String, max: Int) -> String {
     var out = String.UnicodeScalarView()
     for u in s.unicodeScalars {
@@ -156,7 +157,8 @@ public enum PushText {
       out.append(bad ? " " : u)
     }
     let collapsed = String(out).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-    return collapsed.count <= max ? collapsed : String(collapsed.prefix(max)).trimmingCharacters(in: .whitespaces)
+    guard collapsed.unicodeScalars.count > max else { return collapsed }
+    return String(String.UnicodeScalarView(collapsed.unicodeScalars.prefix(max))).trimmingCharacters(in: .whitespaces)
   }
 
   /// (Titel, Text). Ohne Namen oder Status: allgemeiner Rückfall. Details nur, wenn entschlüsselt übergeben.
