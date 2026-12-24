@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.PushState
 import java.util.UUID
@@ -203,6 +204,10 @@ fun PushDefaultsScreen(defaults: PushSwitches, onChange: (PushSwitches) -> Unit,
             HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
             SwitchRow(stringResource(R.string.push_node), defaults.nodeMin != io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF, true) {
                 onChange(defaults.copy(nodeMin = if (it) io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.LOST else io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF))
+            }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+            SwitchRow(stringResource(R.string.push_support), defaults.supportMin != SupportThreshold.OFF, true) {
+                onChange(defaults.copy(supportMin = if (it) SupportThreshold.DUE else SupportThreshold.OFF))
             }
         }
     }

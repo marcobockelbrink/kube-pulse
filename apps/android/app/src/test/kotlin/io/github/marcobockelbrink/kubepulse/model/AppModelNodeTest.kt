@@ -8,6 +8,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import io.github.marcobockelbrink.kubepulse.core.watch.PulseSourceException
 import io.github.marcobockelbrink.kubepulse.store.DeferredNodes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,13 +63,13 @@ class AppModelNodeTest {
         assertNull(env.reopen().deferredNodes(id))
     }
 
-    /** Relay mit `cve` und `cert`, aber ohne `node`: beide bleiben, `node` vorgemerkt, Auswahl gesperrt. */
+    /** Relay mit `cve` und `cert`, aber ohne `node` und `support`: beide bleiben, der Rest vorgemerkt, Auswahl gesperrt. */
     @Test
     fun relayWithoutNodeKeepsTheOthersAndDefersNode() = runTest {
         val env = TestEnv(this)
         env.relay.noNodeNotices = true
         val (model, id) = subscribed(env)
-        assertEquals(PushSwitches.DEFAULT_NEW.copy(nodeMin = NodeThreshold.OFF), model.row(id).push)
+        assertEquals(PushSwitches.DEFAULT_NEW.copy(nodeMin = NodeThreshold.OFF, supportMin = SupportThreshold.OFF), model.row(id).push)
         assertFalse(model.row(id).nodeNoticesSupported)
         assertTrue(model.row(id).certNoticesSupported)
         assertTrue(model.row(id).noticesSupported)
@@ -99,7 +100,7 @@ class AppModelNodeTest {
         env.relay.noNodeNotices = true
         val (model, id) = subscribed(env)
         env.relay.noNodeNotices = false
-        model.setPush(id, model.row(id).push.copy(nodeMin = NodeThreshold.LOST))!!.join()
+        model.setPush(id, model.row(id).push.copy(nodeMin = NodeThreshold.LOST, supportMin = SupportThreshold.DUE))!!.join()
         runCurrent()
         assertEquals(NodeThreshold.LOST, model.row(id).push.nodeMin)
         assertNull(env.reopen().deferredNodes(id))

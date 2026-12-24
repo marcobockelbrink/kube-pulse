@@ -401,7 +401,7 @@ Wer in der Liste steht, kann eine beliebige Client-Adresse nennen: Er kann damit
 
 Push ist im Chart aus (`push.enabled: false`). Eingeschaltet meldet der Agent jeden Wechsel der Ampel an das Relay; das Relay gibt ihn über Apple (APNs) bzw. Google (FCM) an die Telefone weiter. Der Auslöser sitzt deshalb im Cluster: Nur der Agent bemerkt einen Wechsel, während die App geschlossen ist. Ablauf und Datenschutz: [architecture.md → Push](architecture.md#push), Relay: [relay.md](relay.md).
 
-**Wer schaltet ein?** Der Betreiber des Clusters, nicht die App. Die App liest nur; zum Einschalten gehören ein Secret, eine geänderte Agent-Konfiguration und eine ausgehende Verbindung ins Internet. Die Schalter in der App (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, verschwundene Nodes) legen nur fest, welche Mitteilungen eine Person sehen will, und wirken erst, wenn Push am Agenten läuft.
+**Wer schaltet ein?** Der Betreiber des Clusters, nicht die App. Die App liest nur; zum Einschalten gehören ein Secret, eine geänderte Agent-Konfiguration und eine ausgehende Verbindung ins Internet. Die Schalter in der App (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, verschwundene Nodes, Support-Ende) legen nur fest, welche Mitteilungen eine Person sehen will, und wirken erst, wenn Push am Agenten läuft.
 
 ### Einschalten
 

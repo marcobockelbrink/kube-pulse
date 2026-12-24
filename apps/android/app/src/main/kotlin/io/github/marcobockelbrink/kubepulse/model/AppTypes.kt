@@ -64,6 +64,7 @@ import kotlin.time.TimeSource
  * @property noticesSupported Der Relay kennt Hinweise (Schwelle für Sicherheitslücken); sonst ist die Auswahl gesperrt.
  * @property certNoticesSupported Der Relay kennt Zertifikats-Hinweise (ein Relay nur mit `cve` nicht); sonst ist die Auswahl gesperrt.
  * @property nodeNoticesSupported Der Relay kennt Hinweise zu verschwundenen Nodes (ein Relay ohne `node` nicht); sonst ist der Schalter gesperrt.
+ * @property supportNoticesSupported Der Relay kennt Hinweise zum Support-Ende (`support`); sonst ist der Schalter gesperrt.
  */
 data class ClusterRow(
     val record: ClusterRecord,
@@ -76,6 +77,7 @@ data class ClusterRow(
     val noticesSupported: Boolean = true,
     val certNoticesSupported: Boolean = true,
     val nodeNoticesSupported: Boolean = true,
+    val supportNoticesSupported: Boolean = true,
     val update: PlatformUpdate? = null,
 ) {
     val id: UUID get() = record.id

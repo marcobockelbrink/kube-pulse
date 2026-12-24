@@ -223,7 +223,7 @@
     <string name="add_step2_title">Register device</string>
     <string name="add_step2_detail">Automatic, takes a second</string>
     <string name="add_push_switch">Notify me when the cluster turns red</string>
-    <string name="add_push_defaults_note">Your default for new clusters applies (Settings → Notifications), or the factory default if it is all off: red, unreachable, vulnerabilities high and up, certificates, disappeared nodes; you can change it any time in the cluster’s settings.</string>
+    <string name="add_push_defaults_note">Your default for new clusters applies (Settings → Notifications), or the factory default if it is all off: red, unreachable, vulnerabilities high and up, certificates, disappeared nodes, end of support; you can change it any time in the cluster’s settings.</string>
     <string name="add_push_footer">Only with this switch on does the app register this device with Google (FCM) and the push server after sign-in. You can change it later on the cluster’s page.</string>
     <string name="add_secure_key">The key stays in the secure hardware of this device (StrongBox or TEE). The app can only read, never change anything in the cluster.</string>
     <string name="add_how_to_link">Open the setup link (kubepulse://add…) from your admin</string>
@@ -512,6 +512,9 @@
     <string name="push_node">Disappeared nodes</string>
     <string name="push_node_footer">Disappeared nodes: notifies when a node vanishes without an autoscaler or maintenance having removed it. With “Include details” it names the node. If the agent runs as a single replica on the lost host, the notification can be missing.</string>
     <string name="push_node_unsupported">Your relay does not support notices about disappeared nodes yet</string>
+    <string name="push_support">End of support</string>
+    <string name="push_support_footer">End of support: notifies 60 and 14 days before support for the Kubernetes version ends, and the day after. With “Include details” it names version and date. Not for provider versions such as GKE, EKS or k3s.</string>
+    <string name="push_support_unsupported">Your relay does not support notices about the end of support yet</string>
     <string name="nodes_title">Nodes</string>
     <string name="nodes_join_grace">Join grace for new nodes</string>
     <string name="nodes_maintenance_grace">Maintenance grace for cordoned nodes</string>

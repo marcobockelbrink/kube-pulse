@@ -127,7 +127,7 @@ class AppModelSleepTest {
         assertEquals(PushSwitches.DEFAULT_NEW.copy(
             unreachable = false, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF,
             certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF,
-            nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF,
+            nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF, supportMin = io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.OFF,
         ), row.record.push)
         assertFalse(row.silenceSupported)
         assertFalse(row.sleepAvailable)

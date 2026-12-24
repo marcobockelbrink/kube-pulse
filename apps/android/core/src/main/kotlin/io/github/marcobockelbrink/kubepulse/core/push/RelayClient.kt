@@ -33,10 +33,17 @@ import kotlin.coroutines.resumeWithException
  *   Relay, der nur `cve` kennt, lehnt `cert` ab: Dann gilt [notices] und [certNotices] ist `false`.
  * @property nodeNotices Hinweise zu verschwundenen Nodes (`notice_min.node`); `true` auch, wenn nichts verlangt war. Ein
  *   Relay mit `cve` und `cert`, aber ohne `node`, lehnt `node` ab: Dann bleiben [notices] und [certNotices].
+ * @property supportNotices Hinweise zum Support-Ende (`notice_min.support`); `true` auch, wenn nichts verlangt war.
  */
-data class RelaySupport(val unreachable: Boolean, val notices: Boolean, val certNotices: Boolean = true, val nodeNotices: Boolean = true) {
+data class RelaySupport(
+    val unreachable: Boolean,
+    val notices: Boolean,
+    val certNotices: Boolean = true,
+    val nodeNotices: Boolean = true,
+    val supportNotices: Boolean = true,
+) {
     companion object {
-        val ALL = RelaySupport(unreachable = true, notices = true, certNotices = true, nodeNotices = true)
+        val ALL = RelaySupport(unreachable = true, notices = true)
     }
 }
 
@@ -87,11 +94,15 @@ class RelayClient internal constructor(
         .build()
 
     /** Welche Arten von Hinweisen eine Anmeldung trägt (`notice_min`). */
-    private data class Kinds(val cve: Boolean, val cert: Boolean, val node: Boolean)
+    private data class Kinds(val cve: Boolean, val cert: Boolean, val node: Boolean, val support: Boolean) {
+        val any get() = cve || cert || node || support
+    }
+
+    private val noKinds = Kinds(cve = false, cert = false, node = false, support = false)
 
     /**
      * Meldet das Gerät an. Ein älterer Relay lehnt neue Felder ab (`400 invalid_field`); dann fallen die Arten einzeln
-     * weg, zuerst `node`, dann `cert`, nie zuerst `cve`: Ein Relay mit `cve` und `cert` behält beide, einer nur mit `cve`
+     * weg, die neueste zuerst (`support`, `node`, `cert`), `cve` zuletzt: Ein Relay mit `cve` und `cert` behält beide, einer nur mit `cve`
      * behält `cve`. Kennt er gar keine Hinweise (`notice_min`), gilt die Anmeldung ohne das Feld, beim noch älteren auch
      * ohne „Nicht erreichbar“ (und ohne Schlafzeiten); das sagt das Ergebnis ([RelaySupport]).
      */
@@ -101,6 +112,7 @@ class RelayClient internal constructor(
             cve = switches.cveMin != CveThreshold.OFF,
             cert = switches.certMin != CertThreshold.OFF,
             node = switches.nodeMin != NodeThreshold.OFF,
+            support = switches.supportMin != SupportThreshold.OFF,
         )
         fun body(withUnreachable: Boolean, k: Kinds) = buildJsonObject {
             put("platform", "android")
@@ -111,11 +123,12 @@ class RelayClient internal constructor(
             put("green", switches.green)
             put("details", switches.details)
             if (withUnreachable) put("unreachable", switches.unreachable)
-            if (k.cve || k.cert || k.node) {
+            if (k.any) {
                 put("notice_min", buildJsonObject {
                     if (k.cve) put("cve", switches.cveMin.wire)
                     if (k.cert) put("cert", switches.certMin.wire)
                     if (k.node) put("node", switches.nodeMin.wire)
+                    if (k.support) put("support", switches.supportMin.wire)
                 })
             }
         }.toString().toByteArray(Charsets.UTF_8)
@@ -125,15 +138,17 @@ class RelayClient internal constructor(
             notices = !wanted.cve || sent.cve,
             certNotices = !wanted.cert || sent.cert,
             nodeNotices = !wanted.node || sent.node,
+            supportNotices = !wanted.support || sent.support,
         )
         val path = "v1/subscriptions/${cfg.clusterId}/$deviceId"
         // Von allem über weniger bis nichts; gleiche Stufen nur einmal.
         val steps = buildList {
             fun step(k: Kinds) { if (lastOrNull() != k) add(k) }
             step(wanted)
-            step(wanted.copy(node = false))
-            step(wanted.copy(node = false, cert = false))
-            step(Kinds(cve = false, cert = false, node = false))
+            step(wanted.copy(support = false))
+            step(wanted.copy(support = false, node = false))
+            step(wanted.copy(support = false, node = false, cert = false))
+            step(noKinds)
         }
         for ((i, k) in steps.withIndex()) {
             val r = call(cfg, deviceId, "PUT", path, body(withUnreachable = true, k))
@@ -141,8 +156,8 @@ class RelayClient internal constructor(
             if (i == steps.lastIndex) break
         }
         // Älterer Relay: einmal ohne die neuen Felder. Scheitert auch das, lag es nicht an ihnen.
-        return call(cfg, deviceId, "PUT", path, body(withUnreachable = false, Kinds(cve = false, cert = false, node = false)))
-            .map { support(unreachable = false, Kinds(cve = false, cert = false, node = false)) }.notInvalidField()
+        return call(cfg, deviceId, "PUT", path, body(withUnreachable = false, noKinds))
+            .map { support(unreachable = false, noKinds) }.notInvalidField()
     }
 
     suspend fun unsubscribe(cfg: PushClusterConfig, deviceId: String): Result<Unit> =

@@ -4,6 +4,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -85,15 +86,15 @@ class StoreNodesTest {
     fun versionBeforeAllThresholdsGetsAll() {
         val bytes = asPreviousVersion(StoreCodec.encode(data(PushSwitches(true, false, false, false, unreachable = true))))
         val root = json(bytes)
-        fun strip(e: JsonElement?) = (e as? JsonObject)?.let { JsonObject(it - "cve" - "cert") }
+        fun strip(e: JsonElement?) = (e as? JsonObject)?.let { JsonObject(it - "cve" - "cert" - "support") }
         val clusters = (root.getValue("clusters") as JsonArray).map { c ->
             val o = c as JsonObject
             strip(o["push"])?.let { JsonObject(o + ("push" to it)) } ?: o
         }
-        val old = JsonObject(root - "push_notices" - "push_certs" + ("clusters" to JsonArray(clusters)))
+        val old = JsonObject(root - "push_notices" - "push_certs" - "push_support" + ("clusters" to JsonArray(clusters)))
         val d = StoreCodec.decode(old.toString().toByteArray())
         assertEquals(
-            PushSwitches(true, false, false, false, unreachable = true, cveMin = CveThreshold.HIGH, certMin = CertThreshold.D30, nodeMin = lost),
+            PushSwitches(true, false, false, false, unreachable = true, cveMin = CveThreshold.HIGH, certMin = CertThreshold.D30, nodeMin = lost, supportMin = SupportThreshold.DUE),
             d.records[0].push,
         )
         assertEquals(setOf(config.id), d.quiet)
