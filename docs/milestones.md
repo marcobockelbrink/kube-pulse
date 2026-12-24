@@ -58,5 +58,7 @@ Aktueller Stand: [README](../README.md).
   grace periods, history on Android.
 - **v1.4.0 — platform updates and widgets:** a running platform update is shown in blue, status widgets on iOS and
   Android, a planned node restart no longer turns the light red.
+- **v1.5.0 — versions and end of support:** the cluster detail shows the Kubernetes version, newer patches, the end of
+  support and the node versions; a notice 60 and 14 days before support ends and the day after.
 - Open: an informer cache for pods.
 

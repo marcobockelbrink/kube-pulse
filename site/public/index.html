@@ -152,7 +152,7 @@
           <h3>Agent per Helm installieren</h3>
           <p>Der <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">Chart liegt in der GitHub-Registry</a>, signiert wie die Images. Er erzeugt keine Schlüssel: Namespace und TLS-Secrets vorher anlegen.</p>
           <pre class="code" tabindex="0" aria-label="Befehl: Helm-Installation"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.4.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.5.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Anmeldedienst eintragen</h3>
@@ -170,10 +170,10 @@
       </ol>
       <h3 id="update" class="subsection">Agent aktualisieren</h3>
       <p>Zeigt die App „Agent aktualisieren“, ist der Agent älter als die App. Erst die beiden CRDs der neuen Version einspielen (<code>helm upgrade</code> aktualisiert sie nie), dann den Chart. Betreibst du einen eigenen Relay, aktualisiere ihn zuerst.</p>
-      <pre class="code" tabindex="0" aria-label="Befehl: Agent aktualisieren"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.4.0/deploy/helm/kube-pulse/crds
+      <pre class="code" tabindex="0" aria-label="Befehl: Agent aktualisieren"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.5.0/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.4.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.5.0 -n kube-pulse -f my-values.yaml</code></pre>
       <p>Danach zeigt die Cluster-Seite in der App die neue Agent-Version, der Hinweis verschwindet.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md">Ausführliche Anleitung</a></p>
     </div>
@@ -185,6 +185,16 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
       <p class="section-lead">Die wichtigsten Neuerungen je Release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">1.5.0</span> <span class="release-title">Kubernetes-Versionen, Mitteilung vor dem Support-Ende</span> <time class="release-date" datetime="2026-12-24">24.12.2026</time></summary>
+          <ul class="release-list">
+            <li><strong>Versionen im Blick:</strong> Das Cluster-Detail zeigt die Kubernetes-Version, einen neueren Patch, das Support-Ende sowie Versionen und Systeme der Nodes. Patch und Support-Ende brauchen Push am Agenten.</li>
+            <li><strong>Mitteilung vor dem Support-Ende:</strong> 60 und 14 Tage bevor der Support der Kubernetes-Version endet und am Tag danach. Nicht bei Anbieter-Versionen wie GKE, EKS oder k3s. Bestehende Cluster mit Mitteilungen bekommen den Schalter automatisch dazu; du kannst ihn je Cluster ausschalten.</li>
+            <li><strong>Korrekturen:</strong> „Nicht bereit seit“ zählt ab dem Beginn des Ausfalls. Das kleine Widget auf dem iPad-Sperrbildschirm zeigt keine Cluster-Namen mehr. Ein Schalter, den dein Relay noch nicht kannte, bleibt nach dessen Update nicht mehr gesperrt.</li>
+            <li>Zum Aktualisieren erst den eigenen Relay, dann die CRDs und den Chart (<a href="#update">Anleitung</a>). Der Relay braucht die neue Caddy-Datei und Zugriff auf <code>raw.githubusercontent.com</code>. Neue Rechte im Cluster oder Chart-Werte gibt es nicht.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v1.5.0">Alle Details zu 1.5.0 auf GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">1.4.0</span> <span class="release-title">Widgets, Plattform-Updates in Blau</span> <time class="release-date" datetime="2026-12-23">23.12.2026</time></summary>
           <ul class="release-list">
             <li><strong>Widgets für iPhone, iPad und Android:</strong> Die Ampel deiner Cluster auf dem Home-Bildschirm und dem Sperrbildschirm. Du wählst, welche Cluster zu sehen sind. Das Widget für den Sperrbildschirm nennt keine Cluster-Namen. Ob Android dort Widgets zeigt, hängt vom Gerät ab.</li>

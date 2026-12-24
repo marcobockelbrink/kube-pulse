@@ -1,6 +1,6 @@
 # Architektur / Architecture
 
-Stand: 2026-12-23 (1.4.0) · [Deutsch](#deutsch) · [English](#english)
+Stand: 2026-12-24 (1.5.0) · [Deutsch](#deutsch) · [English](#english)
 
 Jede Aussage hier verweist auf Code oder Doku im Repo. Im Zweifel gilt der Code.
 *Every statement links to code or docs in this repo; when in doubt, the code wins.*

@@ -112,7 +112,7 @@ Einschalten:
 ```sh
 kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
 dig +short <Host aus push.relayURL>   # Adressen als relayCIDRs eintragen
-helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse --version 1.4.0 \
+helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse --version 1.5.0 \
   --set push.enabled=true --set push.secretName=kube-pulse-push \
   --set 'networkPolicy.relayCIDRs={<Adresse>/32}'
 ```
