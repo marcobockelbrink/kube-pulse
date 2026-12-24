@@ -101,7 +101,7 @@ type Reporter struct {
 
 // dropOrder is the order in which kinds are left out after a rejection:
 // newest kind first, so an older relay still gets the kinds it knows.
-var dropOrder = []string{"node", "cert", "cve"}
+var dropOrder = []string{"support", "node", "cert", "cve"}
 
 // Replica is the replica id of a pod: hex of the first 8 bytes of SHA-256(podName).
 func Replica(podName string) string {
@@ -130,7 +130,7 @@ func NewReporter(cfg ReporterConfig) *Reporter {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	if cfg.Notices == nil {
-		cfg.Notices = []NoticeSource{cveNotices(cfg.Log), certNotices(cfg.Log, cfg.Now), nodeNotices(cfg.Log)}
+		cfg.Notices = []NoticeSource{cveNotices(cfg.Log), certNotices(cfg.Log, cfg.Now), nodeNotices(cfg.Log), supportNotices(cfg.Log, cfg.Now)}
 	}
 	var c http.Client
 	if cfg.Client != nil {
@@ -467,7 +467,7 @@ func (r *Reporter) signOff() {
 // repeats once with keys. Notices must never take the status down: if the
 // relay rejects a report that carries notices with 400 or 413 (an older
 // relay, too many notices), the same report goes out once more right away,
-// first without the newest kind (node), then without cert, then without cve,
+// first without the newest kind, then the next older one (see dropOrder),
 // until the relay accepts it; the kinds left out stay out for noticesOff, so
 // an older relay still gets the rest. A missing kind tells the relay
 // nothing, so nothing is resolved.

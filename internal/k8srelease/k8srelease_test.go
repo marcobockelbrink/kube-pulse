@@ -35,3 +35,14 @@ func TestLookup(t *testing.T) {
 		}
 	}
 }
+
+// Verhalten: Die Nebenversion kommt aus jeder lesbaren Fassung.
+func TestMinor(t *testing.T) {
+	for raw, want := range map[string]string{
+		"v1.35.4": "1.35", "1.3.10": "1.3", "v1.35.4-gke.1200": "1.35", "v1.36.0-rc.1": "1.36", "": "", "unknown": "",
+	} {
+		if got, ok := Minor(raw); got != want || ok != (want != "") {
+			t.Errorf("%q: %q %v, want %q", raw, got, ok, want)
+		}
+	}
+}

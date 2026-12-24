@@ -271,6 +271,11 @@ die Ampel nicht. Fehlt `cve` oder ist der Zustand unbestimmt, ist der Agent zu a
 Kubernetes-Versionen vom Relay ([relay.md](relay.md#kubernetes-versionen)) und ergänzt einen neueren Patch und das Ende
 des Supports. Der Relay erfährt die Version des Clusters nicht. Bei Versionen eines Anbieters (`managed`, z. B. GKE) fehlt der
 Patch-Hinweis. Die Ampel ändert sich nie. Code: `internal/agent/releases.go`, `internal/k8srelease/`.
+60 und 14 Tage vor dem Support-Ende und nach dem letzten Tag, jeweils ab 08:00 UTC, meldet der Agent einen Hinweis der Art
+`support` (`internal/push/support.go`). Der Zeitpunkt steckt nur im Tag und im verschlüsselten Kurztext, nicht in der Stufe,
+weil er die Nebenversion verriete ([relay.md](relay.md)). Für Anbieter-Versionen gibt es keinen Hinweis. Ohne Liste oder für eine
+Version, die nicht in der Liste steht, macht der Agent keine Aussage. Gardener ist an der Version nicht zu erkennen und zählt
+wie das Kubernetes-Projekt.
 
 **Hängende Rollouts.** Ein Deployment, StatefulSet oder DaemonSet, dessen Rollout nicht fertig
 wird, steht im Puls (`stuck_rollouts`, Feld 26: höchstens 20, am längsten hängende zuerst;
@@ -765,6 +770,11 @@ nodes with their number (at most 10 each, most nodes first, plus the full number
 Kubernetes releases from the relay every 6 hours ([relay.md](relay.md#kubernetes-releases)) and adds a newer patch and the end of
 support. The relay does not learn the cluster's version. For versions of a provider (`managed`, e.g. GKE) the patch hint is
 left out. The light never changes. Code: `internal/agent/releases.go`, `internal/k8srelease/`.
+60 and 14 days before the end of support and after the last day, each from 08:00 UTC, the agent reports a notice of kind
+`support` (`internal/push/support.go`). The point in time is only in the tag and the encrypted short text, not in the level,
+because it would give the minor version away ([relay.md](relay.md)). Provider versions get no notice. Without a list, or for a
+version the list does not have, the agent makes no statement. Gardener cannot be told from the version and counts like the
+Kubernetes project.
 
 **Stuck rollouts.** A Deployment, StatefulSet or DaemonSet whose rollout does not finish is in
 the pulse (`stuck_rollouts`, field 26: at most 20, longest stuck first; `rollouts_stuck`,
