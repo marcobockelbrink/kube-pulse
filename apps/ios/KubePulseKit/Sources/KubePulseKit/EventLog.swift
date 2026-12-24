@@ -473,22 +473,22 @@ public actor EventLog {
     }
   }
 
-  /// Eintrag aus einem Agent-Ereignis; `nil` bei ungültiger ID, ohne Zeit oder
+  /// Eintrag aus einem Agent-Ereignis; `nil` bei ungültiger ID, ohne brauchbare Zeit oder
   /// für den Start-Eintrag (`from` unbekannt).
   static func entry(from event: Kubepulse_V1_PulseEvent, clusterID: UUID) -> LogEntry? {
     let id = event.id
     guard !id.isEmpty, id.utf8.count <= maxAgentIDLength,
       id.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }),
-      event.hasTime
+      event.hasTime, let time = event.time.agentDate
     else { return nil }
     if event.hasNodeEvent {
       // Ereignis zur Node-Liste (die Ampel bleibt, wie sie ist): nur der Name steht in `reasons`.
       return LogEntry(
-        id: id, clusterID: clusterID, time: event.time.date, kind: nodeKind(event.nodeEvent), reasons: [cleanName(event.nodeEvent.name)])
+        id: id, clusterID: clusterID, time: time, kind: nodeKind(event.nodeEvent), reasons: [cleanName(event.nodeEvent.name)])
     }
     guard let from = light(of: event.from) else { return nil }
     return LogEntry(
-      id: id, clusterID: clusterID, time: event.time.date, kind: .colorChange,
+      id: id, clusterID: clusterID, time: time, kind: .colorChange,
       from: from, to: light(of: event.to) ?? .grey, reasons: reasons(of: event))
   }
 

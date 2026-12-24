@@ -58,7 +58,7 @@ public enum Rollouts {
         namespace: EventLog.cleanName(r.namespace), name: EventLog.cleanName(r.name),
         kind: EventLog.clean(r.kind, max: EventLog.maxReasonLength), reason: .init(r.reason),
         ready: max(0, Int(r.ready)), updated: max(0, Int(r.updated)), desired: max(0, Int(r.desired)),
-        restarts: max(0, Int(r.restarts)), since: r.hasSince ? r.since.date : nil)
+        restarts: max(0, Int(r.restarts)), since: r.hasSince ? r.since.agentDate : nil)
     }
   }
 }

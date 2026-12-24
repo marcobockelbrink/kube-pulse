@@ -88,6 +88,8 @@ struct FakeEnroller: DeviceEnroller {
   let keys: FakeKeys
   var fail: (any Error)? = nil
   var mismatchedLeaf = false
+  /// Um so viel weicht das gemeldete Ablaufdatum vom Zertifikat ab.
+  var reportedOffset: TimeInterval = 0
 
   func enroll(csr: Data, accessToken: String, idToken: String?) async throws -> (chainDER: [Data], notAfter: Date) {
     keys.record("enroll")
@@ -95,7 +97,7 @@ struct FakeEnroller: DeviceEnroller {
     let req = try CertificateSigningRequest(derEncoded: Array(csr))
     let pub = mismatchedLeaf ? try Certificate.PrivateKey(try ephemeralSoftwareKey()).publicKey : req.publicKey
     let notAfter = Date().addingTimeInterval(30 * 86400)
-    return ([try ca.issueClient(publicKey: pub, notAfter: notAfter), ca.der], notAfter)
+    return ([try ca.issueClient(publicKey: pub, notAfter: notAfter), ca.der], notAfter.addingTimeInterval(reportedOffset))
   }
 }
 
@@ -200,6 +202,22 @@ struct FakeEnroller: DeviceEnroller {
     #expect(notAfter > Date())
     let id = try await enrollment(FakeEnroller(ca: ca, keys: keys)).identity(for: config)
     #expect(id.intermediates.count == 1)
+  }
+
+  /// Ohne lesbares Blatt gibt es kein Datum, dem die App glauben könnte.
+  @Test(arguments: [[], [Data()], [Data([0x30, 0x01, 0x02])]] as [[Data]])
+  func expiryNeedsAReadableCertificate(chain: [Data]) {
+    #expect(throws: DeviceIdentityError.invalidChain) { try DeviceIdentity.expiry(chainDER: chain, reported: Date()) }
+  }
+
+  /// Es gilt das frühere Datum aus Zertifikat und Meldung (wie Android), auch in der Ablage.
+  @Test(arguments: [(365.0, 30.0), (-10, 20)])
+  func enrollKeepsTheEarlierExpiry(offsetDays: Double, expectedDays: Double) async throws {
+    let e = enrollment(FakeEnroller(ca: ca, keys: keys, reportedOffset: offsetDays * 86400))
+    let notAfter = try await e.enrollDevice(config: config, accessToken: "t", idToken: nil)
+    #expect(abs(notAfter.timeIntervalSinceNow - expectedDays * 86400) < 60)
+    let stored = try StoredChain.decode(try #require(await storage.items[account]))
+    #expect(abs(stored.notAfter.timeIntervalSince(notAfter)) < 0.001)
   }
 
   @Test func enrollFailureKeepsKeyAndOldChain() async throws {

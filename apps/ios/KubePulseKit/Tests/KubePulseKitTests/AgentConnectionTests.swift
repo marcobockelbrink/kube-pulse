@@ -5,6 +5,7 @@ import NIOCore
 import NIOPosix
 import NIOSSL
 import NIOTLS
+import SwiftProtobuf
 import Testing
 import X509
 @testable import KubePulseKit
@@ -418,6 +419,40 @@ struct AgentConnectionTests {
     #expect(res.notAfter == Date(timeIntervalSince1970: 1_950_000_000))
     let leaf = try Certificate(derEncoded: Array(res.chainDER[0]))
     #expect(leaf.publicKey == (try Certificate.PrivateKey(newKey).publicKey))
+  }
+
+  /// Unsinniges Ablaufdatum vom Agenten: Anmelden, Einlösen und Verlängern lehnen ab, der Verlauf kennt die Zeit
+  /// nicht. Nichts davon lässt die App abstürzen.
+  @Test func senselessTimesInAnswersAreRejected() async throws {
+    var broken = Google_Protobuf_Timestamp()
+    broken.seconds = .min
+    var events = Kubepulse_V1_ListEventsResponse()
+    events.recordingSince = broken
+    events.coveredSince = broken
+    events.truncatedBefore = broken
+    let enrollAgent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      requireClientCert: false, reportedNotAfter: broken)
+    defer { Task { await enrollAgent.stop() } }
+    let agent = try await TestAgent(
+      serverCert: try serverCA.issueServer(ips: [loopbackV4]), serverCA: serverCA, enrollCA: enrollCA,
+      events: events, reportedNotAfter: broken)
+    defer { Task { await agent.stop() } }
+    let device = try testDevice(enrollCA: enrollCA)
+    let conn = AgentConnection(
+      config: testInviteConfig(addr: "127.0.0.1:\(agent.port)", enrollAddr: "127.0.0.1:\(enrollAgent.port)", serverCA: serverCA),
+      device: try makeDeviceIdentity(key: device.key, chain: device.chain))
+    let csr = try CSR.make(key: try ephemeralSoftwareKey())
+
+    await #expect(throws: AgentConnectionError.invalidResponse) { _ = try await conn.enroll(csr: csr, accessToken: "tok", idToken: nil) }
+    await #expect(throws: AgentConnectionError.invalidResponse) {
+      _ = try await conn.redeem(csr: csr, invitationID: "inv-7k2m9x", code: Data(repeating: 0x11, count: 32))
+    }
+    await #expect(throws: AgentConnectionError.invalidResponse) { _ = try await conn.renew(csr: csr) }
+    let history = try await conn.listEvents(since: nil, accessToken: "tok")
+    #expect(history.recordingSince == nil)
+    #expect(history.coveredSince == nil)
+    #expect(history.truncatedBefore == nil)
   }
 
   /// Ablehnungen des Verlängerns und der Aufrufe eines eingeladenen Geräts, getypt.
