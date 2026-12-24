@@ -64,6 +64,16 @@ func (l List) Lookup(raw string) (info Info, ok bool) {
 	return Info{}, false
 }
 
+// Minor returns the minor version of a raw version ("v1.35.4" → "1.35").
+func Minor(raw string) (string, bool) {
+	core, _, ok := cve.CoreVersion(raw)
+	if !ok {
+		return "", false
+	}
+	minor, _ := split(core)
+	return minor, true
+}
+
 // split cuts "1.35.12" into "1.35" and 12; patch is -1 if it is no number.
 func split(v string) (minor string, patch int) {
 	i := strings.LastIndexByte(v, '.')
