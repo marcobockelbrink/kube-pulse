@@ -837,8 +837,8 @@ func TestReporterHoldsYellowDuringUpdate(t *testing.T) {
 		t.Fatalf("first = %q", g.report.Status)
 	}
 	rep.Observe(plUpdate(pulse.StatusYellow))
-	if g := r.next(t); g.report.Status != "green" || g.report.Details != "" {
-		t.Fatalf("during the update: status %q, details %q; want green without details", g.report.Status, g.report.Details)
+	if g := r.next(t); g.report.Status != "green" || !g.report.Updating || g.report.Details != "" {
+		t.Fatalf("the update begins: %s, want green with updating and without details", g.body)
 	}
 	r.none(t, 100*time.Millisecond)
 	rep.Observe(pl(pulse.StatusYellow))
@@ -927,7 +927,9 @@ func TestReporterHeartbeatDuringUpdate(t *testing.T) {
 	rep.Observe(pl(pulse.StatusGreen))
 	r.next(t)
 	rep.Observe(plUpdate(pulse.StatusYellow))
-	r.next(t) // the update begins
+	if g := r.next(t); g.report.Status != "green" || !g.report.Updating {
+		t.Fatalf("the update begins: %s, want green with updating", g.body)
+	}
 	r.none(t, 75*time.Millisecond)
 	for i := 0; i < 2; i++ {
 		if g := r.next(t); g.report.Status != "green" || g.report.Details != "" {
@@ -1209,6 +1211,38 @@ func TestUpdatingStartAndEndAreReported(t *testing.T) {
 		}
 		rep.Observe(p)
 		r.none(t, 100*time.Millisecond)
+	}
+}
+
+// Verhalten: Geht die Antwort auf den Beginn verloren (502) und endet das Update
+// vor der Wiederholung, trägt diese den neuesten Stand ohne `updating`. Der
+// Relay kann den Beginn schon haben und bliebe sonst bei „Update läuft“.
+func TestUpdatingBeginWithLostAnswer(t *testing.T) {
+	var relayUpdating atomic.Bool // what the relay has
+	r := newRelay(t, func(n int, w http.ResponseWriter, g got) {
+		relayUpdating.Store(g.report.Updating)
+		if n == 2 {
+			w.WriteHeader(http.StatusBadGateway) // processed, but the answer got lost
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.MinBackoff, c.MaxBackoff = 200*time.Millisecond, 200*time.Millisecond
+	})
+	rep.Observe(pl(pulse.StatusGreen))
+	r.next(t)
+	rep.Observe(plUpdate(pulse.StatusGreen))
+	if g := r.next(t); !g.report.Updating {
+		t.Fatalf("the update begins: %s, want updating", g.body)
+	}
+	rep.Observe(pl(pulse.StatusGreen)) // ends before the retry after 200 ms
+	if g := r.next(t); g.report.Status != "green" || g.report.Updating {
+		t.Fatalf("retry = %s, want green without updating", g.body)
+	}
+	r.none(t, 300*time.Millisecond)
+	if relayUpdating.Load() {
+		t.Fatal("the relay still says updating")
 	}
 }
 
