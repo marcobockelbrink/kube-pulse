@@ -63,15 +63,22 @@ func scheduleEnding(t *testing.T, minor, day string) []byte {
 		}
 	}
 	if !found {
-		t.Skipf("docker-lab runs %s, which the test data does not list as supported", minor)
+		t.Fatalf("docker-lab runs %s, which the test data does not list as supported: refresh internal/relay/releasefeed/testdata", minor)
 	}
 	return []byte(strings.Join(blocks, "\n- endOfLifeDate: "))
+}
+
+// withPath returns r with another path.
+func withPath(r *http.Request, path string) *http.Request {
+	c := r.Clone(r.Context())
+	c.URL.Path = path
+	return c
 }
 
 func TestSupportNoticeEndToEnd(t *testing.T) {
 	kubeconfig := dockerLabKubeconfig(t, env(t, "KUBE_PULSE_E2E_KUBECONFIG"))
 	certs := env(t, "KUBE_PULSE_E2E_CERTS")
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
@@ -95,16 +102,24 @@ func TestSupportNoticeEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	osv := &fakeOSV{} // never matches; the relay needs some CVE source
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/eol.yaml" {
+		switch r.URL.Path {
+		case "/schedule.yaml":
+			_, _ = w.Write(sched)
+		case "/eol.yaml":
 			_, _ = w.Write(eol)
-			return
+		case "/osv/v1/query":
+			osv.ServeHTTP(w, withPath(r, "/v1/query"))
+		case "/feed":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			http.NotFound(w, r)
 		}
-		_, _ = w.Write(sched)
 	}))
 	defer src.Close()
 
-	relay := startRelay(ctx, t, src.URL+"/none", src.URL+"/none", slog.New(slog.DiscardHandler))
+	relay := startRelay(ctx, t, src.URL+"/osv", src.URL+"/feed", log)
 	feed := releasefeed.New(cvefeed.NewHTTPClient(), src.URL+"/schedule.yaml", src.URL+"/eol.yaml", store.ReleaseLists{S: relay.st}, time.Now, log)
 	relay.mux.Handle(releasefeed.Route, &cvefeed.Handler{Feed: feed, PerIP: ratelimit.NewDaily(1000, 100, time.Now), Now: time.Now, Log: log,
 		Unavailable: releasefeed.ErrorCode})
@@ -175,10 +190,19 @@ func TestSupportNoticeEndToEnd(t *testing.T) {
 	})
 
 	// 3) A subscribed device gets it once, without version or day in plain text.
-	if code, body := relay.subscribe(ctx, keys, clusterID, strings.Repeat("0e", 16), map[string]string{"support": "due"}); code != http.StatusOK {
-		t.Fatalf("subscribe: %d %s", code, body)
+	subscribe := func() {
+		t.Helper()
+		if code, body := relay.subscribe(ctx, keys, clusterID, strings.Repeat("0e", 16), map[string]string{"support": "due"}); code != http.StatusOK {
+			t.Fatalf("subscribe: %d %s", code, body)
+		}
 	}
+	subscribe()
 	waitFor(ctx, t, "notice_new", time.Minute, func() bool { return len(relay.noticeCalls(pushproto.PushNoticeNew)) > 0 })
+	// Subscribing again makes the relay evaluate the notice anew; the record of
+	// the first message must keep it from sending a second one. The pause avoids
+	// the same signature within one second (replay protection).
+	time.Sleep(1500 * time.Millisecond)
+	subscribe()
 	time.Sleep(20 * time.Second) // more than one notifier tick
 	calls := relay.sender.Calls()
 	if len(calls) != 1 {
