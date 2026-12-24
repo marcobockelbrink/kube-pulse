@@ -1,6 +1,7 @@
 package releasefeed
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,8 +153,8 @@ func TestParseKeepsUnquotedVersions(t *testing.T) {
 }
 
 func TestFetchRefusesLargeFile(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write(make([]byte, maxFile+1))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "schedule.yaml", time.Time{}, bytes.NewReader(make([]byte, maxFile+1)))
 	}))
 	defer srv.Close()
 	if _, err := fetch(context.Background(), srv.Client(), srv.URL); err == nil {
