@@ -287,7 +287,8 @@ class ClusterRepository(
     /**
      * Schalter speichern, nachdem der Relay sie angenommen hat. [synced]: Kennung des FCM-Tokens, mit dem das
      * Gerät jetzt angemeldet ist (`null` = abgemeldet). [notices]: Antwort auf eine gesendete Schwelle
-     * (`null`: keine gesendet, dann bleibt der Vermerk, wie er ist; angenommen: gelöscht; abgelehnt: vorgemerkt).
+     * (`null`: keine gesendet, dann bleibt der Vermerk, wie er ist; angenommen oder abgemeldet: gelöscht; abgelehnt:
+     * vorgemerkt).
      * [certs]/[certsAccepted], [nodes]/[nodesAccepted] und [support]/[supportAccepted]: dasselbe für Zertifikate,
      * verschwundene Nodes und Support-Ende. Eine stille Umstellung ([quietPush]) ist
      * damit erledigt.
@@ -307,21 +308,25 @@ class ClusterRepository(
             // Abgemeldet oder älterer Relay: Die App fragt den Stand nicht mehr ab und hält ihn nicht vor.
             relayStates = if (synced == null || !silence) d.relayStates - id else d.relayStates,
             noNotices = when {
+                synced == null -> d.noNotices - id
                 notices != null -> d.noNotices + (id to notices)
                 noticesAccepted -> d.noNotices - id
                 else -> d.noNotices
             },
             noCertNotices = when {
+                synced == null -> d.noCertNotices - id
                 certs != null -> d.noCertNotices + (id to certs)
                 certsAccepted -> d.noCertNotices - id
                 else -> d.noCertNotices
             },
             noNodeNotices = when {
+                synced == null -> d.noNodeNotices - id
                 nodes != null -> d.noNodeNotices + (id to nodes)
                 nodesAccepted -> d.noNodeNotices - id
                 else -> d.noNodeNotices
             },
             noSupportNotices = when {
+                synced == null -> d.noSupportNotices - id
                 support != null -> d.noSupportNotices + (id to support)
                 supportAccepted -> d.noSupportNotices - id
                 else -> d.noSupportNotices
@@ -347,6 +352,10 @@ class ClusterRepository(
 
     /** Der Relay dieses Clusters hat den Schalter „Support-Ende“ abgelehnt; `null`: kennt ihn (oder nie gefragt). */
     fun deferredSupport(id: UUID): DeferredSupport? = data?.noSupportNotices?.get(id)
+
+    /** Mindestens ein vom Relay abgelehnter Schalter wird noch nachgeholt; er zählt auch, wenn sonst nichts an ist. */
+    fun hasDeferred(id: UUID): Boolean =
+        deferredNotices(id)?.cve != null || deferredCerts(id)?.cert != null || deferredNodes(id)?.node != null || deferredSupport(id)?.support != null
 
     /**
      * Die gespeicherten Schalter sind eine Umstellung, die der Nutzer nicht ausgelöst hat (Update: Schwellen „ab

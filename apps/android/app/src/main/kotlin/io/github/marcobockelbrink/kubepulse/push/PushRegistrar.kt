@@ -131,7 +131,7 @@ class PushRegistrar(
             val r = relay.unsubscribe(p.config, repo.deviceId()).gone()
             if (r.isSuccess || r.permanentFailure()) repo.dropPendingUnsubscribe(p)
         }
-        val wanted = repo.records().filter { it.push?.anyOn == true }.mapNotNull { r -> repo.pushConfig(r.id)?.let { r to it } }
+        val wanted = repo.records().filter { it.push?.anyOn == true || (it.push != null && repo.hasDeferred(it.id)) }.mapNotNull { r -> repo.pushConfig(r.id)?.let { r to it } }
         if (wanted.isEmpty()) return@withLock
         val current = token ?: fcm.current() ?: return@withLock
         val tag = tokenTag(current)
@@ -148,6 +148,7 @@ class PushRegistrar(
                 cveMin = retryCve ?: push.cveMin, certMin = retryCert ?: push.certMin, nodeMin = retryNode ?: push.nodeMin,
                 supportMin = retrySupport ?: push.supportMin,
             )
+            if (!switches.anyOn) continue // nur Vorgemerktes, und das ist noch nicht fällig
             relay.subscribe(cfg, repo.deviceId(), current, switches).onSuccess { support -> applied(record.id, switches, support, tag) }
         }
     }

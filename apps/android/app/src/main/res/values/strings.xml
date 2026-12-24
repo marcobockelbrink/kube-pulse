@@ -513,7 +513,7 @@
     <string name="push_node_footer">Disappeared nodes: notifies when a node vanishes without an autoscaler or maintenance having removed it. With “Include details” it names the node. If the agent runs as a single replica on the lost host, the notification can be missing.</string>
     <string name="push_node_unsupported">Your relay does not support notices about disappeared nodes yet</string>
     <string name="push_support">End of support</string>
-    <string name="push_support_footer">End of support: notifies 60 and 14 days before support for the Kubernetes version ends, and the day after. Not for provider versions such as GKE, EKS or k3s.</string>
+    <string name="push_support_footer">End of support: notifies 60 and 14 days before support for the Kubernetes version ends, and the day after. With “Include details” it names version and date. Not for provider versions such as GKE, EKS or k3s.</string>
     <string name="push_support_unsupported">Your relay does not support notices about the end of support yet</string>
     <string name="nodes_title">Nodes</string>
     <string name="nodes_join_grace">Join grace for new nodes</string>

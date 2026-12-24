@@ -92,6 +92,41 @@ class AppModelSupportTest {
         assertEquals("nichts mehr nachzuholen", 2, env.relay.calls.size)
     }
 
+    /** Nur „Support-Ende“ an und der Relay kennt es nicht: Auch ohne einen anderen Schalter fragt die App am nächsten Tag neu. */
+    @Test
+    fun onlyADeferredSwitchIsRetriedToo() = runTest {
+        val env = TestEnv(this)
+        val (model, id) = subscribed(env)
+        env.relay.noSupportNotices = true
+        val only = PushSwitches(false, false, false, false, supportMin = SupportThreshold.DUE)
+        model.setPush(id, PushSwitches.DEFAULT_NEW.copy(supportMin = SupportThreshold.OFF))!!.join()
+        model.setPush(id, only)!!.join()
+        runCurrent()
+        assertFalse(model.row(id).push.anyOn)
+        assertFalse(model.row(id).supportNoticesSupported)
+
+        env.relay.noSupportNotices = false
+        retryAfter(model, env, Duration.ofHours(25))
+        assertEquals(only, env.relay.calls.last().switches)
+        assertEquals(only, model.row(id).push)
+        assertTrue(model.row(id).supportNoticesSupported)
+    }
+
+    /** Wer alles ausschaltet, bekommt nichts nachgeholt; der Schalter ist wieder frei. */
+    @Test
+    fun allOffForgetsTheDeferral() = runTest {
+        val env = TestEnv(this)
+        env.relay.noSupportNotices = true
+        val (model, id) = subscribed(env)
+        model.setPush(id, PushSwitches(false, false, false, false))!!.join()
+        runCurrent()
+        val calls = env.relay.calls.size
+        retryAfter(model, env, Duration.ofHours(25))
+        assertEquals(calls, env.relay.calls.size)
+        assertFalse(model.row(id).push.anyOn)
+        assertTrue(model.row(id).supportNoticesSupported)
+    }
+
     @Test
     fun turningItOnAsksForNotifications() = runTest {
         val env = TestEnv(this)
