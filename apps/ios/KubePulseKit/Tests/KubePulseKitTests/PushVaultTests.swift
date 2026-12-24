@@ -93,6 +93,6 @@ struct PushVaultTests {
 
   @Test func unreachableAloneKeepsTheSubscription() {
     #expect(PushSwitches(red: false, yellow: false, green: false, details: false, unreachable: true).anyOn)
-    #expect(PushSwitches.defaultNew == PushSwitches(red: true, yellow: false, green: false, details: false, unreachable: true, cveMin: .high, certMin: .d30, nodeLost: true))
+    #expect(PushSwitches.defaultNew == PushSwitches(red: true, yellow: false, green: false, details: false, unreachable: true, cveMin: .high, certMin: .d30, nodeLost: true, supportEnd: true))
   }
 }

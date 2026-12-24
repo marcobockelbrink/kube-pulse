@@ -135,3 +135,30 @@ public struct NodeDetails: Equatable, Sendable {
       notReadyMinutes: min(max(0, minutes), Self.maxMinutes), unplanned: (o["u"] as? Bool) ?? true)
   }
 }
+
+/// Klartext eines Hinweises der Art `support` (`pushproto.SupportDetails`): `v` (Nebenversion, „1.35“), `e` (letzter Tag
+/// mit Support, `2006-01-02`, UTC). Gesäubert.
+public struct SupportDetails: Equatable, Sendable {
+  public let version: String
+  /// Mitternacht UTC des letzten Tages mit Support.
+  public let ends: Date
+
+  static let maxVersion = 32
+
+  public init(version: String, ends: Date) {
+    self.version = version
+    self.ends = ends
+  }
+
+  /// Wirft, wenn es kein JSON-Objekt ist oder Version oder Datum fehlen.
+  public init(json: Data) throws {
+    guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
+      throw NoticeCipher.NoticeError(reason: "not json")
+    }
+    let version = PushText.sanitise((o["v"] as? String) ?? "", max: Self.maxVersion)
+    guard !version.isEmpty, let ends = CertDetails.date((o["e"] as? String) ?? "") else {
+      throw NoticeCipher.NoticeError(reason: "no version or date")
+    }
+    self.init(version: version, ends: ends)
+  }
+}

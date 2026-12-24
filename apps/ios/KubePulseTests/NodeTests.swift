@@ -142,6 +142,7 @@ extension AppModelTests {
     let old = #"{"\#(on.uuidString)":{"clusterID":"\#(cfg.clusterID)","active":{"red":true,"yellow":false,"green":false,"details":false,"unreachable":true,"cveMin":"high","certMin":"d30"},"attempts":0}}"#
     defaults.set(Data(old.utf8), forKey: AppModel.pushRecordsKey)
     defaults.removeObject(forKey: AppModel.nodesMigratedKey)
+    defaults.removeObject(forKey: AppModel.supportMigratedKey)
 
     rig.relay.fail(.unavailable, times: 4)
     let model = makeModel(push: rig.env)
