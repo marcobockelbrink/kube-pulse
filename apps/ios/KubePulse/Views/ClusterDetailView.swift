@@ -96,6 +96,7 @@ struct ClusterDetailView: View {
           if !nodeResources.isEmpty {
             NodeLoad(nodes: nodeResources, note: s.nodesListedNote(), isStale: s.isStale)
           }
+          if let info = s.clusterInfo { versions(info, now: now).id("versions") }
           if let cve = s.cve { vulnerabilities(cve, now: now).id("cve") }
           if s.showsCerts, let certs = s.certs { certificates(certs, now: now).id("certs") }
         }
@@ -120,11 +121,12 @@ struct ClusterDetailView: View {
     .readableColumn()
     #if DEBUG
       // Bildschirmfotos: `-KPDemoScrollCVE` springt zum Abschnitt „Sicherheitslücken“,
-      // `-KPDemoScrollRollouts` zu „Rollouts“, `-KPDemoScrollCerts` zu „Zertifikate“.
+      // `-KPDemoScrollVersions` zu „Cluster“, `-KPDemoScrollRollouts` zu „Rollouts“, `-KPDemoScrollCerts` zu „Zertifikate“.
       .onAppear {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-KPDemoScrollCVE") { proxy.scrollTo("cve", anchor: .top) }
         if arguments.contains("-KPDemoScrollRollouts") { proxy.scrollTo("rollouts", anchor: .top) }
+        if arguments.contains("-KPDemoScrollVersions") { proxy.scrollTo("versions", anchor: .top) }
         if arguments.contains("-KPDemoScrollCerts") { proxy.scrollTo("certs", anchor: .top) }
       }
     #endif
@@ -482,6 +484,69 @@ struct ClusterDetailView: View {
       .accessibilityValue(Text(open ? "detail.podExpanded" : "detail.podCollapsed"))
       .accessibilityHint(Text("detail.podHint"))
     }
+  }
+
+  // MARK: Versionen
+
+  /// Was im Cluster läuft, neuerer Patch und Ende des Supports; ändert die Farbe nie.
+  private func versions(_ info: ClusterInfo, now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      SectionTitle("clusterInfo.title")
+      Card {
+        VStack(spacing: 12) {
+          if let api = info.apiServer {
+            versionRow("clusterInfo.kubernetes") {
+              Text(verbatim: api)
+              if let patch = ClusterInfoText.patch(info, now: now) {
+                Text(verbatim: patch).font(.footnote).foregroundStyle(Theme.secondary)
+              }
+              if let support = ClusterInfoText.support(info, now: now) {
+                let tone = info.supportTone(now: now)
+                Label { Text(verbatim: support) } icon: {
+                  if tone != .neutral { Image(systemName: "exclamationmark.triangle.fill") }
+                }
+                .font(.footnote.weight(tone == .neutral ? .regular : .semibold))
+                .foregroundStyle(tone.color)
+              }
+            }
+          }
+          if !info.kubelets.isEmpty {
+            versionRow("clusterInfo.nodes", spoken: ClusterInfoText.spoken(info.kubelets, hidden: info.hiddenKubelets)) {
+              versionLines(ClusterInfoText.lines(info.kubelets, hidden: info.hiddenKubelets))
+            }
+          }
+          if !info.systems.isEmpty {
+            versionRow("clusterInfo.system", spoken: ClusterInfoText.spoken(info.systems, hidden: info.hiddenSystems)) {
+              versionLines(ClusterInfoText.lines(info.systems, hidden: info.hiddenSystems))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func versionLines(_ lines: [String]) -> some View {
+    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(verbatim: line) }
+  }
+
+  private func versionRow(
+    _ label: LocalizedStringKey, spoken: String? = nil, @ViewBuilder value: () -> some View
+  ) -> some View {
+    // Bei sehr großer Schrift untereinander, sonst brechen Versionen mitten im Wort um.
+    let stacked = dynamicTypeSize.isAccessibilitySize
+    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+    return layout {
+      Text(label).foregroundStyle(Theme.secondary)
+      if !stacked { Spacer(minLength: 12) }
+      VStack(alignment: stacked ? .leading : .trailing, spacing: 3, content: value)
+        .foregroundStyle(Theme.text)
+        .multilineTextAlignment(stacked ? .leading : .trailing)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .font(.subheadline)
+    .accessibilityElement(children: spoken == nil ? .combine : .ignore)
+    .accessibilityLabel(Text(label), isEnabled: spoken != nil)
+    .accessibilityValue(Text(verbatim: spoken ?? ""), isEnabled: spoken != nil)
   }
 
   // MARK: Sicherheitslücken

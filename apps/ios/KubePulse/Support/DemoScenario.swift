@@ -68,9 +68,48 @@ import KubePulseKit
     // CVE-Prüfung läuft, ohne Fund (Produktion bekommt einen, `productionCVE`).
     p.cve.state = .ok
     p.cve.listTime = .init(date: Date().addingTimeInterval(-2 * 3600))
+    p.clusterInfo = clusterInfo("v1.36.8", nodes: [("v1.36.8", total)], supportDays: 187)
     // Zertifikatsprüfung läuft, ohne Fund (Staging bekommt welche, `stagingCerts`).
     p.certs = certCheck([], now: Date())
     return p
+  }
+
+  /// Versionen im Cluster; `patch` = neuerer Patch, `supportDays` = Tage bis zum Ende des Supports.
+  static func clusterInfo(
+    _ version: String, nodes: [(String, Int32)], patch: String = "", supportDays: Int
+  ) -> Kubepulse_V1_ClusterInfo {
+    func count(_ v: String, _ n: Int32) -> Kubepulse_V1_VersionCount {
+      var c = Kubepulse_V1_VersionCount()
+      c.version = v
+      c.nodes = n
+      return c
+    }
+    var c = Kubepulse_V1_ClusterInfo()
+    c.apiServerVersion = version
+    c.kubelets = nodes.map { count($0.0, $0.1) }
+    c.kubeletsTotal = Int32(nodes.count)
+    c.systems = [count("Talos (v1.13.1)", nodes.reduce(0) { $0 + $1.1 })]
+    c.systemsTotal = 1
+    c.newerPatch = patch
+    c.listTime = .init(date: Date().addingTimeInterval(-3 * 3600))
+    // Mitternacht UTC, wie vom Agenten.
+    let today = (Date().timeIntervalSince1970 / 86_400).rounded(.down) * 86_400
+    c.supportEnds = .init(date: Date(timeIntervalSince1970: today + Double(supportDays) * 86_400))
+    return c
+  }
+
+  /// Produktion passt zum Beispiel-Fund (`productionCVE`): 1.31.2 auf 6 Nodes, der Support ist vorbei. Beim
+  /// Plattform-Update (14 Nodes) laufen die übrigen 8 schon auf 1.31.6.
+  static func productionVersions(updating: Bool = false) -> Kubepulse_V1_ClusterInfo {
+    var c = clusterInfo(
+      updating ? "v1.31.6" : "v1.31.2", nodes: (updating ? [("v1.31.6", 8)] : []) + [("v1.31.2", 6)], patch: "1.31.14", supportDays: 0)
+    c.supportEnds = .init(date: Date(timeIntervalSince1970: 1_762_819_200))  // 11.11.2025
+    return c
+  }
+
+  /// Staging hinkt hinterher: ein Node älter, neuer Patch da, Support endet bald.
+  static func stagingVersions() -> Kubepulse_V1_ClusterInfo {
+    clusterInfo("v1.35.6", nodes: [("v1.35.6", 2), ("v1.35.4", 1)], patch: "1.35.12", supportDays: 45)
   }
 
   /// Nicht bereiter Node `worker-4` (Produktion rot).
@@ -274,6 +313,7 @@ import KubePulseKit
     var p = pulse(.red, ready: 5, total: 6, running: 487)
     p.notReadyNodes = [worker4(since: now.addingTimeInterval(-180))]
     p.cve = productionCVE(now: now)
+    p.clusterInfo = productionVersions()
     return withLoad(p, productionNodes(worker4Measured: false))
   }
 
@@ -297,6 +337,7 @@ import KubePulseKit
       u.nodesTotal = 14
       p.platformUpdate = u
       p.cve = productionCVE(now: now)
+      p.clusterInfo = productionVersions(updating: true)
       let s = productionSize
       var nodes: [Kubepulse_V1_NodeResources] = []
       for n in 1...14 {
@@ -315,6 +356,7 @@ import KubePulseKit
   static func productionGreen(now: Date = Date()) -> Kubepulse_V1_Pulse {
     var p = pulse(.green, ready: 6, total: 6, running: 487)
     p.cve = productionCVE(now: now)
+    p.clusterInfo = productionVersions()
     return withLoad(p, productionNodes(worker4Measured: true))
   }
 
@@ -380,12 +422,14 @@ import KubePulseKit
     p.nodeNotices = stagingNotices()
     p.nodesNoticed = Int32(p.nodeNotices.count)
     p.certs = stagingCerts(now: now)
+    p.clusterInfo = stagingVersions()
     return withLoad(p, stagingNodes())
   }
 
   static func stagingGreen() -> Kubepulse_V1_Pulse {
     var p = pulse(.green, ready: 3, total: 3, running: 212)
     p.certs = stagingCerts(now: Date())
+    p.clusterInfo = stagingVersions()
     p.nodeNotices = stagingNotices()
     p.nodesNoticed = Int32(p.nodeNotices.count)
     return withLoad(p, stagingNodes())
