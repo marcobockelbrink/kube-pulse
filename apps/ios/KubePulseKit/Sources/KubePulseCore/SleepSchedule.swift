@@ -213,12 +213,25 @@ public struct ClusterRelayState: Codable, Equatable, Sendable {
   public var signedOff: Date?
   /// Ampelfarbe laut Relay; `nil` ohne aktuelle Meldung, nach der Abmeldung und bei einem älteren Relay.
   public var status: Light?
+  /// Ein Plattform-Update läuft; ohne das Feld (älterer Relay oder Agent) falsch.
+  public var updating: Bool
 
-  public init(sleep: SleepSchedule?, lastReport: Date, signedOff: Date?, status: Light? = nil) {
+  public init(sleep: SleepSchedule?, lastReport: Date, signedOff: Date?, status: Light? = nil, updating: Bool = false) {
     self.status = status
+    self.updating = updating
     self.sleep = sleep
     self.lastReport = lastReport
     self.signedOff = signedOff
+  }
+
+  /// Ablagen älterer App-Versionen kennen `updating` nicht.
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    sleep = try c.decodeIfPresent(SleepSchedule.self, forKey: .sleep)
+    lastReport = try c.decode(Date.self, forKey: .lastReport)
+    signedOff = try c.decodeIfPresent(Date.self, forKey: .signedOff)
+    status = try c.decodeIfPresent(Light.self, forKey: .status)
+    updating = try c.decodeIfPresent(Bool.self, forKey: .updating) ?? false
   }
 
   /// Liest die Antwort des Relays. Unbekannte Felder werden übergangen, eine ungültige Schlafzeit zählt als
@@ -235,6 +248,8 @@ public struct ClusterRelayState: Codable, Equatable, Sendable {
     case "red": .red
     default: nil
     }
+    // Nur ein echtes `true`, nicht 1 (wie Android).
+    updating = (o["updating"] as? NSNumber) === kCFBooleanTrue
     if let s = o["sleep"], JSONSerialization.isValidJSONObject(s), let d = try? JSONSerialization.data(withJSONObject: s),
       let sched = try? JSONDecoder().decode(SleepSchedule.self, from: d), sched.isValid
     {
@@ -253,9 +268,10 @@ public struct ClusterRelayState: Codable, Equatable, Sendable {
     guard let server else { return self }
     let ahead = phone.timeIntervalSince(server)
     guard abs(ahead) > 2 else { return self }
-    return ClusterRelayState(
-      sleep: sleep, lastReport: lastReport.addingTimeInterval(ahead), signedOff: signedOff?.addingTimeInterval(ahead),
-      status: status)
+    var out = self
+    out.lastReport = lastReport.addingTimeInterval(ahead)
+    out.signedOff = signedOff?.addingTimeInterval(ahead)
+    return out
   }
 }
 

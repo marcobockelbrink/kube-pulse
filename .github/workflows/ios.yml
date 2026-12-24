@@ -59,6 +59,18 @@ jobs:
       - name: test (KubePulseKit + App im Simulator)
         run: make -C apps/ios test
 
+      # Ein Build allein verriete eine Abhaengigkeit nicht, die auch auf watchOS baut.
+      - name: KubePulseCore bleibt ohne Abhaengigkeiten
+        working-directory: apps/ios/KubePulseKit
+        run: |
+          set -euo pipefail
+          swift package dump-package | python3 -I -c '
+          import json, sys
+          t = [t for t in json.load(sys.stdin)["targets"] if t["name"] == "KubePulseCore"]
+          if len(t) != 1: sys.exit("::error::Ziel KubePulseCore nicht gefunden")
+          if t[0]["dependencies"]: sys.exit("::error::KubePulseCore hat Abhaengigkeiten: %s" % t[0]["dependencies"])
+          '
+
       # Der Kern (KubePulseCore) muss ohne gRPC auch fuer watchOS bauen; ohne Simulator und Signatur.
       - name: KubePulseCore baut fuer watchOS
         working-directory: apps/ios/KubePulseKit

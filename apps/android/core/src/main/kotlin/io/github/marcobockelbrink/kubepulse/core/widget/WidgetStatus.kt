@@ -51,16 +51,23 @@ data class WidgetReading(val light: WidgetLight, val at: Instant)
 
 /** Eine Antwort des Relays und wann sie gelesen wurde. */
 data class WidgetRelayReading(val state: ClusterRelayState, val at: Instant) {
+    /** Farbe laut Relay. Läuft ein Plattform-Update, erscheinen Grün und Gelb wie am Handy als Blau; Rot geht vor. */
+    internal val light: WidgetLight?
+        get() = state.status?.let { s ->
+            if (state.updating && (s == Light.GREEN || s == Light.YELLOW)) WidgetLight.UPDATING else WidgetLight.of(s)
+        }
+
     /**
      * Nach einem Neustart kennt der Relay die Farbe erst wieder mit der nächsten Meldung (bis 15 min). Fehlt sie bei
-     * unveränderter letzter Meldung und ist der Cluster nicht still, gilt die bisher gelesene weiter: Aus Rot würde sonst wieder
-     * ein älteres Grün der App.
+     * unveränderter letzter Meldung und ist der Cluster nicht still, gilt die bisher gelesene weiter (samt laufendem Update):
+     * Aus Rot würde sonst wieder ein älteres Grün der App.
      */
     fun keepingColor(old: WidgetRelayReading?): WidgetRelayReading {
         val color = old?.state?.status
         if (state.status != null || color == null || SilenceInfo.of(state, at) != null) return this
         val moved = Duration.between(old.state.lastReport, state.lastReport).abs()
-        return if (moved <= Duration.ofSeconds(CLOCK_SKEW_TOLERANCE_SECONDS.toLong())) copy(state = state.copy(status = color)) else this
+        if (moved > Duration.ofSeconds(CLOCK_SKEW_TOLERANCE_SECONDS.toLong())) return this
+        return copy(state = state.copy(status = color, updating = old.state.updating))
     }
 }
 
@@ -81,19 +88,19 @@ data class WidgetCluster(val id: UUID, val name: String, val app: WidgetReading?
         // Uhr zurückgestellt: Eine Ablesung aus der Zukunft darf keine echte verdecken.
         val seen = app?.takeIf { Duration.between(it.at, now) >= SKEW }
         if (relay != null) {
-            val color = relay.state.status
-            if (color != null) {
+            val light = relay.light
+            if (light != null) {
                 val valid = isFresh(relay.state.lastReport, now) && isFresh(relay.at, now)
                 // Nach der App gelesen und schlimmer: vermutlich ein zweiter Agent, den die App nicht sieht. Im Zweifel gilt das
                 // Schlimmere; nur Blau verdeckt wie in der App ein Gelb.
                 val hides = if (seen?.light == WidgetLight.UPDATING) WidgetLight.YELLOW.rank else seen?.light?.rank ?: -1
                 // Auch abgelaufen: Dann ist der Stand grau, nicht wieder das ältere Grün der App.
                 val past = Duration.between(relay.at, now) >= SKEW
-                val worse = past && (seen == null || relay.at >= seen.at) && WidgetLight.of(color).rank > hides
+                val worse = past && (seen == null || relay.at >= seen.at) && light.rank > hides
                 if (seen != null && !worse && seen.at > relay.state.lastReport && isFresh(seen.at, now)) {
                     return WidgetStatus(seen.light, seen.at)
                 }
-                return WidgetStatus(if (valid) WidgetLight.of(color) else WidgetLight.STALE, relay.at)
+                return WidgetStatus(if (valid) light else WidgetLight.STALE, relay.at)
             }
             if (seen == null || relay.at >= seen.at) {
                 val rests = restsUntil(relay)
@@ -146,6 +153,9 @@ data class WidgetBoard(val rows: List<Row>) {
 
     /** Schlimmster Zustand; Schlafende zählen nur, wenn alle schlafen. `null` ohne Cluster. */
     val worst: WidgetLight? get() = rows.firstOrNull()?.status?.light
+
+    /** Zahl der Cluster mit Problem (rot oder gelb). */
+    val problems: Int get() = rows.count { it.status.light == WidgetLight.RED || it.status.light == WidgetLight.YELLOW }
 
     /** Ältester gezeigter Stand; veraltete und schlafende Cluster zählen nur, wenn es keine anderen gibt. */
     val stand: Instant?

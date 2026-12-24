@@ -196,8 +196,15 @@ sealed interface SleepTemplate {
  * Antwort von `GET /v1/clusters/{cluster_id}/state/{device_id}`; die App hält die letzte je Cluster vor.
  *
  * @property status Ampelfarbe laut Relay; `null` ohne aktuelle Meldung, nach der Abmeldung und bei einem älteren Relay.
+ * @property updating Ein Plattform-Update läuft; ohne das Feld (älterer Relay oder Agent) falsch.
  */
-data class ClusterRelayState(val sleep: SleepSchedule?, val lastReport: Instant, val signedOff: Instant?, val status: Light? = null) {
+data class ClusterRelayState(
+    val sleep: SleepSchedule?,
+    val lastReport: Instant,
+    val signedOff: Instant?,
+    val status: Light? = null,
+    val updating: Boolean = false,
+) {
     /** Form zum Vorhalten; [parse] liest sie wieder. */
     fun toJson(): String = buildString {
         append("{")
@@ -205,6 +212,7 @@ data class ClusterRelayState(val sleep: SleepSchedule?, val lastReport: Instant,
         append("\"last_report\":\"").append(lastReport).append("\"")
         signedOff?.let { append(",\"signed_off\":\"").append(it).append("\"") }
         status?.takeIf { it != Light.GREY }?.let { append(",\"status\":\"").append(it.name.lowercase(Locale.ROOT)).append("\"") }
+        if (updating) append(",\"updating\":true")
         append("}")
     }
 
@@ -237,7 +245,9 @@ data class ClusterRelayState(val sleep: SleepSchedule?, val lastReport: Instant,
                 "red" -> Light.RED
                 else -> null
             }
-            return ClusterRelayState(sleep, last, instant("signed_off"), status)
+            // Nur ein echtes `true`, nicht "true" oder 1 (wie iOS).
+            val updating = (o["updating"] as? JsonPrimitive)?.let { !it.isString && it.content == "true" } ?: false
+            return ClusterRelayState(sleep, last, instant("signed_off"), status, updating)
         }
     }
 }

@@ -16,8 +16,8 @@ struct WidgetStatusTests {
       relay: relay.map { WidgetRelayReading(state: $0.0, at: $0.1) })
   }
 
-  func relay(_ s: Light?, report: Double, signedOff: Date? = nil, sleep: SleepSchedule? = nil) -> ClusterRelayState {
-    ClusterRelayState(sleep: sleep, lastReport: ago(report), signedOff: signedOff, status: s)
+  func relay(_ s: Light?, report: Double, signedOff: Date? = nil, sleep: SleepSchedule? = nil, updating: Bool = false) -> ClusterRelayState {
+    ClusterRelayState(sleep: sleep, lastReport: ago(report), signedOff: signedOff, status: s, updating: updating)
   }
 
   /// Schläft rund um die Uhr (Mo 00:00 bis Mo 00:00 gibt es nicht; also zwei Fenster).
@@ -154,6 +154,97 @@ struct WidgetStatusTests {
     // Blau verdeckt Gelb (wie in der App), nie Rot.
     #expect(cluster("a", app: (.updating, ago(5)), relay: (relay(.yellow, report: 6), ago(0))).status(at: now).light == .updating)
     #expect(cluster("a", app: (.updating, ago(5)), relay: (relay(.red, report: 6), ago(0))).status(at: now).light == .red)
+  }
+
+  /// Plattform-Update laut Relay: Grün und Gelb erscheinen als Blau (wie am Handy), Rot bleibt Rot.
+  @Test func relayUpdateIsBlueUnlessRed() {
+    func light(_ s: Light) -> WidgetLight { cluster("a", relay: (relay(s, report: 2, updating: true), ago(1))).status(at: now).light }
+    #expect(light(.green) == .updating)
+    #expect(light(.yellow) == .updating)
+    #expect(light(.red) == .red)
+    let c = cluster("a", relay: (relay(.yellow, report: 2, updating: true), ago(1)))
+    #expect(c.status(at: now) == WidgetStatus(light: .updating, at: ago(1)))
+  }
+
+  /// Blau vom Relay in „das Schlimmere gilt“: schlimmer als Grün, milder als Gelb und Rot.
+  @Test func relayUpdateAgainstTheAppReading() {
+    func light(_ app: WidgetLight, _ appAt: Double, _ s: Light, report: Double, read: Double) -> WidgetLight {
+      cluster("a", app: (app, ago(appAt)), relay: (relay(s, report: report, updating: true), ago(read))).status(at: now).light
+    }
+    // Später gelesen: Ein älteres Grün der App verdeckt das Update nicht.
+    #expect(light(.green, 5, .green, report: 6, read: 0) == .updating)
+    #expect(light(.green, 5, .yellow, report: 6, read: 0) == .updating)
+    // Was die App nach der Meldung selbst als Rot oder Gelb sah, verdeckt das Blau nicht.
+    #expect(light(.red, 5, .green, report: 6, read: 0) == .red)
+    #expect(light(.red, 5, .yellow, report: 6, read: 0) == .red)
+    #expect(light(.yellow, 5, .green, report: 6, read: 0) == .yellow)
+    // Rot vom Relay verdeckt auch das Blau der App.
+    #expect(light(.updating, 5, .red, report: 6, read: 0) == .red)
+    // Die App sah nach dem Lesen Grün: Update fertig.
+    #expect(light(.green, 1, .green, report: 9, read: 8) == .green)
+    // Jüngere Meldung: Der Relay gilt, auch gegen Rot.
+    #expect(light(.red, 10, .green, report: 2, read: 1) == .updating)
+  }
+
+  @Test func relayUpdateExpiresToGrey() {
+    let c = cluster("a", relay: (relay(.green, report: 19, updating: true), ago(0)))
+    #expect(c.status(at: now.addingTimeInterval(40 * 60)).light == .updating)
+    #expect(c.status(at: now.addingTimeInterval(42 * 60)).light == .stale)
+    // Auch dann nicht wieder das ältere Grün der App.
+    let late = cluster("a", app: (.green, ago(5)), relay: (relay(.green, report: 15, updating: true), ago(4)))
+    #expect(late.status(at: now.addingTimeInterval(46 * 60)).light == .stale)
+  }
+
+  /// Ohne Farbe sagt das Feld allein nichts; ein stiller Cluster bleibt „nicht erreichbar“.
+  @Test func updatingWithoutStatusChangesNothing() {
+    let c = cluster("a", app: (.yellow, ago(10)), relay: (relay(nil, report: 3, updating: true), ago(1)))
+    #expect(c.status(at: now) == WidgetStatus(light: .yellow, at: ago(10)))
+    let silent = cluster("a", app: (.green, ago(30)), relay: (relay(nil, report: 31, updating: true), ago(1)))
+    #expect(silent.status(at: now).light == .unreachable)
+  }
+
+  @Test func relayRestartKeepsUpdating() {
+    func r(_ s: Light?, _ updating: Bool, report: Double, read: Double) -> WidgetRelayReading {
+      WidgetRelayReading(state: relay(s, report: report, updating: updating), at: ago(read))
+    }
+    let blue = r(.yellow, true, report: 5, read: 4)
+    let kept = r(nil, false, report: 5, read: 1).keepingColor(of: blue).state
+    #expect(kept.status == .yellow && kept.updating)
+    // Andere Meldung oder wieder eine Farbe: nichts übernehmen.
+    #expect(!r(nil, false, report: 2, read: 1).keepingColor(of: blue).state.updating)
+    #expect(!r(.yellow, false, report: 5, read: 1).keepingColor(of: blue).state.updating)
+  }
+
+  @Test func updatingIsParsedAndKept() throws {
+    func u(_ field: String) -> Bool? {
+      ClusterRelayState(json: Data(#"{"last_report":"2026-12-09T10:00:00Z","status":"green"\#(field)}"#.utf8))?.updating
+    }
+    #expect(u(#","updating":true"#) == true)
+    #expect(u(#","updating":false"#) == false)
+    #expect(u("") == false)
+    #expect(u(#","updating":"true""#) == false)
+    #expect(u(#","updating":1"#) == false)
+    let s = relay(.green, report: 1, updating: true)
+    #expect(try JSONDecoder().decode(ClusterRelayState.self, from: JSONEncoder().encode(s)) == s)
+    #expect(s.inPhoneTime(server: now.addingTimeInterval(-60), phone: now).updating)
+  }
+
+  /// Ablage einer älteren App-Version: ohne das Feld weiter lesbar.
+  @Test func readingStoredWithoutTheFieldStillDecodes() throws {
+    let old = Data(#"{"state":{"lastReport":788000000,"signedOff":788000001,"status":3},"at":788000010}"#.utf8)
+    let r = try JSONDecoder().decode(WidgetRelayReading.self, from: old)
+    let at = { Date(timeIntervalSinceReferenceDate: $0) }
+    #expect(r == WidgetRelayReading(
+      state: ClusterRelayState(sleep: nil, lastReport: at(788_000_000), signedOff: at(788_000_001), status: .red), at: at(788_000_010)))
+    #expect(!r.state.updating)
+  }
+
+  /// Nur Rot und Gelb sind Probleme.
+  @Test func problemsCountsRedAndYellow() {
+    let all: [WidgetLight] = [.red, .yellow, .updating, .green, .sleeping, .unreachable]
+    let board = WidgetBoard(all.map { cluster($0.rawValue, app: ($0, now)) } + [cluster("alt")], chosen: nil, at: now)
+    #expect(board.problems == 2)
+    #expect(WidgetBoard([], chosen: nil, at: now).problems == 0)
   }
 
   /// Eine Stunde ab der letzten Meldung, nicht ab dem Lesen: Ein ausgefallener Cluster bleibt nie länger grün.
