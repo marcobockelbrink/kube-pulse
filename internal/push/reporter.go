@@ -73,8 +73,8 @@ type ReporterConfig struct {
 	// SignOffTimeout is how long Run waits for the sign-off after ctx ended.
 	SignOffTimeout time.Duration
 	Log            *slog.Logger
-	// Notices are the sources of the notices in the report. nil = the CVE
-	// source; an empty non-nil slice = none.
+	// Notices are the sources of the notices in the report. nil = all
+	// built-in kinds; an empty non-nil slice = none.
 	Notices []NoticeSource
 	// OnReported is called after every report the relay acknowledged (not
 	// after a failed one), e.g. to sync the cluster settings. It must not block.
@@ -312,7 +312,10 @@ func (r *Reporter) Run(ctx context.Context) {
 			dirty = false
 			continue
 		}
-		notices, fp := r.buildNotices(*p), r.fingerprint(*p)
+		// The fingerprint first: if a step begins in between, the worst case is
+		// one report too many, not a notice taken for acknowledged.
+		fp := r.fingerprint(*p)
+		notices := r.buildNotices(*p)
 		if err := r.send(ctx, *p, status, notices); err != nil {
 			if ctx.Err() != nil {
 				return

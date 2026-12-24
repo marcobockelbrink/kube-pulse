@@ -398,8 +398,9 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
   Gerät dazu: auf iOS durch die Notification Service Extension, auf Android durch die App selbst.
 - **Widgets.** Der Relay gibt angemeldeten Geräten die Ampelfarbe zurück (schlechteste Replika der letzten
   20 min, nur im Speicher). Er erfährt dadurch nichts Neues.
-- **Hinweise.** Neue Sicherheitslücken, ablaufende Zertifikate und ungeplant verschwundene Nodes
-  gehen auf demselben Weg als eigene Mitteilung hinaus, ohne die Ampel zu ändern (`internal/push/notices.go`).
+- **Hinweise.** Neue Sicherheitslücken, ablaufende Zertifikate, ungeplant verschwundene Nodes und das nahende
+  Support-Ende der Kubernetes-Version gehen auf demselben Weg als eigene Mitteilung hinaus, ohne die Ampel zu ändern
+  (`internal/push/notices.go`, `internal/push/support.go`).
 - **Was der Relay sieht:** `cluster_id`, `report_key`, `subscribe_key`, Status, Replika-
   Kennung, Zeitpunkte, Push-Tokens, `device_id`, Schalter und die IP-Adressen der Anfragen
   (nur im Speicher für Grenzen). **Nicht:** Clusternamen, Adressen, Pod- oder Node-Namen
@@ -899,8 +900,9 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
   device: on iOS by the Notification Service Extension, on Android by the app itself.
 - **Widgets.** The relay returns the light's colour to subscribed devices (worst replica of the last
   20 min, in memory only). It learns nothing new from this.
-- **Notices.** New vulnerabilities, expiring certificates and nodes lost without a plan go out the same
-  way as notifications of their own, without changing the light (`internal/push/notices.go`).
+- **Notices.** New vulnerabilities, expiring certificates, nodes lost without a plan and the approaching end of support for
+  the Kubernetes version go out the same way as notifications of their own, without changing the light
+  (`internal/push/notices.go`, `internal/push/support.go`).
 - **What the relay sees:** `cluster_id`, `report_key`, `subscribe_key`, status, replica tag,
   timestamps, push tokens, `device_id`, switches and request IP addresses (memory only, for
   limits). **Not:** cluster names, addresses, pod or node names (encrypted only), `push_key`,

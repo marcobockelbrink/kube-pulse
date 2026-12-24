@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -159,15 +160,18 @@ func TestSupportReportHasNoPlainVersion(t *testing.T) {
 	if len(got["support"]) != 1 {
 		t.Fatalf("notices = %+v", got)
 	}
-	// Tag und Kurztext sind zufällig wirkende Zeichen; gesucht wird im Rest.
-	n := got["support"][0]
-	n.Tag, n.D = "", ""
-	b, err := json.Marshal(map[string][]pushproto.Notice{"support": {n}})
+	b, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != `{"support":[{"tag":"","level":"due","d":""}]}` {
-		t.Errorf("report says more than the kind: %s", b)
+	// Kein Zufallstreffer möglich: Hex und Base64 haben weder „.“ noch „-“.
+	for _, plain := range []string{"1.35", "2027-02-28"} {
+		if strings.Contains(string(b), plain) {
+			t.Errorf("%s in plain text: %s", plain, b)
+		}
+	}
+	if n := got["support"][0]; n.Level != "due" {
+		t.Errorf("level %q tells more than the kind", n.Level)
 	}
 }
 
@@ -186,6 +190,7 @@ func TestReporterDropsSupportFirst(t *testing.T) {
 	p := withCVE(pl(pulse.StatusGreen), pulse.CVEOK, cveFinding("CVE-1", cve.High))
 	p.ClusterInfo = supportPulse("v1.35.4", supportEnds).ClusterInfo
 	p.NodesSynced = true
+	p.Certs.Complete = true
 	rep.Observe(p)
 	first, second := r.next(t), r.next(t)
 	if len(first.report.Notices["support"]) != 1 {
@@ -193,10 +198,33 @@ func TestReporterDropsSupportFirst(t *testing.T) {
 	}
 	_, support := second.report.Notices["support"]
 	_, node := second.report.Notices["node"]
-	if support || !node || len(second.report.Notices["cve"]) != 1 {
+	_, cert := second.report.Notices["cert"]
+	if support || !node || !cert || len(second.report.Notices["cve"]) != 1 {
 		t.Fatalf("re-send must drop support only: %s", second.body)
 	}
 	if strings.Contains(string(first.body), "2027-02-28") {
 		t.Fatalf("date in plain text: %s", first.body)
+	}
+}
+
+// Verhalten: Beginnt ein neuer Zeitpunkt, geht mit dem nächsten Puls gleich ein
+// Bericht raus, auch wenn sich im Cluster nichts geändert hat.
+func TestReporterSendsWhenSupportStepBegins(t *testing.T) {
+	r := newRelay(t, nil)
+	var now atomic.Int64
+	now.Store(time.Date(2026, 12, 30, 7, 59, 0, 0, time.UTC).Unix())
+	rep, _ := startReporter(t, r, func(c *ReporterConfig) {
+		c.Now = func() time.Time { return time.Unix(now.Load(), 0) }
+		c.Heartbeat = time.Hour
+	})
+	p := supportPulse("v1.35.4", supportEnds)
+	rep.Observe(p)
+	if g := r.next(t); len(g.report.Notices["support"]) != 0 {
+		t.Fatalf("too early: %s", g.body)
+	}
+	now.Add(60)
+	rep.Observe(p)
+	if g := r.next(t); len(g.report.Notices["support"]) != 1 {
+		t.Fatalf("no notice at 08:00 UTC: %s", g.body)
 	}
 }
