@@ -23,6 +23,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushNotice
 import io.github.marcobockelbrink.kubepulse.core.push.PushStatus
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.PushText
+import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import java.time.Instant
 import java.util.Locale
@@ -90,7 +91,7 @@ object PushNotifications {
 
     /**
      * Hinweis: eigener Tag je Art; Name und Kurztext wie iOS `PushRewrite.noticeContent`. Bekannt sind die Arten `cve`,
-     * `cert` und `node`; eine andere bekommt den allgemeinen Text. [now] für die Tage bis zum Ablauf eines Zertifikats.
+     * `cert`, `node` und `support`; eine andere bekommt den allgemeinen Text. [now] für die Tage bis zum Ablauf eines Zertifikats.
      */
     private fun noticeContent(
         notice: PushNotice,
@@ -101,14 +102,18 @@ object PushNotifications {
     ): Content? {
         val tag = noticeTag(notice.clusterId, notice.kind)
         val push = record?.push
-        val known = record != null && (notice.kind == "cve" || notice.kind == "cert" || notice.kind == "node")
+        val known = record != null && (notice.kind == "cve" || notice.kind == "cert" || notice.kind == "node" || notice.kind == "support")
         // Schwelle der jeweiligen Art aus: verworfen.
         if (record != null && notice.kind == "cve" && (push == null || push.cveMin == CveThreshold.OFF)) return null
         if (record != null && notice.kind == "cert" && (push == null || push.certMin == CertThreshold.OFF)) return null
         if (record != null && notice.kind == "node" && (push == null || push.nodeMin == NodeThreshold.OFF)) return null
+        if (record != null && notice.kind == "support" && (push == null || push.supportMin == SupportThreshold.OFF)) return null
         val sealed = known && push?.details == true && cfg != null
         val name = record?.config?.name?.takeIf { known }
-        val (title, text) = if (notice.kind == "node") {
+        val (title, text) = if (notice.kind == "support") {
+            val details = if (sealed) NoticeCipher.openSupportDetailsOrNull(cfg!!.detailKey, notice.clusterId, notice.details) else null
+            PushText.renderSupport(notice, name, details, locale, now)
+        } else if (notice.kind == "node") {
             val details = if (sealed) NoticeCipher.openNodeDetailsOrNull(cfg!!.detailKey, notice.clusterId, notice.details) else null
             PushText.renderNode(notice, name, details, locale)
         } else if (notice.kind == "cert") {

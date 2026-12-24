@@ -325,4 +325,17 @@ class NotificationsTest {
             mapOf("cid" to cid, "st" to "notice_new", "k" to "cve", "n" to "1", "lvl" to "high"), repo, Locale.GERMAN,
         )!!.text)
     }
+
+    /** Hinweis zum Support-Ende: Name nur mit Schalter; Schalter aus verwirft ihn. */
+    @Test
+    fun supportNoticeFollowsItsSwitch() {
+        val data = mapOf("cid" to cid, "st" to "notice_new", "k" to "support", "n" to "1", "lvl" to "due")
+        val on = repo()
+        seed(on, "Produktion", PushSwitches.DEFAULT_NEW)
+        val c = PushNotifications.content(data, on, Locale.GERMAN)!!
+        assertEquals("Cluster Produktion" to "Support-Ende der Kubernetes-Version: Näheres in der App", c.title to c.text)
+        val off = repo()
+        seed(off, "Produktion", PushSwitches.DEFAULT_NEW.copy(supportMin = io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.OFF))
+        assertNull(PushNotifications.content(data, off, Locale.GERMAN))
+    }
 }

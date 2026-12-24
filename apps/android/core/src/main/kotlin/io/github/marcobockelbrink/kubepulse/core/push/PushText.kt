@@ -3,6 +3,9 @@ package io.github.marcobockelbrink.kubepulse.core.push
 import io.github.marcobockelbrink.kubepulse.core.CertLevel
 import io.github.marcobockelbrink.kubepulse.core.CveLevel
 import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /** Texte der Benachrichtigung (de, sonst en); Name nur aus dem lokalen Speicher. */
@@ -88,6 +91,7 @@ object PushText {
     fun renderNotice(notice: PushNotice, name: String?, details: CveDetails?, locale: Locale): Pair<String, String> {
         if (notice.status.isNotice && notice.kind == "cert") return renderCert(notice, name, null, locale)
         if (notice.status.isNotice && notice.kind == "node") return renderNode(notice, name, null, locale)
+        if (notice.status.isNotice && notice.kind == "support") return renderSupport(notice, name, null, locale)
         val de = locale.language == "de"
         val fallback = genericNotice(locale) to ""
         if (!notice.status.isNotice || notice.kind != "cve") return fallback
@@ -176,6 +180,34 @@ object PushText {
             else "Node $node disappeared (not removed by an autoscaler)"
             )
     }
+
+    /**
+     * Hinweis zum Support-Ende (wie iOS `PushText.render(_:name:support:)`): Titel „Cluster {name}“, „Kubernetes 1.35:
+     * Support endet in 60 Tagen (28.02.2027)“. Die Tage rechnet die App in UTC-Tagen, damit der Text auch bei verspäteter
+     * Zustellung stimmt. Ohne Kurztext ein Satz ohne Version und Zeitpunkt. Die Art wird nie „behoben“.
+     */
+    fun renderSupport(notice: PushNotice, name: String?, details: SupportDetails?, locale: Locale, now: Instant = Instant.now()): Pair<String, String> {
+        val de = locale.language == "de"
+        val fallback = genericNotice(locale) to ""
+        if (notice.status != PushStatus.NOTICE_NEW || notice.kind != "support") return fallback
+        val n = name?.let { sanitise(it, MAX_NAME) }?.takeIf { it.isNotEmpty() } ?: return fallback
+        val title = "Cluster $n"
+        if (details == null || notice.count > 1) {
+            return title to (if (de) "Support-Ende der Kubernetes-Version: Näheres in der App" else "End of support for the Kubernetes version: see the app")
+        }
+        val day = (if (de) DAY_DE else DAY_EN).format(details.ends)
+        val left = ChronoUnit.DAYS.between(now.atZone(ZoneOffset.UTC).toLocalDate(), details.ends)
+        val text = when {
+            left < 0 -> if (de) "Support endete am $day" else "support ended on $day"
+            left == 0L -> if (de) "Support endet heute ($day)" else "support ends today ($day)"
+            left == 1L -> if (de) "Support endet morgen ($day)" else "support ends tomorrow ($day)"
+            else -> if (de) "Support endet in $left Tagen ($day)" else "support ends in $left days ($day)"
+        }
+        return title to "Kubernetes ${details.version}: $text"
+    }
+
+    private val DAY_DE = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.GERMAN)
+    private val DAY_EN = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)
 
     /** Ganze Tage bis zum Ablauf (abgerundet, wie in der App), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze. */
     internal fun certDays(level: CertLevel, notAfter: Instant?, now: Instant): Int {

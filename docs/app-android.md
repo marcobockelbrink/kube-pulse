@@ -91,7 +91,7 @@ English version below: [English](#english).
   Voreinstellung für neue Cluster; Demo; Über (nur lesend, Datenschutz,
   Impressum, Quellcode).
 - **Benachrichtigungen** je Cluster: Rot, Gelb, Wieder grün, Nicht erreichbar,
-  Sicherheitslücken (aus / ab mittel / ab hoch / ab kritisch), Zertifikate (aus / alle Stufen / nur 7 Tage und kürzer), Verschwundene Nodes, Details mitsenden
+  Sicherheitslücken (aus / ab mittel / ab hoch / ab kritisch), Zertifikate (aus / alle Stufen / nur 7 Tage und kürzer), Verschwundene Nodes, Support-Ende, Details mitsenden
   (siehe [Push](#push)).
 - **Demo** ohne Cluster: auf dem Begrüßungsbildschirm „Demo ansehen“. Drei
   erfundene Cluster, deren Zustand sich etwa alle 75 s ändert; das Band
@@ -110,12 +110,17 @@ English version below: [English](#english).
   Balken. Blau steht anstelle von Grün oder Gelb, Rot geht immer vor. Ein älterer Agent meldet kein
   Update, dann bleibt die normale Ampel.
 
+- **Support-Ende** (Schalter je Cluster, Standard an; stille Umstellung bei Clustern mit Mitteilungen): Mitteilung 60 und
+  14 Tage bevor der Support der Kubernetes-Version endet und am Tag danach, nie bei Anbieter-Versionen (GKE, EKS,
+  k3s …), nie „behoben“. Version und Datum nur mit „Details mitsenden“; die Tage rechnet das Telefon. Kennt der Relay die
+  Art nicht, ist nur dieser Schalter gesperrt und wird täglich still neu versucht. Texte wie in
+  [app-ios.md](app-ios.md).
 - **Nodes kommen und gehen:** beitretende und gesperrte Nodes stehen grau mit „tritt bei“ bzw.
   „in Wartung“ im Detail, die Kopfzeile zählt „4/5 Nodes · 1 tritt bei · 1 in Wartung“; sie
   färben nicht rot, solange Anlaufzeit (Standard 10 min) bzw. Wartungsfrist (30 min) laufen
   (Regel: [app-ios.md](app-ios.md#ampel-regeln)). Ein Zustand 0 (älterer Agent) gilt als „nicht
   bereit“. Je Cluster der Schalter **Verschwundene Nodes** (aus / an, Standard an; stille
-  Umstellung bei bestehenden Clustern; fehlt dem Relay die Art, Rückfall Node, Zertifikat, CVE,
+  Umstellung bei bestehenden Clustern; fehlt dem Relay die Art, Rückfall Support-Ende, Node, Zertifikat, CVE,
   mit täglichem neuem Versuch). Die Mitteilung nennt den Node-Namen nur mit „Details mitsenden“
   und ist nie ein „behoben“. In den Cluster-Einstellungen der Abschnitt **Nodes** mit Anlaufzeit
   (2 bis 60 min, Schritt 1) und Wartungsfrist (5 bis 240 min, Schritt 5) über
@@ -347,7 +352,7 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
   keine Zertifikats-Hinweise, ist die Auswahl gesperrt („Dein Relay kennt Zertifikats-Hinweise
   noch nicht“).
 - Voreinstellung für neue Cluster (änderbar): Rot, Nicht erreichbar, Sicherheitslücken ab hoch, Zertifikate (alle
-  Stufen) und Verschwundene Nodes an; Gelb, Wieder grün und Details aus. Sie belegt den
+  Stufen), Verschwundene Nodes und Support-Ende an; Gelb, Wieder grün und Details aus. Sie belegt den
   Schalter beim Hinzufügen vor. Alle Schalter aus oder Cluster entfernen →
   Abmeldung beim Relay; Entfernen nimmt auch die Benachrichtigung des Clusters
   weg. Neues FCM-Token → alle
@@ -451,7 +456,7 @@ networkPolicy.nodeCIDRs"), an icon with a count in the overview; per cluster a c
 threshold ("Off", "All stages (30 days and less)", "Only 7 days and less", sent as `notice_min`
 `{"cert":"d30"}` or `{"cert":"d7"}`); neither changes
 the light. Notifications per cluster: red, yellow, green again, unreachable,
-vulnerabilities (off / medium and up / high and up / critical only), certificates, disappeared nodes, include
+vulnerabilities (off / medium and up / high and up / critical only), certificates, disappeared nodes, end of support, include
 details. Demo without a cluster: "Try the demo" on the welcome screen, three sample
 clusters that change about every 75 s, a "Demo · made-up data" banner with "Exit";
 the demo connects to nothing. Phone portrait and landscape and tablets: with little height
@@ -464,12 +469,17 @@ cluster is blue and shows the progress ("Updating · 3 of 14"), in the detail a 
 time and a bar. Blue takes the place of green or yellow, red always wins. An older agent reports no
 update, so the normal light stays.
 
+**End of support** (switch per cluster, default on; silent migration for clusters with notifications): notifies 60 and
+14 days before support for the Kubernetes version ends, and the day after; never for provider versions (GKE, EKS,
+k3s …), never "resolved". Version and date only with "include details"; the phone counts the days. If the relay lacks the
+kind, only this switch is locked and retried silently once a day.
+
 **Nodes come and go:** joining and cordoned nodes show grey as "joining" or "in maintenance" in
 the detail, the header counts "4/5 nodes · 1 joining · 1 in maintenance"; they do not turn red
 while the join grace (default 10 min) or the maintenance grace (30 min) runs (rule:
 [app-ios.md](app-ios.md#english)). A state of 0 (older agent) counts as "not ready". Per cluster
 the **Disappeared nodes** switch (off / on, default on; silent migration for existing clusters; if
-the relay lacks the kind, fallback node, certificate, CVE, with a daily retry). The notification
+the relay lacks the kind, fallback end of support, node, certificate, CVE, with a daily retry). The notification
 names the node only with "include details" and is never a "resolved". In the cluster settings
 the **Nodes** section sets the join grace (2 to 60 min, step 1) and the maintenance grace (5 to
 240 min, step 5) through `GetClusterSettings`/`SetClusterSettings`: changeable only with an
@@ -618,7 +628,7 @@ last): "1 pod crash-looping, 1 rollout stuck: shop/web,
 shop/web-7d4f9-x2k8p", as on iOS; stuck rollouts trigger no notification of their own, they
 come with the yellow one. Notices for removed clusters or
 switches that are off are dropped on the phone. Default for new clusters (changeable): red, unreachable,
-vulnerabilities high and up, certificates (all stages) and disappeared nodes on; yellow, green again and details off.
+vulnerabilities high and up, certificates (all stages), disappeared nodes and end of support on; yellow, green again and details off.
 Turning all switches off or removing the cluster unregisters the phone; removing
 also clears the cluster's notification.
 

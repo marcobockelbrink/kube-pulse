@@ -40,6 +40,19 @@ enum class NodeThreshold(val wire: String) {
 }
 
 /**
+ * Schalter je Cluster für Mitteilungen zum Support-Ende der Kubernetes-Version (`notice_min.support` beim Relay): an
+ * ([DUE]) oder aus. [OFF]: das Feld fehlt in der Anmeldung.
+ */
+enum class SupportThreshold(val wire: String) {
+    OFF(""), DUE("due");
+
+    companion object {
+        /** Gespeicherter Wert; unbekannt oder fehlend gilt als aus. */
+        fun parse(s: String?): SupportThreshold = entries.firstOrNull { it != OFF && it.wire == s } ?: OFF
+    }
+}
+
+/**
  * Die Schalter je Cluster (Rot, Gelb, Wieder grün, Details mitsenden, Nicht erreichbar) und die Schwellen für
  * Sicherheitslücken und Zertifikate. [unreachable] meldet einen Cluster, der sich 20 Minuten nicht meldet oder nach der
  * Schlafzeit nicht aufwacht; [cveMin] meldet neue und behobene CVEs ab dieser Stufe.
@@ -53,18 +66,22 @@ data class PushSwitches(
     val cveMin: CveThreshold = CveThreshold.OFF,
     val certMin: CertThreshold = CertThreshold.OFF,
     val nodeMin: NodeThreshold = NodeThreshold.OFF,
+    val supportMin: SupportThreshold = SupportThreshold.OFF,
 ) {
     /** Mindestens ein Schalter an, der einen Push auslöst (Details allein tun nichts). */
-    val anyOn: Boolean get() = red || yellow || green || unreachable || cveMin != CveThreshold.OFF || certMin != CertThreshold.OFF || nodeMin != NodeThreshold.OFF
+    val anyOn: Boolean get() = unreachable || hasDetails
 
-    /** Ein Schalter an, zu dem es Details gibt (Rot, Gelb, Grün, Sicherheitslücken, Zertifikate oder verschwundene Nodes). */
-    val hasDetails: Boolean get() = red || yellow || green || cveMin != CveThreshold.OFF || certMin != CertThreshold.OFF || nodeMin != NodeThreshold.OFF
+    /** Ein Schalter an, zu dem es Details gibt (alle außer „Nicht erreichbar“). */
+    val hasDetails: Boolean
+        get() = red || yellow || green || cveMin != CveThreshold.OFF || certMin != CertThreshold.OFF ||
+            nodeMin != NodeThreshold.OFF || supportMin != SupportThreshold.OFF
 
     companion object {
-        /** Voreinstellung für neu hinzugefügte Cluster: Rot, „Nicht erreichbar“, Sicherheitslücken ab hoch, Zertifikate ab 30 Tagen und verschwundene Nodes. */
+        /** Voreinstellung für neu hinzugefügte Cluster: Rot, „Nicht erreichbar“, Sicherheitslücken ab hoch, Zertifikate ab 30 Tagen, verschwundene Nodes und Support-Ende. */
         val DEFAULT_NEW = PushSwitches(
             red = true, yellow = false, green = false, details = false, unreachable = true,
             cveMin = CveThreshold.HIGH, certMin = CertThreshold.D30, nodeMin = NodeThreshold.LOST,
+            supportMin = SupportThreshold.DUE,
         )
     }
 }

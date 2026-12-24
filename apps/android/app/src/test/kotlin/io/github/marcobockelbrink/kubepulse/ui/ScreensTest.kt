@@ -1024,7 +1024,7 @@ class ScreensTest {
             compose.onNodeWithText(s(R.string.push_yellow)).performScrollTo().performClick()
             compose.waitForIdle()
 
-            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D30, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.LOST)
+            val expected = PushSwitches(red = true, yellow = true, green = false, details = false, unreachable = true, cveMin = io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.HIGH, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.D30, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.LOST, supportMin = io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.DUE)
             assertEquals(expected, model.pushDefaults.value)
             val reread = ClusterRepository(SecureFile(env.file, env.sealer)) {}
             assertTrue(reread.open())
@@ -1488,6 +1488,29 @@ class ScreensTest {
         compose.onNodeWithText(s(R.string.push_node)).performScrollTo().assertIsNotEnabled()
         // Die anderen Arten bleiben frei.
         compose.onNodeWithText(s(R.string.push_cve_unsupported), substring = true).assertDoesNotExist()
+    }
+
+    /** Schalter „Support-Ende“: an/aus, gesperrt bei einem Relay ohne `support`. */
+    @Test
+    fun supportSwitchChangesAndLocksForAnOlderRelay() {
+        val off = PushSwitches.DEFAULT_NEW.copy(supportMin = io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.OFF)
+        var r by mutableStateOf(nodeRow())
+        val changes = mutableListOf<PushSwitches>()
+        compose.setContent {
+            KubePulsTheme {
+                ClusterSettingsScreen(r, isDemo = false, busy = false, push = PushState.Ready, onPushChange = { changes += it }, onBack = {}, onRemove = {})
+            }
+        }
+        compose.onNodeWithText(s(R.string.push_support_footer), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_support)).performScrollTo().assertIsOn().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(off), changes)
+
+        r = r.copy(record = r.record.copy(push = off), supportNoticesSupported = false)
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_support_unsupported), substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText(s(R.string.push_support)).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText(s(R.string.push_node_unsupported), substring = true).assertDoesNotExist()
     }
 
     private fun settings(

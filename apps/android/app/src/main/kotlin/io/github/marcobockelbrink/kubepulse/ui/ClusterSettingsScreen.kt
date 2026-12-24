@@ -46,6 +46,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
 import io.github.marcobockelbrink.kubepulse.model.SettingsState
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
+import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 
 /**
@@ -186,7 +187,7 @@ fun ClusterSettingsScreen(
             }
         }
         push?.let {
-            PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, row.noticesSupported, row.certNoticesSupported, row.nodeNoticesSupported, onPushChange, onRetryPush, onOpenNotificationSettings)
+            PushSection(it, row.push, pushBusy, notificationsBlocked, row.silenceSupported, row.noticesSupported, row.certNoticesSupported, row.nodeNoticesSupported, row.supportNoticesSupported, onPushChange, onRetryPush, onOpenNotificationSettings)
         }
         // Anlaufzeit und Wartungsfrist beim Agenten; nicht in der Demo ohne Zustand, nicht bei einem Agenten ohne sie.
         NodeSettingsSection(nodeSettings, onSaveNodeSettings)
@@ -294,6 +295,7 @@ private fun PushSection(
     noticesSupported: Boolean,
     certNoticesSupported: Boolean,
     nodeNoticesSupported: Boolean,
+    supportNoticesSupported: Boolean,
     onChange: (PushSwitches) -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -308,9 +310,11 @@ private fun PushSection(
             stringResource(R.string.push_cert_unsupported).takeIf { !certNoticesSupported },
             stringResource(R.string.push_node_footer),
             stringResource(R.string.push_node_unsupported).takeIf { !nodeNoticesSupported },
+            stringResource(R.string.push_support_footer),
+            stringResource(R.string.push_support_unsupported).takeIf { !supportNoticesSupported },
         ).joinToString("\n\n")
     }
-    // Details gibt es nur zu Rot, Gelb, Grün, Sicherheitslücken, Zertifikaten und verschwundenen Nodes.
+    // Details gibt es nur zu Rot, Gelb, Grün, Sicherheitslücken, Zertifikaten, verschwundenen Nodes und Support-Ende.
     val colours = switches.hasDetails
     fun set(next: PushSwitches) = onChange(if (next.hasDetails) next else next.copy(details = false))
     Section(stringResource(R.string.push_title), footer = footer) {
@@ -338,6 +342,11 @@ private fun PushSection(
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
                 SwitchRow(stringResource(R.string.push_node), switches.nodeMin != NodeThreshold.OFF, !busy && nodeNoticesSupported) {
                     set(switches.copy(nodeMin = if (it) NodeThreshold.LOST else NodeThreshold.OFF))
+                }
+                // Relay ohne `support`: ebenso gesperrt.
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)
+                SwitchRow(stringResource(R.string.push_support), switches.supportMin != SupportThreshold.OFF, !busy && supportNoticesSupported) {
+                    set(switches.copy(supportMin = if (it) SupportThreshold.DUE else SupportThreshold.OFF))
                 }
                 if (blocked && switches.anyOn) {
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = Kp.colors.separator)

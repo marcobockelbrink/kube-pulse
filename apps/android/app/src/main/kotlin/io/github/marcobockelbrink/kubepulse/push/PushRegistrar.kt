@@ -10,12 +10,14 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.RelaySupport
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import io.github.marcobockelbrink.kubepulse.store.DeferredCerts
 import io.github.marcobockelbrink.kubepulse.store.DeferredNodes
+import io.github.marcobockelbrink.kubepulse.store.DeferredSupport
 import io.github.marcobockelbrink.kubepulse.store.DeferredNotices
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -140,8 +142,12 @@ class PushRegistrar(
             val retryCve = repo.deferredNotices(record.id)?.takeIf { it.cve != null && due(it.since) }?.cve
             val retryCert = repo.deferredCerts(record.id)?.takeIf { it.cert != null && due(it.since) }?.cert
             val retryNode = repo.deferredNodes(record.id)?.takeIf { it.node != null && due(it.since) }?.node
-            if (repo.pushSynced(record.id) == tag && !repo.quietPush(record.id) && retryCve == null && retryCert == null && retryNode == null) continue
-            val switches = push.copy(cveMin = retryCve ?: push.cveMin, certMin = retryCert ?: push.certMin, nodeMin = retryNode ?: push.nodeMin)
+            val retrySupport = repo.deferredSupport(record.id)?.takeIf { it.support != null && due(it.since) }?.support
+            if (repo.pushSynced(record.id) == tag && !repo.quietPush(record.id) && retryCve == null && retryCert == null && retryNode == null && retrySupport == null) continue
+            val switches = push.copy(
+                cveMin = retryCve ?: push.cveMin, certMin = retryCert ?: push.certMin, nodeMin = retryNode ?: push.nodeMin,
+                supportMin = retrySupport ?: push.supportMin,
+            )
             relay.subscribe(cfg, repo.deviceId(), current, switches).onSuccess { support -> applied(record.id, switches, support, tag) }
         }
     }
@@ -151,7 +157,7 @@ class PushRegistrar(
      * es auch gespeichert. Nur eine gesendete Schwelle sagt etwas darüber, ob der Relay Hinweise (bzw. Zertifikats-
      * Hinweise) kann: angenommen → Vormerkung gelöscht, abgelehnt → vorgemerkt (täglich still neu, siehe [sync]).
      * Alles gilt getrennt: Ein Relay, der nur `cve` kennt, lehnt `cert` und `node` ab; ein Relay mit `cve` und `cert` lehnt nur
-     * `node` ab; die Schwelle für `cve` geht nie verloren.
+     * `node` und `support` ab; die Schwelle für `cve` geht nie verloren.
      */
     private fun applied(id: UUID, switches: PushSwitches, support: RelaySupport, tag: String) {
         var stored = switches
@@ -159,6 +165,8 @@ class PushRegistrar(
         if (!support.notices) stored = stored.copy(cveMin = CveThreshold.OFF)
         if (!support.certNotices) stored = stored.copy(certMin = CertThreshold.OFF)
         if (!support.nodeNotices) stored = stored.copy(nodeMin = NodeThreshold.OFF)
+        if (!support.supportNotices) stored = stored.copy(supportMin = SupportThreshold.OFF)
+        val sentSupport = switches.supportMin != SupportThreshold.OFF
         val sentNode = switches.nodeMin != NodeThreshold.OFF
         val sentCve = switches.cveMin != CveThreshold.OFF
         val sentCert = switches.certMin != CertThreshold.OFF
@@ -170,6 +178,8 @@ class PushRegistrar(
             certsAccepted = sentCert && support.certNotices,
             nodes = if (sentNode && !support.nodeNotices) DeferredNodes(clock.instant(), switches.nodeMin) else null,
             nodesAccepted = sentNode && support.nodeNotices,
+            support = if (sentSupport && !support.supportNotices) DeferredSupport(clock.instant(), switches.supportMin) else null,
+            supportAccepted = sentSupport && support.supportNotices,
         )
     }
 

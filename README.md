@@ -140,7 +140,7 @@ Farbwechsel (CLI: `kubepulse events`). Bauen, Installieren und Sicherheitsmodell
 [ADR-004](docs/adr/004-native-apps.md).
 
 Die Android-App (`apps/android/`, Kotlin/Jetpack Compose) zeigt dieselbe Ampel, mit
-Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, verschwundene Nodes) über den Relay und Firebase Cloud
+Benachrichtigungen je Cluster (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, verschwundene Nodes, Support-Ende) über den Relay und Firebase Cloud
 Messaging; Clusternamen und Details sieht dabei nur das Telefon. Bauen (`make -C apps/android check`),
 Signieren und Sicherheitsmodell: [docs/app-android.md](docs/app-android.md).
 

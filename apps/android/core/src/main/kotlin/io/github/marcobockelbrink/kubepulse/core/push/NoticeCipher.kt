@@ -75,6 +75,16 @@ object NoticeCipher {
             null
         }
     }
+
+    /** Kurztext eines `support`-Hinweises (AAD mit der Art `support`); `null` bei fehlendem oder unbrauchbarem Blob. */
+    fun openSupportDetailsOrNull(key: ByteArray, clusterId: String, blob: String?): SupportDetails? {
+        if (blob.isNullOrEmpty()) return null
+        return try {
+            SupportDetails.parse(open(key, clusterId, "support", blob))
+        } catch (_: NoticeException) {
+            null
+        }
+    }
 }
 
 /**
@@ -166,6 +176,29 @@ data class NodeDetails(val name: String, val at: Instant?, val ready: Boolean, v
             }
             val minutes = ((o["m"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: 0L).coerceIn(0L, MAX_MINUTES).toInt()
             return NodeDetails(name, at, ready = text("s") == "ready", notReadyMinutes = minutes)
+        }
+    }
+}
+
+/**
+ * Klartext eines Hinweises der Art `support` (`pushproto.SupportDetails`): `v` (Nebenversion, „1.35“), `e` (letzter Tag
+ * mit Support, `2006-01-02`, UTC). Gesäubert.
+ */
+data class SupportDetails(val version: String, val ends: LocalDate) {
+    companion object {
+        private const val MAX_VERSION = 32
+
+        /** Wirft, wenn es kein JSON-Objekt ist oder Version oder Datum fehlen. */
+        fun parse(json: ByteArray): SupportDetails {
+            val o = try {
+                Json.parseToJsonElement(String(json, Charsets.UTF_8)) as? JsonObject
+            } catch (_: IllegalArgumentException) {
+                null
+            } ?: throw NoticeCipher.NoticeException("notice: not json")
+            fun raw(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: ""
+            val version = PushText.sanitise(raw("v"), MAX_VERSION).ifEmpty { throw NoticeCipher.NoticeException("notice: no version") }
+            val ends = CertDetails.date(raw("e")) ?: throw NoticeCipher.NoticeException("notice: no date")
+            return SupportDetails(version, ends.atZone(ZoneOffset.UTC).toLocalDate())
         }
     }
 }

@@ -124,7 +124,7 @@ class RelayClientTest {
     fun subscribeCarriesTheNoticeThreshold() = withRelay({ json("""{"ok":true}""") }) { idp, c ->
         runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }.getOrThrow()
         val body = Json.parseToJsonElement(idp.requests.single().body).jsonObject
-        assertEquals("""{"cve":"high","cert":"d30","node":"lost"}""", body.getValue("notice_min").toString())
+        assertEquals("""{"cve":"high","cert":"d30","node":"lost","support":"due"}""", body.getValue("notice_min").toString())
         assertEquals("notice_min", body.keys.last())
         runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches(true, false, false, false, unreachable = true)) }.getOrThrow()
         assertFalse(Json.parseToJsonElement(idp.requests.last().body).jsonObject.containsKey("notice_min"))
@@ -138,9 +138,9 @@ class RelayClientTest {
         if (it.body.contains("notice_min")) problem(400, "invalid_field") else json("""{"ok":true}""")
     }) { idp, c ->
         val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
-        assertEquals(RelaySupport(unreachable = true, notices = false, certNotices = false, nodeNotices = false), r.getOrThrow())
-        assertEquals("alle drei, cve und cert, nur cve, keins", 4, idp.requests.size)
-        assertEquals("""{"cve":"high"}""", Json.parseToJsonElement(idp.requests[2].body).jsonObject.getValue("notice_min").toString())
+        assertEquals(RelaySupport(unreachable = true, notices = false, certNotices = false, nodeNotices = false, supportNotices = false), r.getOrThrow())
+        assertEquals("alle vier, ohne support, ohne node, nur cve, keins", 5, idp.requests.size)
+        assertEquals("""{"cve":"high"}""", Json.parseToJsonElement(idp.requests[3].body).jsonObject.getValue("notice_min").toString())
         val second = Json.parseToJsonElement(idp.requests.last().body).jsonObject
         assertFalse(second.containsKey("notice_min"))
         assertTrue(second.getValue("unreachable").jsonPrimitive.boolean)
@@ -170,9 +170,9 @@ class RelayClientTest {
         if (it.body.contains("\"cert\"")) problem(400, "invalid_field") else json("""{"ok":true}""")
     }) { idp, c ->
         val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
-        assertEquals(RelaySupport(unreachable = true, notices = true, certNotices = false, nodeNotices = false), r.getOrThrow())
+        assertEquals(RelaySupport(unreachable = true, notices = true, certNotices = false, nodeNotices = false, supportNotices = false), r.getOrThrow())
         assertEquals(
-            listOf("""{"cve":"high","cert":"d30","node":"lost"}""", """{"cve":"high","cert":"d30"}""", """{"cve":"high"}"""),
+            listOf("""{"cve":"high","cert":"d30","node":"lost","support":"due"}""", """{"cve":"high","cert":"d30","node":"lost"}""", """{"cve":"high","cert":"d30"}""", """{"cve":"high"}"""),
             idp.requests.map { noticeMin(it) },
         )
         val signed = idp.requests.last()
@@ -196,19 +196,30 @@ class RelayClientTest {
         if (it.body.contains("notice_min") || it.body.contains("unreachable")) problem(400, "invalid_field") else json("""{"ok":true}""")
     }) { idp, c ->
         val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
-        assertEquals(RelaySupport(unreachable = false, notices = false, certNotices = false, nodeNotices = false), r.getOrThrow())
-        assertEquals(listOf("""{"cve":"high","cert":"d30","node":"lost"}""", """{"cve":"high","cert":"d30"}""", """{"cve":"high"}""", null, null), idp.requests.map { noticeMin(it) })
-        assertEquals(listOf(true, true, true, true, false), idp.requests.map { Json.parseToJsonElement(it.body).jsonObject.containsKey("unreachable") })
+        assertEquals(RelaySupport(unreachable = false, notices = false, certNotices = false, nodeNotices = false, supportNotices = false), r.getOrThrow())
+        assertEquals(listOf("""{"cve":"high","cert":"d30","node":"lost","support":"due"}""", """{"cve":"high","cert":"d30","node":"lost"}""", """{"cve":"high","cert":"d30"}""", """{"cve":"high"}""", null, null), idp.requests.map { noticeMin(it) })
+        assertEquals(listOf(true, true, true, true, true, false), idp.requests.map { Json.parseToJsonElement(it.body).jsonObject.containsKey("unreachable") })
     }
 
-    /** Relay mit `cve` und `cert`, aber ohne `node`: `node` fällt zuerst weg, die anderen bleiben. */
+    /** Relay mit `cve` und `cert`: `support` und `node` fallen weg, die anderen bleiben. */
     @Test
-    fun relayThatKnowsCveAndCertDropsOnlyNode() = withRelay({
+    fun relayThatKnowsCveAndCertDropsTheNewerKinds() = withRelay({
         if (it.body.contains("\"node\"")) problem(400, "invalid_field") else json("""{"ok":true}""")
     }) { idp, c ->
         val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
-        assertEquals(RelaySupport(unreachable = true, notices = true, certNotices = true, nodeNotices = false), r.getOrThrow())
-        assertEquals(listOf("""{"cve":"high","cert":"d30","node":"lost"}""", """{"cve":"high","cert":"d30"}"""), idp.requests.map { noticeMin(it) })
+        assertEquals(RelaySupport(unreachable = true, notices = true, certNotices = true, nodeNotices = false, supportNotices = false), r.getOrThrow())
+        assertEquals(listOf("""{"cve":"high","cert":"d30","node":"lost","support":"due"}""", """{"cve":"high","cert":"d30","node":"lost"}""", """{"cve":"high","cert":"d30"}"""), idp.requests.map { noticeMin(it) })
+    }
+
+    /** Relay ohne `support`: nur diese Art fällt weg. */
+    @Test
+    fun relayWithoutSupportKeepsTheRest() = withRelay({
+        if (it.body.contains("\"support\"")) problem(400, "invalid_field") else json("""{"ok":true}""")
+    }) { idp, c ->
+        val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
+        assertEquals(RelaySupport.ALL.copy(supportNotices = false), r.getOrThrow())
+        assertEquals("""{"cve":"high","cert":"d30","node":"lost"}""", noticeMin(idp.requests.last()))
+        assertEquals(2, idp.requests.size)
     }
 
     /** Nur `node` verlangt und abgelehnt: ohne `notice_min` anmelden, `cve` und `cert` sind nicht abgelehnt. */
@@ -245,8 +256,8 @@ class RelayClientTest {
         if (it.body.contains("unreachable")) problem(400, "invalid_field") else json("""{"ok":true}""")
     }) { idp, c ->
         val r = runBlocking { c.subscribe(cfg(idp), device, token, PushSwitches.DEFAULT_NEW) }
-        assertEquals(RelaySupport(unreachable = false, notices = false, certNotices = false, nodeNotices = false), r.getOrThrow())
-        assertEquals("alle Schwellen, ohne node, nur cve, ohne Schwelle, ohne beide Felder", 5, idp.requests.size)
+        assertEquals(RelaySupport(unreachable = false, notices = false, certNotices = false, nodeNotices = false, supportNotices = false), r.getOrThrow())
+        assertEquals("alle Schwellen, ohne support, ohne node, nur cve, ohne Schwelle, ohne beide Felder", 6, idp.requests.size)
         val second = idp.requests.last()
         assertFalse(Json.parseToJsonElement(second.body).jsonObject.containsKey("unreachable"))
         assertFalse(Json.parseToJsonElement(second.body).jsonObject.containsKey("notice_min"))

@@ -6,6 +6,7 @@ import io.github.marcobockelbrink.kubepulse.core.oidc.Tokens
 import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
 import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushClusterConfig
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
@@ -105,6 +106,12 @@ data class DeferredCerts(val since: Instant, val cert: CertThreshold?)
  * die abgelehnte Schwelle, die die App einmal am Tag still neu versucht (`null`: nicht mehr, eigene Wahl).
  */
 data class DeferredNodes(val since: Instant, val node: NodeThreshold?)
+
+/**
+ * Der Relay eines Clusters hat seit [since] den Schalter „Support-Ende“ abgelehnt (er kennt `support` nicht). [support]:
+ * was die App einmal am Tag still neu versucht (`null`: nicht mehr, eigene Wahl).
+ */
+data class DeferredSupport(val since: Instant, val support: SupportThreshold?)
 
 /** Vorgemerkte Abmeldung beim Relay (Cluster entfernt, Relay nicht erreichbar). */
 data class PendingUnsubscribe(val config: PushClusterConfig, val since: Instant)
@@ -281,8 +288,8 @@ class ClusterRepository(
      * Schalter speichern, nachdem der Relay sie angenommen hat. [synced]: Kennung des FCM-Tokens, mit dem das
      * Gerät jetzt angemeldet ist (`null` = abgemeldet). [notices]: Antwort auf eine gesendete Schwelle
      * (`null`: keine gesendet, dann bleibt der Vermerk, wie er ist; angenommen: gelöscht; abgelehnt: vorgemerkt).
-     * [certs]/[certsAccepted] und [nodes]/[nodesAccepted]: dasselbe für die Schwellen der Zertifikate und der verschwundenen
-     * Nodes. Eine stille Umstellung ([quietPush]) ist
+     * [certs]/[certsAccepted], [nodes]/[nodesAccepted] und [support]/[supportAccepted]: dasselbe für Zertifikate,
+     * verschwundene Nodes und Support-Ende. Eine stille Umstellung ([quietPush]) ist
      * damit erledigt.
      */
     fun applyPush(
@@ -290,6 +297,7 @@ class ClusterRepository(
         notices: DeferredNotices? = null, noticesAccepted: Boolean = false,
         certs: DeferredCerts? = null, certsAccepted: Boolean = false,
         nodes: DeferredNodes? = null, nodesAccepted: Boolean = false,
+        support: DeferredSupport? = null, supportAccepted: Boolean = false,
     ) = mutate { d ->
         if (d.records.none { it.id == id }) return@mutate d
         d.copy(
@@ -313,6 +321,11 @@ class ClusterRepository(
                 nodesAccepted -> d.noNodeNotices - id
                 else -> d.noNodeNotices
             },
+            noSupportNotices = when {
+                support != null -> d.noSupportNotices + (id to support)
+                supportAccepted -> d.noSupportNotices - id
+                else -> d.noSupportNotices
+            },
             quiet = d.quiet - id,
         )
     }
@@ -331,6 +344,9 @@ class ClusterRepository(
 
     /** Der Relay dieses Clusters hat die Schwelle für verschwundene Nodes abgelehnt (kennt `node` nicht); `null`: kennt sie (oder nie gefragt). */
     fun deferredNodes(id: UUID): DeferredNodes? = data?.noNodeNotices?.get(id)
+
+    /** Der Relay dieses Clusters hat den Schalter „Support-Ende“ abgelehnt; `null`: kennt ihn (oder nie gefragt). */
+    fun deferredSupport(id: UUID): DeferredSupport? = data?.noSupportNotices?.get(id)
 
     /**
      * Die gespeicherten Schalter sind eine Umstellung, die der Nutzer nicht ausgelöst hat (Update: Schwellen „ab
@@ -354,6 +370,12 @@ class ClusterRepository(
     fun dropDeferredNode(id: UUID) = mutate { d ->
         val n = d.noNodeNotices[id] ?: return@mutate d
         d.copy(noNodeNotices = d.noNodeNotices + (id to n.copy(node = null)))
+    }
+
+    /** Eigene Wahl des Schalters „Support-Ende“: der vorgemerkte wird nicht mehr nachgeholt. */
+    fun dropDeferredSupport(id: UUID) = mutate { d ->
+        val n = d.noSupportNotices[id] ?: return@mutate d
+        d.copy(noSupportNotices = d.noSupportNotices + (id to n.copy(support = null)))
     }
 
     /** Zuletzt beim Relay gelesener Stand je Cluster (Schlafzeit, letzte Meldung, Abmeldung). */
@@ -448,6 +470,7 @@ class ClusterRepository(
             noNotices = d.noNotices - id,
             noCertNotices = d.noCertNotices - id,
             noNodeNotices = d.noNodeNotices - id,
+            noSupportNotices = d.noSupportNotices - id,
             quiet = d.quiet - id,
             wanted = d.wanted - id,
             unsub = if (queue) d.unsub + PendingUnsubscribe(cfg!!, now) else d.unsub,
@@ -510,6 +533,8 @@ internal data class StoreData(
     val quiet: Set<UUID> = emptySet(),
     /** Cluster, deren Relay die Schwelle für verschwundene Nodes abgelehnt hat (siehe [DeferredNodes]). */
     val noNodeNotices: Map<UUID, DeferredNodes> = emptyMap(),
+    /** Cluster, deren Relay den Schalter „Support-Ende“ abgelehnt hat (siehe [DeferredSupport]). */
+    val noSupportNotices: Map<UUID, DeferredSupport> = emptyMap(),
 ) {
     companion object {
         val EMPTY = StoreData(emptyList(), emptyMap(), emptyMap(), emptySet(), emptyMap())
@@ -528,6 +553,7 @@ internal object StoreCodec {
     private const val NOTICES_MIGRATED = "push_notices"
     private const val CERTS_MIGRATED = "push_certs"
     private const val NODES_MIGRATED = "push_nodes"
+    private const val SUPPORT_MIGRATED = "push_support"
     private val DEVICE = Regex("[0-9a-f]{32}")
     private val b64 = Base64.getEncoder()
     private val b64d = Base64.getDecoder()
@@ -596,6 +622,18 @@ internal object StoreCodec {
                     put(id.toString(), buildJsonObject {
                         put("since_ms", n.since.toEpochMilli())
                         n.node?.let { put("node", it.wire) }
+                    })
+                }
+            })
+        }
+        // Die Umstellung des Bestands auf „Support-Ende: an“ ist erledigt (siehe decode).
+        put(SUPPORT_MIGRATED, true)
+        if (d.noSupportNotices.isNotEmpty()) {
+            put("push_no_support_notices", buildJsonObject {
+                d.noSupportNotices.forEach { (id, n) ->
+                    put(id.toString(), buildJsonObject {
+                        put("since_ms", n.since.toEpochMilli())
+                        n.support?.let { put("support", it.wire) }
                     })
                 }
             })
@@ -679,19 +717,28 @@ internal object StoreCodec {
             val node = (o["node"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(NodeThreshold::parse)?.takeIf { it != NodeThreshold.OFF }
             id to DeferredNodes(Instant.ofEpochMilli(since), node)
         }?.toMap() ?: emptyMap()
+        val noSupportNotices = (root["push_no_support_notices"] as? JsonObject)?.entries?.mapNotNull { (k, v) ->
+            val id = runCatching { UUID.fromString(k) }.getOrNull() ?: return@mapNotNull null
+            val o = v as? JsonObject ?: return@mapNotNull null
+            val since = (o["since_ms"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: return@mapNotNull null
+            val support = (o["support"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(SupportThreshold::parse)?.takeIf { it != SupportThreshold.OFF }
+            id to DeferredSupport(Instant.ofEpochMilli(since), support)
+        }?.toMap() ?: emptyMap()
         val quiet = (root["push_quiet"] as? JsonArray)?.mapNotNull {
             (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.let { s -> runCatching { UUID.fromString(s) }.getOrNull() }
         }?.toSet() ?: emptySet()
         val data = StoreData(
             records, chains, tokens, unbound, push, device, synced, unsub, defaults, wanted, pendingChains, noSilence, relayStates,
-            noNotices, noCertNotices, quiet, noNodeNotices,
+            noNotices, noCertNotices, quiet, noNodeNotices, noSupportNotices,
         )
         val noticesMigrated = (root[NOTICES_MIGRATED] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
         val certsMigrated = (root[CERTS_MIGRATED] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
         val nodesMigrated = (root[NODES_MIGRATED] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
         val notices = if (noticesMigrated) data else migrateToNotices(data)
         val certs = if (certsMigrated) notices else migrateToCerts(notices)
-        return if (nodesMigrated) certs else migrateToNodes(certs)
+        val supportMigrated = (root[SUPPORT_MIGRATED] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+        val nodes = if (nodesMigrated) certs else migrateToNodes(certs)
+        return if (supportMigrated) nodes else migrateToSupport(nodes)
     }
 
     /**
@@ -757,6 +804,17 @@ internal object StoreCodec {
     }
 
     /**
+     * Bestand vor den Hinweisen zum Support-Ende (wie iOS `migrateToSupport`): wie [migrateToNodes], jetzt mit
+     * „Support-Ende: an“. Wer schon umgestellt ist (Vermerk `push_support`), behält seine Wahl, auch „Aus“.
+     */
+    private fun migrateToSupport(d: StoreData): StoreData {
+        fun on(p: PushSwitches) = if (p.anyOn && p.supportMin == SupportThreshold.OFF) p.copy(supportMin = SupportThreshold.DUE) else p
+        val records = d.records.map { r -> r.push?.let { r.copy(push = on(it)) } ?: r }
+        val changed = records.zip(d.records).filter { (new, old) -> new.push != old.push }.map { it.first.id }
+        return d.copy(records = records, pushDefaults = d.pushDefaults?.let(::on), quiet = d.quiet + changed)
+    }
+
+    /**
      * OIDC wie bisher (`issuer`, `client`, kein `access`: ältere Builds lesen den Eintrag weiter); Einladung mit
      * `access: "invite"`, `invite_person`, `invite_device` und ohne Aussteller.
      */
@@ -795,6 +853,7 @@ internal object StoreCodec {
         put("cve", p.cveMin.wire)
         put("cert", p.certMin.wire)
         put("node", p.nodeMin.wire)
+        put("support", p.supportMin.wire)
     }
 
     /**
@@ -810,7 +869,8 @@ internal object StoreCodec {
         val cve = CveThreshold.parse((p["cve"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
         val cert = CertThreshold.parse((p["cert"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
         val node = NodeThreshold.parse((p["node"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
-        return PushSwitches(red, yellow, green, p.bool("details"), unreachable, cve, cert, node)
+        val support = SupportThreshold.parse((p["support"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
+        return PushSwitches(red, yellow, green, p.bool("details"), unreachable, cve, cert, node, support)
     }
 
     fun record(e: JsonElement): ClusterRecord {

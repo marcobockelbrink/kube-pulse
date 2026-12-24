@@ -72,7 +72,7 @@ class AppModelCertTest {
         val env = TestEnv(this)
         env.relay.noCertNotices = true
         val (model, id) = subscribed(env)
-        assertEquals(PushSwitches.DEFAULT_NEW.copy(certMin = CertThreshold.OFF, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF), model.row(id).push)
+        assertEquals(PushSwitches.DEFAULT_NEW.copy(certMin = CertThreshold.OFF, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF, supportMin = io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.OFF), model.row(id).push)
         assertFalse(model.row(id).certNoticesSupported)
         assertTrue("Sicherheitslücken kennt er", model.row(id).noticesSupported)
         assertEquals(DeferredCerts(env.clock.instant(), CertThreshold.D30), env.reopen().deferredCerts(id))
@@ -86,7 +86,7 @@ class AppModelCertTest {
         val env = TestEnv(this)
         env.relay.noNotices = true
         val (model, id) = subscribed(env)
-        assertEquals(PushSwitches.DEFAULT_NEW.copy(cveMin = CveThreshold.OFF, certMin = CertThreshold.OFF, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF), model.row(id).push)
+        assertEquals(PushSwitches.DEFAULT_NEW.copy(cveMin = CveThreshold.OFF, certMin = CertThreshold.OFF, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF, supportMin = io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.OFF), model.row(id).push)
         assertFalse(model.row(id).noticesSupported)
         assertFalse(model.row(id).certNoticesSupported)
         assertEquals(DeferredNotices(env.clock.instant(), CveThreshold.HIGH), env.reopen().deferredNotices(id))

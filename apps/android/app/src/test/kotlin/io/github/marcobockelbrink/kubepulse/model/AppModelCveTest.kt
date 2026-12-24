@@ -63,7 +63,7 @@ class AppModelCveTest {
         val (model, id) = subscribed(env)
         assertEquals(
             "ein Relay ohne Hinweise lehnt auch die Zertifikats-Schwelle ab",
-            PushSwitches.DEFAULT_NEW.copy(cveMin = CveThreshold.OFF, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF),
+            PushSwitches.DEFAULT_NEW.copy(cveMin = CveThreshold.OFF, certMin = io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF, nodeMin = io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF, supportMin = io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.OFF),
             model.row(id).push,
         )
         assertFalse(model.row(id).noticesSupported)

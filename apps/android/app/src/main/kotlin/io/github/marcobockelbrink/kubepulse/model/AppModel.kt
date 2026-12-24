@@ -37,6 +37,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushError
 import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.push.CertThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold
+import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.CveThreshold
 import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.push.NoFcmToken
@@ -300,6 +301,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     noticesSupported = repo.deferredNotices(r.id) == null,
                     certNoticesSupported = repo.deferredCerts(r.id) == null,
                     nodeNoticesSupported = repo.deferredNodes(r.id) == null,
+                    supportNoticesSupported = repo.deferredSupport(r.id) == null,
                 )
             },
         )
@@ -949,7 +951,8 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                     (switches.green && !before.green) || (switches.unreachable && !before.unreachable) ||
                     (switches.cveMin != CveThreshold.OFF && before.cveMin == CveThreshold.OFF) ||
                     (switches.certMin != CertThreshold.OFF && before.certMin == CertThreshold.OFF) ||
-                    (switches.nodeMin != NodeThreshold.OFF && before.nodeMin == NodeThreshold.OFF)
+                    (switches.nodeMin != NodeThreshold.OFF && before.nodeMin == NodeThreshold.OFF) ||
+                    (switches.supportMin != SupportThreshold.OFF && before.supportMin == SupportThreshold.OFF)
                 if (turningOn && !ensureNotifications()) {
                     mutableProblem.value = Problem.NOTIFICATIONS_OFF
                     return@launch
@@ -962,6 +965,7 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
                 if (switches.cveMin != before.cveMin) io { repo.dropDeferredCve(id) }
                 if (switches.certMin != before.certMin) io { repo.dropDeferredCert(id) }
                 if (switches.nodeMin != before.nodeMin) io { repo.dropDeferredNode(id) }
+                if (switches.supportMin != before.supportMin) io { repo.dropDeferredSupport(id) }
                 io { reg.apply(id, cfg, switches) }.onFailure { mutableProblem.value = Problem.of(it) }
                 records.value = repo.records()
                 relayStates.value = repo.relayStates()

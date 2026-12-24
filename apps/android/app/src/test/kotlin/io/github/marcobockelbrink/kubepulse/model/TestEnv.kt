@@ -364,6 +364,9 @@ class FakeRelay : RelayApi {
     /** Relay mit `cve` und `cert`, aber ohne `node`: lehnt die Schwelle für verschwundene Nodes ab. */
     var noNodeNotices = false
 
+    /** Relay ohne `support`: lehnt nur den Schalter „Support-Ende“ ab. */
+    var noSupportNotices = false
+
     /** Antwort auf die Abfrage des Stands; [stateFailure] lässt sie scheitern. */
     var state = ClusterRelayState(null, Instant.EPOCH, null)
     var stateFailure: PushError? = null
@@ -379,6 +382,7 @@ class FakeRelay : RelayApi {
         val noThreshold = switches.cveMin == io.github.marcobockelbrink.kubepulse.core.push.CveThreshold.OFF
         val noCertThreshold = switches.certMin == io.github.marcobockelbrink.kubepulse.core.push.CertThreshold.OFF
         val noNodeThreshold = switches.nodeMin == io.github.marcobockelbrink.kubepulse.core.push.NodeThreshold.OFF
+        val noSupport = switches.supportMin == io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.OFF
         return result().also { if (it.isSuccess) calls += RelayCall("PUT", cfg.clusterId, fcmToken, switches) }
             .map {
                 RelaySupport(
@@ -386,6 +390,7 @@ class FakeRelay : RelayApi {
                     notices = noThreshold || !(oldRelay || noNotices),
                     certNotices = noCertThreshold || !(oldRelay || noNotices || noCertNotices),
                     nodeNotices = noNodeThreshold || !(oldRelay || noNotices || noCertNotices || noNodeNotices),
+                    supportNotices = noSupport || !(oldRelay || noNotices || noCertNotices || noNodeNotices || noSupportNotices),
                 )
             }
     }
