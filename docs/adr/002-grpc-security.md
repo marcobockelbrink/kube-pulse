@@ -25,3 +25,5 @@ Die gRPC-API lief ohne TLS, ohne Anmeldung und ohne Grenzen. Die Apps sind rein 
 - Der Agent braucht `create` auf `subjectaccessreviews`.
 - Geräte-Zertifikate müssen ausgestellt und alle 30 Tage erneuert werden; das Onboarding in der App ist ein späterer Meilenstein.
 - Ohne vollständige Sicherheitskonfiguration startet der Agent nicht.
+
+**Ergänzt 2026-12-23:** Die Geräte-Anmeldung gibt es seit [ADR-003](003-device-enrollment.md). Eingeladene Geräte rufen ohne Token auf ([ADR-005](005-invitation-enrollment.md)); für sie ersetzt der Eintrag der Einladung Token und Bindung.

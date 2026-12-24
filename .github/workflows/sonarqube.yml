@@ -44,7 +44,7 @@ jobs:
               echo "::warning title=SonarQube übersprungen::Dependabot-Lauf ohne SONAR_TOKEN."
               exit 0
             fi
-            echo "::error title=SonarQube nicht gelaufen::Repo-Secret SONAR_TOKEN fehlt (siehe docs/security-and-runners.md, Abschnitt 6)."
+            echo "::error title=SonarQube nicht gelaufen::Repo-Secret SONAR_TOKEN fehlt (siehe docs/security-and-runners.md, Abschnitt 5)."
             exit 1
           fi
           sonar-scanner
