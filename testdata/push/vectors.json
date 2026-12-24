@@ -59,6 +59,15 @@
     "nonce": "e0e1e2e3e4e5e6e7e8e9eaeb",
     "blob": "4OHi4+Tl5ufo6errbBV2PQS5dYn+3A+YWmilDYX7NX3lSFqU/tFHVYPcw81jDG1CjpF5xAs7UVDfYZxk9T4JywB2DHdKVi9zCyb+ilmqxMLySCC/Z5jt+aregPBAnVZDvkW1Yw=="
   },
+  "notice_support": {
+    "cluster_id": "66bd7e29306bc0837bebbf2b330fbb46",
+    "kind": "support",
+    "key": "1.35/60",
+    "tag": "b3d892129a66d3310d5e3ddb869622fe",
+    "plaintext": "{\"v\":\"1.35\",\"e\":\"2027-02-28\"}",
+    "nonce": "f0f1f2f3f4f5f6f7f8f9fafb",
+    "blob": "8PHy8/T19vf4+fr7fPDROv9xmEcuLMlq0lhlXUkSZoI6mM2mlclaHCcEnHQk/IDJ332QpHAurdTd"
+  },
   "sleep": {
     "schedule": {
       "tz": "Europe/Berlin",

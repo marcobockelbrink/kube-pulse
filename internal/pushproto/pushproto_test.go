@@ -44,6 +44,8 @@ type vectors struct {
 	NoticeCert noticeVector `json:"notice_cert"`
 	// NoticeNode: ein Hinweis der Art node (ungeplant verschwundener Node).
 	NoticeNode noticeVector `json:"notice_node"`
+	// NoticeSupport: ein Hinweis der Art support (Support-Ende der Kubernetes-Version).
+	NoticeSupport noticeVector `json:"notice_support"`
 
 	Sleep sleepVector `json:"sleep"`
 	// SleepDST: Fensterränder in der übersprungenen und in der doppelten Stunde.
@@ -180,6 +182,11 @@ func buildVectors(t *testing.T) vectors {
 		t.Fatal(err)
 	}
 
+	supportNonce := supportVectorNonce()
+	supportBlob, err := sealSupportWithNonce(keys.Detail, cid, supportVectorDetails, supportNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
 	nodeNonce := nodeVectorNonce()
 	nodeBlob, err := sealNodeWithNonce(keys.Detail, cid, nodeVectorDetails(), nodeNonce)
 	if err != nil {
@@ -233,6 +240,15 @@ func buildVectors(t *testing.T) vectors {
 			Plaintext: nodeVectorPlain(),
 			Nonce:     hex.EncodeToString(nodeNonce[:]),
 			Blob:      nodeBlob,
+		},
+		NoticeSupport: noticeVector{
+			ClusterID: cid,
+			Kind:      "support",
+			Key:       supportVectorKey,
+			Tag:       NoticeTag(keys.Detail, "support", supportVectorKey),
+			Plaintext: supportVectorPlain,
+			Nonce:     hex.EncodeToString(supportNonce[:]),
+			Blob:      supportBlob,
 		},
 		Sleep:    buildSleepVector(t, nightsAndWeekends(), sleepVectorTimes),
 		SleepDST: buildSleepVector(t, dstEdges(), sleepDSTVectorTimes),
@@ -728,5 +744,59 @@ func TestDeriveSettingsKeyNotFromReportKey(t *testing.T) {
 	}
 	if bytes.Equal(fromReport, k.Settings[:]) {
 		t.Fatal("settings key must not be derivable from report_key")
+	}
+}
+
+const (
+	supportVectorKey   = "1.35/60"
+	supportVectorPlain = `{"v":"1.35","e":"2027-02-28"}`
+)
+
+var supportVectorDetails = SupportDetails{Version: "1.35", Ends: "2027-02-28"}
+
+func supportVectorNonce() [12]byte {
+	var nonce [12]byte
+	for i := range nonce {
+		nonce[i] = byte(0xf0 + i)
+	}
+	return nonce
+}
+
+// Verhalten: Die Art support hat genau die Stufe due (der Zeitpunkt steckt nur
+// im Tag), löst nur ausdrücklich auf und ist als Schwelle zulässig.
+func TestNoticeKindsSupport(t *testing.T) {
+	if got := NoticeKinds["support"]; len(got) != 1 || got[0] != "due" {
+		t.Errorf("support levels = %v, want [due]", got)
+	}
+	if !ExplicitResolveKinds["support"] {
+		t.Error("support muss ausdrücklich auflösen")
+	}
+	if !ValidNoticeMin(map[string]string{"node": "lost", "support": "due"}) {
+		t.Error("support-Schwelle muss gültig sein")
+	}
+	if ValidNoticeMin(map[string]string{"support": "lost"}) {
+		t.Error("node-Stufe bei support darf nicht gelten")
+	}
+}
+
+// Verhalten: Der support-Vektor ist mit fester Nonce reproduzierbar, hat den
+// vereinbarten Klartext und lässt sich öffnen.
+func TestSealSupportVector(t *testing.T) {
+	v := loadVectors(t)
+	n := v.NoticeSupport
+	if n.ClusterID != v.ClusterID || n.Kind != "support" || n.Key != supportVectorKey || n.Plaintext != supportVectorPlain {
+		t.Fatalf("notice_support: %+v", n)
+	}
+	dk := unhex32(t, v.DetailKey)
+	if want := NoticeTag(dk, "support", n.Key); n.Tag != want {
+		t.Errorf("tag = %s, want %s", n.Tag, want)
+	}
+	blob, err := sealSupportWithNonce(dk, v.ClusterID, supportVectorDetails, supportVectorNonce())
+	if err != nil || blob != n.Blob {
+		t.Errorf("blob = %s, %v, want %s", blob, err, n.Blob)
+	}
+	plain, err := OpenNotice(dk, n.ClusterID, "support", n.Blob)
+	if err != nil || string(plain) != n.Plaintext {
+		t.Errorf("open = %s, %v", plain, err)
 	}
 }
