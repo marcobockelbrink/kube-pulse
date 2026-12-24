@@ -1,6 +1,6 @@
 # Kube Pulse auf der Uhr (Apple Watch und Wear OS)
 
-Stand: 24.12.2026 · Entwurf, wartet auf Marcos Freigabe
+Stand: 24.12.2026 · von Marco freigegeben am 24.12.2026 („Entwurf passt, schreib den Bauplan“)
 
 ## Warum
 
@@ -34,8 +34,9 @@ Handy“. Wer die Uhr trägt, soll ohne Griff zum Handy wissen, ob etwas kaputt 
 - **Uhr-App:** gewählte Cluster, der schlimmste zuerst, mit „Stand“.
 - **Cluster:** Farbe, Zahl der Fehler und höchstens fünf Fehler in Kurzform, danach „+N weitere“.
 - **Keine Einzelheiten bekannt:** „Rot. Details am Handy“ bzw. „Gelb. …“.
-- **Blau** (Marco 24.12.2026: „Blau auch“): Plattform-Update läuft und nichts ist kaputt. In der Uhr-App „Update läuft“, mit
-  „3 von 14 Nodes“, wenn das Handy es kürzlich gesehen hat. Blau zählt nicht als Problem; Rot und Gelb gehen vor.
+- **Blau** (Marco 24.12.2026: „Blau auch“): Plattform-Update läuft und der Cluster ist nicht rot. In der Uhr-App „Update läuft“, mit
+  „3 von 14 Nodes“, wenn das Handy es kürzlich gesehen hat. Blau zählt nicht als Problem. Rot geht vor. Gelb während
+  eines Updates erscheint als Blau, genau wie am Handy: Beim Leerräumen der Nodes hängen Pods, ohne dass etwas kaputt ist.
 - **Grau:** kein Stand, der jünger als eine Stunde ist. Schlafzeit wie in den Widgets.
 
 ## Regeln
