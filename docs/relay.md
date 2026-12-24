@@ -182,7 +182,8 @@ Clusternamen und kann die Details nicht lesen.
   läuft. Der Stand nennt `updating: true`, solange mindestens eine Replika mit Meldung in den letzten 20 min es
   meldet; sonst fehlt das Feld. Die Farbe `status` bleibt davon unberührt, Mitteilungen löst es weder aus noch
   ändert es sie. Es liegt nur im Speicher; die Abmeldung einer Replika löscht es. Der Relay erfährt so, dass ein
-  Update läuft, nicht welches.
+  Update läuft, nicht welches. Ältere Relays lehnen das Feld mit 400 ab; der Agent meldet dann ohne es weiter und
+  versucht es nach einer Stunde wieder.
 - **Abmeldung:** Beim Beenden (SIGTERM) schickt der Agent ab v0.8.0 einmal eine Meldung mit
   `status: bye`, ohne `details` und `keys` (ein Versuch, höchstens 5 s). Sie zählt nicht als
   Meldung. Der Cluster gilt erst als abgemeldet, wenn sich die letzte dem Relay bekannte
@@ -674,7 +675,8 @@ cannot read the details.
   running. The state says `updating: true` as long as at least one replica that reported within the last 20 min
   says so; otherwise the field is absent. The `status` colour is unaffected, and it neither triggers nor
   changes a notification. It is kept in memory only; a replica's sign-off clears it. The relay thus learns that
-  an update is running, not which one.
+  an update is running, not which one. Older relays reject the field with 400; the agent then reports without it
+  and tries it again after an hour.
 - **Sign-off:** on shutdown (SIGTERM) the agent, from v0.8.0, sends one report with
   `status: bye`, without `details` and `keys` (one attempt, at most 5 s). It does not count as
   a report. The cluster only counts as signed off once the last replica known to the relay has

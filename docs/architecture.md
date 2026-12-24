@@ -376,7 +376,8 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
   `cluster_id` = erste 16 Byte von SHA-256(`report_key` ‖ `subscribe_key`)
   (`internal/pushproto`). Die App holt über `GetPushConfig` nur `relay_url`, `cluster_id`,
   `subscribe_key` und `detail_key` – nie `push_key` oder `report_key`.
-- **(1) Statusmeldung.** Der Agent meldet bei jedem Farbwechsel sofort, sonst alle 15 min
+- **(1) Statusmeldung.** Der Agent meldet bei jedem Farbwechsel sowie zu Beginn und Ende eines Plattform-Updates
+  (`updating`, nie bei Rot) sofort, sonst alle 15 min
   `green|yellow|red`, eine Replika-Kennung (Hash des Pod-Namens) und optional mit `detail_key`
   verschlüsselte Details (AES-256-GCM: Zahl nicht bereiter Nodes, abstürzender Pods, höchstens
   drei Namen; bei Gelb hängende Rollouts zuerst, bei Rot Nodes und Pods zuerst). Unterschrieben mit `report_key`. Beim ersten Kontakt schickt er `report_key`
@@ -401,7 +402,7 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **Hinweise.** Neue Sicherheitslücken, ablaufende Zertifikate, ungeplant verschwundene Nodes und das nahende
   Support-Ende der Kubernetes-Version gehen auf demselben Weg als eigene Mitteilung hinaus, ohne die Ampel zu ändern
   (`internal/push/notices.go`, `internal/push/support.go`).
-- **Was der Relay sieht:** `cluster_id`, `report_key`, `subscribe_key`, Status, Replika-
+- **Was der Relay sieht:** `cluster_id`, `report_key`, `subscribe_key`, Status, ob ein Update läuft, Replika-
   Kennung, Zeitpunkte, Push-Tokens, `device_id`, Schalter und die IP-Adressen der Anfragen
   (nur im Speicher für Grenzen). **Nicht:** Clusternamen, Adressen, Pod- oder Node-Namen
   (nur verschlüsselt), `push_key`, `detail_key`, Personen oder Tokens der Anmeldung.
@@ -877,7 +878,8 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
   `cluster_id` = first 16 bytes of SHA-256(`report_key` ‖ `subscribe_key`)
   (`internal/pushproto`). Through `GetPushConfig` the app only gets `relay_url`,
   `cluster_id`, `subscribe_key` and `detail_key` – never `push_key` or `report_key`.
-- **(1) Status report.** On every color change right away, otherwise every 15 min, the agent
+- **(1) Status report.** On every color change and when a platform update begins or ends (`updating`, never on red)
+  right away, otherwise every 15 min, the agent
   reports `green|yellow|red`, a replica tag (hash of the pod name) and optional details
   encrypted with `detail_key` (AES-256-GCM: number of nodes not ready, crashing pods, at most
   three names; on yellow stuck rollouts first, on red nodes and pods first). Signed with `report_key`. On first contact it also sends `report_key` and
@@ -903,7 +905,7 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 - **Notices.** New vulnerabilities, expiring certificates, nodes lost without a plan and the approaching end of support for
   the Kubernetes version go out the same way as notifications of their own, without changing the light
   (`internal/push/notices.go`, `internal/push/support.go`).
-- **What the relay sees:** `cluster_id`, `report_key`, `subscribe_key`, status, replica tag,
+- **What the relay sees:** `cluster_id`, `report_key`, `subscribe_key`, status, whether an update is running, replica tag,
   timestamps, push tokens, `device_id`, switches and request IP addresses (memory only, for
   limits). **Not:** cluster names, addresses, pod or node names (encrypted only), `push_key`,
   `detail_key`, people or sign-in tokens.
