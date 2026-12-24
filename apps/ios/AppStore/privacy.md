@@ -1,30 +1,31 @@
 # Datenschutz / Privacy
 
-## App-Datenschutz in App Store Connect („Daten, die erfasst werden“)
+## App-Datenschutz in App Store Connect
 
-**Antwort: „Wir erfassen keine Daten von dieser App.“ / "Data Not Collected"**
+Lässt sich nur in der Weboberfläche ändern, nicht per API.
 
-Begründung (Apples Definition: „erfasst“ = vom Entwickler oder Drittanbietern
-außerhalb des Geräts gespeichert/abrufbar):
-- Keine eigenen Server des Entwicklers, keine Analyse-, Werbe- oder
-  Absturz-SDKs, kein Tracking.
-- Die App spricht nur mit Diensten, die der Nutzer selbst einrichtet:
-  seinem kube-pulse-Agenten im Kubernetes-Cluster und seinem Anmeldedienst (OIDC).
-- Auf dem Gerät gespeichert: Cluster-Liste, Verlauf (7 Tage), Tokens und
-  Zertifikate im Schlüsselbund, Geräteschlüssel in der Secure Enclave. Nichts
-  davon geht an den Entwickler; Cluster-Liste und Verlauf sind vom Backup
-  ausgenommen.
-- Absturzberichte nur, falls der Nutzer sie in iOS für Entwickler freigibt
-  (Apple-Standard, nicht Teil der App).
+**Was die App an den Entwickler sendet** (nur, wenn der Nutzer Mitteilungen einschaltet oder Feedback sendet;
+ohne Verknüpfung mit der Identität, kein Tracking):
 
-### Ab der Version mit Push (vor dem Einreichen von Hand ändern)
+| Apples Kategorie | Was | Wann | Zweck |
+|---|---|---|---|
+| Kennungen → Geräte-ID | zufällige Geräte-ID, APNs-Token | Mitteilungen an | App-Funktionalität |
+| Kontaktinformationen → E-Mail-Adresse | freiwillige Angabe | Feedback | Kundendienst (App-Funktionalität) |
+| Nutzerinhalte → Fotos, sonstige Inhalte | Text, bis zu 3 Bilder | Feedback | Kundendienst (App-Funktionalität) |
 
-Mit Push speichert der Relay des Entwicklers (Standard-Push-Server) je Anmeldung eine
-zufällige Geräte-ID und das APNs-Geräte-Token. Vorschlag für App Store Connect:
-„Kennungen → Geräte-ID“, Zweck „App-Funktionalität“, **nicht** mit der Identität verknüpft,
-kein Tracking. Alles andere bleibt „nicht erfasst“ (Clusternamen und Details erreichen den
-Relay nie im Klartext). App-Datenschutz lässt sich nur in der Weboberfläche ändern.
-Volltext: Webseite, Abschnitt `#push-ios`.
+**Stand im App Store am 23.12.2026** (öffentliche Seite, Version 1.3.1): „Kennungen: Geräte-ID“, nicht verknüpft, Zweck
+„Sonstige Zwecke“. **Offen:** die Angaben zum Feedback fehlen dort, und der Zweck der Geräte-ID sollte
+„App-Funktionalität“ sein.
+
+Keine Analyse-, Werbe- oder Absturz-SDKs. Für die Überwachung spricht die App nur mit dem Agenten und dem Anmeldedienst
+des Nutzers. Cluster-Liste, Verlauf (7 Tage), Tokens, Zertifikate und Geräteschlüssel bleiben auf dem Gerät.
+Absturzberichte gibt es nur, falls der Nutzer sie in iOS für Entwickler freigibt (Apple-Standard, nicht Teil der App).
+
+### Was der Relay für Mitteilungen speichert
+
+Je Anmeldung Geräte-ID, APNs-Token, Schalter und Schwellen sowie den zuletzt gemeldeten und zugestellten Status. Je zufälliger
+Cluster-ID offene Hinweise (Stufe und verschlüsselter Kurztext) und die verschlüsselten Einstellungen des Clusters.
+Clusternamen und Details erreichen ihn nie im Klartext. Volltext: Webseite, Abschnitt `#push-ios`.
 
 Ab der Version mit „Nicht erreichbar“ und Schlafzeiten (0.8.0 des Relays) speichert der Relay
 zusätzlich je Cluster-ID die Zeit der letzten Meldung und der Abmeldung des Agenten sowie die
@@ -34,43 +35,10 @@ Person oder das Gerät; an den Angaben in App Store Connect ändert sich nichts.
 Ab der Version mit Widgets fragen diese den Relay auch bei geschlossener App nach dem Status (nur Cluster mit einem
 Schalter an, gleiche zufällige Kennungen). Gespeichert wird dabei nichts Neues; an den Angaben ändert sich nichts.
 
-## Datenschutzerklärung (Text für die Datenschutz-URL)
+## Datenschutzerklärung
 
-### Deutsch
-Kube Pulse ist eine rein lesende Überwachungs-App für Kubernetes. Die App
-erhebt keine personenbezogenen Daten für den Entwickler und gibt keine Daten an
-Dritte weiter. Es gibt keine Werbung, kein Tracking und keine Analyse.
+Maßgeblich ist die Webseite: <https://kube-pulse.app/datenschutz/> (Quelle: `site/public/datenschutz/index.html`).
+Hier steht bewusst keine zweite Fassung.
 
-Die App verbindet sich ausschließlich mit Diensten, die du selbst einrichtest:
-deinem kube-pulse-Agenten im Cluster und deinem Anmeldedienst (OpenID Connect).
-Was diese Dienste speichern, bestimmt ihr Betreiber.
-
-Auf deinem iPhone speichert die App: die Liste deiner Cluster, den Verlauf der
-letzten 7 Tage, Anmelde-Tokens und Gerätezertifikate (im iOS-Schlüsselbund) und
-einen Geräteschlüssel (in der Secure Enclave, nicht exportierbar). Diese Daten
-verlassen dein Gerät nur in Richtung deines eigenen Clusters bzw. Anmeldedienstes.
-Entfernst du einen Cluster, löscht die App seine Daten sofort. Löschst du die
-App, entfernt iOS Cluster-Liste und Verlauf; Einträge im Schlüsselbund kann iOS
-behalten – die App löscht sie beim ersten Start nach einer Neuinstallation, bevor
-sie irgendetwas anderes tut.
-
-Kontakt: über GitHub, github.com/marcobockelbrink/kube-pulse (Issues).
-
-### English
-Kube Pulse is a read-only monitoring app for Kubernetes. The app does not
-collect personal data for the developer and does not share data with third
-parties. There are no ads, no tracking and no analytics.
-
-The app only connects to services you set up yourself: your kube-pulse agent in
-your cluster and your identity provider (OpenID Connect). What those services
-store is up to their operator.
-
-On your iPhone the app stores: your cluster list, the history of the last 7
-days, sign-in tokens and device certificates (in the iOS keychain) and a device
-key (in the Secure Enclave, not exportable). This data only leaves your device
-towards your own cluster or identity provider. When you remove a cluster, the
-app deletes its data immediately. When you delete the app, iOS removes the
-cluster list and history; keychain items may be kept by iOS – the app wipes them
-on its first launch after a reinstall, before doing anything else.
-
-Contact: via GitHub, github.com/marcobockelbrink/kube-pulse (issues).
+*English:* the published policy is authoritative: <https://kube-pulse.app/en/privacy/> (source:
+`site/public/en/privacy/index.html`). There is deliberately no second copy here.

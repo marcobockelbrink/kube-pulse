@@ -19,8 +19,8 @@ info:
     (200 per 10 minutes); a cluster that exceeds it gets `503 busy`.
     Subscribe, unsubscribe and sleep schedule changes share a limit of 120
     per cluster and hour; storing cluster settings has its own limit of 60
-    per cluster and hour. Reading the cluster state is not replay-protected
-    (it changes nothing) and has its own limit of 1200 per cluster and hour.
+    per cluster and hour. Reading the cluster state is replay-protected
+    too and has its own limit of 1200 per cluster and hour.
 
     **Errors** are RFC 9457 problem documents (`application/problem+json`)
     with `type: about:blank`. The extension member `error` carries the machine
@@ -357,7 +357,7 @@ paths:
       summary: Read sleep schedule, last report and sign-off of a cluster
       description: |
         Signed with the cluster's subscribe key over an empty body. Returns
-        nothing but the sleep schedule and two timestamps. Each signature
+        nothing but the sleep schedule, the last report, the status colour and the sign-off. Each signature
         counts once (`409 replayed`, which does not use up the quota), so a
         device asks at most once per second; at most 1200 reads per cluster
         per rolling hour.
@@ -678,7 +678,7 @@ components:
                     description: >-
                       The certificate was replaced by a new one. Carries only the tag
                       (level and `d` empty); invalid together with `withdrawn` and for kinds
-                      other than `cert`. This is the
+                      other than `cert` and `node`. This is the
                       only way a `cert` notice is reported as resolved ("renewed"): a tag
                       that merely disappears from the list stays silent.
             node:
@@ -941,7 +941,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Busy:
-      description: "`busy` (try again after Retry-After) or `push_unavailable` (relay without APNs, no Retry-After)."
+      description: "`busy` (try again after Retry-After) or `push_unavailable` (no push provider for this platform or cluster limit reached, no Retry-After)."
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"

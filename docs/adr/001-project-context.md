@@ -7,6 +7,7 @@ Datum: 2026-12-05
 
 - ~~**Clients:** SwiftUI (iOS), Compose (Android), KMP (Kotlin Multiplatform shared layer)~~
 - **Geändert 2026-12-07 (Marco), [ADR-004](004-native-apps.md):** **Clients** nativ: SwiftUI (iOS, `apps/ios/`), später Compose (Android). Die KMP-Schicht entfällt; gemeinsam ist nur die Protobuf-Schnittstelle. *English:* native clients (SwiftUI on iOS, later Compose on Android); the KMP layer is dropped, only the Protobuf contract is shared.
+- **Ergänzt 2026-12-23:** Die Android-App gibt es inzwischen (`apps/android/`). *English:* the Android app exists by now.
 - **Agent:** Go (läuft im Cluster, sammelt den Cluster-Puls)
 - **Öffentlicher API-Kontrakt:** Protobuf (Service-Definition als einzige Quelle der Wahrheit)
 
@@ -39,7 +40,7 @@ Datum: 2026-12-05
 ## Milestones
 
 - **M0/1 — Agent-Skelett:** erledigt (Config, Logging, Graceful Shutdown, Pulse-Loop-Platzhalter)
-- M2+: client-go Anbindung, echte Puls-Collection, Protobuf-API
+- M2+: client-go Anbindung, echte Puls-Collection, Protobuf-API (erledigt, siehe [Meilensteine](../milestones.md))
 
 ## Offene Entscheidungen
 

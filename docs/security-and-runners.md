@@ -1,6 +1,6 @@
 # Security-Setup & Self-Hosted-Runner (kube-pulse)
 
-Stand: 2026-12-05 — alles aktiv für `github.com/marcobockelbrink/kube-pulse` (public).
+Stand: 2026-12-23 — alles aktiv für `github.com/marcobockelbrink/kube-pulse` (public).
 
 ## 1. GitHub-Security-Features (Repo-Einstellungen, sofort aktiv)
 
@@ -45,27 +45,33 @@ Zusätzlich zu GitHubs Secret Scanning, gleich für alle Teile des Repos:
 
 ## 2. Dependabot
 
-`.github/dependabot.yml`: `gomod` (max. 10 offene PRs) und `github-actions`, je wöchentlich.
+`.github/dependabot.yml`: `gomod` (max. 10 offene PRs), `github-actions` und `docker`, je wöchentlich.
 
 ## 3. Workflows — eigene Branches auf Self-Hosted-Runnern, Forks auf GitHub
 
-Pushes und PRs aus eigenen Branches laufen auf `[self-hosted, kube-pulse]`, damit
-**keine GitHub-Hosted-Actions-Minuten** verbraucht werden. **PRs aus Forks** (alles, dessen Head-Repo nicht dieses Repo ist, fail-closed) laufen
+CI, CodeQL, SonarQube und iOS laufen bei Pushes und PRs aus eigenen Branches auf
+`[self-hosted, kube-pulse]`. **PRs aus Forks** (alles, dessen Head-Repo nicht dieses Repo ist, fail-closed) laufen
 auf `ubuntu-latest` (für public Repos kostenlos): Das Repo ist öffentlich, und die
 lokalen Runner werden zwischen Jobs nicht neu aufgesetzt. Fremder PR-Code darf
 deshalb nicht auf dem Mac laufen.
 
 - `.github/workflows/ci.yml` — `go vet` / `go build` / `go test -race` / `govulncheck`
-  bei push auf `main` und bei PRs
+  bei push auf `main` und bei PRs, dazu die Jobs `secret-scan` und `proto-compat`
 - `.github/workflows/codeql.yml` — CodeQL (Go) bei push/PR + wöchentlich Mo 03:17 UTC
 - `.github/workflows/sonarqube.yml` — nur eigene Branches (Forks haben weder
   lokales SonarQube noch `SONAR_TOKEN`); ohne Token schlägt der Job fehl, damit der Scan nicht
   still ausfällt. Ausnahme: Dependabot-Läufe bekommen keine Actions-Secrets und
   überspringen den Scan mit Warnung
+- `.github/workflows/ios.yml` — Tests der iOS-App, nur auf dem Mac; PRs aus Forks werden übersprungen
+- `.github/workflows/android.yml` — `make check` der Android-App, immer auf `ubuntu-latest`
+- `.github/workflows/image.yml` — Images von Agent und Relay, immer auf `ubuntu-latest`;
+  veröffentlicht und signiert nur bei push
+- `.github/workflows/release.yml` — Chart (OCI) und CLI-Archive zum Release, immer auf `ubuntu-latest`
 
 Alle Workflows: `permissions: contents: read` (CodeQL zusätzlich
-`security-events: write`), `persist-credentials: false` beim Checkout, Go-Version
-aus `go.mod` (`toolchain`-Zeile, aktuell gepatchte 1.26.x).
+`security-events: write`; `image.yml` und `release.yml` je Job `packages: write` und `id-token: write` zum
+Veröffentlichen und Signieren, `release.yml` auch `contents: write` und `attestations: write`), `persist-credentials: false` beim Checkout, Go-Version
+aus `go.mod` (`toolchain`-Zeile, aktuell 1.27.x).
 
 Repo-Einstellung: Fork-PR-Workflows brauchen eine Freigabe für **alle externen
 Beitragenden** (`approval_policy: all_external_contributors`), nicht nur für
@@ -95,12 +101,7 @@ unter `~/actions-runners/`.
 - Runner entfernen: `gh api -X DELETE repos/marcobockelbrink/kube-pulse/actions/runners/<id>`
   + `launchctl bootout gui/$(id -u)/<label>` + Verzeichnis löschen
 
-## 5. SonarQube
-
-Lokale SonarQube-Instanz ist vorgesehen (siehe ADR-001); ein CI-Schritt auf den
-lokalen Runnern folgt in einem späteren Milestone.
-
-## 6. SonarQube (lokal)
+## 5. SonarQube (lokal)
 
 - Workflow `.github/workflows/sonarqube.yml` auf `[self-hosted, kube-pulse]`
 - `sonar-project.properties` im Repo-Root; Coverage via `go test -coverprofile`
@@ -108,7 +109,7 @@ lokalen Runnern folgt in einem späteren Milestone.
 - Token: Repo-Secret `SONAR_TOKEN` muss einmalig gesetzt werden:
   `gh secret set SONAR_TOKEN --repo marcobockelbrink/kube-pulse` (Token aus lokalem SonarQube: My Account -> Security)
 
-## 7. Runner-Keeper (JIT-Ephemeral-Workaround)
+## 6. Runner-Keeper (JIT-Ephemeral-Workaround)
 
 JIT-registrierte Runner werden serverseitig nach Jobs entfernt (ephemeral). Der
 Keeper `~/actions-runners/kube-pulse-keeper.sh` (LaunchAgent

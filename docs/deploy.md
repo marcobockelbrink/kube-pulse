@@ -1,7 +1,7 @@
 # Betrieb: Image und Helm-Chart
 
 Der Agent läuft als Deployment im Cluster, den er überwacht. Er liest nur
-(Pods, Nodes; einzige Ausnahme: mit Einladungen schreibt er den Status von
+(Pods, Nodes, Rollouts, Messwerte der Nodes und Ablaufdaten der Kern-Zertifikate, keine Secrets; einzige Ausnahme: mit Einladungen schreibt er den Status von
 `invitations`, siehe [Einladungen](#einladungen-anmeldung-ohne-oidc)) und prüft für jeden Aufruf per SubjectAccessReview, ob die
 Person den Puls sehen darf. Schutzschichten: siehe `docs/security-grpc.md`.
 
@@ -118,12 +118,23 @@ version (from 1.1.0; `dev` for own builds). From source (in a clone):
 | `service.type` | `ClusterIP` | bei `LoadBalancer`/`NodePort` gilt `externalTrafficPolicy` (Default `Local`, sonst sehen die Limits je IP nur die Knoten-IP) |
 | `networkPolicy.enabled` | `true` | Default-Deny, eingehend 9090/9443 |
 | `networkPolicy.apiServerCIDRs` | – (Pflicht, wenn an) | `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` |
+| `networkPolicy.apiServerPort` | `6443` | Port des API-Servers |
 | `networkPolicy.dnsPorts` | `[53]` | Zielports von CoreDNS (Gardener: `[53, 8053]`) |
 | `networkPolicy.idpCIDRs` / `idpPorts` | leer / `[443]` | Ziele der OIDC-Issuer; leer = kein Zugriff auf Issuer |
 | `networkPolicy.ingressFrom` | leer (= überall) | NetworkPolicyPeer-Liste |
 | `certificates.kubelet` | `true` | Kubelet-Zertifikate lesen (nur TLS-Verbindung, nichts wird gesendet), siehe [Ablaufende Kern-Zertifikate](#ablaufende-kern-zertifikate); `false` wählt nie einen Kubelet an |
 | `networkPolicy.nodeCIDRs` | leer | Adressen der Nodes für die Kubelet-Prüfung; leer = keine Egress-Regel, die App zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“ |
 | `networkPolicy.kubeletPort` | `10250` | Port der Kubelets für diese Egress-Regel |
+| `logLevel` / `pulseInterval` / `lang` | `info` / `30s` / `en` | Log-Stufe, Abstand der Messungen, Sprache der Meldungen |
+| `image.pullPolicy`, `imagePullSecrets`, `resources`, `nodeSelector`, `tolerations`, `affinity` | siehe [`values.yaml`](../deploy/helm/kube-pulse/values.yaml) | wie in Kubernetes üblich |
+
+Weitere Werte in ihren Abschnitten: `push.*` und `networkPolicy.relayCIDRs` ([Push](#push-benachrichtigungen)),
+`metrics.enabled` und `podDetails.images` ([Pod-Details](#pod-details-und-auslastung-ab-v060)).
+
+**Anlaufzeit und Wartungsfrist** sind keine Chart-Werte. Geräte mit Login (OIDC) stellen sie in der App ein: wie
+lange ein neuer Node (2–60 min, Standard 10) oder ein gesperrter Node (5–240 min, Standard 30) nicht bereit sein
+darf, ohne die Ampel rot zu färben. Mit Push liegen die Werte verschlüsselt beim Relay und gelten für alle Replikas;
+ohne Push nur für die angesprochene Replika bis zu ihrem Neustart.
 
 Die Replikas finden einander über die Pod-Liste im eigenen Namespace
 (Selector aus den Chart-Labels, `POD_NAMESPACE` per Downward API); dafür ist
@@ -390,7 +401,7 @@ Wer in der Liste steht, kann eine beliebige Client-Adresse nennen: Er kann damit
 
 Push ist im Chart aus (`push.enabled: false`). Eingeschaltet meldet der Agent jeden Wechsel der Ampel an das Relay; das Relay gibt ihn über Apple (APNs) bzw. Google (FCM) an die Telefone weiter. Der Auslöser sitzt deshalb im Cluster: Nur der Agent bemerkt einen Wechsel, während die App geschlossen ist. Ablauf und Datenschutz: [architecture.md → Push](architecture.md#push), Relay: [relay.md](relay.md).
 
-**Wer schaltet ein?** Der Betreiber des Clusters, nicht die App. Die App liest nur; zum Einschalten gehören ein Secret, eine geänderte Agent-Konfiguration und eine ausgehende Verbindung ins Internet. Die Schalter in der App (Rot, Gelb, Wieder grün) legen nur fest, welche Wechsel eine Person sehen will, und wirken erst, wenn Push am Agenten läuft.
+**Wer schaltet ein?** Der Betreiber des Clusters, nicht die App. Die App liest nur; zum Einschalten gehören ein Secret, eine geänderte Agent-Konfiguration und eine ausgehende Verbindung ins Internet. Die Schalter in der App (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, verschwundene Nodes) legen nur fest, welche Mitteilungen eine Person sehen will, und wirken erst, wenn Push am Agenten läuft.
 
 ### Einschalten
 
@@ -442,7 +453,7 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
 
 - **Schlüssel behalten.** Aus `push_key` leitet der Agent die Cluster-Kennung und die Schlüssel für das Relay ab. Ein neuer Schlüssel ist für das Relay ein neuer Cluster: Alle Telefone müssen sich neu für Push anmelden. Das Secret deshalb mitsichern und nicht ohne Grund ersetzen.
 - **Adresse des Relays.** Ändert sich die Adresse hinter `push.relayURL`, muss `networkPolicy.relayCIDRs` nachgezogen werden; sonst meldet der Agent `push relay not reachable` mit `error_class=timeout`.
-- **Was den Cluster verlässt:** Cluster-Kennung, Status und verschlüsselte Details, dazu technische Angaben (Replika, Zeit, beim ersten Kontakt zwei abgeleitete Schlüssel); vollständig in [architecture.md → Push](architecture.md#push). Clusternamen und Klartext-Details sehen weder Relay noch Apple oder Google.
+- **Was den Cluster verlässt:** Cluster-Kennung, Status und verschlüsselte Details, je Hinweis (CVE, Zertifikat, Node) ein Kennzeichen, die Stufe und ein verschlüsselter Kurztext, die verschlüsselten Cluster-Einstellungen, dazu technische Angaben (Replika, Zeit, beim ersten Kontakt zwei abgeleitete Schlüssel); vollständig in [architecture.md → Push](architecture.md#push). Clusternamen und Klartext-Details sehen weder Relay noch Apple oder Google.
 - **Ausschalten:** `push.enabled: false` und `helm upgrade`. Der Agent baut dann keine Verbindung zum Relay mehr auf, und die NetworkPolicy gibt keinen Ausgang dorthin frei. Schon angemeldete Telefone bleiben beim Relay eingetragen, bekommen aber nichts mehr.
 
 ## Schlafende und nicht erreichbare Cluster (ab v0.8.0)
@@ -487,7 +498,7 @@ je Node und für den Cluster. Was der Agent dafür liest und schickt, steht in
 - **Beim Upgrade:** Mit dem Chart 0.6.0 bekommt der Agent das Leserecht auf die Messwerte von selbst.
   Wer das nicht will, setzt vor dem Upgrade `metrics.enabled: false`.
 - **Ohne Metrics-Server** fehlt nur der Verbrauch. Der Agent meldet das einmal im Log
-  („Messwerte der Nodes nicht lesbar“) und einmal, wenn sie wieder da sind.
+  („Messwerte der Nodes nicht lesbar“, mit `lang: en` „node metrics not readable“) und einmal, wenn sie wieder da sind.
 - **Keine neue Netzwerkfreigabe:** Die Messwerte kommen über den API-Server.
 - **Beide Schalter** nehmen nur `true` oder `false` ohne Anführungszeichen; alles andere bricht
   `helm upgrade` mit einer Meldung ab, statt das Recht oder die Namen stillschweigend zu lassen.

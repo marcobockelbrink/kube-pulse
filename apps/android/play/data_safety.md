@@ -33,7 +33,11 @@ Stand: Version mit Push, ohne Feedback (Feedback kommt später, dann unten ergä
   (`firebase_messaging_auto_init_enabled=false`); der QR-Code-Scanner ist ein
   Modul der Google-Play-Dienste und hat damit nichts zu tun.
 - Erhoben / collected: **ja** – der Push-Server (Relay, Standard: Server des
-  Entwicklers bei Hetzner, Deutschland) speichert Token, Geräte-ID und Schalter.
+  Entwicklers bei Hetzner, Deutschland) speichert Token, Geräte-ID, Schalter und Schwellen sowie den zuletzt gemeldeten und zugestellten
+  Status, dazu je zufälliger Cluster-ID letzte Meldung, Abmeldung, Schlafzeiten (Zeitzone, Wochenfenster), offene
+  Hinweise (Kurztext verschlüsselt) und verschlüsselte Einstellungen.
+- Widgets fragen den Push-Server auch bei geschlossener App nach dem Status, nur für Cluster mit mindestens einem
+  eingeschalteten Schalter und mit denselben zufälligen Kennungen. Gespeichert wird dabei nichts Neues.
 - Geteilt / shared: **nein** im Sinne von Google Play: Firebase Cloud Messaging ist
   ein Dienstleister, der die Daten im Auftrag zustellt (Ausnahme „Dienstleister“).
 - Verarbeitung flüchtig? / Ephemeral: **nein** (gespeichert bis zur Abmeldung).
@@ -53,7 +57,8 @@ Stand: Version mit Push, ohne Feedback (Feedback kommt später, dann unten ergä
   eigenen Anmeldedienst des Nutzers. Das ist nach Googles Definition keine Erhebung
   durch den Entwickler (Daten gehen nicht an den Entwickler oder Dritte in seinem Auftrag).
 - Benachrichtigungsinhalte: Google und der Push-Server sehen nur Cluster-ID,
-  Status (rot/gelb/grün) und optional ein Ende-zu-Ende-verschlüsseltes Detailfeld;
+  Status (rot/gelb/grün, nicht erreichbar, nicht aufgewacht, wieder erreichbar) bzw. bei Hinweisen Art, Anzahl und
+  höchste Stufe, dazu optional ein Ende-zu-Ende-verschlüsseltes Detailfeld;
   Clusternamen und Klartext setzt erst das Telefon ein.
 - QR-Codes: Google-Code-Scanner der Play-Dienste, auf dem Gerät; die App bekommt nur
   den gelesenen Text, keine Kamera-Berechtigung.
