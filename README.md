@@ -340,7 +340,7 @@ it shows all values and the fingerprint of the server CA. Plus a history of colo
 [ADR-004](docs/adr/004-native-apps.md).
 
 The Android app (`apps/android/`, Kotlin/Jetpack Compose) shows the same traffic light with
-notifications per cluster (red, yellow, green again, unreachable, vulnerabilities, certificates, vanished nodes) via the relay and Firebase Cloud
+notifications per cluster (red, yellow, green again, unreachable, vulnerabilities, certificates, vanished nodes, end of support) via the relay and Firebase Cloud
 Messaging; only the phone sees cluster names and details. Build (`make -C apps/android check`),
 signing and security model: [docs/app-android.md](docs/app-android.md#english).
 

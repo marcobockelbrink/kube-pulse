@@ -326,6 +326,26 @@ class NotificationsTest {
         )!!.text)
     }
 
+    /** Hinweis zum Support-Ende: eigene Meldung, Version und Tage nur mit „Details mitsenden“ und passendem Kurztext. */
+    @Test
+    fun supportNoticeNamesVersionOnlyWithDetails() {
+        val now = Instant.parse("2027-02-15T12:00:00Z")
+        val json = """{"v":"1.35","e":"2027-02-28"}"""
+        val data = mapOf("cid" to cid, "st" to "notice_new", "k" to "support", "n" to "1", "lvl" to "due", "d" to seal(cfg.detailKey, "$cid/support", json))
+        val general = "Support-Ende der Kubernetes-Version: Näheres in der App"
+        val on = repo()
+        seed(on, "Produktion", PushSwitches.DEFAULT_NEW.copy(details = true))
+        val c = PushNotifications.content(data, on, Locale.GERMAN, now)!!
+        assertEquals("Kubernetes 1.35: Support endet in 13 Tagen (28.02.2027)", c.text)
+        assertEquals("$cid-support", c.tag)
+        for (d in listOf("kaputt", seal(cfg.detailKey, "$cid/node", json))) {
+            assertEquals(general, PushNotifications.content(data + ("d" to d), on, Locale.GERMAN, now)!!.text)
+        }
+        val off = repo()
+        seed(off, "Produktion", PushSwitches.DEFAULT_NEW)
+        assertEquals(general, PushNotifications.content(data, off, Locale.GERMAN, now)!!.text)
+    }
+
     /** Hinweis zum Support-Ende: Name nur mit Schalter; Schalter aus verwirft ihn. */
     @Test
     fun supportNoticeFollowsItsSwitch() {
