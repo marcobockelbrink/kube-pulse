@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -182,16 +183,9 @@ func (n *Notifier) Report(clusterID, replicaID, status, details string, updating
 // Replikas mit Meldung im Replika-Fenster, "" ohne eine solche (still,
 // abgemeldet, Relay eben erst gestartet). Ändert nichts am Stand.
 func (n *Notifier) Status(clusterID string) string {
-	cutoff := n.cfg.Now().Add(-n.cfg.ReplicaWindow)
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	c := n.clusters[clusterID]
-	if c == nil {
-		return ""
-	}
 	worst := ""
-	for _, r := range c.replicas {
-		if !r.at.Before(cutoff) && rank(r.status) > rank(worst) {
+	for _, r := range n.live(clusterID) {
+		if rank(r.status) > rank(worst) {
 			worst = r.status
 		}
 	}
@@ -201,19 +195,25 @@ func (n *Notifier) Status(clusterID string) string {
 // Updating meldet, ob eine Replika im Replika-Fenster ein laufendes Update
 // gemeldet hat. Nur für den Stand: Mitteilungen hängen nie davon ab.
 func (n *Notifier) Updating(clusterID string) bool {
+	return slices.ContainsFunc(n.live(clusterID), func(r replica) bool { return r.updating })
+}
+
+// live liefert Kopien der Replikas mit Meldung im Replika-Fenster.
+func (n *Notifier) live(clusterID string) []replica {
 	cutoff := n.cfg.Now().Add(-n.cfg.ReplicaWindow)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	c := n.clusters[clusterID]
 	if c == nil {
-		return false
+		return nil
 	}
+	out := make([]replica, 0, len(c.replicas))
 	for _, r := range c.replicas {
-		if r.updating && !r.at.Before(cutoff) {
-			return true
+		if !r.at.Before(cutoff) {
+			out = append(out, r)
 		}
 	}
-	return false
+	return out
 }
 
 // refresh entfernt abgelaufene Replikas, berechnet den wirksamen Status und
