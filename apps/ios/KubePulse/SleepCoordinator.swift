@@ -16,6 +16,8 @@ extension AppModel {
   static let certsMigratedKey = "push.certsMigrated"
   /// Die Umstellung des Bestands auf „Verschwundene Nodes“ (an) ist erledigt.
   static let nodesMigratedKey = "push.nodesMigrated"
+  /// Die Umstellung des Bestands auf „Support-Ende“ (an) ist erledigt.
+  static let supportMigratedKey = "push.supportMigrated"
   /// Ohne Anlass fragt die App den Stand eines Clusters höchstens so oft ab.
   static let relayStateInterval: TimeInterval = 60
 
@@ -112,6 +114,24 @@ extension AppModel {
     if changed { savePushRecords() }
   }
 
+  /// Bestand vor den Hinweisen zum Support-Ende: wie `migrateToNodes`, jetzt mit „Support-Ende“ an.
+  func migrateToSupport() {
+    guard !env.defaults.bool(forKey: Self.supportMigratedKey) else { return }
+    env.defaults.set(true, forKey: Self.supportMigratedKey)
+    if pushDefaults.anyOn, !pushDefaults.supportEnd { pushDefaults.supportEnd = true }
+    var changed = false
+    // Auch auf eine noch offene stille Umstellung (mehrere Updates auf einmal).
+    for (id, r) in pushRecords where r.active.anyOn && !r.active.supportEnd && (r.wanted == nil || isQuietMigration(r)) {
+      var wanted = r.wanted ?? r.active
+      wanted.supportEnd = true
+      pushRecords[id]?.wanted = wanted
+      pushRecords[id]?.quiet = true
+      pushRecords[id]?.attempts = 0
+      changed = true
+    }
+    if changed { savePushRecords() }
+  }
+
   /// Der offene Wunsch hat der Nutzer nicht ausgelöst (Umstellung beim Update, nachgeholte Schwelle): Er wird
   /// still und ohne Aufgeben nachgeholt. Eine eigene Wahl löscht den Vermerk (`setPush`).
   func isQuietMigration(_ r: PushRecord) -> Bool { r.quiet == true && r.wanted != nil && r.active.anyOn }
@@ -139,6 +159,10 @@ extension AppModel {
         wanted.nodeLost = true
         retry = true
       }
+      if due(r.noSupportNoticesSince), r.deferredSupport == true {
+        wanted.supportEnd = true
+        retry = true
+      }
       guard retry else { continue }
       pushRecords[id]?.wanted = wanted
       pushRecords[id]?.quiet = true
@@ -160,6 +184,9 @@ extension AppModel {
 
   /// Der Relay dieses Clusters kennt Hinweise zu verschwundenen Nodes (`notice_min.node`).
   func nodeNoticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noNodeNoticesSince == nil }
+
+  /// Der Relay dieses Clusters kennt Hinweise zum Support-Ende (`notice_min.support`).
+  func supportNoticesSupported(_ id: UUID) -> Bool { pushRecords[id]?.noSupportNoticesSince == nil }
 
   /// Die App spricht für diesen Cluster mit dem Relay: angemeldet, mindestens ein Schalter an.
   private func relayActive(_ id: UUID) -> Bool {

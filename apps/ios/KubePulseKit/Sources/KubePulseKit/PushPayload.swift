@@ -270,6 +270,42 @@ public enum PushText {
       : "Node \(d.name) disappeared (not removed by an autoscaler)")
   }
 
+  /// Hinweis zum Support-Ende: Titel „Cluster {name}“, „Kubernetes 1.35: Support endet in 60 Tagen (28.02.2027)“. Die Tage
+  /// rechnet die App in UTC-Tagen, damit der Text auch bei verspäteter Zustellung stimmt. Ohne Kurztext ein Satz ohne
+  /// Version und Zeitpunkt. „Behoben“ gibt es für diese Art nicht.
+  public static func render(_ n: PushNotice, name: String?, support d: SupportDetails?, language: String, now: Date = Date())
+    -> (title: String, body: String)
+  {
+    let de = Locale.Language(identifier: language).languageCode == .german
+    let fallback = (title: genericNotice(language: language), body: "")
+    guard n.status == .noticeNew, n.kind == "support", let raw = name else { return fallback }
+    let name = sanitise(raw, max: maxName)
+    guard !name.isEmpty else { return fallback }
+    let title = "Cluster \(name)"
+    guard n.count <= 1, let d else {
+      return (title, de ? "Support-Ende der Kubernetes-Version: Näheres in der App" : "End of support for the Kubernetes version: see the app")
+    }
+    let day = utcDay(d.ends, de: de)
+    let left = (d.ends.timeIntervalSince1970 / 86_400).rounded(.down) - (now.timeIntervalSince1970 / 86_400).rounded(.down)
+    let when =
+      switch left {
+      case ..<0: de ? "Support endete am \(day)" : "support ended on \(day)"
+      case 0: de ? "Support endet heute (\(day))" : "support ends today (\(day))"
+      case 1: de ? "Support endet morgen (\(day))" : "support ends tomorrow (\(day))"
+      default: de ? "Support endet in \(Int(left)) Tagen (\(day))" : "support ends in \(Int(left)) days (\(day))"
+      }
+    return (title, "Kubernetes \(d.version): \(when)")
+  }
+
+  /// „28.02.2027“ bzw. „Feb 28, 2027“; der Tag gilt in UTC, sonst stünde westlich davon der Vortag da.
+  private static func utcDay(_ date: Date, de: Bool) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = .gmt
+    f.dateFormat = de ? "dd.MM.yyyy" : "MMM d, yyyy"
+    return f.string(from: date)
+  }
+
   /// Ganze Tage bis zum Ablauf (abgerundet, wie in der App), gehalten in den Grenzen der Stufe; ohne Datum die obere Grenze.
   static func certDays(_ level: CertLevel, notAfter: Date?, now: Date) -> Int {
     let range: ClosedRange<Int>

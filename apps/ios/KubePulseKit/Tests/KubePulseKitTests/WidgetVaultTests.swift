@@ -80,7 +80,7 @@ struct WidgetVaultTests {
     let store = MemoryStore(), calls = Calls(), now = now
     var off = PushSwitches.defaultNew
     off.red = false; off.yellow = false; off.green = false; off.unreachable = false
-    off.cveMin = .off; off.certMin = .off; off.nodeLost = false
+    off.cveMin = .off; off.certMin = .off; off.nodeLost = false; off.supportEnd = false
     _ = try await ready(store, switches: off)
     let loader = WidgetLoader(store: store, fetch: { _, _ in
       await calls.add()

@@ -99,8 +99,14 @@ English version below: [English](#english).
 - **Verschwundene Nodes** (je Cluster, Benachrichtigungen): Schalter an/aus, Standard an. Eine
   Mitteilung „Node node-3 ist verschwunden (nicht vom Autoscaler entfernt)“, mehr als drei auf
   einmal als Sammelmitteilung; nie eine „behoben“-Mitteilung. Fehlt dem Relay die Art, fällt die
-  App Stufe für Stufe zurück (Node, Zertifikat, CVE). Im **Verlauf** stehen die Ereignisse
+  App Stufe für Stufe zurück (Support-Ende, Node, Zertifikat, CVE). Im **Verlauf** stehen die Ereignisse
   „Node verschwunden“, „Node entfernt (Autoscaler/Wartung)“ und „Node beigetreten“.
+- **Support-Ende** (je Cluster, Benachrichtigungen): Schalter an/aus, Standard an. Eine Mitteilung 60 und 14 Tage bevor
+  der Support der Kubernetes-Version endet und am Tag danach („Kubernetes 1.35: Support endet in 60 Tagen
+  (28.02.2027)“); die Tage rechnet das iPhone. Ohne „Details mitsenden“ steht dort „Support-Ende der
+  Kubernetes-Version: Näheres in der App“, weil ein Zeitpunkt die Version verriete. Nie bei Anbieter-Versionen (GKE,
+  EKS, k3s …), nie „behoben“. Bestehende Cluster mit Mitteilungen bekommen den Schalter beim Update still dazu. Kennt
+  der Relay die Art nicht, fällt nur sie weg; der Schalter ist gesperrt und wird täglich still neu versucht.
 - **Anlaufzeit und Wartungsfrist** (Cluster-Einstellungen, Abschnitt „Nodes“): Anlaufzeit 2 bis
   60 min (Schritt 1), Wartungsfrist 5 bis 240 min (Schritt 5), je Cluster, nicht je Gerät. Ändern
   darf nur ein Gerät, das den Cluster per Login (OIDC) eingerichtet hat; ein Einladungs-Gerät
@@ -501,7 +507,7 @@ So entsteht er:
 - Zustellung über APNs (nur Produktion, wie der Relay). Push nur nach Bestätigung: beim
   Hinzufügen mit dem Schalter „Benachrichtigen, wenn der Cluster rot wird“ (vorbelegt aus der
   Voreinstellung) und „Weiter zur Anmeldung“, oder später in den Einstellungen auf der Seite des
-  Clusters (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, Verschwundene Nodes, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
+  Clusters (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, Verschwundene Nodes, Support-Ende, Details mitsenden). Erst dann fragt iOS nach der Erlaubnis,
   die App holt das APNs-Token und meldet beim Relay an. Abgelehnt: Schalter bleiben aus, kein
   Relay. Scheitert die Anmeldung, bleibt die Wahl gespeichert und wird beim nächsten Vordergrund
   oder Öffnen der Cluster-Seite nachgeholt (höchstens 3 Versuche, dann mit Hinweis verworfen).
@@ -536,8 +542,8 @@ So entsteht er:
   Auswahl gesperrt mit „Dein Relay kennt Zertifikats-Hinweise noch nicht“.
 - Im Vordergrund erscheint die Mitteilung trotzdem als Banner. Antippen öffnet die
   Cluster-Seite (eine laufende Demo endet).
-- Voreinstellung für neue Cluster (änderbar): Rot, Nicht erreichbar, Sicherheitslücken ab hoch, Zertifikate (alle Stufen)
-  und Verschwundene Nodes an; Gelb, Wieder grün und Details aus. Alle Schalter aus oder Cluster entfernen
+- Voreinstellung für neue Cluster (änderbar): Rot, Nicht erreichbar, Sicherheitslücken ab hoch, Zertifikate (alle Stufen),
+  Verschwundene Nodes und Support-Ende an; Gelb, Wieder grün und Details aus. Alle Schalter aus oder Cluster entfernen
   → Abmeldung beim Relay; Entfernen nimmt auch seine Mitteilungen weg. Neues APNs-Token → alle
   Cluster mit Push werden neu angemeldet.
 - Schlüssel, Geräte-ID und Token nur im Schlüsselbund (dieses Gerät); Neuinstallation löscht
@@ -724,8 +730,14 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
 - **Disappeared nodes** (per cluster, notifications): switch on/off, default on. A notification
   "Node node-3 disappeared (not removed by an autoscaler)", more than three at once as one
   summary; never a "resolved" notification. If the relay lacks the kind, the app falls back
-  step by step (node, certificate, CVE). The **history** shows "node vanished", "node removed
+  step by step (end of support, node, certificate, CVE). The **history** shows "node vanished", "node removed
   (autoscaler/maintenance)" and "node joined".
+- **End of support** (per cluster, notifications): switch on/off, default on. A notification 60 and 14 days before support
+  for the Kubernetes version ends, and the day after ("Kubernetes 1.35: support ends in 60 days (Feb 28, 2027)"); the
+  iPhone counts the days. Without "Include details" it says "End of support for the Kubernetes version: see the app",
+  because a point in time would give the version away. Never for provider versions (GKE, EKS, k3s …), never "resolved".
+  Existing clusters with notifications get the switch silently with the update. If the relay lacks the kind, only this one
+  is dropped; the switch is locked and retried silently once a day.
 - **Join grace and maintenance grace** (cluster settings, "Nodes" section): join grace 2 to
   60 min (step 1), maintenance grace 5 to 240 min (step 5), per cluster, not per device. Only a
   device that set the cluster up by login (OIDC) may change them; an invitation device sees the
@@ -1102,7 +1114,7 @@ How it is built:
   update every cluster with a switch on subscribes once more, now with "Unreachable".
 Delivery via APNs (production only, like the relay). Push only after the user confirms it: on
 the add screen with "Notify me when the cluster turns red" plus "Continue to sign-in", or later
-in Settings on the cluster's page (red, yellow, green again, unreachable, vulnerabilities, certificates, disappeared nodes, include details). Only then does iOS
+in Settings on the cluster's page (red, yellow, green again, unreachable, vulnerabilities, certificates, disappeared nodes, end of support, include details). Only then does iOS
 ask for the permission and the app register with the relay; if declined, switches stay off. A
 failed registration is retried on the next foreground or cluster-page open (at most 3 attempts).
 The agent must have push enabled; the app fetches relay address, cluster ID and keys with
@@ -1128,7 +1140,7 @@ crash-looping, 1 rollout stuck: shop/web, shop/web-7d4f9-x2k8p". Stuck rollouts 
 notification of their own; they come with the yellow one.
 Unknown cluster, switch off, invalid data or timeout → generic text. Foreground notifications
 still show as a banner; tapping opens the cluster. Default for new clusters (changeable): red, unreachable,
-vulnerabilities high and up, certificates (all stages) and disappeared nodes on; yellow, green again and details off. Removing a cluster or turning all switches off
+vulnerabilities high and up, certificates (all stages), disappeared nodes and end of support on; yellow, green again and details off. Removing a cluster or turning all switches off
 unregisters it. Keys, device ID and token live only in the keychain and are wiped on reinstall.
 Only Release builds have push; `simctl push` skips the extension, so the text rewrite is checked
 by tests and on a device (checklist in the German section).
