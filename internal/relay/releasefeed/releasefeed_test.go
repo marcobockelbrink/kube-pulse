@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +26,7 @@ var (
 
 func testdata(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile("testdata/" + name)
+	b, err := fs.ReadFile(os.DirFS("testdata"), name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +102,25 @@ func TestParseRefusesAliases(t *testing.T) {
 	s := "note: &a \"" + strings.Repeat("x", 1000) + "\"\nnotes: [*a, *a, *a]\n" + string(testdata(t, "schedule.yaml"))
 	if _, err := parse([]byte(s), testdata(t, "eol.yaml"), day); err == nil || !strings.Contains(err.Error(), "alias") {
 		t.Fatalf("aliases accepted: %v", err)
+	}
+}
+
+// Verhalten: Steht eine Version in beiden Dateien, zählt der neuere Patch;
+// samt seinem Support-Ende; eine Datei kann aus einem alten Zwischenspeicher
+// kommen.
+func TestParseTakesNewerPatchOfBothFiles(t *testing.T) {
+	const head = "schedules:\n- {release: 1.33, releaseDate: 2025-04-23, endOfLifeDate: 2026-05-28, previousPatches: [{release: 1.33.%s, targetDate: 2026-05-01}]}\n"
+	const eol = "branches:\n- {release: 1.33, endOfLifeDate: 2026-06-28, finalPatchRelease: 1.33.12}\n"
+	for _, tc := range []struct{ patch, want, eol string }{
+		{"11", "1.33.12", "2026-06-28"}, {"12", "1.33.12", "2026-05-28"}, {"13", "1.33.13", "2026-05-28"},
+	} {
+		rs, err := parse(fmt.Appendf(nil, head, tc.patch), []byte(eol), day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := (k8srelease.Release{Release: "1.33", Latest: tc.want, EOL: tc.eol}); len(rs) != 1 || rs[0] != want {
+			t.Errorf("schedule has .%s: %+v, want %+v", tc.patch, rs, want)
+		}
 	}
 }
 

@@ -21,7 +21,7 @@ import (
 // caddyPaths liest alle Pfade aus `@name path …`-Matchern der Beispiel-Site.
 func caddyPaths(t *testing.T, name string) []string {
 	t.Helper()
-	f, err := os.Open("../../../deploy/relay/" + name)
+	f, err := os.DirFS("../../../deploy/relay").Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}

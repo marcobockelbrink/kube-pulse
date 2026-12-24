@@ -139,6 +139,21 @@ func parse(sched, eol []byte, now time.Time) ([]k8srelease.Release, error) {
 		if !seen[r.Release] {
 			seen[r.Release] = true
 			out = append(out, r)
+			return nil
+		}
+		// In beiden Dateien: Eine kann aus einem alten Zwischenspeicher
+		// kommen, der Eintrag mit dem neueren Patch zählt.
+		i := slices.IndexFunc(out, func(o k8srelease.Release) bool { return o.Release == r.Release })
+		was, err := patchNumber(out[i].Latest)
+		if err != nil {
+			return err
+		}
+		is, err := patchNumber(r.Latest)
+		if err != nil {
+			return err
+		}
+		if is > was {
+			out[i] = r
 		}
 		return nil
 	}
@@ -156,9 +171,9 @@ func parse(sched, eol []byte, now time.Time) ([]k8srelease.Release, error) {
 			if err != nil {
 				return nil, fmt.Errorf("patch %.20q: %w", p.Release, err)
 			}
-			n, err := strconv.Atoi(p.Release[strings.LastIndexByte(p.Release, '.')+1:])
+			n, err := patchNumber(p.Release)
 			if err != nil {
-				return nil, fmt.Errorf("unreadable patch %.20q", p.Release)
+				return nil, err
 			}
 			if isOut && n > best {
 				latest, best = p.Release, n
@@ -177,6 +192,15 @@ func parse(sched, eol []byte, now time.Time) ([]k8srelease.Release, error) {
 		return nil, fmt.Errorf("more than %d releases", maxReleases)
 	}
 	return out, noGap(seen)
+}
+
+// patchNumber liest die letzte Zahl einer Version („1.35.12“ → 12).
+func patchNumber(v string) (int, error) {
+	n, err := strconv.Atoi(v[strings.LastIndexByte(v, '.')+1:])
+	if err != nil {
+		return 0, fmt.Errorf("unreadable patch %.20q", v)
+	}
+	return n, nil
 }
 
 // noGap prüft, dass zwischen ältester und neuester Version keine fehlt. Eine
