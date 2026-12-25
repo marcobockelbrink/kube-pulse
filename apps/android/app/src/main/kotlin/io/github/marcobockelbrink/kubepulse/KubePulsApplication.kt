@@ -125,16 +125,12 @@ class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, Widget
             override fun onStart(owner: LifecycleOwner) {
                 // Sperre zuerst und synchron: vor dem ersten Bild entschieden.
                 lock.onForeground()
-                models.whenReady { it.onForeground() }
-                watch.onForeground()
+                models.onForeground(watch)
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 lock.onBackground()
-                models.whenReady {
-                    watch.onBackground(it.ownRows()) // bevor die Verbindungen enden
-                    it.onBackground()
-                }
+                models.onBackground(watch)
                 publishWidgets(seen, force = true)
             }
         })
@@ -190,6 +186,18 @@ class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, Widget
             ScreenLock.UNKNOWN
         }
     }
+}
+
+// Modell und Uhr erfahren Vorder- und Hintergrund in derselben Reihenfolge, auch wenn das Modell beim Kaltstart noch entsteht.
+
+internal fun ModelHost<AppModel>.onForeground(watch: WatchFeed) = whenReady {
+    it.onForeground()
+    watch.onForeground()
+}
+
+internal fun ModelHost<AppModel>.onBackground(watch: WatchFeed) = whenReady {
+    watch.onBackground(it.ownRows()) // bevor die Verbindungen enden
+    it.onBackground()
 }
 
 /** Schalter der App-Sperre in den SharedPreferences (kein Geheimnis; Sicherung ist ohnehin aus). */

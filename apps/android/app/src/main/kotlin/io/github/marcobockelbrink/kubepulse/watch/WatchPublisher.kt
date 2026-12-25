@@ -123,6 +123,9 @@ class WatchPublisher(private val channel: WatchChannel, private val file: Secure
         Unit
     }
 
+    /** Liegt in der Übertragung noch ein Paket, das nicht alle Uhren bestätigt haben? */
+    suspend fun awaitsAck(): Boolean = mutex.withLock { load()?.let { it.hasContent && !it.cleared } ?: false }
+
     /** Letzte bekannte Ablesung eines eigenen Clusters. */
     suspend fun reading(id: UUID): WidgetReading? = mutex.withLock { load()?.real?.firstOrNull { it.id == id }?.reading }
 
@@ -239,12 +242,13 @@ class WatchPublisher(private val channel: WatchChannel, private val file: Secure
             return p.copy(clusters = p.clusters.map { it.copy(faults = emptyList(), moreFaults = saturatedSum(it.moreFaults, it.faults.size)) }).toJson()
         }
 
-        /** Alles außer der Zeit zählt sofort, die Zeit allein erst nach [REFRESH_AFTER]. */
+        /** Alles außer der Zeit und der Reihenfolge der Fehler zählt sofort, die Zeit allein erst nach [REFRESH_AFTER]. */
         private fun matters(old: List<WatchCluster>, next: List<WatchCluster>): Boolean = old.size != next.size || old.zip(next).any { (a, b) ->
             val x = a.reading
             val y = b.reading
             (x != null && y != null && Duration.between(x.at, y.at).abs() >= REFRESH_AFTER) ||
-                a.copy(reading = if (x != null && y != null) x.copy(at = y.at) else x, faultsAt = b.faultsAt) != b
+                a.copy(reading = if (x != null && y != null) x.copy(at = y.at) else x, faults = b.faults, faultsAt = b.faultsAt) != b ||
+                a.faults.groupingBy { it }.eachCount() != b.faults.groupingBy { it }.eachCount()
         }
     }
 }

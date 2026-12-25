@@ -32,12 +32,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** Uhren mit unserer Uhr-App. */
-fun interface WatchDevices {
+interface WatchDevices {
     /** Kennungen aller bekannten Uhren mit der Uhr-App, auch der gerade nicht verbundenen. Wirft ohne Wear-Anbindung. */
     suspend fun watches(): Set<String>
+
+    /** Bestätigungen, die gerade in der Übertragung liegen (je Uhr die letzte). */
+    suspend fun acks(): List<WatchMessage.Ack>
 }
 
 /** Was Mitteilungen, Widgets und [WatchLink] von der Application brauchen. */
@@ -131,7 +135,8 @@ class WatchFeed(
     fun onForeground(): Job {
         background = false
         return enqueue {
-            if (state().installed || !unavailable) refresh()
+            val watches = if (state().installed || !unavailable) refresh() else null
+            if (!watches.isNullOrEmpty()) readMissedAcks(watches)
             publish()
         }
     }
@@ -200,16 +205,20 @@ class WatchFeed(
         val record = repo.records().firstOrNull { repo.pushConfig(it.id)?.clusterId == notice.clusterId } ?: return@enqueue
         if (record.id in state().deselected || record.push?.details != true) return@enqueue
         val details = repo.pushConfig(record.id)?.let { DetailCipher.openOrNull(it.detailKey, notice.clusterId, notice.details) } ?: return@enqueue
-        val relay = widgets().clusters()?.firstOrNull { it.id == record.id }?.relay?.takeIf { it.at >= since } ?: return@enqueue
+        val rows = model?.ownRows()
+        if (liveReading(rows?.firstOrNull { it.id == record.id }) != null) return@enqueue // die App sieht den Cluster gerade selbst
+        val known = widgets().clusters()?.firstOrNull { it.id == record.id }
+        // Abgelegt ist die Antwort auf Millisekunden gerundet.
+        val relay = known?.relay?.takeIf { it.at >= since.truncatedTo(ChronoUnit.MILLIS) } ?: return@enqueue
         // Gelb während eines Updates ist am Handy blau.
         if (relay.state.status != colour || (colour == Light.YELLOW && relay.state.updating)) return@enqueue
         // Was die App danach selbst sah, gilt.
-        val seen = publisher.reading(record.id)?.at
-        if (seen != null && seen > relay.state.lastReport && seen <= now()) return@enqueue
+        val seen = listOfNotNull(publisher.reading(record.id)?.at, known.app?.at).filter { it <= now() }.maxOrNull()
+        if (seen != null && seen > relay.state.lastReport) return@enqueue
         val (shown, more) = watchFaults(resources(), details)
         val reading = WidgetReading(WidgetLight.of(colour), relay.state.lastReport)
-        val clusters = ownClusters(repo, model?.ownRows()).map { c ->
-            if (c.id != record.id || c.reading != null) c else c.copy(reading = reading, faults = shown, moreFaults = more, faultsAt = reading.at)
+        val clusters = ownClusters(repo, rows).map { c ->
+            if (c.id != record.id) c else c.copy(reading = reading, faults = shown, moreFaults = more, faultsAt = reading.at)
         }
         publisher.update(clusters, demo = false, force = true)
     }
@@ -229,8 +238,8 @@ class WatchFeed(
             devices.watches()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            unavailable = old.isEmpty()
+        } catch (e: Exception) {
+            unavailable = old.isEmpty() && wearMissing(e)
             return null
         }
         unavailable = false
@@ -245,6 +254,19 @@ class WatchFeed(
             publisher.known(found)
         }
         return found
+    }
+
+    /** Bestätigt, als die Ablage nicht lesbar war: Das Paket läge sonst bis zum nächsten in der Übertragung. */
+    private suspend fun readMissedAcks(watches: Set<String>) {
+        if (!publisher.awaitsAck()) return
+        val acks = try {
+            devices.acks()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        acks.forEach { publisher.acknowledged(it.node, it.epoch, it.seq, watches) }
     }
 
     private suspend fun publish(rows: List<ClusterRow>? = null, force: Boolean = false) {
@@ -264,22 +286,34 @@ class WatchFeed(
         }
     }
 
-    /** Gewählte eigene Cluster in fester Reihenfolge; ohne Zeile in [rows] ohne Ablesung. */
-    private fun ownClusters(repo: ClusterRepository, rows: List<ClusterRow>?): List<WatchCluster> {
+    /**
+     * Gewählte eigene Cluster in fester Reihenfolge. Ohne laufende Ablesung in [rows] gilt, was die Uhr schon weiß
+     * (`WatchPublisher.update`), und wo sie noch nichts weiß, die letzte Ablesung für die Widgets, ohne Fehler.
+     */
+    private suspend fun ownClusters(repo: ClusterRepository, rows: List<ClusterRow>?): List<WatchCluster> {
         val byId = rows.orEmpty().associateBy { it.id }
         val deselected = state().deselected
-        return repo.records().filter { it.id !in deselected }.map { r -> cluster(r.id, r.config.name, byId[r.id], access(repo, r.id)) }
+        val clusters = repo.records().filter { it.id !in deselected }.map { r -> cluster(r.id, r.config.name, byId[r.id], access(repo, r.id)) }
+        val unknown = clusters.filter { it.reading == null && publisher.reading(it.id) == null }.map { it.id }.toSet()
+        if (unknown.isEmpty()) return clusters
+        val last = widgets().clusters().orEmpty().associate { it.id to it.app }
+        return clusters.map { if (it.id in unknown) it.copy(reading = last[it.id]) else it }
+    }
+
+    /** `null`: Die App sieht den Cluster gerade nicht. */
+    private fun liveReading(row: ClusterRow?): WidgetReading? {
+        val at = (row?.state as? ClusterState.Live)?.receivedAt ?: return null
+        return WidgetLight.of(row.display)?.let { WidgetReading(it, at) }
     }
 
     /** Farbe und Fehler stammen aus derselben Ablesung. */
     private fun cluster(id: UUID, name: String, row: ClusterRow?, relay: WatchRelayAccess?): WatchCluster {
-        val at = (row?.state as? ClusterState.Live)?.receivedAt
-        val light = row?.let { WidgetLight.of(it.display) }
-        if (at == null || light == null) return WatchCluster(id, name, null, emptyList(), 0, null, null, relay)
+        val reading = liveReading(row)
+        if (row == null || reading == null) return WatchCluster(id, name, null, emptyList(), 0, null, null, relay)
         val (shown, more) = watchFaults(resources(), row.summary(now()))
         val update = row.update?.takeIf { row.display == DisplayLight.UPDATING && it.total > 0 }
         return WatchCluster(
-            id, name, WidgetReading(light, at), shown, more, at,
+            id, name, reading, shown, more, reading.at,
             update?.let { resources().getString(R.string.watch_update_nodes, it.done, it.total) }, relay,
         )
     }

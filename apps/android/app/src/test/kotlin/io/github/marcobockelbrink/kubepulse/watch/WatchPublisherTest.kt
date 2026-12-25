@@ -92,6 +92,22 @@ class WatchPublisherTest {
         assertEquals((1L..7L).toList(), channel.payloads.map { it.seq })
     }
 
+    /** Der Agent nennt dieselben Fehler mal in anderer Reihenfolge. */
+    @Test
+    fun reorderedFaultsAreNoChange() = runBlocking<Unit> {
+        val a = WatchFault("a", "hängt")
+        val b = WatchFault("b", "hängt")
+        val c = cluster(light = WidgetLight.YELLOW, faults = listOf(a, a, b))
+        val p = make()
+        p.update(listOf(c), demo = false)
+        p.update(listOf(c.copy(faults = listOf(b, a, a))), demo = false)
+        assertEquals(1, channel.raw.size)
+        p.update(listOf(c.copy(faults = listOf(b, b, a))), demo = false)
+        assertEquals("andere Fehler", 2, channel.raw.size)
+        p.update(listOf(c.copy(faults = listOf(b, a))), demo = false)
+        assertEquals("einer weniger", 3, channel.raw.size)
+    }
+
     /** Ohne Verbindung (auch gleich nach dem Start) behält die Uhr die letzte Ablesung samt ihren Fehlern. */
     @Test
     fun keepsLastReadingAndItsFaultsWithoutConnection() = runBlocking<Unit> {

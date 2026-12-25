@@ -4,11 +4,14 @@ import android.content.Context
 import android.net.Uri
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Status
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.CapabilityInfo
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.PutDataMapRequest
@@ -50,6 +53,9 @@ sealed interface WatchMessage {
     data class Need(val node: String) : WatchMessage
 
     companion object {
+        /** Nur solange der Puffer von [item] offen ist. */
+        fun parse(item: DataItem): WatchMessage? = runCatching { parse(item.uri, DataMapItem.fromDataItem(item).dataMap) }.getOrNull()
+
         fun parse(uri: Uri, data: DataMap): WatchMessage? {
             val node = uri.host?.takeIf { uri.scheme == "wear" && it.isNotEmpty() } ?: return null
             fun uuid(key: String) = data.get<Any>(key).let { it as? String }?.let(::uuidOrNull)
@@ -63,6 +69,18 @@ sealed interface WatchMessage {
                 else -> null
             }
         }
+    }
+}
+
+/**
+ * Heißt [e], dass dieses Gerät keine Wear-Anbindung hat? Alles andere (Zeitgrenze, Play-Dienste werden gerade aktualisiert) kann
+ * beim nächsten Mal gehen. Scheitert die Verbindung, steht der Grund im `connectionResult`, der Statuscode ist dann nur allgemein.
+ */
+internal fun wearMissing(e: Exception): Boolean {
+    val status = (e as? ApiException)?.status ?: return false
+    return when (status.connectionResult?.errorCode ?: status.statusCode) {
+        ConnectionResult.API_UNAVAILABLE, ConnectionResult.SERVICE_MISSING, ConnectionResult.SERVICE_INVALID, ConnectionResult.SERVICE_DISABLED -> true
+        else -> false
     }
 }
 
@@ -82,12 +100,22 @@ class DataLayer(context: Context) : WatchChannel, WatchDevices {
     override suspend fun watches(): Set<String> =
         call { Wearable.getCapabilityClient(app).getCapability(WATCH_CAPABILITY, CapabilityClient.FILTER_ALL) }.nodes.map { it.id }.toSet()
 
+    override suspend fun acks(): List<WatchMessage.Ack> {
+        val items = call { Wearable.getDataClient(app).getDataItems(Uri.Builder().scheme("wear").path(ACK_PATH).build()) }
+        return try {
+            items.mapNotNull { WatchMessage.parse(it) as? WatchMessage.Ack }
+        } finally {
+            items.release()
+        }
+    }
+
     /**
      * Vorher selbst nach den Play-Diensten sehen: Fehlen sie oder sind sie zu alt, zeigte ihre Bibliothek sonst eine eigene
      * Mitteilung („… wird ohne Google Play-Dienste nicht ausgeführt“).
      */
     private suspend fun <T> call(start: () -> Task<T>): T {
-        if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) != ConnectionResult.SUCCESS) throw IOException("no play services")
+        val services = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app)
+        if (services != ConnectionResult.SUCCESS) throw ApiException(Status(services))
         return withTimeoutOrNull(CALL_MS) {
             suspendCancellableCoroutine { cont ->
                 start().addOnCompleteListener({ it.run() }) { t ->
@@ -110,9 +138,7 @@ class WatchLink : WearableListenerService() {
     private val feed get() = (application as? WatchHost)?.watchFeed()
 
     override fun onDataChanged(events: DataEventBuffer) {
-        val messages = events.filter { it.type == DataEvent.TYPE_CHANGED }.mapNotNull { e ->
-            runCatching { WatchMessage.parse(e.dataItem.uri, DataMapItem.fromDataItem(e.dataItem).dataMap) }.getOrNull()
-        }
+        val messages = events.filter { it.type == DataEvent.TYPE_CHANGED }.mapNotNull { WatchMessage.parse(it.dataItem) }
         val feed = feed ?: return
         await(
             messages.map { m ->

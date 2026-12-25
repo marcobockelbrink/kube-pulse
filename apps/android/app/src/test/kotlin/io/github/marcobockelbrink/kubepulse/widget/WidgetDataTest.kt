@@ -33,6 +33,7 @@ import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
 import io.github.marcobockelbrink.kubepulse.store.StoredChain
+import io.github.marcobockelbrink.kubepulse.watch.FakeWatchDevices
 import io.github.marcobockelbrink.kubepulse.watch.WatchFeed
 import io.github.marcobockelbrink.kubepulse.watch.WatchHost
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +61,7 @@ import java.util.UUID
 class WatchTestApp : Application(), WatchHost {
     private val feed by lazy {
         WatchFeed(
-            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { error("unused") }, { error("unused") }, { error("unused") }, { error("unused") },
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { error("unused") }, FakeWatchDevices(), { error("unused") }, { error("unused") },
             { resources }, { getSharedPreferences("kp.settings", Context.MODE_PRIVATE) },
         )
     }

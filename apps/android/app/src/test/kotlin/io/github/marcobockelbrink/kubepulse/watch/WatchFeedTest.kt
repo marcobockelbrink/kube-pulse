@@ -30,9 +30,12 @@ import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetReading
 import io.github.marcobockelbrink.kubepulse.model.AppModel
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
+import io.github.marcobockelbrink.kubepulse.model.ModelHost
 import io.github.marcobockelbrink.kubepulse.model.SoftSealer
 import io.github.marcobockelbrink.kubepulse.model.TestEnv
 import io.github.marcobockelbrink.kubepulse.model.testConfig
+import io.github.marcobockelbrink.kubepulse.onBackground
+import io.github.marcobockelbrink.kubepulse.onForeground
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
 import io.github.marcobockelbrink.kubepulse.widget.WidgetData
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,6 +67,14 @@ class FakeWatchDevices(var nodes: Set<String> = setOf("w1")) : WatchDevices {
         calls++
         failure?.let { throw it }
         return nodes
+    }
+
+    var acks = emptyList<WatchMessage.Ack>()
+    var ackCalls = 0
+    override suspend fun acks(): List<WatchMessage.Ack> {
+        ackCalls++
+        failure?.let { throw it }
+        return acks
     }
 }
 
@@ -375,6 +386,105 @@ class WatchFeedTest {
         assertTrue(prefs.all.keys.none { it.startsWith("watch.") })
     }
 
+    private fun connection(code: Int) = ApiException(Status(ConnectionResult(code), "x"))
+
+    /** Nur wo es wirklich keine Anbindung gibt, fragt die App nie wieder. */
+    @Test
+    fun missingPlayServicesAreAskedOnlyOnce() {
+        val codes = listOf(ConnectionResult.API_UNAVAILABLE, ConnectionResult.SERVICE_MISSING, ConnectionResult.SERVICE_INVALID, ConnectionResult.SERVICE_DISABLED)
+        for (e in codes.map(::connection) + codes.map { ApiException(Status(it)) }) {
+            rig {
+                devices.failure = e
+                val (_, feed) = open()
+                feed.onForeground().join()
+                assertEquals("$e", 1, devices.calls)
+            }
+        }
+    }
+
+    @Test
+    fun temporaryFailureIsRetriedAtTheNextForeground() {
+        val codes = listOf(ConnectionResult.SERVICE_UPDATING, ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED, ConnectionResult.TIMEOUT, ConnectionResult.NETWORK_ERROR)
+        for (e in codes.map(::connection) + java.io.IOException("timeout")) {
+            rig {
+                seed("Echt")
+                devices.failure = e
+                val (_, feed) = open()
+                assertEquals("von selbst kein zweiter Versuch", 1, devices.calls)
+                devices.failure = null
+                feed.onForeground().join()
+                assertTrue("$e", feed.settings.value!!.installed)
+                assertEquals(1, channel.raw.size)
+            }
+        }
+    }
+
+    /** Langsamer Kaltstart: vor dem fertigen Modell vorne, kurz weg, wieder vorne. */
+    @Test
+    fun foregroundAndBackgroundKeepTheirOrderDuringAColdStart() = rig {
+        seed("Echt")
+        val feed = cold()
+        val host = ModelHost(test.backgroundScope, env.io) { env.model() }
+        host.onForeground(feed)
+        host.onBackground(feed)
+        host.onForeground(feed)
+        settle()
+        val model = host.value.value!!
+        feed.attach(model)
+        model.startDemo()
+        settle()
+        assertTrue("sichtbar: Die Demo gilt", channel.payloads.last().demo)
+    }
+
+    /** Uhr-App bei geschlossener Handy-App installiert: Farbe aus der letzten Ablesung für die Widgets, mit deren Zeit. */
+    @Test
+    fun coldProcessFallsBackToTheLastAppReading() = rig {
+        val id = seed("Echt", details)
+        val at = env.clock.instant().minusSeconds(600)
+        widgets.publish(mapOf(id to WidgetReading(WidgetLight.RED, at)))
+        val feed = cold()
+        feed.watchesChanged().join()
+        val c = clusters.single()
+        assertEquals(WidgetReading(WidgetLight.RED, at), c.reading)
+        assertEquals(emptyList<WatchFault>() to 0, c.faults to c.moreFaults)
+        assertNull(c.faultsAt)
+        // Eine Mitteilung danach bringt ihre Fehler trotzdem mit.
+        val reported = env.clock.instant()
+        env.relay.state = ClusterRelayState(null, reported, null, Light.RED)
+        pushed(feed, red())
+        assertEquals(reported, clusters.single().faultsAt)
+        assertEquals(1, clusters.single().faults.size)
+    }
+
+    /** Was die Uhr schon weiß, samt Fehlern, geht der Ablesung der Widgets vor. */
+    @Test
+    fun fallbackDoesNotDropKnownFaults() = rig {
+        val id = seed("Echt")
+        open()
+        pulse(id, broken())
+        widgets.publish(mapOf(id to clusters.single().reading!!))
+        cold().needed("w1").join()
+        assertEquals(1, clusters.single().faults.size)
+    }
+
+    /** Bestätigt, als die Ablage nicht lesbar war: Der nächste Vordergrund liest die Bestätigung nach, aber nur, wenn eine fehlt. */
+    @Test
+    fun lostAckIsReadAtTheNextForeground() = rig {
+        seed("Echt")
+        val (_, feed) = open()
+        val sent = channel.payloads.last()
+        devices.acks = listOf(WatchMessage.Ack("w1", sent.epoch, sent.seq))
+        devices.ackCalls = 0
+        settle()
+        assertEquals("kein Nachfragen nebenher", 0, devices.ackCalls)
+        feed.onForeground().join()
+        assertEquals(1, devices.ackCalls)
+        assertFalse(channel.pending)
+        feed.onForeground().join()
+        assertEquals("erledigt", 1, devices.ackCalls)
+        assertEquals(1, channel.raw.size)
+    }
+
     /** Mit bekannter Uhr ist ein Fehler vorübergehend: Es bleibt, wie es war, und beim nächsten Mal geht es weiter. */
     @Test
     fun knownWatchSurvivesATemporaryFailure() = rig {
@@ -440,6 +550,22 @@ class WatchFeedTest {
         assertEquals(listOf(WatchFault("worker-4", "nicht bereit")), c.faults)
         assertEquals(1, c.moreFaults)
         assertNotNull(c.relay)
+    }
+
+    /** Der Relay-Stand liegt auf Millisekunden gerundet in der Ablage, die Uhrzeit davor ist genauer. */
+    @Test
+    fun relayAnswerInTheSameMillisecondCounts() = rig {
+        seed("Echt", details)
+        open()
+        val feed = cold()
+        val at = env.clock.instant()
+        env.relay.state = ClusterRelayState(null, at, null, Light.RED)
+        widgets.refreshAfterPush(red())
+        val count = channel.raw.size
+        feed.afterPush(red(), at.plusMillis(1)).join()
+        assertEquals("ältere Antwort", count, channel.raw.size)
+        feed.afterPush(red(), at.plusNanos(999_000)).join()
+        assertEquals(1, clusters.single().faults.size)
     }
 
     @Test
