@@ -166,6 +166,25 @@ class WearModelTest {
         assertEquals(4, phone.lookups)
     }
 
+    /** Die App ist offen, das Nachsehen fand nichts, und erst das nächste Paket ließ sich nicht ablegen: Auch das wird nachgeholt. */
+    @Test
+    fun rereadsAPayloadThatCouldNotBeSavedWhileOpen() = test {
+        val model = make()
+        model.opened()
+        model.refresh()
+        phone.sent.clear()
+        val json = payload(epoch, 4, cluster(prod))
+        phone.latest = json
+        storage.locked = true
+        model.received(json)
+        assertEquals(emptyList<String>(), phone.sent)
+        storage.locked = false
+        model.refresh()
+        model.refresh()
+        assertEquals(listOf("ack $epoch 4"), phone.sent)
+        assertEquals(listOf(prod), model.content.value?.clusters?.map { it.first.id })
+    }
+
     /** Hängen die Play-Dienste, kommen Farbe und neue Pakete trotzdem sofort beim Relay an. */
     @Test
     fun hangingDataLayerDoesNotDelayTheRelay() = test {

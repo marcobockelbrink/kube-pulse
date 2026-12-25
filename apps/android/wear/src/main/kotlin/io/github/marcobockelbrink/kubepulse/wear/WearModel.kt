@@ -48,7 +48,10 @@ class WearModel(
 
     @Volatile private var mayAsk = false
 
-    /** Beim Öffnen einmal nachsehen, ob in der Data Layer noch ein Paket liegt: Vor dem ersten Entsperren ging es verloren. */
+    /**
+     * Nachsehen, ob in der Data Layer noch ein Paket liegt: einmal beim Öffnen (vor dem ersten Entsperren ging es verloren) und
+     * nachdem eines nicht abzulegen war.
+     */
     @Volatile private var mayReread = false
 
     /** Nur unter [showing]. */
@@ -65,7 +68,8 @@ class WearModel(
         val saved = try {
             store.accept(json)
         } catch (_: IOException) {
-            return // Ablage gesperrt: Das Paket bleibt in der Data Layer, siehe [mayReread].
+            mayReread = true // Ablage gesperrt oder gestört: Das Paket bleibt in der Data Layer.
+            return
         }
         mayReread = false
         if (saved == null) return
@@ -106,7 +110,8 @@ class WearModel(
     /** Holt ein verpasstes Paket nach; ist sonst nichts da, bittet es das Handy darum. */
     private suspend fun askPhone() {
         if (mayReread) {
-            phone.latest().onSuccess { missed -> if (missed == null) mayReread = false else received(missed) }
+            mayReread = false // vorher: Scheitert daneben das Ablegen eines Pakets, darf das hier nicht wieder verschwinden
+            phone.latest().onSuccess { missed -> missed?.let { received(it) } }.onFailure { mayReread = true }
         }
         if (askNow()) phone.need()
     }

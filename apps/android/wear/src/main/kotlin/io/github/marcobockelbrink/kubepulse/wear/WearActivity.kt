@@ -20,8 +20,9 @@ class WearActivity : ComponentActivity() {
 }
 
 /**
- * Ab Wear OS 6 bleibt die App im Dauerdisplay stehen (targetSdk 36) und muss dort weiterrechnen. Davor zeigt die Uhr dann das
- * Zifferblatt; dort nicht einschalten, denn die Klassen dafür gehören zum System und können fehlen (`wear-sdk`).
+ * Ab Wear OS 6 bleibt die App im Dauerdisplay stehen (targetSdk 36) und muss dort weiterrechnen. Wear OS 3 bis 5 zeigen erst ein
+ * unscharfes Bild der angehaltenen App mit der Uhrzeit und später das Zifferblatt; solange kann eine abgelaufene Farbe unscharf
+ * stehen bleiben. Dort trotzdem nicht einschalten: Die Klassen dafür gehören zum System und können fehlen (`wear-sdk`).
  */
 @Composable
 private fun WithAmbientMode(content: @Composable () -> Unit) {
