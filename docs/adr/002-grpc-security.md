@@ -1,29 +1,31 @@
-# ADR-002: gRPC-Absicherung – mTLS + OIDC + Bindung + RBAC
+# ADR-002: gRPC security – mTLS + OIDC + binding + RBAC
 
-Status: accepted · Datum: 2026-12-06 · Entscheider: Marco
+**English** · [Deutsch](002-grpc-security.de.md)
 
-## Kontext
+Status: accepted · Date: 2026-12-06 · Decided by: Marco
 
-Die gRPC-API lief ohne TLS, ohne Anmeldung und ohne Grenzen. Die Apps sind rein lesendes Monitoring. Vorgabe: „sicher ist oberstes Gebot“. Als Identitätsanbieter gibt es Keycloak und Zitadel.
+## Context
 
-## Entscheidung
+The gRPC API ran without TLS, without authentication and without limits. The apps are read-only monitoring. The requirement: "security comes first, above everything else". The identity providers in use are Keycloak and Zitadel.
 
-- **mTLS** mit eigener Client-CA (Geräte-Zertifikate, 30 Tage, Schlüssel bleibt im Gerät).
-- **OIDC-Token** wird im Agenten mit go-oidc geprüft, nicht per TokenReview im API-Server. Grund: Der API-Server müsste die Issuer kennen, was auf GKE nur eingeschränkt geht.
-- **Bindung** Zertifikat ↔ Token über (Issuer, `sub`).
-- **RBAC** per SubjectAccessReview auf die virtuelle Ressource `kubepulse.io/pulses` (`get`).
-- Kein Klartext-Modus, auch nicht für Entwicklung.
+## Decision
 
-## Verworfen
+- **mTLS** with our own client CA (device certificates, 30 days, the key stays on the device).
+- **OIDC tokens** are verified in the agent with go-oidc, not by TokenReview in the API server. Reason: the API server would have to know the issuers, which GKE allows only to a limited extent.
+- **Binding** certificate ↔ token through (issuer, `sub`).
+- **RBAC** by SubjectAccessReview on the virtual resource `kubepulse.io/pulses` (`get`).
+- No plaintext mode, not even for development.
 
-- Fester Schlüssel (kein Ablauf, kein Personenbezug).
-- Nur mTLS oder nur Token (je eine Schicht).
-- ServiceAccount-Token je Gerät (das Gerät kann es nicht selbst erneuern; im Audit stünde das Gerät statt der Person).
+## Rejected
 
-## Folgen
+- A static key (no expiry, not tied to a person).
+- mTLS only or tokens only (one layer each).
+- A ServiceAccount token per device (the device cannot renew it itself; the audit log would show the device instead of the person).
 
-- Der Agent braucht `create` auf `subjectaccessreviews`.
-- Geräte-Zertifikate müssen ausgestellt und alle 30 Tage erneuert werden; das Onboarding in der App ist ein späterer Meilenstein.
-- Ohne vollständige Sicherheitskonfiguration startet der Agent nicht.
+## Consequences
 
-**Ergänzt 2026-12-23:** Die Geräte-Anmeldung gibt es seit [ADR-003](003-device-enrollment.md). Eingeladene Geräte rufen ohne Token auf ([ADR-005](005-invitation-enrollment.md)); für sie ersetzt der Eintrag der Einladung Token und Bindung.
+- The agent needs `create` on `subjectaccessreviews`.
+- Device certificates must be issued and renewed every 30 days; onboarding in the app is a later milestone.
+- Without a complete security configuration the agent does not start.
+
+**Added 2026-12-23:** device enrollment exists since [ADR-003](003-device-enrollment.md). Invited devices call without a token ([ADR-005](005-invitation-enrollment.md)); for them the invitation's entry replaces token and binding.

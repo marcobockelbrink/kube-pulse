@@ -1,47 +1,49 @@
-# ADR-001: kube-pulse Projektkontext (fixierte Entscheidungen)
+# ADR-001: kube-pulse project context (fixed decisions)
+
+**English** · [Deutsch](001-project-context.de.md)
 
 Status: accepted
-Datum: 2026-12-05
+Date: 2026-12-05
 
-## Architektur
+## Architecture
 
 - ~~**Clients:** SwiftUI (iOS), Compose (Android), KMP (Kotlin Multiplatform shared layer)~~
-- **Geändert 2026-12-07 (Marco), [ADR-004](004-native-apps.md):** **Clients** nativ: SwiftUI (iOS, `apps/ios/`), später Compose (Android). Die KMP-Schicht entfällt; gemeinsam ist nur die Protobuf-Schnittstelle. *English:* native clients (SwiftUI on iOS, later Compose on Android); the KMP layer is dropped, only the Protobuf contract is shared.
-- **Ergänzt 2026-12-23:** Die Android-App gibt es inzwischen (`apps/android/`). *English:* the Android app exists by now.
-- **Agent:** Go (läuft im Cluster, sammelt den Cluster-Puls)
-- **Öffentlicher API-Kontrakt:** Protobuf (Service-Definition als einzige Quelle der Wahrheit)
+- **Changed 2026-12-07 (Marco), [ADR-004](004-native-apps.md):** native **clients**: SwiftUI (iOS, `apps/ios/`), later Compose (Android). The KMP layer is dropped; only the Protobuf contract is shared.
+- **Added 2026-12-23:** the Android app exists by now (`apps/android/`).
+- **Agent:** Go (runs in the cluster, collects the cluster pulse)
+- **Public API contract:** Protobuf (service definition as the single source of truth)
 
-## HA-Design
+## HA design
 
-- ~~Leader Election im Agent, nur der Leader sammelt aktiv den Puls~~
-- **Geändert 2026-12-06 (Marco):** Die App ist rein lesendes Monitoring. Der Agent
-  tut nichts, was nur einmal passieren darf. Deshalb **keine Leader Election**:
-  Jede Replika (`replicaCount` > 1) sammelt selbst in ihren eigenen Store und
-  bedient gRPC daraus. Vorher antworteten Follower immer `Unavailable`, weil der
-  Store prozesslokal ist. Nebeneffekt: Der Agent braucht keine Schreibrechte
-  (keine Leases), RBAC nur `get/list/watch`.
-- **Ergänzt 2026-12-11 (Marco), [ADR-005](005-invitation-enrollment.md):** Mit eingeschalteten Einladungen (`invite.enabled`) hat der Agent ein einziges, enges Schreibrecht: `update` auf `invitations/status` im eigenen Namespace. „Nichts muss genau einmal geschehen“ gilt dann nicht mehr ausnahmslos (das Einlösen einer Einladung geschieht genau einmal, durchgesetzt über die `resourceVersion`). Ohne Einladungen bleibt der Agent rein lesend.
-- Abwägung: Jede Replika listet Pods und Nodes selbst, bei 3 Replikas also 3× die
-  Last auf dem API-Server (gemildert durch einen späteren Informer-Cache). Hinter
-  einem Service können aufeinanderfolgende Antworten von verschiedenen Replikas
-  kommen und sich leicht unterscheiden (Zeitstempel/Zählung); jede Antwort trägt
-  ihren eigenen Zeitstempel.
+- ~~Leader election in the agent, only the leader actively collects the pulse~~
+- **Changed 2026-12-06 (Marco):** the app is read-only monitoring. The agent
+  does nothing that may happen only once. Hence **no leader election**:
+  every replica (`replicaCount` > 1) collects into its own store and
+  serves gRPC from it. Before, followers always answered `Unavailable`, because the
+  store is local to the process. Side effect: the agent needs no write access
+  (no leases), RBAC only `get/list/watch`.
+- **Added 2026-12-11 (Marco), [ADR-005](005-invitation-enrollment.md):** with invitations turned on (`invite.enabled`) the agent has a single, narrow write right: `update` on `invitations/status` in its own namespace. "Nothing has to happen exactly once" then no longer holds without exception (redeeming an invitation happens exactly once, enforced through the `resourceVersion`). Without invitations the agent stays read-only.
+- Trade-off: every replica lists pods and nodes itself, so 3 replicas put 3× the
+  load on the API server (to be eased by a later informer cache). Behind
+  a Service, consecutive answers can come from different replicas
+  and differ slightly (timestamp/count); every answer carries
+  its own timestamp.
 
 ## i18n
 
-- Sprachen: en + de, eine Datei pro Sprache
+- Languages: en + de, one file per language
 
-## CI/Security/Quality
+## CI/security/quality
 
-- GitHub Security Setup (Dependabot, Secret Scanning, CodeQL o.ä.)
-- Self-Hosted-Runner auf dem Mac des Maintainers
-- SonarQube lokal
+- GitHub security setup (Dependabot, secret scanning, CodeQL or similar)
+- Self-hosted runner on the maintainer's Mac
+- SonarQube, local
 
 ## Milestones
 
-- **M0/1 — Agent-Skelett:** erledigt (Config, Logging, Graceful Shutdown, Pulse-Loop-Platzhalter)
-- M2+: client-go Anbindung, echte Puls-Collection, Protobuf-API (erledigt, siehe [Meilensteine](../milestones.md))
+- **M0/1 — agent skeleton:** done (config, logging, graceful shutdown, pulse loop placeholder)
+- M2+: client-go integration, real pulse collection, Protobuf API (done, see [milestones](../milestones.md))
 
-## Offene Entscheidungen
+## Open decisions
 
-- werden fortlaufend ergänzt
+- added as they come up

@@ -1,0 +1,45 @@
+# ADR-005: Anmeldung per Einladung (ohne OIDC-Anbieter)
+
+[English](005-invitation-enrollment.md) · **Deutsch**
+
+Status: accepted · Datum: 2026-12-11 · Entscheider: Marco
+
+## Kontext
+
+Bisher braucht jede Person, die einen Cluster in der App sehen will, einen OIDC-Anbieter (Keycloak, Zitadel) mit eingerichtetem Client ([ADR-003](003-device-enrollment.de.md)). Wer kube-pulse für die eigenen Cluster ausprobiert, hat meist nur eine kubeconfig. Die Einrichtung des Anbieters ist die Hürde.
+
+Ziel: Wer eine kubeconfig hat, lädt Personen per Link oder QR-Code ein. Jede Person bekommt einen eigenen Namen und eigene Rechte (Kubernetes-RBAC), und der Zugang lässt sich je Person und je Gerät entziehen. OIDC bleibt unverändert und läuft im selben Cluster daneben.
+
+## Entscheidung
+
+- **Die Einladung ist ein Objekt im Cluster.** Eigene CRD `invitations.kubepulse.io` (namespaced, im Namespace des Agenten, Version `v1alpha1`). Im Objekt steht nur der SHA-256 des Codes; der Code (256 Bit Zufall) steht im Link und nirgends sonst. Die CLI `kubepulse invite` legt Einladung und (ohne `--no-binding`) die ClusterRoleBinding für den Nutzer `invite:<person>` an. Die Einladung gilt genau einmal, standardmäßig 15 Minuten, höchstens 24 Stunden.
+- **Der Agent bekommt genau ein enges Schreibrecht:** `update` auf `invitations/status`, im eigenen Namespace, sonst nur `get`/`list`/`watch` auf `invitations`. Er darf Einladungen weder anlegen noch löschen noch patchen. Das ist eine **bewusste, begrenzte Ausnahme** von [ADR-001](001-project-context.de.md): Dort gilt, dass die App rein lesendes Monitoring ist, der Agent nichts tut, was nur einmal passieren darf, und deshalb keine Schreibrechte braucht. Gründe: Die Einmaligkeit hält auch bei zwei Replikas, weil Kubernetes von zwei gleichzeitigen Status-Änderungen mit derselben `resourceVersion` nur eine annimmt (kein `Patch`, kein neuer Versuch bei Konflikt). Und die eingelöste Einladung bleibt als Eintrag für genau dieses Gerät stehen.
+- **Zertifikat und Eintrag statt Token.** Beim Einlösen (`RedeemInvitation` am Anmelde-Port, ohne Client-Zertifikat) prüft der Agent Rate-Grenze, Einladung, Ablauf, Code (zeitkonstant) und RBAC für `invite:<person>`. Er signiert das Zertifikat, schreibt zuerst den Status (Fingerabdruck, Geräte-Kennung) und gibt das Zertifikat erst danach heraus. Das Zertifikat (höchstens 30 Tage, nie über das Ende der Enrollment-CA hinaus) trägt die URI `kubepulse-invite://invite/<person>/<geräte-kennung>`; die Enrollment-CA muss dafür den URI-Host `invite` erlauben (`hack/issue-enrollment-ca.sh`), und `invite` ist als OIDC-Issuer-Name gesperrt. Aufrufe eingeladener Geräte kommen **ohne Token**. Je Aufruf prüft der Agent: Zertifikat gültig, Eintrag des Geräts vorhanden und eingelöst (aus dem lokalen Watch, kein API-Aufruf), Eintrag nennt genau dieses Zertifikat, RBAC für `invite:<person>` (60-Sekunden-Cache). Ein Aufruf mit Einladungs-Zertifikat **und** Token wird abgelehnt.
+- **Verlängern in zwei Schritten.** `RenewDevice` (mTLS-Port) stellt mit weniger als 20 Tagen Restlaufzeit ein neues Zertifikat aus, nur mit neuem Schlüssel, höchstens einmal je 10 Minuten und Gerät und Replika. Der Agent trägt es als „ausstehend“ ein. Beim ersten Aufruf damit wird es das gültige, und das alte gilt nicht mehr. Geht die Antwort verloren, bleibt das alte gültig; niemand wird ausgesperrt.
+- **Entziehen durch Löschen des Eintrags.** `kubepulse invite revoke <person> [--device ID | --id EINLADUNG]` löscht Einträge; ohne `--device`/`--id` löscht es zusätzlich die Bindung, aber nur, wenn die CLI sie angelegt hat (Label). Der Agent beendet die offenen Streams des Geräts, sobald sein Watch das Löschen sieht, und lehnt jeden weiteren Aufruf ab.
+- **Sperre einzelner Zertifikate für jedes Gerät.** `kubepulse device revoke <seriennummer>` legt ein Objekt `revocations.kubepulse.io` an (läuft nach `--valid` ab: Standard 30 Tage, höchstens 90, unabhängig vom Zertifikat; eine kurze `--valid` hebt die Sperre eines noch gültigen Zertifikats wieder auf). Der Agent liest es nur. Das gilt auch für OIDC-Geräte; CRD und Leserecht gehören immer zum Chart, unabhängig von `invite.enabled`.
+- **Agent ohne OIDC.** Mit `--invites` (Chart: `invite.enabled`) darf die Issuer-Liste leer sein. Der Agent startet nur, wenn seine Enrollment-CA den Host `invite` erlaubt.
+
+## Verworfen
+
+- **ServiceAccount-Token im QR-Code (B):** echter Cluster-Zugang im QR-Code.
+- **Agent als eigener Token-Aussteller (C):** zu viel Angriffsfläche.
+- **Agent rein lesend, die CLI bindet das Gerät per Bestätigungscode:** Einladen aus der Ferne würde umständlich.
+- **Secrets oder ConfigMaps statt CRD:** Das Schreibrecht ließe sich nicht auf Einladungen begrenzen, es gälte für alle Objekte dieser Art im Namespace.
+- **Der Agent darf Einladungen löschen** (erste Absprache): Dann verschwände der Eintrag nach dem Einlösen, und weder „wann eingelöst“ noch das Sperren eines einzelnen Geräts nach einer Verlängerung wären möglich. `update` auf den Status ist gleich eng und leistet beides.
+
+## Folgen und Risiken
+
+- **Der QR-Code ist bis zum Einlösen ein Schlüssel.** Wer den Link vor der Person einlöst, ist diese Person; die echte Person scheitert („ungültig oder schon benutzt“). Gegenmittel: kurze Gültigkeit, einmalig, `kubepulse invite list` zeigt die Einlösung, der Betreiber entzieht. Den Link nur über einen Weg schicken, dem man traut.
+- **Wer Einladungen anlegen darf, vergibt Identitäten.** Für einen Namen, der schon eine Bindung hat, genügt `create` auf `invitations` im Namespace des Agenten. Das Recht sparsam vergeben.
+- **`update` auf `invitations/status` ist gleichbedeutend mit Zugang gewähren.** Wer es hat, kann den Fingerabdruck eines selbst gebauten Zertifikats eintragen (sofern es von der Enrollment-CA signiert ist) oder eine Einladung als eingelöst markieren. Der Chart gibt es nur dem Agenten. Admins und andere Dienste bekommen es nicht.
+- **Ein kompromittierter Agent** kann Einladungen als eingelöst markieren (stört) und Zertifikate ausstellen. Das konnte er schon vorher: Er hält die Enrollment-CA. Neu ist: Ein von ihm ausgestelltes Zertifikat braucht keinen Token mehr, wenn er dessen Fingerabdruck in den Status eines bestehenden Einladungs-Objekts schreibt. Anlegen kann er Einladungen weiterhin nicht, also auch keine neuen Namen erfinden, und RBAC für `invite:<person>` entscheidet über die Rechte (eine Person ohne Bindung sieht nichts).
+- **Erste CRDs im Chart.** Helm installiert CRDs nur bei der Erstinstallation und aktualisiert sie nie. Vor `helm upgrade` die beiden Dateien aus `crds/` von Hand anwenden ([deploy.de.md](../deploy.de.md#crds-bei-installation-und-upgrade)). Fehlt die Revocation-CRD, prüft der Agent keine Sperren (Warnung im Log); fehlt die Invitation-CRD, sind Einladungen „nicht verfügbar“.
+- **Uhren.** Der Signierer setzt `NotBefore` eine Minute zurück. Geht die Uhr einer Replika mehr als eine Minute nach, lehnt sie ein frisches Zertifikat als noch nicht gültig ab. NTP auf den Knoten.
+- **Zwei Replikas.** Jede Replika hat ihren eigenen Watch. Für einen Moment nach dem Einlösen oder Verlängern (etwa 2 Minuten nach der Ausstellung ist das Fenster zu) kann die andere Replika den Eintrag noch nicht sehen und antwortet „nicht verfügbar“; die App zeigt dann „Keine Verbindung“ (Detailansicht: „Der Agent ist gerade nicht erreichbar.“) und versucht es erneut.
+- **Entzug wirkt sofort auf der Replika mit aktuellem Watch,** auf einer von der API getrennten Replika spätestens 5 Minuten, nachdem sie den Verlust ihrer Verbindung zur Kubernetes-API bemerkt hat (ein still hängender Watch fällt erst auf, wenn der Client ihn abbricht; danach antwortet sie „nicht verfügbar“, nie „Zugriff“).
+- **Nicht geschützt:** Es gibt keine zweite Stufe (kein MFA) bei der Einladung. Ein Gerät, das länger als 30 Tage nicht geöffnet wird, braucht eine neue Einladung (verlängert wird nur, solange die App offen ist). Ein kopierter Geräteschlüssel (der Schlüssel liegt in Secure Enclave bzw. Keystore und ist nicht exportierbar) ließe sich zum Verlängern nutzen; das echte Gerät verliert dann den Zugang. Im Audit-Log stehen dann `device renewal`- und `promote`-Einträge desselben Geräts von einer fremden Adresse; `replaced_pending=true` steht nur, wenn dabei ein schon ausstehendes Zertifikat überschrieben wurde. `device revoke` sperrt ein Zertifikat, nicht eine Person. Eingeladene Personen haben keine Gruppen; Rechte hängen am Namen. Wer Admin im Cluster ist, kann alles davon umgehen; das liegt außerhalb dieses Modells.
+
+## Ergänzung: Härtungen im selben Release
+
+`at_hash` des ID-Tokens beim OIDC-Enrollment wird geprüft, wenn das ID-Token einen `at_hash` trägt und nur auf dem Weg, auf dem das ID-Token überhaupt benutzt wird (Access-Token ohne `auth_time`), mehrere `authorization`-Header am Anmelde-Port werden mit eigenem Audit-Grund abgelehnt, die Android-App verbietet Klartext ausdrücklich (Network Security Config; der Vertrauensweg über die Server-CA aus dem Link bleibt unberührt). Einzelheiten: [security-grpc.de.md](../security-grpc.de.md).

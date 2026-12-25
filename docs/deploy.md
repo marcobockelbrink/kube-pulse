@@ -1,71 +1,73 @@
-# Betrieb: Image und Helm-Chart
+# Operations: image and Helm chart
 
-Der Agent läuft als Deployment im Cluster, den er überwacht. Er liest nur
-(Pods, Nodes, Rollouts, Messwerte der Nodes und Ablaufdaten der Kern-Zertifikate, keine Secrets; einzige Ausnahme: mit Einladungen schreibt er den Status von
-`invitations`, siehe [Einladungen](#einladungen-anmeldung-ohne-oidc)) und prüft für jeden Aufruf per SubjectAccessReview, ob die
-Person den Puls sehen darf. Schutzschichten: siehe `docs/security-grpc.md`.
+**English** · [Deutsch](deploy.de.md)
+
+The agent runs as a Deployment in the cluster it monitors. It only reads
+(pods, nodes, rollouts, node metrics and expiry dates of the core certificates, no Secrets; the only exception: with invitations it writes the status of
+`invitations`, see [Invitations](#invitations-sign-in-without-oidc)) and checks on every call, with a SubjectAccessReview, whether the
+person may see the pulse. Layers of protection: see `docs/security-grpc.md`.
 
 ## Image
 
-`ghcr.io/marcobockelbrink/kube-pulse`, gebaut von `.github/workflows/image.yml`:
+`ghcr.io/marcobockelbrink/kube-pulse`, built by `.github/workflows/image.yml`:
 
-| Ereignis | Tags |
+| Event | Tags |
 |---|---|
-| Push auf `main` | `sha-<7 Zeichen>`, `main` |
+| Push to `main` | `sha-<7 characters>`, `main` |
 | Tag `vX.Y.Z` | `X.Y.Z` |
-| Pull Request | nur Build und Test, kein Push |
+| Pull request | build and test only, no push |
 
-Basis `gcr.io/distroless/static-debian13:nonroot` (per Digest), statisches
-Binary, `linux/amd64` + `linux/arm64`, läuft als UID 65532, keine Shell.
+Base `gcr.io/distroless/static-debian13:nonroot` (by digest), static
+binary, `linux/amd64` + `linux/arm64`, runs as UID 65532, no shell.
 
-Die Build-Version (`VERSION`, aus `docker/metadata-action`: `X.Y.Z` bzw.
-`sha-…`) landet per `-ldflags` im Binary; der Agent meldet sie im Puls
-(`agent_version`), die App zeigt sie je Cluster.
+The build version (`VERSION`, from `docker/metadata-action`: `X.Y.Z` or
+`sha-…`) goes into the binary through `-ldflags`; the agent reports it in the pulse
+(`agent_version`), and the app shows it per cluster.
 
-Signatur und SBOM vor dem Einsatz prüfen:
+Verify the signature and SBOM before use:
 
 ```sh
 cosign verify ghcr.io/marcobockelbrink/kube-pulse@sha256:<digest> \
   --certificate-identity-regexp '^https://github.com/marcobockelbrink/kube-pulse/.github/workflows/image.yml@refs/(heads/main|tags/v[0-9.]+)$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-cosign verify-attestation --type spdxjson … (gleiche Identitäts-Optionen)
+cosign verify-attestation --type spdxjson … (same identity options)
 ```
 
-Die Identität ist auf `main` und Versions-Tags eingeschränkt; Images aus
-anderen Refs werden so abgelehnt.
+The identity is restricted to `main` and version tags, so images from
+other refs are rejected.
 
-Im Chart das Image per Digest setzen (`image.digest`), nicht per Tag.
+In the chart, set the image by digest (`image.digest`), not by tag.
 
-## Secrets anlegen
+## Create the secrets
 
-Der Chart erzeugt **keine** Schlüssel. Vorher im Namespace anlegen:
+The chart creates **no** keys. Create them in the namespace first:
 
 ```sh
 kubectl create namespace kube-pulse
 kubectl label namespace kube-pulse pod-security.kubernetes.io/enforce=restricted
-# tls.crt = Server-Zertifikat, dahinter die Server-CA (für v2-Einrichtungs-Links)
+# tls.crt = server certificate, followed by the server CA (for v2 setup links)
 cat server.crt server-ca.crt > tls.crt
 kubectl -n kube-pulse create secret tls kube-pulse-tls --cert=tls.crt --key=tls.key
 kubectl -n kube-pulse create secret generic kube-pulse-client-ca --from-file=ca.crt=client-root-ca.crt
-# optional: Geräte-Anmeldung (Zwischen-CA, siehe hack/issue-enrollment-ca.sh)
+# optional: device enrollment (intermediate CA, see hack/issue-enrollment-ca.sh)
 kubectl -n kube-pulse create secret tls kube-pulse-enroll-ca --cert=enroll-ca.crt --key=enroll-ca.key
-# optional: private CA der OIDC-Issuer
+# optional: private CA of the OIDC issuers
 kubectl -n kube-pulse create secret generic kube-pulse-oidc-ca --from-file=ca.crt=idp-ca.crt
 ```
 
-Die Root-CA der Geräte bleibt offline; im Cluster liegt nur die Zwischen-CA
-(90 Tage, alle ~60 Tage erneuern).
+The root CA for devices stays offline; only the intermediate CA is in the cluster
+(90 days, renew every ~60 days).
 
-## Installieren
+## Install
 
 ```sh
 helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
   --version 1.5.0 -n kube-pulse -f my-values.yaml
 ```
 
-Der Chart liegt ab 0.8.0 als OCI-Paket in der GitHub-Registry
-([Paketseite](https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse)),
-ein Klonen des Repos ist nicht nötig. Er ist wie die Images per cosign keyless signiert:
+Since 0.8.0 the chart is an OCI package in the GitHub registry
+([package page](https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse)),
+so there is no need to clone the repo. Like the images, it is signed with cosign keyless:
 
 ```sh
 cosign verify ghcr.io/marcobockelbrink/charts/kube-pulse:1.5.0 \
@@ -73,10 +75,10 @@ cosign verify ghcr.io/marcobockelbrink/charts/kube-pulse:1.5.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Die CLI `kubepulse` hängt als fertiges Programm an jedem
-[Release](https://github.com/marcobockelbrink/kube-pulse/releases/latest) (macOS, Linux,
-Windows; amd64 und arm64), dazu `kubepulse_<version>_SHA256SUMS`. Herkunft prüfen und
-entpacken, zum Beispiel für macOS auf Apple-Chips:
+The `kubepulse` CLI is attached as a ready-made binary to every
+[release](https://github.com/marcobockelbrink/kube-pulse/releases/latest) (macOS, Linux,
+Windows; amd64 and arm64), along with `kubepulse_<version>_SHA256SUMS`. Verify its origin and
+unpack it, for example on macOS with Apple silicon:
 
 ```sh
 gh attestation verify kubepulse_1.5.0_darwin_arm64.tar.gz --repo marcobockelbrink/kube-pulse
@@ -84,169 +86,157 @@ tar -xzf kubepulse_1.5.0_darwin_arm64.tar.gz
 sudo install kubepulse_1.5.0_darwin_arm64/kubepulse /usr/local/bin/
 ```
 
-`kubepulse --version` zeigt die Version des Programms (ab 1.1.0; selbst gebaut: `dev`).
+`kubepulse --version` prints the version of the binary (from 1.1.0; own builds: `dev`).
 
-Die Programme sind nicht von Apple notarisiert: Wer das Archiv im Browser lädt, gibt es
-unter macOS vor dem Entpacken einmal frei
-(`xattr -d com.apple.quarantine kubepulse_1.5.0_darwin_arm64.tar.gz`); mit `curl` oder
-`gh release download` geladen entfällt das. Aus dem Quelltext (im geklonten Repo):
+The binaries are not notarized by Apple: if you download the archive in a browser on
+macOS, clear it once before unpacking
+(`xattr -d com.apple.quarantine kubepulse_1.5.0_darwin_arm64.tar.gz`); this is not needed when you
+download with `curl` or `gh release download`. From source (in a clone of the repo):
 `go install ./cmd/kubepulse`.
 
-*English:* Since v0.8.0 the chart is an OCI package in the GitHub registry (no clone needed),
-signed with cosign keyless like the images (verify as above). The `kubepulse` CLI is attached
-to every [release](https://github.com/marcobockelbrink/kube-pulse/releases/latest) for macOS,
-Linux and Windows (amd64, arm64) with a `SHA256SUMS` file; check it with
-`gh attestation verify <archive> --repo marcobockelbrink/kube-pulse`. The binaries are not
-notarized by Apple: for an archive downloaded in a browser run
-`xattr -d com.apple.quarantine <archive>` before unpacking. `kubepulse --version` prints the
-version (from 1.1.0; `dev` for own builds). From source (in a clone):
-`go install ./cmd/kubepulse`.
-
-| Value | Default | Bedeutung |
+| Value | Default | Meaning |
 |---|---|---|
-| `replicaCount` | `2` | Replikas; PDB hält `podDisruptionBudget.minAvailable` (1) |
-| `image.repository` / `tag` / `digest` | GHCR / appVersion / leer | Digest hat Vorrang |
-| `tls.secretName` | – (Pflicht) | Server-Zertifikat |
-| `clientCA.secretName` | – (Pflicht) | Root-CA der Geräte |
-| `enrollCA.secretName` | leer | Zwischen-CA; leer = Port 9443 zu |
-| `invite.enabled` | `false` | Anmeldung per Einladung (braucht `enrollCA.secretName`), siehe [Einladungen](#einladungen-anmeldung-ohne-oidc) |
-| `oidcCA.secretName` | leer | private CA der Issuer |
-| `issuers` | – (Pflicht, außer mit `invite.enabled`) | wie `deploy/examples/issuers.yaml` |
-| `maxConnsPerIP` | `64` | Verbindungen je Quell-IP |
-| `enrollRatePerIP` | `30` | Anmeldungen je IP und Minute, **je Replika** |
-| `proxyProtocol.trustedCIDRs` | `[]` | Netze des Reverse-Proxys vor dem Agenten, siehe [Hinter einem Reverse-Proxy](#hinter-einem-reverse-proxy-proxy-protokoll) |
-| `service.type` | `ClusterIP` | bei `LoadBalancer`/`NodePort` gilt `externalTrafficPolicy` (Default `Local`, sonst sehen die Limits je IP nur die Knoten-IP) |
-| `networkPolicy.enabled` | `true` | Default-Deny, eingehend 9090/9443 |
-| `networkPolicy.apiServerCIDRs` | – (Pflicht, wenn an) | `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` |
-| `networkPolicy.apiServerPort` | `6443` | Port des API-Servers |
-| `networkPolicy.dnsPorts` | `[53]` | Zielports von CoreDNS (Gardener: `[53, 8053]`) |
-| `networkPolicy.idpCIDRs` / `idpPorts` | leer / `[443]` | Ziele der OIDC-Issuer; leer = kein Zugriff auf Issuer |
-| `networkPolicy.ingressFrom` | leer (= überall) | NetworkPolicyPeer-Liste |
-| `certificates.kubelet` | `true` | Kubelet-Zertifikate lesen (nur TLS-Verbindung, nichts wird gesendet), siehe [Ablaufende Kern-Zertifikate](#ablaufende-kern-zertifikate); `false` wählt nie einen Kubelet an |
-| `networkPolicy.nodeCIDRs` | leer | Adressen der Nodes für die Kubelet-Prüfung; leer = keine Egress-Regel, die App zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“ |
-| `networkPolicy.kubeletPort` | `10250` | Port der Kubelets für diese Egress-Regel |
-| `logLevel` / `pulseInterval` / `lang` | `info` / `30s` / `en` | Log-Stufe, Abstand der Messungen, Sprache der Meldungen |
-| `image.pullPolicy`, `imagePullSecrets`, `resources`, `nodeSelector`, `tolerations`, `affinity` | siehe [`values.yaml`](../deploy/helm/kube-pulse/values.yaml) | wie in Kubernetes üblich |
+| `replicaCount` | `2` | Replicas; the PDB keeps `podDisruptionBudget.minAvailable` (1) |
+| `image.repository` / `tag` / `digest` | GHCR / appVersion / empty | The digest takes precedence |
+| `tls.secretName` | – (required) | Server certificate |
+| `clientCA.secretName` | – (required) | Root CA for devices |
+| `enrollCA.secretName` | empty | Intermediate CA; empty = port 9443 closed |
+| `invite.enabled` | `false` | Sign-in by invitation (needs `enrollCA.secretName`), see [Invitations](#invitations-sign-in-without-oidc) |
+| `oidcCA.secretName` | empty | Private CA of the issuers |
+| `issuers` | – (required, except with `invite.enabled`) | Like `deploy/examples/issuers.yaml` |
+| `maxConnsPerIP` | `64` | Connections per source IP |
+| `enrollRatePerIP` | `30` | Enrollments per IP and minute, **per replica** |
+| `proxyProtocol.trustedCIDRs` | `[]` | Networks of the reverse proxy in front of the agent, see [Behind a reverse proxy](#behind-a-reverse-proxy-proxy-protocol) |
+| `service.type` | `ClusterIP` | With `LoadBalancer`/`NodePort`, `externalTrafficPolicy` applies (default `Local`, otherwise the per-IP limits only see the node IP) |
+| `networkPolicy.enabled` | `true` | Default deny, ingress 9090/9443 |
+| `networkPolicy.apiServerCIDRs` | – (required when on) | `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` |
+| `networkPolicy.apiServerPort` | `6443` | Port of the API server |
+| `networkPolicy.dnsPorts` | `[53]` | Target ports of CoreDNS (Gardener: `[53, 8053]`) |
+| `networkPolicy.idpCIDRs` / `idpPorts` | empty / `[443]` | Destinations of the OIDC issuers; empty = no access to issuers |
+| `networkPolicy.ingressFrom` | empty (= anywhere) | List of NetworkPolicyPeer |
+| `certificates.kubelet` | `true` | Read kubelet certificates (TLS connection only, nothing is sent), see [Expiring core certificates](#expiring-core-certificates); `false` never dials a kubelet |
+| `networkPolicy.nodeCIDRs` | empty | Node addresses for the kubelet check; empty = no egress rule, the app shows "Kubelet certificates not reachable – set networkPolicy.nodeCIDRs" |
+| `networkPolicy.kubeletPort` | `10250` | Kubelet port for this egress rule |
+| `logLevel` / `pulseInterval` / `lang` | `info` / `30s` / `en` | Log level, interval between measurements, language of the messages |
+| `image.pullPolicy`, `imagePullSecrets`, `resources`, `nodeSelector`, `tolerations`, `affinity` | see [`values.yaml`](../deploy/helm/kube-pulse/values.yaml) | As usual in Kubernetes |
 
-Weitere Werte in ihren Abschnitten: `push.*` und `networkPolicy.relayCIDRs` ([Push](#push-benachrichtigungen)),
-`metrics.enabled` und `podDetails.images` ([Pod-Details](#pod-details-und-auslastung-ab-v060)).
+Further values are described in their own sections: `push.*` and `networkPolicy.relayCIDRs` ([Push](#push-notifications)),
+`metrics.enabled` and `podDetails.images` ([Pod details](#pod-details-and-usage-from-v060)).
 
-**Anlaufzeit und Wartungsfrist** sind keine Chart-Werte. Geräte mit Login (OIDC) stellen sie in der App ein: wie
-lange ein neuer Node (2–60 min, Standard 10) oder ein gesperrter Node (5–240 min, Standard 30) nicht bereit sein
-darf, ohne die Ampel rot zu färben. Mit Push liegen die Werte verschlüsselt beim Relay und gelten für alle Replikas;
-ohne Push nur für die angesprochene Replika bis zu ihrem Neustart.
+**Join grace and maintenance grace** are not chart values. Devices signed in with OIDC set them in the app: how
+long a new node (2–60 min, default 10) or a cordoned node (5–240 min, default 30) may be not ready
+without turning the traffic light red. With push, the values are stored encrypted at the relay and apply to all replicas;
+without push, only to the replica that was addressed, until it restarts.
 
-Die Replikas finden einander über die Pod-Liste im eigenen Namespace
-(Selector aus den Chart-Labels, `POD_NAMESPACE` per Downward API); dafür ist
-keine zusätzliche RBAC-Berechtigung nötig, und so meldet der Verlauf ehrlich,
-seit wann die Replikas zusammen aufzeichnen. Ohne `POD_NAMESPACE` startet der
-Agent nicht: dort liest er auch die Gerätesperren (`revocations.kubepulse.io`).
+The replicas find each other through the pod list in their own namespace
+(selector from the chart labels, `POD_NAMESPACE` through the Downward API). This needs
+no extra RBAC permission, and it lets the history state honestly
+since when the replicas have been recording together. Without `POD_NAMESPACE` the
+agent does not start: it also reads the device revocations there (`revocations.kubepulse.io`).
 
-Die NetworkPolicy wirkt nur mit einem CNI, das sie durchsetzt (Cilium,
-Calico …), nicht mit Flannel. Vor dem Einsatz prüfen:
+The NetworkPolicy only takes effect with a CNI that enforces it (Cilium,
+Calico …), not with Flannel. Check before use:
 
-- **Cilium:** `ipBlock`-Regeln greifen standardmäßig nicht für Knoten und den
-  API-Server (Identitäten `kube-apiserver`, `remote-node`). Entweder
-  `policy-cidr-match-mode: nodes` setzen oder `networkPolicy.enabled=false`
-  und eine CiliumNetworkPolicy mit `toEntities: [kube-apiserver]` anlegen.
-  Sonst ist der Agent vom API-Server abgeschnitten, bleibt aber Ready
-  (die TCP-Probe prüft nur den Port).
-- **DNS:** Die Regel erlaubt Pods mit `k8s-app: kube-dns` in `kube-system`.
-  NodeLocal DNSCache (169.254.20.10) oder anders beschriftetes DNS braucht
-  eine eigene Regel.
-- **Issuer:** Ohne `idpCIDRs` erreicht der Agent die OIDC-Issuer nicht; die
-  Installation gelingt trotzdem, erst Login/Anmeldung schlagen fehl.
+- **Cilium:** by default, `ipBlock` rules do not match nodes and the
+  API server (identities `kube-apiserver`, `remote-node`). Either set
+  `policy-cidr-match-mode: nodes`, or set `networkPolicy.enabled=false`
+  and create a CiliumNetworkPolicy with `toEntities: [kube-apiserver]`.
+  Otherwise the agent is cut off from the API server but stays Ready
+  (the TCP probe only checks the port).
+- **DNS:** the rule allows pods with `k8s-app: kube-dns` in `kube-system`.
+  NodeLocal DNSCache (169.254.20.10) or DNS with other labels needs
+  its own rule.
+- **Issuers:** without `idpCIDRs` the agent cannot reach the OIDC issuers; the
+  installation still succeeds, and only login/enrollment fail.
 
 ### Gardener
 
-Auf Gardener-Shoots (geprüft mit Kubernetes 1.36 und Cilium) braucht die
-NetworkPolicy zwei Anpassungen, sonst erreicht der Agent den API-Server
-nicht – bleibt aber Ready (die TCP-Probe prüft nur den Port):
+On Gardener shoots (tested with Kubernetes 1.36 and Cilium) the
+NetworkPolicy needs two adjustments, otherwise the agent cannot reach the API server
+but stays Ready (the TCP probe only checks the port):
 
-- **DNS:** CoreDNS lauscht auf Port 8053 (Service 53 → targetPort 8053),
-  und NetworkPolicy prüft den Zielport nach der Umsetzung.
-  `networkPolicy.dnsPorts: [53, 8053]` setzen.
-- **API-Server:** Gardener setzt in Pods `KUBERNETES_SERVICE_HOST` auf den
-  Namen `api.<shoot>.<projekt>.internal.<domain>`; der zeigt auf den
-  Loadbalancer, nicht auf die Adresse aus der Endpointslice. Die Adresse,
-  zu der der Name aus einem Pod heraus auflöst, gehört in
-  `networkPolicy.apiServerCIDRs`, Port `443`
+- **DNS:** CoreDNS listens on port 8053 (Service 53 → targetPort 8053),
+  and NetworkPolicy checks the target port after translation.
+  Set `networkPolicy.dnsPorts: [53, 8053]`.
+- **API server:** in pods, Gardener sets `KUBERNETES_SERVICE_HOST` to the
+  name `api.<shoot>.<project>.internal.<domain>`, which points to the
+  load balancer, not to the address from the EndpointSlice. Put the address
+  that this name resolves to from inside a pod into
+  `networkPolicy.apiServerCIDRs`, with port `443`
   (`networkPolicy.apiServerPort: 443`).
-- Cilium läuft dort bereits mit `policy-cidr-match-mode: nodes`.
+- Cilium already runs there with `policy-cidr-match-mode: nodes`.
 
 ```yaml
 networkPolicy:
   dnsPorts: [53, 8053]
-  apiServerCIDRs: ["203.0.113.10/32"]   # Auflösung von api.<shoot>… aus einem Pod
+  apiServerCIDRs: ["203.0.113.10/32"]   # what api.<shoot>… resolves to from inside a pod
   apiServerPort: 443
 ```
 
-Ändert sich die Loadbalancer-Adresse (z. B. nach Neuanlage des Shoots),
-muss der Wert nachgezogen werden.
+If the load balancer address changes (e.g. after recreating the shoot),
+the value must be updated.
 
-### DPoP-gebundene Tokens (Umstellung)
+### DPoP-bound tokens (migration)
 
-Der Agent verlangt je Issuer `dpop: required` (Standard): Tokens müssen per DPoP an den Geräteschlüssel gebunden sein (`cnf.jkt`). **Bruch:** Tokens ohne `cnf` werden nach dem Upgrade abgelehnt. Reihenfolge:
+For each issuer the agent requires `dpop: required` (default): tokens must be bound to the device key with DPoP (`cnf.jkt`). **Breaking:** tokens without `cnf` are rejected after the upgrade. Order:
 
-1. App und CLI aktualisieren. Sie senden immer DPoP-Nachweise, und Keycloak (≥ 26.4, Dev: 26.8.2) bindet Tokens schon dann, wenn ein gültiger Nachweis kommt, auch ohne Client-Einstellung.
-2. Keycloak: im Client `kube-pulse` „Require DPoP bound tokens“ einschalten (`dpop.bound.access.tokens`). Früher darf das nicht sein, sonst sperrt es alte App-/CLI-Versionen aus (kein Nachweis).
-3. Agent aktualisieren. Er lehnt danach ungebundene Tokens ab.
+1. Update the app and CLI. They always send DPoP proofs, and Keycloak (≥ 26.4, dev: 26.8.2) binds tokens as soon as a valid proof arrives, even without the client setting.
+2. Keycloak: turn on "Require DPoP bound tokens" in the `kube-pulse` client (`dpop.bound.access.tokens`). Do not do this earlier, or it locks out old app/CLI versions (no proof).
+3. Update the agent. From then on it rejects unbound tokens.
 
-Während Schritt 1 und 2 sind die Tokens aktualisierter Clients bereits gebunden, alte Agenten akzeptieren sie weiterhin.
+During steps 1 and 2 the tokens of updated clients are already bound, and old agents still accept them.
 
 ```yaml
 issuers:
   - name: keycloak
     url: https://sso.example.org/realms/ops
     audience: kube-pulse
-    dpop: required   # Standard
+    dpop: required   # default
   - name: zitadel
     url: https://zitadel.example.org
     audience: "123456789012345678"
-    dpop: optional   # Zitadel kann noch kein DPoP
+    dpop: optional   # Zitadel does not support DPoP yet
 ```
 
-Älteres Keycloak oder Zitadel: `dpop: optional` ([zitadel/zitadel#5402](https://github.com/zitadel/zitadel/issues/5402)). Restrisiko: ein abgegriffenes Token lässt sich zum Anmelden eines Geräts wiederverwenden; die App warnt, die CLI verlangt `--allow-unbound-token` und warnt bei jeder Nutzung. Helm lehnt `dpop: ""` ab. Hintergrund: [ADR-003](adr/003-device-enrollment.md).
+Older Keycloak or Zitadel: `dpop: optional` ([zitadel/zitadel#5402](https://github.com/zitadel/zitadel/issues/5402)). Residual risk: a stolen token can be replayed to enroll a device; the app warns, and the CLI requires `--allow-unbound-token` and warns on every use. Helm rejects `dpop: ""`. Background: [ADR-003](adr/003-device-enrollment.md).
 
-*English:* Each issuer defaults to `dpop: required` (tokens must carry `cnf.jkt`). Breaking: tokens without `cnf` are rejected after upgrade. Order: (1) update app/CLI (they always send DPoP proofs, and Keycloak >= 26.4 binds tokens whenever a valid proof is sent, even without the client setting); (2) enable "Require DPoP bound tokens" on the Keycloak client (`dpop.bound.access.tokens`; doing it earlier locks out old app/CLI versions); (3) update the agent, which then rejects unbound tokens. During steps 1-2 tokens of updated clients are already bound and old agents still accept them. For older Keycloak or Zitadel (no DPoP yet, see link above) use `dpop: optional`; a leaked token can then be replayed to enroll a device (app warns, CLI needs `--allow-unbound-token`).
+RBAC decides who may read the pulse (`deploy/examples/rbac.yaml`):
+verb `get` on `pulses` in the API group `kubepulse.io`.
 
-Wer den Puls lesen darf, regelt RBAC (`deploy/examples/rbac.yaml`):
-Verb `get` auf `pulses` in der API-Gruppe `kubepulse.io`.
+Health: liveness and readiness are TCP probes on 9090. There is deliberately no
+unauthenticated health endpoint.
 
-Health: Liveness/Readiness sind TCP-Proben auf 9090. Es gibt bewusst keinen
-unauthentifizierten Health-Endpunkt.
+## Invitations (sign-in without OIDC)
 
-## Einladungen (Anmeldung ohne OIDC)
+From v0.5.0 a cluster can run without an OIDC provider: whoever has a kubeconfig invites people by link or QR code. The phone redeems the invitation once and receives a device certificate for the user `invite:<person>`; after that, all calls run without a token. OIDC and invitations work side by side in the same cluster. Rationale, permissions and risks: [ADR-005](adr/005-invitation-enrollment.md); checks in detail: [security-grpc.md](security-grpc.md#enrollment-by-invitation-without-oidc).
 
-Ab v0.5.0 kann ein Cluster ohne OIDC-Anbieter betrieben werden: Wer eine kubeconfig hat, lädt Personen per Link oder QR-Code ein. Das Telefon löst die Einladung einmal ein und bekommt ein Gerätezertifikat für den Nutzer `invite:<person>`; danach laufen alle Aufrufe ohne Token. OIDC und Einladungen laufen im selben Cluster nebeneinander. Begründung, Rechte und Risiken: [ADR-005](adr/005-invitation-enrollment.md); Prüfungen im Detail: [security-grpc.md](security-grpc.md#anmeldung-per-einladung-ohne-oidc).
-
-### Einschalten
+### Turn on
 
 ```yaml
 # my-values.yaml
 enrollCA:
-  secretName: kube-pulse-enroll-ca   # Pflicht: die Zwischen-CA signiert die Gerätezertifikate
+  secretName: kube-pulse-enroll-ca   # required: the intermediate CA signs the device certificates
 invite:
   enabled: true
-issuers: []                          # darf leer sein, wenn nur Einladungen gelten
+issuers: []                          # may be empty if only invitations are used
 ```
 
-`invite.enabled` ohne `enrollCA.secretName` bricht den Chart-Render ab. Der Chart legt dann zusätzlich an: den Agent-Start mit `--invites`, eine Role mit `get`/`list`/`watch` auf `invitations` und `update` auf `invitations/status` (nur für den Agenten, im eigenen Namespace; kein `create`, kein `delete`) und die ClusterRole `kube-pulse-viewer` (`get` auf `pulses`). Gibt es `kube-pulse-viewer` schon (z. B. von Hand aus `deploy/examples/rbac.yaml`), bricht Helm ab: Entweder die ClusterRole vorher löschen oder sie für Helm übernehmen (Label `app.kubernetes.io/managed-by=Helm`, Annotationen `meta.helm.sh/release-name` und `meta.helm.sh/release-namespace`). Der Name `invite` ist als Issuer-Name gesperrt; der Agent startet nicht, wenn ein Issuer so heißt.
+`invite.enabled` without `enrollCA.secretName` aborts the chart render. When it is on, the chart also creates: the agent start with `--invites`, a Role with `get`/`list`/`watch` on `invitations` and `update` on `invitations/status` (for the agent only, in its own namespace; no `create`, no `delete`) and the ClusterRole `kube-pulse-viewer` (`get` on `pulses`). If `kube-pulse-viewer` already exists (e.g. created by hand from `deploy/examples/rbac.yaml`), Helm aborts: either delete the ClusterRole first or let Helm adopt it (label `app.kubernetes.io/managed-by=Helm`, annotations `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace`). The name `invite` is reserved and cannot be used for an issuer; the agent does not start if an issuer has that name.
 
-**Enrollment-CA vorher neu ausstellen.** Gerätezertifikate von Eingeladenen tragen die URI `kubepulse-invite://invite/<person>/<geräte-kennung>`. Die Name-Constraints der Zwischen-CA müssen den Host `invite` erlauben; ältere Zwischen-CAs tun das nicht. Mit `--invites` startet der Agent nur, wenn seine CA `invite` erlaubt, und nennt sonst den Grund. Neu ausstellen und das Secret ersetzen:
+**Re-issue the enrollment CA first.** Device certificates of invited people carry the URI `kubepulse-invite://invite/<person>/<device-id>`. The name constraints of the intermediate CA must permit the host `invite`; older intermediate CAs do not. With `--invites` the agent only starts if its CA permits `invite`, and otherwise states the reason. Re-issue it and replace the Secret:
 
 ```sh
-hack/issue-enrollment-ca.sh root.crt root.key ./out keycloak zitadel   # Issuer-Namen wie bisher
-openssl x509 -in out/enroll-ca.crt -noout -text | grep -A3 'Name Constraints'   # muss URI:invite zeigen
+hack/issue-enrollment-ca.sh root.crt root.key ./out keycloak zitadel   # issuer names as before
+openssl x509 -in out/enroll-ca.crt -noout -text | grep -A3 'Name Constraints'   # must show URI:invite
 ```
 
-Das Skript verlangt mindestens einen Issuer-Namen. Wer gar keinen OIDC-Anbieter hat, gibt einen unbenutzten Namen an (er erlaubt nur zusätzlich Identitäten `kubepulse://<name>/…`, die der Agent ohne Issuer nie ausstellt). Bestehende OIDC-Geräte bleiben gültig, wie bei jeder Erneuerung der Zwischen-CA.
+The script requires at least one issuer name. If you have no OIDC provider at all, pass an unused name (it only additionally permits identities `kubepulse://<name>/…`, which the agent never issues without an issuer). Existing OIDC devices stay valid, as with every renewal of the intermediate CA.
 
-**`POD_NAMESPACE`.** Der Agent liest Einladungen und Sperren im eigenen Namespace und startet ohne `POD_NAMESPACE` nicht. Der Chart setzt die Variable (Downward API); wer das Deployment selbst baut, muss sie setzen.
+**`POD_NAMESPACE`.** The agent reads invitations and revocations in its own namespace and does not start without `POD_NAMESPACE`. The chart sets the variable (Downward API); if you build the Deployment yourself, you must set it.
 
-### CRDs bei Installation und Upgrade
+### CRDs on install and upgrade
 
-Der Chart bringt zwei CRDs mit: `deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml` und `crds/revocations.kubepulse.io.yaml`. **Helm installiert CRDs nur bei der Erstinstallation und aktualisiert sie bei `helm upgrade` nie** (`--skip-crds` überspringt sie auch bei der Installation). Bei einem bestehenden Release also beide Dateien **vor** dem Upgrade des Agenten anwenden:
+The chart ships two CRDs: `deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml` and `crds/revocations.kubepulse.io.yaml`. **Helm installs CRDs only on the first install and never updates them on `helm upgrade`** (`--skip-crds` skips them on install too). For an existing release, therefore apply both files **before** upgrading the agent:
 
 ```sh
 base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.5.0/deploy/helm/kube-pulse/crds
@@ -255,22 +245,22 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
   --version 1.5.0 -n kube-pulse -f my-values.yaml
 ```
 
-**Reihenfolge für eine bestehende Installation:** (1) die beiden CRD-Dateien anwenden (siehe oben), (2) die Enrollment-CA mit `hack/issue-enrollment-ca.sh` neu ausstellen, sodass sie `invite` erlaubt, und das Secret `enrollCA.secretName` aktualisieren, (3) Chart und Agent aktualisieren, (4) erst danach `invite.enabled: true` setzen und erneut `helm upgrade` ausführen. Der Agent liest die Zwischen-CA nur beim Start: Pods nach dem Austausch des Secrets neu starten (`kubectl -n kube-pulse rollout restart deployment/kube-pulse`, falls Schritt 3 sie nicht ohnehin neu startet).
+**Order for an existing installation:** (1) apply the two CRD files (see above), (2) re-issue the enrollment CA with `hack/issue-enrollment-ca.sh` so that it permits `invite`, and update the Secret `enrollCA.secretName`, (3) upgrade the chart and agent, (4) only then set `invite.enabled: true` and run `helm upgrade` again. The agent reads the intermediate CA only at startup: restart the pods after replacing the Secret (`kubectl -n kube-pulse rollout restart deployment/kube-pulse`, unless step 3 restarts them anyway).
 
-Was der Agent tut, wenn eine CRD fehlt:
+What the agent does when a CRD is missing:
 
-- **Revocation-CRD fehlt:** Der Agent bedient weiter (sonst sperrte das Upgrade von v0.4.0 alle aus), prüft aber keine Gerätesperren. Er warnt im Log: `device revocations not enforced: the Revocation CRD is not installed (helm upgrade does not install CRDs; apply the chart's crds/)`. Mit der CRD gelten Sperren ab dann. Jeder andere Zustand, in dem die Sperren nicht lesbar sind (Rolle fehlt, API-Fehler, Zeitüberschreitung), beantwortet alle Aufrufe mit „nicht verfügbar“.
-- **Invitation-CRD fehlt (mit `invite.enabled`):** Einladungen sind „nicht verfügbar“, Einlösen und Aufrufe eingeladener Geräte scheitern. Warnung im Log: `invitations unavailable: Invitation resources cannot be read (is the Invitation CRD installed and the agent's Role present?)`. OIDC-Geräte sind nicht betroffen.
+- **Revocation CRD missing:** the agent keeps serving (otherwise the upgrade from v0.4.0 would lock everyone out) but checks no device revocations. It warns in the log: `device revocations not enforced: the Revocation CRD is not installed (helm upgrade does not install CRDs; apply the chart's crds/)`. Once the CRD is there, revocations apply from then on. Any other state in which the revocations cannot be read (missing role, API error, timeout) answers all calls with "unavailable".
+- **Invitation CRD missing (with `invite.enabled`):** invitations are "unavailable"; redeeming and calls from invited devices fail. Warning in the log: `invitations unavailable: Invitation resources cannot be read (is the Invitation CRD installed and the agent's Role present?)`. OIDC devices are not affected.
 
-### Betrieb
+### Operation
 
-- **Rate-Grenze am Anmelde-Port.** Das Einlösen hat ein eigenes Budget (gleicher Wert wie die Geräte-Anmeldung, `enrollRatePerIP`, 30 je Minute, je Replika) je **TCP-Gegenstelle**. Hinter einem Load Balancer, der die Quelladresse umschreibt (SNAT, `externalTrafficPolicy: Cluster`), sehen alle Telefone dieselbe Adresse (IPv6 je /48) und teilen ein Budget; dann meldet die App „Zu viele Versuche“. Die Client-IP erhalten, z. B. mit `service.externalTrafficPolicy: Local` (Standard im Chart für `LoadBalancer`/`NodePort`).
-- **Uhren.** Der Signierer setzt den Beginn der Gültigkeit eine Minute zurück. Geht die Uhr einer Replika mehr als eine Minute nach, lehnt sie ein frisches Zertifikat als noch nicht gültig ab. Uhren der Knoten per NTP abgleichen. Die CLI gleicht kleine Abweichungen ihrer eigenen Uhr gegen den API-Server aus und zeigt das gespeicherte Ablaufdatum.
-- **Zwei Replikas.** Jede Replika hat ihren eigenen Watch auf die Einträge. Kurz nach dem Einlösen oder Verlängern (etwa 2 Minuten nach der Ausstellung ist das Fenster zu, meist reichen Sekunden) sieht eine andere Replika den Eintrag vielleicht noch nicht und antwortet „nicht verfügbar“; die App zeigt in der Liste „Keine Verbindung“ (Detailansicht: „Der Agent ist gerade nicht erreichbar.“) und versucht es erneut. Eine Replika, die die Verbindung zur Kubernetes-API verloren hat, antwortet spätestens 5 Minuten, nachdem sie den Verlust bemerkt hat, „nicht verfügbar“, nie „Zugriff“ (ein still hängender Watch fällt erst auf, wenn der Client ihn abbricht).
+- **Rate limit on the enrollment port.** Redeeming has its own budget (same value as device enrollment, `enrollRatePerIP`, 30 per minute, per replica) per **TCP peer**. Behind a load balancer that rewrites the source address (SNAT, `externalTrafficPolicy: Cluster`), all phones appear with the same address (IPv6 per /48) and share one budget; the app then reports "Too many attempts". Preserve the client IP, e.g. with `service.externalTrafficPolicy: Local` (chart default for `LoadBalancer`/`NodePort`).
+- **Clocks.** The signer backdates the start of validity by one minute. If a replica's clock is more than one minute behind, it rejects a fresh certificate as not yet valid. Keep the node clocks in sync with NTP. The CLI corrects small deviations of its own clock against the API server and shows the stored expiry date.
+- **Two replicas.** Each replica has its own watch on the entries. Shortly after redeeming or renewing (the window closes about 2 minutes after issuance; usually seconds are enough), another replica may not see the entry yet and answers "unavailable"; the app shows "No connection" in the list (detail view: "The agent cannot be reached right now.") and tries again. A replica that has lost its connection to the Kubernetes API answers "unavailable" at the latest 5 minutes after it noticed the loss, never "access" (a watch that hangs silently is only noticed when the client aborts it).
 
-### Person einladen
+### Invite a person
 
-Mit der kubeconfig eines Admins (Rechte siehe unten), der Server-CA als PEM-Datei (die CA hinter dem Server-Zertifikat, wie bei `setup-link`) und den Adressen, unter denen das Telefon den Agenten erreicht:
+You need an admin's kubeconfig (permissions: see below), the server CA as a PEM file (the CA behind the server certificate, as with `setup-link`) and the addresses at which the phone reaches the agent:
 
 ```sh
 kubepulse invite anna --name Prod \
@@ -278,23 +268,23 @@ kubepulse invite anna --name Prod \
   --server-ca server-ca.pem --context my-admin-context --qr
 ```
 
-Ausgabe (Platzhalter in `<…>`; der Code ist ein Geheimnis):
+Output (the CLI prints it in German; placeholders in `<…>`; the code is a secret):
 
 ```
 Einladung inv-k7m2xqeabc für anna angelegt, gültig 15m0s bis 2026-12-12 14:30.
 Bindung kube-pulse-invite-anna → ClusterRole kube-pulse-viewer angelegt.
 
-kubepulse://add?v=3&name=Prod&as=anna&addr=pulse.example.org%3A9090&enroll=pulse.example.org%3A9443&caf=<Fingerabdruck der Server-CA>&inv=inv-k7m2xqeabc.<Code>
+kubepulse://add?v=3&name=Prod&as=anna&addr=pulse.example.org%3A9090&enroll=pulse.example.org%3A9443&caf=<server CA fingerprint>&inv=inv-k7m2xqeabc.<code>
 
-<QR-Code>
+<QR code>
 
 Hinweis: Der Link ist ein Geheimnis: einmal einlösbar, nur bis 2026-12-12 14:30 gültig. Nur an anna geben.
 ```
 
-- **Der Link (und der QR-Code) ist ein Einmal-Geheimnis.** Wer ihn zuerst einlöst, ist `anna`. Gültig sind standardmäßig 15 Minuten, mit `--valid` höchstens 24 Stunden (`--valid 2h`). Über einen vertrauenswürdigen Weg übermitteln, nicht in Tickets oder Chats mit vielen Mitlesern ablegen.
-- **Person:** Kleinbuchstaben, Ziffern und Bindestrich, 1 bis 40 Zeichen (`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`). `list` und `revoke` sind als Name nicht möglich. Mehrere Einladungen für denselben Namen sind erlaubt: Jede ist ein weiteres Gerät.
-- **Bindung:** Ohne `--no-binding` legt die CLI die ClusterRoleBinding `kube-pulse-invite-<person>` an (Rolle `kube-pulse-viewer`, Nutzer `invite:<person>`) mit dem Label `app.kubernetes.io/managed-by=kubepulse-cli`. Eine schon vorhandene Bindung mit anderem Inhalt überschreibt sie nicht, sondern bricht ab.
-- **`--no-binding` (GitOps):** Die CLI legt nur die Einladung an. Die Bindung kommt aus dem Repository, gleichwertig zu dem, was die CLI sonst anlegt:
+- **The link (and the QR code) is a one-time secret.** Whoever redeems it first is `anna`. It is valid for 15 minutes by default and for 24 hours at most with `--valid` (`--valid 2h`). Send it over a trusted channel; do not leave it in tickets or in chats that many people read.
+- **Person:** lower-case letters, digits and hyphen, 1 to 40 characters (`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`). `list` and `revoke` cannot be used as names. Several invitations for the same name are allowed: each one is another device.
+- **Binding:** without `--no-binding` the CLI creates the ClusterRoleBinding `kube-pulse-invite-<person>` (role `kube-pulse-viewer`, user `invite:<person>`) with the label `app.kubernetes.io/managed-by=kubepulse-cli`. It does not overwrite an existing binding with different content but aborts.
+- **`--no-binding` (GitOps):** the CLI only creates the invitation. The binding comes from the repository, equivalent to what the CLI would otherwise create:
 
   ```yaml
   apiVersion: rbac.authorization.k8s.io/v1
@@ -308,11 +298,11 @@ Hinweis: Der Link ist ein Geheimnis: einmal einlösbar, nur bis 2026-12-12 14:30
       name: "invite:anna"
   ```
 
-  Ohne Bindung meldet die App beim Einlösen, die Einladung sei in Ordnung, der Zugang aber „noch nicht freigegeben“; nach dem Anlegen der Bindung klappt derselbe Link noch einmal (solange er gültig ist). Vorlage: `deploy/examples/rbac.yaml`.
-- **Wer Einladungen anlegen darf, vergibt Identitäten:** Hat der Name `anna` schon eine Bindung, reicht `create` auf `invitations` im Namespace des Agenten, um ein weiteres Gerät als `anna` einzurichten. Ebenso gleicht `update` auf `invitations/status` einem Zugang (der Chart gibt es nur dem Agenten). Beides nur Personen geben, die auch RBAC-Bindungen vergeben dürften.
-- **App-Version:** Die App muss Einladungen kennen: iOS ab Build 11 (TestFlight), Android ab der Version mit Einladungen. Ältere Apps lehnen einen Link mit `v=3` als ungültig ab („Das ist kein gültiger kube-pulse-Einrichtungs-Link.“). Der Agent muss v0.5.0 oder neuer sein und mit `invite.enabled` laufen, sonst meldet die App, der Agent könne keine Einladungen einlösen („zu alt oder Einladungen ausgeschaltet“).
+  Without a binding, the app reports on redeeming that the invitation is fine but that access "has not been granted yet"; once the binding exists, the same link works again (as long as it is valid). Template: `deploy/examples/rbac.yaml`.
+- **Whoever may create invitations grants identities:** if the name `anna` already has a binding, `create` on `invitations` in the agent's namespace is enough to set up another device as `anna`. Likewise, `update` on `invitations/status` amounts to access (the chart grants it to the agent only). Give both only to people who would also be allowed to grant RBAC bindings.
+- **App version:** the app must know invitations: iOS from build 11 (TestFlight), Android from the version with invitations. Older apps reject a link with `v=3` as invalid ("This is not a valid kube-pulse setup link."). The agent must be v0.5.0 or newer and run with `invite.enabled`, otherwise the app reports that the agent cannot redeem invitations ("too old or invitations switched off").
 
-### Einladungen ansehen und entziehen
+### List and revoke invitations
 
 ```sh
 kubepulse invite list [--context C] [--namespace kube-pulse]
@@ -324,47 +314,47 @@ anna    inv-k7m2xqeabc  eingelöst 2026-12-12 14:21, Gerät 3f9a1c07, Zertifikat
 ben     inv-p3d5wzhjt2  offen bis 2026-12-12 15:05
 ```
 
-`list` löscht abgelaufene, nie eingelöste Einladungen und meldet die Zahl; erst 2 Minuten nach dem Ablauf (Uhren-Toleranz), davor steht „gerade abgelaufen“. Eingelöste Einträge löscht es **nie**, auch nicht mit abgelaufenem Zertifikat: Sie sind der Zugangs-Nachweis des Geräts.
+The status is in German: `eingelöst` = redeemed (with device and certificate expiry), `offen bis` = open until.
+
+`list` deletes expired invitations that were never redeemed and reports how many; it does so only 2 minutes after expiry (clock tolerance), before that it shows `gerade abgelaufen` (just expired). It **never** deletes redeemed entries, not even with an expired certificate: they are the device's proof of access.
 
 ```sh
-kubepulse invite revoke anna                      # alle Geräte von anna, dazu die Bindung (nur wenn die CLI sie angelegt hat)
-kubepulse invite revoke anna --device 3f9a1c07    # nur dieses Gerät (ganze Kennung oder eindeutiger Anfang, mindestens 8 Zeichen)
-kubepulse invite revoke anna --id inv-k7m2xqeabc  # nur diese Einladung
+kubepulse invite revoke anna                      # all of anna's devices, plus the binding (only if the CLI created it)
+kubepulse invite revoke anna --device 3f9a1c07    # only this device (full ID or a unique prefix, at least 8 characters)
+kubepulse invite revoke anna --id inv-k7m2xqeabc  # only this invitation
 ```
 
-`--device` und `--id` lassen die Bindung stehen; eine Bindung ohne das Label der CLI (z. B. aus GitOps) löscht `revoke` nie und weist darauf hin. Offene Streams des Geräts enden sofort und neue Aufrufe werden abgelehnt (auf einer Replika mit aktuellem Watch; sonst spätestens 5 Minuten nach dem bemerkten Verlust der API-Verbindung); ein schon laufender Einzelaufruf wird noch fertig. Das Telefon zeigt „Zugang entzogen“ und braucht eine neue Einladung.
+`--device` and `--id` leave the binding in place; `revoke` never deletes a binding without the CLI's label (e.g. from GitOps) and points this out. Open streams of the device end immediately and new calls are rejected (on a replica with a current watch; otherwise at the latest 5 minutes after the loss of the API connection was noticed); a unary call that is already running still completes. The phone shows "Access revoked" and needs a new invitation.
 
-**Einzelne Zertifikate sperren** (jedes Gerät, auch OIDC):
+**Revoke individual certificates** (any device, including OIDC):
 
 ```sh
-kubepulse device revoke <seriennummer> [--valid 30d]
+kubepulse device revoke <serial-number> [--valid 30d]
 ```
 
-Die Seriennummer steht im Audit-Log (Feld `cert_serial`, Hex) und (für OIDC-Geräte) in den Cluster-Einstellungen der App. Das Kommando legt ein Objekt `revocations.kubepulse.io` an, das nach `--valid` abläuft (Standard 30 Tage, höchstens 90 Tage; Einheiten `d`, `h`, `m`). **Es sperrt dieses eine Zertifikat, nicht das Gerät und nicht die Person:** Ein OIDC-Nutzer kann sich mit gültiger Anmeldung neu registrieren (dann beim Anmeldedienst sperren oder die RBAC-Bindung entfernen). Ein eingeladenes Gerät entfernt man mit `invite revoke --device`; eine Sperre der Seriennummer stoppt dort kein schon ausgestelltes, noch nicht benutztes neues Zertifikat einer Verlängerung. Die Sperre läuft nach `--valid` ab, unabhängig vom Zertifikat; mit kurzer `--valid` wird ein noch gültiges Zertifikat wieder angenommen. Offene Streams des Zertifikats enden sofort, neue Aufrufe werden abgelehnt, ein schon laufender Einzelaufruf wird noch fertig.
+The serial number is in the audit log (field `cert_serial`, hex) and (for OIDC devices) in the app's cluster settings. The command creates a `revocations.kubepulse.io` object that expires after `--valid` (default 30 days, at most 90 days; units `d`, `h`, `m`). **It blocks this one certificate, not the device and not the person:** an OIDC user with a valid login can enroll again (in that case block them at the identity provider or remove the RBAC binding). Remove an invited device with `invite revoke --device`; there, revoking the serial number does not stop a new certificate from a renewal that has already been issued but not yet used. The revocation expires after `--valid`, regardless of the certificate; with a short `--valid`, a certificate that is still valid is accepted again. Open streams of the certificate end immediately, new calls are rejected, and a unary call that is already running still completes.
 
-### Rechte der Admins
+### Admin permissions
 
-| Kommando | Rechte der kubeconfig |
+| Command | Permissions of the kubeconfig |
 |---|---|
-| `invite <person>` | `invitations.kubepulse.io` (im Namespace des Agenten): `create`, `delete` (zum Aufräumen bei Fehlern); `clusterroles` `get` auf `kube-pulse-viewer`; `clusterrolebindings`: `get`, `create` (und `delete` für das Aufräumen); `bind` auf die ClusterRole `kube-pulse-viewer` (oder deren Regeln selbst halten: `get` auf `pulses.kubepulse.io`); mit `--no-binding` entfallen die letzten drei |
-| `invite list` | `invitations`: `list`, `delete` (Aufräumen) |
-| `invite revoke` | `invitations`: `list`, `delete`; `clusterrolebindings`: `get`, `delete` (nur ohne `--device`/`--id`) |
-| `device revoke` | `revocations.kubepulse.io` (im Namespace): `create`, `get` |
+| `invite <person>` | `invitations.kubepulse.io` (in the agent's namespace): `create`, `delete` (to clean up after errors); `clusterroles` `get` on `kube-pulse-viewer`; `clusterrolebindings`: `get`, `create` (and `delete` for the cleanup); `bind` on the ClusterRole `kube-pulse-viewer` (or hold its rules yourself: `get` on `pulses.kubepulse.io`); with `--no-binding` the last three are not needed |
+| `invite list` | `invitations`: `list`, `delete` (cleanup) |
+| `invite revoke` | `invitations`: `list`, `delete`; `clusterrolebindings`: `get`, `delete` (only without `--device`/`--id`) |
+| `device revoke` | `revocations.kubepulse.io` (in the namespace): `create`, `get` |
 
-Ohne `bind` verweigert Kubernetes das Anlegen der Bindung. Beispiel-Rollen: `deploy/examples/rbac.yaml`. Die CLI spricht nur mit dem Kubernetes-API-Server, nie mit dem Agenten.
+Without `bind`, Kubernetes refuses to create the binding. Example roles: `deploy/examples/rbac.yaml`. The CLI only talks to the Kubernetes API server, never to the agent.
 
-*English:* Invitations (v0.5.0) need `invite.enabled: true` and `enrollCA.secretName`; `issuers` may then be empty. Re-issue the enrollment CA with `hack/issue-enrollment-ca.sh` first (it must permit the URI host `invite`; the agent refuses `--invites` otherwise; the script needs at least one issuer name, use an unused one if you have no OIDC provider). The agent needs `POD_NAMESPACE`. **Helm does not install or update CRDs on `helm upgrade`**: apply `crds/invitations.kubepulse.io.yaml` and `crds/revocations.kubepulse.io.yaml` before upgrading the agent. Without the Revocation CRD the agent keeps serving but enforces no revocations and logs a warning; without the Invitation CRD invitations are unavailable. The redemption limit (30 per minute per replica) is keyed on the TCP peer: behind a load balancer that rewrites source addresses all phones share one bucket, so preserve client IPs (e.g. `externalTrafficPolicy: Local`). Keep replica clocks in sync (NTP). Right after a redemption or renewal a device may briefly see "No connection" on another replica. Invite with `kubepulse invite <person> --name N --addr H:9090 --enroll-addr H:9443 --server-ca FILE [--valid 15m] [--no-binding] [--qr]`; the link is a one-time secret, valid 15 minutes by default and 24 hours at most; `--no-binding` skips the ClusterRoleBinding for the user `invite:<person>` (GitOps). `kubepulse invite list`, `invite revoke <person> [--device ID | --id INVITATION]` and `kubepulse device revoke <serial>` (blocks one certificate, not a person). Whoever may create `Invitation` objects (or update their status) grants identities and access. Apps before iOS build 11 reject a `v=3` link as invalid ("This is not a valid kube-pulse setup link."). Admin rights per command: see the table above and `deploy/examples/rbac.yaml`.
+## Behind a reverse proxy (PROXY protocol)
 
-## Hinter einem Reverse-Proxy (PROXY-Protokoll)
-
-Reicht ein Reverse-Proxy die TLS-Verbindung nur durch (z. B. Traefik mit `IngressRouteTCP` und `tls.passthrough`), sieht der Agent als Absender nur den Proxy. Dann gelten `maxConnsPerIP` und `enrollRatePerIP` für alle Geräte gemeinsam, und im Audit-Log steht die Adresse des Proxys. Ab v0.7.0 kann der Agent die echte Adresse aus dem PROXY-Protokoll lesen (v1 und v2, beide Ports):
+If a reverse proxy only passes the TLS connection through (e.g. Traefik with `IngressRouteTCP` and `tls.passthrough`), the agent sees only the proxy as the sender. `maxConnsPerIP` and `enrollRatePerIP` then apply to all devices together, and the audit log contains the proxy's address. From v0.7.0 the agent can read the real address from the PROXY protocol (v1 and v2, both ports):
 
 ```yaml
 proxyProtocol:
-  trustedCIDRs: ["10.244.0.0/16"]   # nur die Netze des Proxys, z. B. das Pod-Netz
+  trustedCIDRs: ["10.244.0.0/16"]   # only the proxy's networks, e.g. the pod network
 ```
 
-Am Proxy muss das Senden dazu eingeschaltet sein. Bei Traefik ab v3.5.2 über einen `ServersTransportTCP` im Namespace des Agenten, auf den der Service der Route verweist:
+Sending must be turned on at the proxy as well. With Traefik from v3.5.2, use a `ServersTransportTCP` in the agent's namespace, referenced by the route's service:
 
 ```yaml
 apiVersion: traefik.io/v1alpha1
@@ -376,46 +366,44 @@ spec:
   proxyProtocol:
     version: 2
 ---
-# in der IngressRouteTCP, je Route:
+# in the IngressRouteTCP, per route:
 services:
   - name: kube-pulse
     port: 9090
     serversTransport: kube-pulse-proxy
 ```
 
-Ältere Traefik-Versionen setzen es direkt am Service der Route (`proxyProtocol: {version: 2}`, seit v3.5.2 abgekündigt). Der Agent nimmt Version 1 und 2 an; welche Form der Proxy nutzt, ist ihm gleich. TLS-Passthrough bleibt an der Route (`tls.passthrough: true`), der `ServersTransportTCP` bekommt keinen `tls`-Block.
+Older Traefik versions set it directly on the route's service (`proxyProtocol: {version: 2}`, deprecated since v3.5.2). The agent accepts versions 1 and 2; it does not matter which form the proxy uses. TLS passthrough stays on the route (`tls.passthrough: true`); the `ServersTransportTCP` gets no `tls` block.
 
-Was gilt:
+What applies:
 
-- **Absender aus der Liste:** Die PROXY-Zeile ist Pflicht. Fehlt sie, ist sie kaputt, kommt sie nicht binnen 5 s oder nennt sie keine Client-Adresse, schließt der Agent die Verbindung. Beides also gemeinsam einschalten: erst die Liste setzen und danach den Proxy umstellen heißt, dass dazwischen keine Verbindung durchkommt (und umgekehrt).
-- **Jeder andere Absender:** Es wird keine Zeile gelesen, es zählt seine echte Adresse.
-- **Prüfungen des Kubelets:** funktionieren in beiden Fällen weiter. Sie sind TCP-Prüfungen und brauchen nur den Verbindungsaufbau. Steht der Knoten in der Liste, schließt der Agent die Verbindung danach still: Eine Verbindung, die ohne ein Byte wieder endet, gilt nicht als Ablehnung und steht nicht im Log.
-- **Im Log:** Lehnt der Agent Verbindungen eines Absenders aus der Liste ab, schreibt er höchstens einmal je Minute `connection from a trusted proxy refused` mit Grund und Anzahl. Steht das im Log, sendet der Proxy die Zeile nicht.
-- **Leer (Standard):** aus, es wird nie eine Zeile gelesen.
+- **Sender on the list:** the PROXY line is mandatory. If it is missing or malformed, does not arrive within 5 s or names no client address, the agent closes the connection. So turn both on together: setting the list first and switching the proxy afterwards means that no connection gets through in between (and vice versa).
+- **Any other sender:** no line is read; its real address counts.
+- **Kubelet probes:** keep working in both cases. They are TCP probes and only need the connection to be established. If the node is on the list, the agent then closes the connection silently: a connection that ends without a single byte does not count as a rejection and is not logged.
+- **In the log:** if the agent rejects connections from a sender on the list, it writes `connection from a trusted proxy refused` with reason and count, at most once per minute. If this is in the log, the proxy is not sending the line.
+- **Empty (default):** off, no line is ever read.
 
-Wer in der Liste steht, kann eine beliebige Client-Adresse nennen: Er kann damit das Audit-Log täuschen, die Grenzen je Adresse umgehen oder das Budget einer fremden Adresse aufbrauchen. Deshalb das engste Netz eintragen, das den Proxy abdeckt, und eingehend per NetworkPolicy nur den Proxy zulassen (`networkPolicy.ingressFrom`). Steht das ganze Pod-Netz in der Liste, ist diese Policy die eigentliche Grenze, und bei vielen CNIs (Cilium, Flannel, Calico mit IPIP) liegen auch die Adressen der Knoten darin: Was über einen Knoten hereinkommt (hostNetwork-Pods, ein NodePort oder ein Load Balancer mit `externalTrafficPolicy: Cluster`), gilt dann ebenfalls als vertraut. Den Agenten deshalb nicht zusätzlich über NodePort oder Load Balancer veröffentlichen. Der Agent startet nicht mit einem Eintrag, der kein Netz in CIDR-Form ist, und nicht mit `0.0.0.0/0` oder `::/0`.
+Whoever is on the list can name any client address: they can use it to deceive the audit log, bypass the per-address limits or use up the budget of someone else's address. Therefore enter the narrowest network that covers the proxy, and allow ingress only from the proxy with a NetworkPolicy (`networkPolicy.ingressFrom`). If the whole pod network is on the list, this policy is the actual boundary, and with many CNIs (Cilium, Flannel, Calico with IPIP) the node addresses are in that network too: whatever comes in through a node (hostNetwork pods, a NodePort or a load balancer with `externalTrafficPolicy: Cluster`) is then trusted as well. So do not additionally expose the agent through a NodePort or load balancer. The agent does not start with an entry that is not a network in CIDR notation, nor with `0.0.0.0/0` or `::/0`.
 
-*English:* Behind a reverse proxy that passes TLS through, set `proxyProtocol.trustedCIDRs` to the proxy's networks and make the proxy send the PROXY protocol (Traefik from v3.5.2: a `ServersTransportTCP` with `proxyProtocol: {version: 2}`, referenced by `serversTransport` on the route's service; older versions: `proxyProtocol` on the service itself). Connections from those networks must then start with a PROXY line, and the client address named there counts for the limits per address and the audit log; all other senders are treated as before. Switch both sides together. Only list the proxy's networks: a listed sender can name any client address.
+## Push notifications
 
-## Push-Benachrichtigungen
+Push is off in the chart (`push.enabled: false`). When it is on, the agent reports every change of the traffic light to the relay, and the relay passes it on to the phones through Apple (APNs) or Google (FCM). The trigger therefore sits in the cluster: only the agent notices a change while the app is closed. Flow and privacy: [architecture.md → Push](architecture.md#push), relay: [relay.md](relay.md).
 
-Push ist im Chart aus (`push.enabled: false`). Eingeschaltet meldet der Agent jeden Wechsel der Ampel an das Relay; das Relay gibt ihn über Apple (APNs) bzw. Google (FCM) an die Telefone weiter. Der Auslöser sitzt deshalb im Cluster: Nur der Agent bemerkt einen Wechsel, während die App geschlossen ist. Ablauf und Datenschutz: [architecture.md → Push](architecture.md#push), Relay: [relay.md](relay.md).
+**Who turns it on?** The operator of the cluster, not the app. The app only reads; turning push on takes a Secret, a changed agent configuration and an outbound connection to the internet. The switches in the app (Red, Yellow, Green again, Unreachable, Vulnerabilities, Certificates, Disappeared nodes, End of support) only define which notifications a person wants to see, and only take effect once push is running on the agent.
 
-**Wer schaltet ein?** Der Betreiber des Clusters, nicht die App. Die App liest nur; zum Einschalten gehören ein Secret, eine geänderte Agent-Konfiguration und eine ausgehende Verbindung ins Internet. Die Schalter in der App (Rot, Gelb, Wieder grün, Nicht erreichbar, Sicherheitslücken, Zertifikate, verschwundene Nodes, Support-Ende) legen nur fest, welche Mitteilungen eine Person sehen will, und wirken erst, wenn Push am Agenten läuft.
+### Turn on
 
-### Einschalten
-
-Am einfachsten mit dem Skript. Es prüft, ob das Relay antwortet, legt das Secret an (falls es fehlt; der Schlüssel wird nie angezeigt) und gibt die Zeilen für die Values-Datei aus. `helm upgrade` führt es nicht aus:
+The easiest way is the script. It checks whether the relay responds, creates the Secret (if it is missing; the key is never shown) and prints the lines for the values file. It does not run `helm upgrade`:
 
 ```sh
-hack/enable-push.sh --context my-admin-context        # optional: --kubeconfig, --namespace, --secret, --relay-url (nur https://<host>; anderer Port: von Hand mit networkPolicy.relayPort)
+hack/enable-push.sh --context my-admin-context        # optional: --kubeconfig, --namespace, --secret, --relay-url (only https://<host>; other port: by hand with networkPolicy.relayPort)
 ```
 
-Von Hand sind es dieselben drei Schritte:
+By hand it is the same three steps:
 
 ```sh
-# 1. Push-Schlüssel (64 Hex-Zeichen) als Secret, einmal je Cluster.
-#    Über stdin, damit der Schlüssel nicht in der Prozessliste steht.
+# 1. Push key (64 hex characters) as a Secret, once per cluster.
+#    Through stdin, so that the key does not show up in the process list.
 openssl rand -hex 32 | tr -d '\n' | kubectl -n kube-pulse create secret generic kube-pulse-push \
   --from-file=push_key=/dev/stdin
 ```
@@ -425,212 +413,161 @@ openssl rand -hex 32 | tr -d '\n' | kubectl -n kube-pulse create secret generic 
 push:
   enabled: true
   secretName: kube-pulse-push
-  relayURL: https://api.kube-puls.bockelbrink.net   # Standard; eigenes Relay: dessen Adresse
+  relayURL: https://api.kube-puls.bockelbrink.net   # default; own relay: its address
 networkPolicy:
-  relayCIDRs: ["203.0.113.20/32"]                    # dig +short <Host von push.relayURL>
+  relayCIDRs: ["203.0.113.20/32"]                    # dig +short <host of push.relayURL>
 ```
 
 ```sh
-# 3. ausrollen
+# 3. roll out
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
   --version 1.5.0 -n kube-pulse -f my-values.yaml
 ```
 
-| Value | Default | Bedeutung |
+| Value | Default | Meaning |
 |---|---|---|
-| `push.enabled` | `false` | Agent meldet Status-Wechsel an das Relay |
-| `push.secretName` | – (Pflicht, wenn an) | Secret mit Key `push_key` |
-| `push.relayURL` | `https://api.kube-puls.bockelbrink.net` | Adresse des Relays |
-| `networkPolicy.relayCIDRs` / `relayPort` | leer / `443` | Adressen des Relays; Pflicht, wenn Push und NetworkPolicy an sind (sonst bricht der Chart-Render ab) |
+| `push.enabled` | `false` | The agent reports status changes to the relay |
+| `push.secretName` | – (required when on) | Secret with the key `push_key` |
+| `push.relayURL` | `https://api.kube-puls.bockelbrink.net` | Address of the relay |
+| `networkPolicy.relayCIDRs` / `relayPort` | empty / `443` | Addresses of the relay; required when push and the NetworkPolicy are on (otherwise the chart render aborts) |
 
-### Prüfen
+### Check
 
-- **Agent-Log:** `kubectl -n kube-pulse logs -l app.kubernetes.io/name=kube-pulse --tail=-1 | grep -i "push relay"` (ohne `--tail=-1` zeigt kubectl mit Label-Auswahl nur die letzten 10 Zeilen je Pod, und die Warnung steht nur einmal je Störung im Log). `push relay not reachable, reports are retried` ohne spätere Zeile `push relay reachable again` heißt: Der Agent erreicht das Relay nicht (`error_class=timeout`: meist die NetworkPolicy oder eine Firewall; `error_class=network` oder `request`: das Relay selbst, mit `curl https://<relay>/healthz` prüfen; `status_code=…`: das Relay lehnt ab). Der Agent versucht es weiter (Pause 5 Sekunden bis 5 Minuten). **Keine Zeile beweist nichts:** Der Agent loggt nicht, dass Push läuft; so sieht das Log auch aus, wenn Push aus ist.
-- **App:** Der sichere Test. Auf der Seite des Clusters holt die App die Push-Einstellung vom Agenten (`GetPushConfig`); beim Hinzufügen eines Clusters nur, wenn in der App ein Schalter für neue Cluster an ist. Läuft Push, lassen sich dort die Schalter setzen. Ist Push am Agenten aus, zeigt die App „Push ist beim Agenten dieses Clusters ausgeschaltet. Zum Einschalten im Helm-Chart push.enabled=true und push.secretName setzen.“, und im Audit-Log des Agenten steht für `method=/kubepulse.v1.PulseService/GetPushConfig` das Ergebnis `result=FailedPrecondition`.
-- **Mitteilungen** müssen auf dem Telefon für die App erlaubt sein.
+- **Agent log:** `kubectl -n kube-pulse logs -l app.kubernetes.io/name=kube-pulse --tail=-1 | grep -i "push relay"` (without `--tail=-1`, kubectl with a label selector shows only the last 10 lines per pod, and the warning is logged only once per outage). `push relay not reachable, reports are retried` without a later line `push relay reachable again` means: the agent cannot reach the relay (`error_class=timeout`: usually the NetworkPolicy or a firewall; `error_class=network` or `request`: the relay itself, check with `curl https://<relay>/healthz`; `status_code=…`: the relay rejects the report). The agent keeps trying (pause of 5 seconds to 5 minutes). **No line proves nothing:** the agent does not log that push is running; the log looks the same when push is off.
+- **App:** the reliable test. On the cluster's page the app fetches the push settings from the agent (`GetPushConfig`); when adding a cluster, only if a switch for new clusters is on in the app. If push is running, the switches can be set there. If push is off at the agent, the app shows "Push is switched off at this cluster’s agent. To switch it on, set push.enabled=true and push.secretName in the Helm chart.", and the agent's audit log shows `result=FailedPrecondition` for `method=/kubepulse.v1.PulseService/GetPushConfig`.
+- **Notifications** must be allowed for the app on the phone.
 
-### Betrieb
+### Operation
 
-- **Schlüssel behalten.** Aus `push_key` leitet der Agent die Cluster-Kennung und die Schlüssel für das Relay ab. Ein neuer Schlüssel ist für das Relay ein neuer Cluster: Alle Telefone müssen sich neu für Push anmelden. Das Secret deshalb mitsichern und nicht ohne Grund ersetzen.
-- **Adresse des Relays.** Ändert sich die Adresse hinter `push.relayURL`, muss `networkPolicy.relayCIDRs` nachgezogen werden; sonst meldet der Agent `push relay not reachable` mit `error_class=timeout`.
-- **Was den Cluster verlässt:** Cluster-Kennung, Status und verschlüsselte Details, je Hinweis (CVE, Zertifikat, Node, Support-Ende) ein Kennzeichen, die Stufe und ein verschlüsselter Kurztext, die verschlüsselten Cluster-Einstellungen, dazu technische Angaben (Replika, Zeit, beim ersten Kontakt zwei abgeleitete Schlüssel); vollständig in [architecture.md → Push](architecture.md#push). Clusternamen und Klartext-Details sehen weder Relay noch Apple oder Google.
-- **Ausschalten:** `push.enabled: false` und `helm upgrade`. Der Agent baut dann keine Verbindung zum Relay mehr auf, und die NetworkPolicy gibt keinen Ausgang dorthin frei. Schon angemeldete Telefone bleiben beim Relay eingetragen, bekommen aber nichts mehr.
+- **Keep the key.** The agent derives the cluster ID and the keys for the relay from `push_key`. To the relay, a new key is a new cluster: all phones have to register for push again. So include the Secret in your backups and do not replace it without a reason.
+- **Address of the relay.** If the address behind `push.relayURL` changes, `networkPolicy.relayCIDRs` must be updated; otherwise the agent reports `push relay not reachable` with `error_class=timeout`.
+- **What leaves the cluster:** cluster ID, status and encrypted details; for each notice (CVE, certificate, node, end of support) an identifier, the level and an encrypted short text; the encrypted cluster settings; plus technical data (replica, time, two derived keys on first contact); in full in [architecture.md → Push](architecture.md#push). Neither the relay nor Apple or Google see cluster names or plain-text details.
+- **Turn off:** `push.enabled: false` and `helm upgrade`. The agent then no longer connects to the relay, and the NetworkPolicy no longer allows egress to it. Phones that are already registered stay registered at the relay but receive nothing more.
 
-## Schlafende und nicht erreichbare Cluster (ab v0.8.0)
+## Sleeping and unreachable clusters (from v0.8.0)
 
-Ab v0.8.0 meldet sich der Agent beim Herunterfahren beim Push-Relay ab, und der Relay bemerkt
-Cluster, die sich 20 Minuten nicht melden. Die Apps bekommen dafür den Schalter „Nicht
-erreichbar“ und Schlafzeiten je Cluster. Verhalten und Einstellungen des Relays stehen in
+From v0.8.0 the agent signs off from the push relay when it shuts down, and the relay notices
+clusters that have not reported for 20 minutes. For this, the apps get the switch
+"Unreachable" and sleep times per cluster. The relay's behaviour and settings are described in
 [relay.md](relay.md).
 
-- **Reihenfolge beim Upgrade: erst der Relay, dann Agenten und Apps.** Ein älterer Relay lehnt
-  den neuen Schalter ab; die Apps melden sich dann ohne ihn an und blenden Schalter und
-  Schlafzeiten für diesen Cluster aus.
-- **Agent an einem älteren Relay:** arbeitet wie bisher, seine Abmeldung bleibt ohne Wirkung.
-- **Am Agenten ist nichts einzustellen:** keine neuen Chart-Werte, keine neuen Rechte, keine
-  neue Netzwerkfreigabe. Voraussetzung ist wie bisher `push.enabled: true`.
-- **Eigener Relay:** `RELAY_PUBLIC_URL` setzen und nach dem Start im Log die Zeile
-  `selfcheck: relay reaches its own public address` prüfen ([relay.md](relay.md)).
-- **Schlafmodus des Clusters (z. B. Gardener-Hibernation):** Die Schlafzeiten stellt man in der
-  App ein; der Agent liest den Zeitplan des Clusters nicht aus.
+- **Upgrade order: relay first, then agents and apps.** An older relay rejects
+  the new switch; the apps then register without it and hide the switch and
+  sleep times for this cluster.
+- **Agent with an older relay:** works as before; its sign-off has no effect.
+- **Nothing to configure on the agent:** no new chart values, no new permissions, no
+  new network access. As before, `push.enabled: true` is required.
+- **Own relay:** set `RELAY_PUBLIC_URL` and, after the start, check the log for the line
+  `selfcheck: relay reaches its own public address` ([relay.md](relay.md)).
+- **Cluster hibernation (e.g. Gardener hibernation):** sleep times are set in the
+  app; the agent does not read the cluster's schedule.
 
-*English:* Since v0.8.0 the agent signs off from the push relay on shutdown, and the relay notices
-clusters that have not reported for 20 minutes; the apps add the switch "Unreachable" and sleep
-times per cluster. Upgrade the relay first, then agents and apps: an older relay rejects the new
-switch, and the apps then hide it and the sleep times for that cluster. Nothing to configure on the
-agent (no new chart values, permissions or network access; `push.enabled: true` as before). When you
-run your own relay, set `RELAY_PUBLIC_URL` and check the log for
-`selfcheck: relay reaches its own public address`. Sleep times are set in the app; the agent does
-not read the cluster's hibernation schedule. Details: [relay.md](relay.md).
+## Pod details and usage (from v0.6.0)
 
-## Pod-Details und Auslastung (ab v0.6.0)
+From v0.6.0 the app shows reason, exit code, container and image for pods with problems, reports
+pods that have not been able to start for five minutes, and shows the usage of CPU, RAM and pod slots
+per node and for the cluster. What the agent reads and sends for this is described in
+[architecture.md](architecture.md#traffic-light).
 
-Ab v0.6.0 zeigt die App zu Pods mit Problemen Grund, Exit-Code, Container und Image, meldet
-Pods, die seit fünf Minuten nicht starten, und zeigt die Auslastung von CPU, RAM und Pod-Plätzen
-je Node und für den Cluster. Was der Agent dafür liest und schickt, steht in
-[architecture.md](architecture.md#ampel).
-
-| Wert | Standard | Wirkung |
+| Value | Default | Effect |
 |---|---|---|
-| `metrics.enabled` | `true` | Der Agent liest den aktuellen Verbrauch je Node vom Metrics-Server. Dafür bekommt seine ClusterRole `list` auf `nodes` in `metrics.k8s.io`. `false` nimmt das Recht weg; die App zeigt dann nur die Reservierung. |
-| `podDetails.images` | `true` | Image-Namen der Pods mit Problemen gehen an die App. `false` lässt sie weg (sie verraten Versionen und Registry-Adressen). |
+| `metrics.enabled` | `true` | The agent reads the current usage per node from the metrics server. For this its ClusterRole gets `list` on `nodes` in `metrics.k8s.io`. `false` removes the permission; the app then shows requests only. |
+| `podDetails.images` | `true` | Image names of pods with problems are sent to the app. `false` leaves them out (they reveal versions and registry addresses). |
 
-- **Beim Upgrade:** Mit dem Chart 0.6.0 bekommt der Agent das Leserecht auf die Messwerte von selbst.
-  Wer das nicht will, setzt vor dem Upgrade `metrics.enabled: false`.
-- **Ohne Metrics-Server** fehlt nur der Verbrauch. Der Agent meldet das einmal im Log
-  („Messwerte der Nodes nicht lesbar“, mit `lang: en` „node metrics not readable“) und einmal, wenn sie wieder da sind.
-- **Keine neue Netzwerkfreigabe:** Die Messwerte kommen über den API-Server.
-- **Beide Schalter** nehmen nur `true` oder `false` ohne Anführungszeichen; alles andere bricht
-  `helm upgrade` mit einer Meldung ab, statt das Recht oder die Namen stillschweigend zu lassen.
-- **Neue Ampel-Regel:** Ein Pod, der seit fünf Minuten nicht startet, macht den Cluster gelb und
-  löst wie ein abstürzender Pod eine Benachrichtigung aus. Ältere Apps zeigen dafür keinen Grund an.
+- **On upgrade:** with chart 0.6.0 the agent automatically gets read access to the metrics.
+  If you do not want that, set `metrics.enabled: false` before the upgrade.
+- **Without a metrics server** only the usage is missing. The agent logs this once
+  ("node metrics not readable", with `lang: de` "Messwerte der Nodes nicht lesbar") and once more when the metrics are back.
+- **No new network access:** the metrics come through the API server.
+- **Both switches** accept only `true` or `false` without quotes; anything else aborts
+  `helm upgrade` with a message instead of silently keeping the permission or the names.
+- **New traffic light rule:** a pod that has not started for five minutes turns the cluster yellow and
+  triggers a notification, like a crashing pod. Older apps show no reason for it.
 
-*English:* Since v0.6.0 the app shows reason, exit code, container and image of problem pods,
-reports pods that have not been able to start for five minutes, and shows CPU, memory and pod-slot
-usage per node and for the cluster. `metrics.enabled` (default `true`) grants the agent `list` on
-`nodes` in `metrics.k8s.io` to read current usage; `false` removes the permission and the app shows
-requests only. `podDetails.images` (default `true`) controls whether image names are sent. Both
-switches accept real booleans only. No new network access is needed. Older apps show no reason for a
-yellow caused by a stuck pod.
+## Expiring core certificates
 
-## Ablaufende Kern-Zertifikate
+The agent reads the expiry dates of the certificates the cluster depends on and reports them in
+the app (cluster detail, notifications 30 days, 7 days and 1 day before, and "expired"). They never
+change the traffic light. It reads: the cluster CA, the certificate of every API server (addresses
+from the EndpointSlices of `default/kubernetes`), the client and front-proxy CA from the ConfigMap
+`kube-system/extension-apiserver-authentication`, the `caBundle` fields of the webhooks and
+APIServices, and the serving certificate of every kubelet (TLS handshake on port 10250, without a
+client certificate, nothing is sent). The agent verifies the chain against an empty CA list and aborts the handshake
+after the server certificate; kubelets and API servers may log this as `TLS handshake error … bad
+certificate` (a few lines every 6 hours, not an error). The kubelet's client certificate is not visible from
+outside. Every 6 hours, new nodes at the next pulse. **No Secrets**: the agent gets no
+read access to them.
 
-Der Agent liest das Ablaufdatum der Zertifikate, an denen der Cluster hängt, und meldet sie in
-der App (Cluster-Detail, Mitteilungen 30 Tage, 7 Tage, 1 Tag vorher und „abgelaufen“). Die Ampel
-ändert sich nie dadurch. Gelesen werden: die Cluster-CA, das Zertifikat jedes API-Servers (Adressen
-aus den EndpointSlices von `default/kubernetes`), die Client- und Front-Proxy-CA der ConfigMap
-`kube-system/extension-apiserver-authentication`, die `caBundle`-Felder der Webhooks und
-APIServices und das Serving-Zertifikat jedes Kubelets (TLS-Handshake auf Port 10250, ohne
-Client-Zertifikat, nichts wird gesendet). Der Agent prüft die Kette gegen eine leere CA-Liste und bricht den Handshake
-nach dem Server-Zertifikat ab; Kubelet und API-Server vermerken das evtl. als `TLS handshake error … bad
-certificate` (wenige Zeilen alle 6 Stunden, kein Fehler). Das Client-Zertifikat des Kubelets ist von außen nicht
-sichtbar. Alle 6 Stunden, neue Nodes beim nächsten Puls. **Keine Secrets**: der Agent bekommt kein
-Leserecht darauf.
+New permissions (read-only, all from the chart):
 
-Neue Rechte (rein lesend, alle vom Chart):
-
-| Wo | Recht |
+| Where | Permission |
 |---|---|
-| ClusterRole | `list` auf `validatingwebhookconfigurations` und `mutatingwebhookconfigurations` (`admissionregistration.k8s.io`), `list` auf `apiservices` (`apiregistration.k8s.io`) |
-| Role in `default` (`templates/role-certs.yaml`) | `list` auf `endpointslices` (`discovery.k8s.io`) |
-| Role in `kube-system` (`templates/role-certs.yaml`) | `get` auf die ConfigMap `extension-apiserver-authentication` (per `resourceNames`) |
+| ClusterRole | `list` on `validatingwebhookconfigurations` and `mutatingwebhookconfigurations` (`admissionregistration.k8s.io`), `list` on `apiservices` (`apiregistration.k8s.io`) |
+| Role in `default` (`templates/role-certs.yaml`) | `list` on `endpointslices` (`discovery.k8s.io`) |
+| Role in `kube-system` (`templates/role-certs.yaml`) | `get` on the ConfigMap `extension-apiserver-authentication` (by `resourceNames`) |
 
-Wer den Agenten ohne das Chart aktualisiert, bekommt die übrigen Zertifikate weiter; was das
-Recht nicht deckt, meldet der Agent einmal im Log und hält den letzten Stand bis zu 24 Stunden.
+If you update the agent without the chart, you still get the other certificates; whatever the
+permissions do not cover is logged once by the agent, which keeps the last state for up to 24 hours.
 
-**Kubelets und NetworkPolicy.** `certificates.kubelet` ist standardmäßig `true`. Mit eingeschalteter
-NetworkPolicy darf der Agent die Nodes nur erreichen, wenn `networkPolicy.nodeCIDRs` gesetzt ist
-(Port `networkPolicy.kubeletPort`, Standard `10250`). Ohne `nodeCIDRs` rendert das Chart ohne Fehler,
-ohne Egress-Regel, und der Agent wählt keinen Kubelet an (kein Warten auf Zeitüberschreitungen).
+**Kubelets and NetworkPolicy.** `certificates.kubelet` defaults to `true`. With the
+NetworkPolicy on, the agent can reach the nodes only if `networkPolicy.nodeCIDRs` is set
+(port `networkPolicy.kubeletPort`, default `10250`). Without `nodeCIDRs` the chart renders without an error
+and without an egress rule, and the agent does not dial any kubelet (no waiting for timeouts).
 
-**Bestandsinstallationen mit NetworkPolicy:** Nach dem Upgrade ist `nodeCIDRs` leer, und die App
-zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“, bis es gesetzt ist.
-Das ist gewollt, weil der Schalter standardmäßig an ist; die übrigen Zertifikate erscheinen sofort.
-Wer die Kubelets nicht prüfen will, setzt `certificates.kubelet: false` (dann zeigt die App
-„Kubelet-Prüfung im Chart ausgeschaltet“).
+**Existing installations with a NetworkPolicy:** after the upgrade `nodeCIDRs` is empty, and the app
+shows "Kubelet certificates not reachable – set networkPolicy.nodeCIDRs" until it is set.
+This is intended, because the switch is on by default; the other certificates appear immediately.
+If you do not want to check the kubelets, set `certificates.kubelet: false` (the app then shows
+"Kubelet check switched off in the chart").
 
-Die Adressen der Nodes finden (die InternalIPs, die der Agent anwählt):
+Find the node addresses (the InternalIPs that the agent dials):
 
 ```sh
 kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'
 ```
 
-Daraus ein oder mehrere CIDRs bilden, die alle Nodes abdecken (z. B. das Node-Subnetz
-`10.0.0.0/24`, oder je Node `/32`), und eintragen:
+From these, form one or more CIDRs that cover all nodes (e.g. the node subnet
+`10.0.0.0/24`, or one `/32` per node) and enter them:
 
 ```yaml
 networkPolicy:
   nodeCIDRs: ["10.0.0.0/24"]
-  kubeletPort: 10250        # nur ändern, wenn die Kubelets anders lauschen
+  kubeletPort: 10250        # change only if the kubelets listen elsewhere
 ```
 
-Das Netz der Nodes muss den Port erreichbar machen (Firewall der Nodes, bei Cilium
-`policy-cidr-match-mode: nodes`, siehe oben). Teilweise erreichbar zeigt die App als „N Kubelets
-nicht erreichbar“.
+The node network must allow access to the port (node firewall; with Cilium
+`policy-cidr-match-mode: nodes`, see above). If only some are reachable, the app shows "N kubelets
+not reachable".
 
-*English:* The agent reads the expiry of the certificates the cluster depends on and shows them in
-the app (cluster detail; notifications 30 days, 7 days, 1 day before and on "expired"). The light
-never changes because of them. Read: the cluster CA, the certificate of every API server (addresses
-from the EndpointSlices of `default/kubernetes`), the client and front-proxy CA from the ConfigMap
-`kube-system/extension-apiserver-authentication`, the `caBundle` fields of webhooks and APIServices
-and each kubelet's serving certificate (TLS handshake on port 10250, no client certificate, nothing
-is sent). The agent verifies the chain against an empty CA list and aborts the handshake after the
-server certificate; kubelets and API servers may log this as `TLS handshake error … bad certificate`
-(a few lines every 6 hours, not an error). The kubelet's client certificate is not visible from outside. Every 6 hours, new nodes at
-the next pulse. **No Secrets**: the agent gets no read access to them. New rights (read-only, all
-from the chart): ClusterRole `list` on `validatingwebhookconfigurations`, `mutatingwebhookconfigurations`
-and `apiservices`; Role in `default` `list` on `endpointslices`; Role in `kube-system` `get` on the
-ConfigMap `extension-apiserver-authentication` (by `resourceNames`). With a new agent and an old chart
-the other certificates keep working; what a missing right does not cover is logged once and the last
-state is kept for up to 24 hours. `certificates.kubelet` defaults to `true`. With the NetworkPolicy on,
-the agent can reach the nodes only if `networkPolicy.nodeCIDRs` is set (port `networkPolicy.kubeletPort`,
-default `10250`); with it empty the chart renders without error and without an egress rule, and the
-agent does not dial any kubelet. **Existing installs with a NetworkPolicy:** after the upgrade
-`nodeCIDRs` is empty and the app shows "Kubelet certificates not reachable – set
-networkPolicy.nodeCIDRs" until it is set; this is intended because the switch is on by default.
-Set `certificates.kubelet: false` to skip kubelets. Find the node addresses with
-`kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'`
-and enter a CIDR that covers all nodes (the node subnet, or one `/32` per node). The nodes' firewall
-must allow the port (Cilium: `policy-cidr-match-mode: nodes`).
+## Updates and Renovate
 
-## Updates und Renovate
+Agent and app evolve separately. So that a cluster admin does not have to guess whether the two
+still fit together, they carry a **protocol level** (an integer; currently 1).
 
-Agent und App entwickeln sich getrennt. Damit ein Cluster-Admin nicht raten muss, ob beide
-noch zusammenpassen, tragen sie eine **Protokollstufe** (eine ganze Zahl; heute 1).
+- The app tells the agent its level on every call. If it is below the agent's minimum
+  (`MinAppLevel`), the agent refuses (`app_too_old`), even before the authentication check, and
+  returns no data.
+- The agent states its level and the minimum in the pulse. If the agent is too old for the app,
+  the app shows this.
+- If a value is missing (older app or older agent), level 1 applies. Nothing is locked out until
+  someone raises the level.
 
-- Die App nennt dem Agenten ihre Stufe bei jedem Aufruf. Ist sie unter der Untergrenze des
-  Agenten (`MinAppLevel`), lehnt der Agent ab (`app_too_old`), noch vor der Anmeldeprüfung, und
-  liefert keine Daten.
-- Der Agent nennt seine Stufe und die Untergrenze im Puls. Ist der Agent für die App zu alt,
-  zeigt die App das an.
-- Fehlt eine Angabe (ältere App oder älterer Agent), gilt Stufe 1. Nichts wird gesperrt, solange
-  niemand die Stufe anhebt.
+What users see in the Android and iOS apps: "App update needed" (app too old for the
+agent, with a button to the store) or "Agent too old" (ask the cluster admin).
 
-Was Nutzer in der Android- und der iOS-App sehen: „App-Update nötig“ (App zu alt für den
-Agenten, mit Knopf zum Store) oder „Agent zu alt“ (bitte den Cluster-Admin fragen).
+Renovate tips:
 
-Renovate-Tipp:
+- The level only rises on a break in the protocol, not with every version. Before a
+  minor/major update of the agent, search the release notes for "Protokollstufe" (German for protocol level).
+- Update the agent image and chart together in one group; pin minor versions
+  (e.g. `rangeStrategy: pin`), and roll out updates with a raised level only when the
+  users' apps are up to date.
+- Order with a raised level: first wait for the app update in the store, then update the agent.
 
-- Die Stufe steigt nur bei einem Bruch im Protokoll, nicht bei jeder Version. Vor einem
-  Minor-/Major-Update des Agenten die Release-Hinweise nach „Protokollstufe“ durchsuchen.
-- Agent-Image und Chart zusammen in einer Gruppe aktualisieren; Minor-Versionen festhalten
-  (z. B. `rangeStrategy: pin`), und Updates mit gestiegener Stufe erst ausrollen, wenn die
-  Apps der Nutzer aktuell sind.
-- Reihenfolge bei gestiegener Stufe: erst App-Update im Store abwarten, dann den Agenten.
+## Local: docker-lab
 
-*English:* Agent and app carry a **protocol level** (an integer, currently 1). The app sends its
-level on every call; if it is below the agent's minimum (`MinAppLevel`) the agent refuses with
-`app_too_old` before authentication and returns no data. The agent reports its level and minimum
-in the pulse, so the app can tell when the agent is too old. A missing value means level 1, so
-nothing is locked out until someone raises the level. In the Android and iOS apps users see
-"App update needed" (with a button to the store) or "Agent too old" (ask the cluster admin). Renovate: the level only rises on a protocol break, so search the release notes for
-"Protokollstufe" before a minor/major agent update, group image and chart together, pin minor
-versions, and with a raised level wait until users' apps are updated before rolling out the agent.
-
-## Lokal: docker-lab
-
-Voraussetzungen: docker-lab läuft, Dev-Keycloak (`hack/dev/keycloak`) läuft,
-`/etc/hosts` enthält `127.0.0.1 host.docker.internal`.
+Prerequisites: docker-lab is running, the dev Keycloak (`hack/dev/keycloak`) is running, and
+`/etc/hosts` contains `127.0.0.1 host.docker.internal`.
 
 ```sh
 hack/dev-certs.sh ~/kube-pulse-dev keycloak
@@ -641,65 +578,12 @@ kubepulse enroll --addr 127.0.0.1:19443 --server-ca ~/kube-pulse-dev/server-ca.c
 kubepulse get    --addr 127.0.0.1:19090 --server-ca ~/kube-pulse-dev/server-ca.crt --oidc-ca ~/kube-pulse-dev/server-ca.crt
 ```
 
-Das Skript arbeitet nur mit dem Kontext `admin@docker-lab` und bricht sonst ab.
-Aufräumen: `hack/dev/docker-lab.sh uninstall ~/docker-lab.kubeconfig`.
+The script only works with the context `admin@docker-lab` and aborts otherwise.
+Clean up: `hack/dev/docker-lab.sh uninstall ~/docker-lab.kubeconfig`.
 
-## iPhone im Heimnetz / iPhone on the home network
+## iPhone on the home network
 
-**Nur für Entwicklung. / Development only.**
-
-### Deutsch
-
-Die iOS-App erreicht Dev-Keycloak und Agent über das WLAN. Dazu braucht der Mac eine
-LAN-IP, die Zertifikate tragen diese IP, und die Anmeldeseite muss dem iPhone
-vertrauen. Alles hier ist offen für das Heimnetz, solange du testest; danach
-aufräumen. Echte Cluster nutzen einen Anmeldedienst mit öffentlichem Zertifikat.
-
-1. LAN-IP des Macs ermitteln (WLAN), z. B. `ipconfig getifaddr en0`; im Folgenden
-   `<lan>`. Ändert sich die IP, die Schritte 2 bis 5 wiederholen.
-2. Zertifikate mit der IP als zusätzlichem SAN erzeugen:
-   `hack/dev-certs.sh ~/kube-pulse-dev keycloak IP:<lan>` (weitere SANs wie
-   `DNS:mac.local` sind möglich). Danach `tls.crt` und `tls.key` neu nach
-   `hack/dev/keycloak/certs/` kopieren.
-3. Keycloak mit dieser Adresse starten, gebunden an genau diese IP (nie `0.0.0.0`):
-   `KC_HOSTNAME=https://<lan>:8443 KC_BIND=<lan> docker compose up -d` in
-   `hack/dev/keycloak`. Der Realm erlaubt den App-Redirect
-   `io.github.marcobockelbrink.kubepulse:/oauth/callback` und `offline_access`
-   (Erneuerungs-Token mit Rotation, 14 Tage ohne Nutzung, höchstens 30 Tage).
-   Mit `KC_BIND=<lan>` erreicht `127.0.0.1` Keycloak nicht mehr: Auch auf dem Mac
-   (CLI `--issuer`) die LAN-Issuer-URL `https://<lan>:8443/realms/kube-pulse`
-   verwenden, nicht `host.docker.internal`.
-   **Achtung:** Mit `KC_BIND=<lan>` läuft Keycloak im Dev-Modus und ist aus dem
-   ganzen WLAN erreichbar. Das Admin-Passwort in `.env` muss stark sein, und
-   Keycloak sollte nur so lange im LAN lauschen, wie getestet wird.
-4. Agent mit dem neuen Issuer und der IP in der NetworkPolicy installieren:
-   `KP_ISSUER_URL=https://<lan>:8443/realms/kube-pulse KP_IDP_CIDR=<lan>/32 hack/dev/docker-lab.sh install ~/docker-lab.kubeconfig ~/kube-pulse-dev ghcr.io/marcobockelbrink/kube-pulse:sha-<7>`
-   (ohne diese Variablen bleiben die Werte aus `docker-lab-values.yaml`).
-5. Port-Forward auf der LAN-IP statt nur auf `127.0.0.1`:
-   `hack/dev/docker-lab.sh forward ~/docker-lab.kubeconfig --address <lan>`.
-   Ohne `--address` lauscht er weiter nur auf `127.0.0.1`; `0.0.0.0` wird
-   abgelehnt. Offen bleibt der Port nur, solange das Kommando läuft; der Zugriff
-   ist weiter durch mTLS und Anmeldung geschützt.
-6. Setup-Link erzeugen und als QR-Code auf dem iPhone scannen:
-   `kubepulse setup-link --name dev --addr <lan>:19090 --enroll-addr <lan>:19443 --issuer https://<lan>:8443/realms/kube-pulse --client-id kube-pulse --server-ca ~/kube-pulse-dev/server-ca.crt --qr`
-7. Dev-CA auf dem iPhone installieren (die Anmeldeseite im Browser nutzt die
-   Systemprüfung): `~/kube-pulse-dev/server-ca.crt` aufs iPhone bringen (AirDrop),
-   dann Einstellungen, Allgemein, VPN & Geräteverwaltung, Profil laden und
-   installieren; danach Einstellungen, Allgemein, Info, Zertifikatsvertrauenseinstellungen,
-   Vollvertrauen für die „kube-pulse dev server CA“ aktivieren.
-8. **Danach wieder aufräumen:** das Profil unter Einstellungen, Allgemein,
-   VPN & Geräteverwaltung entfernen, Port-Forward beenden, Keycloak wieder ohne
-   `KC_BIND` starten, `install` erneut ohne `KP_ISSUER_URL`/`KP_IDP_CIDR` laufen
-   lassen (oder `uninstall`) und das Verzeichnis `~/kube-pulse-dev` löschen,
-   sobald das Profil entfernt ist (`dev-certs.sh` löscht den Schlüssel der
-   Server-CA schon nach dem Signieren). Die
-   Dev-CA ist auf die Dev-Namen und die LAN-IP begrenzt, gilt 30 Tage und ist
-   nur für Tests gedacht.
-
-Keine echten Passwörter oder Tokens in Befehle, Notizen oder Tickets schreiben;
-die Dev-Passwörter stehen nur in der git-ignorierten `.env`.
-
-### English
+**Development only.**
 
 The iOS app reaches the dev Keycloak and the agent over Wi-Fi. The Mac needs a
 LAN IP, the certificates must carry it, and the iPhone must trust the login

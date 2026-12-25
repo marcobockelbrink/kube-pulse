@@ -1,192 +1,194 @@
-# Security-Setup & Self-Hosted-Runner (kube-pulse)
+# Security setup and self-hosted runners (kube-pulse)
 
-Stand: 2026-12-25 — alles aktiv für `github.com/marcobockelbrink/kube-pulse` (public).
+**English** · [Deutsch](security-and-runners.de.md)
 
-## 1. GitHub-Security-Features (Repo-Einstellungen, sofort aktiv)
+As of: 2026-12-25 — everything active for `github.com/marcobockelbrink/kube-pulse` (public).
 
-Aktiviert per REST-API (`gh api`), keine Actions nötig:
+## 1. GitHub security features (repo settings, active immediately)
+
+Enabled through the REST API (`gh api`), no Actions needed:
 
 | Feature | Status | API |
 |---|---|---|
 | Secret Scanning | enabled | `PATCH /repos/{o}/{r}` → `security_and_analysis.secret_scanning` |
 | Secret Scanning Push Protection | enabled | `security_and_analysis.secret_scanning_push_protection` |
 | Dependabot Alerts (Vulnerability Alerts) | enabled | `PUT /repos/{o}/{r}/vulnerability-alerts` |
-| Dependabot Security Updates (automated security fixes) | enabled | `PUT /repos/{o}/{r}/automated-security-fixes` (sichtbar als `dependabot_security_updates`) |
+| Dependabot Security Updates (automated security fixes) | enabled | `PUT /repos/{o}/{r}/automated-security-fixes` (visible as `dependabot_security_updates`) |
 | Private Vulnerability Reporting | enabled | `PUT /repos/{o}/{r}/private-vulnerability-reporting` |
-| CodeQL Code Scanning | via Workflow (s. u.) | `.github/workflows/codeql.yml` |
+| CodeQL Code Scanning | through a workflow (see below) | `.github/workflows/codeql.yml` |
 
-Für public repos sind Secret Scanning, Push Protection und CodeQL kostenlos.
+For public repos, Secret Scanning, Push Protection and CodeQL are free.
 
-Hinweis: Secret-Scanning-Validity-Checks bleiben vorerst `disabled` (providerabhängig).
+Note: Secret Scanning validity checks stay `disabled` for now (provider-dependent).
 
-### Geheimnis-Scan im Repo (beide Apps, Agent, Relay)
+### Secret scan in the repo (both apps, agent, relay)
 
-Zusätzlich zu GitHubs Secret Scanning, gleich für alle Teile des Repos:
+In addition to GitHub's Secret Scanning, the same for all parts of the repo:
 
-- **Commit-Haken:** `.githooks/pre-commit` blockiert Commits mit Geheimnissen (gitleaks über die
-  vorgemerkten Änderungen, Ausgabe geschwärzt). Einmal je Klon einschalten: `make hooks`
-  (`git config core.hooksPath .githooks`). Der Haken nutzt die gepinnte Fassung
-  (`scripts/install-gitleaks.sh`, einmal nach `bin/tools` geladen), offline ersatzweise
-  `gitleaks` aus dem PATH. Ohne gitleaks blockiert er.
-- **CI:** Job `secret-scan` prüft bei jedem PR und Push die ganze Historie des Branches
-  (alle Vorgänger von `HEAD`; `scripts/secret-scan.sh`, lokal `make secret-scan`). Ein
-  Repository- oder Werkzeugfehler zählt als Fehler (Exit 2), nie als „sauber“. gitleaks ist mit Version und SHA-256 der
-  Release-Archive gepinnt (`scripts/install-gitleaks.sh`).
-- **Bekannte Testdaten** (64-stellige Hex-Testvektoren in Relay-Tests und `testdata/push`,
-  absichtlich gekürzte PEM-Stummel im FCM-Test) sind in `.gitleaks.toml` über Wert und Pfad
-  freigegeben, nicht über Commit oder Zeile; das übersteht Squash-Merges. Derselbe Wert
-  außerhalb dieser Testdateien wird weiter gemeldet. Neue Einträge nur nach Prüfung, dass es
-  kein echtes Geheimnis ist. Im Haken (nur vorgemerkte Änderungen) gelten dieselben Regeln.
-- **`.gitignore`** schließt `.env`-Dateien sowie Signier- und Zugangsdateien beider Apps aus: `*.p12`, `*.jks`,
-  `*.keystore` (Android-Upload-Schlüssel), `*.p8`, `*.mobileprovision` (Apple),
+- **Commit hook:** `.githooks/pre-commit` blocks commits that contain secrets (gitleaks over the
+  staged changes, output redacted). Turn it on once per clone: `make hooks`
+  (`git config core.hooksPath .githooks`). The hook uses the pinned version
+  (`scripts/install-gitleaks.sh`, downloaded once to `bin/tools`), or, when offline,
+  `gitleaks` from the PATH as a fallback. Without gitleaks it blocks.
+- **CI:** The job `secret-scan` checks the whole history of the branch on every PR and push
+  (all ancestors of `HEAD`; `scripts/secret-scan.sh`, locally `make secret-scan`). A
+  repository or tool error counts as an error (exit 2), never as "clean". gitleaks is pinned by version and by the
+  SHA-256 of the release archives (`scripts/install-gitleaks.sh`).
+- **Known test data** (64-digit hex test vectors in relay tests and `testdata/push`,
+  deliberately truncated PEM stubs in the FCM test) is allowed in `.gitleaks.toml` by value and path,
+  not by commit or line; this survives squash merges. The same value
+  outside these test files is still reported. Add new entries only after checking that it is
+  not a real secret. The same rules apply in the hook (staged changes only).
+- **`.gitignore`** excludes `.env` files as well as signing and credential files of both apps: `*.p12`, `*.jks`,
+  `*.keystore` (Android upload key), `*.p8`, `*.mobileprovision` (Apple),
   `google-services.json`, `GoogleService-Info.plist` (Firebase).
-- Tests dazu: `scripts/tests/secret_scan_test.sh` (Haken blockiert und schwärzt, Ignore-Regeln,
-  Historien-Scan).
+- Tests for this: `scripts/tests/secret_scan_test.sh` (hook blocks and redacts, ignore rules,
+  history scan).
 
 ## 2. Dependabot
 
-`.github/dependabot.yml`: `gomod` (max. 10 offene PRs), `github-actions` und `docker`, je wöchentlich.
+`.github/dependabot.yml`: `gomod` (max. 10 open PRs), `github-actions` and `docker`, each weekly.
 
-## 3. Workflows — eigene Branches auf Self-Hosted-Runnern, Forks auf GitHub
+## 3. Workflows — own branches on self-hosted runners, forks on GitHub
 
-CI, CodeQL, SonarQube und iOS laufen bei Pushes und PRs aus eigenen Branches auf
-`[self-hosted, kube-pulse]`, der Job `build-test` auf den Linux-Runnern
-`[self-hosted, xeon]` (Abschnitt 4a). **PRs aus Forks** (alles, dessen Head-Repo nicht dieses Repo ist, fail-closed) laufen
-auf `ubuntu-latest` (für public Repos kostenlos): Das Repo ist öffentlich, und die
-lokalen Runner werden zwischen Jobs nicht neu aufgesetzt. Fremder PR-Code darf
-deshalb weder auf dem Mac noch auf den Linux-Runnern laufen.
+For pushes and PRs from own branches, CI, CodeQL, SonarQube and iOS run on
+`[self-hosted, kube-pulse]`, the job `build-test` on the Linux runners
+`[self-hosted, xeon]` (section 4a). **PRs from forks** (anything whose head repo is not this repo, fail-closed) run
+on `ubuntu-latest` (free for public repos): the repo is public, and the
+local runners are not rebuilt between jobs. Code from other people's PRs must
+therefore run neither on the Mac nor on the Linux runners.
 
 - `.github/workflows/ci.yml` — `go vet` / `go build` / `go test -race` / `govulncheck`
-  bei push auf `main` und bei PRs, dazu die Jobs `secret-scan` und `proto-compat`
-- `.github/workflows/codeql.yml` — CodeQL (Go) bei push/PR + wöchentlich Mo 03:17 UTC
-- `.github/workflows/sonarqube.yml` — nur eigene Branches (Forks haben weder
-  lokales SonarQube noch `SONAR_TOKEN`); ohne Token schlägt der Job fehl, damit der Scan nicht
-  still ausfällt. Ausnahme: Dependabot-Läufe bekommen keine Actions-Secrets und
-  überspringen den Scan mit Warnung
-- `.github/workflows/ios.yml` — Tests der iOS-App, nur auf dem Mac; PRs aus Forks werden übersprungen
-- `.github/workflows/android.yml` — `make check` der Android-App, immer auf `ubuntu-latest`
-- `.github/workflows/image.yml` — Images von Agent und Relay, immer auf `ubuntu-latest`;
-  veröffentlicht und signiert nur bei push
-- `.github/workflows/release.yml` — Chart (OCI) und CLI-Archive zum Release, immer auf `ubuntu-latest`
+  on push to `main` and on PRs, plus the jobs `secret-scan` and `proto-compat`
+- `.github/workflows/codeql.yml` — CodeQL (Go) on push/PR + weekly Mon 03:17 UTC
+- `.github/workflows/sonarqube.yml` — own branches only (forks have neither
+  the local SonarQube nor `SONAR_TOKEN`); without the token the job fails, so that the scan does not
+  silently drop out. Exception: Dependabot runs get no Actions secrets and
+  skip the scan with a warning
+- `.github/workflows/ios.yml` — tests of the iOS app, only on the Mac; PRs from forks are skipped
+- `.github/workflows/android.yml` — `make check` of the Android app, always on `ubuntu-latest`
+- `.github/workflows/image.yml` — images of the agent and relay, always on `ubuntu-latest`;
+  published and signed only on push
+- `.github/workflows/release.yml` — chart (OCI) and CLI archives for the release, always on `ubuntu-latest`
 
-Alle Workflows: `permissions: contents: read` (CodeQL zusätzlich
-`security-events: write`; `image.yml` und `release.yml` je Job `packages: write` und `id-token: write` zum
-Veröffentlichen und Signieren, `release.yml` auch `contents: write` und `attestations: write`), `persist-credentials: false` beim Checkout, Go-Version
-aus `go.mod` (`toolchain`-Zeile, aktuell 1.27.x).
+All workflows: `permissions: contents: read` (CodeQL additionally
+`security-events: write`; `image.yml` and `release.yml` per job `packages: write` and `id-token: write` for
+publishing and signing, `release.yml` also `contents: write` and `attestations: write`), `persist-credentials: false` at checkout, Go version
+from `go.mod` (`toolchain` line, currently 1.27.x).
 
-Repo-Einstellung: Fork-PR-Workflows brauchen eine Freigabe für **alle externen
-Beitragenden** (`approval_policy: all_external_contributors`), nicht nur für
-Erst-Beitragende. Diese Freigabe ist die eigentliche Schranke: Ein Fork-PR bringt
-seine eigene Fassung der Workflows mit und könnte `runs-on` auf einen
-Self-Hosted-Runner ändern. Vor jeder Freigabe deshalb die Änderungen unter
-`.github/workflows` ansehen und bei geändertem `runs-on` nicht freigeben.
+Repo setting: fork PR workflows need approval for **all external
+contributors** (`approval_policy: all_external_contributors`), not only for
+first-time contributors. This approval is the actual barrier: a fork PR brings
+its own version of the workflows and could change `runs-on` to a
+self-hosted runner. Before every approval, therefore look at the changes under
+`.github/workflows` and do not approve if `runs-on` has been changed.
 
-## 4. Self-Hosted-Runner auf dem Mac (3 Stück, persistent)
+## 4. Self-hosted runners on the Mac (3, persistent)
 
-Laufen als User-LaunchAgents (kein sudo nötig), Vorbild: bestehende Runner-Fleet
-unter `~/actions-runners/`.
+They run as user LaunchAgents (no sudo needed), modelled on the existing runner fleet
+under `~/actions-runners/`.
 
-| Runner-Name | Labels | Verzeichnis | LaunchAgent |
+| Runner name | Labels | Directory | LaunchAgent |
 |---|---|---|---|
 | `mac-kube-pulse` | `self-hosted, macOS, ARM64, kube-pulse` | `~/actions-runners/kube-pulse` | `~/Library/LaunchAgents/actions.runner.marcobockelbrink-mac.mac-kube-pulse.plist` |
-| `mac-kube-pulse-2` | dito | `~/actions-runners/kube-pulse-2` | `...mac-kube-pulse-2.plist` |
-| `mac-kube-pulse-3` | dito | `~/actions-runners/kube-pulse-3` | `...mac-kube-pulse-3.plist` |
+| `mac-kube-pulse-2` | same | `~/actions-runners/kube-pulse-2` | `...mac-kube-pulse-2.plist` |
+| `mac-kube-pulse-3` | same | `~/actions-runners/kube-pulse-3` | `...mac-kube-pulse-3.plist` |
 
-- Runner-Version: actions-runner **v2.338.2** (osx-arm64)
-- Registrierung: JIT-Config per `POST /repos/{o}/{r}/actions/runners/generate-jitconfig`
-  (der klassische `register-token`-Endpoint antwortet mit 404 für den aktuellen
-  fine-grained PAT). Die decodierte JIT-Config liefert `.runner` / `.credentials` /
-  `.credentials_rsaparams` direkt ins Runner-Verzeichnis; `Ephemeral` wurde auf
-  `False` gesetzt (persistente Runner statt one-shot).
-- Logs: `~/Library/Logs/actions.runner.marcobockelbrink-mac.mac-kube-pulse*/` und
+- Runner version: actions-runner **v2.338.2** (osx-arm64)
+- Registration: JIT config through `POST /repos/{o}/{r}/actions/runners/generate-jitconfig`
+  (the classic `register-token` endpoint answers with 404 for the current
+  fine-grained PAT). The decoded JIT config supplies `.runner` / `.credentials` /
+  `.credentials_rsaparams` directly to the runner directory; `Ephemeral` was set to
+  `False` (persistent runners instead of one-shot).
+- Logs: `~/Library/Logs/actions.runner.marcobockelbrink-mac.mac-kube-pulse*/` and
   `<runner-dir>/_diag/`
-- Status prüfen: `gh api repos/marcobockelbrink/kube-pulse/actions/runners --jq '.runners[] | {name, status}'`
-- Neustart einzelner Runner: `launchctl kickstart -k gui/$(id -u)/<label>`
-- Runner entfernen: `gh api -X DELETE repos/marcobockelbrink/kube-pulse/actions/runners/<id>`
-  + `launchctl bootout gui/$(id -u)/<label>` + Verzeichnis löschen
+- Check the status: `gh api repos/marcobockelbrink/kube-pulse/actions/runners --jq '.runners[] | {name, status}'`
+- Restart a single runner: `launchctl kickstart -k gui/$(id -u)/<label>`
+- Remove a runner: `gh api -X DELETE repos/marcobockelbrink/kube-pulse/actions/runners/<id>`
+  + `launchctl bootout gui/$(id -u)/<label>` + delete the directory
 
-## 4a. Self-Hosted-Runner auf Linux (3 Stück, persistent)
+## 4a. Self-hosted runners on Linux (3, persistent)
 
-`server-kube-pulse-1` bis `-3`, Labels `self-hosted, Linux, X64, xeon`. Sie
-laufen als Container mit klassischer Registrierung (kein JIT, kein Keeper) und bearbeiten nur den Job `build-test` aus `ci.yml`.
-`helm` fehlt im Image, der Job installiert es selbst (`azure/setup-helm`).
+`server-kube-pulse-1` to `-3`, labels `self-hosted, Linux, X64, xeon`. They
+run as containers with classic registration (no JIT, no keeper) and only process the job `build-test` from `ci.yml`.
+`helm` is missing from the image, the job installs it itself (`azure/setup-helm`).
 
-Weil das Repo öffentlich ist, sind die Container gehärtet:
+Because the repo is public, the containers are hardened:
 
-- kein Docker-Socket und keine Docker-Werkzeuge
-- kein `sudo`, keine Capabilities, `no-new-privileges`; Jobs laufen als Nutzer
-  `runner` und können keine Pakete mit `apt` nachinstallieren
-- eigenes Docker-Netz statt Host-Netz
+- no Docker socket and no Docker tools
+- no `sudo`, no capabilities, `no-new-privileges`; jobs run as the user
+  `runner` and cannot install additional packages with `apt`
+- a separate Docker network instead of the host network
 
-Jobs, die Docker oder `sudo` brauchen, gehören deshalb nicht auf diese Runner.
-Angelegt werden sie mit dem Setup-Skript des Servers (nicht in diesem Repo),
-Aufruf `setup.sh kube-pulse:3:hardened`. Die Runner werden zwischen Jobs nicht neu
-aufgesetzt, die Freigabe von Fork-PRs (Abschnitt 3) bleibt deshalb nötig.
+Jobs that need Docker or `sudo` therefore do not belong on these runners.
+They are created with the server's setup script (not in this repo),
+called as `setup.sh kube-pulse:3:hardened`. The runners are not rebuilt
+between jobs, so the approval of fork PRs (section 3) remains necessary.
 
-**Zurück auf den Mac**, etwa wenn der Server aus ist, ohne Commit:
+**Back to the Mac**, for example when the server is off, without a commit:
 
 ```sh
 gh variable set BUILD_TEST_RUNNER --repo marcobockelbrink/kube-pulse --body '["self-hosted","kube-pulse"]'
-# wieder auf Linux:
+# back to Linux:
 gh variable delete BUILD_TEST_RUNNER --repo marcobockelbrink/kube-pulse
 ```
 
-Die Variable wirkt auf neue Läufe. Einen wartenden Lauf abbrechen und neu
-starten. Die Variable ändert nichts an PRs aus Forks, sie laufen auf `ubuntu-latest`.
+The variable affects new runs. Cancel a waiting run and start it
+again. The variable changes nothing for PRs from forks, they run on `ubuntu-latest`.
 
-## 5. SonarQube (lokal)
+## 5. SonarQube (local)
 
-- Workflow `.github/workflows/sonarqube.yml` auf `[self-hosted, kube-pulse]`
-- `sonar-project.properties` im Repo-Root; Coverage via `go test -coverprofile`
-- Host: Repo-Variable `SONAR_HOST_URL` (Default `http://localhost:9000`)
-- Token: Repo-Secret `SONAR_TOKEN` muss einmalig gesetzt werden:
-  `gh secret set SONAR_TOKEN --repo marcobockelbrink/kube-pulse` (Token aus lokalem SonarQube: My Account -> Security)
+- Workflow `.github/workflows/sonarqube.yml` on `[self-hosted, kube-pulse]`
+- `sonar-project.properties` in the repo root; coverage through `go test -coverprofile`
+- Host: repo variable `SONAR_HOST_URL` (default `http://localhost:9000`)
+- Token: the repo secret `SONAR_TOKEN` must be set once:
+  `gh secret set SONAR_TOKEN --repo marcobockelbrink/kube-pulse` (token from the local SonarQube: My Account -> Security)
 
-## 6. Runner-Keeper (JIT-Ephemeral-Workaround)
+## 6. Runner keeper (JIT ephemeral workaround)
 
-JIT-registrierte Runner werden serverseitig nach Jobs entfernt (ephemeral). Der
-Keeper `~/actions-runners/kube-pulse-keeper.sh` (LaunchAgent
-`com.kubemobadmin.kube-pulse.keeper`) registriert fehlende Runner alle 30s per
-JIT-Config neu und startet den Listener-Prozess. Token fuer den LaunchAgent-Kontext:
+Runners registered through JIT are removed on the server side after jobs (ephemeral). The
+keeper `~/actions-runners/kube-pulse-keeper.sh` (LaunchAgent
+`com.kubemobadmin.kube-pulse.keeper`) re-registers missing runners every 30s with a
+JIT config and starts the listener process. Token for the LaunchAgent context:
 `~/actions-runners/.gh-token` (chmod 600).
 
-### PATH und Umgebung der Runner (`.path`, `.env`)
+### PATH and environment of the runners (`.path`, `.env`)
 
-Der Runner gibt Jobs nur den PATH aus der Datei `.path` im Runner-Verzeichnis
-mit, dazu die Variablen aus `.env`. Fehlen die Dateien, bekommen die Jobs nur
-`/usr/bin:/bin:/usr/sbin:/sbin`. Dann fehlen alle Werkzeuge aus Homebrew,
-etwa `helm`, `xcodegen` und `sonar-scanner`. Typische Fehler sind
-`helm: command not found` und `xcodegen fehlt auf dem Runner`.
+The runner passes jobs only the PATH from the file `.path` in the runner
+directory, plus the variables from `.env`. If the files are missing, the jobs only get
+`/usr/bin:/bin:/usr/sbin:/sbin`. Then all tools from Homebrew are missing,
+such as `helm`, `xcodegen` and `sonar-scanner`. Typical errors are
+`helm: command not found` and `xcodegen fehlt auf dem Runner` ("xcodegen is missing on the runner").
 
-Der Keeper baut jedes Runner-Verzeichnis beim Neuregistrieren aus der Vorlage
-`~/actions-runners/_runner-base-kube-pulse` neu auf. Die beiden Dateien müssen
-deshalb **in der Vorlage** liegen, sonst sind sie nach der nächsten
-Neuregistrierung wieder weg. Seit 17.12.2026 liegen sie dort und in den drei
-Runner-Verzeichnissen (chmod 600):
+When re-registering, the keeper rebuilds every runner directory from the template
+`~/actions-runners/_runner-base-kube-pulse`. The two files must
+therefore be **in the template**, otherwise they are gone again after the next
+re-registration. Since 2026-12-17 they have been there and in the three
+runner directories (chmod 600):
 
-- `.path`: eine Zeile, z. B.
+- `.path`: one line, e.g.
   `/Users/marco/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Users/marco/Library/Android/sdk/platform-tools`
-- `.env`: `LANG`, `JAVA_HOME`, `ANDROID_HOME` und `AGENT_TOOLSDIRECTORY`,
-  dieselben Werte wie bei den übrigen Runnern auf dem Mac. Mit
-  `AGENT_TOOLSDIRECTORY` teilen sich die Runner einen Zwischenspeicher für die
-  Werkzeuge, die `actions/setup-go` herunterlädt.
+- `.env`: `LANG`, `JAVA_HOME`, `ANDROID_HOME` and `AGENT_TOOLSDIRECTORY`,
+  the same values as for the other runners on the Mac. With
+  `AGENT_TOOLSDIRECTORY` the runners share a cache for the
+  tools that `actions/setup-go` downloads.
 
-Ein laufender Listener liest die Dateien nur beim Start. Nach einer Änderung
-den Listener deshalb beenden (`kill -TERM $(cat <runner-dir>/listener.pid)`).
-Der Keeper registriert den Runner dann innerhalb von etwa 30 s neu und startet
-ihn wieder. Jobs, die schon zugeteilt waren, danach noch einmal starten
+A running listener reads the files only at startup. After a change,
+therefore stop the listener (`kill -TERM $(cat <runner-dir>/listener.pid)`).
+The keeper then re-registers the runner within about 30 s and starts
+it again. Afterwards, restart jobs that had already been assigned
 (`gh run rerun <id> --failed`).
 
-Prüfen, ob ein Job den richtigen PATH bekommt: Der Schritt „Werkzeuge prüfen“
-im iOS-Job gibt den PATH aus, wenn ein Werkzeug fehlt.
+To check whether a job gets the right PATH: the step "Werkzeuge prüfen" (check tools)
+in the iOS job prints the PATH if a tool is missing.
 
-Läuft die Go-Prüfung einmal mit `go: no such tool "asm"` in einen Fehler,
-haben vermutlich zwei Runner gleichzeitig dieselbe Go-Version in den
-gemeinsamen Zwischenspeicher entpackt. Den Job einfach noch einmal starten.
+If the Go check ever fails with `go: no such tool "asm"`,
+two runners have probably unpacked the same Go version into the
+shared cache at the same time. Simply start the job again.
 
-### SonarQube-Container
+### SonarQube containers
 
-Der Job `sonar` braucht die lokalen Container `sonarqube-db` und `sonarqube`.
-Bei `Connection refused` auf `localhost:9000` beide starten
-(`docker start sonarqube-db sonarqube`) und warten, bis
-`curl -s localhost:9000/api/system/status` den Status `UP` meldet.
+The job `sonar` needs the local containers `sonarqube-db` and `sonarqube`.
+On `Connection refused` at `localhost:9000`, start both
+(`docker start sonarqube-db sonarqube`) and wait until
+`curl -s localhost:9000/api/system/status` reports the status `UP`.
