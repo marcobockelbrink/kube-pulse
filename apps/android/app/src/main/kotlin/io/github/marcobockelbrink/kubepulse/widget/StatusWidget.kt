@@ -20,6 +20,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushNotice
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetBoard
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.push.PushNotifications
+import io.github.marcobockelbrink.kubepulse.shared.R as SharedR
 import io.github.marcobockelbrink.kubepulse.ui.appLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -185,7 +186,7 @@ object Widgets {
             v.addView(R.id.widget_rows, row)
         }
         v.setViewVisibility(R.id.widget_more, if (fit.more > 0) View.VISIBLE else View.GONE)
-        if (fit.more > 0) v.setTextViewText(R.id.widget_more, context.getString(R.string.widget_more, fit.more))
+        if (fit.more > 0) v.setTextViewText(R.id.widget_more, context.getString(SharedR.string.widget_more, fit.more))
         v.setOnClickPendingIntent(android.R.id.background, open(context, null))
         return v
     }
@@ -218,12 +219,12 @@ object Widgets {
 
     /** „Stand 14:32“, an einem anderen Tag mit Datum; ohne Stand „Noch kein Stand“. */
     fun stand(context: Context, at: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
-        at ?: return context.getString(R.string.widget_no_stand)
+        at ?: return context.getString(SharedR.string.widget_no_stand)
         val locale = appLocale(context.resources)
         val sameDay = at.atZone(zone).toLocalDate() == now.atZone(zone).toLocalDate()
         val skeleton = (if (sameDay) "" else "dMM") + if (DateFormat.is24HourFormat(context)) "Hm" else "hma"
         val pattern = DateFormat.getBestDateTimePattern(locale, skeleton)
-        return context.getString(R.string.widget_stand, DateTimeFormatter.ofPattern(pattern, locale).withZone(zone).format(at))
+        return context.getString(SharedR.string.widget_stand, DateTimeFormatter.ofPattern(pattern, locale).withZone(zone).format(at))
     }
 
     private fun icon(context: Context, v: RemoteViews, id: Int, look: Look) {
@@ -243,13 +244,13 @@ object Widgets {
 
     /** Farbe **und** Symbol je Zustand (nie Farbe allein). */
     enum class Look(@DrawableRes val icon: Int, @ColorRes val color: Int, @StringRes val label: Int, @StringRes val count: Int) {
-        RED(R.drawable.ic_widget_red, R.color.kp_widget_red, R.string.widget_light_red, R.string.widget_count_red),
-        YELLOW(R.drawable.ic_event_warning, R.color.kp_widget_yellow, R.string.widget_light_yellow, R.string.widget_count_yellow),
-        UNREACHABLE(R.drawable.ic_event_wifi_off, R.color.kp_widget_grey, R.string.widget_light_unreachable, R.string.widget_count_unreachable),
-        STALE(R.drawable.ic_widget_stale, R.color.kp_widget_grey, R.string.widget_light_stale, R.string.widget_count_stale),
-        UPDATING(R.drawable.ic_widget_updating, R.color.kp_widget_blue, R.string.widget_light_updating, R.string.widget_count_updating),
-        GREEN(R.drawable.ic_widget_green, R.color.kp_widget_green, R.string.widget_light_green, R.string.widget_count_green),
-        SLEEPING(R.drawable.ic_widget_sleeping, R.color.kp_widget_sleeping, R.string.widget_light_sleeping, R.string.widget_count_sleeping),
+        RED(SharedR.drawable.ic_widget_red, SharedR.color.kp_widget_red, SharedR.string.widget_light_red, R.string.widget_count_red),
+        YELLOW(SharedR.drawable.ic_event_warning, SharedR.color.kp_widget_yellow, SharedR.string.widget_light_yellow, R.string.widget_count_yellow),
+        UNREACHABLE(SharedR.drawable.ic_event_wifi_off, SharedR.color.kp_widget_grey, SharedR.string.widget_light_unreachable, R.string.widget_count_unreachable),
+        STALE(SharedR.drawable.ic_widget_stale, SharedR.color.kp_widget_grey, SharedR.string.widget_light_stale, R.string.widget_count_stale),
+        UPDATING(SharedR.drawable.ic_widget_updating, SharedR.color.kp_widget_blue, SharedR.string.widget_light_updating, R.string.widget_count_updating),
+        GREEN(SharedR.drawable.ic_widget_green, SharedR.color.kp_widget_green, SharedR.string.widget_light_green, R.string.widget_count_green),
+        SLEEPING(SharedR.drawable.ic_widget_sleeping, SharedR.color.kp_widget_sleeping, SharedR.string.widget_light_sleeping, R.string.widget_count_sleeping),
         ;
 
         companion object {
