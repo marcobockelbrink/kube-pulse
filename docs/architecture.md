@@ -1,6 +1,6 @@
 # Architektur / Architecture
 
-Stand: 2026-12-24 (1.5.0) · [Deutsch](#deutsch) · [English](#english)
+Stand: 2026-12-25 (1.5.0; Apple Watch noch nicht veröffentlicht / not released yet) · [Deutsch](#deutsch) · [English](#english)
 
 Jede Aussage hier verweist auf Code oder Doku im Repo. Im Zweifel gilt der Code.
 *Every statement links to code or docs in this repo; when in doubt, the code wins.*
@@ -14,6 +14,7 @@ flowchart LR
     CLI["kubepulse (CLI)"]
     Apps["Apps: iOS, iPadOS, Android<br/>Schlüssel in Hardware / hardware key"]
     Widgets["Widgets"]
+    Watch["Apple Watch<br/>nicht veröffentlicht / not released"]
   end
   subgraph Cluster["Kubernetes-Cluster"]
     Agent["kube-pulse Agent (2 Replikas / replicas)<br/>:9090 Puls / pulse<br/>:9443 Anmeldung / enrollment"]
@@ -31,6 +32,8 @@ flowchart LR
   Agent -- "Zertifikat / certificate" --> Kubelets
   Agent -- "Farbe / colour" --> Relay
   Apps & Widgets --> Relay
+  Apps -- "Namen, Fehler, Leseschlüssel / names, faults, read key" --> Watch
+  Watch -- "Farbe lesen / read colour" --> Relay
   Relay -- "Push" --> PushSvc
   Relay --> CVE
 ```
@@ -119,6 +122,7 @@ sequenceDiagram
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` und `setup-link` (Einrichtungs-Link/QR-Code für die App). Mit der kubeconfig des Betreibers: `invite` (Einladungen) und `device revoke` (Zertifikat sperren). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/`, `internal/invite/` |
 | **iOS-App „Kube Pulse“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Anmeldung, Geräteschlüssel. Logik ohne Oberfläche im Swift-Package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md) |
 | **iOS-Erweiterungen** | Widgets für Home- und Sperrbildschirm; die Notification Service Extension setzt Clustername und Details in Mitteilungen ein. | `apps/ios/Widgets/`, `apps/ios/NotificationService/` |
+| **Apple Watch** (noch nicht veröffentlicht) | Uhr-App und Zifferblatt, Teil der iOS-App; zeigt Farbe und Kurzfehler, ohne Zugang zum Cluster ([Apple Watch](#apple-watch)). | `apps/ios/Watch/`, `apps/ios/WatchWidgets/`, `apps/ios/KubePulse/Support/Watch*.swift` |
 | **Android-App „Kube Pulse“** (Kotlin/Compose) | Gleicher Funktionsumfang wie iOS, mit Widgets. Logik ohne Oberfläche im Modul `core`. | `apps/android/core/`, `apps/android/app/`, [app-android.md](app-android.md) |
 | **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. Nicht nötig, wenn nur mit Einladungen gearbeitet wird. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Vertrag** | Protobuf ist die einzige Schnittstelle: `PulseService` und `EnrollService`. Jede App erzeugt ihren Client-Code daraus. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
@@ -412,6 +416,28 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 
 Endpunkte, Grenzen und Betrieb: [relay.md](relay.md#push).
 
+### Apple Watch
+
+Stand: gebaut und nur im Simulator getestet, nicht veröffentlicht. Der Test an einer echten Uhr steht aus; Übertragung
+zwischen zwei Geräten, „Auf dem iPhone zeigen“, Handoff und das Zifferblatt auf einer echten Uhr sind ungeprüft.
+
+- **Farbe vom Relay.** Uhr-App und Zifferblatt lesen `GET /v1/clusters/{cluster_id}/state/{device_id}` selbst, unterschrieben mit dem
+  Leseschlüssel `HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id)`, auch ohne iPhone in der Nähe. Es
+  gelten die Regeln der Widgets; ohne Push zählt nur die letzte Ablesung des iPhones.
+- **Namen und Fehlertexte vom iPhone** (WatchConnectivity, Application Context): je gewähltem Cluster Name, letzte Farbe mit Zeit, Kurzfehler,
+  Update-Fortschritt und der Lesezugang (Relay-Adresse, `cluster_id`, `device_id`, Leseschlüssel). Nie dabei:
+  `subscribe_key`, `detail_key`, Zertifikate, Tokens. Gesendet wird nur, solange die iPhone-App läuft.
+- **Ablage.** Uhr: Paket und Relay-Antworten in ihrer Keychain (nur dieses Gerät), geteilt zwischen App und Zifferblatt. iPhone: das
+  zuletzt Gesendete in der Keychain, solange die Uhr-App installiert ist. Nach der Bestätigung der Uhr leert das iPhone die
+  Übertragung; Kopien des Systems sind möglich.
+- **Auf dem iPhone zeigen:** Die Uhr schickt nur die lokale Kennung des Clusters; das iPhone stellt eine Mitteilung
+  ein, ein Tipp öffnet die Seite hinter der App-Sperre. Handoff trägt ebenfalls nur diese Kennung.
+- **Leseschlüssel nicht einzeln sperrbar.** Er gilt, bis der Agent einen neuen `push_key` bekommt; dann melden sich alle Geräte neu
+  an ([relay.md](relay.md#push), [deploy.md](deploy.md)).
+- **Grenzen.** Höchstens 5 Fehler je Cluster, Texte je 80 Zeichen, sichtbar höchstens 1 h; ohne frischen Stand nach 1 h Grau. Eine Abfrage je
+  Cluster und Minute, nach `401` 1 h Pause. Das Zifferblatt bittet alle 20 min um Neuladen, watchOS entscheidet. Keine eigene Push-Anmeldung und
+  keine Auswahl der Mitteilungen je Art für die Uhr.
+
 ### Vertrauensgrenzen und Schlüssel
 
 | Schlüssel / CA | Wo | Zweck |
@@ -422,6 +448,7 @@ Endpunkte, Grenzen und Betrieb: [relay.md](relay.md#push).
 | **Geräteschlüssel** | iOS: Secure Enclave; Android: StrongBox, sonst TEE; je Issuer bzw. Einladung einer, nicht exportierbar. CLI: `device.key`, Datei 0600 | mTLS-Client-Schlüssel und DPoP-Schlüssel zugleich |
 | **OIDC-Tokens** | iOS: Keychain (nur dieses Gerät); Android: verschlüsselte Datei, Schlüssel im Keystore, nicht im Backup. CLI: Speicherverzeichnis | Identität der Person; per DPoP an den Geräteschlüssel gebunden, wenn der Anmeldedienst es unterstützt (`dpop: required`) |
 | **`push_key`** (nur mit Push) | Secret im Cluster; verlässt ihn nie | Wurzel der abgeleiteten Schlüssel für Relay und Geräte ([Push](#push)) |
+| **Leseschlüssel** (Apple Watch) | Keychain der Uhr und Kopie in der Keychain des iPhones; der Relay rechnet ihn nach | liest nur den Stand eines Clusters für eine `device_id` ([Apple Watch](#apple-watch)) |
 
 Belege: [security-grpc.md](security-grpc.md#2-client-pki-root-ca-und-zwischen-ca),
 [ADR-003](adr/003-device-enrollment.md), [app-ios.md](app-ios.md#sicherheitsmodell),
@@ -630,6 +657,7 @@ Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md), [relay.md
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` and `setup-link` (setup link/QR code for the app). With the operator's kubeconfig: `invite` (invitations) and `device revoke` (block a certificate). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/`, `internal/invite/` |
 | **iOS app "Kube Pulse"** (Swift/SwiftUI) | Traffic light for several clusters, history, sign-in, device key. UI-free logic lives in the Swift package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md#english) |
 | **iOS extensions** | Widgets for the home and lock screen; the Notification Service Extension fills cluster name and details into notifications. | `apps/ios/Widgets/`, `apps/ios/NotificationService/` |
+| **Apple Watch** (not released yet) | Watch app and watch face, part of the iOS app; shows colour and short faults, without access to the cluster ([Apple Watch](#apple-watch-1)). | `apps/ios/Watch/`, `apps/ios/WatchWidgets/`, `apps/ios/KubePulse/Support/Watch*.swift` |
 | **Android app "Kube Pulse"** (Kotlin/Compose) | Same features as iOS, including widgets. UI-free logic lives in the `core` module. | `apps/android/core/`, `apps/android/app/`, [app-android.md](app-android.md#english) |
 | **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. Not needed when only invitations are used. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Contract** | Protobuf is the only interface: `PulseService` and `EnrollService`. Each app generates its client code from it. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
@@ -915,6 +943,28 @@ App ──GetPushConfig (gRPC, mTLS)──▶ Agent
 
 Endpoints, limits and operation: [relay.md](relay.md#push-1).
 
+### Apple Watch
+
+Status: built and tested in the simulator only, not released. The test on a real watch is outstanding; the transfer between two
+devices, "Show on iPhone", Handoff and the watch face on a real watch are unverified.
+
+- **Colour from the relay.** Watch app and watch face read `GET /v1/clusters/{cluster_id}/state/{device_id}` themselves, signed with the
+  read key `HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id)`, also without the iPhone nearby. The
+  widget rules apply; without push only the iPhone's last reading counts.
+- **Names and fault texts from the iPhone** (WatchConnectivity, application context): per selected cluster the name, last colour with time, short
+  faults, update progress and the read access (relay address, `cluster_id`, `device_id`, read key). Never included:
+  `subscribe_key`, `detail_key`, certificates, tokens. The iPhone only sends while its app is running.
+- **Storage.** Watch: payload and relay answers in its keychain (this device only), shared by app and watch face. iPhone: what was
+  last sent, in the keychain, while the watch app is installed. Once the watch confirms, the iPhone empties the transfer;
+  copies held by the system are possible.
+- **Show on iPhone:** the watch only sends the cluster's local ID; the iPhone posts a notification, a tap opens the page behind the
+  app lock. Handoff carries the same ID and nothing else.
+- **The read key cannot be revoked on its own.** It is valid until the agent gets a new `push_key`; then all devices register
+  again ([relay.md](relay.md#push-1), [deploy.md](deploy.md)).
+- **Limits.** At most 5 faults per cluster, 80 characters per text, visible for 1 h at most; grey after 1 h without a fresh state. One request per
+  cluster and minute, 1 h pause after a `401`. The watch face asks for a reload every 20 min, watchOS decides. No push subscription of its
+  own and no choice of notification kinds for the watch.
+
 ### Trust boundaries and keys
 
 | Key / CA | Where | Purpose |
@@ -925,6 +975,7 @@ Endpoints, limits and operation: [relay.md](relay.md#push-1).
 | **Device key** | iOS: Secure Enclave; Android: StrongBox, else TEE; one per issuer or invitation, non-exportable. CLI: `device.key`, file mode 0600 | both the mTLS client key and the DPoP key |
 | **OIDC tokens** | iOS: Keychain (this device only); Android: encrypted file, key in the Keystore, excluded from backup. CLI: its store directory | the person's identity; DPoP-bound to the device key if the identity provider supports it (`dpop: required`) |
 | **`push_key`** (only with push) | secret in the cluster; never leaves it | root of the keys derived for relay and devices ([Push](#push-1)) |
+| **Read key** (Apple Watch) | the watch's keychain and a copy in the iPhone's keychain; the relay recomputes it | only reads one cluster's state for one `device_id` ([Apple Watch](#apple-watch-1)) |
 
 Sources: [security-grpc.md](security-grpc.md#2-client-pki-root-ca-und-zwischen-ca),
 [ADR-003](adr/003-device-enrollment.md), [app-ios.md](app-ios.md#english),

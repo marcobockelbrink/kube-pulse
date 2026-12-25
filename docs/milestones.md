@@ -60,5 +60,9 @@ Aktueller Stand: [README](../README.md).
   Android, a planned node restart no longer turns the light red.
 - **v1.5.0 — versions and end of support:** the cluster detail shows the Kubernetes version, newer patches, the end of
   support and the node versions; a notice 60 and 14 days before support ends and the day after.
+- **Next, not released — Apple Watch:** a watch app and a complication: worst colour and number of clusters with a problem on
+  the face, clusters and short faults in the app, "Show on iPhone". Relay and agent gained a read key for a cluster's state
+  and the flag `updating`. Built and tested in the simulator only; the test on a real watch is outstanding (design:
+  [specs/2026-12-24-watch-apps-design.md](superpowers/specs/2026-12-24-watch-apps-design.md)).
 - Open: an informer cache for pods.
 

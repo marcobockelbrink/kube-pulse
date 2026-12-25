@@ -35,6 +35,14 @@ Person oder das Gerät; an den Angaben in App Store Connect ändert sich nichts.
 Ab der Version mit Widgets fragen diese den Relay auch bei geschlossener App nach dem Status (nur Cluster mit einem
 Schalter an, gleiche zufällige Kennungen). Gespeichert wird dabei nichts Neues; an den Angaben ändert sich nichts.
 
+Ab der Version mit der App für die Apple Watch (noch nicht veröffentlicht) fragt auch die Uhr den Relay nach dem Status: dieselbe
+Abfrage und dieselben zufälligen Kennungen wie bei den Widgets, unterschrieben mit einem abgeleiteten Leseschlüssel, der nur diesen
+Stand lesen kann. Der Relay speichert dazu nichts Neues. Clusternamen, letzte Farbe, kurze Fehlertexte und der Leseschlüssel liegen im Schlüsselbund
+der Uhr, eine Kopie des zuletzt Gesendeten im Schlüsselbund des iPhones; an den Entwickler geht davon nichts. An den Angaben ändert sich nichts.
+
+Neuere Agenten melden dem Relay außerdem, dass ein Plattform-Update läuft (nicht welches). Das sind keine Daten über die Person oder
+das Gerät. Volltext: Webseite, Abschnitt `#apple-watch`.
+
 ## Datenschutzerklärung
 
 Maßgeblich ist die Webseite: <https://kube-pulse.app/datenschutz/> (Quelle: `site/public/datenschutz/index.html`).
