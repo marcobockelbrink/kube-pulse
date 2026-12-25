@@ -92,7 +92,8 @@ Gilt nur, wenn die Uhr-App installiert ist. Die Antworten oben bleiben, wie sie 
 server for the status with the same random IDs as the widgets (no new data type, nothing new stored). Names, colours, short faults and
 the read key go from the phone to the user's own watch only, over the Data Layer of Google Play services: Bluetooth, or Google's
 servers when there is no Bluetooth connection, end-to-end encrypted according to Google. The system keeps a copy until every watch with
-the watch app has confirmed receipt. On the watch everything is in an encrypted file (key in the Keystore, not in backups).
+the watch app has confirmed receipt. On the watch this is stored in an encrypted file (key in
+the Keystore, not in backups). Only what the watch face last received is stored unencrypted: colour, number and time, without names.
 
 ## Löschung / Deletion
 
