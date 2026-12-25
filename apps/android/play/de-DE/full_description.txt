@@ -17,6 +17,9 @@ Lass dich je Cluster benachrichtigen, wenn er rot oder gelb wird oder wieder gr�
 WIDGETS
 Die Ampel deiner Cluster auf dem Startbildschirm, mit frei wählbaren Clustern. Für den Sperrbildschirm gibt es eine Fassung ohne Clusternamen (je nach Gerät).
 
+AUF DER UHR (WEAR OS)
+Die Uhr-App für Wear OS zeigt deine Cluster mit Farbe und je Cluster bis zu fünf Fehler in Kurzform. „Auf dem Handy zeigen“ öffnet die Seite des Clusters auf dem Handy. Fürs Zifferblatt gibt es ein Element (Complication): das Symbol des schlimmsten Zustands und die Zahl der Cluster mit Problem, farbig, wenn das Zifferblatt Farben zulässt. Das Zifferblatt lädt nicht sofort neu, Wear OS begrenzt das; am schnellsten ist die Mitteilung. Die Uhr-App braucht Kube Pulse auf dem Handy, eingerichtet wird dort.
+
 SICHER, WEIL NUR LESEND
 • Die App kann am Cluster nichts ändern. Keine kubeconfig auf dem Telefon, kein Admin-Zugang in der Hosentasche.
 • Der Geräteschlüssel liegt im hardwaregestützten Android Keystore (StrongBox, wenn vorhanden) und verlässt dein Telefon nie.

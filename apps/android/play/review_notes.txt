@@ -10,6 +10,17 @@ Reviewers do not need an account, a server or a cluster.
 
 The demo's data is generated on the device; it never connects to a cluster, the identity provider or the push server, and it never mixes with real clusters. The demo's cluster pages show the notification switches (Red, Yellow, Green again, Include details) so reviewers can see them; in the demo they only change demo data on the device and never contact Google or the push server. Real notifications need a real cluster whose agent has push turned on.
 
+WEAR OS (WATCH APP AND WATCH FACE COMPLICATION)
+The Wear OS app is a companion to the phone app. It has no sign-in and no setup of its own; it shows what the phone app sends it.
+How to test it without a cluster:
+1. Install Kube Pulse on the phone and on a Wear OS watch paired with that phone.
+2. On the phone, launch the app and tap "Try the demo" (German: "Demo ansehen"). Keep the phone unlocked with the demo on screen: the watch only gets the samples while the phone app is in the foreground.
+3. Open Kube Pulse on the watch. It shows the three sample clusters ("Produktion", "Staging", "docker-lab") under a "Demo" badge. If it says "Open Kube Pulse on your phone" or "No clusters selected for the watch", bring the phone app with the demo to the foreground again and wait a few seconds.
+4. Tap a cluster on the watch to see its colour, the time of the status and up to five short faults. "Show on phone" opens that cluster's page on the phone.
+5. Watch face: long-press the watch face, edit it, pick a complication slot and choose "Kube Pulse". The complication NEVER shows demo data. During the demo and without a real cluster it shows only the neutral Kube Pulse symbol (short text "Pulse"); this is intended. With a real cluster it shows a symbol for the worst state and the number of clusters with a problem, never cluster names. Tapping it opens the watch app.
+6. When you leave the demo on the phone ("Exit") or the phone app goes to the background, the samples disappear from the watch. Without a real cluster the watch then says "No clusters selected for the watch".
+The watch face is refreshed by Wear OS about every 20 minutes and when the app asks for it; it does not change instantly. The watch app only has the INTERNET permission (to read a cluster's status colour from the push server for real clusters); in the demo it does not contact the push server. It shows no notifications of its own; notifications come from the phone.
+
 APP LOCK
 The app lock is on by default when the device has a screen lock: on launch and after 5 minutes or longer in the background the app asks for fingerprint, face or the device screen lock. It can be turned off in Settings. Without a screen lock on the device the app does not lock.
 

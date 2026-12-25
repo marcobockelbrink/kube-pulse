@@ -378,8 +378,11 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
 
 ## Uhr (Wear OS)
 
-Stand: Die Handy-Seite ist gebaut, eine Uhr-App ist noch nicht veröffentlicht. Bis dahin ist davon nichts zu sehen.
-Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
+Stand: Handy-Seite und Uhr-App sind gebaut, die Uhr-App ist noch nicht veröffentlicht. Geprüft ist sie nur am Emulator und ohne gekoppeltes
+Handy; die Übertragung zwischen zwei Geräten, „Auf dem Handy zeigen“ und das Zifferblatt auf einer echten Uhr sind ungeprüft. Ohne Uhr-App ist
+am Handy davon nichts zu sehen. Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
+
+**Am Handy**
 
 - **Seite „Uhr“** (Einstellungen): nur mit einer Uhr, auf der unsere Uhr-App ist, und außerhalb der Demo. Anfangs sind alle Cluster
   gewählt, auch später hinzugefügte; jeder lässt sich abwählen. Für Cluster ohne Mitteilungen kennt die Uhr nur den letzten Stand des Handys.
@@ -396,6 +399,45 @@ Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-
 - **Ablage:** `watch_link.bin`, verschlüsselt (Keystore `kp.watch`), mit dem zuletzt Gesendeten; ist die Uhr-App weg, verschwindet der Inhalt. Die
   Auswahl steht in SharedPreferences `kp.settings`.
 - **Link** `kubepulse://cluster/<uuid>`: öffnet die Seite eines bekannten Clusters hinter der App-Sperre, sonst passiert nichts.
+
+**Auf der Uhr** (Modul `apps/android/wear`, ab Wear OS 3)
+
+- **Uhr-App:** Liste der gewählten Cluster mit Symbol, Farbe und Zahl der Fehler. Die Seite eines Clusters zeigt Farbe, Stand, höchstens fünf
+  Fehler in Kurzform („+N weitere“ für den Rest), bei einem Plattform-Update den Fortschritt und den Knopf „Auf dem Handy zeigen“. Eingerichtet
+  wird nur am Handy; ohne Paket vom Handy steht dort „Öffne Kube Pulse auf dem Handy“. Die Uhr-App hat kein Firebase, zeigt keine eigenen
+  Mitteilungen und braucht nur die Berechtigung `INTERNET`.
+- **Farbe vom Relay:** Für Cluster mit Mitteilungen fragt die Uhr den Relay selbst (`GET /v1/clusters/{cluster_id}/state/{device_id}` mit dem
+  Leseschlüssel), auch ohne Handy in der Nähe: solange die App offen ist und wenn das Zifferblatt neu lädt, höchstens einmal je Cluster und Minute; nach `401`
+  1 h Pause, nach `429` 10 min.
+  Sonst zählt die letzte Ablesung des Handys. Es gelten die Regeln der Widgets: Ein Stand gilt eine Stunde, danach wird er grau.
+- **Fehlertexte:** nur bei Rot oder Gelb, nur zu der Farbe, mit der das Handy sie schickte, und höchstens eine Stunde lang. Meldet der Relay
+  danach Grün oder Blau, verschwinden sie. Sonst steht dort „Details am Handy“.
+- **Zifferblatt** (Complication; kurzer Text, langer Text, kleines Bild, Symbol): Symbol des schlimmsten Zustands und die Zahl der Cluster
+  mit Problem (rot oder gelb), sonst ein kurzes Wort („ok“, „Update“, „alt“, „offline“, „schläft“). Nie Namen. Farbig ist das Symbol nur,
+  wo das Zifferblatt Farben zulässt; die vorinstallierten Zifferblätter im Emulator zeichnen es einfarbig. Ein Tipp öffnet die Uhr-App.
+- **Zifferblatt lädt nicht sofort:** Das System fragt etwa alle 20 min neu, dazu bittet die App darum, wenn etwas anderes zu sehen wäre.
+  Wear OS begrenzt das; wie oft es wirklich lädt, zeigt erst eine echte Uhr. Ein alter Stand wird auch ohne Neuladen grau. Am schnellsten
+  ist die Mitteilung.
+- **Demo:** Läuft am Handy die Demo und ist die App dort im Vordergrund, zeigt die Uhr-App dieselben Beispiele mit dem Schild „Demo“ und
+  fragt den Relay nicht. Im Hintergrund schickt das Handy wieder nur die eigenen Cluster. Das Zifferblatt zeigt nie Beispiele, dann steht
+  dort nur das neutrale Symbol.
+- **Dauerdisplay** (ab Wear OS 6; davor zeigt das System ein unscharfes Bild der App): Namen und Fehlertexte sind verborgen („•••“), Symbol,
+  Farbe, Zahl und Stand bleiben.
+- **Auf dem Handy zeigen:** Die Uhr schickt nur die lokale Kennung des Clusters als Link `kubepulse://cluster/<uuid>` an ein erreichbares
+  Handy mit unserer App und wartet höchstens 15 s. Ist keins erreichbar, sagt der Knopf das.
+- **Ablage auf der Uhr:** Datei `watch.bin`, verschlüsselt (Keystore `kp.watch`), mit dem letzten Paket des Handys (Namen, Farbe mit Zeit,
+  Kurzfehler, Update-Fortschritt, Relay-Adresse, Kennungen, Leseschlüssel) und den letzten Antworten des Relays. Nicht im Backup und nicht in
+  der Geräteübertragung. Unverschlüsselt liegt nur, was das Zifferblatt zuletzt bekam: Farbe, Zahl und Zeit, ohne Namen (SharedPreferences
+  `face`). Nach einem Neustart ist die Ablage erst lesbar, wenn die Uhr entsperrt wurde („Uhr zuerst entsperren“).
+- **Weg der Übertragung:** Die Data Layer nutzt Bluetooth. Besteht keine Bluetooth-Verbindung, läuft sie über Googles Server, laut Google
+  Ende-zu-Ende verschlüsselt ([Data Layer](https://developer.android.com/training/wearables/data/overview)). Die Play-Dienste stellen nur
+  zwischen Apps mit gleicher App-ID und Signatur zu. Sie halten eine Kopie des Pakets, bis alle Uhren mit unserer Uhr-App es bestätigt haben;
+  dann löscht das Handy es dort. Bestätigung und Bitte der Uhr bleiben liegen, sie enthalten nur eine Kennung der Installation, einen Zähler
+  bzw. eine Zufallszahl.
+- **Löschen:** Ein abgewählter oder entfernter Cluster verschwindet von der Uhr mit dem nächsten Paket, also erst, wenn sie das Handy wieder
+  erreicht. Deinstallieren der Uhr-App löscht ihre Daten.
+- **Bauen und Versionen:** eigenes Bundle mit derselben App-ID und Signatur wie die Handy-App, Versionscodes ab 1000001
+  ([README](../apps/android/README.md)). Store-Bilder und Upload: [`apps/android/play/`](../apps/android/play/README.md).
 
 ## Google Play
 
@@ -673,7 +715,11 @@ also clears the cluster's notification.
 
 ### Watch (Wear OS)
 
-Status: the phone side is built, a watch app is not published yet. Until then nothing of this is visible.
+Status: the phone side and the watch app are built, the watch app is not published yet. It has only been checked on the emulator and
+without a paired phone; the transfer between two devices, "Show on phone" and the watch face on a real watch are unverified. Without the
+watch app nothing of this is visible on the phone. Design: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
+
+**On the phone**
 
 - **"Watch" page** (settings): only with a watch that has our watch app, and outside the demo. All clusters are selected at first,
   including ones added later; each can be deselected. For clusters without notifications the watch only knows the phone's last status.
@@ -689,6 +735,44 @@ Status: the phone side is built, a watch app is not published yet. Until then no
 - **Storage:** `watch_link.bin`, encrypted (keystore `kp.watch`), with what was last sent; it is emptied when the watch app is gone. The
   selection is in SharedPreferences `kp.settings`.
 - **Link** `kubepulse://cluster/<uuid>`: opens the page of a known cluster behind the app lock, otherwise nothing happens.
+
+**On the watch** (module `apps/android/wear`, Wear OS 3 and later)
+
+- **Watch app:** a list of the selected clusters with symbol, colour and number of faults. A cluster's page shows colour, time of the status,
+  at most five short faults ("+N more" for the rest), the progress during a platform update and the button "Show on phone". Setup happens on
+  the phone only; without a packet from the phone it says "Open Kube Pulse on your phone". The watch app has no Firebase, shows no
+  notifications of its own and needs only the `INTERNET` permission.
+- **Colour from the relay:** for clusters with notifications the watch asks the relay itself (`GET /v1/clusters/{cluster_id}/state/{device_id}`
+  with the read key), also without the phone nearby: while the app is open and when the watch face reloads, at most once per cluster and minute; 1 h pause after
+  a `401`, 10 min after a `429`. Otherwise the phone's last reading counts. The widget rules apply: a status is valid for one hour, then it turns grey.
+- **Fault texts:** only for red or yellow, only for the colour the phone sent them with, and for one hour at most. If the relay reports
+  green or blue after that, they disappear. Otherwise it says "Details on your phone".
+- **Watch face** (complication; short text, long text, small image, icon): the symbol of the worst state and the number of clusters with a
+  problem (red or yellow), otherwise a short word ("ok", "Update", "old", "offline", "asleep"). Never names. The symbol is only coloured
+  where the watch face allows colours; the preinstalled watch faces in the emulator draw it in one colour. A tap opens the watch app.
+- **The watch face does not update instantly:** the system asks again about every 20 min, and the app asks for a reload when something else
+  would be shown. Wear OS limits this; how often it really reloads only a real watch can show. An old status turns grey even without a
+  reload. The notification is the fastest way.
+- **Demo:** while the demo runs on the phone and the app is in the foreground there, the watch app shows the same examples with the badge
+  "Demo" and does not ask the relay. In the background the phone sends only the user's own clusters again. The watch face never shows
+  examples; it then shows only the neutral symbol.
+- **Always-on display** (Wear OS 6 and later; before that the system shows a blurred picture of the app): names and fault texts are hidden
+  ("•••"), symbol, colour, number and time of the status stay.
+- **Show on phone:** the watch only sends the cluster's local ID as the link `kubepulse://cluster/<uuid>` to a reachable phone that has our
+  app and waits 15 s at most. If none is reachable, the button says so.
+- **Storage on the watch:** the file `watch.bin`, encrypted (keystore `kp.watch`), with the phone's last packet (names, colour with time,
+  short faults, update progress, relay address, identifiers, read key) and the relay's last answers. Not in backups and not in device
+  transfers. Only what the watch face last got is stored unencrypted: colour, number and time, without names (SharedPreferences `face`).
+  After a restart the store is readable only once the watch has been unlocked ("Unlock your watch first").
+- **Transfer path:** the Data Layer uses Bluetooth. Without a Bluetooth connection it goes through Google's servers, end-to-end encrypted
+  according to Google ([Data Layer](https://developer.android.com/training/wearables/data/overview)). Play services only deliver
+  between apps with the same app ID and signature. They keep a copy of the packet until every watch with our watch app has confirmed it;
+  then the phone deletes it there. The watch's confirmation and request stay; they only contain an ID of the installation, a counter
+  or a random number.
+- **Deletion:** a deselected or removed cluster disappears from the watch with the next packet, that is only once it reaches the phone
+  again. Uninstalling the watch app deletes its data.
+- **Build and versions:** its own bundle with the same app ID and signature as the phone app, version codes from 1000001
+  ([README](../apps/android/README.md)). Store pictures and upload: [`apps/android/play/`](../apps/android/play/README.md).
 
 ### Google Play
 

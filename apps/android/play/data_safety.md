@@ -5,7 +5,8 @@ Datenschutzseite passen: [/datenschutz/](https://kube-pulse.app/datenschutz/)
 bzw. [/en/privacy/](https://kube-pulse.app/en/privacy/) (Abschnitt
 „Benachrichtigungen (Android)“). Ändert sich, was die App sendet, beides zusammen ändern.
 
-Stand: Version mit Push, ohne Feedback (Feedback kommt später, dann unten ergänzen).
+Stand: Version mit Push, ohne Feedback (Feedback kommt später, dann unten ergänzen). Die Uhr-App für Wear OS (noch nicht
+veröffentlicht) ändert an den Antworten nichts, siehe [Uhr-App](#uhr-app-wear-os--watch-app).
 
 ## Überblick / Overview
 
@@ -66,6 +67,32 @@ Stand: Version mit Push, ohne Feedback (Feedback kommt später, dann unten ergä
   „Persönliche Daten → E-Mail-Adresse (optional)“, „Fotos und Videos → Fotos
   (optional)“, „Nachrichten → Sonstige In-App-Nachrichten“, je erhoben, nicht geteilt,
   Zweck „Entwicklerkommunikation“, Löschung nach 12 Monaten oder auf Anfrage.
+
+## Uhr-App (Wear OS) / Watch app
+
+Gilt nur, wenn die Uhr-App installiert ist. Die Antworten oben bleiben, wie sie sind; Volltext: Datenschutzseite, Abschnitt `#wear-os`.
+
+- **Geräte- oder andere IDs:** Die Uhr fragt den Push-Server nach dem Status, auch bei geschlossener App für das Zifferblatt. Es ist
+  dieselbe Abfrage mit denselben zufälligen Kennungen (Cluster-ID, Geräte-ID) wie bei den Widgets, unterschrieben mit einem
+  abgeleiteten Leseschlüssel, der nur diesen Stand lesen kann. Der Push-Server speichert dazu nichts Neues: kein neuer Datentyp, kein
+  neuer Zweck. Die Uhr-App hat kein Firebase und meldet sich nicht selbst für Benachrichtigungen an.
+- **Vom Handy zur Uhr:** Clusternamen, letzte Farbe mit Zeit, höchstens fünf Fehler in Kurzform, Update-Fortschritt, Adresse des
+  Push-Servers, die Kennungen und der Leseschlüssel. Das geht nur an die eigene Uhr des Nutzers, nicht an den Entwickler oder Dritte in
+  seinem Auftrag: nach Googles Definition keine Erhebung und keine Weitergabe.
+- **Weg:** Data Layer der Google-Play-Dienste, über Bluetooth; ohne Bluetooth-Verbindung über Server von Google, laut Google
+  Ende-zu-Ende verschlüsselt (<https://developer.android.com/training/wearables/data/overview>). Ende-zu-Ende verschlüsselte Daten,
+  die nur Absender und Empfänger lesen können, zählen im Formular nicht als erhoben. Das System behält eine Kopie, bis alle Uhren mit
+  der Uhr-App den Empfang bestätigt haben; dann löscht die Handy-App sie dort.
+- **Auf der Uhr:** verschlüsselte Datei, Schlüssel im Android Keystore der Uhr, nicht im Backup. Unverschlüsselt nur, was das
+  Zifferblatt zuletzt bekam (Farbe, Zahl, Zeit, ohne Namen).
+- **Löschung:** Cluster abwählen (Einstellungen → „Uhr“) oder entfernen löscht ihn auf der Uhr mit dem nächsten Stand vom Handy;
+  Deinstallieren der Uhr-App löscht ihre Daten.
+
+*English:* this section only applies when the watch app is installed, and it changes none of the answers above. The watch asks the push
+server for the status with the same random IDs as the widgets (no new data type, nothing new stored). Names, colours, short faults and
+the read key go from the phone to the user's own watch only, over the Data Layer of Google Play services: Bluetooth, or Google's
+servers when there is no Bluetooth connection, end-to-end encrypted according to Google. The system keeps a copy until every watch with
+the watch app has confirmed receipt. On the watch everything is in an encrypted file (key in the Keystore, not in backups).
 
 ## Löschung / Deletion
 
