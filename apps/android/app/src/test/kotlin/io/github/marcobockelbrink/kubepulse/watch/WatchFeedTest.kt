@@ -690,6 +690,15 @@ class WatchFeedTest {
         assertEquals(listOf("kube_pulse_phone"), app.resources.getStringArray(R.array.android_wear_capabilities).toList())
     }
 
+    /** Ohne die Fähigkeit findet die Uhr das Handy nicht. Der Release-Build beachtet `keep` nur unter `res/raw`. */
+    @Test
+    fun capabilitySurvivesTheReleaseBuild() {
+        val keep = java.io.File("src/main/res/raw/keep.xml")
+        assertTrue("fehlt: $keep", keep.isFile)
+        val root = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(keep).documentElement
+        assertEquals("@array/android_wear_capabilities", root.getAttributeNS("http://schemas.android.com/tools", "keep"))
+    }
+
     /** Echte Anbindung auf einem Gerät ohne Play-Dienste (Robolectric): Ausnahme statt Absturz oder Hängen. */
     @Test
     fun realDataLayerFailsCleanlyWithoutPlayServices() = kotlinx.coroutines.runBlocking<Unit> {
