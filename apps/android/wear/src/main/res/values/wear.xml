@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fähigkeiten dieser Uhr für die Data Layer. Nur die Play-Dienste lesen sie, kein Code; siehe raw/keep.xml. -->
+<resources>
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>kube_pulse_watch</item>
+    </string-array>
+</resources>

@@ -1,0 +1,121 @@
+package io.github.marcobockelbrink.kubepulse.wear
+
+import io.github.marcobockelbrink.kubepulse.core.watch.FaceContent
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchContent
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
+import io.github.marcobockelbrink.kubepulse.core.watch.faceReloadNeeded
+import io.github.marcobockelbrink.kubepulse.core.watch.faceSchedule
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+
+/**
+ * Zustand der Uhr-App (wie iOS `WatchModel`): nimmt Pakete des Handys an, bestätigt sie, lädt nach und fragt bei leerer
+ * Ablage das Handy. Aufrufe dürfen von jedem Thread kommen, auch gleichzeitig (Oberfläche und [PhoneListener]).
+ *
+ * @param reloadFace lädt das Zifferblatt neu; kommt nur, wenn dort etwas anderes stünde ([faceReloadNeeded]).
+ */
+class WearModel(private val store: WatchStore, private val phone: PhoneLink, private val reloadFace: () -> Unit, private val clock: Clock) {
+    private val mutableContent = MutableStateFlow<WatchContent?>(null)
+
+    /** `null`: noch nicht gelesen. */
+    val content: StateFlow<WatchContent?> = mutableContent.asStateFlow()
+
+    /** Lesen und Zeigen gehören zusammen: Sonst überschriebe ein früher begonnenes Laden ein neues Paket. */
+    private val showing = Mutex()
+
+    /** Neues Paket; weckt [keepFresh]. */
+    private val arrived = Channel<Unit>(Channel.CONFLATED)
+
+    @Volatile private var mayAsk = false
+
+    /** Beim Öffnen einmal nachsehen, ob in der Data Layer noch ein Paket liegt: Vor dem ersten Entsperren ging es verloren. */
+    @Volatile private var mayReread = false
+
+    // Nur unter [showing]:
+    private var asked: Instant? = null
+
+    /** Womit das Zifferblatt zuletzt neu geladen wurde und bis wann das galt; `null` nach einem Neustart: einmal neu laden. */
+    private var onFace: WatchContent? = null
+    private var onFaceUntil: Instant? = null
+
+    /** Die App ist zu sehen. */
+    fun opened() {
+        mayAsk = true
+        mayReread = true
+    }
+
+    /** Neues Paket: speichern, erst dann bestätigen. Unbekanntes ändert nichts und wird nicht bestätigt. */
+    suspend fun received(json: String) {
+        val saved = try {
+            store.accept(json)
+        } catch (_: IOException) {
+            null // Ablage gesperrt: Das Paket bleibt in der Data Layer, siehe [mayReread].
+        } ?: return
+        mayReread = false
+        show(face = true)
+        if (saved.isNew) arrived.trySend(Unit)
+        phone.ack(saved.epoch, saved.seq)
+    }
+
+    /** Zeigt sofort das Gespeicherte und fragt dann den Relay. */
+    suspend fun refresh() {
+        if (content.value == null) show(face = false)
+        if (mayReread) phone.latest()?.let { received(it) }
+        store.content(fetching = true)
+        show(face = true)
+        if (askNow()) phone.need()
+    }
+
+    /** Solange die App zu sehen ist: jede Minute neu laden, nach einem neuen Paket gleich. Endet nur durch Abbruch. */
+    suspend fun keepFresh() {
+        while (true) {
+            refresh()
+            withTimeoutOrNull(REFRESH_AFTER.toMillis()) { arrived.receive() }
+        }
+    }
+
+    /** „Auf dem Handy zeigen“. */
+    suspend fun open(id: UUID): OpenResult = phone.open(id)
+
+    private suspend fun show(face: Boolean) = showing.withLock {
+        val next = store.content(fetching = false)
+        mutableContent.value = next
+        // Ablage gesperrt: Auch das Zifferblatt könnte nichts lesen und verlöre nur, was es noch zeigt.
+        if (face && next.source != WatchContent.Source.UNREADABLE) reloadIfNeeded(next)
+    }
+
+    private fun reloadIfNeeded(next: WatchContent) {
+        val now = clock.instant()
+        fun face(c: WatchContent): FaceContent = faceSchedule(c, now).first().second
+        val until = faceSchedule(next, now).getOrNull(1)?.first
+        if (faceReloadNeeded(changed = onFace?.let(::face) != face(next), shown = onFaceUntil, until = until, now = now)) {
+            onFace = next
+            onFaceUntil = until
+            reloadFace()
+        }
+    }
+
+    /** Nichts da: einmal je Öffnen und höchstens einmal je Minute das Handy fragen. */
+    private suspend fun askNow(): Boolean = showing.withLock {
+        val now = clock.instant()
+        val recently = asked?.let { Duration.between(it, now) }?.let { !it.isNegative && it < REFRESH_AFTER } ?: false
+        if (content.value?.source != WatchContent.Source.NOTHING || !mayAsk || recently) return@withLock false
+        mayAsk = false
+        asked = now
+        true
+    }
+
+    private companion object {
+        val REFRESH_AFTER: Duration = Duration.ofMinutes(1)
+    }
+}

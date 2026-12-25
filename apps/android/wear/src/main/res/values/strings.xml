@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Kube Pulse</string>
+    <!-- Sprache dieser Texte, für passende Uhrzeiten -->
+    <string name="app_language">en</string>
+    <!-- Wortlaut wie iOS (Watch.xcstrings); die Wörter der Ampel und „Stand“ kommen aus :shared -->
+    <string name="watch_demo">Demo</string>
+    <string name="watch_empty">Open Kube Pulse on your phone</string>
+    <string name="watch_none_selected">No clusters selected for the watch. Choose them on your phone in Settings → Watch.</string>
+    <string name="watch_locked">Unlock your watch first</string>
+    <string name="watch_ok">ok</string>
+    <string name="watch_details_red">Red. Details on your phone</string>
+    <string name="watch_details_yellow">Yellow. Details on your phone</string>
+    <plurals name="watch_faults">
+        <item quantity="one">%d problem</item>
+        <item quantity="other">%d problems</item>
+    </plurals>
+    <string name="watch_faults_seen">%1$s, seen at %2$s</string>
+    <string name="watch_open">Show on phone</string>
+    <string name="watch_open_shown">Opened on your phone</string>
+    <string name="watch_open_failed">That didn’t work. Open Kube Pulse on your phone</string>
+    <string name="watch_open_unreachable">Phone not reachable</string>
+</resources>

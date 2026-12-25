@@ -10,4 +10,6 @@
     <color name="kp_widget_blue">#FF0284C7</color>
     <color name="kp_widget_sleeping">#FF6366F1</color>
     <color name="kp_widget_grey">#FF64748B</color>
+    <!-- Hintergrund des App-Symbols -->
+    <color name="kp_icon_background">#FF0B1221</color>
 </resources>

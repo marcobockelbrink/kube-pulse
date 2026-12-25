@@ -1,0 +1,256 @@
+package io.github.marcobockelbrink.kubepulse.wear
+
+import io.github.marcobockelbrink.kubepulse.core.Light
+import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
+import io.github.marcobockelbrink.kubepulse.core.push.PushError
+import io.github.marcobockelbrink.kubepulse.core.push.PushException
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchContent
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchRelayAccess
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
+import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+
+/** Dieselben Fälle wie `WatchModelTests` auf iOS, soweit es dort nicht um die Keychain geht. */
+class WearModelTest {
+    private class FakePhone : PhoneLink {
+        val sent = CopyOnWriteArrayList<String>()
+        @Volatile var latest: String? = null
+        @Volatile var result = OpenResult.SHOWN
+        @Volatile var onAck: () -> Unit = {}
+        val opened = CopyOnWriteArrayList<UUID>()
+
+        override suspend fun ack(epoch: UUID, seq: Long) {
+            onAck()
+            sent += "ack $epoch $seq"
+        }
+        override suspend fun need() { sent += "need" }
+        override suspend fun latest(): String? = latest
+        override suspend fun open(id: UUID): OpenResult = result.also { opened += id }
+    }
+
+    private val clock = TestClock()
+    private val storage = MemoryStorage()
+    private val phone = FakePhone()
+    private val epoch = UUID.randomUUID()
+    private val prod = UUID.randomUUID()
+    @Volatile private var faceReloads = 0
+    @Volatile private var relay: suspend (WatchRelayAccess) -> Result<ClusterRelayState> = { Result.failure(PushException(PushError.OFFLINE)) }
+
+    private fun make() = WearModel(WatchStore(storage, { relay(it) }, clock), phone, { faceReloads++ }, clock)
+
+    private fun test(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(20_000, block) }
+
+    private fun WearModel.light() = content.value?.clusters?.firstOrNull()?.second?.status(clock.now)?.light
+
+    @Test
+    fun savesBeforeAcknowledging() = test {
+        val model = make()
+        var savedAtAck = false
+        phone.onAck = { savedAtAck = storage.text.contains(epoch.toString()) }
+        model.received(payload(epoch, 4, cluster(prod)))
+        assertEquals(listOf("ack $epoch 4"), phone.sent)
+        assertTrue("erst speichern", savedAtAck)
+        assertEquals(listOf(prod), model.content.value?.clusters?.map { it.first.id })
+        // Dasselbe noch einmal: Das Handy hat die Bestätigung nicht gesehen.
+        model.received(payload(epoch, 4, cluster(prod)))
+        assertEquals(List(2) { "ack $epoch 4" }, phone.sent)
+    }
+
+    @Test
+    fun unknownVersionIsNotAcknowledged() = test {
+        val model = make()
+        model.received(payload(epoch, 1, cluster(prod)))
+        phone.sent.clear()
+        model.received(payload(UUID.randomUUID(), 1).replace("\"version\":1", "\"version\":2"))
+        model.received("quatsch")
+        assertEquals(emptyList<String>(), phone.sent)
+        assertEquals(listOf(prod), model.content.value?.clusters?.map { it.first.id })
+    }
+
+    @Test
+    fun lockedStoreNeitherAsksNorAcknowledges() = test {
+        val model = make()
+        storage.locked = true
+        model.opened()
+        model.refresh()
+        model.received(payload(epoch, 1))
+        assertEquals(emptyList<String>(), phone.sent)
+        assertEquals(WatchContent.Source.UNREADABLE, model.content.value?.source)
+        assertEquals("das Zifferblatt könnte auch nichts lesen", 0, faceReloads)
+    }
+
+    @Test
+    fun emptyStoreAsksPhoneOncePerOpening() = test {
+        val model = make()
+        model.opened()
+        model.refresh()
+        assertEquals(listOf("need"), phone.sent)
+        assertEquals(WatchContent.Source.NOTHING, model.content.value?.source)
+        // Keine Schleife: weder beim Neuladen jede Minute noch bei schnellem Auf und Zu.
+        clock.advance(300)
+        model.refresh()
+        model.opened()
+        model.refresh()
+        model.opened()
+        model.refresh()
+        assertEquals(listOf("need", "need"), phone.sent)
+        // „Alles abgewählt“ ist eine Antwort, kein leerer Speicher.
+        model.received(payload(epoch, 1))
+        clock.advance(300)
+        model.opened()
+        model.refresh()
+        assertEquals(listOf("need", "need", "ack $epoch 1"), phone.sent)
+        assertEquals(WatchContent.Source.PHONE, model.content.value?.source)
+    }
+
+    /** Vor dem ersten Entsperren kam ein Paket: Es liegt noch in der Data Layer und wird beim Öffnen nachgeholt. */
+    @Test
+    fun rereadsItemMissedBeforeUnlock() = test {
+        val model = make()
+        val json = payload(epoch, 4, cluster(prod))
+        phone.latest = json
+        storage.locked = true
+        model.received(json)
+        model.opened()
+        model.refresh()
+        assertEquals(emptyList<String>(), phone.sent)
+        storage.locked = false
+        // Auch ohne erneutes Öffnen, sobald die Ablage lesbar ist.
+        model.refresh()
+        assertEquals(listOf("ack $epoch 4"), phone.sent)
+        assertEquals(listOf(prod), model.content.value?.clusters?.map { it.first.id })
+        model.refresh()
+        assertEquals("nur einmal je Öffnen", 1, phone.sent.size)
+    }
+
+    /** Führt aus, was der Test freigibt: So bleibt ein Laden genau zwischen Ablage und Anzeige stehen. */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val waiting = LinkedBlockingQueue<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) { waiting += block }
+        fun step() = checkNotNull(waiting.poll(10, TimeUnit.SECONDS)) { "nichts zu tun" }.run()
+    }
+
+    /** An jeder Stelle, an der das Laden warten kann, kommt das neue Paket einmal dazwischen. */
+    @Test
+    fun loadStartedBeforeAPayloadNeverOverwritesIt() = test {
+        val model = make()
+        for (pause in 0..6) {
+            model.received(payload(epoch, 2L * pause + 1, cluster(prod, light = WidgetLight.GREEN)))
+            val held = HeldDispatcher()
+            val loading = CoroutineScope(held).launch { model.refresh() } // kein Kind des Tests: ein Fehler ließe ihn sonst hängen
+            repeat(pause) { if (loading.isActive) held.step() }
+            val receiving = launch(Dispatchers.Default) { model.received(payload(epoch, 2L * pause + 2, cluster(prod, light = WidgetLight.RED))) }
+            while (!storage.text.contains("RED")) delay(1)
+            while (loading.isActive) held.step()
+            receiving.join()
+            assertEquals("Pause $pause", WidgetLight.RED, model.light())
+        }
+    }
+
+    @Test
+    fun phoneDataShowsBeforeTheRelayAnswers() = test {
+        val go = CompletableDeferred<Unit>()
+        relay = { go.await(); reports(Light.RED, clock.now) }
+        val model = make()
+        model.received(payload(epoch, 1, cluster(prod, light = WidgetLight.GREEN, relay = ACCESS)))
+        assertEquals(WidgetLight.GREEN, model.light())
+        val again = make()
+        val loading = launch { again.refresh() }
+        again.content.first { it != null }
+        assertEquals("auch nach einem Neustart sofort", WidgetLight.GREEN, again.light())
+        go.complete(Unit)
+        loading.join()
+        assertEquals(WidgetLight.RED, again.light())
+    }
+
+    /** Solange die App offen ist, fragt sie nach einem neuen Paket gleich den Relay und nicht erst nach einer Minute. */
+    @Test
+    fun openAppAsksTheRelayRightAfterANewPayload() = test {
+        relay = { reports(Light.RED, clock.now) }
+        val model = make()
+        model.opened()
+        val running = launch { model.keepFresh() }
+        model.content.first { it != null }
+        model.received(payload(epoch, 1, cluster(prod, light = WidgetLight.GREEN, relay = ACCESS)))
+        model.content.first { it?.clusters?.firstOrNull()?.second?.status(clock.now)?.light == WidgetLight.RED }
+        running.cancelAndJoin()
+    }
+
+    /** Neu geladen wird, wenn sich zeigt, was auf dem Zifferblatt steht, oder es viel länger gilt; nie im Minutentakt. */
+    @Test
+    fun faceReloadsOnlyWhenNeeded() = test {
+        val model = make()
+        suspend fun send(seq: Long, light: WidgetLight, name: String = "prod-1", demo: Boolean = false) =
+            model.received(payload(epoch, seq, cluster(prod, name, light, clock.now, relay = ACCESS), demo = demo))
+        send(1, WidgetLight.GREEN)
+        assertEquals("neues Paket", 1, faceReloads)
+        send(2, WidgetLight.GREEN, "umbenannt")
+        for (seq in 3L..6L) {
+            clock.advance(280)
+            send(seq, WidgetLight.GREEN)
+        }
+        assertEquals("Name und Zeit stehen nicht darauf", 1, faceReloads)
+        clock.advance(80)
+        send(7, WidgetLight.GREEN)
+        assertEquals("20 min länger gültig", 2, faceReloads)
+        relay = { reports(Light.RED, clock.now) }
+        clock.advance(61)
+        model.refresh()
+        assertEquals("neue Farbe vom Relay", 3, faceReloads)
+        clock.advance(61)
+        model.refresh()
+        assertEquals(3, faceReloads)
+        send(8, WidgetLight.RED, demo = true)
+        assertEquals("die Demo räumt das Zifferblatt", 4, faceReloads)
+    }
+
+    /** Abgebrochen, als schon gespeichert war: Beim zweiten Mal ist das Paket nicht mehr neu, das Zifferblatt aber noch alt. */
+    @Test
+    fun cancelledPayloadStillReloadsTheFace() = test {
+        val store = WatchStore(storage, { relay(it) }, clock)
+        val model = WearModel(store, phone, { faceReloads++ }, clock)
+        model.received(payload(epoch, 1, cluster(prod, light = WidgetLight.RED)))
+        val before = faceReloads
+        val empty = payload(epoch, 2)
+        store.accept(empty) // wie ein Abbruch gleich nach dem Schreiben
+        model.received(empty)
+        assertEquals(before + 1, faceReloads)
+        assertEquals("ack $epoch 2", phone.sent.last())
+        // Auch wenn der Prozess danach neu beginnt und das Neue nie von selbst abläuft.
+        val again = make()
+        again.refresh()
+        assertEquals(before + 2, faceReloads)
+        again.refresh()
+        assertEquals(before + 2, faceReloads)
+    }
+
+    @Test
+    fun opensThroughThePhone() = test {
+        val model = make()
+        for (r in OpenResult.entries) {
+            phone.result = r
+            assertEquals(r, model.open(prod))
+        }
+        assertEquals(List(3) { prod }, phone.opened)
+        assertNull(model.content.value)
+    }
+}

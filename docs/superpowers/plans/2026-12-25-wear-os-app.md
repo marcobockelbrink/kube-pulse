@@ -23,7 +23,7 @@ Android-Abhängigkeit in `:core` und rechnet wie `apps/ios/Watch`.
 - Die Uhr-App hat kein Firebase und zeigt keine eigenen Mitteilungen; Mitteilungen kommen vom Handy.
 - `applicationId` `io.github.marcobockelbrink.kubepulse`, `minSdk 30` (Wear OS 3), `targetSdk 36`, `standalone=false`, `uses-feature android.hardware.type.watch` ohne `required=false`.
 - Versionscodes: Handy fortlaufend ab 16, Uhr ab 1 000 001. Jeder Code ist in der ganzen App einmalig.
-- Nur diese neuen Abhängigkeiten, stabile Versionen: `androidx.wear.compose:compose-material3` und `compose-foundation` 1.7.2,
+- Nur diese neuen Abhängigkeiten, stabile Versionen: `androidx.wear.compose:compose-material3` und `compose-foundation` 1.6.2 (1.7 verlangt compileSdk 37 und AGP 9.1),
   `androidx.wear.watchface:watchface-complications-data-source-ktx` 1.3.0, `androidx.wear:wear-remote-interactions` 1.2.0,
   `com.google.android.gms:play-services-wearable` 20.0.1 (auch in `:app`).
 - Texte deutsch und englisch, gleiche Schlüssel in beiden Sprachen. Auf Android heißt es „Handy“, nie „iPhone“.
