@@ -185,13 +185,19 @@ actor LoggedSecrets: TokenStorage {
     XCTAssertEqual(channel.payloads.last?.seq, 3)
   }
 
-  func testFailedClearIsRetried() async throws {
-    let p = make(), c = cluster()
+  /// Paket gesendet und bestätigt, aber das Leeren scheiterte.
+  private func failedClear(_ p: WatchPublisher, _ c: WatchCluster) async throws -> WatchPayload {
     await p.update([c], demo: false).value
     let sent = try XCTUnwrap(channel.payloads.last)
     channel.fails = true
     await p.acknowledged(seq: sent.seq, epoch: sent.epoch).value
     channel.fails = false
+    return sent
+  }
+
+  func testFailedClearIsRetried() async throws {
+    let p = make(), c = cluster()
+    _ = try await failedClear(p, c)
     await p.update([c], demo: false).value
     XCTAssertEqual(channel.calls.last, .clear)
     await p.update([c], demo: false).value
@@ -199,12 +205,8 @@ actor LoggedSecrets: TokenStorage {
   }
 
   func testFailedClearIsRetriedAfterRestart() async throws {
-    let p = make(), c = cluster()
-    await p.update([c], demo: false).value
-    let sent = try XCTUnwrap(channel.payloads.last)
-    channel.fails = true
-    await p.acknowledged(seq: sent.seq, epoch: sent.epoch).value
-    channel.fails = false
+    let c = cluster()
+    let sent = try await failedClear(make(), c)
     await make().update([c], demo: false).value
     XCTAssertEqual(channel.calls, [.push(sent), .clear])
     await make().update([c], demo: false).value
@@ -258,6 +260,28 @@ actor LoggedSecrets: TokenStorage {
     await p.update([c], demo: false).value
     XCTAssertEqual(channel.payloads.map(\.seq), [1, 2])
     XCTAssertEqual(Set(channel.payloads.map(\.epoch)).count, 1)
+  }
+
+  /// Auch die Kopie in der Übertragung verschwindet; lehnt das System das ohne Uhr-App ab, bleibt es bei dem einen Versuch.
+  func testForgetClearsTheTransferOnce() async throws {
+    let p = make(), c = cluster()
+    await p.forget().value
+    XCTAssertEqual(channel.calls, [], "nie etwas gesendet")
+    await p.update([c], demo: false).value
+    await p.forget().value
+    XCTAssertEqual(channel.calls.last, .clear)
+    await p.forget().value
+    XCTAssertEqual(channel.calls.count, 2)
+
+    await p.update([c], demo: false).value
+    channel.fails = true
+    await p.forget().value
+    channel.fails = false
+    for d in await store.items.values { XCTAssertFalse(String(decoding: d, as: UTF8.self).contains(c.id.uuidString)) }
+    await p.update([c], demo: false).value
+    await p.update([c], demo: false).value
+    XCTAssertEqual(channel.payloads.map(\.seq), [1, 2, 3])
+    XCTAssertEqual(channel.calls.count, 4, "kein zweiter Versuch")
   }
 
   func testDemoHasNoRelayAccessAndKeepsRealReadings() async {
@@ -524,24 +548,27 @@ extension AppModelTests {
     await store.items.values.contains { String(decoding: $0, as: UTF8.self).contains(id.uuidString) }
   }
 
+  /// Neue Sitzung auf dieser Ablage, deren Keychain noch nicht gelesen werden darf: Eine Nachfrage der Uhr sendet nichts.
+  private func askedTooEarly(_ store: MemorySecrets) async throws -> WatchRig {
+    let w = try watchRig(makeModel(), store: store)
+    await w.feed.received(.need).value
+    await w.feed.publish(force: true).value
+    XCTAssertEqual(w.channel.calls, [])
+    return w
+  }
+
   /// Keychain nach einer Neuinstallation noch nicht geleert: Der alte Stand geht nicht hinaus, auch nicht auf Nachfrage.
   func testNothingIsSentBeforeTheKeychainIsWiped() async throws {
     let old = try await sentBefore()
     clusterStore = MemoryClusterStore(missing: true)
     wiper.fail = true
-    let w = try watchRig(makeModel(), store: old.store)
-    await w.feed.received(.need).value
-    await w.feed.publish(force: true).value
-    XCTAssertEqual(w.channel.calls, [])
+    _ = try await askedTooEarly(old.store)
   }
 
   func testNeedWaitsUntilTheListIsReadable() async throws {
     let old = try await sentBefore()
     clusterStore.failLoad = true
-    let w = try watchRig(makeModel(), store: old.store)
-    await w.feed.received(.need).value
-    await w.feed.publish(force: true).value
-    XCTAssertEqual(w.channel.calls, [])
+    let w = try await askedTooEarly(old.store)
     clusterStore.failLoad = false
     w.model.sceneBecameActive()
     await w.feed.publish().value
@@ -563,7 +590,85 @@ extension AppModelTests {
     await w.feed.publish().value
     kept = await holds(old.store, old.id)
     XCTAssertFalse(kept)
-    XCTAssertEqual(w.channel.calls, [])
+    XCTAssertEqual(w.channel.calls, [.clear])
+  }
+
+  /// Abgewählt, bevor die Liste lesbar war: Die nachgeholte Nachfrage endet mit dem aktuellen Stand.
+  func testHeldNeedEndsWithTheCurrentSelection() async throws {
+    let old = try await sentBefore()
+    clusterStore.failLoad = true
+    let w = try await askedTooEarly(old.store)
+    w.feed.select(old.id, false)
+    clusterStore.failLoad = false
+    w.model.sceneBecameActive()
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.clusters, [])
+  }
+
+  /// Das Senden einer Abwahl scheiterte an der Keychain, dann fragt die Uhr nach: Der aktuelle Stand hat das letzte Wort.
+  func testNeedEndsWithTheCurrentSelection() async throws {
+    let log = LoggedSecrets(), rig = pushRig(.available(try pushConfig(1)))
+    let w = try watchRig(makeModel(push: PushEnvironment(
+      vault: PushVault(store: log), relay: rig.relay, access: rig.access, configSource: { _, _ in rig.agent })))
+    await w.model.didReceiveAPNsToken(apnsToken)
+    let a = try await addCluster(w.model, name: "A", push: true)
+    let b = try await addCluster(w.model, name: "B", push: false)
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.clusters.map(\.id), [a, b])
+    await log.lock(true)
+    w.feed.select(b, false)
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.clusters.map(\.id), [a, b], "Abwahl noch nicht gesendet")
+    await log.lock(false)
+    await w.feed.received(.need).value
+    XCTAssertEqual(w.channel.payloads.last?.clusters.map(\.id), [a])
+  }
+
+  /// Gesendet, dann Uhr-App weg, während die Ablage der Uhr nicht beschreibbar ist: Das Vergessen steht noch aus.
+  private func forgetFailed() async throws -> (model: AppModel, feed: WatchFeed, channel: FakeWatchChannel, log: LoggedSecrets, id: UUID, session: AppSession) {
+    let channel = FakeWatchChannel(), log = LoggedSecrets(), session = AppSession(real: makeModel())
+    session.connectWatch(WatchPublisher(channel: channel, store: log))
+    let feed = try XCTUnwrap(session.watch)
+    feed.linkChanged(paired: true, installed: true)
+    let id = try await addCluster(session.real, name: "Produktion", push: false)
+    await feed.publish().value
+    XCTAssertEqual(channel.payloads.last?.clusters.map(\.id), [id])
+    await log.lock(true)
+    feed.linkChanged(paired: true, installed: false)
+    await feed.publish().value
+    let kept = await log.items.values.contains { String(decoding: $0, as: UTF8.self).contains(id.uuidString) }
+    XCTAssertTrue(kept)
+    return (session.real, feed, channel, log, id, session)
+  }
+
+  func testFailedForgetIsRetried() async throws {
+    let w = try await forgetFailed()
+    await w.log.lock(false)
+    await w.feed.publish().value
+    let kept = await w.log.items.values.contains { String(decoding: $0, as: UTF8.self).contains(w.id.uuidString) }
+    XCTAssertFalse(kept)
+    XCTAssertEqual(w.channel.calls.last, .clear)
+    let count = w.channel.calls.count
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.calls.count, count, "erledigt")
+  }
+
+  /// Uhr-App wieder da, bevor das Vergessen gelang: Es läuft vor dem ersten neuen Paket und danach nie mehr.
+  func testLateForgetNeverTouchesNewContent() async throws {
+    let w = try await forgetFailed()
+    let before = w.channel.payloads.count, at = Date()
+    await w.log.lock(false)
+    // Ab hier ohne Pause: Alle Anlässe sind eingereiht, bevor das Vergessen läuft.
+    w.model.setState(.live(pulse(status: .green), receivedAt: at), for: w.id)
+    w.feed.linkChanged(paired: true, installed: true)
+    w.model.setState(.noConnection, for: w.id)
+    w.feed.publish()
+    await w.feed.publish().value
+    XCTAssertGreaterThan(w.channel.payloads.count, before)
+    XCTAssertEqual(w.channel.payloads.last?.clusters.first?.reading, WidgetReading(light: .green, at: at))
+    XCTAssertNotEqual(w.channel.calls.last, .clear)
+    let kept = await w.log.items.values.contains { String(decoding: $0, as: UTF8.self).contains(w.id.uuidString) }
+    XCTAssertTrue(kept)
   }
 
   /// Ein unlesbarer Push-Eintrag hält die Übertragung nicht auf; eine gesperrte Keychain schon.

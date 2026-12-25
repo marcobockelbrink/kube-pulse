@@ -64,7 +64,17 @@ import KubePulseKit
     switch m {
     // Vor dem Lesen der Liste entfällt nur das Leeren; das nächste Paket bestätigt die Uhr wieder.
     case .ack(let seq, let epoch): if ready { return publisher.acknowledged(seq: seq, epoch: epoch) }
-    case .need: if ready { return publisher.requested() } else { needPending = true }
+    case .need:
+      guard ready else {
+        needPending = true
+        break
+      }
+      // Erst das zuletzt Gesendete, dann der aktuelle Stand: Er hat das letzte Wort, auch wenn eine Abwahl noch aussteht.
+      let requested = publisher.requested(), current = publish()
+      return Task {
+        await requested.value
+        await current.value
+      }
     case .open(let id): if session.shown.record(id) != nil { onOpen?(id) }
     }
     return Task {}
@@ -86,10 +96,10 @@ import KubePulseKit
     guard let session, session.real.keychainReady else { return Task {} }
     if forgetPending {
       forgetPending = false
-      let forgotten = publisher.forget()
-      if !installed { return forgotten }
+      publisher.forget()  // ab hier merkt sich der Publisher, ob es noch aussteht
     }
-    guard installed else { return Task {} }
+    guard installed else { return publisher.retryForget() }
+    // Vor dem aktuellen Stand, der danach folgt.
     if needPending {
       needPending = false
       publisher.requested()

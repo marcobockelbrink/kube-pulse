@@ -38,6 +38,8 @@ protocol WatchChannel: Sendable {
   private let channel: any WatchChannel
   private let store: any TokenStorage
   private var stored: Stored?
+  /// Vergessen steht noch aus (Keychain war nicht les- oder schreibbar).
+  private var forgetPending = false
   private var last: Task<Void, Never>?
 
   init(channel: any WatchChannel, store: any TokenStorage) {
@@ -66,19 +68,25 @@ protocol WatchChannel: Sendable {
   @discardableResult
   func requested() -> Task<Void, Never> {
     enqueue { p in
-      guard let s = await p.load(), s.real != nil || s.demo != nil else { return }
+      guard await p.finishForget(), let s = await p.load(), s.real != nil || s.demo != nil else { return }
       await p.send(s)
     }
   }
 
-  /// Keine Uhr-App (mehr): Namen, Fehlertexte und Leseschlüssel nicht aufheben. `epoch` und `seq` bleiben.
+  /// Keine Uhr-App (mehr): Namen, Fehlertexte und Leseschlüssel nicht aufheben. `epoch` und `seq` bleiben. Gelingt es
+  /// gerade nicht, holt es der nächste Anlass nach, immer vor einem neuen Paket: Neues geht dadurch nie verloren.
   @discardableResult
   func forget() -> Task<Void, Never> {
     enqueue { p in
-      guard var s = await p.load(), s.real != nil || s.demo != nil else { return }
-      (s.real, s.demo, s.sent) = (nil, nil, false)
-      await p.save(s)
+      p.forgetPending = true
+      _ = await p.finishForget()
     }
+  }
+
+  /// Ausstehendes Vergessen nachholen; sonst nichts.
+  @discardableResult
+  func retryForget() -> Task<Void, Never> {
+    enqueue { _ = await $0.finishForget() }
   }
 
   // MARK: intern
@@ -92,6 +100,20 @@ protocol WatchChannel: Sendable {
     }
     last = task
     return task
+  }
+
+  /// `false`: Das Vergessen steht weiter aus, bis dahin geht nichts Neues hinaus.
+  private func finishForget() async -> Bool {
+    guard forgetPending else { return true }
+    guard var s = await load() else { return false }
+    if s.real != nil || s.demo != nil {
+      (s.real, s.demo, s.sent, s.clearPending) = (nil, nil, false, false)
+      guard await save(s) else { return false }
+      // Ohne Uhr-App lehnt das System das womöglich ab; dann überschreibt es erst das nächste Paket.
+      try? channel.clear()
+    }
+    forgetPending = false
+    return true
   }
 
   /// `nil`: nicht lesbar (Gerät noch nie entsperrt). Dann nichts senden, sonst entstünde eine zweite `epoch`.
@@ -112,7 +134,7 @@ protocol WatchChannel: Sendable {
   }
 
   private func write(_ clusters: [WatchCluster], demo: Bool, force: Bool) async {
-    guard var s = await load() else { return }
+    guard await finishForget(), var s = await load() else { return }
     let known = Dictionary(((demo ? s.demo : s.real) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     let next = clusters.map { c in
       var c = c
