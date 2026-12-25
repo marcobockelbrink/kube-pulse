@@ -2,13 +2,16 @@
 import PackageDescription
 
 // KubePulseKit: Logik der kube-pulse-App ohne UI (Modelle, gRPC-Client, Ablage).
+// KubePulseCore: der Teil davon ohne gRPC, NIO und X.509 (Widget-Farben, Stand beim Relay, Keychain), auch für
+// watchOS. Das Ziel bleibt ohne Abhängigkeiten.
 // Abhängigkeiten exakt gepinnt; jede neue Abhängigkeit vor dem Einbau prüfen
 // (Herkunft, Pflege, Lizenz) und im PR nennen.
 let package = Package(
   name: "KubePulseKit",
-  platforms: [.iOS(.v26), .macOS(.v26)],
+  platforms: [.iOS(.v26), .macOS(.v26), .watchOS(.v26)],
   products: [
     .library(name: "KubePulseKit", targets: ["KubePulseKit"]),
+    .library(name: "KubePulseCore", targets: ["KubePulseCore"]),
   ],
   dependencies: [
     .package(url: "https://github.com/grpc/grpc-swift-2.git", exact: "2.4.4"),
@@ -29,9 +32,11 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-nio-ssl.git", exact: "2.37.8"),
   ],
   targets: [
+    .target(name: "KubePulseCore"),
     .target(
       name: "KubePulseKit",
       dependencies: [
+        "KubePulseCore",
         .product(name: "GRPCCore", package: "grpc-swift-2"),
         .product(name: "GRPCNIOTransportHTTP2", package: "grpc-swift-nio-transport"),
         .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),

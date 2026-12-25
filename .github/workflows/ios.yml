@@ -59,6 +59,13 @@ jobs:
       - name: test (KubePulseKit + App im Simulator)
         run: make -C apps/ios test
 
+      # Der Kern (KubePulseCore) muss ohne gRPC auch fuer watchOS bauen; ohne Simulator und Signatur.
+      - name: KubePulseCore baut fuer watchOS
+        working-directory: apps/ios/KubePulseKit
+        run: |
+          xcodebuild build -scheme KubePulseCore -destination 'generic/platform=watchOS' \
+            -onlyUsePackageVersionsFromResolvedFile
+
       # UI-Rundgang (Rauchprobe) mit Demo-Daten (-KPDemo, nur Debug): eigener Schritt, damit die
       # schnellen Unit-Tests nicht darauf warten und ein Fehler hier sofort zuzuordnen ist.
       - name: UI-Rundgang im Simulator

@@ -71,9 +71,7 @@ public struct PushNotice: Equatable, Sendable {
     return min(max(0, n), maxCount)
   }
 
-  public static func isClusterID(_ s: String) -> Bool {
-    s.utf8.count == 32 && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-  }
+  public static func isClusterID(_ s: String) -> Bool { RelayID.isValid(s) }
 }
 
 /// Entschlüsselte Kurzfassung einer Statusmeldung.

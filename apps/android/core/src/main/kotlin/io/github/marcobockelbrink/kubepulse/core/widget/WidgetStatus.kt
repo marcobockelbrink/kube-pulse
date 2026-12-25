@@ -10,7 +10,7 @@ import java.time.Instant
 import java.util.UUID
 
 // Was die Widgets zeigen. Zwei Quellen je Cluster: was die App zuletzt selbst sah und was der Relay zuletzt
-// meldete; die jüngere gilt. iOS rechnet gleich (`KubePulseKit/WidgetStatus.swift`).
+// meldete; die jüngere gilt. iOS rechnet gleich (`KubePulseCore/WidgetStatus.swift`).
 
 /** Anzeigezustand im Widget. [rank] ist die Schwere: schläft < grün < blau < grau < gelb < rot; beide Grau gleich. */
 enum class WidgetLight(val rank: Int) {
