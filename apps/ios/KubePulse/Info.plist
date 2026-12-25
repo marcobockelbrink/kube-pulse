@@ -50,6 +50,8 @@
 	<string>$(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared</string>
 	<key>KPPushEnabled</key>
 	<string>$(KP_PUSH_ENABLED)</string>
+	<key>KPWatchApp</key>
+	<string>$(KP_WATCH_APP)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Kube Pulse uses the camera only to scan the QR code of a setup link.</string>
 	<key>NSFaceIDUsageDescription</key>

@@ -12,8 +12,8 @@ final class WatchTextTests: XCTestCase {
 
   func testHints() {
     func hint(_ source: WatchContent.Source, _ language: String) -> String? { WatchText.hint(WatchContent(source: source), language: language) }
-    XCTAssertEqual(hint(.nothing, "de"), "Kube Pulse am iPhone einrichten", "noch nie etwas bekommen")
-    XCTAssertEqual(hint(.nothing, "en"), "Set up Kube Pulse on your iPhone")
+    XCTAssertEqual(hint(.nothing, "de"), "Öffne Kube Pulse auf dem iPhone", "noch nie etwas bekommen")
+    XCTAssertEqual(hint(.nothing, "en"), "Open Kube Pulse on your iPhone")
     XCTAssertEqual(hint(.phone, "de"), "Keine Cluster für die Uhr gewählt. Auswahl am iPhone unter Einstellungen → Uhr.")
     XCTAssertEqual(hint(.phone, "en"), "No clusters selected for the watch. Choose them on your iPhone in Settings → Watch.")
     XCTAssertEqual(hint(.unreadable, "de"), WidgetText.string("widget.locked", language: "de"))
@@ -86,7 +86,7 @@ final class WatchTextTests: XCTestCase {
       for r in results { XCTAssertFalse(r.isEmpty || r.hasPrefix("watch."), r) }
       for l in WidgetLight.allCases { XCTAssertFalse(WidgetText.light(l, language: lang).hasPrefix("widget.")) }
     }
-    XCTAssertEqual(WatchText.string("watch.empty", language: "de"), "Kube Pulse am iPhone einrichten")
+    XCTAssertEqual(WatchText.string("watch.empty", language: "de"), "Öffne Kube Pulse auf dem iPhone")
     XCTAssertEqual(OpenResult.shown.text(language: "de"), "Mitteilung geschickt")
     XCTAssertEqual(OpenResult.unreachable.text(language: "de"), "iPhone nicht erreichbar")
     XCTAssertEqual(WatchText.faults(1, language: "en"), "1 problem")

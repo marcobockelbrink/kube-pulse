@@ -52,6 +52,8 @@ targets:
         KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
         # Push nur im Release-Build (dort mit aps-environment); Debug ohne Push.
         KPPushEnabled: $(KP_PUSH_ENABLED)
+        # YES, wenn es eine Uhr-App dazu gibt (gesetzt in watch.yml), sonst leer: keine Verbindung zur Uhr.
+        KPWatchApp: $(KP_WATCH_APP)
         # Handoff von der Uhr (`WatchHandoff` in KubePulseCore): öffnet nur die Seite eines bekannten Clusters.
         NSUserActivityTypes: [io.github.marcobockelbrink.kubepulse.cluster]
         UIApplicationSceneManifest:
