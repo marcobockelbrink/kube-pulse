@@ -29,6 +29,7 @@ import io.github.marcobockelbrink.kubepulse.watch.WatchNotice
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
+import io.github.marcobockelbrink.kubepulse.shared.R as SharedR
 
 /**
  * Benachrichtigungen „<Name> ist rot“ im Kanal „Cluster-Status“ (hohe Wichtigkeit), eine je Cluster
@@ -186,11 +187,11 @@ object PushNotifications {
             PushText.render(PushNotice(content.tag, PushStatus.UNKNOWN, null), null, null, locale(context)).first
         }
         val public = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(SharedR.drawable.ic_notification)
             .setContentTitle(generic)
             .build()
         val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(SharedR.drawable.ic_notification)
             .setColor(ContextCompat.getColor(context, R.color.kp_notification))
             .setContentTitle(content.title)
             .apply { if (content.text.isNotEmpty()) setContentText(content.text).setStyle(NotificationCompat.BigTextStyle().bigText(content.text)) }

@@ -17,6 +17,7 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import io.github.marcobockelbrink.kubepulse.wear.face.FaceUpdates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -167,6 +168,12 @@ class DataLayerPhone(context: Context) : PhoneLink {
     }
 }
 
+/** Gibt die Pakete weiter und bleibt, bis auch das Zifferblatt sie hat. */
+internal suspend fun deliver(payloads: List<String>, model: WearModel, face: FaceUpdates) {
+    payloads.forEach { model.received(it) }
+    face.settle()
+}
+
 /**
  * Empfängt die Pakete des Handys, auch bei beendeter App; Löschungen und alles andere verwirft er. Die Play-Dienste rufen
  * auf einem Hintergrundthread. Er wartet auf das Ergebnis: Solange läuft der Prozess.
@@ -176,8 +183,8 @@ class PhoneListener : WearableListenerService() {
         val payloads = events.filter { it.type == DataEvent.TYPE_CHANGED }.mapNotNull { e ->
             runCatching { statePayload(e.dataItem.uri, DataMapItem.fromDataItem(e.dataItem).dataMap) }.getOrNull()
         }
-        val model = (application as? WearApplication)?.model ?: return
-        runBlocking { withTimeoutOrNull(WORK_MS) { payloads.forEach { model.received(it) } } }
+        val app = application as? WearApplication ?: return
+        runBlocking { withTimeoutOrNull(WORK_MS) { deliver(payloads, app.model, app.face) } }
     }
 
     private companion object {

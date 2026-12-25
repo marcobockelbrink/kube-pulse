@@ -18,14 +18,14 @@ class ManifestTest {
     @Test
     fun watchOnlyAndNotStandalone() {
         assertEquals(listOf("android.hardware.type.watch" to ""), manifest.all("uses-feature").map { it.a("name") to it.a("required") })
-        assertEquals(listOf("com.google.android.wearable.standalone" to "false"), manifest.all("meta-data").map { it.a("name") to it.a("value") })
+        assertEquals(listOf("com.google.android.wearable.standalone" to "false"), manifest.all("meta-data").filter { (it.parentNode as Element).tagName == "application" }.map { it.a("name") to it.a("value") })
         assertEquals("false", manifest.all("application").single().a("allowBackup"))
     }
 
     @Test
     fun listenerOnlyHearsTheState() {
-        val service = manifest.all("service").single()
-        assertEquals(".PhoneListener", service.a("name"))
+        assertEquals(listOf(".PhoneListener", ".face.StatusComplicationService"), manifest.all("service").map { it.a("name") })
+        val service = manifest.all("service").first()
         assertEquals(listOf("com.google.android.gms.wearable.DATA_CHANGED"), service.all("action").map { it.a("name") })
         assertEquals(listOf(Triple("wear", "*", "/kp/state")), service.all("data").map { Triple(it.a("scheme"), it.a("host"), it.a("path")) })
     }

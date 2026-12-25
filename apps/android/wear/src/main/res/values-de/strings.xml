@@ -18,4 +18,18 @@
     <string name="watch_open_shown">Am Handy geöffnet</string>
     <string name="watch_open_failed">Nicht geklappt. Öffne Kube Pulse auf dem Handy</string>
     <string name="watch_open_unreachable">Handy nicht erreichbar</string>
+    <!-- Zifferblatt; „short“ passt neben das Symbol (höchstens 7 Zeichen) -->
+    <string name="watch_face_green">Alles grün</string>
+    <string name="watch_face_short_updating">Update</string>
+    <string name="watch_face_short_stale">alt</string>
+    <string name="watch_face_short_unreachable">offline</string>
+    <string name="watch_face_short_sleeping">schläft</string>
+    <plurals name="watch_face_problems">
+        <item quantity="one">%d mit Problem</item>
+        <item quantity="other">%d mit Problem</item>
+    </plurals>
+    <plurals name="watch_face_spoken">
+        <item quantity="one">%d Cluster mit Problem</item>
+        <item quantity="other">%d Cluster mit Problem</item>
+    </plurals>
 </resources>

@@ -80,6 +80,8 @@ dependencies {
     // Handy: Data Layer und „Auf dem Handy zeigen“
     implementation(libs.play.services.wearable)
     implementation(libs.wear.remote.interactions)
+    // Zifferblatt
+    implementation(libs.wear.complications.data.source)
     implementation(libs.kotlinx.coroutines.core)
     // Compose-UI-Tests unter Robolectric brauchen die leere Test-Activity im Debug-Manifest
     debugImplementation(platform(libs.compose.bom))

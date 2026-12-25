@@ -1,10 +1,10 @@
 package io.github.marcobockelbrink.kubepulse.wear
 
-import io.github.marcobockelbrink.kubepulse.core.watch.FaceContent
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchContent
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
 import io.github.marcobockelbrink.kubepulse.core.watch.faceReloadNeeded
 import io.github.marcobockelbrink.kubepulse.core.watch.faceSchedule
+import io.github.marcobockelbrink.kubepulse.wear.face.FaceMemory
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,8 +23,15 @@ import java.util.UUID
  * Ablage das Handy. Aufrufe dürfen von jedem Thread kommen, auch gleichzeitig (Oberfläche und [PhoneListener]).
  *
  * @param reloadFace lädt das Zifferblatt neu; kommt nur, wenn dort etwas anderes stünde ([faceReloadNeeded]).
+ * @param shown was das Zifferblatt zuletzt bekam, von hier oder vom Dienst selbst; ohne Kenntnis wird einmal neu geladen.
  */
-class WearModel(private val store: WatchStore, private val phone: PhoneLink, private val reloadFace: () -> Unit, private val clock: Clock) {
+class WearModel(
+    private val store: WatchStore,
+    private val phone: PhoneLink,
+    private val reloadFace: () -> Unit,
+    private val clock: Clock,
+    private val shown: FaceMemory = FaceMemory(),
+) {
     private val mutableContent = MutableStateFlow<WatchContent?>(null)
 
     /** `null`: noch nicht gelesen. */
@@ -41,12 +48,8 @@ class WearModel(private val store: WatchStore, private val phone: PhoneLink, pri
     /** Beim Öffnen einmal nachsehen, ob in der Data Layer noch ein Paket liegt: Vor dem ersten Entsperren ging es verloren. */
     @Volatile private var mayReread = false
 
-    // Nur unter [showing]:
+    /** Nur unter [showing]. */
     private var asked: Instant? = null
-
-    /** Womit das Zifferblatt zuletzt neu geladen wurde und bis wann das galt; `null` nach einem Neustart: einmal neu laden. */
-    private var onFace: WatchContent? = null
-    private var onFaceUntil: Instant? = null
 
     /** Die App ist zu sehen. */
     fun opened() {
@@ -96,11 +99,14 @@ class WearModel(private val store: WatchStore, private val phone: PhoneLink, pri
 
     private fun reloadIfNeeded(next: WatchContent) {
         val now = clock.instant()
-        fun face(c: WatchContent): FaceContent = faceSchedule(c, now).first().second
-        val until = faceSchedule(next, now).getOrNull(1)?.first
-        if (faceReloadNeeded(changed = onFace?.let(::face) != face(next), shown = onFaceUntil, until = until, now = now)) {
-            onFace = next
-            onFaceUntil = until
+        val schedule = faceSchedule(next, now)
+        val old = shown.schedule.orEmpty()
+        // Der Abschnitt, der auf dem Zifferblatt gerade gilt; bei zurückgestellter Uhr der erste.
+        val section = old.indexOfLast { it.first <= now }.coerceAtLeast(0)
+        val changed = old.getOrNull(section)?.second != schedule.first().second
+        val until = schedule.getOrNull(1)?.first
+        if (faceReloadNeeded(changed, shown = old.getOrNull(section + 1)?.first, until = until, now = now)) {
+            shown.schedule = schedule
             reloadFace()
         }
     }

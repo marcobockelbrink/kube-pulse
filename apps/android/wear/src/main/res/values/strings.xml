@@ -20,4 +20,19 @@
     <string name="watch_open_shown">Opened on your phone</string>
     <string name="watch_open_failed">That didn’t work. Open Kube Pulse on your phone</string>
     <string name="watch_open_unreachable">Phone not reachable</string>
+    <!-- Zifferblatt; „short“ passt neben das Symbol (höchstens 7 Zeichen) -->
+    <string name="watch_face_green">All green</string>
+    <string name="watch_face_short_updating">Update</string>
+    <string name="watch_face_short_stale">old</string>
+    <string name="watch_face_short_unreachable">offline</string>
+    <string name="watch_face_short_sleeping">asleep</string>
+    <string name="watch_face_short_none" translatable="false">Pulse</string>
+    <plurals name="watch_face_problems">
+        <item quantity="one">%d with a problem</item>
+        <item quantity="other">%d with problems</item>
+    </plurals>
+    <plurals name="watch_face_spoken">
+        <item quantity="one">%d cluster with a problem</item>
+        <item quantity="other">%d clusters with problems</item>
+    </plurals>
 </resources>
