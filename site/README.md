@@ -160,12 +160,19 @@ docker exec "<KP_CONTAINER>" caddy validate --config /etc/caddy/Caddyfile --adap
 rm -r kube-puls
 ```
 
+## Language of the start page
+
+If the first language of the browser is not German, Caddy redirects `/` to `/en/` (302, `Accept-Language`). Without a
+language (search engines) it stays German. Links to the German start page are therefore always `/?lang=de`, which keeps
+the page German without a cookie. No other page redirects.
+
 ## Tests
 
 ```sh
 bash site/tests/deploy_test.sh    # local, fake server in a temp directory, stubs for caddy/curl, no SSH
 bash site/tests/caddy_validate.sh # real caddy:2.11.9 via Docker, with site/caddy/sicherheitskopfzeilen.caddy.example
 bash site/tests/check_test.sh     # page checker
+bash site/tests/sprache_test.sh   # language of the start page, real caddy:2.11.9 via Docker
 shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
 ```
 
