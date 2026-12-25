@@ -52,7 +52,9 @@ type fakeSettingsRelay struct {
 	failGets int  // answer this many GETs with failCode
 	failCode int  // status for failGets (default 503)
 	puts     int
-	getDelay time.Duration // set before use: slow GET of the settings
+	getDelay time.Duration   // set before use: slow GET of the settings
+	getSigs  map[string]bool // set before use: take each GET signature once, then 409 "replayed"
+	replays  int             // GETs answered with "replayed"
 }
 
 func newFakeSettingsRelay(t *testing.T) *fakeSettingsRelay {
@@ -106,6 +108,15 @@ func (f *fakeSettingsRelay) handle(w http.ResponseWriter, r *http.Request) {
 		f.ver, f.blob = in.Version, in.Blob
 		w.WriteHeader(http.StatusNoContent)
 		return
+	}
+	if sig := r.Header.Get(pushproto.HeaderSignature); f.getSigs != nil {
+		if f.getSigs[sig] {
+			f.replays++
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"replayed"}`))
+			return
+		}
+		f.getSigs[sig] = true
 	}
 	if f.failGets > 0 {
 		f.failGets--
@@ -546,6 +557,61 @@ func TestSettingsRelayErrorsLoggedOncePerKind(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "https://") || strings.Contains(logs.String(), f.srv.URL) {
 		t.Fatalf("log shows the URL:\n%s", logs.String())
+	}
+}
+
+// Verhalten: Fragen zwei Replikas in derselben Sekunde (gleiche Unterschrift),
+// weist der Relay die zweite Anfrage als Wiederholung ab. Das ist normal: keine
+// Warnung, die Einstellungen bleiben, der nächste Abgleich holt den Stand nach.
+func TestSettingsReplicasAskingInTheSameSecondDoNotWarn(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	f.getSigs = map[string]bool{}
+	now := time.Now()
+	var logs bytes.Buffer
+	replica := func() *Settings {
+		rc := push.NewSettingsClient(push.SettingsConfig{RelayURL: f.srv.URL, ClusterID: testSettingsCluster,
+			Report: f.key, Client: f.srv.Client(), Now: func() time.Time { return now }})
+		return NewSettings(SettingsConfig{Remote: rc, SettingsKey: testSettingsKey, ClusterID: testSettingsCluster,
+			Log: slog.New(slog.NewTextHandler(&logs, nil))})
+	}
+	a, b := replica(), replica()
+	if _, _, _, err := a.Set(context.Background(), grace(5, 60), 0); err != nil {
+		t.Fatal(err)
+	}
+	a.Sync(context.Background())
+	b.Sync(context.Background())
+	if f.replays != 1 {
+		t.Fatalf("relay saw %d replays, want 1", f.replays)
+	}
+	if strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("replayed GET logged a warning:\n%s", logs.String())
+	}
+	if b.Grace() != pulse.DefaultNodeGrace {
+		t.Fatalf("Grace = %v, want it unchanged after a replayed GET", b.Grace())
+	}
+	now = now.Add(time.Second)
+	b.Sync(context.Background())
+	if b.Grace() != grace(5, 60) {
+		t.Fatalf("Grace = %v, want the relay's value at the next sync", b.Grace())
+	}
+}
+
+// Verhalten: Verliert eine Replika beim Speichern gegen eine andere und scheitert
+// auch das Nachlesen (hier: ein 409 ohne Fehlercode), übernimmt sie den Stand des Relays
+// beim nächsten Abgleich. Eine nur gemeldete Version gilt nicht als bekannt.
+func TestSettingsConflictThenFailedGetAdoptsOnNextSync(t *testing.T) {
+	f := newFakeSettingsRelay(t)
+	a, b := f.newReplica(nil), f.newReplica(nil)
+	if _, _, _, err := a.Set(context.Background(), grace(5, 60), 0); err != nil {
+		t.Fatal(err)
+	}
+	f.failNextGets(1, http.StatusConflict)
+	if _, _, _, err := b.Set(context.Background(), grace(9, 90), 0); !errors.Is(err, server.ErrSettingsConflict) {
+		t.Fatalf("err = %v, want ErrSettingsConflict", err)
+	}
+	b.Sync(context.Background())
+	if b.Grace() != grace(5, 60) {
+		t.Fatalf("Grace = %v, want the relay's value after the next sync", b.Grace())
 	}
 }
 

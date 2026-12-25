@@ -243,8 +243,13 @@ func (s *Settings) Sync(ctx context.Context) {
 			}
 		}
 	}
+	// Only a version this replica holds counts as known: one merely reported in
+	// a conflict would get 304 here and its value would never be taken over.
+	known := int64(0)
 	s.mu.Lock()
-	known := s.relayVer
+	if s.persisted {
+		known = s.version
+	}
 	s.mu.Unlock()
 	s.fetch(ctx, known)
 }
@@ -267,7 +272,7 @@ func (s *Settings) noteRelay(err error) {
 }
 
 // relayErrKind classifies a relay error; "" means the relay answered normally
-// (404, 304 and a version conflict are answers, not faults).
+// (404, 304, a version conflict and a replayed signature are answers, not faults).
 func relayErrKind(err error) string {
 	var conflict *push.SettingsConflict
 	var hs interface{ StatusCode() int }

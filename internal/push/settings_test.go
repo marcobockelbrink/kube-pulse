@@ -209,6 +209,28 @@ func TestSettingsPut409DecidedByErrorCode(t *testing.T) {
 	}
 }
 
+// Verhalten: Auch beim GET ist ein 409 nur mit dem Fehlercode "replayed" eine
+// Wiederholung; jedes andere 409 bleibt ein Fehler mit Statuscode.
+func TestSettingsGet409DecidedByErrorCode(t *testing.T) {
+	for body, replayed := range map[string]bool{
+		`{"error":"replayed"}`: true,
+		`{"error":"conflict"}`: false,
+		`not json`:             false,
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(body))
+		}))
+		c := NewSettingsClient(SettingsConfig{RelayURL: srv.URL, ClusterID: "c1", Client: srv.Client()})
+		_, _, err := c.Get(context.Background(), 0)
+		srv.Close()
+		var hs interface{ StatusCode() int }
+		if errors.Is(err, ErrSettingsReplayed) != replayed || errors.As(err, &hs) == replayed {
+			t.Errorf("409 %s: err = %v, want replayed = %v", body, err, replayed)
+		}
+	}
+}
+
 // Verhalten: Meldet der Relay beim Versionsstreit eine Version über der Grenze
 // (2^53), ist das ein Fehler, kein Konflikt, dem der Agent folgen würde.
 func TestSettingsPutRejectsConflictVersionAboveLimit(t *testing.T) {
