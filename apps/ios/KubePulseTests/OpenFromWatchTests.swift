@@ -21,6 +21,7 @@ final class FakeNoticeCenter: OpenNoticeCenter, @unchecked Sendable {
   var delivered: [OpenNotice] { m.withLock { Array($0.delivered.values) } }
   func set(allowed: Bool = true, fails: Bool = false) { m.withLock { ($0.allowed, $0.fails) = (allowed, fails) } }
   func canShow() async -> Bool { m.withLock { $0.allowed } }
+  func removeOpenNotice(for id: UUID) async { m.withLock { s in s.delivered = s.delivered.filter { $0.value.clusterID != id } } }
   func post(_ notice: OpenNotice) async throws {
     let id = notice.request.identifier
     try m.withLock {
@@ -142,6 +143,63 @@ extension AppModelTests {
     let malformed = await ask(["open": "quatsch"])
     XCTAssertEqual(malformed, [:])
     XCTAssertEqual(r.notices.posts, 1)
+  }
+
+  /// Ohne Szene (die Uhr startet die App im Hintergrund) steht die Sitzung schon nach dem Start, und es gibt nur eine.
+  func testLaunchWithoutASceneMakesOneSession() async throws {
+    let r = try await openRig(), center = UNUserNotificationCenter.current(), before = center.delegate
+    defer { center.delegate = before }
+    let delegate = PushAppDelegate()
+    var made = 0
+    delegate.makeBoot = {
+      made += 1
+      return .ready(r.session)
+    }
+    _ = delegate.application(.shared, didFinishLaunchingWithOptions: nil)
+    XCTAssertEqual(made, 1)
+    delegate.opened(fromWatch: r.id)
+    XCTAssertEqual(r.session.real.openClusterRequest, r.id, "schon mit der Sitzung verbunden")
+    guard case .ready(let session) = delegate.boot else { return XCTFail("keine Sitzung") }
+    XCTAssertTrue(session === r.session)
+    XCTAssertEqual(made, 1)
+  }
+
+  /// Beim Start war die Liste noch nicht lesbar: vor der Antwort einmal nachlesen.
+  func testOpenReadsTheListAgain() async throws {
+    let first = try await openRig()
+    clusterStore.failLoad = true
+    let model = makeModel(), notices = FakeNoticeCenter(), session = AppSession(real: model)
+    session.connectWatch(WatchPublisher(channel: FakeWatchChannel(), store: MemorySecrets()), notices: notices)
+    let feed = try XCTUnwrap(session.watch)
+    let unread = await feed.open(first.id)
+    XCTAssertEqual(unread, .failed)
+    clusterStore.failLoad = false
+    WatchLink.feed = feed
+    defer { WatchLink.feed = nil }
+    let answers = Mutex<[[String: String]]>([]), id = first.id.uuidString
+    let done = expectation(description: "Antwort")
+    done.assertForOverFulfill = true
+    DispatchQueue.global().async {
+      WatchLink().session(WCSession.default, didReceiveMessage: ["open": id]) { a in
+        answers.withLock { $0.append(a as? [String: String] ?? [:]) }
+        done.fulfill()
+      }
+    }
+    await fulfillment(of: [done], timeout: 10)
+    XCTAssertEqual(answers.withLock { $0 }, [["open": "shown"]])
+    XCTAssertEqual(notices.delivered.map(\.clusterID), [first.id])
+  }
+
+  func testRemovedClusterTakesItsNoticeAlong() async throws {
+    let r = try await openRig()
+    let other = try await addCluster(r.session.real, name: "Staging", push: false)
+    _ = await r.feed.open(r.id)
+    await r.session.real.remove(other)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(r.notices.delivered.map(\.clusterID), [r.id], "nur die des entfernten")
+    await r.session.real.remove(r.id)
+    for _ in 0..<100 where !r.notices.delivered.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertEqual(r.notices.delivered, [])
   }
 
   func testTapOpensBehindLock() async throws {

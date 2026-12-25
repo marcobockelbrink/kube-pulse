@@ -53,19 +53,28 @@ private struct ShowOnPhone: View {
   let id: UUID
   @State private var asking = false
   @State private var result: OpenResult?
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       Button {
-        asking = true
+        (asking, result) = (true, nil)
         Task {
           let r = await model.open(id)
           (result, asking) = (r, false)
           AccessibilityNotification.Announcement(r.text()).post()
         }
       } label: {
-        Label { Text(verbatim: WatchText.string("watch.open")) } icon: { Image(systemName: "iphone") }
-          .frame(maxWidth: .infinity)
+        Group {
+          let title = Text(verbatim: WatchText.string("watch.open"))
+          // Bei sehr großer Schrift braucht der Text den ganzen Platz, sonst wird „zeigen“ getrennt.
+          if typeSize.isAccessibilitySize {
+            title.multilineTextAlignment(.center)
+          } else {
+            Label { title } icon: { Image(systemName: "iphone") }
+          }
+        }
+        .frame(maxWidth: .infinity)
       }
       .disabled(asking)
       if let result { Text(verbatim: result.text()).font(.footnote).foregroundStyle(.secondary) }

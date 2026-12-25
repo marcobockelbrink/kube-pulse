@@ -10,6 +10,8 @@ import Observation
   /// Frühestens so oft fragt die Uhr das iPhone nach dem ganzen Paket, und nur einmal je Öffnen der App.
   static let askAgainAfter: TimeInterval = 60
   private static let startedKey = "watch.started"
+  /// Ende des Stands, mit dem das Zifferblatt zuletzt neu geladen wurde (`FaceReload`); überlebt den Neustart der App.
+  private static let faceUntilKey = "watch.face.until"
 
   @ObservationIgnored private let store: WatchStore?
   @ObservationIgnored private let phone: any PhoneChannel
@@ -57,9 +59,9 @@ import Observation
     guard let store = ready(), let saved = try? await store.accept(data) else { return }
     mayReread = false
     phone.send(.ack(seq: saved.seq, epoch: saved.epoch))
-    if saved.isNew { reloadFace() }
     generation += 1
     await show(store, fetching: false)
+    if saved.isNew { reload(at: now()) }
   }
 
   /// Zeigt sofort das Gespeicherte und fragt dann den Relay.
@@ -73,11 +75,21 @@ import Observation
     }
     if mayReread, let missed = phone.latestPayload { await received(missed) }
     if content == nil { await show(store, fetching: false) }
-    // Nur wenn sich ändert, was auf dem Zifferblatt steht: watchOS begrenzt das Neuladen.
     let now = now(), before = content.map { ComplicationContent($0, at: now) }
     await show(store, fetching: true)
-    if content.map({ ComplicationContent($0, at: now) }) != before { reloadFace() }
+    let changed = content.map { ComplicationContent($0, at: now) } != before
+    if FaceReload.needed(
+      changed: changed, shown: defaults.object(forKey: Self.faceUntilKey) as? Date,
+      until: content.flatMap { ComplicationEntry.validUntil($0, now: now) }, now: now)
+    {
+      reload(at: now)
+    }
     askIfEmpty()
+  }
+
+  private func reload(at now: Date) {
+    defaults.set(content.flatMap { ComplicationEntry.validUntil($0, now: now) }, forKey: Self.faceUntilKey)
+    reloadFace()
   }
 
   /// „Auf dem iPhone zeigen“.
@@ -110,7 +122,7 @@ import Observation
     if !defaults.bool(forKey: Self.startedKey) {
       guard (try? wipe()) != nil else { return nil }
       defaults.set(true, forKey: Self.startedKey)
-      reloadFace()  // es zeigt noch, was vor der Neuinstallation galt
+      reload(at: now())  // es zeigt noch, was vor der Neuinstallation galt
     }
     return store
   }

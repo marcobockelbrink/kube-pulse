@@ -4,12 +4,11 @@ import SwiftUI
 @main
 struct KubePulseApp: App {
   @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var pushDelegate
-  @State private var boot = Boot.make()
 
   var body: some Scene {
     WindowGroup {
-      switch boot {
-      case .ready(let session): SessionRootView(session: session).onAppear { pushDelegate.attach(session) }
+      switch pushDelegate.boot {
+      case .ready(let session): SessionRootView(session: session)
       case .failed(let error): ConfigErrorView(error: error)
       case .testHost: Color.clear
       }

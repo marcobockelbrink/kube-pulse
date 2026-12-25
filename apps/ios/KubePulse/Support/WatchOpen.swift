@@ -42,6 +42,8 @@ protocol OpenNoticeCenter: Sendable {
   /// Dürfen Mitteilungen jetzt erscheinen? Fragt den Nutzer nie.
   func canShow() async -> Bool
   func post(_ notice: OpenNotice) async throws
+  /// Entfernter Cluster: Seine Mitteilung nennt ihn sonst weiter und öffnet nichts mehr.
+  func removeOpenNotice(for id: UUID) async
 }
 
 extension SystemNotifications: OpenNoticeCenter {
@@ -50,6 +52,13 @@ extension SystemNotifications: OpenNoticeCenter {
     // Erlaubt, aber in den Einstellungen alle Arten abgewählt: Dann erschiene nichts.
     let s = await UNUserNotificationCenter.current().notificationSettings()
     return [s.alertSetting, s.lockScreenSetting, s.notificationCenterSetting].contains(.enabled)
+  }
+
+  func removeOpenNotice(for id: UUID) async {
+    let center = UNUserNotificationCenter.current()
+    let shown = await center.deliveredNotifications().map(\.request)
+    guard shown.contains(where: { $0.identifier == OpenNotice.identifier && OpenNotice.clusterID($0.content.userInfo) == id }) else { return }
+    center.removeDeliveredNotifications(withIdentifiers: [OpenNotice.identifier])
   }
 
   func post(_ notice: OpenNotice) async throws { try await UNUserNotificationCenter.current().add(notice.request) }

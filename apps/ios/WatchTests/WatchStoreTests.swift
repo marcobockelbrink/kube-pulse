@@ -565,6 +565,27 @@ private final class FakeSession: WCSession {
     XCTAssertEqual(faceReloads, start + 2, "auch die Demo räumt das Zifferblatt")
   }
 
+  /// Konnte das Zifferblatt selbst nicht laden, holt die App es nach: gleiche Farbe, aber viel länger gültig.
+  func testFaceReloadsWhenTheSameColourLastsLonger() async throws {
+    let clock = clock, relay = FakeRelay { _ in throw PushError.offline }, start = clock.now
+    let model = make { try await relay.state($0) }
+    await model.received(try packed(UUID(), 1, [watchCluster(UUID(), "prod-1", .green, at: start, relay: watchAccess(prodRelay))]))
+    let before = faceReloads
+    clock.advance(600)
+    await model.refresh()
+    await relay.set { _ in ClusterRelayState(sleep: nil, lastReport: clock.now, signedOff: nil, status: .green) }
+    // Eine Stunde im Minutentakt offen: alle 20 min einmal, nicht 60-mal.
+    var at: [Int] = []
+    for minute in 11...70 {
+      clock.advance(61)
+      let n = faceReloads
+      await model.refresh()
+      if faceReloads != n { at.append(minute) }
+    }
+    XCTAssertTrue((3...4).contains(faceReloads - before), "\(at)")
+    XCTAssertTrue(at.first.map { $0 <= 21 } ?? false, "\(at)")
+  }
+
   /// Nach einer Neuinstallation steht auf dem Zifferblatt noch das Alte, bis die Keychain geleert ist.
   func testFaceReloadsAfterTheWipe() async {
     let model = make()

@@ -15,6 +15,11 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     token.map { String(format: "%02x", $0) }.joined()
   }
 
+  /// Die eine Sitzung der App. Sie entsteht beim Start und nicht erst mit der Szene: Startet die Uhr die App im
+  /// Hintergrund, gibt es keine Szene, die Nachricht braucht aber schon einen Empfänger (`WatchLink`). `lazy`, weil
+  /// offen ist, ob iOS zuerst die Szene oder `didFinishLaunching` fragt.
+  private(set) lazy var boot = makeBoot()
+  var makeBoot: @MainActor () -> Boot = Boot.make
   private weak var session: AppSession?
   private var pendingTap: [AnyHashable: Any]?
   private var pendingWatchTap: UUID?
@@ -25,6 +30,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
+    if case .ready(let session) = boot { attach(session) }
     return true
   }
 

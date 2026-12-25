@@ -44,6 +44,26 @@ struct ComplicationEntry: TimelineEntry {
     let changes = content.source == .phone ? WidgetBoard.changes(content.clusters.map(\.1), after: now) : []
     return ([now] + changes).map { ComplicationEntry(date: $0, content: ComplicationContent(content, at: $0)) }
   }
+
+  /// Bis wann das Gezeigte ohne neue Daten gilt (meist: bis es grau wird); `nil`: ändert sich nicht von selbst.
+  static func validUntil(_ content: WatchContent, now: Date) -> Date? {
+    let entries = schedule(content, now: now)
+    return entries.first { $0.content != entries[0].content }?.date
+  }
+}
+
+/// Wann die Uhr-App das Zifferblatt nach einer Abfrage neu lädt: watchOS begrenzt das, also nie im Minutentakt.
+enum FaceReload {
+  static let shift: TimeInterval = 20 * 60
+
+  /// `shown`: Ende des Stands beim letzten Neuladen, `until`: Ende des jetzigen (`ComplicationEntry.validUntil`).
+  static func needed(changed: Bool, shown: Date?, until: Date?, now: Date) -> Bool {
+    if changed { return true }
+    guard let until else { return false }
+    guard let shown else { return true }
+    // Schon abgelaufen, oder um 20 min verschoben (auch zurück: Uhr verstellt).
+    return shown <= now || abs(until.timeIntervalSince(shown)) >= shift
+  }
 }
 
 /// Einfarbige Zifferblätter färbt das System selbst; dort unterscheidet nur das Symbol.

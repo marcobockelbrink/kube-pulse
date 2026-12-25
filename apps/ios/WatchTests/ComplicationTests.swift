@@ -47,6 +47,28 @@ final class ComplicationTests: XCTestCase {
     XCTAssertEqual(ComplicationEntry.schedule(WatchContent(source: .unreadable), now: now).count, 1)
   }
 
+  func testValidUntil() throws {
+    let until = try XCTUnwrap(ComplicationEntry.validUntil(content([.red], age: 600), now: now))
+    XCTAssertEqual(until.timeIntervalSince(now), 3000, accuracy: 61)
+    XCTAssertNil(ComplicationEntry.validUntil(content([.red], age: 3601), now: now), "schon grau")
+    XCTAssertNil(ComplicationEntry.validUntil(content([.red], source: .demo), now: now))
+  }
+
+  func testReloadDecision() {
+    func needed(changed: Bool = false, _ shown: TimeInterval?, _ until: TimeInterval?) -> Bool {
+      FaceReload.needed(changed: changed, shown: shown.map { now + $0 }, until: until.map { now + $0 }, now: now)
+    }
+    XCTAssertTrue(needed(changed: true, 3000, 3000))
+    XCTAssertFalse(needed(1800, 1800 + 1199))
+    XCTAssertTrue(needed(1800, 1800 + 1200))
+    XCTAssertTrue(needed(-1, 600), "auf dem Zifferblatt schon abgelaufen, der Stand gilt aber noch")
+    XCTAssertTrue(needed(0, 60))
+    XCTAssertTrue(needed(nil, 3000), "unbekannt, was das Zifferblatt hat")
+    XCTAssertTrue(needed(9000, 3000), "Uhr zurückgestellt")
+    XCTAssertFalse(needed(-1, nil), "grau bleibt grau")
+    XCTAssertFalse(needed(nil, nil))
+  }
+
   /// Nicht nur Farbe: eigenes Symbol je Zustand und Worte für VoiceOver, nirgends Namen.
   func testSymbolsAndWords() {
     let all = WidgetLight.allCases.map { face([$0]) } + [face([.red], source: .demo)]
