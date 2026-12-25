@@ -26,9 +26,10 @@ struct ClusterView: View {
       Text(verbatim: c.name).font(.title3.weight(.semibold)).privacySensitive().accessibilityAddTraits(.isHeader)
       Label { Text(verbatim: WidgetText.light(f.status.light)) } icon: { Image(systemName: style.symbol).foregroundStyle(style.color) }
         .font(.headline)
-      Text(verbatim: summary(f, now: now)).font(.footnote).foregroundStyle(.secondary)
+      Text(verbatim: f.summary(now: now)).font(.footnote).foregroundStyle(.secondary)
       if let update = f.update { Text(verbatim: update) }
       if let details = f.details() { Text(verbatim: details) }
+      if let seen = f.seen() { Text(verbatim: seen).font(.footnote).foregroundStyle(.secondary) }
       ForEach(Array(f.faults.enumerated()), id: \.offset) { _, fault in
         VStack(alignment: .leading, spacing: 0) {
           Text(verbatim: fault.subject).font(.headline)
@@ -43,12 +44,6 @@ struct ClusterView: View {
       ShowOnPhone(model: model, id: id).padding(.top, 4)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  /// „3 Fehler · Stand 22:41“.
-  private func summary(_ f: ClusterFacts, now: Date) -> String {
-    [f.count > 0 ? WatchText.faults(f.count) : nil, WidgetText.stand(f.status.at, now: now)]
-      .compactMap { $0 }.joined(separator: " · ")
   }
 }
 

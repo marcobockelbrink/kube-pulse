@@ -62,9 +62,9 @@ private struct ClusterRow: View {
   let name: String
   let facts: ClusterFacts
 
-  /// Grün sagt „ok“, bekannte Fehler ihre Zahl; alles andere steht als Wort unter dem Namen.
+  /// Grün sagt „ok“, bekannte Fehler ihre Zahl (wenn sie so alt ist wie die Farbe); alles andere steht als Wort unter dem Namen.
   private var trailing: String? {
-    facts.status.light == .green ? WatchText.string("watch.ok") : facts.count > 0 ? "\(facts.count)" : nil
+    facts.status.light == .green ? WatchText.string("watch.ok") : facts.listed > 0 ? "\(facts.listed)" : nil
   }
 
   var body: some View {

@@ -30,6 +30,35 @@ final class WatchTextTests: XCTestCase {
     XCTAssertNil(facts(watchCluster(UUID(), "prod-1", .green, at: now)).details())
   }
 
+  /// Farbe vom Relay, Fehler vom iPhone: Sind sie über 60 s älter, tragen sie ihre eigene Zeit, und die Liste nennt keine Zahl.
+  func testOlderFaultsNameTheirOwnTime() throws {
+    let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+    func facts(_ gap: TimeInterval, faults: [WatchFault] = [WatchFault(subject: "api", text: "stürzt ab")], more: Int = 7) -> ClusterFacts {
+      let c = watchCluster(at: now.addingTimeInterval(-gap), faults: faults, more: more)
+      let relay = WidgetRelayReading(state: ClusterRelayState(sleep: nil, lastReport: now, signedOff: nil, status: .yellow), at: now)
+      return ClusterFacts(c, WidgetCluster(id: c.id, name: c.name, app: c.reading, relay: relay), now: now)
+    }
+    for gap in [0.0, 60] {
+      let f = facts(gap)
+      XCTAssertEqual(f.status.at, now)
+      XCTAssertEqual(f.summary(now: now, language: "de", timeZone: utc), "8 Fehler · Stand 14:26", "\(gap) s")
+      XCTAssertNil(f.seen(language: "de", timeZone: utc))
+      XCTAssertEqual(f.listed, 8)
+      XCTAssertEqual(f.spoken(name: "prod-1", language: "de"), "prod-1, Gelb, 8 Fehler")
+    }
+    let old = facts(61)
+    XCTAssertEqual(old.summary(now: now, language: "de", timeZone: utc), "Stand 14:26")
+    XCTAssertEqual(old.seen(language: "de", timeZone: utc), "8 Fehler, gesehen um 14:25")
+    XCTAssertEqual(old.seen(language: "en", timeZone: utc)?.replacingOccurrences(of: "\u{202F}", with: " "), "8 problems, seen at 2:25 PM")
+    XCTAssertEqual(old.listed, 0)
+    XCTAssertEqual(old.spoken(name: "prod-1", language: "de"), "prod-1, Gelb")
+    // Zeit ohne Fehler: nichts zu datieren.
+    let none = facts(1300, faults: [], more: 4)
+    XCTAssertNil(none.seen(language: "de", timeZone: utc))
+    XCTAssertEqual(none.summary(now: now, language: "de", timeZone: utc), "Stand 14:26")
+    XCTAssertEqual(none.details(language: "de"), "Gelb. Details am iPhone")
+  }
+
   func testUpdateProgressOnlyWithFreshBlue() {
     XCTAssertEqual(facts(watchCluster(UUID(), "prod-1", .updating, at: now, update: "3 von 14 Nodes")).update, "3 von 14 Nodes")
     XCTAssertNil(facts(watchCluster(UUID(), "prod-1", .updating, at: now.addingTimeInterval(-3601), update: "3 von 14 Nodes")).update)
