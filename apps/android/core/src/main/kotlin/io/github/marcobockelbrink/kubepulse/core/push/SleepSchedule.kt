@@ -193,6 +193,15 @@ sealed interface SleepTemplate {
 }
 
 /**
+ * Zeitpunkt aus fremden oder gespeicherten Daten, nur in den Jahren 2000 bis 9999: Am Rand dessen, was [Instant] fasst,
+ * wirft schon „eine Stunde später“. Wirft bei allem anderen.
+ */
+internal fun plausibleInstant(text: String): Instant = Instant.parse(text).also { require(it >= MIN_TIME && it < MAX_TIME) { "implausible time" } }
+
+private val MIN_TIME: Instant = Instant.parse("2000-01-01T00:00:00Z")
+private val MAX_TIME: Instant = Instant.parse("+10000-01-01T00:00:00Z")
+
+/**
  * Antwort von `GET /v1/clusters/{cluster_id}/state/{device_id}`; die App hält die letzte je Cluster vor.
  *
  * @property status Ampelfarbe laut Relay; `null` ohne aktuelle Meldung, nach der Abmeldung und bei einem älteren Relay.
@@ -231,12 +240,12 @@ data class ClusterRelayState(
     companion object {
         /**
          * Liest die Antwort des Relays. Unbekannte Felder werden übergangen, eine ungültige Schlafzeit zählt
-         * als keine; ohne lesbare letzte Meldung null.
+         * als keine, eine unmögliche Abmeldezeit ebenso; ohne lesbare letzte Meldung null.
          */
         fun parse(json: String): ClusterRelayState? {
             val o = runCatching { Json.parseToJsonElement(json) }.getOrNull() as? JsonObject ?: return null
             fun instant(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }
-                ?.let { runCatching { Instant.parse(it.content) }.getOrNull() }
+                ?.let { runCatching { plausibleInstant(it.content) }.getOrNull() }
             val last = instant("last_report") ?: return null
             val sleep = o["sleep"]?.let { runCatching { SleepSchedule.fromJson(it) }.getOrNull() }?.takeIf { it.isValid }
             val status = when ((o["status"] as? JsonPrimitive)?.takeIf { it.isString }?.content) {

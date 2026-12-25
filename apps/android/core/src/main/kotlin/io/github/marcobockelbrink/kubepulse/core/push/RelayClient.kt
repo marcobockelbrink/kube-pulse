@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchRelayAccess
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
@@ -63,7 +64,7 @@ class PushException(val error: PushError) : Exception("push: $error")
 /**
  * Anmelden und Abmelden dieses Geräts beim Relay (`PUT/DELETE /v1/subscriptions/{cluster}/{device}`) sowie
  * Schlafzeit (`PUT/DELETE /v1/clusters/{cluster}/sleep/{device}`) und Stand (`GET …/state/{device}`) eines
- * Clusters, HMAC mit dem subscribe_key. Nur https, nie Weiterleitungen, keine Wiederholung nach Verbindungsfehler,
+ * Clusters, HMAC mit dem subscribe_key (der Stand auf der Uhr mit dem Leseschlüssel). Nur https, nie Weiterleitungen, keine Wiederholung nach Verbindungsfehler,
  * feste Zeitgrenzen, Körper begrenzt; Interceptors des Aufrufers werden entfernt. Token und Schlüssel
  * werden nie protokolliert. Ungültige Konfiguration (kein https, Zugangsdaten in der URL, falsche cluster_id/Schlüssel) und alle Netz-/Serverfehler
  * kommen als [Result] mit [PushException]; nur falsche app-gelieferte Werte (Geräte-ID, FCM-Token) sind
@@ -177,12 +178,23 @@ class RelayClient internal constructor(
      * Liest Schlafzeit, letzte Meldung und Abmeldung. Jede Unterschrift gilt dabei einmal (Sekundenraster):
      * Bei `409 replayed` fragt die App eine Sekunde später einmal neu.
      */
-    suspend fun state(cfg: PushClusterConfig, deviceId: String): Result<ClusterRelayState> {
-        val path = "v1/clusters/${cfg.clusterId}/state/$deviceId"
-        var r = exchange(cfg, deviceId, "GET", path, null, replayIsSuccess = false)
+    suspend fun state(cfg: PushClusterConfig, deviceId: String): Result<ClusterRelayState> = state(Target(cfg, deviceId))
+
+    /**
+     * Wie oben, für die Uhr mit ihrem Leseschlüssel ([stateReadKey]). Hier kommt auch die Geräte-ID von außen (vom Handy):
+     * Eine ungültige ist [PushError.INVALID_CONFIG].
+     */
+    suspend fun state(access: WatchRelayAccess): Result<ClusterRelayState> {
+        if (!ID.matches(access.deviceId)) return Result.failure(PushException(PushError.INVALID_CONFIG))
+        return state(Target(access.url, access.clusterId, access.deviceId, access.readKey))
+    }
+
+    private suspend fun state(to: Target): Result<ClusterRelayState> {
+        val path = "v1/clusters/${to.clusterId}/state/${to.deviceId}"
+        var r = exchange(to, "GET", path, null, replayIsSuccess = false)
         if (errorOf(r) == PushError.REPLAYED) {
             pause(Duration.ofSeconds(1))
-            r = exchange(cfg, deviceId, "GET", path, null, replayIsSuccess = false)
+            r = exchange(to, "GET", path, null, replayIsSuccess = false)
             if (errorOf(r) == PushError.REPLAYED) return Result.failure(PushException(PushError.SERVER))
         }
         return r.mapCatching { a ->
@@ -196,27 +208,31 @@ class RelayClient internal constructor(
     private fun <T> Result<T>.notInvalidField(): Result<T> =
         if (errorOf(this) == PushError.INVALID_FIELD) Result.failure(PushException(PushError.SERVER)) else this
 
+    /** Wohin eine Anfrage geht und womit sie unterschrieben wird ([key]: `subscribe_key` oder Leseschlüssel). */
+    private class Target(val relayUrl: String, val clusterId: String, val deviceId: String, val key: ByteArray) {
+        constructor(cfg: PushClusterConfig, deviceId: String) : this(cfg.relayUrl, cfg.clusterId, deviceId, cfg.subscribeKey)
+    }
+
     /** @property date Uhr des Relays (`Date`-Kopf), falls genannt. */
     private class Answer(val body: String, val date: Instant?)
 
     private suspend fun call(cfg: PushClusterConfig, deviceId: String, method: String, path: String, body: ByteArray?): Result<String> =
-        exchange(cfg, deviceId, method, path, body).map { it.body }
+        exchange(Target(cfg, deviceId), method, path, body).map { it.body }
 
     /** Schickt eine unterschriebene Anfrage und liefert die Antwort. [body] `null`: kein Körper. */
     private suspend fun exchange(
-        cfg: PushClusterConfig,
-        deviceId: String,
+        to: Target,
         method: String,
         path: String,
         body: ByteArray?,
         replayIsSuccess: Boolean = true,
     ): Result<Answer> {
         // App-gelieferte Werte: Programmierfehler
-        require(ID.matches(deviceId)) { "invalid device id" }
+        require(ID.matches(to.deviceId)) { "invalid device id" }
         // Aus der Konfiguration (Einrichtungslink): nie werfen, sondern als Ergebnis melden
-        val base = cfg.relayUrl.toHttpUrlOrNull()
+        val base = to.relayUrl.toHttpUrlOrNull()
         if (base == null || !base.isHttps || base.username.isNotEmpty() || base.password.isNotEmpty() ||
-            !ID.matches(cfg.clusterId) || cfg.subscribeKey.size != KEY_BYTES
+            !ID.matches(to.clusterId) || to.key.size != KEY_BYTES
         ) {
             return Result.failure(PushException(PushError.INVALID_CONFIG))
         }
@@ -228,7 +244,7 @@ class RelayClient internal constructor(
             val rb = Request.Builder().url(url)
                 .header("Accept", "application/json")
                 .header(RelaySignature.HEADER_TIMESTAMP, ts.toString())
-                .header(RelaySignature.HEADER_SIGNATURE, RelaySignature.sign(cfg.subscribeKey, method, url.encodedPath, ts, body ?: ByteArray(0)))
+                .header(RelaySignature.HEADER_SIGNATURE, RelaySignature.sign(to.key, method, url.encodedPath, ts, body ?: ByteArray(0)))
             val req = when (method) {
                 "PUT" -> rb.put((body ?: ByteArray(0)).toRequestBody(JSON))
                 "GET" -> rb.get()
