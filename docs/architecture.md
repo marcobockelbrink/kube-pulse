@@ -224,7 +224,8 @@ unterscheidet deshalb geplantes von ungeplantem (`internal/pulse/nodes.go`, Entw
   Verlauf der Ampelwechsel nicht verdrängt.
 - Fragen beide Replikas die Einstellungen in derselben Sekunde ab, trägt die `GET`-Anfrage
   dieselbe Unterschrift; der Relay nimmt jede Unterschrift nur einmal, eine Replika bekommt
-  `replayed` und holt den Stand beim nächsten Bericht nach.
+  `replayed` und fragt sofort einmal mit neuem Zeitstempel nach. Scheitert auch das, holt sie
+  den Stand beim nächsten Bericht nach.
 - Änderungen der Einstellungen sind je Replika auf **10 pro Minute** begrenzt
   (`ResourceExhausted`); das Ablegen beim Relay hat sein eigenes Kontingent (60 je Cluster
   und Stunde).
@@ -755,8 +756,8 @@ agent tells planned from unplanned (`internal/pulse/nodes.go`, design
 - Node entries take at most 100 of the 200 history slots, so a pool rotation does not push
   out the history of colour changes.
 - If both replicas fetch the settings in the same second, the `GET` request carries the same
-  signature; the relay accepts each signature once, one replica gets `replayed` and catches up
-  at its next report.
+  signature; the relay accepts each signature once, one replica gets `replayed` and asks
+  once more right away with a new timestamp. If that fails too, it catches up at its next report.
 - Changing the settings is limited to **10 per minute** per replica (`ResourceExhausted`);
   storing at the relay has its own quota (60 per cluster and hour).
 - A node that is created and deleted before the watch sees it stays invisible.

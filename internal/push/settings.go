@@ -118,8 +118,18 @@ func (c *SettingsClient) Put(ctx context.Context, version int64, blob string) er
 
 // Get fetches the stored settings; known is the version the caller already
 // has (0 = none), sent as If-None-Match. ErrSettingsNotModified on 304,
-// ErrSettingsNotFound on 404.
+// ErrSettingsNotFound on 404. If another replica asked with the same timestamp
+// (a GET has no body, so both carry the same signature), it asks once more:
+// nextTS moves the timestamp on. ErrSettingsReplayed if that is refused too.
 func (c *SettingsClient) Get(ctx context.Context, known int64) (int64, string, error) {
+	v, blob, err := c.get(ctx, known)
+	if errors.Is(err, ErrSettingsReplayed) {
+		return c.get(ctx, known)
+	}
+	return v, blob, err
+}
+
+func (c *SettingsClient) get(ctx context.Context, known int64) (int64, string, error) {
 	resp, b, err := c.do(ctx, http.MethodGet, nil, known)
 	if err != nil {
 		return 0, "", err
@@ -129,6 +139,14 @@ func (c *SettingsClient) Get(ctx context.Context, known int64) (int64, string, e
 		return 0, "", ErrSettingsNotModified
 	case resp.StatusCode == http.StatusNotFound:
 		return 0, "", ErrSettingsNotFound
+	case resp.StatusCode == http.StatusConflict:
+		var p struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(b, &p) == nil && p.Error == "replayed" {
+			return 0, "", ErrSettingsReplayed
+		}
+		return 0, "", httpError{code: resp.StatusCode}
 	case resp.StatusCode != http.StatusOK:
 		return 0, "", httpError{code: resp.StatusCode}
 	}
