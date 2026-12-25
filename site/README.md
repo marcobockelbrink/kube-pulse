@@ -1,211 +1,178 @@
-# Website Kube Pulse – Ausrollen
+# Kube Pulse website – deployment
 
-Statische Seite unter `https://kube-pulse.app/` (die alte Adresse `kube-puls.bockelbrink.net`, `www.kube-pulse.app`, `kubepulse.app` und `www.kubepulse.app` leiten dauerhaft dorthin weiter). Quelle: `site/public/`,
-Caddy-Block: `site/caddy/kube-puls.caddy`, Ausrollen: `site/deploy.sh`.
+**English** · [Deutsch](README.de.md)
 
-Die Seite läuft in einem **gemeinsamen** Produktions-Caddy (in Docker) neben
-anderen Live-Seiten. Oberste Regel: Wir überschreiben nichts
-von anderen, und andere überschreiben nichts von uns.
+Static site at `https://kube-pulse.app/` (the old address `kube-puls.bockelbrink.net`, `www.kube-pulse.app`, `kubepulse.app` and `www.kubepulse.app` redirect there permanently). Source: `site/public/`,
+Caddy block: `site/caddy/kube-puls.caddy`, deployment: `site/deploy.sh`.
 
-## Ziel einrichten (einmalig)
+The site runs in a **shared** production Caddy (in Docker) next to other live
+sites. The first rule: we overwrite nothing that belongs to others, and others
+overwrite nothing of ours.
 
-Server, Pfad und Containername stehen bewusst nicht im Repo. Das Skript liest
-sie aus der lokalen Datei `site/deploy.env` (per `.gitignore` ausgeschlossen):
+## Set up the target (once)
+
+Server, path and container name are deliberately not in the repository. The
+script reads them from the local file `site/deploy.env` (excluded via `.gitignore`):
 
 ```sh
 cp site/deploy.env.example site/deploy.env
-chmod 600 site/deploy.env          # sonst verweigert das Skript die Datei
-$EDITOR site/deploy.env            # KP_REMOTE, KP_BASE, KP_CONTAINER eintragen
+chmod 600 site/deploy.env          # otherwise the script refuses the file
+$EDITOR site/deploy.env            # fill in KP_REMOTE, KP_BASE, KP_CONTAINER
 ```
 
-- `KP_REMOTE`: SSH-Host-Alias (aus `~/.ssh/config`)
-- `KP_BASE`: absoluter Pfad des Caddy-Konfigurationsordners auf dem Server
-- `KP_CONTAINER`: Name des Caddy-Containers (`KP_CADDY` wird daraus
+- `KP_REMOTE`: SSH host alias (from `~/.ssh/config`)
+- `KP_BASE`: absolute path of the Caddy configuration directory on the server
+- `KP_CONTAINER`: name of the Caddy container (`KP_CADDY` is derived from it:
   `docker exec $KP_CONTAINER caddy`)
 
-Die Datei wird nur gelesen, wenn sie eine normale Datei ist, dir gehört und
-nicht für Gruppe oder Welt schreibbar ist. Schon gesetzte Umgebungsvariablen
-gehen vor. Fehlt ein Wert, bricht das Skript mit einer Meldung ab.
+The file is read only if it is a regular file, belongs to you and is not
+writable by group or world. Environment variables that are already set take
+precedence. If a value is missing, the script stops with a message.
 
-## Ausrollen
+## Deploy
 
-Nur nach Marcos „roll aus“.
+Only after Marco says "roll aus" (deploy).
 
 ```sh
-site/deploy.sh               # = --dry-run: zeigt, was passieren würde, ändert nichts
-site/deploy.sh --apply       # rollt aus, fragt vorher nach (Antwort: yes)
-site/deploy.sh --check       # prüft danach den Stand, ändert nichts (Exit 0 = alles gleich)
+site/deploy.sh               # = --dry-run: shows what would happen, changes nothing
+site/deploy.sh --apply       # deploys, asks first (answer: yes)
+site/deploy.sh --check       # checks the state afterwards, changes nothing (exit 0 = all in sync)
 ```
 
-`--apply` ablaufend: Vorprüfung (inkl. `check.sh` und `caddy validate` der
-*aktuellen* Konfiguration) → HTTP-Code aller Seiten im Caddyfile („vorher“) →
-Rückfrage → Sicherung des Caddyfiles mit sha256 → `rsync` der Dateien →
-`sites/kube-puls.caddy` schreiben → sha256 erneut prüfen und erst dann die
-Import-Zeile anhängen → `caddy validate` → `caddy reload` → HTTP-Codes „nachher“
-(jede Abweichung = Fehler) → Rauchtest der neuen Seite (6 Seiten HTTP 200 und
-genau die CSP aus `site/caddy/kube-puls.caddy`, bis 60 s Wartezeit für das erste
-Zertifikat).
+What `--apply` does, in order: preliminary checks (including `check.sh` and
+`caddy validate` of the *current* configuration) → HTTP code of all sites in the
+Caddyfile ("before") → confirmation prompt → backup of the Caddyfile with sha256 →
+`rsync` of the files → write `sites/kube-puls.caddy` → check the sha256 again and
+only then append the import line → `caddy validate` → `caddy reload` → HTTP codes
+"after" (any difference = error) → smoke test of the new site (6 pages HTTP 200 and
+exactly the CSP from `site/caddy/kube-puls.caddy`, waiting up to 60 s for the first
+certificate).
 
-`--check` warnt außerdem, wenn das Caddyfile oder eine `sites/*.caddy` eine
-`log`-Direktive enthält (Datei:Zeile), denn die Datenschutzseite verspricht
-keine Zugriffsprotokolle. Die Warnung ändert den Exit-Code nicht.
+`--check` also warns if the Caddyfile or a `sites/*.caddy` contains a `log`
+directive (file:line), because the privacy page promises no access logs. The
+warning does not change the exit code.
 
-Exit-Codes: `0` ok · `1` abgebrochen (nichts geändert oder zurückgerollt) ·
-`3` neue Seite antwortet nicht richtig, andere Seiten unverändert, Konfiguration
-bleibt stehen (bewusst kein Abriss, Entscheidung von Hand) · `4` Rückrollen
-unvollständig, Handarbeit nötig.
+Exit codes: `0` ok · `1` aborted (nothing changed, or rolled back) ·
+`3` the new site does not answer correctly, other sites unchanged, configuration
+stays in place (deliberately no teardown, decide by hand) · `4` rollback
+incomplete, manual work needed.
 
-## Was das Skript anfasst – und was nicht
+## What the script touches – and what it does not
 
-Basis auf dem Server: `KP_BASE` (im Container `/etc/caddy`, schreibgeschützt
-eingehängt). Das ist ein Git-Checkout eines **anderen** Projekts.
+Base on the server: `KP_BASE` (in the container `/etc/caddy`, mounted
+read-only). This is a Git checkout of **another** project.
 
-Fasst an:
-- `Caddyfile`: hängt einmalig `import sites/*.caddy` ans Ende (davor ein
-  Zeilenumbruch, falls die Datei ohne endet). Nur wenn die Zeile fehlt und die
-  Datei noch exakt die gesicherte sha256 hat. Keine bestehende Zeile ändert sich.
-- `sites/kube-puls.caddy` (unser Block), `sites/Caddyfile.vor-kube-puls-<zeit>`
-  (Sicherung), ggf. `sites/kube-puls.caddy.vor-<zeit>` (vorheriger Block).
-- `kube-puls/` (unsere Dateien, `rsync --delete` nur innerhalb davon; das Ziel
-  muss auf `/kube-puls/` enden, sonst Abbruch).
-- `caddy validate` und `caddy reload` im Container. Kein Neustart.
-- Eine SSH-Verbindung: Das Skript öffnet zu Beginn eine Master-Verbindung
-  (`~/.ssh/cm-kp-%C`, ein Touch ID), alle Aufrufe inkl. `rsync` nutzen sie,
-  am Ende wird sie geschlossen.
+It touches:
+- `Caddyfile`: appends `import sites/*.caddy` once at the end (preceded by a line
+  break if the file does not end with one). Only if the line is missing and the
+  file still has exactly the backed-up sha256. No existing line changes.
+- `sites/kube-puls.caddy` (our block), `sites/Caddyfile.vor-kube-puls-<time>`
+  (backup), and if applicable `sites/kube-puls.caddy.vor-<time>` (previous block).
+- `kube-puls/` (our files, `rsync --delete` only inside it; the target must end
+  in `/kube-puls/`, otherwise the script aborts).
+- `caddy validate` and `caddy reload` in the container. No restart.
+- One SSH connection: at the start the script opens a master connection
+  (`~/.ssh/cm-kp-%C`, one Touch ID), all calls including `rsync` use it, and it is
+  closed at the end.
 
-Fasst nicht an: alle anderen Dateien und Verzeichnisse dort, andere Seitenblöcke, den Container selbst, Git im anderen Repo
-(es wird nichts committet). Das Skript bricht ab, falls `sites/` oder
-`kube-puls/` dort von Git verfolgt werden.
+It does not touch: any other files and directories there, other site blocks, the container itself, Git in the other repository
+(nothing is committed). The script aborts if `sites/` or `kube-puls/` are tracked
+by Git there.
 
-## Rückrollen durch das Skript
+## Rollback by the script
 
-Das Skript macht nur rückgängig, was **dieser** Lauf getan hat:
-- Caddyfile: nur wenn es exakt „Sicherung + unsere Import-Zeile“ ist, wird es
-  per `truncate` auf die alte Länge gekürzt und die sha256 geprüft. Hat jemand
-  nach unserem Anhängen etwas geändert, bleibt die Datei unangetastet (Exit 4).
-- `sites/kube-puls.caddy`: nur wenn dieser Lauf ihn geschrieben hat (entfernt
-  bzw. Vorversion zurück).
-- Reload: wenn einer versucht wurde (auch ein fehlgeschlagener).
-- Weichen andere Seiten nach dem Reload ab, werden nur diese zweimal im
-  Abstand von 5 s nachgeprüft; erst eine bleibende Abweichung löst das
-  Rückrollen aus. Antworten Seiten schon vorher mit `000`, warnt das Skript,
-  dass der Vergleich für sie schwach ist.
+The script only undoes what **this** run did:
+- Caddyfile: only if it is exactly "backup + our import line" is it cut back to the
+  old length with `truncate` and the sha256 checked. If someone changed something
+  after we appended, the file stays untouched (exit 4).
+- `sites/kube-puls.caddy`: only if this run wrote it (removed, or the previous
+  version restored).
+- Reload: if one was attempted (even a failed one).
+- If other sites differ after the reload, only those are checked again, twice, 5 s
+  apart; only a lasting difference triggers the rollback. If sites already answered
+  `000` before, the script warns that the comparison is weak for them.
 
-## Alte Sicherungen aufräumen
+## Clean up old backups
 
-Jeder `--apply`-Lauf legt `sites/Caddyfile.vor-kube-puls-<zeit>` (und ggf.
-`sites/kube-puls.caddy.vor-<zeit>`) an; das Skript löscht sie nie. Von Hand,
-z. B. alles älter als 30 Tage:
+Every `--apply` run creates `sites/Caddyfile.vor-kube-puls-<time>` (and if
+applicable `sites/kube-puls.caddy.vor-<time>`); the script never deletes them. By
+hand, for example everything older than 30 days:
 
 ```sh
 cd "<KP_BASE>/sites"
-find . -maxdepth 1 \( -name 'Caddyfile.vor-kube-puls-*' -o -name 'kube-puls.caddy.vor-*' \) -mtime +30 -print   # erst ansehen
-find . -maxdepth 1 \( -name 'Caddyfile.vor-kube-puls-*' -o -name 'kube-puls.caddy.vor-*' \) -mtime +30 -delete  # dann löschen
+find . -maxdepth 1 \( -name 'Caddyfile.vor-kube-puls-*' -o -name 'kube-puls.caddy.vor-*' \) -mtime +30 -print   # look first
+find . -maxdepth 1 \( -name 'Caddyfile.vor-kube-puls-*' -o -name 'kube-puls.caddy.vor-*' \) -mtime +30 -delete  # then delete
 ```
 
-## Verbleibendes Risiko
+## Remaining risk
 
-Die Import-Zeile steht in einem Checkout eines fremden Repos, aber nicht in
-dessen Git. Ein `git checkout -- Caddyfile`, `git stash` oder `git reset --hard`
-dort entfernt sie. Folge: Beim nächsten Reload ist **nur unsere** Seite weg,
-andere Seiten sind nicht betroffen. `site/deploy.sh --check` zeigt das an
-(`import line: MISSING`), ein erneutes `--apply` stellt es wieder her.
-Dauerhafte Lösung: die Zeile `import sites/*.caddy` im anderen Projekt
-committen. Das entscheidet Marco.
+The import line sits in a checkout of someone else's repository, but not in its
+Git. A `git checkout -- Caddyfile`, `git stash` or `git reset --hard` there removes
+it. Result: on the next reload **only our** site is gone, other sites are not
+affected. `site/deploy.sh --check` shows this (`import line: MISSING`), and another
+`--apply` restores it. Permanent solution: commit the line `import sites/*.caddy` in
+the other project. That is Marco's decision.
 
-## Von Hand zurückrollen
+## Roll back by hand
 
-Auf dem Server (`ssh <KP_REMOTE>`). `<zeit>` ist der Zeitstempel des Laufs, der
-zurückgenommen werden soll (aus der Ausgabe oder `ls -t sites/*.vor-*`).
-Niemals das Caddyfile neu schreiben oder aus der Sicherung kopieren: andere
-könnten es inzwischen geändert haben.
+On the server (`ssh <KP_REMOTE>`). `<time>` is the timestamp of the run to undo
+(from the output or `ls -t sites/*.vor-*`). Never rewrite the Caddyfile or copy it
+from the backup: others may have changed it in the meantime.
 
 ```sh
 cd "<KP_BASE>"
-ls -l sites/kube-puls.caddy.vor-<zeit> 2>/dev/null
+ls -l sites/kube-puls.caddy.vor-<time> 2>/dev/null
 ```
 
-**Fall A – es gibt `sites/kube-puls.caddy.vor-<zeit>`** (es gab schon einen
-früheren Stand): diesen Block zurückholen. Die Import-Zeile stammt dann aus
-einem früheren Lauf und bleibt stehen.
+**Case A – `sites/kube-puls.caddy.vor-<time>` exists** (there was an earlier
+version): bring that block back. The import line then comes from an earlier run and
+stays.
 
 ```sh
-cp -p sites/kube-puls.caddy.vor-<zeit> sites/.kube-puls.caddy.tmp
+cp -p sites/kube-puls.caddy.vor-<time> sites/.kube-puls.caddy.tmp
 mv -f sites/.kube-puls.caddy.tmp sites/kube-puls.caddy
 ```
 
-**Fall B – keine solche Datei** (erstes Ausrollen): Block entfernen und die
-angehängte Import-Zeile per `truncate` abschneiden – nur wenn das Caddyfile
-genau „Sicherung + unsere Zeile“ ist.
+**Case B – no such file** (first deployment): remove the block and cut off the
+appended import line with `truncate` – only if the Caddyfile is exactly "backup + our
+line".
 
 ```sh
 rm sites/kube-puls.caddy
-b=sites/Caddyfile.vor-kube-puls-<zeit>
-n=$(wc -c < "$b" | tr -d ' ')                          # Größe vor dem Anhängen
-head -c "$n" Caddyfile | sha256sum; sha256sum < "$b"  # beide gleich?
-tail -c +"$((n + 1))" Caddyfile | od -c               # Rest nur: (\n) import sites/*.caddy \n ?
-# Nur wenn beides stimmt:
+b=sites/Caddyfile.vor-kube-puls-<time>
+n=$(wc -c < "$b" | tr -d ' ')                          # size before appending
+head -c "$n" Caddyfile | sha256sum; sha256sum < "$b"  # both equal?
+tail -c +"$((n + 1))" Caddyfile | od -c               # rest only: (\n) import sites/*.caddy \n ?
+# Only if both are right:
 truncate -s "$n" Caddyfile
-sha256sum < Caddyfile; sha256sum < "$b"               # jetzt gleich
+sha256sum < Caddyfile; sha256sum < "$b"               # equal now
 ```
 
-Stimmt eine der beiden Prüfungen nicht, hat jemand nach uns etwas geändert:
-das Caddyfile **nicht** anfassen und mit den Verantwortlichen des anderen
-Projekts klären.
+If either check fails, someone changed something after us: do **not** touch the
+Caddyfile and sort it out with the people responsible for the other project.
 
-**Dann (beide Fälle): erst prüfen, nur bei Erfolg neu laden.**
+**Then (both cases): validate first, reload only if that succeeds.**
 
 ```sh
 docker exec "<KP_CONTAINER>" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
   && docker exec "<KP_CONTAINER>" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
-# Optional, nur Fall B: unsere Dateien löschen (ohne Block nicht ausgeliefert)
+# Optional, case B only: delete our files (not served without the block)
 rm -r kube-puls
 ```
 
 ## Tests
 
 ```sh
-bash site/tests/deploy_test.sh    # lokal, Fake-Server im Temp-Verzeichnis, Stubs für caddy/curl, kein SSH
-bash site/tests/caddy_validate.sh # echter caddy:2.11.9 per Docker, mit site/caddy/sicherheitskopfzeilen.caddy.example
-bash site/tests/check_test.sh     # Seitenprüfer
+bash site/tests/deploy_test.sh    # local, fake server in a temp directory, stubs for caddy/curl, no SSH
+bash site/tests/caddy_validate.sh # real caddy:2.11.9 via Docker, with site/caddy/sicherheitskopfzeilen.caddy.example
+bash site/tests/check_test.sh     # page checker
 shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
 ```
 
----
+## QR codes
 
-## English summary
-
-Static site for `kube-pulse.app` (the old `kube-puls.bockelbrink.net`, `www.kube-pulse.app`, `kubepulse.app` and `www.kubepulse.app` redirect there permanently), served by a **shared** production
-Caddy (in Docker) next to other live sites. The target (ssh alias, config dir,
-container name) is not in the repo: copy `site/deploy.env.example` to the
-gitignored `site/deploy.env`, fill it in and `chmod 600` it; the script refuses
-a group- or world-writable file and refuses to run without a target. Deploy with `site/deploy.sh` (default dry-run),
-then `--apply`, then `--check`. The script only appends `import sites/*.caddy`
-to the shared Caddyfile (once, guarded by a sha256 check), and otherwise writes
-only `sites/kube-puls.caddy`, its backups under `sites/`, and `kube-puls/`
-(`rsync --delete` scoped there). It validates, reloads (no restart), compares
-the HTTP codes of all other sites before/after and rolls back on any
-difference. A failing smoke test of the new site alone does not tear anything
-down (exit 3; operator decides). The smoke test requires exactly the CSP from
-`site/caddy/kube-puls.caddy`; `--check` also warns about any `log` directive
-(the privacy page promises no access logs). Remaining risk: the import line lives
-uncommitted in another repo's checkout, so a `git checkout -- Caddyfile` there
-drops our site (only ours) on the next reload; the fix is to commit the line
-in that repo, which is Marco's call. Manual rollback: if `sites/kube-puls.caddy.vor-<time>`
-exists, copy it back (the import line stays); otherwise remove
-`sites/kube-puls.caddy` and `truncate` the Caddyfile back to the backup's size,
-only after checking that it is exactly backup + our line (never rewrite the
-file). Then `caddy validate`, and reload only if that succeeds. The script's own rollback
-only undoes what that run did (truncate our append if the file is exactly
-backup + our line; block only if written by that run; reload if one was
-attempted). Backups accumulate under `sites/`; clean up old ones by hand
-(`find … -mtime +30 -delete`, see above). One SSH master connection
-(`~/.ssh/cm-kp-%C`) is opened per run and closed at the end.
-
-## QR-Codes
-
-`public/assets/qr/*.svg` zeigen die Links zum App Store und zum Android-Test. Ändert sich ein Link, neu erzeugen
-(Stil als Attribut, damit die CSP `style-src 'self'` nicht stört):
+`public/assets/qr/*.svg` show the links to the App Store and the Android test. If a link changes, regenerate them
+(style as an attribute, so that the CSP `style-src 'self'` does not interfere):
 
 ```sh
 qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/appstore.svg "https://apps.apple.com/app/kube-puls/id6844105474"
@@ -213,26 +180,26 @@ qrencode -t svg --svg-path -m 4 -l M -o public/assets/qr/android-test.svg "https
 sed -i '' 's/style="stroke:#000000"/stroke="#000000"/' public/assets/qr/*.svg
 ```
 
-## Besucherzählung (Umami)
+## Visitor statistics (Umami)
 
-Jede Seite lädt im `<head>` genau dieses Tag (Website „kube-pulse.app“ in der Umami-Instanz
+Every page loads exactly this tag in its `<head>` (website "kube-pulse.app" in the Umami instance
 statistik.bockelbrink.net):
 
 ```html
 <script defer src="/statistik/script.js" data-website-id="c8191499-b332-4e68-b94e-b1ba174f9ab8" data-host-url="/statistik" data-do-not-track="true"></script>
 ```
 
-Caddy reicht unter `/statistik/` nur `script.js` und `api/send` an `statistik-umami:3000` durch, alles
-andere ist 404; die CSP bleibt bei `'self'`. Links zum App Store und zu Google Play tragen
-`data-umami-event="appstore"` bzw. `"google-play"` (Teilnahme am Test) und `"google-play-install"` (Store-Eintrag). `check.sh` meldet Seiten ohne das Tag, jedes andere
-Skript und Store-Links ohne Ereignis. Neue Seiten brauchen das Tag; der Abschnitt „Besucherzählung“
-in der Datenschutzerklärung (DE/EN) beschreibt, was gezählt wird.
+Under `/statistik/` Caddy passes only `script.js` and `api/send` on to `statistik-umami:3000`, everything
+else is 404; the CSP stays at `'self'`. Links to the App Store and Google Play carry
+`data-umami-event="appstore"`, `"google-play"` (joining the test) and `"google-play-install"` (store listing). `check.sh` reports pages without the tag, any other
+script, and store links without an event. New pages need the tag; the visitor statistics section
+in the privacy policy (DE/EN) describes what is counted.
 
-Kopfzeilen, mit denen ein Besucher eine andere IP-Adresse oder ein anderes Land vortäuschen könnte
-(`X-Real-IP`, `Forwarded`, `CF-*`, `X-Vercel-*`, `CloudFront-*`, `EO-*` u. a.), entfernt Caddy vor
-dem Weiterreichen. `True-Client-IP` (liest Umami als Erstes) und `X-Forwarded-For` setzt Caddy
-selbst auf die Adresse, die es gesehen hat. Nicht abgedeckt: Umami nimmt auch ein Feld `ip` im
-JSON von `api/send` an; damit lassen sich Zählungen weiter verfälschen (hingenommen, die
-Website-ID ist ohnehin öffentlich). Wie sich der Block wirklich
-verhält (Erlaubnisliste, Pfad-Tricks, Kopfzeilen), prüft `tests/statistik_proxy_test.sh` mit dem
-Caddy-Image des Servers und einem Echo-Dienst statt Umami (braucht Docker).
+Caddy removes headers with which a visitor could fake another IP address or country
+(`X-Real-IP`, `Forwarded`, `CF-*`, `X-Vercel-*`, `CloudFront-*`, `EO-*` and others) before
+passing requests on. Caddy itself sets `True-Client-IP` (which Umami reads first) and `X-Forwarded-For`
+to the address it saw. Not covered: Umami also accepts an `ip` field in the JSON of
+`api/send`, so counts can still be falsified (accepted; the website ID is public
+anyway). How the block really behaves (allow-list, path tricks, headers) is checked by
+`tests/statistik_proxy_test.sh` with the server's Caddy image and an echo service instead of Umami
+(needs Docker).

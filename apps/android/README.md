@@ -1,89 +1,91 @@
-# Kube Pulse für Android
+# Kube Pulse for Android
 
-Native Android-App (Kotlin, Jetpack Compose): Ampel für mehrere Kubernetes-Cluster, rein lesend, mit Push.
-Anleitung, Sicherheitsmodell und Push: [docs/app-android.md](../../docs/app-android.md).
-Store-Eintrag, Datensicherheit und Prüfhinweise: [`play/`](play/).
+**English** · [Deutsch](README.de.md)
 
-Gradle-Projekt mit vier Modulen (dazu `buildSrc`):
+Native Android app (Kotlin, Jetpack Compose): a traffic light for several Kubernetes clusters, read-only, with push.
+Guide, security model and push: [docs/app-android.md](../../docs/app-android.md).
+Play listing, Data safety and reviewer notes: [`play/`](play/).
 
-- `core` – reines Kotlin/JVM (Paket `io.github.marcobockelbrink.kubepulse.core`), ohne Android.
-  Tests laufen mit JUnit gegen die gemeinsamen Vektoren in `testdata/` im Repo-Wurzelverzeichnis
-  (Systemeigenschaft `kp.testdata`).
-- `app` – Android-Hülle (Jetpack Compose), Paket/`applicationId` `io.github.marcobockelbrink.kubepulse`.
-  Die gRPC-Klassen (protobuf-lite, grpc-java, grpc-kotlin) werden beim Bauen aus
-  `proto/kubepulse/v1/*.proto` erzeugt (Java-Paket `kubepulse.v1`), nichts davon wird eingecheckt.
-- `shared` – Android-Bibliothek (minSdk 29) für `app` und `wear`: verschlüsselte Ablage (`SecureFile`), App-Symbol,
-  Ampel-Symbole, -Wörter und -Farben des Widgets. Texte und Farben dort werden über die eigene `R`-Klasse
-  (`…kubepulse.shared.R`) angesprochen.
-- `wear` – Uhr-App (Wear OS, minSdk 30) mit eigenem Bundle, aber derselben `applicationId` und Signatur wie `app`; sonst
-  stellt die Data Layer zwischen Handy und Uhr nichts zu. Kein Firebase, keine eigenen Mitteilungen.
-- `buildSrc` – gemeinsame Build-Bausteine: Upload-Signierung (`UploadSigning.kt`) und Prüfung der
-  Manifest-Berechtigungen (`CheckManifestPermissions.kt`).
+Gradle project with four modules (plus `buildSrc`):
 
-## Voraussetzungen
+- `core` – plain Kotlin/JVM (package `io.github.marcobockelbrink.kubepulse.core`), without Android.
+  Tests run with JUnit against the shared vectors in `testdata/` in the repository root
+  (system property `kp.testdata`).
+- `app` – Android shell (Jetpack Compose), package/`applicationId` `io.github.marcobockelbrink.kubepulse`.
+  The gRPC classes (protobuf-lite, grpc-java, grpc-kotlin) are generated from
+  `proto/kubepulse/v1/*.proto` at build time (Java package `kubepulse.v1`); none of it is checked in.
+- `shared` – Android library (minSdk 29) for `app` and `wear`: encrypted storage (`SecureFile`), app icon,
+  traffic-light symbols, words and colours of the widget. Its texts and colours are accessed through its own `R` class
+  (`…kubepulse.shared.R`).
+- `wear` – watch app (Wear OS, minSdk 30) with its own bundle but the same `applicationId` and signature as `app`; otherwise
+  the Data Layer delivers nothing between phone and watch. No Firebase, no notifications of its own.
+- `buildSrc` – shared build logic: upload signing (`UploadSigning.kt`) and the manifest permission check
+  (`CheckManifestPermissions.kt`).
+
+## Prerequisites
 
 - JDK 17
-- Android SDK mit Plattform 36 (`ANDROID_HOME` oder `local.properties` mit `sdk.dir=…`)
-- Gradle kommt über den Wrapper (`./gradlew`)
+- Android SDK with platform 36 (`ANDROID_HOME` or `local.properties` with `sdk.dir=…`)
+- Gradle comes with the wrapper (`./gradlew`)
 
-## Befehle
+## Commands
 
-Aus dem Repo-Wurzelverzeichnis:
+From the repository root:
 
-| Befehl | Was |
+| Command | What |
 | --- | --- |
-| `make -C apps/android test` | Unit-Tests (`:core:test`, `:shared:testDebugUnitTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`) |
-| `make -C apps/android check` | Tests, Lint, Debug-APKs, Release-Bundles von Handy und Uhr (wie CI) |
-| `make -C apps/android bundle` | Release-Bundle (`app/build/outputs/bundle/release/`) |
-| `make -C apps/android bundle-wear` | Release-Bundle der Uhr (`wear/build/outputs/bundle/release/`) |
+| `make -C apps/android test` | Unit tests (`:core:test`, `:shared:testDebugUnitTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`) |
+| `make -C apps/android check` | Tests, lint, debug APKs, release bundles of phone and watch (like CI) |
+| `make -C apps/android bundle` | Release bundle (`app/build/outputs/bundle/release/`) |
+| `make -C apps/android bundle-wear` | Release bundle of the watch app (`wear/build/outputs/bundle/release/`) |
 
-Mit `KP_WEAR_SHOTS=<Verzeichnis>` legen die Tests von `wear` Bilder ihrer Seiten dort ab.
+With `KP_WEAR_SHOTS=<directory>` the `wear` tests save pictures of their screens there.
 
-## Instrumentierte Tests (Emulator)
+## Instrumented tests (emulator)
 
-Nicht in der CI. Ein Emulator (API 29+) oder Gerät muss laufen:
+Not in CI. An emulator (API 29+) or a device must be running:
 
 ```sh
 ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-Sie prüfen Keystore-Schlüssel (StrongBox/TEE, nicht exportierbar), TLS 1.3 mit Client-Zertifikat,
-gRPC und die verschlüsselte Ablage. `PushProbeTest` wird ohne eigene Argumente übersprungen (siehe unten);
-`R8SmokeTest` läuft gegen den minifizierten Release-Build (`-Pkp.r8Smoke`, Befehl in `app/build.gradle.kts`).
+They check Keystore keys (StrongBox/TEE, not exportable), TLS 1.3 with a client certificate,
+gRPC and the encrypted storage. `PushProbeTest` is skipped without its own arguments (see below);
+`R8SmokeTest` runs against the minified release build (`-Pkp.r8Smoke`, command in `app/build.gradle.kts`).
 
-## Release-Signierung
+## Release signing
 
-Play App Signing hält den App-Schlüssel; lokal gibt es nur den Upload-Schlüssel, nie im Repo:
+Play App Signing holds the app key; locally there is only the upload key, never in the repository:
 
-- Keystore `~/.config/kube-puls/upload-keystore.p12` (PKCS12, RSA 4096, Alias `upload`),
-  anderer Pfad über `KP_UPLOAD_KEYSTORE`.
-- Passwort nur im macOS-Schlüsselbund (Dienst `kube-puls-upload-key`, Konto `upload`), für Store und Schlüssel gleich.
+- Keystore `~/.config/kube-puls/upload-keystore.p12` (PKCS12, RSA 4096, alias `upload`),
+  another path via `KP_UPLOAD_KEYSTORE`.
+- Password only in the macOS keychain (service `kube-puls-upload-key`, account `upload`), the same for store and key.
 
 ```sh
 export KP_UPLOAD_KEY_PASSWORD="$(security find-generic-password -s kube-puls-upload-key -a upload -w)"
-make -C apps/android bundle      # signiert: app/build/outputs/bundle/release/app-release.aab
+make -C apps/android bundle      # signed: app/build/outputs/bundle/release/app-release.aab
 jarsigner -verify apps/android/app/build/outputs/bundle/release/app-release.aab
 unset KP_UPLOAD_KEY_PASSWORD
 ```
 
-Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt `bundleRelease` unsigniert (CI). Ist das Passwort oder
-`KP_UPLOAD_KEYSTORE` gesetzt und der Keystore fehlt, bricht der Build ab.
+Without `KP_UPLOAD_KEY_PASSWORD`, `bundleRelease` stays unsigned (CI). If the password or
+`KP_UPLOAD_KEYSTORE` is set and the keystore is missing, the build fails.
 
-## Versionen
+## Versions
 
-- `versionCode` aus der Gradle-Property `kp.versionCode` (Standard 1), z. B. `./gradlew -Pkp.versionCode=7 …`
-- Uhr: eigene Property `kp.wearVersionCode` (Standard 1000000), hochgeladene Codes ab 1000001. Google Play verlangt, dass jeder
-  Code in der ganzen App (Handy und Uhr) nur einmal vorkommt. Ein signierter Release-Build der Uhr mit kleinerem Code bricht ab.
-- `versionName` aus der Datei `VERSION` im Repo-Wurzelverzeichnis, sonst `0.1.0`
+- `versionCode` from the Gradle property `kp.versionCode` (default 1), e.g. `./gradlew -Pkp.versionCode=7 …`
+- Watch: its own property `kp.wearVersionCode` (default 1000000), uploaded codes from 1000001. Google Play requires each
+  code to be unique across the whole app (phone and watch). A signed release build of the watch app with a lower code fails.
+- `versionName` from the file `VERSION` in the repository root, otherwise `0.1.0`
 
-## Abhängigkeiten prüfen
+## Dependency verification
 
-`gradle/verification-metadata.xml` hält die SHA-256 jeder Bibliothek und jedes Plugins fest; weicht eine
-heruntergeladene Datei ab, bricht der Build ab („Dependency verification failed“). Nach einem Versions-Bump
-die Datei in zwei Läufen neu schreiben und den Diff ansehen, bevor er committet wird. Gradle trägt nur die Builds des eigenen Systems ein; für `aapt2`,
-`protoc` und `protoc-gen-grpc-java` die Linux- (CI) und Intel-Mac-Varianten von Maven Central bzw. Google Maven
-laden, gegen die veröffentlichte `.sha1` prüfen und die SHA-256 von Hand ergänzen (oder die Läufe zusätzlich unter Linux ausführen). Beide Läufe mit leerem Cache
-(`GRADLE_USER_HOME=$(mktemp -d)`), sonst fehlen Einträge, die lokal schon geprüft im Cache liegen:
+`gradle/verification-metadata.xml` pins the SHA-256 of every library and plugin; if a downloaded file differs, the
+build fails ("Dependency verification failed"). After a version bump, rewrite the file in two runs and review the diff
+before committing it. Gradle only records the builds of the host system; for `aapt2`, `protoc` and
+`protoc-gen-grpc-java`, download the Linux (CI) and Intel Mac variants from Maven Central or Google Maven, check them
+against the published `.sha1` and add the SHA-256 by hand (or also do the runs on Linux). Do both runs with an empty cache
+(`GRADLE_USER_HOME=$(mktemp -d)`), otherwise entries that are already verified in the local cache are missing:
 
 ```sh
 ./gradlew --no-configuration-cache --write-verification-metadata sha256 :core:test :shared:testDebugUnitTest \
@@ -93,46 +95,26 @@ laden, gegen die veröffentlichte `.sha1` prüfen und die SHA-256 von Hand ergä
   :app:assembleAndroidTest :app:assembleRelease
 ```
 
-## Firebase (Push)
+## Firebase (push)
 
-`google-services.json` liegt nie im Repo. Der Build sucht sie unter `$KP_GOOGLE_SERVICES_JSON`,
-sonst unter `~/.config/kube-puls/google-services.json`, und liest sie von dort (kein Kopieren nach `app/`).
-Ohne Datei (z. B. in CI) baut die App trotzdem, dann mit `BuildConfig.PUSH_ENABLED = false`.
-Firebase wird nur für Messaging genutzt; Analytics und Werbe-ID sind im Manifest abgeschaltet.
-Das FCM-Token entsteht erst, nachdem der Nutzer Push bestätigt hat: Schalter „Benachrichtigen, wenn der Cluster
-rot wird“ beim Hinzufügen plus „Weiter zur Anmeldung“, oder ein Schalter auf der Cluster-Seite
-(`firebase_messaging_auto_init_enabled=false` im Manifest); vorher spricht die App nicht mit Google Firebase.
+`google-services.json` is never in the repository. The build looks for it at `$KP_GOOGLE_SERVICES_JSON`,
+otherwise at `~/.config/kube-puls/google-services.json`, and reads it from there (no copying into `app/`).
+Without the file (e.g. in CI) the app still builds, then with `BuildConfig.PUSH_ENABLED = false`.
+Firebase is used for messaging only; analytics and the advertising ID are switched off in the manifest.
+The FCM token is created only after the user has confirmed push: the switch "Notify me when the cluster turns red"
+while adding a cluster plus "Continue to sign-in", or a switch on the cluster page
+(`firebase_messaging_auto_init_enabled=false` in the manifest); before that the app does not talk to Google Firebase.
 
-### Push-Probe (nur Emulator, von Hand)
+### Push probe (emulator only, by hand)
 
-`PushProbeTest` prüft den ganzen Weg: Relay → FCM → `KpMessagingService` → Benachrichtigung. Er läuft nur mit
-den Argumenten `kp.relay` und `kp.relayCa`, sonst wird er übersprungen. Ablauf:
+`PushProbeTest` checks the whole path: relay → FCM → `KpMessagingService` → notification. It runs only with
+the arguments `kp.relay` and `kp.relayCa`, otherwise it is skipped. Steps:
 
-1. Relay mit FCM lokal starten (`RELAY_LISTEN=127.0.0.1:8080`, `RELAY_FCM_CREDENTIALS_FILE=…`), davor einen
-   TLS-Vorschalter auf `127.0.0.1:8443` mit Zertifikat für `10.0.2.2` (der Emulator erreicht so den Mac).
+1. Start a relay with FCM locally (`RELAY_LISTEN=127.0.0.1:8080`, `RELAY_FCM_CREDENTIALS_FILE=…`), with a TLS
+   proxy in front of it on `127.0.0.1:8443` that has a certificate for `10.0.2.2` (this is how the emulator reaches the Mac).
 2. `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
    -Pandroid.testInstrumentationRunnerArguments.class=io.github.marcobockelbrink.kubepulse.push.PushProbeTest
    -Pandroid.testInstrumentationRunnerArguments.kp.relay=https://10.0.2.2:8443
-   -Pandroid.testInstrumentationRunnerArguments.kp.relayCa=<Base64 der CA-PEM>`
+   -Pandroid.testInstrumentationRunnerArguments.kp.relayCa=<Base64 of the CA PEM>`
 
-Die Schlüssel des Probe-Clusters entstehen im Test und werden nicht ausgegeben; nie gegen den echten Relay laufen lassen.
-
-## English
-
-Native Android app (Kotlin, Jetpack Compose), read-only, with push. Guide and security model:
-[docs/app-android.md](../../docs/app-android.md#english); Play listing, Data safety and reviewer notes: [`play/`](play/).
-
-- Build/test: `make -C apps/android test` (unit tests), `make -C apps/android check` (everything CI runs),
-  `make -C apps/android bundle` (release bundle), `make -C apps/android bundle-wear` (Wear OS app, module `wear`: same application ID and
-  signature, own version codes from 1000001 via `kp.wearVersionCode`). Instrumented tests:
-  `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`.
-- `google-services.json` lives outside the repository (`$KP_GOOGLE_SERVICES_JSON` or
-  `~/.config/kube-puls/google-services.json`); without it the app builds without push (CI).
-- Dependency verification: `gradle/verification-metadata.xml` pins SHA-256 for every artifact; after a version
-  bump regenerate it with the two `--write-verification-metadata sha256` runs shown above and review the diff; Gradle only records the
-  host's builds of `aapt2`, `protoc` and `protoc-gen-grpc-java`, so add the Linux (CI) and Intel-Mac hashes as well. Run both with an empty
-  `GRADLE_USER_HOME`, otherwise artifacts already in the local cache are missed.
-- Release signing: upload key at `~/.config/kube-puls/upload-keystore.p12` (or `KP_UPLOAD_KEYSTORE`),
-  password from the macOS keychain via
-  `export KP_UPLOAD_KEY_PASSWORD=$(security find-generic-password -s kube-puls-upload-key -a upload -w)`.
-  Without it the bundle stays unsigned.
+The probe cluster's keys are created in the test and are not printed; never run it against the real relay.

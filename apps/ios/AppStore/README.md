@@ -1,30 +1,31 @@
-# App-Store-Texte / App Store metadata
+# App Store metadata
 
-Texte für App Store Connect und TestFlight, je Sprache ein Ordner (`de-DE`, `en-US`),
-eine Datei je Feld. Grenzen von Apple: Name 30, Untertitel 30, Werbetext 170,
-Beschreibung 4000, Schlüsselwörter 100 Zeichen.
+**English** · [Deutsch](README.de.md)
 
-| Datei | Feld in App Store Connect |
+Texts for App Store Connect and TestFlight, one folder per language (`de-DE`, `en-US`),
+one file per field. Apple's limits: name 30, subtitle 30, promotional text 170,
+description 4000, keywords 100 characters.
+
+| File | Field in App Store Connect |
 |---|---|
 | `name.txt` | Name |
-| `subtitle.txt` | Untertitel |
-| `promotional_text.txt` | Werbetext |
-| `description.txt` | Beschreibung |
-| `keywords.txt` | Schlüsselwörter |
-| `release_notes.txt` | Neuerungen in dieser Version |
-| `testflight_what_to_test.txt` | TestFlight: Was soll getestet werden? |
+| `subtitle.txt` | Subtitle |
+| `promotional_text.txt` | Promotional Text |
+| `description.txt` | Description |
+| `keywords.txt` | Keywords |
+| `release_notes.txt` | What's New in This Version |
+| `testflight_what_to_test.txt` | TestFlight: What to Test |
 
-Dazu `review_notes.txt` (nur Englisch, eine Datei für beide Sprachen):
-Hinweise für Apples Prüfer („Beta App Review“-Informationen bzw. „Notizen“ bei
-der Prüfung). Sie führen zum Demo-Modus, weil Prüfer keinen eigenen Cluster haben.
+Also `review_notes.txt` (English only, one file for both languages):
+notes for Apple's reviewers ("Beta App Review" information, or "Notes" for
+the review). They lead to the demo mode, because reviewers have no cluster of their own.
 
-Bildschirmfotos in `screenshots/`: iPhone gerahmt und hell (`capture.sh`, dann `render.sh`,
-1320 × 2868), iPad 13" ohne Rahmen und dunkel unter `screenshots/ipad/{de-DE,en-US}/`
-(2064 × 2752, direkt aus dem Simulator; Aufruf steht oben in `capture.sh`). Die Widget-Bilder (`05-widgets`, `06-lockscreen`,
-auch `07-widgets` für Google Play) baut `screenshots/widgets.sh` aus den echten Widget-Ansichten.
+Screenshots in `screenshots/`: iPhone framed and light (`capture.sh`, then `render.sh`,
+1320 × 2868), iPad 13" without a frame and dark under `screenshots/ipad/{de-DE,en-US}/`
+(2064 × 2752, straight from the simulator; the command is at the top of `capture.sh`). The widget pictures (`05-widgets`, `06-lockscreen`,
+also `07-widgets` for Google Play) are built by `screenshots/widgets.sh` from the real widget views.
 
-Dazu `privacy.md`: Antworten für „App-Datenschutz“ und Text für die
-Datenschutzerklärung (URL nötig vor der Einreichung).
+Also `privacy.md`: answers for "App Privacy" and text for the
+privacy policy (URL required before submission).
 
-The texts are maintained here so they are reviewed like code. Apple's limits:
-name 30, subtitle 30, promotional text 170, description 4000, keywords 100 characters.
+The texts are maintained here so they are reviewed like code.

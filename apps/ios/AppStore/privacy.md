@@ -1,52 +1,51 @@
-# Datenschutz / Privacy
+# Privacy
 
-## App-Datenschutz in App Store Connect
+**English** · [Deutsch](privacy.de.md)
 
-Lässt sich nur in der Weboberfläche ändern, nicht per API.
+## App Privacy in App Store Connect
 
-**Was die App an den Entwickler sendet** (nur, wenn der Nutzer Mitteilungen einschaltet oder Feedback sendet;
-ohne Verknüpfung mit der Identität, kein Tracking):
+Can only be changed in the web interface, not through the API.
 
-| Apples Kategorie | Was | Wann | Zweck |
+**What the app sends to the developer** (only if the user turns on notifications or sends feedback;
+not linked to identity, no tracking):
+
+| Apple's category | What | When | Purpose |
 |---|---|---|---|
-| Kennungen → Geräte-ID | zufällige Geräte-ID, APNs-Token | Mitteilungen an | App-Funktionalität |
-| Kontaktinformationen → E-Mail-Adresse | freiwillige Angabe | Feedback | Kundendienst (App-Funktionalität) |
-| Nutzerinhalte → Fotos, sonstige Inhalte | Text, bis zu 3 Bilder | Feedback | Kundendienst (App-Funktionalität) |
+| Identifiers → Device ID | random device ID, APNs token | notifications on | App Functionality |
+| Contact Info → Email Address | voluntary | feedback | customer support (App Functionality) |
+| User Content → Photos, Other User Content | text, up to 3 pictures | feedback | customer support (App Functionality) |
 
-**Stand im App Store am 23.12.2026** (öffentliche Seite, Version 1.3.1): „Kennungen: Geräte-ID“, nicht verknüpft, Zweck
-„Sonstige Zwecke“. **Offen:** die Angaben zum Feedback fehlen dort, und der Zweck der Geräte-ID sollte
-„App-Funktionalität“ sein.
+**State in the App Store on 2026-12-23** (public page, version 1.3.1): "Identifiers: Device ID", not linked, purpose
+"Other Purposes". **Open:** the feedback details are missing there, and the purpose of the device ID should
+be "App Functionality".
 
-Keine Analyse-, Werbe- oder Absturz-SDKs. Für die Überwachung spricht die App nur mit dem Agenten und dem Anmeldedienst
-des Nutzers. Cluster-Liste, Verlauf (7 Tage), Tokens, Zertifikate und Geräteschlüssel bleiben auf dem Gerät.
-Absturzberichte gibt es nur, falls der Nutzer sie in iOS für Entwickler freigibt (Apple-Standard, nicht Teil der App).
+No analytics, advertising or crash SDKs. For monitoring, the app talks only to the user's agent and
+identity provider. Cluster list, history (7 days), tokens, certificates and device keys stay on the device.
+Crash reports exist only if the user shares them with developers in iOS (Apple default, not part of the app).
 
-### Was der Relay für Mitteilungen speichert
+### What the relay stores for notifications
 
-Je Anmeldung Geräte-ID, APNs-Token, Schalter und Schwellen sowie den zuletzt gemeldeten und zugestellten Status. Je zufälliger
-Cluster-ID offene Hinweise (Stufe und verschlüsselter Kurztext) und die verschlüsselten Einstellungen des Clusters.
-Clusternamen und Details erreichen ihn nie im Klartext. Volltext: Webseite, Abschnitt `#push-ios`.
+Per registration: device ID, APNs token, switches and thresholds, and the last reported and delivered status. Per random
+cluster ID: open notices (severity and encrypted short text) and the cluster's encrypted settings.
+Cluster names and details never reach it in plain text. Full text: website, section `#push-ios`.
 
-Ab der Version mit „Nicht erreichbar“ und Schlafzeiten (0.8.0 des Relays) speichert der Relay
-zusätzlich je Cluster-ID die Zeit der letzten Meldung und der Abmeldung des Agenten sowie die
-in der App gesetzten Schlafzeiten (Zeitzone, Wochenfenster). Das sind keine Daten über die
-Person oder das Gerät; an den Angaben in App Store Connect ändert sich nichts.
+From the version with "Unreachable" and sleep times (relay 0.8.0), the relay additionally
+stores, per cluster ID, the time of the agent's last report and sign-off and the
+sleep times set in the app (time zone, weekly windows). This is no data about the
+person or the device; the details in App Store Connect do not change.
 
-Ab der Version mit Widgets fragen diese den Relay auch bei geschlossener App nach dem Status (nur Cluster mit einem
-Schalter an, gleiche zufällige Kennungen). Gespeichert wird dabei nichts Neues; an den Angaben ändert sich nichts.
+From the version with widgets, these ask the relay for the status even when the app is closed (only clusters with a
+switch on, same random IDs). Nothing new is stored in the process; the details do not change.
 
-Ab der Version mit der App für die Apple Watch (noch nicht veröffentlicht) fragt auch die Uhr den Relay nach dem Status: dieselbe
-Abfrage und dieselben zufälligen Kennungen wie bei den Widgets, unterschrieben mit einem abgeleiteten Leseschlüssel, der nur diesen
-Stand lesen kann. Der Relay speichert dazu nichts Neues. Clusternamen, letzte Farbe, kurze Fehlertexte und der Leseschlüssel liegen im Schlüsselbund
-der Uhr, eine Kopie des zuletzt Gesendeten im Schlüsselbund des iPhones; an den Entwickler geht davon nichts. An den Angaben ändert sich nichts.
+From the version with the Apple Watch app (not released yet), the watch also asks the relay for the status: the same
+request and the same random IDs as for the widgets, signed with a derived read key that can only read this
+status. The relay stores nothing new for this. Cluster names, last colour, short fault texts and the read key are in the watch's
+keychain, a copy of what was last sent is in the iPhone's keychain; none of it goes to the developer. The details do not change.
 
-Neuere Agenten melden dem Relay außerdem, dass ein Plattform-Update läuft (nicht welches). Das sind keine Daten über die Person oder
-das Gerät. Volltext: Webseite, Abschnitt `#apple-watch`.
+Newer agents also tell the relay that a platform update is running (not which one). This is no data about the person or
+the device. Full text: website, section `#apple-watch`.
 
-## Datenschutzerklärung
+## Privacy policy
 
-Maßgeblich ist die Webseite: <https://kube-pulse.app/datenschutz/> (Quelle: `site/public/datenschutz/index.html`).
-Hier steht bewusst keine zweite Fassung.
-
-*English:* the published policy is authoritative: <https://kube-pulse.app/en/privacy/> (source:
-`site/public/en/privacy/index.html`). There is deliberately no second copy here.
+The website is authoritative: <https://kube-pulse.app/en/privacy/> (source: `site/public/en/privacy/index.html`).
+There is deliberately no second version here.

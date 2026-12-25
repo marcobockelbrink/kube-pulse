@@ -1,38 +1,32 @@
-# ADR-004: Native Apps, gemeinsam ist nur die Protobuf-Schnittstelle
+# ADR-004: Native apps, only the Protobuf contract is shared
 
-Status: accepted · Datum: 2026-12-07 · Entscheider: Marco
+**English** · [Deutsch](004-native-apps.de.md)
 
-## Kontext
+Status: accepted · Date: 2026-12-07 · Decided by: Marco
 
-ADR-001 sah für die Clients SwiftUI (iOS), Compose (Android) und eine gemeinsame Schicht in Kotlin Multiplatform (KMP) vor. Beim Entwurf der iOS-App (`docs/superpowers/specs/2026-12-07-ios-app-design.md`) zeigte sich:
+## Context
 
-- Der Geräteschlüssel liegt in der Secure Enclave und muss direkt im TLS-Handshake (mTLS) und für DPoP-Nachweise signieren. Das geht nur über Apple-APIs (Security, Network.framework).
-- gRPC unter Kotlin/Native auf iOS ist wenig erprobt; eine gemeinsame Schicht müsste genau diesen Teil trotzdem pro Plattform lösen.
-- Was übrig bliebe (Ampel-Regeln, Einrichtungs-Link), ist klein. Die Ampelfarbe rechnet ohnehin der Agent.
+For the clients, ADR-001 planned SwiftUI (iOS), Compose (Android) and a shared layer in Kotlin Multiplatform (KMP). Designing the iOS app (`docs/superpowers/specs/2026-12-07-ios-app-design.md`) showed:
 
-## Entscheidung
+- The device key lives in the Secure Enclave and must sign directly inside the TLS handshake (mTLS) and for DPoP proofs. That only works through Apple APIs (Security, Network.framework).
+- gRPC with Kotlin/Native on iOS is barely proven; a shared layer would still have to solve exactly this part per platform.
+- What would be left (traffic light rules, setup link) is small. The agent computes the traffic light colour anyway.
 
-- **Native Apps:** iOS rein in Swift/SwiftUI (`apps/ios/`), Android später nativ in Kotlin/Compose.
-- **Gemeinsam ist nur der Vertrag:** die Protobuf-Schnittstelle in `proto/kubepulse/v1/` (einzige Quelle der Wahrheit). Jede App erzeugt ihren Client-Code daraus; der erzeugte Swift-Code wird committet und in CI auf Abweichung geprüft.
-- **Gemeinsame Testdaten statt gemeinsamer Code:** Regeln, die Go und App gleich auslegen müssen, haben geteilte Testfälle (`testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json`).
-- **Die KMP-Schicht entfällt.** Keine zweite Schnittstelle im Agenten (kein Connect/HTTP/REST).
+## Decision
 
-## Verworfen
+- **Native apps:** iOS purely in Swift/SwiftUI (`apps/ios/`), Android later, native in Kotlin/Compose.
+- **Only the contract is shared:** the Protobuf interface in `proto/kubepulse/v1/` (single source of truth). Each app generates its client code from it; the generated Swift code is committed and checked for drift in CI.
+- **Shared test data instead of shared code:** rules that Go and the app must interpret identically have shared test cases (`testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json`).
+- **The KMP layer is dropped.** No second API in the agent (no Connect/HTTP/REST).
 
-- **KMP-Schicht:** spart Android-Arbeit, aber TLS mit Secure-Enclave-Schlüssel und DPoP gehen nur über Apple-APIs; gRPC unter Kotlin/Native auf iOS ist kaum erprobt.
-- **Connect/HTTP im Agenten für einen einfacheren Client:** zweite Angriffsfläche, „klingt unsicher“ (Marco).
+## Rejected
 
-## Folgen
+- **KMP layer:** saves work on Android, but TLS with a Secure Enclave key and DPoP only work through Apple APIs; gRPC with Kotlin/Native on iOS is barely proven.
+- **Connect/HTTP in the agent for a simpler client:** a second attack surface, "sounds insecure" (Marco).
 
-- Android wird eine eigene, native App mit eigenem Code für Verbindung, Anmeldung und Schlüssel (Android Keystore/StrongBox). Die Regeln stehen in der Doku und in den geteilten Testdaten.
-- Änderungen an der Schnittstelle bleiben additiv und abwärtskompatibel (Feldnummern nie wiederverwenden), damit ältere Apps und die CLI weiterlaufen.
-- ADR-001 ist angepasst (Clients).
-- **Ergänzt 2026-12-23:** Die Android-App gibt es inzwischen (`apps/android/`, [app-android.md](../app-android.md)). *English:* the Android app exists by now.
+## Consequences
 
-## English
-
-**Decision (2026-12-07, Marco):** native apps. iOS is pure Swift/SwiftUI (`apps/ios/`); Android will follow later as a native Kotlin/Compose app. The only shared artifact is the Protobuf contract in `proto/kubepulse/v1/` (single source of truth); each app generates its client code from it (the generated Swift code is committed and checked for drift in CI). Rules that Go and the apps must interpret identically get shared test vectors (`testdata/setuplink/cases.json`, `testdata/dpop/thumbprint.json`) instead of shared code. The Kotlin Multiplatform layer from ADR-001 is dropped, and the agent gets no second API (no Connect/HTTP/REST).
-
-**Why:** the device key lives in the Secure Enclave and must sign inside the TLS handshake (mTLS) and for DPoP proofs, which only works through Apple APIs (Security, Network.framework). gRPC with Kotlin/Native on iOS is barely proven, and what a shared layer could still hold (traffic-light rules, setup link) is small; the agent already computes the colour.
-
-**Consequences:** Android needs its own connection, login and key code (Android Keystore/StrongBox), guided by the docs and the shared test vectors. API changes stay additive and backward compatible so older apps and the CLI keep working. ADR-001 is updated accordingly.
+- Android becomes a separate, native app with its own code for connection, login and keys (Android Keystore/StrongBox). The rules are in the docs and in the shared test data.
+- Changes to the interface stay additive and backward compatible (never reuse field numbers), so that older apps and the CLI keep working.
+- ADR-001 is updated (clients).
+- **Added 2026-12-23:** the Android app exists by now (`apps/android/`, [app-android.md](../app-android.md)).

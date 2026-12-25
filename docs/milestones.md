@@ -1,9 +1,6 @@
-# Meilensteine / Milestones
+# Milestones
 
-Verlauf der Meilensteine (Englisch).
-Aktueller Stand: [README](../README.md).
-
-*English:* milestone history. Current status: [README](../README.md).
+Milestone history. Current status: [README](../README.md).
 
 - **M0/1 — Agent skeleton:** done — runnable agent binary with config loading,
   structured logging, graceful shutdown.

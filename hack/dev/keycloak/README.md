@@ -1,28 +1,30 @@
-# Dev-Keycloak für kube-pulse
+# Dev Keycloak for kube-pulse
 
-Nur für Entwicklung und Tests. Realm `kube-pulse` mit:
+**English** · [Deutsch](README.de.md)
 
-- Public Client `kube-pulse`: PKCE S256 Pflicht, Redirects nur `http://127.0.0.1/*` (CLI nach RFC 8252) und `io.github.marcobockelbrink.kubepulse:/oauth/callback` (iOS- und Android-App), kein Passwort-Grant, `offline_access` als optionaler Scope, „Require DPoP bound tokens“ (`dpop.bound.access.tokens`: Access- und Refresh-Token an den Geräteschlüssel gebunden, `cnf.jkt`; der Agent verlangt das mit `dpop: required`).
-- DPoP: Keycloak ≥ 26.4 nötig (dev: 26.8.2). Die CLI legt einen Geräteschlüssel je Speicher an (0600) und sendet DPoP-Nachweise bei Token- und Refresh-Anfragen sowie `dpop_jkt` im Auth-Request; ohne die Einstellung im Client gäbe es kein `cnf` und der Agent (`dpop: required`) lehnt ab. *English:* needs Keycloak >= 26.4; the realm client requires DPoP-bound tokens, so tokens carry `cnf.jkt` matching the device key.
-- Erneuerungs-Tokens rotieren (`revokeRefreshToken`, keine Wiederverwendung); Offline-Sitzung 14 Tage ohne Nutzung, höchstens 30 Tage.
-- Audience-Mapper (`kube-pulse` im `aud`), Group-Mapper mit vollem Pfad (`/kube-pulse-viewers`), Mapper für `auth_time` im Access-Token (für die Frische-Pflicht beim Geräte-Anmelden)
-- Nutzer `alice` (Mitglied von `/kube-pulse-viewers`) und `bob` (kein Mitglied); beide mit der Realm-Rolle `offline_access` (importierte Nutzer bekommen keine Standardrollen, ohne sie lehnt Keycloak die App-Anmeldung mit `offline_access` ab: `not_allowed`)
+For development and tests only. Realm `kube-pulse` with:
+
+- Public client `kube-pulse`: PKCE S256 mandatory, redirects only `http://127.0.0.1/*` (CLI per RFC 8252) and `io.github.marcobockelbrink.kubepulse:/oauth/callback` (iOS and Android app), no password grant, `offline_access` as an optional scope, "Require DPoP bound tokens" (`dpop.bound.access.tokens`: access and refresh token bound to the device key, `cnf.jkt`; the agent requires this with `dpop: required`).
+- DPoP: Keycloak ≥ 26.4 is required (dev: 26.8.2). The CLI creates one device key per store (0600) and sends DPoP proofs with token and refresh requests as well as `dpop_jkt` in the auth request; without the setting in the client there would be no `cnf` and the agent (`dpop: required`) would reject the token.
+- Refresh tokens rotate (`revokeRefreshToken`, no reuse); offline session 14 days without use, 30 days at most.
+- Audience mapper (`kube-pulse` in `aud`), group mapper with the full path (`/kube-pulse-viewers`), mapper for `auth_time` in the access token (for the fresh login requirement at device enrollment)
+- Users `alice` (member of `/kube-pulse-viewers`) and `bob` (not a member); both with the realm role `offline_access` (imported users get no default roles; without it Keycloak rejects the app login with `offline_access`: `not_allowed`)
 
 ## Start
 
 ```sh
-cp .env.example .env                    # Passwörter setzen, .env ist git-ignoriert
-../../dev-certs.sh ~/kube-pulse-dev     # einmalig, Zertifikate außerhalb des Repos
+cp .env.example .env                    # set passwords, .env is git-ignored
+../../dev-certs.sh ~/kube-pulse-dev     # once, certificates outside the repo
 mkdir -p certs && cp ~/kube-pulse-dev/tls.crt ~/kube-pulse-dev/tls.key certs/
 docker compose up -d
 ```
 
-Issuer: `https://host.docker.internal:8443/realms/kube-pulse`. Auf dem Mac dafür einmalig
-`echo '127.0.0.1 host.docker.internal' | sudo tee -a /etc/hosts`; Pods in docker-lab
-erreichen denselben Namen über das Docker-Gateway. Vertraut wird der Issuer über `~/kube-pulse-dev/server-ca.crt` (im Agenten per `--oidc-ca`).
+Issuer: `https://host.docker.internal:8443/realms/kube-pulse`. On the Mac, run this once for it:
+`echo '127.0.0.1 host.docker.internal' | sudo tee -a /etc/hosts`; pods in docker-lab
+reach the same name through the Docker gateway. The issuer is trusted through `~/kube-pulse-dev/server-ca.crt` (in the agent with `--oidc-ca`).
 
-iPhone im Heimnetz: `KC_HOSTNAME=https://<lan-ip>:8443 KC_BIND=<lan-ip> docker compose up -d` (Zertifikate mit `dev-certs.sh <dir> <issuer> IP:<lan-ip>`), Anleitung in `docs/deploy.md`, Abschnitt „iPhone im Heimnetz“. Nur Dev. **Achtung:** Mit `KC_BIND=<lan-ip>` läuft Keycloak im Dev-Modus und ist aus dem ganzen WLAN erreichbar: Das Admin-Passwort in `.env` muss stark sein, und Keycloak sollte nur zum Testen im LAN lauschen. Den Setup-Link für die App danach mit `kubepulse setup-link --name dev --addr <lan-ip>:19090 --enroll-addr <lan-ip>:19443 --issuer https://<lan-ip>:8443/realms/kube-pulse --client-id kube-pulse --server-ca ~/kube-pulse-dev/server-ca.crt --qr` erzeugen.
+iPhone on the home network: `KC_HOSTNAME=https://<lan-ip>:8443 KC_BIND=<lan-ip> docker compose up -d` (certificates with `dev-certs.sh <dir> <issuer> IP:<lan-ip>`), instructions in `docs/deploy.md`, section "iPhone on the home network". Dev only. **Warning:** With `KC_BIND=<lan-ip>` Keycloak runs in dev mode and is reachable from the whole Wi-Fi network: the admin password in `.env` must be strong, and Keycloak should only listen on the LAN for testing. Then create the setup link for the app with `kubepulse setup-link --name dev --addr <lan-ip>:19090 --enroll-addr <lan-ip>:19443 --issuer https://<lan-ip>:8443/realms/kube-pulse --client-id kube-pulse --server-ca ~/kube-pulse-dev/server-ca.crt --qr`.
 
-Stoppen: `docker compose down` (Realm wird beim nächsten Start neu importiert).
+Stop: `docker compose down` (the realm is imported again on the next start).
 
-Agent im Cluster gegen diesen Keycloak: `hack/dev/docker-lab.sh` (siehe `docs/deploy.md`).
+Agent in the cluster against this Keycloak: `hack/dev/docker-lab.sh` (see `docs/deploy.md`).

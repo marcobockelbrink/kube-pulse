@@ -156,7 +156,7 @@
         </li>
         <li class="step">
           <h3>Add your identity provider</h3>
-          <p>List your OpenID Connect identity provider under <code>issuers</code> in <code>my-values.yaml</code>, as in <code>deploy/examples/issuers.yaml</code>. Without an identity provider: new in 0.5.0, <code>kubepulse invite</code> invites by link or QR code, see <a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md#einladungen-anmeldung-ohne-oidc" hreflang="de">Invitations (in German)</a>.</p>
+          <p>List your OpenID Connect identity provider under <code>issuers</code> in <code>my-values.yaml</code>, as in <code>deploy/examples/issuers.yaml</code>. Without an identity provider: new in 0.5.0, <code>kubepulse invite</code> invites by link or QR code, see <a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md#invitations-sign-in-without-oidc">Invitations</a>.</p>
         </li>
         <li class="step">
           <h3>Create a setup link, scan the QR code</h3>
@@ -175,7 +175,7 @@ kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kub
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
   --version 1.5.0 -n kube-pulse -f my-values.yaml</code></pre>
       <p>Afterwards the cluster page in the app shows the new agent version and the hint disappears.</p>
-      <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md" hreflang="de">Full guide (in German)</a></p>
+      <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md">Full guide</a></p>
     </div>
   </section>
 
