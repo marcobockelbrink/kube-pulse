@@ -41,6 +41,14 @@ class PushBlocksTest {
         }
     }
 
+    @OptIn(ExperimentalStdlibApi::class)
+    @Test
+    fun stateReadKeyMatchesGoVector() {
+        val v = vectors()
+        val s = v.getValue("state_read_key").jsonObject
+        assertEquals(s.str("key"), stateReadKey(hexKey(v, "subscribe_key"), s.str("device_id")).toHexString())
+    }
+
     @Test
     fun detailOpenMatchesGoVectors() {
         val v = vectors()

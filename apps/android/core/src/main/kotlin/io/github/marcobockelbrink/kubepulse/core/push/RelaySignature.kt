@@ -5,6 +5,16 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
+ * Leseschlüssel für den Stand eines Clusters (Uhr) wie in Go und iOS: HMAC-SHA256(subscribe_key,
+ * "kube-pulse/state-read/v1|" + device_id). Er gilt beim Relay nur für diese Abfrage und dieses Gerät.
+ */
+fun stateReadKey(subscribeKey: ByteArray, deviceId: String): ByteArray {
+    val mac = Mac.getInstance("HmacSHA256")
+    mac.init(SecretKeySpec(subscribeKey, "HmacSHA256"))
+    return mac.doFinal("kube-pulse/state-read/v1|$deviceId".toByteArray(Charsets.UTF_8))
+}
+
+/**
  * Unterschrift der Relay-Anfragen wie `pushproto.Sign` (Go): Hex(HMAC-SHA256(key,
  * METHOD \n PATH \n TIMESTAMP \n Hex(SHA-256(body)))). Kopfzeilen `KP-Timestamp` und `KP-Signature`.
  */

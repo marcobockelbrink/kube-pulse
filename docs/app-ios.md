@@ -567,8 +567,9 @@ So entsteht er:
 - **Alter:** Das System lädt Widgets nach eigenem Ermessen neu (gewünscht alle 20 min). Ein Stand gilt eine Stunde ab der letzten Meldung des Clusters, danach wird er grau („Stand veraltet“), nie bleibt altes
   Grün stehen. Fällt ein Cluster aus, ohne dass eine Mitteilung kommt, kann sein Widget also bis zu einer Stunde
   die alte Farbe zeigen. „Nicht erreichbar“ steht nur da, wenn der Relay es beim Lesen so sah. Schlafende Cluster erscheinen ruhig.
-- **Plattform-Update:** Blau zeigt das Widget nur, wenn die App es selbst sah; der Agent meldet dem Relay in
-  dieser Zeit Grün statt Gelb.
+- **Plattform-Update:** Blau, auch bei geschlossener App: Der Relay nennt im Stand `updating`, Grün und Gelb erscheinen
+  dann als Blau, Rot bleibt Rot. Nennen Agent oder Relay das Feld nicht (ältere Version), ist Blau nur zu sehen, wenn die
+  App es selbst sah.
 - **Datenschutz:** Die Widgets des Sperrbildschirms nennen nie Clusternamen, nur Farbe und Anzahl; das gilt auch für das kleine Widget auf dem iPad-Sperrbildschirm. Sonst (kleines Widget auf dem Home-Bildschirm und in StandBy, mittel, groß) sind Namen als vertraulich markiert (`privacySensitive`); ob iOS sie in StandBy und der Heute-Ansicht bei gesperrtem Gerät verbirgt, hängt von den Einstellungen des iPhones ab. Antippen öffnet die Cluster-Seite (`kubepulse://cluster/<id>`) hinter der App-Sperre.
 - **Ablage:** Geteilte Keychain (`WidgetVault`), geschrieben von der App und der Notification Service Extension. Regeln: `WidgetStatus` (`KubePulseCore`). Vor dem ersten Build mit Widgets die App-ID `io.github.marcobockelbrink.kubepulse.Widgets` anlegen. Die Demo schreibt nie in die Widgets.
 
@@ -1159,8 +1160,9 @@ by tests and on a device (checklist in the German section).
 - **Age:** the system reloads widgets at its own discretion (requested every 20 min). A state is valid for one hour
   after the cluster's last report, then it turns grey. If a cluster fails without a notification arriving, its widget can
   show the old colour for up to an hour.
-- **Platform update:** blue only if the app saw it itself; during an update the agent reports green instead of yellow to
-  the relay.
+- **Platform update:** blue, even while the app is closed: the relay's state says `updating`, green and yellow then show
+  as blue, red stays red. If the agent or the relay does not send the field (older version), blue shows only if the app
+  saw it itself.
 - **Privacy:** lock screen widgets never name clusters, only colour and count. Elsewhere names are marked as private
   (`privacySensitive`); whether iOS hides them on a locked device depends on its settings. Tapping opens the cluster page
   behind the app lock.

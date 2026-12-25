@@ -164,6 +164,43 @@ import Testing
     #expect(stub.requests.count == 1)
   }
 
+  /// Schlüssel falscher Länge und unverschlüsselte Adressen gehen gar nicht erst ins Netz.
+  @Test func stateClientRejectsBadKeyAndPlainHTTPLocally() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in .init(status: 200, json: #"{"last_report":"2026-12-09T10:00:00Z"}"#) }
+    let client = RelayStateClient(session: stub.session)
+    let key = hexData(v.subscribe_key)
+    for (url, key) in [
+      ("https://relay.example.test", Data()), ("https://relay.example.test", key.dropLast()), ("https://relay.example.test", key + [0]),
+      ("http://relay.example.test", key), ("relay.example.test", key),
+    ] {
+      let u = try #require(URL(string: url))
+      await #expect(throws: PushError.invalidConfig, "\(url), \(key.count) Byte") {
+        try await client.state(relayURL: u, clusterID: v.cluster_id, deviceID: Self.device, key: key)
+      }
+    }
+    #expect(stub.requests.isEmpty)
+    let upper = try #require(URL(string: "HTTPS://relay.example.test"))
+    _ = try await client.state(relayURL: upper, clusterID: v.cluster_id, deviceID: Self.device, key: key)
+    #expect(stub.requests.count == 1)
+  }
+
+  /// Eine Weiterleitung bekommt die unterschriebene Anfrage nie zu sehen.
+  @Test func stateNeverFollowsARedirect() async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { r in
+      r.url.host() == "relay.example.test"
+        ? .init(status: 302, location: "https://other.example.test/x")
+        : .init(status: 200, json: #"{"last_report":"2026-12-09T10:00:00Z"}"#)
+    }
+    let url = try #require(URL(string: "https://relay.example.test"))
+    await #expect(throws: PushError.server) {
+      try await RelayStateClient(session: stub.session).state(
+        relayURL: url, clusterID: v.cluster_id, deviceID: Self.device, key: hexData(v.subscribe_key))
+    }
+    #expect(stub.requests.map { $0.url.host() } == ["relay.example.test"])
+  }
+
   @Test func unreadableStateIsAnError() async throws {
     let v = try PushVectors.load()
     let stub = HTTPStub { _ in .init(status: 200, json: #"{"ok":true}"#) }

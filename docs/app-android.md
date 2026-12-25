@@ -370,8 +370,9 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
 - **Alter:** Android lädt Widgets alle 30 min neu; grau zeichnet sie ein ungenauer Wecker, bis zu 10 min nach dem Ablauf. Ein Stand gilt eine Stunde ab der letzten Meldung des Clusters, danach wird er grau („Stand veraltet“), nie bleibt altes
   Grün stehen. Fällt ein Cluster aus, ohne dass eine Mitteilung kommt, kann sein Widget also bis zu 70 min
   die alte Farbe zeigen. „Nicht erreichbar“ steht nur da, wenn der Relay es beim Lesen so sah. Schlafende Cluster erscheinen ruhig.
-- **Plattform-Update:** Blau zeigt das Widget nur, wenn die App es selbst sah; der Agent meldet dem Relay in
-  dieser Zeit Grün statt Gelb.
+- **Plattform-Update:** Blau, auch bei geschlossener App: Der Relay nennt im Stand `updating`, Grün und Gelb erscheinen
+  dann als Blau, Rot bleibt Rot. Nennen Agent oder Relay das Feld nicht (ältere Version), ist Blau nur zu sehen, wenn die
+  App es selbst sah.
 - **Datenschutz:** „Cluster-Status“ mit Namen ist vom Sperrbildschirm ausgenommen (`not_keyguard`, ab Android 16); dort gibt es nur „Ampel ohne Namen“. Antippen öffnet die Cluster-Seite hinter der App-Sperre.
 - **Ablage:** Farben, Zeiten, Schlafzeiten und Auswahl in SharedPreferences `kp.widgets`, Namen und Schlüssel nur in der verschlüsselten Ablage. Regeln: `core/widget/WidgetStatus.kt`. Ohne Glance und WorkManager, damit keine neuen Berechtigungen nötig sind. Die Demo schreibt nie in die Widgets.
 
@@ -641,8 +642,9 @@ also clears the cluster's notification.
 - **Age:** Android reloads widgets every 30 min. A state is valid for one hour after the cluster's last report, then it
   turns grey, at most 10 min late. If a cluster fails without a notification arriving, its widget can show the old colour
   for up to 70 min.
-- **Platform update:** blue only if the app saw it itself; during an update the agent reports green instead of yellow to
-  the relay.
+- **Platform update:** blue, even while the app is closed: the relay's state says `updating`, green and yellow then show
+  as blue, red stays red. If the agent or the relay does not send the field (older version), blue shows only if the app
+  saw it itself.
 - **Privacy:** "Cluster status" names clusters and is excluded from the lock screen (`not_keyguard`, Android 16 and
   later); only the widget without names is available there. Tapping opens the cluster page behind the app lock.
 - **Storage:** colours, times, sleep times and the selection in SharedPreferences `kp.widgets`, names and keys only in the

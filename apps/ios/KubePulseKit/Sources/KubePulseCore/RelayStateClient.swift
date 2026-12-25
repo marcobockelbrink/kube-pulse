@@ -18,9 +18,9 @@ public struct RelayStateClient: Sendable {
 
   /// Liest Schlafzeit, letzte Meldung und Abmeldung, umgerechnet in die Uhr des Geräts. Jede Unterschrift gilt
   /// dabei einmal (Sekundenraster): Bei `409 replayed` fragt die App eine Sekunde später einmal neu.
-  /// `relayURL` und `key` kommen geprüft aus `PushClusterConfig` (`https`, 32 Byte).
+  /// Ohne `https`, mit falscher Kennung oder ohne 32-Byte-Schlüssel geht nichts ins Netz (`.invalidConfig`).
   public func state(relayURL: URL, clusterID: String, deviceID: String, key: Data) async throws(PushError) -> ClusterRelayState {
-    guard RelayID.isValid(clusterID) else { throw .invalidConfig }
+    guard RelayID.isValid(clusterID), key.count == 32, relayURL.scheme?.lowercased() == "https" else { throw .invalidConfig }
     let path = "/v1/clusters/\(clusterID)/state/\(deviceID)"
     func get() async throws(PushError) -> RelayTransport.Answer {
       try await transport.call(relayURL, key: key, deviceID: deviceID, method: "GET", path: path, body: nil, replayIsSuccess: false)

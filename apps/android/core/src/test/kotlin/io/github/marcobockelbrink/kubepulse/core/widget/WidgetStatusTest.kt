@@ -6,6 +6,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import io.github.marcobockelbrink.kubepulse.core.push.SleepWindow
 import io.github.marcobockelbrink.kubepulse.core.push.WeekTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,7 +21,8 @@ class WidgetStatusTest {
     private fun cluster(name: String, app: Pair<WidgetLight, Instant>? = null, relay: Pair<ClusterRelayState, Instant>? = null) =
         WidgetCluster(UUID.randomUUID(), name, app?.let { WidgetReading(it.first, it.second) }, relay?.let { WidgetRelayReading(it.first, it.second) })
 
-    private fun relay(s: Light?, report: Long, off: Instant? = null, sleep: SleepSchedule? = null) = ClusterRelayState(sleep, ago(report), off, s)
+    private fun relay(s: Light?, report: Long, off: Instant? = null, sleep: SleepSchedule? = null, updating: Boolean = false) =
+        ClusterRelayState(sleep, ago(report), off, s, updating)
 
     private val always = SleepSchedule("UTC", listOf(SleepWindow(WeekTime(1, "00:00"), WeekTime(7, "23:59"))))
 
@@ -108,6 +110,75 @@ class WidgetStatusTest {
         // Blau verdeckt Gelb (wie in der App), nie Rot.
         assertEquals(WidgetLight.UPDATING, cluster("a", WidgetLight.UPDATING to ago(5), relay(Light.YELLOW, 6) to ago(0)).status(now).light)
         assertEquals(WidgetLight.RED, cluster("a", WidgetLight.UPDATING to ago(5), relay(Light.RED, 6) to ago(0)).status(now).light)
+    }
+
+    @Test fun `Update laut Relay ist blau, außer bei Rot`() {
+        fun status(s: Light) = cluster("a", relay = relay(s, 2, updating = true) to ago(1)).status(now)
+        assertEquals(WidgetStatus(WidgetLight.UPDATING, ago(1)), status(Light.GREEN))
+        assertEquals(WidgetStatus(WidgetLight.UPDATING, ago(1)), status(Light.YELLOW))
+        assertEquals(WidgetStatus(WidgetLight.RED, ago(1)), status(Light.RED))
+    }
+
+    @Test fun `Blau vom Relay ist schlimmer als Grün, milder als Gelb und Rot`() {
+        fun light(app: WidgetLight, appAt: Long, s: Light, report: Long, read: Long) =
+            cluster("a", app to ago(appAt), relay(s, report, updating = true) to ago(read)).status(now).light
+        // Später gelesen: Ein älteres Grün der App verdeckt das Update nicht.
+        assertEquals(WidgetLight.UPDATING, light(WidgetLight.GREEN, 5, Light.GREEN, 6, 0))
+        assertEquals(WidgetLight.UPDATING, light(WidgetLight.GREEN, 5, Light.YELLOW, 6, 0))
+        // Was die App nach der Meldung selbst als Rot oder Gelb sah, verdeckt das Blau nicht.
+        assertEquals(WidgetLight.RED, light(WidgetLight.RED, 5, Light.GREEN, 6, 0))
+        assertEquals(WidgetLight.RED, light(WidgetLight.RED, 5, Light.YELLOW, 6, 0))
+        assertEquals(WidgetLight.YELLOW, light(WidgetLight.YELLOW, 5, Light.GREEN, 6, 0))
+        // Rot vom Relay verdeckt auch das Blau der App.
+        assertEquals(WidgetLight.RED, light(WidgetLight.UPDATING, 5, Light.RED, 6, 0))
+        // Die App sah nach dem Lesen Grün: Update fertig.
+        assertEquals(WidgetLight.GREEN, light(WidgetLight.GREEN, 1, Light.GREEN, 9, 8))
+        // Jüngere Meldung: Der Relay gilt, auch gegen Rot.
+        assertEquals(WidgetLight.UPDATING, light(WidgetLight.RED, 10, Light.GREEN, 2, 1))
+    }
+
+    @Test fun `Blau vom Relay läuft zu Grau ab`() {
+        val c = cluster("a", relay = relay(Light.GREEN, 19, updating = true) to ago(0))
+        assertEquals(WidgetLight.UPDATING, c.status(now.plusSeconds(40 * 60)).light)
+        assertEquals(WidgetLight.STALE, c.status(now.plusSeconds(42 * 60)).light)
+        // Auch dann nicht wieder das ältere Grün der App.
+        val late = cluster("a", WidgetLight.GREEN to ago(5), relay(Light.GREEN, 15, updating = true) to ago(4))
+        assertEquals(WidgetLight.STALE, late.status(now.plusSeconds(46 * 60)).light)
+    }
+
+    @Test fun `Update ohne Farbe ändert nichts`() {
+        val c = cluster("a", WidgetLight.YELLOW to ago(10), relay(null, 3, updating = true) to ago(1))
+        assertEquals(WidgetStatus(WidgetLight.YELLOW, ago(10)), c.status(now))
+        val silent = cluster("a", WidgetLight.GREEN to ago(30), relay(null, 31, updating = true) to ago(1))
+        assertEquals(WidgetLight.UNREACHABLE, silent.status(now).light)
+    }
+
+    @Test fun `nach einem Neustart des Relays bleibt das Update`() {
+        fun r(s: Light?, updating: Boolean, report: Long, read: Long) = WidgetRelayReading(relay(s, report, updating = updating), ago(read))
+        val blue = r(Light.YELLOW, true, 5, 4)
+        val kept = r(null, false, 5, 1).keepingColor(blue).state
+        assertEquals(Light.YELLOW to true, kept.status to kept.updating)
+        // Andere Meldung oder wieder eine Farbe: nichts übernehmen.
+        assertFalse(r(null, false, 2, 1).keepingColor(blue).state.updating)
+        assertFalse(r(Light.YELLOW, false, 5, 1).keepingColor(blue).state.updating)
+    }
+
+    /** Auch die Ablage einer älteren App-Version (ohne das Feld) bleibt lesbar. */
+    @Test fun `Update aus der Antwort und der Ablage`() {
+        fun u(field: String) = ClusterRelayState.parse("""{"last_report":"2026-12-09T10:00:00Z","status":"green"$field}""")!!
+        assertTrue(u(""","updating":true""").updating)
+        for (f in listOf("", ""","updating":false""", ""","updating":"true"""", ""","updating":1""")) assertFalse(f, u(f).updating)
+        val s = u(""","updating":true""")
+        assertEquals(s, ClusterRelayState.parse(s.toJson()))
+        assertTrue(s.inPhoneTime(now.minusSeconds(60), now).updating)
+        // Ohne Update steht in der Ablage genau das Bisherige.
+        assertEquals("""{"last_report":"2026-12-09T10:00:00Z","status":"green"}""", u("").toJson())
+    }
+
+    @Test fun `nur Rot und Gelb sind Probleme`() {
+        val all = WidgetLight.entries.map { cluster(it.name, it to now) } + cluster("alt")
+        assertEquals(2, WidgetBoard.of(all, null, now).problems)
+        assertEquals(0, WidgetBoard.of(emptyList(), null, now).problems)
     }
 
     @Test fun `Farbe gilt eine Stunde ab der Meldung, nicht ab dem Lesen`() {

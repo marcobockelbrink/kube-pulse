@@ -53,15 +53,22 @@ public struct WidgetRelayReading: Codable, Equatable, Sendable {
     self.at = at
   }
 
+  /// Farbe laut Relay. Läuft ein Plattform-Update, erscheinen Grün und Gelb wie am Handy als Blau; Rot geht vor.
+  var light: WidgetLight? {
+    guard let s = state.status else { return nil }
+    return state.updating && (s == .green || s == .yellow) ? .updating : WidgetLight(s)
+  }
+
   /// Nach einem Neustart kennt der Relay die Farbe erst wieder mit der nächsten Meldung (bis 15 min). Fehlt sie bei
-  /// unveränderter letzter Meldung und ist der Cluster nicht still, gilt die bisher gelesene weiter: Aus Rot würde sonst
-  /// wieder ein älteres Grün der App.
-  package func keepingColor(of old: WidgetRelayReading?) -> WidgetRelayReading {
+  /// unveränderter letzter Meldung und ist der Cluster nicht still, gilt die bisher gelesene weiter (samt laufendem
+  /// Update): Aus Rot würde sonst wieder ein älteres Grün der App.
+  public func keepingColor(of old: WidgetRelayReading?) -> WidgetRelayReading {
     guard state.status == nil, let old, let color = old.state.status, SilenceInfo(state: state, now: at) == nil,
       abs(state.lastReport.timeIntervalSince(old.state.lastReport)) <= clockSkewToleranceSeconds
     else { return self }
     var kept = self
     kept.state.status = color
+    kept.state.updating = old.state.updating
     return kept
   }
 }
@@ -117,18 +124,18 @@ public struct WidgetCluster: Equatable, Sendable, Identifiable {
     // Uhr zurückgestellt: Eine Ablesung aus der Zukunft darf keine echte verdecken.
     let seen = app.flatMap { now.timeIntervalSince($0.at) >= -clockSkewToleranceSeconds ? $0 : nil }
     if let relay {
-      if let s = relay.state.status {
+      if let light = relay.light {
         let valid = Self.isFresh(relay.state.lastReport, now) && Self.isFresh(relay.at, now)
         // Nach der App gelesen und schlimmer: vermutlich ein zweiter Agent, den die App nicht sieht. Im Zweifel gilt das
         // Schlimmere; nur Blau verdeckt wie in der App ein Gelb.
         let hides = seen?.light == .updating ? WidgetLight.yellow.rank : seen?.light.rank ?? -1
         // Auch abgelaufen: Dann ist der Stand grau, nicht wieder das ältere Grün der App.
         let past = now.timeIntervalSince(relay.at) >= -clockSkewToleranceSeconds
-        let worse = past && relay.at >= (seen?.at ?? .distantPast) && WidgetLight(s).rank > hides
+        let worse = past && relay.at >= (seen?.at ?? .distantPast) && light.rank > hides
         if let seen, !worse, seen.at > relay.state.lastReport, Self.isFresh(seen.at, now) {
           return WidgetStatus(light: seen.light, at: seen.at)
         }
-        return WidgetStatus(light: valid ? WidgetLight(s) : .stale, at: relay.at)
+        return WidgetStatus(light: valid ? light : .stale, at: relay.at)
       }
       if relay.at >= (seen?.at ?? .distantPast) {
         if let until = Self.restsUntil(relay) { return WidgetStatus(light: now < until ? .sleeping : .stale, at: relay.at) }
@@ -173,6 +180,9 @@ public struct WidgetBoard: Equatable, Sendable {
 
   /// Schlimmster Zustand; Schlafende zählen nur, wenn alle schlafen. `nil` ohne Cluster.
   public var worst: WidgetLight? { rows.first?.status.light }
+
+  /// Zahl der Cluster mit Problem (rot oder gelb).
+  public var problems: Int { rows.count { $0.status.light == .red || $0.status.light == .yellow } }
 
   /// Ältester gezeigter Stand. Veraltete und schlafende Cluster tragen ihren eigenen Hinweis und zählen nur,
   /// wenn es keine anderen gibt.

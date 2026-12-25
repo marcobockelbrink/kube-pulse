@@ -9,8 +9,11 @@ struct PushVectors: Decodable {
   struct Details: Decodable { let cluster_id, plaintext, nonce, blob: String }
   /// Hinweis (`pushproto.SealCVE`): AAD = cluster_id "/" kind.
   struct Notice: Decodable { let cluster_id, kind, key, tag, plaintext, nonce, blob: String }
+  /// Leseschlüssel des Stands für ein Gerät (`stateReadKey`).
+  struct ReadKey: Decodable { let device_id, key: String }
   let report_key, subscribe_key, detail_key, cluster_id: String
   let status_signature, subscription_signature: Signature
+  let state_read_key: ReadKey
   let details: Details
   /// Hängender Rollout mit seinem crashenden Pod (`rollouts_stuck`).
   let details_rollouts: Details
