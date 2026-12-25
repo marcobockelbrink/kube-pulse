@@ -37,7 +37,7 @@ person or the device; the details in App Store Connect do not change.
 From the version with widgets, these ask the relay for the status even when the app is closed (only clusters with a
 switch on, same random IDs). Nothing new is stored in the process; the details do not change.
 
-From the version with the Apple Watch app (not released yet), the watch also asks the relay for the status: the same
+From version 1.6 with the Apple Watch app, the watch also asks the relay for the status: the same
 request and the same random IDs as for the widgets, signed with a derived read key that can only read this
 status. The relay stores nothing new for this. Cluster names, last colour, short fault texts and the read key are in the watch's
 keychain, a copy of what was last sent is in the iPhone's keychain; none of it goes to the developer. The details do not change.

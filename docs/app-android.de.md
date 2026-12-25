@@ -405,7 +405,7 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
   <img src="../apps/android/play/screenshots/wear/de-DE/03-zifferblatt.png" alt="Anzeige auf dem Zifferblatt" width="160">
 </p>
 
-Stand: Handy-Seite und Uhr-App sind gebaut, die Uhr-App ist noch nicht veröffentlicht. Geprüft ist sie nur am Emulator und ohne gekoppeltes
+Stand: Handy-Seite und Uhr-App sind gebaut, die Uhr-App ist im geschlossenen Test. Geprüft ist sie nur am Emulator und ohne gekoppeltes
 Handy; die Übertragung zwischen zwei Geräten, „Auf dem Handy zeigen“ und das Zifferblatt auf einer echten Uhr sind ungeprüft. Ohne Uhr-App ist
 am Handy davon nichts zu sehen. Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
 

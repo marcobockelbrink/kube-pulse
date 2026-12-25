@@ -78,7 +78,7 @@ flowchart LR
     CLI["kubepulse (CLI)"]
     Apps["Apps: iOS, iPadOS, Android<br/>Schlüssel in Hardware"]
     Widgets["Widgets"]
-    Watch["Apple Watch, Wear OS<br/>nicht veröffentlicht"]
+    Watch["Apple Watch, Wear OS<br/>(Wear OS: Test)"]
   end
   subgraph Cluster["Kubernetes-Cluster"]
     Agent["kube-pulse Agent (2 Replikas)<br/>:9090 Puls<br/>:9443 Anmeldung"]
@@ -131,7 +131,7 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
 
    ```sh
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-     --version 1.5.0 -n kube-pulse -f my-values.yaml
+     --version 1.6.0 -n kube-pulse -f my-values.yaml
    ```
 
 3. Wer den Puls sehen darf, regelt RBAC: Verb `get` auf `pulses` in der API-Gruppe
@@ -161,7 +161,7 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
    kubectl -n kube-pulse create secret generic kube-pulse-push \
      --from-literal=push_key=$(openssl rand -hex 32)
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-     --version 1.5.0 -n kube-pulse -f my-values.yaml \
+     --version 1.6.0 -n kube-pulse -f my-values.yaml \
      --set push.enabled=true --set push.secretName=kube-pulse-push \
      --set 'networkPolicy.relayCIDRs={<Relay-Adresse>/32}'
    ```
@@ -235,7 +235,7 @@ Details: [docs/architecture.de.md](docs/architecture.de.md), [docs/security-grpc
 ## Status
 
 Meilensteine M0 bis M8 sind umgesetzt: Agent, Puls, Protobuf-API, i18n, HA ohne Leader,
-gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v1.5.0; Server, Chart und CLI tragen seit 1.1.0 dieselbe Haupt- und
+gRPC-Absicherung und Geräte-Anmeldung. Aktuelle Version: v1.6.0; Server, Chart und CLI tragen seit 1.1.0 dieselbe Haupt- und
 Nebennummer wie die Apps. Seit v0.8.0 melden die Apps
 auch Cluster, die sich 20 Minuten nicht melden, und kennen Schlafzeiten je Cluster
 ([docs/relay.de.md](docs/relay.de.md)). Die iOS-App gibt es im [App Store](https://apps.apple.com/app/kube-puls/id6844105474), neue Stände

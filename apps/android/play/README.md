@@ -20,7 +20,7 @@ Uploads go through the Play Developer API, never automatically from CI; credenti
   the demo needs no account, for instructions see `review_notes.txt`.
 - Screenshots come from the demo mode in the emulator (no real cluster data).
 - Change the texts here and then upload them, not the other way round.
-- The watch app (Wear OS) is not published yet. The long description already names it because Google rejects a Wear track
+- The watch app (Wear OS) is in closed testing, not public yet. The long description already names it because Google rejects a Wear track
   otherwise; the listing is visible to testers only while the app is not in production. Website and advertising texts will name
   Wear OS only after the test on a real watch.
 

@@ -152,7 +152,7 @@
           <h3>Agent per Helm installieren</h3>
           <p>Der <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">Chart liegt in der GitHub-Registry</a>, signiert wie die Images. Er erzeugt keine Schlüssel: Namespace und TLS-Secrets vorher anlegen.</p>
           <pre class="code" tabindex="0" aria-label="Befehl: Helm-Installation"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.5.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.6.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Anmeldedienst eintragen</h3>
@@ -170,10 +170,10 @@
       </ol>
       <h3 id="update" class="subsection">Agent aktualisieren</h3>
       <p>Zeigt die App „Agent aktualisieren“, ist der Agent älter als die App. Erst die beiden CRDs der neuen Version einspielen (<code>helm upgrade</code> aktualisiert sie nie), dann den Chart. Betreibst du einen eigenen Relay, aktualisiere ihn zuerst.</p>
-      <pre class="code" tabindex="0" aria-label="Befehl: Agent aktualisieren"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.5.0/deploy/helm/kube-pulse/crds
+      <pre class="code" tabindex="0" aria-label="Befehl: Agent aktualisieren"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.6.0/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.5.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.6.0 -n kube-pulse -f my-values.yaml</code></pre>
       <p>Danach zeigt die Cluster-Seite in der App die neue Agent-Version, der Hinweis verschwindet.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.de.md">Ausführliche Anleitung</a></p>
     </div>
@@ -185,6 +185,15 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
       <p class="section-lead">Die wichtigsten Neuerungen je Release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">1.6.0</span> <span class="release-title">Kube Pulse auf der Apple Watch</span> <time class="release-date" datetime="2026-12-26">26.12.2026</time></summary>
+          <ul class="release-list">
+            <li><strong>Apple Watch:</strong> Das Zifferblatt zeigt die schlimmste Farbe deiner Cluster und wie viele ein Problem haben. Die Uhr-App zeigt jeden Cluster und kurz, was kaputt ist; „Auf dem iPhone zeigen“ schickt eine Mitteilung ans iPhone, die ihn dort öffnet. Du wählst, welche Cluster auf die Uhr kommen. Sie kommt mit der iPhone-App 1.6, sobald Apple sie freigibt.</li>
+            <li><strong>Updates in Blau, auch bei geschlossener App:</strong> Der Agent meldet ein laufendes Plattform-Update jetzt mit. Widgets und Uhr zeigen es, ohne dass du die App öffnest.</li>
+            <li>Zum Aktualisieren erst den eigenen Relay, dann die CRDs und den Chart (<a href="#update">Anleitung</a>). Ohne den neuen Relay zeigt die Uhr nur, was das iPhone ihr schickt. Neue Rechte im Cluster oder Chart-Werte gibt es nicht.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v1.6.0">Alle Details zu 1.6.0 auf GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">1.5.0</span> <span class="release-title">Kubernetes-Versionen, Mitteilung vor dem Support-Ende</span> <time class="release-date" datetime="2026-12-24">24.12.2026</time></summary>
           <ul class="release-list">
             <li><strong>Versionen im Blick:</strong> Das Cluster-Detail zeigt die Kubernetes-Version, einen neueren Patch, das Support-Ende sowie Versionen und Systeme der Nodes. Patch und Support-Ende brauchen Push am Agenten.</li>

@@ -368,7 +368,7 @@ Same as on iOS: the same entries, rules and limits, described in the
   <img src="../apps/android/play/screenshots/wear/en-US/03-zifferblatt.png" alt="Watch face complication" width="160">
 </p>
 
-Status: the phone side and the watch app are built, the watch app is not published yet. It has only been checked on the emulator and
+Status: the phone side and the watch app are built, the watch app is in closed testing. It has only been checked on the emulator and
 without a paired phone; the transfer between two devices, "Show on phone" and the watch face on a real watch are unverified. Without the
 watch app nothing of this is visible on the phone. Design: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
 

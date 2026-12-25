@@ -625,7 +625,8 @@ So entsteht er:
 
 ## Apple Watch
 
-Stand: gebaut und in Simulatoren geprüft, noch nicht veröffentlicht und noch nicht an einer echten Uhr geprüft.
+Stand: Teil der iPhone-App ab 1.6. An einer echten Uhr über TestFlight geprüft (25.12.2026): Übertragung vom iPhone, Laden beim
+Öffnen, „Auf dem iPhone zeigen“ und das Symbol auf dem Zifferblatt. Was noch offen ist, steht unten.
 Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
 
 - **Uhr-App:** die gewählten Cluster, der schlimmste zuerst, mit „Stand“. Die Seite eines Clusters zeigt Farbe, „Stand“ und
@@ -662,7 +663,7 @@ Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-
   `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` samt Profilen gibt es seit dem 25.12.2026.
 - **Ob es eine Uhr-App gibt, steht in der Info.plist** (`KPWatchApp`, `YES` nur aus `watch.yml`). Im Paket nachzusehen genügt nicht:
   TestFlight und App Store liefern die Uhr-App getrennt an die Uhr, auf dem iPhone fehlt dann der Ordner `Watch`.
-- **Eiliger iPhone-Fix, solange die Uhr-App nicht veröffentlicht ist:** `make -C apps/ios project WATCH=NO`, dann wie gewohnt
+- **iPhone-App ohne Uhr-App bauen (nur für Versuche; eine Version ohne Uhr-App nähme sie den Nutzern wieder weg):** `make -C apps/ios project WATCH=NO`, dann wie gewohnt
   archivieren. Die iPhone-App enthält dann keinen `Watch`-Ordner, braucht die beiden App-IDs nicht, zeigt keine Seite „Uhr“ und sendet
   nichts an eine Uhr. Prüfen: `make -C apps/ios check-no-software-key WATCH=NO`. Danach `make -C apps/ios project`, sonst fehlt die
   Uhr-App weiter im Projekt.

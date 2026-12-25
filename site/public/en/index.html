@@ -152,7 +152,7 @@
           <h3>Install the agent with Helm</h3>
           <p>The <a href="https://github.com/marcobockelbrink/kube-pulse/pkgs/container/charts%2Fkube-pulse">chart is in the GitHub registry</a>, signed like the images. It does not create any keys: create the namespace and TLS secrets first.</p>
           <pre class="code" tabindex="0" aria-label="Command: Helm install"><code>helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.5.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.6.0 -n kube-pulse -f my-values.yaml</code></pre>
         </li>
         <li class="step">
           <h3>Add your identity provider</h3>
@@ -170,10 +170,10 @@
       </ol>
       <h3 id="update" class="subsection">Update the agent</h3>
       <p>If the app shows “Update agent”, the agent is older than the app. First apply the two CRDs of the new version (<code>helm upgrade</code> never updates them), then the chart. If you run your own relay, update it first.</p>
-      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.5.0/deploy/helm/kube-pulse/crds
+      <pre class="code" tabindex="0" aria-label="Command: update the agent"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.6.0/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-  --version 1.5.0 -n kube-pulse -f my-values.yaml</code></pre>
+  --version 1.6.0 -n kube-pulse -f my-values.yaml</code></pre>
       <p>Afterwards the cluster page in the app shows the new agent version and the hint disappears.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.md">Full guide</a></p>
     </div>
@@ -185,6 +185,15 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
       <p class="section-lead">The main changes in each release.</p>
       <div class="releases">
         <details class="release" open>
+          <summary><span class="release-version">1.6.0</span> <span class="release-title">Kube Pulse on Apple Watch</span> <time class="release-date" datetime="2026-12-26">26 Dec 2026</time></summary>
+          <ul class="release-list">
+            <li><strong>Apple Watch:</strong> The watch face shows the worst colour among your clusters and how many have a problem. The watch app shows each cluster and, in short, what is broken; “Show on iPhone” sends a notification to the iPhone that opens it there. You choose which clusters go to the watch. It comes with iPhone app 1.6 as soon as Apple approves it.</li>
+            <li><strong>Updates in blue, even with the app closed:</strong> The agent now reports a running platform update. Widgets and watch show it without you opening the app.</li>
+            <li>To update, first your own relay, then the CRDs and the chart (<a href="#update">guide</a>). Without the new relay the watch only shows what the iPhone sends it. There are no new permissions in the cluster or chart values.</li>
+          </ul>
+          <p class="release-more"><a href="https://github.com/marcobockelbrink/kube-pulse/releases/tag/v1.6.0">All details on 1.6.0 on GitHub</a></p>
+        </details>
+        <details class="release">
           <summary><span class="release-version">1.5.0</span> <span class="release-title">Kubernetes versions, notice before support ends</span> <time class="release-date" datetime="2026-12-24">24 Dec 2026</time></summary>
           <ul class="release-list">
             <li><strong>Versions at a glance:</strong> the cluster detail shows the Kubernetes version, a newer patch, the end of support, and the versions and systems of the nodes. Patch and end of support need push on the agent.</li>

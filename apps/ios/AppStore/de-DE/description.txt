@@ -18,6 +18,9 @@ Lass dich je Cluster benachrichtigen, wenn er rot oder gelb wird oder wieder gr�
 WIDGETS
 Die Ampel deiner Cluster auf Home- und Sperrbildschirm, mit frei wählbaren Clustern. Das Widget für den Sperrbildschirm nennt keine Clusternamen.
 
+APPLE WATCH
+Das Zifferblatt zeigt die schlimmste Farbe deiner Cluster und wie viele ein Problem haben, ohne Namen. Die Uhr-App zeigt jeden Cluster und, wenn dein iPhone es kürzlich gesehen hat, was kaputt ist. Welche Cluster auf die Uhr kommen, wählst du am iPhone. Das Zifferblatt lädt nicht sofort neu; watchOS begrenzt das.
+
 SICHER, WEIL NUR LESEND
 • Die App kann am Cluster nichts ändern. Keine kubeconfig auf dem Telefon, kein Admin-Zugang in der Hosentasche.
 • Der Geräteschlüssel liegt in der Secure Enclave und verlässt dein iPhone nie.

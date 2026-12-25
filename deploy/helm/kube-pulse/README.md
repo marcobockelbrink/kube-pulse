@@ -98,7 +98,7 @@ Turning it on:
 ```sh
 kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
 dig +short <host from push.relayURL>   # enter the addresses as relayCIDRs
-helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse --version 1.5.0 \
+helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse --version 1.6.0 \
   --set push.enabled=true --set push.secretName=kube-pulse-push \
   --set 'networkPolicy.relayCIDRs={<address>/32}'
 ```

@@ -57,11 +57,11 @@ Milestone history. Current status: [README](../README.md).
   Android, a planned node restart no longer turns the light red.
 - **v1.5.0 — versions and end of support:** the cluster detail shows the Kubernetes version, newer patches, the end of
   support and the node versions; a notice 60 and 14 days before support ends and the day after.
-- **Next, not released — Apple Watch:** a watch app and a complication: worst colour and number of clusters with a problem on
-  the face, clusters and short faults in the app, "Show on iPhone". Relay and agent gained a read key for a cluster's state
-  and the flag `updating`. Built and tested in the simulator only; the test on a real watch is outstanding (design:
+- **v1.6.0 — Apple Watch:** a watch app and a complication: worst colour and number of clusters with a problem on the face,
+  clusters and short faults in the app, "Show on iPhone". Relay and agent gained a read key for a cluster's state and the flag
+  `updating`; widgets show a platform update in blue while the app is closed (design:
   [specs/2026-12-24-watch-apps-design.md](superpowers/specs/2026-12-24-watch-apps-design.md)).
-- **Next, not released — Wear OS:** a watch app and a watch face complication for Android with the same rules as on Apple Watch: the
+- **In closed testing — Wear OS:** a watch app and a watch face complication for Android with the same rules as on Apple Watch: the
   symbol of the worst state and the number of clusters with a problem on the face, clusters and short faults in the app, "Show on phone".
   The phone app gained the page "Watch" (clusters and notification kinds for the watch). Built and checked on the emulator only, without a
   paired phone; the test on a real watch is outstanding ([app-android.md](app-android.md#watch-wear-os)).

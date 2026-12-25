@@ -18,6 +18,9 @@ Choose per cluster whether to be told when it turns red or yellow, or green agai
 WIDGETS
 Your clusters' traffic light on the home and lock screen, with the clusters you choose. The lock screen widget never shows cluster names.
 
+APPLE WATCH
+The watch face shows the worst colour among your clusters and how many have a problem, without names. The watch app shows each cluster and, if your iPhone has seen it recently, what is broken. You choose on the iPhone which clusters go to the watch. The watch face does not update immediately; watchOS limits this.
+
 SAFE BECAUSE IT'S READ-ONLY
 • The app cannot change anything in your cluster. No kubeconfig on your phone, no admin access in your pocket.
 • The device key lives in the Secure Enclave and never leaves your iPhone.

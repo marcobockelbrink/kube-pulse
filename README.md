@@ -74,7 +74,7 @@ flowchart LR
     CLI["kubepulse (CLI)"]
     Apps["Apps: iOS, iPadOS, Android<br/>hardware key"]
     Widgets["Widgets"]
-    Watch["Apple Watch, Wear OS<br/>not released"]
+    Watch["Apple Watch, Wear OS<br/>(Wear OS: testing)"]
   end
   subgraph Cluster["Kubernetes cluster"]
     Agent["kube-pulse agent (2 replicas)<br/>:9090 pulse<br/>:9443 enrollment"]
@@ -127,7 +127,7 @@ Full guide with all values, signature verification and NetworkPolicy notes:
 
    ```sh
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-     --version 1.5.0 -n kube-pulse -f my-values.yaml
+     --version 1.6.0 -n kube-pulse -f my-values.yaml
    ```
 
 3. RBAC decides who may see the pulse: verb `get` on `pulses` in the API group
@@ -157,7 +157,7 @@ Full guide with all values, signature verification and NetworkPolicy notes:
    kubectl -n kube-pulse create secret generic kube-pulse-push \
      --from-literal=push_key=$(openssl rand -hex 32)
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
-     --version 1.5.0 -n kube-pulse -f my-values.yaml \
+     --version 1.6.0 -n kube-pulse -f my-values.yaml \
      --set push.enabled=true --set push.secretName=kube-pulse-push \
      --set 'networkPolicy.relayCIDRs={<relay-address>/32}'
    ```
@@ -229,7 +229,7 @@ Details: [docs/architecture.md](docs/architecture.md), [docs/security-grpc.md](d
 ## Status
 
 Milestones M0 to M8 are implemented: agent, pulse, Protobuf API, i18n, HA without a leader,
-gRPC security and device enrollment. Current version: v1.5.0; since 1.1.0 server, chart and CLI share the major and minor
+gRPC security and device enrollment. Current version: v1.6.0; since 1.1.0 server, chart and CLI share the major and minor
 number with the apps. Since v0.8.0 the apps also
 report clusters that have been silent for 20 minutes and know sleep times per cluster
 ([docs/relay.md](docs/relay.md)). The iOS app is on the [App Store](https://apps.apple.com/app/kube-puls/id6844105474), new builds come

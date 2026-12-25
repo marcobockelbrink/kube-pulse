@@ -2,7 +2,7 @@
 
 [English](architecture.md) · **Deutsch**
 
-Stand: 2026-12-25 (1.5.0; Apple Watch und Wear OS noch nicht veröffentlicht)
+Stand: 2026-12-25 (1.6.0; Wear OS im geschlossenen Test)
 
 Jede Aussage hier verweist auf Code oder Doku im Repo. Im Zweifel gilt der Code.
 
@@ -15,7 +15,7 @@ flowchart LR
     CLI["kubepulse (CLI)"]
     Apps["Apps: iOS, iPadOS, Android<br/>Schlüssel in Hardware"]
     Widgets["Widgets"]
-    Watch["Apple Watch, Wear OS<br/>nicht veröffentlicht"]
+    Watch["Apple Watch, Wear OS<br/>(Wear OS: Test)"]
   end
   subgraph Cluster["Kubernetes-Cluster"]
     Agent["kube-pulse Agent (2 Replikas)<br/>:9090 Puls<br/>:9443 Anmeldung"]
@@ -120,9 +120,9 @@ sequenceDiagram
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` und `setup-link` (Einrichtungs-Link/QR-Code für die App). Mit der kubeconfig des Betreibers: `invite` (Einladungen) und `device revoke` (Zertifikat sperren). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/`, `internal/invite/` |
 | **iOS-App „Kube Pulse“** (Swift/SwiftUI) | Ampel für mehrere Cluster, Verlauf, Anmeldung, Geräteschlüssel. Logik ohne Oberfläche im Swift-Package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.de.md](app-ios.de.md) |
 | **iOS-Erweiterungen** | Widgets für Home- und Sperrbildschirm; die Notification Service Extension setzt Clustername und Details in Mitteilungen ein. | `apps/ios/Widgets/`, `apps/ios/NotificationService/` |
-| **Apple Watch** (noch nicht veröffentlicht) | Uhr-App und Zifferblatt, Teil der iOS-App; zeigt Farbe und Kurzfehler, ohne Zugang zum Cluster ([Apple Watch](#apple-watch)). | `apps/ios/Watch/`, `apps/ios/WatchWidgets/`, `apps/ios/KubePulse/Support/Watch*.swift` |
+| **Apple Watch** (ab 1.6) | Uhr-App und Zifferblatt, Teil der iOS-App; zeigt Farbe und Kurzfehler, ohne Zugang zum Cluster ([Apple Watch](#apple-watch)). | `apps/ios/Watch/`, `apps/ios/WatchWidgets/`, `apps/ios/KubePulse/Support/Watch*.swift` |
 | **Android-App „Kube Pulse“** (Kotlin/Compose) | Gleicher Funktionsumfang wie iOS, mit Widgets. Logik ohne Oberfläche im Modul `core`, geteilte Ablage und Ampel-Symbole im Modul `shared`. | `apps/android/core/`, `apps/android/shared/`, `apps/android/app/`, [app-android.de.md](app-android.de.md) |
-| **Wear OS** (noch nicht veröffentlicht) | Uhr-App und Zifferblatt als eigenes Bundle mit der App-ID der Android-App; zeigt Farbe und Kurzfehler, ohne Zugang zum Cluster ([Wear OS](#wear-os)). | `apps/android/wear/`, `apps/android/core/…/core/watch/`, `apps/android/app/…/kubepulse/watch/`, [app-android.de.md](app-android.de.md#uhr-wear-os) |
+| **Wear OS** (geschlossener Test) | Uhr-App und Zifferblatt als eigenes Bundle mit der App-ID der Android-App; zeigt Farbe und Kurzfehler, ohne Zugang zum Cluster ([Wear OS](#wear-os)). | `apps/android/wear/`, `apps/android/core/…/core/watch/`, `apps/android/app/…/kubepulse/watch/`, [app-android.de.md](app-android.de.md#uhr-wear-os) |
 | **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. Nicht nötig, wenn nur mit Einladungen gearbeitet wird. | [security-grpc.de.md](security-grpc.de.md), `deploy/examples/issuers.yaml` |
 | **Vertrag** | Protobuf ist die einzige Schnittstelle: `PulseService` und `EnrollService`. Jede App erzeugt ihren Client-Code daraus. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.de.md) |
 | **Helm-Chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole, Rollen und zwei CRDs (`invitations`, `revocations`). Erzeugt keine Schlüssel. | `deploy/helm/kube-pulse/`, [deploy.de.md](deploy.de.md) |
@@ -418,8 +418,9 @@ Endpunkte, Grenzen und Betrieb: [relay.de.md](relay.de.md#push).
 
 ## Apple Watch
 
-Stand: gebaut und nur im Simulator getestet, nicht veröffentlicht. Der Test an einer echten Uhr steht aus; Übertragung
-zwischen zwei Geräten, „Auf dem iPhone zeigen“, Handoff und das Zifferblatt auf einer echten Uhr sind ungeprüft.
+Stand: Teil der iPhone-App ab 1.6. An einer echten Uhr über TestFlight geprüft (25.12.2026): Übertragung vom iPhone, Laden beim
+Öffnen, „Auf dem iPhone zeigen“ und das Symbol auf dem Zifferblatt. Offen: Handoff, die Zahl auf dem Zifferblatt bei einem Problem
+und wie oft es wirklich neu lädt.
 
 - **Farbe vom Relay.** Uhr-App und Zifferblatt lesen `GET /v1/clusters/{cluster_id}/state/{device_id}` selbst, unterschrieben mit dem
   Leseschlüssel `HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id)`, auch ohne iPhone in der Nähe. Es
@@ -440,7 +441,7 @@ zwischen zwei Geräten, „Auf dem iPhone zeigen“, Handoff und das Zifferblatt
 
 ## Wear OS
 
-Stand: gebaut und nur am Emulator geprüft, ohne gekoppeltes Handy; nicht veröffentlicht. Der Test an einer echten Uhr steht aus; Übertragung
+Stand: gebaut und nur am Emulator geprüft, ohne gekoppeltes Handy; im geschlossenen Test. Der Test an einer echten Uhr steht aus; Übertragung
 zwischen zwei Geräten, „Auf dem Handy zeigen“ und das Zifferblatt auf einer echten Uhr sind ungeprüft. Einzelheiten:
 [app-android.de.md](app-android.de.md#uhr-wear-os).
 

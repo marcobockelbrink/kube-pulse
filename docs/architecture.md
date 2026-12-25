@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](architecture.de.md)
 
-As of 2026-12-25 (1.5.0; Apple Watch and Wear OS not released yet)
+As of 2026-12-25 (1.6.0; Wear OS in closed testing)
 
 Every statement links to code or docs in this repo; when in doubt, the code wins.
 
@@ -15,7 +15,7 @@ flowchart LR
     CLI["kubepulse (CLI)"]
     Apps["Apps: iOS, iPadOS, Android<br/>hardware key"]
     Widgets["Widgets"]
-    Watch["Apple Watch, Wear OS<br/>not released"]
+    Watch["Apple Watch, Wear OS<br/>(Wear OS: testing)"]
   end
   subgraph Cluster["Kubernetes cluster"]
     Agent["kube-pulse agent (2 replicas)<br/>:9090 pulse<br/>:9443 enrollment"]
@@ -120,9 +120,9 @@ sequenceDiagram
 | **CLI `kubepulse`** (Go) | `login`, `enroll`, `get`, `watch`, `events` and `setup-link` (setup link/QR code for the app). With the operator's kubeconfig: `invite` (invitations) and `device revoke` (block a certificate). | `cmd/kubepulse/`, `internal/cli/`, `internal/setuplink/`, `internal/invite/` |
 | **iOS app "Kube Pulse"** (Swift/SwiftUI) | Traffic light for several clusters, history, sign-in, device key. UI-free logic lives in the Swift package `KubePulseKit`. | `apps/ios/KubePulseKit/Sources/KubePulseKit/`, `apps/ios/KubePulse/`, [app-ios.md](app-ios.md) |
 | **iOS extensions** | Widgets for the home and lock screen; the Notification Service Extension fills cluster name and details into notifications. | `apps/ios/Widgets/`, `apps/ios/NotificationService/` |
-| **Apple Watch** (not released yet) | Watch app and watch face, part of the iOS app; shows colour and short faults, without access to the cluster ([Apple Watch](#apple-watch)). | `apps/ios/Watch/`, `apps/ios/WatchWidgets/`, `apps/ios/KubePulse/Support/Watch*.swift` |
+| **Apple Watch** (from 1.6) | Watch app and watch face, part of the iOS app; shows colour and short faults, without access to the cluster ([Apple Watch](#apple-watch)). | `apps/ios/Watch/`, `apps/ios/WatchWidgets/`, `apps/ios/KubePulse/Support/Watch*.swift` |
 | **Android app "Kube Pulse"** (Kotlin/Compose) | Same features as iOS, including widgets. UI-free logic lives in the `core` module, shared storage and traffic-light icons in the `shared` module. | `apps/android/core/`, `apps/android/shared/`, `apps/android/app/`, [app-android.md](app-android.md) |
-| **Wear OS** (not released yet) | Watch app and watch face as a bundle of its own with the Android app's app ID; shows colour and short faults, without access to the cluster ([Wear OS](#wear-os)). | `apps/android/wear/`, `apps/android/core/…/core/watch/`, `apps/android/app/…/kubepulse/watch/`, [app-android.md](app-android.md#watch-wear-os) |
+| **Wear OS** (closed testing) | Watch app and watch face as a bundle of its own with the Android app's app ID; shows colour and short faults, without access to the cluster ([Wear OS](#wear-os)). | `apps/android/wear/`, `apps/android/core/…/core/watch/`, `apps/android/app/…/kubepulse/watch/`, [app-android.md](app-android.md#watch-wear-os) |
 | **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. Not needed when only invitations are used. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Contract** | Protobuf is the only interface: `PulseService` and `EnrollService`. Each app generates its client code from it. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole, Roles and two CRDs (`invitations`, `revocations`). Never creates keys. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
@@ -409,8 +409,9 @@ Endpoints, limits and operation: [relay.md](relay.md#push).
 
 ## Apple Watch
 
-Status: built and tested in the simulator only, not released. The test on a real watch is outstanding; the transfer between two
-devices, "Show on iPhone", Handoff and the watch face on a real watch are unverified.
+Status: part of the iPhone app from 1.6. Checked on a real watch through TestFlight (25 Dec 2026): transfer from the iPhone, loading
+when opened, "Show on iPhone" and the symbol on the watch face. Open: Handoff, the number on the watch face when there is a problem,
+and how often it really reloads.
 
 - **Colour from the relay.** Watch app and watch face read `GET /v1/clusters/{cluster_id}/state/{device_id}` themselves, signed with the
   read key `HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id)`, also without the iPhone nearby. The
@@ -431,7 +432,7 @@ devices, "Show on iPhone", Handoff and the watch face on a real watch are unveri
 
 ## Wear OS
 
-Status: built and checked on the emulator only, without a paired phone; not released. The test on a real watch is outstanding; the transfer
+Status: built and checked on the emulator only, without a paired phone; in closed testing. The test on a real watch is outstanding; the transfer
 between two devices, "Show on phone" and the watch face on a real watch are unverified. Details:
 [app-android.md](app-android.md#watch-wear-os).
 
