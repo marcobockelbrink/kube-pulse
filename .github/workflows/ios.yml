@@ -31,7 +31,7 @@ jobs:
     # docs/security-and-runners.md
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, kube-pulse]
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +58,11 @@ jobs:
       # test erzeugt das Xcode-Projekt selbst (make project), kein Extra-Schritt
       - name: test (KubePulseKit + App im Simulator)
         run: make -C apps/ios test
+
+      # Eigener Uhren-Simulator (WATCH_SIM_NAME im Makefile), laeuft nach den iPhone-Tests, nie gleichzeitig.
+      - name: test (Uhr-App im Simulator)
+        timeout-minutes: 20
+        run: make -C apps/ios test-watch
 
       # Ein Build allein verriete eine Abhaengigkeit nicht, die auch auf watchOS baut.
       - name: KubePulseCore bleibt ohne Abhaengigkeiten

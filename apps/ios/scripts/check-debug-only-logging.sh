@@ -28,7 +28,7 @@ while IFS= read -r -d '' f; do
     echo "${out}" >&2
     fail=1
   fi
-done < <(find "${IOS_DIR}/KubePulse" "${IOS_DIR}/Widgets" "${IOS_DIR}/NotificationService" "${IOS_DIR}/KubePulseKit/Sources" -name '*.swift' -not -path '*/Generated/*' -print0)
+done < <(find "${IOS_DIR}/KubePulse" "${IOS_DIR}/Widgets" "${IOS_DIR}/Watch" "${IOS_DIR}/WatchWidgets" "${IOS_DIR}/NotificationService" "${IOS_DIR}/KubePulseKit/Sources" -name '*.swift' -not -path '*/Generated/*' -print0)
 
 if [ "${fail}" = 1 ]; then
   echo "::error::Protokollierung außerhalb von #if DEBUG gefunden (siehe oben)" >&2

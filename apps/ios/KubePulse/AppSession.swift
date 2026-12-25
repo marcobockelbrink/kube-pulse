@@ -26,7 +26,9 @@ import SwiftUI
     self.makeDemo = makeDemo
   }
 
-  func connectWatch(_ publisher: WatchPublisher) { watch = WatchFeed(session: self, publisher: publisher) }
+  func connectWatch(_ publisher: WatchPublisher, notices: any OpenNoticeCenter = SystemNotifications()) {
+    watch = WatchFeed(session: self, publisher: publisher, notices: notices)
+  }
 
   var isDemo: Bool { demo != nil }
 
@@ -70,13 +72,14 @@ import SwiftUI
   /// Karenzzeit. In der Demo sofort frische Zeitstempel (der Takt ruhte).
   func sceneBecameActive() {
     shown.sceneBecameActive()
+    watch?.enteredForeground()
     driver?.refreshTimestamps()
   }
 
   /// Hintergrund geht an beide Modelle: Das echte Modell merkt sich die Zeit
   /// für die Sperre, auch wenn gerade die Demo zu sehen ist.
   func sceneEnteredBackground() {
-    watch?.publish(force: true)  // vor dem Stoppen: danach ist kein Cluster mehr verbunden
+    watch?.enteredBackground()  // vor dem Stoppen: danach ist kein Cluster mehr verbunden
     real.sceneEnteredBackground()
     demo?.sceneEnteredBackground()
   }
@@ -106,5 +109,15 @@ extension AppSession {
   func openFromWidget(_ id: UUID) {
     endDemo()
     real.openFromWidget(id)
+  }
+
+  /// Angetippte Mitteilung „prod-1 ansehen“ oder Handoff von der Uhr: wie ein Widget, aber Unbekanntes beendet auch die
+  /// Demo nicht. Zeigt die Uhr gerade die Demo, öffnet sich deren Cluster.
+  func openFromWatch(_ id: UUID) {
+    if let demo, demo.record(id) != nil {
+      demo.openFromWidget(id)
+    } else if real.record(id) != nil {
+      openFromWidget(id)
+    }
   }
 }

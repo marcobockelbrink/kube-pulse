@@ -523,6 +523,14 @@ final class AppModel: ObservableObject {
     return true
   }
 
+  /// Anfrage der Uhr vor dem nächsten Vordergrund: Gelingt das Nachlesen hier, muss es alles nachholen, was sonst
+  /// `sceneBecameActive` danach tut.
+  func readClustersForWatch() {
+    guard reloadClustersIfNeeded() else { return }
+    sweepInviteLeftovers()
+    if active { for c in clusters { startWatcher(c) } }
+  }
+
   /// `false` (mit Hinweis), solange die Cluster-Liste nicht gelesen ist.
   private func clusterListReadable() -> Bool {
     if loadFailed { errorMessage = L10n.string("error.loadClusters") }

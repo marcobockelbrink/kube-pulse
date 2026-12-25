@@ -11,24 +11,28 @@ import KubePulseKit
   /// Eine Uhr ist gekoppelt (nur dann gibt es die Seite „Uhr“).
   @Published private(set) var isPaired = false
   @Published private(set) var deselected: Set<UUID>
-  /// „Auf dem Handy zeigen“ für einen bekannten Cluster. Öffnet von sich aus nichts.
-  var onOpen: ((UUID) -> Void)?
   /// Hält den Empfänger von WatchConnectivity (`WCSession` tut das nicht).
   var link: AnyObject?
 
   private weak var session: AppSession?
   private let publisher: WatchPublisher
+  private let notices: any OpenNoticeCenter
   private let defaults: UserDefaults
   private var installed = false
   /// Kamen, als die Keychain noch nicht gelesen werden durfte (`keychainReady`); `publish` holt sie nach.
   private var needPending = false
   private var forgetPending = false
   private var changes: AnyCancellable?
+  private var removals: AnyCancellable?
+  private var demoEnds: AnyCancellable?
+  /// Im Hintergrund zählen nur die eigenen Cluster, auch wenn die Demo noch offen ist.
+  private var inBackground = false
   private var last: Task<Void, Never>?
 
-  init(session: AppSession, publisher: WatchPublisher) {
+  init(session: AppSession, publisher: WatchPublisher, notices: any OpenNoticeCenter) {
     self.session = session
     self.publisher = publisher
+    self.notices = notices
     defaults = session.real.env.defaults
     deselected = Set((defaults.stringArray(forKey: Self.deselectedKey) ?? []).compactMap(UUID.init(uuidString:)))
     let real = session.real
@@ -38,6 +42,30 @@ import KubePulseKit
       .switchToLatest()
       .debounce(for: .seconds(1), scheduler: RunLoop.main)
       .sink { [weak self] _ in self?.publish() }
+    removals = Self.takeBack(real.$clusters.map { Set($0.map(\.id)) }, notices)
+    // Mit der Demo gehen auch ihre Cluster.
+    demoEnds = Self.takeBack(session.$demo.map { Set(($0?.clusters ?? []).map(\.id)) }, notices)
+  }
+
+  /// Verschwindet ein Cluster, verschwindet auch seine Mitteilung „ansehen“.
+  private static func takeBack(_ ids: some Publisher<Set<UUID>, Never>, _ notices: any OpenNoticeCenter) -> AnyCancellable {
+    ids.scan((old: Set<UUID>(), new: Set<UUID>())) { ($0.new, $1) }
+      .sink { change in
+        for id in change.old.subtracting(change.new) { Task { await notices.removeOpenNotice(for: id) } }
+      }
+  }
+
+  /// Vor dem Stoppen der Verbindungen aufrufen. Läuft die Demo, bekommt die Uhr jetzt die eigenen Cluster: Sonst
+  /// verdeckten Beispiele ein echtes Rot, solange niemand aufs iPhone sieht.
+  func enteredBackground() {
+    inBackground = true
+    publish(force: true)
+  }
+
+  func enteredForeground() {
+    guard inBackground else { return }
+    inBackground = false
+    if session?.isDemo == true { publish() }
   }
 
   /// Stand der Kopplung laut System.
@@ -75,9 +103,29 @@ import KubePulseKit
         await requested.value
         await current.value
       }
-    case .open(let id): if session.shown.record(id) != nil { onOpen?(id) }
+    // Nur mit Rückfrage (`open`): Nachgereicht käme die Mitteilung zu spät, und die Uhr wüsste nichts davon.
+    case .open: break
     }
     return Task {}
+  }
+
+  /// „Auf dem iPhone zeigen“: Mitteilung für einen bekannten Cluster. Öffnet von sich aus nichts.
+  func open(_ id: UUID) async -> WatchOpenAnswer {
+    guard let session else { return .failed }
+    // Liste beim Start nicht lesbar (iPhone noch nicht entsperrt): einmal nachlesen.
+    // Auch während der Demo die eigenen: Im Hintergrund zeigt die Uhr sie.
+    func cluster() -> ClusterRecord? { session.shown.record(id) ?? session.real.record(id) }
+    if cluster() == nil { session.real.readClustersForWatch() }
+    guard cluster() != nil else { return .failed }
+    guard await notices.canShow() else { return .off }
+    // Inzwischen entfernt: Das Aufräumen (`takeBack`) lief schon und fände eine spätere Mitteilung nicht mehr.
+    guard let name = cluster()?.config.name else { return .failed }
+    do { try await notices.post(OpenNotice(clusterID: id, name: name)) } catch { return .failed }
+    guard cluster() != nil else {
+      await notices.removeOpenNotice(for: id)
+      return .failed
+    }
+    return .shown
   }
 
   func select(_ id: UUID, _ on: Bool) {
@@ -104,7 +152,7 @@ import KubePulseKit
       needPending = false
       publisher.requested()
     }
-    let model = session.shown, demo = session.isDemo, now = model.env.now()
+    let demo = session.isDemo && !inBackground, model = demo ? session.shown : session.real, now = model.env.now()
     let clusters = model.clusters.filter { demo || !deselected.contains($0.id) }.map { model.watchCluster($0, now: now) }
     let relays = demo ? [:] : clusters.reduce(into: [UUID: String]()) { out, c in
       if model.sleepAvailable(c.id) { out[c.id] = model.pushRecords[c.id]?.clusterID }

@@ -1,10 +1,15 @@
 # XcodeGen-Spezifikation der kube-pulse-App.
 # Erzeugen: make -C apps/ios project  (KubePulse.xcodeproj ist git-ignoriert)
 name: KubePulse
+# Uhr-App: `make project` setzt WATCH (Vorgabe YES), WATCH=NO lässt sie ganz weg. Ohne gesetztes WATCH fehlt sie auch.
+include:
+  - path: watch.yml
+    enable: ${WATCH}
 options:
   bundleIdPrefix: io.github.marcobockelbrink
   deploymentTarget:
     iOS: "26.0"
+    watchOS: "26.0"
   createIntermediateGroups: true
   developmentLanguage: en
 settings:
@@ -47,6 +52,8 @@ targets:
         KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
         # Push nur im Release-Build (dort mit aps-environment); Debug ohne Push.
         KPPushEnabled: $(KP_PUSH_ENABLED)
+        # Handoff von der Uhr (`WatchHandoff` in KubePulseCore): öffnet nur die Seite eines bekannten Clusters.
+        NSUserActivityTypes: [io.github.marcobockelbrink.kubepulse.cluster]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # iPhone: hoch und quer (nicht kopfüber); iPad: alle vier Lagen (Pflicht für Multitasking).
@@ -143,6 +150,7 @@ targets:
     sources:
       - KubePulseTests
       # Texte und Ansichten der Widgets auch hier, damit Tests sie prüfen und zeichnen können.
+      - Widgets/WidgetStyle.swift
       - Widgets/WidgetText.swift
       - Widgets/WidgetViews.swift
       - Widgets/Localizable.xcstrings

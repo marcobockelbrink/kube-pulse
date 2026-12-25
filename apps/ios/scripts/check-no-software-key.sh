@@ -21,6 +21,8 @@
 #      nicht als Text ab, sie wären nie zu finden. Darum gilt für alle gesuchten Texte: mindestens 16 Byte
 #      (der Selbsttest prüft das). Gegenprobe: `kp.overview.settings` (Kennung für die Bedienungshilfen,
 #      im Release enthalten) MUSS sich finden. So reicht derselbe Release-Build.
+#      Die Uhr-App (KubePulse.app/Watch) samt Zifferblatt wird mit durchsucht; ihr Vorschau-Start trägt dieselbe Markierung.
+#      Mit WATCH=NO (wie im Makefile) darf dagegen kein Watch-Ordner in der App liegen.
 # Ohne Signatur (CODE_SIGNING_ALLOWED=NO), keine Geheimnisse nötig.
 # Aufruf: apps/ios/scripts/check-no-software-key.sh  (oder make -C apps/ios check-no-software-key)
 set -euo pipefail
@@ -29,6 +31,7 @@ NEEDLE="SimulatorSoftwareKeyProvider"
 CONTROL="SecureEnclaveKeyProvider"
 DEMO_NEEDLE="${DEMO_NEEDLE:-kp.debug.demo-start-marker}"
 DEMO_CONTROL="kp.overview.settings"
+WATCH="${WATCH:-YES}"
 CONFIG="${KEY_GUARD_CONFIG:-Release}"
 IOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DERIVED="${IOS_DIR}/build/key-guard"
@@ -37,12 +40,13 @@ DERIVED="${IOS_DIR}/build/key-guard"
 rm -rf "${DERIVED}"
 
 # Projekt aus project.yml erzeugen (KubePulse.xcodeproj ist git-ignoriert).
-make -C "${IOS_DIR}" project >/dev/null
+make -C "${IOS_DIR}" project WATCH="${WATCH}" >/dev/null
 
-build() { # $1 = sdk, $2 = generische Destination
+# Ohne `-sdk`: Das gälte für alle Ziele, auch für die eingebettete Uhr-App (watchOS). Die Destination reicht.
+build() { # $1 = sdk (nur Ordnername), $2 = generische Destination
   xcodebuild build -quiet \
     -project "${IOS_DIR}/KubePulse.xcodeproj" -scheme KubePulse \
-    -configuration "${CONFIG}" -sdk "$1" -destination "$2" \
+    -configuration "${CONFIG}" -destination "$2" \
     -derivedDataPath "${DERIVED}/$1" \
     -onlyUsePackageVersionsFromResolvedFile \
     CODE_SIGNING_ALLOWED=NO >/dev/null
@@ -52,9 +56,10 @@ build() { # $1 = sdk, $2 = generische Destination
 machos() { # $1 = sdk
   local app="${DERIVED}/$1/Build/Products/${CONFIG}-$1/KubePulse.app"
   [ -d "${app}" ] || { echo "FEHLER: App fehlt: ${app}" >&2; exit 2; }
-  local f found=0
+  local f kind found=0
   while IFS= read -r -d '' f; do
-    if file -b "${f}" | grep -q 'Mach-O'; then
+    kind="$(file -b "${f}")"
+    if [[ "${kind}" == *Mach-O* ]]; then
       printf '%s\n' "${f}"
       found=1
     fi
@@ -63,9 +68,13 @@ machos() { # $1 = sdk
 }
 
 # Enthält Datei $1 den Text $2 (Bytes oder Symboltabelle)? `-e`, damit ein Text mit führendem
-# Bindestrich (`-KPDemo`) nicht als grep-Option gelesen wird und die Suche still ins Leere läuft.
+# Bindestrich (`-KPDemo`) nicht als grep-Option gelesen wird und die Suche still ins Leere läuft. Kein `… | grep -q`:
+# Es beendet sich beim Treffer, der Befehl davor stirbt an SIGPIPE, und mit pipefail gälte der Treffer als keiner.
 contains() { # $1 = Datei, $2 = Text
-  grep -q -a -F -e "$2" "$1" || nm -a "$1" 2>/dev/null | grep -q -F -e "$2"
+  grep -q -a -F -e "$2" "$1" && return 0
+  local symbols
+  symbols="$(nm -a "$1" 2>/dev/null || true)"
+  [[ "${symbols}" == *"$2"* ]]
 }
 
 # Selbsttest der Suche: Jeder gesuchte Text ist mindestens 16 Byte lang und wird in einer Datei, die ihn
@@ -106,6 +115,22 @@ if [ -z "$(search iphoneos "${CONTROL}")" ]; then
   exit 1
 fi
 echo "ok: ${NEEDLE} fehlt in der Geräte-App, ${CONTROL} ist darin"
+if [ "${WATCH}" = NO ]; then
+  if [ -e "${DERIVED}/iphoneos/Build/Products/${CONFIG}-iphoneos/KubePulse.app/Watch" ]; then
+    echo "::error::WATCH=NO, aber die Geräte-App enthält einen Watch-Ordner" >&2
+    exit 1
+  fi
+  echo "ok: Geräte-App ohne Watch-Ordner (WATCH=NO)"
+else
+  files="$(machos iphoneos)"
+  for part in KubePulseWatch PlugIns/WatchWidgets.appex/WatchWidgets; do
+    if [[ $'\n'"${files}"$'\n' != *"/KubePulse.app/Watch/KubePulseWatch.app/${part}"$'\n'* ]]; then
+      echo "::error::Teil der Uhr-App fehlt in der Geräte-App (${part}) - er wurde nicht mit durchsucht" >&2
+      exit 1
+    fi
+  done
+  echo "ok: Uhr-App und Zifferblatt liegen in der Geräte-App"
+fi
 found="$(search iphoneos "${DEMO_NEEDLE}")"
 if [ -n "${found}" ]; then
   echo "::error::${DEMO_NEEDLE} im Geräte-Build gefunden:" >&2

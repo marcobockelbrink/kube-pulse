@@ -16,7 +16,7 @@ enum WatchMessage: Equatable, Sendable {
   case ack(seq: Int, epoch: UUID)
   /// `{"need": true}`: Die Uhr hat nichts und will das ganze Paket.
   case need
-  /// `{"open": "<UUID>"}`: „Auf dem Handy zeigen“.
+  /// `{"open": "<UUID>"}`: „Auf dem iPhone zeigen“, nur mit Rückfrage; Antwort siehe `WatchOpenAnswer`.
   case open(UUID)
 
   init?(_ m: [String: Any]) {
@@ -41,19 +41,27 @@ struct SessionChannel: WatchChannel {
 
 /// Empfänger von WatchConnectivity; gibt alles an `WatchFeed` weiter. Die Rückrufe kommen auf einem Hintergrundthread.
 final class WatchLink: NSObject, WCSessionDelegate {
-  @MainActor private static weak var feed: WatchFeed?
+  @MainActor static weak var feed: WatchFeed?
   /// Nach einem Wechsel der Uhr, bis die neue verbunden ist.
   @MainActor private static var switched = false
 
   /// Schon beim Start der App: Eine Nachricht der Uhr kann sie im Hintergrund starten. Auf dem iPad passiert nichts.
-  @MainActor static func connect(_ session: AppSession) {
-    guard WCSession.isSupported() else { return }
+  /// Ohne eingebettete Uhr-App (`make project WATCH=NO`) auch nicht: Dann bleibt `session.watch` `nil`, es gibt keine Seite
+  /// „Uhr“, und nichts wird gesendet.
+  @MainActor static func connect(_ session: AppSession, app: URL = Bundle.main.bundleURL) {
+    guard embedsWatchApp(app), WCSession.isSupported() else { return }
     session.connectWatch(WatchPublisher(channel: SessionChannel(), store: session.real.env.secrets))
     let link = WatchLink()
     session.watch?.link = link
     feed = session.watch
     WCSession.default.delegate = link
     WCSession.default.activate()
+  }
+
+  /// Liegt in dieser iPhone-App eine Uhr-App (`Watch/<Name>.app`)?
+  static func embedsWatchApp(_ app: URL) -> Bool {
+    let inside = try? FileManager.default.contentsOfDirectory(at: app.appending(path: "Watch"), includingPropertiesForKeys: nil)
+    return inside?.contains { $0.pathExtension == "app" } ?? false
   }
 
   func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {
@@ -72,8 +80,15 @@ final class WatchLink: NSObject, WCSessionDelegate {
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { Self.received(message) }
 
   func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
-    Self.received(message)
-    replyHandler([:])
+    guard case .open(let id)? = WatchMessage(message) else {
+      Self.received(message)
+      return replyHandler([:])
+    }
+    // Erst antworten, wenn feststeht, ob die Mitteilung zu sehen ist.
+    nonisolated(unsafe) let reply = replyHandler
+    Self.onMain {
+      Task { reply((await Self.feed?.open(id) ?? .failed).dictionary) }
+    }
   }
 
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { Self.received(userInfo) }

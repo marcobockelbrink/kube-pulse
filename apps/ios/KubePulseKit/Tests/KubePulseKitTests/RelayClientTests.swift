@@ -201,6 +201,16 @@ import Testing
     #expect(stub.requests.map { $0.url.host() } == ["relay.example.test"])
   }
 
+  /// Die Uhr macht danach so lange Pause; Unlesbares zählt wie nicht genannt.
+  @Test(arguments: [("120", 120), (" 7 ", 7), (nil, nil), ("bald", nil), ("-5", nil), ("Fri, 25 Dec 2026 10:00:00 GMT", nil)] as [(String?, TimeInterval?)])
+  func rateLimitNamesThePause(header: String?, expected: TimeInterval?) async throws {
+    let v = try PushVectors.load()
+    let stub = HTTPStub { _ in .init(status: 429, json: #"{"error":"rate_limited"}"#, headers: header.map { ["Retry-After": $0] } ?? [:]) }
+    await #expect(throws: PushError.rateLimited(retryAfter: expected)) {
+      try await RelayClient(session: stub.session).state(try config(v), deviceID: Self.device)
+    }
+  }
+
   @Test func unreadableStateIsAnError() async throws {
     let v = try PushVectors.load()
     let stub = HTTPStub { _ in .init(status: 200, json: #"{"ok":true}"#) }
@@ -221,7 +231,7 @@ import Testing
 
   @Test(arguments: [
     (200, "", nil), (409, "replayed", nil), (409, "too_many_devices", PushError.tooManyDevices),
-    (401, "bad_signature", .unauthorized), (429, "rate_limited", .rateLimited),
+    (401, "bad_signature", .unauthorized), (429, "rate_limited", .rateLimited()),
     (404, "unknown_cluster", .unknownCluster), (502, "", .unavailable), (503, "busy", .unavailable),
     (504, "", .unavailable), (500, "internal", .server), (400, "invalid_field", .server),
   ] as [(Int, String, PushError?)])

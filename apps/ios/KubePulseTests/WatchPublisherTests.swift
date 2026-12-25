@@ -726,6 +726,40 @@ extension AppModelTests {
     XCTAssertEqual(w.channel.payloads.last?.clusters.first?.reading?.at, at + 15)
   }
 
+  /// Demo offen und App im Hintergrund: Die Uhr bekommt die eigenen Cluster, sonst bliebe ein echtes Rot verdeckt.
+  func testBackgroundDuringTheDemoSendsTheRealClusters() async throws {
+    let w = try watchRig(makeModel())
+    let id = try await addCluster(w.model, name: "Produktion", push: false)
+    w.model.setState(.live(pulse(status: .red), receivedAt: Date()), for: id)
+    w.session.startDemo()
+    defer { w.session.endDemo() }
+    await w.feed.publish().value
+    XCTAssertEqual(w.channel.payloads.last?.demo, true)
+    w.session.sceneEnteredBackground()
+    // Auch ein später Wechsel im Demo-Modell holt die Beispiele nicht zurück.
+    await w.feed.publish().value
+    let real = try XCTUnwrap(w.channel.payloads.last)
+    XCTAssertFalse(real.demo)
+    XCTAssertEqual(real.clusters.map(\.id), [id])
+    XCTAssertEqual(real.clusters.first?.reading?.light, .red)
+    w.session.sceneBecameActive()
+    let back = await watchWait { w.channel.payloads.last?.demo == true }
+    XCTAssertTrue(back, "wieder im Vordergrund")
+  }
+
+  /// Die Uhr zeigt dann eigene Cluster: „Auf dem iPhone zeigen“ muss sie auch während der Demo kennen.
+  func testOpenKnowsRealClustersDuringTheDemo() async throws {
+    let session = AppSession(real: makeModel()), notices = FakeNoticeCenter()
+    session.connectWatch(WatchPublisher(channel: FakeWatchChannel(), store: MemorySecrets()), notices: notices)
+    let id = try await addCluster(session.real, name: "Produktion", push: false)
+    session.startDemo()
+    defer { session.endDemo() }
+    session.sceneEnteredBackground()
+    let answer = await session.watch?.open(id)
+    XCTAssertEqual(answer, .shown)
+    XCTAssertEqual(notices.delivered.map(\.clusterID), [id])
+  }
+
   /// Gespeichert bleiben nur bekannte Cluster, aber nie anhand einer noch nicht gelesenen Liste.
   func testDeselectionForgetsRemovedClustersButNotWithAnUnreadableList() async throws {
     let w = try watchRig(makeModel())
@@ -742,17 +776,6 @@ extension AppModelTests {
     await again.model.remove(a)
     again.feed.select(b, false)
     XCTAssertEqual(saved(), [b.uuidString])
-  }
-
-  func testOpenAcceptsOnlyKnownClusters() async throws {
-    let w = try watchRig(makeModel())
-    let id = try await addCluster(w.model, name: "Produktion", push: false)
-    var opened: [UUID] = []
-    w.feed.onOpen = { opened.append($0) }
-    w.feed.received(.open(UUID()))
-    w.feed.received(.open(id))
-    XCTAssertEqual(opened, [id])
-    XCTAssertNil(w.model.openClusterRequest)
   }
 
   func testWatchTextsExistInBothLanguages() {
