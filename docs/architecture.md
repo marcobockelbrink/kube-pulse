@@ -453,14 +453,17 @@ zwischen zwei Geräten, „Auf dem Handy zeigen“ und das Zifferblatt auf einer
   Play-Dienste zwischen beiden nichts zu. Sie hat kein Firebase, keine eigene Push-Anmeldung und nur die Berechtigung `INTERNET`.
 - **Namen und Fehlertexte vom Handy** (Data Layer der Play-Dienste): je gewähltem Cluster Name, letzte Farbe mit Zeit, Kurzfehler,
   Update-Fortschritt und der Lesezugang (Relay-Adresse, `cluster_id`, `device_id`, Leseschlüssel). Nie dabei: `subscribe_key`, `detail_key`,
-  Zertifikate, Tokens. Schläft die Handy-App, kommt der Grund mit der Mitteilung, wenn „Details mitsenden“ an ist.
+  Zertifikate, Tokens. Schläft die Handy-App, schickt sie nach jeder Statusmitteilung (rot, gelb, grün, nicht erreichbar, nicht aufgewacht, wieder
+  erreichbar) den aktuellen Stand; bei Rot, Gelb und Grün mit der frischen Farbe des Relays, Fehlertexte nur mit „Details mitsenden“. Die Uhr fragt nach jedem Paket auch selbst
+  den Relay.
 - **Weg der Übertragung.** Bluetooth; ohne Bluetooth-Verbindung über Googles Server, laut Google Ende-zu-Ende verschlüsselt
   ([Data Layer](https://developer.android.com/training/wearables/data/overview)). Die Play-Dienste halten eine Kopie des Pakets, bis alle
   Uhren mit unserer Uhr-App es bestätigt haben; dann löscht das Handy es dort.
 - **Ablage.** Uhr: Paket und Relay-Antworten in einer verschlüsselten Datei (Schlüssel im Keystore, nicht im Backup), geteilt zwischen App
   und Zifferblatt. Handy: das zuletzt Gesendete in einer verschlüsselten Datei, solange eine Uhr-App da ist.
 - **Zifferblatt.** Symbol des schlimmsten Zustands und Zahl der Cluster mit Problem, nie Namen, nie Beispiele der Demo. Das System lädt es
-  etwa alle 20 min neu und wenn die App darum bittet; Wear OS entscheidet.
+  etwa alle 20 min neu und wenn die App darum bittet; Wear OS entscheidet. Im Dauerdisplay der App (ab Wear OS 6) sind Namen und
+  Fehlertexte verborgen, ein alter Stand wird grau; Wear OS 3 bis 5 zeigen dort zuerst ein unscharfes Bild der App.
 - **Auf dem Handy zeigen:** Die Uhr schickt nur die lokale Kennung des Clusters als Link `kubepulse://cluster/<uuid>`; das Handy öffnet die
   Seite eines bekannten Clusters hinter der App-Sperre.
 - **Anders als auf der Apple Watch:** Mitteilungen lassen sich je Art für die Uhr abwählen (Seite „Uhr“ am Handy).
@@ -1007,14 +1010,18 @@ between two devices, "Show on phone" and the watch face on a real watch are unve
   services deliver nothing between the two. It has no Firebase, no push subscription of its own and only the `INTERNET` permission.
 - **Names and fault texts from the phone** (Data Layer of Play services): per selected cluster the name, last colour with time, short faults,
   update progress and the read access (relay address, `cluster_id`, `device_id`, read key). Never included: `subscribe_key`, `detail_key`,
-  certificates, tokens. While the phone app sleeps, the reason comes with the notification if "Include details" is on.
+  certificates, tokens. While the phone app sleeps, it sends the current state after every status notification (red, yellow, green,
+  unreachable, did not wake up, reachable again); for red, yellow and green with the relay's fresh colour, fault texts only with
+  "Include details". After every packet the watch also
+  asks the relay itself.
 - **Transfer path.** Bluetooth; without a Bluetooth connection through Google's servers, end-to-end encrypted according to Google
   ([Data Layer](https://developer.android.com/training/wearables/data/overview)). Play services keep a copy of the packet until every
   watch with our watch app has confirmed it; then the phone deletes it there.
 - **Storage.** Watch: packet and relay answers in an encrypted file (key in the Keystore, not in backups), shared by app and watch face.
   Phone: what was last sent, in an encrypted file, while a watch app is present.
 - **Watch face.** The symbol of the worst state and the number of clusters with a problem, never names, never demo examples. The system
-  reloads it about every 20 min and when the app asks; Wear OS decides.
+  reloads it about every 20 min and when the app asks; Wear OS decides. In the app's always-on display (Wear OS 6 and later) names and
+  fault texts are hidden and an old status turns grey; Wear OS 3 to 5 first show a blurred picture of the app there.
 - **Show on phone:** the watch only sends the cluster's local ID as the link `kubepulse://cluster/<uuid>`; the phone opens the page of a
   known cluster behind the app lock.
 - **Unlike on Apple Watch:** notification kinds can be deselected for the watch (page "Watch" on the phone).
