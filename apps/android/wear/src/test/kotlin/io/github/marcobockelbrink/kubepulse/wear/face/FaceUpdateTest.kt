@@ -37,7 +37,7 @@ class FaceUpdateTest {
     private object NoPhone : PhoneLink {
         override suspend fun ack(epoch: UUID, seq: Long) = Unit
         override suspend fun need() = Unit
-        override suspend fun latest(): String? = null
+        override suspend fun latest(): Result<String?> = Result.success(null)
         override suspend fun open(id: UUID) = OpenResult.FAILED
     }
 
