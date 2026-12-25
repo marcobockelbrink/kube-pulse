@@ -56,12 +56,16 @@ import Observation
 
   /// Neues Paket: speichern, erst dann bestätigen und zeigen. Unbekanntes ändert nichts und wird nicht bestätigt.
   func received(_ data: Data) async {
-    guard let store = ready(), let saved = try? await store.accept(data) else { return }
+    guard let store = ready() else { return }
+    // Start im Hintergrund: Noch nichts gelesen, das Zifferblatt zeigt aber das Gespeicherte.
+    let stored = content == nil ? await store.content(fetching: false) : nil
+    guard let saved = try? await store.accept(data) else { return }
     mayReread = false
     phone.send(.ack(seq: saved.seq, epoch: saved.epoch))
     generation += 1
+    let before = content ?? stored
     await show(store, fetching: false)
-    if saved.isNew { reload(at: now()) }
+    if saved.isNew { reloadIfNeeded(since: before, now: now()) }
   }
 
   /// Zeigt sofort das Gespeicherte und fragt dann den Relay.
@@ -75,16 +79,20 @@ import Observation
     }
     if mayReread, let missed = phone.latestPayload { await received(missed) }
     if content == nil { await show(store, fetching: false) }
-    let now = now(), before = content.map { ComplicationContent($0, at: now) }
+    let now = now(), before = content
     await show(store, fetching: true)
-    let changed = content.map { ComplicationContent($0, at: now) } != before
+    reloadIfNeeded(since: before, now: now)
+    askIfEmpty()
+  }
+
+  private func reloadIfNeeded(since before: WatchContent?, now: Date) {
+    func face(_ c: WatchContent?) -> ComplicationContent? { c.map { ComplicationContent($0, at: now) } }
     if FaceReload.needed(
-      changed: changed, shown: defaults.object(forKey: Self.faceUntilKey) as? Date,
+      changed: face(content) != face(before), shown: defaults.object(forKey: Self.faceUntilKey) as? Date,
       until: content.flatMap { ComplicationEntry.validUntil($0, now: now) }, now: now)
     {
       reload(at: now)
     }
-    askIfEmpty()
   }
 
   private func reload(at now: Date) {

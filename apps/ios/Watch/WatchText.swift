@@ -15,6 +15,17 @@ enum WatchText {
     String(format: string(key, language: language), locale: language.map(Locale.init(identifier:)) ?? .current, n)
   }
 
+  /// Hinweis statt der Liste; `nil`, wenn es Cluster zu zeigen gibt.
+  static func hint(_ content: WatchContent, language: String? = nil) -> String? {
+    guard content.clusters.isEmpty else { return nil }
+    return switch content.source {
+    case .unreadable: WidgetText.string("widget.locked", language: language)
+    case .nothing: string("watch.empty", language: language)
+    // Das iPhone hat geantwortet, aber ohne Cluster.
+    case .phone, .demo: string("watch.noneSelected", language: language)
+    }
+  }
+
   private static func bundle(_ language: String?) -> Bundle {
     let own = Bundle(for: Token.self)
     guard let language, let p = own.path(forResource: language, ofType: "lproj"), let b = Bundle(path: p) else { return own }

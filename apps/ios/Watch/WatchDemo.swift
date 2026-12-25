@@ -3,7 +3,7 @@
   import KubePulseCore
 
   /// Vorschau mit erfundenen Daten für Bildschirmfotos, nur in Debug-Builds; ohne iPhone, Netz und Keychain.
-  /// Start: `-KPDemo mixed|aged|calm|demo|details|empty|locked` (`aged`: Fehler älter als die Farbe), optional `-KPDemoOpen <Clustername>` (öffnet dessen Seite).
+  /// Start: `-KPDemo mixed|aged|calm|demo|details|empty|none|locked` (`aged`: Fehler älter als die Farbe), optional `-KPDemoOpen <Clustername>` (öffnet dessen Seite).
   @MainActor enum WatchDemo {
     /// Dieselbe Markierung wie `Demo.startMarker` der iPhone-App: `scripts/check-no-software-key.sh` sucht sie auch in der
     /// eingebetteten Uhr-App. Sie wird wirklich geschrieben, damit der Compiler sie nicht entfernt.
@@ -16,7 +16,7 @@
       }
       guard let scenario = value("-KPDemo") else { return nil }
       UserDefaults.standard.set(true, forKey: startMarker)
-      var clusters = scenario == "empty" || scenario == "locked" ? [] : samples(Date(), details: scenario != "details", aged: scenario == "aged")
+      var clusters = ["empty", "none", "locked"].contains(scenario) ? [] : samples(Date(), details: scenario != "details", aged: scenario == "aged")
       // Kurze Liste ohne Probleme: „ok“, Update und „Stand“ passen auf ein Bild.
       if scenario == "calm" { clusters = clusters.filter { ["test", "edge"].contains($0.0.name) } }
       let source: WatchContent.Source =

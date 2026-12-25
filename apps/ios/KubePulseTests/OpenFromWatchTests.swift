@@ -10,19 +10,28 @@ import XCTest
 
 /// Mitteilungszentrale: Wie beim System ersetzt dieselbe Kennung die vorige Mitteilung.
 final class FakeNoticeCenter: OpenNoticeCenter, @unchecked Sendable {
+  typealias Hook = @MainActor @Sendable () async -> Void
   private struct State {
     var allowed = true
     var fails = false
     var posts = 0
+    var duringCheck: Hook?
+    var duringPost: Hook?
     var delivered: [String: OpenNotice] = [:]
   }
   private let m = Mutex(State())
   var posts: Int { m.withLock { $0.posts } }
   var delivered: [OpenNotice] { m.withLock { Array($0.delivered.values) } }
   func set(allowed: Bool = true, fails: Bool = false) { m.withLock { ($0.allowed, $0.fails) = (allowed, fails) } }
-  func canShow() async -> Bool { m.withLock { $0.allowed } }
+  /// Läuft, während das System noch antwortet bzw. bevor die Mitteilung liegt.
+  func set(duringCheck: Hook? = nil, duringPost: Hook? = nil) { m.withLock { ($0.duringCheck, $0.duringPost) = (duringCheck, duringPost) } }
+  func canShow() async -> Bool {
+    await m.withLock { $0.duringCheck }?()
+    return m.withLock { $0.allowed }
+  }
   func removeOpenNotice(for id: UUID) async { m.withLock { s in s.delivered = s.delivered.filter { $0.value.clusterID != id } } }
   func post(_ notice: OpenNotice) async throws {
+    await m.withLock { $0.duringPost }?()
     let id = notice.request.identifier
     try m.withLock {
       if $0.fails { throw CocoaError(.featureUnsupported) }
@@ -198,6 +207,44 @@ extension AppModelTests {
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertEqual(r.notices.delivered.map(\.clusterID), [r.id], "nur die des entfernten")
     await r.session.real.remove(r.id)
+    for _ in 0..<100 where !r.notices.delivered.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertEqual(r.notices.delivered, [])
+  }
+
+  /// Entfernt, während das System noch nach der Erlaubnis gefragt wird: keine Mitteilung mehr.
+  func testNoNoticeForAClusterRemovedDuringTheCheck() async throws {
+    let r = try await openRig(), model = r.session.real, id = r.id
+    r.notices.set(duringCheck: { await model.remove(id) })
+    let answer = await r.feed.open(id)
+    XCTAssertEqual(answer, .failed)
+    XCTAssertEqual(r.notices.posts, 0)
+  }
+
+  /// Entfernt, während die Mitteilung eingereicht wird: Das Aufräumen fand noch nichts, also nimmt `open` sie zurück.
+  func testNoticeIsTakenBackIfTheClusterIsRemovedWhilePosting() async throws {
+    let r = try await openRig(), model = r.session.real, notices = r.notices, id = r.id
+    notices.set(duringPost: {
+      await model.remove(id)
+      try? await Task.sleep(for: .milliseconds(100))
+    })
+    let answer = await r.feed.open(id)
+    XCTAssertEqual(answer, .failed)
+    XCTAssertEqual(notices.posts, 1)
+    XCTAssertEqual(notices.delivered, [])
+  }
+
+  func testLeavingTheDemoTakesItsNoticeAlong() async throws {
+    let r = try await openRig()
+    _ = await r.feed.open(r.id)
+    r.session.startDemo()
+    r.session.endDemo()
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(r.notices.delivered.map(\.clusterID), [r.id], "die eines eigenen Clusters bleibt")
+    r.session.startDemo()
+    let sample = try XCTUnwrap(r.session.demo?.clusters.first)
+    _ = await r.feed.open(sample.id)
+    XCTAssertEqual(r.notices.delivered.map(\.clusterID), [sample.id])
+    r.session.endDemo()
     for _ in 0..<100 where !r.notices.delivered.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
     XCTAssertEqual(r.notices.delivered, [])
   }

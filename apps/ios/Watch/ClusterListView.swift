@@ -27,16 +27,14 @@ struct ClusterListView: View {
   }
 
   @ViewBuilder private func content(now: Date) -> some View {
-    switch model.content?.source {
-    case nil: ProgressView()
-    case .unreadable?: WatchHint(symbol: "lock.fill", text: WidgetText.string("widget.locked"))
-    case .nothing?: WatchHint(symbol: "iphone", text: WatchText.string("watch.empty"))
-    case .phone?, .demo?:
-      if let clusters = model.content?.clusters, !clusters.isEmpty {
-        list(clusters, now: now)
+    if let content = model.content {
+      if let hint = WatchText.hint(content) {
+        WatchHint(symbol: content.source == .unreadable ? "lock.fill" : "iphone", text: hint)
       } else {
-        WatchHint(symbol: "iphone", text: WatchText.string("watch.empty"))
+        list(content.clusters, now: now)
       }
+    } else {
+      ProgressView()
     }
   }
 

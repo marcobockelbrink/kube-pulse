@@ -8,8 +8,15 @@ import XCTest
 actor MemoryStore: TokenStorage {
   var items: [String: Data] = [:]
   var locked = false
+  /// Was ein anderer Prozess ablegt, unmittelbar bevor dieses Konto das nächste Mal geschrieben wird.
+  private var racing: (before: String, account: String, data: Data)?
+  func race(before: String, account: String, data: Data) { racing = (before, account, data) }
   func save(_ data: Data, account: String) throws {
     if locked { throw SecureStorageError.locked }
+    if let r = racing, r.before == account {
+      items[r.account] = r.data
+      racing = nil
+    }
     items[account] = data
   }
   func load(account: String) throws -> Data? {
@@ -175,6 +182,84 @@ final class WatchStoreTests: XCTestCase {
     let text = await memory.text
     XCTAssertTrue(text.contains(lab.uuidString))
     XCTAssertFalse(text.contains(prod.uuidString))
+  }
+
+  /// Das Zifferblatt (eigener Prozess) legt noch ein neueres Ergebnis ab, während die App das Paket ohne `prod` übernimmt.
+  func testFaceResultDuringRemovalSurvives() async throws {
+    let clock = clock, prod = UUID(), lab = UUID(), relay = reporting(.green), store = make(relay), face = make(relay, writer: .face)
+    let stays = watchCluster(lab, "labor", .green, at: clock.now, relay: watchAccess(labRelay))
+    _ = try await store.accept(try packed(epoch, 1, [watchCluster(prod, at: clock.now, relay: watchAccess(prodRelay, key: 7)), stays]))
+    _ = await store.load()
+    clock.advance(61)
+    await relay.set { _ in ClusterRelayState(sleep: nil, lastReport: clock.now, signedOff: nil, status: .red) }
+    _ = await face.load()
+    let late = await memory.items["watch.relay.face"]
+    try await memory.delete(account: "watch.relay.face")
+    await memory.race(before: "watch.payload", account: "watch.relay.face", data: try XCTUnwrap(late))
+
+    _ = try await store.accept(try packed(epoch, 2, [stays]))
+    let rows = await store.content(fetching: false).clusters
+    XCTAssertEqual(rows.map(\.0.id), [lab])
+    XCTAssertEqual(light(rows, lab), .red, "das jüngere Ergebnis bleibt")
+    // Bis das Zifferblatt selbst aufräumt, bleibt vom entfernten Cluster nur die Kennung mit Farbe und Zeiten.
+    let left = await memory.text
+    for gone in ["prod-1", prodRelay, Data(repeating: 7, count: 32).base64EncodedString()] { XCTAssertFalse(left.contains(gone)) }
+
+    let seen = await face.content(fetching: false).clusters
+    XCTAssertEqual(light(seen, lab), .red)
+    let text = await memory.text
+    XCTAssertFalse(text.contains(prod.uuidString), "das Zifferblatt räumt sein Konto beim nächsten Laden auf")
+
+    // Kein Cluster mehr: Die App löscht auch das Konto des Zifferblatts.
+    _ = try await store.accept(try packed(epoch, 3, []))
+    let face3 = await memory.items["watch.relay.face"]
+    XCTAssertNil(face3)
+  }
+
+  /// Nach einem 429 so lange Pause, wie der Relay sagt, mindestens 60 s und höchstens eine Stunde; ohne Angabe 10 min.
+  func testRateLimitPausesThisCluster() async throws {
+    for (named, pause) in [(nil, 600.0), (5, 60), (300, 300), (86_400, 3600)] as [(TimeInterval?, TimeInterval)] {
+      let clock = clock, memory = MemoryStore(), id = UUID(), lab = UUID()
+      let relay = FakeRelay { a in
+        if a.clusterID == prodRelay { throw PushError.rateLimited(retryAfter: named) }
+        return ClusterRelayState(sleep: nil, lastReport: clock.now, signedOff: nil, status: .green)
+      }
+      func make(_ writer: WatchStore.Writer) -> WatchStore {
+        WatchStore(store: memory, fetch: { try await relay.state($0) }, now: { clock.now }, writer: writer)
+      }
+      func asked(_ c: String) async -> Int { await relay.asked.filter { $0 == c }.count }
+      let store = make(.app)
+      _ = try await store.accept(try packed(UUID(), 1, [
+        watchCluster(id, at: clock.now, relay: watchAccess(prodRelay)), watchCluster(lab, at: clock.now, relay: watchAccess(labRelay)),
+      ]))
+      _ = await store.load()
+      clock.advance(pause - 1)
+      // Auch nach einem Neustart und im anderen Prozess.
+      _ = await store.load()
+      let rows = await make(.face).load()
+      XCTAssertEqual(light(rows, id), .yellow, "der letzte Stand bleibt")
+      var n = await asked(prodRelay)
+      XCTAssertEqual(n, 1, "genannt: \(String(describing: named))")
+      if pause > 60 {
+        let others = await asked(labRelay)
+        XCTAssertEqual(others, 2, "der andere Cluster macht keine Pause")
+      }
+      clock.advance(1)
+      _ = await store.load()
+      n = await asked(prodRelay)
+      XCTAssertEqual(n, 2, "genannt: \(String(describing: named))")
+    }
+  }
+
+  /// Uhr zurückgestellt: Die Pause dauert trotzdem nie länger als eine Stunde.
+  func testRateLimitPauseEndsWhenTheClockIsSetBack() async throws {
+    let relay = FakeRelay { _ in throw PushError.rateLimited(retryAfter: 3600) }, store = make(relay)
+    _ = try await store.accept(try packed(epoch, 1, [watchCluster(at: clock.now, relay: watchAccess(prodRelay))]))
+    _ = await store.load()
+    clock.advance(-7200)
+    _ = await store.load()
+    let n = await relay.asked.count
+    XCTAssertEqual(n, 2)
   }
 
   func testGreenDeletesFaults() async throws {
@@ -469,6 +554,11 @@ private final class FakeSession: WCSession {
       wipe: { [weak self] in self?.wipes += 1 }, reloadFace: { [weak self] in self?.faceReloads += 1 })
   }
 
+  /// `init` sperrt das SDK; benutzt werden nur die überschriebenen Methoden.
+  nonisolated private func fake<T: WCSession>(_ type: T.Type) throws -> sending T {
+    try XCTUnwrap(class_createInstance(type, 0) as? T, "Attrappe \(type) lässt sich nicht anlegen")
+  }
+
   func testEmptyStoreAsksPhone() async throws {
     let model = make()
     model.becameActive()
@@ -565,6 +655,37 @@ private final class FakeSession: WCSession {
     XCTAssertEqual(faceReloads, start + 2, "auch die Demo räumt das Zifferblatt")
   }
 
+  /// Auch ein neues Paket lädt das Zifferblatt nur neu, wenn sich dort etwas ändert oder der Stand viel länger gilt.
+  func testPayloadReloadsTheFaceOnlyWhenNeeded() async throws {
+    let clock = clock, id = UUID(), epoch = UUID(), start = clock.now
+    let model = make()
+    func send(_ seq: Int, _ name: String, _ light: WidgetLight) async throws {
+      await model.received(try packed(epoch, seq, [watchCluster(id, name, light, at: clock.now)]))
+    }
+    try await send(1, "prod-1", .green)
+    var n = faceReloads
+    try await send(2, "umbenannt", .green)
+    for seq in 3...6 {
+      clock.advance(280)
+      try await send(seq, "umbenannt", .green)
+    }
+    XCTAssertEqual(clock.now.timeIntervalSince(start), 1120)
+    XCTAssertEqual(faceReloads, n, "Name und Zeit stehen nicht darauf")
+    clock.advance(80)
+    try await send(7, "umbenannt", .green)
+    XCTAssertEqual(faceReloads, n + 1, "20 min länger gültig")
+    try await send(8, "umbenannt", .red)
+    XCTAssertEqual(faceReloads, n + 2, "neue Farbe")
+    n = faceReloads
+    // Neustart im Hintergrund: Verglichen wird mit dem Gespeicherten.
+    let defaults = UserDefaults(suiteName: "WatchModelTests")!
+    let again = WatchModel(
+      store: WatchStore(store: memory, fetch: { _ in throw PushError.offline }, now: { clock.now }), phone: phone, defaults: defaults,
+      now: { clock.now }, wipe: {}, reloadFace: { [weak self] in self?.faceReloads += 1 })
+    await again.received(try packed(epoch, 9, [watchCluster(id, "prod-1", .red, at: clock.now)]))
+    XCTAssertEqual(faceReloads, n)
+  }
+
   /// Konnte das Zifferblatt selbst nicht laden, holt die App es nach: gleiche Farbe, aber viel länger gültig.
   func testFaceReloadsWhenTheSameColourLastsLonger() async throws {
     let clock = clock, relay = FakeRelay { _ in throw PushError.offline }, start = clock.now
@@ -595,11 +716,25 @@ private final class FakeSession: WCSession {
     XCTAssertEqual(faceReloads, 1)
   }
 
+  /// Fehler kommen in beliebiger Reihenfolge: Eine ältere Bestätigung verdrängt die neuere nicht.
+  func testOlderFailedAckDoesNotReplaceANewerOne() {
+    let epoch = UUID(), first = PhoneMessage.ack(seq: 1, epoch: epoch), second = PhoneMessage.ack(seq: 2, epoch: epoch)
+    let newInstall = PhoneMessage.ack(seq: 1, epoch: UUID())
+    for (sent, failing) in [([first, second], [second, first]), ([first, second], [first, second]), ([second, newInstall], [newInstall, second])] {
+      let waiting = Mutex<[PhoneMessage]>([])
+      let outbox = PhoneOutbox(
+        cancel: { key in waiting.withLock { $0.removeAll { $0.key == key } } }, transfer: { m in waiting.withLock { $0.append(m) } })
+      outbox.queue(.need)
+      sent.forEach(outbox.sending)
+      failing.forEach(outbox.queue)
+      XCTAssertEqual(waiting.withLock { $0 }, [.need, sent[1]])
+    }
+  }
+
   /// WatchConnectivity meldet Fehler auf einem Hintergrundthread; das darf nicht abstürzen und nichts verlieren.
-  func testUndeliveredMessageIsQueuedOffTheMainThread() async {
+  func testUndeliveredMessageIsQueuedOffTheMainThread() async throws {
     let done = expectation(description: "eingereiht")
-    // `init` sperrt das SDK; benutzt wird nur die überschriebene Methode.
-    let session = class_createInstance(UnreachablePhone.self, 0) as! UnreachablePhone
+    let session = try fake(UnreachablePhone.self)
     WatchSession.post(.need, over: session) { m in
       XCTAssertEqual(m, .need)
       XCTAssertFalse(Thread.isMainThread)
@@ -609,10 +744,10 @@ private final class FakeSession: WCSession {
   }
 
   /// Antwort und Fehler kommen auf einem Hintergrundthread; „gezeigt“ heißt es nur, wenn das iPhone das sagt.
-  func testOpenAnswersOffTheMainThread() async {
+  func testOpenAnswersOffTheMainThread() async throws {
     let id = UUID()
-    func ask(_ behaviour: FakeSession.Behaviour, limit: Duration = .seconds(15)) async -> OpenResult {
-      let session = class_createInstance(FakeSession.self, 0) as! FakeSession
+    func ask(_ behaviour: FakeSession.Behaviour, limit: Duration = .seconds(15)) async throws -> OpenResult {
+      let session = try fake(FakeSession.self)
       FakeSession.state.withLock { $0 = (behaviour, nil) }
       let result = await WatchSession.ask(id, over: session, limit: limit)
       XCTAssertEqual(FakeSession.state.withLock { $0.sent }, ["open": id.uuidString])
@@ -621,17 +756,17 @@ private final class FakeSession: WCSession {
     for (reply, want) in [
       (["open": "shown"], OpenResult.shown), (["open": "off"], .off), (["open": "failed"], .failed), ([:], .failed), (["open": "x"], .failed),
     ] {
-      let got = await ask(.reply(reply))
+      let got = try await ask(.reply(reply))
       XCTAssertEqual(got, want)
     }
     for (code, want) in [
       (WCError.Code.notReachable, OpenResult.unreachable), (.companionAppNotInstalled, .unreachable), (.deliveryFailed, .unreachable),
       (.messageReplyTimedOut, .failed), (.messageReplyFailed, .failed),
     ] {
-      let got = await ask(.fail(code))
+      let got = try await ask(.fail(code))
       XCTAssertEqual(got, want, "\(code)")
     }
-    let silent = await ask(.silence, limit: .milliseconds(50))
+    let silent = try await ask(.silence, limit: .milliseconds(50))
     XCTAssertEqual(silent, .failed, "der Knopf wartet nicht ewig")
   }
 

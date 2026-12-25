@@ -209,6 +209,23 @@
         }
       }
     },
+    "watch.noneSelected": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Cluster für die Uhr gewählt. Auswahl am iPhone unter Einstellungen → Uhr."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No clusters selected for the watch. Choose them on your iPhone in Settings → Watch."
+          }
+        }
+      }
+    },
     "watch.ok": {
       "extractionState": "manual",
       "localizations": {
@@ -283,13 +300,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mitteilung am iPhone"
+            "value": "Mitteilung geschickt"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notification on your iPhone"
+            "value": "Notification sent"
           }
         }
       }

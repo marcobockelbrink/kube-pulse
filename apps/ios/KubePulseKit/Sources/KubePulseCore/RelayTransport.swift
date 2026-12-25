@@ -3,7 +3,9 @@ import Foundation
 
 /// Fehler beim Relay, grob nach dem, was die App daraus macht.
 public enum PushError: Error, Equatable, Sendable {
-  case offline, unauthorized, tooManyDevices, rateLimited, unavailable, server, invalidConfig, unknownCluster
+  case offline, unauthorized, tooManyDevices, unavailable, server, invalidConfig, unknownCluster
+  /// `429`; `retryAfter`: Sekunden aus dem Kopf `Retry-After`, falls genannt.
+  case rateLimited(retryAfter: TimeInterval? = nil)
   /// `400 invalid_field`: bei der Anmeldung meist ein älterer Relay, der ein neues Feld nicht kennt.
   case invalidField
   /// `409 replayed` beim Lesen: Diese Unterschrift galt schon einmal.
@@ -56,6 +58,12 @@ package struct RelayTransport: Sendable {
     return f.date(from: s)
   }
 
+  /// Der Relay nennt ganze Sekunden; alles andere zählt wie nicht genannt.
+  private static func seconds(_ s: String?) -> TimeInterval? {
+    guard let s, let n = Int(s.trimmingCharacters(in: .whitespaces)), n >= 0 else { return nil }
+    return TimeInterval(n)
+  }
+
   /// Schickt eine unterschriebene Anfrage und liefert den Körper der Antwort. `body: nil` heißt: kein Körper
   /// (unterschrieben wird dann der leere).
   @discardableResult
@@ -82,11 +90,13 @@ package struct RelayTransport: Sendable {
     let status: Int
     let text: Data
     let date: Date?
+    let retryAfter: TimeInterval?
     do {
       let (bytes, resp) = try await session.bytes(for: req, delegate: NoRedirect.shared)
       guard let http = resp as? HTTPURLResponse else { throw PushError.server }
       status = http.statusCode
       date = Self.httpDate(http.value(forHTTPHeaderField: "Date"))
+      retryAfter = Self.seconds(http.value(forHTTPHeaderField: "Retry-After"))
       var buf = Data()
       for try await b in bytes {
         buf.append(b)
@@ -98,11 +108,11 @@ package struct RelayTransport: Sendable {
     } catch {
       throw .offline
     }
-    try Self.map(status: status, body: text, replayIsSuccess: replayIsSuccess)
+    try Self.map(status: status, body: text, replayIsSuccess: replayIsSuccess, retryAfter: retryAfter)
     return Answer(body: text, date: date)
   }
 
-  private static func map(status: Int, body: Data, replayIsSuccess: Bool = true) throws(PushError) {
+  private static func map(status: Int, body: Data, replayIsSuccess: Bool, retryAfter: TimeInterval?) throws(PushError) {
     let code = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["error"] as? String
     switch (status, code) {
     case (200, _): return
@@ -111,7 +121,7 @@ package struct RelayTransport: Sendable {
     case (400, "invalid_field"): throw .invalidField
     case (409, "too_many_devices"): throw .tooManyDevices
     case (401, _): throw .unauthorized
-    case (429, _): throw .rateLimited
+    case (429, _): throw .rateLimited(retryAfter: retryAfter)
     // Relay kennt den Cluster nicht (noch nie gemeldet oder vergessen): beim Abmelden heißt das „schon weg“.
     case (404, "unknown_cluster"): throw .unknownCluster
     case (502, _), (503, _), (504, _): throw .unavailable

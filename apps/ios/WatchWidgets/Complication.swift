@@ -52,7 +52,7 @@ struct ComplicationEntry: TimelineEntry {
   }
 }
 
-/// Wann die Uhr-App das Zifferblatt nach einer Abfrage neu lädt: watchOS begrenzt das, also nie im Minutentakt.
+/// Wann die Uhr-App das Zifferblatt nach einer Abfrage oder einem neuen Paket neu lädt: watchOS begrenzt das, also nie im Minutentakt.
 enum FaceReload {
   static let shift: TimeInterval = 20 * 60
 

@@ -10,6 +10,17 @@ final class WatchTextTests: XCTestCase {
     ClusterFacts(c, WidgetCluster(id: c.id, name: c.name, app: c.reading, relay: nil), now: now)
   }
 
+  func testHints() {
+    func hint(_ source: WatchContent.Source, _ language: String) -> String? { WatchText.hint(WatchContent(source: source), language: language) }
+    XCTAssertEqual(hint(.nothing, "de"), "Kube Pulse am iPhone einrichten", "noch nie etwas bekommen")
+    XCTAssertEqual(hint(.nothing, "en"), "Set up Kube Pulse on your iPhone")
+    XCTAssertEqual(hint(.phone, "de"), "Keine Cluster für die Uhr gewählt. Auswahl am iPhone unter Einstellungen → Uhr.")
+    XCTAssertEqual(hint(.phone, "en"), "No clusters selected for the watch. Choose them on your iPhone in Settings → Watch.")
+    XCTAssertEqual(hint(.unreadable, "de"), WidgetText.string("widget.locked", language: "de"))
+    let c = watchCluster(at: now)
+    XCTAssertNil(WatchText.hint(WatchContent(source: .phone, clusters: [(c, WidgetCluster(id: c.id, name: c.name, app: c.reading, relay: nil))])))
+  }
+
   func testAtMostFiveFaultsThenMore() {
     let seven = (1...7).map { WatchFault(subject: "pod-\($0)", text: "hängt") }
     let f = facts(watchCluster(at: now, faults: seven, more: 3))
@@ -76,7 +87,7 @@ final class WatchTextTests: XCTestCase {
       for l in WidgetLight.allCases { XCTAssertFalse(WidgetText.light(l, language: lang).hasPrefix("widget.")) }
     }
     XCTAssertEqual(WatchText.string("watch.empty", language: "de"), "Kube Pulse am iPhone einrichten")
-    XCTAssertEqual(OpenResult.shown.text(language: "de"), "Mitteilung am iPhone")
+    XCTAssertEqual(OpenResult.shown.text(language: "de"), "Mitteilung geschickt")
     XCTAssertEqual(OpenResult.unreachable.text(language: "de"), "iPhone nicht erreichbar")
     XCTAssertEqual(WatchText.faults(1, language: "en"), "1 problem")
     XCTAssertEqual(WatchText.faults(2, language: "en"), "2 problems")

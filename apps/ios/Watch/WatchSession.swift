@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import WatchConnectivity
 
 // Verbindung zum iPhone über WatchConnectivity; das Gegenstück ist `WatchLink` in der iPhone-App.
@@ -19,7 +20,7 @@ enum PhoneMessage: Equatable, Sendable {
     }
   }
 
-  fileprivate var key: String {
+  var key: String {
     switch self {
     case .ack: "ack"
     case .need: "need"
@@ -88,6 +89,35 @@ enum WatchContext {
   static func payload(_ context: [String: Any]) -> Data? { context["p"] as? Data }
 }
 
+/// Reicht nach, was das iPhone nicht direkt bekam: von jeder Art höchstens eine Nachricht. Die Fehler kommen in
+/// beliebiger Reihenfolge und auf beliebigen Threads; eine überholte Bestätigung verfällt.
+final class PhoneOutbox: Sendable {
+  private let cancel: @Sendable (String) -> Void
+  private let transfer: @Sendable (PhoneMessage) -> Void
+  /// Zuletzt geschickte Bestätigung. Sie ist die neueste nach `epoch` und `seq`, denn `WatchStore.accept` nennt nie
+  /// etwas Älteres als das Gespeicherte; mit jeder anderen fängt das iPhone nichts mehr an.
+  private let newestAck = Mutex<PhoneMessage?>(nil)
+
+  /// `cancel` nimmt Wartendes mit diesem Schlüssel zurück, `transfer` reiht ein.
+  init(cancel: @escaping @Sendable (String) -> Void, transfer: @escaping @Sendable (PhoneMessage) -> Void) {
+    self.cancel = cancel
+    self.transfer = transfer
+  }
+
+  /// Vor jedem Versuch, `m` zu schicken.
+  func sending(_ m: PhoneMessage) {
+    if case .ack = m { newestAck.withLock { $0 = m } }
+  }
+
+  func queue(_ m: PhoneMessage) {
+    newestAck.withLock { newest in
+      if case .ack = m, let newest, newest != m { return }
+      cancel(m.key)
+      transfer(m)
+    }
+  }
+}
+
 @MainActor final class WatchSession: NSObject, PhoneChannel {
   /// Verarbeitet ein Paket; die Pakete kommen der Reihe nach.
   var onPayload: ((Data) async -> Void)?
@@ -101,6 +131,7 @@ enum WatchContext {
   }
 
   func send(_ m: PhoneMessage) {
+    Self.outbox.sending(m)
     let session = WCSession.default
     guard session.activationState == .activated else {
       pending.removeAll { $0.key == m.key }
@@ -109,13 +140,13 @@ enum WatchContext {
       return
     }
     // Direkt weckt es das iPhone sofort; sonst stellt das System es später zu.
-    guard session.isReachable else { return Self.queue(m) }
+    guard session.isReachable else { return Self.outbox.queue(m) }
     Self.post(m, over: session)
   }
 
   /// Das System ruft den Fehler-Rückruf auf einem Hintergrundthread auf: Ohne `@Sendable` und `nonisolated` gälte er als
   /// Teil des Hauptthreads, und Swift bräche dort ab.
-  nonisolated static func post(_ m: PhoneMessage, over session: WCSession, queue: @escaping @Sendable (PhoneMessage) -> Void = WatchSession.queue) {
+  nonisolated static func post(_ m: PhoneMessage, over session: WCSession, queue: @escaping @Sendable (PhoneMessage) -> Void = { WatchSession.outbox.queue($0) }) {
     session.sendMessage(m.dictionary, replyHandler: nil) { @Sendable _ in queue(m) }
   }
 
@@ -157,12 +188,9 @@ enum WatchContext {
     await last?.value
   }
 
-  /// Nur die jeweils neueste Nachricht einer Art soll warten.
-  nonisolated static func queue(_ m: PhoneMessage) {
-    let session = WCSession.default
-    for t in session.outstandingUserInfoTransfers where t.userInfo[m.key] != nil { t.cancel() }
-    session.transferUserInfo(m.dictionary)
-  }
+  nonisolated static let outbox = PhoneOutbox(
+    cancel: { key in for t in WCSession.default.outstandingUserInfoTransfers where t.userInfo[key] != nil { t.cancel() } },
+    transfer: { WCSession.default.transferUserInfo($0.dictionary) })
 
   private func activated(_ payload: Data?) {
     if let payload {

@@ -38,9 +38,11 @@ private actor Gate {
 ///
 /// Jedes Konto beschreibt genau ein Prozess: `watch.payload` (letztes Paket vom iPhone) nur die App,
 /// `watch.relay.app` und `watch.relay.face` (Antworten des Relays) je der genannte. Gelesen werden immer beide
-/// Antworten, die jüngere gilt. Die App darf das Konto des Zifferblatts löschen, aber nicht beschreiben. Legt das
-/// Zifferblatt gerade noch etwas zu einem entfernten Cluster ab, passt es nicht mehr zum Paket und zählt nicht; das
-/// nächste Schreiben räumt es weg.
+/// Antworten, die jüngere gilt. Lesen und Schreiben sind über Prozesse hinweg nicht in einem Schritt möglich.
+/// Darum beschreibt die App das Konto des Zifferblatts nie und löscht es nur, wenn kein Cluster mehr übrig ist oder es
+/// zu einer alten `epoch` gehört. Einträge entfernter Cluster zählen sofort nicht mehr; das Zifferblatt löscht sie bei
+/// seinem nächsten Laden (gewünscht alle 20 min; liegt es auf keinem Zifferblatt mehr, erst mit dem letzten Cluster).
+/// Bis dahin stehen dort Kennung, Farbe, Schlafzeit, Zeiten und ein Hash des Zugangs, nie Namen, Texte oder Schlüssel.
 actor WatchStore {
   typealias Fetch = @Sendable (WatchRelayAccess) async throws -> ClusterRelayState
   enum Writer: String, Sendable, CaseIterable { case app, face }
@@ -49,6 +51,9 @@ actor WatchStore {
   static let reuse: TimeInterval = 60
   /// So lange fragt die Uhr nach einem 401 nicht mehr (älterer Relay, neuer Schlüssel des Agenten).
   static let deniedFor: TimeInterval = 3600
+  /// Pause nach einem 429: so lange, wie der Relay sagt, in diesen Grenzen; ohne Angabe `pauseDefault`.
+  static let pauseLimits: ClosedRange<TimeInterval> = 60...3600
+  static let pauseDefault: TimeInterval = 600
   private static let payloadAccount = "watch.payload"
   private static let gate = Gate()
 
@@ -61,6 +66,7 @@ actor WatchStore {
     /// Jüngste Meldung mit Grün oder Blau: Fehlertexte von davor sind erledigt, auch wenn es danach wieder gelb wird.
     var healthyAt: Date?
     var deniedAt: Date?
+    var pausedUntil: Date?
   }
 
   private struct Notes: Codable, Equatable {
@@ -68,7 +74,7 @@ actor WatchStore {
     var byCluster: [UUID: Note]
   }
 
-  private enum Outcome { case state(ClusterRelayState), denied, failed }
+  private enum Outcome { case state(ClusterRelayState), denied, limited(TimeInterval), failed }
 
   private let store: any TokenStorage
   private let fetch: Fetch
@@ -123,6 +129,7 @@ actor WatchStore {
       if let n = notes[c.id] {
         if Self.within(n.asked, Self.reuse, now) { return nil }
         if let denied = n.deniedAt, Self.within(denied, Self.deniedFor, now) { return nil }
+        if let until = n.pausedUntil, now < until { return nil }
       }
       return (p.epoch, c.id, access)
     }
@@ -137,7 +144,15 @@ actor WatchStore {
     attempts[tag] = asked
     let task = Task {
       let outcome: Outcome
-      do { outcome = .state(try await fetch(access)) } catch PushError.unauthorized { outcome = .denied } catch { outcome = .failed }
+      do {
+        outcome = .state(try await fetch(access))
+      } catch PushError.unauthorized {
+        outcome = .denied
+      } catch PushError.rateLimited(let retryAfter) {
+        outcome = .limited(retryAfter.map { min(max($0, Self.pauseLimits.lowerBound), Self.pauseLimits.upperBound) } ?? Self.pauseDefault)
+      } catch {
+        outcome = .failed
+      }
       try? await exclusive { try await note(outcome, epoch: epoch, id: id, tag: tag, asked: asked) }
       running[tag] = nil
     }
@@ -154,6 +169,7 @@ actor WatchStore {
     var own = try await notes(of: writer, for: p)
     var n = own[id] ?? Note(tag: tag, asked: asked)
     n.asked = asked
+    n.pausedUntil = nil
     switch outcome {
     case .state(let state):
       let r = WidgetRelayReading(state: state, at: asked).keepingColor(of: old?.reading)
@@ -163,6 +179,7 @@ actor WatchStore {
     case .denied:
       n.reading = nil
       n.deniedAt = asked
+    case .limited(let pause): n.pausedUntil = asked.addingTimeInterval(pause)
     case .failed: break
     }
     own[id] = n
@@ -173,6 +190,7 @@ actor WatchStore {
 
   private func current() async throws -> WatchContent {
     guard var p = try await payload() else { return WatchContent(source: .nothing) }
+    if writer == .face { await tidyFace(p) }
     let notes = try await merged(for: p)
     // Auch aus der Ablage löschen; das Paket schreibt nur die App.
     if Self.dropSettledFaults(&p, notes), writer == .app {
@@ -206,6 +224,7 @@ actor WatchStore {
       if let r = n.reading, r.at > limit { n.reading = nil }
       if let ok = n.healthyAt, ok > limit { n.healthyAt = nil }
       if let denied = n.deniedAt, denied > limit { n.deniedAt = nil }
+      if let until = n.pausedUntil, until > limit.addingTimeInterval(Self.pauseLimits.upperBound) { n.pausedUntil = nil }
       out[e.key] = n
     }
   }
@@ -218,6 +237,7 @@ actor WatchStore {
       n.reading = [a.reading, b.reading].compactMap { $0 }.max { $0.at < $1.at }
       n.healthyAt = [a.healthyAt, b.healthyAt].compactMap { $0 }.max()
       n.deniedAt = [a.deniedAt, b.deniedAt].compactMap { $0 }.max()
+      n.pausedUntil = [a.pausedUntil, b.pausedUntil].compactMap { $0 }.max()
       return n
     }.mapValues { n in
       var n = n
@@ -229,7 +249,7 @@ actor WatchStore {
     }
   }
 
-  /// Nach einem neuen Paket: Antworten zu entfernten Clustern löschen. Scheitert das, räumt das nächste Schreiben auf.
+  /// Nach einem neuen Paket: Antworten zu entfernten Clustern löschen, beim Zifferblatt nur nach den Regeln oben (`WatchStore`).
   private func tidy(_ p: WatchPayload, _ notes: [UUID: Note]) async {
     if p.demo {
       // Die Demo ist nur dazwischen: Letztes Grün und die Pause nach einem 401 gelten danach weiter.
@@ -241,11 +261,22 @@ actor WatchStore {
     if notes.isEmpty {
       try? await store.delete(account: Self.account(.app))
     } else if let d = try? JSONEncoder().encode(Notes(epoch: p.epoch, byCluster: notes)) {
-      // Samt dem, was das Zifferblatt wusste, bevor dessen Konto unten weggeht.
       try? await store.save(d, account: Self.account(.app))
     }
-    if let face = try? await raw(.face), let kept = try? await self.notes(of: .face, for: p), kept.count != face.byCluster.count {
+    if let face = try? await raw(.face), p.clusters.isEmpty || face.epoch != p.epoch {
       try? await store.delete(account: Self.account(.face))
+    }
+  }
+
+  /// Das Zifferblatt löscht in seinem eigenen Konto, was nicht mehr zum Paket gehört.
+  private func tidyFace(_ p: WatchPayload) async {
+    guard !p.demo, let own = try? await raw(.face) else { return }
+    let ids = Set(p.clusters.map(\.id)), kept = own.epoch == p.epoch ? own.byCluster.filter { ids.contains($0.key) } : [:]
+    guard kept.count != own.byCluster.count else { return }
+    if kept.isEmpty {
+      try? await store.delete(account: Self.account(.face))
+    } else if let d = try? JSONEncoder().encode(Notes(epoch: p.epoch, byCluster: kept)) {
+      try? await store.save(d, account: Self.account(.face))
     }
   }
 
