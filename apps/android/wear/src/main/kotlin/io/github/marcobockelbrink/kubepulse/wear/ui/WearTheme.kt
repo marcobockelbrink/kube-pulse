@@ -2,17 +2,21 @@ package io.github.marcobockelbrink.kubepulse.wear.ui
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -50,6 +54,23 @@ internal fun WholeText(
     color: Color = MaterialTheme.colorScheme.onBackground,
     align: TextAlign = TextAlign.Center,
 ) = Text(text, modifier, color = color, style = style, textAlign = align, maxLines = Int.MAX_VALUE)
+
+/**
+ * Clustername oder Fehlertext (auf der Apple Watch `privacySensitive`). [hidden] im Dauerdisplay, das jeder mitlesen kann: Dann
+ * steht dort „•••“, auch für Bedienungshilfen. Der Text behält unsichtbar seinen Platz, damit nichts verrutscht.
+ */
+@Composable
+internal fun PrivateText(
+    text: String,
+    hidden: Boolean,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyMedium,
+    color: Color = MaterialTheme.colorScheme.onBackground,
+    align: TextAlign = TextAlign.Center,
+) = Box(modifier, if (align == TextAlign.Start) Alignment.CenterStart else Alignment.Center, propagateMinConstraints = true) {
+    WholeText(text, if (hidden) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier, style, color, align)
+    if (hidden) WholeText("•••", style = style, color = color, align = align)
+}
 
 /** Zeile der Liste ohne eigenen Kasten: mittig, mit Abstand zum runden Rand. */
 internal fun Modifier.free(): Modifier = fillMaxWidth().padding(horizontal = 16.dp)

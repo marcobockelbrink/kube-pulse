@@ -83,9 +83,9 @@ fun WearApp(model: WearModel, clock: Clock) = WearTheme {
             userSwipeEnabled = shown != null,
         ) { isBackground ->
             if (isBackground || shown == null) {
-                ClusterListScreen(content, now, onOpen = { open = it.toString() }, listState)
+                ClusterListScreen(content, now, onOpen = { open = it.toString() }, listState, hidden = asleep)
             } else {
-                ClusterScreen(shown.first, shown.second, content?.source == WatchContent.Source.DEMO, now, onShowOnPhone = { model.open(shown.first.id) })
+                ClusterScreen(shown.first, shown.second, content?.source == WatchContent.Source.DEMO, now, onShowOnPhone = { model.open(shown.first.id) }, hidden = asleep)
             }
         }
     }
@@ -134,13 +134,14 @@ private fun rememberNow(content: WatchContent?, clock: Clock, ambient: AmbientMo
     return remember(tick, content, clock, asleep, state) { clock.instant() }
 }
 
-/** Startseite: gewählte Cluster, der schlimmste zuerst. */
+/** Startseite: gewählte Cluster, der schlimmste zuerst. [hidden]: ohne Namen, siehe [PrivateText]. */
 @Composable
 fun ClusterListScreen(
     content: WatchContent?,
     now: Instant,
     onOpen: (UUID) -> Unit,
     listState: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
+    hidden: Boolean = false,
 ) {
     val context = LocalContext.current
     ScreenScaffold(scrollState = listState) { padding ->
@@ -164,7 +165,7 @@ fun ClusterListScreen(
             if (content.source == WatchContent.Source.DEMO) item { DemoBanner() }
             items(board.rows, key = { it.id.toString() }) { row ->
                 ClusterRow(
-                    row.name, facts.getValue(row.id), onClick = { onOpen(row.id) },
+                    row.name, hidden, facts.getValue(row.id), onClick = { onOpen(row.id) },
                     Modifier.fillMaxWidth().transformedHeight(this, transformation).minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
                     SurfaceTransformation(transformation),
                 )
@@ -175,7 +176,7 @@ fun ClusterListScreen(
 }
 
 @Composable
-private fun ClusterRow(name: String, facts: ClusterFacts, onClick: () -> Unit, modifier: Modifier, transformation: SurfaceTransformation) {
+private fun ClusterRow(name: String, hidden: Boolean, facts: ClusterFacts, onClick: () -> Unit, modifier: Modifier, transformation: SurfaceTransformation) {
     val context = LocalContext.current
     val look = LightLook.of(facts.status.light)
     // Grün sagt „ok“, bekannte Fehler ihre Zahl (wenn sie so alt ist wie die Farbe); alles andere steht als Wort unter dem Namen.
@@ -184,11 +185,11 @@ private fun ClusterRow(name: String, facts: ClusterFacts, onClick: () -> Unit, m
         facts.listed > 0 -> facts.listed.toString()
         else -> null
     }
-    val spoken = facts.spoken(context, name)
+    val spoken = facts.spoken(context, name.takeIf { !hidden })
     Button(onClick, modifier.semantics { contentDescription = spoken }, colors = ButtonDefaults.filledTonalButtonColors(), transformation = transformation) {
         LightSymbol(look)
         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-            WholeText(name, style = MaterialTheme.typography.titleMedium, align = TextAlign.Start)
+            PrivateText(name, hidden, style = MaterialTheme.typography.titleMedium, align = TextAlign.Start)
             if (trailing == null) {
                 WholeText(context.getString(look.word), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, align = TextAlign.Start)
             }

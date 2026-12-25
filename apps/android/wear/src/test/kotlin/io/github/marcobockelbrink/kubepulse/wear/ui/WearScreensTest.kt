@@ -375,13 +375,13 @@ abstract class WearScreens(private val german: Boolean) {
     private val prod = UUID.randomUUID()
 
     /** App mit einem roten Cluster und einem Fehler, Stand jetzt; der Relay antwortet mit [relayLight]. */
-    private fun showApp() {
+    private fun showApp(name: String = "prod-1", faults: List<WatchFault> = faults(1)) {
         val store = WatchStore(MemoryStorage(), {
             asked++
             relayLight?.let { l -> reports(l, clock.now) } ?: Result.failure(PushException(PushError.OFFLINE))
         }, clock)
         val model = WearModel(store, NoPhone, {}, clock)
-        runBlocking { model.received(payload(UUID.randomUUID(), 1, cluster(prod, light = WidgetLight.RED, faults = faults(1), relay = ACCESS))) }
+        runBlocking { model.received(payload(UUID.randomUUID(), 1, cluster(prod, name, WidgetLight.RED, faults = faults, relay = ACCESS))) }
         compose.setContent { CompositionLocalProvider(LocalAmbientModeManager provides ambient) { WearApp(model, clock) } }
         compose.waitUntil(5_000) { asked == 1 }
         compose.waitForIdle()
@@ -406,6 +406,56 @@ abstract class WearScreens(private val german: Boolean) {
             compose.waitForIdle()
         }
         assertEquals("kein Netz im Dauerdisplay", 1, asked)
+        compose.runOnIdle { ambient.wake() }
+        compose.waitForIdle()
+        missing("pod-1") // nicht nur verborgen
+    }
+
+    /** Alles, was Bedienungshilfen lesen könnten, auch in nicht zusammengefassten Knoten. */
+    private fun readable() = compose.onAllNodes(SemanticsMatcher("alle") { true }, useUnmergedTree = true).fetchSemanticsNodes()
+        .joinToString("\n") { n -> n.config.joinToString { (key, value) -> "${key.name}=$value" } }
+
+    private fun top(m: SemanticsMatcher) = compose.onNode(m).fetchSemanticsNode().boundsInRoot
+
+    /** Im Dauerdisplay liest jeder mit: keine Namen, keine Fehlertexte; Zustand, Zahl und Stand bleiben an ihrem Platz. */
+    @Test
+    fun ambientListHidesNames() {
+        showApp()
+        val row = hasText("1") and hasClickAction()
+        val before = top(row) to top(hasText(stand))
+        assertTrue(readable().contains("prod-1"))
+        compose.runOnIdle { ambient.sleep() }
+        compose.waitForIdle()
+        shot("dauer-liste")
+        assertFalse(readable().contains("prod-1"))
+        compose.onNode(row and hasText("•••") and hasContentDescription(t("Rot, 1 Fehler", "Red, 1 problem"))).assertIsDisplayed()
+        assertEquals("nichts verrutscht", before, top(row) to top(hasText(stand)))
+        compose.runOnIdle { ambient.wake() }
+        compose.waitForIdle()
+        compose.onNode(hasContentDescription(t("prod-1, Rot, 1 Fehler", "prod-1, Red, 1 problem"))).assertIsDisplayed()
+    }
+
+    @Test
+    fun ambientClusterPageHidesNamesAndFaults() {
+        val long = "produktion-europa-west-frankfurt-01"
+        showApp(long, listOf(WatchFault("ingress-nginx-controller-7f9c6d5b8-x2v4q", t("startet ständig neu", "keeps restarting"))))
+        val secrets = listOf(long, "ingress-nginx", t("startet ständig neu", "keeps restarting"))
+        compose.onNode(hasText(long) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        val summary = hasText(t("1 Fehler · Stand 14:26", "1 problem · As of " + pm("2:26")))
+        val word = hasText(t("Rot", "Red"))
+        val before = top(word) to top(summary)
+        for (s in secrets) assertTrue(s, readable().contains(s))
+        compose.runOnIdle { ambient.sleep() }
+        compose.waitForIdle()
+        shot("dauer-cluster")
+        for (s in secrets) assertFalse(s, readable().contains(s))
+        compose.onNode(word).assertIsDisplayed()
+        compose.onNode(summary).assertIsDisplayed()
+        assertEquals("nichts verrutscht", before, top(word) to top(summary))
+        compose.runOnIdle { ambient.wake() }
+        compose.waitForIdle()
+        for (s in secrets) assertTrue(s, readable().contains(s))
     }
 
     /** Beim Aufwachen sofort: erst nie das alte Rot, dann die neue Farbe vom Relay. */

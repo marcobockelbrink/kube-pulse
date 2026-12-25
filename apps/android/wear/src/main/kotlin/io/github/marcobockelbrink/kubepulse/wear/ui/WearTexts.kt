@@ -121,8 +121,8 @@ class ClusterFacts(cluster: WatchCluster, widget: WidgetCluster, now: Instant) {
         else -> null
     }
 
-    /** Für TalkBack: Name, Zustand als Wort, Fehlerzahl (nur, wenn sie so alt ist wie die Farbe) oder Fortschritt. */
-    fun spoken(context: Context, name: String): String = listOfNotNull(
+    /** Für TalkBack: Name (`null`: verborgen), Zustand als Wort, Fehlerzahl (nur, wenn sie so alt ist wie die Farbe) oder Fortschritt. */
+    fun spoken(context: Context, name: String?): String = listOfNotNull(
         name, context.getString(LightLook.of(status.light).word), if (listed > 0) faultCount(context, listed) else null, update,
     ).joinToString(", ")
 

@@ -42,9 +42,16 @@ import io.github.marcobockelbrink.kubepulse.wear.R
 import kotlinx.coroutines.launch
 import java.time.Instant
 
-/** Ein Cluster: Farbe, Stand und was kaputt ist. */
+/** Ein Cluster: Farbe, Stand und was kaputt ist. [hidden]: ohne Namen und Fehlertexte, siehe [PrivateText]. */
 @Composable
-fun ClusterScreen(cluster: WatchCluster, widget: WidgetCluster, demo: Boolean, now: Instant, onShowOnPhone: suspend () -> OpenResult) {
+fun ClusterScreen(
+    cluster: WatchCluster,
+    widget: WidgetCluster,
+    demo: Boolean,
+    now: Instant,
+    onShowOnPhone: suspend () -> OpenResult,
+    hidden: Boolean = false,
+) {
     val context = LocalContext.current
     val facts = remember(cluster, widget, now) { ClusterFacts(cluster, widget, now) }
     val scope = rememberCoroutineScope()
@@ -60,7 +67,7 @@ fun ClusterScreen(cluster: WatchCluster, widget: WidgetCluster, demo: Boolean, n
         TransformingLazyColumn(Modifier.fillMaxSize(), listState, padding) {
             if (demo) item { DemoBanner() }
             // Ganz oben ist der Kreis schmal: mehr Rand, auch für lange Namen.
-            item { WholeText(cluster.name, Modifier.free().padding(horizontal = 18.dp).semantics { heading() }, MaterialTheme.typography.titleMedium) }
+            item { PrivateText(cluster.name, hidden, Modifier.free().padding(horizontal = 18.dp).semantics(mergeDescendants = true) { heading() }, MaterialTheme.typography.titleMedium) }
             item {
                 val look = LightLook.of(facts.status.light)
                 Row(Modifier.free(), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
@@ -72,7 +79,7 @@ fun ClusterScreen(cluster: WatchCluster, widget: WidgetCluster, demo: Boolean, n
             facts.update?.let { item { WholeText(it, Modifier.free()) } }
             facts.details(context)?.let { item { WholeText(it, Modifier.free()) } }
             facts.seen(context)?.let(::small)
-            facts.faults.forEach { item { Fault(it) } }
+            facts.faults.forEach { item { Fault(it, hidden) } }
             if (facts.more > 0) small(more(context, facts.more))
             item {
                 Button(
@@ -105,10 +112,10 @@ private fun TransformingLazyColumnScope.small(text: String) =
     item { WholeText(text, Modifier.free(), MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurfaceVariant) }
 
 @Composable
-private fun Fault(f: WatchFault) = Column(
+private fun Fault(f: WatchFault, hidden: Boolean) = Column(
     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.large)
         .padding(horizontal = 14.dp, vertical = 8.dp).semantics(mergeDescendants = true) {},
 ) {
-    WholeText(f.subject, style = MaterialTheme.typography.titleSmall, align = TextAlign.Start)
-    WholeText(f.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, align = TextAlign.Start)
+    PrivateText(f.subject, hidden, style = MaterialTheme.typography.titleSmall, align = TextAlign.Start)
+    PrivateText(f.text, hidden, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, align = TextAlign.Start)
 }
