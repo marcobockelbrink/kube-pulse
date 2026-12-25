@@ -52,7 +52,7 @@ proto: check-protoc tools
 # Package.resolved aus KubePulseKit mitgeben, damit Xcode dieselben
 # (transitiven) Versionen nimmt wie swift test.
 RESOLVED_DIR := KubePulse.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
-# WATCH=NO: iPhone-App ohne Uhr-App (eilige iPhone-Fixes, solange die Uhr-App nicht veröffentlicht ist).
+# WATCH=NO: iPhone-App ohne Uhr-App (nur für Versuche, nicht für den Store).
 WATCH ?= YES
 project:
 	@case "$(WATCH)" in YES|NO) ;; *) echo "FEHLER: WATCH muss YES oder NO sein, nicht '$(WATCH)'" >&2; exit 1 ;; esac

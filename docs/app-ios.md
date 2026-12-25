@@ -610,7 +610,8 @@ So entsteht er:
 
 ## Apple Watch
 
-Stand: gebaut und in Simulatoren geprüft, noch nicht veröffentlicht und noch nicht an einer echten Uhr geprüft.
+Stand: Teil der iPhone-App ab 1.6. An einer echten Uhr über TestFlight geprüft (25.12.2026): Übertragung vom iPhone, Laden beim
+Öffnen, „Auf dem iPhone zeigen“ und das Symbol auf dem Zifferblatt. Was noch offen ist, steht unten.
 Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
 
 - **Uhr-App:** die gewählten Cluster, der schlimmste zuerst, mit „Stand“. Die Seite eines Clusters zeigt Farbe, „Stand“ und
@@ -647,7 +648,7 @@ Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-
   `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` samt Profilen gibt es seit dem 25.12.2026.
 - **Ob es eine Uhr-App gibt, steht in der Info.plist** (`KPWatchApp`, `YES` nur aus `watch.yml`). Im Paket nachzusehen genügt nicht:
   TestFlight und App Store liefern die Uhr-App getrennt an die Uhr, auf dem iPhone fehlt dann der Ordner `Watch`.
-- **Eiliger iPhone-Fix, solange die Uhr-App nicht veröffentlicht ist:** `make -C apps/ios project WATCH=NO`, dann wie gewohnt
+- **iPhone-App ohne Uhr-App bauen (nur für Versuche; eine Version ohne Uhr-App nähme sie den Nutzern wieder weg):** `make -C apps/ios project WATCH=NO`, dann wie gewohnt
   archivieren. Die iPhone-App enthält dann keinen `Watch`-Ordner, braucht die beiden App-IDs nicht, zeigt keine Seite „Uhr“ und sendet
   nichts an eine Uhr. Prüfen: `make -C apps/ios check-no-software-key WATCH=NO`. Danach `make -C apps/ios project`, sonst fehlt die
   Uhr-App weiter im Projekt.
@@ -1236,7 +1237,8 @@ by tests and on a device (checklist in the German section).
 
 ### Apple Watch
 
-Status: built and tested on simulators, not released yet and not yet tested on a real watch.
+Status: part of the iPhone app from 1.6. Checked on a real watch through TestFlight (25 Dec 2026): transfer from the iPhone, loading
+when opened, "Show on iPhone" and the symbol on the watch face. What is still open is listed below.
 Design (German): [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
 
 - **Watch app:** the selected clusters, worst first, with the time of the state. A cluster's page shows colour, time and at most
@@ -1273,7 +1275,7 @@ Design (German): [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-2
   `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` with their profiles have existed since 25 December 2026.
 - **Whether there is a watch app is stated in the Info.plist** (`KPWatchApp`, `YES` only from `watch.yml`). Looking inside the package is
   not enough: TestFlight and the App Store deliver the watch app separately to the watch, so the iPhone has no `Watch` folder.
-- **Urgent iPhone fix while the watch app is not released:** `make -C apps/ios project WATCH=NO`, then archive as usual. The iPhone app
+- **Build the iPhone app without the watch app (for experiments only; releasing it would take the watch app away from users):** `make -C apps/ios project WATCH=NO`, then archive as usual. The iPhone app
   then has no `Watch` folder, does not need the two App IDs, shows no "Watch" page and sends nothing to a watch. Check with
   `make -C apps/ios check-no-software-key WATCH=NO`. Run `make -C apps/ios project` afterwards, otherwise the watch app stays out
   of the project.
@@ -1320,8 +1322,8 @@ Privacy details for App Store Connect: [`AppStore/privacy.md`](../apps/ios/AppSt
   second asks once more right away, failing that at its next report (the relay accepts each
   signature once). The history
   shows node entries for at most half (100 of 200).
-- **Apple Watch:** the watch face does not update immediately, notification kinds cannot be chosen there, and nothing has been
-  tested on a real watch yet.
+- **Apple Watch:** the watch face does not update immediately, notification kinds cannot be chosen there, and
+  Handoff has not been tested on a real watch yet.
 - No background refresh of the app (only notifications and widgets).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.

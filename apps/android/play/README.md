@@ -18,7 +18,7 @@ Hochgeladen wird per Play Developer API, nie automatisch aus CI; Zugänge liegen
   die Demo braucht kein Konto, Anleitung siehe `review_notes.txt`.
 - Screenshots kommen aus dem Demo-Modus im Emulator (keine echten Clusterdaten).
 - Texte hier ändern und dann hochladen, nicht umgekehrt.
-- Die Uhr-App (Wear OS) ist noch nicht veröffentlicht. Die lange Beschreibung nennt sie trotzdem schon, weil Google einen Wear-Track sonst
+- Die Uhr-App (Wear OS) ist im geschlossenen Test, noch nicht öffentlich. Die lange Beschreibung nennt sie trotzdem schon, weil Google einen Wear-Track sonst
   ablehnt; zu sehen ist der Eintrag nur für Tester, solange die App nicht in Produktion ist. Website und Werbetexte nennen Wear OS erst nach
   dem Test an einer echten Uhr.
 
@@ -60,7 +60,7 @@ feature graphic, phone screenshots (demo mode, light), watch screenshots (`scree
 mode, the watch app and the watch face complication (`review_notes.txt`). Upload via the Play Developer API by hand; credentials stay outside
 the repository.
 
-The watch app (Wear OS) is not published yet. The long description already names it because Google rejects a Wear track otherwise; the
+The watch app (Wear OS) is in closed testing, not public yet. The long description already names it because Google rejects a Wear track otherwise; the
 listing is visible to testers only while the app is not in production. Website and advertising texts will name Wear OS only after the
 test on a real watch.
 

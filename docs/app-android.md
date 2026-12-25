@@ -378,7 +378,7 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
 
 ## Uhr (Wear OS)
 
-Stand: Handy-Seite und Uhr-App sind gebaut, die Uhr-App ist noch nicht veröffentlicht. Geprüft ist sie nur am Emulator und ohne gekoppeltes
+Stand: Handy-Seite und Uhr-App sind gebaut, die Uhr-App ist im geschlossenen Test. Geprüft ist sie nur am Emulator und ohne gekoppeltes
 Handy; die Übertragung zwischen zwei Geräten, „Auf dem Handy zeigen“ und das Zifferblatt auf einer echten Uhr sind ungeprüft. Ohne Uhr-App ist
 am Handy davon nichts zu sehen. Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
 
@@ -735,7 +735,7 @@ also clears the cluster's notification.
 
 ### Watch (Wear OS)
 
-Status: the phone side and the watch app are built, the watch app is not published yet. It has only been checked on the emulator and
+Status: the phone side and the watch app are built, the watch app is in closed testing. It has only been checked on the emulator and
 without a paired phone; the transfer between two devices, "Show on phone" and the watch face on a real watch are unverified. Without the
 watch app nothing of this is visible on the phone. Design: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
 

@@ -7,4 +7,5 @@ Bitte testen:
 6. Benachrichtigungen: beim Hinzufügen oder in den Einstellungen des Clusters einschalten – kommt „<Name> ist rot“, auch bei offener App? Öffnet Antippen den Cluster? (Der Agent braucht Push eingeschaltet.)
 7. Einladung (neu): Cluster ohne Anmeldedienst per Einladungs-Link oder -QR-Code hinzufügen – kein Anmeldefenster, „Einladung einlösen“ klappt, der Cluster wird grün. Zeigen die Cluster-Einstellungen „Per Einladung als …“ und die Geräte-Kennung? Derselbe Link ein zweites Mal: wird abgelehnt?
 8. Cluster mit Anmeldedienst (OIDC) laufen unverändert weiter; die Einstellungen zeigen jetzt die Seriennummer des Zertifikats.
+9. Apple Watch (neu): Zeigt die Uhr-App dieselben Cluster und Farben wie das iPhone, und stimmen Farbe und Zahl auf dem Zifferblatt (es lädt nicht sofort neu)? Einen Cluster unter Einstellungen → „Uhr“ abwählen: Verschwindet er auf der Uhr? „Auf dem iPhone zeigen“ antippen: Was passiert, und wo?
 Voraussetzung: der kube-pulse-Agent im Cluster und Einrichtungs-Link vom Betreiber; für Einladungen Agent v0.5.0 mit eingeschalteten Einladungen und ein Link von „kubepulse invite“.

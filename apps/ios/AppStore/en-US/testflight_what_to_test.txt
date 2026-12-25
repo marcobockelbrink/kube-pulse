@@ -7,4 +7,5 @@ Please test:
 6. Notifications: turn them on when adding or in the cluster's settings – do you get "<name> is red", also with the app open? Does tapping open the cluster? (The agent needs push enabled.)
 7. Invitation (new): add a cluster without an identity provider via an invitation link or QR code – no sign-in window, "Redeem invitation" works, the cluster turns green. Do the cluster settings show "By invitation as …" and the device id? The same link a second time: is it rejected?
 8. Clusters with an identity provider (OIDC) keep working as before; the settings now show the certificate serial.
+9. Apple Watch (new): does the watch app show the same clusters and colours as the iPhone, and are the colour and number on the watch face right (it does not update immediately)? Deselect a cluster under Settings → "Watch": does it disappear from the watch? Tap "Show on iPhone": what happens, and where?
 Requires the kube-pulse agent in your cluster and a setup link from its operator; for invitations, agent v0.5.0 with invitations enabled and a link from "kubepulse invite".

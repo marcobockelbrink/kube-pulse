@@ -15,4 +15,7 @@ Real use needs your own Kubernetes cluster with the Kube Pulse agent installed (
 NOTIFICATIONS
 Push notifications are optional and only exist for real clusters whose agent has push enabled (not in the demo). The app asks for the notification permission only after the user turns a cluster's switch on.
 
+APPLE WATCH
+The watch app is a companion to the iPhone app. It has no sign-in and no setup of its own. To try it without a cluster: open the iPhone app, tap "Try the demo" and keep it in the foreground, then open Kube Pulse on the paired watch. It shows the sample clusters marked "Demo". The watch gets the samples only while the iPhone app is in the foreground. The watch face complication never shows demo data. "Show on iPhone" sends a notification to the iPhone; tapping it opens the cluster's page. If notifications are not allowed for Kube Pulse, the watch says so (the app never asks for the permission here).
+
 Source code: https://github.com/marcobockelbrink/kube-pulse
