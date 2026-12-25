@@ -1,5 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.google.gms.googleservices.GoogleServicesTask
+import io.github.marcobockelbrink.kubepulse.gradle.CheckManifestPermissions
+import io.github.marcobockelbrink.kubepulse.gradle.uploadSigning
 
 plugins {
     alias(libs.plugins.android.application)
@@ -32,27 +34,9 @@ if (kpGoogleServicesEnv && !googleServicesJson.isFile) {
 }
 val googleServicesFile: File? = googleServicesJson.takeIf { it.isFile }
 
-// Release-Signierung mit dem Play-Upload-Schlüssel, der nie im Repo liegt:
-// Keystore (PKCS12, Alias "upload") aus KP_UPLOAD_KEYSTORE oder ~/.config/kube-puls/upload-keystore.p12,
-// Passwort nur aus KP_UPLOAD_KEY_PASSWORD (lokal aus dem macOS-Schlüsselbund, siehe apps/android/README.md).
-// Ohne Passwort bleibt bundleRelease unsigniert (CI). Ist das Passwort gesetzt, aber der Keystore fehlt,
-// oder zeigt KP_UPLOAD_KEYSTORE ins Leere, bricht der Build ab: sonst entstünde still ein unsigniertes Bundle.
-val kpUploadKeystoreEnv = providers.environmentVariable("KP_UPLOAD_KEYSTORE").orNull
-val kpUploadKeystore: File = File(
-    kpUploadKeystoreEnv ?: "${System.getProperty("user.home")}/.config/kube-puls/upload-keystore.p12",
-)
-val kpUploadKeyPassword: String? = providers.environmentVariable("KP_UPLOAD_KEY_PASSWORD").orNull
-    ?.takeIf { it.isNotEmpty() }
-if ((kpUploadKeystoreEnv != null || kpUploadKeyPassword != null) && !kpUploadKeystore.isFile) {
-    throw GradleException(
-        "Upload-Keystore nicht gefunden: ${kpUploadKeystore.path}. " +
-            "KP_UPLOAD_KEYSTORE korrigieren oder KP_UPLOAD_KEYSTORE/KP_UPLOAD_KEY_PASSWORD entfernen (dann unsigniert).",
-    )
-}
-if (kpUploadKeystoreEnv != null && kpUploadKeyPassword == null) {
-    throw GradleException("KP_UPLOAD_KEYSTORE ist gesetzt, aber KP_UPLOAD_KEY_PASSWORD fehlt.")
-}
-val kpReleaseSigning = kpUploadKeyPassword != null
+// Release-Signierung mit dem Play-Upload-Schlüssel (Details und Abbrüche in buildSrc/UploadSigning.kt).
+// Ohne Passwort bleibt bundleRelease unsigniert (CI).
+val kpUploadSigning = uploadSigning()
 
 // R8-Rauchtest: mit -Pkp.r8Smoke laufen die instrumentierten Tests gegen den minifizierten Release-Build
 // (Debug-Signatur, zusätzliche Regeln r8-smoke-rules.pro). Ohne die Eigenschaft ändert sich nichts.
@@ -89,13 +73,13 @@ android {
     }
 
     signingConfigs {
-        if (kpReleaseSigning) {
+        kpUploadSigning?.let { upload ->
             create("upload") {
-                storeFile = kpUploadKeystore
+                storeFile = upload.keystore
                 storeType = "PKCS12"
-                storePassword = kpUploadKeyPassword
+                storePassword = upload.password
                 keyAlias = "upload"
-                keyPassword = kpUploadKeyPassword
+                keyPassword = upload.password
             }
         }
     }
@@ -105,7 +89,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (kpReleaseSigning) signingConfig = signingConfigs.getByName("upload")
+            if (kpUploadSigning != null) signingConfig = signingConfigs.getByName("upload")
             if (kpR8Smoke) {
                 proguardFile("r8-smoke-rules.pro")
                 signingConfig = signingConfigs.getByName("debug")
@@ -170,6 +154,7 @@ protobuf {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":shared"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -232,26 +217,6 @@ val kpAllowedPermissions = setOf(
     "com.google.android.c2dm.permission.RECEIVE",
     "io.github.marcobockelbrink.kubepulse.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 )
-
-abstract class CheckManifestPermissions : DefaultTask() {
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val manifest: RegularFileProperty
-
-    @get:Input
-    abstract val allowed: SetProperty<String>
-
-    @TaskAction
-    fun check() {
-        val text = manifest.get().asFile.readText()
-        val used = Regex("""<uses-permission(?:-sdk-\d+)?\s[^>]*?android:name="([^"]+)"""")
-            .findAll(text).map { it.groupValues[1] }.toSet()
-        val extra = used - allowed.get()
-        if (extra.isNotEmpty()) {
-            throw GradleException("Nicht erlaubte Berechtigungen im zusammengeführten Manifest: ${extra.sorted()}")
-        }
-    }
-}
 
 androidComponents {
     onVariants { variant ->

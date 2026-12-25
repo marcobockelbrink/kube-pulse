@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Widgets (auch von der Uhr genutzt) -->
+    <color name="kp_widget_background">#FFFFFFFF</color>
+    <color name="kp_widget_text">#FF0F172A</color>
+    <color name="kp_widget_secondary">#FF475569</color>
+    <color name="kp_widget_green">#FF16A34A</color>
+    <color name="kp_widget_yellow">#FFD97706</color>
+    <color name="kp_widget_red">#FFDC2626</color>
+    <color name="kp_widget_blue">#FF0284C7</color>
+    <color name="kp_widget_sleeping">#FF6366F1</color>
+    <color name="kp_widget_grey">#FF64748B</color>
+</resources>
