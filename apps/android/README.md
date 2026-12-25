@@ -4,7 +4,7 @@ Native Android-App (Kotlin, Jetpack Compose): Ampel für mehrere Kubernetes-Clus
 Anleitung, Sicherheitsmodell und Push: [docs/app-android.md](../../docs/app-android.md).
 Store-Eintrag, Datensicherheit und Prüfhinweise: [`play/`](play/).
 
-Gradle-Projekt mit zwei Modulen:
+Gradle-Projekt mit drei Modulen (dazu `buildSrc`):
 
 - `core` – reines Kotlin/JVM (Paket `io.github.marcobockelbrink.kubepulse.core`), ohne Android.
   Tests laufen mit JUnit gegen die gemeinsamen Vektoren in `testdata/` im Repo-Wurzelverzeichnis
@@ -12,6 +12,11 @@ Gradle-Projekt mit zwei Modulen:
 - `app` – Android-Hülle (Jetpack Compose), Paket/`applicationId` `io.github.marcobockelbrink.kubepulse`.
   Die gRPC-Klassen (protobuf-lite, grpc-java, grpc-kotlin) werden beim Bauen aus
   `proto/kubepulse/v1/*.proto` erzeugt (Java-Paket `kubepulse.v1`), nichts davon wird eingecheckt.
+- `shared` – Android-Bibliothek (minSdk 29) für `app` und die spätere Uhr: verschlüsselte Ablage (`SecureFile`),
+  Ampel-Symbole, -Wörter und -Farben des Widgets. Texte und Farben dort werden über die eigene `R`-Klasse
+  (`…kubepulse.shared.R`) angesprochen.
+- `buildSrc` – gemeinsame Build-Bausteine: Upload-Signierung (`UploadSigning.kt`) und Prüfung der
+  Manifest-Berechtigungen (`CheckManifestPermissions.kt`).
 
 ## Voraussetzungen
 
@@ -25,7 +30,7 @@ Aus dem Repo-Wurzelverzeichnis:
 
 | Befehl | Was |
 | --- | --- |
-| `make -C apps/android test` | Unit-Tests (`:core:test`, `:app:testDebugUnitTest`) |
+| `make -C apps/android test` | Unit-Tests (`:core:test`, `:shared:testDebugUnitTest`, `:app:testDebugUnitTest`) |
 | `make -C apps/android check` | Tests, Lint, Debug-APK, Release-Bundle (wie CI) |
 | `make -C apps/android bundle` | Release-Bundle (`app/build/outputs/bundle/release/`) |
 
@@ -74,8 +79,8 @@ laden, gegen die veröffentlichte `.sha1` prüfen und die SHA-256 von Hand ergä
 (`GRADLE_USER_HOME=$(mktemp -d)`), sonst fehlen Einträge, die lokal schon geprüft im Cache liegen:
 
 ```sh
-./gradlew --no-configuration-cache --write-verification-metadata sha256 :core:test :app:testDebugUnitTest \
-  :app:lintDebug :app:checkDebugManifestPermissions :app:checkReleaseManifestPermissions :app:assembleDebug \
+./gradlew --no-configuration-cache --write-verification-metadata sha256 :core:test :shared:testDebugUnitTest \
+  :app:testDebugUnitTest :shared:lintDebug :app:lintDebug :app:checkDebugManifestPermissions :app:checkReleaseManifestPermissions :app:assembleDebug \
   :app:bundleRelease :app:assembleAndroidTest
 ./gradlew --no-configuration-cache --write-verification-metadata sha256 -Pkp.r8Smoke \
   :app:assembleAndroidTest :app:assembleRelease

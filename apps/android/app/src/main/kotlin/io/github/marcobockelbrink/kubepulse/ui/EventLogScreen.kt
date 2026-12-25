@@ -58,6 +58,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.LocalDate
 import java.util.UUID
+import io.github.marcobockelbrink.kubepulse.shared.R as SharedR
 
 /** Symbol einer Art (wie iOS `EventText.symbol`, als Material-Symbol). */
 @DrawableRes
@@ -67,11 +68,11 @@ fun eventSymbol(kind: LogKind): Int = when (kind) {
     LogKind.DEVICE_ENROLLED, LogKind.DEVICE_RENEWED -> R.drawable.ic_event_phone
     LogKind.LOGIN_REQUIRED -> R.drawable.ic_event_person
     LogKind.NOT_AUTHORIZED -> R.drawable.ic_event_lock
-    LogKind.CONNECTION_LOST -> R.drawable.ic_event_wifi_off
+    LogKind.CONNECTION_LOST -> SharedR.drawable.ic_event_wifi_off
     LogKind.CONNECTION_RESTORED -> R.drawable.ic_event_wifi
     LogKind.COLOR_CHANGE, LogKind.AGENT_HISTORY_START -> R.drawable.ic_event_clock
     LogKind.HISTORY_GAP, LogKind.HISTORY_TRUNCATED -> R.drawable.ic_event_clock_alert
-    LogKind.NODE_LOST -> R.drawable.ic_event_warning
+    LogKind.NODE_LOST -> SharedR.drawable.ic_event_warning
     LogKind.NODE_REMOVED_AUTOSCALER, LogKind.NODE_REMOVED_MAINTENANCE, LogKind.NODE_REMOVED -> R.drawable.ic_event_minus_circle
     LogKind.NODE_JOINED -> R.drawable.ic_event_plus_circle
     LogKind.NODE_CHANGED -> R.drawable.ic_event_stack

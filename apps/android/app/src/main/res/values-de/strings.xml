@@ -574,16 +574,6 @@
     <string name="widget_empty">Keine Cluster</string>
     <string name="widget_locked">Gerät zuerst entsperren</string>
     <string name="widget_all_green">Alles grün</string>
-    <string name="widget_stand">Stand %s</string>
-    <string name="widget_no_stand">Noch kein Stand</string>
-    <string name="widget_more">+%d weitere</string>
-    <string name="widget_light_green">Grün</string>
-    <string name="widget_light_yellow">Gelb</string>
-    <string name="widget_light_red">Rot</string>
-    <string name="widget_light_updating">Update läuft</string>
-    <string name="widget_light_stale">Stand veraltet</string>
-    <string name="widget_light_unreachable">Nicht erreichbar</string>
-    <string name="widget_light_sleeping">Schläft</string>
     <string name="widget_count_green">grün</string>
     <string name="widget_count_yellow">gelb</string>
     <string name="widget_count_red">rot</string>
