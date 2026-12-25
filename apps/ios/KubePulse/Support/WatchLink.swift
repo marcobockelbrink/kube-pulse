@@ -46,22 +46,28 @@ final class WatchLink: NSObject, WCSessionDelegate {
   @MainActor private static var switched = false
 
   /// Schon beim Start der App: Eine Nachricht der Uhr kann sie im Hintergrund starten. Auf dem iPad passiert nichts.
-  /// Ohne eingebettete Uhr-App (`make project WATCH=NO`) auch nicht: Dann bleibt `session.watch` `nil`, es gibt keine Seite
+  /// Ohne Uhr-App gebaut (`make project WATCH=NO`) auch nicht: Dann bleibt `session.watch` `nil`, es gibt keine Seite
   /// „Uhr“, und nichts wird gesendet.
-  @MainActor static func connect(_ session: AppSession, app: URL = Bundle.main.bundleURL) {
-    guard embedsWatchApp(app), WCSession.isSupported() else { return }
+  @MainActor static func connect(
+    _ session: AppSession, app: URL = Bundle.main.bundleURL, activate: @MainActor (WatchLink) -> Void = WatchLink.start
+  ) {
+    guard hasWatchApp(app), WCSession.isSupported() else { return }
     session.connectWatch(WatchPublisher(channel: SessionChannel(), store: session.real.env.secrets))
     let link = WatchLink()
     session.watch?.link = link
     feed = session.watch
+    activate(link)
+  }
+
+  @MainActor static func start(_ link: WatchLink) {
     WCSession.default.delegate = link
     WCSession.default.activate()
   }
 
-  /// Liegt in dieser iPhone-App eine Uhr-App (`Watch/<Name>.app`)?
-  static func embedsWatchApp(_ app: URL) -> Bool {
-    let inside = try? FileManager.default.contentsOfDirectory(at: app.appending(path: "Watch"), includingPropertiesForKeys: nil)
-    return inside?.contains { $0.pathExtension == "app" } ?? false
+  /// Gibt es zu dieser iPhone-App eine Uhr-App? Das legt der Build fest. Im Paket nachzusehen reicht nicht: TestFlight und
+  /// App Store liefern die Uhr-App getrennt aus, der Ordner `Watch` fehlt dann auf dem iPhone.
+  static func hasWatchApp(_ app: URL) -> Bool {
+    Bundle(url: app)?.object(forInfoDictionaryKey: "KPWatchApp") as? String == "YES"
   }
 
   func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {
