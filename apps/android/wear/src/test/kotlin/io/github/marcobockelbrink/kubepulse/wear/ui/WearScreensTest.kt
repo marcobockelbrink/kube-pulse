@@ -241,6 +241,32 @@ abstract class WearScreens(private val german: Boolean) {
         see(t("Öffne Kube Pulse auf dem Handy", "Open Kube Pulse on your phone"))
     }
 
+    /** Der Relay sagte vor 30 s noch etwas anderes, das Paket vom Handy ist jünger: Liste und Seite zeigen seine Farbe. */
+    @Test
+    fun newColourFromThePhoneBeatsAnOlderRelayAnswer() {
+        val c = cluster(light = WidgetLight.RED, at = now.minusSeconds(2), faultsAt = null)
+        val old = WidgetRelayReading(ClusterRelayState(null, now.minusSeconds(120), null, Light.GREEN), now.minusSeconds(30))
+        showList(WatchContent(WatchContent.Source.PHONE, listOf(shown(c, old))))
+        see(t("Rot", "Red"))
+    }
+
+    @Test
+    fun newColourOnThePageBeatsAnOlderRelayAnswer() {
+        val c = cluster(light = WidgetLight.RED, at = now.minusSeconds(2), faultsAt = null)
+        val old = WidgetRelayReading(ClusterRelayState(null, now.minusSeconds(120), null, Light.GREEN), now.minusSeconds(30))
+        showCluster(c, old)
+        see(t("Rot. Details am Handy", "Red. Details on your phone"))
+    }
+
+    @Test
+    fun greenFromThePhoneBeatsAnOlderRed() {
+        val c = cluster(light = WidgetLight.GREEN, at = now.minusSeconds(2), faultsAt = null)
+        val old = WidgetRelayReading(ClusterRelayState(null, now.minusSeconds(120), null, Light.RED), now.minusSeconds(30))
+        showList(WatchContent(WatchContent.Source.PHONE, listOf(shown(c, old))))
+        see("ok")
+        missing(t("Rot", "Red"))
+    }
+
     @Test
     fun oldPhoneAppMustBeUpdated() {
         showList(WatchContent(WatchContent.Source.NOTHING, emptyList()), outdated = true)

@@ -365,6 +365,32 @@ class WatchStoreTest {
         assertEquals(WidgetLight.STALE, store.load().light(prod))
     }
 
+    /** In der Pause nach einer Abfrage bringt das Handy die neue Farbe mit: Sie gilt sofort, ohne den Relay zu fragen. */
+    @Test
+    fun payloadColourCountsDuringThePause() = test {
+        for ((old, new, shown) in listOf(Triple(Light.GREEN, Light.RED, WidgetLight.RED), Triple(Light.RED, Light.GREEN, WidgetLight.GREEN))) {
+            storage.data = null
+            val before = clock.now.minusSeconds(120)
+            val relay = FakeRelay { state(old, before) }
+            val store = make(relay)
+            fun packet(seq: Long, light: WidgetLight, at: Instant) = packed(
+                seq, WatchCluster(prod, "prod", WidgetReading(light, at), emptyList(), 0, null, null, watchAccess(PROD_RELAY)),
+            )
+            store.accept(packet(1, WidgetLight.of(old), before))
+            assertEquals(WidgetLight.of(old), store.load().light(prod))
+            clock.now = clock.now.plusSeconds(30)
+            val reported = clock.now.minusSeconds(2)
+            store.accept(packet(2, shown, reported))
+            val content = store.content(fetching = true)
+            assertEquals("$new", shown, content.clusters.light(prod))
+            val face = faceSchedule(content, clock.now)
+            assertEquals(FaceContent(shown, if (shown == WidgetLight.RED) 1 else 0), face.first().second)
+            assertEquals("wird von selbst grau", reported.plusSeconds(3601) to FaceContent(WidgetLight.STALE, 0), face.last())
+            assertEquals("keine zweite Abfrage", 1, relay.count(PROD_RELAY))
+            clock.now = clock.now.plusSeconds(300)
+        }
+    }
+
     @Test
     fun reuseWithin60s() = test {
         val relay = reporting(Light.GREEN)

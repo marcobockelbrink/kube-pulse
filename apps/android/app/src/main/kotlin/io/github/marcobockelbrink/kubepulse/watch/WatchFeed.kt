@@ -12,6 +12,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushNotice
 import io.github.marcobockelbrink.kubepulse.core.push.PushStatus
 import io.github.marcobockelbrink.kubepulse.core.push.stateReadKey
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchCluster
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchFault
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchRelayAccess
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetReading
@@ -194,7 +195,7 @@ class WatchFeed(
 
     /**
      * Zu einer Statusmitteilung, nachdem der Relay gefragt wurde (`WidgetData.refreshAfterPush`): Genau ein Paket geht hinaus,
-     * auch unverändert, damit die Uhr selbst nachsieht. Fehler kommen nur dazu, wenn [withFaults] sie zulässt. Nichts für
+     * auch unverändert, damit die Uhr selbst nachsieht. Farbe und Fehler ändern sich nur nach [fromPush]. Nichts für
      * abgewählte Cluster und nichts, solange vorn die Demo läuft.
      */
     fun afterPush(notice: PushNotice, since: Instant): Job = enqueue {
@@ -206,38 +207,49 @@ class WatchFeed(
         if (record.id in state().deselected) return@enqueue
         val rows = model?.ownRows()
         val clusters = ownClusters(repo, rows)
-        val news = withFaults(repo, record, notice, since, rows)
+        val news = fromPush(repo, record, notice, since, rows)
         publisher.requested()
         publisher.update(clusters.map { c -> news?.takeIf { c.id == record.id }?.invoke(c) ?: c }, demo = false, force = true)
     }
 
     /**
-     * Farbe und Fehler aus einer Mitteilung; `null`: gelten nicht. Die Mitteilung nennt ihre Zeit nicht und kann verspätet sein:
-     * Nur wenn der Relay seit [since] dieselbe Farbe nannte, gelten ihre Fehler, und zwar ab der letzten Meldung des Clusters.
+     * Farbe und Fehler nach einer Mitteilung; `null`: Es bleibt beim Bekannten. Die Mitteilung nennt ihre Zeit nicht und kann
+     * verspätet sein: Nur wenn der Relay seit [since] dieselbe Farbe nannte, gilt sie, und zwar ab der letzten Meldung des
+     * Clusters. Die Uhr braucht sie im Paket, denn sie selbst fragt den Relay höchstens einmal je Minute.
      */
-    private suspend fun withFaults(
+    private suspend fun fromPush(
         repo: ClusterRepository, record: ClusterRecord, notice: PushNotice, since: Instant, rows: List<ClusterRow>?,
     ): ((WatchCluster) -> WatchCluster)? {
         val colour = colour(notice.status) ?: return null
-        if (record.push?.details != true) return null
-        val details = repo.pushConfig(record.id)?.let { DetailCipher.openOrNull(it.detailKey, notice.clusterId, notice.details) } ?: return null
         if (liveReading(rows?.firstOrNull { it.id == record.id }) != null) return null // die App sieht den Cluster gerade selbst
         val known = widgets().clusters()?.firstOrNull { it.id == record.id }
         // Abgelegt ist die Antwort auf Millisekunden gerundet.
         val relay = known?.relay?.takeIf { it.at >= since.truncatedTo(ChronoUnit.MILLIS) } ?: return null
-        // Gelb während eines Updates ist am Handy blau.
-        if (relay.state.status != colour || (colour == Light.YELLOW && relay.state.updating)) return null
+        if (relay.state.status != colour) return null
         // Was die App danach selbst sah, gilt.
-        val seen = listOfNotNull(publisher.reading(record.id)?.at, known.app?.at).filter { it <= now() }.maxOrNull()
+        val sent = publisher.reading(record.id)
+        val seen = listOfNotNull(sent?.at, known.app?.at).filter { it <= now() }.maxOrNull()
         if (seen != null && seen > relay.state.lastReport) return null
-        val (shown, more) = watchFaults(resources(), details)
-        val reading = WidgetReading(WidgetLight.of(colour), relay.state.lastReport)
-        return { it.copy(reading = reading, faults = shown, moreFaults = more, faultsAt = reading.at) }
+        // Grün und Gelb während eines Updates sind am Handy blau.
+        val light = if (relay.state.updating && colour != Light.RED) WidgetLight.UPDATING else WidgetLight.of(colour)
+        val reading = WidgetReading(light, relay.state.lastReport)
+        val faults = if (light == WidgetLight.RED || light == WidgetLight.YELLOW) faults(repo, record, notice) else null
+        if (faults == null && reading == sent) return null // dieselbe Meldung: Ihre bekannten Fehler bleiben
+        return {
+            it.copy(reading = reading, faults = faults?.first.orEmpty(), moreFaults = faults?.second ?: 0, faultsAt = faults?.let { reading.at }, updateText = null)
+        }
+    }
+
+    /** Fehler aus der Mitteilung; `null` ohne „Details mitsenden“ oder ohne lesbare Details. */
+    private fun faults(repo: ClusterRepository, record: ClusterRecord, notice: PushNotice): Pair<List<WatchFault>, Int>? {
+        if (record.push?.details != true) return null
+        return repo.pushConfig(record.id)?.let { DetailCipher.openOrNull(it.detailKey, notice.clusterId, notice.details) }?.let { watchFaults(resources(), it) }
     }
 
     private fun colour(s: PushStatus): Light? = when (s) {
         PushStatus.RED -> Light.RED
         PushStatus.YELLOW -> Light.YELLOW
+        PushStatus.GREEN -> Light.GREEN
         else -> null
     }
 
