@@ -66,6 +66,21 @@ class PhoneLinkTest {
         assertEquals("der Knopf wartet nicht ewig", 15_000, currentTime - before)
     }
 
+    /** Dokumentiert sind Elemente anderer Geräte nur mit `*` als Gerät. */
+    @Test
+    fun readsItemsOfAnyNode() {
+        assertEquals("wear://*/kp/state", itemsOfAnyNode("/kp/state").toString())
+        assertEquals("*", itemsOfAnyNode("/kp/state").host)
+    }
+
+    @Test
+    fun appIsMissingOnlyWhenAPhoneIsConnected() = runTest {
+        assertEquals(true, appMissing(FakeNodes(all = listOf("handy"))))
+        assertEquals(false, appMissing(FakeNodes()))
+        assertEquals(false, appMissing(FakeNodes(app = listOf("handy"), all = listOf("handy"))))
+        assertEquals("nicht zu erfahren", false, appMissing(FakeNodes(all = listOf("handy")).apply { lookup = IOException() }))
+    }
+
     @Test
     fun onlyTheExactStateItemCounts() {
         fun parse(uri: String, fill: DataMap.() -> Unit) = statePayload(Uri.parse(uri), DataMap().apply(fill))

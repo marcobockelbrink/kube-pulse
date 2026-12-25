@@ -4,6 +4,7 @@
     <!-- Wortlaut wie iOS (Watch.xcstrings); die Wörter der Ampel und „Stand“ kommen aus :shared -->
     <string name="watch_demo">Demo</string>
     <string name="watch_empty">Öffne Kube Pulse auf dem Handy</string>
+    <string name="watch_phone_outdated">Aktualisiere Kube Pulse auf dem Handy</string>
     <string name="watch_none_selected">Keine Cluster für die Uhr gewählt. Auswahl am Handy unter Einstellungen → Uhr.</string>
     <string name="watch_locked">Uhr zuerst entsperren</string>
     <string name="watch_ok">ok</string>

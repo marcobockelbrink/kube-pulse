@@ -9,6 +9,10 @@ import io.github.marcobockelbrink.kubepulse.core.watch.WatchRelayAccess
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchStorage
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetReading
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
+import io.github.marcobockelbrink.kubepulse.core.watch.faceSchedule
+import io.github.marcobockelbrink.kubepulse.wear.face.FaceMemory
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.time.Clock
 import java.time.Duration
@@ -16,6 +20,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlin.concurrent.thread
 
 /** 23.12.2025, 14:26:40 UTC. */
 val START: Instant = Instant.ofEpochSecond(1_766_500_000)
@@ -50,5 +55,14 @@ fun cluster(
 
 fun payload(epoch: UUID, seq: Long, vararg clusters: WatchCluster, demo: Boolean = false): String =
     WatchPayload(epoch, seq, demo, clusters.toList()).toJson()
+
+/**
+ * Wie das Zifferblatt nach einer Bitte: Es lädt das Gespeicherte und bestätigt damit, was es zeigt. In einem eigenen Thread:
+ * `runBlocking` auf einem Thread von `Dispatchers.IO` kann auf sich selbst warten.
+ */
+fun faceLoads(store: WatchStore, memory: FaceMemory, clock: Clock) = thread {
+    val now = clock.instant()
+    memory.loaded(faceSchedule(runBlocking { store.content(fetching = false) }, now), now)
+}.join()
 
 fun reports(light: Light, at: Instant) = Result.success(ClusterRelayState(sleep = null, lastReport = at, signedOff = null, status = light))

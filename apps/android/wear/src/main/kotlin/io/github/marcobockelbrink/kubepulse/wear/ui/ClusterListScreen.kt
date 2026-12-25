@@ -71,6 +71,7 @@ fun WearApp(model: WearModel, clock: Clock) = WearTheme {
     val shown = content?.clusters?.firstOrNull { it.first.id.toString() == open }
     // Entfernter Cluster: seine Seite schließen, auch wenn er später wiederkommt.
     LaunchedEffect(content, open) { if (content != null && shown == null) open = null }
+    val outdated by model.phoneOutdated.collectAsStateWithLifecycle()
     BackHandler(enabled = shown != null) { open = null }
     val listState = rememberTransformingLazyColumnState()
 
@@ -83,7 +84,7 @@ fun WearApp(model: WearModel, clock: Clock) = WearTheme {
             userSwipeEnabled = shown != null,
         ) { isBackground ->
             if (isBackground || shown == null) {
-                ClusterListScreen(content, now, onOpen = { open = it.toString() }, listState, hidden = asleep)
+                ClusterListScreen(content, now, onOpen = { open = it.toString() }, listState, hidden = asleep, phoneOutdated = outdated)
             } else {
                 ClusterScreen(shown.first, shown.second, content?.source == WatchContent.Source.DEMO, now, onShowOnPhone = { model.open(shown.first.id) }, hidden = asleep)
             }
@@ -142,6 +143,7 @@ fun ClusterListScreen(
     onOpen: (UUID) -> Unit,
     listState: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
     hidden: Boolean = false,
+    phoneOutdated: Boolean = false,
 ) {
     val context = LocalContext.current
     ScreenScaffold(scrollState = listState) { padding ->
@@ -149,7 +151,7 @@ fun ClusterListScreen(
             Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
             return@ScreenScaffold
         }
-        val hint = hint(context, content)
+        val hint = hint(context, content, phoneOutdated)
         val board = remember(content, now) { WidgetBoard.of(content.clusters.map { it.second }, null, now) }
         val facts = remember(content, now) { content.clusters.associate { (c, w) -> c.id to ClusterFacts(c, w, now) } }
         val transformation = rememberTransformationSpec()

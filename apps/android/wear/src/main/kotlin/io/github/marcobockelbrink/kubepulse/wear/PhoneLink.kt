@@ -61,6 +61,9 @@ interface PhoneLink {
     /** Paket, das noch in der Data Layer liegt (bis das Handy die Bestätigung bekam); `null`: keins da, Fehler: nicht zu erfahren. */
     suspend fun latest(): Result<String?>
     suspend fun open(id: UUID): OpenResult
+
+    /** Ein Handy ist verbunden, aber keines hat eine Fassung unserer App, die mit der Uhr spricht. `false` auch, wenn es nicht zu erfahren ist. */
+    suspend fun appMissing(): Boolean
 }
 
 /** Geräte, die die Uhr gerade erreicht. */
@@ -99,6 +102,17 @@ internal suspend fun showOnPhone(nodes: PhoneNodes, id: UUID): OpenResult = with
     }
 } ?: OpenResult.FAILED
 
+internal suspend fun appMissing(nodes: PhoneNodes): Boolean = try {
+    nodes.connected().isNotEmpty() && nodes.withApp().isEmpty()
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    false
+}
+
+/** Elemente mit genau diesem Pfad von allen Geräten: `*` als Gerät ist die dafür dokumentierte Form (`DataClient`). */
+internal fun itemsOfAnyNode(path: String): Uri = Uri.Builder().scheme("wear").authority("*").path(path).build()
+
 /** Das Paket aus einem Data Item; `null` bei allem, was nicht genau passt. Den Inhalt prüft `WatchStore.accept`. */
 internal fun statePayload(uri: Uri, data: DataMap): String? {
     if (uri.scheme != "wear" || uri.host.isNullOrEmpty() || uri.path != STATE_PATH || data.keySet() != setOf("p")) return null
@@ -117,7 +131,7 @@ class DataLayerPhone(context: Context) : PhoneLink {
     override suspend fun need() = put(NEED_PATH) { putString("id", UUID.randomUUID().toString()) }
 
     override suspend fun latest(): Result<String?> = attempt {
-        val items = call { Wearable.getDataClient(app).getDataItems(Uri.Builder().scheme("wear").path(STATE_PATH).build()) }
+        val items = call { Wearable.getDataClient(app).getDataItems(itemsOfAnyNode(STATE_PATH)) }
         try {
             items.firstNotNullOfOrNull { statePayload(it.uri, DataMapItem.fromDataItem(it).dataMap) }
         } finally {
@@ -126,6 +140,8 @@ class DataLayerPhone(context: Context) : PhoneLink {
     }
 
     override suspend fun open(id: UUID): OpenResult = showOnPhone(nodes, id)
+
+    override suspend fun appMissing(): Boolean = appMissing(nodes)
 
     private val nodes = object : PhoneNodes {
         override suspend fun withApp() =
@@ -168,9 +184,14 @@ class DataLayerPhone(context: Context) : PhoneLink {
     }
 }
 
-/** Gibt die Pakete weiter und bleibt, bis auch das Zifferblatt sie hat. */
-internal suspend fun deliver(payloads: List<String>, model: WearModel, face: FaceUpdates) {
+/**
+ * Gibt die Pakete weiter und bleibt, bis auch das Zifferblatt sie hat. Zu jeder Statusmitteilung schickt das Handy ein Paket,
+ * auch ohne Neues darin: Deshalb fragt [askRelay] danach den Relay und lädt das Zifferblatt neu, wenn er etwas anderes sagt.
+ */
+internal suspend fun deliver(payloads: List<String>, model: WearModel, face: FaceUpdates, askRelay: suspend () -> Unit) {
+    if (payloads.isEmpty()) return
     payloads.forEach { model.received(it) }
+    askRelay()
     face.settle()
 }
 
@@ -184,7 +205,7 @@ class PhoneListener : WearableListenerService() {
             runCatching { statePayload(e.dataItem.uri, DataMapItem.fromDataItem(e.dataItem).dataMap) }.getOrNull()
         }
         val app = application as? WearApplication ?: return
-        runBlocking { withTimeoutOrNull(WORK_MS) { deliver(payloads, app.model, app.face) } }
+        runBlocking { withTimeoutOrNull(WORK_MS) { deliver(payloads, app.model, app.face, app.faceLoader::refresh) } }
     }
 
     private companion object {

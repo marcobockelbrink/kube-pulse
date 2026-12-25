@@ -92,7 +92,10 @@ class StatusComplicationServiceTest {
     @Test
     fun destroyedServiceMeansTheFaceIsDone() = runBlocking {
         receive(WidgetLight.RED)
-        service.destroy()
+        // Wie die Bibliothek: erst nach der Bitte startet der Dienst, lädt und endet.
+        val started = Robolectric.buildService(StatusComplicationService::class.java).create()
+        started.get().onComplicationRequest(ComplicationRequest(1, ComplicationType.LONG_TEXT, true))
+        started.destroy()
         val before = System.nanoTime()
         app.face.settle()
         assertTrue("wartet nicht mehr", System.nanoTime() - before < 3_000_000_000)

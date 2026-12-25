@@ -13,6 +13,7 @@ import io.github.marcobockelbrink.kubepulse.wear.TestClock
 import io.github.marcobockelbrink.kubepulse.wear.WearModel
 import io.github.marcobockelbrink.kubepulse.wear.cluster
 import io.github.marcobockelbrink.kubepulse.wear.deliver
+import io.github.marcobockelbrink.kubepulse.wear.faceLoads
 import io.github.marcobockelbrink.kubepulse.wear.payload
 import io.github.marcobockelbrink.kubepulse.wear.reports
 import kotlinx.coroutines.CompletableDeferred
@@ -45,6 +46,7 @@ class FaceUpdateTest {
         override suspend fun need() = Unit
         override suspend fun latest(): Result<String?> = Result.success(null)
         override suspend fun open(id: UUID) = OpenResult.FAILED
+        override suspend fun appMissing() = false
     }
 
     private val clock = TestClock()
@@ -58,10 +60,11 @@ class FaceUpdateTest {
 
     private fun memory() = FaceMemory({ saved }) { saved = it }
     private fun store() = WatchStore(storage, { relay() }, clock)
-    private fun model(store: WatchStore = store(), memory: FaceMemory = memory()) = WearModel(store, NoPhone, { reloads++ }, clock, memory)
+    private fun model(store: WatchStore = store(), memory: FaceMemory = memory()) =
+        WearModel(store, NoPhone, { reloads++; faceLoads(store, memory, clock) }, clock, memory)
     private fun loader(
-        store: WatchStore, memory: FaceMemory = memory(), reload: () -> Unit = {}, recheck: suspend () -> Unit = {},
-    ) = FaceLoader(store, clock, memory, scope, reload, recheck)
+        store: WatchStore, memory: FaceMemory = memory(), reload: () -> Unit = {}, recheck: suspend () -> Unit = {}, nothing: suspend () -> Unit = {},
+    ) = FaceLoader(store, clock, memory, scope, reload, recheck, nothing)
     private fun json(seq: Long, light: WidgetLight) = payload(epoch, seq, cluster(prod, "geheim", light, clock.now, relay = ACCESS))
 
     /** Nach einem Neustart weiß die App noch, was das Zifferblatt zeigt und bis wann. */
@@ -153,13 +156,128 @@ class FaceUpdateTest {
         var asked = 0
         val face = FaceUpdates(direct = true) { asked++ }
         val model = WearModel(store(), NoPhone, face::reload, clock, memory())
-        val work = async { deliver(listOf(json(1, WidgetLight.RED)), model, face) }
+        val work = async { deliver(listOf(json(1, WidgetLight.RED)), model, face) {} }
         runBlocking { withTimeout(10_000) { while (asked == 0) { runCurrent(); delay(5) } } }
         runCurrent()
         assertFalse("noch nicht fertig", work.isCompleted)
-        face.finished()
+        val service = face.opened()
+        val slow = CompletableDeferred<Unit>()
+        val slots = listOf(async { face.loading {} }, async { face.loading { slow.await() } })
+        face.closed(service)
+        runCurrent()
+        assertFalse("der zweite Platz lädt noch", work.isCompleted)
+        slow.complete(Unit)
+        slots.awaitAll()
         work.await()
         assertEquals(1, asked)
+    }
+
+    /** Der Dienst lief schon für das System und endet jetzt: Das gilt nicht der Bitte, die danach kam. */
+    @Test
+    fun earlierServiceDoesNotEndTheWait() = runTest {
+        val face = FaceUpdates(direct = true) {}
+        val early = face.opened()
+        face.reload()
+        val wait = async { face.settle() }
+        runCurrent()
+        face.closed(early)
+        runCurrent()
+        assertFalse(wait.isCompleted)
+        face.closed(face.opened())
+        wait.await()
+        assertEquals(0, currentTime)
+    }
+
+    /** Bestellt ist nicht gezeigt: Lädt das Zifferblatt nicht, bittet die App nach 30 s noch einmal, aber nicht endlos. */
+    @Test
+    fun unansweredRequestIsRepeated() = runBlocking {
+        val store = store()
+        val memory = memory()
+        val model = WearModel(store, NoPhone, { reloads++ }, clock, memory)
+        model.received(json(1, WidgetLight.GREEN))
+        assertNull("nur bestellt", saved)
+        model.checkFace()
+        clock.advance(29)
+        model.checkFace()
+        assertEquals(1, reloads)
+        clock.advance(1)
+        model.checkFace()
+        assertEquals(2, reloads)
+        // Kein Zifferblatt zeigt uns: Nach drei Bitten ohne Antwort zählt nur noch Neues.
+        repeat(10) {
+            clock.advance(61)
+            model.checkFace()
+        }
+        assertEquals(3, reloads)
+        model.received(json(2, WidgetLight.RED))
+        assertEquals("Neues sofort", 4, reloads)
+        repeat(5) {
+            clock.advance(61)
+            model.checkFace()
+        }
+        assertEquals(4, reloads)
+        // Jemand legt uns auf das Zifferblatt: Das System lädt, danach wird wieder nachgefasst.
+        assertFalse(loader(store, memory).load(fetching = false).isEmpty())
+        model.received(json(3, WidgetLight.GREEN))
+        clock.advance(30)
+        model.checkFace()
+        assertEquals(6, reloads)
+        faceLoads(store, memory, clock)
+        clock.advance(60)
+        model.checkFace()
+        assertEquals("bestätigt", 6, reloads)
+    }
+
+    /** Ein bestelltes Neuladen, das genau das Bestellte lädt, bestellt nicht noch einmal. */
+    @Test
+    fun requestedLoadDoesNotRequestAgain() = runBlocking {
+        val store = store()
+        val memory = memory()
+        relay = { Result.failure(java.io.IOException()) }
+        var fromLoader = 0
+        val loader = loader(store, memory, { fromLoader++ })
+        val model = WearModel(store, NoPhone, { reloads++ }, clock, memory)
+        model.received(json(1, WidgetLight.GREEN))
+        loader.load(fetching = false)
+        model.received(json(2, WidgetLight.RED))
+        repeat(2) { loader.load(fetching = false) }
+        assertEquals(2, reloads)
+        assertEquals(0, fromLoader)
+    }
+
+    /** Ohne Paket fragt das Zifferblatt das Handy, wartet aber nicht darauf. */
+    @Test
+    fun emptyFaceAsksThePhoneWithoutWaiting() = runBlocking {
+        val asked = CompletableDeferred<Unit>()
+        val loader = loader(store(), nothing = { asked.complete(Unit); CompletableDeferred<Unit>().await() })
+        assertEquals(FaceContent(null, 0), withTimeout(5_000) { loader.load(fetching = true) }.single().second)
+        withTimeout(5_000) { asked.await() }
+        val store = store()
+        store.accept(json(1, WidgetLight.GREEN))
+        var again = 0
+        loader(store, nothing = { again++ }).load(fetching = true)
+        delay(50)
+        assertEquals(0, again)
+    }
+
+    /** Ein Paket heißt „sieh nach“: Auch bei gleichem Inhalt fragt die Uhr den Relay und zeigt, was er sagt. */
+    @Test
+    fun payloadMakesTheWatchAskTheRelay() = runBlocking {
+        relay = { reports(Light.GREEN, clock.now) }
+        val store = store()
+        val memory = memory()
+        val model = model(store, memory)
+        val face = FaceUpdates(direct = false) {}
+        val loader = loader(store, memory, recheck = model::checkFace)
+        val asked = AtomicInteger()
+        relay = { asked.incrementAndGet(); reports(Light.GREEN, clock.now) }
+        model.received(json(1, WidgetLight.RED))
+        clock.advance(5)
+        deliver(listOf(payload(epoch, 2, cluster(prod, "geheim", WidgetLight.RED, clock.now.minusSeconds(5), relay = ACCESS))), model, face, loader::refresh)
+        assertEquals(1, asked.get())
+        assertEquals(FaceContent(WidgetLight.GREEN, 0), memory.schedule?.first()?.second)
+        deliver(emptyList(), model, face, loader::refresh)
+        assertEquals(1, asked.get())
     }
 
     @Test
@@ -246,7 +364,7 @@ class FaceUpdateTest {
             runBlocking { model.received(json(1, WidgetLight.GREEN)) }
             val checked = CompletableDeferred<Unit>()
             val checks = AtomicInteger()
-            val loader = loader(store, memory, { reloads++ }) { model.checkFace(); checks.incrementAndGet(); checked.complete(Unit) }
+            val loader = loader(store, memory, { reloads++ }, recheck = { model.checkFace(); checks.incrementAndGet(); checked.complete(Unit) })
             val before = reloads
             runTest {
                 val loading = List(2) { async { loader.load(fetching = true) } }
@@ -295,7 +413,7 @@ class FaceUpdateTest {
                 override suspend fun ack(epoch: UUID, seq: Long) { acks++ }
             }
             val face = FaceUpdates(direct = true) { throw error }
-            runBlocking { deliver(listOf(payload(UUID.randomUUID(), 1, cluster(prod, light = WidgetLight.RED))), WearModel(store(), phone, face::reload, clock), face) }
+            runBlocking { deliver(listOf(payload(UUID.randomUUID(), 1, cluster(prod, light = WidgetLight.RED))), WearModel(store(), phone, face::reload, clock), face) {} }
             assertEquals("$error", 1, acks)
             face.settle()
             assertEquals("wartet auf nichts", 0, currentTime)

@@ -49,10 +49,10 @@ internal fun onBlack(context: Context): Context {
 }
 
 /** Hinweis statt der Liste; `null`, wenn es Cluster zu zeigen gibt. */
-internal fun hint(context: Context, content: WatchContent): String? = when {
+internal fun hint(context: Context, content: WatchContent, phoneOutdated: Boolean): String? = when {
     content.clusters.isNotEmpty() -> null
     content.source == WatchContent.Source.UNREADABLE -> context.getString(R.string.watch_locked)
-    content.source == WatchContent.Source.NOTHING -> context.getString(R.string.watch_empty)
+    content.source == WatchContent.Source.NOTHING -> context.getString(if (phoneOutdated) R.string.watch_phone_outdated else R.string.watch_empty)
     // Das Handy hat geantwortet, aber ohne Cluster.
     else -> context.getString(R.string.watch_none_selected)
 }

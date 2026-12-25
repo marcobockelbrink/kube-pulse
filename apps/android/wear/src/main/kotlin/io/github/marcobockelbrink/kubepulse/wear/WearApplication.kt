@@ -10,6 +10,7 @@ import io.github.marcobockelbrink.kubepulse.core.watch.WatchStorage
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
 import io.github.marcobockelbrink.kubepulse.store.KeystoreSealer
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
+import io.github.marcobockelbrink.kubepulse.wear.face.FaceCrashGuard
 import io.github.marcobockelbrink.kubepulse.wear.face.FaceLoader
 import io.github.marcobockelbrink.kubepulse.wear.face.FaceMemory
 import io.github.marcobockelbrink.kubepulse.wear.face.FaceUpdates
@@ -23,6 +24,11 @@ import java.time.Clock
 
 /** Hält die eine Ablage des Prozesses: Oberfläche, [PhoneListener] und Zifferblatt teilen sie. */
 open class WearApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Thread.setDefaultUncaughtExceptionHandler(FaceCrashGuard(mainLooper.thread, Thread.getDefaultUncaughtExceptionHandler(), face::failed))
+    }
+
     val clock: Clock = Clock.systemUTC()
 
     /** OkHttp richtet beim Bauen TLS ein; das geschieht erst bei der ersten Abfrage, und die läuft auf IO. */
@@ -48,6 +54,6 @@ open class WearApplication : Application() {
     val model: WearModel by lazy { WearModel(store, DataLayerPhone(this), face::reload, clock, shownFace) }
 
     val faceLoader: FaceLoader by lazy {
-        FaceLoader(store, clock, shownFace, CoroutineScope(SupervisorJob() + Dispatchers.Default), face::reload) { model.checkFace() }
+        FaceLoader(store, clock, shownFace, CoroutineScope(SupervisorJob() + Dispatchers.Default), face::reload, { model.checkFace() }, { model.faceFoundNothing() })
     }
 }

@@ -561,9 +561,8 @@ class WatchFeedTest {
         val at = env.clock.instant()
         env.relay.state = ClusterRelayState(null, at, null, Light.RED)
         widgets.refreshAfterPush(red())
-        val count = channel.raw.size
         feed.afterPush(red(), at.plusMillis(1)).join()
-        assertEquals("ältere Antwort", count, channel.raw.size)
+        assertEquals("ältere Antwort", emptyList<WatchFault>(), clusters.single().faults)
         feed.afterPush(red(), at.plusNanos(999_000)).join()
         assertEquals(1, clusters.single().faults.size)
     }
@@ -586,6 +585,7 @@ class WatchFeedTest {
         seed("Echt", details)
         open()
         val count = channel.raw.size
+        val reading = clusters.single().reading
         val feed = cold()
         val at = env.clock.instant()
         for (state in listOf(
@@ -602,7 +602,11 @@ class WatchFeedTest {
         advance(5)
         env.relay.stateFailure = PushError.OFFLINE
         pushed(feed, red()) // nur eine ältere Antwort bekannt
-        assertEquals(count, channel.raw.size)
+        assertEquals("jede Mitteilung lässt die Uhr nachsehen", count + 4, channel.raw.size)
+        for (p in channel.payloads.takeLast(4)) {
+            assertEquals(emptyList<WatchFault>(), p.clusters.single().faults)
+            assertEquals("auch die Farbe nicht übernommen", reading, p.clusters.single().reading)
+        }
     }
 
     /** Was die App nach der Meldung selbst sah, ersetzt eine verspätete Mitteilung nicht. */
@@ -616,19 +620,22 @@ class WatchFeedTest {
         feed.onBackground(model.ownRows())
         settle()
         val count = channel.raw.size
+        val before = clusters
         env.relay.state = ClusterRelayState(null, reported, null, Light.RED)
         pushed(cold(), red())
-        assertEquals(count, channel.raw.size)
+        assertEquals(count + 1, channel.raw.size)
+        assertEquals("unverändert", before, clusters)
     }
 
     @Test
-    fun pushWithoutDetailsOrForDeselectedClusterSendsNothing() = rig {
+    fun pushWithoutDetailsHasNoFaultsAndDeselectedClusterSendsNothing() = rig {
         val id = seed("Echt", details.copy(details = false))
         val (_, feed) = open()
         env.relay.state = ClusterRelayState(null, env.clock.instant(), null, Light.RED)
         val count = channel.raw.size
         pushed(feed, red())
-        assertEquals("„Details mitsenden“ aus", count, channel.raw.size)
+        assertEquals(count + 1, channel.raw.size)
+        assertEquals("„Details mitsenden“ aus", emptyList<WatchFault>(), clusters.single().faults)
         env.repo.setPush(id, details)
         feed.select(id, false).join()
         val deselected = channel.raw.size
@@ -636,7 +643,67 @@ class WatchFeedTest {
         assertEquals(deselected, channel.raw.size)
         assertEquals(emptyList<WatchCluster>(), clusters)
         assertFalse("Hinweis", feed.wantsPush(red().copy(status = PushStatus.NOTICE_NEW, kind = "cve")))
-        assertFalse("ohne Details", feed.wantsPush(red().copy(details = null)))
+        assertTrue("ohne Details", feed.wantsPush(red().copy(details = null)))
+    }
+
+    /** Jede Statusmitteilung lässt die Uhr nachsehen: ein Paket, auch unverändert, ohne Fehler zu erfinden. */
+    @Test
+    fun everyStatusPushSendsOnePayload() = rig {
+        seed("Echt", details)
+        val (model, _) = open()
+        val feed = cold()
+        env.relay.state = ClusterRelayState(null, env.clock.instant(), null, Light.GREEN)
+        val before = clusters
+        for (s in listOf(PushStatus.RED, PushStatus.YELLOW, PushStatus.GREEN, PushStatus.UNREACHABLE, PushStatus.NOT_AWAKE, PushStatus.REACHABLE)) {
+            val count = channel.raw.size
+            assertTrue("$s", feed.wantsPush(PushNotice(cid, s, null)))
+            pushed(feed, PushNotice(cid, s, null))
+            assertEquals("$s", count + 1, channel.raw.size)
+            assertEquals("$s", before, clusters)
+        }
+        val count = channel.raw.size
+        for (s in listOf(PushStatus.NOTICE_NEW, PushStatus.NOTICE_RESOLVED, PushStatus.UNKNOWN)) {
+            assertFalse("$s", feed.wantsPush(PushNotice(cid, s, null)))
+            pushed(feed, PushNotice(cid, s, null))
+        }
+        pushed(feed, PushNotice("f".repeat(32), PushStatus.GREEN, null)) // unbekannter Cluster
+        assertEquals(count, channel.raw.size)
+
+        // App vorne: auch dann genau eins, mit dem, was sie selbst sieht.
+        val open = cold()
+        open.attach(model)
+        open.onForeground()
+        settle()
+        val live = channel.raw.size
+        pushed(open, red())
+        assertEquals(live + 1, channel.raw.size)
+        model.startDemo()
+        settle()
+        val demo = channel.raw.size
+        pushed(open, PushNotice(cid, PushStatus.GREEN, null))
+        assertEquals("Demo vorne", demo, channel.raw.size)
+    }
+
+    /** Dieselbe Mitteilung zweimal: Fehler und Zeit gleich, trotzdem soll die Uhr nachsehen. */
+    @Test
+    fun repeatedPushWithTheSameFaultsIsSentAgain() = rig {
+        seed("Echt", details)
+        open()
+        env.relay.state = ClusterRelayState(null, env.clock.instant(), null, Light.RED)
+        val feed = cold()
+        pushed(feed, red())
+        val count = channel.raw.size
+        val before = clusters
+        pushed(feed, red())
+        assertEquals(count + 1, channel.raw.size)
+        assertEquals(before, clusters)
+    }
+
+    /** Dokumentiert: `*` für Elemente anderer Geräte; löschen nur das eigene, mit der Kennung dieses Handys. */
+    @Test
+    fun dataItemAddresses() {
+        assertEquals("wear://*/kp/ack", itemsOfAnyNode("/kp/ack").toString())
+        assertEquals("wear://a1b2/kp/state", itemOf("a1b2", "/kp/state").toString())
     }
 
     private fun Rig.advance(seconds: Long) {

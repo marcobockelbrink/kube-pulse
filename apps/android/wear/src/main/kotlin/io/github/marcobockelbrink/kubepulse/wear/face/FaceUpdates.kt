@@ -3,46 +3,64 @@ package io.github.marcobockelbrink.kubepulse.wear.face
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Bittet das System, das Zifferblatt neu zu laden.
+ * Bittet das System, das Zifferblatt neu zu laden, und weiß, was davon noch aussteht.
  *
  * @param direct ab Android 16: Die Bibliothek fragt [StatusComplicationService] dann aus unserem eigenen Prozess und gibt
  *   das Ergebnis selbst weiter. Lief der Prozess nur für ein Paket an, darf er vorher nicht enden, siehe [settle].
  *   Davor holt das System die Daten und hält den Prozess so lange selbst.
  */
 class FaceUpdates(private val direct: Boolean, private val request: () -> Unit) {
-    private val running = MutableStateFlow(false)
+    /** [asked]: Bitten bisher, [done]: so viele davon sind erledigt, [loading]: Plätze, die gerade laden. */
+    private data class State(val asked: Int = 0, val done: Int = 0, val loading: Int = 0) {
+        val idle get() = done >= asked && loading == 0
+    }
+
+    private val state = MutableStateFlow(State())
 
     /**
-     * Scheitert die Bitte gleich, etwa weil dem System Klassen fehlen, bleibt es beim nächsten Laden durch das System; das Paket
-     * selbst ist davon nicht betroffen. Nicht abzufangen ist der Weg danach: Ab Android 16 fragt die Bibliothek (1.3.0) in einer
-     * eigenen Coroutine nach den aktiven Plätzen (`getActiveConfigs`), und ein Fehler dort beendet den Prozess.
+     * Scheitert die Bitte gleich, etwa weil dem System Klassen fehlen, bleibt es vorerst beim Alten; das Paket selbst ist davon
+     * nicht betroffen. Fehler, die erst danach in der Bibliothek auftreten, fängt [FaceCrashGuard].
      */
     fun reload() {
-        running.value = direct
+        if (direct) state.update { it.copy(asked = it.asked + 1) }
         try {
             request()
         } catch (e: CancellationException) {
-            finished()
+            failed()
             throw e
         } catch (_: Exception) {
-            finished()
+            failed()
         } catch (_: LinkageError) {
-            finished()
+            failed()
         }
     }
 
-    /** Der Dienst ist fertig. Die Bibliothek startet und beendet ihn auch, wenn kein Zifferblatt uns zeigt. */
-    fun finished() {
-        running.value = false
+    /** Auf diese Bitten folgt nichts mehr. */
+    fun failed() = closed(state.value.asked)
+
+    /** Der Dienst startet oder lädt: Alle Bitten bis zur genannten gehören zu ihm. */
+    fun opened(): Int = state.value.asked
+
+    /** Der Dienst, der bis zur Bitte [upTo] zuständig war, endet. Die Bibliothek startet und beendet ihn auch, wenn kein Zifferblatt uns zeigt. */
+    fun closed(upTo: Int) = state.update { it.copy(done = maxOf(it.done, upTo)) }
+
+    /** Ein Platz lädt; mehrere laden nebeneinander. */
+    suspend fun <T> loading(block: suspend () -> T): T {
+        state.update { it.copy(loading = it.loading + 1) }
+        try {
+            return block()
+        } finally {
+            state.update { it.copy(loading = it.loading - 1) }
+        }
     }
 
-    /** Wartet, bis ein bestelltes Neuladen fertig ist, höchstens [SETTLE_MS]. */
+    /** Wartet, bis alles Bestellte fertig ist, höchstens [SETTLE_MS]. */
     suspend fun settle() {
-        withTimeoutOrNull(SETTLE_MS) { running.first { !it } }
-        running.value = false
+        withTimeoutOrNull(SETTLE_MS) { state.first { it.idle } } ?: failed()
     }
 
     private companion object {

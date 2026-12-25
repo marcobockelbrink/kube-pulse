@@ -388,8 +388,9 @@ Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-
 - **Was die Uhr bekommt:** Name, Farbe mit Zeit, höchstens fünf kurze Fehler und, wo ein Mitteilungs-Schalter an ist, Relay-Adresse,
   Kennungen und einen abgeleiteten Leseschlüssel; nie `subscribe_key`, `detail_key`, Zertifikate oder Tokens. Der Leseschlüssel lässt sich nicht
   einzeln sperren ([relay.md](relay.md)).
-- **Wann:** bei jedem Wechsel, solange die App läuft, sonst höchstens alle 5 min und beim Gang in den Hintergrund. Schläft die App, kommt der Grund mit
-  der Mitteilung, wenn „Details mitsenden“ an ist und der Relay auf Nachfrage dieselbe Farbe nennt.
+- **Wann:** bei jedem Wechsel, solange die App läuft, sonst höchstens alle 5 min und beim Gang in den Hintergrund. Schläft die App, geht mit
+  jeder Statusmitteilung zu einem gewählten Cluster ein Paket hinaus, auch unverändert: Die Uhr fragt dann selbst den Relay (höchstens einmal je
+  Minute). Der Grund kommt nur mit, wenn „Details mitsenden“ an ist und der Relay auf Nachfrage dieselbe Farbe nennt.
 - **Übertragung:** Data Layer der Play-Dienste, Handy → Uhr `/kp/state`, Uhr → Handy `/kp/ack` und `/kp/need`. Haben alle Uhren bestätigt, löscht die App
   das Paket dort. Ohne Play-Dienste oder Wear-Anbindung bleibt alles still.
 - **Ablage:** `watch_link.bin`, verschlüsselt (Keystore `kp.watch`), mit dem zuletzt Gesendeten; ist die Uhr-App weg, verschwindet der Inhalt. Die
@@ -680,8 +681,9 @@ Status: the phone side is built, a watch app is not published yet. Until then no
   watch at first; vulnerabilities, certificates, nodes and end of support can be added. Without the watch app nothing changes.
 - **What the watch gets:** name, colour with time, at most five short faults and, where a notification switch is on, relay address, identifiers and
   a derived read key; never `subscribe_key`, `detail_key`, certificates or tokens. The read key cannot be revoked on its own ([relay.md](relay.md)).
-- **When:** on every change while the app runs, otherwise at most every 5 min and when it goes to the background. While the app sleeps, the reason
-  comes with the notification if "Include details" is on and the relay, when asked, names the same colour.
+- **When:** on every change while the app runs, otherwise at most every 5 min and when it goes to the background. While the app sleeps, every
+  status notification for a selected cluster sends one packet, even unchanged: the watch then asks the relay itself (at most once a minute). The reason
+  is only included if "Include details" is on and the relay, when asked, names the same colour.
 - **Transfer:** Data Layer of Play services, phone to watch `/kp/state`, watch to phone `/kp/ack` and `/kp/need`. Once every watch has
   confirmed, the app deletes the packet there. Without Play services or Wear support everything stays silent.
 - **Storage:** `watch_link.bin`, encrypted (keystore `kp.watch`), with what was last sent; it is emptied when the watch app is gone. The

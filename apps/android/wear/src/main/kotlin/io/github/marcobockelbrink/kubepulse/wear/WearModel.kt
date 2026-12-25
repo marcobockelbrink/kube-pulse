@@ -4,6 +4,7 @@ import io.github.marcobockelbrink.kubepulse.core.watch.WatchContent
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
 import io.github.marcobockelbrink.kubepulse.core.watch.faceSchedule
 import io.github.marcobockelbrink.kubepulse.wear.face.FaceMemory
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -24,7 +25,7 @@ import java.util.UUID
  * Zustand der Uhr-App (wie iOS `WatchModel`): nimmt Pakete des Handys an, bestätigt sie, lädt nach und fragt bei leerer
  * Ablage das Handy. Aufrufe dürfen von jedem Thread kommen, auch gleichzeitig (Oberfläche und [PhoneListener]).
  *
- * @param reloadFace lädt das Zifferblatt neu; kommt nur, wenn dort etwas anderes stünde ([FaceMemory.renew]).
+ * @param reloadFace lädt das Zifferblatt neu; kommt nur, wenn dort etwas anderes stünde ([FaceMemory.request]).
  * @param shown was das Zifferblatt zuletzt bekam, von hier oder vom Dienst selbst; ohne Kenntnis wird einmal neu geladen.
  */
 class WearModel(
@@ -38,6 +39,11 @@ class WearModel(
 
     /** `null`: noch nicht gelesen. */
     val content: StateFlow<WatchContent?> = mutableContent.asStateFlow()
+
+    private val mutableOutdated = MutableStateFlow(false)
+
+    /** Ein Handy ist verbunden, aber seine App spricht noch nicht mit der Uhr. Zählt nur, solange nichts da ist. */
+    val phoneOutdated: StateFlow<Boolean> = mutableOutdated.asStateFlow()
 
     /** Lesen und Zeigen gehören zusammen: Sonst überschriebe ein früher begonnenes Laden ein neues Paket. */
     private val showing = Mutex()
@@ -53,8 +59,9 @@ class WearModel(
      */
     @Volatile private var mayReread = false
 
-    /** Nur unter [showing]. */
+    // Nur unter [showing]:
     private var asked: Instant? = null
+    private var faceAsked: Instant? = null
 
     /** Die App ist zu sehen. */
     fun opened() {
@@ -62,7 +69,7 @@ class WearModel(
         mayReread = true
     }
 
-    /** Neues Paket: speichern, erst dann bestätigen. Unbekanntes ändert nichts und wird nicht bestätigt. */
+    /** Neues Paket: speichern, dann bestätigen, dann das Zifferblatt neu laden. Unbekanntes ändert nichts und wird nicht bestätigt. */
     suspend fun received(json: String) {
         val saved = try {
             store.accept(json)
@@ -70,9 +77,15 @@ class WearModel(
             mayReread = true // Ablage gesperrt oder gestört: Das Paket bleibt in der Data Layer.
             return
         } ?: return // [mayReread] bleibt: Es kann einem anderen Paket gelten.
-        show(face = true)
+        show(face = false)
         if (saved.isNew) arrived.trySend(Unit)
-        phone.ack(saved.epoch, saved.seq)
+        coroutineScope {
+            // Vor dem Zifferblatt: Ein Fehler beim Neuladen darf die Bestätigung nicht verhindern, sonst käme das Paket immer
+            // wieder. Hängen die Play-Dienste, wartet es aber nicht darauf.
+            val ack = launch(start = CoroutineStart.UNDISPATCHED) { phone.ack(saved.epoch, saved.seq) }
+            withTimeoutOrNull(ACK_FIRST_MS) { ack.join() }
+            show(face = true)
+        }
     }
 
     /** Zeigt sofort das Gespeicherte und fragt dann den Relay, daneben das Handy. */
@@ -111,10 +124,27 @@ class WearModel(
             phone.latest().onSuccess { missed -> missed?.let { received(it) } }.onFailure { mayReread = true }
         }
         if (askNow()) phone.need()
+        mutableOutdated.value = nothingYet() && phone.appMissing()
     }
+
+    private suspend fun nothingYet() = store.content(fetching = false).source == WatchContent.Source.NOTHING
 
     /** Eine Antwort des Relays kam erst, als das Zifferblatt schon geladen war: Ist jetzt etwas anderes zu sehen, einmal neu laden. */
     suspend fun checkFace() = show(face = true)
+
+    /**
+     * Das Zifferblatt hat nichts zu zeigen, und vielleicht öffnet niemand die App: nach einem verpassten Paket sehen, sonst das
+     * Handy bitten. Höchstens einmal je Stunde und Prozess.
+     */
+    suspend fun faceFoundNothing() {
+        val due = showing.withLock {
+            val now = clock.instant()
+            !within(faceAsked, FACE_ASKS_AFTER, now).also { if (!it) faceAsked = now }
+        }
+        if (!due) return
+        opened()
+        askPhone()
+    }
 
     /** „Auf dem Handy zeigen“. */
     suspend fun open(id: UUID): OpenResult = phone.open(id)
@@ -125,15 +155,14 @@ class WearModel(
         // Ablage gesperrt: Auch das Zifferblatt könnte nichts lesen und verlöre nur, was es noch zeigt.
         if (face && next.source != WatchContent.Source.UNREADABLE) {
             val now = clock.instant()
-            if (shown.renew(faceSchedule(next, now), now)) reloadFace()
+            if (shown.request(faceSchedule(next, now), now)) reloadFace()
         }
     }
 
     /** Nichts da: einmal je Öffnen und höchstens einmal je Minute das Handy fragen. */
     private suspend fun askNow(): Boolean = showing.withLock {
         val now = clock.instant()
-        val recently = asked?.let { Duration.between(it, now) }?.let { !it.isNegative && it < REFRESH_AFTER } ?: false
-        if (!mayAsk || recently || store.content(fetching = false).source != WatchContent.Source.NOTHING) return@withLock false
+        if (!mayAsk || within(asked, REFRESH_AFTER, now) || !nothingYet()) return@withLock false
         mayAsk = false
         asked = now
         true
@@ -141,5 +170,11 @@ class WearModel(
 
     private companion object {
         val REFRESH_AFTER: Duration = Duration.ofMinutes(1)
+        const val ACK_FIRST_MS = 1_000L
+        val FACE_ASKS_AFTER: Duration = Duration.ofHours(1)
+
+        /** Ein Zeitpunkt in der Zukunft (Uhr zurückgestellt) zählt nicht. */
+        fun within(t: Instant?, span: Duration, now: Instant): Boolean =
+            t != null && Duration.between(t, now).let { !it.isNegative && it < span }
     }
 }

@@ -127,7 +127,8 @@ abstract class WearScreens(private val german: Boolean) {
         }
     }
 
-    private fun showList(c: WatchContent, fontScale: Float = 1f) = show(fontScale) { ClusterListScreen(c, now, onOpen = { opened = it }) }
+    private fun showList(c: WatchContent, fontScale: Float = 1f, outdated: Boolean = false) =
+        show(fontScale) { ClusterListScreen(c, now, onOpen = { opened = it }, phoneOutdated = outdated) }
 
     private fun showCluster(c: WatchCluster, relay: WidgetRelayReading? = null, demo: Boolean = false, fontScale: Float = 1f, open: suspend () -> OpenResult = { OpenResult.SHOWN }) =
         show(fontScale) { ClusterScreen(c, shown(c, relay).second, demo, now, open) }
@@ -238,6 +239,13 @@ abstract class WearScreens(private val german: Boolean) {
         showList(WatchContent(WatchContent.Source.NOTHING, emptyList()))
         shot("leer")
         see(t("Öffne Kube Pulse auf dem Handy", "Open Kube Pulse on your phone"))
+    }
+
+    @Test
+    fun oldPhoneAppMustBeUpdated() {
+        showList(WatchContent(WatchContent.Source.NOTHING, emptyList()), outdated = true)
+        shot("handy-alt")
+        see(t("Aktualisiere Kube Pulse auf dem Handy", "Update Kube Pulse on your phone"))
     }
 
     @Test
@@ -517,6 +525,7 @@ abstract class WearScreens(private val german: Boolean) {
     }
 
     private object NoPhone : PhoneLink {
+        override suspend fun appMissing() = false
         override suspend fun ack(epoch: UUID, seq: Long) = Unit
         override suspend fun need() = Unit
         override suspend fun latest(): Result<String?> = Result.success(null)

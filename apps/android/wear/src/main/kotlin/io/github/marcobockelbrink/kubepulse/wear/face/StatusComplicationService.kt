@@ -22,11 +22,20 @@ import java.time.Instant
 class StatusComplicationService : SuspendingTimelineComplicationDataSourceService() {
     private val app get() = application as WearApplication
 
-    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline {
+    /** Bis zu dieser Bitte ist der laufende Dienst zuständig. */
+    private var serves = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        serves = app.face.opened()
+    }
+
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline = app.face.loading {
+        serves = app.face.opened()
         // Verlangt das Zifferblatt sofort eine Antwort, bleibt keine Zeit für den Relay.
         val schedule = app.faceLoader.load(fetching = !request.immediateResponseRequired)
         // Nie `null`: Ab Android 16 wartete die Bibliothek darauf ewig.
-        return faceTimeline(schedule, request.complicationType, this) ?: ComplicationDataTimeline(NoDataComplicationData(), emptyList())
+        faceTimeline(schedule, request.complicationType, this) ?: ComplicationDataTimeline(NoDataComplicationData(), emptyList())
     }
 
     /** In der Auswahl des Systems: nur unser Symbol, keine Beispiele und nichts Echtes. */
@@ -34,7 +43,7 @@ class StatusComplicationService : SuspendingTimelineComplicationDataSourceServic
 
     override fun onDestroy() {
         super.onDestroy()
-        app.face.finished()
+        app.face.closed(serves)
     }
 }
 
@@ -43,6 +52,7 @@ class StatusComplicationService : SuspendingTimelineComplicationDataSourceServic
  *
  * @param scope lebt so lange wie der Prozess: Dort läuft eine Abfrage weiter, auf die das Zifferblatt nicht mehr wartet.
  * @param reload lädt alle Plätze neu.
+ * @param nothing Es gibt noch kein Paket: das Handy fragen (`WearModel.faceFoundNothing`); das Zifferblatt wartet nicht darauf.
  * @param recheck lädt neu, falls inzwischen etwas anderes zu sehen wäre (`WearModel.checkFace`); fragt nie den Relay.
  */
 class FaceLoader(
@@ -52,18 +62,25 @@ class FaceLoader(
     private val scope: CoroutineScope,
     private val reload: () -> Unit,
     private val recheck: suspend () -> Unit,
+    private val nothing: suspend () -> Unit,
 ) {
     /** Mit [fetching] wird vorher der Relay gefragt. Dauert das über 7 s, gilt das Bekannte, und die späte Antwort kommt nach. */
     suspend fun load(fetching: Boolean): List<Pair<Instant, FaceContent>> {
         val content = (if (fetching) fetched() else null) ?: store.content(fetching = false)
         // Gerade nicht lesbar: Was dort steht, stimmt weiter und wird von selbst grau.
         if (content.source == WatchContent.Source.UNREADABLE) memory.schedule?.let { return it }
+        if (content.source == WatchContent.Source.NOTHING) scope.launch { nothing() }
         val now = clock.instant()
         val schedule = faceSchedule(content, now)
         // Das System lädt oft nur einen Platz, die anderen zeigten noch das Alte. Keine Schleife: Beim Neuladen steht schon
         // dasselbe in [memory], und den Relay fragt [WatchStore] höchstens einmal je Minute.
         if (memory.loaded(schedule, now)) reload()
         return schedule
+    }
+
+    /** Fragt den Relay und lädt das Zifferblatt neu, wenn er etwas anderes sagt; nach 7 s geschieht das ohne den Aufrufer. */
+    suspend fun refresh() {
+        if (fetched() != null) recheck()
     }
 
     private suspend fun fetched(): WatchContent? {

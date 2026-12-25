@@ -8,6 +8,7 @@ import io.github.marcobockelbrink.kubepulse.core.watch.WatchContent
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchRelayAccess
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
+import io.github.marcobockelbrink.kubepulse.wear.face.FaceMemory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -36,10 +37,12 @@ class WearModelTest {
         @Volatile var latest: String? = null
         @Volatile var result = OpenResult.SHOWN
         @Volatile var onAck: () -> Unit = {}
+        @Volatile var ackGate: CompletableDeferred<Unit>? = null
         val opened = CopyOnWriteArrayList<UUID>()
 
         override suspend fun ack(epoch: UUID, seq: Long) {
             onAck()
+            ackGate?.await()
             sent += "ack $epoch $seq"
         }
         override suspend fun need() { sent += "need" }
@@ -51,6 +54,8 @@ class WearModelTest {
             return lookup?.invoke() ?: Result.success(latest)
         }
         override suspend fun open(id: UUID): OpenResult = result.also { opened += id }
+        @Volatile var missing = false
+        override suspend fun appMissing() = missing
     }
 
     private val clock = TestClock()
@@ -61,7 +66,10 @@ class WearModelTest {
     @Volatile private var faceReloads = 0
     @Volatile private var relay: suspend (WatchRelayAccess) -> Result<ClusterRelayState> = { Result.failure(PushException(PushError.OFFLINE)) }
 
-    private fun make() = WearModel(WatchStore(storage, { relay(it) }, clock), phone, { faceReloads++ }, clock)
+    private fun make(store: WatchStore = WatchStore(storage, { relay(it) }, clock)): WearModel {
+        val memory = FaceMemory()
+        return WearModel(store, phone, { faceReloads++; faceLoads(store, memory, clock) }, clock, memory)
+    }
 
     private fun test(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(20_000, block) }
 
@@ -202,6 +210,59 @@ class WearModelTest {
         assertEquals("höchstens einmal nachsehen", 1, phone.lookups)
     }
 
+    /** Das Neuladen kann den Prozess beenden (Bibliothek ab Android 16): Bis dahin muss die Bestätigung schon hinaus sein. */
+    @Test
+    fun acknowledgesBeforeAskingForTheFace() = test {
+        val order = CopyOnWriteArrayList<String>()
+        phone.onAck = { order += "ack" }
+        val model = WearModel(WatchStore(storage, { relay(it) }, clock), phone, { order += "face" }, clock)
+        model.received(payload(epoch, 1, cluster(prod)))
+        assertEquals(listOf("ack", "face"), order)
+    }
+
+    /** Hängen die Play-Dienste, ist die Bestätigung unterwegs, und das Zifferblatt kommt trotzdem gleich. */
+    @Test
+    fun slowAcknowledgementDoesNotDelayTheFace() = test {
+        val model = make()
+        val gate = CompletableDeferred<Unit>()
+        phone.ackGate = gate
+        val receiving = launch { model.received(payload(epoch, 1, cluster(prod))) }
+        withTimeout(5_000) { while (faceReloads == 0) delay(10) }
+        assertTrue("wartet noch auf die Bestätigung", receiving.isActive)
+        gate.complete(Unit)
+        receiving.join()
+        assertEquals(listOf("ack $epoch 1"), phone.sent)
+    }
+
+    /** Das Zifferblatt fand nichts: verpasstes Paket holen, sonst einmal bitten; höchstens einmal je Stunde. */
+    @Test
+    fun emptyFaceAsksThePhoneOncePerHour() = test {
+        val model = make()
+        repeat(3) { model.faceFoundNothing() }
+        assertEquals(listOf("need"), phone.sent)
+        assertEquals(1, phone.lookups)
+        clock.advance(3599)
+        model.faceFoundNothing()
+        assertEquals(1, phone.lookups)
+        clock.advance(1)
+        phone.latest = payload(epoch, 3, cluster(prod))
+        model.faceFoundNothing()
+        assertEquals("gefunden: keine Bitte", listOf("need", "ack $epoch 3"), phone.sent)
+        assertEquals(1, faceReloads)
+    }
+
+    @Test
+    fun saysWhenThePhoneAppIsTooOld() = test {
+        val model = make()
+        phone.missing = true
+        model.opened()
+        model.refresh()
+        assertTrue(model.phoneOutdated.value)
+        model.received(payload(epoch, 1))
+        model.refresh()
+        assertEquals("es kam etwas an", false, model.phoneOutdated.value)
+    }
+
     /** Hängen die Play-Dienste, kommen Farbe und neue Pakete trotzdem sofort beim Relay an. */
     @Test
     fun hangingDataLayerDoesNotDelayTheRelay() = test {
@@ -303,7 +364,7 @@ class WearModelTest {
     @Test
     fun cancelledPayloadStillReloadsTheFace() = test {
         val store = WatchStore(storage, { relay(it) }, clock)
-        val model = WearModel(store, phone, { faceReloads++ }, clock)
+        val model = make(store)
         model.received(payload(epoch, 1, cluster(prod, light = WidgetLight.RED)))
         val before = faceReloads
         val empty = payload(epoch, 2)

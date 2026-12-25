@@ -3,6 +3,7 @@ package io.github.marcobockelbrink.kubepulse.wear.face
 import io.github.marcobockelbrink.kubepulse.core.watch.FaceContent
 import io.github.marcobockelbrink.kubepulse.core.watch.faceReloadNeeded
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -31,31 +32,47 @@ class FaceMemory(private val load: () -> String? = { null }, private val save: (
             save(new.orEmpty().joinToString(";") { (at, c) -> "$at ${c.light?.name ?: NOTHING} ${c.problems}" })
         }
 
-    /** Für die App: ob das Zifferblatt [next] braucht ([faceReloadNeeded]). Wenn ja, gilt es gleich als gezeigt. */
+    /** Eine Bitte um Neuladen, auf die noch kein Laden folgte. [tries]: Bitten in Folge ohne Antwort. */
+    private data class Request(val schedule: List<Pair<Instant, FaceContent>>, val at: Instant, val tries: Int)
+
+    /** Nur im Speicher: Endet der Prozess vor dem Laden, wird danach neu gebeten. */
+    private var open: Request? = null
+
+    /**
+     * Für die App: ob sie um [next] bitten soll ([faceReloadNeeded]). Gezeigt gilt es erst mit [loaded]. Lädt niemand, bittet sie
+     * um dasselbe frühestens nach [RETRY_AFTER] noch einmal. Nach [MAX_TRIES] Bitten in Folge zeigt uns wohl kein Zifferblatt:
+     * Dann bittet sie nur noch, wenn sich etwas ändert oder viel länger gilt.
+     */
     @Synchronized
-    fun renew(next: List<Pair<Instant, FaceContent>>, now: Instant): Boolean {
-        val shown = shownAt(now)
-        val needed = faceReloadNeeded(
-            changed = shown?.first != next.first().second, shown = shown?.second, until = next.getOrNull(1)?.first, now = now,
+    fun request(next: List<Pair<Instant, FaceContent>>, now: Instant): Boolean {
+        val waiting = open
+        val known = shownAt(waiting?.schedule ?: schedule, now)
+        val news = faceReloadNeeded(
+            changed = known?.first != next.first().second, shown = known?.second, until = next.getOrNull(1)?.first, now = now,
         )
-        if (needed) schedule = next
-        return needed
+        val again = waiting != null && waiting.tries < MAX_TRIES && Duration.between(waiting.at, now).let { it.isNegative || it >= RETRY_AFTER }
+        if (news || again) open = Request(next, now, (waiting?.tries ?: 0) + 1)
+        return news || again
     }
 
-    /** Für den Dienst: Ein Platz hat [next] geladen. `true`, wenn bisher etwas anderes bekannt war, andere Plätze also alt sind. */
+    /** Für den Dienst: Ein Platz hat [next] geladen. `true`, wenn andere Plätze noch etwas anderes zeigen und niemand darum bat. */
     @Synchronized
     fun loaded(next: List<Pair<Instant, FaceContent>>, now: Instant): Boolean {
-        val shown = shownAt(now)
+        val before = shownAt(schedule, now)?.first
+        val asked = shownAt(open?.schedule, now)?.first
+        val content = next.first().second
         schedule = next
-        return shown != null && shown.first != next.first().second
+        val others = before != null && before != content && asked != content
+        open = if (others) Request(next, now, 1) else null
+        return others
     }
 
     /**
-     * Was das Zifferblatt jetzt zeigt und bis wann (`null`: bleibt so). Vor dem ersten Abschnitt (Uhr zurückgestellt) ist das
+     * Was ein Zifferblatt mit diesem Zeitplan jetzt zeigt und bis wann (`null`: bleibt so). Vor dem ersten Abschnitt (Uhr zurückgestellt) ist das
      * der Standardwert, also der letzte Zustand. Verglichen wird wie im System in ganzen Sekunden.
      */
-    private fun shownAt(now: Instant): Pair<FaceContent, Instant?>? {
-        val all = schedule ?: return null
+    private fun shownAt(all: List<Pair<Instant, FaceContent>>?, now: Instant): Pair<FaceContent, Instant?>? {
+        all ?: return null
         val section = all.indexOfLast { it.first.epochSecond <= now.epochSecond }
         return (if (section < 0) all.last() else all[section]).second to all.getOrNull(section + 1)?.first
     }
@@ -69,5 +86,7 @@ class FaceMemory(private val load: () -> String? = { null }, private val save: (
 
     private companion object {
         const val NOTHING = "-"
+        const val MAX_TRIES = 3
+        val RETRY_AFTER: Duration = Duration.ofSeconds(30)
     }
 }
