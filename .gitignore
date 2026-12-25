@@ -24,6 +24,7 @@ deploy/relay/deploy.env
 # Android (apps/android): Build-Ausgaben, lokale SDK-Pfade
 apps/android/.gradle/
 apps/android/buildSrc/.gradle/
+apps/android/buildSrc/.kotlin/
 apps/android/.kotlin/
 apps/android/**/build/
 apps/android/local.properties
