@@ -83,8 +83,8 @@ class WatchFaultsTest {
     @Test
     fun textsAreCleanAndShort() {
         val p = broken().copy(
-            notReadyNodes = listOf(NotReadyNode("node‮\u0007" + "x".repeat(300), now, "")),
-            crashingPods = listOf(crash("a\nb​", "💥".repeat(300))),
+            notReadyNodes = listOf(NotReadyNode("node\u202E\u0007" + "x".repeat(300), now, "")),
+            crashingPods = listOf(crash("a\nb\u200B", "💥".repeat(300))),
         )
         val shown = faults(p).first
         assertTrue(shown.first().subject.startsWith("nodexxx"))

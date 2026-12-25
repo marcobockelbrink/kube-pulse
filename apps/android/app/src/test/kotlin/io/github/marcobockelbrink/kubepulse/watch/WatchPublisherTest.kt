@@ -52,7 +52,7 @@ class WatchPublisherTest {
     private val sealer = BrokenSealer(SoftSealer()).apply { broken = false }
 
     /** Neue Instanz auf derselben Datei: wie ein Neustart der App. */
-    private fun make() = WatchPublisher(channel, SecureFile(file, sealer))
+    private fun make(clock: Instant = now.plusSeconds(3600)) = WatchPublisher(channel, SecureFile(file, sealer)) { clock }
 
     private fun stored() = String(sealer.open(file.readBytes()))
 
@@ -238,14 +238,56 @@ class WatchPublisherTest {
     @Test
     fun needSendsAgain() = runBlocking<Unit> {
         val c = cluster(light = WidgetLight.YELLOW, faults = listOf(WatchFault("api", "hängt")), relay = access())
-        make().requested()
+        val fresh = make()
+        fresh.requested()
         assertEquals("noch nichts zu senden", 0, channel.raw.size)
         make().update(listOf(c), demo = false)
         make().acknowledged("w1", channel.payloads.last().epoch, 1, setOf("w1"))
-        make().requested()
-        assertEquals(listOf(1L, 2L), channel.payloads.map { it.seq })
+        val p = make()
+        p.requested()
+        assertEquals("nichts Altes vorweg", 1, channel.raw.size)
+        p.update(listOf(c), demo = false)
+        assertEquals("unverändert, aber angefragt", listOf(1L, 2L), channel.payloads.map { it.seq })
         assertEquals(listOf(c), channel.payloads.last().clusters)
         assertTrue(channel.pending)
+        p.update(listOf(c), demo = false)
+        assertEquals("nur einmal", 2, channel.raw.size)
+    }
+
+    /** Ein inzwischen entfernter Cluster geht auch auf eine Bitte hin nicht noch einmal hinaus. */
+    @Test
+    fun requestSendsOnlyTheCurrentClusters() = runBlocking<Unit> {
+        val a = cluster("a")
+        val b = cluster("b")
+        val p = make()
+        p.update(listOf(a, b), demo = false)
+        p.requested()
+        p.update(listOf(b), demo = false)
+        assertEquals(listOf(listOf(a, b), listOf(b)), channel.payloads.map { it.clusters })
+    }
+
+    /** Die App kommt zurück und hält noch die Ablesung von vor einer Mitteilung. */
+    @Test
+    fun olderReadingDoesNotReplaceANewerOne() = runBlocking<Unit> {
+        val pushed = cluster(light = WidgetLight.RED, at = now.plusSeconds(20), faults = listOf(WatchFault("worker-4", "nicht bereit"))).copy(moreFaults = 1)
+        val p = make()
+        p.update(listOf(pushed), demo = false)
+        val old = cluster("neu", id = pushed.id, light = WidgetLight.GREEN, relay = access())
+        p.update(listOf(old), demo = false, force = true)
+        assertEquals("Name und Zugang trotzdem", pushed.copy(name = "neu", relay = access()), channel.payloads.last().clusters.single())
+        val newer = cluster("neu", id = pushed.id, light = WidgetLight.GREEN, at = now.plusSeconds(21), relay = access())
+        p.update(listOf(newer), demo = false)
+        assertEquals(newer, channel.payloads.last().clusters.single())
+    }
+
+    /** Uhr zurückgestellt: Eine Ablesung aus der Zukunft darf keine echte verdecken. */
+    @Test
+    fun knownReadingFromTheFutureIsReplaced() = runBlocking<Unit> {
+        val future = cluster(at = now.plusSeconds(600))
+        make().update(listOf(future), demo = false)
+        val red = cluster(id = future.id, light = WidgetLight.RED)
+        make(clock = now).update(listOf(red), demo = false)
+        assertEquals(red, channel.payloads.last().clusters.single())
     }
 
     @Test

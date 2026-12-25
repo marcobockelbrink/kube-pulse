@@ -172,7 +172,7 @@ class WatchFeed(
         publisher.acknowledged(node, epoch, seq, watches)
     }
 
-    /** [node] hat nichts und will alles: erst das zuletzt Gesendete, dann der aktuelle Stand. Er hat das letzte Wort. */
+    /** [node] hat nichts und will alles: der aktuelle Stand geht hinaus, auch unverändert. */
     fun needed(node: String): Job = enqueue {
         needPending = true
         // Die Bitte kommt von unserer Uhr-App; ist die Liste gerade nicht zu erfahren, genügt das.
@@ -248,7 +248,7 @@ class WatchFeed(
             publisher.forget()
         } else {
             if (!old.containsAll(found)) {
-                needPending = true // die neue Uhr kennt das zuletzt Gesendete nicht
+                needPending = true // die neue Uhr hat noch nichts
                 publish(force = true)
             }
             publisher.known(found)

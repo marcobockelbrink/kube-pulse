@@ -99,7 +99,7 @@ class WatchFeedTest {
 
         /** Neue Instanz auf denselben Dateien: wie ein Neustart des Prozesses, zunächst ohne Oberfläche und Modell. */
         fun cold() = WatchFeed(
-            test.backgroundScope, env.io, { WatchPublisher(channel, SecureFile(file, sealer)) }, devices,
+            test.backgroundScope, env.io, { WatchPublisher(channel, SecureFile(file, sealer)) { env.clock.instant() } }, devices,
             { widgets }, { env.repo }, { app.resources }, { prefs }, { env.clock.instant() },
         )
 
@@ -566,6 +566,19 @@ class WatchFeedTest {
         assertEquals("ältere Antwort", count, channel.raw.size)
         feed.afterPush(red(), at.plusNanos(999_000)).join()
         assertEquals(1, clusters.single().faults.size)
+    }
+
+    /** Eine Bitte ergibt genau ein Paket, und zwar das aktuelle. */
+    @Test
+    fun needSendsOnePayload() = rig {
+        val a = seed("A")
+        val b = seed("B")
+        open()
+        val count = channel.raw.size
+        env.repo.removeCluster(a)
+        cold().needed("w1").join()
+        assertEquals(count + 1, channel.raw.size)
+        assertEquals(listOf(b), clusters.map { it.id })
     }
 
     @Test

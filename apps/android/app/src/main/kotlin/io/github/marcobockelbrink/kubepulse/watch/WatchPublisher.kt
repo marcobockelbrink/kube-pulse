@@ -22,6 +22,7 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import java.io.IOException
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
 /** Weg zur Uhr (in der App [DataLayer]). Eine Ausnahme heißt: nicht geschehen. */
@@ -41,7 +42,7 @@ interface WatchChannel {
  * Neuinstallation entsteht eine neue `epoch`, und die Uhr verwirft das Alte. Alle Aufrufe laufen nacheinander und
  * blockieren (Datei, Keystore): nie auf Main.
  */
-class WatchPublisher(private val channel: WatchChannel, private val file: SecureFile) {
+class WatchPublisher(private val channel: WatchChannel, private val file: SecureFile, private val now: () -> Instant = Instant::now) {
     /**
      * @property sent Das letzte Paket ging hinaus; sonst schickt der nächste Anlass es auf jeden Fall.
      * @property acks Uhren, die genau dieses Paket bestätigt haben.
@@ -71,15 +72,15 @@ class WatchPublisher(private val channel: WatchChannel, private val file: Secure
     private var requestPending = false
 
     /**
-     * [clusters]: alle für die Uhr gewählten. Ohne `reading` gilt die letzte Ablesung samt ihren Fehlern weiter. [force]
-     * schickt auch eine nur jüngere Ablesung.
+     * [clusters]: alle für die Uhr gewählten. Ohne `reading` oder mit einer älteren gilt die letzte Ablesung samt ihren Fehlern
+     * weiter, etwa die aus einer Mitteilung. [force] schickt auch eine nur jüngere Ablesung.
      */
     suspend fun update(clusters: List<WatchCluster>, demo: Boolean, force: Boolean = false) = mutex.withLock {
         if (!finishForget()) return@withLock
         val s = load() ?: return@withLock
         val known = (if (demo) s.demo else s.real).orEmpty().associateBy { it.id }
         val next = clusters.map { c ->
-            val k = known[c.id].takeIf { c.reading == null }
+            val k = known[c.id]?.takeIf { newer(it.reading, c.reading) }
             val merged = if (k == null) {
                 c
             } else {
@@ -104,13 +105,9 @@ class WatchPublisher(private val channel: WatchChannel, private val file: Secure
     /** Diese Uhren haben unsere Uhr-App. Holt ein Löschen nach, das noch ausstand oder nur an einer entfernten Uhr hing. */
     suspend fun known(watches: Set<String>) = mutex.withLock { load()?.let { clearIfDone(it, watches) } ?: Unit }
 
-    /** Eine Uhr hat nichts (neu installiert, neue Uhr): das zuletzt Gesendete noch einmal. */
+    /** Eine Uhr hat nichts (neu installiert, neue Uhr): Das nächste [update] geht auf jeden Fall hinaus, auch unverändert. */
     suspend fun requested() = mutex.withLock {
         requestPending = true
-        if (!finishForget()) return@withLock
-        val s = load() ?: return@withLock
-        // Gab es noch nichts, sendet es ohnehin der nächste Anlass.
-        if (s.hasContent) send(s) else requestPending = false
     }
 
     /**
@@ -162,6 +159,10 @@ class WatchPublisher(private val channel: WatchChannel, private val file: Secure
         requestPending = false
         save(s.copy(sent = true))
     }
+
+    /** Gilt die bekannte Ablesung weiter? Eine aus der Zukunft (Uhr zurückgestellt) verdeckt nie eine echte. */
+    private fun newer(known: WidgetReading?, next: WidgetReading?): Boolean =
+        next == null || (known != null && known.at > next.at && known.at <= now())
 
     private suspend fun attempt(call: suspend () -> Unit): Boolean = try {
         call()
