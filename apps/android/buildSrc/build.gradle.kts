@@ -1,8 +1,8 @@
 // Gemeinsame Build-Bausteine für :app und später :wear (Upload-Signierung, Berechtigungsprüfung).
 // Bewusst ohne kotlin-dsl: Das zöge eine zweite Kotlin-Version (2.0.21) in die Prüfsummen-Datei.
-// Kotlin-Version wie im Version Catalog (gradle/libs.versions.toml), damit nichts Neues zu verifizieren ist.
+// Kotlin-Version aus dem Version Catalog (gradle/libs.versions.toml), damit nichts Neues zu verifizieren ist.
 plugins {
-    id("org.jetbrains.kotlin.jvm") version "2.2.21"
+    alias(libs.plugins.kotlin.jvm)
 }
 
 repositories {
