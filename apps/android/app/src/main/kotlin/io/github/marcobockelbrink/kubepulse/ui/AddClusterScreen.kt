@@ -289,7 +289,7 @@ private fun Replacement(p: PendingCluster, on: Boolean, enabled: Boolean, onChan
             NoticeBox(stringResource(R.string.invite_replace_ca_changed), Color(0xFFB91C1C), Color.White, icon = Icons.Filled.Warning)
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(k.card)) {
-            SwitchRow(stringResource(R.string.invite_replace_confirm, name), on, enabled, onChange)
+            SwitchRow(stringResource(R.string.invite_replace_confirm, name), on, enabled, onChange = onChange)
         }
     }
 }
@@ -325,7 +325,7 @@ private fun PushChoice(on: Boolean, enabled: Boolean, onChange: (Boolean) -> Uni
     val k = Kp.colors
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(k.card)) {
-            SwitchRow(stringResource(R.string.add_push_switch), on, enabled, onChange)
+            SwitchRow(stringResource(R.string.add_push_switch), on, enabled, onChange = onChange)
         }
         Text(
             stringResource(R.string.add_push_defaults_note),

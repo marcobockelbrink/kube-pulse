@@ -28,6 +28,8 @@ import io.github.marcobockelbrink.kubepulse.ui.Kp
 import io.github.marcobockelbrink.kubepulse.ui.KubePulsRoot
 import io.github.marcobockelbrink.kubepulse.ui.KubePulsTheme
 import io.github.marcobockelbrink.kubepulse.ui.windowPrivacy
+import io.github.marcobockelbrink.kubepulse.watch.WatchHost
+import io.github.marcobockelbrink.kubepulse.watch.uuidOrNull
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.combine
@@ -47,8 +49,21 @@ import kotlin.coroutines.resume
  */
 internal fun setupLinkToHandle(data: String?, flags: Int): String? {
     if (flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
-    return data?.takeIf { it.startsWith("kubepulse:", ignoreCase = true) }
+    return data?.takeIf(ADD_LINK::containsMatchIn)
 }
+
+private val ADD_LINK = Regex("^kubepulse://add(?![a-z0-9._-])", RegexOption.IGNORE_CASE)
+
+/**
+ * Cluster aus einem Link `kubepulse://cluster/<uuid>` („Auf dem Handy zeigen“ an der Uhr), oder `null`. Jede App und jede
+ * Webseite kann ihn aufrufen: Er öffnet höchstens die Seite eines bekannten Clusters, hinter der Sperre.
+ */
+internal fun clusterLinkToOpen(data: String?, flags: Int): UUID? {
+    if (data == null || flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    return CLUSTER_LINK.matchEntire(data)?.let { uuidOrNull(it.groupValues[1]) }
+}
+
+private val CLUSTER_LINK = Regex("kubepulse://cluster/([0-9a-f-]{36})", RegexOption.IGNORE_CASE)
 
 /**
  * Einzige sichtbare Activity: Oberfläche, Einrichtungs-Links (`kubepulse://add?…`), QR-Scanner (Google Code
@@ -59,7 +74,7 @@ class MainActivity : FragmentActivity() {
     private val graph get() = application as AppGraph
     private var scanFailed by mutableStateOf(false)
 
-    /** Aus einer Benachrichtigung: dieses Cluster-Detail öffnen (nach der Sperre). */
+    /** Aus einer Benachrichtigung oder einem Link: dieses Cluster-Detail öffnen (nach der Sperre). */
     private var openCluster by mutableStateOf<UUID?>(null)
     private lateinit var prompter: Prompter
 
@@ -90,6 +105,7 @@ class MainActivity : FragmentActivity() {
                     foreground = state.isAtLeast(Lifecycle.State.RESUMED),
                     openCluster = openCluster,
                     onClusterOpened = { openCluster = null },
+                    watch = (graph as? WatchHost)?.watchFeed(),
                 )
             }
         }
@@ -135,13 +151,18 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Nur Einrichtungs-Links; den OIDC-Rücksprung nimmt die RedirectActivity an. Danach verliert der gehaltene Intent
+     * Einrichtungs-Links und Links zu einem Cluster; den OIDC-Rücksprung nimmt die RedirectActivity an. Danach verliert der gehaltene Intent
      * die Daten, damit ein Neuaufbau der Activity den Link (bei Einladungen mit Einmal-Code) nicht erneut liefert.
      */
     private fun handleLink(intent: Intent?) {
         if (intent == null) return
         val link = setupLinkToHandle(intent.data?.toString(), intent.flags)
+        val cluster = clusterLinkToOpen(intent.data?.toString(), intent.flags)
         if (intent.data != null) setIntent(Intent(intent).setData(null))
+        if (cluster != null) {
+            // Unbekannt: nichts tun, auch eine laufende Demo nicht beenden.
+            lifecycleScope.launch { if (graph.model.filterNotNull().first().knows(cluster)) openCluster = cluster }
+        }
         link ?: return
         lifecycleScope.launch { graph.model.filterNotNull().first().add(link) }
     }

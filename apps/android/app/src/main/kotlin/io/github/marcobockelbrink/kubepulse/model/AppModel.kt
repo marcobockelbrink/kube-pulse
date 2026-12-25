@@ -18,6 +18,7 @@ import io.github.marcobockelbrink.kubepulse.core.shownUpdate
 import io.github.marcobockelbrink.kubepulse.core.PulseSnapshot
 import io.github.marcobockelbrink.kubepulse.core.ServerCaFetchException
 import io.github.marcobockelbrink.kubepulse.core.SetupLink
+import io.github.marcobockelbrink.kubepulse.core.demo.DemoCluster
 import io.github.marcobockelbrink.kubepulse.core.demo.DemoDriver
 import io.github.marcobockelbrink.kubepulse.core.demo.DemoPreview
 import io.github.marcobockelbrink.kubepulse.core.demo.DemoScenario
@@ -273,9 +274,13 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
     private inner class DemoSession(val driver: DemoDriver) {
         val push = MutableStateFlow<Map<UUID, PushSwitches>>(emptyMap())
 
-        fun rows(): Flow<List<ClusterRow>> = combine(driver.clusters, push, ticks) { list, switches, _ ->
+        fun rows(): Flow<List<ClusterRow>> = combine(driver.clusters, push, ticks) { list, switches, _ -> rowsOf(list, switches) }
+
+        fun currentRows(): List<ClusterRow> = rowsOf(driver.clusters.value, push.value)
+
+        private fun rowsOf(list: List<DemoCluster>, switches: Map<UUID, PushSwitches>): List<ClusterRow> {
             val now = env.clock.instant()
-            sortRows(
+            return sortRows(
                 list.map { c ->
                     val record = ClusterRecord(c.config, c.enrolledAt, c.deviceNotAfter, c.signedInAs, switches[c.config.id] ?: mutablePushDefaults.value)
                     ClusterRow(record, c.state, light(c.state, now), update = shownUpdate(c.state, now), silence = c.sleepingUntil?.let { SilenceInfo.Sleeping(it) })
@@ -284,9 +289,23 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         }
     }
 
-    private fun realRows(): Flow<List<ClusterRow>> = combine(records, states, ticks, relayStates) { list, s, _, relay ->
+    private fun realRows(): Flow<List<ClusterRow>> = combine(records, states, ticks, relayStates) { list, s, _, relay -> rowsOf(list, s, relay) }
+
+    /** Die eigenen Cluster in diesem Moment, auch während der Demo (Uhr, Links). */
+    fun ownRows(): List<ClusterRow> = rowsOf(records.value, states.value, relayStates.value)
+
+    /** Ist [id] ein eigener Cluster? Wartet, bis die Ablage gelesen ist. */
+    suspend fun knows(id: UUID): Boolean {
+        opened.join()
+        return record(id) != null
+    }
+
+    /** Die Beispiele der laufenden Demo in diesem Moment; `null` ohne Demo. */
+    fun demoRows(): List<ClusterRow>? = demo.value?.currentRows()
+
+    private fun rowsOf(list: List<ClusterRecord>, s: Map<UUID, ClusterState>, relay: Map<UUID, ClusterRelayState>): List<ClusterRow> {
         val now = env.clock.instant()
-        sortRows(
+        return sortRows(
             list.map { r ->
                 val state = s[r.id] ?: ClusterState.NoConnection
                 val active = registrar?.relayActive(r.id) == true && env.push?.enabled == true

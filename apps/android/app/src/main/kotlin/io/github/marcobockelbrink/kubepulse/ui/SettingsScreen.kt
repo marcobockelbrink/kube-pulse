@@ -67,6 +67,8 @@ fun SettingsScreen(
     /** Voreinstellung für neue Cluster; `null` = keine Zeile (Demo, Build ohne Push). */
     pushDefaults: PushSwitches? = null,
     onOpenPushDefaults: () -> Unit = {},
+    /** Seite „Uhr“; `null` = keine Zeile (keine Uhr mit unserer Uhr-App, Demo). */
+    onOpenWatch: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     Column(
@@ -139,6 +141,22 @@ fun SettingsScreen(
                 ) {
                     Text(stringResource(R.string.settings_push_defaults), Modifier.weight(1f), color = Kp.colors.text)
                     Text(pushSummary(d), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary)
+                }
+            }
+        }
+
+        onOpenWatch?.let { open ->
+            Column(Modifier.padding(top = 16.dp).fillMaxWidth().clip(CardShape).background(Kp.colors.card)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clickable(role = Role.Button, onClick = open)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.watch_title), Modifier.weight(1f), color = Kp.colors.text)
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Kp.colors.secondary)
                 }
             }

@@ -591,4 +591,16 @@
     <string name="widget_preview_stand">As of 14:32</string>
     <string name="widget_preview_staging">Staging</string>
     <string name="widget_preview_production">Production</string>
+
+    <!-- Watch page (Wear OS); wording as on iOS, plus the kinds of notifications -->
+    <string name="watch_title">Watch</string>
+    <string name="watch_clusters">Clusters on the watch</string>
+    <string name="watch_clusters_footer">New clusters are included automatically. For clusters without notifications, the watch only shows the status this phone last saw.</string>
+    <string name="watch_phone_only">Phone status only</string>
+    <string name="watch_notifications">Notifications on the watch</string>
+    <string name="watch_notice_status">Status (red, yellow, resolved, unreachable)</string>
+    <string name="watch_notifications_footer">Deselected kinds stay on the phone. The watch only shows what is switched on on the phone. This page does not change the switches of your clusters; you find them in each cluster.</string>
+    <string name="watch_face">Watch face</string>
+    <string name="watch_face_text">The watch face does not update immediately because Wear OS limits this. The notification is the fastest way.</string>
+    <string name="watch_update_nodes">%1$d of %2$d nodes</string>
 </resources>

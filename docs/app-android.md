@@ -376,6 +376,26 @@ Testfälle in [`testdata/eventlog/`](../testdata/eventlog/).
 - **Datenschutz:** „Cluster-Status“ mit Namen ist vom Sperrbildschirm ausgenommen (`not_keyguard`, ab Android 16); dort gibt es nur „Ampel ohne Namen“. Antippen öffnet die Cluster-Seite hinter der App-Sperre.
 - **Ablage:** Farben, Zeiten, Schlafzeiten und Auswahl in SharedPreferences `kp.widgets`, Namen und Schlüssel nur in der verschlüsselten Ablage. Regeln: `core/widget/WidgetStatus.kt`. Ohne Glance und WorkManager, damit keine neuen Berechtigungen nötig sind. Die Demo schreibt nie in die Widgets.
 
+## Uhr (Wear OS)
+
+Stand: Die Handy-Seite ist gebaut, eine Uhr-App ist noch nicht veröffentlicht. Bis dahin ist davon nichts zu sehen.
+Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
+
+- **Seite „Uhr“** (Einstellungen): nur mit einer Uhr, auf der unsere Uhr-App ist, und außerhalb der Demo. Anfangs sind alle Cluster
+  gewählt, auch später hinzugefügte; jeder lässt sich abwählen. Für Cluster ohne Mitteilungen kennt die Uhr nur den letzten Stand des Handys.
+- **Mitteilungen:** Die Uhr zeigt die des Handys. Mit der Uhr-App kommt anfangs nur der Status (rot, gelb, „behoben“, „nicht erreichbar“)
+  auf die Uhr; Sicherheitslücken, Zertifikate, Nodes und Support-Ende sind einzeln zuschaltbar. Ohne Uhr-App bleibt alles wie bisher.
+- **Was die Uhr bekommt:** Name, Farbe mit Zeit, höchstens fünf kurze Fehler und, wo ein Mitteilungs-Schalter an ist, Relay-Adresse,
+  Kennungen und einen abgeleiteten Leseschlüssel; nie `subscribe_key`, `detail_key`, Zertifikate oder Tokens. Der Leseschlüssel lässt sich nicht
+  einzeln sperren ([relay.md](relay.md)).
+- **Wann:** bei jedem Wechsel, solange die App läuft, sonst höchstens alle 5 min und beim Gang in den Hintergrund. Schläft die App, kommt der Grund mit
+  der Mitteilung, wenn „Details mitsenden“ an ist und der Relay auf Nachfrage dieselbe Farbe nennt.
+- **Übertragung:** Data Layer der Play-Dienste, Handy → Uhr `/kp/state`, Uhr → Handy `/kp/ack` und `/kp/need`. Haben alle Uhren bestätigt, löscht die App
+  das Paket dort. Ohne Play-Dienste oder Wear-Anbindung bleibt alles still.
+- **Ablage:** `watch_link.bin`, verschlüsselt (Keystore `kp.watch`), mit dem zuletzt Gesendeten; ist die Uhr-App weg, verschwindet der Inhalt. Die
+  Auswahl steht in SharedPreferences `kp.settings`.
+- **Link** `kubepulse://cluster/<uuid>`: öffnet die Seite eines bekannten Clusters hinter der App-Sperre, sonst passiert nichts.
+
 ## Google Play
 
 Store-Texte, Grafiken, Screenshots, Antworten „Datensicherheit“ und Hinweise für
@@ -649,6 +669,24 @@ also clears the cluster's notification.
   later); only the widget without names is available there. Tapping opens the cluster page behind the app lock.
 - **Storage:** colours, times, sleep times and the selection in SharedPreferences `kp.widgets`, names and keys only in the
   encrypted store. The demo never writes to the widgets.
+
+### Watch (Wear OS)
+
+Status: the phone side is built, a watch app is not published yet. Until then nothing of this is visible.
+
+- **"Watch" page** (settings): only with a watch that has our watch app, and outside the demo. All clusters are selected at first,
+  including ones added later; each can be deselected. For clusters without notifications the watch only knows the phone's last status.
+- **Notifications:** the watch shows those of the phone. With the watch app, only status (red, yellow, resolved, unreachable) reaches the
+  watch at first; vulnerabilities, certificates, nodes and end of support can be added. Without the watch app nothing changes.
+- **What the watch gets:** name, colour with time, at most five short faults and, where a notification switch is on, relay address, identifiers and
+  a derived read key; never `subscribe_key`, `detail_key`, certificates or tokens. The read key cannot be revoked on its own ([relay.md](relay.md)).
+- **When:** on every change while the app runs, otherwise at most every 5 min and when it goes to the background. While the app sleeps, the reason
+  comes with the notification if "Include details" is on and the relay, when asked, names the same colour.
+- **Transfer:** Data Layer of Play services, phone to watch `/kp/state`, watch to phone `/kp/ack` and `/kp/need`. Once every watch has
+  confirmed, the app deletes the packet there. Without Play services or Wear support everything stays silent.
+- **Storage:** `watch_link.bin`, encrypted (keystore `kp.watch`), with what was last sent; it is emptied when the watch app is gone. The
+  selection is in SharedPreferences `kp.settings`.
+- **Link** `kubepulse://cluster/<uuid>`: opens the page of a known cluster behind the app lock, otherwise nothing happens.
 
 ### Google Play
 

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.material3.Text
@@ -370,7 +371,7 @@ private fun PushSection(
 }
 
 @Composable
-internal fun SwitchRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, enabled: Boolean, note: String? = null, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -379,7 +380,10 @@ internal fun SwitchRow(label: String, checked: Boolean, enabled: Boolean, onChan
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f), color = Kp.colors.text)
+        Column(Modifier.weight(1f)) {
+            Text(label, color = Kp.colors.text)
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Kp.colors.secondary) }
+        }
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
