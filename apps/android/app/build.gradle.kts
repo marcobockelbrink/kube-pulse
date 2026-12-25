@@ -165,6 +165,8 @@ dependencies {
     implementation(libs.androidx.browser)
     implementation(libs.androidx.biometric)
     implementation(libs.play.services.code.scanner)
+    // Uhr (Wear OS): Data Layer; ohne Play-Dienste bleibt sie still
+    implementation(libs.play.services.wearable)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(platform(libs.compose.bom))

@@ -585,4 +585,16 @@
     <string name="widget_preview_stand">Stand 14:32</string>
     <string name="widget_preview_staging">Staging</string>
     <string name="widget_preview_production">Produktion</string>
+
+    <!-- Seite „Uhr“ (Wear OS); Wortlaut wie iOS, dazu die Arten der Mitteilungen -->
+    <string name="watch_title">Uhr</string>
+    <string name="watch_clusters">Cluster auf der Uhr</string>
+    <string name="watch_clusters_footer">Neue Cluster sind von selbst dabei. Für Cluster ohne Mitteilungen zeigt die Uhr nur den Stand, den dieses Handy zuletzt gesehen hat.</string>
+    <string name="watch_phone_only">Nur Stand vom Handy</string>
+    <string name="watch_notifications">Mitteilungen auf der Uhr</string>
+    <string name="watch_notice_status">Status (rot, gelb, behoben, nicht erreichbar)</string>
+    <string name="watch_notifications_footer">Abgewählte Arten bleiben auf dem Handy. Auf die Uhr kommt nur, was auf dem Handy eingeschaltet ist. Diese Seite ändert die Schalter der Cluster nicht; die findest du beim jeweiligen Cluster.</string>
+    <string name="watch_face">Zifferblatt</string>
+    <string name="watch_face_text">Das Zifferblatt lädt nicht sofort neu, Wear OS begrenzt das. Am schnellsten ist die Mitteilung.</string>
+    <string name="watch_update_nodes">%1$d von %2$d Nodes</string>
 </resources>

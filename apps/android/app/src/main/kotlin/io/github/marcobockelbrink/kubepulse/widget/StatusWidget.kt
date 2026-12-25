@@ -22,6 +22,7 @@ import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.push.PushNotifications
 import io.github.marcobockelbrink.kubepulse.shared.R as SharedR
 import io.github.marcobockelbrink.kubepulse.ui.appLocale
+import io.github.marcobockelbrink.kubepulse.watch.WatchHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,10 +57,13 @@ abstract class WidgetProvider : AppWidgetProvider() {
         when (intent.action) {
             Widgets.ACTION_REDRAW -> work(context) { app, data -> Widgets.drawAll(app, data) }
             Widgets.ACTION_PUSHED -> {
-                val notice = PushNotice.from(Widgets.PUSH_KEYS.mapNotNull { k -> intent.getStringExtra(k)?.let { k to it } }.toMap()) ?: return
+                val notice = PushNotice.from((Widgets.PUSH_KEYS + Widgets.PUSH_DETAILS).mapNotNull { k -> intent.getStringExtra(k)?.let { k to it } }.toMap()) ?: return
                 work(context) { app, data ->
+                    val asked = Instant.now()
                     withTimeoutOrNull(FETCH_MS) { data.refreshAfterPush(notice) }
                     Widgets.drawAll(app, data)
+                    // Erst danach: Die Uhr bekommt Fehler nur zur Farbe, die der Relay gerade nannte.
+                    withTimeoutOrNull(WATCH_MS) { (app as? WatchHost)?.watchFeed()?.afterPush(notice, asked)?.join() }
                 }
             }
             else -> super.onReceive(context, intent)
@@ -89,6 +93,7 @@ abstract class WidgetProvider : AppWidgetProvider() {
 
     private companion object {
         const val FETCH_MS = 7_000L
+        const val WATCH_MS = 2_000L
     }
 }
 
@@ -98,8 +103,9 @@ object Widgets {
 
     const val ACTION_PUSHED = "io.github.marcobockelbrink.kubepulse.widget.PUSHED"
 
-    /** Cluster und Status aus der Mitteilung; mehr braucht die Nachfrage nicht. */
+    /** Cluster und Status aus der Mitteilung; mehr braucht die Nachfrage nicht. Die (verschlüsselten) Details nur für die Uhr. */
     internal val PUSH_KEYS = listOf("cid", "st")
+    internal const val PUSH_DETAILS = "d"
     const val ACTION_REDRAW = "io.github.marcobockelbrink.kubepulse.widget.REDRAW"
 
     /** Kleinstes Fenster, das Android für ungenaue Wecker zulässt. */
@@ -145,9 +151,15 @@ object Widgets {
      * Empfänger: Solange er arbeitet (`goAsync`), hält Android den Prozess am Leben, auch wenn die App im Hintergrund ist.
      */
     fun afterPush(context: Context, message: Map<String, String>) {
-        if (PushNotice.from(message)?.status?.isNotice != false || !hasWidgets(context)) return
+        val notice = PushNotice.from(message)?.takeIf { !it.status.isNotice } ?: return
+        val watch = try {
+            (context.applicationContext as? WatchHost)?.watchFeed()?.wantsPush(notice) == true
+        } catch (_: Exception) {
+            false
+        }
+        if (!watch && !hasWidgets(context)) return
         val intent = Intent(context, StatusWidgetProvider::class.java).setAction(ACTION_PUSHED)
-        PUSH_KEYS.forEach { k -> message[k]?.let { intent.putExtra(k, it) } }
+        (if (watch) PUSH_KEYS + PUSH_DETAILS else PUSH_KEYS).forEach { k -> message[k]?.let { intent.putExtra(k, it) } }
         context.sendBroadcast(intent)
     }
 

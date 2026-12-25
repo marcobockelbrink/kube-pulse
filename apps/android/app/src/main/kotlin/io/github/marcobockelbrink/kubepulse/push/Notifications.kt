@@ -25,6 +25,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushSwitches
 import io.github.marcobockelbrink.kubepulse.core.push.PushText
 import io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import io.github.marcobockelbrink.kubepulse.watch.WatchNotice
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
@@ -55,18 +56,34 @@ object PushNotifications {
 
     /**
      * Inhalt einer Benachrichtigung. [tag] = cluster_id (eine je Cluster) bzw. `<cid>-<kind>` bei Hinweisen,
-     * [cluster] = lokale ID oder `null`, [notice]: Hinweis (allgemeiner Text auf dem Sperrbildschirm passend dazu).
+     * [cluster] = lokale ID oder `null`, [notice]: Hinweis (allgemeiner Text auf dem Sperrbildschirm passend dazu),
+     * [localOnly]: bleibt auf dem Handy, geht nicht an eine Uhr.
      */
-    data class Content(val tag: String, val title: String, val text: String, val cluster: UUID?, val notice: Boolean = false) {
+    data class Content(val tag: String, val title: String, val text: String, val cluster: UUID?, val notice: Boolean = false, val localOnly: Boolean = false) {
         override fun toString(): String = "Content(tag=$tag)" // nie Namen ins Log
     }
 
     /**
      * Inhalt aus den FCM-Daten (`cid`, `st`, `d`). `null`, wenn es keine Nachricht unseres Relays ist (keine
-     * cluster_id). [repo] `null`: Ablage nicht verfügbar (allgemeiner Text). Blockiert; nicht auf Main aufrufen.
+     * cluster_id). [repo] `null`: Ablage nicht verfügbar (allgemeiner Text). [muted]: Arten, die nicht auf die Uhr sollen. Blockiert; nicht auf Main aufrufen.
      */
-    fun content(data: Map<String, String>, repo: ClusterRepository?, locale: Locale, now: Instant = Instant.now()): Content? {
+    fun content(data: Map<String, String>, repo: ClusterRepository?, locale: Locale, now: Instant = Instant.now(), muted: Set<WatchNotice> = emptySet()): Content? {
         val notice = PushNotice.from(data) ?: return null
+        return content(notice, repo, locale, now)?.copy(localOnly = kind(notice) in muted)
+    }
+
+    /** Art für die Auswahl der Seite „Uhr“; `null`: unbekannt, geht immer mit. */
+    private fun kind(n: PushNotice): WatchNotice? = when {
+        n.status == PushStatus.UNKNOWN -> null
+        !n.status.isNotice -> WatchNotice.STATUS
+        n.kind == "cve" -> WatchNotice.CVE
+        n.kind == "cert" -> WatchNotice.CERT
+        n.kind == "node" -> WatchNotice.NODE
+        n.kind == "support" -> WatchNotice.SUPPORT
+        else -> null
+    }
+
+    private fun content(notice: PushNotice, repo: ClusterRepository?, locale: Locale, now: Instant): Content? {
         val readable = try {
             repo != null && repo.open()
         } catch (_: Exception) {
@@ -182,6 +199,7 @@ object PushNotifications {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setAutoCancel(true)
+            .setLocalOnly(content.localOnly)
             .setContentIntent(tap)
             .build()
         try {

@@ -33,6 +33,11 @@ import io.github.marcobockelbrink.kubepulse.store.ClusterRecord
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
 import io.github.marcobockelbrink.kubepulse.store.StoredChain
+import io.github.marcobockelbrink.kubepulse.watch.FakeWatchDevices
+import io.github.marcobockelbrink.kubepulse.watch.WatchFeed
+import io.github.marcobockelbrink.kubepulse.watch.WatchHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,6 +56,18 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
+
+/** Application mit Uhr: [WatchFeed] liest die bekannten Uhren aus den echten Einstellungen; mehr braucht der Weg einer Mitteilung nicht. */
+class WatchTestApp : Application(), WatchHost {
+    private val feed by lazy {
+        WatchFeed(
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { error("unused") }, FakeWatchDevices(), { error("unused") }, { error("unused") },
+            { resources }, { getSharedPreferences("kp.settings", Context.MODE_PRIVATE) },
+        )
+    }
+
+    override fun watchFeed(): WatchFeed = feed
+}
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -173,6 +190,19 @@ class WidgetDataTest {
         assertEquals(StatusWidgetProvider::class.java.name, i.component?.className)
         assertEquals(cid, i.getStringExtra("cid"))
         assertNull(i.getStringExtra("d"))
+    }
+
+    @Test @Config(application = WatchTestApp::class)
+    fun `mit Uhr-App geht die Mitteilung samt Details auch ohne Widgets an den Empfänger`() {
+        app.getSharedPreferences("kp.settings", Context.MODE_PRIVATE).edit().putStringSet("watch.nodes", setOf("w1")).commit()
+        fun sent() = shadowOf(app).broadcastIntents.filter { it.action == Widgets.ACTION_PUSHED }
+        Widgets.afterPush(app, mapOf("cid" to cid, "st" to "red"))
+        Widgets.afterPush(app, mapOf("cid" to cid, "st" to "green", "d" to "geheim"))
+        assertTrue("nichts, was der Uhr hilft", sent().isEmpty())
+        Widgets.afterPush(app, mapOf("cid" to cid, "st" to "red", "d" to "geheim"))
+        val i = sent().single()
+        assertEquals("nur an uns selbst", StatusWidgetProvider::class.java.name, i.component?.className)
+        assertEquals("geheim", i.getStringExtra("d"))
     }
 
     @Test fun `Wecker nur mit Widgets, genau einer`() {

@@ -26,6 +26,13 @@ import io.github.marcobockelbrink.kubepulse.model.ScreenLock
 import io.github.marcobockelbrink.kubepulse.model.productionEnvironment
 import io.github.marcobockelbrink.kubepulse.push.PushHost
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import io.github.marcobockelbrink.kubepulse.store.KeystoreSealer
+import io.github.marcobockelbrink.kubepulse.store.SecureFile
+import io.github.marcobockelbrink.kubepulse.watch.DataLayer
+import io.github.marcobockelbrink.kubepulse.watch.WatchFeed
+import io.github.marcobockelbrink.kubepulse.watch.WatchHost
+import io.github.marcobockelbrink.kubepulse.watch.WatchPublisher
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,7 +54,7 @@ import okhttp3.OkHttpClient
  * Hält Modell, Anmeldung und Sperre für die ganze Prozess-Lebensdauer (sie überleben das Neuanlegen der
  * Activity, z. B. während der Custom Tab vorne ist). Vorder-/Hintergrund kommt vom Prozess-Lebenszyklus.
  */
-class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, WidgetHost {
+class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, WidgetHost, WatchHost {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** OkHttp richtet beim Bauen TLS und Vertrauensspeicher ein: nur auf IO anfassen. */
@@ -68,6 +75,22 @@ class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, Widget
     private val widgets by lazy {
         WidgetData(environment.repository, environment.push?.takeIf { it.enabled }?.relay, getSharedPreferences(WidgetData.PREFS, Context.MODE_PRIVATE))
     }
+
+    /** Rührt sich erst mit einer Uhr, auf der unsere Uhr-App ist. */
+    private val watch by lazy {
+        val layer = DataLayer(this)
+        WatchFeed(
+            appScope, Dispatchers.IO,
+            publisher = { WatchPublisher(layer, SecureFile(File(filesDir, "watch_link.bin"), KeystoreSealer("kp.watch"))) },
+            devices = layer,
+            widgets = { widgets },
+            repository = { environment.repository },
+            resources = { resources },
+            prefs = { getSharedPreferences("kp.settings", Context.MODE_PRIVATE) },
+        )
+    }
+
+    override fun watchFeed(): WatchFeed = watch
 
     private var seenIds: Set<UUID>? = null
 
@@ -102,12 +125,12 @@ class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, Widget
             override fun onStart(owner: LifecycleOwner) {
                 // Sperre zuerst und synchron: vor dem ersten Bild entschieden.
                 lock.onForeground()
-                models.whenReady { it.onForeground() }
+                models.onForeground(watch)
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 lock.onBackground()
-                models.whenReady { it.onBackground() }
+                models.onBackground(watch)
                 publishWidgets(seen, force = true)
             }
         })
@@ -127,6 +150,7 @@ class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, Widget
                 publishWidgets(next, force = false)
             }
         }
+        appScope.launch { watch.attach(models.value.filterNotNull().first()) }
         // Rücksprung aus dem Browser nach einem Prozess-Tod: Anmeldung fortsetzen.
         appScope.launch {
             login.resumable.filterNotNull().collect { request ->
@@ -162,6 +186,18 @@ class KubePulsApplication : Application(), AppGraph, PushHost, LoginHost, Widget
             ScreenLock.UNKNOWN
         }
     }
+}
+
+// Modell und Uhr erfahren Vorder- und Hintergrund in derselben Reihenfolge, auch wenn das Modell beim Kaltstart noch entsteht.
+
+internal fun ModelHost<AppModel>.onForeground(watch: WatchFeed) = whenReady {
+    it.onForeground()
+    watch.onForeground()
+}
+
+internal fun ModelHost<AppModel>.onBackground(watch: WatchFeed) = whenReady {
+    watch.onBackground(it.ownRows()) // bevor die Verbindungen enden
+    it.onBackground()
 }
 
 /** Schalter der App-Sperre in den SharedPreferences (kein Geheimnis; Sicherung ist ohnehin aus). */

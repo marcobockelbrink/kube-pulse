@@ -45,6 +45,7 @@ import io.github.marcobockelbrink.kubepulse.model.AppModel
 import io.github.marcobockelbrink.kubepulse.model.ClusterRow
 import io.github.marcobockelbrink.kubepulse.model.LockReason
 import io.github.marcobockelbrink.kubepulse.store.StoreStatus
+import io.github.marcobockelbrink.kubepulse.watch.WatchFeed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -60,6 +61,9 @@ sealed interface Route {
     /** Verlauf aller Cluster ([id] `null`) oder eines Clusters. */
     data class History(val id: UUID?) : Route
 
+    /** Seite „Uhr“ (nur mit einer Uhr, auf der unsere Uhr-App ist). */
+    data object Watch : Route
+
     companion object {
         fun encode(r: Route): String = when (r) {
             Overview -> "o"
@@ -67,6 +71,7 @@ sealed interface Route {
             is Detail -> "d:${r.id}"
             is ClusterSettings -> "c:${r.id}"
             PushDefaults -> "p"
+            Watch -> "w"
             is History -> if (r.id == null) "h" else "h:${r.id}"
         }
 
@@ -74,6 +79,7 @@ sealed interface Route {
             s == "o" -> Overview
             s == "s" -> Settings
             s == "p" -> PushDefaults
+            s == "w" -> Watch
             s == "h" -> History(null)
             s.startsWith("h:") -> runCatching { History(UUID.fromString(s.substring(2))) }.getOrNull()
             s.startsWith("d:") -> runCatching { Detail(UUID.fromString(s.substring(2))) }.getOrNull()
@@ -108,13 +114,14 @@ fun KubePulsRoot(
     foreground: Boolean = true,
     openCluster: UUID? = null,
     onClusterOpened: () -> Unit = {},
+    watch: WatchFeed? = null,
 ) {
     KubePulsTheme(dark) {
         Box(Modifier.fillMaxSize().background(Kp.colors.background)) {
             // Außerhalb des Vordergrunds (wie iOS `phase != .active`) abgedeckt; der Inhalt bleibt darunter
             // erhalten (Navigation), ist aber für Bedienungshilfen unsichtbar.
             Box(if (foreground) Modifier.fillMaxSize() else Modifier.fillMaxSize().clearAndSetSemantics {}) {
-                Content(model, lock, authenticate, onScanQr, scanFailed, debugStart, openCluster, onClusterOpened)
+                Content(model, lock, authenticate, onScanQr, scanFailed, debugStart, openCluster, onClusterOpened, watch)
             }
             if (!foreground) LockScreen(onUnlock = null)
         }
@@ -131,6 +138,7 @@ private fun Content(
     debugStart: String?,
     openCluster: UUID?,
     onClusterOpened: () -> Unit,
+    watch: WatchFeed?,
 ) {
     val rows by model.clusters.collectAsStateWithLifecycle()
     val overall by model.overall.collectAsStateWithLifecycle()
@@ -267,6 +275,7 @@ private fun Content(
                     events = events,
                     now = now,
                     model = model,
+                    watch = watch,
                     lock = lock,
                     authenticate = authenticate,
                     isDemo = isDemo,
@@ -319,6 +328,7 @@ private fun Screen(
     events: List<LogEntry>,
     now: java.time.Instant,
     model: AppModel,
+    watch: WatchFeed?,
     lock: AppLock?,
     authenticate: (suspend (LockReason) -> Boolean)?,
     isDemo: Boolean,
@@ -389,6 +399,7 @@ private fun Screen(
                 pushStates = model.pushStates.collectAsStateWithLifecycle().value,
                 pushDefaults = model.pushDefaults.collectAsStateWithLifecycle().value.takeIf { !isDemo && model.pushInBuild },
                 onOpenPushDefaults = { push(Route.PushDefaults) },
+                onOpenWatch = { push(Route.Watch) }.takeIf { !isDemo && watch?.settings?.collectAsStateWithLifecycle()?.value?.installed == true },
                 onStartDemo = onStartDemo,
                 onBack = pop,
             )
@@ -448,6 +459,14 @@ private fun Screen(
                     onBack = pop,
                     onRemove = { model.remove(row.id) },
                 )
+            }
+        }
+        Route.Watch -> {
+            val settings = watch?.settings?.collectAsStateWithLifecycle()?.value
+            if (watch == null || isDemo || settings?.installed == false) {
+                LaunchedEffect(top) { pop() } // Uhr-App inzwischen weg
+            } else if (settings != null) {
+                WatchSettingsScreen(rows, settings, onSelect = { id, on -> watch.select(id, on) }, onNotice = watch::setNotice, onBack = pop)
             }
         }
         Route.PushDefaults -> {
