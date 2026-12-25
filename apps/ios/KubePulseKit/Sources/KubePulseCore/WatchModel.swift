@@ -33,6 +33,7 @@ public struct WatchCluster: Codable, Equatable, Sendable, Identifiable {
   public var name: String
   /// Letzte Ablesung des Handys; ihre Farbe ist auch die, zu der `faults` gehören.
   public var reading: WidgetReading?
+  /// Höchstens 5, der Rest in `moreFaults`.
   public var faults: [WatchFault]
   /// Weitere Fehler, die nicht in `faults` stehen („+N weitere“).
   public var moreFaults: Int

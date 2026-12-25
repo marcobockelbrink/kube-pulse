@@ -186,6 +186,14 @@ struct WidgetStatusTests {
     #expect(light(.red, 10, .green, report: 2, read: 1) == .updating)
   }
 
+  /// Später gelesen, aber nicht schlimmer als das, was die App nach der Meldung selbst sah: Die App gilt.
+  @Test func relayUpdateReadLaterKeepsYellowAndBlueOfTheApp() {
+    let yellow = cluster("a", app: (.yellow, ago(5)), relay: (relay(.yellow, report: 6, updating: true), ago(0)))
+    #expect(yellow.status(at: now) == WidgetStatus(light: .yellow, at: ago(5)))
+    let blue = cluster("a", app: (.updating, ago(5)), relay: (relay(.green, report: 6, updating: true), ago(0)))
+    #expect(blue.status(at: now) == WidgetStatus(light: .updating, at: ago(5)))
+  }
+
   @Test func relayUpdateExpiresToGrey() {
     let c = cluster("a", relay: (relay(.green, report: 19, updating: true), ago(0)))
     #expect(c.status(at: now.addingTimeInterval(40 * 60)).light == .updating)

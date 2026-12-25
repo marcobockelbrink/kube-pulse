@@ -9,6 +9,7 @@ struct SettingsView: View {
   @State private var removing: ClusterRecord?
   @State private var path: [UUID] = []
   @State private var showFeedback = false
+  @State private var showWatch = false
 
   var body: some View {
     NavigationStack(path: $path) {
@@ -26,6 +27,7 @@ struct SettingsView: View {
           }
         }
         if !isDemo, model.env.push != nil { PushDefaultsSection() }
+        if !isDemo, let watch = session.watch { WatchSettingsRow(feed: watch) { showWatch = true } }
         Section {
           if model.clusters.isEmpty {
             Text("settings.noClusters").foregroundStyle(.secondary)
@@ -97,6 +99,9 @@ struct SettingsView: View {
       }
       .navigationDestination(for: UUID.self) { ClusterSettingsView(id: $0) }
       .navigationDestination(isPresented: $showFeedback) { FeedbackView() }
+      .navigationDestination(isPresented: $showWatch) {
+        if let watch = session.watch { WatchSettingsView(feed: watch) }
+      }
       .navigationTitle("settings.title")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

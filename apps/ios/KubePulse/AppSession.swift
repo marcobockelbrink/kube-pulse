@@ -11,6 +11,8 @@ import SwiftUI
   /// Hinzufügen-Blatt im echten Modell und setzt den Wunsch zurück.
   @Published var openAddRequested = false
   private(set) var driver: DemoDriver?
+  /// Verbindung zur Apple Watch; `nil` ohne WatchConnectivity (iPad), in Vorschau und Tests.
+  private(set) var watch: WatchFeed?
   private let makeDemo: @MainActor () -> (AppModel, DemoDriver)
 
   init(
@@ -23,6 +25,8 @@ import SwiftUI
     self.real = real
     self.makeDemo = makeDemo
   }
+
+  func connectWatch(_ publisher: WatchPublisher) { watch = WatchFeed(session: self, publisher: publisher) }
 
   var isDemo: Bool { demo != nil }
 
@@ -72,6 +76,7 @@ import SwiftUI
   /// Hintergrund geht an beide Modelle: Das echte Modell merkt sich die Zeit
   /// für die Sperre, auch wenn gerade die Demo zu sehen ist.
   func sceneEnteredBackground() {
+    watch?.publish(force: true)  // vor dem Stoppen: danach ist kein Cluster mehr verbunden
     real.sceneEnteredBackground()
     demo?.sceneEnteredBackground()
   }
