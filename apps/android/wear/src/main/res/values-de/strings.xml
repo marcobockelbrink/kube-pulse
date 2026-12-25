@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_language">de</string>
+    <!-- Wortlaut wie iOS (Watch.xcstrings); die Wörter der Ampel und „Stand“ kommen aus :shared -->
+    <string name="watch_demo">Demo</string>
+    <string name="watch_empty">Öffne Kube Pulse auf dem Handy</string>
+    <string name="watch_phone_outdated">Aktualisiere Kube Pulse auf dem Handy</string>
+    <string name="watch_none_selected">Keine Cluster für die Uhr gewählt. Auswahl am Handy unter Einstellungen → Uhr.</string>
+    <string name="watch_locked">Uhr zuerst entsperren</string>
+    <string name="watch_ok">ok</string>
+    <string name="watch_details_red">Rot. Details am Handy</string>
+    <string name="watch_details_yellow">Gelb. Details am Handy</string>
+    <plurals name="watch_faults">
+        <item quantity="one">%d Fehler</item>
+        <item quantity="other">%d Fehler</item>
+    </plurals>
+    <string name="watch_faults_seen">%1$s, gesehen um %2$s</string>
+    <string name="watch_open">Auf dem Handy zeigen</string>
+    <string name="watch_open_asking">Einen Moment…</string>
+    <string name="watch_open_shown">Am Handy geöffnet</string>
+    <string name="watch_open_failed">Nicht geklappt. Öffne Kube Pulse auf dem Handy</string>
+    <string name="watch_open_unreachable">Handy nicht erreichbar</string>
+    <!-- Zifferblatt; „short“ passt neben das Symbol (höchstens 7 Zeichen) -->
+    <string name="watch_face_green">Alles grün</string>
+    <string name="watch_face_short_updating">Update</string>
+    <string name="watch_face_short_stale">alt</string>
+    <string name="watch_face_short_unreachable">offline</string>
+    <string name="watch_face_short_sleeping">schläft</string>
+    <plurals name="watch_face_problems">
+        <item quantity="one">%d mit Problem</item>
+        <item quantity="other">%d mit Problem</item>
+    </plurals>
+    <plurals name="watch_face_spoken">
+        <item quantity="one">%d Cluster mit Problem</item>
+        <item quantity="other">%d Cluster mit Problem</item>
+    </plurals>
+</resources>

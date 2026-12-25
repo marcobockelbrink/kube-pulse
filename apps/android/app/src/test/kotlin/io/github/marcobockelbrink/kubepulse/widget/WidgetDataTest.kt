@@ -196,11 +196,12 @@ class WidgetDataTest {
     fun `mit Uhr-App geht die Mitteilung samt Details auch ohne Widgets an den Empfänger`() {
         app.getSharedPreferences("kp.settings", Context.MODE_PRIVATE).edit().putStringSet("watch.nodes", setOf("w1")).commit()
         fun sent() = shadowOf(app).broadcastIntents.filter { it.action == Widgets.ACTION_PUSHED }
-        Widgets.afterPush(app, mapOf("cid" to cid, "st" to "red"))
-        Widgets.afterPush(app, mapOf("cid" to cid, "st" to "green", "d" to "geheim"))
+        Widgets.afterPush(app, mapOf("cid" to cid, "st" to "notice_new", "k" to "cve"))
         assertTrue("nichts, was der Uhr hilft", sent().isEmpty())
+        Widgets.afterPush(app, mapOf("cid" to cid, "st" to "green"))
+        assertEquals("green", sent().single().getStringExtra("st"))
         Widgets.afterPush(app, mapOf("cid" to cid, "st" to "red", "d" to "geheim"))
-        val i = sent().single()
+        val i = sent().last()
         assertEquals("nur an uns selbst", StatusWidgetProvider::class.java.name, i.component?.className)
         assertEquals("geheim", i.getStringExtra("d"))
     }

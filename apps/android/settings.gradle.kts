@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "kube-puls"
-include(":core", ":shared", ":app")
+include(":core", ":shared", ":app", ":wear")

@@ -561,9 +561,8 @@ class WatchFeedTest {
         val at = env.clock.instant()
         env.relay.state = ClusterRelayState(null, at, null, Light.RED)
         widgets.refreshAfterPush(red())
-        val count = channel.raw.size
         feed.afterPush(red(), at.plusMillis(1)).join()
-        assertEquals("ältere Antwort", count, channel.raw.size)
+        assertEquals("ältere Antwort", emptyList<WatchFault>(), clusters.single().faults)
         feed.afterPush(red(), at.plusNanos(999_000)).join()
         assertEquals(1, clusters.single().faults.size)
     }
@@ -586,6 +585,7 @@ class WatchFeedTest {
         seed("Echt", details)
         open()
         val count = channel.raw.size
+        val reading = clusters.single().reading
         val feed = cold()
         val at = env.clock.instant()
         for (state in listOf(
@@ -595,14 +595,16 @@ class WatchFeedTest {
             env.relay.state = state
             pushed(feed, red())
         }
-        env.relay.state = ClusterRelayState(null, at, null, Light.YELLOW, updating = true)
-        pushed(feed, red().copy(status = PushStatus.YELLOW)) // am Handy blau
         env.relay.state = ClusterRelayState(null, at, null, Light.RED)
         widgets.refreshAfterPush(red())
         advance(5)
         env.relay.stateFailure = PushError.OFFLINE
         pushed(feed, red()) // nur eine ältere Antwort bekannt
-        assertEquals(count, channel.raw.size)
+        assertEquals("jede Mitteilung lässt die Uhr nachsehen", count + 3, channel.raw.size)
+        for (p in channel.payloads.takeLast(3)) {
+            assertEquals(emptyList<WatchFault>(), p.clusters.single().faults)
+            assertEquals("auch die Farbe nicht übernommen", reading, p.clusters.single().reading)
+        }
     }
 
     /** Was die App nach der Meldung selbst sah, ersetzt eine verspätete Mitteilung nicht. */
@@ -616,19 +618,22 @@ class WatchFeedTest {
         feed.onBackground(model.ownRows())
         settle()
         val count = channel.raw.size
+        val before = clusters
         env.relay.state = ClusterRelayState(null, reported, null, Light.RED)
         pushed(cold(), red())
-        assertEquals(count, channel.raw.size)
+        assertEquals(count + 1, channel.raw.size)
+        assertEquals("unverändert", before, clusters)
     }
 
     @Test
-    fun pushWithoutDetailsOrForDeselectedClusterSendsNothing() = rig {
+    fun pushWithoutDetailsHasNoFaultsAndDeselectedClusterSendsNothing() = rig {
         val id = seed("Echt", details.copy(details = false))
         val (_, feed) = open()
         env.relay.state = ClusterRelayState(null, env.clock.instant(), null, Light.RED)
         val count = channel.raw.size
         pushed(feed, red())
-        assertEquals("„Details mitsenden“ aus", count, channel.raw.size)
+        assertEquals(count + 1, channel.raw.size)
+        assertEquals("„Details mitsenden“ aus", emptyList<WatchFault>(), clusters.single().faults)
         env.repo.setPush(id, details)
         feed.select(id, false).join()
         val deselected = channel.raw.size
@@ -636,7 +641,124 @@ class WatchFeedTest {
         assertEquals(deselected, channel.raw.size)
         assertEquals(emptyList<WatchCluster>(), clusters)
         assertFalse("Hinweis", feed.wantsPush(red().copy(status = PushStatus.NOTICE_NEW, kind = "cve")))
-        assertFalse("ohne Details", feed.wantsPush(red().copy(details = null)))
+        assertTrue("ohne Details", feed.wantsPush(red().copy(details = null)))
+    }
+
+    /** Jede Statusmitteilung lässt die Uhr nachsehen: ein Paket, auch unverändert, ohne Fehler zu erfinden. */
+    @Test
+    fun everyStatusPushSendsOnePayload() = rig {
+        seed("Echt", details)
+        val (model, _) = open()
+        val feed = cold()
+        env.relay.state = ClusterRelayState(null, env.clock.instant(), null, Light.GREEN)
+        val before = clusters.map { it.copy(reading = null) to it.reading }
+        val known = before.map { it.first to WidgetReading(WidgetLight.GREEN, env.clock.instant()) }
+        var seen = false
+        for (s in listOf(PushStatus.RED, PushStatus.YELLOW, PushStatus.GREEN, PushStatus.UNREACHABLE, PushStatus.NOT_AWAKE, PushStatus.REACHABLE)) {
+            val count = channel.raw.size
+            seen = seen || s == PushStatus.GREEN
+            assertTrue("$s", feed.wantsPush(PushNotice(cid, s, null)))
+            pushed(feed, PushNotice(cid, s, null))
+            assertEquals("$s", count + 1, channel.raw.size)
+            assertEquals("$s: nur die Farbe, die auch der Relay nennt", if (seen) known else before, clusters.map { it.copy(reading = null) to it.reading })
+        }
+        val count = channel.raw.size
+        for (s in listOf(PushStatus.NOTICE_NEW, PushStatus.NOTICE_RESOLVED, PushStatus.UNKNOWN)) {
+            assertFalse("$s", feed.wantsPush(PushNotice(cid, s, null)))
+            pushed(feed, PushNotice(cid, s, null))
+        }
+        pushed(feed, PushNotice("f".repeat(32), PushStatus.GREEN, null)) // unbekannter Cluster
+        assertEquals(count, channel.raw.size)
+
+        // App vorne: auch dann genau eins, mit dem, was sie selbst sieht.
+        val open = cold()
+        open.attach(model)
+        open.onForeground()
+        settle()
+        val live = channel.raw.size
+        pushed(open, red())
+        assertEquals(live + 1, channel.raw.size)
+        model.startDemo()
+        settle()
+        val demo = channel.raw.size
+        pushed(open, PushNotice(cid, PushStatus.GREEN, null))
+        assertEquals("Demo vorne", demo, channel.raw.size)
+    }
+
+    /** Die Uhr fragt den Relay höchstens einmal je Minute: Die neue Farbe muss deshalb schon im Paket stehen, auch ohne Details. */
+    @Test
+    fun pushWithoutDetailsCarriesTheColour() = rig {
+        seed("Echt", details.copy(details = false))
+        open()
+        val feed = cold()
+        for ((push, light, updating, shown) in listOf(
+            listOf(PushStatus.RED, Light.RED, false, WidgetLight.RED), listOf(PushStatus.GREEN, Light.GREEN, false, WidgetLight.GREEN),
+            listOf(PushStatus.YELLOW, Light.YELLOW, false, WidgetLight.YELLOW), listOf(PushStatus.YELLOW, Light.YELLOW, true, WidgetLight.UPDATING),
+            listOf(PushStatus.RED, Light.RED, true, WidgetLight.RED), listOf(PushStatus.GREEN, Light.GREEN, true, WidgetLight.UPDATING),
+        )) {
+            advance(60)
+            val reported = env.clock.instant().minusSeconds(3)
+            env.relay.state = ClusterRelayState(null, reported, null, light as Light, updating = updating as Boolean)
+            pushed(feed, PushNotice(cid, push as PushStatus, null))
+            val c = clusters.single()
+            assertEquals("$push $updating", WidgetReading(shown as WidgetLight, reported), c.reading)
+            assertEquals("$push", emptyList<WatchFault>() to 0, c.faults to c.moreFaults)
+            assertNull("$push", c.faultsAt)
+        }
+    }
+
+    @Test
+    fun greenPushRemovesOldFaults() = rig {
+        seed("Echt", details)
+        open()
+        val feed = cold()
+        env.relay.state = ClusterRelayState(null, env.clock.instant(), null, Light.RED)
+        pushed(feed, red())
+        assertEquals(1, clusters.single().faults.size)
+        advance(40)
+        val reported = env.clock.instant()
+        env.relay.state = ClusterRelayState(null, reported, null, Light.GREEN)
+        pushed(feed, PushNotice(cid, PushStatus.GREEN, null))
+        val c = clusters.single()
+        assertEquals(WidgetReading(WidgetLight.GREEN, reported), c.reading)
+        assertEquals(emptyList<WatchFault>() to 0, c.faults to c.moreFaults)
+        assertNull(c.faultsAt)
+    }
+
+    /** Dieselbe Meldung noch einmal, diesmal ohne lesbare Details: Was wir über sie schon wissen, bleibt. */
+    @Test
+    fun repeatedPushWithoutDetailsKeepsKnownFaults() = rig {
+        seed("Echt", details)
+        open()
+        val feed = cold()
+        env.relay.state = ClusterRelayState(null, env.clock.instant(), null, Light.RED)
+        pushed(feed, red())
+        val before = clusters
+        pushed(feed, red().copy(details = null))
+        assertEquals(1, before.single().faults.size)
+        assertEquals(before, clusters)
+    }
+
+    /** Dieselbe Mitteilung zweimal: Fehler und Zeit gleich, trotzdem soll die Uhr nachsehen. */
+    @Test
+    fun repeatedPushWithTheSameFaultsIsSentAgain() = rig {
+        seed("Echt", details)
+        open()
+        env.relay.state = ClusterRelayState(null, env.clock.instant(), null, Light.RED)
+        val feed = cold()
+        pushed(feed, red())
+        val count = channel.raw.size
+        val before = clusters
+        pushed(feed, red())
+        assertEquals(count + 1, channel.raw.size)
+        assertEquals(before, clusters)
+    }
+
+    /** Dokumentiert: `*` für Elemente anderer Geräte; löschen nur das eigene, mit der Kennung dieses Handys. */
+    @Test
+    fun dataItemAddresses() {
+        assertEquals("wear://*/kp/ack", itemsOfAnyNode("/kp/ack").toString())
+        assertEquals("wear://a1b2/kp/state", itemOf("a1b2", "/kp/state").toString())
     }
 
     private fun Rig.advance(seconds: Long) {
@@ -688,6 +810,15 @@ class WatchFeedTest {
         assertFalse(wakes("com.google.android.gms.wearable.MESSAGE_RECEIVED", "wear://w1/kp/ack"))
         assertTrue(app.packageManager.getServiceInfo(ComponentName(app, WatchLink::class.java), 0).exported)
         assertEquals(listOf("kube_pulse_phone"), app.resources.getStringArray(R.array.android_wear_capabilities).toList())
+    }
+
+    /** Ohne die Fähigkeit findet die Uhr das Handy nicht. Der Release-Build beachtet `keep` nur unter `res/raw`. */
+    @Test
+    fun capabilitySurvivesTheReleaseBuild() {
+        val keep = java.io.File("src/main/res/raw/keep.xml")
+        assertTrue("fehlt: $keep", keep.isFile)
+        val root = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(keep).documentElement
+        assertEquals("@array/android_wear_capabilities", root.getAttributeNS("http://schemas.android.com/tools", "keep"))
     }
 
     /** Echte Anbindung auf einem Gerät ohne Play-Dienste (Robolectric): Ausnahme statt Absturz oder Hängen. */

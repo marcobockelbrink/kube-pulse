@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Schwarz wie die Oberfläche (kein Aufblitzen beim Start); Wischen schließt die App. -->
+    <style name="Theme.KubePulse.Wear" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

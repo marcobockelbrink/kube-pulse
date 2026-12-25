@@ -4,7 +4,7 @@ Native Android-App (Kotlin, Jetpack Compose): Ampel für mehrere Kubernetes-Clus
 Anleitung, Sicherheitsmodell und Push: [docs/app-android.md](../../docs/app-android.md).
 Store-Eintrag, Datensicherheit und Prüfhinweise: [`play/`](play/).
 
-Gradle-Projekt mit drei Modulen (dazu `buildSrc`):
+Gradle-Projekt mit vier Modulen (dazu `buildSrc`):
 
 - `core` – reines Kotlin/JVM (Paket `io.github.marcobockelbrink.kubepulse.core`), ohne Android.
   Tests laufen mit JUnit gegen die gemeinsamen Vektoren in `testdata/` im Repo-Wurzelverzeichnis
@@ -12,9 +12,11 @@ Gradle-Projekt mit drei Modulen (dazu `buildSrc`):
 - `app` – Android-Hülle (Jetpack Compose), Paket/`applicationId` `io.github.marcobockelbrink.kubepulse`.
   Die gRPC-Klassen (protobuf-lite, grpc-java, grpc-kotlin) werden beim Bauen aus
   `proto/kubepulse/v1/*.proto` erzeugt (Java-Paket `kubepulse.v1`), nichts davon wird eingecheckt.
-- `shared` – Android-Bibliothek (minSdk 29) für `app` und die spätere Uhr: verschlüsselte Ablage (`SecureFile`),
+- `shared` – Android-Bibliothek (minSdk 29) für `app` und `wear`: verschlüsselte Ablage (`SecureFile`), App-Symbol,
   Ampel-Symbole, -Wörter und -Farben des Widgets. Texte und Farben dort werden über die eigene `R`-Klasse
   (`…kubepulse.shared.R`) angesprochen.
+- `wear` – Uhr-App (Wear OS, minSdk 30) mit eigenem Bundle, aber derselben `applicationId` und Signatur wie `app`; sonst
+  stellt die Data Layer zwischen Handy und Uhr nichts zu. Kein Firebase, keine eigenen Mitteilungen.
 - `buildSrc` – gemeinsame Build-Bausteine: Upload-Signierung (`UploadSigning.kt`) und Prüfung der
   Manifest-Berechtigungen (`CheckManifestPermissions.kt`).
 
@@ -30,9 +32,12 @@ Aus dem Repo-Wurzelverzeichnis:
 
 | Befehl | Was |
 | --- | --- |
-| `make -C apps/android test` | Unit-Tests (`:core:test`, `:shared:testDebugUnitTest`, `:app:testDebugUnitTest`) |
-| `make -C apps/android check` | Tests, Lint, Debug-APK, Release-Bundle (wie CI) |
+| `make -C apps/android test` | Unit-Tests (`:core:test`, `:shared:testDebugUnitTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`) |
+| `make -C apps/android check` | Tests, Lint, Debug-APKs, Release-Bundles von Handy und Uhr (wie CI) |
 | `make -C apps/android bundle` | Release-Bundle (`app/build/outputs/bundle/release/`) |
+| `make -C apps/android bundle-wear` | Release-Bundle der Uhr (`wear/build/outputs/bundle/release/`) |
+
+Mit `KP_WEAR_SHOTS=<Verzeichnis>` legen die Tests von `wear` Bilder ihrer Seiten dort ab.
 
 ## Instrumentierte Tests (Emulator)
 
@@ -67,6 +72,8 @@ Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt `bundleRelease` unsigniert (CI). Ist das Pa
 ## Versionen
 
 - `versionCode` aus der Gradle-Property `kp.versionCode` (Standard 1), z. B. `./gradlew -Pkp.versionCode=7 …`
+- Uhr: eigene Property `kp.wearVersionCode` (Standard 1000000), hochgeladene Codes ab 1000001. Google Play verlangt, dass jeder
+  Code in der ganzen App (Handy und Uhr) nur einmal vorkommt. Ein signierter Release-Build der Uhr mit kleinerem Code bricht ab.
 - `versionName` aus der Datei `VERSION` im Repo-Wurzelverzeichnis, sonst `0.1.0`
 
 ## Abhängigkeiten prüfen
@@ -80,8 +87,8 @@ laden, gegen die veröffentlichte `.sha1` prüfen und die SHA-256 von Hand ergä
 
 ```sh
 ./gradlew --no-configuration-cache --write-verification-metadata sha256 :core:test :shared:testDebugUnitTest \
-  :app:testDebugUnitTest :shared:lintDebug :app:lintDebug :app:checkDebugManifestPermissions :app:checkReleaseManifestPermissions :app:assembleDebug \
-  :app:bundleRelease :app:assembleAndroidTest
+  :app:testDebugUnitTest :wear:testDebugUnitTest :shared:lintDebug :app:lintDebug :wear:lintDebug :app:checkDebugManifestPermissions \
+  :app:checkReleaseManifestPermissions :app:assembleDebug :wear:assembleDebug :app:bundleRelease :wear:bundleRelease :app:assembleAndroidTest
 ./gradlew --no-configuration-cache --write-verification-metadata sha256 -Pkp.r8Smoke \
   :app:assembleAndroidTest :app:assembleRelease
 ```
@@ -116,7 +123,8 @@ Native Android app (Kotlin, Jetpack Compose), read-only, with push. Guide and se
 [docs/app-android.md](../../docs/app-android.md#english); Play listing, Data safety and reviewer notes: [`play/`](play/).
 
 - Build/test: `make -C apps/android test` (unit tests), `make -C apps/android check` (everything CI runs),
-  `make -C apps/android bundle` (release bundle). Instrumented tests:
+  `make -C apps/android bundle` (release bundle), `make -C apps/android bundle-wear` (Wear OS app, module `wear`: same application ID and
+  signature, own version codes from 1000001 via `kp.wearVersionCode`). Instrumented tests:
   `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`.
 - `google-services.json` lives outside the repository (`$KP_GOOGLE_SERVICES_JSON` or
   `~/.config/kube-puls/google-services.json`); without it the app builds without push (CI).

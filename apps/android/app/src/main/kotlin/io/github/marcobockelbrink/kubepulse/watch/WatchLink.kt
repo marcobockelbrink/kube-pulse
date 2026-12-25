@@ -84,6 +84,12 @@ internal fun wearMissing(e: Exception): Boolean {
     }
 }
 
+/** Elemente mit genau diesem Pfad von allen Geräten: `*` als Gerät ist die dafür dokumentierte Form (`DataClient`). */
+internal fun itemsOfAnyNode(path: String): Uri = itemOf("*", path)
+
+/** Das eine Element, das [node] angelegt hat. */
+internal fun itemOf(node: String, path: String): Uri = Uri.Builder().scheme("wear").authority(node).path(path).build()
+
 /** Die Data Layer der Play-Dienste. Wirft auf Geräten ohne Play-Dienste oder ohne Wearable-API. */
 class DataLayer(context: Context) : WatchChannel, WatchDevices {
     private val app = context.applicationContext
@@ -94,14 +100,16 @@ class DataLayer(context: Context) : WatchChannel, WatchDevices {
     }
 
     override suspend fun clear() {
-        call { Wearable.getDataClient(app).deleteDataItems(Uri.Builder().scheme("wear").path(STATE_PATH).build()) }
+        // Nur das eigene, nie das eines anderen Handys.
+        val self = call { Wearable.getNodeClient(app).localNode }.id
+        call { Wearable.getDataClient(app).deleteDataItems(itemOf(self, STATE_PATH)) }
     }
 
     override suspend fun watches(): Set<String> =
         call { Wearable.getCapabilityClient(app).getCapability(WATCH_CAPABILITY, CapabilityClient.FILTER_ALL) }.nodes.map { it.id }.toSet()
 
     override suspend fun acks(): List<WatchMessage.Ack> {
-        val items = call { Wearable.getDataClient(app).getDataItems(Uri.Builder().scheme("wear").path(ACK_PATH).build()) }
+        val items = call { Wearable.getDataClient(app).getDataItems(itemsOfAnyNode(ACK_PATH)) }
         return try {
             items.mapNotNull { WatchMessage.parse(it) as? WatchMessage.Ack }
         } finally {
