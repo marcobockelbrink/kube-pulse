@@ -249,21 +249,36 @@ extension AppModelTests {
     XCTAssertEqual(r.notices.delivered, [])
   }
 
-  /// Ohne eingebettete Uhr-App (`WATCH=NO`) gibt es keine Verbindung und damit weder die Seite „Uhr“ noch ein Paket.
-  func testNoConnectionWithoutAnEmbeddedWatchApp() throws {
-    let files = FileManager.default, app = files.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? files.removeItem(at: app) }
-    try files.createDirectory(at: app, withIntermediateDirectories: true)
-    let session = AppSession(real: makeModel())
-    WatchLink.connect(session, app: app)
-    XCTAssertNil(session.watch)
-    XCTAssertFalse(WatchLink.embedsWatchApp(app))
-    let watch = app.appending(path: "Watch")
-    try files.createDirectory(at: watch, withIntermediateDirectories: true)
-    try Data().write(to: watch.appending(path: "Info.txt"))
-    XCTAssertFalse(WatchLink.embedsWatchApp(app), "Ordner ohne App")
-    try files.createDirectory(at: watch.appending(path: "KubePulseWatch.app"), withIntermediateDirectories: true)
-    XCTAssertTrue(WatchLink.embedsWatchApp(app))
+  /// iPhone-Paket mit diesem Eintrag `KPWatchApp`, immer ohne Ordner `Watch`.
+  private func phoneApp(_ watch: String?) throws -> URL {
+    let app = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: app) }
+    let info = watch.map { ["KPWatchApp": $0] } ?? [:]
+    try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: app.appending(path: "Info.plist"))
+    return app
+  }
+
+  /// Ohne Uhr-App gebaut (`WATCH=NO`) gibt es keine Verbindung und damit weder die Seite „Uhr“ noch ein Paket.
+  func testNoConnectionWhenBuiltWithoutAWatchApp() throws {
+    for value in [nil, "", "NO"] {
+      let session = AppSession(real: makeModel())
+      WatchLink.connect(session, app: try phoneApp(value)) { _ in XCTFail("verbunden") }
+      XCTAssertNil(session.watch, "KPWatchApp = \(value ?? "fehlt")")
+    }
+  }
+
+  /// TestFlight und App Store liefern die Uhr-App direkt an die Uhr: Im iPhone-Paket fehlt dann der Ordner `Watch`.
+  /// Die Verbindung zur Uhr muss trotzdem stehen; ob es eine Uhr-App gibt, steht in der Info.plist.
+  func testStoreDeliveryWithoutTheWatchFolderStillConnects() throws {
+    let session = AppSession(real: makeModel()), before = WatchLink.feed
+    defer { WatchLink.feed = before }
+    var activated: [WatchLink] = []
+    WatchLink.connect(session, app: try phoneApp("YES")) { activated.append($0) }
+    XCTAssertNotNil(session.watch)
+    XCTAssertEqual(activated.count, 1)
+    XCTAssertIdentical(session.watch?.link, activated.first)
+    XCTAssertIdentical(WatchLink.feed, session.watch, "Empfänger für Nachrichten der Uhr")
   }
 
   func testTapOpensBehindLock() async throws {

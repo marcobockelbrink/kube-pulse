@@ -618,10 +618,10 @@ Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-
   („8 Fehler, gesehen um 00:31“). Ohne bekannte Einzelheiten: „Rot. Details am iPhone“.
 - **Zifferblatt:** Symbol der schlimmsten Farbe und die Zahl der roten und gelben Cluster, nie Namen. Es lädt nicht sofort
   neu: watchOS begrenzt das. Am schnellsten ist die Mitteilung.
-- **Leere Uhr:** Kam noch nie etwas vom iPhone, steht dort „Kube Pulse am iPhone einrichten“. Schickt das iPhone keine
+- **Leere Uhr:** Kam noch nie etwas vom iPhone, steht dort „Öffne Kube Pulse auf dem iPhone“. Schickt das iPhone keine
   Cluster (alle abgewählt), steht dort „Keine Cluster für die Uhr gewählt. Auswahl am iPhone unter Einstellungen → Uhr.“
-- **Seite „Uhr“** (Einstellungen am iPhone): nur mit gekoppelter Uhr, außerhalb der Demo und nur, wenn die iPhone-App die
-  Uhr-App enthält. Anfangs sind alle Cluster gewählt, auch später hinzugefügte; jeder lässt sich abwählen. Für Cluster ohne
+- **Seite „Uhr“** (Einstellungen am iPhone): nur mit gekoppelter Uhr, außerhalb der Demo und nur, wenn die iPhone-App mit
+  Uhr-App gebaut ist. Anfangs sind alle Cluster gewählt, auch später hinzugefügte; jeder lässt sich abwählen. Für Cluster ohne
   Mitteilungen kennt die Uhr nur den letzten Stand des iPhones. Die Seite ändert keine Mitteilungs-Schalter.
 - **Auf dem iPhone zeigen:** Das iPhone schickt die Mitteilung „prod-1 ansehen“, ein Tipp darauf öffnet die Seite hinter der
   App-Sperre. Die Uhr sagt dann „Mitteilung geschickt“ und nennt keinen Ort, denn bei gesperrtem iPhone kann iOS sie an die
@@ -643,8 +643,10 @@ Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-
 ### Bauen mit und ohne Uhr
 
 - Ab watchOS 26. Die Ziele der Uhr stehen in `apps/ios/watch.yml` und sind ab Werk dabei; die CI prüft sie mit.
-- **Vor dem ersten Upload mit der Uhr** die App-IDs `io.github.marcobockelbrink.kubepulse.watchkitapp` und
-  `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` samt Profilen anlegen.
+- Die App-IDs `io.github.marcobockelbrink.kubepulse.watchkitapp` und
+  `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` samt Profilen gibt es seit dem 25.12.2026.
+- **Ob es eine Uhr-App gibt, steht in der Info.plist** (`KPWatchApp`, `YES` nur aus `watch.yml`). Im Paket nachzusehen genügt nicht:
+  TestFlight und App Store liefern die Uhr-App getrennt an die Uhr, auf dem iPhone fehlt dann der Ordner `Watch`.
 - **Eiliger iPhone-Fix, solange die Uhr-App nicht veröffentlicht ist:** `make -C apps/ios project WATCH=NO`, dann wie gewohnt
   archivieren. Die iPhone-App enthält dann keinen `Watch`-Ordner, braucht die beiden App-IDs nicht, zeigt keine Seite „Uhr“ und sendet
   nichts an eine Uhr. Prüfen: `make -C apps/ios check-no-software-key WATCH=NO`. Danach `make -C apps/ios project`, sonst fehlt die
@@ -1242,10 +1244,10 @@ Design (German): [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-2
   ("8 problems, seen at 12:31 AM"). Without known details: "Red. Details on your iPhone".
 - **Watch face:** the symbol of the worst colour and the number of red and yellow clusters, never names. It does not update
   immediately because watchOS limits this. The notification is the fastest way.
-- **Empty watch:** if nothing ever arrived from the iPhone it says "Set up Kube Pulse on your iPhone". If the iPhone sends no
+- **Empty watch:** if nothing ever arrived from the iPhone it says "Open Kube Pulse on your iPhone". If the iPhone sends no
   clusters (all deselected) it says "No clusters selected for the watch. Choose them on your iPhone in Settings → Watch."
-- **"Watch" page** (settings on the iPhone): only with a paired watch, outside the demo, and only if the iPhone app contains the
-  watch app. All clusters are selected at first, including ones added later; each can be deselected. For clusters without
+- **"Watch" page** (settings on the iPhone): only with a paired watch, outside the demo, and only if the iPhone app was built with
+  the watch app. All clusters are selected at first, including ones added later; each can be deselected. For clusters without
   notifications the watch only knows the iPhone's last reading. The page changes no notification switches.
 - **Show on iPhone:** the iPhone posts the notification "View prod-1"; tapping it opens the page behind the app lock. The watch then
   says "Notification sent" and names no place, because iOS may forward it to the watch while the iPhone is locked. If notifications are
@@ -1267,8 +1269,10 @@ Design (German): [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-2
 #### Build with and without the watch
 
 - watchOS 26 or later. The watch targets are in `apps/ios/watch.yml` and included by default; CI tests them.
-- **Before the first upload with the watch**, create the App IDs `io.github.marcobockelbrink.kubepulse.watchkitapp` and
-  `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` with their profiles.
+- The App IDs `io.github.marcobockelbrink.kubepulse.watchkitapp` and
+  `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` with their profiles have existed since 25 December 2026.
+- **Whether there is a watch app is stated in the Info.plist** (`KPWatchApp`, `YES` only from `watch.yml`). Looking inside the package is
+  not enough: TestFlight and the App Store deliver the watch app separately to the watch, so the iPhone has no `Watch` folder.
 - **Urgent iPhone fix while the watch app is not released:** `make -C apps/ios project WATCH=NO`, then archive as usual. The iPhone app
   then has no `Watch` folder, does not need the two App IDs, shows no "Watch" page and sends nothing to a watch. Check with
   `make -C apps/ios check-no-software-key WATCH=NO`. Run `make -C apps/ios project` afterwards, otherwise the watch app stays out

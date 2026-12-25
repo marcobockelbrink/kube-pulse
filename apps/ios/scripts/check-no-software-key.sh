@@ -22,7 +22,7 @@
 #      (der Selbsttest prüft das). Gegenprobe: `kp.overview.settings` (Kennung für die Bedienungshilfen,
 #      im Release enthalten) MUSS sich finden. So reicht derselbe Release-Build.
 #      Die Uhr-App (KubePulse.app/Watch) samt Zifferblatt wird mit durchsucht; ihr Vorschau-Start trägt dieselbe Markierung.
-#      Mit WATCH=NO (wie im Makefile) darf dagegen kein Watch-Ordner in der App liegen.
+#      Mit WATCH=NO (wie im Makefile) darf dagegen kein Watch-Ordner in der App liegen. `KPWatchApp` muss dazu passen.
 # Ohne Signatur (CODE_SIGNING_ALLOWED=NO), keine Geheimnisse nötig.
 # Aufruf: apps/ios/scripts/check-no-software-key.sh  (oder make -C apps/ios check-no-software-key)
 set -euo pipefail
@@ -115,6 +115,13 @@ if [ -z "$(search iphoneos "${CONTROL}")" ]; then
   exit 1
 fi
 echo "ok: ${NEEDLE} fehlt in der Geräte-App, ${CONTROL} ist darin"
+# Danach richtet sich die App zur Laufzeit (`WatchLink.hasWatchApp`): YES nur, wenn sie mit Uhr-App gebaut ist.
+flag="$(plutil -extract KPWatchApp raw "${DERIVED}/iphoneos/Build/Products/${CONFIG}-iphoneos/KubePulse.app/Info.plist" 2>/dev/null || true)"
+if { [ "${WATCH}" = NO ] && [ "${flag}" = YES ]; } || { [ "${WATCH}" != NO ] && [ "${flag}" != YES ]; }; then
+  echo "::error::KPWatchApp ist '${flag}', passt nicht zu WATCH=${WATCH}" >&2
+  exit 1
+fi
+echo "ok: KPWatchApp='${flag}' bei WATCH=${WATCH}"
 if [ "${WATCH}" = NO ]; then
   if [ -e "${DERIVED}/iphoneos/Build/Products/${CONFIG}-iphoneos/KubePulse.app/Watch" ]; then
     echo "::error::WATCH=NO, aber die Geräte-App enthält einen Watch-Ordner" >&2

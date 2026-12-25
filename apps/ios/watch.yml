@@ -3,8 +3,11 @@ targets:
   # Ergänzt die iPhone-App; deren übrige Abhängigkeiten stehen in project.yml.
   KubePulse:
     dependencies:
-      # Uhr-App, liegt in KubePulse.app/Watch.
+      # Uhr-App, liegt im Archiv in KubePulse.app/Watch. TestFlight und App Store liefern sie getrennt an die Uhr.
       - target: Watch
+    settings:
+      base:
+        KP_WATCH_APP: "YES"
   # App für die Apple Watch: bekommt Cluster und Fehler vom iPhone und fragt den Relay selbst nach der Farbe.
   # Nur der Kern des Pakets, nie KubePulseKit (gRPC). Version wie die iPhone-App (gemeinsame Einstellungen oben).
   Watch:
