@@ -32,7 +32,7 @@ class FaceMemory(private val load: () -> String? = { null }, private val save: (
             save(new.orEmpty().joinToString(";") { (at, c) -> "$at ${c.light?.name ?: NOTHING} ${c.problems}" })
         }
 
-    /** Eine Bitte um Neuladen, auf die noch kein Laden folgte. [tries]: Bitten in Folge ohne Antwort. */
+    /** Eine Bitte um Neuladen, auf die noch kein Laden folgte. [tries]: Bitten in Folge ohne Antwort, samt dieser. */
     private data class Request(val schedule: List<Pair<Instant, FaceContent>>, val at: Instant, val tries: Int)
 
     /** Nur im Speicher: Endet der Prozess vor dem Laden, wird danach neu gebeten. */
@@ -50,8 +50,10 @@ class FaceMemory(private val load: () -> String? = { null }, private val save: (
         val news = faceReloadNeeded(
             changed = known?.first != next.first().second, shown = known?.second, until = next.getOrNull(1)?.first, now = now,
         )
-        val again = waiting != null && waiting.tries < MAX_TRIES && Duration.between(waiting.at, now).let { it.isNegative || it >= RETRY_AFTER }
-        if (news || again) open = Request(next, now, (waiting?.tries ?: 0) + 1)
+        val unanswered = waiting != null && Duration.between(waiting.at, now).let { it.isNegative || it >= RETRY_AFTER }
+        val again = waiting != null && unanswered && waiting.tries < MAX_TRIES
+        // Ein schneller Wechsel ersetzt die Bitte, auf die noch keine Antwort zu erwarten war; er zählt nicht als erfolglos.
+        if (news || again) open = Request(next, now, if (waiting == null) 1 else if (unanswered) waiting.tries + 1 else waiting.tries)
         return news || again
     }
 

@@ -37,6 +37,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.time.Instant
 
 /** Wann das Zifferblatt neu geladen wird und was es dann bekommt. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -186,6 +187,22 @@ class FaceUpdateTest {
         face.closed(face.opened())
         wait.await()
         assertEquals(0, currentTime)
+    }
+
+    /** Drei Wechsel binnen Sekunden verbrauchen nicht die Neuversuche des letzten Stands. */
+    @Test
+    fun quickChangesDoNotUseUpTheRetriesOfTheLastState() {
+        val memory = memory()
+        val at = Instant.parse("2026-12-25T12:00:00Z")
+        fun ask(light: WidgetLight, problems: Int, second: Long) =
+            memory.request(listOf(at to FaceContent(light, problems)), at.plusSeconds(second))
+        assertTrue(ask(WidgetLight.RED, 1, 0))
+        assertTrue(ask(WidgetLight.YELLOW, 1, 2))
+        assertTrue(ask(WidgetLight.RED, 2, 4))
+        // Der letzte Stand hat noch seine eigenen Neuversuche, danach ist Schluss.
+        assertTrue(ask(WidgetLight.RED, 2, 40))
+        assertTrue(ask(WidgetLight.RED, 2, 80))
+        assertFalse(ask(WidgetLight.RED, 2, 120))
     }
 
     /** Bestellt ist nicht gezeigt: Lädt das Zifferblatt nicht, bittet die App nach 30 s noch einmal, aber nicht endlos. */
