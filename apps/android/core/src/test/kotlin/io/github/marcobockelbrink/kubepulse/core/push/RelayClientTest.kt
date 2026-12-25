@@ -1,8 +1,10 @@
 package io.github.marcobockelbrink.kubepulse.core.push
 
+import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.oidc.FakeIdp
 import io.github.marcobockelbrink.kubepulse.core.oidc.TestClock
 import io.github.marcobockelbrink.kubepulse.core.oidc.json
+import io.github.marcobockelbrink.kubepulse.core.watch.WatchRelayAccess
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
@@ -338,6 +340,42 @@ class RelayClientTest {
     @Test
     fun unreadableStateIsAnError() = withRelay({ json("""{"ok":true}""") }) { idp, c ->
         assertEquals(PushError.SERVER, errorOf(runBlocking { c.state(cfg(idp), device) }))
+    }
+
+    /** Die Uhr liest mit dem abgeleiteten Leseschlüssel: derselbe Weg samt Neuversuch, nur anders unterschrieben. */
+    @Test
+    fun stateWithReadKeySignsWithIt() {
+        val readKey = stateReadKey(key, device)
+        val first = clock.instant().epochSecond
+        FakeIdp({
+            if (it.header("KP-Timestamp") == first.toString()) problem(409, "replayed")
+            else json("""{"last_report":"2026-12-09T10:00:00Z","status":"red"}""")
+        }).use { idp ->
+            val c = RelayClient(idp.http, clock, null) { clock.advance(it.seconds) }
+            val st = runBlocking { c.state(WatchRelayAccess(idp.url("/"), cid, device, readKey)) }.getOrThrow()
+            assertEquals(Light.RED, st.status)
+            assertEquals(2, idp.requests.size)
+            idp.requests.forEachIndexed { i, req ->
+                assertEquals("GET", req.method)
+                assertEquals("/v1/clusters/$cid/state/$device", req.path)
+                assertEquals(RelaySignature.sign(readKey, "GET", req.path, first + i, ByteArray(0)), req.header("KP-Signature"))
+            }
+        }
+    }
+
+    /** Alles davon kommt vom Handy: nie werfen, nie ohne https fragen. */
+    @Test
+    fun stateWithReadKeyRefusesBadAccess() = withRelay({ json("""{"last_report":"2026-12-09T10:00:00Z"}""") }) { idp, c ->
+        val good = idp.url("/")
+        for (bad in listOf(
+            WatchRelayAccess(good.replace("https://", "http://"), cid, device, key),
+            WatchRelayAccess(good, "../x", device, key),
+            WatchRelayAccess(good, cid, "../x", key),
+            WatchRelayAccess(good, cid, device, ByteArray(31)),
+        )) {
+            assertEquals(PushError.INVALID_CONFIG, errorOf(runBlocking { c.state(bad) }))
+        }
+        assertTrue(idp.requests.isEmpty())
     }
 }
 

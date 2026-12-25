@@ -1,6 +1,6 @@
 # Security-Setup & Self-Hosted-Runner (kube-pulse)
 
-Stand: 2026-12-23 — alles aktiv für `github.com/marcobockelbrink/kube-pulse` (public).
+Stand: 2026-12-25 — alles aktiv für `github.com/marcobockelbrink/kube-pulse` (public).
 
 ## 1. GitHub-Security-Features (Repo-Einstellungen, sofort aktiv)
 
@@ -50,10 +50,11 @@ Zusätzlich zu GitHubs Secret Scanning, gleich für alle Teile des Repos:
 ## 3. Workflows — eigene Branches auf Self-Hosted-Runnern, Forks auf GitHub
 
 CI, CodeQL, SonarQube und iOS laufen bei Pushes und PRs aus eigenen Branches auf
-`[self-hosted, kube-pulse]`. **PRs aus Forks** (alles, dessen Head-Repo nicht dieses Repo ist, fail-closed) laufen
+`[self-hosted, kube-pulse]`, der Job `build-test` auf den Linux-Runnern
+`[self-hosted, xeon]` (Abschnitt 4a). **PRs aus Forks** (alles, dessen Head-Repo nicht dieses Repo ist, fail-closed) laufen
 auf `ubuntu-latest` (für public Repos kostenlos): Das Repo ist öffentlich, und die
 lokalen Runner werden zwischen Jobs nicht neu aufgesetzt. Fremder PR-Code darf
-deshalb nicht auf dem Mac laufen.
+deshalb weder auf dem Mac noch auf den Linux-Runnern laufen.
 
 - `.github/workflows/ci.yml` — `go vet` / `go build` / `go test -race` / `govulncheck`
   bei push auf `main` und bei PRs, dazu die Jobs `secret-scan` und `proto-compat`
@@ -75,7 +76,10 @@ aus `go.mod` (`toolchain`-Zeile, aktuell 1.27.x).
 
 Repo-Einstellung: Fork-PR-Workflows brauchen eine Freigabe für **alle externen
 Beitragenden** (`approval_policy: all_external_contributors`), nicht nur für
-Erst-Beitragende.
+Erst-Beitragende. Diese Freigabe ist die eigentliche Schranke: Ein Fork-PR bringt
+seine eigene Fassung der Workflows mit und könnte `runs-on` auf einen
+Self-Hosted-Runner ändern. Vor jeder Freigabe deshalb die Änderungen unter
+`.github/workflows` ansehen und bei geändertem `runs-on` nicht freigeben.
 
 ## 4. Self-Hosted-Runner auf dem Mac (3 Stück, persistent)
 
@@ -100,6 +104,35 @@ unter `~/actions-runners/`.
 - Neustart einzelner Runner: `launchctl kickstart -k gui/$(id -u)/<label>`
 - Runner entfernen: `gh api -X DELETE repos/marcobockelbrink/kube-pulse/actions/runners/<id>`
   + `launchctl bootout gui/$(id -u)/<label>` + Verzeichnis löschen
+
+## 4a. Self-Hosted-Runner auf Linux (3 Stück, persistent)
+
+`server-kube-pulse-1` bis `-3`, Labels `self-hosted, Linux, X64, xeon`. Sie
+laufen als Container mit klassischer Registrierung (kein JIT, kein Keeper) und bearbeiten nur den Job `build-test` aus `ci.yml`.
+`helm` fehlt im Image, der Job installiert es selbst (`azure/setup-helm`).
+
+Weil das Repo öffentlich ist, sind die Container gehärtet:
+
+- kein Docker-Socket und keine Docker-Werkzeuge
+- kein `sudo`, keine Capabilities, `no-new-privileges`; Jobs laufen als Nutzer
+  `runner` und können keine Pakete mit `apt` nachinstallieren
+- eigenes Docker-Netz statt Host-Netz
+
+Jobs, die Docker oder `sudo` brauchen, gehören deshalb nicht auf diese Runner.
+Angelegt werden sie mit dem Setup-Skript des Servers (nicht in diesem Repo),
+Aufruf `setup.sh kube-pulse:3:hardened`. Die Runner werden zwischen Jobs nicht neu
+aufgesetzt, die Freigabe von Fork-PRs (Abschnitt 3) bleibt deshalb nötig.
+
+**Zurück auf den Mac**, etwa wenn der Server aus ist, ohne Commit:
+
+```sh
+gh variable set BUILD_TEST_RUNNER --repo marcobockelbrink/kube-pulse --body '["self-hosted","kube-pulse"]'
+# wieder auf Linux:
+gh variable delete BUILD_TEST_RUNNER --repo marcobockelbrink/kube-pulse
+```
+
+Die Variable wirkt auf neue Läufe. Einen wartenden Lauf abbrechen und neu
+starten. Die Variable ändert nichts an PRs aus Forks, sie laufen auf `ubuntu-latest`.
 
 ## 5. SonarQube (lokal)
 

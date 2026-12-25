@@ -182,7 +182,11 @@ data class WidgetBoard(val rows: List<Row>) {
 
         /** Nächster Zeitpunkt nach [now], zu dem sich die Anzeige ohne neue Daten ändern kann. */
         fun nextChange(clusters: List<WidgetCluster>, now: Instant): Instant? =
-            clusters.flatMap { it.expiries }.filter { it >= now }.minOrNull()?.plusSeconds(1)
+            changes(clusters, now).firstOrNull()
+
+        /** Alle Zeitpunkte nach [now], zu denen sich die Anzeige ohne neue Daten ändern kann, aufsteigend. */
+        internal fun changes(clusters: List<WidgetCluster>, now: Instant): List<Instant> =
+            clusters.flatMap { it.expiries }.filter { it >= now }.distinct().sorted().map { it.plusSeconds(1) }
 
         /** [chosen] `null`: alle. Ein gewählter, inzwischen entfernter Cluster fehlt einfach. */
         fun of(clusters: List<WidgetCluster>, chosen: Set<UUID>?, now: Instant): WidgetBoard = WidgetBoard(

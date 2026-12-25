@@ -367,8 +367,8 @@ class FakeRelay : RelayApi {
     /** Relay ohne `support`: lehnt nur den Schalter „Support-Ende“ ab. */
     var noSupportNotices = false
 
-    /** Antwort auf die Abfrage des Stands; [stateFailure] lässt sie scheitern. */
-    var state = ClusterRelayState(null, Instant.EPOCH, null)
+    /** Antwort auf die Abfrage des Stands (letzte Meldung: lange her); [stateFailure] lässt sie scheitern. */
+    var state = ClusterRelayState(null, Instant.parse("2000-01-01T00:00:00Z"), null)
     var stateFailure: PushError? = null
 
     /** Aufrufe zu Schlafzeit und Stand: "PUT sleep <cluster>", "DELETE sleep <cluster>", "GET state <cluster>". */
