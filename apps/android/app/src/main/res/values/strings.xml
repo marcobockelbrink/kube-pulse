@@ -580,16 +580,6 @@
     <string name="widget_empty">No clusters</string>
     <string name="widget_locked">Unlock your device first</string>
     <string name="widget_all_green">All green</string>
-    <string name="widget_stand">As of %s</string>
-    <string name="widget_no_stand">No data yet</string>
-    <string name="widget_more">+%d more</string>
-    <string name="widget_light_green">Green</string>
-    <string name="widget_light_yellow">Yellow</string>
-    <string name="widget_light_red">Red</string>
-    <string name="widget_light_updating">Updating</string>
-    <string name="widget_light_stale">Out of date</string>
-    <string name="widget_light_unreachable">Unreachable</string>
-    <string name="widget_light_sleeping">Asleep</string>
     <string name="widget_count_green">green</string>
     <string name="widget_count_yellow">yellow</string>
     <string name="widget_count_red">red</string>

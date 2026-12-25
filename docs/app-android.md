@@ -141,7 +141,7 @@ Die App läuft ab Android 10 (API 29).
 
 | Befehl (aus dem Repo-Wurzelverzeichnis) | Was es tut |
 |---|---|
-| `make -C apps/android test` | Unit-Tests: `:core:test` (reines Kotlin, gemeinsame Vektoren aus `testdata/`) und `:app:testDebugUnitTest` (Robolectric) |
+| `make -C apps/android test` | Unit-Tests: `:core:test` (reines Kotlin, gemeinsame Vektoren aus `testdata/`), `:shared:testDebugUnitTest` (Ablage) und `:app:testDebugUnitTest` (Robolectric) |
 | `make -C apps/android check` | Alles, was die CI prüft: Tests, Lint, Berechtigungs-Prüfung des Manifests, Debug-APK, Release-Bundle |
 | `make -C apps/android bundle` | Release-Bundle `apps/android/app/build/outputs/bundle/release/app-release.aab` |
 
@@ -493,7 +493,7 @@ restarts. At most 10 changes per minute and replica. Node events ("vanished", "r
 ### Build and test
 
 JDK 17 and the Android SDK with platform 36. From the repository root:
-`make -C apps/android test` (unit tests: `:core:test`, `:app:testDebugUnitTest`),
+`make -C apps/android test` (unit tests: `:core:test`, `:shared:testDebugUnitTest`, `:app:testDebugUnitTest`),
 `make -C apps/android check` (everything CI runs: tests, lint, manifest permission
 check, debug APK, release bundle), `make -C apps/android bundle` (release bundle).
 Instrumented tests on an emulator or device (not in CI):
