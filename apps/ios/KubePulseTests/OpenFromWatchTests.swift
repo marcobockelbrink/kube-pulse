@@ -202,6 +202,23 @@ extension AppModelTests {
     XCTAssertEqual(r.notices.delivered, [])
   }
 
+  /// Ohne eingebettete Uhr-App (`WATCH=NO`) gibt es keine Verbindung und damit weder die Seite „Uhr“ noch ein Paket.
+  func testNoConnectionWithoutAnEmbeddedWatchApp() throws {
+    let files = FileManager.default, app = files.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? files.removeItem(at: app) }
+    try files.createDirectory(at: app, withIntermediateDirectories: true)
+    let session = AppSession(real: makeModel())
+    WatchLink.connect(session, app: app)
+    XCTAssertNil(session.watch)
+    XCTAssertFalse(WatchLink.embedsWatchApp(app))
+    let watch = app.appending(path: "Watch")
+    try files.createDirectory(at: watch, withIntermediateDirectories: true)
+    try Data().write(to: watch.appending(path: "Info.txt"))
+    XCTAssertFalse(WatchLink.embedsWatchApp(app), "Ordner ohne App")
+    try files.createDirectory(at: watch.appending(path: "KubePulseWatch.app"), withIntermediateDirectories: true)
+    XCTAssertTrue(WatchLink.embedsWatchApp(app))
+  }
+
   func testTapOpensBehindLock() async throws {
     let r = try await openRig()
     XCTAssertTrue(r.session.real.isLocked)

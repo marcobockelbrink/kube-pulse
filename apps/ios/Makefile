@@ -52,8 +52,11 @@ proto: check-protoc tools
 # Package.resolved aus KubePulseKit mitgeben, damit Xcode dieselben
 # (transitiven) Versionen nimmt wie swift test.
 RESOLVED_DIR := KubePulse.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+# WATCH=NO: iPhone-App ohne Uhr-App (eilige iPhone-Fixes, solange die Uhr-App nicht veröffentlicht ist).
+WATCH ?= YES
 project:
-	xcodegen generate --spec project.yml
+	@case "$(WATCH)" in YES|NO) ;; *) echo "FEHLER: WATCH muss YES oder NO sein, nicht '$(WATCH)'" >&2; exit 1 ;; esac
+	WATCH=$(WATCH) xcodegen generate --spec project.yml
 	mkdir -p $(RESOLVED_DIR)
 	cp $(KIT)/Package.resolved $(RESOLVED_DIR)/Package.resolved
 
@@ -92,6 +95,7 @@ watch-simulator:
 	@$(WATCH_SIM)
 
 test-watch: project
+	@[ "$(WATCH)" = YES ] || { echo "FEHLER: test-watch braucht die Uhr-App (WATCH=YES)" >&2; exit 1; }
 	id="$$($(WATCH_SIM))" && xcodebuild test -project KubePulse.xcodeproj -scheme Watch \
 		-destination "platform=watchOS Simulator,id=$$id" \
 		-onlyUsePackageVersionsFromResolvedFile \
@@ -122,7 +126,7 @@ e2e: simulator
 
 # Geräte-Build darf SimulatorSoftwareKeyProvider nicht enthalten (mit Gegenprobe).
 check-no-software-key:
-	scripts/check-no-software-key.sh
+	WATCH=$(WATCH) scripts/check-no-software-key.sh
 
 # Logger/os_log/Signposts nur unter #if DEBUG (Release protokolliert nichts).
 check-debug-only-logging:

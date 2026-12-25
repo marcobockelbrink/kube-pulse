@@ -1,6 +1,10 @@
 # XcodeGen-Spezifikation der kube-pulse-App.
 # Erzeugen: make -C apps/ios project  (KubePulse.xcodeproj ist git-ignoriert)
 name: KubePulse
+# Uhr-App: `make project` setzt WATCH (Vorgabe YES), WATCH=NO lässt sie ganz weg. Ohne gesetztes WATCH fehlt sie auch.
+include:
+  - path: watch.yml
+    enable: ${WATCH}
 options:
   bundleIdPrefix: io.github.marcobockelbrink
   deploymentTarget:
@@ -29,8 +33,6 @@ targets:
       - package: KubePulseKit
       - target: NotificationService
       - target: Widgets
-      # Uhr-App, liegt in KubePulse.app/Watch.
-      - target: Watch
     info:
       path: KubePulse/Info.plist
       properties:
@@ -142,97 +144,6 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
         SKIP_INSTALL: YES
-  # App für die Apple Watch: bekommt Cluster und Fehler vom iPhone und fragt den Relay selbst nach der Farbe.
-  # Nur der Kern des Pakets, nie KubePulseKit (gRPC). Version wie die iPhone-App (gemeinsame Einstellungen oben).
-  Watch:
-    type: application
-    platform: watchOS
-    sources:
-      - Watch
-      # Farben, Symbole und Texte der Widgets, damit alles gleich aussieht.
-      - Widgets/WidgetStyle.swift
-      - Widgets/WidgetText.swift
-      - Widgets/Localizable.xcstrings
-      # Inhalt des Zifferblatts: Die App lädt es nur neu, wenn er sich ändert.
-      - WatchWidgets/Complication.swift
-      # Gleiches Symbol wie die iPhone-App.
-      - KubePulse/Assets.xcassets
-    dependencies:
-      - package: KubePulseKit
-        product: KubePulseCore
-      - target: WatchWidgets
-    info:
-      path: Watch/Info.plist
-      properties:
-        CFBundleDisplayName: Kube Pulse
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, de]
-        ITSAppUsesNonExemptEncryption: false
-        WKApplication: true
-        WKCompanionAppBundleIdentifier: io.github.marcobockelbrink.kubepulse
-        # Eingerichtet wird immer am iPhone.
-        WKRunsIndependentlyOfCompanionApp: false
-        # Eigene Gruppe auf der Uhr, geteilt mit dem Zifferblatt.
-        KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.watch.shared
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.watchkitapp
-        PRODUCT_NAME: KubePulseWatch
-        TARGETED_DEVICE_FAMILY: "4"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGN_ENTITLEMENTS: Watch/Watch.entitlements
-        SKIP_INSTALL: YES
-    scheme:
-      testTargets:
-        - WatchTests
-  # Zifferblatt der Uhr: liest dieselbe Keychain-Gruppe wie die Uhr-App und fragt den Relay selbst nach der Farbe.
-  WatchWidgets:
-    type: app-extension
-    platform: watchOS
-    sources:
-      - WatchWidgets
-      - Watch/WatchStore.swift
-      - Watch/WatchText.swift
-      - Watch/Watch.xcstrings
-      - Widgets/WidgetStyle.swift
-      - Widgets/WidgetText.swift
-      - Widgets/Localizable.xcstrings
-    dependencies:
-      - package: KubePulseKit
-        product: KubePulseCore
-    info:
-      path: WatchWidgets/Info.plist
-      properties:
-        CFBundleDisplayName: Kube Pulse
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, de]
-        KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.watch.shared
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.watchkitapp.widgets
-        PRODUCT_NAME: WatchWidgets
-        TARGETED_DEVICE_FAMILY: "4"
-        CODE_SIGN_ENTITLEMENTS: WatchWidgets/WatchWidgets.entitlements
-        SKIP_INSTALL: YES
-  WatchTests:
-    type: bundle.unit-test
-    platform: watchOS
-    sources:
-      - WatchTests
-    dependencies:
-      - target: Watch
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.watchkitapp.tests
-        # XcodeGen leitet den Pfad vom Namen des Ziels ab, die App heißt aber KubePulseWatch.
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/KubePulseWatch.app/KubePulseWatch
-        GENERATE_INFOPLIST_FILE: YES
   KubePulseTests:
     type: bundle.unit-test
     platform: iOS
