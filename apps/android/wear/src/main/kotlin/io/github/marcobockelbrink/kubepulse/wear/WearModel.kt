@@ -2,7 +2,6 @@ package io.github.marcobockelbrink.kubepulse.wear
 
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchContent
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
-import io.github.marcobockelbrink.kubepulse.core.watch.faceReloadNeeded
 import io.github.marcobockelbrink.kubepulse.core.watch.faceSchedule
 import io.github.marcobockelbrink.kubepulse.wear.face.FaceMemory
 import kotlinx.coroutines.channels.Channel
@@ -25,7 +24,7 @@ import java.util.UUID
  * Zustand der Uhr-App (wie iOS `WatchModel`): nimmt Pakete des Handys an, bestätigt sie, lädt nach und fragt bei leerer
  * Ablage das Handy. Aufrufe dürfen von jedem Thread kommen, auch gleichzeitig (Oberfläche und [PhoneListener]).
  *
- * @param reloadFace lädt das Zifferblatt neu; kommt nur, wenn dort etwas anderes stünde ([faceReloadNeeded]).
+ * @param reloadFace lädt das Zifferblatt neu; kommt nur, wenn dort etwas anderes stünde ([FaceMemory.renew]).
  * @param shown was das Zifferblatt zuletzt bekam, von hier oder vom Dienst selbst; ohne Kenntnis wird einmal neu geladen.
  */
 class WearModel(
@@ -70,9 +69,7 @@ class WearModel(
         } catch (_: IOException) {
             mayReread = true // Ablage gesperrt oder gestört: Das Paket bleibt in der Data Layer.
             return
-        }
-        mayReread = false
-        if (saved == null) return
+        } ?: return // [mayReread] bleibt: Es kann einem anderen Paket gelten.
         show(face = true)
         if (saved.isNew) arrived.trySend(Unit)
         phone.ack(saved.epoch, saved.seq)
@@ -116,6 +113,9 @@ class WearModel(
         if (askNow()) phone.need()
     }
 
+    /** Eine Antwort des Relays kam erst, als das Zifferblatt schon geladen war: Ist jetzt etwas anderes zu sehen, einmal neu laden. */
+    suspend fun checkFace() = show(face = true)
+
     /** „Auf dem Handy zeigen“. */
     suspend fun open(id: UUID): OpenResult = phone.open(id)
 
@@ -123,20 +123,9 @@ class WearModel(
         val next = store.content(fetching = false)
         mutableContent.value = next
         // Ablage gesperrt: Auch das Zifferblatt könnte nichts lesen und verlöre nur, was es noch zeigt.
-        if (face && next.source != WatchContent.Source.UNREADABLE) reloadIfNeeded(next)
-    }
-
-    private fun reloadIfNeeded(next: WatchContent) {
-        val now = clock.instant()
-        val schedule = faceSchedule(next, now)
-        val old = shown.schedule.orEmpty()
-        // Der Abschnitt, der auf dem Zifferblatt gerade gilt; bei zurückgestellter Uhr der erste.
-        val section = old.indexOfLast { it.first <= now }.coerceAtLeast(0)
-        val changed = old.getOrNull(section)?.second != schedule.first().second
-        val until = schedule.getOrNull(1)?.first
-        if (faceReloadNeeded(changed, shown = old.getOrNull(section + 1)?.first, until = until, now = now)) {
-            shown.schedule = schedule
-            reloadFace()
+        if (face && next.source != WatchContent.Source.UNREADABLE) {
+            val now = clock.instant()
+            if (shown.renew(faceSchedule(next, now), now)) reloadFace()
         }
     }
 

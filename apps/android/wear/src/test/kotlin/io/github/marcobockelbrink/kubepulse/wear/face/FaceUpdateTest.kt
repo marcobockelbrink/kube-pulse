@@ -16,7 +16,12 @@ import io.github.marcobockelbrink.kubepulse.wear.deliver
 import io.github.marcobockelbrink.kubepulse.wear.payload
 import io.github.marcobockelbrink.kubepulse.wear.reports
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -30,6 +35,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Wann das Zifferblatt neu geladen wird und was es dann bekommt. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -45,13 +51,17 @@ class FaceUpdateTest {
     private val storage = MemoryStorage()
     private val epoch = UUID.randomUUID()
     private val prod = UUID.randomUUID()
-    private var reloads = 0
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var reloads = 0
     @Volatile private var saved: String? = null
     @Volatile private var relay: suspend () -> Result<ClusterRelayState> = { reports(Light.GREEN, clock.now) }
 
     private fun memory() = FaceMemory({ saved }) { saved = it }
     private fun store() = WatchStore(storage, { relay() }, clock)
     private fun model(store: WatchStore = store(), memory: FaceMemory = memory()) = WearModel(store, NoPhone, { reloads++ }, clock, memory)
+    private fun loader(
+        store: WatchStore, memory: FaceMemory = memory(), reload: () -> Unit = {}, recheck: suspend () -> Unit = {},
+    ) = FaceLoader(store, clock, memory, scope, reload, recheck)
     private fun json(seq: Long, light: WidgetLight) = payload(epoch, seq, cluster(prod, "geheim", light, clock.now, relay = ACCESS))
 
     /** Nach einem Neustart weiß die App noch, was das Zifferblatt zeigt und bis wann. */
@@ -107,7 +117,7 @@ class FaceUpdateTest {
         model.received(json(1, WidgetLight.GREEN))
         clock.advance(61)
         relay = { reports(Light.RED, clock.now) }
-        assertEquals(FaceContent(WidgetLight.RED, 1), loadFace(store, clock, memory, fetching = true).first().second)
+        assertEquals(FaceContent(WidgetLight.RED, 1), loader(store, memory).load(fetching = true).first().second)
         relay = { reports(Light.GREEN, clock.now) }
         clock.advance(61)
         model.refresh()
@@ -123,7 +133,7 @@ class FaceUpdateTest {
         val store = store()
         runBlocking { store.accept(json(1, WidgetLight.GREEN)) }
         runTest {
-            val loading = async { loadFace(store, clock, memory(), fetching = true) }
+            val loading = async { loader(store).load(fetching = true) }
             // Die Ablage arbeitet in echter Zeit: erst wenn der Relay gefragt ist, die gedachte Uhr weiterlaufen lassen.
             runBlocking { withTimeout(10_000) { while (!asked.isCompleted) { runCurrent(); delay(5) } } }
             assertEquals(FaceContent(WidgetLight.GREEN, 0), loading.await().first().second)
@@ -132,7 +142,7 @@ class FaceUpdateTest {
         go.complete(Unit)
         runBlocking {
             withTimeout(10_000) {
-                while (loadFace(store, clock, memory(), fetching = false).first().second != FaceContent(WidgetLight.RED, 1)) delay(5)
+                while (loader(store).load(fetching = false).first().second != FaceContent(WidgetLight.RED, 1)) delay(5)
             }
         }
     }
@@ -166,5 +176,131 @@ class FaceUpdateTest {
         old.reload()
         old.settle()
         assertEquals(before, currentTime)
+    }
+
+    /** Vor dem ersten Abschnitt zeigt das System den Standardwert, also schon Grau: Das frische Grün muss wieder hin. */
+    @Test
+    fun clockSetBackBeforeTheFirstSectionReloads() = runBlocking {
+        val memory = memory()
+        val store = store()
+        val model = model(store, memory)
+        model.received(json(1, WidgetLight.GREEN))
+        clock.advance(1800)
+        loader(store, memory).load(fetching = false)
+        val before = reloads
+        clock.advance(-1200)
+        model.checkFace()
+        assertEquals(before + 1, reloads)
+        model.checkFace()
+        assertEquals("nur einmal", before + 1, reloads)
+    }
+
+    /**
+     * Das System lud nur einen Platz: Der andere zeigt noch das Alte, also einmal alle neu. Dabei laden beide dasselbe, und
+     * damit ist Schluss. Auch wenn der Relay bei jeder Frage anders antwortete: Gefragt wird er höchstens einmal je Minute.
+     */
+    @Test
+    fun oneSlotWithNewContentReloadsAllSlotsOnce() = runBlocking {
+        val store = store()
+        val memory = memory()
+        store.accept(json(1, WidgetLight.GREEN))
+        val asked = AtomicInteger()
+        relay = { reports(if (asked.incrementAndGet() % 2 == 1) Light.RED else Light.GREEN, clock.now) }
+        val requests = AtomicInteger()
+        val loader = loader(store, memory, reload = { requests.incrementAndGet() })
+        loader.load(fetching = false)
+        assertEquals("vorher nichts bekannt: Es gibt keinen anderen Platz", 0, requests.get())
+        for (round in 1..3) {
+            clock.advance(61)
+            requests.set(0)
+            loader.load(fetching = true)
+            assertEquals("Runde $round", 1, requests.get())
+            var done = 0
+            while (done < requests.get()) {
+                check(done++ < 5) { "Schleife" }
+                List(2) { async(Dispatchers.IO) { loader.load(fetching = true) } }.awaitAll()
+            }
+            assertEquals("Runde $round", 1, requests.get())
+            assertEquals(round, asked.get())
+        }
+        clock.advance(61)
+        requests.set(0)
+        relay = { reports(Light.RED, clock.now) }
+        List(2) { async(Dispatchers.IO) { loader.load(fetching = true) } }.awaitAll()
+        assertEquals("gleicher Stand, nur länger gültig", 0, requests.get())
+    }
+
+    /** Kommt die Antwort nach den 7 s, erscheint sie trotzdem: einmal neu laden, ohne den Relay noch einmal zu fragen. */
+    @Test
+    fun lateAnswerReloadsTheFaceOnce() {
+        for (late in listOf(Light.RED, Light.GREEN)) {
+            storage.data = null
+            saved = null
+            reloads = 0
+            val go = CompletableDeferred<Unit>()
+            val asked = AtomicInteger()
+            relay = { asked.incrementAndGet(); go.await(); reports(late, clock.now) }
+            val store = store()
+            val memory = memory()
+            val model = model(store, memory)
+            runBlocking { model.received(json(1, WidgetLight.GREEN)) }
+            val checked = CompletableDeferred<Unit>()
+            val checks = AtomicInteger()
+            val loader = loader(store, memory, { reloads++ }) { model.checkFace(); checks.incrementAndGet(); checked.complete(Unit) }
+            val before = reloads
+            runTest {
+                val loading = List(2) { async { loader.load(fetching = true) } }
+                runBlocking { withTimeout(10_000) { while (asked.get() == 0) { runCurrent(); delay(5) } } }
+                for (l in loading) assertEquals(FaceContent(WidgetLight.GREEN, 0), l.await().first().second)
+                assertEquals(7_000, currentTime)
+            }
+            assertEquals(before, reloads)
+            clock.advance(23)
+            go.complete(Unit)
+            runBlocking {
+                withTimeout(10_000) { checked.await(); while (checks.get() < 2) delay(5) }
+                val changed = late == Light.RED
+                assertEquals("$late", before + if (changed) 1 else 0, reloads)
+                // Das Neuladen selbst: dasselbe, keine neue Frage, kein weiteres Neuladen.
+                assertEquals(if (changed) WidgetLight.RED else WidgetLight.GREEN, loader.load(fetching = true).first().second.light)
+                assertEquals(before + if (changed) 1 else 0, reloads)
+                assertEquals(1, asked.get())
+            }
+        }
+    }
+
+    /** Ablage gerade nicht lesbar: Das Bekannte bleibt stehen und wird weiter von selbst grau. */
+    @Test
+    fun unreadableStoreKeepsTheRememberedSchedule() = runBlocking {
+        val store = store()
+        store.accept(json(1, WidgetLight.RED))
+        val known = loader(store).load(fetching = false)
+        storage.locked = true
+        clock.advance(60)
+        val again = memory() // auch nach einem Neustart
+        assertEquals(known, loader(store, again, { reloads++ }).load(fetching = true))
+        assertEquals(WidgetLight.STALE, known.last().second.light)
+        assertEquals(0, reloads)
+        assertFalse(known.toString().contains("geheim"))
+        saved = null
+        assertEquals("nie etwas gezeigt", listOf(clock.now to FaceContent(null, 0)), loader(store).load(fetching = true))
+    }
+
+    /** Fehlen dem System Klassen für das Zifferblatt, ist das Paket trotzdem gespeichert und bestätigt. */
+    @Test
+    fun failingRequestStillAcknowledges() = runTest {
+        for (error in listOf(NoClassDefFoundError("wear-sdk"), SecurityException("nein"))) {
+            var acks = 0
+            val phone = object : PhoneLink by NoPhone {
+                override suspend fun ack(epoch: UUID, seq: Long) { acks++ }
+            }
+            val face = FaceUpdates(direct = true) { throw error }
+            runBlocking { deliver(listOf(payload(UUID.randomUUID(), 1, cluster(prod, light = WidgetLight.RED))), WearModel(store(), phone, face::reload, clock), face) }
+            assertEquals("$error", 1, acks)
+            face.settle()
+            assertEquals("wartet auf nichts", 0, currentTime)
+        }
+        val cancelled = FaceUpdates(direct = true) { throw CancellationException("Ende") }
+        assertTrue(runCatching { cancelled.reload() }.exceptionOrNull() is CancellationException)
     }
 }

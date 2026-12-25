@@ -10,9 +10,13 @@ import io.github.marcobockelbrink.kubepulse.core.watch.WatchStorage
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
 import io.github.marcobockelbrink.kubepulse.store.KeystoreSealer
 import io.github.marcobockelbrink.kubepulse.store.SecureFile
+import io.github.marcobockelbrink.kubepulse.wear.face.FaceLoader
 import io.github.marcobockelbrink.kubepulse.wear.face.FaceMemory
 import io.github.marcobockelbrink.kubepulse.wear.face.FaceUpdates
 import io.github.marcobockelbrink.kubepulse.wear.face.StatusComplicationService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import java.io.File
 import java.time.Clock
@@ -42,4 +46,8 @@ open class WearApplication : Application() {
     }
 
     val model: WearModel by lazy { WearModel(store, DataLayerPhone(this), face::reload, clock, shownFace) }
+
+    val faceLoader: FaceLoader by lazy {
+        FaceLoader(store, clock, shownFace, CoroutineScope(SupervisorJob() + Dispatchers.Default), face::reload) { model.checkFace() }
+    }
 }

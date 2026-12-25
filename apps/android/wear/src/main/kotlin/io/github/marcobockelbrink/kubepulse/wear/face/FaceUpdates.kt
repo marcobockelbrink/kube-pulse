@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.wear.face
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -14,9 +15,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 class FaceUpdates(private val direct: Boolean, private val request: () -> Unit) {
     private val running = MutableStateFlow(false)
 
+    /**
+     * Scheitert die Bitte gleich, etwa weil dem System Klassen fehlen, bleibt es beim nächsten Laden durch das System; das Paket
+     * selbst ist davon nicht betroffen. Nicht abzufangen ist der Weg danach: Ab Android 16 fragt die Bibliothek (1.3.0) in einer
+     * eigenen Coroutine nach den aktiven Plätzen (`getActiveConfigs`), und ein Fehler dort beendet den Prozess.
+     */
     fun reload() {
         running.value = direct
-        request()
+        try {
+            request()
+        } catch (e: CancellationException) {
+            finished()
+            throw e
+        } catch (_: Exception) {
+            finished()
+        } catch (_: LinkageError) {
+            finished()
+        }
     }
 
     /** Der Dienst ist fertig. Die Bibliothek startet und beendet ihn auch, wenn kein Zifferblatt uns zeigt. */

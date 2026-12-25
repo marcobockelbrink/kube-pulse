@@ -185,6 +185,23 @@ class WearModelTest {
         assertEquals(listOf(prod), model.content.value?.clusters?.map { it.first.id })
     }
 
+    /** Ein Paket ging nicht, ein anderes danach schon: Das erste liegt noch in der Data Layer und wird trotzdem nachgeholt. */
+    @Test
+    fun anotherSavedPayloadDoesNotForgetTheFailedOne() = test {
+        val model = make()
+        val missed = payload(epoch, 5, cluster(prod))
+        phone.latest = missed
+        storage.locked = true
+        model.received(missed)
+        storage.locked = false
+        model.received(payload(epoch, 4))
+        model.refresh()
+        assertEquals(listOf("ack $epoch 4", "ack $epoch 5"), phone.sent)
+        assertEquals(listOf(prod), model.content.value?.clusters?.map { it.first.id })
+        model.refresh()
+        assertEquals("höchstens einmal nachsehen", 1, phone.lookups)
+    }
+
     /** Hängen die Play-Dienste, kommen Farbe und neue Pakete trotzdem sofort beim Relay an. */
     @Test
     fun hangingDataLayerDoesNotDelayTheRelay() = test {
