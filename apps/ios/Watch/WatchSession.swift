@@ -29,10 +29,15 @@ enum PhoneMessage: Equatable, Sendable {
 
 @MainActor protocol PhoneChannel: AnyObject {
   func send(_ m: PhoneMessage)
+  /// Zuletzt übertragenes Paket, solange das System es noch hat (bis das iPhone die Bestätigung bekam).
+  var latestPayload: Data? { get }
 }
 
 #if DEBUG
-  final class SilentPhone: PhoneChannel { func send(_ m: PhoneMessage) {} }
+  final class SilentPhone: PhoneChannel {
+    func send(_ m: PhoneMessage) {}
+    var latestPayload: Data? { nil }
+  }
 #endif
 
 enum WatchContext {
@@ -62,7 +67,18 @@ enum WatchContext {
     }
     // Direkt weckt es das iPhone sofort; sonst stellt das System es später zu.
     guard session.isReachable else { return Self.queue(m) }
-    session.sendMessage(m.dictionary, replyHandler: nil) { _ in Self.queue(m) }
+    Self.post(m, over: session)
+  }
+
+  /// Das System ruft den Fehler-Rückruf auf einem Hintergrundthread auf: Ohne `@Sendable` und `nonisolated` gälte er als
+  /// Teil des Hauptthreads, und Swift bräche dort ab.
+  nonisolated static func post(_ m: PhoneMessage, over session: WCSession, queue: @escaping @Sendable (PhoneMessage) -> Void = WatchSession.queue) {
+    session.sendMessage(m.dictionary, replyHandler: nil) { @Sendable _ in queue(m) }
+  }
+
+  var latestPayload: Data? {
+    let session = WCSession.default
+    return session.activationState == .activated ? WatchContext.payload(session.receivedApplicationContext) : nil
   }
 
   /// Hält einen Start im Hintergrund wach, bis alles angenommen ist (höchstens 10 s).
@@ -78,7 +94,7 @@ enum WatchContext {
   }
 
   /// Nur die jeweils neueste Nachricht einer Art soll warten.
-  private nonisolated static func queue(_ m: PhoneMessage) {
+  nonisolated static func queue(_ m: PhoneMessage) {
     let session = WCSession.default
     for t in session.outstandingUserInfoTransfers where t.userInfo[m.key] != nil { t.cancel() }
     session.transferUserInfo(m.dictionary)

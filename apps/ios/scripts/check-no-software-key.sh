@@ -54,9 +54,10 @@ build() { # $1 = sdk (nur Ordnername), $2 = generische Destination
 machos() { # $1 = sdk
   local app="${DERIVED}/$1/Build/Products/${CONFIG}-$1/KubePulse.app"
   [ -d "${app}" ] || { echo "FEHLER: App fehlt: ${app}" >&2; exit 2; }
-  local f found=0
+  local f kind found=0
   while IFS= read -r -d '' f; do
-    if file -b "${f}" | grep -q 'Mach-O'; then
+    kind="$(file -b "${f}")"
+    if [[ "${kind}" == *Mach-O* ]]; then
       printf '%s\n' "${f}"
       found=1
     fi
@@ -65,9 +66,13 @@ machos() { # $1 = sdk
 }
 
 # Enthält Datei $1 den Text $2 (Bytes oder Symboltabelle)? `-e`, damit ein Text mit führendem
-# Bindestrich (`-KPDemo`) nicht als grep-Option gelesen wird und die Suche still ins Leere läuft.
+# Bindestrich (`-KPDemo`) nicht als grep-Option gelesen wird und die Suche still ins Leere läuft. Kein `… | grep -q`:
+# Es beendet sich beim Treffer, der Befehl davor stirbt an SIGPIPE, und mit pipefail gälte der Treffer als keiner.
 contains() { # $1 = Datei, $2 = Text
-  grep -q -a -F -e "$2" "$1" || nm -a "$1" 2>/dev/null | grep -q -F -e "$2"
+  grep -q -a -F -e "$2" "$1" && return 0
+  local symbols
+  symbols="$(nm -a "$1" 2>/dev/null || true)"
+  [[ "${symbols}" == *"$2"* ]]
 }
 
 # Selbsttest der Suche: Jeder gesuchte Text ist mindestens 16 Byte lang und wird in einer Datei, die ihn
@@ -108,7 +113,8 @@ if [ -z "$(search iphoneos "${CONTROL}")" ]; then
   exit 1
 fi
 echo "ok: ${NEEDLE} fehlt in der Geräte-App, ${CONTROL} ist darin"
-if ! machos iphoneos | grep -q '/KubePulse.app/Watch/KubePulseWatch.app/KubePulseWatch$'; then
+files="$(machos iphoneos)"
+if [[ $'\n'"${files}"$'\n' != *'/KubePulse.app/Watch/KubePulseWatch.app/KubePulseWatch'$'\n'* ]]; then
   echo "::error::Uhr-App fehlt in der Geräte-App - sie wurde nicht mit durchsucht" >&2
   exit 1
 fi

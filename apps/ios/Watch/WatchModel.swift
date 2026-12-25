@@ -18,6 +18,8 @@ import Observation
   @ObservationIgnored private let wipe: () throws -> Void
   @ObservationIgnored private var mayAsk = false
   @ObservationIgnored private var asked: Date?
+  /// Beim Öffnen einmal nachsehen, ob das System noch ein Paket hat: Kam es vor dem ersten Entsperren, ging es verloren.
+  @ObservationIgnored private var mayReread = false
   /// Zählt angenommene Pakete: Ein Laden, das davor begann, darf das Neue nicht überschreiben.
   @ObservationIgnored private var generation = 0
 
@@ -45,11 +47,12 @@ import Observation
     @ObservationIgnored private var isPreview = false
   #endif
 
-  func becameActive() { mayAsk = true }
+  func becameActive() { (mayAsk, mayReread) = (true, true) }
 
   /// Neues Paket: speichern, erst dann bestätigen und zeigen. Unbekanntes ändert nichts und wird nicht bestätigt.
   func received(_ data: Data) async {
     guard let store = ready(), let saved = try? await store.accept(data) else { return }
+    mayReread = false
     phone.send(.ack(seq: saved.seq, epoch: saved.epoch))
     generation += 1
     await show(store, fetching: false)
@@ -64,6 +67,7 @@ import Observation
       content = WatchContent(source: .unreadable)
       return
     }
+    if mayReread, let missed = phone.latestPayload { await received(missed) }
     if content == nil { await show(store, fetching: false) }
     await show(store, fetching: true)
     askIfEmpty()

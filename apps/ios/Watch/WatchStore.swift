@@ -54,7 +54,7 @@ actor WatchStore {
 
   /// Letzte Abfrage eines Clusters. Ohne Namen, Texte und Schlüssel.
   private struct Note: Codable, Equatable {
-    /// Zugang, zu dem sie gehört (`tag`): Mit neuem Schlüssel oder neuem Relay zählt sie nicht mehr.
+    /// Zugang, zu dem sie gehört (`tag`): Mit neuem Schlüssel oder neuem Relay zählt nur noch `healthyAt`.
     var tag: String
     var asked: Date
     var reading: WidgetRelayReading?
@@ -194,28 +194,33 @@ actor WatchStore {
     try await store.load(account: Self.account(w)).flatMap { try? JSONDecoder().decode(Notes.self, from: $0) }
   }
 
-  /// Nur, was zu den Clustern und Zugängen dieses Pakets gehört.
+  /// Nur, was zu den Clustern dieses Pakets gehört, und nie Zeiten aus der Zukunft (Uhr zurückgestellt): Sie würden
+  /// jüngere verdrängen. Passt der Zugang nicht mehr, bleibt allein das letzte Grün.
   private func notes(of w: Writer, for p: WatchPayload) async throws -> [UUID: Note] {
     guard !p.demo, let all = try await raw(w), all.epoch == p.epoch else { return [:] }
-    let tags = Dictionary(p.clusters.compactMap { c in c.relay.map { (c.id, Self.tag($0)) } }, uniquingKeysWith: { a, _ in a })
-    return all.byCluster.filter { tags[$0.key] == $0.value.tag }
-  }
-
-  /// App und Zifferblatt zusammen: je Cluster die jüngste Antwort. Zeiten aus der Zukunft (Uhr zurückgestellt) nie.
-  private func merged(for p: WatchPayload) async throws -> [UUID: Note] {
     let limit = now().addingTimeInterval(5)
-    let app = try await notes(of: .app, for: p), face = try await notes(of: .face, for: p)
-    return app.merging(face) { a, b in
-      var n = a.asked >= b.asked ? a : b
-      n.reading = [a.reading, b.reading].compactMap { $0 }.filter { $0.at <= limit }.max { $0.at < $1.at }
-      n.healthyAt = [a.healthyAt, b.healthyAt].compactMap { $0 }.filter { $0 <= limit }.max()
-      n.deniedAt = [a.deniedAt, b.deniedAt].compactMap { $0 }.filter { $0 <= limit }.max()
-      return n
-    }.mapValues { n in
-      var n = n
+    let tags = Dictionary(p.clusters.map { ($0.id, $0.relay.map(Self.tag) ?? "") }, uniquingKeysWith: { a, _ in a })
+    return all.byCluster.reduce(into: [:]) { out, e in
+      guard let tag = tags[e.key] else { return }
+      var n = e.value.tag == tag ? e.value : Note(tag: tag, asked: .distantPast, healthyAt: e.value.healthyAt)
       if let r = n.reading, r.at > limit { n.reading = nil }
       if let ok = n.healthyAt, ok > limit { n.healthyAt = nil }
       if let denied = n.deniedAt, denied > limit { n.deniedAt = nil }
+      out[e.key] = n
+    }
+  }
+
+  /// App und Zifferblatt zusammen: je Cluster die jüngste Antwort.
+  private func merged(for p: WatchPayload) async throws -> [UUID: Note] {
+    let app = try await notes(of: .app, for: p), face = try await notes(of: .face, for: p)
+    return app.merging(face) { a, b in
+      var n = a.asked >= b.asked ? a : b
+      n.reading = [a.reading, b.reading].compactMap { $0 }.max { $0.at < $1.at }
+      n.healthyAt = [a.healthyAt, b.healthyAt].compactMap { $0 }.max()
+      n.deniedAt = [a.deniedAt, b.deniedAt].compactMap { $0 }.max()
+      return n
+    }.mapValues { n in
+      var n = n
       // Nach einem 401 zählt nur noch der Stand vom iPhone, bis der Relay wieder antwortet.
       if let r = n.reading, let denied = n.deniedAt {
         if r.at > denied { n.deniedAt = nil } else { n.reading = nil }
@@ -226,6 +231,13 @@ actor WatchStore {
 
   /// Nach einem neuen Paket: Antworten zu entfernten Clustern löschen. Scheitert das, räumt das nächste Schreiben auf.
   private func tidy(_ p: WatchPayload, _ notes: [UUID: Note]) async {
+    if p.demo {
+      // Die Demo ist nur dazwischen: Letztes Grün und die Pause nach einem 401 gelten danach weiter.
+      for w in Writer.allCases {
+        if let old = try? await raw(w), old.epoch != p.epoch { try? await store.delete(account: Self.account(w)) }
+      }
+      return
+    }
     if notes.isEmpty {
       try? await store.delete(account: Self.account(.app))
     } else if let d = try? JSONEncoder().encode(Notes(epoch: p.epoch, byCluster: notes)) {

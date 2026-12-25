@@ -1,4 +1,5 @@
 import KubePulseCore
+import WatchConnectivity
 import XCTest
 
 @testable import KubePulseWatch
@@ -337,6 +338,74 @@ final class WatchStoreTests: XCTestCase {
     XCTAssertEqual(n, 2)
   }
 
+  /// Die Uhr ging vor, als der Cluster grün war: Diese Zeit darf spätere Grün-Meldungen nicht verdrängen.
+  func testGreenFromTheFutureDoesNotBlockLaterGreen() async throws {
+    let clock = clock, id = UUID(), relay = reporting(.green), store = make(relay), face = make(relay, writer: .face)
+    func send(_ seq: Int) async throws {
+      _ = try await store.accept(try packed(epoch, seq, [watchCluster(id, at: clock.now, faults: faults, relay: watchAccess(prodRelay))]))
+    }
+    try await send(1)
+    clock.advance(7200)
+    _ = await face.load()
+    clock.advance(-7100)
+    try await send(2)
+    clock.advance(61)
+    let seen = await face.load()
+    XCTAssertEqual(seen.first?.0.faults, [])
+    _ = await store.load()
+    let text = await memory.text
+    XCTAssertFalse(text.contains("stürzt ab"))
+  }
+
+  /// Demo an und aus, danach dasselbe Paket mit den alten Texten: Das Grün davor gilt weiter.
+  func testDemoKeepsSettledFaultsSettled() async throws {
+    let clock = clock, id = UUID(), relay = reporting(.green), store = make(relay)
+    let sent = watchCluster(id, at: clock.now, faults: faults, relay: watchAccess(prodRelay))
+    _ = try await store.accept(try packed(epoch, 1, [sent]))
+    clock.advance(61)
+    _ = await store.load()
+    let demo = UUID()
+    _ = try await store.accept(try packed(epoch, 2, [watchCluster(demo, at: clock.now, faults: faults)], demo: true))
+    let shown = await store.load()
+    XCTAssertEqual(shown.map(\.0.id), [demo])
+    XCTAssertEqual(shown.first?.0.faults, faults)
+    clock.advance(61)
+    await relay.set { _ in ClusterRelayState(sleep: nil, lastReport: clock.now, signedOff: nil, status: .yellow) }
+    _ = try await store.accept(try packed(epoch, 3, [sent]))
+    let back = await store.load()
+    XCTAssertEqual(light(back, id), .yellow)
+    XCTAssertEqual(back.first?.0.faults, [])
+  }
+
+  func testDemoKeepsThePauseAfter401() async throws {
+    let relay = FakeRelay { _ in throw PushError.unauthorized }, store = make(relay)
+    let sent = watchCluster(at: clock.now, relay: watchAccess(prodRelay))
+    _ = try await store.accept(try packed(epoch, 1, [sent]))
+    _ = await store.load()
+    _ = try await store.accept(try packed(epoch, 2, [], demo: true))
+    _ = await store.load()
+    _ = try await store.accept(try packed(epoch, 3, [sent]))
+    clock.advance(3599)
+    _ = await store.load()
+    let n = await relay.asked.count
+    XCTAssertEqual(n, 1)
+  }
+
+  func testNewKeyKeepsSettledFaultsSettled() async throws {
+    let clock = clock, id = UUID(), relay = reporting(.green), store = make(relay), start = clock.now
+    func send(_ seq: Int, key: UInt8) async throws {
+      _ = try await store.accept(try packed(epoch, seq, [watchCluster(id, at: start, faults: faults, relay: watchAccess(prodRelay, key: key))]))
+    }
+    try await send(1, key: 1)
+    clock.advance(61)
+    _ = await store.load()
+    await relay.set { _ in ClusterRelayState(sleep: nil, lastReport: clock.now, signedOff: nil, status: .yellow) }
+    try await send(2, key: 2)
+    let rows = await store.load()
+    XCTAssertEqual(light(rows, id), .yellow, "neuer Schlüssel fragt sofort")
+    XCTAssertEqual(rows.first?.0.faults, [])
+  }
+
   /// Der Relay kennt die Farbe nach einem Neustart erst wieder mit der nächsten Meldung.
   func testRelayWithoutColourKeepsRed() async throws {
     let clock = clock, id = UUID(), relay = reporting(.red), store = make(relay), start = clock.now
@@ -349,8 +418,17 @@ final class WatchStoreTests: XCTestCase {
   }
 }
 
+/// Meldet wie das echte System auf einem Hintergrundthread, dass das iPhone nicht erreichbar ist.
+private final class UnreachablePhone: WCSession {
+  override func sendMessage(_ message: [String: Any], replyHandler: (([String: Any]) -> Void)?, errorHandler: ((any Error) -> Void)?) {
+    nonisolated(unsafe) let handler = errorHandler
+    DispatchQueue.global().async { handler?(PushError.offline) }
+  }
+}
+
 @MainActor private final class FakePhone: PhoneChannel {
   var sent: [PhoneMessage] = []
+  var latestPayload: Data?
   func send(_ m: PhoneMessage) { sent.append(m) }
 }
 
@@ -412,6 +490,38 @@ final class WatchStoreTests: XCTestCase {
     await go.release()
     await model.refresh()
     XCTAssertEqual(model.content?.clusters.first?.1.status(at: now).light, .red)
+  }
+
+  /// Vor dem ersten Entsperren kam ein Paket: Es liegt noch beim System und wird beim Öffnen nachgeholt.
+  func testPayloadMissedWhileLockedIsReadAgain() async throws {
+    let model = make(), epoch = UUID(), id = UUID()
+    let data = try packed(epoch, 4, [watchCluster(id, at: clock.now)])
+    phone.latestPayload = data
+    await memory.lock(true)
+    await model.received(data)
+    model.becameActive()
+    await model.refresh()
+    XCTAssertEqual(phone.sent, [])
+    await memory.lock(false)
+    // Auch ohne erneutes Öffnen, sobald die Keychain lesbar ist.
+    await model.refresh()
+    XCTAssertEqual(phone.sent, [.ack(seq: 4, epoch: epoch)])
+    XCTAssertEqual(model.content?.clusters.map(\.0.id), [id])
+    await model.refresh()
+    XCTAssertEqual(phone.sent.count, 1, "nur einmal je Öffnen")
+  }
+
+  /// WatchConnectivity meldet Fehler auf einem Hintergrundthread; das darf nicht abstürzen und nichts verlieren.
+  func testUndeliveredMessageIsQueuedOffTheMainThread() async {
+    let done = expectation(description: "eingereiht")
+    // `init` sperrt das SDK; benutzt wird nur die überschriebene Methode.
+    let session = class_createInstance(UnreachablePhone.self, 0) as! UnreachablePhone
+    WatchSession.post(.need, over: session) { m in
+      XCTAssertEqual(m, .need)
+      XCTAssertFalse(Thread.isMainThread)
+      done.fulfill()
+    }
+    await fulfillment(of: [done], timeout: 10)
   }
 
   func testMessagesMatchTheProtocol() {
