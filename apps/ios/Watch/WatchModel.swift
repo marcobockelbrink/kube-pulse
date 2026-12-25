@@ -16,6 +16,7 @@ import Observation
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let now: @Sendable () -> Date
   @ObservationIgnored private let wipe: () throws -> Void
+  @ObservationIgnored private let reloadFace: () -> Void
   @ObservationIgnored private var mayAsk = false
   @ObservationIgnored private var asked: Date?
   /// Beim Öffnen einmal nachsehen, ob das System noch ein Paket hat: Kam es vor dem ersten Entsperren, ging es verloren.
@@ -23,16 +24,17 @@ import Observation
   /// Zählt angenommene Pakete: Ein Laden, das davor begann, darf das Neue nicht überschreiben.
   @ObservationIgnored private var generation = 0
 
-  /// `store` `nil`: keine gültige Keychain-Gruppe. `wipe` leert die Keychain der Uhr.
+  /// `store` `nil`: keine gültige Keychain-Gruppe. `wipe` leert die Keychain der Uhr, `reloadFace` lädt das Zifferblatt neu.
   init(
     store: WatchStore?, phone: any PhoneChannel, defaults: UserDefaults, now: @escaping @Sendable () -> Date,
-    wipe: @escaping () throws -> Void
+    wipe: @escaping () throws -> Void, reloadFace: @escaping () -> Void = {}
   ) {
     self.store = store
     self.phone = phone
     self.defaults = defaults
     self.now = now
     self.wipe = wipe
+    self.reloadFace = reloadFace
   }
 
   #if DEBUG
@@ -42,6 +44,7 @@ import Observation
       (store, phone, defaults) = (nil, SilentPhone(), .standard)
       now = { Date() }
       wipe = {}
+      reloadFace = {}
       isPreview = true
     }
     @ObservationIgnored private var isPreview = false
@@ -54,6 +57,7 @@ import Observation
     guard let store = ready(), let saved = try? await store.accept(data) else { return }
     mayReread = false
     phone.send(.ack(seq: saved.seq, epoch: saved.epoch))
+    if saved.isNew { reloadFace() }
     generation += 1
     await show(store, fetching: false)
   }
@@ -69,9 +73,15 @@ import Observation
     }
     if mayReread, let missed = phone.latestPayload { await received(missed) }
     if content == nil { await show(store, fetching: false) }
+    // Nur wenn sich ändert, was auf dem Zifferblatt steht: watchOS begrenzt das Neuladen.
+    let now = now(), before = content.map { ComplicationContent($0, at: now) }
     await show(store, fetching: true)
+    if content.map({ ComplicationContent($0, at: now) }) != before { reloadFace() }
     askIfEmpty()
   }
+
+  /// „Auf dem iPhone zeigen“.
+  func open(_ id: UUID) async -> OpenResult { await phone.open(id) }
 
   private func show(_ store: WatchStore, fetching: Bool) async {
     var fetching = fetching
@@ -100,6 +110,7 @@ import Observation
     if !defaults.bool(forKey: Self.startedKey) {
       guard (try? wipe()) != nil else { return nil }
       defaults.set(true, forKey: Self.startedKey)
+      reloadFace()  // es zeigt noch, was vor der Neuinstallation galt
     }
     return store
   }

@@ -9,8 +9,10 @@ enum WatchText {
     bundle(language).localizedString(forKey: key, value: nil, table: "Watch")
   }
 
-  static func faults(_ n: Int, language: String? = nil) -> String {
-    String(format: string("watch.faults %lld", language: language), locale: language.map(Locale.init(identifier:)) ?? .current, n)
+  static func faults(_ n: Int, language: String? = nil) -> String { format("watch.faults %lld", n, language: language) }
+
+  static func format(_ key: String, _ n: Int, language: String? = nil) -> String {
+    String(format: string(key, language: language), locale: language.map(Locale.init(identifier:)) ?? .current, n)
   }
 
   private static func bundle(_ language: String?) -> Bundle {

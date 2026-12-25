@@ -11,13 +11,12 @@ import KubePulseKit
   /// Eine Uhr ist gekoppelt (nur dann gibt es die Seite „Uhr“).
   @Published private(set) var isPaired = false
   @Published private(set) var deselected: Set<UUID>
-  /// „Auf dem Handy zeigen“ für einen bekannten Cluster. Öffnet von sich aus nichts.
-  var onOpen: ((UUID) -> Void)?
   /// Hält den Empfänger von WatchConnectivity (`WCSession` tut das nicht).
   var link: AnyObject?
 
   private weak var session: AppSession?
   private let publisher: WatchPublisher
+  private let notices: any OpenNoticeCenter
   private let defaults: UserDefaults
   private var installed = false
   /// Kamen, als die Keychain noch nicht gelesen werden durfte (`keychainReady`); `publish` holt sie nach.
@@ -26,9 +25,10 @@ import KubePulseKit
   private var changes: AnyCancellable?
   private var last: Task<Void, Never>?
 
-  init(session: AppSession, publisher: WatchPublisher) {
+  init(session: AppSession, publisher: WatchPublisher, notices: any OpenNoticeCenter) {
     self.session = session
     self.publisher = publisher
+    self.notices = notices
     defaults = session.real.env.defaults
     deselected = Set((defaults.stringArray(forKey: Self.deselectedKey) ?? []).compactMap(UUID.init(uuidString:)))
     let real = session.real
@@ -75,9 +75,18 @@ import KubePulseKit
         await requested.value
         await current.value
       }
-    case .open(let id): if session.shown.record(id) != nil { onOpen?(id) }
+    // Nur mit Rückfrage (`open`): Nachgereicht käme die Mitteilung zu spät, und die Uhr wüsste nichts davon.
+    case .open: break
     }
     return Task {}
+  }
+
+  /// „Auf dem iPhone zeigen“: Mitteilung für einen bekannten Cluster. Öffnet von sich aus nichts.
+  func open(_ id: UUID) async -> WatchOpenAnswer {
+    guard let cluster = session?.shown.record(id) else { return .failed }
+    guard await notices.canShow() else { return .off }
+    do { try await notices.post(OpenNotice(clusterID: id, name: cluster.config.name)) } catch { return .failed }
+    return .shown
   }
 
   func select(_ id: UUID, _ on: Bool) {

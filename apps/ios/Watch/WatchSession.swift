@@ -4,7 +4,7 @@ import WatchConnectivity
 // Verbindung zum iPhone über WatchConnectivity; das Gegenstück ist `WatchLink` in der iPhone-App.
 //
 // iPhone → Uhr als Application Context: {"p": Data} (Paket) oder {"ackd": true} (bestätigt; die Uhr behält alles).
-// Uhr → iPhone: siehe `PhoneMessage`. Das iPhone nimmt nur genau diese Schlüssel an.
+// Uhr → iPhone: siehe `PhoneMessage` und, mit Antwort, `OpenResult`. Das iPhone nimmt nur genau diese Schlüssel an.
 
 enum PhoneMessage: Equatable, Sendable {
   /// Paket gespeichert.
@@ -29,6 +29,8 @@ enum PhoneMessage: Equatable, Sendable {
 
 @MainActor protocol PhoneChannel: AnyObject {
   func send(_ m: PhoneMessage)
+  /// „Auf dem iPhone zeigen“: fragt das iPhone direkt und reicht nie nach, sonst öffnete sich die Seite irgendwann später.
+  func open(_ id: UUID) async -> OpenResult
   /// Zuletzt übertragenes Paket, solange das System es noch hat (bis das iPhone die Bestätigung bekam).
   var latestPayload: Data? { get }
 }
@@ -36,9 +38,50 @@ enum PhoneMessage: Equatable, Sendable {
 #if DEBUG
   final class SilentPhone: PhoneChannel {
     func send(_ m: PhoneMessage) {}
+    func open(_ id: UUID) async -> OpenResult { .shown }
     var latestPayload: Data? { nil }
   }
 #endif
+
+/// Was aus „Auf dem iPhone zeigen“ wurde. „Gezeigt“ nur, wenn das iPhone es sagt.
+enum OpenResult: Equatable, Sendable, CaseIterable {
+  case shown
+  /// Mitteilungen sind am iPhone nicht erlaubt.
+  case off
+  /// Cluster dort unbekannt, ältere iPhone-App oder keine Antwort.
+  case failed
+  case unreachable
+
+  static func request(_ id: UUID) -> [String: Any] { ["open": id.uuidString] }
+
+  /// Das iPhone antwortet `{"open": "shown" | "off" | "failed"}`, eine ältere App `[:]`.
+  init(reply: [String: Any]) {
+    switch reply["open"] as? String {
+    case "shown": self = .shown
+    case "off": self = .off
+    default: self = .failed
+    }
+  }
+
+  /// Blieb nur die Antwort aus, kam die Nachricht vielleicht doch an: Dann heißt es nicht „nicht erreichbar“.
+  init(error: any Error) {
+    switch (error as? WCError)?.code {
+    case .messageReplyTimedOut?, .messageReplyFailed?: self = .failed
+    default: self = .unreachable
+    }
+  }
+
+  func text(language: String? = nil) -> String {
+    let key =
+      switch self {
+      case .shown: "watch.open.shown"
+      case .off: "watch.open.off"
+      case .failed: "watch.open.failed"
+      case .unreachable: "watch.open.unreachable"
+      }
+    return WatchText.string(key, language: language)
+  }
+}
 
 enum WatchContext {
   /// Das Paket aus einem Application Context; `nil` bei allem anderen, auch bei `{"ackd": true}`.
@@ -74,6 +117,27 @@ enum WatchContext {
   /// Teil des Hauptthreads, und Swift bräche dort ab.
   nonisolated static func post(_ m: PhoneMessage, over session: WCSession, queue: @escaping @Sendable (PhoneMessage) -> Void = WatchSession.queue) {
     session.sendMessage(m.dictionary, replyHandler: nil) { @Sendable _ in queue(m) }
+  }
+
+  func open(_ id: UUID) async -> OpenResult {
+    let session = WCSession.default
+    guard session.activationState == .activated, session.isReachable else { return .unreachable }
+    return await Self.ask(id, over: session)
+  }
+
+  /// Rückrufe `@Sendable`, siehe `post`. Es zählt, was zuerst kommt: Antwort, Fehler oder das Ende der Wartezeit.
+  nonisolated static func ask(_ id: UUID, over session: WCSession, limit: Duration = .seconds(15)) async -> OpenResult {
+    let (results, next) = AsyncStream.makeStream(of: OpenResult.self, bufferingPolicy: .bufferingOldest(1))
+    session.sendMessage(
+      OpenResult.request(id), replyHandler: { @Sendable in next.yield(OpenResult(reply: $0)) },
+      errorHandler: { @Sendable in next.yield(OpenResult(error: $0)) })
+    let timer = Task {
+      try await Task.sleep(for: limit)
+      next.yield(.failed)
+    }
+    defer { timer.cancel() }
+    for await r in results { return r }
+    return .failed
   }
 
   var latestPayload: Data? {

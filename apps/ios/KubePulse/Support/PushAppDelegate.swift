@@ -17,6 +17,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
 
   private weak var session: AppSession?
   private var pendingTap: [AnyHashable: Any]?
+  private var pendingWatchTap: UUID?
   /// Token, das vor `attach` kam (Start durch iOS).
   private var pendingToken: String?
 
@@ -37,6 +38,10 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     if let tap = pendingTap {
       pendingTap = nil
       session.openFromPush(userInfo: tap)
+    }
+    if let id = pendingWatchTap {
+      pendingWatchTap = nil
+      session.openFromWatch(id)
     }
   }
 
@@ -72,9 +77,12 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     let tapped = response.actionIdentifier == UNNotificationDefaultActionIdentifier
     // Nur die Kennung weitergeben (Sendable), nicht das ganze userInfo.
     let cid = tapped ? response.notification.request.content.userInfo["cid"] as? String : nil
+    // „prod-1 ansehen“ stammt von der App selbst, nicht vom Relay.
+    let own = tapped && response.notification.request.identifier == OpenNotice.identifier
+    let watchID = own ? OpenNotice.clusterID(response.notification.request.content.userInfo) : nil
     nonisolated(unsafe) let done = completionHandler
     Self.onMain { [self] in
-      if tapped { opened(cid: cid) }
+      if own { opened(fromWatch: watchID) } else if tapped { opened(cid: cid) }
       done()
     }
   }
@@ -83,6 +91,12 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
   func opened(cid: String?) {
     let info: [AnyHashable: Any] = cid.map { ["cid": $0] } ?? [:]
     if let session { session.openFromPush(userInfo: info) } else { pendingTap = info }
+  }
+
+  /// Angetippte Mitteilung „prod-1 ansehen“ (`OpenNotice`), kein Push.
+  func opened(fromWatch id: UUID?) {
+    guard let id else { return }
+    if let session { session.openFromWatch(id) } else { pendingWatchTap = id }
   }
 
   /// Auf dem Hauptthread ausführen: sofort, wenn wir dort schon sind, sonst eingereiht.

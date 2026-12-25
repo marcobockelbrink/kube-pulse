@@ -744,17 +744,6 @@ extension AppModelTests {
     XCTAssertEqual(saved(), [b.uuidString])
   }
 
-  func testOpenAcceptsOnlyKnownClusters() async throws {
-    let w = try watchRig(makeModel())
-    let id = try await addCluster(w.model, name: "Produktion", push: false)
-    var opened: [UUID] = []
-    w.feed.onOpen = { opened.append($0) }
-    w.feed.received(.open(UUID()))
-    w.feed.received(.open(id))
-    XCTAssertEqual(opened, [id])
-    XCTAssertNil(w.model.openClusterRequest)
-  }
-
   func testWatchTextsExistInBothLanguages() {
     let keys = [
       "watch.title", "watch.clusters", "watch.clustersFooter", "watch.phoneOnly", "watch.notifications", "watch.notificationsText",

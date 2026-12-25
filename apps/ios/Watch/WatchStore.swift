@@ -86,17 +86,17 @@ actor WatchStore {
   }
 
   /// Übernimmt ein Paket des iPhones, wenn es neuer ist, und nennt das jetzt gespeicherte (für die Bestätigung). Nur
-  /// die App ruft das auf. Wirft bei Unlesbarem und unbekannter Version; dann bleibt alles, wie es war.
-  func accept(_ data: Data) async throws -> (epoch: UUID, seq: Int) {
+  /// die App ruft das auf. `isNew`: übernommen. Wirft bei Unlesbarem und unbekannter Version; dann bleibt alles, wie es war.
+  func accept(_ data: Data) async throws -> (epoch: UUID, seq: Int, isNew: Bool) {
     var next = try JSONDecoder().decode(WatchPayload.self, from: data)
     guard next.version == 1 else { throw WatchStoreError.unknownVersion }
     return try await exclusive {
-      if let old = try await payload(), old.epoch == next.epoch, old.seq >= next.seq { return (old.epoch, old.seq) }
+      if let old = try await payload(), old.epoch == next.epoch, old.seq >= next.seq { return (old.epoch, old.seq, false) }
       let notes = try await merged(for: next)
       _ = Self.dropSettledFaults(&next, notes)
       try await store.save(try JSONEncoder().encode(next), account: Self.payloadAccount)
       await tidy(next, notes)
-      return (next.epoch, next.seq)
+      return (next.epoch, next.seq, true)
     }
   }
 

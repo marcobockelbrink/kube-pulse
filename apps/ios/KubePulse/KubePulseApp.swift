@@ -66,6 +66,10 @@ struct RootView: View {
       path = []
       session.handle(url: url)
     }
+    .onContinueUserActivity(WatchHandoff.activityType) { activity in
+      // Handoff von der Uhr: wie der Link der Widgets, nur bekannte Cluster.
+      if let id = WatchHandoff.clusterID(activity) { session.openFromWatch(id) }
+    }
     .onChange(of: model.openClusterRequest, initial: true) { _, id in
       // Angetippte Mitteilung: direkt auf die Cluster-Seite.
       guard let id else { return }

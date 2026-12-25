@@ -95,6 +95,27 @@ public func stateReadKey(subscribeKey: Data, deviceID: String) -> Data {
   return Data(HMAC<SHA256>.authenticationCode(for: msg, using: SymmetricKey(data: subscribeKey)))
 }
 
+/// Handoff von der Cluster-Seite der Uhr zum iPhone. Die Aktivität trägt nur die Kennung des Clusters, keinen Namen.
+public enum WatchHandoff {
+  /// Steht auch in `NSUserActivityTypes` der iPhone-App.
+  public static let activityType = "io.github.marcobockelbrink.kubepulse.cluster"
+  private static let key = "cluster"
+
+  public static func fill(_ activity: NSUserActivity, clusterID: UUID) {
+    activity.userInfo = [key: clusterID.uuidString]
+    activity.requiredUserInfoKeys = [key]
+    activity.isEligibleForHandoff = true
+    activity.isEligibleForSearch = false
+    activity.isEligibleForPublicIndexing = false
+  }
+
+  /// Mehr wird aus einer Aktivität nie gelesen; ob es den Cluster gibt, prüft die App.
+  public static func clusterID(_ activity: NSUserActivity) -> UUID? {
+    guard activity.activityType == activityType else { return nil }
+    return (activity.userInfo?[key] as? String).flatMap(UUID.init(uuidString:))
+  }
+}
+
 // MARK: - Ausgaben ohne Namen, Fehlertexte und Schlüssel (Logs, Debug-Ausgaben)
 
 extension WatchFault: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {

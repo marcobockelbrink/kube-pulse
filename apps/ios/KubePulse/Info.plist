@@ -56,6 +56,10 @@
 	<string>Kube Pulse uses Face ID to lock the cluster overview.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Kube Pulse connects to cluster agents on your local network.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>io.github.marcobockelbrink.kubepulse.cluster</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

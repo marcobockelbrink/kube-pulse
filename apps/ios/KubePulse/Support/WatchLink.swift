@@ -16,7 +16,7 @@ enum WatchMessage: Equatable, Sendable {
   case ack(seq: Int, epoch: UUID)
   /// `{"need": true}`: Die Uhr hat nichts und will das ganze Paket.
   case need
-  /// `{"open": "<UUID>"}`: „Auf dem Handy zeigen“.
+  /// `{"open": "<UUID>"}`: „Auf dem iPhone zeigen“, nur mit Rückfrage; Antwort siehe `WatchOpenAnswer`.
   case open(UUID)
 
   init?(_ m: [String: Any]) {
@@ -41,7 +41,7 @@ struct SessionChannel: WatchChannel {
 
 /// Empfänger von WatchConnectivity; gibt alles an `WatchFeed` weiter. Die Rückrufe kommen auf einem Hintergrundthread.
 final class WatchLink: NSObject, WCSessionDelegate {
-  @MainActor private static weak var feed: WatchFeed?
+  @MainActor static weak var feed: WatchFeed?
   /// Nach einem Wechsel der Uhr, bis die neue verbunden ist.
   @MainActor private static var switched = false
 
@@ -72,8 +72,15 @@ final class WatchLink: NSObject, WCSessionDelegate {
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { Self.received(message) }
 
   func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
-    Self.received(message)
-    replyHandler([:])
+    guard case .open(let id)? = WatchMessage(message) else {
+      Self.received(message)
+      return replyHandler([:])
+    }
+    // Erst antworten, wenn feststeht, ob die Mitteilung zu sehen ist.
+    nonisolated(unsafe) let reply = replyHandler
+    Self.onMain {
+      Task { reply((await Self.feed?.open(id) ?? .failed).dictionary) }
+    }
   }
 
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { Self.received(userInfo) }

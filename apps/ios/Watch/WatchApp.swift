@@ -1,6 +1,7 @@
 import KubePulseCore
 import SwiftUI
 import WatchKit
+import WidgetKit
 
 @main struct WatchApp: App {
   private let root = WatchRoot.make()
@@ -42,7 +43,8 @@ import WatchKit
       wipe: {
         // Ohne gültige Gruppe gibt es auch keine Ablage; `nil` träfe alle Gruppen.
         if let group = WatchKeychain.group { try KeychainWipe.wipe(accessGroup: group) }
-      })
+      },
+      reloadFace: { WidgetCenter.shared.reloadAllTimelines() })
     session.onPayload = {
       await model.received($0)
       // Neue Cluster gleich beim Relay nachfragen, aber nur, solange jemand hinsieht.

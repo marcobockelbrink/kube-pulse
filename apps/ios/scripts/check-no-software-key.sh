@@ -21,7 +21,7 @@
 #      nicht als Text ab, sie wären nie zu finden. Darum gilt für alle gesuchten Texte: mindestens 16 Byte
 #      (der Selbsttest prüft das). Gegenprobe: `kp.overview.settings` (Kennung für die Bedienungshilfen,
 #      im Release enthalten) MUSS sich finden. So reicht derselbe Release-Build.
-#      Die Uhr-App (KubePulse.app/Watch) wird mit durchsucht; ihr Vorschau-Start trägt dieselbe Markierung.
+#      Die Uhr-App (KubePulse.app/Watch) samt Zifferblatt wird mit durchsucht; ihr Vorschau-Start trägt dieselbe Markierung.
 # Ohne Signatur (CODE_SIGNING_ALLOWED=NO), keine Geheimnisse nötig.
 # Aufruf: apps/ios/scripts/check-no-software-key.sh  (oder make -C apps/ios check-no-software-key)
 set -euo pipefail
@@ -114,10 +114,12 @@ if [ -z "$(search iphoneos "${CONTROL}")" ]; then
 fi
 echo "ok: ${NEEDLE} fehlt in der Geräte-App, ${CONTROL} ist darin"
 files="$(machos iphoneos)"
-if [[ $'\n'"${files}"$'\n' != *'/KubePulse.app/Watch/KubePulseWatch.app/KubePulseWatch'$'\n'* ]]; then
-  echo "::error::Uhr-App fehlt in der Geräte-App - sie wurde nicht mit durchsucht" >&2
-  exit 1
-fi
+for part in KubePulseWatch PlugIns/WatchWidgets.appex/WatchWidgets; do
+  if [[ $'\n'"${files}"$'\n' != *"/KubePulse.app/Watch/KubePulseWatch.app/${part}"$'\n'* ]]; then
+    echo "::error::Teil der Uhr-App fehlt in der Geräte-App (${part}) - er wurde nicht mit durchsucht" >&2
+    exit 1
+  fi
+done
 found="$(search iphoneos "${DEMO_NEEDLE}")"
 if [ -n "${found}" ]; then
   echo "::error::${DEMO_NEEDLE} im Geräte-Build gefunden:" >&2

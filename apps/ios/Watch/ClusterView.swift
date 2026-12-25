@@ -13,6 +13,9 @@ struct ClusterView: View {
         ScrollView { page(cluster, ClusterFacts(cluster, widget, now: now), now: now).padding(.horizontal, 4) }
       }
     }
+    // Solange die Seite offen ist, bietet das iPhone in der Nähe denselben Cluster per Handoff an. Der Rückruf kommt
+    // nicht sicher auf dem Hauptthread, daher `@Sendable`.
+    .userActivity(WatchHandoff.activityType) { @Sendable [id] in WatchHandoff.fill($0, clusterID: id) }
   }
 
   private func page(_ c: WatchCluster, _ f: ClusterFacts, now: Date) -> some View {
@@ -37,7 +40,7 @@ struct ClusterView: View {
       if f.more > 0 {
         Text(verbatim: WidgetText.format("widget.more %lld", f.more)).font(.footnote).foregroundStyle(.secondary)
       }
-      // Hier kommt „Auf dem Handy zeigen“ hin.
+      ShowOnPhone(model: model, id: id).padding(.top, 4)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -46,5 +49,31 @@ struct ClusterView: View {
   private func summary(_ f: ClusterFacts, now: Date) -> String {
     [f.count > 0 ? WatchText.faults(f.count) : nil, WidgetText.stand(f.status.at, now: now)]
       .compactMap { $0 }.joined(separator: " · ")
+  }
+}
+
+/// „Auf dem iPhone zeigen“ und was daraus wurde.
+private struct ShowOnPhone: View {
+  let model: WatchModel
+  let id: UUID
+  @State private var asking = false
+  @State private var result: OpenResult?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Button {
+        asking = true
+        Task {
+          let r = await model.open(id)
+          (result, asking) = (r, false)
+          AccessibilityNotification.Announcement(r.text()).post()
+        }
+      } label: {
+        Label { Text(verbatim: WatchText.string("watch.open")) } icon: { Image(systemName: "iphone") }
+          .frame(maxWidth: .infinity)
+      }
+      .disabled(asking)
+      if let result { Text(verbatim: result.text()).font(.footnote).foregroundStyle(.secondary) }
+    }
   }
 }

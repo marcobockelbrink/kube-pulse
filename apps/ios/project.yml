@@ -50,6 +50,8 @@ targets:
         KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
         # Push nur im Release-Build (dort mit aps-environment); Debug ohne Push.
         KPPushEnabled: $(KP_PUSH_ENABLED)
+        # Handoff von der Uhr (`WatchHandoff` in KubePulseCore): öffnet nur die Seite eines bekannten Clusters.
+        NSUserActivityTypes: [io.github.marcobockelbrink.kubepulse.cluster]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # iPhone: hoch und quer (nicht kopfüber); iPad: alle vier Lagen (Pflicht für Multitasking).
@@ -151,11 +153,14 @@ targets:
       - Widgets/WidgetStyle.swift
       - Widgets/WidgetText.swift
       - Widgets/Localizable.xcstrings
+      # Inhalt des Zifferblatts: Die App lädt es nur neu, wenn er sich ändert.
+      - WatchWidgets/Complication.swift
       # Gleiches Symbol wie die iPhone-App.
       - KubePulse/Assets.xcassets
     dependencies:
       - package: KubePulseKit
         product: KubePulseCore
+      - target: WatchWidgets
     info:
       path: Watch/Info.plist
       properties:
@@ -182,6 +187,39 @@ targets:
     scheme:
       testTargets:
         - WatchTests
+  # Zifferblatt der Uhr: liest dieselbe Keychain-Gruppe wie die Uhr-App und fragt den Relay selbst nach der Farbe.
+  WatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - WatchWidgets
+      - Watch/WatchStore.swift
+      - Watch/WatchText.swift
+      - Watch/Watch.xcstrings
+      - Widgets/WidgetStyle.swift
+      - Widgets/WidgetText.swift
+      - Widgets/Localizable.xcstrings
+    dependencies:
+      - package: KubePulseKit
+        product: KubePulseCore
+    info:
+      path: WatchWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Kube Pulse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.watch.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.watchkitapp.widgets
+        PRODUCT_NAME: WatchWidgets
+        TARGETED_DEVICE_FAMILY: "4"
+        CODE_SIGN_ENTITLEMENTS: WatchWidgets/WatchWidgets.entitlements
+        SKIP_INSTALL: YES
   WatchTests:
     type: bundle.unit-test
     platform: watchOS

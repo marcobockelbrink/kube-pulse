@@ -1,4 +1,5 @@
 import KubePulseCore
+import Synchronization
 import WatchConnectivity
 import XCTest
 
@@ -426,22 +427,46 @@ private final class UnreachablePhone: WCSession {
   }
 }
 
+/// Antwortet auf `sendMessage` wie das echte System auf einem Hintergrundthread. Der Zustand ist statisch: Das Objekt
+/// entsteht ohne `init`, eigene Felder wären nicht angelegt.
+private final class FakeSession: WCSession {
+  enum Behaviour: Sendable { case reply([String: String]), fail(WCError.Code), silence }
+  static let state = Mutex<(behaviour: Behaviour, sent: [String: String]?)>((.silence, nil))
+
+  override func sendMessage(_ message: [String: Any], replyHandler: (([String: Any]) -> Void)?, errorHandler: ((any Error) -> Void)?) {
+    nonisolated(unsafe) let (reply, fail) = (replyHandler, errorHandler)
+    let sent = message as? [String: String]
+    let behaviour = Self.state.withLock { s in
+      s.sent = sent
+      return s.behaviour
+    }
+    DispatchQueue.global().async {
+      switch behaviour {
+      case .reply(let r): reply?(r)
+      case .fail(let code): fail?(WCError(code))
+      case .silence: break
+      }
+    }
+  }
+}
+
 @MainActor private final class FakePhone: PhoneChannel {
   var sent: [PhoneMessage] = []
   var latestPayload: Data?
   func send(_ m: PhoneMessage) { sent.append(m) }
+  func open(_ id: UUID) async -> OpenResult { .unreachable }
 }
 
 @MainActor final class WatchModelTests: XCTestCase {
   private let clock = Clock(), memory = MemoryStore(), phone = FakePhone()
-  private var wipes = 0
+  private var wipes = 0, faceReloads = 0
 
   private func make(_ fetch: @escaping WatchStore.Fetch = { _ in throw PushError.offline }) -> WatchModel {
     let clock = clock, defaults = UserDefaults(suiteName: "WatchModelTests")!
     defaults.removePersistentDomain(forName: "WatchModelTests")
     return WatchModel(
       store: WatchStore(store: memory, fetch: fetch, now: { clock.now }), phone: phone, defaults: defaults, now: { clock.now },
-      wipe: { [weak self] in self?.wipes += 1 })
+      wipe: { [weak self] in self?.wipes += 1 }, reloadFace: { [weak self] in self?.faceReloads += 1 })
   }
 
   func testEmptyStoreAsksPhone() async throws {
@@ -511,6 +536,44 @@ private final class UnreachablePhone: WCSession {
     XCTAssertEqual(phone.sent.count, 1, "nur einmal je Öffnen")
   }
 
+  /// Neu geladen wird das Zifferblatt nach einem neuen Paket und wenn sich zeigt, was darauf steht, nie im Minutentakt.
+  func testFaceReloadsOnlyWhenNeeded() async throws {
+    let clock = clock, id = UUID(), epoch = UUID(), relay = FakeRelay { _ in throw PushError.offline }
+    let model = make { try await relay.state($0) }
+    func answer(_ l: Light) async {
+      await relay.set { _ in ClusterRelayState(sleep: nil, lastReport: clock.now, signedOff: nil, status: l) }
+    }
+    let data = try packed(epoch, 1, [watchCluster(id, "prod-1", .green, at: clock.now, relay: watchAccess(prodRelay))])
+    await model.received(data)
+    let start = faceReloads
+    XCTAssertGreaterThan(start, 0, "neues Paket")
+    await model.received(data)
+    XCTAssertEqual(faceReloads, start, "dasselbe Paket noch einmal")
+    await answer(.green)
+    for _ in 0..<5 {
+      await model.refresh()
+      clock.advance(61)
+    }
+    XCTAssertEqual(faceReloads, start, "Grün bleibt Grün")
+    await answer(.red)
+    await model.refresh()
+    XCTAssertEqual(faceReloads, start + 1)
+    clock.advance(61)
+    await model.refresh()
+    XCTAssertEqual(faceReloads, start + 1)
+    await model.received(try packed(epoch, 2, [], demo: true))
+    XCTAssertEqual(faceReloads, start + 2, "auch die Demo räumt das Zifferblatt")
+  }
+
+  /// Nach einer Neuinstallation steht auf dem Zifferblatt noch das Alte, bis die Keychain geleert ist.
+  func testFaceReloadsAfterTheWipe() async {
+    let model = make()
+    await model.refresh()
+    XCTAssertEqual([wipes, faceReloads], [1, 1])
+    await model.refresh()
+    XCTAssertEqual(faceReloads, 1)
+  }
+
   /// WatchConnectivity meldet Fehler auf einem Hintergrundthread; das darf nicht abstürzen und nichts verlieren.
   func testUndeliveredMessageIsQueuedOffTheMainThread() async {
     let done = expectation(description: "eingereiht")
@@ -522,6 +585,33 @@ private final class UnreachablePhone: WCSession {
       done.fulfill()
     }
     await fulfillment(of: [done], timeout: 10)
+  }
+
+  /// Antwort und Fehler kommen auf einem Hintergrundthread; „gezeigt“ heißt es nur, wenn das iPhone das sagt.
+  func testOpenAnswersOffTheMainThread() async {
+    let id = UUID()
+    func ask(_ behaviour: FakeSession.Behaviour, limit: Duration = .seconds(15)) async -> OpenResult {
+      let session = class_createInstance(FakeSession.self, 0) as! FakeSession
+      FakeSession.state.withLock { $0 = (behaviour, nil) }
+      let result = await WatchSession.ask(id, over: session, limit: limit)
+      XCTAssertEqual(FakeSession.state.withLock { $0.sent }, ["open": id.uuidString])
+      return result
+    }
+    for (reply, want) in [
+      (["open": "shown"], OpenResult.shown), (["open": "off"], .off), (["open": "failed"], .failed), ([:], .failed), (["open": "x"], .failed),
+    ] {
+      let got = await ask(.reply(reply))
+      XCTAssertEqual(got, want)
+    }
+    for (code, want) in [
+      (WCError.Code.notReachable, OpenResult.unreachable), (.companionAppNotInstalled, .unreachable), (.deliveryFailed, .unreachable),
+      (.messageReplyTimedOut, .failed), (.messageReplyFailed, .failed),
+    ] {
+      let got = await ask(.fail(code))
+      XCTAssertEqual(got, want, "\(code)")
+    }
+    let silent = await ask(.silence, limit: .milliseconds(50))
+    XCTAssertEqual(silent, .failed, "der Knopf wartet nicht ewig")
   }
 
   func testMessagesMatchTheProtocol() {

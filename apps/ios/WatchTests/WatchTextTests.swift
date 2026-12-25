@@ -41,9 +41,14 @@ final class WatchTextTests: XCTestCase {
       for key in ["watch.demo", "watch.empty", "watch.ok", "watch.details.red", "watch.details.yellow"] {
         XCTAssertFalse(WatchText.string(key, language: lang).hasPrefix("watch."), "\(key) \(lang)")
       }
+      let results = OpenResult.allCases.map { $0.text(language: lang) } + [WatchText.string("watch.open", language: lang)]
+      XCTAssertEqual(Set(results).count, results.count)
+      for r in results { XCTAssertFalse(r.isEmpty || r.hasPrefix("watch."), r) }
       for l in WidgetLight.allCases { XCTAssertFalse(WidgetText.light(l, language: lang).hasPrefix("widget.")) }
     }
     XCTAssertEqual(WatchText.string("watch.empty", language: "de"), "Kube Pulse am iPhone einrichten")
+    XCTAssertEqual(OpenResult.shown.text(language: "de"), "Mitteilung am iPhone")
+    XCTAssertEqual(OpenResult.unreachable.text(language: "de"), "iPhone nicht erreichbar")
     XCTAssertEqual(WatchText.faults(1, language: "en"), "1 problem")
     XCTAssertEqual(WatchText.faults(2, language: "en"), "2 problems")
   }

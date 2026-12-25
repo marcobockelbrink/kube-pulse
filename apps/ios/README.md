@@ -7,7 +7,7 @@ lesend. Anleitung, Sicherheitsmodell und Einrichtung: [docs/app-ios.md](../../do
   CA-Pinning), OIDC mit PKCE und DPoP, Secure-Enclave-Schlüssel, Ampel.
 - `KubePulse/` – die App (SwiftUI, de/en), `KubePulseTests/` – App-Tests, `KubePulseUITests/` – UI-Rundgang.
 - `Widgets/` – Widgets für Home- und Sperrbildschirm; `NotificationService/` – setzt Name und Details in Mitteilungen ein.
-- `Watch/` – App für die Apple Watch (nur `KubePulseCore`, eingebettet in die iPhone-App), `WatchTests/` – ihre Tests.
+- `Watch/` – App für die Apple Watch (nur `KubePulseCore`, eingebettet in die iPhone-App), `WatchWidgets/` – ihr Zifferblatt, `WatchTests/` – Tests für beide.
 - `project.yml` – XcodeGen-Spezifikation; das Xcode-Projekt wird erzeugt, nicht committet.
 
 ```sh
@@ -40,7 +40,7 @@ clusters, read-only. Guide, security model and setup: [docs/app-ios.md](../../do
   pinning), OIDC with PKCE and DPoP, Secure Enclave keys, traffic light.
 - `KubePulse/` – the app (SwiftUI, de/en), `KubePulseTests/` – app tests, `KubePulseUITests/` – UI tour.
 - `Widgets/` – home and lock screen widgets; `NotificationService/` – fills name and details into notifications.
-- `Watch/` – Apple Watch app (`KubePulseCore` only, embedded in the iPhone app), `WatchTests/` – its tests.
+- `Watch/` – Apple Watch app (`KubePulseCore` only, embedded in the iPhone app), `WatchWidgets/` – its watch face complication, `WatchTests/` – tests for both.
 - `project.yml` – XcodeGen spec; the Xcode project is generated, not committed.
 
 The `make` targets above: generate the project, run kit and app tests on the
