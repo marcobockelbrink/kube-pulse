@@ -1,18 +1,18 @@
-kube-pulse {{ .Chart.AppVersion }} läuft in {{ .Release.Namespace }}.
+kube-pulse {{ .Chart.AppVersion }} is running in {{ .Release.Namespace }}.
 
-Puls (mTLS):  {{ include "kube-pulse.fullname" . }}.{{ .Release.Namespace }}.svc:9090
+Pulse (mTLS): {{ include "kube-pulse.fullname" . }}.{{ .Release.Namespace }}.svc:9090
 {{- if .Values.enrollCA.secretName }}
-Anmeldung:    {{ include "kube-pulse.fullname" . }}.{{ .Release.Namespace }}.svc:9443
+Enrollment:   {{ include "kube-pulse.fullname" . }}.{{ .Release.Namespace }}.svc:9443
 {{- else }}
-Geräte-Anmeldung ist aus (enrollCA.secretName leer).
+Device enrollment is off (enrollCA.secretName is empty).
 {{- end }}
 
 {{- if .Values.push.enabled }}
-Push meldet Status-Wechsel an {{ .Values.push.relayURL }}.
+Push reports status changes to {{ .Values.push.relayURL }}.
 {{- else }}
-Push ist aus. Einschalten: push.enabled=true, push.secretName=kube-pulse-push und vorher
+Push is off. To turn it on, set push.enabled=true and push.secretName=kube-pulse-push, but first run
 kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
 {{- end }}
 
-Wer den Puls lesen darf, steuert RBAC: verb "get" auf "pulses" in der
-API-Gruppe "kubepulse.io" (Beispiel: deploy/examples/rbac.yaml).
+RBAC controls who may read the pulse: verb "get" on "pulses" in the
+API group "kubepulse.io" (example: deploy/examples/rbac.yaml).

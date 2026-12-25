@@ -1,134 +1,120 @@
-# Helm-Chart kube-pulse
+# Helm chart kube-pulse
 
-Installiert den kube-pulse-Agenten: rein lesender Puls des Clusters über gRPC
-mit mTLS, OIDC und Kubernetes-RBAC.
+**English** · [Deutsch](README.de.md)
 
-Der Chart legt **keine Schlüssel** an. Vorher anlegen (Namen frei wählbar):
+Installs the kube-pulse agent: a read-only pulse of the cluster over gRPC
+with mTLS, OIDC and Kubernetes RBAC.
 
-| Value | Secret | Pflicht |
+The chart does **not create any keys**. Create these first (names are up to you):
+
+| Value | Secret | Required |
 |---|---|---|
-| `tls.secretName` | Typ `kubernetes.io/tls`, Server-Zertifikat | ja |
-| `clientCA.secretName` | Key `ca.crt`, Root-CA der Geräte | ja |
-| `enrollCA.secretName` | Typ `kubernetes.io/tls`, Zwischen-CA für die Geräte-Anmeldung | nein (sonst kein Port 9443) |
-| `oidcCA.secretName` | Key `ca.crt`, private CA der OIDC-Issuer | nein |
-| `push.secretName` | Key `push_key` (64 Hex-Zeichen), nur mit `push.enabled` | nein (siehe „Push“) |
+| `tls.secretName` | type `kubernetes.io/tls`, server certificate | yes |
+| `clientCA.secretName` | key `ca.crt`, root CA of the devices | yes |
+| `enrollCA.secretName` | type `kubernetes.io/tls`, intermediate CA for device enrollment | no (without it, no port 9443) |
+| `oidcCA.secretName` | key `ca.crt`, private CA of the OIDC issuers | no |
+| `push.secretName` | key `push_key` (64 hex characters), only with `push.enabled` | no (see [Push](#push)) |
 
-Außerdem Pflicht: `issuers` (wie `deploy/examples/issuers.yaml`; mit `invite.enabled` darf die
-Liste leer sein) und, solange `networkPolicy.enabled`, `networkPolicy.apiServerCIDRs`.
+Also required: `issuers` (as in `deploy/examples/issuers.yaml`; with `invite.enabled` the
+list may be empty) and, as long as `networkPolicy.enabled` is set, `networkPolicy.apiServerCIDRs`.
 
-Je Issuer gilt `dpop: required` (Standard; Tokens müssen DPoP-gebunden sein,
-Keycloak ≥ 26.4). Für Zitadel oder älteres Keycloak `dpop: optional`. `dpop: ""`
-lehnt der Chart ab. Umstellung: Abschnitt „DPoP-gebundene Tokens“ in
+Each issuer defaults to `dpop: required` (tokens must be DPoP-bound,
+Keycloak ≥ 26.4). For Zitadel or older Keycloak use `dpop: optional`. The chart rejects
+`dpop: ""`. Migration: section on DPoP-bound tokens in
 [docs/deploy.md](../../../docs/deploy.md).
 
-Ablauf, Signaturprüfung und alle Werte: [docs/deploy.md](../../../docs/deploy.md).
+Procedure, signature verification and all values: [docs/deploy.md](../../../docs/deploy.md).
 
-## Rechte des Agenten
+## Permissions of the agent
 
-Die ClusterRole des Agenten erlaubt nur Lesen: `get`/`list`/`watch` auf `pods` und `nodes`,
-`list`/`watch` auf `deployments`, `replicasets`, `statefulsets` und `daemonsets` (Gruppe `apps`,
-für hängende Rollouts), mit `metrics.enabled` `list` auf `nodes` in `metrics.k8s.io`, dazu `create`
-auf `subjectaccessreviews` (Rechteprüfung der Geräte). Für die Zertifikate (kein Secret): `list` auf
-`validatingwebhookconfigurations`, `mutatingwebhookconfigurations` und `apiservices` (nur CA-Bündel),
-dazu zwei kleine Roles aus `templates/role-certs.yaml`: `list` auf `endpointslices` in `default` und
-`get` auf die ConfigMap `extension-apiserver-authentication` in `kube-system`. Wer den Agenten aktualisiert, aber das
-Chart nicht, bekommt den Puls wie bisher, nur ohne Rollouts; der Agent meldet das einmal im Log.
-Der Test `test/e2e/rollout_test.go` lässt einen Agenten mit genau diesen Rechten gegen einen
-echten Cluster laufen.
+The agent's ClusterRole only allows reading: `get`/`list`/`watch` on `pods` and `nodes`,
+`list`/`watch` on `deployments`, `replicasets`, `statefulsets` and `daemonsets` (group `apps`,
+for stuck rollouts), with `metrics.enabled` `list` on `nodes` in `metrics.k8s.io`, plus `create`
+on `subjectaccessreviews` (permission check for the devices). For the certificates (no Secrets): `list` on
+`validatingwebhookconfigurations`, `mutatingwebhookconfigurations` and `apiservices` (CA bundles only),
+plus two small Roles from `templates/role-certs.yaml`: `list` on `endpointslices` in `default` and
+`get` on the ConfigMap `extension-apiserver-authentication` in `kube-system`. If you update the agent but not
+the chart, you get the pulse as before, only without rollouts; the agent logs this once.
+The test `test/e2e/rollout_test.go` runs an agent with exactly these permissions against a
+real cluster.
 
-*English:* The agent's ClusterRole is read-only: `get`/`list`/`watch` on pods and nodes,
-`list`/`watch` on deployments, replicasets, statefulsets and daemonsets (`apps`, for stuck
-rollouts), `list` on node metrics with `metrics.enabled`, and `create` on `subjectaccessreviews`;
-for certificate expiry (no Secrets) `list` on `validatingwebhookconfigurations`,
-`mutatingwebhookconfigurations` and `apiservices`, plus two small Roles (`templates/role-certs.yaml`):
-`list` on `endpointslices` in `default` and `get` on the ConfigMap `extension-apiserver-authentication`
-in `kube-system`.
-A new agent with an older chart keeps working without rollouts and logs this once.
+## Expiring core certificates
 
-## Ablaufende Kern-Zertifikate
+`certificates.kubelet` (default `true`) also reads the serving certificates of the kubelets (TLS connection
+only, nothing is sent). With `networkPolicy.enabled` this needs `networkPolicy.nodeCIDRs` (addresses of the
+nodes; `kubectl get nodes -o wide`, column INTERNAL-IP) and `networkPolicy.kubeletPort` (default `10250`).
+**Existing installations:** if `nodeCIDRs` is empty, the chart renders without an error and without an egress
+rule, and the app shows "Kubelet certificates not reachable – set networkPolicy.nodeCIDRs" until it is set.
+With `certificates.kubelet: false` no kubelet is ever dialled. Details and permissions:
+[docs/deploy.md](../../../docs/deploy.md#expiring-core-certificates).
 
-`certificates.kubelet` (Standard `true`) liest auch die Serving-Zertifikate der Kubelets (nur TLS-Verbindung,
-nichts wird gesendet). Mit `networkPolicy.enabled` braucht das `networkPolicy.nodeCIDRs` (Adressen der
-Nodes; `kubectl get nodes -o wide`, Spalte INTERNAL-IP) und `networkPolicy.kubeletPort` (Standard `10250`).
-**Bestandsinstallationen:** ist `nodeCIDRs` leer, rendert das Chart ohne Fehler ohne Egress-Regel, und die
-App zeigt „Kubelet-Zertifikate nicht erreichbar – networkPolicy.nodeCIDRs setzen“, bis es gesetzt ist.
-Mit `certificates.kubelet: false` wird nie ein Kubelet angewählt. Einzelheiten und Rechte:
-[docs/deploy.md](../../../docs/deploy.md#ablaufende-kern-zertifikate).
+## Invitations (`invite.enabled`)
 
-*English:* `certificates.kubelet` (default `true`) also reads the kubelets' serving certificates (TLS
-connection only, nothing is sent). With `networkPolicy.enabled` it needs `networkPolicy.nodeCIDRs` (node
-addresses; `kubectl get nodes -o wide`, column INTERNAL-IP) and `networkPolicy.kubeletPort` (default
-`10250`). **Existing installs:** with `nodeCIDRs` empty the chart renders without error and without an
-egress rule, and the app shows "Kubelet certificates not reachable – set networkPolicy.nodeCIDRs" until
-it is set. `certificates.kubelet: false` never dials a kubelet.
+Default `false`. When turned on, people can be invited by link or QR code without an OIDC provider
+(`kubepulse invite`); `issuers` may then be empty. Needs `enrollCA.secretName` (otherwise
+the chart aborts) and an intermediate CA that permits the URI host `invite`: reissue older ones first with
+`hack/issue-enrollment-ca.sh`, otherwise the agent does not start. The chart then creates
+the following permissions:
 
-## Einladungen (`invite.enabled`)
+- a Role in the release namespace for the agent: `get`/`list`/`watch` on `invitations` and
+  **`update` on `invitations/status`**. Only the agent gets this permission (it is equivalent to
+  granting access); no `create`, no `delete`. This is the only exception to "the agent
+  only reads" ([ADR-005](../../../docs/adr/005-invitation-enrollment.md));
+- the ClusterRole `kube-pulse-viewer` (`get` on `pulses`; if you created a role of the same name
+  by hand, delete it first or let Helm adopt it).
 
-Standard `false`. Eingeschaltet können Personen per Link oder QR-Code ohne OIDC-Anbieter eingeladen
-werden (`kubepulse invite`); `issuers` darf dann leer sein. Braucht `enrollCA.secretName` (sonst
-bricht der Chart ab) und eine Zwischen-CA, die den URI-Host `invite` erlaubt: ältere vorher mit
-`hack/issue-enrollment-ca.sh` neu ausstellen, sonst startet der Agent nicht. Der Chart legt dann
-folgende Rechte an:
-
-- eine Role im Release-Namespace für den Agenten: `get`/`list`/`watch` auf `invitations` und
-  **`update` auf `invitations/status`**. Nur der Agent bekommt dieses Recht (es gleicht dem
-  Gewähren von Zugang); kein `create`, kein `delete`. Das ist die einzige Ausnahme von „der Agent
-  liest nur“ ([ADR-005](../../../docs/adr/005-invitation-enrollment.md));
-- die ClusterRole `kube-pulse-viewer` (`get` auf `pulses`; eine von Hand angelegte gleichnamige
-  Rolle vorher löschen oder für Helm übernehmen).
-
-Die Role gibt dem Agenten außerdem immer `get`/`list`/`watch` auf `revocations` (Gerätesperren,
-unabhängig von `invite.enabled`). Der Agent startet nur mit `POD_NAMESPACE` (setzt der Chart).
-Betrieb, Rate-Grenze hinter Load Balancern, Uhren: [docs/deploy.md](../../../docs/deploy.md#einladungen-anmeldung-ohne-oidc).
+The Role also always gives the agent `get`/`list`/`watch` on `revocations` (device revocations,
+independent of `invite.enabled`). The agent only starts with `POD_NAMESPACE` (set by the chart).
+Operations, rate limit behind load balancers, clocks: [docs/deploy.md](../../../docs/deploy.md#invitations-sign-in-without-oidc).
 
 ## CRDs
 
-Der Chart bringt zwei CRDs mit (`crds/invitations.kubepulse.io.yaml` und
-`crds/revocations.kubepulse.io.yaml`). Helm installiert sie nur bei der
-**Erstinstallation**; bei `helm upgrade` eines bestehenden Release legt Helm sie
-nicht an und aktualisiert sie nicht (auch spätere Änderungen an den Dateien nicht). Beide
-Dateien **vor** dem Upgrade des Agenten von Hand anwenden, auch ohne `invite.enabled`:
+The chart ships two CRDs (`crds/invitations.kubepulse.io.yaml` and
+`crds/revocations.kubepulse.io.yaml`). Helm only installs them on the
+**first installation**; on `helm upgrade` of an existing release Helm neither creates
+nor updates them (including later changes to the files). Apply both
+files by hand **before** upgrading the agent, even without `invite.enabled`:
 `kubectl apply -f crds/invitations.kubepulse.io.yaml -f crds/revocations.kubepulse.io.yaml`.
-Fehlt die Revocation-CRD, prüft der Agent keine Gerätesperren und warnt im Log; fehlt die
-Invitation-CRD, sind Einladungen „nicht verfügbar“ (siehe docs/deploy.md).
+If the revocation CRD is missing, the agent does not check device revocations and warns in the log; if the
+invitation CRD is missing, invitations are "not available" (see docs/deploy.md).
 
 ## Push
 
-Optional meldet der Agent Status-Wechsel an das Relay. Gesendet werden die
-Cluster-ID, der Status und verschlüsselte Details; der Schlüssel dazu liegt nur
-im Secret des Betreibers. Standard ist **aus**: ohne `push.enabled` baut der
-Agent keine ausgehende Verbindung auf (air-gapped tauglich).
+Optionally the agent reports status changes to the relay. It sends the
+cluster ID, the status and encrypted details; the key for them exists only
+in the operator's secret. The default is **off**: without `push.enabled` the
+agent opens no outbound connection (suitable for air-gapped clusters).
 
-| Value | Standard | Bedeutung |
+| Value | Default | Meaning |
 |---|---|---|
-| `push.enabled` | `false` | Push einschalten |
-| `push.secretName` | `""` | Secret mit Key `push_key`; Pflicht, wenn `push.enabled` |
-| `push.relayURL` | `https://api.kube-puls.bockelbrink.net` | Relay (nur https) |
-| `networkPolicy.relayCIDRs` | `[]` | Adressen des Relays; Pflicht bei Push mit `networkPolicy.enabled` |
-| `networkPolicy.relayPort` | `443` | Zielport des Relays (TCP) |
+| `push.enabled` | `false` | turn on push |
+| `push.secretName` | `""` | secret with key `push_key`; required if `push.enabled` |
+| `push.relayURL` | `https://api.kube-puls.bockelbrink.net` | relay (https only) |
+| `networkPolicy.relayCIDRs` | `[]` | addresses of the relay; required for push with `networkPolicy.enabled` |
+| `networkPolicy.relayPort` | `443` | destination port of the relay (TCP) |
 
-Einschalten:
+Turning it on:
 
 ```sh
 kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
-dig +short <Host aus push.relayURL>   # Adressen als relayCIDRs eintragen
+dig +short <host from push.relayURL>   # enter the addresses as relayCIDRs
 helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse --version 1.6.0 \
   --set push.enabled=true --set push.secretName=kube-pulse-push \
-  --set 'networkPolicy.relayCIDRs={<Adresse>/32}'
+  --set 'networkPolicy.relayCIDRs={<address>/32}'
 ```
 
-Das Secret wird nur gelesen (Key `push_key` als Datei unter
-`/etc/kube-pulse/push`); der Chart legt es nie an. Wer `push_key` kennt, kann Statusmeldungen
-für diesen Cluster fälschen – das Secret wie die anderen Schlüssel schützen. Was der Relay
-sieht und speichert: [docs/architecture.md → Push](../../../docs/architecture.md#push),
+The secret is only read (key `push_key` as a file under
+`/etc/kube-pulse/push`); the chart never creates it. Anyone who knows `push_key` can forge status reports
+for this cluster – protect the secret like the other keys. What the relay
+sees and stores: [docs/architecture.md → Push](../../../docs/architecture.md#push),
 [docs/relay.md](../../../docs/relay.md#push).
 
-**Viele Cluster hinter einem NAT:** Der Relay nimmt je öffentlicher IP-Adresse (IPv6: je /56)
-höchstens 10 neue Cluster am Tag an. Der 11. Cluster hinter derselben Adresse meldet sich erst
-am nächsten Tag an; sein Agent wiederholt die Meldung bis dahin mit Wartezeit und läuft sonst
-normal.
+**Many clusters behind one NAT:** The relay accepts at most 10 new clusters per day per public IP
+address (IPv6: per /56). The 11th cluster behind the same address only registers
+the next day; until then its agent retries the report with a backoff and otherwise runs
+normally.
 
-**Proxy:** Der Agent beachtet `HTTPS_PROXY` und `NO_PROXY` (Go-Standard). Der Chart hat dafür
-keinen Wert; die Variablen am Agent-Container selbst ergänzen (etwa per Kustomize oder
-Post-Renderer). Mit Proxy muss die NetworkPolicy den Proxy erlauben statt des Relays:
-`networkPolicy.relayCIDRs` = Adressen des Proxys, `networkPolicy.relayPort` = sein Port.
+**Proxy:** The agent honours `HTTPS_PROXY` and `NO_PROXY` (Go default). The chart has no
+value for this; add the variables to the agent container yourself (for example with Kustomize or
+a post-renderer). With a proxy, the NetworkPolicy must allow the proxy instead of the relay:
+`networkPolicy.relayCIDRs` = addresses of the proxy, `networkPolicy.relayPort` = its port.
