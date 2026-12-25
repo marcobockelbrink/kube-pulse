@@ -562,7 +562,8 @@ func TestSettingsRelayErrorsLoggedOncePerKind(t *testing.T) {
 
 // Verhalten: Fragen zwei Replikas in derselben Sekunde (gleiche Unterschrift),
 // weist der Relay die zweite Anfrage als Wiederholung ab. Das ist normal: keine
-// Warnung, die Einstellungen bleiben, der nächste Abgleich holt den Stand nach.
+// Warnung, und die Replika fragt gleich noch einmal, sonst bliebe sie im
+// gleichen Takt dauerhaft auf dem alten Stand.
 func TestSettingsReplicasAskingInTheSameSecondDoNotWarn(t *testing.T) {
 	f := newFakeSettingsRelay(t)
 	f.getSigs = map[string]bool{}
@@ -586,13 +587,8 @@ func TestSettingsReplicasAskingInTheSameSecondDoNotWarn(t *testing.T) {
 	if strings.Contains(logs.String(), "level=WARN") {
 		t.Fatalf("replayed GET logged a warning:\n%s", logs.String())
 	}
-	if b.Grace() != pulse.DefaultNodeGrace {
-		t.Fatalf("Grace = %v, want it unchanged after a replayed GET", b.Grace())
-	}
-	now = now.Add(time.Second)
-	b.Sync(context.Background())
 	if b.Grace() != grace(5, 60) {
-		t.Fatalf("Grace = %v, want the relay's value at the next sync", b.Grace())
+		t.Fatalf("Grace = %v, want the relay's value although the first GET was replayed", b.Grace())
 	}
 }
 

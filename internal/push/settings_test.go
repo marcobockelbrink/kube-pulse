@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,16 +211,18 @@ func TestSettingsPut409DecidedByErrorCode(t *testing.T) {
 }
 
 // Verhalten: Auch beim GET ist ein 409 nur mit dem Fehlercode "replayed" eine
-// Wiederholung; jedes andere 409 bleibt ein Fehler mit Statuscode.
+// Wiederholung (genau ein zweiter Versuch); jedes andere 409 bleibt ein Fehler
+// mit Statuscode, ohne zweiten Versuch.
 func TestSettingsGet409DecidedByErrorCode(t *testing.T) {
 	for body, replayed := range map[string]bool{
 		`{"error":"replayed"}`: true,
 		`{"error":"conflict"}`: false,
 		`not json`:             false,
 	} {
+		var calls atomic.Int32
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(body))
+			calls.Add(1)
+			http.Error(w, body, http.StatusConflict)
 		}))
 		c := NewSettingsClient(SettingsConfig{RelayURL: srv.URL, ClusterID: "c1", Client: srv.Client()})
 		_, _, err := c.Get(context.Background(), 0)
@@ -227,6 +230,13 @@ func TestSettingsGet409DecidedByErrorCode(t *testing.T) {
 		var hs interface{ StatusCode() int }
 		if errors.Is(err, ErrSettingsReplayed) != replayed || errors.As(err, &hs) == replayed {
 			t.Errorf("409 %s: err = %v, want replayed = %v", body, err, replayed)
+		}
+		want := int32(1)
+		if replayed {
+			want = 2
+		}
+		if n := calls.Load(); n != want {
+			t.Errorf("409 %s: %d requests, want %d", body, n, want)
 		}
 	}
 }

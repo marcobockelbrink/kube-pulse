@@ -689,8 +689,8 @@ Datenschutzangaben dazu in App Store Connect: [`AppStore/privacy.md`](../apps/io
 - **Nodes kommen und gehen:** Ein Agent-Neustart vergisst, was währenddessen verschwand; mit
   nur einer Replika geht ein Verlust verloren, wenn der Agent auf dem verlorenen Host lief. Ein
   Node, der zwischen zwei Beobachtungen angelegt und gelöscht wird, bleibt unsichtbar. Holen
-  beide Replikas die Einstellungen in derselben Sekunde ab, holt die zweite sie beim nächsten
-  Bericht nach (Relay nimmt jede Unterschrift nur einmal). Der Verlauf zeigt Node-Einträge
+  beide Replikas die Einstellungen in derselben Sekunde ab, fragt die zweite sofort einmal
+  nach, notfalls beim nächsten Bericht (Relay nimmt jede Unterschrift nur einmal). Der Verlauf zeigt Node-Einträge
   höchstens zur Hälfte (100 von 200).
 
 - **Apple Watch:** Das Zifferblatt ist nicht sofort aktuell, Mitteilungsarten lassen sich dort nicht wählen, und an einer echten
@@ -1313,7 +1313,8 @@ Privacy details for App Store Connect: [`AppStore/privacy.md`](../apps/ios/AppSt
 - **Nodes come and go:** an agent restart forgets what vanished meanwhile; with a single
   replica a loss is missed if the agent ran on the lost host. A node created and deleted between
   two observations stays invisible. If both replicas fetch the settings in the same second, the
-  second catches up at its next report (the relay accepts each signature once). The history
+  second asks once more right away, failing that at its next report (the relay accepts each
+  signature once). The history
   shows node entries for at most half (100 of 200).
 - **Apple Watch:** the watch face does not update immediately, notification kinds cannot be chosen there, and nothing has been
   tested on a real watch yet.

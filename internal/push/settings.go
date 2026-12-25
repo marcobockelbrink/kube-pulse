@@ -118,9 +118,18 @@ func (c *SettingsClient) Put(ctx context.Context, version int64, blob string) er
 
 // Get fetches the stored settings; known is the version the caller already
 // has (0 = none), sent as If-None-Match. ErrSettingsNotModified on 304,
-// ErrSettingsNotFound on 404, ErrSettingsReplayed if another replica asked with
-// the same timestamp (a GET has no body, so both carry the same signature).
+// ErrSettingsNotFound on 404. If another replica asked with the same timestamp
+// (a GET has no body, so both carry the same signature), it asks once more:
+// nextTS moves the timestamp on. ErrSettingsReplayed if that is refused too.
 func (c *SettingsClient) Get(ctx context.Context, known int64) (int64, string, error) {
+	v, blob, err := c.get(ctx, known)
+	if errors.Is(err, ErrSettingsReplayed) {
+		return c.get(ctx, known)
+	}
+	return v, blob, err
+}
+
+func (c *SettingsClient) get(ctx context.Context, known int64) (int64, string, error) {
 	resp, b, err := c.do(ctx, http.MethodGet, nil, known)
 	if err != nil {
 		return 0, "", err

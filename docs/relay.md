@@ -144,7 +144,8 @@ Clusternamen und kann die Details nicht lesen.
   das Abholen zählt bei den Abfragen des Stands (1200). Mit dem Cluster verschwinden auch die
   Einstellungen (`ON DELETE CASCADE`). Fragen beide Replikas in derselben Sekunde ab, tragen die
   `GET`-Anfragen dieselbe Unterschrift (kein Body, gleicher Pfad): die zweite bekommt
-  `409 replayed` und holt den Stand beim nächsten Bericht nach. Das ist gewollt und kein Fehler.
+  `409 replayed` und fragt sofort einmal mit neuem Zeitstempel nach, notfalls beim nächsten
+  Bericht (Agent bis 1.5.0: immer erst dann). Das ist gewollt und kein Fehler.
 - **Leseschlüssel für den Stand (Uhr):** `HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id)`,
   32 Byte. Das Handy leitet ihn ab und gibt ihn der Uhr; der `subscribe_key` bleibt auf dem Handy. Der
   Relay rechnet ihn nach und speichert nichts dazu. Er gilt nur für
@@ -637,7 +638,8 @@ cannot read the details.
   cluster and hour, `429`); fetching counts with the state reads (1200). The settings go away
   with the cluster (`ON DELETE CASCADE`). If both replicas fetch in the same second, their
   `GET` requests carry the same signature (no body, same path): the second gets
-  `409 replayed` and catches up at its next report. This is intended, not an error.
+  `409 replayed` and asks once more right away with a new timestamp, failing that at its next
+  report (agent up to 1.5.0: always only then). This is intended, not an error.
 - **Read key for the state (watch):** `HMAC-SHA256(subscribe_key, "kube-pulse/state-read/v1|" + device_id)`,
   32 bytes. The phone derives it and hands it to the watch; the `subscribe_key` stays on the phone. The
   relay recomputes it and stores nothing for it. It is only valid for
