@@ -117,7 +117,7 @@ English version below: [English](#english).
 - **Einstellungen** (Zahnrad): Sicherheit (App-Sperre); Voreinstellung der Mitteilungen für neue Cluster; Cluster
   mit Unterseite (Name mit Stift zum Umbenennen und „Originalname wiederherstellen“, Zugang, Ablauf des Zertifikats,
   Agent-Version mit Hinweis, wenn der Agent älter als die App ist, Nodes, Mitteilungen, Schlafzeiten, Entfernen);
-  Feedback; Demo; Über (nur lesend,
+  Uhr (mit gekoppelter Apple Watch); Feedback; Demo; Über (nur lesend,
   Datenschutz, Impressum, Quellcode auf GitHub – Links auf Deutsch oder
   Englisch je nach Gerätesprache); ganz unten die App-Version mit Build,
   antippen und halten zum Kopieren. Ältere Agents ohne Versionsangabe
@@ -200,7 +200,7 @@ Alle Ziele aus dem Repo-Wurzelverzeichnis:
 | Befehl | Was es tut |
 |---|---|
 | `make -C apps/ios proto` | Swift-Code aus `proto/` erzeugen (Generatoren aus den gepinnten Paketen, nach `apps/ios/.tools/`). Das Ergebnis wird committet; die CI prüft, dass es zu `proto/` passt. |
-| `make -C apps/ios project` | Xcode-Projekt `apps/ios/KubePulse.xcodeproj` aus `project.yml` erzeugen (git-ignoriert). |
+| `make -C apps/ios project` | Xcode-Projekt `apps/ios/KubePulse.xcodeproj` aus `project.yml` erzeugen (git-ignoriert). Mit `WATCH=NO` ohne die Uhr-App, siehe [Apple Watch](#bauen-mit-und-ohne-uhr). |
 | `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.3; legt ihn bei Bedarf an, ad hoc signiert). |
 | `make -C apps/ios test-watch` | Tests der Uhr-App in einem eigenen Uhren-Simulator (neueste installierte watchOS-Laufzeit, Name über `WATCH_SIM_NAME`; legt ihn bei Bedarf an). |
 | `make -C apps/ios ui-test` | UI-Rundgang im Simulator (`KubePulseUITests`): startet die App mit Demo-Daten (`-KPDemo mixed -KPDemoPush`, nur in Debug-Builds, ohne Netz und Keychain) und öffnet Übersicht, Detail, Verlauf, App- und Cluster-Einstellungen; benennt einen Cluster über den Stift um und stellt den Originalnamen wieder her. Läuft in der CI als eigener Schritt. |
@@ -608,6 +608,66 @@ So entsteht er:
 10. Push für den eingeladenen Cluster einschalten → Mitteilungen kommen wie bei OIDC.
 11. Gerät länger als die Zertifikatslaufzeit nicht öffnen (Test-Agent mit kurzer Laufzeit oder Gerätezeit vorstellen) → „Zertifikat abgelaufen – neue Einladung nötig“, „Neue Einladung scannen“ ersetzt den Eintrag.
 
+## Apple Watch
+
+Stand: gebaut und in Simulatoren geprüft, noch nicht veröffentlicht und noch nicht an einer echten Uhr geprüft.
+Entwurf: [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
+
+- **Uhr-App:** die gewählten Cluster, der schlimmste zuerst, mit „Stand“. Die Seite eines Clusters zeigt Farbe, „Stand“ und
+  höchstens fünf Fehler, danach „+N weitere“. Sind die Fehler über 60 s älter als die Farbe, steht ihre eigene Zeit dabei
+  („8 Fehler, gesehen um 00:31“). Ohne bekannte Einzelheiten: „Rot. Details am iPhone“.
+- **Zifferblatt:** Symbol der schlimmsten Farbe und die Zahl der roten und gelben Cluster, nie Namen. Es lädt nicht sofort
+  neu: watchOS begrenzt das. Am schnellsten ist die Mitteilung.
+- **Leere Uhr:** Kam noch nie etwas vom iPhone, steht dort „Kube Pulse am iPhone einrichten“. Schickt das iPhone keine
+  Cluster (alle abgewählt), steht dort „Keine Cluster für die Uhr gewählt. Auswahl am iPhone unter Einstellungen → Uhr.“
+- **Seite „Uhr“** (Einstellungen am iPhone): nur mit gekoppelter Uhr, außerhalb der Demo und nur, wenn die iPhone-App die
+  Uhr-App enthält. Anfangs sind alle Cluster gewählt, auch später hinzugefügte; jeder lässt sich abwählen. Für Cluster ohne
+  Mitteilungen kennt die Uhr nur den letzten Stand des iPhones. Die Seite ändert keine Mitteilungs-Schalter.
+- **Auf dem iPhone zeigen:** Das iPhone schickt die Mitteilung „prod-1 ansehen“, ein Tipp darauf öffnet die Seite hinter der
+  App-Sperre. Die Uhr sagt dann „Mitteilung geschickt“ und nennt keinen Ort, denn bei gesperrtem iPhone kann iOS sie an die
+  Uhr weitergeben. Sind Mitteilungen nicht erlaubt, sagt die Uhr das; gefragt wird hier nie. Wird der Cluster entfernt oder die
+  Demo beendet, verschwindet die Mitteilung. Handoff überträgt nur die lokale Kennung des Clusters.
+- **Woher der Stand kommt:** wie bei den Widgets vom iPhone und vom Relay, der jüngere gilt. Den Relay fragt die Uhr selbst, mit
+  eigenem Leseschlüssel und höchstens einmal je Minute und Cluster. Nach `401` macht sie eine Stunde Pause, nach `429` so
+  lange, wie `Retry-After` sagt (mindestens 60 s, höchstens eine Stunde, ohne Angabe 10 min). Eine eigene Push-Anmeldung hat sie nicht.
+- **Demo:** Die Uhr-App zeigt die Beispiele mit der Marke „Demo“, das Zifferblatt nie. Geht die iPhone-App während der Demo in den
+  Hintergrund, bekommt die Uhr die eigenen Cluster, damit kein echtes Rot verdeckt bleibt.
+- **Sicherheit:** Die Uhr bekommt Name, Farbe, kurze Fehlertexte und, bei Clustern mit Mitteilungen, Relay-Adresse, Kennungen und
+  einen abgeleiteten Leseschlüssel; nie `subscribe_key`, `detail_key`, Zertifikate oder Tokens. Der Leseschlüssel lässt sich nicht
+  einzeln sperren ([relay.md](relay.md)).
+- **Ablage:** nur in der Keychain (dieses Gerät): Konto `watch.link` am iPhone, Gruppe `….watch.shared` auf der Uhr. Nach einer
+  Neuinstallation werden beide geleert. Entfernte und abgewählte Cluster löscht die Uhr mit dem nächsten Paket. Im Konto des
+  Zifferblatts können Kennung, Farbe, Schlafzeit, Zeiten und ein Hash des Zugangs bleiben, bis das Zifferblatt das nächste Mal lädt; ist es
+  nicht mehr eingerichtet, bis kein Cluster mehr übrig ist. Namen, Fehlertexte und Schlüssel stehen dort nie.
+
+### Bauen mit und ohne Uhr
+
+- Ab watchOS 26. Die Ziele der Uhr stehen in `apps/ios/watch.yml` und sind ab Werk dabei; die CI prüft sie mit.
+- **Vor dem ersten Upload mit der Uhr** die App-IDs `io.github.marcobockelbrink.kubepulse.watchkitapp` und
+  `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` samt Profilen anlegen.
+- **Eiliger iPhone-Fix, solange die Uhr-App nicht veröffentlicht ist:** `make -C apps/ios project WATCH=NO`, dann wie gewohnt
+  archivieren. Die iPhone-App enthält dann keinen `Watch`-Ordner, braucht die beiden App-IDs nicht, zeigt keine Seite „Uhr“ und sendet
+  nichts an eine Uhr. Prüfen: `make -C apps/ios check-no-software-key WATCH=NO`. Danach `make -C apps/ios project`, sonst fehlt die
+  Uhr-App weiter im Projekt.
+
+### Offen, nur an echten Geräten zu klären
+
+1. Lassen sich Mitteilungen auf der Uhr je Art zurückhalten? Bisher nur der Schalter für die ganze App in Apples Watch-App.
+2. Erscheint „prod-1 ansehen“ auf dem iPhone oder auf der Uhr, und was bewirkt dort ein Tipp?
+3. Wie oft lädt das Zifferblatt wirklich neu?
+4. Kommt der entschlüsselte Text einer Mitteilung auf der Uhr an oder nur der allgemeine?
+5. Funktioniert Handoff, und wie sieht das Zifferblatt mit echter Färbung und immer eingeschaltetem Display aus?
+
+### Prüfliste TestFlight (Uhr)
+
+1. Pod crashen lassen → Cluster gelb, der Fehler steht auf der Uhr; das Zifferblatt zieht nach.
+2. Plattform-Update nachstellen → Blau, mit Fortschritt, wenn die iPhone-App es sah.
+3. iPhone im Flugmodus → Die Uhr holt die Farbe selbst; „Auf dem iPhone zeigen“ meldet „iPhone nicht erreichbar“.
+4. Zugang zum Relay weg (neue Push-Schlüssel) → Es zählt nur der Stand vom iPhone, nach einer Stunde grau.
+5. „Auf dem iPhone zeigen“ mit gesperrtem iPhone und App-Sperre → Mitteilung; ein Tipp führt erst zur Sperre, dann zur Seite.
+6. Cluster abwählen → auf der Uhr weg; alle abwählen → Hinweis auf die Auswahl.
+7. Demo öffnen, iPhone-App in den Hintergrund → Die Uhr zeigt wieder die eigenen Cluster.
+
 ## Feedback
 
 Einstellungen → „Feedback senden“: Text (Pflicht, höchstens 4000 Zeichen), E-Mail für
@@ -633,6 +693,8 @@ Datenschutzangaben dazu in App Store Connect: [`AppStore/privacy.md`](../apps/io
   Bericht nach (Relay nimmt jede Unterschrift nur einmal). Der Verlauf zeigt Node-Einträge
   höchstens zur Hälfte (100 von 200).
 
+- **Apple Watch:** Das Zifferblatt ist nicht sofort aktuell, Mitteilungsarten lassen sich dort nicht wählen, und an einer echten
+  Uhr ist noch nichts geprüft.
 - Keine Aktualisierung der App im Hintergrund (nur Mitteilungen und Widgets).
 - Keine Eingabe von Hand, nur Einrichtungs-Link.
 - Kein „Gerät zurücksetzen“: neuer Schlüssel = alle Cluster des Issuers entfernen
@@ -751,7 +813,7 @@ decision for native apps: [ADR-004](adr/004-native-apps.md).
   and replica.
 - **Settings** (gear): security (app lock); notification defaults for new clusters; clusters with a page each
   (name with a pencil to rename and "Restore original name", access, certificate expiry, agent version with a hint
-  when the agent is older than the app, nodes, notifications, sleep times, remove); feedback; demo; about (read-only, privacy, legal
+  when the agent is older than the app, nodes, notifications, sleep times, remove); watch (with a paired Apple Watch); feedback; demo; about (read-only, privacy, legal
   notice, source code on GitHub – links in German or English by device
   language); at the very bottom the app version with build, long-press to copy.
   Older agents without a version show "unknown".
@@ -829,7 +891,7 @@ All targets from the repository root:
 | Command | What it does |
 |---|---|
 | `make -C apps/ios proto` | Generate Swift code from `proto/` (generators built from the pinned packages into `apps/ios/.tools/`). The result is committed; CI checks that it matches `proto/`. |
-| `make -C apps/ios project` | Generate the Xcode project `apps/ios/KubePulse.xcodeproj` from `project.yml` (git-ignored). |
+| `make -C apps/ios project` | Generate the Xcode project `apps/ios/KubePulse.xcodeproj` from `project.yml` (git-ignored). With `WATCH=NO` without the watch app, see [Apple Watch](#build-with-and-without-the-watch). |
 | `make -C apps/ios test` | `KubePulseKit` via `swift test` (without the end-to-end test) and the app tests on the "iPhone 17 Pro" simulator (iOS 27.3; created if missing, ad-hoc signed). |
 | `make -C apps/ios test-watch` | Watch app tests on their own watch simulator (newest installed watchOS runtime, name via `WATCH_SIM_NAME`; created if missing). |
 | `make -C apps/ios ui-test` | UI tour on the simulator (`KubePulseUITests`): starts the app with demo data (`-KPDemo mixed -KPDemoPush`, debug builds only, no network, no keychain) and opens overview, detail, history, app and cluster settings; renames a cluster via the pencil and restores the original name. Runs as its own CI step. |
@@ -1170,6 +1232,66 @@ by tests and on a device (checklist in the German section).
   behind the app lock.
 - **Storage:** shared keychain (`WidgetVault`). The demo never writes to the widgets.
 
+### Apple Watch
+
+Status: built and tested on simulators, not released yet and not yet tested on a real watch.
+Design (German): [`2026-12-24-watch-apps-design.md`](superpowers/specs/2026-12-24-watch-apps-design.md).
+
+- **Watch app:** the selected clusters, worst first, with the time of the state. A cluster's page shows colour, time and at most
+  five problems, then "+N more". If the problems are more than 60 s older than the colour, they carry their own time
+  ("8 problems, seen at 12:31 AM"). Without known details: "Red. Details on your iPhone".
+- **Watch face:** the symbol of the worst colour and the number of red and yellow clusters, never names. It does not update
+  immediately because watchOS limits this. The notification is the fastest way.
+- **Empty watch:** if nothing ever arrived from the iPhone it says "Set up Kube Pulse on your iPhone". If the iPhone sends no
+  clusters (all deselected) it says "No clusters selected for the watch. Choose them on your iPhone in Settings → Watch."
+- **"Watch" page** (settings on the iPhone): only with a paired watch, outside the demo, and only if the iPhone app contains the
+  watch app. All clusters are selected at first, including ones added later; each can be deselected. For clusters without
+  notifications the watch only knows the iPhone's last reading. The page changes no notification switches.
+- **Show on iPhone:** the iPhone posts the notification "View prod-1"; tapping it opens the page behind the app lock. The watch then
+  says "Notification sent" and names no place, because iOS may forward it to the watch while the iPhone is locked. If notifications are
+  not allowed the watch says so; the app never asks for permission here. The notification disappears when the cluster is removed
+  or the demo ends. Handoff carries only the cluster's local ID.
+- **Source:** like the widgets, the iPhone and the relay, whichever is newer. The watch asks the relay itself, with its own read key and
+  at most once a minute per cluster. After `401` it pauses for an hour, after `429` for as long as `Retry-After` says (at least 60 s,
+  at most one hour, 10 min if not given). It has no push subscription of its own.
+- **Demo:** the watch app shows the samples marked "Demo", the watch face never does. When the iPhone app goes to the background during
+  the demo, the watch gets the real clusters, so that a real red is not hidden.
+- **Security:** the watch gets name, colour, short problem texts and, for clusters with notifications, the relay address, IDs and a
+  derived read key; never `subscribe_key`, `detail_key`, certificates or tokens. The read key cannot be revoked on its own
+  ([relay.md](relay.md#english)).
+- **Storage:** keychain only (this device): account `watch.link` on the iPhone, group `….watch.shared` on the watch. Both are wiped after
+  a reinstall. The watch deletes removed and deselected clusters with the next payload. The watch face's account can keep ID,
+  colour, sleep schedule, times and a hash of the access until the face loads the next time; if it is no longer set up, until no cluster is left.
+  It never holds names, problem texts or keys.
+
+#### Build with and without the watch
+
+- watchOS 26 or later. The watch targets are in `apps/ios/watch.yml` and included by default; CI tests them.
+- **Before the first upload with the watch**, create the App IDs `io.github.marcobockelbrink.kubepulse.watchkitapp` and
+  `io.github.marcobockelbrink.kubepulse.watchkitapp.widgets` with their profiles.
+- **Urgent iPhone fix while the watch app is not released:** `make -C apps/ios project WATCH=NO`, then archive as usual. The iPhone app
+  then has no `Watch` folder, does not need the two App IDs, shows no "Watch" page and sends nothing to a watch. Check with
+  `make -C apps/ios check-no-software-key WATCH=NO`. Run `make -C apps/ios project` afterwards, otherwise the watch app stays out
+  of the project.
+
+#### Open, needs real devices
+
+1. Can notifications on the watch be held back per kind? So far only the switch for the whole app in Apple's Watch app.
+2. Does "View prod-1" appear on the iPhone or on the watch, and what does a tap do there?
+3. How often does the watch face really reload?
+4. Does the decrypted text of a notification reach the watch, or only the general one?
+5. Does Handoff work, and how does the face look with real tinting and the always-on display?
+
+#### TestFlight checklist (watch)
+
+1. Crash a pod → cluster yellow, the problem is on the watch; the face follows.
+2. Replay a platform update → blue, with progress if the iPhone app saw it.
+3. iPhone in flight mode → the watch fetches the colour itself; "Show on iPhone" says "iPhone not reachable".
+4. Relay access gone (new push keys) → only the iPhone's reading counts, grey after an hour.
+5. "Show on iPhone" with the iPhone locked and the app lock on → notification; a tap leads to the lock first, then to the page.
+6. Deselect a cluster → gone from the watch; deselect all → hint about the selection.
+7. Open the demo, send the iPhone app to the background → the watch shows the real clusters again.
+
 ### Feedback
 
 Settings → "Send feedback": text (required, at most 4000 characters), an email for follow-up
@@ -1193,6 +1315,8 @@ Privacy details for App Store Connect: [`AppStore/privacy.md`](../apps/ios/AppSt
   two observations stays invisible. If both replicas fetch the settings in the same second, the
   second catches up at its next report (the relay accepts each signature once). The history
   shows node entries for at most half (100 of 200).
+- **Apple Watch:** the watch face does not update immediately, notification kinds cannot be chosen there, and nothing has been
+  tested on a real watch yet.
 - No background refresh of the app (only notifications and widgets).
 - No manual entry, setup link only.
 - No "reset device": a new key means removing all clusters of the issuer and adding them again.
