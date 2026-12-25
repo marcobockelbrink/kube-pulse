@@ -124,7 +124,8 @@ Handy“. Wer die Uhr trägt, soll ohne Griff zum Handy wissen, ob etwas kaputt 
 3. iOS: Kern von `KubePulseKit` abtrennen.
 4. Uhr-App für die Apple Watch, eigener PR, zuerst veröffentlicht.
 5. Uhr-App für Wear OS, eigener PR. Marco hat nur eine Apple Watch (24.12.2026). Entwickelt wird deshalb am Emulator,
-   veröffentlicht erst, wenn jemand sie an einer echten Uhr geprüft hat. Bis dahin nennen Website und Store-Texte die
+   veröffentlicht erst, wenn jemand sie an einer echten Uhr geprüft hat. Ausgenommen ist der geschlossene Test
+   bei Google, denn dort finden wir jemanden mit so einer Uhr (Marco, 25.12.2026: „Ja, passt beides“). Bis dahin nennen Website und Store-Texte die
    Uhr nur für das iPhone.
 
 ## Tests
