@@ -10,11 +10,13 @@ permissions:
 
 jobs:
   build-test:
-    # Eigene Branches laufen auf den lokalen Self-Hosted-Runnern (keine
-    # GitHub-Hosted-Minuten). PRs aus Forks laufen auf GitHub-Hosted-Runnern
-    # (fuer public Repos kostenlos), damit kein fremder Code auf dem Mac laeuft.
-    # Runner-Labels siehe docs/security-and-runners.md
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","kube-pulse"]') || 'ubuntu-latest' }}
+    # Eigene Branches laufen auf den Self-Hosted-Runnern (keine GitHub-Hosted-
+    # Minuten), dieser Job auf den Linux-Runnern (Label xeon). PRs aus Forks
+    # laufen auf GitHub-Hosted-Runnern (fuer public Repos kostenlos), damit kein
+    # fremder Code auf eigenen Rechnern laeuft.
+    # Zurueck auf den Mac ohne Commit: Repo-Variable BUILD_TEST_RUNNER auf
+    # ["self-hosted","kube-pulse"] setzen, siehe docs/security-and-runners.md
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.BUILD_TEST_RUNNER || '["self-hosted","xeon"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +30,12 @@ jobs:
           # Einpacken beim Jobende dauert 30-70 min. Auf GitHub-Hosted (Forks)
           # bleibt der Cache an.
           cache: ${{ runner.environment == 'github-hosted' }}
+
+      # Die Linux-Runner bringen kein helm mit (Mac und ubuntu-latest schon)
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        if: ${{ runner.environment == 'self-hosted' && runner.os == 'Linux' }}
+        with:
+          version: v4.3.3
 
       - name: vet
         run: go vet ./...
