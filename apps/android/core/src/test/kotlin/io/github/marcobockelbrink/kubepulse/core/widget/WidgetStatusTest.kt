@@ -247,6 +247,15 @@ class WidgetStatusTest {
         assertNull(WidgetBoard.nextChange(listOf(cluster("c")), now))
     }
 
+    @Test fun `unmögliche Zeiten des Relays zählen wie unlesbare`() {
+        for (bad in listOf("+1000000000-12-31T23:59:59Z", "+10000-01-01T00:00:00Z", "1999-12-31T23:59:59Z")) {
+            assertNull(bad, ClusterRelayState.parse("""{"last_report":"$bad","status":"red"}"""))
+            val s = ClusterRelayState.parse("""{"last_report":"2026-12-09T10:00:00Z","signed_off":"$bad","status":"red"}""")!!
+            assertNull(bad, s.signedOff)
+            assertEquals(Light.RED, s.status)
+        }
+    }
+
     @Test fun `Farbe aus der Antwort des Relays`() {
         fun s(v: String) = ClusterRelayState.parse("""{"last_report":"2026-12-09T10:00:00Z","status":$v}""")!!
         assertEquals(Light.RED, s("\"red\"").status)

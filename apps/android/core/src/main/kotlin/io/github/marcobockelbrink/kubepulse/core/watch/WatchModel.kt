@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.core.watch
 
+import io.github.marcobockelbrink.kubepulse.core.push.plausibleInstant
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetCluster
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetReading
@@ -113,9 +114,10 @@ data class WatchCluster(
         fun from(o: JsonObject) = WatchCluster(
             id = UUID.fromString(o.text("id")),
             name = o.text("name"),
-            reading = o.textOrNull("light")?.let { WidgetReading(WidgetLight.valueOf(it), Instant.parse(o.text("at"))) },
-            faults = o.getValue("faults").jsonArray.map { WatchFault(it.jsonObject.text("subject"), it.jsonObject.text("text")) },
-            moreFaults = o.getValue("moreFaults").jsonPrimitive.int,
+            reading = o.textOrNull("light")?.let { WidgetReading(WidgetLight.valueOf(it), plausibleInstant(o.text("at"))) },
+            faults = o.getValue("faults").jsonArray.map { WatchFault(it.jsonObject.text("subject"), it.jsonObject.text("text")) }
+                .also { require(it.size <= MAX_FAULTS) },
+            moreFaults = o.getValue("moreFaults").jsonPrimitive.int.also { require(it >= 0) },
             faultsAt = o.instant("faultsAt"),
             updateText = o.textOrNull("updateText"),
             relay = o["relay"]?.jsonObject?.let { a ->
@@ -144,7 +146,10 @@ data class WatchPayload(val epoch: UUID, val seq: Long, val demo: Boolean, val c
     companion object {
         private const val VERSION = 1
 
-        /** `null` bei Unlesbarem und unbekannter Version. */
+        /**
+         * `null` bei Unlesbarem und unbekannter Version, auch bei unmöglichen Werten: Zeiten außerhalb der Jahre 2000 bis
+         * 9999, mehr als fünf Fehler oder negative [WatchCluster.moreFaults], doppelte Cluster.
+         */
         fun parse(json: String): WatchPayload? = runCatching { from(Json.parseToJsonElement(json).jsonObject) }.getOrNull()
 
         /** Wirft wie [WatchCluster.from]. */
@@ -154,7 +159,8 @@ data class WatchPayload(val epoch: UUID, val seq: Long, val demo: Boolean, val c
                 epoch = UUID.fromString(o.text("epoch")),
                 seq = o.getValue("seq").jsonPrimitive.long,
                 demo = o.getValue("demo").jsonPrimitive.boolean,
-                clusters = o.getValue("clusters").jsonArray.map { WatchCluster.from(it.jsonObject) },
+                clusters = o.getValue("clusters").jsonArray.map { WatchCluster.from(it.jsonObject) }
+                    .also { all -> require(all.distinctBy { it.id }.size == all.size) },
             )
         }
     }
@@ -162,7 +168,7 @@ data class WatchPayload(val epoch: UUID, val seq: Long, val demo: Boolean, val c
 
 internal fun JsonObject.textOrNull(key: String): String? = this[key]?.takeIf { it != JsonNull }?.jsonPrimitive?.also { require(it.isString) }?.content
 internal fun JsonObject.text(key: String): String = requireNotNull(textOrNull(key))
-internal fun JsonObject.instant(key: String): Instant? = textOrNull(key)?.let(Instant::parse)
+internal fun JsonObject.instant(key: String): Instant? = textOrNull(key)?.let(::plausibleInstant)
 internal fun JsonObjectBuilder.putInstant(key: String, at: Instant?) {
     if (at != null) put(key, at.toString())
 }

@@ -6,6 +6,7 @@ import io.github.marcobockelbrink.kubepulse.core.widget.WidgetStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,6 +54,32 @@ class WatchModelTest {
         for (bad in listOf("", "quatsch", "[]", "{}", json.dropLast(1), json.replace("\"RED\"", "\"LILA\""), json.replace("\"name\"", "\"nam\""))) {
             assertNull(bad, WatchPayload.parse(bad))
         }
+    }
+
+    /** Mit solchen Zeiten lässt sich nicht rechnen (`plus` wirft): Das Zifferblatt stürzte bei jedem Laden ab. */
+    @Test
+    fun implausibleTimesAreRejected() {
+        fun parsed(at: String, faultsAt: String): WatchPayload? {
+            val c = cluster(WidgetLight.RED, faultsAt = now.minusSeconds(1)).copy(faults = emptyList())
+            val json = WatchPayload(UUID.randomUUID(), 1, false, listOf(c)).toJson()
+            return WatchPayload.parse(json.replace("$now", at).replace("${now.minusSeconds(1)}", faultsAt))
+        }
+        val fine = "2026-12-25T10:00:00Z"
+        for (ok in listOf("2000-01-01T00:00:00Z", "9999-12-31T23:59:59Z")) assertNotNull(ok, parsed(ok, ok))
+        for (bad in listOf("+1000000000-12-31T23:59:59Z", "-1000000000-01-01T00:00:00Z", "+10000-01-01T00:00:00Z", "1999-12-31T23:59:59Z")) {
+            assertNull("at $bad", parsed(bad, fine))
+            assertNull("faultsAt $bad", parsed(fine, bad))
+        }
+    }
+
+    @Test
+    fun impossibleClustersAreRejected() {
+        fun parsed(vararg c: WatchCluster) = WatchPayload.parse(WatchPayload(UUID.randomUUID(), 1, false, c.toList()).toJson())
+        val good = cluster(WidgetLight.RED).copy(faults = seven.take(5))
+        assertNotNull(parsed(good, good.copy(id = UUID.randomUUID())))
+        assertNull("negativ", parsed(good.copy(moreFaults = -1)))
+        assertNull("mehr als fünf", parsed(good.copy(faults = seven.take(6))))
+        assertNull("doppelt", parsed(good, good.copy(name = "labor")))
     }
 
     /** Ein neueres Handy darf Felder ergänzen, ohne dass die Uhr das Paket verwirft. */

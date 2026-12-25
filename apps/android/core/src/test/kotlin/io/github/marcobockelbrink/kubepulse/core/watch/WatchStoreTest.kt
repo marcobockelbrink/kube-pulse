@@ -25,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
+import java.security.ProviderException
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -45,10 +46,13 @@ class WatchStoreTest {
         @Volatile var data: ByteArray? = null
         @Volatile var locked = false
         @Volatile var readOnly = false
+        /** Fehler, die nicht zum Vertrag gehören, etwa ein beschäftigter Keystore. */
+        @Volatile var broken: RuntimeException? = null
         val text get() = data?.decodeToString().orEmpty()
 
-        override fun read(): ByteArray? = if (locked) throw IOException("locked") else data
+        override fun read(): ByteArray? = broken?.let { throw it } ?: if (locked) throw IOException("locked") else data
         override fun write(data: ByteArray) {
+            broken?.let { throw it }
             if (locked || readOnly) throw IOException("locked")
             this.data = data
         }
@@ -533,5 +537,90 @@ class WatchStoreTest {
         storage.data = "quatsch".toByteArray()
         assertEquals(WatchContent.Source.NOTHING, store.content(fetching = true).source)
         assertEquals(Accepted(epoch, 1, isNew = true), store.accept(packed(1, cluster())))
+    }
+
+    /** Der Keystore wirft auch `RuntimeException`: Das ist „gerade nicht lesbar“, kein Absturz. */
+    @Test
+    fun runtimeErrorOfTheStorageIsAnIOError() = test {
+        val relay = reporting(Light.RED)
+        val store = make(relay)
+        store.accept(packed(1, cluster(relay = watchAccess(PROD_RELAY))))
+        storage.broken = ProviderException("busy")
+        assertEquals(WatchContent.Source.UNREADABLE, store.content(fetching = true).source)
+        try {
+            store.accept(packed(2))
+            fail("muss werfen")
+        } catch (_: IOException) {
+        }
+        storage.broken = null
+        assertEquals(WidgetLight.RED, store.load().light(prod))
+    }
+
+    /** Dasselbe, während eine Abfrage läuft: Ein Fehler dort beendete sonst den ganzen Prozess. */
+    @Test
+    fun runtimeErrorDuringAFetchDoesNotCrash() = test {
+        val uncaught = CopyOnWriteArrayList<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught += e }
+        try {
+            val relay = FakeRelay {
+                storage.broken = ProviderException("busy")
+                state(Light.RED)
+            }
+            val store = make(relay)
+            store.accept(packed(1, cluster(relay = watchAccess(PROD_RELAY))))
+            assertEquals(WatchContent.Source.UNREADABLE, store.content(fetching = true).source)
+            assertEquals(emptyList<Throwable>(), uncaught)
+            storage.broken = null
+            clock.advance(60)
+            relay.answer = { state(Light.RED) }
+            assertEquals("die nächste Abfrage läuft wieder", WidgetLight.RED, store.load().light(prod))
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
+
+    /** Beschädigte Antworten des Relays kosten nur eine neue Abfrage, nie das Paket vom Handy. */
+    @Test
+    fun damagedNotesKeepThePayload() = test {
+        val relay = reporting(Light.RED)
+        make(relay).run {
+            accept(packed(1, cluster(relay = watchAccess(PROD_RELAY))))
+            load()
+        }
+        val stored = storage.text
+        val asked = "\"asked\":\"${clock.now}\""
+        assertTrue(stored.contains(asked))
+        for (damaged in listOf(
+            stored.replace(asked, "\"asked\":\"+1000000000-12-31T23:59:59Z\""),
+            stored.replace(asked, "\"asked\":7"),
+            stored.replace("\"notes\":{", "\"notes\":[],\"alt\":{"),
+            stored.replace("\"notes\":{", "\"alt\":{"),
+        )) {
+            storage.data = damaged.toByteArray()
+            val content = make(relay).content(fetching = false)
+            assertEquals(damaged, WatchContent.Source.PHONE, content.source)
+            assertEquals(damaged, WidgetLight.YELLOW, content.clusters.light(prod))
+            faceSchedule(content, clock.now)
+            assertEquals(WidgetLight.RED, make(relay).load().light(prod))
+        }
+    }
+
+    /** Unmögliche Zeiten, die schon in der Datei stehen: Das Zifferblatt rechnet nie mit ihnen. */
+    @Test
+    fun implausibleStoredTimesAreNeverUsed() = test {
+        val relay = reporting(Light.RED)
+        val start = clock.now
+        val store = make(relay)
+        store.accept(packed(1, cluster(at = start.minusSeconds(9), relay = watchAccess(PROD_RELAY))))
+        store.load()
+        val stored = storage.text
+        val extreme = "+1000000000-12-31T23:59:59Z"
+        storage.data = stored.replace("$start", extreme).toByteArray()
+        val content = make(relay).content(fetching = false)
+        assertEquals(WidgetLight.YELLOW, content.clusters.light(prod))
+        assertEquals(WidgetLight.YELLOW, faceSchedule(content, start).first().second.light)
+        storage.data = stored.replace("${start.minusSeconds(9)}", extreme).toByteArray()
+        assertEquals("das Handy schickt es neu", WatchContent.Source.NOTHING, make(relay).content(fetching = false).source)
     }
 }

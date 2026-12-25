@@ -7,6 +7,7 @@ import io.github.marcobockelbrink.kubepulse.core.push.PushException
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetCluster
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetRelayReading
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +29,11 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
-/** Eine Datei im geschützten Speicher der Uhr. */
+/**
+ * Eine Datei im geschützten Speicher der Uhr. [WatchStore] ruft sie nie gleichzeitig auf, immer auf einem
+ * Hintergrundthread. Was gerade nicht geht, ist eine [IOException]; wirft der Keystore stattdessen eine
+ * [RuntimeException] (etwa `ProviderException`), behandelt [WatchStore] sie genauso.
+ */
 interface WatchStorage {
     /**
      * `null`: nichts da oder dauerhaft unlesbar.
@@ -36,7 +41,10 @@ interface WatchStorage {
      */
     fun read(): ByteArray?
 
-    /** Ersetzt alles in einem Schritt. */
+    /**
+     * Ersetzt alles in einem Schritt: Danach steht der alte oder der neue Inhalt da, nie ein halber.
+     * @throws IOException nicht geschrieben.
+     */
     fun write(data: ByteArray)
 }
 
@@ -99,6 +107,10 @@ class WatchStore(
     /**
      * Übernimmt ein Paket des Handys, wenn es neuer ist, und nennt das jetzt gespeicherte. `null` bei Unlesbarem und
      * unbekannter Version; dann bleibt alles, wie es war.
+     *
+     * Ein abgebrochener Aufruf kann schon geschrieben haben. Kommt das Paket dann noch einmal, ist [Accepted.isNew]
+     * `false`: Ob das Zifferblatt neu lädt, darf deshalb nicht allein daran hängen, sondern am Vergleich mit dem zuletzt
+     * Gezeigten ([faceReloadNeeded]).
      * @throws IOException wenn die Ablage gerade nicht geht: nichts übernommen, also auch nichts bestätigen.
      */
     suspend fun accept(json: String): Accepted? {
@@ -209,14 +221,16 @@ class WatchStore(
 
     /** Unlesbar Gewordenes zählt wie nichts: Dann schickt das Handy es neu. */
     private fun read(): State? {
-        val data = storage.read() ?: return null
-        val state = runCatching {
+        val data = io { storage.read() } ?: return null
+        val (o, payload) = runCatching {
             val o = Json.parseToJsonElement(data.decodeToString()).jsonObject
-            State(
-                WatchPayload.from(o.getValue("payload").jsonObject),
-                o.getValue("notes").jsonObject.entries.associate { (id, n) -> UUID.fromString(id) to noteFrom(n.jsonObject) },
-            )
+            o to WatchPayload.from(o.getValue("payload").jsonObject)
         }.getOrNull() ?: return null
+        // Beschädigte Antworten des Relays kosten nur eine neue Abfrage, nicht das Paket.
+        val notes = runCatching {
+            o.getValue("notes").jsonObject.entries.associate { (id, n) -> UUID.fromString(id) to noteFrom(n.jsonObject) }
+        }.getOrDefault(emptyMap())
+        val state = State(payload, notes)
         return state.copy(notes = fitting(state))
     }
 
@@ -225,7 +239,17 @@ class WatchStore(
             put("payload", state.payload.json())
             put("notes", JsonObject(state.notes.entries.associate { (id, n) -> id.toString() to json(n) }))
         }
-        storage.write(json.toString().encodeToByteArray())
+        val data = json.toString().encodeToByteArray()
+        io { storage.write(data) }
+    }
+
+    /** Nur um Aufrufe von [storage]: Fehler im eigenen Code sollen weiter auffallen. */
+    private inline fun <T> io(call: () -> T): T = try {
+        call()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: RuntimeException) {
+        throw IOException("storage failed", e)
     }
 
     /**
