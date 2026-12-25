@@ -111,6 +111,18 @@ unter `~/actions-runners/`.
 laufen als Container mit klassischer Registrierung (kein JIT, kein Keeper) und bearbeiten nur den Job `build-test` aus `ci.yml`.
 `helm` fehlt im Image, der Job installiert es selbst (`azure/setup-helm`).
 
+Weil das Repo öffentlich ist, sind die Container gehärtet:
+
+- kein Docker-Socket und keine Docker-Werkzeuge
+- kein `sudo`, keine Capabilities, `no-new-privileges`; Jobs laufen als Nutzer
+  `runner` und können keine Pakete mit `apt` nachinstallieren
+- eigenes Docker-Netz statt Host-Netz
+
+Jobs, die Docker oder `sudo` brauchen, gehören deshalb nicht auf diese Runner.
+Angelegt werden sie mit dem Setup-Skript des Servers (nicht in diesem Repo),
+Aufruf `setup.sh kube-pulse:3:hardened`. Die Runner werden zwischen Jobs nicht neu
+aufgesetzt, die Freigabe von Fork-PRs (Abschnitt 3) bleibt deshalb nötig.
+
 **Zurück auf den Mac**, etwa wenn der Server aus ist, ohne Commit:
 
 ```sh
