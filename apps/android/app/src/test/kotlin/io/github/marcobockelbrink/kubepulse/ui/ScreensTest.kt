@@ -1954,4 +1954,69 @@ class ScreensTest {
         showDetail(problemPulse())
         compose.onNodeWithText(s(R.string.versions_kubernetes)).assertDoesNotExist()
     }
+
+    private fun watchFeed(devices: io.github.marcobockelbrink.kubepulse.watch.FakeWatchDevices, model: io.github.marcobockelbrink.kubepulse.model.AppModel) =
+        io.github.marcobockelbrink.kubepulse.watch.WatchFeed(
+            ui.scope, Dispatchers.Main,
+            { io.github.marcobockelbrink.kubepulse.watch.WatchPublisher(io.github.marcobockelbrink.kubepulse.watch.FakeWatchChannel(), SecureFile(java.io.File(ui.dir, "w.bin"), ui.sealer)) },
+            devices, { io.github.marcobockelbrink.kubepulse.widget.WidgetData(ui.repo, null, app.getSharedPreferences("w", 0)) },
+            { ui.repo }, { app.resources }, { app.getSharedPreferences("kp.settings", 0) }, { Instant.now() },
+        ).also { it.attach(model) }
+
+    @Test
+    fun watchPageOnlyWithOurWatchApp() {
+        val record = ui.seed(testConfig("Echt"))
+        val model = ui.model()
+        val devices = io.github.marcobockelbrink.kubepulse.watch.FakeWatchDevices(emptySet())
+        val feed = watchFeed(devices, model)
+        compose.setContent { KubePulsRoot(model, watch = feed) }
+        compose.runOnIdle { feed.onForeground() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(s(R.string.settings_title)).performClick()
+        compose.onNodeWithText(s(R.string.watch_title)).assertDoesNotExist()
+
+        devices.nodes = setOf("w1")
+        compose.runOnIdle { feed.watchesChanged() }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.watch_title)).performScrollTo().performClick()
+        compose.waitForIdle()
+        for (t in listOf(R.string.watch_clusters_footer, R.string.watch_phone_only, R.string.watch_notifications_footer, R.string.watch_face_text)) {
+            compose.onNodeWithText(s(t)).assertExists()
+        }
+        compose.onNodeWithText("Echt").assertIsOn().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Echt").assertIsOff()
+        assertEquals(setOf(record.id), feed.settings.value?.deselected)
+        compose.onNodeWithText(s(R.string.watch_notice_status)).assertIsOn()
+        for (t in listOf(R.string.push_cert, R.string.push_node, R.string.push_support)) compose.onNodeWithText(s(t)).assertIsOff()
+        compose.onNodeWithText(s(R.string.push_cve)).assertIsOff().performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.push_cve)).assertIsOn()
+        assertEquals("ändert keine Schalter des Clusters", null, ui.repo.record(record.id)?.push)
+
+        // Uhr-App weg: Die Seite schließt sich.
+        devices.nodes = emptySet()
+        compose.runOnIdle { feed.watchesChanged() }
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.watch_face_text)).assertDoesNotExist()
+        compose.onNodeWithText(s(R.string.settings_title)).assertExists()
+        compose.onNodeWithText(s(R.string.watch_title)).assertDoesNotExist()
+    }
+
+    @Test
+    fun watchPageIsHiddenInTheDemo() {
+        val model = ui.model()
+        val feed = watchFeed(io.github.marcobockelbrink.kubepulse.watch.FakeWatchDevices(), model)
+        compose.setContent { KubePulsRoot(model, watch = feed) }
+        compose.runOnIdle {
+            feed.onForeground()
+            model.startDemo()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(s(R.string.settings_title)).performClick()
+        compose.waitForIdle()
+        assertTrue(feed.settings.value!!.installed)
+        compose.onNodeWithText(s(R.string.watch_title)).assertDoesNotExist()
+        assertEquals(Route.Watch, Route.decode(Route.encode(Route.Watch)))
+    }
 }

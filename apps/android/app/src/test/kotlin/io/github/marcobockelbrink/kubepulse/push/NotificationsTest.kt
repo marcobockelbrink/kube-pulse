@@ -1,5 +1,6 @@
 package io.github.marcobockelbrink.kubepulse.push
 
+import io.github.marcobockelbrink.kubepulse.watch.WatchNotice
 import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
@@ -357,5 +358,51 @@ class NotificationsTest {
         val off = repo()
         seed(off, "Produktion", PushSwitches.DEFAULT_NEW.copy(supportMin = io.github.marcobockelbrink.kubepulse.core.push.SupportThreshold.OFF))
         assertNull(PushNotifications.content(data, off, Locale.GERMAN))
+    }
+
+    private fun isLocalOnly(content: PushNotifications.Content): Boolean {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        PushNotifications.show(app, content)
+        val n = shadowOf(app.getSystemService(NotificationManager::class.java)).activeNotifications.single { it.tag == content.tag }.notification
+        assertEquals("nur diese Kennzeichnung kommt dazu", "A cluster changed its status".takeIf { !content.notice }, n.publicVersion.extras.getString(NotificationCompat.EXTRA_TITLE).takeIf { !content.notice })
+        return n.flags and android.app.Notification.FLAG_LOCAL_ONLY != 0
+    }
+
+    private val noticeKinds = mapOf("cve" to WatchNotice.CVE, "cert" to WatchNotice.CERT, "node" to WatchNotice.NODE, "support" to WatchNotice.SUPPORT)
+
+    @Test
+    fun deselectedKindIsLocalOnly() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches.DEFAULT_NEW)
+        for ((kind, notice) in noticeKinds) {
+            val data = mapOf("cid" to cid, "st" to "notice_new", "k" to kind, "n" to "1")
+            assertEquals(kind, true, isLocalOnly(PushNotifications.content(data, repo, Locale.GERMAN, muted = setOf(notice))!!))
+            assertEquals(kind, false, isLocalOnly(PushNotifications.content(data, repo, Locale.GERMAN, muted = noticeKinds.values.toSet() - notice)!!))
+        }
+        for (st in listOf("red", "unreachable", "not_awake", "reachable")) {
+            val data = mapOf("cid" to cid, "st" to st)
+            assertEquals(st, true, isLocalOnly(PushNotifications.content(data, repo, Locale.GERMAN, muted = setOf(WatchNotice.STATUS))!!))
+            assertEquals(st, false, isLocalOnly(PushNotifications.content(data, repo, Locale.GERMAN, muted = noticeKinds.values.toSet())!!))
+        }
+    }
+
+    @Test
+    fun withoutWatchAppNothingIsLocalOnly() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches.DEFAULT_NEW)
+        for (kind in noticeKinds.keys) {
+            assertEquals(false, isLocalOnly(PushNotifications.content(mapOf("cid" to cid, "st" to "notice_new", "k" to kind), repo, Locale.GERMAN)!!))
+        }
+        assertEquals(false, isLocalOnly(PushNotifications.content(mapOf("cid" to cid, "st" to "red"), repo, Locale.GERMAN)!!))
+    }
+
+    @Test
+    fun unknownKindIsBridged() {
+        val repo = repo()
+        seed(repo, "Produktion", PushSwitches.DEFAULT_NEW)
+        val all = WatchNotice.entries.toSet()
+        for (data in listOf(mapOf("st" to "notice_new", "k" to "neu"), mapOf("st" to "notice_new"), mapOf("st" to "lila"))) {
+            assertEquals("$data", false, isLocalOnly(PushNotifications.content(data + ("cid" to cid), repo, Locale.GERMAN, muted = all)!!))
+        }
     }
 }

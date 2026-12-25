@@ -3,6 +3,7 @@ package io.github.marcobockelbrink.kubepulse.push
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import io.github.marcobockelbrink.kubepulse.store.ClusterRepository
+import io.github.marcobockelbrink.kubepulse.watch.WatchHost
 import io.github.marcobockelbrink.kubepulse.widget.Widgets
 
 /** Was der FCM-Dienst von der Application braucht. */
@@ -29,8 +30,13 @@ class KpMessagingService : FirebaseMessagingService() {
         } catch (_: Exception) {
             null
         }
-        // Erst die Mitteilung, dann die Widgets (die fragen den Relay, nebenher: Firebase stellt Mitteilungen nacheinander zu).
-        PushNotifications.content(message.data, repo, PushNotifications.locale(this))?.let { PushNotifications.show(this, it) }
+        // Erst die Mitteilung, dann Widgets und Uhr (dafür fragt die App den Relay, nebenher: Firebase stellt Mitteilungen nacheinander zu).
+        val muted = try {
+            (application as? WatchHost)?.watchFeed()?.mutedNotices().orEmpty()
+        } catch (_: Exception) {
+            emptySet()
+        }
+        PushNotifications.content(message.data, repo, PushNotifications.locale(this), muted = muted)?.let { PushNotifications.show(this, it) }
         Widgets.afterPush(this, message.data)
     }
 

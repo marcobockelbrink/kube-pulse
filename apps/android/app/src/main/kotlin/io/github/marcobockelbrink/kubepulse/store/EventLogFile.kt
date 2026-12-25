@@ -82,7 +82,7 @@ class EventLogFile(private val file: SecureFile) : EventLogStore {
          * ungültig gewordener Schlüssel, unbekanntes Format oder fehlender Schlüssel. Alles andere (Gerät gesperrt,
          * `UserNotAuthenticatedException`, `ProviderException`, `KeyStoreException` …) kann beim nächsten Mal gehen.
          */
-        private fun isPermanent(cause: Throwable?): Boolean =
+        internal fun isPermanent(cause: Throwable?): Boolean =
             cause is AEADBadTagException || cause is KeyPermanentlyInvalidatedException || cause is UnreadableStoreException
 
         fun encode(entries: List<LogEntry>): String = buildJsonObject {

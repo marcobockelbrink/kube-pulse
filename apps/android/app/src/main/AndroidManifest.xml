@@ -52,6 +52,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="kubepulse" android:host="add" />
             </intent-filter>
+            <!-- Link der Uhr kubepulse://cluster/<uuid> (öffnet nur die Seite eines bekannten Clusters, hinter der Sperre) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kubepulse" android:host="cluster" />
+            </intent-filter>
         </activity>
 
         <!-- Hält die laufende Anmeldung und öffnet den Custom Tab; nur die App startet sie. -->
@@ -81,6 +88,22 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Uhr (Wear OS): Bestätigung, Bitte und Wechsel der Uhr-App. Offen, weil die Play-Dienste ihn starten; die Bibliothek
+             lässt nur sie herein. -->
+        <service
+            android:name=".watch.WatchLink"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:path="/kp/ack" />
+                <data android:scheme="wear" android:host="*" android:path="/kp/need" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CAPABILITY_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:path="/kube_pulse_watch" />
             </intent-filter>
         </service>
 

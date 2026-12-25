@@ -111,6 +111,9 @@ class WidgetData(
 
     fun forget(widget: Int) = prefs.edit { remove(CHOSEN + widget) }
 
+    /** Fragt die App für diesen Cluster den Relay? Nur dann darf es auch die Uhr. */
+    fun asksRelay(id: UUID): Boolean = relay != null && relayActive(id)
+
     private fun relayActive(id: UUID): Boolean =
         repo.record(id)?.push?.anyOn == true && repo.pushConfig(id) != null && repo.pushSynced(id) != null && !repo.noSilence(id)
 
