@@ -1,6 +1,6 @@
 # Architektur / Architecture
 
-Stand: 2026-12-25 (1.5.0; Apple Watch noch nicht veröffentlicht / not released yet) · [Deutsch](#deutsch) · [English](#english)
+Stand: 2026-12-25 (1.5.0; Apple Watch und Wear OS noch nicht veröffentlicht / not released yet) · [Deutsch](#deutsch) · [English](#english)
 
 Jede Aussage hier verweist auf Code oder Doku im Repo. Im Zweifel gilt der Code.
 *Every statement links to code or docs in this repo; when in doubt, the code wins.*
@@ -14,7 +14,7 @@ flowchart LR
     CLI["kubepulse (CLI)"]
     Apps["Apps: iOS, iPadOS, Android<br/>Schlüssel in Hardware / hardware key"]
     Widgets["Widgets"]
-    Watch["Apple Watch<br/>nicht veröffentlicht / not released"]
+    Watch["Apple Watch, Wear OS<br/>nicht veröffentlicht / not released"]
   end
   subgraph Cluster["Kubernetes-Cluster"]
     Agent["kube-pulse Agent (2 Replikas / replicas)<br/>:9090 Puls / pulse<br/>:9443 Anmeldung / enrollment"]
@@ -124,6 +124,7 @@ sequenceDiagram
 | **iOS-Erweiterungen** | Widgets für Home- und Sperrbildschirm; die Notification Service Extension setzt Clustername und Details in Mitteilungen ein. | `apps/ios/Widgets/`, `apps/ios/NotificationService/` |
 | **Apple Watch** (noch nicht veröffentlicht) | Uhr-App und Zifferblatt, Teil der iOS-App; zeigt Farbe und Kurzfehler, ohne Zugang zum Cluster ([Apple Watch](#apple-watch)). | `apps/ios/Watch/`, `apps/ios/WatchWidgets/`, `apps/ios/KubePulse/Support/Watch*.swift` |
 | **Android-App „Kube Pulse“** (Kotlin/Compose) | Gleicher Funktionsumfang wie iOS, mit Widgets. Logik ohne Oberfläche im Modul `core`, geteilte Ablage und Ampel-Symbole im Modul `shared`. | `apps/android/core/`, `apps/android/shared/`, `apps/android/app/`, [app-android.md](app-android.md) |
+| **Wear OS** (noch nicht veröffentlicht) | Uhr-App und Zifferblatt als eigenes Bundle mit der App-ID der Android-App; zeigt Farbe und Kurzfehler, ohne Zugang zum Cluster ([Wear OS](#wear-os)). | `apps/android/wear/`, `apps/android/core/…/core/watch/`, `apps/android/app/…/kubepulse/watch/`, [app-android.md](app-android.md#uhr-wear-os) |
 | **Anmeldedienst** (fremd) | OIDC-Issuer, z. B. Keycloak oder Zitadel. Stellt die Tokens aus; kube-pulse betreibt ihn nicht. Nicht nötig, wenn nur mit Einladungen gearbeitet wird. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Vertrag** | Protobuf ist die einzige Schnittstelle: `PulseService` und `EnrollService`. Jede App erzeugt ihren Client-Code daraus. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm-Chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole, Rollen und zwei CRDs (`invitations`, `revocations`). Erzeugt keine Schlüssel. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
@@ -439,6 +440,35 @@ zwischen zwei Geräten, „Auf dem iPhone zeigen“, Handoff und das Zifferblatt
   Cluster und Minute, nach `401` 1 h Pause. Das Zifferblatt bittet alle 20 min um Neuladen, watchOS entscheidet. Keine eigene Push-Anmeldung und
   keine Auswahl der Mitteilungen je Art für die Uhr.
 
+### Wear OS
+
+Stand: gebaut und nur am Emulator geprüft, ohne gekoppeltes Handy; nicht veröffentlicht. Der Test an einer echten Uhr steht aus; Übertragung
+zwischen zwei Geräten, „Auf dem Handy zeigen“ und das Zifferblatt auf einer echten Uhr sind ungeprüft. Einzelheiten:
+[app-android.md](app-android.md#uhr-wear-os).
+
+- **Gleiche Regeln wie auf der Apple Watch.** Farbe vom Relay mit dem Leseschlüssel, Namen und Fehlertexte vom Handy, dieselben Grenzen
+  (höchstens 5 Fehler je Cluster, Texte je 80 Zeichen, sichtbar höchstens 1 h, danach Grau; eine Abfrage je Cluster und Minute, nach `401` 1 h
+  Pause). Gerechnet wird in `apps/android/core/…/core/watch/`, nach dem Vorbild von `apps/ios/Watch`.
+- **Eigenes Bundle, gleiche App.** Die Uhr-App (`apps/android/wear`) hat die App-ID und Signatur der Handy-App, sonst stellen die
+  Play-Dienste zwischen beiden nichts zu. Sie hat kein Firebase, keine eigene Push-Anmeldung und nur die Berechtigung `INTERNET`.
+- **Namen und Fehlertexte vom Handy** (Data Layer der Play-Dienste): je gewähltem Cluster Name, letzte Farbe mit Zeit, Kurzfehler,
+  Update-Fortschritt und der Lesezugang (Relay-Adresse, `cluster_id`, `device_id`, Leseschlüssel). Nie dabei: `subscribe_key`, `detail_key`,
+  Zertifikate, Tokens. Schläft die Handy-App, schickt sie nach jeder Statusmitteilung (rot, gelb, grün, nicht erreichbar, nicht aufgewacht, wieder
+  erreichbar) den aktuellen Stand; bei Rot, Gelb und Grün mit der frischen Farbe des Relays, Fehlertexte nur mit „Details mitsenden“. Die Uhr fragt nach jedem Paket auch selbst
+  den Relay.
+- **Weg der Übertragung.** Bluetooth; ohne Bluetooth-Verbindung über Googles Server, laut Google Ende-zu-Ende verschlüsselt
+  ([Data Layer](https://developer.android.com/training/wearables/data/overview)). Die Play-Dienste halten eine Kopie des Pakets, bis alle
+  Uhren mit unserer Uhr-App es bestätigt haben; dann löscht das Handy es dort.
+- **Ablage.** Uhr: Paket und Relay-Antworten in einer verschlüsselten Datei (Schlüssel im Keystore, nicht im Backup), geteilt zwischen App
+  und Zifferblatt. Handy: das zuletzt Gesendete in einer verschlüsselten Datei, solange eine Uhr-App da ist.
+- **Zifferblatt.** Symbol des schlimmsten Zustands und Zahl der Cluster mit Problem, nie Namen, nie Beispiele der Demo. Das System lädt es
+  etwa alle 20 min neu und wenn die App darum bittet; Wear OS entscheidet. Im Dauerdisplay der App (ab Wear OS 6) sind Namen und
+  Fehlertexte verborgen, ein alter Stand wird grau; Wear OS 3 bis 5 zeigen dort zuerst ein unscharfes Bild der App.
+- **Auf dem Handy zeigen:** Die Uhr schickt nur die lokale Kennung des Clusters als Link `kubepulse://cluster/<uuid>`; das Handy öffnet die
+  Seite eines bekannten Clusters hinter der App-Sperre.
+- **Anders als auf der Apple Watch:** Mitteilungen lassen sich je Art für die Uhr abwählen (Seite „Uhr“ am Handy).
+- **Leseschlüssel nicht einzeln sperrbar**, wie bei der Apple Watch ([relay.md](relay.md#push), [deploy.md](deploy.md)).
+
 ### Vertrauensgrenzen und Schlüssel
 
 | Schlüssel / CA | Wo | Zweck |
@@ -449,7 +479,7 @@ zwischen zwei Geräten, „Auf dem iPhone zeigen“, Handoff und das Zifferblatt
 | **Geräteschlüssel** | iOS: Secure Enclave; Android: StrongBox, sonst TEE; je Issuer bzw. Einladung einer, nicht exportierbar. CLI: `device.key`, Datei 0600 | mTLS-Client-Schlüssel und DPoP-Schlüssel zugleich |
 | **OIDC-Tokens** | iOS: Keychain (nur dieses Gerät); Android: verschlüsselte Datei, Schlüssel im Keystore, nicht im Backup. CLI: Speicherverzeichnis | Identität der Person; per DPoP an den Geräteschlüssel gebunden, wenn der Anmeldedienst es unterstützt (`dpop: required`) |
 | **`push_key`** (nur mit Push) | Secret im Cluster; verlässt ihn nie | Wurzel der abgeleiteten Schlüssel für Relay und Geräte ([Push](#push)) |
-| **Leseschlüssel** (Apple Watch) | Keychain der Uhr und Kopie in der Keychain des iPhones; der Relay rechnet ihn nach | liest nur den Stand eines Clusters für eine `device_id` ([Apple Watch](#apple-watch)) |
+| **Leseschlüssel** (Apple Watch, Wear OS) | Apple: Keychain der Uhr und Kopie in der Keychain des iPhones. Wear OS: verschlüsselte Datei der Uhr und des Handys, Schlüssel im Keystore. Der Relay rechnet ihn nach | liest nur den Stand eines Clusters für eine `device_id` ([Apple Watch](#apple-watch), [Wear OS](#wear-os)) |
 
 Belege: [security-grpc.md](security-grpc.md#2-client-pki-root-ca-und-zwischen-ca),
 [ADR-003](adr/003-device-enrollment.md), [app-ios.md](app-ios.md#sicherheitsmodell),
@@ -660,6 +690,7 @@ Betrieb: [security-grpc.md](security-grpc.md), [deploy.md](deploy.md), [relay.md
 | **iOS extensions** | Widgets for the home and lock screen; the Notification Service Extension fills cluster name and details into notifications. | `apps/ios/Widgets/`, `apps/ios/NotificationService/` |
 | **Apple Watch** (not released yet) | Watch app and watch face, part of the iOS app; shows colour and short faults, without access to the cluster ([Apple Watch](#apple-watch-1)). | `apps/ios/Watch/`, `apps/ios/WatchWidgets/`, `apps/ios/KubePulse/Support/Watch*.swift` |
 | **Android app "Kube Pulse"** (Kotlin/Compose) | Same features as iOS, including widgets. UI-free logic lives in the `core` module, shared storage and traffic-light icons in the `shared` module. | `apps/android/core/`, `apps/android/shared/`, `apps/android/app/`, [app-android.md](app-android.md#english) |
+| **Wear OS** (not released yet) | Watch app and watch face as a bundle of its own with the Android app's app ID; shows colour and short faults, without access to the cluster ([Wear OS](#wear-os-1)). | `apps/android/wear/`, `apps/android/core/…/core/watch/`, `apps/android/app/…/kubepulse/watch/`, [app-android.md](app-android.md#watch-wear-os) |
 | **Identity provider** (external) | OIDC issuer such as Keycloak or Zitadel. Issues the tokens; kube-pulse does not run it. Not needed when only invitations are used. | [security-grpc.md](security-grpc.md), `deploy/examples/issuers.yaml` |
 | **Contract** | Protobuf is the only interface: `PulseService` and `EnrollService`. Each app generates its client code from it. | `proto/kubepulse/v1/pulse.proto`, `proto/kubepulse/v1/enroll.proto`, [ADR-004](adr/004-native-apps.md) |
 | **Helm chart** | Deployment, Service, NetworkPolicy, PDB, ClusterRole, Roles and two CRDs (`invitations`, `revocations`). Never creates keys. | `deploy/helm/kube-pulse/`, [deploy.md](deploy.md) |
@@ -966,6 +997,36 @@ devices, "Show on iPhone", Handoff and the watch face on a real watch are unveri
   cluster and minute, 1 h pause after a `401`. The watch face asks for a reload every 20 min, watchOS decides. No push subscription of its
   own and no choice of notification kinds for the watch.
 
+### Wear OS
+
+Status: built and checked on the emulator only, without a paired phone; not released. The test on a real watch is outstanding; the transfer
+between two devices, "Show on phone" and the watch face on a real watch are unverified. Details:
+[app-android.md](app-android.md#watch-wear-os).
+
+- **Same rules as on Apple Watch.** Colour from the relay with the read key, names and fault texts from the phone, the same limits
+  (at most 5 faults per cluster, 80 characters per text, visible for 1 h at most, grey after that; one request per cluster and minute, 1 h
+  pause after a `401`). The logic lives in `apps/android/core/…/core/watch/`, modelled on `apps/ios/Watch`.
+- **A bundle of its own, the same app.** The watch app (`apps/android/wear`) has the phone app's app ID and signature, otherwise Play
+  services deliver nothing between the two. It has no Firebase, no push subscription of its own and only the `INTERNET` permission.
+- **Names and fault texts from the phone** (Data Layer of Play services): per selected cluster the name, last colour with time, short faults,
+  update progress and the read access (relay address, `cluster_id`, `device_id`, read key). Never included: `subscribe_key`, `detail_key`,
+  certificates, tokens. While the phone app sleeps, it sends the current state after every status notification (red, yellow, green,
+  unreachable, did not wake up, reachable again); for red, yellow and green with the relay's fresh colour, fault texts only with
+  "Include details". After every packet the watch also
+  asks the relay itself.
+- **Transfer path.** Bluetooth; without a Bluetooth connection through Google's servers, end-to-end encrypted according to Google
+  ([Data Layer](https://developer.android.com/training/wearables/data/overview)). Play services keep a copy of the packet until every
+  watch with our watch app has confirmed it; then the phone deletes it there.
+- **Storage.** Watch: packet and relay answers in an encrypted file (key in the Keystore, not in backups), shared by app and watch face.
+  Phone: what was last sent, in an encrypted file, while a watch app is present.
+- **Watch face.** The symbol of the worst state and the number of clusters with a problem, never names, never demo examples. The system
+  reloads it about every 20 min and when the app asks; Wear OS decides. In the app's always-on display (Wear OS 6 and later) names and
+  fault texts are hidden and an old status turns grey; Wear OS 3 to 5 first show a blurred picture of the app there.
+- **Show on phone:** the watch only sends the cluster's local ID as the link `kubepulse://cluster/<uuid>`; the phone opens the page of a
+  known cluster behind the app lock.
+- **Unlike on Apple Watch:** notification kinds can be deselected for the watch (page "Watch" on the phone).
+- **The read key cannot be revoked on its own**, as on Apple Watch ([relay.md](relay.md#push-1), [deploy.md](deploy.md)).
+
 ### Trust boundaries and keys
 
 | Key / CA | Where | Purpose |
@@ -976,7 +1037,7 @@ devices, "Show on iPhone", Handoff and the watch face on a real watch are unveri
 | **Device key** | iOS: Secure Enclave; Android: StrongBox, else TEE; one per issuer or invitation, non-exportable. CLI: `device.key`, file mode 0600 | both the mTLS client key and the DPoP key |
 | **OIDC tokens** | iOS: Keychain (this device only); Android: encrypted file, key in the Keystore, excluded from backup. CLI: its store directory | the person's identity; DPoP-bound to the device key if the identity provider supports it (`dpop: required`) |
 | **`push_key`** (only with push) | secret in the cluster; never leaves it | root of the keys derived for relay and devices ([Push](#push-1)) |
-| **Read key** (Apple Watch) | the watch's keychain and a copy in the iPhone's keychain; the relay recomputes it | only reads one cluster's state for one `device_id` ([Apple Watch](#apple-watch-1)) |
+| **Read key** (Apple Watch, Wear OS) | Apple: the watch's keychain and a copy in the iPhone's keychain. Wear OS: an encrypted file on the watch and on the phone, key in the Keystore. The relay recomputes it | only reads one cluster's state for one `device_id` ([Apple Watch](#apple-watch-1), [Wear OS](#wear-os-1)) |
 
 Sources: [security-grpc.md](security-grpc.md#2-client-pki-root-ca-und-zwischen-ca),
 [ADR-003](adr/003-device-enrollment.md), [app-ios.md](app-ios.md#english),

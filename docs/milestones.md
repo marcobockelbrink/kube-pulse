@@ -64,5 +64,9 @@ Aktueller Stand: [README](../README.md).
   the face, clusters and short faults in the app, "Show on iPhone". Relay and agent gained a read key for a cluster's state
   and the flag `updating`. Built and tested in the simulator only; the test on a real watch is outstanding (design:
   [specs/2026-12-24-watch-apps-design.md](superpowers/specs/2026-12-24-watch-apps-design.md)).
+- **Next, not released — Wear OS:** a watch app and a watch face complication for Android with the same rules as on Apple Watch: the
+  symbol of the worst state and the number of clusters with a problem on the face, clusters and short faults in the app, "Show on phone".
+  The phone app gained the page "Watch" (clusters and notification kinds for the watch). Built and checked on the emulator only, without a
+  paired phone; the test on a real watch is outstanding ([app-android.md](app-android.md#watch-wear-os)).
 - Open: an informer cache for pods.
 

@@ -17,6 +17,9 @@ Choose per cluster whether to be told when it turns red or yellow, or green agai
 WIDGETS
 Your clusters' traffic light on the home screen, with the clusters you choose. For the lock screen there is a version without cluster names (depending on the device).
 
+ON YOUR WATCH (WEAR OS)
+The watch app for Wear OS shows your clusters with their colour and up to five short faults per cluster. "Show on phone" opens the cluster's page on your phone. For the watch face there is a complication: the symbol of the worst state and the number of clusters with a problem, in colour where the watch face allows it. The watch face does not update instantly because Wear OS limits this; the notification is the fastest way. The watch app needs Kube Pulse on your phone, where everything is set up.
+
 SAFE BECAUSE IT'S READ-ONLY
 • The app cannot change anything in your cluster. No kubeconfig on your phone, no admin access in your pocket.
 • The device key lives in the hardware-backed Android Keystore (StrongBox where available) and never leaves your phone.
