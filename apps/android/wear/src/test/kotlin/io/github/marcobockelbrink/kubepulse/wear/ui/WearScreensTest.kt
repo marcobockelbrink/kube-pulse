@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -37,6 +40,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.AmbientModeManager
+import androidx.wear.compose.foundation.LocalAmbientModeManager
 import io.github.marcobockelbrink.kubepulse.core.Light
 import io.github.marcobockelbrink.kubepulse.core.push.ClusterRelayState
 import io.github.marcobockelbrink.kubepulse.core.push.PushError
@@ -48,6 +54,7 @@ import io.github.marcobockelbrink.kubepulse.core.watch.WatchStore
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetCluster
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetRelayReading
+import io.github.marcobockelbrink.kubepulse.wear.ACCESS
 import io.github.marcobockelbrink.kubepulse.wear.MemoryStorage
 import io.github.marcobockelbrink.kubepulse.wear.OpenResult
 import io.github.marcobockelbrink.kubepulse.wear.PhoneLink
@@ -56,8 +63,10 @@ import io.github.marcobockelbrink.kubepulse.wear.TestClock
 import io.github.marcobockelbrink.kubepulse.wear.WearModel
 import io.github.marcobockelbrink.kubepulse.wear.cluster
 import io.github.marcobockelbrink.kubepulse.wear.payload
+import io.github.marcobockelbrink.kubepulse.wear.reports
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,6 +83,7 @@ import java.time.Instant
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import kotlin.coroutines.resume
 
 /**
  * Oberfläche auf einer kleinen runden Uhr. Jeder Fall läuft deutsch und englisch. Mit `KP_WEAR_SHOTS=<Verzeichnis>` landen
@@ -269,8 +279,10 @@ abstract class WearScreens(private val german: Boolean) {
             see(button)
             compose.onNode(button).performClick()
             compose.onNode(button).assertIsNotEnabled()
+            compose.onNodeWithText(t("Einen Moment…", "One moment…")).assertIsDisplayed()
             answer.complete(result)
             compose.waitForIdle()
+            missing(t("Einen Moment", "One moment"))
             compose.onNodeWithText(text).assertIsDisplayed() // ohne selbst zu scrollen
             answer = CompletableDeferred()
         }
@@ -341,6 +353,95 @@ abstract class WearScreens(private val german: Boolean) {
     private fun layout(n: SemanticsNode): TextLayoutResult =
         mutableListOf<TextLayoutResult>().also { n.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(it) }.single()
 
+    /** Dauerdisplay, wie es das System steuert: Nur seine Ticks kommen sicher an. */
+    private class FakeAmbient : AmbientModeManager {
+        override var currentAmbientMode: AmbientMode by mutableStateOf(AmbientMode.Interactive)
+        private val waiting = mutableListOf<() -> Unit>()
+        override suspend fun withAmbientTick(block: () -> Unit) = suspendCancellableCoroutine { c ->
+            waiting += {
+                block()
+                c.resume(Unit)
+            }
+        }
+        fun sleep() { currentAmbientMode = AmbientMode.Ambient(isBurnInProtectionRequired = false, isLowBitAmbientSupported = false) }
+        fun wake() { currentAmbientMode = AmbientMode.Interactive }
+        fun tick() = waiting.toList().also { waiting.clear() }.forEach { it() }
+    }
+
+    private val ambient = FakeAmbient()
+    private val clock = TestClock()
+    @Volatile private var asked = 0
+    @Volatile private var relayLight: Light? = null
+    private val prod = UUID.randomUUID()
+
+    /** App mit einem roten Cluster und einem Fehler, Stand jetzt; der Relay antwortet mit [relayLight]. */
+    private fun showApp() {
+        val store = WatchStore(MemoryStorage(), {
+            asked++
+            relayLight?.let { l -> reports(l, clock.now) } ?: Result.failure(PushException(PushError.OFFLINE))
+        }, clock)
+        val model = WearModel(store, NoPhone, {}, clock)
+        runBlocking { model.received(payload(UUID.randomUUID(), 1, cluster(prod, light = WidgetLight.RED, faults = faults(1), relay = ACCESS))) }
+        compose.setContent { CompositionLocalProvider(LocalAmbientModeManager provides ambient) { WearApp(model, clock) } }
+        compose.waitUntil(5_000) { asked == 1 }
+        compose.waitForIdle()
+    }
+
+    /** Im Dauerdisplay ruht die Uhr zwischen den Ticks: Ohne neuen Inhalt wird der Stand trotzdem grau, und das ohne Netz. */
+    @Test
+    fun oldReadingTurnsGreyInAmbientMode() {
+        showApp()
+        compose.onNode(hasText("prod-1") and hasClickAction()).performClick()
+        see("pod-1")
+        compose.runOnIdle { ambient.sleep() }
+        compose.waitForIdle()
+        clock.advance(3601)
+        compose.runOnIdle { ambient.tick() }
+        compose.waitForIdle()
+        see(t("Stand veraltet", "Out of date"))
+        missing("pod-1")
+        repeat(3) {
+            clock.advance(61)
+            compose.runOnIdle { ambient.tick() }
+            compose.waitForIdle()
+        }
+        assertEquals("kein Netz im Dauerdisplay", 1, asked)
+    }
+
+    /** Beim Aufwachen sofort: erst nie das alte Rot, dann die neue Farbe vom Relay. */
+    @Test
+    fun wakingUpShowsTheTruthAndAsksTheRelay() {
+        showApp()
+        compose.runOnIdle { ambient.sleep() }
+        compose.waitForIdle()
+        clock.advance(3601) // ohne einen einzigen Tick
+        compose.runOnIdle { ambient.wake() }
+        compose.waitForIdle()
+        compose.onNode(hasContentDescription(t("prod-1, Stand veraltet", "prod-1, Out of date"))).assertIsDisplayed()
+        compose.waitUntil(5_000) { asked == 2 }
+        clock.advance(61)
+        relayLight = Light.GREEN
+        compose.runOnIdle { ambient.sleep() }
+        compose.waitForIdle()
+        compose.runOnIdle { ambient.wake() }
+        val green = hasContentDescription(t("prod-1, Grün", "prod-1, Green"))
+        compose.waitUntil(5_000) { compose.onAllNodes(green).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** Neu gerechnet wird zur vollen Minute, aber nie erst nach dem Ablauf von Farbe oder Fehlertexten. */
+    @Test
+    fun nextLookIsNeverAfterTheReadingExpires() {
+        val at = Instant.parse("2025-12-23T14:26:40Z")
+        fun next(readingAge: Long, faultAge: Long = readingAge) = nextLook(
+            content(cluster(at = at.minusSeconds(readingAge), faults = faults(1), faultsAt = at.minusSeconds(faultAge))), at,
+        )
+        assertEquals(Instant.parse("2025-12-23T14:27:00Z"), next(60))
+        assertEquals("Farbe", at.plusSeconds(6), next(3595))
+        assertEquals("Fehler", at.plusSeconds(4), next(60, 3597))
+        assertEquals("schon abgelaufen", Instant.parse("2025-12-23T14:27:00Z"), next(3700))
+        assertEquals(Instant.parse("2025-12-23T14:27:00Z"), nextLook(null, at))
+    }
+
     /** Krone oder Lünette scrollen beide Seiten, ohne dass vorher jemand die Anzeige berührt. */
     @OptIn(ExperimentalTestApi::class)
     @Test
@@ -368,7 +469,7 @@ abstract class WearScreens(private val german: Boolean) {
     private object NoPhone : PhoneLink {
         override suspend fun ack(epoch: UUID, seq: Long) = Unit
         override suspend fun need() = Unit
-        override suspend fun latest(): String? = null
+        override suspend fun latest(): Result<String?> = Result.success(null)
         override suspend fun open(id: UUID) = OpenResult.UNREACHABLE
     }
 

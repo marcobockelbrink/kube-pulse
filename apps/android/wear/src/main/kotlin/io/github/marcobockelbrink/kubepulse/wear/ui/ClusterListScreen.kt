@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -25,7 +24,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.AmbientModeManager
+import androidx.wear.compose.foundation.AmbientTickEffect
+import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.items
@@ -42,12 +46,15 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import io.github.marcobockelbrink.kubepulse.core.watch.WatchContent
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetBoard
+import io.github.marcobockelbrink.kubepulse.core.widget.WidgetCluster
 import io.github.marcobockelbrink.kubepulse.core.widget.WidgetLight
 import io.github.marcobockelbrink.kubepulse.wear.R
 import io.github.marcobockelbrink.kubepulse.wear.WearModel
 import kotlinx.coroutines.delay
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 private const val LIST = "list"
@@ -56,7 +63,10 @@ private const val LIST = "list"
 @Composable
 fun WearApp(model: WearModel, clock: Clock) = WearTheme {
     val content by model.content.collectAsStateWithLifecycle()
-    val now = rememberNow(content, clock)
+    val ambient = LocalAmbientModeManager.current
+    val asleep = ambient?.currentAmbientMode is AmbientMode.Ambient
+    val now = rememberNow(content, clock, ambient, asleep)
+    KeepFresh(model, asleep)
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     val shown = content?.clusters?.firstOrNull { it.first.id.toString() == open }
     // Entfernter Cluster: seine Seite schließen, auch wenn er später wiederkommt.
@@ -81,19 +91,47 @@ fun WearApp(model: WearModel, clock: Clock) = WearTheme {
     }
 }
 
-/** Jede volle Minute und mit jedem neuen Inhalt neu: Ein alter Stand wird auch ohne neue Daten grau. */
+/** Im Dauerdisplay fragt die App weder Relay noch Handy; beim Aufwachen gleich wieder. */
 @Composable
-private fun rememberNow(content: WatchContent?, clock: Clock): Instant {
+private fun KeepFresh(model: WearModel, asleep: Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val minute by produceState(clock.instant(), lifecycle, clock) {
+    LaunchedEffect(model, lifecycle, asleep) {
+        if (asleep) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            model.opened()
+            model.keepFresh()
+        }
+    }
+}
+
+/** Wann der Inhalt spätestens neu zu rechnen ist: zur vollen Minute oder sobald eine Farbe oder ein Fehlertext abläuft. */
+internal fun nextLook(content: WatchContent?, now: Instant): Instant {
+    val clusters = content?.clusters.orEmpty()
+    val faults = clusters.mapNotNull { (c, _) -> c.faultsAt?.plus(WidgetCluster.VALID_FOR)?.plusSeconds(1) }.filter { it > now }
+    val minute = now.truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
+    return (faults + listOfNotNull(WidgetBoard.nextChange(clusters.map { it.second }, now), minute)).min()
+}
+
+/**
+ * Der Zeitpunkt, für den gezeigt wird: neu mit jedem neuen Inhalt, zu [nextLook] und beim Wechsel ins Dauerdisplay und
+ * zurück. Dort ruht die Uhr, und `delay` kommt zu spät: Dann rechnen die Ticks des Systems, sonst bliebe ein altes Grün stehen.
+ */
+@Composable
+private fun rememberNow(content: WatchContent?, clock: Clock, ambient: AmbientModeManager?, asleep: Boolean): Instant {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state by lifecycle.currentStateAsState()
+    var tick by remember(clock) { mutableStateOf(clock.instant()) }
+    LaunchedEffect(content, clock, lifecycle, asleep) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                value = clock.instant()
-                delay(60_000 - value.toEpochMilli().mod(60_000L))
+                val now = clock.instant()
+                tick = now
+                delay(Duration.between(now, nextLook(content, now)).toMillis())
             }
         }
     }
-    return remember(minute, content, clock) { clock.instant() }
+    ambient?.AmbientTickEffect { tick = clock.instant() }
+    return remember(tick, content, clock, asleep, state) { clock.instant() }
 }
 
 /** Startseite: gewählte Cluster, der schlimmste zuerst. */

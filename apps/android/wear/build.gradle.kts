@@ -103,6 +103,18 @@ val kpAllowedPermissions = setOf(
     "io.github.marcobockelbrink.kubepulse.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 )
 
+// Was signiert ist, geht zu Google Play: dort gehören die Codes bis 1000000 dem Handy. Unsigniert (CI) bleibt der Standard erlaubt.
+if (kpUploadSigning != null) {
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        val code = kpWearVersionCode.get()
+        doFirst {
+            if (code < 1_000_001) {
+                throw GradleException("Versionscode der Uhr ist $code. Ein signierter Release-Build braucht mindestens 1000001: -Pkp.wearVersionCode=1000001")
+            }
+        }
+    }
+}
+
 androidComponents {
     onVariants { variant ->
         val cap = variant.name.replaceFirstChar { it.uppercase() }

@@ -58,8 +58,8 @@ interface PhoneLink {
     /** Nichts da: bitte alles schicken. */
     suspend fun need()
 
-    /** Paket, das noch in der Data Layer liegt (bis das Handy die Bestätigung bekam). */
-    suspend fun latest(): String?
+    /** Paket, das noch in der Data Layer liegt (bis das Handy die Bestätigung bekam); `null`: keins da, Fehler: nicht zu erfahren. */
+    suspend fun latest(): Result<String?>
     suspend fun open(id: UUID): OpenResult
 }
 
@@ -116,7 +116,7 @@ class DataLayerPhone(context: Context) : PhoneLink {
 
     override suspend fun need() = put(NEED_PATH) { putString("id", UUID.randomUUID().toString()) }
 
-    override suspend fun latest(): String? = orNull {
+    override suspend fun latest(): Result<String?> = attempt {
         val items = call { Wearable.getDataClient(app).getDataItems(Uri.Builder().scheme("wear").path(STATE_PATH).build()) }
         try {
             items.firstNotNullOfOrNull { statePayload(it.uri, DataMapItem.fromDataItem(it).dataMap) }
@@ -140,15 +140,15 @@ class DataLayerPhone(context: Context) : PhoneLink {
     }
 
     private suspend fun put(path: String, fill: DataMap.() -> Unit) {
-        orNull { call { Wearable.getDataClient(app).putDataItem(PutDataMapRequest.create(path).apply { dataMap.fill() }.asPutDataRequest().setUrgent()) } }
+        attempt { call { Wearable.getDataClient(app).putDataItem(PutDataMapRequest.create(path).apply { dataMap.fill() }.asPutDataRequest().setUrgent()) } }
     }
 
-    private suspend fun <T> orNull(work: suspend () -> T?): T? = try {
-        work()
+    private suspend fun <T> attempt(work: suspend () -> T): Result<T> = try {
+        Result.success(work())
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Exception) {
-        null
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     /** Vorher selbst nach den Play-Diensten sehen: Ihre Bibliothek zeigte sonst eine eigene Mitteilung (wie in :app). */

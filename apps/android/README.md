@@ -73,7 +73,7 @@ Ohne `KP_UPLOAD_KEY_PASSWORD` bleibt `bundleRelease` unsigniert (CI). Ist das Pa
 
 - `versionCode` aus der Gradle-Property `kp.versionCode` (Standard 1), z. B. `./gradlew -Pkp.versionCode=7 …`
 - Uhr: eigene Property `kp.wearVersionCode` (Standard 1000000), hochgeladene Codes ab 1000001. Google Play verlangt, dass jeder
-  Code in der ganzen App (Handy und Uhr) nur einmal vorkommt.
+  Code in der ganzen App (Handy und Uhr) nur einmal vorkommt. Ein signierter Release-Build der Uhr mit kleinerem Code bricht ab.
 - `versionName` aus der Datei `VERSION` im Repo-Wurzelverzeichnis, sonst `0.1.0`
 
 ## Abhängigkeiten prüfen

@@ -6,9 +6,12 @@ import io.github.marcobockelbrink.kubepulse.core.watch.faceReloadNeeded
 import io.github.marcobockelbrink.kubepulse.core.watch.faceSchedule
 import io.github.marcobockelbrink.kubepulse.wear.face.FaceMemory
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -62,29 +65,50 @@ class WearModel(
         val saved = try {
             store.accept(json)
         } catch (_: IOException) {
-            null // Ablage gesperrt: Das Paket bleibt in der Data Layer, siehe [mayReread].
-        } ?: return
+            return // Ablage gesperrt: Das Paket bleibt in der Data Layer, siehe [mayReread].
+        }
         mayReread = false
+        if (saved == null) return
         show(face = true)
         if (saved.isNew) arrived.trySend(Unit)
         phone.ack(saved.epoch, saved.seq)
     }
 
-    /** Zeigt sofort das Gespeicherte und fragt dann den Relay. */
-    suspend fun refresh() {
-        if (content.value == null) show(face = false)
-        if (mayReread) phone.latest()?.let { received(it) }
-        store.content(fetching = true)
-        show(face = true)
-        if (askNow()) phone.need()
+    /** Zeigt sofort das Gespeicherte und fragt dann den Relay, daneben das Handy. */
+    suspend fun refresh() = coroutineScope {
+        launch { askPhone() }
+        askRelay()
     }
 
-    /** Solange die App zu sehen ist: jede Minute neu laden, nach einem neuen Paket gleich. Endet nur durch Abbruch. */
-    suspend fun keepFresh() {
+    /**
+     * Solange die App zu sehen ist: jede Minute neu laden, nach einem neuen Paket gleich. Endet nur durch Abbruch. Relay und
+     * Handy getrennt: Hängen die Play-Dienste, kommt die Farbe trotzdem.
+     */
+    suspend fun keepFresh() = coroutineScope {
+        launch {
+            while (true) {
+                askPhone()
+                delay(REFRESH_AFTER.toMillis())
+            }
+        }
         while (true) {
-            refresh()
+            askRelay()
             withTimeoutOrNull(REFRESH_AFTER.toMillis()) { arrived.receive() }
         }
+    }
+
+    private suspend fun askRelay() {
+        if (content.value == null) show(face = false)
+        store.content(fetching = true)
+        show(face = true)
+    }
+
+    /** Holt ein verpasstes Paket nach; ist sonst nichts da, bittet es das Handy darum. */
+    private suspend fun askPhone() {
+        if (mayReread) {
+            phone.latest().onSuccess { missed -> if (missed == null) mayReread = false else received(missed) }
+        }
+        if (askNow()) phone.need()
     }
 
     /** „Auf dem Handy zeigen“. */
@@ -115,7 +139,7 @@ class WearModel(
     private suspend fun askNow(): Boolean = showing.withLock {
         val now = clock.instant()
         val recently = asked?.let { Duration.between(it, now) }?.let { !it.isNegative && it < REFRESH_AFTER } ?: false
-        if (content.value?.source != WatchContent.Source.NOTHING || !mayAsk || recently) return@withLock false
+        if (!mayAsk || recently || store.content(fetching = false).source != WatchContent.Source.NOTHING) return@withLock false
         mayAsk = false
         asked = now
         true

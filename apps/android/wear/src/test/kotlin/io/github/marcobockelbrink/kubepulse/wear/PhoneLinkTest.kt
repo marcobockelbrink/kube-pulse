@@ -54,6 +54,7 @@ class PhoneLinkTest {
         assertNull(nodes.started)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun refusedOrSilentPhoneIsFailed() = runTest {
         val nodes = FakeNodes(app = listOf("handy"))

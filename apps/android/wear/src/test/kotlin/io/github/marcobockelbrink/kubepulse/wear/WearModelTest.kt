@@ -43,7 +43,13 @@ class WearModelTest {
             sent += "ack $epoch $seq"
         }
         override suspend fun need() { sent += "need" }
-        override suspend fun latest(): String? = latest
+        /** Eigene Antwort auf das Nachsehen, sonst [latest]. */
+        @Volatile var lookup: (suspend () -> Result<String?>)? = null
+        @Volatile var lookups = 0
+        override suspend fun latest(): Result<String?> {
+            lookups++
+            return lookup?.invoke() ?: Result.success(latest)
+        }
         override suspend fun open(id: UUID): OpenResult = result.also { opened += id }
     }
 
@@ -140,6 +146,40 @@ class WearModelTest {
         assertEquals(listOf(prod), model.content.value?.clusters?.map { it.first.id })
         model.refresh()
         assertEquals("nur einmal je Öffnen", 1, phone.sent.size)
+    }
+
+    /** „Nichts da“ genügt einmal je Öffnen; nur was nicht zu erfahren war, wird noch einmal gefragt. */
+    @Test
+    fun looksAgainOnlyAfterAFailedLookup() = test {
+        val model = make()
+        phone.lookup = { Result.failure(java.io.IOException("timeout")) }
+        model.opened()
+        model.refresh()
+        model.refresh()
+        assertEquals(2, phone.lookups)
+        phone.lookup = null
+        model.refresh()
+        model.refresh()
+        assertEquals(3, phone.lookups)
+        model.opened()
+        model.refresh()
+        assertEquals(4, phone.lookups)
+    }
+
+    /** Hängen die Play-Dienste, kommen Farbe und neue Pakete trotzdem sofort beim Relay an. */
+    @Test
+    fun hangingDataLayerDoesNotDelayTheRelay() = test {
+        relay = { reports(Light.RED, clock.now) }
+        phone.lookup = { CompletableDeferred<Result<String?>>().await() }
+        make().received(payload(epoch, 1, cluster(prod, light = WidgetLight.GREEN, relay = ACCESS)))
+        val model = make()
+        model.opened()
+        val running = launch { model.keepFresh() }
+        withTimeout(5_000) { model.content.first { model.light() == WidgetLight.RED } }
+        val other = WatchRelayAccess(ACCESS.url, "ffeeddccbbaa99887766554433221100", ACCESS.deviceId, ACCESS.readKey)
+        model.received(payload(epoch, 2, cluster(prod, light = WidgetLight.GREEN, relay = other)))
+        withTimeout(5_000) { model.content.first { model.light() == WidgetLight.RED } }
+        running.cancelAndJoin()
     }
 
     /** Führt aus, was der Test freigibt: So bleibt ein Laden genau zwischen Ablage und Anzeige stehen. */

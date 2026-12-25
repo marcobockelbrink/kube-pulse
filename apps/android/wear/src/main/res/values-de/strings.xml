@@ -15,6 +15,7 @@
     </plurals>
     <string name="watch_faults_seen">%1$s, gesehen um %2$s</string>
     <string name="watch_open">Auf dem Handy zeigen</string>
+    <string name="watch_open_asking">Einen Moment…</string>
     <string name="watch_open_shown">Am Handy geöffnet</string>
     <string name="watch_open_failed">Nicht geklappt. Öffne Kube Pulse auf dem Handy</string>
     <string name="watch_open_unreachable">Handy nicht erreichbar</string>

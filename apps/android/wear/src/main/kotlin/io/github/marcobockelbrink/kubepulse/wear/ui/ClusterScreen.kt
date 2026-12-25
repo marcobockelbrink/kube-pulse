@@ -53,7 +53,8 @@ fun ClusterScreen(cluster: WatchCluster, widget: WidgetCluster, demo: Boolean, n
     var asking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<OpenResult?>(null) }
     // Die Antwort steht unter dem Knopf: hinscrollen, sonst bliebe sie auf der kleinen Anzeige verborgen.
-    LaunchedEffect(result) { if (result != null) listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1) }
+    val answer = if (asking) stringResource(R.string.watch_open_asking) else result?.text(context)
+    LaunchedEffect(answer) { if (answer != null) listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1) }
 
     ScreenScaffold(scrollState = listState) { padding ->
         TransformingLazyColumn(Modifier.fillMaxSize(), listState, padding) {
@@ -95,7 +96,7 @@ fun ClusterScreen(cluster: WatchCluster, widget: WidgetCluster, demo: Boolean, n
                     WholeText(stringResource(R.string.watch_open), Modifier.weight(1f).padding(start = 8.dp), align = TextAlign.Start)
                 }
             }
-            result?.let { item { WholeText(it.text(context), Modifier.free().semantics { liveRegion = LiveRegionMode.Polite }, MaterialTheme.typography.bodySmall) } }
+            answer?.let { item { WholeText(it, Modifier.free().semantics { liveRegion = LiveRegionMode.Polite }, MaterialTheme.typography.bodySmall) } }
         }
     }
 }

@@ -17,6 +17,7 @@
     </plurals>
     <string name="watch_faults_seen">%1$s, seen at %2$s</string>
     <string name="watch_open">Show on phone</string>
+    <string name="watch_open_asking">One moment…</string>
     <string name="watch_open_shown">Opened on your phone</string>
     <string name="watch_open_failed">That didn’t work. Open Kube Pulse on your phone</string>
     <string name="watch_open_unreachable">Phone not reachable</string>
