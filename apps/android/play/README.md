@@ -33,7 +33,7 @@ Dem Emulator fehlt ein gekoppeltes Handy, deshalb kommen die Pakete über einen 
 1. Emulator starten, ohne etwas zu speichern (AVD mit Wear OS 6, 454 × 454, nicht rund):
    `emulator -avd <AVD> -read-only -no-window -no-snapshot-save -port <freier Port>`
 2. Nur im Arbeitsverzeichnis `apps/android/wear/src/debug/` anlegen: ein `AndroidManifest.xml` mit einem `BroadcastReceiver` und die Klasse
-   dazu. Der Empfänger liest `files/shot.json` und ruft damit das echte `deliver(listOf(json), app.model, app.face)` aus `PhoneLink.kt` auf,
+   dazu. Der Empfänger liest `files/shot.json` und ruft damit das echte `deliver(listOf(json), app.model, app.face, app.faceLoader::refresh)` aus `PhoneLink.kt` auf,
    genau wie sonst `PhoneListener`. Dann `./gradlew :wear:assembleDebug` und das Debug-APK installieren.
 3. Sprache und Zeitformat: `adb shell cmd locale set-app-locales io.github.marcobockelbrink.kubepulse --locales de-DE` (bzw. `en-US`) und
    `adb shell settings put system time_12_24 24` (bzw. `12`). Die Sprache der Uhr selbst lässt sich ohne Handy nicht ändern.
@@ -76,7 +76,7 @@ The emulator has no paired phone, so the packets come through a throwaway receiv
 1. Start the emulator without saving anything (AVD with Wear OS 6, 454 × 454, not round):
    `emulator -avd <AVD> -read-only -no-window -no-snapshot-save -port <free port>`
 2. In the working tree only, create `apps/android/wear/src/debug/`: an `AndroidManifest.xml` with a `BroadcastReceiver` and its class. The
-   receiver reads `files/shot.json` and calls the real `deliver(listOf(json), app.model, app.face)` from `PhoneLink.kt` with it, exactly as
+   receiver reads `files/shot.json` and calls the real `deliver(listOf(json), app.model, app.face, app.faceLoader::refresh)` from `PhoneLink.kt` with it, exactly as
    `PhoneListener` does. Then `./gradlew :wear:assembleDebug` and install the debug APK.
 3. Language and time format: `adb shell cmd locale set-app-locales io.github.marcobockelbrink.kubepulse --locales de-DE` (or `en-US`) and
    `adb shell settings put system time_12_24 24` (or `12`). The language of the watch itself cannot be changed without a phone.
