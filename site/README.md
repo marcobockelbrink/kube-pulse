@@ -44,8 +44,8 @@ What `--apply` does, in order: preliminary checks (including `check.sh` and
 Caddyfile ("before") → confirmation prompt → backup of the Caddyfile with sha256 →
 `rsync` of the files → write `sites/kube-puls.caddy` → check the sha256 again and
 only then append the import line → `caddy validate` → `caddy reload` → HTTP codes
-"after" (any difference = error) → smoke test of the new site (6 pages HTTP 200 and
-exactly the CSP from `site/caddy/kube-puls.caddy`, waiting up to 60 s for the first
+"after" (any difference = error) → smoke test of the new site (6 pages HTTP 200, `/`
+without a language 302 and exactly the CSP from `site/caddy/kube-puls.caddy`, waiting up to 60 s for the first
 certificate).
 
 `--check` also warns if the Caddyfile or a `sites/*.caddy` contains a `log`
@@ -162,9 +162,10 @@ rm -r kube-puls
 
 ## Language of the start page
 
-If the first language of the browser is not German, Caddy redirects `/` to `/en/` (302, `Accept-Language`). Without a
-language (search engines) it stays German. Links to the German start page are therefore always `/?lang=de`, which keeps
-the page German without a cookie. No other page redirects.
+Only a browser whose first language is German gets the German page on `/`. Caddy redirects everyone else to `/en/` (302,
+`Accept-Language`), also clients that send no language (search engines, link previews). Links to the German start page
+are therefore always `/?lang=de`, which keeps the page German without a cookie. It is also the canonical address of the
+German page for search engines (`canonical`, `hreflang`, `sitemap.xml`). No other page redirects.
 
 ## Tests
 
