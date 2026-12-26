@@ -55,6 +55,12 @@ func minimalValues() map[string]any {
 // template runs `helm template` with values and returns stdout, stderr and the error.
 func template(t *testing.T, values map[string]any) (string, string, error) {
 	t.Helper()
+	return templateIn(t, "kube-pulse", values)
+}
+
+// templateIn is template for a release in the given namespace.
+func templateIn(t *testing.T, namespace string, values map[string]any) (string, string, error) {
+	t.Helper()
 	bin := helmBin(t)
 	raw, err := yaml.Marshal(values)
 	if err != nil {
@@ -64,7 +70,8 @@ func template(t *testing.T, values map[string]any) (string, string, error) {
 	if err := os.WriteFile(vf, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, "template", "t", chartDir, "--namespace", "kube-pulse", "-f", vf)
+	cmd := exec.Command(bin, "template", "t", chartDir, "-f", vf)
+	cmd.Env = append(os.Environ(), "HELM_NAMESPACE="+namespace)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err = cmd.Run()
@@ -520,20 +527,25 @@ func TestPushOffByDefault(t *testing.T) {
 }
 
 // pushSecretCommand passes the push key through stdin, so it does not show up
-// in the process list.
-const pushSecretCommand = `openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic kube-pulse-push --from-file=push_key=/dev/stdin`
+// in the process list. It names the namespace of the release: in any other
+// namespace the agent would not find the secret.
+const pushSecretCommand = `openssl rand -hex 32 | tr -d '\n' | kubectl -n kube-pulse create secret generic kube-pulse-push --from-file=push_key=/dev/stdin`
 
 // Every hint in the chart on how to create the push secret uses the command
-// that keeps the key out of the process list.
-func TestPushKeyHintsKeepKeyOutOfProcessList(t *testing.T) {
+// that keeps the key out of the process list and names the namespace.
+func TestPushSecretHints(t *testing.T) {
 	chart := os.DirFS("kube-pulse")
 	for _, name := range []string{"values.yaml", "templates/NOTES.txt", "README.md", "README.de.md"} {
 		b, err := fs.ReadFile(chart, name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), pushSecretCommand) {
-			t.Errorf("%s must contain %q", name, pushSecretCommand)
+		want := pushSecretCommand
+		if name == "templates/NOTES.txt" { // filled in by Helm
+			want = strings.Replace(want, "-n kube-pulse ", "-n {{ .Release.Namespace }} ", 1)
+		}
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s must contain %q", name, want)
 		}
 		if strings.Contains(string(b), "--from-literal=push_key") {
 			t.Errorf("%s passes the push key as an argument", name)
@@ -546,13 +558,14 @@ func TestPushKeyHintsKeepKeyOutOfProcessList(t *testing.T) {
 func TestPushRequiresSecretName(t *testing.T) {
 	v := pushValues()
 	v["push"] = map[string]any{"enabled": true}
-	_, stderr, err := template(t, v)
+	// Not the documented namespace: the message must name that of the release.
+	_, stderr, err := templateIn(t, "monitoring", v)
 	if err == nil {
 		t.Fatal("push.enabled without secretName must fail")
 	}
 	for _, want := range []string{
 		"push.secretName",
-		pushSecretCommand,
+		strings.Replace(pushSecretCommand, "-n kube-pulse ", "-n monitoring ", 1),
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("error must contain %q, got: %s", want, stderr)
