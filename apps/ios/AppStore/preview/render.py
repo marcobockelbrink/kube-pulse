@@ -35,7 +35,7 @@ SCENES = [
     ("history", 0.0, 5.2),
     ("green", 0.0, BEFORE_GREEN + AFTER_GREEN),
 ]
-FAST = ("scroll", "certificates", 1.4)  # fast forward between pods and certificates
+FAST = 1.4  # fast forward from the end of the pods to the certificates, played in this many seconds
 
 
 def marks(lang):
@@ -52,8 +52,9 @@ def turns_green(video, begin):
          "-vf", f"fps={rate},trim=start={begin:.3f},scale={W}:-2,crop=2:2:442:590,scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         check=True, capture_output=True).stdout
     green = [r < 100 and g > 150 and b < 140 for r, g, b in zip(raw[::3], raw[1::3], raw[2::3])]
-    first = green.index(True) if True in green else None
-    if first is None or not all(green[first:first + int(AFTER_GREEN * rate)]):
+    first = green.index(True) if True in green else len(green)
+    needed = int(AFTER_GREEN * rate)
+    if green[first:first + needed] != [True] * needed:  # also too short if the take ends early
         raise SystemExit(f"{video} does not stay green for {AFTER_GREEN} s: record again")
     return begin + first / rate
 
@@ -102,13 +103,13 @@ def render(lang, tmp):
         chains.append(f"[{i + 1}:v]format=rgba,{fades}[c{i}]")
         chains.append(f"[v{i}][c{i}]overlay=eof_action=pass:format=auto,fps={FPS},format=yuv420p,settb=1/{FPS}[p{i}]")
 
-    first, last, fast = FAST
-    span = at[last] - at[first]
-    chains.append(f"[s{len(SCENES)}]trim={at[first]:.3f}:{at[last]:.3f},setpts=(PTS-STARTPTS)*{fast / span:.5f},"
+    # Starts exactly where the pods end, so that no part of the scrolling is missing or shown twice.
+    begin, end = at["pods"] + SCENES[2][1] + SCENES[2][2], at["certificates"]
+    chains.append(f"[s{len(SCENES)}]trim={begin:.3f}:{end:.3f},setpts=(PTS-STARTPTS)*{FAST / (end - begin):.5f},"
                   f"fps={FPS},format=yuv420p,settb=1/{FPS}[fast]")
     # Scrolling continues without a break: pods, fast forward and certificates are one piece.
     chains.append(f"[p2][fast][p3]concat=n=3:v=1,fps={FPS},settb=1/{FPS}[page]")
-    pieces = [("p0", SCENES[0][2]), ("p1", SCENES[1][2]), ("page", SCENES[2][2] + fast + SCENES[3][2]),
+    pieces = [("p0", SCENES[0][2]), ("p1", SCENES[1][2]), ("page", SCENES[2][2] + FAST + SCENES[3][2]),
               ("p4", SCENES[4][2]), ("p5", SCENES[5][2])]
     joined, total = pieces[0]
     for n, (name, length) in enumerate(pieces[1:]):

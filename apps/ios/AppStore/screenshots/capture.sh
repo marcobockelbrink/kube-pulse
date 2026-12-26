@@ -41,6 +41,15 @@ for rt, devs in sorted(json.load(sys.stdin)["devices"].items(), key=lambda kv: v
 [ -n "$SIM_UDID" ] || { echo "ERROR: no simulator '$DEVICE' found" >&2; exit 1; }
 
 DISPLAY_ARGS=() ACTION=build SIGNING=()
+# By the simulator itself: SIM_UDID may name another device than DEVICE.
+SIM_TYPE="$(xcrun simctl list -j devices available | (cd / && python3 -I -c '
+import json, sys
+print(next((d["deviceTypeIdentifier"] for devs in json.load(sys.stdin)["devices"].values() for d in devs if d["udid"] == sys.argv[1]), ""))' "$SIM_UDID"))"
+case "$SIM_TYPE" in
+  "") echo "ERROR: simulator $SIM_UDID is not available" >&2; exit 1 ;;
+  *iPhone-Duo) DEVICE="iPhone Duo" ;;
+  *) case "$DEVICE" in *Duo*) echo "ERROR: $SIM_UDID is not an iPhone Duo" >&2; exit 1 ;; esac ;;
+esac
 case "$DEVICE" in *"iPhone Duo"*)
   DISPLAY_ARGS=(--display=3)  # the inner display
   # The hinge only moves from a UI test, so the tests are built too (ad hoc signed like in the Makefile).
