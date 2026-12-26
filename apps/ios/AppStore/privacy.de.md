@@ -22,9 +22,7 @@ angegeben ist, und die führt zu einer Person. App Store Connect kennt je Datent
 sind, unter anderem muss das Formular den Namen oder Kontonamen des Nutzers deutlich zeigen. Die App hat keine Konten,
 deshalb verlassen wir uns nicht auf die Ausnahme ([Apples Regeln](https://developer.apple.com/app-store/app-privacy-details/), gelesen am 26.12.2026).
 
-**Stand im App Store am 23.12.2026** (öffentliche Seite, Version 1.3.1): „Kennungen: Geräte-ID“, nicht verknüpft, Zweck
-„Sonstige Zwecke“. **Offen:** die Angaben zum Feedback fehlen dort, und der Zweck der Geräte-ID sollte
-„App-Funktionalität“ sein.
+**Stand im App Store am 26.12.2026:** eingetragen wie in der Tabelle; auf der öffentlichen Seite des deutschen Stores bestätigt.
 
 Keine Analyse-, Werbe- oder Absturz-SDKs. Für die Überwachung spricht die App nur mit dem Agenten und dem Anmeldedienst
 des Nutzers. Cluster-Liste, Verlauf (7 Tage), Tokens, Zertifikate und Geräteschlüssel bleiben auf dem Gerät.
