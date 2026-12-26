@@ -7,13 +7,20 @@
 Can only be changed in the web interface, not through the API.
 
 **What the app sends to the developer** (only if the user turns on notifications or sends feedback;
-not linked to identity, no tracking):
+no tracking):
 
-| Apple's category | What | When | Purpose |
-|---|---|---|---|
-| Identifiers → Device ID | random device ID, APNs token | notifications on | App Functionality |
-| Contact Info → Email Address | voluntary | feedback | customer support (App Functionality) |
-| User Content → Photos, Other User Content | text, up to 3 pictures | feedback | customer support (App Functionality) |
+| Apple's category | What | When | Purpose | Linked to identity |
+|---|---|---|---|---|
+| Identifiers → Device ID | random device ID, APNs token | notifications on | App Functionality | no (random IDs only) |
+| Contact Info → Email Address | voluntary | feedback | customer support (App Functionality) | yes |
+| User Content → Photos, Other User Content | text, up to 3 pictures | feedback | customer support (App Functionality) | yes |
+
+**Why feedback counts as linked:** the server stores text and pictures together with the email address, if one is given,
+and that address leads to a person. App Store Connect has one answer per data type, so the stricter one applies to all feedback.
+
+**Why feedback is declared at all:** Apple makes optional feedback forms exempt only if every condition is met, among them
+that the form prominently shows the user's name or account name. The app has no accounts, so we do not rely on the exemption
+([Apple's rules](https://developer.apple.com/app-store/app-privacy-details/), read on 2026-12-26).
 
 **State in the App Store on 2026-12-23** (public page, version 1.3.1): "Identifiers: Device ID", not linked, purpose
 "Other Purposes". **Open:** the feedback details are missing there, and the purpose of the device ID should
