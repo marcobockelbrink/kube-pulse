@@ -7,6 +7,7 @@ package helm_test
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -525,8 +526,9 @@ const pushSecretCommand = `openssl rand -hex 32 | tr -d '\n' | kubectl create se
 // Every hint in the chart on how to create the push secret uses the command
 // that keeps the key out of the process list.
 func TestPushKeyHintsKeepKeyOutOfProcessList(t *testing.T) {
+	chart := os.DirFS("kube-pulse")
 	for _, name := range []string{"values.yaml", "templates/NOTES.txt", "README.md", "README.de.md"} {
-		b, err := os.ReadFile(filepath.Join("kube-pulse", name))
+		b, err := fs.ReadFile(chart, name)
 		if err != nil {
 			t.Fatal(err)
 		}
