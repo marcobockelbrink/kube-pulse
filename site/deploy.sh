@@ -36,7 +36,7 @@
 #    8. caddy validate          9. caddy reload
 #   10. host list after; hosts that differ are probed twice more, 5 s apart;
 #       a difference that persists is a failure
-#   11. smoke test of the new site (6 pages HTTP 200 + exactly the CSP of
+#   11. smoke test of the new site (6 pages HTTP 200, bare "/" 302 + exactly the CSP of
 #       site/caddy/kube-puls.caddy), retried for KP_SMOKE_WAIT seconds (first
 #       request issues the certificate)
 #
@@ -82,7 +82,8 @@ BLOCK="$SITE_DIR/caddy/kube-puls.caddy"
 SITE_HOST="kube-pulse.app"
 IMPORT_LINE='import sites/*.caddy'
 CADDY_CONFIG="/etc/caddy/Caddyfile" # path inside the Caddy container
-SMOKE_PATHS=(/ /en/ /datenschutz/ /en/privacy/ /support/ /en/support/)
+START_DE="/?lang=de" # the German start page; bare "/" goes to /en/ without a language (302)
+SMOKE_PATHS=("$START_DE" /en/ /datenschutz/ /en/privacy/ /support/ /en/support/)
 
 KP_ENV_FILE="${KP_ENV_FILE:-$SITE_DIR/deploy.env}"
 KP_SSH="${KP_SSH:-ssh}"
@@ -479,8 +480,8 @@ do_check() {
   elif items="$(grep -v '^\.d' <<<"$items" || true)"; [ -z "$items" ]; then say "site files: in sync"
   else say "site files: differ"; printf '%s\n' "$items" | sed 's/^/    /'; okay=1; fi
   code="$(host_codes "$SITE_HOST" | awk '{print $2}')"
-  say "https://$SITE_HOST/: HTTP $code"
-  [ "$code" = 200 ] || okay=1
+  say "https://$SITE_HOST/: HTTP $code (302 expected: no language goes to /en/)"
+  [ "$code" = 302 ] || okay=1
   log_watch
   return "$okay"
 }
@@ -509,7 +510,10 @@ smoke_once() {
     say "    $p -> $code"
     [ "$code" = 200 ] || fails=1
   done
-  hdr="$(remote "$KP_CURL -sS -o /dev/null -D - --max-time 10 'https://$SITE_HOST/' 2>/dev/null" || true)"
+  code="$(host_codes "$SITE_HOST" | awk '{print $2}')"
+  say "    / -> $code (302 expected: no language goes to /en/)"
+  [ "$code" = 302 ] || fails=1
+  hdr="$(remote "$KP_CURL -sS -o /dev/null -D - --max-time 10 'https://$SITE_HOST$START_DE' 2>/dev/null" || true)"
   csp="$(printf '%s\n' "$hdr" | tr -d '\r' | grep -i '^content-security-policy:' || true)"
   n="$(if [ -n "$csp" ]; then printf '%s\n' "$csp" | wc -l | tr -d ' '; else echo 0; fi)"
   csp="${csp#*:}"; csp="${csp#"${csp%%[![:space:]]*}"}"; csp="${csp%"${csp##*[![:space:]]}"}"
