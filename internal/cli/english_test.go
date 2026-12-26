@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,7 +32,15 @@ func TestNoGermanStringLiterals(t *testing.T) {
 				return err
 			}
 			ast.Inspect(file, func(n ast.Node) bool {
-				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && germanText.MatchString(lit.Value) {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				// Unquoted, otherwise the n of an escaped newline hides the word after it.
+				text, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Errorf("%s: %v", fset.Position(lit.Pos()), err)
+				} else if germanText.MatchString(text) {
 					t.Errorf("%s: German text %s", fset.Position(lit.Pos()), lit.Value)
 				}
 				return true

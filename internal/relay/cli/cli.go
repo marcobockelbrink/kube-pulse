@@ -320,7 +320,7 @@ func show(args []string, stdout, stderr io.Writer) int {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fail(stderr, err)
 	}
-	fmt.Fprintln(stdout, "\nBilder:")
+	fmt.Fprintln(stdout, "\nImages:")
 	for _, n := range f.Images {
 		b, err := os.ReadFile(filepath.Join(data, "images", filepath.Base(n)))
 		if err != nil {
