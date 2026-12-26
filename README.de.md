@@ -1,6 +1,6 @@
 # Kube Pulse
 
-[English](README.md) · **Deutsch** · Webseite: [kube-pulse.app](https://kube-pulse.app)
+[English](README.md) · **Deutsch** · Webseite: [kube-pulse.app](https://kube-pulse.app/?lang=de)
 
 <p align="center">
   <img src="apps/ios/AppStore/screenshots/de-DE/01-overview.png" alt="Übersicht: eine Ampel für alle Cluster" width="200">
@@ -53,7 +53,7 @@ einstellbar). Die Ampel ändern sie nicht. Die Kubelet-Prüfung ist ein Chart-Sc
 (`certificates.kubelet`) und braucht bei NetworkPolicy `networkPolicy.nodeCIDRs`, siehe
 [docs/deploy.de.md](docs/deploy.de.md#ablaufende-kern-zertifikate).
 
-Webseite: [kube-pulse.app](https://kube-pulse.app) ·
+Webseite: [kube-pulse.app](https://kube-pulse.app/?lang=de) ·
 [Datenschutz](https://kube-pulse.app/datenschutz/) ·
 [Support](https://kube-pulse.app/support/)
 
@@ -240,7 +240,7 @@ Nebennummer wie die Apps. Seit v0.8.0 melden die Apps
 auch Cluster, die sich 20 Minuten nicht melden, und kennen Schlafzeiten je Cluster
 ([docs/relay.de.md](docs/relay.de.md)). Die iOS-App gibt es im [App Store](https://apps.apple.com/app/kube-puls/id6844105474), neue Stände
 vorab per TestFlight; die Android-App läuft im geschlossenen Test bei Google Play. Mehr zur App auf der
-Webseite [kube-pulse.app](https://kube-pulse.app).
+Webseite [kube-pulse.app](https://kube-pulse.app/?lang=de).
 Liste aller Meilensteine: [docs/milestones.md](docs/milestones.md).
 
 ## Entwicklung

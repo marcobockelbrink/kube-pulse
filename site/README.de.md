@@ -164,12 +164,19 @@ docker exec "<KP_CONTAINER>" caddy validate --config /etc/caddy/Caddyfile --adap
 rm -r kube-puls
 ```
 
+## Sprache der Startseite
+
+Ist die erste Sprache des Browsers nicht Deutsch, leitet Caddy `/` auf `/en/` um (302, `Accept-Language`). Ohne
+Sprachangabe (Suchmaschinen) bleibt es Deutsch. Links zur deutschen Startseite heißen deshalb immer `/?lang=de`:
+Damit bleibt die Seite Deutsch, ohne Cookie. Alle anderen Seiten leiten nie um.
+
 ## Tests
 
 ```sh
 bash site/tests/deploy_test.sh    # lokal, Fake-Server im Temp-Verzeichnis, Stubs für caddy/curl, kein SSH
 bash site/tests/caddy_validate.sh # echter caddy:2.11.9 per Docker, mit site/caddy/sicherheitskopfzeilen.caddy.example
 bash site/tests/check_test.sh     # Seitenprüfer
+bash site/tests/sprache_test.sh   # Sprachwahl der Startseite, echter caddy:2.11.9 per Docker
 shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
 ```
 
