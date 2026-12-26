@@ -520,8 +520,9 @@ func TestPushOffByDefault(t *testing.T) {
 }
 
 // pushSecretCommand passes the push key through stdin, so it does not show up
-// in the process list.
-const pushSecretCommand = `openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic kube-pulse-push --from-file=push_key=/dev/stdin`
+// in the process list. It names the namespace of the release: in any other
+// namespace the agent would not find the secret.
+const pushSecretCommand = `openssl rand -hex 32 | tr -d '\n' | kubectl -n kube-pulse create secret generic kube-pulse-push --from-file=push_key=/dev/stdin`
 
 // Every hint in the chart on how to create the push secret uses the command
 // that keeps the key out of the process list.
@@ -532,8 +533,12 @@ func TestPushKeyHintsKeepKeyOutOfProcessList(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), pushSecretCommand) {
-			t.Errorf("%s must contain %q", name, pushSecretCommand)
+		want := pushSecretCommand
+		if name == "templates/NOTES.txt" { // filled in by Helm
+			want = strings.Replace(want, "-n kube-pulse ", "-n {{ .Release.Namespace }} ", 1)
+		}
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s must contain %q", name, want)
 		}
 		if strings.Contains(string(b), "--from-literal=push_key") {
 			t.Errorf("%s passes the push key as an argument", name)

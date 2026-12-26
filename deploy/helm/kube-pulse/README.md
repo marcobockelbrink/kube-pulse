@@ -96,9 +96,9 @@ agent opens no outbound connection (suitable for air-gapped clusters).
 Turning it on:
 
 ```sh
-openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic kube-pulse-push --from-file=push_key=/dev/stdin
+openssl rand -hex 32 | tr -d '\n' | kubectl -n kube-pulse create secret generic kube-pulse-push --from-file=push_key=/dev/stdin
 dig +short <host from push.relayURL>   # enter the addresses as relayCIDRs
-helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse --version 1.6.0 \
+helm upgrade --install -n kube-pulse kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse --version 1.6.0 \
   --set push.enabled=true --set push.secretName=kube-pulse-push \
   --set 'networkPolicy.relayCIDRs={<address>/32}'
 ```
