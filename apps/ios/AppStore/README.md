@@ -25,7 +25,7 @@ Screenshots in `screenshots/`: iPhone framed and light (`capture.sh`, then `rend
 (2064 × 2752, straight from the simulator; the command is at the top of `capture.sh`). The widget pictures (`05-widgets`, `06-lockscreen`,
 also `07-widgets` for Google Play) are built by `screenshots/widgets.sh` from the real widget views.
 
-Also `privacy.md`: answers for "App Privacy" and text for the
-privacy policy (URL required before submission).
+Also `privacy.md`: answers for "App Privacy". The privacy policy itself is only on the website
+(<https://kube-pulse.app/en/privacy/>).
 
 The texts are maintained here so they are reviewed like code.
