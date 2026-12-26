@@ -60,11 +60,11 @@ subdir() { # <sprache> → Unterordner
 
 # Puts the simulator's own language back, also after an abort (takes effect at its next boot).
 restore_language() {
-  local lang locale
-  lang="$(plutil -extract AppleLanguages.0 raw -o - "$OLD_PREFS" 2>/dev/null)" || lang=""
+  local langs locale
+  langs="$(plutil -extract AppleLanguages xml1 -o - "$OLD_PREFS" 2>/dev/null)" || langs=""  # the whole list, in order
   locale="$(plutil -extract AppleLocale raw -o - "$OLD_PREFS" 2>/dev/null)" || locale=""
   rm -f "$OLD_PREFS"
-  if [ -n "$lang" ]; then xcrun simctl spawn "$SIM_UDID" defaults write -g AppleLanguages -array "$lang" || true
+  if [ -n "$langs" ]; then xcrun simctl spawn "$SIM_UDID" defaults write -g AppleLanguages "$langs" || true
   else xcrun simctl spawn "$SIM_UDID" defaults delete -g AppleLanguages || true; fi
   if [ -n "$locale" ]; then xcrun simctl spawn "$SIM_UDID" defaults write -g AppleLocale "$locale" || true
   else xcrun simctl spawn "$SIM_UDID" defaults delete -g AppleLocale || true; fi
