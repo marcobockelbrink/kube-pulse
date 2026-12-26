@@ -70,7 +70,8 @@ func templateIn(t *testing.T, namespace string, values map[string]any) (string, 
 	if err := os.WriteFile(vf, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, "template", "t", chartDir, "--namespace", namespace, "-f", vf)
+	cmd := exec.Command(bin, "template", "t", chartDir, "-f", vf)
+	cmd.Env = append(os.Environ(), "HELM_NAMESPACE="+namespace)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err = cmd.Run()
