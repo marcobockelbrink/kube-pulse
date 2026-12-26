@@ -22,9 +22,7 @@ and that address leads to a person. App Store Connect has one answer per data ty
 that the form prominently shows the user's name or account name. The app has no accounts, so we do not rely on the exemption
 ([Apple's rules](https://developer.apple.com/app-store/app-privacy-details/), read on 2026-12-26).
 
-**State in the App Store on 2026-12-23** (public page, version 1.3.1): "Identifiers: Device ID", not linked, purpose
-"Other Purposes". **Open:** the feedback details are missing there, and the purpose of the device ID should
-be "App Functionality".
+**State in the App Store on 2026-12-26:** entered as in the table; confirmed on the public page of the German store.
 
 No analytics, advertising or crash SDKs. For monitoring, the app talks only to the user's agent and
 identity provider. Cluster list, history (7 days), tokens, certificates and device keys stay on the device.
