@@ -11,7 +11,7 @@ Device enrollment is off (enrollCA.secretName is empty).
 Push reports status changes to {{ .Values.push.relayURL }}.
 {{- else }}
 Push is off. To turn it on, set push.enabled=true and push.secretName=kube-pulse-push, but first run
-kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
+openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic kube-pulse-push --from-file=push_key=/dev/stdin
 {{- end }}
 
 RBAC controls who may read the pulse: verb "get" on "pulses" in the
