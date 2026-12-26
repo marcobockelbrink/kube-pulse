@@ -10,12 +10,13 @@ permissions:
 
 jobs:
   sonar:
-    # Self-hosted runner on the Mac; SonarQube runs locally (default http://localhost:9000,
-    # repo variable SONAR_HOST_URL, secret SONAR_TOKEN).
-    # PRs from forks do not run here: they have no access to the local
-    # SonarQube or to SONAR_TOKEN and must not execute code on the Mac.
+    # Self-hosted Linux runner on the Xeon, where the SonarQube server runs too (secret SONAR_TOKEN).
+    # PRs from forks do not run here: they have no access to SonarQube or
+    # to SONAR_TOKEN and must not execute code on our own machines.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, kube-pulse]
+    # Fixed, not BUILD_TEST_RUNNER: SONAR_HOST_URL below only works on the Xeon. Way back to the Mac:
+    # [self-hosted, kube-pulse] together with http://localhost:9000 (SSH tunnel there).
+    runs-on: [self-hosted, xeon]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,26 +26,42 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # No Actions cache: this job only runs on the Mac runners, where the
-          # module cache is local (~/go/pkg/mod, several GB).
+          # No Actions cache: the module cache is local on the self-hosted
+          # runners (~/go/pkg/mod, several GB).
           cache: false
 
+      # The Linux runners come without helm; the chart tests (deploy/helm) need it
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
       - name: test with coverage
+        # Chart tests (deploy/helm) must not be skipped silently in CI
+        env:
+          KUBE_PULSE_REQUIRE_HELM: "1"
         run: go test -coverprofile=coverage.out ./...
 
-      - name: sonar-scanner
+      - name: SONAR_TOKEN present?
+        id: token
         env:
-          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://localhost:9000' }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
-          if [ -z "$SONAR_TOKEN" ]; then
+          if [ -n "$SONAR_TOKEN" ]; then
+            echo "scan=true" >> "$GITHUB_OUTPUT"
+          elif [ "$ACTOR" = "dependabot[bot]" ]; then
             # Dependabot runs get no Actions secrets: only warn there.
-            if [ "$ACTOR" = "dependabot[bot]" ]; then
-              echo "::warning title=SonarQube skipped::Dependabot run without SONAR_TOKEN."
-              exit 0
-            fi
+            echo "::warning title=SonarQube skipped::Dependabot run without SONAR_TOKEN."
+          else
             echo "::error title=SonarQube did not run::Repo secret SONAR_TOKEN is missing (see docs/security-and-runners.md, section 5)."
             exit 1
           fi
-          sonar-scanner
+
+      - name: SonarQube scan
+        if: steps.token.outputs.scan == 'true'
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          # The Xeon as seen from its runner network, and the only port of it the runner firewall opens.
+          # The address changes only if the Docker network "runner-hardened" is created anew.
+          SONAR_HOST_URL: http://172.19.0.1:9000

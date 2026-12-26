@@ -2,7 +2,7 @@
 
 [English](security-and-runners.md) · **Deutsch**
 
-Stand: 2026-12-25 — alles aktiv für `github.com/marcobockelbrink/kube-pulse` (public).
+Stand: 2026-12-26 — alles aktiv für `github.com/marcobockelbrink/kube-pulse` (public).
 
 ## 1. GitHub-Security-Features (Repo-Einstellungen, sofort aktiv)
 
@@ -51,8 +51,8 @@ Zusätzlich zu GitHubs Secret Scanning, gleich für alle Teile des Repos:
 
 ## 3. Workflows — eigene Branches auf Self-Hosted-Runnern, Forks auf GitHub
 
-CI, CodeQL, SonarQube und iOS laufen bei Pushes und PRs aus eigenen Branches auf
-`[self-hosted, kube-pulse]`, der Job `build-test` auf den Linux-Runnern
+CI, CodeQL und iOS laufen bei Pushes und PRs aus eigenen Branches auf
+`[self-hosted, kube-pulse]`, der Job `build-test` und SonarQube auf den Linux-Runnern
 `[self-hosted, xeon]` (Abschnitt 4a). **PRs aus Forks** (alles, dessen Head-Repo nicht dieses Repo ist, fail-closed) laufen
 auf `ubuntu-latest` (für public Repos kostenlos): Das Repo ist öffentlich, und die
 lokalen Runner werden zwischen Jobs nicht neu aufgesetzt. Fremder PR-Code darf
@@ -62,7 +62,7 @@ deshalb weder auf dem Mac noch auf den Linux-Runnern laufen.
   bei push auf `main` und bei PRs, dazu die Jobs `secret-scan` und `proto-compat`
 - `.github/workflows/codeql.yml` — CodeQL (Go) bei push/PR + wöchentlich Mo 03:17 UTC
 - `.github/workflows/sonarqube.yml` — nur eigene Branches (Forks haben weder
-  lokales SonarQube noch `SONAR_TOKEN`); ohne Token schlägt der Job fehl, damit der Scan nicht
+  Zugriff auf SonarQube noch `SONAR_TOKEN`); ohne Token schlägt der Job fehl, damit der Scan nicht
   still ausfällt. Ausnahme: Dependabot-Läufe bekommen keine Actions-Secrets und
   überspringen den Scan mit Warnung
 - `.github/workflows/ios.yml` — Tests der iOS-App, nur auf dem Mac; PRs aus Forks werden übersprungen
@@ -110,8 +110,8 @@ unter `~/actions-runners/`.
 ## 4a. Self-Hosted-Runner auf Linux (3 Stück, persistent)
 
 `server-kube-pulse-1` bis `-3`, Labels `self-hosted, Linux, X64, xeon`. Sie
-laufen als Container mit klassischer Registrierung (kein JIT, kein Keeper) und bearbeiten nur den Job `build-test` aus `ci.yml`.
-`helm` fehlt im Image, der Job installiert es selbst (`azure/setup-helm`).
+laufen als Container mit klassischer Registrierung (kein JIT, kein Keeper) und bearbeiten nur die Jobs `build-test` aus `ci.yml` und `sonar` aus `sonarqube.yml`.
+`helm` fehlt im Image, die Jobs installieren es selbst (`azure/setup-helm`).
 
 Weil das Repo öffentlich ist, sind die Container gehärtet:
 
@@ -133,16 +133,19 @@ gh variable set BUILD_TEST_RUNNER --repo marcobockelbrink/kube-pulse --body '["s
 gh variable delete BUILD_TEST_RUNNER --repo marcobockelbrink/kube-pulse
 ```
 
-Die Variable wirkt auf neue Läufe. Einen wartenden Lauf abbrechen und neu
+Die Variable verlegt nur `build-test`, nicht den SonarQube-Scan (Abschnitt 5). Sie wirkt auf neue Läufe. Einen wartenden Lauf abbrechen und neu
 starten. Die Variable ändert nichts an PRs aus Forks, sie laufen auf `ubuntu-latest`.
 
-## 5. SonarQube (lokal)
+## 5. SonarQube (eigener Server)
 
-- Workflow `.github/workflows/sonarqube.yml` auf `[self-hosted, kube-pulse]`
+- Workflow `.github/workflows/sonarqube.yml`, fest auf `[self-hosted, xeon]`: Der Server läuft auf derselben
+  Maschine und ist nur von dort unter dieser Adresse erreichbar
 - `sonar-project.properties` im Repo-Root; Coverage via `go test -coverprofile`
-- Host: Repo-Variable `SONAR_HOST_URL` (Default `http://localhost:9000`)
+- Host: `http://172.19.0.1:9000` im Workflow (der Server aus Sicht des Runner-Netzes). Die Runner-Firewall
+  gibt nur diesen Port frei. Zurück auf den Mac: `[self-hosted, kube-pulse]` mit `http://localhost:9000`
+  (braucht den SSH-Tunnel zum Server)
 - Token: Repo-Secret `SONAR_TOKEN` muss einmalig gesetzt werden:
-  `gh secret set SONAR_TOKEN --repo marcobockelbrink/kube-pulse` (Token aus lokalem SonarQube: My Account -> Security)
+  `gh secret set SONAR_TOKEN --repo marcobockelbrink/kube-pulse` (Token aus diesem SonarQube: My Account -> Security)
 
 ## 6. Runner-Keeper (JIT-Ephemeral-Workaround)
 
@@ -157,7 +160,7 @@ JIT-Config neu und startet den Listener-Prozess. Token fuer den LaunchAgent-Kont
 Der Runner gibt Jobs nur den PATH aus der Datei `.path` im Runner-Verzeichnis
 mit, dazu die Variablen aus `.env`. Fehlen die Dateien, bekommen die Jobs nur
 `/usr/bin:/bin:/usr/sbin:/sbin`. Dann fehlen alle Werkzeuge aus Homebrew,
-etwa `helm`, `xcodegen` und `sonar-scanner`. Typische Fehler sind
+etwa `helm` und `xcodegen`. Typische Fehler sind
 `helm: command not found` und `xcodegen fehlt auf dem Runner`.
 
 Der Keeper baut jedes Runner-Verzeichnis beim Neuregistrieren aus der Vorlage
@@ -188,7 +191,7 @@ gemeinsamen Zwischenspeicher entpackt. Den Job einfach noch einmal starten.
 
 ### SonarQube-Container
 
-Der Job `sonar` braucht die lokalen Container `sonarqube-db` und `sonarqube`.
-Bei `Connection refused` auf `localhost:9000` beide starten
+Der Job `sonar` braucht die Container `sonarqube-db` und `sonarqube` auf dem Server.
+Bei `Connection refused` auf `172.19.0.1:9000` beide auf dem Server starten
 (`docker start sonarqube-db sonarqube`) und warten, bis
 `curl -s localhost:9000/api/system/status` den Status `UP` meldet.
