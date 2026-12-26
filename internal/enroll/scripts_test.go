@@ -113,7 +113,7 @@ func TestIssueEnrollmentCAPermitsInvites(t *testing.T) {
 
 	out, err := exec.Command("../../hack/issue-enrollment-ca.sh", filepath.Join(dir, "ca.crt"), filepath.Join(dir, "client-ca.key"),
 		filepath.Join(t.TempDir(), "x"), "kc", "invite").CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "invite") || !strings.Contains(string(out), "reserviert") {
+	if err == nil || !strings.Contains(string(out), "invite") || !strings.Contains(string(out), "reserved") {
 		t.Fatalf("issuer name invite must be refused as reserved, got %v:\n%s", err, out)
 	}
 }

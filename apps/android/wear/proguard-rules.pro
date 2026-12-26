@@ -1,5 +1,5 @@
-# R8-Regeln der Uhr-App. Compose, OkHttp und play-services-wearable bringen eigene Consumer-Regeln mit; eigener Code wird
-# nirgends per Reflection angesprochen (das JSON der Uhr entsteht ohne Serializer-Klassen).
+# R8 rules of the watch app. Compose, OkHttp and play-services-wearable bring their own consumer rules; our own code is
+# never accessed via reflection (the watch's JSON is built without serializer classes).
 
-# FaceCrashGuard erkennt Fehler dieser Bibliothek am Klassennamen im Verlauf.
+# FaceCrashGuard recognizes errors of this library by the class name in the stack trace.
 -keepnames class androidx.wear.watchface.complications.datasource.**

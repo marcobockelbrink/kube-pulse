@@ -16,18 +16,18 @@ on:
 permissions:
   contents: read
 
-# Eine globale Gruppe: alle Runner teilen sich denselben Mac und denselben
-# Simulator, iOS-Jobs laufen deshalb nacheinander (keine Abbrueche).
+# One global group: all runners share the same Mac and the same
+# simulator, so iOS jobs run one after another (nothing is cancelled).
 concurrency:
   group: ios-simulator
   cancel-in-progress: false
 
 jobs:
   ios-test:
-    # Xcode gibt es nur auf dem Mac: der Job laeuft ausschliesslich auf dem
-    # lokalen Self-Hosted-Runner. PRs aus Forks werden uebersprungen (kein
-    # GitHub-Hosted-Ausweichen wie in ci.yml), damit kein fremder Code auf dem
-    # Mac laeuft. Gleiche Bedingung wie ci.yml, Runner-Labels siehe
+    # Xcode only exists on the Mac: the job runs exclusively on the local
+    # self-hosted runner. PRs from forks are skipped (no fallback to
+    # GitHub-hosted runners as in ci.yml), so that no foreign code runs on
+    # the Mac. Same condition as ci.yml; for the runner labels see
     # docs/security-and-runners.md
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, kube-pulse]
@@ -37,59 +37,59 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Werkzeuge pruefen
+      - name: check tools
         run: |
           for tool in xcodegen protoc xcodebuild swift; do
-            command -v "$tool" >/dev/null || { echo "::error::$tool fehlt auf dem Runner (PATH: $PATH)"; exit 1; }
+            command -v "$tool" >/dev/null || { echo "::error::$tool is missing on the runner (PATH: $PATH)"; exit 1; }
           done
 
-      - name: generierter Code passt zu proto/
+      - name: generated code matches proto/
         run: |
           make -C apps/ios proto
           git diff --exit-code -- apps/ios/KubePulseKit/Sources/KubePulseKit/Generated \
-            || { echo "::error::Generated/*.swift passt nicht zu proto/ - 'make ios-proto' laufen lassen und committen"; exit 1; }
+            || { echo "::error::Generated/*.swift does not match proto/ - run 'make ios-proto' and commit"; exit 1; }
           test -z "$(git status --porcelain -- apps/ios/KubePulseKit/Sources/KubePulseKit/Generated)" \
-            || { echo "::error::Neue/fehlende Dateien in Generated/ - 'make ios-proto' laufen lassen und committen"; exit 1; }
+            || { echo "::error::New/missing files in Generated/ - run 'make ios-proto' and commit"; exit 1; }
 
-      # Logger/os_log/Signposts nur unter #if DEBUG (Release protokolliert nichts)
-      - name: Protokollierung nur in Debug-Builds
+      # Logger/os_log/signposts only under #if DEBUG (release logs nothing)
+      - name: logging only in debug builds
         run: apps/ios/scripts/check-debug-only-logging.sh
 
-      # test erzeugt das Xcode-Projekt selbst (make project), kein Extra-Schritt
-      - name: test (KubePulseKit + App im Simulator)
+      # test generates the Xcode project itself (make project), no extra step
+      - name: test (KubePulseKit + app in the simulator)
         run: make -C apps/ios test
 
-      # Eigener Uhren-Simulator (WATCH_SIM_NAME im Makefile), laeuft nach den iPhone-Tests, nie gleichzeitig.
-      - name: test (Uhr-App im Simulator)
+      # Separate watch simulator (WATCH_SIM_NAME in the Makefile), runs after the iPhone tests, never at the same time.
+      - name: test (watch app in the simulator)
         timeout-minutes: 20
         run: make -C apps/ios test-watch
 
-      # Ein Build allein verriete eine Abhaengigkeit nicht, die auch auf watchOS baut.
-      - name: KubePulseCore bleibt ohne Abhaengigkeiten
+      # A build alone would not reveal a dependency that also builds on watchOS.
+      - name: KubePulseCore stays free of dependencies
         working-directory: apps/ios/KubePulseKit
         run: |
           set -euo pipefail
           swift package dump-package | python3 -I -c '
           import json, sys
           t = [t for t in json.load(sys.stdin)["targets"] if t["name"] == "KubePulseCore"]
-          if len(t) != 1: sys.exit("::error::Ziel KubePulseCore nicht gefunden")
-          if t[0]["dependencies"]: sys.exit("::error::KubePulseCore hat Abhaengigkeiten: %s" % t[0]["dependencies"])
+          if len(t) != 1: sys.exit("::error::target KubePulseCore not found")
+          if t[0]["dependencies"]: sys.exit("::error::KubePulseCore has dependencies: %s" % t[0]["dependencies"])
           '
 
-      # Der Kern (KubePulseCore) muss ohne gRPC auch fuer watchOS bauen; ohne Simulator und Signatur.
-      - name: KubePulseCore baut fuer watchOS
+      # The core (KubePulseCore) must build for watchOS without gRPC; no simulator, no signature.
+      - name: KubePulseCore builds for watchOS
         working-directory: apps/ios/KubePulseKit
         run: |
           xcodebuild build -scheme KubePulseCore -destination 'generic/platform=watchOS' \
             -onlyUsePackageVersionsFromResolvedFile
 
-      # UI-Rundgang (Rauchprobe) mit Demo-Daten (-KPDemo, nur Debug): eigener Schritt, damit die
-      # schnellen Unit-Tests nicht darauf warten und ein Fehler hier sofort zuzuordnen ist.
-      - name: UI-Rundgang im Simulator
+      # UI tour (smoke test) with demo data (-KPDemo, debug only): a separate step, so that the
+      # fast unit tests do not wait for it and a failure here is easy to place.
+      - name: UI tour in the simulator
         timeout-minutes: 20
         run: make -C apps/ios ui-test
 
-      # Software-Schluessel nur im Simulator: im Geraete-Build (iphoneos) darf
-      # SimulatorSoftwareKeyProvider nicht vorkommen; Gegenprobe im Simulator-Build.
-      - name: kein Software-Schluessel im Geraete-Build
+      # Software keys only in the simulator: SimulatorSoftwareKeyProvider must
+      # not appear in the device build (iphoneos); control check in the simulator build.
+      - name: no software key in the device build
         run: apps/ios/scripts/check-no-software-key.sh

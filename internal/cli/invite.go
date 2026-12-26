@@ -414,17 +414,17 @@ func shortDevice(id string) string {
 func FormatInvites(entries []InviteEntry, pruned int) string {
 	var b strings.Builder
 	if len(entries) == 0 {
-		b.WriteString("Keine Einladungen.\n")
+		b.WriteString("No invitations.\n")
 	} else {
 		w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "PERSON\tEINLADUNG\tSTATUS")
+		fmt.Fprintln(w, "PERSON\tINVITATION\tSTATUS")
 		for _, e := range entries {
 			fmt.Fprintf(w, "%s\t%s\t%s\n", clean(e.Person), clean(e.ID), stateText(e))
 		}
 		_ = w.Flush()
 	}
 	if pruned > 0 {
-		fmt.Fprintf(&b, "%d abgelaufene, nie eingelöste Einladung(en) aufgeräumt.\n", pruned)
+		fmt.Fprintf(&b, "Cleaned up %d expired invitation(s) that were never redeemed.\n", pruned)
 	}
 	return b.String()
 }
@@ -432,23 +432,23 @@ func FormatInvites(entries []InviteEntry, pruned int) string {
 func stateText(e InviteEntry) string {
 	switch e.State {
 	case StateOpen:
-		return "offen bis " + e.ExpiresAt.Local().Format(listTime)
+		return "open until " + e.ExpiresAt.Local().Format(listTime)
 	case StateRedeemed:
-		s := "eingelöst"
+		s := "redeemed"
 		if !e.RedeemedAt.IsZero() {
 			s += " " + e.RedeemedAt.Local().Format(listTime)
 		}
-		s += ", Gerät " + shortDevice(e.DeviceID)
+		s += ", device " + shortDevice(e.DeviceID)
 		if !e.CertNotAfter.IsZero() {
-			s += ", Zertifikat bis " + e.CertNotAfter.Local().Format(listTime)
+			s += ", certificate until " + e.CertNotAfter.Local().Format(listTime)
 		}
 		return s
 	case StateJustExpired:
-		return "gerade abgelaufen " + e.ExpiresAt.Local().Format(listTime)
+		return "just expired " + e.ExpiresAt.Local().Format(listTime)
 	case StateExpired:
-		return "abgelaufen " + e.ExpiresAt.Local().Format(listTime)
+		return "expired " + e.ExpiresAt.Local().Format(listTime)
 	default:
-		return "fehlerhaft (Feld " + e.Field + ")"
+		return "invalid (field " + e.Field + ")"
 	}
 }
 
@@ -610,23 +610,23 @@ func FormatRevoke(person string, r RevokeResult) string {
 	var b strings.Builder
 	switch {
 	case r.Device != "":
-		fmt.Fprintf(&b, "Gerät %s von %s entzogen (Einladung %s); offene Verbindungen enden sofort.\n",
+		fmt.Fprintf(&b, "Device %s of %s revoked (invitation %s); open connections end at once.\n",
 			shortDevice(r.Device), person, strings.Join(r.Deleted, ", "))
 	case len(r.Deleted) > 0:
-		fmt.Fprintf(&b, "%d Einladung(en) von %s gelöscht: %s\n", len(r.Deleted), person, strings.Join(r.Deleted, ", "))
+		fmt.Fprintf(&b, "%d invitation(s) of %s deleted: %s\n", len(r.Deleted), person, strings.Join(r.Deleted, ", "))
 	default:
-		fmt.Fprintf(&b, "Keine Einladungen von %s im Namespace.\n", person)
+		fmt.Fprintf(&b, "No invitations of %s in the namespace.\n", person)
 	}
 	name := BindingName(person)
 	switch r.Binding {
 	case BindingKept:
-		fmt.Fprintf(&b, "Bindung %s bleibt (für die anderen Geräte von %s).\n", name, person)
+		fmt.Fprintf(&b, "Binding %s kept (for the other devices of %s).\n", name, person)
 	case BindingDeleted:
-		fmt.Fprintf(&b, "Bindung %s gelöscht.\n", name)
+		fmt.Fprintf(&b, "Binding %s deleted.\n", name)
 	case BindingForeign:
-		fmt.Fprintf(&b, "Hinweis: Bindung %s bleibt: ohne Label %s=%s, wird anderswo verwaltet (z. B. GitOps).\n", name, ManagedByLabel, ManagedByCLI)
+		fmt.Fprintf(&b, "Note: binding %s kept: it has no label %s=%s, so it is managed elsewhere (e.g. GitOps).\n", name, ManagedByLabel, ManagedByCLI)
 	case BindingAbsent:
-		fmt.Fprintf(&b, "Keine Bindung %s vorhanden.\n", name)
+		fmt.Fprintf(&b, "No binding %s found.\n", name)
 	}
 	return b.String()
 }

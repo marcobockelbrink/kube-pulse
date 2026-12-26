@@ -54,32 +54,32 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
 {{/*
-"true", wenn der Agent die Messwerte der Nodes lesen soll (metrics.enabled,
-Standard true); sonst leer. Nur true oder false sind erlaubt.
+"true" if the agent should read the usage of the nodes (metrics.enabled,
+default true); otherwise empty. Only true or false are allowed.
 */}}
 {{- define "kube-pulse.nodeMetrics" -}}
 {{- if and (not (kindIs "invalid" .Values.metrics)) (not (kindIs "map" .Values.metrics)) -}}
-{{- fail "metrics muss ein Block sein, z. B. metrics: {enabled: false}" -}}
+{{- fail "metrics must be a block, e.g. metrics: {enabled: false}" -}}
 {{- end -}}
 {{- $enabled := dig "enabled" true (.Values.metrics | default dict) -}}
 {{- if not (kindIs "bool" $enabled) -}}
-{{- fail "metrics.enabled muss true oder false sein (ohne Anführungszeichen)" -}}
+{{- fail "metrics.enabled must be true or false (without quotes)" -}}
 {{- end -}}
 {{- if $enabled -}}true{{- end -}}
 {{- end -}}
 
 {{/*
-Modus der Kubelet-Prüfung für KUBE_PULSE_KUBELET_CERTS: off (Schalter aus),
-no-egress (Schalter an, NetworkPolicy an, nodeCIDRs leer: die Policy sperrt die
-Nodes) oder on. Nur true oder false sind als Schalter erlaubt.
+Mode of the kubelet check for KUBE_PULSE_KUBELET_CERTS: off (switch off),
+no-egress (switch on, NetworkPolicy on, nodeCIDRs empty: the policy blocks the
+nodes) or on. Only true or false are allowed as the switch.
 */}}
 {{- define "kube-pulse.kubeletCerts" -}}
 {{- if and (not (kindIs "invalid" .Values.certificates)) (not (kindIs "map" .Values.certificates)) -}}
-{{- fail "certificates muss ein Block sein, z. B. certificates: {kubelet: false}" -}}
+{{- fail "certificates must be a block, e.g. certificates: {kubelet: false}" -}}
 {{- end -}}
 {{- $on := dig "kubelet" true (.Values.certificates | default dict) -}}
 {{- if not (kindIs "bool" $on) -}}
-{{- fail "certificates.kubelet muss true oder false sein (ohne Anführungszeichen)" -}}
+{{- fail "certificates.kubelet must be true or false (without quotes)" -}}
 {{- end -}}
 {{- if not $on -}}off
 {{- else if and .Values.networkPolicy.enabled (not .Values.networkPolicy.nodeCIDRs) -}}no-egress

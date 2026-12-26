@@ -1,4 +1,4 @@
-# Minimalwerte für `helm lint` in der CI. Nur Namen, keine Schlüssel.
+# Minimal values for `helm lint` in CI. Names only, no keys.
 tls:
   secretName: kube-pulse-tls
 clientCA:

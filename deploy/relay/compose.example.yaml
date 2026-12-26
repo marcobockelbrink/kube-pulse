@@ -1,9 +1,6 @@
-# Beispiel: Relay-Server mit Docker Compose hinter einem Reverse-Proxy (Caddy).
-# Platzhalter in <...> ersetzen. Das Datenverzeichnis muss es geben und es
-# muss UID/GID 65532 gehören (z. B. `install -d -m 0700 -o 65532 -g 65532 <data-dir>`).
 # Example: relay server with Docker Compose behind a reverse proxy (Caddy).
 # Replace placeholders in <...>. The data directory must exist and be owned
-# by UID/GID 65532.
+# by UID/GID 65532 (e.g. `install -d -m 0700 -o 65532 -g 65532 <data-dir>`).
 services:
   relay:
     image: ghcr.io/marcobockelbrink/kube-pulse-relay:<version>@sha256:<digest>
@@ -12,54 +9,42 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      # Nur von diesem Netz wird X-Forwarded-For geglaubt (das Netz des Proxys).
+      # X-Forwarded-For is only trusted from this network (the proxy's network).
       RELAY_TRUSTED_PROXIES: "<proxy-network-cidr>"
-      # Push (optional): alle vier setzen oder keine. Ohne sie antworten die
-      # Push-Endpunkte 503, Feedback läuft weiter.
-      # Push (optional): set all four or none.
+      # Push (optional): set all four or none. Without them the push endpoints
+      # answer 503; feedback keeps working.
       RELAY_APNS_KEY_FILE: /run/secrets/apns_key
       RELAY_APNS_KEY_ID: "<apns-key-id>"
       RELAY_APNS_TEAM_ID: "<apple-team-id>"
       RELAY_APNS_TOPIC: io.github.marcobockelbrink.kubepulse
-      # Selbstprüfung (empfohlen mit Push): die öffentliche Adresse dieses Relays.
-      # Erreicht er sie nicht, hält er Mitteilungen „nicht erreichbar“ zurück.
       # Self-check (recommended with push): this relay's public address. While
       # it cannot reach it, "unreachable" notifications are held.
       RELAY_PUBLIC_URL: "https://<relay-host>"
-      # Android-Push (optional): Zeile und fcm_key unten einkommentieren.
       # Android push (optional): uncomment this line and fcm_key below.
       # RELAY_FCM_CREDENTIALS_FILE: /run/secrets/fcm_key
-      # CVE-Liste für die Agents: lädt alle 6 h von api.osv.dev und kubernetes.io
-      # (Ausgang auf 443 freigeben); "0" schaltet sie ab.
       # CVE list for the agents: fetched every 6 h from api.osv.dev and
       # kubernetes.io (allow egress on 443); "0" turns it off.
       # RELAY_CVE_EVERY: "6h"
-      # Liste der Kubernetes-Versionen: ebenso, von raw.githubusercontent.com.
       # Kubernetes release list: likewise, from raw.githubusercontent.com.
       # RELAY_RELEASES_EVERY: "6h"
     secrets:
-      # Schreibgeschützt unter /run/secrets/… eingehängt.
       # Mounted read-only at /run/secrets/….
       - apns_key
       # - fcm_key
     volumes:
       - <data-dir>:/data
     networks: [<proxy-network>]
-    # Kein ports:-Eintrag: erreichbar nur über den Proxy.
+    # No ports: entry, reachable only through the proxy.
 
 secrets:
   apns_key:
-    # Datei außerhalb des Datenverzeichnisses, nur für den Container-Benutzer
-    # lesbar: `chown 65532:65532` und `chmod 0400` (Compose ohne Swarm übernimmt
-    # Besitzer und Rechte der Datei).
     # File outside the data directory, readable only by the container user:
     # `chown 65532:65532` and `chmod 0400` (Compose without Swarm keeps the
     # file's owner and mode).
     file: <path-to-apns-key.p8>
   # fcm_key:
-  #   # JSON-Schlüssel des Dienstkontos (nur Rolle „Firebase Cloud Messaging API
-  #   # Admin“), gleiche Rechte wie oben. Service-account JSON key (role
-  #   # "Firebase Cloud Messaging API Admin" only), same mode as above.
+  #   # Service-account JSON key (role "Firebase Cloud Messaging API Admin"
+  #   # only), same mode as above.
   #   file: <path-to-fcm-service-account.json>
 
 networks:

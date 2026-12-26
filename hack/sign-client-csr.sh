@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Signiert die Zertifikatsanfrage (CSR) eines Geräts von Hand mit der
-# Zwischen-CA (Enrollment-CA) – für Notfälle und Entwicklung; im Normalfall
-# holt sich die App ihr Zertifikat selbst (EnrollService).
-# Das Gerät erzeugt Schlüssel + CSR selbst (EC P-256, Schlüssel verlässt das
-# Gerät nie). Das Zertifikat gilt 30 Tage, nur für clientAuth, und trägt die
-# Identität der Person als URI-SAN kubepulse://<issuer>/<sub>.
+# Signs a device's certificate request (CSR) by hand with the
+# intermediate CA (enrollment CA) – for emergencies and development; normally
+# the app fetches its certificate itself (EnrollService).
+# The device creates key + CSR itself (EC P-256, the key never leaves the
+# device). The certificate is valid for 30 days, for clientAuth only, and carries
+# the person's identity as the URI SAN kubepulse://<issuer>/<sub>.
 #
 #   hack/sign-client-csr.sh <device.csr> <issuer-name> <sub> <enroll-ca.crt> <enroll-ca.key> [out.crt]
 #
-# Die Ausgabe enthält die Kette (Gerät + Zwischen-CA). Die Root-CA signiert
-# keine Geräte direkt; der Agent lehnt solche Zertifikate ab.
+# The output contains the chain (device + intermediate CA). The root CA does not
+# sign devices directly; the agent rejects such certificates.
 #
-# issuer-name = Kurzname aus issuers.yaml (z. B. keycloak), sub = "sub"-Claim
-# der Person im IdP (nicht der Benutzername!).
+# issuer-name = short name from issuers.yaml (e.g. keycloak), sub = "sub" claim
+# of the person in the IdP (not the username!).
 set -euo pipefail
 umask 077
 
@@ -21,20 +21,20 @@ if [ $# -lt 5 ]; then
 fi
 csr=$1 issuer=$2 sub=$3 ca_crt=$4 ca_key=$5 out=${6:-device.crt}
 
-# gleiche Allowlist wie im Agenten (internal/auth/issuers.go)
+# same allowlist as in the agent (internal/auth/issuers.go)
 if ! [[ "$issuer" =~ ^[a-z0-9]([a-z0-9._-]{0,61}[a-z0-9])?$ ]]; then
-  echo "issuer-name ungültig (erlaubt: a-z 0-9 . _ -)" >&2; exit 2
+  echo "issuer-name invalid (allowed: a-z 0-9 . _ -)" >&2; exit 2
 fi
-[ -n "$sub" ] || { echo "sub fehlt" >&2; exit 2; }
+[ -n "$sub" ] || { echo "sub is missing" >&2; exit 2; }
 
-# Schlüsseltyp der CSR prüfen: nur EC P-256
+# Check the CSR's key type: EC P-256 only
 csr_text=$(openssl req -in "$csr" -noout -text)
 if ! grep -q 'ASN1 OID: prime256v1' <<<"$csr_text"; then
-  echo "CSR muss einen EC-P-256-Schlüssel enthalten" >&2; exit 1
+  echo "CSR must contain an EC P-256 key" >&2; exit 1
 fi
 openssl req -in "$csr" -noout -verify >/dev/null
 
-# sub URL-escapen (RFC 3986, unreserved bleibt)
+# URL-escape sub (RFC 3986, unreserved stays)
 esc_sub=$(python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$sub")
 
 ext=$(mktemp)
@@ -46,15 +46,15 @@ extendedKeyUsage = clientAuth
 subjectAltName = URI:kubepulse://${issuer}/${esc_sub}
 EXT
 
-# Nur eine Zwischen-CA darf Geräte signieren (nicht die Root-CA)
+# Only an intermediate CA may sign devices (not the root CA)
 ca_text=$(openssl x509 -in "$ca_crt" -noout -text)
 if ! grep -q 'CA:TRUE, pathlen:0' <<<"$ca_text"; then
-  echo "$ca_crt ist keine Zwischen-CA (CA:TRUE, pathlen:0) – Geräte nur über die Enrollment-CA ausstellen" >&2; exit 1
+  echo "$ca_crt is not an intermediate CA (CA:TRUE, pathlen:0) – issue devices only through the enrollment CA" >&2; exit 1
 fi
 if [ "$(openssl x509 -in "$ca_crt" -noout -subject | sed 's/^subject= *//')" = "$(openssl x509 -in "$ca_crt" -noout -issuer | sed 's/^issuer= *//')" ]; then
-  echo "$ca_crt ist selbstsigniert (Root) – Geräte nur über die Enrollment-CA ausstellen" >&2; exit 1
+  echo "$ca_crt is self-signed (root) – issue devices only through the enrollment CA" >&2; exit 1
 fi
 openssl x509 -req -in "$csr" -CA "$ca_crt" -CAkey "$ca_key" -CAcreateserial \
   -days 30 -sha256 -extfile "$ext" -out "$out"
 cat "$ca_crt" >> "$out"
-echo "Zertifikat geschrieben: $out (gültig 30 Tage, Identität kubepulse://${issuer}/${esc_sub})"
+echo "Certificate written: $out (valid for 30 days, identity kubepulse://${issuer}/${esc_sub})"

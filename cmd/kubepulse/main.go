@@ -119,7 +119,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Gerät angemeldet, Zertifikat gültig bis %s\n", notAfter.Local().Format(time.DateTime))
+		fmt.Printf("Device enrolled, certificate valid until %s\n", notAfter.Local().Format(time.DateTime))
 		return nil
 	case "get", "watch", "events":
 		dev, err := st.LoadDevice()
@@ -249,10 +249,10 @@ func checkBrowserURL(raw string) error {
 // prints it, in case no browser is available.
 func openBrowser(raw string) error {
 	if err := checkBrowserURL(raw); err != nil {
-		fmt.Println("Anmeldung im Browser (URL manuell öffnen):", raw)
+		fmt.Println("Log in with your browser (open this URL yourself):", raw)
 		return err
 	}
-	fmt.Println("Anmeldung im Browser:", raw)
+	fmt.Println("Log in with your browser:", raw)
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
@@ -263,14 +263,14 @@ func openBrowser(raw string) error {
 		cmd = exec.Command("xdg-open", raw)
 	}
 	if err := cmd.Start(); err != nil {
-		fmt.Println("(Browser konnte nicht geöffnet werden – URL bitte manuell öffnen)")
+		fmt.Println("(Could not open the browser; please open the URL yourself)")
 	}
 	return nil
 }
 
 func warnExpiry(dev tls.Certificate) {
 	if leaf, err := x509.ParseCertificate(dev.Certificate[0]); err == nil && time.Until(leaf.NotAfter) < 10*24*time.Hour {
-		fmt.Fprintf(os.Stderr, "Hinweis: Geräte-Zertifikat läuft am %s ab – kubepulse enroll erneuern.\n", leaf.NotAfter.Local().Format(time.DateOnly))
+		fmt.Fprintf(os.Stderr, "Note: the device certificate expires on %s; renew it with kubepulse enroll.\n", leaf.NotAfter.Local().Format(time.DateOnly))
 	}
 }
 

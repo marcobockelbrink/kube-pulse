@@ -1,7 +1,7 @@
-# XcodeGen-Spezifikation der kube-pulse-App.
-# Erzeugen: make -C apps/ios project  (KubePulse.xcodeproj ist git-ignoriert)
+# XcodeGen specification of the kube-pulse app.
+# Generate: make -C apps/ios project  (KubePulse.xcodeproj is git-ignored)
 name: KubePulse
-# Uhr-App: `make project` setzt WATCH (Vorgabe YES), WATCH=NO lässt sie ganz weg. Ohne gesetztes WATCH fehlt sie auch.
+# Watch app: `make project` sets WATCH (default YES), WATCH=NO leaves it out entirely. If WATCH is not set, it is missing too.
 include:
   - path: watch.yml
     enable: ${WATCH}
@@ -45,20 +45,20 @@ targets:
         NSFaceIDUsageDescription: Kube Pulse uses Face ID to lock the cluster overview.
         NSLocalNetworkUsageDescription: Kube Pulse connects to cluster agents on your local network.
         NSCameraUsageDescription: Kube Pulse uses the camera only to scan the QR code of a setup link.
-        # Nur Standard-TLS und Apples Krypto (Exportkontrolle: ausgenommen).
+        # Only standard TLS and Apple's crypto (export control: exempt).
         ITSAppUsesNonExemptEncryption: false
-        # Volle Keychain-Zugriffsgruppe (mit Team-Präfix) zur Laufzeit; nie die
-        # Team-ID im Swift-Code. Fehlt sie, startet die App nicht (fail closed).
+        # Full keychain access group (with team prefix) at runtime; never the
+        # team ID in Swift code. If it is missing, the app does not start (fail closed).
         KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.shared
-        # Push nur im Release-Build (dort mit aps-environment); Debug ohne Push.
+        # Push only in the release build (with aps-environment there); debug without push.
         KPPushEnabled: $(KP_PUSH_ENABLED)
-        # YES, wenn es eine Uhr-App dazu gibt (gesetzt in watch.yml), sonst leer: keine Verbindung zur Uhr.
+        # YES if there is a watch app with it (set in watch.yml), otherwise empty: no connection to the watch.
         KPWatchApp: $(KP_WATCH_APP)
-        # Handoff von der Uhr (`WatchHandoff` in KubePulseCore): öffnet nur die Seite eines bekannten Clusters.
+        # Handoff from the watch (`WatchHandoff` in KubePulseCore): only opens the page of a known cluster.
         NSUserActivityTypes: [io.github.marcobockelbrink.kubepulse.cluster]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        # iPhone: hoch und quer (nicht kopfüber); iPad: alle vier Lagen (Pflicht für Multitasking).
+        # iPhone: portrait and landscape (not upside down); iPad: all four orientations (required for multitasking).
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -68,7 +68,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        # Einrichtungs-Links (kubepulse://add) und OIDC-Redirect
+        # Setup links (kubepulse://add) and OIDC redirect
         # (io.github.marcobockelbrink.kubepulse:/oauth/callback)
         CFBundleURLTypes:
           - CFBundleURLName: io.github.marcobockelbrink.kubepulse.setup
@@ -81,19 +81,19 @@ targets:
         PRODUCT_NAME: KubePulse
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        # Rechte als feste Dateien: Debug nur Keychain-Gruppe, Release zusätzlich aps-environment.
+        # Entitlements as fixed files: debug only the keychain group, release also aps-environment.
         CODE_SIGN_ENTITLEMENTS: KubePulse/KubePulse.entitlements
         KP_PUSH_ENABLED: "NO"
       configs:
         Release:
           KP_PUSH_ENABLED: "YES"
-          # Gleiche Rechte plus aps-environment (nur Produktion, wie der Relay).
+          # Same entitlements plus aps-environment (production only, like the relay).
           CODE_SIGN_ENTITLEMENTS: KubePulse/KubePulse-Release.entitlements
     scheme:
       testTargets:
         - KubePulseTests
         - KubePulseUITests
-  # Passt Mitteilungen an (Name, Status, Details); liest nur die geteilte Keychain.
+  # Adjusts notifications (name, status, details); only reads the shared keychain.
   NotificationService:
     type: app-extension
     platform: iOS
@@ -120,7 +120,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
         SKIP_INSTALL: YES
-  # Widgets für Home- und Sperrbildschirm; lesen die geteilte Keychain und fragen den Relay nach der Ampelfarbe.
+  # Widgets for the home and lock screen; read the shared keychain and ask the relay for the traffic light color.
   Widgets:
     type: app-extension
     platform: iOS
@@ -151,7 +151,7 @@ targets:
     platform: iOS
     sources:
       - KubePulseTests
-      # Texte und Ansichten der Widgets auch hier, damit Tests sie prüfen und zeichnen können.
+      # Texts and views of the widgets here too, so that tests can check and draw them.
       - Widgets/WidgetStyle.swift
       - Widgets/WidgetText.swift
       - Widgets/WidgetViews.swift
@@ -162,7 +162,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.tests
         GENERATE_INFOPLIST_FILE: YES
-  # UI-Rundgang (Rauchprobe): startet die App mit `-KPDemo mixed` (nur Debug), ohne Netz und Keychain.
+  # UI tour (smoke test): starts the app with `-KPDemo mixed` (debug only), without network and keychain.
   KubePulseUITests:
     type: bundle.ui-testing
     platform: iOS

@@ -10,12 +10,12 @@ permissions:
 
 jobs:
   build-test:
-    # Eigene Branches laufen auf den Self-Hosted-Runnern (keine GitHub-Hosted-
-    # Minuten), dieser Job auf den Linux-Runnern (Label xeon). PRs aus Forks
-    # laufen auf GitHub-Hosted-Runnern (fuer public Repos kostenlos), damit kein
-    # fremder Code auf eigenen Rechnern laeuft.
-    # Zurueck auf den Mac ohne Commit: Repo-Variable BUILD_TEST_RUNNER auf
-    # ["self-hosted","kube-pulse"] setzen, siehe docs/security-and-runners.md
+    # Own branches run on the self-hosted runners (no GitHub-hosted minutes),
+    # this job on the Linux runners (label xeon). PRs from forks run on
+    # GitHub-hosted runners (free for public repos), so that no foreign code
+    # runs on our own machines.
+    # Back to the Mac without a commit: set the repo variable BUILD_TEST_RUNNER
+    # to ["self-hosted","kube-pulse"], see docs/security-and-runners.md
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.BUILD_TEST_RUNNER || '["self-hosted","xeon"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,13 +25,13 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Kein Actions-Cache auf den Self-Hosted-Runnern: dort liegt der
-          # Modul-Cache ohnehin lokal (~/go/pkg/mod, mehrere GB), und das
-          # Einpacken beim Jobende dauert 30-70 min. Auf GitHub-Hosted (Forks)
-          # bleibt der Cache an.
+          # No Actions cache on the self-hosted runners: the module cache is
+          # local there anyway (~/go/pkg/mod, several GB), and packing it at
+          # the end of the job takes 30-70 min. On GitHub-hosted runners
+          # (forks) the cache stays on.
           cache: ${{ runner.environment == 'github-hosted' }}
 
-      # Die Linux-Runner bringen kein helm mit (Mac und ubuntu-latest schon)
+      # The Linux runners come without helm (the Mac and ubuntu-latest have it)
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         if: ${{ runner.environment == 'self-hosted' && runner.os == 'Linux' }}
         with:
@@ -41,7 +41,7 @@ jobs:
         run: go vet ./...
 
       - name: vet (e2e tag)
-        # e2e-Code läuft nur im docker-lab, muss aber in der CI kompilieren.
+        # e2e code only runs in docker-lab but must compile in CI.
         run: go vet -tags e2e ./...
 
       - name: build
@@ -54,7 +54,7 @@ jobs:
         run: bash scripts/tests/build_cli_test.sh
 
       - name: test (race detector)
-        # Chart-Tests (deploy/helm) dürfen in der CI nicht still überspringen
+        # Chart tests (deploy/helm) must not be skipped silently in CI
         env:
           KUBE_PULSE_REQUIRE_HELM: "1"
         run: go test -race ./...
@@ -63,8 +63,8 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
   secret-scan:
-    # Geheimnis-Scan über die ganze Historie (gitleaks, gepinnt, Ausgabe geschwärzt).
-    # Bekannte Testdaten stehen per Fingerabdruck in .gitleaksignore.
+    # Secret scan over the whole history (gitleaks, pinned, output redacted).
+    # Known test data is listed by fingerprint in .gitleaksignore.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","kube-pulse"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -84,15 +84,15 @@ jobs:
         run: scripts/secret-scan.sh
 
   proto-compat:
-    # Bricht der Protobuf-Kontrakt (buf breaking, WIRE_JSON), muss die
-    # Protokollstufe steigen. Siehe scripts/proto-compat.sh.
+    # If the protobuf contract breaks (buf breaking, WIRE_JSON), the
+    # protocol level must go up. See scripts/proto-compat.sh.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","kube-pulse"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Volle Historie: origin/<base> bzw. HEAD~1 muessen vorhanden sein
+          # Full history: origin/<base> or HEAD~1 must be present
           fetch-depth: 0
           persist-credentials: false
 

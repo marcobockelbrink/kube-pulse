@@ -1,20 +1,20 @@
 name: Release
 
-# Zu jedem veröffentlichten GitHub-Release:
-#  - Helm-Chart als OCI-Paket nach ghcr.io/marcobockelbrink/charts/kube-pulse,
-#    signiert per cosign keyless (wie die Images, siehe image.yml),
-#  - CLI kubepulse als fertige Programme (macOS, Linux, Windows; amd64/arm64)
-#    mit SHA256SUMS und Build-Provenienz (GitHub-Attestation) am Release.
-# Von Hand (workflow_dispatch) für ein schon bestehendes Release nachreichen.
-# Die Skripte kommen aus dem Workflow-Stand, der Quelltext aus dem Tag.
-# Läuft bewusst auf GitHub-Hosted-Runnern (Registry-Login, Signatur-Identität).
+# For every published GitHub release:
+#  - Helm chart as an OCI package to ghcr.io/marcobockelbrink/charts/kube-pulse,
+#    signed with cosign keyless (like the images, see image.yml),
+#  - CLI kubepulse as ready-made binaries (macOS, Linux, Windows; amd64/arm64)
+#    with SHA256SUMS and build provenance (GitHub attestation) on the release.
+# Backfill an existing release by hand (workflow_dispatch).
+# The scripts come from the workflow's revision, the source code from the tag.
+# Deliberately runs on GitHub-hosted runners (registry login, signing identity).
 on:
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Bestehender Release-Tag, z. B. v0.8.0"
+        description: "Existing release tag, e.g. v0.8.0"
         required: true
 
 permissions:
@@ -50,7 +50,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write # cosign keyless (Fulcio) über den OIDC-Token der Action
+      id-token: write # cosign keyless (Fulcio) with the OIDC token of the action
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,7 +92,7 @@ jobs:
           echo "digest=$digest" >>"$GITHUB_OUTPUT"
 
       - name: sign
-        timeout-minutes: 25 # Wiederholungen bei Rekor-Störungen (scripts/retry.sh)
+        timeout-minutes: 25 # retries during Rekor outages (scripts/retry.sh)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -105,7 +105,7 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     permissions:
-      contents: write # Dateien an das Release hängen
+      contents: write # attach files to the release
       id-token: write # Attestation (Sigstore)
       attestations: write
     steps:
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
-          cache: false # Release-Build ohne fremden Cache
+          cache: false # release build without a foreign cache
 
       - name: build
         id: build

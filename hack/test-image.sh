@@ -1,33 +1,33 @@
 #!/usr/bin/env bash
-# Prüft ein gebautes Agent-Image auf die Sicherheitszusagen aus
+# Checks a built agent image against the security promises from
 # docs/superpowers/specs/2026-12-07-deployment-design.md:
-#   - läuft als UID/GID 65532 (nonroot)
-#   - startet ohne Konfiguration nicht (kein Betrieb ohne TLS/OIDC)
-#   - enthält keine Shell
+#   - runs as UID/GID 65532 (nonroot)
+#   - does not start without configuration (no operation without TLS/OIDC)
+#   - contains no shell
 #
-#   hack/test-image.sh <image-ref> [fehlerpräfix]   (Standard: kube-pulse:)
+#   hack/test-image.sh <image-ref> [error-prefix]   (default: kube-pulse:)
 set -euo pipefail
 
-img=${1:?Image-Referenz fehlt}
+img=${1:?image reference missing}
 prefix=${2:-kube-pulse:}
 fail=0
 check() { if "$@"; then echo "ok:   $desc"; else echo "FAIL: $desc" >&2; fail=1; fi; }
 
-desc="läuft als 65532:65532"
+desc="runs as 65532:65532"
 user=$(docker image inspect --format '{{.Config.User}}' "$img")
 check test "$user" = "65532:65532"
 
-desc="startet ohne Konfiguration nicht"
+desc="does not start without configuration"
 set +e
 out=$(docker run --rm --network none "$img" 2>&1)
 rc=$?
 set -e
 check test "$rc" -ne 0
-desc="eigene Fehlermeldung beim Start ohne Konfiguration ($prefix)"
+desc="own error message when started without configuration ($prefix)"
 check grep -q -- "$prefix" <<<"$out"
 
 for sh in /bin/sh /bin/bash /busybox/sh; do
-  desc="keine Shell unter $sh"
+  desc="no shell at $sh"
   check sh -c "! docker run --rm --network none --entrypoint '$sh' '$img' -c true >/dev/null 2>&1"
 done
 

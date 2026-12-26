@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Prüft, dass Logger/os_log/Signposts in App und KubePulseKit nur unter
-# `#if DEBUG` stehen: Release-Builds protokollieren nichts (keine Tokens,
-# URLs, Namen oder Zertifikate im Systemprotokoll, auch nicht versehentlich).
-# Erlaubt sind die Treffer nur in einem aktiven `#if DEBUG`-Zweig (verschachtelt
-# möglich, `#else` beendet den Debug-Zweig). Generierter Code ist ausgenommen.
-# Aufruf: apps/ios/scripts/check-debug-only-logging.sh  (oder make -C apps/ios check-debug-only-logging)
+# Checks that Logger/os_log/signposts in the app and KubePulseKit only appear under
+# `#if DEBUG`: release builds log nothing (no tokens, URLs, names or certificates
+# in the system log, not even by accident).
+# Matches are only allowed in an active `#if DEBUG` branch (nesting is possible,
+# `#else` ends the debug branch). Generated code is excluded.
+# Usage: apps/ios/scripts/check-debug-only-logging.sh  (or make -C apps/ios check-debug-only-logging)
 set -euo pipefail
 
 IOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,7 +13,7 @@ PATTERN='(^|[^A-Za-z_])(import[[:space:]]+(os|OSLog|os[.]log)([[:space:]]|$)|Log
 fail=0
 while IFS= read -r -d '' f; do
   out="$(awk -v pat="${PATTERN}" '
-    # Stapel: 1 = aktiver DEBUG-Zweig, 0 = sonst
+    # Stack: 1 = active DEBUG branch, 0 = otherwise
     /^[[:space:]]*#if[[:space:]]/ { n++; st[n] = ($0 ~ /^[[:space:]]*#if[[:space:]]+DEBUG[[:space:]]*($|\/\/)/) ? 1 : 0; next }
     /^[[:space:]]*#(else|elseif)/ { if (n > 0) st[n] = 0; next }
     /^[[:space:]]*#endif/ { if (n > 0) n--; next }
@@ -31,7 +31,7 @@ while IFS= read -r -d '' f; do
 done < <(find "${IOS_DIR}/KubePulse" "${IOS_DIR}/Widgets" "${IOS_DIR}/Watch" "${IOS_DIR}/WatchWidgets" "${IOS_DIR}/NotificationService" "${IOS_DIR}/KubePulseKit/Sources" -name '*.swift' -not -path '*/Generated/*' -print0)
 
 if [ "${fail}" = 1 ]; then
-  echo "::error::Protokollierung außerhalb von #if DEBUG gefunden (siehe oben)" >&2
+  echo "::error::logging found outside #if DEBUG (see above)" >&2
   exit 1
 fi
-echo "ok: Logger/os_log/Signposts nur unter #if DEBUG"
+echo "ok: Logger/os_log/Signposts only under #if DEBUG"

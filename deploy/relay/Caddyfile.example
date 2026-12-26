@@ -1,7 +1,7 @@
-# Beispiel-Site für Caddy (TLS übernimmt Caddy). <relay-host> und <container>
-# ersetzen. Nur die öffentlichen Pfade werden durchgereicht, unverändert und
-# ohne Präfix: Die Push-Unterschrift deckt den Pfad ab, ein umgeschriebener
-# Pfad ergibt 401 bad_signature.
+# Example site for Caddy (Caddy handles TLS). Replace <relay-host> and
+# <container>. Only the public paths are passed on, unchanged and without a
+# prefix: the push signature covers the path, a rewritten path results in
+# 401 bad_signature.
 <relay-host> {
 	@feedback path /v1/feedback /healthz
 	handle @feedback {
@@ -12,13 +12,13 @@
 	}
 	@push path /v1/subscriptions/* /v1/clusters/*
 	handle @push {
-		# Statusmeldungen mit vielen Hinweisen; kleinere Grenzen je Route setzt der Relay.
+		# Status messages with many notices; the relay sets smaller limits per route.
 		request_body {
 			max_size 128KiB
 		}
 		reverse_proxy <container>:8080
 	}
-	# CVE- und Versionsliste für die Agenten: nur GET/HEAD (sonst antwortet der Relay 405), ohne Inhalt.
+	# CVE and version list for the agents: GET/HEAD only (otherwise the relay answers 405), no body.
 	@lists path /v1/cve/kubernetes /v1/kubernetes/releases
 	handle @lists {
 		request_body {

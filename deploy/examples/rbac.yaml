@@ -1,8 +1,8 @@
-# RBAC für kube-pulse.
-# 1) Rechte des Agenten: nur lesen + Berechtigungen anderer prüfen.
-#    (Mit Einladungen und den Gerätesperren kommt im Chart eine Role im Namespace des
-#    Agenten dazu, siehe docs/adr/005-invitation-enrollment.md: lesen auf
-#    revocations und invitations, update nur auf invitations/status.)
+# RBAC for kube-pulse.
+# 1) Permissions of the agent: read only + check other users' permissions.
+#    (With invitations and device revocations the chart adds a Role in the agent's
+#    namespace, see docs/adr/005-invitation-enrollment.md: read on
+#    revocations and invitations, update only on invitations/status.)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -11,19 +11,19 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "nodes"]
     verbs: ["get", "list", "watch"]
-  # Rollouts von Deployments, StatefulSets, DaemonSets; nur lesen.
+  # Rollouts of Deployments, StatefulSets, DaemonSets; read only.
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
     verbs: ["list", "watch"]
-  # Ablauf der Kern-Zertifikate: CA-Bündel der Webhooks und APIServices; keine Secrets.
+  # Expiry of the core certificates: CA bundles of the webhooks and APIServices; no Secrets.
   - apiGroups: ["admissionregistration.k8s.io"]
     resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
     verbs: ["list"]
   - apiGroups: ["apiregistration.k8s.io"]
     resources: ["apiservices"]
     verbs: ["list"]
-  # Aktueller Verbrauch (CPU, RAM) je Node vom Metrics-Server; nur Zahlen.
-  # Weglassen, wenn der Agent mit --node-metrics=false läuft.
+  # Current usage (CPU, RAM) per node from the metrics server; numbers only.
+  # Leave this out if the agent runs with --node-metrics=false.
   - apiGroups: ["metrics.k8s.io"]
     resources: ["nodes"]
     verbs: ["list"]
@@ -41,9 +41,9 @@ subjects:
     name: kube-pulse
     namespace: kube-pulse
 ---
-# Ablauf der Kern-Zertifikate, Fortsetzung: zwei kleine Rollen, nur lesen. default:
-# die EndpointSlices des API-Servers; kube-system: genau eine ConfigMap mit den
-# Client-CAs des API-Servers.
+# Expiry of the core certificates, continued: two small roles, read only. default:
+# the EndpointSlices of the API server; kube-system: exactly one ConfigMap with the
+# client CAs of the API server.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -87,9 +87,9 @@ subjects:
     name: kube-pulse
     namespace: kube-pulse
 ---
-# 2) Wer die App nutzen darf: virtuelle Ressource kubepulse.io/pulses (keine CRD).
-#    Gibt KEINE echten Leserechte im Cluster. Dasselbe Recht erlaubt auch die
-#    Geräte-Anmeldung (EnrollService, Port 9443, nur nach frischem Login).
+# 2) Who may use the app: virtual resource kubepulse.io/pulses (no CRD).
+#    Grants NO real read access in the cluster. The same permission also allows
+#    device enrollment (EnrollService, port 9443, only after a fresh login).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -107,16 +107,16 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kube-pul
 subjects:
   - kind: Group
     apiGroup: rbac.authorization.k8s.io
-    name: "keycloak:/kube-pulse-viewers"    # <issuer-name>:<gruppe aus dem Token> (Keycloak: voller Pfad)
+    name: "keycloak:/kube-pulse-viewers"    # <issuer-name>:<group from the token> (Keycloak: full path)
 #
-# --- Einladungen (ab v0.5.0, Chart-Wert invite.enabled) ---
+# --- Invitations (from v0.5.0, chart value invite.enabled) ---
 #
-# 3) Eingeladene Person: legt `kubepulse invite anna` selbst an (Label
-#    app.kubernetes.io/managed-by=kubepulse-cli). Mit --no-binding entfällt das;
-#    dann diese Bindung selbst verwalten (z. B. per GitOps). Der Nutzer heißt
-#    `invite:<person>` (Personenname: a-z, 0-9, Bindestrich, 1-40 Zeichen).
-#    Die ClusterRole kube-pulse-viewer legt bei invite.enabled der Chart an
-#    (oben: dieselbe Rolle von Hand; nicht beides, sonst bricht Helm ab).
+# 3) Invited person: `kubepulse invite anna` creates this itself (label
+#    app.kubernetes.io/managed-by=kubepulse-cli). With --no-binding it does not;
+#    then manage this binding yourself (e.g. via GitOps). The user is called
+#    `invite:<person>` (person name: a-z, 0-9, hyphen, 1-40 characters).
+#    With invite.enabled the chart creates the ClusterRole kube-pulse-viewer
+#    (above: the same role by hand; not both, otherwise Helm aborts).
 #
 # apiVersion: rbac.authorization.k8s.io/v1
 # kind: ClusterRoleBinding
@@ -128,19 +128,19 @@ subjects:
 #     apiGroup: rbac.authorization.k8s.io
 #     name: "invite:anna"
 #
-# 4) Admin, der `kubepulse invite` und `kubepulse device revoke` nutzen darf.
-#    ACHTUNG: Wer `create` auf invitations hat, vergibt Identitäten (für einen
-#    Namen mit Bindung richtet es ein weiteres Gerät ein). Das Recht sparsam
-#    vergeben und `invitations/status` (update) nie an Menschen geben: Das Recht
-#    gleicht dem Gewähren von Zugang und gehört nur dem Agenten (macht der Chart).
-#    Namespace und Namen anpassen. `delete` auf invitations braucht auch
-#    `invite list` (räumt Abgelaufene auf) und `invite revoke`.
+# 4) Admin who may use `kubepulse invite` and `kubepulse device revoke`.
+#    CAUTION: whoever has `create` on invitations hands out identities (for a
+#    name with a binding it sets up another device). Grant this permission
+#    sparingly and never give `invitations/status` (update) to people: that
+#    permission equals granting access and belongs only to the agent (the chart does this).
+#    Adjust namespace and names. `delete` on invitations is also needed by
+#    `invite list` (cleans up expired ones) and `invite revoke`.
 #
 # apiVersion: rbac.authorization.k8s.io/v1
 # kind: Role
 # metadata:
 #   name: kube-pulse-invite-admin
-#   namespace: kube-pulse            # Namespace des Agenten
+#   namespace: kube-pulse            # namespace of the agent
 # rules:
 #   - apiGroups: ["kubepulse.io"]
 #     resources: ["invitations"]
@@ -156,10 +156,10 @@ subjects:
 # rules:
 #   - apiGroups: ["rbac.authorization.k8s.io"]
 #     resources: ["clusterrolebindings"]
-#     verbs: ["create", "get", "delete"]     # entfällt bei ausschließlich --no-binding
+#     verbs: ["create", "get", "delete"]     # not needed if you only use --no-binding
 #   - apiGroups: ["rbac.authorization.k8s.io"]
 #     resources: ["clusterroles"]
 #     resourceNames: ["kube-pulse-viewer"]
-#     verbs: ["get", "bind"]                 # bind: Kubernetes verweigert sonst die Bindung
+#     verbs: ["get", "bind"]                 # bind: otherwise Kubernetes refuses the binding
 #
-#    Beide Rollen per RoleBinding (Namespace) bzw. ClusterRoleBinding an den Admin binden.
+#    Bind the Role with a RoleBinding (namespace) and the ClusterRole with a ClusterRoleBinding.

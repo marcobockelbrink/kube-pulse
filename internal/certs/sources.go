@@ -63,9 +63,9 @@ type result struct {
 
 func newResult() *result { return &result{present: map[Source]bool{}} }
 
-var errNotReady = errors.New("Endpunkt nicht bereit")
+var errNotReady = errors.New("endpoint not ready")
 
-var errNoCerts = errors.New("kein lesbares Zertifikat")
+var errNoCerts = errors.New("no readable certificate")
 
 // add nimmt eine Lesung auf. Eine Lesung ohne ein einziges Zertifikat (leer,
 // nicht lesbar) ist ein Fehler: Sie darf den bisherigen Stand nicht ersetzen.
@@ -106,7 +106,7 @@ func (r *Reader) kindFailed(res *result, kind string, err error) {
 	r.failed[kind] = true
 	r.mu.Unlock()
 	if !already {
-		r.log().Warn("Zertifikat-Quelle nicht lesbar", "kind", kind, "error", err)
+		r.log().Warn("certificate source not readable", "kind", kind, "error", err)
 	}
 }
 
@@ -116,7 +116,7 @@ func (r *Reader) kindOK(kind string) {
 	delete(r.failed, kind)
 	r.mu.Unlock()
 	if was {
-		r.log().Info("Zertifikat-Quelle wieder lesbar", "kind", kind)
+		r.log().Info("certificate source readable again", "kind", kind)
 	}
 }
 
@@ -187,7 +187,7 @@ func (r *Reader) readAPIServers(ctx context.Context, res *result) {
 
 func (r *Reader) dial(ctx context.Context, addr, serverName string) ([]*x509.Certificate, error) {
 	if r.Dial == nil {
-		return nil, fmt.Errorf("kein Dialer")
+		return nil, fmt.Errorf("no dialer")
 	}
 	return r.Dial(ctx, addr, serverName)
 }
@@ -271,7 +271,7 @@ func (r *Reader) readAPIServices(ctx context.Context, res *result) {
 		}
 		bundle, err := base64.StdEncoding.DecodeString(enc)
 		if err != nil {
-			res.addErr(Source{KindAPIServiceCA, u.GetName()}, errors.New("caBundle nicht base64"))
+			res.addErr(Source{KindAPIServiceCA, u.GetName()}, errors.New("caBundle is not base64"))
 			continue
 		}
 		r.addBundle(res, KindAPIServiceCA, u.GetName(), bundle)
@@ -307,7 +307,7 @@ func (r *Reader) readKubelets(ctx context.Context, res *result, nodes []corev1.N
 		src := Source{KindKubelet, n.Name}
 		ip, port := internalIP(n), n.Status.DaemonEndpoints.KubeletEndpoint.Port
 		if ip == "" || port == 0 {
-			out[i] = Reading{Source: src, Err: fmt.Errorf("keine InternalIP oder kein Kubelet-Port")}
+			out[i] = Reading{Source: src, Err: fmt.Errorf("no InternalIP or no kubelet port")}
 			continue
 		}
 		wg.Add(1)
@@ -367,7 +367,7 @@ func TLSDial(timeout time.Duration) func(ctx context.Context, addr, serverName s
 		if err == nil {
 			// Mit leerer CA-Liste kann die Prüfung nicht gelingen; sicherheitshalber trotzdem schließen.
 			conn.Close()
-			return nil, fmt.Errorf("unerwartet geprüfte TLS-Verbindung")
+			return nil, fmt.Errorf("unexpectedly verified TLS connection")
 		}
 		var verr *tls.CertificateVerificationError
 		if !errors.As(err, &verr) || len(verr.UnverifiedCertificates) == 0 {

@@ -268,17 +268,17 @@ kubepulse invite anna --name Prod \
   --server-ca server-ca.pem --context my-admin-context --qr
 ```
 
-Output (the CLI prints it in German; placeholders in `<…>`; the code is a secret):
+Output (placeholders in `<…>`; the code is a secret):
 
 ```
-Einladung inv-k7m2xqeabc für anna angelegt, gültig 15m0s bis 2026-12-12 14:30.
-Bindung kube-pulse-invite-anna → ClusterRole kube-pulse-viewer angelegt.
+Invitation inv-k7m2xqeabc for anna created, valid for 15m0s until 2026-12-12 14:30.
+Binding kube-pulse-invite-anna → ClusterRole kube-pulse-viewer created.
 
 kubepulse://add?v=3&name=Prod&as=anna&addr=pulse.example.org%3A9090&enroll=pulse.example.org%3A9443&caf=<server CA fingerprint>&inv=inv-k7m2xqeabc.<code>
 
 <QR code>
 
-Hinweis: Der Link ist ein Geheimnis: einmal einlösbar, nur bis 2026-12-12 14:30 gültig. Nur an anna geben.
+Note: the link is a secret: it can be redeemed once and only until 2026-12-12 14:30. Give it to anna only.
 ```
 
 - **The link (and the QR code) is a one-time secret.** Whoever redeems it first is `anna`. It is valid for 15 minutes by default and for 24 hours at most with `--valid` (`--valid 2h`). Send it over a trusted channel; do not leave it in tickets or in chats that many people read.
@@ -309,14 +309,12 @@ kubepulse invite list [--context C] [--namespace kube-pulse]
 ```
 
 ```
-PERSON  EINLADUNG       STATUS
-anna    inv-k7m2xqeabc  eingelöst 2026-12-12 14:21, Gerät 3f9a1c07, Zertifikat bis 2027-01-11 14:21
-ben     inv-p3d5wzhjt2  offen bis 2026-12-12 15:05
+PERSON  INVITATION      STATUS
+anna    inv-k7m2xqeabc  redeemed 2026-12-12 14:21, device 3f9a1c07, certificate until 2027-01-11 14:21
+ben     inv-p3d5wzhjt2  open until 2026-12-12 15:05
 ```
 
-The status is in German: `eingelöst` = redeemed (with device and certificate expiry), `offen bis` = open until.
-
-`list` deletes expired invitations that were never redeemed and reports how many; it does so only 2 minutes after expiry (clock tolerance), before that it shows `gerade abgelaufen` (just expired). It **never** deletes redeemed entries, not even with an expired certificate: they are the device's proof of access.
+`list` deletes expired invitations that were never redeemed and reports how many; it does so only 2 minutes after expiry (clock tolerance), before that it shows `just expired`. It **never** deletes redeemed entries, not even with an expired certificate: they are the device's proof of access.
 
 ```sh
 kubepulse invite revoke anna                      # all of anna's devices, plus the binding (only if the CLI created it)

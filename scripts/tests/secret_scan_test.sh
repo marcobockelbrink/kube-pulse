@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Tests für den Geheimnis-Schutz: Commit-Haken (.githooks/pre-commit),
-# .gitignore für Schlüsseldateien und den Historien-Scan (scripts/secret-scan.sh).
-# Läuft in Wegwerf-Repos unter mktemp; im echten Repo landet höchstens die
-# gepinnte gitleaks-Fassung in bin/tools (git-ignoriert).
+# Tests for the secret protection: commit hook (.githooks/pre-commit),
+# .gitignore for key files and the history scan (scripts/secret-scan.sh).
+# Runs in throwaway repos under mktemp; in the real repo at most the
+# pinned gitleaks version ends up in bin/tools (git-ignored).
 set -uo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-# Immer die gepinnte Fassung, auch im Haken (nicht die aus PATH).
+# Always the pinned version, in the hook too (not the one from PATH).
 GITLEAKS_BIN="$("$root/scripts/install-gitleaks.sh")" || { echo "cannot install gitleaks"; exit 2; }
 export GITLEAKS_BIN
 fails=0
 pass() { echo "ok   - $1"; }
 fail() { echo "FAIL - $1"; fails=$((fails + 1)); }
 
-# Ein erfundener, aber nach Gitleaks-Regeln echt aussehender Schlüssel.
-# Zur Laufzeit zusammengesetzt, damit diese Datei selbst nicht anschlägt.
+# An invented key that looks real by the gitleaks rules.
+# Assembled at runtime, so that this file itself does not trigger the scan.
 fake_secret() { printf 'aws_secret_access_key = "%s%s"\n' "wJalrXUtnFEMI/K7MDENG/bPxRfiCY" "EXAMPLEKEY7Qz3"; }
 fake_aws_id() { printf 'aws_access_key_id = "%s%s"\n' "AKIA" "Z7Q3XK4LMN2PQRST"; }
 
@@ -33,7 +33,7 @@ new_repo() {
   echo "$d"
 }
 
-# 1. Der Haken blockiert einen Commit mit einem Schlüssel.
+# 1. The hook blocks a commit with a key.
 d="$(new_repo)"
 { fake_aws_id; fake_secret; } > "$d/config.txt"
 git -C "$d" add config.txt
@@ -45,7 +45,7 @@ else
 fi
 rm -rf "$d"
 
-# 2. Der Haken lässt harmlose Commits durch.
+# 2. The hook lets harmless commits through.
 d="$(new_repo)"
 echo "hello" > "$d/readme.txt"
 git -C "$d" add readme.txt .githooks .gitignore
@@ -56,7 +56,7 @@ else
 fi
 rm -rf "$d"
 
-# 3. Der Haken gibt den Schlüssel nicht im Klartext aus.
+# 3. The hook does not print the key in plain text.
 d="$(new_repo)"
 { fake_aws_id; fake_secret; } > "$d/config.txt"
 git -C "$d" add config.txt
@@ -68,7 +68,7 @@ else
 fi
 rm -rf "$d"
 
-# 4. Schlüsseldateien beider Apps sind von Git ausgeschlossen.
+# 4. Key files of both apps are excluded from Git.
 d="$(new_repo)"
 for f in upload.p12 release.jks debug.keystore AuthKey_ABC.p8 dist.mobileprovision \
          google-services.json GoogleService-Info.plist apps/ios/x/GoogleService-Info.plist; do
@@ -82,7 +82,7 @@ for f in upload.p12 release.jks debug.keystore AuthKey_ABC.p8 dist.mobileprovisi
 done
 rm -rf "$d"
 
-# 5. Der Historien-Scan schlägt bei einem Schlüssel an und ist sonst still.
+# 5. The history scan triggers on a key and is silent otherwise.
 if [ -x "$root/scripts/secret-scan.sh" ]; then
   d="$(new_repo)"
   git -C "$d" config core.hooksPath /dev/null
@@ -103,7 +103,7 @@ else
   fail "scripts/secret-scan.sh exists and is executable"
 fi
 
-# 6. Die Ausnahmen sind eng: nur Hex-Testvektoren in Relay-Tests und testdata/push.
+# 6. The exceptions are narrow: only hex test vectors in relay tests and testdata/push.
 hex="9f2c4e7a1b3d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
 d="$(new_repo)"
 git -C "$d" config core.hooksPath /dev/null
@@ -124,7 +124,7 @@ else
 fi
 rm -rf "$d"
 
-# 7. Der Scan meldet einen Fehler statt "sauber", wenn kein Repo da ist.
+# 7. The scan reports an error instead of "clean" if there is no repo.
 d="$(mktemp -d)"
 (cd "$d" && "$root/scripts/secret-scan.sh" >/dev/null 2>&1); rc=$?
 if [ "$rc" -eq 2 ]; then pass "history scan: no repo is a tool error (2)"; else fail "history scan: no repo is a tool error (got $rc)"; fi

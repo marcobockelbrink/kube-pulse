@@ -1,12 +1,12 @@
-# R8-Regeln der App. grpc-okhttp, protobuf-lite und Firebase bringen eigene Consumer-Regeln mit.
+# R8 rules of the app. grpc-okhttp, protobuf-lite and Firebase bring their own consumer rules.
 #
-# protobuf-lite: generierte Nachrichten greifen per Reflection auf ihre Felder zu.
+# protobuf-lite: generated messages access their fields via reflection.
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
     <fields>;
 }
 
-# gRPC: grpc-java 1.75.0 dokumentiert keine App-Regeln im README; die Bibliotheken liefern
-# ihre Regeln selbst mit. Aus der Android-Beispiel-App (android-interop-testing/proguard-rules.pro,
+# gRPC: grpc-java 1.75.0 documents no app rules in its README; the libraries ship
+# their own rules. From the Android example app (android-interop-testing/proguard-rules.pro,
 # https://github.com/grpc/grpc-java/blob/v1.75.0/android-interop-testing/proguard-rules.pro)
-# ist nur dies für die App relevant (optionale Compile-Annotationen, nicht zur Laufzeit nötig):
+# only this is relevant for the app (optional compile-time annotations, not needed at runtime):
 -dontwarn com.google.errorprone.annotations.**

@@ -10,23 +10,23 @@ permissions:
 
 jobs:
   sonar:
-    # Self-Hosted-Runner auf dem Mac; SonarQube laeuft lokal (Default http://localhost:9000,
-    # Repo-Variable SONAR_HOST_URL, Secret SONAR_TOKEN).
-    # PRs aus Forks laufen hier nicht: sie haben weder Zugriff auf das lokale
-    # SonarQube noch auf SONAR_TOKEN und sollen keinen Code auf dem Mac ausfuehren.
+    # Self-hosted runner on the Mac; SonarQube runs locally (default http://localhost:9000,
+    # repo variable SONAR_HOST_URL, secret SONAR_TOKEN).
+    # PRs from forks do not run here: they have no access to the local
+    # SonarQube or to SONAR_TOKEN and must not execute code on the Mac.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, kube-pulse]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # volle Historie fuer SCM-Blame in SonarQube
+          fetch-depth: 0 # full history for SCM blame in SonarQube
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Kein Actions-Cache: dieser Job läuft nur auf den Mac-Runnern, dort
-          # liegt der Modul-Cache lokal (~/go/pkg/mod, mehrere GB).
+          # No Actions cache: this job only runs on the Mac runners, where the
+          # module cache is local (~/go/pkg/mod, several GB).
           cache: false
 
       - name: test with coverage
@@ -39,12 +39,12 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           if [ -z "$SONAR_TOKEN" ]; then
-            # Dependabot-Läufe bekommen keine Actions-Secrets: dort nur warnen.
+            # Dependabot runs get no Actions secrets: only warn there.
             if [ "$ACTOR" = "dependabot[bot]" ]; then
-              echo "::warning title=SonarQube übersprungen::Dependabot-Lauf ohne SONAR_TOKEN."
+              echo "::warning title=SonarQube skipped::Dependabot run without SONAR_TOKEN."
               exit 0
             fi
-            echo "::error title=SonarQube nicht gelaufen::Repo-Secret SONAR_TOKEN fehlt (siehe docs/security-and-runners.md, Abschnitt 5)."
+            echo "::error title=SonarQube did not run::Repo secret SONAR_TOKEN is missing (see docs/security-and-runners.md, section 5)."
             exit 1
           fi
           sonar-scanner

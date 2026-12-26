@@ -1,9 +1,9 @@
 name: Image
 
-# Baut die Images (Agent und Relay); nur Pushes auf main und Versions-Tags veröffentlichen
-# es (GHCR), signiert per cosign keyless und mit SBOM-Attestation.
-# Läuft bewusst auf GitHub-Hosted-Runnern: Registry-Login und
-# Signatur-Identität sollen nicht auf dem gemeinsam genutzten Mac landen.
+# Builds the images (agent and relay); only pushes to main and version tags publish
+# them (GHCR), signed with cosign keyless and with an SBOM attestation.
+# Deliberately runs on GitHub-hosted runners: registry login and
+# signing identity should not end up on the shared Mac.
 on:
   push:
     branches: [main]
@@ -73,7 +73,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write # cosign keyless (Fulcio) über den OIDC-Token der Action
+      id-token: write # cosign keyless (Fulcio) with the OIDC token of the action
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,7 +110,7 @@ jobs:
           build-args: VERSION=${{ steps.meta.outputs.version }}
 
       - name: sign
-        timeout-minutes: 25 # Wiederholungen bei Rekor-Störungen (scripts/retry.sh)
+        timeout-minutes: 25 # retries during Rekor outages (scripts/retry.sh)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: scripts/retry.sh cosign sign --yes "${IMAGE}@${DIGEST}"
@@ -125,7 +125,7 @@ jobs:
           upload-release-assets: false
 
       - name: attest sbom
-        timeout-minutes: 25 # Wiederholungen bei Rekor-Störungen (scripts/retry.sh)
+        timeout-minutes: 25 # retries during Rekor outages (scripts/retry.sh)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: scripts/retry.sh cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${IMAGE}@${DIGEST}"

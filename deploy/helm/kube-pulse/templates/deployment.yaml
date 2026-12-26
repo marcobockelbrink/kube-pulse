@@ -44,11 +44,11 @@ spec:
             - --log-level={{ .Values.logLevel }}
             - --pulse-interval={{ .Values.pulseInterval }}
             {{- if and (not (kindIs "invalid" .Values.podDetails)) (not (kindIs "map" .Values.podDetails)) }}
-            {{- fail "podDetails muss ein Block sein, z. B. podDetails: {images: false}" }}
+            {{- fail "podDetails must be a block, e.g. podDetails: {images: false}" }}
             {{- end }}
             {{- $images := dig "images" true (.Values.podDetails | default dict) }}
             {{- if not (kindIs "bool" $images) }}
-            {{- fail "podDetails.images muss true oder false sein (ohne Anführungszeichen)" }}
+            {{- fail "podDetails.images must be true or false (without quotes)" }}
             {{- end }}
             {{- if not $images }}
             - --hide-images
@@ -103,7 +103,7 @@ spec:
               containerPort: 9443
               protocol: TCP
             {{- end }}
-          # TCP statt HTTP: es gibt bewusst keinen unauthentifizierten Endpunkt.
+          # TCP instead of HTTP: there is deliberately no unauthenticated endpoint.
           readinessProbe:
             tcpSocket:
               port: pulse

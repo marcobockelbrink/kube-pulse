@@ -1,5 +1,5 @@
-# Widerrufe lesen darf der Agent immer; Einladungen nur mit invite.enabled
-# (lesen, plus Status schreiben – kein create, kein delete).
+# The agent may always read revocations; invitations only with invite.enabled
+# (read, plus write the status – no create, no delete).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

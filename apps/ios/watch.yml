@@ -1,27 +1,27 @@
-# Alles zur Apple Watch, eingebunden von project.yml (dort Schalter WATCH). Pfade gelten ab apps/ios.
+# Everything about the Apple Watch, included by project.yml (switch WATCH there). Paths are relative to apps/ios.
 targets:
-  # Ergänzt die iPhone-App; deren übrige Abhängigkeiten stehen in project.yml.
+  # Extends the iPhone app; its other dependencies are in project.yml.
   KubePulse:
     dependencies:
-      # Uhr-App, liegt im Archiv in KubePulse.app/Watch. TestFlight und App Store liefern sie getrennt an die Uhr.
+      # Watch app, in the archive under KubePulse.app/Watch. TestFlight and the App Store deliver it to the watch separately.
       - target: Watch
     settings:
       base:
         KP_WATCH_APP: "YES"
-  # App für die Apple Watch: bekommt Cluster und Fehler vom iPhone und fragt den Relay selbst nach der Farbe.
-  # Nur der Kern des Pakets, nie KubePulseKit (gRPC). Version wie die iPhone-App (gemeinsame Einstellungen oben).
+  # App for the Apple Watch: gets clusters and errors from the iPhone and asks the relay for the color itself.
+  # Only the core of the package, never KubePulseKit (gRPC). Version as the iPhone app (shared settings above).
   Watch:
     type: application
     platform: watchOS
     sources:
       - Watch
-      # Farben, Symbole und Texte der Widgets, damit alles gleich aussieht.
+      # Colors, symbols and texts of the widgets, so that everything looks the same.
       - Widgets/WidgetStyle.swift
       - Widgets/WidgetText.swift
       - Widgets/Localizable.xcstrings
-      # Inhalt des Zifferblatts: Die App lädt es nur neu, wenn er sich ändert.
+      # Content of the watch face: the app only reloads it when it changes.
       - WatchWidgets/Complication.swift
-      # Gleiches Symbol wie die iPhone-App.
+      # Same icon as the iPhone app.
       - KubePulse/Assets.xcassets
     dependencies:
       - package: KubePulseKit
@@ -38,9 +38,9 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         WKApplication: true
         WKCompanionAppBundleIdentifier: io.github.marcobockelbrink.kubepulse
-        # Eingerichtet wird immer am iPhone.
+        # Setup always happens on the iPhone.
         WKRunsIndependentlyOfCompanionApp: false
-        # Eigene Gruppe auf der Uhr, geteilt mit dem Zifferblatt.
+        # Separate group on the watch, shared with the watch face.
         KPKeychainAccessGroup: $(AppIdentifierPrefix)io.github.marcobockelbrink.kubepulse.watch.shared
     settings:
       base:
@@ -53,7 +53,7 @@ targets:
     scheme:
       testTargets:
         - WatchTests
-  # Zifferblatt der Uhr: liest dieselbe Keychain-Gruppe wie die Uhr-App und fragt den Relay selbst nach der Farbe.
+  # Watch face: reads the same keychain group as the watch app and asks the relay for the color itself.
   WatchWidgets:
     type: app-extension
     platform: watchOS
@@ -96,6 +96,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.marcobockelbrink.kubepulse.watchkitapp.tests
-        # XcodeGen leitet den Pfad vom Namen des Ziels ab, die App heißt aber KubePulseWatch.
+        # XcodeGen derives the path from the target name, but the app is called KubePulseWatch.
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/KubePulseWatch.app/KubePulseWatch
         GENERATE_INFOPLIST_FILE: YES

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Widget-Bilder für App Store und Google Play. Die Widgets zeichnet der echte Code der Apps mit erfundenen Clustern
-# (Tests `rendersStoreShots` und `WidgetDataTest`), Hintergrund und Uhr sind gestaltet. Ergebnis je Sprache:
+# Widget images for the App Store and Google Play. The apps' real code draws the widgets with invented clusters
+# (tests `rendersStoreShots` and `WidgetDataTest`); background and clock are designed. Result per language:
 #   {de-DE,en-US}/05-widgets.png, 06-lockscreen.png (1320×2868), ipad/{…}/05-widgets.png (2064×2752),
 #   apps/android/play/screenshots/{…}/07-widgets.png (1080×1920).
 #
-# Aufruf aus dem Repo-Wurzelverzeichnis: bash apps/ios/AppStore/screenshots/widgets.sh
-# Umgebung: SIM_UDID (iPhone-Simulator, Pflicht ohne SKIP_RENDER), SHOTS (Ordner der gezeichneten Widgets),
-#           SKIP_RENDER=1 (vorhandene Widgets nehmen), DERIVED, CHROME.
+# Run from the repo root: bash apps/ios/AppStore/screenshots/widgets.sh
+# Environment: SIM_UDID (iPhone simulator, required without SKIP_RENDER), SHOTS (directory of the drawn widgets),
+#           SKIP_RENDER=1 (use the existing widgets), DERIVED, CHROME.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,8 +21,8 @@ mkdir -p "$SHOTS/de" "$SHOTS/en" "$SHOTS/android"
 SHOTS="$(cd "$SHOTS" && pwd)"
 
 if [ "${SKIP_RENDER:-0}" != 1 ]; then
-  rm -f "$SHOTS"/{de,en,android}/*.png  # nie alte Bilder weiterverwenden
-  : "${SIM_UDID:?SIM_UDID fehlt (xcrun simctl list devices)}"
+  rm -f "$SHOTS"/{de,en,android}/*.png  # never reuse old images
+  : "${SIM_UDID:?SIM_UDID is missing (xcrun simctl list devices)}"
   for lang in de en; do
     region=DE; [ "$lang" = en ] && region=US
     TEST_RUNNER_KP_STORE_SHOTS="$SHOTS/$lang" xcodebuild test -quiet -project "$REPO/apps/ios/KubePulse.xcodeproj" \
@@ -32,16 +32,16 @@ if [ "${SKIP_RENDER:-0}" != 1 ]; then
   (cd "$REPO/apps/android" && KP_STORE_SHOTS="$SHOTS/android" ./gradlew -q :app:testDebugUnitTest --tests '*WidgetDataTest*' --rerun)
 fi
 
-# Chrome meldet fehlende Bilder nicht: vorher prüfen, sonst entstünden leere Store-Bilder.
+# Chrome does not report missing images: check first, otherwise empty store images would result.
 for lang in de en; do
   for f in "$lang"/{large,medium,small-red,small-green,rect,circle}.png "android/$lang"-{large,small,compact}.png; do
-    [ -s "$SHOTS/$f" ] || { echo "FEHLER: $SHOTS/$f fehlt" >&2; exit 1; }
+    [ -s "$SHOTS/$f" ] || { echo "ERROR: $SHOTS/$f is missing" >&2; exit 1; }
   done
 done
 
 img() { echo "<img src=\"file://$SHOTS/$1\" alt=\"\" style=\"--iw:$2;--ih:$3\" ${4:-}>"; }
 
-page() { # <ziel> <breite> <höhe> <kopfhöhe> <schriftfaktor> <panelbreite> <panelhöhe> <px je pt> <klasse> <sprache> <überschrift> <inhalt>
+page() { # <target> <width> <height> <header height> <font factor> <panel width> <panel height> <px per pt> <class> <language> <headline> <content>
   local html="$TMP/page.html" out="$TMP/out.png"
   rm -f "$out"
   cat > "$html" <<HTML
@@ -52,10 +52,10 @@ page() { # <ziel> <breite> <höhe> <kopfhöhe> <schriftfaktor> <panelbreite> <pa
 HTML
   "$CHROME" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --user-data-dir="$TMP/chrome" \
     --window-size="$2,$3" --screenshot="$out" "file://$html" 2>/dev/null
-  [ -s "$out" ] || { echo "FEHLER: Chrome hat $1 nicht gezeichnet" >&2; exit 1; }
+  [ -s "$out" ] || { echo "ERROR: Chrome did not draw $1" >&2; exit 1; }
   local got; got="$(sips -g pixelWidth -g pixelHeight "$out" | awk '/pixel/ {print $2}' | paste -sd x -)"
-  [ "$got" = "$2x$3" ] || { echo "FEHLER: $1 ist $got, erwartet $2x$3" >&2; exit 1; }
-  # Ohne Alphakanal (App Store) und kleiner, falls Pillow da ist.
+  [ "$got" = "$2x$3" ] || { echo "ERROR: $1 is $got, expected $2x$3" >&2; exit 1; }
+  # Without alpha channel (App Store) and smaller, if Pillow is there.
   (cd "$TMP" && python3 - "$out" <<'PY'
 import sys
 try: from PIL import Image

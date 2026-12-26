@@ -108,7 +108,7 @@ func runDevice(ctx context.Context, args []string, stdout, stderr io.Writer, con
 	_, err = res.Create(ctx, obj, metav1.CreateOptions{FieldManager: cli.FieldManager})
 	switch {
 	case err == nil:
-		fmt.Fprintf(stdout, "Zertifikat %s gesperrt bis %s (Revocation %s). Jede Replika lehnt es ab, sobald sie die Sperre sieht; offene Streams enden sofort, neue Aufrufe werden abgelehnt.\n",
+		fmt.Fprintf(stdout, "Certificate %s revoked until %s (Revocation %s). Each replica rejects it as soon as it sees the revocation; open streams end at once, new calls are rejected.\n",
 			serial, expires.Local().Format("2006-01-02 15:04"), name)
 		fmt.Fprint(stdout, certOnlyHint)
 		return nil
@@ -132,13 +132,13 @@ func runDevice(ctx context.Context, args []string, stdout, stderr io.Writer, con
 	if t, err := time.Parse(time.RFC3339, until); err == nil {
 		until = t.Local().Format("2006-01-02 15:04")
 	}
-	fmt.Fprintf(stdout, "Zertifikat %s ist bereits gesperrt (Revocation %s, bis %s); nichts geändert.\n", serial, name, until)
+	fmt.Fprintf(stdout, "Certificate %s is already revoked (Revocation %s, until %s); nothing changed.\n", serial, name, until)
 	return nil
 }
 
 // certOnlyHint says what a revocation does not do.
-const certOnlyHint = "Hinweis: Gesperrt ist nur dieses Zertifikat, nicht das Gerät oder die Person. Ein OIDC-Nutzer kann sich mit gültiger Anmeldung neu anmelden " +
-	"(sperren beim Identity Provider oder RBAC-Bindung entfernen); ein eingeladenes Gerät entfernt kubepulse invite revoke <person> --device ID.\n"
+const certOnlyHint = "Note: only this certificate is revoked, not the device or the person. An OIDC user with a valid login can enroll again " +
+	"(block them at the identity provider or remove the RBAC binding); remove an invited device with kubepulse invite revoke <person> --device ID.\n"
 
 // revocationName is "rev-" plus the serial, cut to a DNS label.
 func revocationName(serial string) string {

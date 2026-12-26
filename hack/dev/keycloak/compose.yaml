@@ -1,21 +1,21 @@
-# Lokales Keycloak NUR für Entwicklung und Tests von kube-pulse.
-# Start: siehe README.md in diesem Verzeichnis.
+# Local Keycloak ONLY for development and tests of kube-pulse.
+# Start: see README.md in this directory.
 services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
     command: ["start-dev", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?KC_ADMIN_PASSWORD in .env setzen}
-      KC_DEV_ALICE_PASSWORD: ${KC_DEV_ALICE_PASSWORD:?KC_DEV_ALICE_PASSWORD in .env setzen}
-      KC_DEV_BOB_PASSWORD: ${KC_DEV_BOB_PASSWORD:?KC_DEV_BOB_PASSWORD in .env setzen}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?KC_ADMIN_PASSWORD must be set in .env}
+      KC_DEV_ALICE_PASSWORD: ${KC_DEV_ALICE_PASSWORD:?KC_DEV_ALICE_PASSWORD must be set in .env}
+      KC_DEV_BOB_PASSWORD: ${KC_DEV_BOB_PASSWORD:?KC_DEV_BOB_PASSWORD must be set in .env}
       KC_HOSTNAME: ${KC_HOSTNAME:-https://host.docker.internal:8443}
       KC_HTTP_ENABLED: "false"
       KC_HTTPS_CERTIFICATE_FILE: /opt/keycloak/conf/certs/tls.crt
       KC_HTTPS_CERTIFICATE_KEY_FILE: /opt/keycloak/conf/certs/tls.key
     ports:
-      # Standard: nur lokal. Fürs iPhone im Heimnetz KC_BIND=<LAN-IP> setzen (nie 0.0.0.0):
-      # KC_BIND muss eine einzelne LAN-IP sein, nie 0.0.0.0 (sonst offen auf allen Schnittstellen).
+      # Default: local only. For the iPhone on the home network set KC_BIND=<LAN IP> (never 0.0.0.0):
+      # KC_BIND must be a single LAN IP, never 0.0.0.0 (otherwise open on all interfaces).
       - "${KC_BIND:-127.0.0.1}:8443:8443"
     volumes:
       - ./kube-pulse-realm.json:/opt/keycloak/data/import/kube-pulse-realm.json:ro

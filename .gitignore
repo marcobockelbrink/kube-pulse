@@ -1,11 +1,11 @@
-# Build-Artefakte
+# Build artifacts
 /bin/
 /dist/
 *.exe
 *.test
 *.out
 
-# Lokale IDE/OS-Dateien
+# Local IDE/OS files
 .DS_Store
 .idea/
 .vscode/
@@ -13,26 +13,26 @@
 # Runner/Work
 _work/
 
-# Dev-Keycloak: Passwörter und Zertifikate nie einchecken
+# Dev Keycloak: never commit passwords and certificates
 hack/dev/keycloak/.env
 hack/dev/keycloak/certs/
 
-# Ausroll-Ziel der Website (Server-Details nicht veröffentlichen)
+# Deployment target of the website (do not publish server details)
 site/deploy.env
 deploy/relay/deploy.env
 
-# Android (apps/android): Build-Ausgaben, lokale SDK-Pfade
+# Android (apps/android): build output, local SDK paths
 apps/android/.gradle/
 apps/android/buildSrc/.gradle/
 apps/android/buildSrc/.kotlin/
 apps/android/.kotlin/
 apps/android/**/build/
 apps/android/local.properties
-# Firebase-Konfiguration nie einchecken (liegt unter ~/.config/kube-puls/ oder KP_GOOGLE_SERVICES_JSON)
+# Never commit the Firebase configuration (it lives in ~/.config/kube-puls/ or KP_GOOGLE_SERVICES_JSON)
 apps/android/app/google-services.json
 
-# Schlüssel und Signier-Material beider Apps nie einchecken
-# (Android-Upload-Schlüssel, Apple-.p8/Profile, Firebase-Konfiguration)
+# Never commit keys and signing material of either app
+# (Android upload key, Apple .p8/profiles, Firebase configuration)
 *.p12
 *.jks
 *.keystore

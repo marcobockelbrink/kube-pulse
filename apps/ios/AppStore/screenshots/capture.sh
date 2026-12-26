@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Rohe Bildschirmfotos der Demo-Ansicht (nur Debug-Build) für App Store und Webseite.
-# Baut die App, startet den Simulator „iPhone 17 Pro Max“ und fotografiert je Sprache
-# vier Szenen nach raw/<sprache>/. Danach: render.sh.
+# Raw screenshots of the demo view (debug build only) for the App Store and the website.
+# Builds the app, starts the simulator "iPhone 17 Pro Max" and takes four scenes per
+# language into raw/<language>/. After that: render.sh.
 #
-# iPad (ohne Rahmen, dunkel, direkt für App Store Connect):
+# iPad (no frame, dark, directly for App Store Connect):
 #   DEVICE="iPad Pro 13-inch (M5)" APPEARANCE=dark OUT=apps/ios/AppStore/screenshots/ipad \
 #     STORE_DIRS=1 bash apps/ios/AppStore/screenshots/capture.sh
 #
-# Aufruf aus dem Repo-Wurzelverzeichnis: bash apps/ios/AppStore/screenshots/capture.sh
-# Umgebung: DEVICE (Standard: „iPhone 17 Pro Max“), SIM_UDID (Standard: Gerät DEVICE der neuesten iOS-Laufzeit),
-#           APPEARANCE (light|dark, Standard light), OUT (Zielordner, Standard raw/),
-#           STORE_DIRS=1 (Unterordner de-DE/en-US statt de/en),
-#           DERIVED (Standard: ~/kube-pulse-dev/DerivedData-shots, außerhalb des Repos),
-#           SKIP_BUILD=1 (vorhandenen Build nehmen), WAIT (Sekunden je Szene, Standard 4).
+# Run from the repo root: bash apps/ios/AppStore/screenshots/capture.sh
+# Environment: DEVICE (default: "iPhone 17 Pro Max"), SIM_UDID (default: device DEVICE of the latest iOS runtime),
+#           APPEARANCE (light|dark, default light), OUT (target directory, default raw/),
+#           STORE_DIRS=1 (subdirectories de-DE/en-US instead of de/en),
+#           DERIVED (default: ~/kube-pulse-dev/DerivedData-shots, outside the repo),
+#           SKIP_BUILD=1 (use the existing build), WAIT (seconds per scene, default 4).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 IOS="$(cd "$HERE/../.." && pwd)"
 RAW="${OUT:-$HERE/raw}"
 mkdir -p "$RAW"
-RAW="$(cd "$RAW" && pwd)"  # absolut: island() liest das Bild aus /
+RAW="$(cd "$RAW" && pwd)"  # absolute: island() reads the image from /
 DEVICE="${DEVICE:-iPhone 17 Pro Max}"
 APPEARANCE="${APPEARANCE:-light}"
 BUNDLE=io.github.marcobockelbrink.kubepulse
@@ -28,22 +28,22 @@ WAIT="${WAIT:-4}"
 SIM_UDID="${SIM_UDID:-$(xcrun simctl list -j devices available | (cd / && python3 -I -c '
 import json, sys
 import re
-def ver(rt):  # neueste iOS-Laufzeit zuerst
+def ver(rt):  # latest iOS runtime first
     return [int(x) for x in re.findall(r"\d+", rt.split("iOS-")[-1])]
 for rt, devs in sorted(json.load(sys.stdin)["devices"].items(), key=lambda kv: ver(kv[0]), reverse=True):
     for d in devs:
         if d["name"] == sys.argv[1]:
             print(d["udid"]); sys.exit(0)' "$DEVICE"))}"
-[ -n "$SIM_UDID" ] || { echo "FEHLER: kein Simulator „$DEVICE“ gefunden" >&2; exit 1; }
+[ -n "$SIM_UDID" ] || { echo "ERROR: no simulator '$DEVICE' found" >&2; exit 1; }
 
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
   xcodebuild -project "$IOS/KubePulse.xcodeproj" -scheme KubePulse -configuration Debug \
     -destination "id=$SIM_UDID" -derivedDataPath "$DERIVED" build -quiet
 fi
 APP="$DERIVED/Build/Products/Debug-iphonesimulator/KubePulse.app"
-[ -d "$APP" ] || { echo "FEHLER: $APP fehlt" >&2; exit 1; }
+[ -d "$APP" ] || { echo "ERROR: $APP is missing" >&2; exit 1; }
 
-# Andere Simulatoren können laufen: immer die UDID nennen, nie „booted“.
+# Other simulators may be running: always name the UDID, never "booted".
 xcrun simctl boot "$SIM_UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null
 xcrun simctl ui "$SIM_UDID" appearance "$APPEARANCE"
@@ -54,7 +54,7 @@ status_bar() {
 status_bar
 xcrun simctl install "$SIM_UDID" "$APP"
 
-subdir() { # <sprache> → Unterordner
+subdir() { # <language> → subdirectory
   if [ "${STORE_DIRS:-0}" = 1 ]; then [ "$1" = en ] && echo en-US || echo de-DE; else echo "$1"; fi
 }
 
@@ -87,11 +87,11 @@ system_language() { # <language>
   status_bar
 }
 
-shot() { # <sprache> <datei> <argumente…>
+shot() { # <language> <file> <arguments…>
   local lang="$1" file="$2"; shift 2
   local locale=de_DE; [ "$lang" = en ] && locale=en_US
   local out="$RAW/$(subdir "$lang")/$file"
-  # Immer hochkant, auch wenn der Simulator zuletzt quer lag (Store-Bilder sind Hochformat).
+  # Always portrait, even if the simulator was last in landscape (store images are portrait).
   xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE" \
     -AppleLanguages "($lang)" -AppleLocale "$locale" -KPDemoOrientation portrait "$@" >/dev/null
   sleep "$WAIT"
@@ -99,17 +99,17 @@ shot() { # <sprache> <datei> <argumente…>
   for try in 1 2 3; do
     xcrun simctl io "$SIM_UDID" screenshot --type=png "$out" >/dev/null
     island "$out" || break
-    echo "Dynamic Island sichtbar, neuer Versuch ($try): $file" >&2
+    echo "Dynamic Island visible, trying again ($try): $file" >&2
     sleep 2
   done
-  island "$out" && { echo "FEHLER: Dynamic Island in $file" >&2; exit 1; }
+  island "$out" && { echo "ERROR: Dynamic Island in $file" >&2; exit 1; }
   echo "$out"
 }
 
-# Erfolg (0), wenn oben mittig Schwarz liegt: Die Dynamic Island blendet sich manchmal
-# kurz ein. Prüft nur, wenn Pillow da ist; Python läuft in /, nicht im Repo.
+# Success (0) if there is black at the top center: the Dynamic Island sometimes shows up
+# briefly. Only checks if Pillow is there; Python runs in /, not in the repo.
 island() { # <bild>
-  # Nur iPhone hell: Das iPad hat keine Island, dunkel wäre oben mittig immer fast schwarz.
+  # Light iPhone only: the iPad has no island, and in dark mode the top center would always be almost black.
   case "$DEVICE" in iPhone*) ;; *) return 1 ;; esac
   [ "$APPEARANCE" = light ] || return 1
   (cd / && python3 -c 'import PIL' 2>/dev/null) || return 1
