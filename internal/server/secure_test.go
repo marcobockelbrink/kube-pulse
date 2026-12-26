@@ -355,6 +355,12 @@ func TestCertReloadPicksUpNewServerCert(t *testing.T) {
 	if err := os.WriteFile(e.certFile, cert, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Linux stamps files with a coarse clock (a few ms): without this the new
+	// files can carry the same time as the first ones and count as unchanged.
+	newer := time.Now().Add(time.Second)
+	if err := os.Chtimes(e.certFile, newer, newer); err != nil {
+		t.Fatal(err)
+	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if serialOf() != before {
