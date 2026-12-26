@@ -5,7 +5,7 @@
 For development and tests only. Realm `kube-pulse` with:
 
 - Public client `kube-pulse`: PKCE S256 mandatory, redirects only `http://127.0.0.1/*` (CLI per RFC 8252) and `io.github.marcobockelbrink.kubepulse:/oauth/callback` (iOS and Android app), no password grant, `offline_access` as an optional scope, "Require DPoP bound tokens" (`dpop.bound.access.tokens`: access and refresh token bound to the device key, `cnf.jkt`; the agent requires this with `dpop: required`).
-- DPoP: Keycloak ≥ 26.4 is required (dev: 26.8.2). The CLI creates one device key per store (0600) and sends DPoP proofs with token and refresh requests as well as `dpop_jkt` in the auth request; without the setting in the client there would be no `cnf` and the agent (`dpop: required`) would reject the token.
+- DPoP: Keycloak ≥ 26.4 is required (dev: 26.8.2). The CLI creates one device key per store (0600) and sends DPoP proofs with token and refresh requests as well as `dpop_jkt` in the auth request; Keycloak then binds the token (`cnf.jkt`) even without the client setting. The setting additionally makes Keycloak refuse logins without a proof; the agent (`dpop: required`) rejects tokens without `cnf` in any case.
 - Refresh tokens rotate (`revokeRefreshToken`, no reuse); offline session 14 days without use, 30 days at most.
 - Audience mapper (`kube-pulse` in `aud`), group mapper with the full path (`/kube-pulse-viewers`), mapper for `auth_time` in the access token (for the fresh login requirement at device enrollment)
 - Users `alice` (member of `/kube-pulse-viewers`) and `bob` (not a member); both with the realm role `offline_access` (imported users get no default roles; without it Keycloak rejects the app login with `offline_access`: `not_allowed`)

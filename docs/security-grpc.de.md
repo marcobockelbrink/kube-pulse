@@ -2,7 +2,7 @@
 
 [English](security-grpc.md) · **Deutsch**
 
-Stand: 2026-12-06 · Design: `docs/superpowers/specs/2026-12-06-grpc-security-design.md` · ADR-002
+Ursprünglicher Entwurf (2026-12-06): `docs/superpowers/specs/2026-12-06-grpc-security-design.md` · ADR-002
 
 Jeder Aufruf der `PulseService`-API muss vier Prüfungen bestehen, in dieser Reihenfolge:
 
@@ -22,7 +22,7 @@ Klartext oder einen Modus ohne Anmeldung gibt es nicht. Ohne Zertifikat, Client-
 | `Unauthenticated` | Token fehlt, ist abgelaufen oder ungültig | Token erneuern (OIDC-Refresh) bzw. neu anmelden |
 | `PermissionDenied` | Zertifikat und Token passen nicht zusammen, RBAC verweigert, oder die Seriennummer ist gesperrt (`revoked`) | Hinweis anzeigen, **nicht** in Schleife wiederholen |
 | `Unavailable` | IdP oder Kubernetes-API nicht erreichbar, Gerätesperren nicht lesbar, oder Stream-Höchstdauer erreicht | später erneut versuchen, Zugangsdaten **behalten** |
-| `ResourceExhausted` | mehr als 10 Fehlversuche je Gerät pro Minute | 1 Minute warten |
+| `ResourceExhausted` | eine Grenze ist erreicht: mehr als 10 Fehlversuche je Gerät pro Minute, mehr als 10 Änderungen der Einstellungen pro Minute (je Replika), ein eingeladenes Gerät hat sein Zertifikat vor weniger als 10 Minuten erneuert, oder zu viele Aufrufe am Anmelde-Port ([Grenzen](#grenzen)) | warten, dann erneut versuchen: 1 Minute, nach einer Erneuerung 10 Minuten, nach zu vielen Anmeldungen einer Person bis zu 1 Stunde |
 | `FailedPrecondition` (`app_too_old`) | App unter der Mindeststufe des Agenten, geprüft noch vor der Anmeldung ([Protokollstufe](architecture.de.md#protokollstufe)) | App-Update anbieten |
 
 Laufende Streams werden alle 5 Minuten neu geprüft. Sie enden beim Ablauf des Tokens und spätestens nach 1 Stunde.
@@ -198,4 +198,8 @@ Je Aufruf eine Zeile (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `
 
 ## Grenzen
 
+Die Werte gelten für den Puls-Port (`:9090`); Abweichungen am Anmelde-Port (`:9443`) stehen darunter.
+
 Nachricht max. 4 KiB, Header max. 16 KiB, max. 1024 gleichzeitige Verbindungen insgesamt und 64 je Quell-IP bzw. IPv6-/64-Netz (`--max-conns-per-ip`; eine einzelne Quelle kann nicht alle Plätze belegen), 16 Streams je Verbindung, Keepalive frühestens alle 30 s, Verbindung max. 1 h (+5 min Übergang), Handshake max. 5 s. **Hinter einem Layer-4-Load-Balancer ohne Client-IP-Erhalt** teilen sich alle Clients eine Quell-IP: dann Client-IP erhalten (z. B. `externalTrafficPolicy: Local`), oder `--max-conns-per-ip` anheben und Verbindungs-Limits je Client am Load Balancer setzen. Hinter einem Reverse-Proxy mit TLS-Passthrough: `--proxy-protocol-from` (ab v0.7.0), dann zählt die Adresse aus der PROXY-Zeile; die Zeile ist für die genannten Netze Pflicht, wird höchstens 5 s abgewartet (höchstens 256 Verbindungen gleichzeitig in diesem Zustand) und von keinem anderen Absender gelesen. Rate-Limit: 10 Fehlversuche je Gerätezertifikat (Fingerprint) pro Minute, auch bei parallelen Aufrufen. Discovery eines ausgefallenen Issuers höchstens alle 30 s, JWKS-Neuladen höchstens alle 30 s.
+
+**Anmelde-Port:** Nachricht max. 13 KiB (CSR und das optionale ID-Token), 4 Streams je Verbindung, nur einfache Aufrufe ohne Streaming, Verbindung max. 5 min (+30 s Übergang), nach 1 min Leerlauf geschlossen. Header, Handshake, Keepalive und Verbindungszahlen sind wie am Puls-Port, werden aber getrennt gezählt. Rate-Limit: 30 Aufrufe je IP und Minute (`--enroll-rate-per-ip`) und 10 Anmeldungen je Person und Stunde, beides je Replika; das Einlösen von Einladungen hat ein eigenes Kontingent je IP. Alle Werte mit Quelle: [architecture.de.md](architecture.de.md#grenzen-und-limits).

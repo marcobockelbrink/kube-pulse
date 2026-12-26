@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](security-grpc.de.md)
 
-As of: 2026-12-06 · Design: `docs/superpowers/specs/2026-12-06-grpc-security-design.md` · ADR-002
+Original design (2026-12-06): `docs/superpowers/specs/2026-12-06-grpc-security-design.md` · ADR-002
 
 Every call to the `PulseService` API must pass four checks, in this order:
 
@@ -22,7 +22,7 @@ There is no plaintext mode and no mode without authentication. Without a certifi
 | `Unauthenticated` | token missing, expired or invalid | renew the token (OIDC refresh) or log in again |
 | `PermissionDenied` | certificate and token do not match, RBAC denies, or the serial number is revoked (`revoked`) | show a message, do **not** retry in a loop |
 | `Unavailable` | IdP or Kubernetes API unreachable, device revocations not readable, or maximum stream duration reached | try again later, **keep** the credentials |
-| `ResourceExhausted` | more than 10 failed attempts per device per minute | wait 1 minute |
+| `ResourceExhausted` | a limit was reached: more than 10 failed attempts per device per minute, more than 10 settings changes per minute (per replica), an invited device renewed its certificate less than 10 minutes ago, or too many calls on the enrollment port ([limits](#limits)) | wait, then try again: 1 minute, after a renewal 10 minutes, after too many enrollments of one person up to 1 hour |
 | `FailedPrecondition` (`app_too_old`) | app below the agent's minimum level, checked even before authentication ([protocol level](architecture.md#protocol-level)) | offer an app update |
 
 Running streams are re-checked every 5 minutes. They end when the token expires and after 1 hour at the latest.
@@ -198,4 +198,8 @@ One line per call (`audit=true`, `method`, `peer`, `cert_serial`, `issuer`, `sub
 
 ## Limits
 
+The values apply to the pulse port (`:9090`); the enrollment port (`:9443`) differs as listed below.
+
 Message max. 4 KiB, headers max. 16 KiB, max. 1024 concurrent connections in total and 64 per source IP or IPv6 /64 network (`--max-conns-per-ip`; a single source cannot take all slots), 16 streams per connection, keepalive every 30 s at the earliest, connection max. 1 h (+5 min grace), handshake max. 5 s. **Behind a layer 4 load balancer that does not preserve the client IP**, all clients share one source IP: then preserve the client IP (e.g. `externalTrafficPolicy: Local`), or raise `--max-conns-per-ip` and set connection limits per client at the load balancer. Behind a reverse proxy with TLS passthrough: `--proxy-protocol-from` (as of v0.7.0), then the address from the PROXY line counts; the line is mandatory for the listed networks, is waited for at most 5 s (at most 256 connections in this state at the same time) and is not read from any other sender. Rate limit: 10 failed attempts per device certificate (fingerprint) per minute, also with parallel calls. Discovery of a failed issuer at most every 30 s, JWKS reload at most every 30 s.
+
+**Enrollment port:** message max. 13 KiB (CSR plus the optional ID token), 4 streams per connection, unary calls only, connection max. 5 min (+30 s grace), closed after 1 min idle. Headers, handshake, keepalive and connection counts are the same as on the pulse port, counted separately. Rate limit: 30 calls per IP and minute (`--enroll-rate-per-ip`) and 10 enrollments per person and hour, both per replica; redeeming invitations has its own budget per IP. All values with their source: [architecture.md](architecture.md#limits).

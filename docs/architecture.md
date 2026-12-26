@@ -566,7 +566,8 @@ Trade-offs:
 
 | What | Value | Source |
 |---|---|---|
-| Incoming message | 4 KiB | `internal/server/server.go` `maxRecvMsgSize` |
+| Incoming message, pulse port | 4 KiB | `internal/server/server.go` `maxRecvMsgSize` |
+| Incoming message, enroll port | 13 KiB (CSR plus the optional ID token) | `internal/server/enroll.go` `enrollMaxRecvMsgSize` |
 | Response, pulse port | 8 MiB (largest legitimate response `ListEvents`, about 5 MB worst case; the history therefore carries neither container nor image) | `maxSendMsgSize` |
 | Response, enroll port | 64 KiB | `enrollMaxSendMsgSize` |
 | Headers | 16 KiB | `maxHeaderListSize` |
@@ -580,6 +581,7 @@ Trade-offs:
 | Enrollment | 30 per IP and minute, 10 per person and hour (per replica) | `internal/enroll/service.go` |
 | Pulse content | 20 named nodes/pods each | `internal/pulse/pulse.go` |
 | History | 200 entries, 7 days, memory only | `internal/pulse/events.go` |
+| Renewing an invited device's certificate | once per device every 10 minutes, then `ResourceExhausted` | `internal/server/renew.go` `renewEvery` |
 | Changing node settings | 10 per minute and replica, then `ResourceExhausted`; ranges 2 to 60 min (join grace), 5 to 240 min (maintenance grace) | `internal/server/settings.go` |
 | Setup link | 4096 bytes | `internal/setuplink/setuplink.go` |
 | Issuers | discovery retry at most every 30 s, JWKS reload at most every 30 s | `internal/auth/oidc.go`, `internal/auth/keyset.go` |
