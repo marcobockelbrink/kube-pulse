@@ -17,6 +17,7 @@ make -C apps/ios project   # generate the Xcode project
 make -C apps/ios test      # kit and app tests on the simulator
 make -C apps/ios test-watch  # watch app tests on the watch simulator
 make -C apps/ios ui-test   # UI tour with demo data
+make -C apps/ios ui-test-duo # the same on the iPhone Duo, with folding
 make -C apps/ios check     # test, test-watch, ui-test and checks of the device build
 make -C apps/ios proto     # regenerate Swift code from proto/ (protoc 36.2)
 make -C apps/ios e2e       # end to end against docker-lab (opt-in, see the docs)

@@ -210,6 +210,7 @@ Alle Ziele aus dem Repo-Wurzelverzeichnis:
 | `make -C apps/ios test` | `KubePulseKit` mit `swift test` (ohne Ende-zu-Ende-Test) und die App-Tests im Simulator „iPhone 17 Pro“ (iOS 27.3; legt ihn bei Bedarf an, ad hoc signiert). |
 | `make -C apps/ios test-watch` | Tests der Uhr-App in einem eigenen Uhren-Simulator (neueste installierte watchOS-Laufzeit, Name über `WATCH_SIM_NAME`; legt ihn bei Bedarf an). |
 | `make -C apps/ios ui-test` | UI-Rundgang im Simulator (`KubePulseUITests`): startet die App mit Demo-Daten (`-KPDemo mixed -KPDemoPush`, nur in Debug-Builds, ohne Netz und Keychain) und öffnet Übersicht, Detail, Verlauf, App- und Cluster-Einstellungen; benennt einen Cluster über den Stift um und stellt den Originalnamen wieder her. Läuft in der CI als eigener Schritt. |
+| `make -C apps/ios ui-test-duo` | Derselbe Rundgang im Simulator iPhone Duo, dazu `FoldTests`: Beim Auf- und Zuklappen bleibt die offene Seite stehen. Nicht in der CI. |
 | `make -C apps/ios check` | `test`, `test-watch`, `ui-test`, die Prüfung, dass nur Debug-Builds protokollieren, und die Prüfung, dass der Geräte-Build weder den Software-Schlüssel noch den Demo-Start (`-KPDemo`) enthält. Die CI prüft zusätzlich, dass der erzeugte Code zu `proto/` passt. |
 | `make -C apps/ios e2e` | Ende-zu-Ende im Simulator gegen docker-lab (nur mit Umgebungsvariablen, siehe unten). |
 

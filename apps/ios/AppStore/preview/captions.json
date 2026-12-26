@@ -1,0 +1,54 @@
+{
+  "de": {
+    "overview": {
+      "head": "Läuft dein Cluster?",
+      "sub": "Eine Ampel für alle deine Cluster."
+    },
+    "rollout": {
+      "head": "Rollout hängt?",
+      "sub": "Deployment shop/web: 1 von 3 bereit."
+    },
+    "pods": {
+      "head": "Pods crashen?",
+      "sub": "Grund, Exit-Code und Neustarts je Pod."
+    },
+    "certificates": {
+      "head": "Zertifikat läuft ab?",
+      "sub": "Du siehst, wie viele Tage noch bleiben."
+    },
+    "history": {
+      "head": "Was ist passiert?",
+      "sub": "Verlauf: Ampelwechsel, Nodes weg oder neu."
+    },
+    "green": {
+      "head": "Wieder grün.",
+      "sub": "Nur lesend. Open Source, Agent per Helm."
+    }
+  },
+  "en": {
+    "overview": {
+      "head": "Is your cluster OK?",
+      "sub": "One traffic light for all your clusters."
+    },
+    "rollout": {
+      "head": "Rollout stuck?",
+      "sub": "Deployment shop/web: 1 of 3 ready."
+    },
+    "pods": {
+      "head": "Pods crashing?",
+      "sub": "Reason, exit code and restarts per pod."
+    },
+    "certificates": {
+      "head": "Certificate expiring?",
+      "sub": "See how many days are left."
+    },
+    "history": {
+      "head": "What happened?",
+      "sub": "History: colour changes, nodes gone or new."
+    },
+    "green": {
+      "head": "Green again.",
+      "sub": "Read-only. Open source, agent via Helm."
+    }
+  }
+}

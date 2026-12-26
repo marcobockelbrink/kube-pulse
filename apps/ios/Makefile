@@ -1,7 +1,7 @@
 # kube-pulse iOS: codegen, Xcode project, tests.
 # Run from the repo root: make -C apps/ios <target>
 
-.PHONY: proto check-protoc tools project simulator test test-kit test-app test-watch watch-simulator ui-test e2e check check-no-software-key check-debug-only-logging clean
+.PHONY: proto check-protoc tools project simulator test test-kit test-app test-watch watch-simulator ui-test ui-test-duo e2e check check-no-software-key check-debug-only-logging clean
 
 PROTOC ?= protoc
 # Expected protoc version: different protoc → different code → the drift check in CI
@@ -108,6 +108,10 @@ ui-test: project simulator
 		-only-testing:KubePulseUITests \
 		-onlyUsePackageVersionsFromResolvedFile \
 		$(SIM_SIGNING)
+
+# UI tour and folding (FoldTests) on the iPhone Duo; not in CI, because the one Mac is busy enough.
+ui-test-duo:
+	$(MAKE) ui-test SIM_NAME="iPhone Duo" SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
 
 # End to end in the simulator against docker-lab + dev Keycloak (opt-in, never in CI).
 # For the variables see Tests/KubePulseKitE2ETests/DockerLabE2ETests.swift. xcodebuild
