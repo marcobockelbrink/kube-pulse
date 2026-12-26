@@ -158,8 +158,8 @@ Vollständige Anleitung mit allen Values, Signaturprüfung und NetworkPolicy-Hin
    Verbindung nach außen auf):
 
    ```sh
-   kubectl -n kube-pulse create secret generic kube-pulse-push \
-     --from-literal=push_key=$(openssl rand -hex 32)
+   openssl rand -hex 32 | tr -d '\n' | kubectl -n kube-pulse create secret generic kube-pulse-push \
+     --from-file=push_key=/dev/stdin
    helm upgrade --install kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
      --version 1.6.0 -n kube-pulse -f my-values.yaml \
      --set push.enabled=true --set push.secretName=kube-pulse-push \

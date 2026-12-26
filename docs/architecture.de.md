@@ -579,7 +579,8 @@ passieren darf, und braucht so keine Leases. Standard sind 2 Replikas mit PDB
 
 | Was | Wert | Beleg |
 |---|---|---|
-| Eingehende Nachricht | 4 KiB | `internal/server/server.go` `maxRecvMsgSize` |
+| Eingehende Nachricht, Puls-Port | 4 KiB | `internal/server/server.go` `maxRecvMsgSize` |
+| Eingehende Nachricht, Anmelde-Port | 13 KiB (CSR und das optionale ID-Token) | `internal/server/enroll.go` `enrollMaxRecvMsgSize` |
 | Antwort Puls-Port | 8 MiB (größte legitime Antwort `ListEvents`, ca. 5 MB im schlimmsten Fall; der Verlauf trägt deshalb weder Container noch Image) | `maxSendMsgSize` |
 | Antwort Enroll-Port | 64 KiB | `enrollMaxSendMsgSize` |
 | Header | 16 KiB | `maxHeaderListSize` |
@@ -593,6 +594,7 @@ passieren darf, und braucht so keine Leases. Standard sind 2 Replikas mit PDB
 | Enroll | 30 je IP und Minute, 10 je Person und Stunde (je Replika) | `internal/enroll/service.go` |
 | Puls-Inhalt | je 20 Nodes/Pods namentlich | `internal/pulse/pulse.go` |
 | Verlauf | 200 Einträge, 7 Tage, nur im Speicher | `internal/pulse/events.go` |
+| Zertifikat eines eingeladenen Geräts erneuern | einmal je Gerät alle 10 Minuten, dann `ResourceExhausted` | `internal/server/renew.go` `renewEvery` |
 | Node-Einstellungen ändern | 10 je Minute und Replika, dann `ResourceExhausted`; Bereiche 2 bis 60 min (Anlaufzeit), 5 bis 240 min (Wartungsfrist) | `internal/server/settings.go` |
 | Einrichtungs-Link | 4096 Bytes | `internal/setuplink/setuplink.go` |
 | Issuer | Discovery-Wiederholung frühestens nach 30 s, JWKS-Neuladen höchstens alle 30 s | `internal/auth/oidc.go`, `internal/auth/keyset.go` |

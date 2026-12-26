@@ -147,9 +147,10 @@ Die App läuft ab Android 10 (API 29).
 
 | Befehl (aus dem Repo-Wurzelverzeichnis) | Was es tut |
 |---|---|
-| `make -C apps/android test` | Unit-Tests: `:core:test` (reines Kotlin, gemeinsame Vektoren aus `testdata/`), `:shared:testDebugUnitTest` (Ablage) und `:app:testDebugUnitTest` (Robolectric) |
-| `make -C apps/android check` | Alles, was die CI prüft: Tests, Lint, Berechtigungs-Prüfung des Manifests, Debug-APK, Release-Bundle |
+| `make -C apps/android test` | Unit-Tests: `:core:test` (reines Kotlin, gemeinsame Vektoren aus `testdata/`), `:shared:testDebugUnitTest` (Ablage), `:app:testDebugUnitTest` und `:wear:testDebugUnitTest` (Robolectric) |
+| `make -C apps/android check` | Alles, was die CI prüft: Tests, Lint, Berechtigungs-Prüfung des Manifests, Debug-APKs, Release-Bundles von Handy und Uhr |
 | `make -C apps/android bundle` | Release-Bundle `apps/android/app/build/outputs/bundle/release/app-release.aab` |
+| `make -C apps/android bundle-wear` | Release-Bundle der Uhr-App `apps/android/wear/build/outputs/bundle/release/wear-release.aab` |
 
 **Instrumentierte Tests** (Emulator oder Gerät, nicht in der CI): Keystore-Schlüssel,
 TLS 1.3 mit Client-Zertifikat, gRPC, verschlüsselte Ablage.

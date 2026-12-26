@@ -131,9 +131,10 @@ Android 10 (API 29) and later.
 
 | Command (from the repository root) | What it does |
 |---|---|
-| `make -C apps/android test` | Unit tests: `:core:test` (plain Kotlin, shared vectors from `testdata/`), `:shared:testDebugUnitTest` (storage) and `:app:testDebugUnitTest` (Robolectric) |
-| `make -C apps/android check` | Everything CI checks: tests, lint, manifest permission check, debug APK, release bundle |
+| `make -C apps/android test` | Unit tests: `:core:test` (plain Kotlin, shared vectors from `testdata/`), `:shared:testDebugUnitTest` (storage), `:app:testDebugUnitTest` and `:wear:testDebugUnitTest` (Robolectric) |
+| `make -C apps/android check` | Everything CI checks: tests, lint, manifest permission check, debug APKs, release bundles of phone and watch |
 | `make -C apps/android bundle` | Release bundle `apps/android/app/build/outputs/bundle/release/app-release.aab` |
+| `make -C apps/android bundle-wear` | Release bundle of the watch app `apps/android/wear/build/outputs/bundle/release/wear-release.aab` |
 
 **Instrumented tests** (emulator or device, not in CI): Keystore keys, TLS 1.3 with a client
 certificate, gRPC, encrypted storage.
