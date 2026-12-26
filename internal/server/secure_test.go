@@ -335,6 +335,17 @@ func TestStreamEndsAtTokenExpiry(t *testing.T) {
 	}
 }
 
+// markNewer gives a rotated file a clearly newer time. Linux stamps files with
+// a coarse clock (a few ms): without this the new file can carry the same time
+// as the first ones and count as unchanged.
+func markNewer(t *testing.T, file string) {
+	t.Helper()
+	newer := time.Now().Add(time.Second)
+	if err := os.Chtimes(file, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCertReloadPicksUpNewServerCert(t *testing.T) {
 	e := newSecureEnv(t, envOpts{reload: 50 * time.Millisecond})
 	serialOf := func() string {
@@ -355,6 +366,7 @@ func TestCertReloadPicksUpNewServerCert(t *testing.T) {
 	if err := os.WriteFile(e.certFile, cert, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	markNewer(t, e.certFile)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if serialOf() != before {
@@ -479,6 +491,7 @@ func TestClientCARotation(t *testing.T) {
 	if err := os.WriteFile(e.caFile, e.pki.ClientCA(), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	markNewer(t, e.caFile)
 	fresh := e.pki.ClientCert(t, "kc", "alice")
 	tok := e.token(t, "alice", time.Hour)
 	deadline := time.Now().Add(3 * time.Second)
