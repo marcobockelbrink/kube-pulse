@@ -44,8 +44,8 @@ site/deploy.sh --check       # prüft danach den Stand, ändert nichts (Exit 0 =
 Rückfrage → Sicherung des Caddyfiles mit sha256 → `rsync` der Dateien →
 `sites/kube-puls.caddy` schreiben → sha256 erneut prüfen und erst dann die
 Import-Zeile anhängen → `caddy validate` → `caddy reload` → HTTP-Codes „nachher“
-(jede Abweichung = Fehler) → Rauchtest der neuen Seite (6 Seiten HTTP 200 und
-genau die CSP aus `site/caddy/kube-puls.caddy`, bis 60 s Wartezeit für das erste
+(jede Abweichung = Fehler) → Rauchtest der neuen Seite (6 Seiten HTTP 200, `/`
+ohne Sprachangabe 302 und genau die CSP aus `site/caddy/kube-puls.caddy`, bis 60 s Wartezeit für das erste
 Zertifikat).
 
 `--check` warnt außerdem, wenn das Caddyfile oder eine `sites/*.caddy` eine
@@ -166,9 +166,10 @@ rm -r kube-puls
 
 ## Sprache der Startseite
 
-Ist die erste Sprache des Browsers nicht Deutsch, leitet Caddy `/` auf `/en/` um (302, `Accept-Language`). Ohne
-Sprachangabe (Suchmaschinen) bleibt es Deutsch. Links zur deutschen Startseite heißen deshalb immer `/?lang=de`:
-Damit bleibt die Seite Deutsch, ohne Cookie. Alle anderen Seiten leiten nie um.
+Die deutsche Seite gibt es auf `/` nur, wenn Deutsch die erste Sprache des Browsers ist. Alle anderen leitet Caddy auf
+`/en/` um (302, `Accept-Language`), auch wenn keine Sprache mitkommt (Suchmaschinen, Linkvorschauen). Links zur
+deutschen Startseite heißen deshalb immer `/?lang=de`: Damit bleibt die Seite Deutsch, ohne Cookie. Das ist auch ihre
+feste Adresse für Suchmaschinen (`canonical`, `hreflang`, `sitemap.xml`). Alle anderen Seiten leiten nie um.
 
 ## Tests
 

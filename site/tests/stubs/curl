@@ -3,7 +3,7 @@
 # Prints an HTTP code for `-w '%{http_code}'` calls, headers for `-D -` calls.
 #   STUB_DIR                  marker directory (required)
 #   STUB_BREAK_AFTER_RELOAD   host that answers 000 once a reload happened
-#   STUB_NEW_SITE_CODE        code for kube-pulse.app (default 200)
+#   STUB_NEW_SITE_CODE        code for every kube-pulse.app page (default 200, bare "/" 302)
 #   STUB_NO_CSP               "1" drops the CSP header
 #   STUB_CSP                  CSP value to send (required unless STUB_NO_CSP=1)
 #   STUB_CSP_NAME             header name as sent (default: content-security-policy)
@@ -16,7 +16,10 @@ host="${url#https://}"; host="${host%%/*}"
 echo "$url" >>"$STUB_DIR/curl.log"
 code=200
 if [ "$host" = kube-pulse.app ]; then
-  code="${STUB_NEW_SITE_CODE:-200}"
+  code=200
+  # Like the real server: without a language the bare start page goes to /en/.
+  [ "$url" != "https://kube-pulse.app/" ] || code=302
+  code="${STUB_NEW_SITE_CODE:-$code}"
 elif [ -n "${STUB_BREAK_AFTER_RELOAD:-}" ] && [ "$host" = "$STUB_BREAK_AFTER_RELOAD" ] \
      && [ -e "$STUB_DIR/reloaded" ]; then
   code=000

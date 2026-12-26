@@ -8,14 +8,14 @@ kube-pulse.app {
 	# No referrer to linked sites (GitHub, App Store, Play): fits the no-logs promise.
 	header Referrer-Policy "no-referrer"
 	header Content-Security-Policy "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-	# Language of the start page: a browser whose first language is not German goes to /en/. No cookie;
-	# "/?lang=de" (every link to the German start page) always stays German. Clients that send no
-	# language (search engines) get the German page. Tested in tests/sprache_test.sh.
+	# Language of the start page: only a browser whose first language is German stays, everyone else
+	# goes to /en/, also clients that send no language (search engines, link previews). No cookie;
+	# "/?lang=de" (every link to the German start page, its canonical address) always stays German.
+	# Tested in tests/sprache_test.sh.
 	header / +Vary Accept-Language
 	@nichtDeutsch {
 		path /
 		not query lang=de
-		header_regexp Accept-Language ^\s*[A-Za-z]
 		not header_regexp Accept-Language (?i)^\s*de\b
 	}
 	redir @nichtDeutsch /en/{?query} 302

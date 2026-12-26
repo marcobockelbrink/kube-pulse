@@ -262,6 +262,21 @@ t_h() {
   teardown
 }
 
+# (h5) bare "/" must redirect: the old behaviour (200 for clients without a language) is an error
+t_h5() {
+  local name="h5 start page without redirect is reported"
+  setup
+  STUB_NEW_SITE_CODE=200 run_deploy --apply --yes
+  if [ "$rc" -ne 3 ]; then bad "$name" "apply: exit $rc, want 3"
+  elif [ ! -e "$base/sites/kube-puls.caddy" ]; then bad "$name" "block removed"
+  elif [ "$(reloads)" -ne 1 ]; then bad "$name" "expected 1 reload, got $(reloads)"
+  else
+    STUB_NEW_SITE_CODE=200 run_deploy --check
+    if [ "$rc" -eq 0 ]; then bad "$name" "check: exit 0"; else ok "$name"; fi
+  fi
+  teardown
+}
+
 # (h2) missing CSP header counts as smoke failure
 t_h2() {
   local name="h2 missing CSP header is reported"
@@ -284,7 +299,7 @@ t_i() {
   if [ "$rc" -ne 0 ]; then bad "$name" "exit $rc on synced state"
   elif [ "$(tree_sum)" != "$before" ] || [ "$(reloads)" -ne "$r0" ]; then bad "$name" "check changed something"
   elif ! grep -q 'import line: present' "$out" || ! grep -q 'block file: matches' "$out" \
-       || ! grep -q 'site files: in sync' "$out" || ! grep -q 'HTTP 200' "$out"; then bad "$name" "report incomplete"
+       || ! grep -q 'site files: in sync' "$out" || ! grep -q 'HTTP 302' "$out"; then bad "$name" "report incomplete"
   else
     echo drift >"$base/kube-puls/extra.html"
     run_deploy --check
@@ -689,6 +704,6 @@ t_w() {
 [ -f "$deploy" ] || { echo "FAIL deploy.sh missing: $deploy"; exit 1; }
 t_a; t_b; t_c; t_c2; t_d; t_e; t_f; t_f2; t_g; t_h; t_h2; t_i; t_j
 t_k; t_k2; t_l; t_l2; t_m; t_n; t_n2; t_o; t_p; t_q; t_r
-t_s; t_t; t_u; t_h3; t_h4; t_i2
+t_s; t_t; t_u; t_h3; t_h4; t_h5; t_i2
 t_csp; t_referrer; t_stats; t_v; t_v2; t_w
 exit "$fail"
