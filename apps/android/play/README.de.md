@@ -28,7 +28,7 @@ Hochgeladen wird per Play Developer API, nie automatisch aus CI; Zugänge liegen
 
 Drei Bilder je Sprache: `01-cluster.png` (Liste), `02-staging.png` (Seite eines Clusters mit Fehlern), `03-zifferblatt.png` (Zifferblatt mit
 unserem Element). Sie zeigen die echte Uhr-App im Emulator mit erfundenen Daten: die Namen der Demo (`core/demo/DemoScenario.kt`:
-Produktion rot, Staging gelb, docker-lab grün) und Fehlertexte im Wortlaut der Handy-App, von Hand nachgebildet.
+Produktion (englisch „Production“) rot, Staging gelb, docker-lab grün) und Fehlertexte im Wortlaut der Handy-App, von Hand nachgebildet.
 
 Dem Emulator fehlt ein gekoppeltes Handy, deshalb kommen die Pakete über einen Wegwerf-Empfänger, der nie eingecheckt wird:
 

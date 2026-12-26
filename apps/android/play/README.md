@@ -28,7 +28,7 @@ Uploads go through the Play Developer API, never automatically from CI; credenti
 
 Three pictures per language: `01-cluster.png` (list), `02-staging.png` (a cluster's page with faults), `03-zifferblatt.png` (watch face
 with our complication); 454 × 454, square, no frame, no transparency. They show the real watch app in the emulator with made-up data: the
-demo names (`core/demo/DemoScenario.kt`: Produktion red, Staging yellow, docker-lab green) and fault texts in the phone app's wording,
+demo names (`core/demo/DemoScenario.kt`: Production (German "Produktion") red, Staging yellow, docker-lab green) and fault texts in the phone app's wording,
 rebuilt by hand.
 
 The emulator has no paired phone, so the packets come through a throwaway receiver that is never committed:

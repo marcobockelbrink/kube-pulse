@@ -290,7 +290,7 @@ final class CertAppTests: XCTestCase {
     XCTAssertEqual(certs.kubelet, .ok)
     XCTAssertEqual(certs.badge(now: now), CertList.Badge(count: 2, tone: .critical))
     XCTAssertTrue(s.showsCerts)
-    let prod = try XCTUnwrap(model.clusters.first { $0.config.name == "Produktion" }?.id)
+    let prod = try XCTUnwrap(model.clusters.first { $0.config.name == DemoScenario.productionName }?.id)
     XCTAssertNil(model.summary(of: prod, now: now).certs?.badge(now: now), "kein Symbol ohne Zertifikate ab 30 Tagen")
   }
 

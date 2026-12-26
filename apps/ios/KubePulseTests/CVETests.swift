@@ -238,7 +238,7 @@ final class CVEAppTests: XCTestCase {
   /// Die Demo zeigt einen Beispiel-Fund (Produktion, auch nach dem Wechsel auf Grün), die Farbe bleibt.
   func testDemoProductionHasAFinding() throws {
     let model = DemoScenario.makeModel()
-    let prod = try XCTUnwrap(model.clusters.first { $0.config.name == "Produktion" }?.id)
+    let prod = try XCTUnwrap(model.clusters.first { $0.config.name == DemoScenario.productionName }?.id)
     let s = model.summary(of: prod, now: Date())
     XCTAssertEqual(s.cve?.badge, CVEList.Badge(count: 1, level: .high))
     XCTAssertEqual(s.cve?.isStale(now: Date()), false)

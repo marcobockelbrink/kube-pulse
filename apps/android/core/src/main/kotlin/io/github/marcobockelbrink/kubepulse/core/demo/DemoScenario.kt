@@ -59,17 +59,19 @@ object DemoScenario {
      * Drei Cluster im Startzustand des Drehbuchs: Produktion rot (worker-4), Staging gelb (abstürzende
      * und hängende Pods, ein hängender Rollout, ein Node mit Hinweis), docker-lab grün. Jeder Cluster zeigt seine Auslastung:
      * Produktion und Staging mit Messwerten, docker-lab ohne (kein Metrics-Server).
+     * [productionName]: name of the first cluster in the app's language (this module has no resources).
      */
-    fun initial(now: Instant): List<DemoCluster> {
+    fun initial(now: Instant, productionName: String = "Production"): List<DemoCluster> {
         val states = listOf(
             ClusterState.Live(productionRed(now), now.minusSeconds(6)),
             ClusterState.Live(stagingYellow(now), now.minusSeconds(4)),
             ClusterState.Live(labGreen(now), now.minusSeconds(8)),
         )
-        val live = listOf("Produktion" to 3L, "Staging" to 4L, "docker-lab" to 8L).zip(states) { (name, days), state ->
+        val live = listOf(productionName to 3L, "Staging" to 4L, "docker-lab" to 8L).zip(states).mapIndexed { i, (cluster, state) ->
+            val (name, days) = cluster
             val enrolled = now.minus(Duration.ofDays(days))
             DemoCluster(
-                config = config(name),
+                config = config(idSeeds[i], name),
                 enrolledAt = enrolled,
                 deviceNotAfter = enrolled.plus(Duration.ofDays(30)),
                 signedInAs = "alice",
@@ -83,9 +85,13 @@ object DemoScenario {
      * Produktion mitten im Plattform-Update (blau), Staging grün, docker-lab grün; mit [DemoPreview.UPDATING_WITH_SLEEPING]
      * schläft docker-lab (blau gegen das Blauviolett von „schläft“).
      */
-    fun preview(kind: DemoPreview, now: Instant): List<DemoCluster> = initial(now).map { c ->
+    fun preview(
+        kind: DemoPreview,
+        now: Instant,
+        productionName: String = "Production",
+    ): List<DemoCluster> = initial(now, productionName).map { c ->
         when (c.config.name) {
-            "Produktion" -> c.copy(state = ClusterState.Live(productionUpdating(now), now.minusSeconds(5)))
+            productionName -> c.copy(state = ClusterState.Live(productionUpdating(now), now.minusSeconds(5)))
             "Staging" -> c.copy(state = ClusterState.Live(stagingGreen(now), now.minusSeconds(3)))
             "docker-lab" ->
                 if (kind == DemoPreview.UPDATING_WITH_SLEEPING) {
@@ -121,10 +127,13 @@ object DemoScenario {
         ).withLoad(nodes)
     }
 
-    private fun config(name: String): ClusterConfig {
+    /** Fixed seeds of the cluster IDs: an ID does not depend on the language of the name. */
+    private val idSeeds = listOf("Produktion", "Staging", "docker-lab")
+
+    private fun config(idSeed: String, name: String): ClusterConfig {
         val host = name.lowercase()
         return ClusterConfig(
-            id = UUID.nameUUIDFromBytes("kube-pulse-demo:$name".toByteArray()),
+            id = UUID.nameUUIDFromBytes("kube-pulse-demo:$idSeed".toByteArray()),
             name = name,
             addr = "$host.example.org:9090",
             enrollAddr = "$host.example.org:9443",

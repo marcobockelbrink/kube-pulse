@@ -62,7 +62,7 @@ class PlatformUpdateTest {
     @Test
     fun previewShowsProductionUpdating() {
         val clusters = io.github.marcobockelbrink.kubepulse.core.demo.DemoScenario.preview(io.github.marcobockelbrink.kubepulse.core.demo.DemoPreview.UPDATING, now)
-        val prod = (clusters.first { it.config.name == "Produktion" }.state as ClusterState.Live).pulse
+        val prod = (clusters.first { it.config.name == "Production" }.state as ClusterState.Live).pulse
         assertEquals(PulseStatus.YELLOW, prod.status)
         assertEquals(14, prod.nodesTotal)
         assertEquals(PlatformUpdate(now.minusSeconds(17 * 60), 3, 14), prod.platformUpdate)

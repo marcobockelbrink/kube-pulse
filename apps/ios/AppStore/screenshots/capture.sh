@@ -47,12 +47,44 @@ APP="$DERIVED/Build/Products/Debug-iphonesimulator/KubePulse.app"
 xcrun simctl boot "$SIM_UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null
 xcrun simctl ui "$SIM_UDID" appearance "$APPEARANCE"
-xcrun simctl status_bar "$SIM_UDID" override --time 9:41 --batteryState charged --batteryLevel 100 \
-  --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
+status_bar() {
+  xcrun simctl status_bar "$SIM_UDID" override --time 9:41 --batteryState charged --batteryLevel 100 \
+    --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
+}
+status_bar
 xcrun simctl install "$SIM_UDID" "$APP"
 
 subdir() { # <sprache> → Unterordner
   if [ "${STORE_DIRS:-0}" = 1 ]; then [ "$1" = en ] && echo en-US || echo de-DE; else echo "$1"; fi
+}
+
+# Puts the simulator's own language back, also after an abort (takes effect at its next boot).
+restore_language() {
+  local lang locale
+  lang="$(plutil -extract AppleLanguages.0 raw -o - "$OLD_PREFS" 2>/dev/null)" || lang=""
+  locale="$(plutil -extract AppleLocale raw -o - "$OLD_PREFS" 2>/dev/null)" || locale=""
+  rm -f "$OLD_PREFS"
+  if [ -n "$lang" ]; then xcrun simctl spawn "$SIM_UDID" defaults write -g AppleLanguages -array "$lang" || true
+  else xcrun simctl spawn "$SIM_UDID" defaults delete -g AppleLanguages || true; fi
+  if [ -n "$locale" ]; then xcrun simctl spawn "$SIM_UDID" defaults write -g AppleLocale "$locale" || true
+  else xcrun simctl spawn "$SIM_UDID" defaults delete -g AppleLocale || true; fi
+}
+
+# The iPad status bar shows the date in the language of the system, not of the app: switch the simulator itself.
+system_language() { # <language>
+  case "$DEVICE" in iPad*) ;; *) return 0 ;; esac
+  local locale=de_DE; [ "$1" = en ] && locale=en_US
+  if [ -z "${OLD_PREFS:-}" ]; then
+    OLD_PREFS="$(mktemp)"
+    xcrun simctl spawn "$SIM_UDID" defaults export -g - > "$OLD_PREFS"
+    trap restore_language EXIT
+  fi
+  xcrun simctl spawn "$SIM_UDID" defaults write -g AppleLanguages -array "${locale/_/-}"
+  xcrun simctl spawn "$SIM_UDID" defaults write -g AppleLocale "$locale"
+  xcrun simctl shutdown "$SIM_UDID"
+  xcrun simctl boot "$SIM_UDID"
+  xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null
+  status_bar
 }
 
 shot() { # <sprache> <datei> <argumente…>
@@ -92,6 +124,7 @@ PY
 
 for lang in de en; do
   mkdir -p "$RAW/$(subdir "$lang")"
+  system_language "$lang"
   shot "$lang" 01-overview.png  -KPDemo mixed
   shot "$lang" 02-detail.png    -KPDemo mixed -KPDemoOpen Staging
   shot "$lang" 03-history.png   -KPDemo mixed -KPDemoHistory

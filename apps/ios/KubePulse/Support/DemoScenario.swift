@@ -45,10 +45,13 @@ import KubePulseKit
     return model
   }
 
-  /// „Produktion“, „Staging“, „docker-lab“ (Adressen unter `example.org`).
+  /// Name of the first cluster in the app's language ("Production", German "Produktion"), like the widget preview.
+  static var productionName: String { L10n.string("demo.cluster.production") }
+
+  /// `productionName`, "Staging", "docker-lab" (addresses under `example.org`).
   static func records(now: Date) -> [ClusterRecord] {
     [
-      record("Produktion", enrolledDaysAgo: 3, now: now),
+      record(productionName, enrolledDaysAgo: 3, now: now),
       record("Staging", enrolledDaysAgo: 4, now: now),
       record("docker-lab", enrolledDaysAgo: 8, now: now),
     ]

@@ -229,7 +229,7 @@ class AppModelSleepTest {
         model.startDemo()
         runCurrent()
         val rows = model.clusters.value
-        assertEquals(setOf("Produktion", "Staging", "docker-lab"), rows.map { it.name }.toSet())
+        assertEquals(setOf("Production", "Staging", "docker-lab"), rows.map { it.name }.toSet())
         assertEquals(3, rows.size)
         assertFalse(rows.any { it.isSleeping })
         assertEquals("die Demo beginnt mit Produktion rot", DisplayLight.RED, model.overall.value)

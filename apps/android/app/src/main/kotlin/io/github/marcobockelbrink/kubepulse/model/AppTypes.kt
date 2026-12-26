@@ -153,6 +153,8 @@ class AppEnvironment(
     val eventSource: EventSource? = null,
     /** Der Verlauf (in der App `EventLogs.of`, in Tests im Speicher). Nicht über den `AppGraph` holen. */
     val eventLog: EventLog = EventLog(MemoryEventLogStore()),
+    /** Name of the first demo cluster in the app's language; read at every start of the demo. */
+    val demoProductionName: () -> String = { "Production" },
 )
 
 /** `ListEvents` eines Clusters mit der Geräte-Identität (mTLS) und dem Access-Token (eingeladen: `null`, es geht keins mit). */

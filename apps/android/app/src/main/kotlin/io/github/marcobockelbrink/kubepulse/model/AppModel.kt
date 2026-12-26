@@ -436,10 +436,12 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
      */
     fun startDemo(preview: DemoPreview?) {
         if (demo.value != null) return
+        val now = env.clock.instant()
+        val name = env.demoProductionName()
         val driver = if (preview == null) {
-            DemoDriver(scope, env.clock)
+            DemoDriver(scope, env.clock, DemoScenario.initial(now, name))
         } else {
-            DemoDriver(scope, env.clock, DemoScenario.preview(preview, env.clock.instant()), scripted = false)
+            DemoDriver(scope, env.clock, DemoScenario.preview(preview, now, name), scripted = false)
         }
         driver.start()
         demo.value = DemoSession(driver)

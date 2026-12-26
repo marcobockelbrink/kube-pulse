@@ -84,7 +84,9 @@ for loc in de-DE en-US; do
   shot "$loc" 01-willkommen.png       false
   shot "$loc" 02-uebersicht.png       true
   shot "$loc" 03-detail-staging.png   true detail:Staging
-  shot "$loc" 04-detail-produktion.png true detail:Produktion
+  # The demo names its first cluster in the app's language.
+  production=Production; [ "$loc" = de-DE ] && production=Produktion
+  shot "$loc" 04-detail-produktion.png true "detail:$production"
   shot "$loc" 05-einstellungen.png    true settings
   shot "$loc" 06-hinzufuegen.png      false add
 done

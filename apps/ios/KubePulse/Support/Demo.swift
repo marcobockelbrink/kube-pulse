@@ -56,7 +56,7 @@
       if scenario == "add" {
         let ca = Data((0..<400).map { UInt8($0 & 0xFF) })
         model.setPendingForPreview(PendingCluster(config: ClusterConfig(
-          name: "Produktion", addr: "pulse.example.org:9090", enrollAddr: "pulse.example.org:9443",
+          name: DemoScenario.productionName, addr: "pulse.example.org:9090", enrollAddr: "pulse.example.org:9443",
           issuer: URL(string: "https://login.example.org/realms/kube-pulse")!, clientID: "kube-pulse",
           serverCADER: ca)))
         // `-KPDemoProgress signingIn|signedIn|registering|done|failed`: Fortschrittskarte.
