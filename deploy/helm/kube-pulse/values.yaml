@@ -56,8 +56,9 @@ issuers: []
 # Sent are cluster ID, status and encrypted details.
 push:
   enabled: false
-  # Secret with key push_key (64 hex characters), created by the operator. Required if enabled:
-  #   openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic kube-pulse-push --from-file=push_key=/dev/stdin
+  # Secret with key push_key (64 hex characters), created by the operator in the namespace of the release
+  # (here kube-pulse). Required if enabled:
+  #   openssl rand -hex 32 | tr -d '\n' | kubectl -n kube-pulse create secret generic kube-pulse-push --from-file=push_key=/dev/stdin
   secretName: ""
   relayURL: https://api.kube-puls.bockelbrink.net
 
