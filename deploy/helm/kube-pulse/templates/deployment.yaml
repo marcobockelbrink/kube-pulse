@@ -1,7 +1,7 @@
 {{- $tls := required "tls.secretName: server certificate secret (kubernetes.io/tls) is required" .Values.tls.secretName -}}
 {{- $pushSecret := "" -}}
 {{- if .Values.push.enabled -}}
-{{- $pushSecret = required "push.secretName: push is enabled, so the operator must create the key secret first: kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)  (then set push.secretName=kube-pulse-push)" .Values.push.secretName -}}
+{{- $pushSecret = required "push.secretName: push is enabled, so the operator must create the key secret first: openssl rand -hex 32 | tr -d '\\n' | kubectl create secret generic kube-pulse-push --from-file=push_key=/dev/stdin  (then set push.secretName=kube-pulse-push)" .Values.push.secretName -}}
 {{- end -}}
 {{- $clientCA := required "clientCA.secretName: client root CA secret (key ca.crt) is required" .Values.clientCA.secretName -}}
 apiVersion: apps/v1

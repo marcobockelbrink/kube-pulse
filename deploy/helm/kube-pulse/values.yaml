@@ -57,7 +57,7 @@ issuers: []
 push:
   enabled: false
   # Secret with key push_key (64 hex characters), created by the operator. Required if enabled:
-  #   kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
+  #   openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic kube-pulse-push --from-file=push_key=/dev/stdin
   secretName: ""
   relayURL: https://api.kube-puls.bockelbrink.net
 

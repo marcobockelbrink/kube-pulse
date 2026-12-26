@@ -7,6 +7,7 @@ package helm_test
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -518,6 +519,28 @@ func TestPushOffByDefault(t *testing.T) {
 	}
 }
 
+// pushSecretCommand passes the push key through stdin, so it does not show up
+// in the process list.
+const pushSecretCommand = `openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic kube-pulse-push --from-file=push_key=/dev/stdin`
+
+// Every hint in the chart on how to create the push secret uses the command
+// that keeps the key out of the process list.
+func TestPushKeyHintsKeepKeyOutOfProcessList(t *testing.T) {
+	chart := os.DirFS("kube-pulse")
+	for _, name := range []string{"values.yaml", "templates/NOTES.txt", "README.md", "README.de.md"} {
+		b, err := fs.ReadFile(chart, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), pushSecretCommand) {
+			t.Errorf("%s must contain %q", name, pushSecretCommand)
+		}
+		if strings.Contains(string(b), "--from-literal=push_key") {
+			t.Errorf("%s passes the push key as an argument", name)
+		}
+	}
+}
+
 // Verhalten: push.enabled ohne push.secretName bricht das Rendern ab; die
 // Meldung nennt push.secretName und den Befehl zum Anlegen des Secrets.
 func TestPushRequiresSecretName(t *testing.T) {
@@ -529,7 +552,7 @@ func TestPushRequiresSecretName(t *testing.T) {
 	}
 	for _, want := range []string{
 		"push.secretName",
-		"kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)",
+		pushSecretCommand,
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("error must contain %q, got: %s", want, stderr)
