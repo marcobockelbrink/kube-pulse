@@ -1,107 +1,107 @@
-# Werte des kube-pulse-Charts. Der Chart legt KEINE Schlüssel an: alle Secrets
-# erzeugt der Betreiber vorab (siehe docs/deploy.md) und nennt hier nur Namen.
+# Values of the kube-pulse chart. The chart creates NO keys: the operator
+# creates all Secrets beforehand (see docs/deploy.md) and only names them here.
 
 replicaCount: 2
 
 image:
   repository: ghcr.io/marcobockelbrink/kube-pulse
-  # Leer = appVersion des Charts
+  # Empty = appVersion of the chart
   tag: ""
-  # sha256:… – wenn gesetzt, wird nur der Digest verwendet (empfohlen)
+  # sha256:… – if set, only the digest is used (recommended)
   digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
 
-# Server-Zertifikat (Secret vom Typ kubernetes.io/tls: tls.crt, tls.key). Pflicht.
-# tls.crt = Server-Zertifikat, dahinter die Server-CA (v2-Einrichtungs-Links holen
-# die CA aus dem Handshake).
+# Server certificate (Secret of type kubernetes.io/tls: tls.crt, tls.key). Required.
+# tls.crt = server certificate, followed by the server CA (v2 setup links take
+# the CA from the handshake).
 tls:
   secretName: ""
 
-# Root-CA der Geräte-Zertifikate (Secret mit Key ca.crt). Pflicht.
+# Root CA of the device certificates (Secret with key ca.crt). Required.
 clientCA:
   secretName: ""
 
-# Zwischen-CA für die Geräte-Anmeldung (Secret vom Typ kubernetes.io/tls).
-# Leer = keine Geräte-Anmeldung, Port 9443 bleibt zu.
+# Intermediate CA for device enrollment (Secret of type kubernetes.io/tls).
+# Empty = no device enrollment, port 9443 stays closed.
 enrollCA:
   secretName: ""
 
-# Einladungen (Anmeldung ohne OIDC): Standard aus. Braucht enrollCA.secretName;
-# die Issuer-Liste darf dann leer sein. Der Agent bekommt Rechte auf
-# Invitation-Objekte im Release-Namespace (lesen, nur den Status schreiben).
+# Invitations (sign-in without OIDC): off by default. Needs enrollCA.secretName;
+# the issuer list may then be empty. The agent gets permissions on
+# Invitation objects in the release namespace (read, write only the status).
 invite:
   enabled: false
 
-# Zusätzliche CA für die OIDC-Issuer (Secret mit Key ca.crt), nur für
-# private CAs/Dev. Leer = System-CAs.
+# Additional CA for the OIDC issuers (Secret with key ca.crt), only for
+# private CAs/dev. Empty = system CAs.
 oidcCA:
   secretName: ""
 
-# Vertrauenswürdige OIDC-Issuer, Format wie deploy/examples/issuers.yaml. Pflicht, außer mit invite.enabled.
-# Je Issuer optional "dpop": required (Standard, wenn weggelassen) verlangt
-# DPoP-gebundene Tokens (cnf.jkt) passend zum Geräteschlüssel; optional nur für
-# Anmeldedienste ohne DPoP (z. B. Zitadel) – ein vorhandenes cnf wird trotzdem
-# geprüft. "required" braucht Keycloak >= 26.4; Zitadel: "optional", siehe
-# zitadel/zitadel#5402. Umstellung: docs/deploy.md. Beispiel:
+# Trusted OIDC issuers, format as in deploy/examples/issuers.yaml. Required, except with invite.enabled.
+# Optional "dpop" per issuer: required (default if omitted) demands
+# DPoP-bound tokens (cnf.jkt) that match the device key; optional only for
+# identity providers without DPoP (e.g. Zitadel) – a cnf that is present is still
+# checked. "required" needs Keycloak >= 26.4; Zitadel: "optional", see
+# zitadel/zitadel#5402. Migration: docs/deploy.md. Example:
 #   - name: keycloak
 #     url: https://sso.example.org/realms/ops
 #     audience: kube-pulse
 #     dpop: required
 issuers: []
 
-# Push-Meldungen an das Relay (Status-Wechsel). Standard aus: ohne Push baut
-# der Agent keine ausgehende Verbindung ins Internet auf (air-gapped tauglich).
-# Gesendet werden Cluster-ID, Status und verschlüsselte Details.
+# Push messages to the relay (status changes). Off by default: without push the
+# agent opens no outgoing connection to the internet (suitable for air-gapped setups).
+# Sent are cluster ID, status and encrypted details.
 push:
   enabled: false
-  # Secret mit Key push_key (64 Hex-Zeichen), vom Betreiber angelegt. Pflicht, wenn enabled:
+  # Secret with key push_key (64 hex characters), created by the operator. Required if enabled:
   #   kubectl create secret generic kube-pulse-push --from-literal=push_key=$(openssl rand -hex 32)
   secretName: ""
   relayURL: https://api.kube-puls.bockelbrink.net
 
-# CPU- und RAM-Verbrauch je Node für die Tachos in der App. Der Agent liest
-# dafür die Messwerte des Metrics-Servers (zusätzliches Leserecht: list auf
-# nodes in metrics.k8s.io). false = kein Recht, die App zeigt nur die
-# Reservierung. Ohne Metrics-Server im Cluster bleibt der Verbrauch ebenfalls leer.
+# CPU and RAM usage per node for the gauges in the app. For this the agent reads
+# the usage from the metrics server (additional read permission: list on
+# nodes in metrics.k8s.io). false = no permission, the app only shows the
+# reservation. Without a metrics server in the cluster the usage stays empty too.
 metrics:
   enabled: true
 
 logLevel: info
 pulseInterval: 30s
-# Angaben zu Pods mit Problemen (stürzt ab / startet nicht). Grund, Exit-Code
-# und Container-Name gehen immer mit; Umgebungsvariablen, Befehle, Labels und
-# Logs nie.
+# Details on pods with problems (crashing / not starting). Reason, exit code
+# and container name are always sent; environment variables, commands, labels and
+# logs never.
 podDetails:
-  # Image-Namen verraten Software-Versionen und Registry-Adressen.
-  # false = der Agent schickt sie nicht an die Apps.
+  # Image names reveal software versions and registry addresses.
+  # false = the agent does not send them to the apps.
   images: true
 lang: en
-# Gleichzeitige gRPC-Verbindungen je Quell-IP (IPv6 /64)
+# Concurrent gRPC connections per source IP (IPv6 /64)
 maxConnsPerIP: 64
-# Anmelde-Aufrufe je Quell-IP und Minute (gilt je Replika)
+# Enrollment calls per source IP and minute (applies per replica)
 enrollRatePerIP: 30
 
-# Hinter einem Reverse-Proxy, der TLS durchreicht (z. B. Traefik mit
-# IngressRouteTCP und passthrough), sieht der Agent nur dessen Adresse: die
-# Limits je Quell-IP gelten dann für alle Geräte gemeinsam, und im Audit-Log
-# steht der Proxy. Mit dieser Liste liest der Agent von genau diesen Absendern
-# zuerst die PROXY-Protokoll-Zeile (v1 oder v2) und nimmt die dort genannte
-# Client-Adresse. Der Proxy muss die Zeile dann senden (Traefik:
-# ServersTransportTCP mit proxyProtocol, siehe docs/deploy.md), sonst lehnt
-# der Agent seine Verbindungen ab. Leer = aus, es wird nie eine Zeile gelesen.
-# Das engste Netz eintragen, das den Proxy abdeckt: Wer hier steht, kann eine
-# beliebige Client-Adresse nennen. Steht das ganze Pod-Netz hier, eingehend per
-# NetworkPolicy nur den Proxy zulassen und den Agenten nicht zusätzlich über
-# NodePort oder LoadBalancer veröffentlichen (docs/deploy.md).
+# Behind a reverse proxy that passes TLS through (e.g. Traefik with
+# IngressRouteTCP and passthrough), the agent only sees the proxy's address: the
+# limits per source IP then apply to all devices together, and the audit log
+# shows the proxy. With this list the agent first reads the PROXY protocol line
+# (v1 or v2) from exactly these senders and uses the client address given
+# there. The proxy must then send the line (Traefik:
+# ServersTransportTCP with proxyProtocol, see docs/deploy.md), otherwise the
+# agent rejects its connections. Empty = off, a line is never read.
+# Enter the narrowest network that covers the proxy: whoever is listed here can
+# claim any client address. If the whole pod network is listed here, use a
+# NetworkPolicy to allow incoming traffic only from the proxy, and do not also
+# expose the agent via NodePort or LoadBalancer (docs/deploy.md).
 proxyProtocol:
   trustedCIDRs: []
 
 service:
   type: ClusterIP
-  # Nur für LoadBalancer/NodePort: Local erhält die Client-IP, sonst greifen
-  # die Limits je IP auf die Knoten-IP.
+  # Only for LoadBalancer/NodePort: Local keeps the client IP, otherwise the
+  # limits per IP apply to the node IP.
   externalTrafficPolicy: Local
 
 resources:
@@ -116,30 +116,30 @@ podDisruptionBudget:
 
 networkPolicy:
   enabled: true
-  # Adressen des Kubernetes-API-Servers (Endpoints von "kubernetes" im
-  # Namespace default), z. B. ["10.0.0.10/32"]. Pflicht, wenn enabled.
+  # Addresses of the Kubernetes API server (endpoints of "kubernetes" in the
+  # default namespace), e.g. ["10.0.0.10/32"]. Required if enabled.
   apiServerCIDRs: []
   apiServerPort: 6443
-  # Zielports von CoreDNS (nach der Service-Umsetzung); leer = [53]. Gardener: [53, 8053]
+  # Target ports of CoreDNS (after service translation); empty = [53]. Gardener: [53, 8053]
   dnsPorts: [53]
-  # Adressen der OIDC-Issuer (Discovery + JWKS)
+  # Addresses of the OIDC issuers (discovery + JWKS)
   idpCIDRs: []
   idpPorts: [443]
-  # Adressen des Push-Relays (dig +short <Host von push.relayURL>). Pflicht, wenn
-  # push.enabled; ohne Push wird keine Regel erzeugt.
+  # Addresses of the push relay (dig +short <host of push.relayURL>). Required if
+  # push.enabled; without push no rule is created.
   relayCIDRs: []
   relayPort: 443
-  # Adressen der Nodes (Kubelet-Zertifikate lesen). Leer = die Kubelets werden
-  # nicht erreicht; der Agent meldet das (no-egress), und die Prüfung bleibt bei
-  # den übrigen Zertifikaten. Nur wirksam mit certificates.kubelet.
+  # Addresses of the nodes (to read kubelet certificates). Empty = the kubelets are
+  # not reached; the agent reports this (no-egress), and the check is limited to
+  # the other certificates. Only effective with certificates.kubelet.
   nodeCIDRs: []
   kubeletPort: 10250
-  # Leer = eingehend von überall (Ports 9090/9443); sonst NetworkPolicyPeer-Liste
+  # Empty = incoming from anywhere (ports 9090/9443); otherwise a list of NetworkPolicyPeer
   ingressFrom: []
 
-# Prüfung der Kern-Zertifikate (Ablauf). kubelet: auch die Kubelet-Zertifikate
-# lesen (nur die TLS-Verbindung, nichts wird gesendet). false = die Kubelets
-# werden nie angewählt.
+# Check of the core certificates (expiry). kubelet: also read the kubelet
+# certificates (only the TLS connection, nothing is sent). false = the kubelets
+# are never contacted.
 certificates:
   kubelet: true
 

@@ -135,9 +135,9 @@ func Login(ctx context.Context, cfg LoginConfig) (*oauth2.Token, error) {
 		default:
 			res.code = q.Get("code")
 		}
-		msg := "Anmeldung empfangen – du kannst dieses Fenster schließen."
+		msg := "Login received. You can close this window."
 		if res.err != nil {
-			msg = "Anmeldung fehlgeschlagen: " + res.err.Error()
+			msg = "Login failed: " + res.err.Error()
 		}
 		_, _ = fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><p>%s</p>", html.EscapeString(msg))
 		select {
@@ -236,7 +236,7 @@ func CurrentTokenFor(ctx context.Context, st *Store, client *http.Client, issuer
 		}
 	}
 	if !isDPoP(tok) {
-		_, _ = fmt.Fprintf(warnTo(warnings), "WARNUNG / WARNING: using an unbound token for %s (not bound to this device key)\n", issuerHost(s.Issuer))
+		_, _ = fmt.Fprintf(warnTo(warnings), "WARNING: using an unbound token for %s (not bound to this device key)\n", issuerHost(s.Issuer))
 	}
 	return tok, nil
 }
@@ -271,7 +271,7 @@ func NewSession(cfg LoginConfig, tok *oauth2.Token) Session {
 }
 
 // unboundWarning is printed when an unbound token is accepted.
-const unboundWarning = "WARNUNG / WARNING: token is NOT bound to this device key – a leaked token can be replayed; only for issuers configured dpop: optional"
+const unboundWarning = "WARNING: token is NOT bound to this device key – a leaked token can be replayed; only for issuers configured dpop: optional"
 
 // sameIssuer compares issuer URLs exactly after normalization: scheme and
 // host case-insensitive, a trailing slash of the path ignored.

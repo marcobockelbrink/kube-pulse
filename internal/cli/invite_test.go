@@ -374,7 +374,7 @@ func TestListShowsOpenAndRedeemed(t *testing.T) {
 		t.Errorf("states: %v %v", entries[0].State, entries[1].State)
 	}
 	out := FormatInvites(entries, pruned)
-	for _, want := range []string{"anna", "bob", "inv-aaaaaaaaaa", devA[:8], "offen bis", "eingelöst"} {
+	for _, want := range []string{"anna", "bob", "inv-aaaaaaaaaa", devA[:8], "open until", "redeemed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}
@@ -403,7 +403,7 @@ func TestListPrunesExpired(t *testing.T) {
 	if items := e.invitations(t); len(items) != 1 || items[0].GetName() != "inv-cccccccccc" {
 		t.Fatalf("expired invitations must be deleted, left %d", len(items))
 	}
-	if out := FormatInvites(entries, pruned); !strings.Contains(out, "2 abgelaufene") {
+	if out := FormatInvites(entries, pruned); !strings.Contains(out, "2 expired") {
 		t.Errorf("output must say how many were pruned:\n%s", out)
 	}
 }
@@ -463,7 +463,7 @@ func TestRevokeKeepsForeignBinding(t *testing.T) {
 	if _, ok := e.binding(t, "anna"); !ok {
 		t.Fatal("a binding without the CLI label must stay")
 	}
-	if out := FormatRevoke("anna", r); !strings.Contains(out, InviteBindingPrefix+"anna") || !strings.Contains(out, "bleibt") {
+	if out := FormatRevoke("anna", r); !strings.Contains(out, InviteBindingPrefix+"anna") || !strings.Contains(out, " kept") {
 		t.Errorf("output must hint at the kept binding:\n%s", out)
 	}
 }
@@ -536,7 +536,7 @@ func TestRevokeUnknownPersonIsNotAnError(t *testing.T) {
 	if len(r.Deleted) != 0 || r.Binding != BindingAbsent {
 		t.Fatalf("result %+v", r)
 	}
-	if out := FormatRevoke("anna", r); !strings.Contains(out, "Keine") {
+	if out := FormatRevoke("anna", r); !strings.Contains(out, "No invitations") {
 		t.Errorf("output must say there was nothing:\n%s", out)
 	}
 	if len(e.invitations(t)) != 1 {
@@ -626,7 +626,7 @@ func TestInviteWithoutCreationTimestampFails(t *testing.T) {
 }
 
 // Verhalten: list räumt eine Einladung, die vor 30 s abgelaufen ist, nicht
-// auf (Uhrabweichung) und zeigt sie als „gerade abgelaufen“.
+// auf (Uhrabweichung) und zeigt sie als „just expired“.
 func TestListKeepsRecentlyExpired(t *testing.T) {
 	e := newInviteEnv(t, true, invObj("inv-aaaaaaaaaa", "anna", tNow.Add(-30*time.Second), ""))
 	entries, pruned, err := e.c.List(context.Background())
@@ -636,8 +636,8 @@ func TestListKeepsRecentlyExpired(t *testing.T) {
 	if pruned != 0 || len(entries) != 1 || entries[0].State != StateJustExpired || countActions(e.dyn, "delete") != 0 {
 		t.Fatalf("got %+v, pruned %d", entries, pruned)
 	}
-	if out := FormatInvites(entries, pruned); !strings.Contains(out, "gerade abgelaufen") || strings.Contains(out, "offen") {
-		t.Fatalf("want \"gerade abgelaufen\":\n%s", out)
+	if out := FormatInvites(entries, pruned); !strings.Contains(out, "just expired") || strings.Contains(out, "open") {
+		t.Fatalf("want \"just expired\":\n%s", out)
 	}
 }
 

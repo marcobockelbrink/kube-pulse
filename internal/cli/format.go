@@ -267,9 +267,9 @@ func nodeCounts(p *kubepulsev1.Pulse) string {
 // the recording, then one line per change (newest first, as delivered).
 func FormatEvents(resp *kubepulsev1.ListEventsResponse) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Verlauf seit %s (diese Replika)", resp.GetRecordingSince().AsTime().Local().Format(time.DateTime))
+	fmt.Fprintf(&b, "History since %s (this replica)", resp.GetRecordingSince().AsTime().Local().Format(time.DateTime))
 	if len(resp.GetEvents()) == 0 {
-		b.WriteString("\nKeine Wechsel.")
+		b.WriteString("\nNo changes.")
 		return b.String()
 	}
 	for _, e := range resp.GetEvents() {
@@ -277,9 +277,9 @@ func FormatEvents(resp *kubepulsev1.ListEventsResponse) string {
 			fmt.Fprintf(&b, "\n%s  %s", e.GetTime().AsTime().Local().Format(time.TimeOnly), nodeEventText(ne))
 			continue
 		}
-		change := statusDE(e.GetFrom()) + " → " + statusDE(e.GetTo())
+		change := statusText(e.GetFrom()) + " → " + statusText(e.GetTo())
 		if e.GetFrom() == kubepulsev1.Status_STATUS_UNSPECIFIED {
-			change = "Start: " + statusDE(e.GetTo())
+			change = "Start: " + statusText(e.GetTo())
 		}
 		fmt.Fprintf(&b, "\n%s  %s", e.GetTime().AsTime().Local().Format(time.TimeOnly), change)
 		if r := eventReasons(e); r != "" {
@@ -295,17 +295,17 @@ func nodeEventText(ne *kubepulsev1.NodeEvent) string {
 	name := clean(ne.GetName())
 	switch ne.GetKind() {
 	case "lost":
-		return name + " verschwunden (nicht vom Autoscaler entfernt)"
+		return name + " disappeared (not removed by the autoscaler)"
 	case "removed":
 		switch ne.GetReason() {
 		case "autoscaler":
-			return name + " entfernt (Autoscaler)"
+			return name + " removed (autoscaler)"
 		case "maintenance":
-			return name + " entfernt (Wartung)"
+			return name + " removed (maintenance)"
 		}
-		return name + " entfernt"
+		return name + " removed"
 	case "joined":
-		return name + " beigetreten"
+		return name + " joined"
 	}
 	return name + ": " + clean(ne.GetKind())
 }
@@ -317,31 +317,31 @@ func eventReasons(e *kubepulsev1.PulseEvent) string {
 		nodes = append(nodes, clean(n.GetName()))
 	}
 	if len(nodes) > 0 {
-		parts = append(parts, strings.Join(nodes, ", ")+" nicht bereit")
+		parts = append(parts, strings.Join(nodes, ", ")+" not ready")
 	}
 	for _, c := range e.GetCrashingPods() {
 		parts = append(parts, fmt.Sprintf("%s/%s (%d×)", clean(c.GetNamespace()), clean(c.GetName()), c.GetRestarts()))
 	}
 	if more := int(e.GetPodsCrashing()) - len(e.GetCrashingPods()); more > 0 {
-		parts = append(parts, fmt.Sprintf("+%d weitere", more))
+		parts = append(parts, fmt.Sprintf("+%d more", more))
 	}
 	for _, s := range e.GetStuckPods() {
-		parts = append(parts, fmt.Sprintf("%s/%s (hängt)", clean(s.GetNamespace()), clean(s.GetName())))
+		parts = append(parts, fmt.Sprintf("%s/%s (stuck)", clean(s.GetNamespace()), clean(s.GetName())))
 	}
 	if more := int(e.GetPodsStuck()) - len(e.GetStuckPods()); more > 0 {
-		parts = append(parts, fmt.Sprintf("+%d weitere hängend", more))
+		parts = append(parts, fmt.Sprintf("+%d more stuck", more))
 	}
 	return strings.Join(parts, ", ")
 }
 
-func statusDE(s kubepulsev1.Status) string {
+func statusText(s kubepulsev1.Status) string {
 	switch s {
 	case kubepulsev1.Status_STATUS_GREEN:
-		return "grün"
+		return "green"
 	case kubepulsev1.Status_STATUS_YELLOW:
-		return "gelb"
+		return "yellow"
 	case kubepulsev1.Status_STATUS_RED:
-		return "rot"
+		return "red"
 	}
-	return "unbekannt"
+	return "unknown"
 }

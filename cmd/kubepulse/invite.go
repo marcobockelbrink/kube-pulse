@@ -173,14 +173,14 @@ func runInvite(ctx context.Context, args []string, stdout, stderr io.Writer, con
 		return fmt.Errorf("%w (invitation %s was created; remove it with kubepulse invite revoke %s)", err, inv.ID, person)
 	}
 	until := inv.ExpiresAt.Local().Format("2006-01-02 15:04")
-	fmt.Fprintf(stdout, "Einladung %s für %s angelegt, gültig %v bis %s.\n", inv.ID, person, *valid, until)
+	fmt.Fprintf(stdout, "Invitation %s for %s created, valid for %v until %s.\n", inv.ID, person, *valid, until)
 	switch inv.Binding {
 	case cli.BindingCreated:
-		fmt.Fprintf(stdout, "Bindung %s → ClusterRole %s angelegt.\n", cli.BindingName(person), cli.ViewerClusterRole)
+		fmt.Fprintf(stdout, "Binding %s → ClusterRole %s created.\n", cli.BindingName(person), cli.ViewerClusterRole)
 	case cli.BindingExisted:
-		fmt.Fprintf(stdout, "Bindung %s besteht bereits.\n", cli.BindingName(person))
+		fmt.Fprintf(stdout, "Binding %s already exists.\n", cli.BindingName(person))
 	default:
-		fmt.Fprintf(stdout, "Keine Bindung angelegt (--no-binding): invite:%s braucht get auf pulses.kubepulse.io.\n", person)
+		fmt.Fprintf(stdout, "No binding created (--no-binding): invite:%s needs get on pulses.kubepulse.io.\n", person)
 	}
 	fmt.Fprintf(stdout, "\n%s\n", s)
 	if *showQR {
@@ -188,7 +188,7 @@ func runInvite(ctx context.Context, args []string, stdout, stderr io.Writer, con
 			return err
 		}
 	}
-	fmt.Fprintf(stdout, "\nHinweis: Der Link ist ein Geheimnis: einmal einlösbar, nur bis %s gültig. Nur an %s geben.\n", until, person)
+	fmt.Fprintf(stdout, "\nNote: the link is a secret: it can be redeemed once and only until %s. Give it to %s only.\n", until, person)
 	return nil
 }
 

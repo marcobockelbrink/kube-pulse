@@ -278,10 +278,10 @@ func list(args []string, stdout, stderr io.Writer) int {
 		if f.Email != "" {
 			mail = f.Email
 		}
-		fmt.Fprintf(stdout, "#%d  %s  %s  %d Bild(er)  %s\n", f.ID, f.CreatedAt.Format("2006-01-02 15:04"), clean(mail), len(f.Images), preview(clean(f.Text), 60))
+		fmt.Fprintf(stdout, "#%d  %s  %s  %d image(s)  %s\n", f.ID, f.CreatedAt.Format("2006-01-02 15:04"), clean(mail), len(f.Images), preview(clean(f.Text), 60))
 	}
 	if len(all) == 0 {
-		fmt.Fprintln(stdout, "(kein Feedback)")
+		fmt.Fprintln(stdout, "(no feedback)")
 	}
 	return 0
 }
@@ -308,7 +308,7 @@ func show(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, fmt.Errorf("feedback #%d: %w", nr, err))
 	}
-	fmt.Fprintf(stdout, "Feedback #%d vom %s\nE-Mail: %s\nApp: %s  iOS: %s\n\n%s\n", f.ID,
+	fmt.Fprintf(stdout, "Feedback #%d of %s\nEmail: %s\nApp: %s  iOS: %s\n\n%s\n", f.ID,
 		f.CreatedAt.Format("2006-01-02 15:04 MST"), clean(orDash(f.Email)), clean(f.AppVersion), clean(f.OSVersion), clean(f.Text))
 	if len(f.Images) == 0 {
 		return 0
@@ -380,6 +380,6 @@ func del(args []string, stdout, stderr io.Writer) int {
 	if err := os.RemoveAll(filepath.Join(data, "export", strconv.FormatInt(nr, 10))); err != nil {
 		fmt.Fprintln(stderr, prefix+err.Error())
 	}
-	fmt.Fprintf(stdout, "Feedback #%d gelöscht (%d Bild(er)).\n", nr, len(names))
+	fmt.Fprintf(stdout, "Feedback #%d deleted (%d image(s)).\n", nr, len(names))
 	return 0
 }

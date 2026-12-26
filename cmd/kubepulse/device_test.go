@@ -67,7 +67,7 @@ func TestDeviceRevokeAlreadyExists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("already revoked must not be an error: %v", err)
 	}
-	if !strings.Contains(out, "bereits gesperrt") {
+	if !strings.Contains(out, "already revoked") {
 		t.Fatalf("output must say it is already revoked:\n%s", out)
 	}
 	if spec, _, _ := unstructured.NestedStringMap(revocations(t, f)[0].Object, "spec"); spec["expiresAt"] != "2026-12-13T10:00:00Z" {
@@ -110,7 +110,7 @@ func TestDeviceRevokeOutputSaysCertificateOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"nur dieses Zertifikat", "Identity Provider", "invite revoke"} {
+	for _, want := range []string{"only this certificate", "identity provider", "invite revoke"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}

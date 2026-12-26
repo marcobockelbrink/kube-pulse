@@ -10,47 +10,47 @@ plugins {
     alias(libs.plugins.protobuf)
 }
 
-// versionName = Agent-Version aus ../../VERSION (falls vorhanden), sonst 0.1.0
+// versionName = agent version from ../../VERSION (if present), otherwise 0.1.0
 
 val kpVersionName = providers.fileContents(rootProject.layout.projectDirectory.file("../../VERSION")).asText
     .map { it.trim() }
     .orElse("0.1.0")
 val kpVersionCode = providers.gradleProperty("kp.versionCode").map { it.toInt() }.orElse(1)
 
-// google-services.json liegt nie im Repo: Pfad aus KP_GOOGLE_SERVICES_JSON oder
-// ~/.config/kube-puls/google-services.json. Ohne Datei (CI) baut die App ohne Push.
+// google-services.json is never in the repo: path from KP_GOOGLE_SERVICES_JSON or
+// ~/.config/kube-puls/google-services.json. Without the file (CI) the app builds without push.
 val googleServicesJson: File = (
     providers.environmentVariable("KP_GOOGLE_SERVICES_JSON").orNull
         ?: "${System.getProperty("user.home")}/.config/kube-puls/google-services.json"
     ).let(::File)
 val kpGoogleServicesEnv = providers.environmentVariable("KP_GOOGLE_SERVICES_JSON").isPresent
-// Ist die Variable gesetzt, muss die Datei existieren: sonst würde Push still abgeschaltet.
-// Nur der Pfad kommt in die Meldung, nie der Inhalt. Ohne Variable und ohne Datei: PUSH_ENABLED=false (CI).
+// If the variable is set, the file must exist: otherwise push would be switched off silently.
+// Only the path goes into the message, never the content. Without variable and file: PUSH_ENABLED=false (CI).
 if (kpGoogleServicesEnv && !googleServicesJson.isFile) {
     throw GradleException(
-        "KP_GOOGLE_SERVICES_JSON zeigt auf keine existierende Datei: ${googleServicesJson.path}. " +
-            "Pfad korrigieren oder die Variable entfernen (dann wird ohne Push gebaut).",
+        "KP_GOOGLE_SERVICES_JSON does not point to an existing file: ${googleServicesJson.path}. " +
+            "Fix the path or remove the variable (the build then runs without push).",
     )
 }
 val googleServicesFile: File? = googleServicesJson.takeIf { it.isFile }
 
-// Release-Signierung mit dem Play-Upload-Schlüssel (Details und Abbrüche in buildSrc/UploadSigning.kt).
-// Ohne Passwort bleibt bundleRelease unsigniert (CI).
+// Release signing with the Play upload key (details and aborts in buildSrc/UploadSigning.kt).
+// Without a password bundleRelease stays unsigned (CI).
 val kpUploadSigning = uploadSigning()
 
-// R8-Rauchtest: mit -Pkp.r8Smoke laufen die instrumentierten Tests gegen den minifizierten Release-Build
-// (Debug-Signatur, zusätzliche Regeln r8-smoke-rules.pro). Ohne die Eigenschaft ändert sich nichts.
+// R8 smoke test: with -Pkp.r8Smoke the instrumented tests run against the minified release build
+// (debug signature, additional rules r8-smoke-rules.pro). Without the property nothing changes.
 //   ./gradlew :app:connectedReleaseAndroidTest -Pkp.r8Smoke \
 //     -Pandroid.testInstrumentationRunnerArguments.class=io.github.marcobockelbrink.kubepulse.agent.R8SmokeTest
 val kpR8Smoke = providers.gradleProperty("kp.r8Smoke").isPresent
 
 if (googleServicesFile != null) {
     apply(plugin = libs.plugins.google.services.get().pluginId)
-    // Das Plugin sucht nur in app/ und app/src/<variant>/ und setzt die Liste beim Anlegen
-    // seiner Tasks (Varianten-Callback in afterEvaluate). Danach auf die externe Datei umlenken.
-    // Das stützt sich auf Interna von com.google.gms.google-services 4.4.4 (gepinnt im Version
-    // Catalog). Jede Anhebung der Version muss mit `make -C apps/android check` und echter
-    // google-services.json erneut geprüft werden (processDebugGoogleServices muss laufen).
+    // The plugin only searches in app/ and app/src/<variant>/ and sets the list when it creates
+    // its tasks (variant callback in afterEvaluate). Redirect to the external file after that.
+    // This relies on internals of com.google.gms.google-services 4.4.4 (pinned in the version
+    // catalog). Every version bump must be checked again with `make -C apps/android check` and a real
+    // google-services.json (processDebugGoogleServices must run).
     afterEvaluate {
         tasks.withType<GoogleServicesTask>().configureEach {
             googleServicesJsonFiles.set(listOf(googleServicesFile))
@@ -110,7 +110,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            // Gemeinsamer Kontrakt aus proto/ im Repo-Wurzelverzeichnis, nur kubepulse/v1
+            // Shared contract from proto/ in the repo root, only kubepulse/v1
             (this as ExtensionAware).extensions.getByName<SourceDirectorySet>("proto").apply {
                 srcDir(rootDir.resolve("../../proto"))
                 include("kubepulse/v1/*.proto")
@@ -161,11 +161,11 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    // Anmeldung im Browser (Custom Tabs), App-Sperre, QR über Google Code Scanner (ohne Kamera-Berechtigung)
+    // Sign-in in the browser (Custom Tabs), app lock, QR via Google Code Scanner (no camera permission)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.biometric)
     implementation(libs.play.services.code.scanner)
-    // Uhr (Wear OS): Data Layer; ohne Play-Dienste bleibt sie still
+    // Watch (Wear OS): Data Layer; without Play services it stays silent
     implementation(libs.play.services.wearable)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
@@ -175,7 +175,7 @@ dependencies {
     implementation(libs.compose.tooling.preview)
     implementation(libs.compose.material.icons.core)
     debugImplementation(libs.compose.tooling)
-    // Compose-UI-Tests unter Robolectric brauchen die leere Test-Activity im Debug-Manifest
+    // Compose UI tests under Robolectric need the empty test activity in the debug manifest
     debugImplementation(libs.compose.ui.test.manifest)
 
     implementation(libs.protobuf.kotlin.lite)
@@ -188,17 +188,17 @@ dependencies {
     implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
-    // nur Tests: In-Prozess-Agent (gRPC ohne Netz) und Test-PKI
+    // tests only: in-process agent (gRPC without network) and test PKI
     testImplementation(libs.grpc.inprocess)
     testImplementation(libs.okhttp.tls)
-    // Ablage und App-Modell: Robolectric (Dateien, Context), virtuelle Zeit
+    // Storage and app model: Robolectric (files, Context), virtual time
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
 
-    // Instrumentierte Tests (Emulator): Keystore, TLS 1.3 mit Client-Zertifikat, gRPC
+    // Instrumented tests (emulator): Keystore, TLS 1.3 with client certificate, gRPC
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
@@ -207,12 +207,12 @@ dependencies {
     androidTestImplementation(libs.kotlinx.coroutines.test)
 }
 
-// Erlaubte Berechtigungen im zusammengeführten Manifest (Debug und Release). Alles andere,
-// auch aus Bibliotheken, lässt die Prüfung fehlschlagen.
+// Allowed permissions in the merged manifest (debug and release). Anything else,
+// including from libraries, makes the check fail.
 val kpAllowedPermissions = setOf(
     "android.permission.INTERNET",
     "android.permission.POST_NOTIFICATIONS",
-    // App-Sperre (BiometricPrompt mit Displaysperre als Ausweich); normale Berechtigung, ohne Rückfrage
+    // App lock (BiometricPrompt with the screen lock as fallback); normal permission, no prompt
     "android.permission.USE_BIOMETRIC",
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.WAKE_LOCK",

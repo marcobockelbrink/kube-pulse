@@ -24,8 +24,8 @@ concurrency:
 
 jobs:
   android-check:
-    # GitHub-gehosteter Runner, keine Geheimnisse: ohne google-services.json
-    # baut die App ohne Push (PUSH_ENABLED=false), das Bundle bleibt unsigniert.
+    # GitHub-hosted runner, no secrets: without google-services.json the app
+    # builds without push (PUSH_ENABLED=false) and the bundle stays unsigned.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -38,7 +38,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # Gradle-Cache und Prüfung der gradle-wrapper.jar
+      # Gradle cache and verification of gradle-wrapper.jar
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: check (Tests, Lint, Debug-APK, Release-Bundle)

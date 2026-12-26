@@ -1,13 +1,13 @@
-# Vertrauenswürdige OIDC-Issuer des kube-pulse-Agenten (--oidc-config).
-# Identität einer Person = <name>:<sub>; Gruppen werden zu <name>:<gruppe>.
+# Trusted OIDC issuers of the kube-pulse agent (--oidc-config).
+# Identity of a person = <name>:<sub>; groups become <name>:<group>.
 issuers:
   - name: keycloak
-    url: https://sso.example.org/realms/ops        # Realm-URL, https Pflicht
-    audience: kube-pulse                            # Client-ID; muss im "aud" des Tokens stehen
-    groupsClaim: groups                             # Group-Mapper im Client, "Full group path" an
-    dpop: required                                  # Standard: Tokens müssen DPoP-gebunden sein (Client: "Require DPoP bound tokens")
+    url: https://sso.example.org/realms/ops        # realm URL, https required
+    audience: kube-pulse                            # client ID; must be in the token's "aud"
+    groupsClaim: groups                             # group mapper in the client, "Full group path" on
+    dpop: required                                  # default: tokens must be DPoP-bound (client: "Require DPoP bound tokens")
   - name: zitadel
     url: https://zitadel.example.org
-    audience: "123456789012345678"                  # Projekt-/Client-ID aus Zitadel
-    groupsClaim: "urn:zitadel:iam:org:project:roles" # Projektrollen (Map, Schlüssel = Rolle)
-    dpop: optional                                  # Zitadel bindet Tokens nicht per DPoP (Restrisiko, siehe ADR-003)
+    audience: "123456789012345678"                  # project/client ID from Zitadel
+    groupsClaim: "urn:zitadel:iam:org:project:roles" # project roles (map, key = role)
+    dpop: optional                                  # Zitadel does not bind tokens via DPoP (residual risk, see ADR-003)

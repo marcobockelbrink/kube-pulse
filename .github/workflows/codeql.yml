@@ -5,12 +5,12 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "17 3 * * 1" # montags 03:17 UTC
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
 
 jobs:
   analyze:
-    # Eigene Branches: Self-Hosted-Runner (CodeQL-Bundle laedt der Runner selbst).
-    # PRs aus Forks: GitHub-Hosted-Runner, damit kein fremder Code auf dem Mac laeuft.
+    # Own branches: self-hosted runner (it downloads the CodeQL bundle itself).
+    # PRs from forks: GitHub-hosted runner, so that no foreign code runs on the Mac.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","kube-pulse"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -24,10 +24,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Kein Actions-Cache auf den Self-Hosted-Runnern: dort liegt der
-          # Modul-Cache ohnehin lokal (~/go/pkg/mod, mehrere GB), und das
-          # Einpacken beim Jobende dauert 30-70 min. Auf GitHub-Hosted (Forks)
-          # bleibt der Cache an.
+          # No Actions cache on the self-hosted runners: the module cache is
+          # local there anyway (~/go/pkg/mod, several GB), and packing it at
+          # the end of the job takes 30-70 min. On GitHub-hosted runners
+          # (forks) the cache stays on.
           cache: ${{ runner.environment == 'github-hosted' }}
 
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

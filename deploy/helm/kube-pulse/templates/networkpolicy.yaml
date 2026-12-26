@@ -6,9 +6,9 @@
 {{- if and .Values.push.enabled (not $np.relayCIDRs) -}}
 {{- fail (printf "networkPolicy.relayCIDRs: push is on, so the policy must allow the relay; resolve the host and set its addresses (dig +short %s), or disable networkPolicy" (urlParse .Values.push.relayURL).hostname) -}}
 {{- end -}}
-# Default deny: eingehend nur Puls (und Anmeldung), ausgehend nur DNS,
-# API-Server, die OIDC-Issuer und (nur mit push.enabled) das Relay. Wirkt nur mit einem CNI, das
-# NetworkPolicy durchsetzt (z. B. Cilium, Calico; nicht Flannel).
+# Default deny: incoming only the pulse (and enrollment), outgoing only DNS,
+# API server, the OIDC issuers and (only with push.enabled) the relay. Only works with a CNI that
+# enforces NetworkPolicy (e.g. Cilium, Calico; not Flannel).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -69,7 +69,7 @@ spec:
         {{- end }}
     {{- end }}
     {{- if and $np.nodeCIDRs (ne (include "kube-pulse.kubeletCerts" .) "off") }}
-    # Kubelet-Zertifikate lesen (nur TLS-Verbindung zu den Nodes).
+    # Read kubelet certificates (only a TLS connection to the nodes).
     - to:
         {{- range $np.nodeCIDRs }}
         - ipBlock:

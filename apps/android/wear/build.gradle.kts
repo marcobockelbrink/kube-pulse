@@ -8,7 +8,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// versionName wie :app. Die Codes der Uhr beginnen bei 1000001: Bei Google Play ist jeder Code in der ganzen App einmalig.
+// versionName as in :app. The watch's codes start at 1000001: on Google Play every code is unique across the whole app.
 val kpVersionName = providers.fileContents(rootProject.layout.projectDirectory.file("../../VERSION")).asText
     .map { it.trim() }
     .orElse("0.1.0")
@@ -16,7 +16,7 @@ val kpWearVersionCode = providers.gradleProperty("kp.wearVersionCode").map { it.
 
 val kpUploadSigning = uploadSigning()
 
-// Uhr-App (Wear OS): eigenes Bundle, aber dieselbe App-ID und Signatur wie :app, sonst stellt die Data Layer nichts zu.
+// Watch app (Wear OS): its own bundle, but the same app ID and signature as :app, otherwise the Data Layer delivers nothing.
 android {
     namespace = "io.github.marcobockelbrink.kubepulse.wear"
     compileSdk = 36
@@ -77,13 +77,13 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.wear.compose.material3)
     implementation(libs.wear.compose.foundation)
-    // Handy: Data Layer und „Auf dem Handy zeigen“
+    // Phone: Data Layer and "Show on phone"
     implementation(libs.play.services.wearable)
     implementation(libs.wear.remote.interactions)
-    // Zifferblatt
+    // Watch face
     implementation(libs.wear.complications.data.source)
     implementation(libs.kotlinx.coroutines.core)
-    // Compose-UI-Tests unter Robolectric brauchen die leere Test-Activity im Debug-Manifest
+    // Compose UI tests under Robolectric need the empty test activity in the debug manifest
     debugImplementation(platform(libs.compose.bom))
     debugImplementation(libs.compose.ui.test.manifest)
 
@@ -95,7 +95,7 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
 }
 
-// Erlaubte Berechtigungen im zusammengeführten Manifest (Debug und Release), auch aus Bibliotheken.
+// Allowed permissions in the merged manifest (debug and release), including from libraries.
 val kpAllowedPermissions = setOf(
     "android.permission.INTERNET",
     "android.permission.ACCESS_NETWORK_STATE",
@@ -103,13 +103,13 @@ val kpAllowedPermissions = setOf(
     "io.github.marcobockelbrink.kubepulse.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 )
 
-// Was signiert ist, geht zu Google Play: dort gehören die Codes bis 1000000 dem Handy. Unsigniert (CI) bleibt der Standard erlaubt.
+// Anything signed goes to Google Play, where codes up to 1000000 belong to the phone. Unsigned (CI) the default stays allowed.
 if (kpUploadSigning != null) {
     tasks.matching { it.name == "preReleaseBuild" }.configureEach {
         val code = kpWearVersionCode.get()
         doFirst {
             if (code < 1_000_001) {
-                throw GradleException("Versionscode der Uhr ist $code. Ein signierter Release-Build braucht mindestens 1000001: -Pkp.wearVersionCode=1000001")
+                throw GradleException("The watch's version code is $code. A signed release build needs at least 1000001: -Pkp.wearVersionCode=1000001")
             }
         }
     }

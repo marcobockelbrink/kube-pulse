@@ -109,7 +109,7 @@ func TestInviteLinkRoundTrips(t *testing.T) {
 	if !strings.Contains(out.String(), "█") {
 		t.Error("--qr must print the QR code")
 	}
-	for _, want := range []string{"anna", "2026-12-12", "einmal"} {
+	for _, want := range []string{"anna", "2026-12-12", "redeemed once"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output misses %q:\n%s", want, out.String())
 		}

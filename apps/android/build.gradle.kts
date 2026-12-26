@@ -8,7 +8,7 @@ plugins {
     alias(libs.plugins.google.services) apply false
 }
 
-// Gemeinsame Testvektoren (testdata/ im Repo-Wurzelverzeichnis) für alle JVM-Tests
+// Shared test vectors (testdata/ in the repo root) for all JVM tests
 val testdataDir = rootDir.resolve("../../testdata").canonicalFile
 
 subprojects {

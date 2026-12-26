@@ -1,19 +1,19 @@
-# Erzeugt testdata/eventlog/merge.json (gemeinsame Vektoren fuer iOS EventLogVectorTests und
-# Android EventLogVectorsTest). Aufruf: python3 -I testdata/eventlog/gen_eventlog_vectors.py [Ausgabe]
-# (ohne Argument: merge.json neben diesem Skript). Die Erwartungen sind von Hand geschrieben (nach dem
-# Verhalten von iOS), nicht aus Code erzeugt; die JSON-Datei ist aus diesem Skript reproduzierbar.
+# Generates testdata/eventlog/merge.json (shared vectors for iOS EventLogVectorTests and
+# Android EventLogVectorsTest). Usage: python3 -I testdata/eventlog/gen_eventlog_vectors.py [output]
+# (without argument: merge.json next to this script). The expectations are written by hand (following
+# the behavior of iOS), not generated from code; the JSON file is reproducible from this script.
 #
-# WICHTIG: Vektoren duerfen nur Zeichen bis Unicode 11 enthalten. Auf Android-Geraeten mit minSdk 29
-# gilt die ICU-Version des Geraets (Android 10 = Unicode 11); spaeter vergebene Zeichen gelten dort als
-# "nicht vergeben" und wuerden von `clean` entfernt, auf iOS und in der JDK-17-Pruefung (Unicode 13) nicht.
+# IMPORTANT: vectors may only contain characters up to Unicode 11. On Android devices with minSdk 29
+# the device's ICU version applies (Android 10 = Unicode 11); characters assigned later count as
+# "unassigned" there and would be removed by `clean`, but not on iOS and in the JDK 17 check (Unicode 13).
 #
-# Format (Zeiten: Sekunden seit Epoch, auch mit Nachkommastellen):
+# Format (times: seconds since epoch, also with decimals):
 #   case: name, now, before, histories, after, saves, optional: after_all (entries(nil)),
-#         after_other (entries des zweiten Clusters), stored (Stand der Ablage nach dem Lauf)
-#   history: events, recording_since, covered_since, truncated_before, optional: now (setzt die Uhr vor
-#         dem Zusammenfuehren), cluster (Standard: erster Cluster)
-#   entry: optional cluster (Standard: erster Cluster)
-#   Farben im Event: green|yellow|red; "grey" und "unspecified" = unbekannt (from => verworfen, to => grau).
+#         after_other (entries of the second cluster), stored (state of the storage after the run)
+#   history: events, recording_since, covered_since, truncated_before, optional: now (sets the clock before
+#         merging), cluster (default: first cluster)
+#   entry: optional cluster (default: first cluster)
+#   Colors in the event: green|yellow|red; "grey" and "unspecified" = unknown (from => discarded, to => grey).
 import json, sys
 N = 1_800_000_000
 CL = "00000000-0000-0000-0000-00000000000a"
@@ -61,7 +61,7 @@ def srt(entries):
 
 cases = []
 T = N - 600
-# 1 zwei Replikas, gleicher Wechsel, verschiedene Gründe
+# 1 two replicas, same change, different reasons
 cases.append(case("replicas-same-change-union-of-reasons", [],
   [hist([ev("aaaa", T, "green", "yellow", crash=[("ns", "web", 3)])]),
    hist([ev("bbbb", T + 7, "green", "yellow", crash=[("ns", "db", 1)])])],
@@ -87,7 +87,7 @@ cases.append(case("replicas-beyond-window-is-two-entries", [],
 cases.append(case("flapping-is-kept", [],
   [hist([ev("a001", T, "green", "yellow"), ev("a002", T + 30, "yellow", "green"), ev("a003", T + 60, "green", "yellow")])],
   [en("a003", T + 60, "colorChange", "green", "yellow"), en("a002", T + 30, "colorChange", "yellow", "green"), en("a001", T, "colorChange", "green", "yellow")], 1))
-# 2 über 60 Gründe
+# 2 more than 60 reasons
 nodes20 = ["node-%02d" % i for i in range(1, 21)]
 crash20 = [("ns", "p%02d" % i, 1) for i in range(1, 21)]
 stuck20 = [("ns", "s%02d" % i, "ImagePullBackOff") for i in range(1, 21)]
@@ -109,11 +109,11 @@ cases.append(case("per-event-limits-20-each-and-one-remainder", [],
   [en("aaaa", T, "colorChange", "green", "red",
       ["n%02d" % i for i in range(1, 21)] + ["ns/c%02d (1×)" % i for i in range(1, 21)] +
       ["ns/s%02d [Pending]" % i for i in range(1, 21)] + ["+7"])], 1))
-# 3 dieselbe Antwort zweimal
+# 3 the same answer twice
 h = hist([ev("aaaa", T, "green", "yellow", crash=[("ns", "web", 3)])], rs=N - 3600)
 cases.append(case("same-response-twice-saves-once", [], [h, h, h],
   [en("aaaa", T, "colorChange", "green", "yellow", ["ns/web (3×)"]), marker(N - 3600, N)], 1))
-# 4 Node-Dubletten
+# 4 node duplicates
 cases.append(case("node-replica-within-120s-is-one-entry", [],
   [hist([ne("9001", N - 500, "lost", "node-a"), ne("9002", N - 400, "lost", "node-a")])],
   [en("9001", N - 500, "nodeLost", reasons=["node-a"])], 1))
@@ -129,7 +129,7 @@ cases.append(case("node-flap-is-kept", [],
 cases.append(case("node-other-names-are-not-duplicates", [],
   [hist([ne("9001", N - 500, "lost", "node-a"), ne("9002", N - 490, "lost", "node-b")])],
   [en("9002", N - 490, "nodeLost", reasons=["node-b"]), en("9001", N - 500, "nodeLost", reasons=["node-a"])], 1))
-# 5 Node-Arten
+# 5 node kinds
 cases.append(case("node-kinds-and-unknown-kind", [],
   [hist([ne("e001", N - 6000, "lost", "n-lost"), ne("e002", N - 5000, "removed", "n-auto", "autoscaler"),
          ne("e003", N - 4000, "removed", "n-maint", "maintenance"), ne("e004", N - 3000, "removed", "n-other", "something"),
@@ -139,7 +139,7 @@ cases.append(case("node-kinds-and-unknown-kind", [],
    en("e006", N - 1000, "nodeJoined", reasons=["n-joined"]), en("e005", N - 2000, "nodeRemoved", reasons=["n-noreason"]),
    en("e004", N - 3000, "nodeRemoved", reasons=["n-other"]), en("e003", N - 4000, "nodeRemovedMaintenance", reasons=["n-maint"]),
    en("e002", N - 5000, "nodeRemovedAutoscaler", reasons=["n-auto"]), en("e001", N - 6000, "nodeLost", reasons=["n-lost"])], 1))
-# 6/7/8 Marken, Lücke, Abschneiden
+# 6/7/8 markers, gap, truncation
 old_marker = marker(N - 7200, N - 3600)
 cases.append(case("gap-when-recording-since-after-last-merge", [old_marker],
   [hist([], rs=N - 1800)],
@@ -176,14 +176,14 @@ cases.append(case("recording-since-older-than-7-days-makes-no-marker", [],
   [hist([], rs=N - 8 * DAY)], [], 0))
 cases.append(case("recording-since-in-future-makes-no-marker", [],
   [hist([], rs=N + 600)], [], 0))
-# 9 Zukunft
+# 9 future
 cases.append(case("future-agent-time-beyond-300s-is-dropped", [],
   [hist([ev("f001", N + 600, "green", "red"), ev("f002", N + 300, "green", "yellow"), ev("f003", N + 301, "yellow", "red")])],
   [en("f002", N + 300, "colorChange", "green", "yellow")], 1, ))
 cases.append(case("future-event-in-skew-keeps-entry-shown", [],
   [hist([ev("f002", N + 200, "green", "yellow")])],
   [en("f002", N + 200, "colorChange", "green", "yellow")], 1))
-# 10 Säuberung
+# 10 cleaning
 cases.append(case("control-format-and-bidi-characters-are-removed", [],
   [hist([ev("c001", T, "green", "red",
             nodes=["bad\u202ename", "\u200b\u061c", "+5", "a\nb", "x\u0378\ue000\U000e0041y", "\ufeffz\u2060"],
@@ -196,7 +196,7 @@ cases.append(case("control-format-and-bidi-characters-are-removed", [],
    en("c002", T + 10, "nodeLost", reasons=["node-a"]),
    en("c001", T, "colorChange", "green", "red",
       ["badname", "ab", "xy", "z", "ns/pod (2×)", "ns/neg (0×)", "ns/st [ImagePullBack[0mOff]".replace("[0m", "0m")])], 1))
-# 11 Längen
+# 11 lengths
 cases.append(case("field-lengths-are-capped", [],
   [hist([ev("d001", T, "green", "red", nodes=["a" * 300], crash=[("n" * 300, "p" * 300, 1)],
             stuck=[("ns", "s", "R" * 100)]),
@@ -210,7 +210,7 @@ cases.append(case("field-lengths-are-capped", [],
 cases.append(case("clean-reads-at-most-4-times-the-limit", [],
   [hist([ne("d001", T, "lost", "\u200b" * 1012 + "x"), ne("d002", T + 10, "lost", "\u200b" * 1011 + "x")])],
   [en("d002", T + 10, "nodeLost", reasons=["x"]), en("d001", T, "nodeLost", reasons=["–"])], 1))
-# ids und Farben
+# ids and colors
 cases.append(case("invalid-ids-and-unknown-from-are-dropped", [],
   [hist([ev("", T, "green", "red"), ev("AB12", T + 1, "green", "red"), ev("xyz", T + 2, "green", "red"),
          ev("a" * 65, T + 3, "green", "red"), ev("a" * 64, T + 4, "green", "red"),
@@ -222,7 +222,7 @@ evs = [ev("%04x" % (0x1000 + k), N - 200000 + k * 300, "green" if k % 2 == 0 els
        for k in range(201)]
 cases.append(case("only-200-events-per-response-are-read", [], [hist(evs)],
   srt([en(e["id"], e["time"], "colorChange", e["from"], e["to"]) for e in evs[:200]]), 1))
-# Grenzen, 7 Tage
+# limits, 7 days
 before = []
 for i in range(205):
     before.append(en("%04x" % (0x2000 + i), N - 1000 - i * 200, "colorChange", "green" if i % 2 else "yellow", "red" if i % 2 else "green"))
@@ -246,8 +246,8 @@ cases.append(case("same-id-twice-is-ignored-even-with-other-reasons",
   [hist([ev("aaaa", T, "green", "yellow", crash=[("ns", "new", 9)])])],
   [en("aaaa", T, "colorChange", "green", "yellow", ["ns/old (1×)"])], 0))
 
-# --- Runde 2: gleiche Skalar-Semantik (U+0301 nach [ ] / +), grau, Uhr je Abruf, Nachkommastellen,
-# mehrere Cluster, Marken ohne mergedAt, Grenzen von coveredSince/truncatedBefore, Stand der Ablage ---
+# --- Round 2: same scalar semantics (U+0301 after [ ] / +), grey, clock per fetch, decimals,
+# several clusters, markers without mergedAt, limits of coveredSince/truncatedBefore, state of the storage ---
 M = "\u0301"
 cases.append(case("scalar-bracket-removal-with-combining-marks", [],
   [hist([ev("5c01", T, "green", "red", stuck=[("ns", "p", "Image[" + M + "Pull]" + M + "Back")])])],
@@ -267,7 +267,7 @@ cases.append(case("from-grey-and-from-unspecified-are-dropped", [],
   [hist([ev("9a01", T, "grey", "red"), ev("9a02", T + 1, "green", "grey"), ev("9a03", T + 2, "yellow", "red"),
          ev("9a04", T + 3, "unspecified", "red")])],
   [en("9a03", T + 2, "colorChange", "yellow", "red"), en("9a02", T + 1, "colorChange", "green", "grey")], 1))
-# Uhr je Abruf
+# Clock per fetch
 cases.append(case("second-fetch-after-120s-shows-gap",  [],
   [hist([], rs=N - 3600), hist([], rs=N + 150, now=N + 200)],
   [marker(N + 150, N + 200), en("*", N + 150, "historyGap")], 2,
@@ -278,7 +278,7 @@ cases.append(case("merged-at-ages-within-one-session", [],
 cases.append(case("in-session-merge-is-more-exact-than-stored-merged-at", [],
   [hist([], rs=N - 3600), hist([], rs=N - 3600, now=N + 500), hist([], rs=N + 530, now=N + 560)],
   [marker(N - 3600, N)], 1, stored=[marker(N - 3600, N)]))
-# Nachkommastellen
+# decimals
 NS = N + 0.5
 cases.append(case("sub-second-times-merge-by-exact-distance", [],
   [hist([ev("5b01", T + 0.5, "green", "yellow"), ev("5b02", T + 120.25, "green", "yellow"),
@@ -292,7 +292,7 @@ cases.append(case("sub-second-seven-day-limit",
   [hist([ev("1111", NS - 100, "green", "yellow")])],
   [en("1111", NS - 100, "colorChange", "green", "yellow"), en("c0ff", cutn, "colorChange", "green", "red"),
    en("a0ff", cutn, "connectionLost")], 1, now=NS))
-# mehrere Cluster
+# several clusters
 cases.append(case("two-clusters-are-kept-apart",
   [en("app1", N - 5000, "connectionLost", cluster=CL2)],
   [hist([ev("aaaa", T, "green", "yellow", crash=[("ns", "web", 3)]), ev("cccc", T + 15, "green", "red")], rs=N - 3600),
@@ -305,7 +305,7 @@ cases.append(case("two-clusters-are-kept-apart",
              marker(N - 3600, N), en("app1", N - 5000, "connectionLost", cluster=CL2), marker(N - 7200, N, cluster=CL2)],
   after_other=[en("aaaa", T + 10, "colorChange", "green", "red", ["ns/db (1\u00d7)"], cluster=CL2),
                en("app1", N - 5000, "connectionLost", cluster=CL2), marker(N - 7200, N, cluster=CL2)]))
-# Marken ohne mergedAt (alter Speicher)
+# Markers without mergedAt (old storage)
 cases.append(case("marker-without-merged-at-gets-one", [marker(N - 3600, None)],
   [hist([], rs=N - 3600)], [marker(N - 3600, N)], 1, stored=[marker(N - 3600, N)]))
 cases.append(case("marker-without-merged-at-has-no-gap-check", [marker(N - 7200, None)],
@@ -324,7 +324,7 @@ cases.append(case("truncated-before-beyond-skew-is-ignored", [old_marker],
 cases.append(case("truncated-before-in-skew-future-makes-entry", [old_marker],
   [hist([], rs=N - 7000, tb=N + 200)],
   [marker(N + 200, N), en("*", N + 200, "historyTruncated")], 1))
-# Stand der Ablage
+# State of the storage
 stale8 = marker(N - 8 * DAY, N - 100)
 cases.append(case("stored-marker-older-than-7-days-with-fresh-merged-at-is-hidden-but-kept", [stale8],
   [hist([])], [], 0, stored=[stale8]))
@@ -338,7 +338,7 @@ for c in cases:
         if k in c:
             c[k] = srt(c[k])
     c["after"] = srt(c["after"]) if c["after"] and c["after"][0]["id"] != "*" else c["after"]
-# Stabile Reihenfolge der Erwartung: Zeit absteigend, bei Gleichstand ID absteigend ("*" = zufällige UUID, groß)
+# Stable order of the expectation: time descending, on a tie ID descending ("*" = random UUID, uppercase)
 import os
 out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "merge.json")
 with open(out, "w") as f:

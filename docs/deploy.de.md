@@ -271,14 +271,14 @@ kubepulse invite anna --name Prod \
 Ausgabe (Platzhalter in `<…>`; der Code ist ein Geheimnis):
 
 ```
-Einladung inv-k7m2xqeabc für anna angelegt, gültig 15m0s bis 2026-12-12 14:30.
-Bindung kube-pulse-invite-anna → ClusterRole kube-pulse-viewer angelegt.
+Invitation inv-k7m2xqeabc for anna created, valid for 15m0s until 2026-12-12 14:30.
+Binding kube-pulse-invite-anna → ClusterRole kube-pulse-viewer created.
 
 kubepulse://add?v=3&name=Prod&as=anna&addr=pulse.example.org%3A9090&enroll=pulse.example.org%3A9443&caf=<Fingerabdruck der Server-CA>&inv=inv-k7m2xqeabc.<Code>
 
 <QR-Code>
 
-Hinweis: Der Link ist ein Geheimnis: einmal einlösbar, nur bis 2026-12-12 14:30 gültig. Nur an anna geben.
+Note: the link is a secret: it can be redeemed once and only until 2026-12-12 14:30. Give it to anna only.
 ```
 
 - **Der Link (und der QR-Code) ist ein Einmal-Geheimnis.** Wer ihn zuerst einlöst, ist `anna`. Gültig sind standardmäßig 15 Minuten, mit `--valid` höchstens 24 Stunden (`--valid 2h`). Über einen vertrauenswürdigen Weg übermitteln, nicht in Tickets oder Chats mit vielen Mitlesern ablegen.
@@ -309,12 +309,12 @@ kubepulse invite list [--context C] [--namespace kube-pulse]
 ```
 
 ```
-PERSON  EINLADUNG       STATUS
-anna    inv-k7m2xqeabc  eingelöst 2026-12-12 14:21, Gerät 3f9a1c07, Zertifikat bis 2027-01-11 14:21
-ben     inv-p3d5wzhjt2  offen bis 2026-12-12 15:05
+PERSON  INVITATION      STATUS
+anna    inv-k7m2xqeabc  redeemed 2026-12-12 14:21, device 3f9a1c07, certificate until 2027-01-11 14:21
+ben     inv-p3d5wzhjt2  open until 2026-12-12 15:05
 ```
 
-`list` löscht abgelaufene, nie eingelöste Einladungen und meldet die Zahl; erst 2 Minuten nach dem Ablauf (Uhren-Toleranz), davor steht „gerade abgelaufen“. Eingelöste Einträge löscht es **nie**, auch nicht mit abgelaufenem Zertifikat: Sie sind der Zugangs-Nachweis des Geräts.
+`list` löscht abgelaufene, nie eingelöste Einladungen und meldet die Zahl; erst 2 Minuten nach dem Ablauf (Uhren-Toleranz), davor steht `just expired`. Eingelöste Einträge löscht es **nie**, auch nicht mit abgelaufenem Zertifikat: Sie sind der Zugangs-Nachweis des Geräts.
 
 ```sh
 kubepulse invite revoke anna                      # alle Geräte von anna, dazu die Bindung (nur wenn die CLI sie angelegt hat)

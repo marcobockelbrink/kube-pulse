@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Telefon-Screenshots für Google Play (1080 × 1920, hell, Demo-Daten, Debug-Build) je Sprache nach
-# play/screenshots/{de-DE,en-US}/. Braucht einen laufenden Emulator (adb) und das Debug-APK.
+# Phone screenshots for Google Play (1080 × 1920, light, demo data, debug build) per language into
+# play/screenshots/{de-DE,en-US}/. Needs a running emulator (adb) and the debug APK.
 #
-# Aufruf aus dem Repo-Wurzelverzeichnis: bash apps/android/play/screenshots/capture.sh
-# Umgebung: ADB (Standard: adb aus dem Android-SDK), APK (Standard: Debug-APK des Builds),
-#           SKIP_INSTALL=1 (vorhandene App nehmen), WAIT (Sekunden je Szene, Standard 12).
+# Run from the repo root: bash apps/android/play/screenshots/capture.sh
+# Environment: ADB (default: adb from the Android SDK), APK (default: debug APK of the build),
+#           SKIP_INSTALL=1 (use the installed app), WAIT (seconds per scene, default 12).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -14,26 +14,26 @@ APK="${APK:-$ANDROID/app/build/outputs/apk/debug/app-debug.apk}"
 PKG=io.github.marcobockelbrink.kubepulse
 WAIT="${WAIT:-12}"
 
-# Nur gegen einen Emulator: das Skript verstellt Bildschirmgröße, Drehung und Nachtmodus.
-[ "$("$ADB" get-state 2>/dev/null)" = device ] || { echo "FEHLER: kein Emulator per adb" >&2; exit 1; }
+# Only against an emulator: the script changes screen size, rotation and night mode.
+[ "$("$ADB" get-state 2>/dev/null)" = device ] || { echo "ERROR: no emulator via adb" >&2; exit 1; }
 "$ADB" shell getprop ro.kernel.qemu | grep -q 1 || [ -n "${ANDROID_SERIAL:-}" ] \
-  || { echo "FEHLER: kein Emulator (für ein echtes Gerät ANDROID_SERIAL setzen)" >&2; exit 1; }
+  || { echo "ERROR: not an emulator (for a real device set ANDROID_SERIAL)" >&2; exit 1; }
 [ "${SKIP_INSTALL:-0}" = 1 ] || "$ADB" install -r "$APK" >/dev/null
 
-# Willkommen und Hinzufügen laufen ohne Demo: Echte Cluster auf dem Gerät dürfen nie in Store-Bilder.
-# Debug-Build, daher per run-as lesbar; gibt es einen Cluster-Speicher, brechen wir ab.
+# Welcome and add screens run without demo: real clusters on the device must never end up in store images.
+# Debug build, hence readable via run-as; if there is a cluster store, we abort.
 if "$ADB" shell run-as "$PKG" ls no_backup/kube-puls-store.bin >/dev/null 2>&1; then
-  echo "FEHLER: Auf dem Gerät sind Cluster eingerichtet (kube-puls-store.bin). Erst App-Daten löschen" >&2
-  echo "        (adb shell pm clear $PKG) oder einen frischen Emulator nehmen." >&2
+  echo "ERROR: Clusters are set up on the device (kube-puls-store.bin). Clear the app data first" >&2
+  echo "        (adb shell pm clear $PKG) or use a fresh emulator." >&2
   exit 1
 fi
 
-# Feste Bildschirmgröße und Lage, helle Darstellung, ruhige Statusleiste (Demo-Modus von SystemUI).
+# Fixed screen size and orientation, light appearance, quiet status bar (SystemUI demo mode).
 OLD_ACCEL="$("$ADB" shell settings get system accelerometer_rotation | tr -d '\r')"
 OLD_ROT="$("$ADB" shell settings get system user_rotation | tr -d '\r')"
 OLD_DEMO="$("$ADB" shell settings get global sysui_demo_allowed | tr -d '\r')"
 OLD_NIGHT="$("$ADB" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p')"
-# Vorherige Überschreibungen (leer, wenn keine gesetzt war) und App-Sprache genau wiederherstellen.
+# Restore previous overrides (empty if none was set) and the app language exactly.
 OLD_SIZE="$("$ADB" shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')"
 OLD_DENSITY="$("$ADB" shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')"
 OLD_LOCALES="$("$ADB" shell cmd locale get-app-locales "$PKG" 2>/dev/null | tr -d '\r' | sed -n 's/.* are \[\(.*\)\]$/\1/p')"
@@ -62,19 +62,19 @@ demo battery -e level 100 -e plugged false
 demo network -e wifi show -e level 4 -e mobile hide
 demo notifications -e visible false
 
-shot() { # <ordner> <datei> <demo:true|false> [kp.screen]
+shot() { # <dir> <file> <demo:true|false> [kp.screen]
   local dir="$HERE/$1" file="$2" isdemo="$3" screen="${4:-}"
   mkdir -p "$dir"
   "$ADB" shell am force-stop "$PKG"
   local args=(--ez kp.demo "$isdemo")
   [ -n "$screen" ] && args+=(--es kp.screen "$screen")
-  # -W wartet auf den Start; „Error“ im Text heißt: Activity fehlt (am endet trotzdem mit 0).
+  # -W waits for the start; "Error" in the text means the activity is missing (am still exits with 0).
   local out; out="$("$ADB" shell am start -W -n "$PKG/.MainActivity" "${args[@]}")"
-  case "$out" in *Error*) echo "FEHLER: Start fehlgeschlagen für $file: $out" >&2; exit 1 ;; esac
+  case "$out" in *Error*) echo "ERROR: start failed for $file: $out" >&2; exit 1 ;; esac
   sleep "$WAIT"
-  # Erst in eine Zwischendatei, damit ein Fehler die eingecheckte Aufnahme nicht überschreibt.
+  # First into a temporary file, so that an error does not overwrite the committed screenshot.
   "$ADB" exec-out screencap -p > "$dir/.$file.tmp"
-  [ -s "$dir/.$file.tmp" ] || { echo "FEHLER: leere Aufnahme $file" >&2; rm -f "$dir/.$file.tmp"; exit 1; }
+  [ -s "$dir/.$file.tmp" ] || { echo "ERROR: empty screenshot $file" >&2; rm -f "$dir/.$file.tmp"; exit 1; }
   mv "$dir/.$file.tmp" "$dir/$file"
   echo "$dir/$file"
 }

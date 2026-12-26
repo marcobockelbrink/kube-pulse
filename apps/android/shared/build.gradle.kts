@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
-// Von :app und der Uhr (:wear) geteilt: verschlüsselte Ablage, Ampel-Symbole, Ampel-Wörter und -Farben.
+// Shared by :app and the watch (:wear): encrypted storage, traffic light icons, traffic light words and colors.
 android {
     namespace = "io.github.marcobockelbrink.kubepulse.shared"
     compileSdk = 36

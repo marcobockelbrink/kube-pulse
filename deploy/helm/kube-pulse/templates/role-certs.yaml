@@ -1,6 +1,6 @@
-# Ablauf der Kern-Zertifikate: zwei kleine Rollen, nur lesen, ohne Secrets.
-# default: die EndpointSlices des API-Servers (seine Adressen); kube-system: genau
-# eine ConfigMap mit den Client-CAs des API-Servers.
+# Expiry of the core certificates: two small roles, read only, without Secrets.
+# default: the EndpointSlices of the API server (its addresses); kube-system: exactly
+# one ConfigMap with the client CAs of the API server.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

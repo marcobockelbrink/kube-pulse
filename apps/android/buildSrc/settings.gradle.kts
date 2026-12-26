@@ -1,6 +1,6 @@
 rootProject.name = "buildSrc"
 
-// Dieselbe Reihenfolge wie in ../settings.gradle.kts, sonst stimmen die Prüfsummen der Plugin-Marker nicht.
+// Same order as in ../settings.gradle.kts, otherwise the checksums of the plugin markers do not match.
 pluginManagement {
     repositories {
         google()
@@ -9,7 +9,7 @@ pluginManagement {
     }
 }
 
-// Versionen aus demselben Katalog wie das übrige Projekt.
+// Versions from the same catalog as the rest of the project.
 dependencyResolutionManagement {
     versionCatalogs {
         create("libs") {

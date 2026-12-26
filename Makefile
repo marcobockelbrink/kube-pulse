@@ -1,26 +1,26 @@
 .PHONY: build run test vet clean proto ios-proto proto-compat secret-scan hooks image image-test
 
-# Regeneriert die Go-Artefakte aus dem Protobuf-Kontrakt (braucht protoc + protoc-gen-go + protoc-gen-go-grpc)
+# Regenerates the Go artifacts from the protobuf contract (needs protoc + protoc-gen-go + protoc-gen-go-grpc)
 proto:
 	PATH="$$PATH:$$HOME/go/bin" protoc \
 		--go_out=. --go_opt=module=github.com/kubemobadmin/kube-pulse \
 		--go-grpc_out=. --go-grpc_opt=module=github.com/kubemobadmin/kube-pulse \
 		proto/kubepulse/v1/pulse.proto proto/kubepulse/v1/enroll.proto
 
-# Regeneriert den Swift-Code der iOS-App (KubePulseKit) aus demselben Kontrakt
+# Regenerates the Swift code of the iOS app (KubePulseKit) from the same contract
 ios-proto:
 	$(MAKE) -C apps/ios proto
 
-# Prüft, dass der Kontrakt nicht ohne Stufenerhöhung bricht (buf breaking, gepinnt). REF ist der Vergleichsstand.
+# Checks that the contract does not break without a level bump (buf breaking, pinned). REF is the revision to compare with.
 REF ?= origin/main
 proto-compat:
 	scripts/proto-compat.sh "$(REF)"
 
-# Geheimnis-Scan über die ganze Historie (gitleaks, gepinnt, geschwärzt).
+# Secret scan over the whole history (gitleaks, pinned, redacted).
 secret-scan:
 	scripts/secret-scan.sh
 
-# Commit-Haken einschalten: blockiert Commits mit Geheimnissen (einmal je Klon).
+# Turn on the commit hook: blocks commits that contain secrets (once per clone).
 hooks:
 	git config core.hooksPath .githooks
 
@@ -41,10 +41,10 @@ clean:
 
 IMAGE ?= kube-pulse:dev
 
-# Baut das Agent-Image für die lokale Plattform
+# Builds the agent image for the local platform
 image:
 	docker build -t $(IMAGE) .
 
-# Prüft das Image: nonroot, kein Start ohne Konfiguration, keine Shell
+# Checks the image: nonroot, no start without configuration, no shell
 image-test: image
 	hack/test-image.sh $(IMAGE)

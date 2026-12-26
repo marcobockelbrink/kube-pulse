@@ -94,9 +94,9 @@ func TestFormatEvents(t *testing.T) {
 	}
 	out := FormatEvents(resp)
 	for _, want := range []string{
-		"Verlauf seit 2026-01-02 01:00:00 (diese Replika)",
-		"03:04:05  grün → gelb  n1, n[31m2 nicht bereit, prod/api-0 (14×), +2 weitere",
-		"01:00:00  Start: grün",
+		"History since 2026-01-02 01:00:00 (this replica)",
+		"03:04:05  green → yellow  n1, n[31m2 not ready, prod/api-0 (14×), +2 more",
+		"01:00:00  Start: green",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -105,7 +105,7 @@ func TestFormatEvents(t *testing.T) {
 	if strings.ContainsAny(out, "\x1b") || strings.Count(out, "\n") != 2 {
 		t.Errorf("control characters not stripped or wrong line count:\n%q", out)
 	}
-	if got := FormatEvents(&kubepulsev1.ListEventsResponse{RecordingSince: at(1, 0, 0)}); !strings.Contains(got, "Keine Wechsel") {
+	if got := FormatEvents(&kubepulsev1.ListEventsResponse{RecordingSince: at(1, 0, 0)}); !strings.Contains(got, "No changes") {
 		t.Errorf("empty history: %q", got)
 	}
 }
@@ -116,7 +116,7 @@ func TestEventReasonsListStuckPods(t *testing.T) {
 		StuckPods: []*kubepulsev1.StuckPod{{Namespace: "mon", Name: "loki-0", Reason: "ImagePullBackOff"}},
 		PodsStuck: 3,
 	})
-	if want := "mon/loki-0 (hängt), +2 weitere hängend"; got != want {
+	if want := "mon/loki-0 (stuck), +2 more stuck"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -264,17 +264,17 @@ func TestFormatEventsNodeEntries(t *testing.T) {
 		ev("lost", "unplanned"), ev("removed", "autoscaler"), ev("removed", "maintenance"), ev("joined", ""), ev("neu", ""),
 	}})
 	for _, want := range []string{
-		"03:04:05  node-3[0m verschwunden (nicht vom Autoscaler entfernt)",
-		"03:04:05  node-3[0m entfernt (Autoscaler)",
-		"03:04:05  node-3[0m entfernt (Wartung)",
-		"03:04:05  node-3[0m beigetreten",
+		"03:04:05  node-3[0m disappeared (not removed by the autoscaler)",
+		"03:04:05  node-3[0m removed (autoscaler)",
+		"03:04:05  node-3[0m removed (maintenance)",
+		"03:04:05  node-3[0m joined",
 		"03:04:05  node-3[0m: neu",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "grün → grün") || strings.ContainsAny(out, "\x1b") {
+	if strings.Contains(out, "green → green") || strings.ContainsAny(out, "\x1b") {
 		t.Errorf("node entries must not show a colour change or control chars:\n%q", out)
 	}
 }
