@@ -90,6 +90,7 @@
     <!-- Demo -->
     <string name="demo_banner">Demo · made-up data</string>
     <string name="demo_add_own">Add your own cluster</string>
+    <string name="demo_cluster_production">Production</string>
     <string name="demo_end">Exit</string>
     <string name="demo_start">Try the demo</string>
     <string name="demo_start_hint">Sample clusters that change over time. No account, no connection.</string>

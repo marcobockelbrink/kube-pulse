@@ -1249,6 +1249,23 @@
         }
       }
     },
+    "demo.cluster.production": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Produktion"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Production"
+          }
+        }
+      }
+    },
     "demo.end": {
       "extractionState": "manual",
       "localizations": {

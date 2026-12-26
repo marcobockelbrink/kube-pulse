@@ -576,6 +576,8 @@ class TestEnv(
         },
         eventSource = events,
         eventLog = eventLog,
+        // Read only when a demo starts, which needs Robolectric.
+        demoProductionName = { demoProductionName(org.robolectric.RuntimeEnvironment.getApplication())() },
         timeSource = test.testScheduler.timeSource,
         clock = clock,
         io = io,

@@ -6,6 +6,7 @@ import io.github.marcobockelbrink.kubepulse.agent.AgentWiring
 import io.github.marcobockelbrink.kubepulse.agent.ElapsedRealtime
 import io.github.marcobockelbrink.kubepulse.agent.Enroller
 import io.github.marcobockelbrink.kubepulse.BuildConfig
+import io.github.marcobockelbrink.kubepulse.R
 import io.github.marcobockelbrink.kubepulse.core.push.RelayClient
 import io.github.marcobockelbrink.kubepulse.push.AndroidNotificationAccess
 import io.github.marcobockelbrink.kubepulse.push.FirebaseTokens
@@ -62,8 +63,12 @@ fun productionEnvironment(context: Context, oidc: OidcClient, login: LoginProvid
         settings = AgentWiring.clusterSettings(),
         eventSource = AgentWiring.eventSource(),
         eventLog = EventLogs.of(context),
+        demoProductionName = demoProductionName(context),
     )
 }
+
+/** Name of the first demo cluster from the resources, so in the app's current language. */
+fun demoProductionName(context: Context): () -> String = { context.getString(R.string.demo_cluster_production) }
 
 /**
  * Vermerk „Einlösung läuft“ in den App-Einstellungen (`kp.invite`, nur Cluster-IDs, nichts Geheimes; Sicherungen

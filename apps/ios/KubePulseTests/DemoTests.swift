@@ -17,10 +17,22 @@ final class DemoTests: XCTestCase {
   /// Genau drei Cluster, alle mit Daten (wie in Prüfhinweisen, Store-Texten und Website).
   func testScenarioHasThreeLiveClusters() {
     let model = DemoScenario.makeModel()
-    XCTAssertEqual(model.clusters.map(\.config.name), ["Produktion", "Staging", "docker-lab"])
+    XCTAssertEqual(model.clusters.map(\.config.name), [DemoScenario.productionName, "Staging", "docker-lab"])
     for c in model.clusters {
       guard case .live = model.state(of: c.id) else { return XCTFail("\(c.config.name) nicht live") }
     }
+  }
+
+  /// The first demo cluster is named in the app's language, like the widget preview; same as Android.
+  func testFirstDemoClusterIsNamedInTheAppLanguage() throws {
+    for (language, name) in [("en", "Production"), ("de", "Produktion")] {
+      let path = try XCTUnwrap(Bundle.main.path(forResource: language, ofType: "lproj"))
+      let bundle = try XCTUnwrap(Bundle(path: path))
+      XCTAssertEqual(bundle.localizedString(forKey: "demo.cluster.production", value: nil, table: nil), name)
+    }
+    XCTAssertEqual(
+      DemoScenario.makeModel().clusters.first?.config.name,
+      Bundle.main.localizedString(forKey: "demo.cluster.production", value: nil, table: nil))
   }
 
   func testScenarioDoesNotTouchStandardDefaults() {
@@ -236,7 +248,7 @@ final class DemoTests: XCTestCase {
     await model.flushEventLog()
     XCTAssertEqual(lights(model), start)
     // Unterwegs war jeder Cluster einmal anders (das Drehbuch bewegt alle drei).
-    for name in ["Produktion", "Staging", "docker-lab"] {
+    for name in [DemoScenario.productionName, "Staging", "docker-lab"] {
       XCTAssertTrue(seen.contains { $0[name] != start[name] }, name)
     }
   }
@@ -456,7 +468,7 @@ final class DemoTests: XCTestCase {
     let model = DemoScenario.makeModel()
     await model.flushEventLog()
     let driver = DemoDriver(model: model)
-    let prod = try id(model, "Produktion"), staging = try id(model, "Staging"), lab = try id(model, "docker-lab")
+    let prod = try id(model, DemoScenario.productionName), staging = try id(model, "Staging"), lab = try id(model, "docker-lab")
     // Erwarteter neuester Eintrag je Schritt (Cluster, Art, Farben).
     let script: [(UUID, LogEntry.Kind, Light?, Light?)] = [
       (staging, .colorChange, .yellow, .green),

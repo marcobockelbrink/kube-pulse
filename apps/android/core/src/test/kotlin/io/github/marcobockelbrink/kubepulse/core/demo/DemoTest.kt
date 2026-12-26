@@ -52,10 +52,10 @@ class DemoTest {
     fun scenarioHasThreeLiveClusters() {
         val clusters = DemoScenario.initial(now)
         // Genau drei, alle mit Daten (wie in Prüfhinweisen, Store-Texten und Website).
-        assertEquals(listOf("Produktion", "Staging", "docker-lab"), clusters.map { it.config.name })
+        assertEquals(listOf("Production", "Staging", "docker-lab"), clusters.map { it.config.name })
         assertTrue(clusters.all { it.state is ClusterState.Live })
         assertEquals(
-            mapOf("Produktion" to Light.RED, "Staging" to Light.YELLOW, "docker-lab" to Light.GREEN),
+            mapOf("Production" to Light.RED, "Staging" to Light.YELLOW, "docker-lab" to Light.GREEN),
             lights(clusters, now),
         )
     }
@@ -74,6 +74,11 @@ class DemoTest {
             assertEquals(c.enrolledAt.plus(Duration.ofDays(30)), c.deviceNotAfter)
         }
         assertEquals("feste IDs je Cluster", clusters.map { it.config.id }, DemoScenario.initial(now.plusSeconds(99)).map { it.config.id })
+        assertEquals(
+            "IDs do not depend on the language of the name",
+            DemoScenario.initial(now, "Production").map { it.config.id },
+            DemoScenario.initial(now, "Produktion").map { it.config.id },
+        )
         assertEquals(3, clusters.map { it.config.id }.toSet().size)
     }
 
@@ -295,7 +300,7 @@ class DemoTest {
         for ((n, e) in expected.withIndex()) {
             d.step()
             val l = lights(d.clusters.value, now)
-            assertEquals("Schritt ${n + 1}", e, Triple(l["Produktion"], l["Staging"], l["docker-lab"]))
+            assertEquals("Schritt ${n + 1}", e, Triple(l["Production"], l["Staging"], l["docker-lab"]))
             // Verbindung weg = kein Puls (wie im echten Modell).
             if (n == 2) assertEquals(ClusterState.NoConnection, d.clusters.value[2].state)
         }
@@ -308,7 +313,7 @@ class DemoTest {
         val seen = (0 until 6).map { d.step(); lights(d.clusters.value, now) }
         assertEquals(start, seen.last())
         // Unterwegs war jeder Cluster einmal anders (das Drehbuch bewegt alle drei).
-        for (name in listOf("Produktion", "Staging", "docker-lab")) {
+        for (name in listOf("Production", "Staging", "docker-lab")) {
             assertTrue(name, seen.any { it[name] != start[name] })
         }
         d.step()
@@ -390,7 +395,7 @@ class DemoTest {
         // Ein Takt: genau ein Schritt (Staging grün), nicht zwei (dann wäre Produktion auch grün).
         val l = lights(d.clusters.value, virtualClock(now).instant())
         assertEquals(Light.GREEN, l["Staging"])
-        assertEquals(Light.RED, l["Produktion"])
+        assertEquals(Light.RED, l["Production"])
         d.stop()
     }
 
@@ -429,7 +434,7 @@ class DemoTest {
             assertEquals(io.github.marcobockelbrink.kubepulse.core.CveState.OK, cve.state)
             assertEquals(0, cve.total)
         }
-        assertEquals(Light.RED, lights(clusters, now)["Produktion"])
+        assertEquals(Light.RED, lights(clusters, now)["Production"])
         assertEquals(1, DemoScenario.productionGreen(now).cve.total)
         assertEquals(Light.GREEN, light(ClusterState.Live(DemoScenario.productionGreen(now), now), now))
     }

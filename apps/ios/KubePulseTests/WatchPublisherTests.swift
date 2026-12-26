@@ -507,7 +507,7 @@ extension AppModelTests {
     await w.feed.publish().value
     let demo = try XCTUnwrap(w.channel.payloads.last)
     XCTAssertTrue(demo.demo)
-    XCTAssertEqual(demo.clusters.map(\.name), ["Produktion", "Staging", "docker-lab"])
+    XCTAssertEqual(demo.clusters.map(\.name), [DemoScenario.productionName, "Staging", "docker-lab"])
     XCTAssertFalse(demo.clusters.contains { $0.id == id || $0.relay != nil })
     w.session.endDemo()
     // Ohne eigenes Zutun: Das Ende der Demo löst das Senden aus.

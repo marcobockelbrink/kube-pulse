@@ -109,7 +109,7 @@ class ScreensTest {
         compose.onNodeWithText(s(R.string.demo_banner)).assertIsDisplayed()
         compose.onNodeWithText(s(R.string.demo_add_own)).assertExists()
         compose.onNodeWithText(s(R.string.demo_end)).assertExists()
-        for (name in listOf("Produktion", "Staging", "docker-lab")) {
+        for (name in listOf("Production", "Staging", "docker-lab")) {
             compose.onNodeWithText(name, substring = false).assertExists()
         }
 
@@ -145,7 +145,7 @@ class ScreensTest {
         compose.waitForIdle()
 
         // Produktion ist rot: worker-4 nicht bereit
-        compose.onNodeWithText("Produktion").performScrollTo().performClick()
+        compose.onNodeWithText("Production").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText(s(R.string.detail_nodes)).assertExists()
         compose.onNodeWithText("worker-4").assertExists()
@@ -714,7 +714,7 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("1 vulnerability, highest: high", substring = true, useUnmergedTree = true).assertExists()
 
-        compose.onNodeWithText("Produktion").performScrollTo().performClick()
+        compose.onNodeWithText("Production").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText(s(R.string.cve_title)).performScrollTo().assertExists()
         compose.onNodeWithText("CVE-2025-1767").performScrollTo().assertExists()
@@ -1629,7 +1629,7 @@ class ScreensTest {
         compose.onNodeWithText(s(R.string.history_today)).assertExists()
         // Ein Knoten-Ereignis von docker-lab, mit dem Namen des Clusters in der Ansage.
         compose.onNode(hasRow("docker-lab, worker-5 joined")).assertExists()
-        compose.onNode(hasRow("Produktion, from Green to Red, worker-4 not ready")).assertExists()
+        compose.onNode(hasRow("Production, from Green to Red, worker-4 not ready")).assertExists()
     }
 
     @Test
