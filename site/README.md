@@ -138,9 +138,15 @@ cp -p sites/kube-puls.caddy.vor-<time> sites/.kube-puls.caddy.tmp
 mv -f sites/.kube-puls.caddy.tmp sites/kube-puls.caddy
 ```
 
-If the version to go back to had other addresses, deploy its `site/public/` as well (check out the old commit, then
-`site/deploy.sh --apply`; it brings block and pages together). Going back to a version before `/de/` existed: keep
-`/de/` reachable, because browsers and search engines remember the permanent redirect from `/?lang=de`.
+Going back to the block from before `/de/` existed (it serves the German page from `kube-puls/index.html`): do **not**
+deploy the old commit, that would delete `/de/`, and browsers and search engines remember the permanent redirect from
+`/?lang=de` to it. Put the German page at the old place as well; its links work in both:
+
+```sh
+cp -p kube-puls/de/index.html kube-puls/index.html
+```
+
+The next `--apply` of the current version removes the copy again.
 
 **Case B – no such file** (first deployment): remove the block and cut off the
 appended import line with `truncate` – only if the Caddyfile is exactly "backup + our

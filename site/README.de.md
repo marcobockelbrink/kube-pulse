@@ -142,9 +142,16 @@ cp -p sites/kube-puls.caddy.vor-<zeit> sites/.kube-puls.caddy.tmp
 mv -f sites/.kube-puls.caddy.tmp sites/kube-puls.caddy
 ```
 
-Hatte die Fassung, zu der es zurückgeht, andere Adressen, auch ihr `site/public/` ausrollen (alten Commit auschecken,
-dann `site/deploy.sh --apply`; das bringt Block und Seiten zusammen zurück). Geht es vor die Einführung von `/de/`
-zurück: `/de/` erreichbar lassen, weil sich Browser und Suchmaschinen die dauerhafte Weiterleitung von `/?lang=de` merken.
+Geht es zum Block vor der Einführung von `/de/` zurück (er liefert die deutsche Seite aus `kube-puls/index.html`): den
+alten Commit **nicht** ausrollen, das würde `/de/` löschen, und Browser und Suchmaschinen merken sich die dauerhafte
+Weiterleitung von `/?lang=de` dorthin. Stattdessen die deutsche Seite zusätzlich an den alten Platz legen, ihre Links
+funktionieren an beiden:
+
+```sh
+cp -p kube-puls/de/index.html kube-puls/index.html
+```
+
+Das nächste `--apply` der aktuellen Fassung entfernt die Kopie wieder.
 
 **Fall B – keine solche Datei** (erstes Ausrollen): Block entfernen und die
 angehängte Import-Zeile per `truncate` abschneiden – nur wenn das Caddyfile
