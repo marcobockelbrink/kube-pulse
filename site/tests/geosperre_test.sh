@@ -53,6 +53,8 @@ expect() {
   if [ "$got" = "$3" ]; then echo "ok   $1$2 open"; else echo "FAIL $1$2 open: got '$got', want '$3'"; fail=1; fi
 }
 expect kube-pulse.app / "302 https://kube-pulse.app/en/"
+expect kube-pulse.app "/?lang=de" "301 https://kube-pulse.app/de/"
+expect kube-pulse.app /de/index.html "301 https://kube-pulse.app/de/"
 expect kube-pulse.app /en/ "200 "
 expect kube-pulse.app /statistik/other "404 "
 expect kube-pulse.app /statistik/script.js "502 " # no Umami container here

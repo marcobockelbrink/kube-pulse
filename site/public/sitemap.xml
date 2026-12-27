@@ -1,43 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
-    <loc>https://kube-pulse.app/?lang=de</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/?lang=de"/>
+    <loc>https://kube-pulse.app/de/</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/de/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/"/>
   </url>
   <url>
     <loc>https://kube-pulse.app/en/</loc>
-    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/?lang=de"/>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/de/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/"/>
   </url>
   <url>
     <loc>https://kube-pulse.app/datenschutz/</loc>
+    <lastmod>2026-12-27</lastmod>
     <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/datenschutz/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/en/privacy/"/>
   </url>
   <url>
     <loc>https://kube-pulse.app/en/privacy/</loc>
+    <lastmod>2026-12-27</lastmod>
     <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/datenschutz/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/en/privacy/"/>
   </url>
   <url>
     <loc>https://kube-pulse.app/support/</loc>
+    <lastmod>2026-12-27</lastmod>
     <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/support/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/support/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/en/support/"/>
   </url>
   <url>
     <loc>https://kube-pulse.app/en/support/</loc>
+    <lastmod>2026-12-27</lastmod>
     <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/support/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/support/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/en/support/"/>
   </url>
   <url>
     <loc>https://kube-pulse.app/impressum/</loc>
+    <lastmod>2026-12-27</lastmod>
     <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/impressum/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/imprint/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/en/imprint/"/>
   </url>
   <url>
     <loc>https://kube-pulse.app/en/imprint/</loc>
+    <lastmod>2026-12-27</lastmod>
     <xhtml:link rel="alternate" hreflang="de" href="https://kube-pulse.app/impressum/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/imprint/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/en/imprint/"/>
   </url>
 </urlset>

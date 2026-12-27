@@ -3,17 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kube Pulse – Kubernetes-Ampel, nur lesend</title>
-<meta name="description" content="Grün, Gelb oder Rot: Sieh auf einen Blick, ob deine Kubernetes-Cluster gesund sind – rein lesend, mit Geräteschlüssel in der Hardware.">
+<title>Kube Pulse – Kubernetes-Monitoring-App für iPhone &amp; Android</title>
+<meta name="description" content="Kubernetes-Monitoring auf dem Telefon: Grün, Gelb oder Rot zeigt auf einen Blick, ob deine Cluster gesund sind. Rein lesend und quelloffen.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#326ce5">
-<link rel="canonical" href="https://kube-pulse.app/?lang=de">
-<link rel="alternate" hreflang="de" href="https://kube-pulse.app/?lang=de">
+<link rel="canonical" href="https://kube-pulse.app/de/">
+<link rel="alternate" hreflang="de" href="https://kube-pulse.app/de/">
 <link rel="alternate" hreflang="en" href="https://kube-pulse.app/en/">
 <link rel="alternate" hreflang="x-default" href="https://kube-pulse.app/">
-<link rel="stylesheet" href="assets/site.css">
-<link rel="icon" type="image/png" href="favicon.png">
-<link rel="apple-touch-icon" href="assets/icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kube Pulse">
+<meta property="og:locale" content="de_DE">
+<meta property="og:title" content="Kube Pulse – Kubernetes-Monitoring-App für iPhone &amp; Android">
+<meta property="og:description" content="Kubernetes-Monitoring auf dem Telefon: Grün, Gelb oder Rot zeigt auf einen Blick, ob deine Cluster gesund sind. Rein lesend und quelloffen.">
+<meta property="og:url" content="https://kube-pulse.app/de/">
+<meta property="og:image" content="https://kube-pulse.app/assets/og/kube-pulse-de.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kube Pulse: Kubernetes-Ampel auf dem iPhone, alle Cluster auf einen Blick">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Kube Pulse", "url": "https://kube-pulse.app/de/", "inLanguage": "de", "description": "Kubernetes-Monitoring auf dem Telefon: Grün, Gelb oder Rot zeigt auf einen Blick, ob deine Cluster gesund sind. Rein lesend und quelloffen.", "applicationCategory": "DeveloperApplication", "operatingSystem": "iOS, Android", "image": "https://kube-pulse.app/assets/icon.png", "installUrl": "https://apps.apple.com/app/kube-puls/id6844105474", "sameAs": "https://github.com/marcobockelbrink/kube-pulse", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}}</script>
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../assets/icon.png">
 <script defer src="/statistik/script.js" data-website-id="c8191499-b332-4e68-b94e-b1ba174f9ab8" data-host-url="/statistik" data-do-not-track="true"></script>
 </head>
 <body>
@@ -22,7 +34,7 @@
 <header class="hero">
   <div class="wrap">
     <nav class="topbar" aria-label="Kopfzeile">
-      <a class="brand" href="/?lang=de"><img src="assets/icon.png" alt="" width="40" height="40">Kube Pulse</a>
+      <a class="brand" href="/de/"><img src="../assets/icon.png" alt="" width="40" height="40">Kube Pulse</a>
       <a class="lang" href="/en/" hreflang="en" lang="en">English</a>
     </nav>
     <div class="hero-grid">
@@ -36,18 +48,18 @@
       </p>
       <div class="qr-row">
         <figure class="qr qr-hero">
-          <img src="assets/qr/appstore.svg" alt="QR-Code zum App Store" width="128" height="128" loading="lazy">
+          <img src="../assets/qr/appstore.svg" alt="QR-Code zum App Store" width="128" height="128" loading="lazy">
           <figcaption>iPhone: mit der Kamera scannen</figcaption>
         </figure>
         <figure class="qr qr-hero">
-          <img src="assets/qr/android-test.svg" alt="QR-Code zur Teilnahme am Android-Test" width="128" height="128" loading="lazy">
+          <img src="../assets/qr/android-test.svg" alt="QR-Code zur Teilnahme am Android-Test" width="128" height="128" loading="lazy">
           <figcaption>Android: erst <a href="#android">der Gruppe beitreten</a>, dann scannen</figcaption>
         </figure>
       </div>
     </div>
     <figure class="hero-video">
-      <video class="video" controls autoplay muted loop playsinline preload="metadata" width="720" height="900" poster="assets/video/kube-pulse-de.jpg" aria-label="Video: Kube Pulse in 35 Sekunden">
-        <source src="assets/video/kube-pulse-de.mp4" type="video/mp4">
+      <video class="video" controls autoplay muted loop playsinline preload="metadata" width="720" height="900" poster="../assets/video/kube-pulse-de.jpg" aria-label="Video: Kube Pulse in 35 Sekunden">
+        <source src="../assets/video/kube-pulse-de.mp4" type="video/mp4">
       </video>
     </figure>
     </div>
@@ -79,15 +91,15 @@
       <p class="section-lead">Übersicht, Cluster-Detail und Verlauf aus der App, mit Demo-Daten.</p>
       <div class="shots-row">
       <figure class="shot">
-        <div class="phone"><img src="assets/screens/overview-de.png" alt="Übersicht: Ampel-Status aller Cluster auf einen Blick" width="600" height="1304"></div>
+        <div class="phone"><img src="../assets/screens/overview-de.png" alt="Übersicht: Ampel-Status aller Cluster auf einen Blick" width="600" height="1304"></div>
         <figcaption>Übersicht</figcaption>
       </figure>
       <figure class="shot">
-        <div class="phone"><img src="assets/screens/detail-de.png" alt="Cluster-Detail: Tachos für CPU, RAM und Pods, ein Hinweis zu einem Node und Pods mit Problemen nach Namespace" width="600" height="1304"></div>
+        <div class="phone"><img src="../assets/screens/detail-de.png" alt="Cluster-Detail: Tachos für CPU, RAM und Pods, ein Hinweis zu einem Node und Pods mit Problemen nach Namespace" width="600" height="1304"></div>
         <figcaption>Detail</figcaption>
       </figure>
       <figure class="shot shot-wide">
-        <div class="phone"><img src="assets/screens/log-de.png" alt="Verlauf: Farbwechsel mit Grund, Anmeldungen und Verbindungsabbrüche" width="600" height="1304" loading="lazy"></div>
+        <div class="phone"><img src="../assets/screens/log-de.png" alt="Verlauf: Farbwechsel mit Grund, Anmeldungen und Verbindungsabbrüche" width="600" height="1304" loading="lazy"></div>
         <figcaption>Verlauf</figcaption>
       </figure>
       </div>
@@ -135,7 +147,7 @@
           <h3>Am Test teilnehmen</h3>
           <p>Mit demselben Google-Konto <a data-umami-event="google-play" href="https://play.google.com/apps/testing/io.github.marcobockelbrink.kubepulse">am Test bei Google Play teilnehmen</a>. Danach auf dem Android-Gerät <a data-umami-event="google-play-install" href="https://play.google.com/store/apps/details?id=io.github.marcobockelbrink.kubepulse">die App bei Google Play installieren</a>.</p>
           <figure class="qr">
-            <img src="assets/qr/android-test.svg" alt="QR-Code zur Teilnahme am Android-Test" width="128" height="128" loading="lazy">
+            <img src="../assets/qr/android-test.svg" alt="QR-Code zur Teilnahme am Android-Test" width="128" height="128" loading="lazy">
             <figcaption>Android: mit der Kamera scannen</figcaption>
           </figure>
         </li>

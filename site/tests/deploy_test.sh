@@ -2,6 +2,7 @@
 # Tests for site/deploy.sh, fully local: a temp dir plays the server's
 # caddy-conf checkout, KP_RUN="bash -c" replaces ssh, and stubs replace
 # caddy and curl. A fake `ssh` on PATH fails the run if anything tries it.
+# shellcheck disable=SC2329 # the cases are called by name from the list at the end
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 site="$(cd "$here/.." && pwd)"
@@ -110,7 +111,7 @@ t_a() {
     bad "$name" "appended part is not newline + import line"
   elif [ "$(tail -c 1 "$base/Caddyfile" | od -An -c | tr -d ' ')" != '\n' ]; then bad "$name" "no final newline"
   elif ! cmp -s "$base/sites/kube-puls.caddy" "$site/caddy/kube-puls.caddy"; then bad "$name" "block file differs"
-  elif ! cmp -s "$base/kube-puls/index.html" "$site/public/index.html"; then bad "$name" "site files missing"
+  elif ! cmp -s "$base/kube-puls/de/index.html" "$site/public/de/index.html"; then bad "$name" "site files missing"
   elif [ "$(reloads)" -ne 1 ]; then bad "$name" "expected 1 reload, got $(reloads)"
   elif ! grep -qx 'https://b.example/' "$tmp/stub/curl.log" || ! grep -qx 'https://www.b.example/' "$tmp/stub/curl.log" \
        || ! grep -qx 'https://c.example/' "$tmp/stub/curl.log" || ! grep -qx 'https://a.example/' "$tmp/stub/curl.log"; then
@@ -188,6 +189,51 @@ EOF
   elif [ "$(reloads)" -ne 0 ]; then bad "$name" "reload happened"
   elif ! grep -qi 'changed' "$out"; then bad "$name" "no clear message"
   else ok "$name"; fi
+  teardown
+}
+
+# (d2) pages that only the previous version has: kept until the new site is proven, so that a
+# rollback (or the time before the reload) never leaves the old block without its files
+t_d2() {
+  local name="d2 rollback keeps the previous pages, success removes them"
+  setup
+  mkdir -p "$base/kube-puls"; echo old >"$base/kube-puls/index.html"
+  STUB_RELOAD=fail run_deploy --apply --yes
+  if [ "$rc" -eq 0 ]; then bad "$name" "failed reload: exit 0"
+  elif [ ! -f "$base/kube-puls/index.html" ]; then bad "$name" "old page gone after the rollback"
+  else
+    run_deploy --apply --yes
+    if [ "$rc" -ne 0 ]; then bad "$name" "second run: exit $rc"
+    elif [ -e "$base/kube-puls/index.html" ]; then bad "$name" "old page not removed after success"
+    else ok "$name"; fi
+  fi
+  teardown
+}
+
+# (d3) the site is live before old pages are removed: a failure there only warns
+t_d3() {
+  local name="d3 failed cleanup warns, no rollback"
+  setup
+  cat >"$tmp/bin/rsync-wrap" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --delete "*) exit 23 ;; esac
+exec rsync "\$@"
+EOF
+  chmod +x "$tmp/bin/rsync-wrap"
+  KP_RSYNC="$tmp/bin/rsync-wrap" run_deploy --apply --yes
+  if [ "$rc" -ne 0 ]; then bad "$name" "exit $rc"
+  elif [ ! -e "$base/sites/kube-puls.caddy" ]; then bad "$name" "rolled back"
+  elif ! grep -qi 'old pages' "$out"; then bad "$name" "no warning"
+  else ok "$name"; fi
+  teardown
+}
+
+# (h6) the former German address must redirect: 200 there means the old block is still active
+t_h6() {
+  local name="h6 old block still active is reported"
+  setup
+  STUB_OLD_BLOCK=1 run_deploy --apply --yes
+  if [ "$rc" -ne 3 ]; then bad "$name" "exit $rc, want 3"; else ok "$name"; fi
   teardown
 }
 
@@ -702,8 +748,23 @@ t_w() {
 }
 
 [ -f "$deploy" ] || { echo "FAIL deploy.sh missing: $deploy"; exit 1; }
-t_a; t_b; t_c; t_c2; t_d; t_e; t_f; t_f2; t_g; t_h; t_h2; t_i; t_j
-t_k; t_k2; t_l; t_l2; t_m; t_n; t_n2; t_o; t_p; t_q; t_r
-t_s; t_t; t_u; t_h3; t_h4; t_h5; t_i2
-t_csp; t_referrer; t_stats; t_v; t_v2; t_w
+# Every case has its own temp directory, so they run side by side, KP_TEST_JOBS (6) at a time.
+cases=(
+  t_a t_b t_c t_c2 t_d t_d2 t_d3 t_h6 t_e t_f t_f2 t_g t_h t_h2 t_i t_j t_k t_k2 t_l t_l2 t_m t_n t_n2
+  t_o t_p t_q t_r t_s t_t t_u t_h3 t_h4 t_h5 t_i2 t_csp t_referrer t_stats t_v t_v2 t_w
+)
+logs="$(mktemp -d "${TMPDIR:-/tmp}/kp-deploy-logs.XXXXXX")"
+trap 'rm -rf "$logs"' EXIT
+jobs="${KP_TEST_JOBS:-6}"
+for ((i = 0; i < ${#cases[@]}; i += jobs)); do
+  for c in "${cases[@]:i:jobs}"; do
+    ( fail=0; "$c"; echo "$fail" >"$logs/$c.rc" ) >"$logs/$c.log" 2>&1 &
+  done
+  wait
+done
+for c in "${cases[@]}"; do
+  cat "$logs/$c.log"
+  # A case that died before reporting counts as failed.
+  if [ "$(cat "$logs/$c.rc" 2>/dev/null)" != 0 ]; then echo "FAIL $c"; fail=1; fi
+done
 exit "$fail"
