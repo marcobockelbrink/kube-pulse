@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](architecture.de.md)
 
-As of 2026-12-25 (1.6.0; Wear OS in closed testing)
+As of 2026-12-27 (1.6.1; Wear OS in closed testing)
 
 Every statement links to code or docs in this repo; when in doubt, the code wins.
 

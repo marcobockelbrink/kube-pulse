@@ -61,6 +61,8 @@ Milestone history. Current status: [README](../README.md).
   clusters and short faults in the app, "Show on iPhone". Relay and agent gained a read key for a cluster's state and the flag
   `updating`; widgets show a platform update in blue while the app is closed (design:
   [specs/2026-12-24-watch-apps-design.md](superpowers/specs/2026-12-24-watch-apps-design.md)).
+- **v1.6.1 — English first:** CLI, relay and scripts print English messages, the chart hints name the namespace and pass the push key
+  through stdin, the demo cluster is called "Production" in English; App Store preview video and iPhone Duo screenshots.
 - **In closed testing — Wear OS:** a watch app and a watch face complication for Android with the same rules as on Apple Watch: the
   symbol of the worst state and the number of clusters with a problem on the face, clusters and short faults in the app, "Show on phone".
   The phone app gained the page "Watch" (clusters and notification kinds for the watch). Built and checked on the emulator only, without a
