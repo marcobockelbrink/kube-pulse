@@ -7,6 +7,10 @@
 #   DEVICE="iPad Pro 13-inch (M5)" APPEARANCE=dark OUT=apps/ios/AppStore/screenshots/ipad \
 #     STORE_DIRS=1 bash apps/ios/AppStore/screenshots/capture.sh
 #
+# iPhone Duo, unfolded (2007×2853, same look as the iPad):
+#   DEVICE="iPhone Duo" APPEARANCE=dark OUT=apps/ios/AppStore/screenshots/iphone-duo \
+#     STORE_DIRS=1 bash apps/ios/AppStore/screenshots/capture.sh
+#
 # Run from the repo root: bash apps/ios/AppStore/screenshots/capture.sh
 # Environment: DEVICE (default: "iPhone 17 Pro Max"), SIM_UDID (default: device DEVICE of the latest iOS runtime),
 #           APPEARANCE (light|dark, default light), OUT (target directory, default raw/),
@@ -36,9 +40,27 @@ for rt, devs in sorted(json.load(sys.stdin)["devices"].items(), key=lambda kv: v
             print(d["udid"]); sys.exit(0)' "$DEVICE"))}"
 [ -n "$SIM_UDID" ] || { echo "ERROR: no simulator '$DEVICE' found" >&2; exit 1; }
 
+DISPLAY_ARGS=() ACTION=build SIGNING=()
+# By the simulator itself: SIM_UDID may name another device than DEVICE.
+SIM_TYPE="$(xcrun simctl list -j devices available | (cd / && python3 -I -c '
+import json, sys
+print(next((d["deviceTypeIdentifier"] for devs in json.load(sys.stdin)["devices"].values() for d in devs if d["udid"] == sys.argv[1]), ""))' "$SIM_UDID"))"
+case "$SIM_TYPE" in
+  "") echo "ERROR: simulator $SIM_UDID is not available" >&2; exit 1 ;;
+  *iPhone-Duo) DEVICE="iPhone Duo" ;;
+  *) case "$DEVICE" in *Duo*) echo "ERROR: $SIM_UDID is not an iPhone Duo" >&2; exit 1 ;; esac ;;
+esac
+case "$DEVICE" in *"iPhone Duo"*)
+  DISPLAY_ARGS=(--display=3)  # the inner display
+  # The hinge only moves from a UI test, so the tests are built too (ad hoc signed like in the Makefile).
+  ACTION=build-for-testing
+  SIGNING=(CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=) ;;
+esac
+
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
+  [ "$ACTION" = build ] || make -C "$IOS" project >/dev/null  # the project must know the UI tests
   xcodebuild -project "$IOS/KubePulse.xcodeproj" -scheme KubePulse -configuration Debug \
-    -destination "id=$SIM_UDID" -derivedDataPath "$DERIVED" build -quiet
+    -destination "id=$SIM_UDID" -derivedDataPath "$DERIVED" "$ACTION" ${SIGNING[@]+"${SIGNING[@]}"} -quiet
 fi
 APP="$DERIVED/Build/Products/Debug-iphonesimulator/KubePulse.app"
 [ -d "$APP" ] || { echo "ERROR: $APP is missing" >&2; exit 1; }
@@ -53,6 +75,10 @@ status_bar() {
 }
 status_bar
 xcrun simctl install "$SIM_UDID" "$APP"
+if [ "$ACTION" = build-for-testing ]; then
+  TEST_RUNNER_KP_CAPTURE=unfold xcodebuild test-without-building -project "$IOS/KubePulse.xcodeproj" -scheme KubePulse \
+    -destination "id=$SIM_UDID" -derivedDataPath "$DERIVED" -only-testing:KubePulseUITests/StoreCapture/testUnfold -quiet
+fi
 
 subdir() { # <language> → subdirectory
   if [ "${STORE_DIRS:-0}" = 1 ]; then [ "$1" = en ] && echo en-US || echo de-DE; else echo "$1"; fi
@@ -87,22 +113,38 @@ system_language() { # <language>
   status_bar
 }
 
+# Time zone in which it is a little before the time in the status bar (9:41), so that no event lies after it.
+# As in StoreCapture.swift; POSIX sign: Etc/GMT-3 is east of Greenwich. On the iPad the simulator also boots in it.
+morning_zone() {
+  local target=9 ahead
+  [ "$((10#$(date -u +%M)))" -lt 42 ] || target=8
+  ahead=$((target - 10#$(date -u +%H))); [ "$ahead" -ge -11 ] || ahead=$((ahead + 24))
+  printf 'Etc/GMT%+d' $((-ahead))
+}
+export SIMCTL_CHILD_TZ
+
 shot() { # <language> <file> <arguments…>
   local lang="$1" file="$2"; shift 2
   local locale=de_DE; [ "$lang" = en ] && locale=en_US
   local out="$RAW/$(subdir "$lang")/$file"
+  SIMCTL_CHILD_TZ="$(morning_zone)"
   # Always portrait, even if the simulator was last in landscape (store images are portrait).
   xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE" \
     -AppleLanguages "($lang)" -AppleLocale "$locale" -KPDemoOrientation portrait "$@" >/dev/null
   sleep "$WAIT"
   local try
   for try in 1 2 3; do
-    xcrun simctl io "$SIM_UDID" screenshot --type=png "$out" >/dev/null
+    xcrun simctl io "$SIM_UDID" screenshot --type=png ${DISPLAY_ARGS[@]+"${DISPLAY_ARGS[@]}"} "$out" >/dev/null
     island "$out" || break
     echo "Dynamic Island visible, trying again ($try): $file" >&2
     sleep 2
   done
   island "$out" && { echo "ERROR: Dynamic Island in $file" >&2; exit 1; }
+  # Apple only takes the exact size, upright.
+  if [ "$ACTION" = build-for-testing ]; then
+    local size; size="$(sips -g pixelWidth -g pixelHeight "$out" | awk '/pixel/ {print $2}' | paste -sd x -)"
+    [ "$size" = 2007x2853 ] || { echo "ERROR: $out is $size, expected 2007x2853" >&2; exit 1; }
+  fi
   echo "$out"
 }
 
@@ -110,7 +152,7 @@ shot() { # <language> <file> <arguments…>
 # briefly. Only checks if Pillow is there; Python runs in /, not in the repo.
 island() { # <bild>
   # Light iPhone only: the iPad has no island, and in dark mode the top center would always be almost black.
-  case "$DEVICE" in iPhone*) ;; *) return 1 ;; esac
+  case "$DEVICE" in *Duo*) return 1 ;; iPhone*) ;; *) return 1 ;; esac
   [ "$APPEARANCE" = light ] || return 1
   (cd / && python3 -c 'import PIL' 2>/dev/null) || return 1
   (cd / && python3 - "$1") <<'PY'

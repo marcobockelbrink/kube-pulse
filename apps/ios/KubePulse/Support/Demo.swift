@@ -11,6 +11,8 @@
   /// `-KPDemoProgress <Schritt>` (Fortschrittskarte, siehe unten). `-KPDemoPush` zeigt bei Produktion den
   /// Abschnitt „Benachrichtigungen“ mit der Voreinstellung (ohne Relay). `-KPDemoOrientation portrait|landscape`
   /// dreht hoch oder quer (`OverviewView`).
+  /// `-KPDemoLive <seconds>` plays the script of the demo mode with one step per interval (preview video):
+  /// with `mixed` first Staging turns green, then Production.
   @MainActor enum Demo {
     /// Markierung des Demo-Starts für `scripts/check-no-software-key.sh`: Der Text muss mindestens 16 Byte
     /// lang sein, denn kürzere legt der optimierte Build nicht als Text ab (dann fände die Prüfung nichts).
@@ -68,8 +70,16 @@
           model.setAddProgressForPreview(steps[arguments[j + 1]])
         }
       }
+      if let j = arguments.firstIndex(of: "-KPDemoLive"), j + 1 < arguments.count, let seconds = Double(arguments[j + 1]), seconds > 0 {
+        let driver = DemoDriver(model: model)
+        driver.start(stepEvery: .seconds(seconds))
+        liveDriver = driver
+      }
       return model
     }
+
+    /// Keeps the driver of `-KPDemoLive` alive.
+    private static var liveDriver: DemoDriver?
 
     /// `-KPDemoSettings <Clustername|->`: Einstellungsblatt öffnen, optional
     /// gleich mit der Unterseite eines Clusters (für Screenshots).
