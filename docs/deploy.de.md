@@ -238,14 +238,14 @@ Das Skript verlangt mindestens einen Issuer-Namen. Wer gar keinen OIDC-Anbieter 
 
 Der Chart bringt zwei CRDs mit: `deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml` und `crds/revocations.kubepulse.io.yaml`. **Helm installiert CRDs nur bei der Erstinstallation und aktualisiert sie bei `helm upgrade` nie** (`--skip-crds` überspringt sie auch bei der Installation). Bei einem bestehenden Release also beide Dateien **vor** dem Upgrade des Agenten anwenden:
 
+Wer das Image mit `image.digest` festlegt, ändert zuerst den Digest in der eigenen Values-Datei auf den der neuen Version (er steht in den Release-Hinweisen). Der Digest hat Vorrang: Sonst wird nur der Chart aktualisiert, und der alte Agent läuft weiter.
+
 ```sh
 base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.6.1/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
   --version 1.6.1 -n kube-pulse -f my-values.yaml
 ```
-
-Wer das Image in den eigenen Values mit `image.digest` festlegt, ändert den Digest auf den der neuen Version (er steht in den Release-Hinweisen). Der Digest hat Vorrang: Sonst wird nur der Chart aktualisiert, und der alte Agent läuft weiter.
 
 **Reihenfolge für eine bestehende Installation:** (1) die beiden CRD-Dateien anwenden (siehe oben), (2) die Enrollment-CA mit `hack/issue-enrollment-ca.sh` neu ausstellen, sodass sie `invite` erlaubt, und das Secret `enrollCA.secretName` aktualisieren, (3) Chart und Agent aktualisieren, (4) erst danach `invite.enabled: true` setzen und erneut `helm upgrade` ausführen. Der Agent liest die Zwischen-CA nur beim Start: Pods nach dem Austausch des Secrets neu starten (`kubectl -n kube-pulse rollout restart deployment/kube-pulse`, falls Schritt 3 sie nicht ohnehin neu startet).
 

@@ -238,14 +238,14 @@ The script requires at least one issuer name. If you have no OIDC provider at al
 
 The chart ships two CRDs: `deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml` and `crds/revocations.kubepulse.io.yaml`. **Helm installs CRDs only on the first install and never updates them on `helm upgrade`** (`--skip-crds` skips them on install too). For an existing release, therefore apply both files **before** upgrading the agent:
 
+If your values pin the image with `image.digest`, first change the digest in your values file to the one of the new version (it is in the release notes). The digest takes precedence: otherwise only the chart is updated and the old agent keeps running.
+
 ```sh
 base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.6.1/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
   --version 1.6.1 -n kube-pulse -f my-values.yaml
 ```
-
-If your values pin the image with `image.digest`, change the digest to the one of the new version as well (it is in the release notes). The digest takes precedence: otherwise only the chart is updated and the old agent keeps running.
 
 **Order for an existing installation:** (1) apply the two CRD files (see above), (2) re-issue the enrollment CA with `hack/issue-enrollment-ca.sh` so that it permits `invite`, and update the Secret `enrollCA.secretName`, (3) upgrade the chart and agent, (4) only then set `invite.enabled: true` and run `helm upgrade` again. The agent reads the intermediate CA only at startup: restart the pods after replacing the Secret (`kubectl -n kube-pulse rollout restart deployment/kube-pulse`, unless step 3 restarts them anyway).
 
