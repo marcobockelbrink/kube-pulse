@@ -3,6 +3,7 @@
 # No `log` directive on purpose: the privacy page promises no access logs.
 kube-pulse.app {
 	import sicherheitskopfzeilen
+	invoke geosperre
 	root * /etc/caddy/kube-puls
 	encode zstd gzip
 	# No referrer to linked sites (GitHub, App Store, Play): fits the no-logs promise.
@@ -18,7 +19,9 @@ kube-pulse.app {
 		not query lang=de
 		not header_regexp Accept-Language (?i)^\s*de\b
 	}
-	redir @nichtDeutsch /en/{?query} 302
+	handle @nichtDeutsch {
+		redir * /en/{?query} 302
+	}
 	# Visitor statistics (Umami, container statistik-umami from ~/statistik, dashboard only at
 	# statistik.bockelbrink.net): only the script and the counting call go through the own address,
 	# so the CSP stays at 'self'. Everything else under /statistik/ is a 404. No rate_limit here:
@@ -64,5 +67,8 @@ kube-pulse.app {
 # without hyphen: only a permanent redirect to the main name, path kept.
 kube-puls.bockelbrink.net, www.kube-pulse.app, kubepulse.app, www.kubepulse.app {
 	import sicherheitskopfzeilen
-	redir https://kube-pulse.app{uri} permanent
+	invoke geosperre
+	handle {
+		redir https://kube-pulse.app{uri} permanent
+	}
 }

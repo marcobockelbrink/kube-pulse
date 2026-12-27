@@ -9,6 +9,12 @@ Die Seite läuft in einem **gemeinsamen** Produktions-Caddy (in Docker) neben
 anderen Live-Seiten. Oberste Regel: Wir überschreiben nichts
 von anderen, und andere überschreiben nichts von uns.
 
+Unsere Blöcke brauchen vor dem Ausrollen zwei Dinge aus der gemeinsamen Caddyfile: die benannte Route `geosperre`
+(403 für einige Länder und für typische Scanner-Pfade; Website und Relay) und das Snippet `sicherheitskopfzeilen`
+(nur Website). Fehlt eines, scheitert `caddy validate` und das Skript stellt den vorherigen Block wieder her; schon
+kopierte Seiten bleiben. Weiterleitungen gehören in
+ein `handle`: Ein bloßes `redir` antwortet vor `geosperre`.
+
 ## Ziel einrichten (einmalig)
 
 Server, Pfad und Containername stehen bewusst nicht im Repo. Das Skript liest
@@ -178,6 +184,7 @@ bash site/tests/deploy_test.sh    # lokal, Fake-Server im Temp-Verzeichnis, Stub
 bash site/tests/caddy_validate.sh # echter caddy:2.11.9 per Docker, mit site/caddy/sicherheitskopfzeilen.caddy.example
 bash site/tests/check_test.sh     # Seitenprüfer
 bash site/tests/sprache_test.sh   # Sprachwahl der Startseite, echter caddy:2.11.9 per Docker
+bash site/tests/geosperre_test.sh # Länder- und Scanner-Sperre auf jeder Adresse (Website und Relay), echter caddy:2.11.9 per Docker
 shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
 ```
 
