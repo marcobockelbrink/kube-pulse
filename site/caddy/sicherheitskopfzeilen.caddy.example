@@ -12,3 +12,7 @@
 		-Server
 	}
 }
+
+# Empty stand-in for the shared named route `geosperre` (country and scanner block).
+&(geosperre) {
+}

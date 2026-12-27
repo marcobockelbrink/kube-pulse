@@ -38,7 +38,7 @@ PY
 
 # The real block, only made local: plain HTTP on :8080, local root, stub upstream.
 {
-  printf '{\n\tauto_https off\n}\n(sicherheitskopfzeilen) {\n}\n'
+  printf '{\n\tauto_https off\n}\n(sicherheitskopfzeilen) {\n}\n&(geosperre) {\n}\n'
   sed -e 's#^kube-pulse.app {#:8080 {#' -e 's#/etc/caddy/kube-puls#/srv/site#' \
       -e 's#statistik-umami:3000#up:3000#' "$block" | awk '/^# Old address/{exit} {print}'
 } >"$tmp/Caddyfile"

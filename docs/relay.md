@@ -438,7 +438,8 @@ the proxy must allow bodies up to 124 KiB (status reports with notices; the exam
 **Rolling out behind a shared Caddy:** [`deploy/relay/deploy.sh`](../deploy/relay/deploy.sh)
 rolls the relay out to a server whose Caddy also serves other sites (this is how
 `api.kube-puls.bockelbrink.net` runs). Target and key paths live in the local file
-`deploy/relay/deploy.env`, which is not checked in (template: `deploy.env.example`).
+`deploy/relay/deploy.env`, which is not checked in (template: `deploy.env.example`). The shared
+Caddyfile must define the named route `geosperre`, which our block invokes (country and scanner block).
 
 ```sh
 deploy/relay/deploy.sh             # dry run: shows what would happen, changes nothing

@@ -5,6 +5,7 @@
 # prefix: the push signature covers the path, a rewritten path gives
 # 401 bad_signature. The security headers come from the relay itself.
 api.kube-puls.bockelbrink.net {
+	invoke geosperre
 	@feedback path /v1/feedback /healthz
 	handle @feedback {
 		request_body {

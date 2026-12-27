@@ -9,6 +9,11 @@ The site runs in a **shared** production Caddy (in Docker) next to other live
 sites. The first rule: we overwrite nothing that belongs to others, and others
 overwrite nothing of ours.
 
+Our blocks need two things from the shared Caddyfile before a rollout: the named route `geosperre` (403 for some
+countries and for typical scanner paths; website and relay) and the snippet `sicherheitskopfzeilen` (website only).
+If one is missing, `caddy validate` fails and the script restores the previous block; pages already copied stay. Redirects belong in a `handle`: a bare `redir`
+answers before `geosperre`.
+
 ## Set up the target (once)
 
 Server, path and container name are deliberately not in the repository. The
@@ -174,6 +179,7 @@ bash site/tests/deploy_test.sh    # local, fake server in a temp directory, stub
 bash site/tests/caddy_validate.sh # real caddy:2.11.9 via Docker, with site/caddy/sicherheitskopfzeilen.caddy.example
 bash site/tests/check_test.sh     # page checker
 bash site/tests/sprache_test.sh   # language of the start page, real caddy:2.11.9 via Docker
+bash site/tests/geosperre_test.sh # country and scanner block on every address (site and relay), real caddy:2.11.9 via Docker
 shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
 ```
 

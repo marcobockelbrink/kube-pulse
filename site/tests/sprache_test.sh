@@ -21,7 +21,7 @@ trap 'docker rm -f "$id" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 
 # The real block, only made local: plain HTTP on :8080 and a local root.
 {
-  printf '{\n\tauto_https off\n}\n(sicherheitskopfzeilen) {\n}\n'
+  printf '{\n\tauto_https off\n}\n(sicherheitskopfzeilen) {\n}\n&(geosperre) {\n}\n'
   sed -e 's#^kube-pulse.app {#:8080 {#' -e 's#/etc/caddy/kube-puls#/srv/site#' "$block" | awk '/^# Old address/{exit} {print}'
 } >"$tmp/Caddyfile"
 docker run -d --name "$id" -p "127.0.0.1:$port:8080" -v "$tmp/Caddyfile:/etc/caddy/Caddyfile:ro" \

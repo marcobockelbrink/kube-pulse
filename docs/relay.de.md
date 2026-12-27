@@ -445,6 +445,8 @@ Für `/v1/clusters/*` muss der Proxy Bodys bis 124 KiB durchlassen (Statusmeldun
 rollt den Relay auf einen Server aus, dessen Caddy auch andere Seiten bedient (so läuft
 `api.kube-puls.bockelbrink.net`). Ziel und Schlüssel-Pfade stehen in der lokalen, nicht
 eingecheckten Datei `deploy/relay/deploy.env` (Vorlage: `deploy.env.example`).
+Die gemeinsame Caddyfile muss die benannte Route `geosperre` enthalten, die unser Block aufruft
+(Länder- und Scanner-Sperre).
 
 ```bash
 deploy/relay/deploy.sh             # Probelauf: zeigt, was passieren würde, ändert nichts
