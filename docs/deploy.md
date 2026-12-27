@@ -245,6 +245,8 @@ helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
   --version 1.6.1 -n kube-pulse -f my-values.yaml
 ```
 
+If your values pin the image with `image.digest`, change the digest to the one of the new version as well (it is in the release notes). The digest takes precedence: otherwise only the chart is updated and the old agent keeps running.
+
 **Order for an existing installation:** (1) apply the two CRD files (see above), (2) re-issue the enrollment CA with `hack/issue-enrollment-ca.sh` so that it permits `invite`, and update the Secret `enrollCA.secretName`, (3) upgrade the chart and agent, (4) only then set `invite.enabled: true` and run `helm upgrade` again. The agent reads the intermediate CA only at startup: restart the pods after replacing the Secret (`kubectl -n kube-pulse rollout restart deployment/kube-pulse`, unless step 3 restarts them anyway).
 
 What the agent does when a CRD is missing:

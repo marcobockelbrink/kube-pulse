@@ -174,6 +174,7 @@
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \
   --version 1.6.1 -n kube-pulse -f my-values.yaml</code></pre>
+      <p>Steht in deinen Values ein <code>image.digest</code>, ändere ihn ebenfalls auf den der neuen Version (in den Release-Hinweisen), sonst läuft der alte Agent weiter.</p>
       <p>Danach zeigt die Cluster-Seite in der App die neue Agent-Version, der Hinweis verschwindet.</p>
       <p class="more"><a href="https://github.com/marcobockelbrink/kube-pulse/blob/main/docs/deploy.de.md">Ausführliche Anleitung</a></p>
     </div>
