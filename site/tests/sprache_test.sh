@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Behaviour test for the language choice in site/caddy/kube-puls.caddy, against the real Caddy
+# Behaviour test for the addresses in site/caddy/kube-puls.caddy, against the real Caddy
 # version of the server (caddy:2.11.9) and the real pages:
-#  - "/" goes to /en/ unless the browser's first language is German; that includes clients that send
-#    no language at all (search engines, link previews);
-#  - search engines still find the German page: its canonical address is /?lang=de, which never
-#    redirects, and both start pages and the sitemap name that address;
-#  - a click on "Deutsch" (/?lang=de) always stays German, and every link to the German start page
-#    carries that mark, so nobody is sent back to English;
-#  - only "/" is affected, no cookie is set.
+#  - "/" has no page of its own: German as the browser's first language goes to /de/, everyone else
+#    to /en/, including clients that send no language at all (search engines, link previews);
+#  - the former German address /?lang=de moves permanently to /de/ and keeps campaign parameters;
+#  - .../index.html moves permanently to the directory, never to another host;
+#  - /de/ and /en/ answer everyone the same way, no cookie is set.
+# What the pages say about themselves (canonical, hreflang, sitemap) is checked by seo_test.sh.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 block="$here/../caddy/kube-puls.caddy"
@@ -46,16 +45,24 @@ expect "French browser goes to /en/" / "fr-FR,fr;q=0.9,en;q=0.8" "302 /en/"
 expect "English first, German second goes to /en/" / "en-GB,en;q=0.9,de;q=0.8" "302 /en/"
 expect "a language starting with de- letters is not German" / "den" "302 /en/"
 expect "campaign parameters survive" "/?utm_source=x" "en" "302 /en/?utm_source=x"
-expect "German browser stays" / "de-DE,de;q=0.9,en;q=0.8" "200"
-expect "Austrian browser stays" / "de-AT" "200"
-expect "upper case is German too" / "DE" "200"
+expect "German browser goes to /de/" / "de-DE,de;q=0.9,en;q=0.8" "302 /de/"
+expect "Austrian browser goes to /de/" / "de-AT" "302 /de/"
+expect "upper case is German too" / "DE" "302 /de/"
+expect "campaign parameters survive in German" "/?utm_source=x" "de" "302 /de/?utm_source=x"
 expect "no language (search engine) goes to /en/" / - "302 /en/"
 expect "no real preference (*) goes to /en/" / "*" "302 /en/"
-expect "search engine reads the German page at its own address" "/?lang=de" - "200"
-expect "click on Deutsch stays German" "/?lang=de" "en-US,en;q=0.9" "200"
+expect "old German address moves for good" "/?lang=de" - "301 /de/"
+expect "old German address, English browser" "/?lang=de" "en-US,en;q=0.9" "301 /de/"
+expect "old German address keeps campaign parameters" "/?lang=de&utm_source=x" "en" "301 /de/?utm_source=x"
+expect "German page answers search engines" /de/ - "200"
+expect "German page stays for English browsers" /de/ "en-US,en;q=0.9" "200"
+expect "English page stays for German browsers" /en/ "de-DE" "200"
 expect "privacy page is not redirected" /datenschutz/ "en-US" "200"
 expect "legal notice is not redirected" /impressum/ "en-US" "200"
-expect "English page stays for German browsers" /en/ "de-DE" "200"
+expect "/index.html moves to /" /index.html - "301 /"
+expect "/de/index.html moves to /de/" /de/index.html - "301 /de/"
+expect "/en/privacy/index.html moves to its directory" /en/privacy/index.html - "301 /en/privacy/"
+expect "index.html never leads to another host" "//evil.example/index.html" - "404"
 
 for lang in de en; do
   curl -s -o /dev/null -D "$tmp/head" -H "Accept-Language: $lang" "$base/"
@@ -63,18 +70,4 @@ for lang in de en; do
   else echo "FAIL no 'Vary: Accept-Language' on / ($lang)"; fail=1; fi
 done
 
-bare="$(grep -rnE '<a [^>]*href="/(#[^"]*)?"' "$public" --include='*.html' || true)"
-if [ -z "$bare" ]; then echo "ok   links to the German start page carry ?lang=de"
-else echo "FAIL links without ?lang=de:"; cut -c1-140 <<<"$bare" | sed "s#$public/#  #"; fail=1; fi
-
-de="https://kube-pulse.app/?lang=de"
-# has name file text
-has() { if grep -qF -- "$3" "$public/$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-has "German page names /?lang=de as its canonical address" index.html "<link rel=\"canonical\" href=\"$de\">"
-has "German page: hreflang de is /?lang=de" index.html "hreflang=\"de\" href=\"$de\""
-has "English page: hreflang de is /?lang=de" en/index.html "hreflang=\"de\" href=\"$de\""
-has "German page: x-default is the language-choosing /" index.html 'hreflang="x-default" href="https://kube-pulse.app/"'
-if [ "$(grep -cF "hreflang=\"de\" href=\"$de\"" "$public/sitemap.xml")" -eq 2 ]; then echo "ok   sitemap: both start pages point to /?lang=de"
-else echo "FAIL sitemap: both start pages point to /?lang=de"; fail=1; fi
-has "sitemap lists /?lang=de" sitemap.xml "<loc>$de</loc>"
 exit "$fail"

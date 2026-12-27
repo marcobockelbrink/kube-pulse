@@ -50,8 +50,8 @@ Caddyfile ("before") → confirmation prompt → backup of the Caddyfile with sh
 `rsync` of the files → write `sites/kube-puls.caddy` → check the sha256 again and
 only then append the import line → `caddy validate` → `caddy reload` → HTTP codes
 "after" (any difference = error) → smoke test of the new site (6 pages HTTP 200, `/`
-without a language 302 and exactly the CSP from `site/caddy/kube-puls.caddy`, waiting up to 60 s for the first
-certificate).
+without a language 302, `/?lang=de` 301 and exactly the CSP from `site/caddy/kube-puls.caddy`, waiting up to 60 s for the first
+certificate) → only then remove pages that the new version no longer has.
 
 `--check` also warns if the Caddyfile or a `sites/*.caddy` contains a `log`
 directive (file:line), because the privacy page promises no access logs. The
@@ -138,6 +138,10 @@ cp -p sites/kube-puls.caddy.vor-<time> sites/.kube-puls.caddy.tmp
 mv -f sites/.kube-puls.caddy.tmp sites/kube-puls.caddy
 ```
 
+If the version to go back to had other addresses, deploy its `site/public/` as well (check out the old commit, then
+`site/deploy.sh --apply`; it brings block and pages together). Going back to a version before `/de/` existed: keep
+`/de/` reachable, because browsers and search engines remember the permanent redirect from `/?lang=de`.
+
 **Case B – no such file** (first deployment): remove the block and cut off the
 appended import line with `truncate` – only if the Caddyfile is exactly "backup + our
 line".
@@ -165,12 +169,19 @@ docker exec "<KP_CONTAINER>" caddy validate --config /etc/caddy/Caddyfile --adap
 rm -r kube-puls
 ```
 
-## Language of the start page
+## Addresses and language
 
-Only a browser whose first language is German gets the German page on `/`. Caddy redirects everyone else to `/en/` (302,
-`Accept-Language`), also clients that send no language (search engines, link previews). Links to the German start page
-are therefore always `/?lang=de`, which keeps the page German without a cookie. It is also the canonical address of the
-German page for search engines (`canonical`, `hreflang`, `sitemap.xml`). No other page redirects.
+`/` has no page of its own: Caddy sends a browser whose first language is German to `/de/`, everyone else to `/en/` (302,
+`Accept-Language`, no cookie), also clients that send no language (search engines, link previews). The former German
+address `/?lang=de` moves to `/de/` permanently (301), other parameters such as `utm_source` are kept.
+`…/index.html` moves to its directory. In German posts, link to `/de/`.
+
+## Search engines and link previews
+
+Every page carries `canonical`, `hreflang`, Open Graph tags and a preview image (1200×630); the start pages also
+describe the app as structured data (JSON-LD, the only inline `<script>` that `check.sh` allows). `tests/seo_test.sh`
+checks that pages and `sitemap.xml` agree. When the content of a page changes, update its `<lastmod>` in
+`sitemap.xml`. Preview images: edit `og/card.html`, then run `bash site/og/render.sh` (needs Google Chrome).
 
 ## Tests
 
@@ -178,9 +189,10 @@ German page for search engines (`canonical`, `hreflang`, `sitemap.xml`). No othe
 bash site/tests/deploy_test.sh    # local, fake server in a temp directory, stubs for caddy/curl, no SSH
 bash site/tests/caddy_validate.sh # real caddy:2.11.9 via Docker, with site/caddy/sicherheitskopfzeilen.caddy.example
 bash site/tests/check_test.sh     # page checker
-bash site/tests/sprache_test.sh   # language of the start page, real caddy:2.11.9 via Docker
+bash site/tests/seo_test.sh       # canonical, hreflang, sitemap, link previews, structured data (python3)
+bash site/tests/sprache_test.sh   # language choice and redirects, real caddy:2.11.9 via Docker
 bash site/tests/geosperre_test.sh # country and scanner block on every address (site and relay), real caddy:2.11.9 via Docker
-shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
+shellcheck site/*.sh site/og/*.sh site/tests/*.sh site/tests/stubs/*
 ```
 
 ## QR codes

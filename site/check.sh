@@ -2,6 +2,7 @@
 # Page checker for the static site. Usage: check.sh [DIR]  (default: site/public)
 # Exit 0 = ok, exit 1 = at least one finding, one line per finding: "FILE: reason".
 set -uo pipefail
+export LC_ALL=C # all patterns are ASCII; grep -i on the long joined lines is many times faster this way
 
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/public}"
 if [ ! -d "$root" ]; then
@@ -17,15 +18,15 @@ report() { # file reason
   status=1
 }
 
-# Counterpart of a page directory ("" = site root): datenschutz <-> en/privacy, impressum <-> en/imprint, else same path under en/.
+# Counterpart of a page directory: de <-> en, datenschutz <-> en/privacy, impressum <-> en/imprint, else same path under en/.
 pair_of() {
   case "$1" in
-    "") echo "en" ;;
+    de) echo "en" ;;
     datenschutz) echo "en/privacy" ;;
     impressum) echo "en/imprint" ;;
     en/imprint) echo "impressum" ;;
     en/privacy) echo "datenschutz" ;;
-    en) echo "" ;;
+    en) echo "de" ;;
     en/*) echo "${1#en/}" ;;
     *) echo "en/$1" ;;
   esac
@@ -65,6 +66,9 @@ check_page() { # abs_file
   else
     report "$rel" "statistics script more than once"
   fi
+  # Structured data for search engines is a data block, never executed (the CSP does not apply to it).
+  # Only this exact form without any "<" inside is cut out; every other script stays a finding.
+  content="$(sed -E 's#<script type="application/ld\+json">[^<]*</script>##g' <<<"$content")"
   # Store links must carry a Umami click event.
   while IFS= read -r tag; do
     [ -z "$tag" ] && continue

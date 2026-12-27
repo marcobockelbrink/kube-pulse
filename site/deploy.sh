@@ -30,7 +30,8 @@
 #       (a warning if some are already 000: the comparison is then weak)
 #    3. confirmation
 #    4. backup Caddyfile (and an existing sites/kube-puls.caddy), record sha256+size
-#    5. rsync site/public/ -> kube-puls/
+#    5. rsync site/public/ -> kube-puls/, without deleting: the previous block needs its
+#       pages until the reload, and again after a rollback
 #    6. write sites/kube-puls.caddy
 #    7. re-check sha256, then append the import line if it is missing
 #    8. caddy validate          9. caddy reload
@@ -38,7 +39,8 @@
 #       a difference that persists is a failure
 #   11. smoke test of the new site (6 pages HTTP 200, bare "/" 302 + exactly the CSP of
 #       site/caddy/kube-puls.caddy), retried for KP_SMOKE_WAIT seconds (first
-#       request issues the certificate)
+#       request issues the certificate); /?lang=de must answer 301
+#   12. rsync --delete: remove pages that only the previous version had (a failure only warns)
 #
 # Rollback (automatic on any failure in steps 4-10, Ctrl-C included; signals
 # are ignored while it runs). It only undoes what THIS run did:
@@ -49,7 +51,8 @@
 #   * sites/kube-puls.caddy: only if this run wrote it: removed, or the
 #     previous version restored.
 #   * caddy reload: if a reload was attempted (also an ambiguous failed one).
-#   * kube-puls/ is left as it is (unreferenced files are not served).
+#   * kube-puls/ keeps the new pages next to all previous ones; the restored block
+#     serves the pages it had, with the new content where a page exists in both.
 #
 # Decision: a failed smoke test of the NEW site does not tear anything down.
 # The other sites are checked again; only if they differ from "before" do we
@@ -82,7 +85,7 @@ BLOCK="$SITE_DIR/caddy/kube-puls.caddy"
 SITE_HOST="kube-pulse.app"
 IMPORT_LINE='import sites/*.caddy'
 CADDY_CONFIG="/etc/caddy/Caddyfile" # path inside the Caddy container
-START_DE="/?lang=de" # the German start page; bare "/" goes to /en/ without a language (302)
+START_DE="/de/" # the German start page; bare "/" goes to /en/ without a language (302)
 SMOKE_PATHS=("$START_DE" /en/ /datenschutz/ /en/privacy/ /support/ /en/support/)
 
 KP_ENV_FILE="${KP_ENV_FILE:-$SITE_DIR/deploy.env}"
@@ -176,7 +179,7 @@ load_config() {
   KP_RSYNC_DEST="${KP_RSYNC_DEST:-$KP_REMOTE:$KP_BASE/kube-puls/}"
 
   # -rlt, not -a: no owner/group/perms from the Mac; new files get the server's umask.
-  RSYNC_OPTS=(-rlt --checksum --delete --exclude=.DS_Store --itemize-changes)
+  RSYNC_OPTS=(-rlt --checksum --exclude=.DS_Store --itemize-changes)
   if [ -z "${KP_RUN+set}" ]; then
     USE_SSH=1
     RUN=("$KP_SSH" -o ControlMaster=auto -o "ControlPath=$CONTROL_PATH" -o ControlPersist=120 "$KP_REMOTE")
@@ -289,7 +292,7 @@ preflight() {
   local mode="$1" out ans
   step 1 "preflight ($mode)"
   [ -f "$BLOCK" ] || die "missing $BLOCK"
-  [ -f "${SRC}index.html" ] || die "missing ${SRC}index.html"
+  [ -f "${SRC}de/index.html" ] || die "missing ${SRC}de/index.html"
   CSP_EXPECTED="$(csp_expected)" || exit 1
   if [ "$mode" != check ]; then
     bash "$SITE_DIR/check.sh" "$SITE_DIR/public" || die "site/check.sh found problems"
@@ -417,7 +420,7 @@ rollback() {
   else
     say "no reload was attempted; Caddy still runs the old config"
   fi
-  say "kube-puls/ files left in place (not served without the block)"
+  say "kube-puls/ files left in place (new pages next to all previous ones)"
   return "$bad"
 }
 
@@ -459,7 +462,7 @@ do_dry_run() {
   else say "would update sites/kube-puls.caddy"; fi
   step 5 "site files (rsync --dry-run)"
   guard_dest
-  "${RSYNC[@]}" --dry-run "${RSYNC_OPTS[@]}" "$SRC" "$KP_RSYNC_DEST"
+  "${RSYNC[@]}" --dry-run --delete "${RSYNC_OPTS[@]}" "$SRC" "$KP_RSYNC_DEST"
   say ""
   say "DRY-RUN done: nothing changed."
 }
@@ -475,7 +478,7 @@ do_check() {
   elif [ "$rsha" = "$(sha_local "$BLOCK")" ]; then say "block file: matches repo"
   else say "block file: DIFFERS from repo"; okay=1; fi
   guard_dest
-  if ! items="$("${RSYNC[@]}" --dry-run "${RSYNC_OPTS[@]}" "$SRC" "$KP_RSYNC_DEST" 2>&1)"; then
+  if ! items="$("${RSYNC[@]}" --dry-run --delete "${RSYNC_OPTS[@]}" "$SRC" "$KP_RSYNC_DEST" 2>&1)"; then
     say "site files: UNKNOWN (rsync --dry-run failed)"; printf '%s\n' "$items" | sed 's/^/    /'; okay=1
   elif items="$(grep -v '^\.d' <<<"$items" || true)"; [ -z "$items" ]; then say "site files: in sync"
   else say "site files: differ"; printf '%s\n' "$items" | sed 's/^/    /'; okay=1; fi
@@ -513,6 +516,10 @@ smoke_once() {
   code="$(host_codes "$SITE_HOST" | awk '{print $2}')"
   say "    / -> $code (302 expected: no language goes to /en/)"
   [ "$code" = 302 ] || fails=1
+  # Also tells the new block from the previous one, which answered 200 here.
+  code="$(kp_answer "$(remote "c=\$($KP_CURL -sS -o /dev/null -w '%{http_code}' --max-time 10 'https://$SITE_HOST/?lang=de' 2>/dev/null) || true; echo \"KP: \${c:-000}\"" || true)" || true)"
+  say "    /?lang=de -> ${code:-000} (301 expected: moved to /de/)"
+  [ "$code" = 301 ] || fails=1
   hdr="$(remote "$KP_CURL -sS -o /dev/null -D - --max-time 10 'https://$SITE_HOST$START_DE' 2>/dev/null" || true)"
   csp="$(printf '%s\n' "$hdr" | tr -d '\r' | grep -i '^content-security-policy:' || true)"
   n="$(if [ -n "$csp" ]; then printf '%s\n' "$csp" | wc -l | tr -d ' '; else echo 0; fi)"
@@ -632,6 +639,11 @@ do_apply() {
     delay=$((delay * 2 > 15 ? 15 : delay * 2))
   done
   STATE=finished
+
+  step 12 "remove old pages from kube-puls/"
+  guard_dest
+  "${RSYNC[@]}" --delete "${RSYNC_OPTS[@]}" "$SRC" "$KP_RSYNC_DEST" \
+    || warn "removing old pages FAILED; the new site is live. Run --apply again to clean up."
   say ""
   say "DONE: https://$SITE_HOST/ is live. Backup: $KP_BASE/sites/Caddyfile.vor-kube-puls-$STAMP"
 }

@@ -9,18 +9,28 @@ kube-pulse.app {
 	# No referrer to linked sites (GitHub, App Store, Play): fits the no-logs promise.
 	header Referrer-Policy "no-referrer"
 	header Content-Security-Policy "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-	# Language of the start page: only a browser whose first language is German stays, everyone else
-	# goes to /en/, also clients that send no language (search engines, link previews). No cookie;
-	# "/?lang=de" (every link to the German start page, its canonical address) always stays German.
-	# Tested in tests/sprache_test.sh.
-	header / +Vary Accept-Language
-	@nichtDeutsch {
-		path /
-		not query lang=de
-		not header_regexp Accept-Language (?i)^\s*de\b
+	# "/" has no page of its own, it only picks the language (302, no cookie): German as the browser's
+	# first language goes to /de/, everyone else to /en/, also clients that send no language (search
+	# engines, link previews). "/?lang=de" was the German address until 12/2026 and moves for good,
+	# other parameters are kept. `route` keeps this order. Tested in tests/sprache_test.sh.
+	handle / {
+		route {
+			header +Vary Accept-Language
+			@altDeutsch query lang=de
+			route @altDeutsch {
+				uri query -lang
+				redir * /de/{?query} 301
+			}
+			@deutsch header_regexp Accept-Language (?i)^\s*de\b
+			redir @deutsch /de/{?query} 302
+			redir * /en/{?query} 302
+		}
 	}
-	handle @nichtDeutsch {
-		redir * /en/{?query} 302
+	# One address per page. The pattern allows only our own plain paths, so that the target can never
+	# be another host ("//example.org/index.html").
+	@index path_regexp index ^((?:/[a-z]+)*/)index\.html$
+	handle @index {
+		redir * {re.index.1}{?query} 301
 	}
 	# Visitor statistics (Umami, container statistik-umami from ~/statistik, dashboard only at
 	# statistik.bockelbrink.net): only the script and the counting call go through the own address,

@@ -51,8 +51,8 @@ Rückfrage → Sicherung des Caddyfiles mit sha256 → `rsync` der Dateien →
 `sites/kube-puls.caddy` schreiben → sha256 erneut prüfen und erst dann die
 Import-Zeile anhängen → `caddy validate` → `caddy reload` → HTTP-Codes „nachher“
 (jede Abweichung = Fehler) → Rauchtest der neuen Seite (6 Seiten HTTP 200, `/`
-ohne Sprachangabe 302 und genau die CSP aus `site/caddy/kube-puls.caddy`, bis 60 s Wartezeit für das erste
-Zertifikat).
+ohne Sprachangabe 302, `/?lang=de` 301 und genau die CSP aus `site/caddy/kube-puls.caddy`, bis 60 s Wartezeit für das erste
+Zertifikat) → erst dann Seiten löschen, die es in der neuen Fassung nicht mehr gibt.
 
 `--check` warnt außerdem, wenn das Caddyfile oder eine `sites/*.caddy` eine
 `log`-Direktive enthält (Datei:Zeile), denn die Datenschutzseite verspricht
@@ -142,6 +142,10 @@ cp -p sites/kube-puls.caddy.vor-<zeit> sites/.kube-puls.caddy.tmp
 mv -f sites/.kube-puls.caddy.tmp sites/kube-puls.caddy
 ```
 
+Hatte die Fassung, zu der es zurückgeht, andere Adressen, auch ihr `site/public/` ausrollen (alten Commit auschecken,
+dann `site/deploy.sh --apply`; das bringt Block und Seiten zusammen zurück). Geht es vor die Einführung von `/de/`
+zurück: `/de/` erreichbar lassen, weil sich Browser und Suchmaschinen die dauerhafte Weiterleitung von `/?lang=de` merken.
+
 **Fall B – keine solche Datei** (erstes Ausrollen): Block entfernen und die
 angehängte Import-Zeile per `truncate` abschneiden – nur wenn das Caddyfile
 genau „Sicherung + unsere Zeile“ ist.
@@ -170,12 +174,20 @@ docker exec "<KP_CONTAINER>" caddy validate --config /etc/caddy/Caddyfile --adap
 rm -r kube-puls
 ```
 
-## Sprache der Startseite
+## Adressen und Sprache
 
-Die deutsche Seite gibt es auf `/` nur, wenn Deutsch die erste Sprache des Browsers ist. Alle anderen leitet Caddy auf
-`/en/` um (302, `Accept-Language`), auch wenn keine Sprache mitkommt (Suchmaschinen, Linkvorschauen). Links zur
-deutschen Startseite heißen deshalb immer `/?lang=de`: Damit bleibt die Seite Deutsch, ohne Cookie. Das ist auch ihre
-feste Adresse für Suchmaschinen (`canonical`, `hreflang`, `sitemap.xml`). Alle anderen Seiten leiten nie um.
+`/` hat keine eigene Seite: Caddy schickt Browser mit Deutsch als erster Sprache nach `/de/`, alle anderen nach `/en/`
+(302, `Accept-Language`, kein Cookie), auch wenn keine Sprache mitkommt (Suchmaschinen, Linkvorschauen). Die frühere
+deutsche Adresse `/?lang=de` leitet dauerhaft auf `/de/` um (301), andere Parameter wie `utm_source` bleiben erhalten.
+`…/index.html` leitet auf das Verzeichnis um. In deutschen Beiträgen auf `/de/` verlinken.
+
+## Suchmaschinen und Linkvorschauen
+
+Jede Seite hat `canonical`, `hreflang`, Open-Graph-Angaben und ein Vorschaubild (1200×630); die Startseiten beschreiben
+die App zusätzlich als strukturierte Daten (JSON-LD, das einzige `<script>` im Text, das `check.sh` erlaubt).
+`tests/seo_test.sh` prüft, dass Seiten und `sitemap.xml` zusammenpassen. Ändert sich der Inhalt einer Seite, ihr
+`<lastmod>` in `sitemap.xml` anpassen. Vorschaubilder: `og/card.html` ändern, dann `bash site/og/render.sh`
+(braucht Google Chrome).
 
 ## Tests
 
@@ -183,9 +195,10 @@ feste Adresse für Suchmaschinen (`canonical`, `hreflang`, `sitemap.xml`). Alle 
 bash site/tests/deploy_test.sh    # lokal, Fake-Server im Temp-Verzeichnis, Stubs für caddy/curl, kein SSH
 bash site/tests/caddy_validate.sh # echter caddy:2.11.9 per Docker, mit site/caddy/sicherheitskopfzeilen.caddy.example
 bash site/tests/check_test.sh     # Seitenprüfer
-bash site/tests/sprache_test.sh   # Sprachwahl der Startseite, echter caddy:2.11.9 per Docker
+bash site/tests/seo_test.sh       # canonical, hreflang, Sitemap, Linkvorschauen, strukturierte Daten (python3)
+bash site/tests/sprache_test.sh   # Sprachwahl und Weiterleitungen, echter caddy:2.11.9 per Docker
 bash site/tests/geosperre_test.sh # Länder- und Scanner-Sperre auf jeder Adresse (Website und Relay), echter caddy:2.11.9 per Docker
-shellcheck site/*.sh site/tests/*.sh site/tests/stubs/*
+shellcheck site/*.sh site/og/*.sh site/tests/*.sh site/tests/stubs/*
 ```
 
 ## QR-Codes

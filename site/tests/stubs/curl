@@ -4,6 +4,7 @@
 #   STUB_DIR                  marker directory (required)
 #   STUB_BREAK_AFTER_RELOAD   host that answers 000 once a reload happened
 #   STUB_NEW_SITE_CODE        code for every kube-pulse.app page (default 200, bare "/" 302)
+#   STUB_OLD_BLOCK            "1": /?lang=de answers 200 instead of 301
 #   STUB_NO_CSP               "1" drops the CSP header
 #   STUB_CSP                  CSP value to send (required unless STUB_NO_CSP=1)
 #   STUB_CSP_NAME             header name as sent (default: content-security-policy)
@@ -19,6 +20,8 @@ if [ "$host" = kube-pulse.app ]; then
   code=200
   # Like the real server: without a language the bare start page goes to /en/.
   [ "$url" != "https://kube-pulse.app/" ] || code=302
+  # The former German address moves for good; STUB_OLD_BLOCK=1 plays the block before that change.
+  [ "$url" != "https://kube-pulse.app/?lang=de" ] || [ "${STUB_OLD_BLOCK:-0}" = 1 ] || code=301
   code="${STUB_NEW_SITE_CODE:-$code}"
 elif [ -n "${STUB_BREAK_AFTER_RELOAD:-}" ] && [ "$host" = "$STUB_BREAK_AFTER_RELOAD" ] \
      && [ -e "$STUB_DIR/reloaded" ]; then
