@@ -2,7 +2,7 @@
 
 [English](architecture.md) · **Deutsch**
 
-Stand: 2026-12-25 (1.6.0; Wear OS im geschlossenen Test)
+Stand: 2026-12-27 (1.6.1; Wear OS im geschlossenen Test)
 
 Jede Aussage hier verweist auf Code oder Doku im Repo. Im Zweifel gilt der Code.
 
