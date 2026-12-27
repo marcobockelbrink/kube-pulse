@@ -170,6 +170,7 @@
       </ol>
       <h3 id="update" class="subsection">Agent aktualisieren</h3>
       <p>Zeigt die App „Agent aktualisieren“, ist der Agent älter als die App. Erst die beiden CRDs der neuen Version einspielen (<code>helm upgrade</code> aktualisiert sie nie), dann den Chart. Betreibst du einen eigenen Relay, aktualisiere ihn zuerst.</p>
+      <p>Steht in deinen Values ein <code>image.digest</code>, ändere ihn dort zuerst auf den der neuen Version (in den Release-Hinweisen), sonst läuft der alte Agent weiter.</p>
       <pre class="code" tabindex="0" aria-label="Befehl: Agent aktualisieren"><code>base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.6.1/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
 helm upgrade kube-pulse oci://ghcr.io/marcobockelbrink/charts/kube-pulse \

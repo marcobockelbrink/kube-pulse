@@ -238,6 +238,8 @@ The script requires at least one issuer name. If you have no OIDC provider at al
 
 The chart ships two CRDs: `deploy/helm/kube-pulse/crds/invitations.kubepulse.io.yaml` and `crds/revocations.kubepulse.io.yaml`. **Helm installs CRDs only on the first install and never updates them on `helm upgrade`** (`--skip-crds` skips them on install too). For an existing release, therefore apply both files **before** upgrading the agent:
 
+If your values pin the image with `image.digest`, first change the digest in your values file to the one of the new version (it is in the release notes). The digest takes precedence: otherwise only the chart is updated and the old agent keeps running.
+
 ```sh
 base=https://raw.githubusercontent.com/marcobockelbrink/kube-pulse/v1.6.1/deploy/helm/kube-pulse/crds
 kubectl apply -f "$base/invitations.kubepulse.io.yaml" -f "$base/revocations.kubepulse.io.yaml"
