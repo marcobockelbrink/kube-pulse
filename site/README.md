@@ -187,7 +187,8 @@ address `/?lang=de` moves to `/de/` permanently (301), other parameters such as 
 Every page carries `canonical`, `hreflang`, Open Graph tags and a preview image (1200×630); the start pages also
 describe the app as structured data (JSON-LD, the only inline `<script>` that `check.sh` allows). `tests/seo_test.sh`
 checks that pages and `sitemap.xml` agree. When the content of a page changes, update its `<lastmod>` in
-`sitemap.xml`. Preview images: edit `og/card.html`, then run `bash site/og/render.sh` (needs Google Chrome).
+`sitemap.xml`. The start pages also carry `apple-itunes-app`, so Safari on iPhone and iPad offers the app.
+Preview images: edit `og/card.html`, then run `bash site/og/render.sh` (needs Google Chrome).
 
 ## Tests
 

@@ -193,7 +193,8 @@ deutsche Adresse `/?lang=de` leitet dauerhaft auf `/de/` um (301), andere Parame
 Jede Seite hat `canonical`, `hreflang`, Open-Graph-Angaben und ein Vorschaubild (1200×630); die Startseiten beschreiben
 die App zusätzlich als strukturierte Daten (JSON-LD, das einzige `<script>` im Text, das `check.sh` erlaubt).
 `tests/seo_test.sh` prüft, dass Seiten und `sitemap.xml` zusammenpassen. Ändert sich der Inhalt einer Seite, ihr
-`<lastmod>` in `sitemap.xml` anpassen. Vorschaubilder: `og/card.html` ändern, dann `bash site/og/render.sh`
+`<lastmod>` in `sitemap.xml` anpassen. Die Startseiten tragen außerdem `apple-itunes-app`, damit Safari
+auf iPhone und iPad die App anbietet. Vorschaubilder: `og/card.html` ändern, dann `bash site/og/render.sh`
 (braucht Google Chrome).
 
 ## Tests
