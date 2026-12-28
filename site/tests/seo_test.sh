@@ -75,6 +75,10 @@ for path in ("/de/", "/en/"):
     check(f"{path} title names Kubernetes, monitoring and app", all(w in h.title.lower() for w in ("kubernetes", "monitoring", "app")), True)
     check(f"{path} title fits a result line (<= 65)", len(h.title) <= 65, True)
     check(f"{path} description fits (<= 165)", len(h.meta["description"]) <= 165, True)
+    check(f"{path} author", h.meta.get("author"), "Marco Bockelbrink")
+    # Safari on iPhone and iPad offers the app; banner and App Store links must use the id of Kube Pulse.
+    store = {m for x in h.hrefs for m in re.findall(r"apps\.apple\.com/.*?/id(\d+)", x)}
+    check(f"{path} Safari app banner matches the App Store link", (h.meta.get("apple-itunes-app"), store), ("app-id=6844105474", {"6844105474"}))
     check(f"{path} one block of structured data", len(h.ld), 1)
     if h.ld:
         d = json.loads(h.ld[0])
