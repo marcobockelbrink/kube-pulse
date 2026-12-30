@@ -195,7 +195,7 @@ struct EventRow: View {
           Text(verbatim: clusterName ?? title)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Theme.text)
-            .lineLimit(1)
+            .lineLimit(clusterName == nil ? nil : 1)  // das Ereignis bricht um, nur der Name wird gekürzt
           Spacer(minLength: 8)
           Text(verbatim: timeText)
             .font(.footnote.monospacedDigit())
