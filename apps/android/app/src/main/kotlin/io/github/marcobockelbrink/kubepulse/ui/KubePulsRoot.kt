@@ -181,7 +181,14 @@ private fun Content(
     }
 
     // Demo an/aus oder ein neuer Link: frisch bei der Übersicht beginnen (wie iOS).
-    LaunchedEffect(isDemo) { stack = listOf(Route.Overview) }
+    // Gemerkt über das Neuanlegen hinweg: Drehen startet den Effekt neu, ist aber kein Wechsel.
+    var stackIsDemo by rememberSaveable { mutableStateOf(isDemo) }
+    LaunchedEffect(isDemo) {
+        if (stackIsDemo != isDemo) {
+            stackIsDemo = isDemo
+            stack = listOf(Route.Overview)
+        }
+    }
     LaunchedEffect(pending?.id) { if (pending != null) stack = listOf(Route.Overview) }
     // Nur Debug (Screenshots): Startbildschirm „settings“, „add“, „detail:<Name>“, „cluster:<Name>“.
     var debugDone by rememberSaveable { mutableStateOf(debugStart == null) }
@@ -283,7 +290,9 @@ private fun Content(
                     refreshing = refreshing,
                     onRefresh = ::refresh,
                     push = { stack = stack + it },
-                    pop = { stack = stack.dropLast(1) },
+                    // Eine Seite schließt nur sich selbst: Endet die Demo auf einer Cluster-Seite, ist der Stapel schon neu
+                    // gesetzt (Übersicht oder der Cluster einer Mitteilung), wenn die alte Seite sich noch schließen will.
+                    pop = { if (stack.size > 1 && stack.last() == top) stack = stack.dropLast(1) },
                     onAdd = { if (isDemo) addOwn() else showAdd = true },
                     onStartDemo = startDemo,
                 )

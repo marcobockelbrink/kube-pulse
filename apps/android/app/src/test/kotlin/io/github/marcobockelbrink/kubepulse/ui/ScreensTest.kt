@@ -1,5 +1,7 @@
 package io.github.marcobockelbrink.kubepulse.ui
 
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.marcobockelbrink.kubepulse.core.push.SleepSchedule
 import androidx.compose.ui.test.assertIsSelected
@@ -2018,5 +2020,120 @@ class ScreensTest {
         assertTrue(feed.settings.value!!.installed)
         compose.onNodeWithText(s(R.string.watch_title)).assertDoesNotExist()
         assertEquals(Route.Watch, Route.decode(Route.encode(Route.Watch)))
+    }
+
+    /** Startet die Demo und öffnet die Seite von „Production“. */
+    private fun openDemoClusterPage(model: io.github.marcobockelbrink.kubepulse.model.AppModel) {
+        compose.runOnIdle { model.startDemo() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Production").performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    /** Drehen baut die Ansicht neu auf: Die offene Cluster-Seite bleibt offen, in der Demo wie bei echten Clustern. */
+    @Test
+    fun clusterPageSurvivesRotationInTheDemo() {
+        val model = ui.model()
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restoration.setContent { KubePulsRoot(model) }
+        openDemoClusterPage(model)
+        compose.onNodeWithText("KubeletNotReady").assertExists()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithText("KubeletNotReady").assertExists()
+
+        // Demo beenden führt weiterhin zur Übersicht.
+        compose.onNodeWithText(s(R.string.demo_end)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.overview_no_clusters)).assertExists()
+    }
+
+    /** Demo beenden auf einer Cluster-Seite: zurück zur Übersicht, ohne Absturz. */
+    @Test
+    fun endingTheDemoOnAClusterPageShowsTheOverview() {
+        val model = ui.model()
+        compose.setContent { KubePulsRoot(model) }
+        openDemoClusterPage(model)
+
+        compose.onNodeWithText(s(R.string.demo_end)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.overview_no_clusters)).assertExists()
+    }
+
+    /** Tipp auf eine Mitteilung, während eine Demo-Cluster-Seite offen ist: Es öffnet sich der echte Cluster. */
+    @Test
+    fun notificationOnADemoClusterPageOpensTheRealCluster() {
+        val record = ui.seed(testConfig("Echt"))
+        val model = ui.model()
+        var open by mutableStateOf<UUID?>(null)
+        compose.setContent { KubePulsRoot(model, openCluster = open, onClusterOpened = { open = null }) }
+        openDemoClusterPage(model)
+
+        compose.runOnIdle { open = record.id }
+        compose.waitForIdle()
+        assertFalse(model.isDemo.value)
+        compose.onNodeWithContentDescription(s(R.string.nav_back)).assertExists()
+        compose.onNodeWithText("Echt").assertExists()
+    }
+
+    @Test
+    fun clusterPageSurvivesRotationWithRealClusters() {
+        ui.seed(testConfig("Echt"))
+        val model = ui.model()
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restoration.setContent { KubePulsRoot(model) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Echt").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(s(R.string.nav_back)).assertExists()
+        compose.onNodeWithText("Echt").assertExists()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(s(R.string.nav_back)).assertExists()
+        compose.onNodeWithText("Echt").assertExists()
+    }
+
+    /** Android hat die App im Hintergrund beendet: Die Demo ist danach aus, also zurück zur Übersicht. */
+    @Test
+    fun restoreAfterTheDemoIsGoneStartsAtTheOverview() {
+        var model = ui.model()
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restoration.setContent { KubePulsRoot(model) }
+        compose.runOnIdle { model.startDemo() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(s(R.string.settings_title)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(s(R.string.nav_back)).assertExists()
+
+        model = ui.model()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithText(s(R.string.overview_no_clusters)).assertExists()
+    }
+
+    /** Ein langes Ereignis bricht auf schmalen Handys um, statt mit „…“ zu enden; ein langer Cluster-Name bleibt einzeilig. */
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun longEventTitleWrapsInNarrowHistoryRow() {
+        val gap = LogEntry("gap", UUID.randomUUID(), fixedNow, LogKind.HISTORY_GAP)
+        val lost = LogEntry("lost", UUID.randomUUID(), fixedNow, LogKind.CONNECTION_LOST)
+        val longName = "a-very-long-cluster-name-that-never-fits-on-a-phone"
+        compose.setContent {
+            KubePulsTheme {
+                androidx.compose.foundation.layout.Column {
+                    for ((tag, width) in listOf("narrow" to 300.dp, "wide" to 1000.dp)) {
+                        // requiredWidth: unabhängig von der Breite des Testgeräts
+                        val m = androidx.compose.ui.Modifier.requiredWidth(width)
+                        androidx.compose.foundation.layout.Box(m.testTag("title-$tag")) { EventRow(gap, null, berlin24) }
+                        androidx.compose.foundation.layout.Box(m.testTag("name-$tag")) { EventRow(lost, null, berlin24, clusterName = longName) }
+                    }
+                }
+            }
+        }
+        fun height(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().size.height
+        assertTrue("Ereignis bricht um", height("title-narrow") > height("title-wide"))
+        assertEquals("Name bleibt einzeilig", height("name-wide"), height("name-narrow"))
     }
 }

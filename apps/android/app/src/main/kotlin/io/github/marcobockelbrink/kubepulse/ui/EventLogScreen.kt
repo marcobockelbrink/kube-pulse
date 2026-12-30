@@ -139,16 +139,16 @@ fun EventRow(entry: LogEntry, today: LocalDate?, style: TimeStyle, clusterName: 
         ) {
             EventDot(entry)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         clusterName ?: title,
-                        Modifier.weight(1f),
+                        Modifier.weight(1f).alignByBaseline(),
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = Kp.colors.text,
-                        maxLines = 1,
+                        maxLines = if (clusterName != null) 1 else Int.MAX_VALUE, // das Ereignis bricht um, nur der Name wird gekürzt
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(time, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = Kp.colors.secondary)
+                    Text(time, Modifier.alignByBaseline(), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = Kp.colors.secondary)
                 }
                 if (clusterName != null) Text(title, style = MaterialTheme.typography.bodyMedium, color = Kp.colors.text)
                 if (reasons.isNotEmpty()) {
