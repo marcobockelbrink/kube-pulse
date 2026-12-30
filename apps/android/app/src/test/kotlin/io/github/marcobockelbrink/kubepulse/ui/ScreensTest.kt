@@ -2022,16 +2022,21 @@ class ScreensTest {
         assertEquals(Route.Watch, Route.decode(Route.encode(Route.Watch)))
     }
 
+    /** Startet die Demo und öffnet die Seite von „Production“. */
+    private fun openDemoClusterPage(model: io.github.marcobockelbrink.kubepulse.model.AppModel) {
+        compose.runOnIdle { model.startDemo() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Production").performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
     /** Drehen baut die Ansicht neu auf: Die offene Cluster-Seite bleibt offen, in der Demo wie bei echten Clustern. */
     @Test
     fun clusterPageSurvivesRotationInTheDemo() {
         val model = ui.model()
         val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
         restoration.setContent { KubePulsRoot(model) }
-        compose.runOnIdle { model.startDemo() }
-        compose.waitForIdle()
-        compose.onNodeWithText("Production").performScrollTo().performClick()
-        compose.waitForIdle()
+        openDemoClusterPage(model)
         compose.onNodeWithText("KubeletNotReady").assertExists()
 
         restoration.emulateSavedInstanceStateRestore()
@@ -2049,10 +2054,7 @@ class ScreensTest {
     fun endingTheDemoOnAClusterPageShowsTheOverview() {
         val model = ui.model()
         compose.setContent { KubePulsRoot(model) }
-        compose.runOnIdle { model.startDemo() }
-        compose.waitForIdle()
-        compose.onNodeWithText("Production").performScrollTo().performClick()
-        compose.waitForIdle()
+        openDemoClusterPage(model)
 
         compose.onNodeWithText(s(R.string.demo_end)).performClick()
         compose.waitForIdle()
@@ -2066,10 +2068,7 @@ class ScreensTest {
         val model = ui.model()
         var open by mutableStateOf<UUID?>(null)
         compose.setContent { KubePulsRoot(model, openCluster = open, onClusterOpened = { open = null }) }
-        compose.runOnIdle { model.startDemo() }
-        compose.waitForIdle()
-        compose.onNodeWithText("Production").performScrollTo().performClick()
-        compose.waitForIdle()
+        openDemoClusterPage(model)
 
         compose.runOnIdle { open = record.id }
         compose.waitForIdle()
