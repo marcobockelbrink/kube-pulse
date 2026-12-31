@@ -1,1 +1,1 @@
-New in 1.6.1: small touches. In the English app the first sample cluster in the demo is now called "Production". Your clusters, widgets and notifications stay as they are.
+New in 1.6.2: long entries in the history now wrap instead of being cut off.
