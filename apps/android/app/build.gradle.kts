@@ -120,6 +120,12 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // UI flows (make ui-test): Gradle downloads, starts and stops this emulator itself.
+        managedDevices.localDevices.create("uiPhone") {
+            device = "Pixel 7"
+            apiLevel = 36
+            systemImageSource = "aosp-atd" // small image for automated tests
+        }
     }
 
     lint {
@@ -205,6 +211,10 @@ dependencies {
     androidTestImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.okhttp.tls)
     androidTestImplementation(libs.kotlinx.coroutines.test)
+    // UI flows with the real app (DemoFlowTest)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
 }
 
 // Allowed permissions in the merged manifest (debug and release). Anything else,

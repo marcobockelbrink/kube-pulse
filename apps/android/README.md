@@ -36,21 +36,31 @@ From the repository root:
 | --- | --- |
 | `make -C apps/android test` | Unit tests (`:core:test`, `:shared:testDebugUnitTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`) |
 | `make -C apps/android check` | Tests, lint, debug APKs, release bundles of phone and watch (like CI) |
+| `make -C apps/android ui-test` | UI flows with the real app on an emulator that Gradle downloads (about 700 MB, once), starts and stops (see below) |
 | `make -C apps/android bundle` | Release bundle (`app/build/outputs/bundle/release/`) |
 | `make -C apps/android bundle-wear` | Release bundle of the watch app (`wear/build/outputs/bundle/release/`) |
 
 With `KP_WEAR_SHOTS=<directory>` the `wear` tests save pictures of their screens there.
+
+## UI flows (emulator)
+
+`DemoFlowTest` operates the real app with invented data: overview, tour, renaming, rotation, ending the demo, long
+history titles, language. The iPhone app has the same flows (`SmokeTests`, `make -C apps/ios ui-test`). The list is
+`testdata/uiflows/flows.txt`; `scripts/check-ui-flows.sh` fails when one app lacks a flow. CI runs them as the job
+`ui-flows`. They need hardware virtualization, no running emulator and no account.
 
 ## Instrumented tests (emulator)
 
 Not in CI. An emulator (API 29+) or a device must be running:
 
 ```sh
-ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.notPackage=io.github.marcobockelbrink.kubepulse.ui
 ```
 
 They check Keystore keys (StrongBox/TEE, not exportable), TLS 1.3 with a client certificate,
-gRPC and the encrypted storage. `PushProbeTest` is skipped without its own arguments (see below);
+gRPC and the encrypted storage. The argument leaves out the UI flows: they change font size, rotation and app
+language and expect an app without clusters. `PushProbeTest` is skipped without its own arguments (see below);
 `R8SmokeTest` runs against the minified release build (`-Pkp.r8Smoke`, command in `app/build.gradle.kts`).
 
 ## Release signing

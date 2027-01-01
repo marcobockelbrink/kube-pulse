@@ -132,7 +132,8 @@ Android 10 (API 29) and later.
 | Command (from the repository root) | What it does |
 |---|---|
 | `make -C apps/android test` | Unit tests: `:core:test` (plain Kotlin, shared vectors from `testdata/`), `:shared:testDebugUnitTest` (storage), `:app:testDebugUnitTest` and `:wear:testDebugUnitTest` (Robolectric) |
-| `make -C apps/android check` | Everything CI checks: tests, lint, manifest permission check, debug APKs, release bundles of phone and watch |
+| `make -C apps/android check` | Everything the CI job `android-check` checks: tests, lint, manifest permission check, debug APKs, release bundles of phone and watch |
+| `make -C apps/android ui-test` | UI flows with the real app and invented data on an emulator that Gradle manages; the same flows as on the iPhone (`testdata/uiflows/flows.txt`). CI job `ui-flows` |
 | `make -C apps/android bundle` | Release bundle `apps/android/app/build/outputs/bundle/release/app-release.aab` |
 | `make -C apps/android bundle-wear` | Release bundle of the watch app `apps/android/wear/build/outputs/bundle/release/wear-release.aab` |
 
@@ -141,7 +142,8 @@ certificate, gRPC, encrypted storage.
 
 ```sh
 cd apps/android
-ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.notPackage=io.github.marcobockelbrink.kubepulse.ui
 ```
 
 `PushProbeTest` runs only with its own arguments against a local relay (see

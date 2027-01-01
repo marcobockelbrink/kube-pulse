@@ -2,17 +2,25 @@ import XCTest
 
 /// UI-Rundgang (Rauchprobe): öffnet die wichtigsten Bildschirme mit den Demo-Daten (`-KPDemo mixed`, nur Debug)
 /// und prüft, dass sie aufgehen und bedienbar sind. Kein Netz, keine Keychain, keine Zeit-Texte.
+/// The same flows as `DemoFlowTest` on Android; the list is `testdata/uiflows/flows.txt`.
 @MainActor
 final class SmokeTests: XCTestCase {
   override func setUp() async throws {
     continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+  }
+
+  // Not with `defer` in the test: a failed assertion may skip it, and the next tests would start in landscape.
+  override func tearDown() async throws {
+    XCUIDevice.shared.orientation = .portrait
   }
 
   /// Startet die App mit den Demo-Daten, fest auf Deutsch. `-KPDemoPush` zeigt bei Produktion den Abschnitt
   /// Benachrichtigungen (Push-Zustand ohne Relay).
-  func launchDemo() -> XCUIApplication {
+  func launchDemo(_ scenario: String = "mixed", language: String = "de", extra: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
-    app.launchArguments = ["-KPDemo", "mixed", "-KPDemoPush", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
+    app.launchArguments = ["-KPDemo", scenario, "-KPDemoPush", "-AppleLanguages", "(\(language))",
+      "-AppleLocale", language == "de" ? "de_DE" : "en_US"] + extra
     app.launch()
     return app
   }
@@ -125,5 +133,77 @@ final class SmokeTests: XCTestCase {
       .waitForExistence(timeout: 10), "Namenszeile zeigt wieder Produktion")
     XCTAssertFalse(restore.exists, "Wiederherstellen verschwindet")
   }
-}
 
+  func testRotationKeepsThePage() {
+    let app = launchDemo()
+    openProduction(app)
+    for landscape in [true, false] {
+      XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+      let turned = expectation(for: NSPredicate { _, _ in
+        let frame = app.windows.firstMatch.frame
+        return (frame.width > frame.height) == landscape
+      }, evaluatedWith: nil)
+      XCTAssertEqual(XCTWaiter().wait(for: [turned], timeout: 10), .completed, "screen turned, landscape \(landscape)")
+      assertProductionIsOpen(app)
+    }
+  }
+
+  /// The demo as users start it, from the start page without clusters.
+  func testEndingTheDemoOnAClusterPageShowsTheStart() {
+    let app = launchDemo("empty")
+    let start = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Demo ansehen")).firstMatch
+    tap(start, "Demo ansehen")
+    openProduction(app)
+    tap(app.buttons["Beenden"], "Beenden")
+    XCTAssertTrue(start.waitForExistence(timeout: 10), "start page is back")
+    XCTAssertFalse(app.staticTexts["worker-4"].exists, "cluster page is closed")
+  }
+
+  /// With large text the title of worker-7 needs two lines: its row must be taller than one with a short title.
+  func testLongHistoryTitlesWrap() {
+    let app = launchDemo(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
+    openProduction(app)
+    let all = app.buttons["Alle anzeigen"]
+    scroll(app, to: all)
+    tap(all, "Alle anzeigen")
+    let long = rowHeight(app, "Autoscaler")
+    let short = rowHeight(app, "Gerät registriert")
+    XCTAssertGreaterThan(long, short * 1.2, "long title wraps")
+  }
+
+  func testTextsFollowTheLanguage() {
+    for (language, texts) in [("de", ["Produktion", "Verlauf"]), ("en", ["Production", "History"])] {
+      let app = launchDemo(language: language)
+      for text in texts {
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+          .waitForExistence(timeout: 10), "\(language): \(text)")
+      }
+      app.terminate()
+    }
+  }
+
+  private func openProduction(_ app: XCUIApplication) {
+    tap(app.staticTexts["Produktion"].firstMatch, "Produktion in der Übersicht")
+    assertProductionIsOpen(app)
+  }
+
+  /// Cluster page of Produktion: lists the not ready node, and the overview with its settings button is gone.
+  private func assertProductionIsOpen(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(app.staticTexts["worker-4"].firstMatch.waitForExistence(timeout: 10), "Detail zeigt worker-4", file: file, line: line)
+    let behind = expectation(for: NSPredicate(format: "hittable == false"), evaluatedWith: app.buttons["kp.overview.settings"])
+    XCTAssertEqual(XCTWaiter().wait(for: [behind], timeout: 10), .completed, "Übersicht ist nicht vorne", file: file, line: line)
+  }
+
+  /// Swipes up until the element can be tapped (lists create their rows late).
+  private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
+    for _ in 0..<15 where !(element.exists && element.isHittable) { app.swipeUp() }
+  }
+
+  private func rowHeight(_ app: XCUIApplication, _ title: String, file: StaticString = #filePath, line: UInt = #line) -> CGFloat {
+    let row = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "kp.event.row", title)).firstMatch
+    scroll(app, to: row)
+    XCTAssertTrue(row.exists, "Zeile \(title)", file: file, line: line)
+    return row.frame.height
+  }
+}

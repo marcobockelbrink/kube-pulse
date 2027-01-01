@@ -36,21 +36,31 @@ Aus dem Repo-Wurzelverzeichnis:
 | --- | --- |
 | `make -C apps/android test` | Unit-Tests (`:core:test`, `:shared:testDebugUnitTest`, `:app:testDebugUnitTest`, `:wear:testDebugUnitTest`) |
 | `make -C apps/android check` | Tests, Lint, Debug-APKs, Release-Bundles von Handy und Uhr (wie CI) |
+| `make -C apps/android ui-test` | Bedien-Abläufe mit der echten App in einem Emulator, den Gradle selbst lädt (einmalig rund 700 MB), startet und beendet (siehe unten) |
 | `make -C apps/android bundle` | Release-Bundle (`app/build/outputs/bundle/release/`) |
 | `make -C apps/android bundle-wear` | Release-Bundle der Uhr (`wear/build/outputs/bundle/release/`) |
 
 Mit `KP_WEAR_SHOTS=<Verzeichnis>` legen die Tests von `wear` Bilder ihrer Seiten dort ab.
+
+## Bedien-Abläufe (Emulator)
+
+`DemoFlowTest` bedient die echte App mit erfundenen Daten: Übersicht, Rundgang, Umbenennen, Drehen, Demo beenden, lange
+Titel im Verlauf, Sprache. Die iPhone-App hat dieselben Abläufe (`SmokeTests`, `make -C apps/ios ui-test`). Die Liste
+steht in `testdata/uiflows/flows.txt`; `scripts/check-ui-flows.sh` schlägt fehl, wenn einer App ein Ablauf fehlt. In der
+CI laufen sie als Job `ui-flows`. Sie brauchen Hardware-Virtualisierung, aber keinen laufenden Emulator und kein Konto.
 
 ## Instrumentierte Tests (Emulator)
 
 Nicht in der CI. Ein Emulator (API 29+) oder Gerät muss laufen:
 
 ```sh
-ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.notPackage=io.github.marcobockelbrink.kubepulse.ui
 ```
 
 Sie prüfen Keystore-Schlüssel (StrongBox/TEE, nicht exportierbar), TLS 1.3 mit Client-Zertifikat,
-gRPC und die verschlüsselte Ablage. `PushProbeTest` wird ohne eigene Argumente übersprungen (siehe unten);
+gRPC und die verschlüsselte Ablage. Das Argument lässt die Bedien-Abläufe weg: Sie ändern Schriftgröße, Drehung und App-Sprache und erwarten eine
+App ohne Cluster. `PushProbeTest` wird ohne eigene Argumente übersprungen (siehe unten);
 `R8SmokeTest` läuft gegen den minifizierten Release-Build (`-Pkp.r8Smoke`, Befehl in `app/build.gradle.kts`).
 
 ## Release-Signierung

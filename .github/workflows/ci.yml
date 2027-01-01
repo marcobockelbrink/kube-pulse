@@ -50,6 +50,10 @@ jobs:
       - name: helm lint
         run: helm lint deploy/helm/kube-pulse -f deploy/helm/kube-pulse/ci-values.yaml --strict
 
+      # iPhone and Android must test the same UI flows
+      - name: UI flows are the same in both apps
+        run: bash scripts/tests/check_ui_flows_test.sh && scripts/check-ui-flows.sh
+
       - name: CLI release build (all platforms, scripts/build-cli.sh)
         run: bash scripts/tests/build_cli_test.sh
 
