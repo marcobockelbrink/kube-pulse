@@ -83,6 +83,11 @@ dependencies {
     // Watch face
     implementation(libs.wear.complications.data.source)
     implementation(libs.kotlinx.coroutines.core)
+    constraints {
+        implementation(libs.androidx.fragment) {
+            because("the complications and Play services libraries pull in 1.1.0, which Google Play reports as outdated")
+        }
+    }
     // Compose UI tests under Robolectric need the empty test activity in the debug manifest
     debugImplementation(platform(libs.compose.bom))
     debugImplementation(libs.compose.ui.test.manifest)
