@@ -288,8 +288,8 @@
     <string name="settings_privacy">Datenschutz</string>
     <string name="settings_imprint">Impressum</string>
     <string name="settings_github">Quellcode auf GitHub</string>
-    <string name="url_privacy">https://kube-puls.bockelbrink.net/datenschutz/</string>
-    <string name="url_imprint">https://kube-puls.bockelbrink.net/impressum/</string>
+    <string name="url_privacy">https://kube-pulse.app/datenschutz/</string>
+    <string name="url_imprint">https://kube-pulse.app/impressum/</string>
 
     <!-- Cluster-Einstellungen -->
     <string name="cluster_name">Name</string>
@@ -306,7 +306,7 @@
     <string name="overview_agent_update">Agent aktualisieren</string>
     <string name="cluster_agent_update_hint">Agent aktualisieren</string>
     <string name="cluster_agent_update_open">Anleitung öffnen</string>
-    <string name="url_agent_update" translatable="false">https://kube-pulse.app/#update</string>
+    <string name="url_agent_update" translatable="false">https://kube-pulse.app/de/#update</string>
     <string name="cluster_remove">Cluster entfernen</string>
 
     <!-- Push (Task 11) -->

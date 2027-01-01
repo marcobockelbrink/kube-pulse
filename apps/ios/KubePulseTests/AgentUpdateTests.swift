@@ -44,8 +44,8 @@ final class AgentUpdateTests: XCTestCase {
 
   // Link auf den Abschnitt „Agent aktualisieren“ der Homepage, je Sprache.
   func testUpdateLinkPointsToUpdateSectionInAppLanguage() {
-    XCTAssertEqual(AgentUpdate.link(language: "de").absoluteString, "https://kube-pulse.app/#update")
-    XCTAssertEqual(AgentUpdate.link(language: "de-DE").absoluteString, "https://kube-pulse.app/#update")
+    XCTAssertEqual(AgentUpdate.link(language: "de").absoluteString, "https://kube-pulse.app/de/#update")
+    XCTAssertEqual(AgentUpdate.link(language: "de-DE").absoluteString, "https://kube-pulse.app/de/#update")
     XCTAssertEqual(AgentUpdate.link(language: "en").absoluteString, "https://kube-pulse.app/en/#update")
     XCTAssertEqual(AgentUpdate.link(language: "fr").absoluteString, "https://kube-pulse.app/en/#update")
   }
