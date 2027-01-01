@@ -190,13 +190,14 @@ private fun Content(
         }
     }
     LaunchedEffect(pending?.id) { if (pending != null) stack = listOf(Route.Overview) }
-    // Nur Debug (Screenshots): Startbildschirm „settings“, „add“, „detail:<Name>“, „cluster:<Name>“.
+    // Nur Debug (Screenshots): Startbildschirm „settings“, „history“, „add“, „detail:<Name>“, „cluster:<Name>“.
     var debugDone by rememberSaveable { mutableStateOf(debugStart == null) }
     if (!debugDone && debugStart != null) {
         LaunchedEffect(debugStart, rows) {
             val byName = { name: String -> rows.firstOrNull { it.name == name }?.id }
             when {
                 debugStart == "settings" -> stack = listOf(Route.Overview, Route.Settings)
+                debugStart == "history" -> stack = listOf(Route.Overview, Route.History(null))
                 debugStart == "add" -> showAdd = true
                 debugStart.startsWith("detail:") -> byName(debugStart.removePrefix("detail:"))?.let { stack = listOf(Route.Overview, Route.Detail(it)) } ?: return@LaunchedEffect
                 debugStart.startsWith("cluster:") -> byName(debugStart.removePrefix("cluster:"))

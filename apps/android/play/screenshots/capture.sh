@@ -37,7 +37,9 @@ OLD_NIGHT="$("$ADB" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode:
 OLD_SIZE="$("$ADB" shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')"
 OLD_DENSITY="$("$ADB" shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')"
 OLD_LOCALES="$("$ADB" shell cmd locale get-app-locales "$PKG" 2>/dev/null | tr -d '\r' | sed -n 's/.* are \[\(.*\)\]$/\1/p')"
+OLD_ZONE="$("$ADB" shell getprop persist.sys.timezone | tr -d '\r')"
 cleanup() {
+  "$ADB" shell cmd alarm set-timezone "${OLD_ZONE:-GMT}" >/dev/null 2>&1 || true
   "$ADB" shell am broadcast -a com.android.systemui.demo -e command exit >/dev/null || true
   "$ADB" shell cmd locale set-app-locales "$PKG" --locales "${OLD_LOCALES:-}" >/dev/null 2>&1 || true
   if [ -n "$OLD_SIZE" ]; then "$ADB" shell wm size "$OLD_SIZE" >/dev/null || true; else "$ADB" shell wm size reset >/dev/null || true; fi
@@ -57,13 +59,17 @@ trap cleanup EXIT
 "$ADB" shell settings put global sysui_demo_allowed 1
 demo() { "$ADB" shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null; }
 demo enter
-demo clock -e hhmm 0941
+# The history shows real times: a time zone in which it is now after nine in the morning. shot()
+# puts the same time into the status bar. The sign of these zones is reversed: Etc/GMT-3 is UTC+3.
+offset=$((9 - $(date -u +%-H)))
+[ "$offset" -ge -12 ] || offset=$((offset + 24))
+"$ADB" shell cmd alarm set-timezone "Etc/GMT$([ "$offset" -gt 0 ] && echo - || echo +)${offset#-}" >/dev/null
 demo battery -e level 100 -e plugged false
-demo network -e wifi show -e level 4 -e mobile hide
+demo network -e wifi show -e level 4 -e fully true -e mobile hide
 demo notifications -e visible false
 
-shot() { # <dir> <file> <demo:true|false> [kp.screen]
-  local dir="$HERE/$1" file="$2" isdemo="$3" screen="${4:-}"
+shot() { # <dir> <file> <demo:true|false> [kp.screen] [scroll up by pixels]
+  local dir="$HERE/$1" file="$2" isdemo="$3" screen="${4:-}" scroll="${5:-0}"
   mkdir -p "$dir"
   "$ADB" shell am force-stop "$PKG"
   local args=(--ez kp.demo "$isdemo")
@@ -72,6 +78,14 @@ shot() { # <dir> <file> <demo:true|false> [kp.screen]
   local out; out="$("$ADB" shell am start -W -n "$PKG/.MainActivity" "${args[@]}")"
   case "$out" in *Error*) echo "ERROR: start failed for $file: $out" >&2; exit 1 ;; esac
   sleep "$WAIT"
+  # In steps of at most 800 px and slowly, so that the list does not keep rolling.
+  while [ "$scroll" -gt 0 ]; do
+    local step=$((scroll > 800 ? 800 : scroll))
+    "$ADB" shell input swipe 540 1600 540 $((1600 - step)) 1500
+    scroll=$((scroll - step)); sleep 1
+  done
+  demo clock -e hhmm "$("$ADB" shell date +%H%M | tr -d '\r')"
+  sleep 1
   # First into a temporary file, so that an error does not overwrite the committed screenshot.
   "$ADB" exec-out screencap -p > "$dir/.$file.tmp"
   [ -s "$dir/.$file.tmp" ] || { echo "ERROR: empty screenshot $file" >&2; rm -f "$dir/.$file.tmp"; exit 1; }
@@ -87,7 +101,9 @@ for loc in de-DE en-US; do
   # The demo names its first cluster in the app's language.
   production=Production; [ "$loc" = de-DE ] && production=Produktion
   shot "$loc" 04-detail-produktion.png true "detail:$production"
-  shot "$loc" 05-einstellungen.png    true settings
-  shot "$loc" 06-hinzufuegen.png      false add
+  shot "$loc" 05-verlauf.png          true history
+  shot "$loc" 06-sicherheit.png       true "detail:$production" 2960
+  # 07-widgets.png comes from apps/ios/AppStore/screenshots/widgets.sh
+  shot "$loc" 08-hinzufuegen.png      false add
 done
 "$ADB" shell am force-stop "$PKG"
