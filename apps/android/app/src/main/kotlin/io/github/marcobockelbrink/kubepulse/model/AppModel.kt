@@ -359,6 +359,13 @@ class AppModel(private val env: AppEnvironment, scope: CoroutineScope? = null) :
         return ok
     }
 
+    /** UI tests only: shows clusters that the test has put into the store. */
+    @androidx.annotation.VisibleForTesting
+    internal fun reloadStore(): Job = scope.launch {
+        opened.join()
+        withContext(env.io) { openStore() }
+    }
+
     /** `false` (mit Hinweis), solange die Ablage nicht gelesen ist. */
     private fun listReadable(): Boolean {
         if (!opened.isCompleted || mutableLoadFailed.value) {

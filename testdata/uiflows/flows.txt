@@ -1,0 +1,9 @@
+# UI flows that both apps must cover, one per line (checked by scripts/check-ui-flows.sh).
+# iOS: func test<Flow>() in apps/ios/KubePulseUITests; Android: fun <flow>() in DemoFlowTest.kt.
+overviewShowsDemoClusters
+tourThroughScreens
+renameAndRestoreOriginalName
+rotationKeepsThePage
+endingTheDemoOnAClusterPageShowsTheStart
+longHistoryTitlesWrap
+textsFollowTheLanguage
