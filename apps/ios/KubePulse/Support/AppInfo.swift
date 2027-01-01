@@ -3,7 +3,7 @@ import Foundation
 /// Links auf die Kube-Puls-Webseite in der Sprache der App-Texte: Deutsch für
 /// deutsche Texte, sonst Englisch.
 enum SiteLinks {
-  static let base = URL(string: "https://kube-puls.bockelbrink.net")!
+  static let base = URL(string: "https://kube-pulse.app")!
   static let github = URL(string: "https://github.com/marcobockelbrink/kube-pulse")!
 
   /// Sprache, in der die App ihre Texte gerade zeigt (z. B. "de", "en").
@@ -58,10 +58,10 @@ enum AgentVersionText {
 /// Agent-Version → kein Hinweis.
 enum AgentUpdate {
   /// Abschnitt „Agent aktualisieren“ der Homepage in der App-Sprache: Deutsch auf
-  /// der Startseite, alles andere auf der englischen Seite.
+  /// der deutschen Startseite, alles andere auf der englischen Seite.
   static func link(language: String) -> URL {
     let isGerman = Locale.Language(identifier: language).languageCode == .german
-    return URL(string: isGerman ? "https://kube-pulse.app/#update" : "https://kube-pulse.app/en/#update")!
+    return URL(string: isGerman ? "https://kube-pulse.app/de/#update" : "https://kube-pulse.app/en/#update")!
   }
 
   /// Link in der Sprache der App-Texte (wie Datenschutz und Impressum).

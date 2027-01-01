@@ -293,8 +293,8 @@
     <string name="settings_imprint">Legal notice</string>
     <string name="settings_github">Source code on GitHub</string>
     <!-- Webseite in der Sprache der App-Texte (wie iOS SiteLinks) -->
-    <string name="url_privacy">https://kube-puls.bockelbrink.net/en/privacy/</string>
-    <string name="url_imprint">https://kube-puls.bockelbrink.net/en/imprint/</string>
+    <string name="url_privacy">https://kube-pulse.app/en/privacy/</string>
+    <string name="url_imprint">https://kube-pulse.app/en/imprint/</string>
 
     <!-- Cluster-Einstellungen -->
     <string name="cluster_name">Name</string>
