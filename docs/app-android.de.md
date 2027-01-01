@@ -15,7 +15,7 @@ Sicherheitsmodell; hier stehen nur die Android-Eigenheiten.
 <p align="center">
   <img src="../apps/android/play/screenshots/de-DE/02-uebersicht.png" alt="Übersicht" width="200">
   <img src="../apps/android/play/screenshots/de-DE/03-detail-staging.png" alt="Cluster-Detail" width="200">
-  <img src="../apps/android/play/screenshots/de-DE/05-einstellungen.png" alt="Einstellungen" width="200">
+  <img src="../apps/android/play/screenshots/de-DE/05-verlauf.png" alt="Verlauf" width="200">
 </p>
 
 - **Übersicht:** großer Kreis mit dem schlimmsten Zustand über alle Cluster,
@@ -207,7 +207,7 @@ Google bleibt.
 ## Cluster hinzufügen
 
 <p align="center">
-  <img src="../apps/android/play/screenshots/de-DE/06-hinzufuegen.png" alt="Cluster hinzufügen" width="200">
+  <img src="../apps/android/play/screenshots/de-DE/08-hinzufuegen.png" alt="Cluster hinzufügen" width="200">
 </p>
 
 Wie iOS: Einrichtungs-Link `kubepulse://add?…` öffnen, QR-Code in der App

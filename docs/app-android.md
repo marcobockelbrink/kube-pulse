@@ -14,7 +14,7 @@ covers only what is specific to Android.
 <p align="center">
   <img src="../apps/android/play/screenshots/en-US/02-uebersicht.png" alt="Overview" width="200">
   <img src="../apps/android/play/screenshots/en-US/03-detail-staging.png" alt="Cluster detail" width="200">
-  <img src="../apps/android/play/screenshots/en-US/05-einstellungen.png" alt="Settings" width="200">
+  <img src="../apps/android/play/screenshots/en-US/05-verlauf.png" alt="History" width="200">
 </p>
 
 - **Overview:** a large circle with the worst state across all clusters, below it one row
@@ -189,7 +189,7 @@ app key at Google stays.
 ## Add a cluster
 
 <p align="center">
-  <img src="../apps/android/play/screenshots/en-US/06-hinzufuegen.png" alt="Add a cluster" width="200">
+  <img src="../apps/android/play/screenshots/en-US/08-hinzufuegen.png" alt="Add a cluster" width="200">
 </p>
 
 As on iOS: open the setup link `kubepulse://add?…`, scan the QR code in the app ("Scan QR code"
