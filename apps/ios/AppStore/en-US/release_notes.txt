@@ -1,1 +1,1 @@
-New in 1.6.2: long entries in the history now wrap instead of being cut off.
+New in 1.6.3: the privacy policy, the legal notice and the agent update guide now open directly on kube-pulse.app.
