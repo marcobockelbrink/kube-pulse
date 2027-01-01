@@ -6,7 +6,7 @@ import XCTest
 // (Deutsch → deutsche Seiten, alles andere → englische), die Versionszeile hat ein
 // festes Format, und eine fehlende Agent-Version heißt „unbekannt“.
 final class AppInfoTests: XCTestCase {
-  private let base = "https://kube-puls.bockelbrink.net"
+  private let base = "https://kube-pulse.app"
 
   func testPrivacyLinkFollowsLanguage() {
     XCTAssertEqual(SiteLinks.privacy(language: "de").absoluteString, base + "/datenschutz/")
